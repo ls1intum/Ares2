@@ -25,6 +25,7 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.InputOutputManagerKind
 import de.tum.cit.ase.ares.api.policy.policySubComponents.LanguageNameRules;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.PolicyDuration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ProgrammingLanguageConfiguration;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorFieldNames;
 
@@ -45,9 +46,12 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorFieldNames
  */
 public final class SecurityPolicySchemaValidator {
 
-	/** The fields allowed at the top level of a policy. */
+	/** The fields every policy must state at the top level. */
 	private static final Set<String> ROOT_FIELDS = Set.of("thisPolicyFileCompliesToThePolicyVersion",
 			"regardingTheSupervisedCode");
+	/** The top-level fields of an instructor policy, which may name a preset. */
+	private static final Set<String> ROOT_FIELDS_WITH_PRESET = Set.of("thisPolicyFileCompliesToThePolicyVersion",
+			"regardingTheSupervisedCode", "basedOnTheFollowingPreset");
 	/** The fields allowed under regardingTheSupervisedCode. */
 	private static final Set<String> SUPERVISED_CODE_FIELDS = Set.of(
 			"theFollowingProgrammingLanguageConfigurationIsUsed", "theSupervisedCodeUsesTheFollowingPackage",
@@ -114,8 +118,28 @@ public final class SecurityPolicySchemaValidator {
 	 *                                  {@link PolicySchemaViolation}.
 	 */
 	public static void validate(@Nonnull JsonNode root) throws MismatchedInputException {
-		requireObject(root, Messages.localized("policy.schema.root"), TOP, ROOT_FIELDS, ROOT_FIELDS);
+		validate(root, true);
+	}
+
+	/**
+	 * Validates a parsed policy tree, with or without a preset reference.
+	 * <p>
+	 * A preset's own file is validated with {@code presetFieldAllowed} false, so a
+	 * preset naming another preset is refused as an unknown field.
+	 *
+	 * @param root               the root of the parsed policy tree.
+	 * @param presetFieldAllowed whether {@code basedOnTheFollowingPreset} may
+	 *                           appear.
+	 * @throws MismatchedInputException if the tree breaks the schema; it is a
+	 *                                  {@link PolicySchemaViolation}.
+	 */
+	public static void validate(@Nonnull JsonNode root, boolean presetFieldAllowed) throws MismatchedInputException {
+		requireObject(root, Messages.localized("policy.schema.root"), TOP,
+				presetFieldAllowed ? ROOT_FIELDS_WITH_PRESET : ROOT_FIELDS, ROOT_FIELDS);
 		validateVersion(root.get("thisPolicyFileCompliesToThePolicyVersion"));
+		if (presetFieldAllowed && !root.path("basedOnTheFollowingPreset").isNull()) {
+			requireOptionalChoice(root, "basedOnTheFollowingPreset", TOP, SecurityPolicyPreset.values());
+		}
 		JsonNode supervisedCode = root.get("regardingTheSupervisedCode");
 		requireObject(supervisedCode, "regardingTheSupervisedCode", TOP, SUPERVISED_CODE_FIELDS,
 				SUPERVISED_CODE_REQUIRED_FIELDS);

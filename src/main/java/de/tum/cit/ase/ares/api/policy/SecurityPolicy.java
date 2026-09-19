@@ -8,6 +8,7 @@ import javax.annotation.Nullable;
 import de.tum.cit.ase.ares.api.AresConstants;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ProgrammingLanguageConfiguration;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SupervisedCode;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfiguration;
 
@@ -27,10 +28,13 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfigurat
  *                                                 {@link AresConstants}.
  * @param regardingTheSupervisedCode               the supervised code; must not
  *                                                 be null.
+ * @param basedOnTheFollowingPreset                the named preset this policy
+ *                                                 is merged on top of; null
+ *                                                 when no preset is used.
  */
 @SuppressWarnings("unused")
 public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
-		@Nonnull SupervisedCode regardingTheSupervisedCode) {
+		@Nonnull SupervisedCode regardingTheSupervisedCode, @Nullable SecurityPolicyPreset basedOnTheFollowingPreset) {
 
 	/**
 	 * The policy-format version supported by this Ares release.
@@ -114,6 +118,25 @@ public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
 	}
 
 	/**
+	 * Constructs a SecurityPolicy instance with no preset, for source and binary
+	 * compatibility with code built against the two-argument constructor released
+	 * before {@link #basedOnTheFollowingPreset} existed.
+	 *
+	 * @since 2.1.5
+	 * @author Luka Petrovic
+	 * @param thisPolicyFileCompliesToThePolicyVersion the declared policy-format
+	 *                                                 version; must lie in the
+	 *                                                 range set in
+	 *                                                 {@link AresConstants}.
+	 * @param regardingTheSupervisedCode               the supervised code; must not
+	 *                                                 be null.
+	 */
+	public SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
+			@Nonnull SupervisedCode regardingTheSupervisedCode) {
+		this(thisPolicyFileCompliesToThePolicyVersion, regardingTheSupervisedCode, null);
+	}
+
+	/**
 	 * Creates a restrictive security policy with all permissions denied by default.
 	 * <p>
 	 * The returned policy declares {@value AresConstants#MAXIMUM_POLICY_VERSION} as
@@ -180,6 +203,12 @@ public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
 		private SupervisedCode regardingTheSupervisedCode;
 
 		/**
+		 * The named preset this policy is merged on top of, or null when none is used.
+		 */
+		@Nullable
+		private SecurityPolicyPreset basedOnTheFollowingPreset;
+
+		/**
 		 * Sets the policy-format version declared by the policy file.
 		 *
 		 * @since 2.0.0
@@ -219,6 +248,20 @@ public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
 		}
 
 		/**
+		 * Sets the named preset this policy is merged on top of.
+		 *
+		 * @since 2.1.5
+		 * @author Luka Petrovic
+		 * @param basedOnTheFollowingPreset the preset to use; null for none.
+		 * @return the updated Builder.
+		 */
+		@Nonnull
+		public Builder basedOnTheFollowingPreset(@Nullable SecurityPolicyPreset basedOnTheFollowingPreset) {
+			this.basedOnTheFollowingPreset = basedOnTheFollowingPreset;
+			return this;
+		}
+
+		/**
 		 * Builds a new SecurityPolicy instance.
 		 *
 		 * @since 2.0.0
@@ -229,7 +272,8 @@ public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
 		@Nonnull
 		public SecurityPolicy build() {
 			return new SecurityPolicy(thisPolicyFileCompliesToThePolicyVersion,
-					Objects.requireNonNull(regardingTheSupervisedCode, "regardingTheSupervisedCode must not be null"));
+					Objects.requireNonNull(regardingTheSupervisedCode, "regardingTheSupervisedCode must not be null"),
+					basedOnTheFollowingPreset);
 		}
 	}
 }

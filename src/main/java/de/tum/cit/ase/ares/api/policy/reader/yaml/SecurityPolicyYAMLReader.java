@@ -132,7 +132,7 @@ public class SecurityPolicyYAMLReader extends SecurityPolicyReader {
 				throw new SecurityException(Messages.localized("security.policy.data.bind.failed", path.toString(),
 						withoutAresPrefix(Messages.localized("security.file-tools.yaml.root.null"))));
 			}
-			return policy;
+			return SecurityPolicyPresetResolver.resolveAndMerge(policy, objectMapper);
 		} catch (StreamReadException e) {
 			throw new SecurityException(parseFailureMessage(path, e), e);
 		} catch (DatabindException e) {
