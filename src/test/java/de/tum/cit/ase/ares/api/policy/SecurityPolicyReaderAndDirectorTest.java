@@ -442,6 +442,39 @@ public class SecurityPolicyReaderAndDirectorTest {
 		}
 	}
 
+	/**
+	 * A later creation that does not finish leaves nothing to reuse: neither when
+	 * reading its policy fails and the file then holds the earlier content again,
+	 * nor when its policy was read but creating its test cases failed.
+	 *
+	 * @throws Exception if the policy cannot be written
+	 */
+	@Test
+	@DisplayName("Should not reuse test cases once a later creation on the same instance failed")
+	void shouldNotReuseTestCasesOnceALaterCreationFailed() throws Exception {
+		try (MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+			stubDirectorForAnyPolicy(directorMock);
+			Files.writeString(securityPolicyFilePath, policyNaming("FirstCreation"));
+			SecurityPolicyReaderAndDirector instance = new SecurityPolicyReaderAndDirector(securityPolicyFilePath,
+					projectFolderPath).createTestCases();
+			when(mockFactoryAndBuilder.analysisStillApplies()).thenReturn(true);
+			assertTrue(instance.analysisStillApplies());
+
+			Files.writeString(securityPolicyFilePath, "not: [a policy");
+			assertThrows(RuntimeException.class, instance::createTestCases);
+			Files.writeString(securityPolicyFilePath, policyNaming("FirstCreation"));
+			assertFalse(instance.analysisStillApplies());
+
+			instance.createTestCases();
+			assertTrue(instance.analysisStillApplies());
+			Files.writeString(securityPolicyFilePath, policyNaming("SecondCreation"));
+			when(mockSecurityPolicyDirector.createTestCases(any(), eq(projectFolderPath), eq(Path.of(""))))
+					.thenThrow(new SecurityException("creating the test cases failed"));
+			assertThrows(SecurityException.class, instance::createTestCases);
+			assertFalse(instance.analysisStillApplies());
+		}
+	}
+
 	/** Test cases created without a policy file are never reused. */
 	@Test
 	@DisplayName("Should never reuse test cases created without a policy file")

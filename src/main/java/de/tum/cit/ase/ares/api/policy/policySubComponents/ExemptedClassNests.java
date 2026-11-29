@@ -43,6 +43,13 @@ public final class ExemptedClassNests {
 	static final int MAX_CLASS_FILE_BYTES = 16 * 1024 * 1024;
 
 	/**
+	 * The largest class file whose nest is kept, so the kept class file bytes stay
+	 * at most 64 MiB. A larger one is read in full every time, as it was before
+	 * nests were kept.
+	 */
+	static final int MAX_KEPT_CLASS_FILE_BYTES = 64 * 1024;
+
+	/**
 	 * The largest number of read nests kept. Ares' essential classes and the test
 	 * classes of all 62 policies of the SCORE Reproducibility Package make 70, so
 	 * 1024 leaves room; a dropped nest is only read again.
@@ -120,7 +127,8 @@ public final class ExemptedClassNests {
 	 * Reads the nest members a class file lists, reusing an earlier read of the
 	 * same bytes. One private copy of the bytes is both the key and what is read,
 	 * so a caller changing its array meanwhile cannot put members under bytes that
-	 * do not list them. Only successful reads are kept.
+	 * do not list them. Only successful reads of files up to
+	 * {@link #MAX_KEPT_CLASS_FILE_BYTES} are kept.
 	 *
 	 * @param className the binary name the file must declare
 	 * @param classFile the class file bytes
@@ -130,6 +138,9 @@ public final class ExemptedClassNests {
 	@Nonnull
 	private static List<String> membersOf(@Nonnull String className, @Nonnull byte[] classFile) throws IOException {
 		byte[] snapshot = classFile.clone();
+		if (snapshot.length > MAX_KEPT_CLASS_FILE_BYTES) {
+			return List.copyOf(new ClassFileNest(snapshot).membersOf(className));
+		}
 		NamedClassFile key = new NamedClassFile(className, ByteBuffer.wrap(snapshot));
 		List<String> known = NEST_MEMBERS.get(key);
 		if (known != null) {

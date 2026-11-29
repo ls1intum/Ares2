@@ -143,13 +143,16 @@ public class SecurityPolicyReaderAndDirector {
 	 * Reading the policy and directing it use one project root: the project folder,
 	 * or the current working directory when none was given. So
 	 * {@code ${PROJECT_ROOT}} in the policy names the directory the tests are made
-	 * for, not the folder the policy file sits in.
+	 * for, not the folder the policy file sits in. Earlier test cases and their
+	 * policy content are dropped first, so a failed call leaves nothing to reuse.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
 	 * @return this instance.
 	 */
 	public SecurityPolicyReaderAndDirector createTestCases() {
+		readPolicyContent = null;
+		securityTestCaseFactoryAndBuilder = null;
 		Path projectRoot = projectFolderPath == null ? Path.of("").toAbsolutePath() : projectFolderPath;
 		@Nullable
 		SecurityPolicy securityPolicy = null;

@@ -398,6 +398,28 @@ class ExemptedClassNestsTest {
 	}
 
 	/**
+	 * A class file of exactly the size up to which nests are kept is kept, one a
+	 * byte larger is read in full every time but never kept, so the kept bytes stay
+	 * bounded.
+	 *
+	 * @throws Exception if the class file cannot be built or the cache not reached
+	 */
+	@Test
+	void onlyAClassFileUpToTheKeptSizeIsKept() throws Exception {
+		java.util.Map<?, ?> cache = nestCache();
+		cache.clear();
+		assertEquals(List.of("x.T$A"),
+				ExemptedClassNests.nestMembersOf("x.T", padded(ExemptedClassNests.MAX_KEPT_CLASS_FILE_BYTES)));
+		assertEquals(1, cache.size());
+
+		cache.clear();
+		byte[] oversized = padded(ExemptedClassNests.MAX_KEPT_CLASS_FILE_BYTES + 1);
+		assertEquals(List.of("x.T$A"), ExemptedClassNests.nestMembersOf("x.T", oversized));
+		assertEquals(List.of("x.T$A"), ExemptedClassNests.nestMembersOf("x.T", oversized));
+		assertTrue(cache.isEmpty(), cache.toString());
+	}
+
+	/**
 	 * A test class file one byte over the size limit is refused, although it is
 	 * otherwise well formed.
 	 */
