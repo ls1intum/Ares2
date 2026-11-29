@@ -4,8 +4,10 @@ import static de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstru
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.net.URL;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.security.CodeSource;
 import java.util.Optional;
 
 import org.apiguardian.api.API;
@@ -173,6 +175,13 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 		}
 	}
 
+	/**
+	 * Reads the policy of the given context and arms the guard, unless Ares is
+	 * switched off there. It first checks that the policy reader comes from the
+	 * same place as this extension.
+	 *
+	 * @param extensionContext the JUnit context of the code about to run
+	 */
 	void prepareSecurity(ExtensionContext extensionContext) {
 		JupiterContext testContext = JupiterContext.of(extensionContext);
 		Optional<Policy> policyOpt = TestContextUtils.findAnnotationIn(testContext, Policy.class);
@@ -181,6 +190,7 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 		boolean isTestMethodPresent = testContext.testMethod().isPresent();
 
 		if (isAresActivated && (hasPolicyAnnotation || isTestMethodPresent)) {
+			requireSameOrigin(JupiterSecurityExtension.class, policyDirectorType());
 			Path policyPath = policyOpt.filter(p -> !p.value().isBlank())
 					.map(JupiterSecurityExtension::testAndGetPolicyValue).orElse(null);
 			Path withinPath = policyOpt.filter(p -> !p.withinPath().isBlank())
@@ -189,6 +199,48 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 					.projectFolderPath(Path.of("").toAbsolutePath()).withinPath(withinPath).build().createTestCases()
 					.executeTestCases();
 		}
+	}
+
+	/**
+	 * Names the class that reads the policy and arms the guard. Tests override it
+	 * to check that a class of another origin is refused.
+	 *
+	 * @return the policy reader and director class
+	 */
+	Class<?> policyDirectorType() {
+		return SecurityPolicyReaderAndDirector.class;
+	}
+
+	/**
+	 * Refuses a class that was not loaded by the same class loader and from the
+	 * same location as a reference class. It stops a copy of the policy reader
+	 * placed earlier on the class path, but not one that also replaces this
+	 * extension, so the reserved-package build check stays the real boundary.
+	 *
+	 * @param reference the class whose origin counts as Ares' own
+	 * @param candidate the class to check
+	 * @throws SecurityException if the loader or the location differs, or a
+	 *                           location is unknown
+	 */
+	static void requireSameOrigin(Class<?> reference, Class<?> candidate) {
+		URL referenceLocation = locationOf(reference);
+		URL candidateLocation = locationOf(candidate);
+		if (reference.getClassLoader() != candidate.getClassLoader() || referenceLocation == null
+				|| candidateLocation == null || !referenceLocation.toString().equals(candidateLocation.toString())) {
+			throw new SecurityException(localize("security.jupiter.director.origin", candidate.getName(),
+					candidateLocation, referenceLocation));
+		}
+	}
+
+	/**
+	 * Returns where a class was loaded from.
+	 *
+	 * @param type the class
+	 * @return its code source location, or null if it has none
+	 */
+	private static URL locationOf(Class<?> type) {
+		CodeSource source = type.getProtectionDomain().getCodeSource();
+		return source == null ? null : source.getLocation();
 	}
 
 	/**
