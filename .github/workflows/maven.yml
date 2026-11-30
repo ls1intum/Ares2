@@ -248,10 +248,12 @@ jobs:
           path: target/surefire-reports/
           if-no-files-found: warn
 
-  # Split over three runners because a handful of classes, which start child JVMs and real
-  # builds, take nearly all of the time. Each class carries at most a `core-shard-<n>` tag,
-  # and the expressions form a decision tree: a class runs in the first part whose tag it
-  # carries, otherwise in the last. Every class of the profile therefore runs exactly once.
+  # Split over four runners because a handful of classes, which start child JVMs and real
+  # builds, take nearly all of the time. Test classes and test methods carry `core-shard-<n>`
+  # tags, and a method also carries the tag of its class. The expressions form a decision
+  # tree: a test runs in the first part whose tag it carries, otherwise in the last, so every
+  # test of the profile runs exactly once. A method tag therefore only takes effect when its
+  # number is lower than that of its class's tag, or when its class has none.
   # Adding a part means a new tag and a new row here and in `windows-core-integration-tests`,
   # with every expression rewritten to match; CoreShardPartitionTest fails until all agree.
   core-integration-tests:
@@ -271,7 +273,10 @@ jobs:
             groups: '!core-shard-1 & core-shard-2'
           - name: part 3
             slug: part-3
-            groups: '!core-shard-1 & !core-shard-2'
+            groups: '!core-shard-1 & !core-shard-2 & core-shard-3'
+          - name: part 4
+            slug: part-4
+            groups: '!core-shard-1 & !core-shard-2 & !core-shard-3'
     permissions:
       contents: read
     steps:
@@ -298,7 +303,7 @@ jobs:
 
       # `groups` narrows the profile's includes and excludes rather than replacing them, the
       # way `-Dtest` would. Quoted whole, since `!`, `&` and spaces mean something to the shell.
-      # `failIfNoTests` turns a part whose tag no class carries any more into a failure.
+      # `failIfNoTests` turns a part whose tag no test carries any more into a failure.
       - name: Core integration tests
         run: mvn test -Pintegration-core-tests,coverage -f pom.xml '-Dgroups=${{ matrix.groups }}' -DfailIfNoTests=true
 
@@ -529,7 +534,10 @@ jobs:
             groups: '!core-shard-1 & core-shard-2'
           - name: part 3
             slug: part-3
-            groups: '!core-shard-1 & !core-shard-2'
+            groups: '!core-shard-1 & !core-shard-2 & core-shard-3'
+          - name: part 4
+            slug: part-4
+            groups: '!core-shard-1 & !core-shard-2 & !core-shard-3'
     permissions:
       contents: read
     defaults:
@@ -575,8 +583,11 @@ jobs:
   #
   # `selector` holds the class patterns, with `{0}` for the AOP method suffixes and `{1}` for
   # the architecture ones. WALA + instrumentation is the slowest combination on Windows, so
-  # its four patterns are divided between two rows; together they are the four patterns of
-  # the ArchUnit + AspectJ row, so every class still runs once.
+  # its four patterns are divided between three rows. The forbidden AOP pattern is split
+  # again: the second row selects the `FileSystem*Test` classes, and the third row takes the
+  # rest by excluding exactly that pattern with `!`. Together the rows select the classes of
+  # the ArchUnit + AspectJ row, so every class still runs once; CoreShardPartitionTest checks
+  # that the rows still add up.
   windows-enforcement-integration-tests:
     name: Windows Enforcement Integration Tests (${{ matrix.name }})
     needs: windows-build
@@ -598,11 +609,17 @@ jobs:
             architecture-method-suffixes: '*MavenWalaInstrumentation_test'
             selector: 'de.tum.cit.ase.ares.integration.aop.allowed.*Test#{0},de.tum.cit.ase.ares.integration.aop.allowed.FileSystemAccessTest$*#{0},de.tum.cit.ase.ares.integration.architecture.forbidden.*Test#{1}'
             reuse-forks: 'true'
-          - name: WALA + instrumentation, forbidden
-            slug: wala-instrumentation-forbidden
+          - name: WALA + instrumentation, forbidden file system
+            slug: wala-instrumentation-forbidden-file-system
             method-suffixes: '*MavenWalaInstrumentation+*_wala_instrumentation'
             architecture-method-suffixes: '*MavenWalaInstrumentation_test'
-            selector: 'de.tum.cit.ase.ares.integration.aop.forbidden.*Test#{0}'
+            selector: 'de.tum.cit.ase.ares.integration.aop.forbidden.FileSystem*Test#{0}'
+            reuse-forks: 'true'
+          - name: WALA + instrumentation, forbidden other
+            slug: wala-instrumentation-forbidden-other
+            method-suffixes: '*MavenWalaInstrumentation+*_wala_instrumentation'
+            architecture-method-suffixes: '*MavenWalaInstrumentation_test'
+            selector: 'de.tum.cit.ase.ares.integration.aop.forbidden.*Test#{0},!de.tum.cit.ase.ares.integration.aop.forbidden.FileSystem*Test'
             reuse-forks: 'true'
     permissions:
       contents: read
@@ -623,9 +640,10 @@ jobs:
           cache: 'maven'
 
       # The suffixes and the class patterns are those of the matching entries of the
-      # `enforcement-integration-tests` job. Fork reuse is stated here because the POM's
-      # default differs from those entries. The whole `-Dtest` argument is quoted because
-      # PowerShell can split an unquoted one at a dot.
+      # `enforcement-integration-tests` job, the patterns divided between rows as described
+      # above. Fork reuse is stated here because the POM's default differs from those
+      # entries. The whole `-Dtest` argument is quoted because PowerShell can split an
+      # unquoted one at a dot.
       - name: Test mode combination
         run: >-
           mvn test -f pom.xml
