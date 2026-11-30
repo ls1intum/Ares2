@@ -120,18 +120,35 @@ any other form fails the test with "does not match the regular expression".
 
 - `hasRecursion()` without `startingWithMethod` accepts any recursive method in the folder, a helper
   the task does not concern included. Name the method the task asks about when that matters.
-- A call inside a lambda in the method body counts. A method reference such as `this::count` does
-  not, and neither does a constructor that creates a new instance of its own class.
+- A call inside a lambda in the method body counts, and so does a method reference such as
+  `this::count`. A constructor counts as well: creating an object with `new Node(...)` or
+  `Node::new` calls it, and it calls whatever its field initialisers and its implicit `super()`
+  call reach. A call through an interface or an abstract method does not lead on to the methods
+  that override it.
+- The check reads the calls written in the source, not the calls that run. A method that only
+  refers to itself, as in `Runnable r = this::f;` inside `f`, satisfies `hasRecursion()`, as a
+  call in a branch that never runs does.
+- Where the parser cannot tell which method or constructor a call means, the call counts for every
+  one of that name in the student code that takes its arguments. For a method, the check looks at
+  the type the call is made on and its supertypes, and at every class if that type is unknown. For
+  a call without one, it looks at the classes around the call and theirs, and at every class if
+  those hold none. That can report a chain that never runs. For example,
+  `map.computeIfAbsent(k, x -> new ArrayList<>()).add(v)` in a constructor or field initialiser counts as a call to every `add` with one parameter, so a
+  data-structure exercise whose own `add` creates that class reports recursion. The name rules
+  below often keep `excludeMethods` from naming such a method, so check that exercise with a
+  functional test instead.
 - `startingWithMethod` and `excludeMethods` reject a name with a parameter of a primitive type such
   as `int`, and a name with more than one parameter. Neither of them can therefore name
   `fib(int)` today. Use them for methods without parameters or with one parameter of a reference
   type.
-- `withinPackage(...)` moves the folder in which the parser looks up the other classes. A call from
-  one class of the package into another can then end the test with an error. Leave it out of a
+- `withinPackage(...)` narrows the files the parser reads. A class outside the package is then known
+  only in its compiled form, so a chain through its methods is not followed. Leave it out of a
   recursion check and let `assertThatProjectSources()` read the whole source folder, as the example
   does.
-- A file the parser cannot read behaves differently here than in the other families. Depending on
-  how far the parser gets, the test ends with an error, or the file drops out of the call graph
-  without a word, and `hasNoRecursion()` then passes without having seen it.
+- Two local classes of the same name, declared in different methods of one class, count as one
+  class, so their calls can form a chain that never runs.
+- A file the parser cannot read fails `hasRecursion()` and `hasNoRecursion()` alike, as
+  [the overview](./what-is-an-ast-check.md#notes) explains. Two files that declare the same class
+  fail them too.
 - The failure message names each method in the chain with its position. The file name it shows is
   the source folder followed by the class name, without the package folders in between.

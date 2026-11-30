@@ -1,0 +1,261 @@
+package de.tum.cit.ase.ares.api.ast.asserting;
+
+import static de.tum.cit.ase.ares.api.localization.Messages.localized;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.IOException;
+import java.nio.file.Path;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.github.javaparser.ParserConfiguration.LanguageLevel;
+
+import de.tum.cit.ase.ares.api.ast.AstSourceFiles;
+
+/**
+ * Checks that the recursion check sees recursion through method references,
+ * constructors, records, field initialisers and the implicit super() call, and
+ * that common honest code with such constructs still passes without an error.
+ */
+class CallGraphCoverageTest {
+
+	/**
+	 * The language level of every check here.
+	 */
+	private static final LanguageLevel LEVEL = LanguageLevel.JAVA_17;
+
+	/**
+	 * A fresh folder for the files of one test.
+	 */
+	@TempDir
+	Path directory;
+
+	/**
+	 * Writes a file of package {@code p}.
+	 *
+	 * @param name   the file name without folder
+	 * @param source the source after the package line
+	 * @throws IOException if the file cannot be written
+	 */
+	private void write(String name, String source) throws IOException {
+		AstSourceFiles.write(directory, "p/" + name, "package p;\nimport java.util.*;\nimport java.util.function.*;\n"
+				+ "import java.util.stream.*;\n" + source);
+	}
+
+	/**
+	 * Asserts that the folder has unwanted recursion and that the message names the
+	 * given method or constructor.
+	 *
+	 * @param named a part of the message
+	 */
+	private void assertRecursion(String named) {
+		assertThatThrownBy(
+				() -> UnwantedRecursionAssert.assertThatSourcesIn(directory).withLanguageLevel(LEVEL).hasNoRecursion())
+						.isInstanceOf(AssertionError.class).hasMessageContaining(localized("ast.method.has_no"))
+						.hasMessageContaining(named);
+	}
+
+	/**
+	 * Asserts that the folder passes the check for unwanted recursion.
+	 */
+	private void assertNoRecursion() {
+		assertThatCode(
+				() -> UnwantedRecursionAssert.assertThatSourcesIn(directory).withLanguageLevel(LEVEL).hasNoRecursion())
+						.doesNotThrowAnyException();
+	}
+
+	/**
+	 * A method that calls itself through a reference to itself is recursive.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void seesRecursionThroughAMethodReference() throws IOException {
+		write("A.java", "class A {\n  int fact(int n) {\n    IntUnaryOperator f = this::fact;\n"
+				+ "    return n <= 1 ? 1 : n * f.applyAsInt(n - 1);\n  }\n}\n");
+
+		assertRecursion("p.A.fact(int)");
+	}
+
+	/**
+	 * A reference to another method is no recursion.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void acceptsAReferenceToAnotherMethod() throws IOException {
+		write("A.java", "class A {\n  int twice(int n) { return 2 * n; }\n"
+				+ "  List<Integer> all(List<Integer> l) { return l.stream().map(this::twice).collect(Collectors.toList()); }\n}\n");
+
+		assertNoRecursion();
+	}
+
+	/**
+	 * A constructor that creates an object of its own class is recursive, and the
+	 * message names the constructor.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void seesRecursionThroughAConstructor() throws IOException {
+		write("Node.java", "class Node {\n  Node next;\n  Node(int n) { if (n > 0) { next = new Node(n - 1); } }\n}\n");
+
+		assertRecursion("p.Node.Node(int)");
+	}
+
+	/**
+	 * A field initialiser that builds another object of its class is recursive,
+	 * since every constructor runs it.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void seesRecursionThroughAFieldInitialiser() throws IOException {
+		write("Chain.java",
+				"class Chain {\n  Chain next = make();\n  static Chain make() { return new Chain(); }\n}\n");
+
+		assertRecursion("p.Chain.make()");
+	}
+
+	/**
+	 * An empty subclass whose implicit super() call reaches a constructor that
+	 * creates the subclass is recursive.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void seesRecursionThroughTheImplicitSuperCall() throws IOException {
+		write("W.java", "class W {\n  W() { new Sub(); }\n}\n");
+		write("Sub.java", "class Sub extends W {\n}\n");
+
+		assertRecursion("p.W.W()");
+	}
+
+	/**
+	 * Compact record constructors that create each other across files are
+	 * recursive.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void seesRecursionThroughCompactRecordConstructors() throws IOException {
+		write("R.java", "record R(int a) {\n  R { if (a > 0) { new S(a - 1); } }\n}\n");
+		write("S.java", "record S(int b) {\n  S { new R(b); }\n}\n");
+
+		assertRecursion("p.R.R(int)");
+	}
+
+	/**
+	 * A constructor call the parser finds ambiguous, because of overloads taking
+	 * lambdas, still counts: it links to every constructor that takes its
+	 * arguments.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void seesRecursionThroughAnAmbiguousConstructorCall() throws IOException {
+		write("Node.java",
+				"class Node {\n  Node(int d, IntUnaryOperator f) { if (d > 0) { new Node(d - 1, x -> x); } }\n"
+						+ "  Node(int d, Supplier<Node> s) { }\n}\n");
+
+		assertRecursion("p.Node.Node(int, java.util.function.IntUnaryOperator)");
+	}
+
+	/**
+	 * Common honest code with constructor references, array constructor references,
+	 * records, enums, builders, lambdas in field initialisers and ambiguous
+	 * overloads passes without an error.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void acceptsHonestIdioms() throws IOException {
+		write("Person.java", "record Person(String name) {\n"
+				+ "  Person(String first, String last) { this(first + \" \" + last); }\n}\n");
+		write("Temperature.java", "record Temperature(double celsius) {\n"
+				+ "  Temperature(String text) { this(Double.parseDouble(text)); }\n}\n");
+		write("Colour.java",
+				"enum Colour {\n  RED, GREEN;\n  Colour other() { return this == RED ? GREEN : RED; }\n}\n");
+		write("Idioms.java", "class Idioms {\n"
+				+ "  private final PriorityQueue<int[]> queue = new PriorityQueue<>((x, y) -> Integer.compare(x[0], y[0]));\n"
+				+ "  private final Comparator<Person> order = Comparator.comparing(Person::name).thenComparing(Person::name);\n"
+				+ "  private final Map<String, List<Integer>> map = new HashMap<>();\n"
+				+ "  Idioms() { map.computeIfAbsent(\"k\", x -> new ArrayList<>()).add(1); }\n"
+				+ "  String[] names(List<String> l) { return l.toArray(String[]::new); }\n"
+				+ "  List<Person> people(List<String> l) { return l.stream().map(Person::new).collect(Collectors.toList()); }\n"
+				+ "  String fallback(Optional<String> o) { return o.orElseGet(String::new); }\n"
+				+ "  static Builder builder() { return new Builder(); }\n"
+				+ "  static final class Builder {\n    private String name;\n"
+				+ "    Builder name(String n) { this.name = n; return this; }\n"
+				+ "    Person build() { return new Person(name); }\n  }\n}\n");
+		write("Box.java", "class Box {\n  Box(int d, IntUnaryOperator f) { }\n  Box(int d, IntSupplier s) { }\n"
+				+ "  static Box make() { return new Box(1, () -> 1); }\n}\n");
+
+		assertThatCode(() -> UnwantedRecursionAssert.assertThatSourcesIn(directory).withLanguageLevel(LEVEL)
+				.withinPackage("p").hasNoRecursion()).doesNotThrowAnyException();
+	}
+
+	/**
+	 * A call the parser finds ambiguous on this falls back to the methods of the
+	 * class and its superclasses, so an inherited method still counts.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void seesRecursionThroughAnAmbiguousCallToAnInheritedMethod() throws IOException {
+		write("Base.java", "class Base {\n  void h(Function<String, String> f) { new Sub(); }\n"
+				+ "  void h(Supplier<String> s) { }\n}\n");
+		write("Sub.java", "class Sub extends Base {\n  Sub() { this.h(String::valueOf); }\n}\n");
+
+		assertRecursion("p.Sub.Sub()");
+	}
+
+	/**
+	 * An ambiguous call without a receiver falls back to the methods of its own
+	 * class, not to a method of the same name in an unrelated class.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void keepsAnAmbiguousCallWithoutReceiverInsideItsClass() throws IOException {
+		write("A.java", "class A {\n  A() { h(String::valueOf); }\n  void h(Function<String, String> f) { }\n"
+				+ "  void h(Supplier<String> s) { }\n}\n");
+		write("B.java", "class B {\n  void h(Function<String, String> f) { new A(); }\n}\n");
+
+		assertNoRecursion();
+	}
+
+	/**
+	 * An instance initialiser block and an explicit super(...) call count for the
+	 * constructors that run them.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void seesRecursionThroughInitialiserBlocksAndSuperCalls() throws IOException {
+		write("Block.java", "class Block {\n  { make(); }\n  static Block make() { return new Block(); }\n}\n");
+		assertRecursion("p.Block.make()");
+
+		write("Block.java", "class Block {\n}\n");
+		write("Parent.java", "class Parent {\n  Parent(int x) { new Child(); }\n}\n");
+		write("Child.java", "class Child extends Parent {\n  Child() { super(1); }\n}\n");
+		assertRecursion("p.Parent.Parent(int)");
+	}
+
+	/**
+	 * The recursion check looks at calls written in the source, not at calls that
+	 * run: a method that only refers to itself counts as recursive.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void countsAReferenceThatIsNeverCalled() throws IOException {
+		write("A.java", "class A {\n  void f() { Runnable r = this::f; }\n}\n");
+
+		assertThatCode(
+				() -> UnwantedRecursionAssert.assertThatSourcesIn(directory).withLanguageLevel(LEVEL).hasRecursion())
+						.doesNotThrowAnyException();
+	}
+}
