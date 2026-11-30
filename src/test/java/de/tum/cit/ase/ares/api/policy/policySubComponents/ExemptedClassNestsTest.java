@@ -2,6 +2,7 @@ package de.tum.cit.ase.ares.api.policy.policySubComponents;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -13,10 +14,14 @@ import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -492,6 +497,70 @@ class ExemptedClassNestsTest {
 		Files.write(Path.of(internal + ".class"), minimal(Variant.VALID, internal));
 		assertThrows(SecurityException.class, () -> ExemptedClassNests.expandFromTestOutput(List.of(name), out));
 		assertEquals(List.of(name), ExemptedClassNests.expandFromTestOutput(List.of(name), Path.of("/")));
+	}
+
+	/** The utility class refuses to be built. */
+	@Test
+	void refusesToBeInstantiated() throws ReflectiveOperationException {
+		Constructor<ExemptedClassNests> constructor = ExemptedClassNests.class.getDeclaredConstructor();
+		constructor.setAccessible(true);
+		InvocationTargetException thrown = assertThrows(InvocationTargetException.class, constructor::newInstance);
+		SecurityException cause = assertInstanceOf(SecurityException.class, thrown.getCause());
+		assertEquals(Messages.localized("security.general.utility.initialization", "ExemptedClassNests"),
+				cause.getMessage());
+	}
+
+	/**
+	 * A folder in the production output the scan cannot open fails the scan closed,
+	 * with the reason kept as the cause.
+	 */
+	@Test
+	void anUnreadableFolderInTheProductionOutputFailsTheScan(@TempDir Path production) throws Exception {
+		Path locked = Files.createDirectories(production.resolve("example/nest"));
+		try {
+			lock(locked);
+			SecurityException refused = assertThrows(SecurityException.class, () -> ExemptedClassNests
+					.requireNoProductionClassNamedLikeAnExemptedOne(production, "example.nest", List.of(HOST)));
+			assertEquals(Messages.localized("security.policy.exempted.class.output.unreadable", production),
+					refused.getMessage());
+			assertNotNull(refused.getCause());
+		} finally {
+			unlock(locked);
+		}
+	}
+
+	/** A test class file Ares cannot open is refused like a missing one. */
+	@Test
+	void anUnreadableTestClassFileIsRefused(@TempDir Path testOutput) throws Exception {
+		write(testOutput, HOST, classFile(HOST));
+		Path file = testOutput.resolve(HOST.replace('.', '/') + ".class");
+		try {
+			lock(file);
+			SecurityException refused = assertThrows(SecurityException.class,
+					() -> ExemptedClassNests.expandFromTestOutput(List.of(HOST), testOutput));
+			assertTrue(refused.getMessage().contains(HOST), refused.getMessage());
+		} finally {
+			unlock(file);
+		}
+	}
+
+	/**
+	 * Takes every permission from a file or folder, or skips the test where the
+	 * platform or the current user cannot enforce that.
+	 */
+	private static void lock(Path path) throws IOException {
+		Assumptions.assumeTrue(path.getFileSystem().supportedFileAttributeViews().contains("posix"),
+				"POSIX permissions are unavailable");
+		Files.setPosixFilePermissions(path, EnumSet.noneOf(PosixFilePermission.class));
+		Assumptions.assumeFalse(Files.isReadable(path), "The current user can read a locked path");
+	}
+
+	/** Gives the owner back full access, so the temporary folder can be removed. */
+	private static void unlock(Path path) throws IOException {
+		if (path.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+			Files.setPosixFilePermissions(path, EnumSet.of(PosixFilePermission.OWNER_READ,
+					PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE));
+		}
 	}
 
 	/** Reads a compiled fixture's bytes. */
