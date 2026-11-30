@@ -1114,37 +1114,16 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	// </editor-fold>
 
 	/**
-	 * Derives the list of file-system actions that need to be validated for a given
-	 * invocation.
-	 * <p>
-	 * Description: Inspects the intercepted method arguments for
-	 * {@link StandardOpenOption} instances and maps them onto the corresponding
-	 * security actions (read, overwrite, create, delete). Also handles legacy I/O
-	 * classes that use boolean append parameters. When append=false is detected for
-	 * classes like FileWriter or FileOutputStream, the action is changed from
-	 * "create" to "overwrite" since the file will be truncated rather than created
-	 * anew.
-	 * <p>
-	 * <b>Semantic Prioritization:</b> When {@code CREATE_NEW} is combined with
-	 * {@code WRITE}, the method returns only "create" as the action. This reflects
-	 * the user's primary intent: creating a new file. The {@code WRITE} option is
-	 * technically required to write content to the newly created file, but it is an
-	 * implementation detail rather than a separate security-relevant operation.
-	 * Without this prioritization, Ares would generate both "create" and
-	 * "overwrite" actions, requiring the policy to allow both operations even
-	 * though the user only intends to create a file. This design allows policy
-	 * files to express intent clearly: {@code pathsAllowedToBeCreated} grants
-	 * permission to create new files (which implicitly includes initial writes),
-	 * while {@code pathsAllowedToBeOverwritten} controls modifications to existing
-	 * files.
-	 * </p>
+	 * Lists what a file call is checked for: from its open options, map mode,
+	 * {@code RandomAccessFile} mode or append flag, else the pointcut's action. A
+	 * read-pointcut call that opens for reading is always checked for read. Options
+	 * naming no action use the pointcut's action; a create pointcut then checks
+	 * nothing.
 	 *
-	 * @param defaultAction     action associated with the pointcut configuration
-	 *                          (e.g., {@code overwrite})
-	 * @param declaringTypeName the fully qualified class name being invoked
-	 * @param parameters        intercepted method arguments that may contain
-	 *                          {@link StandardOpenOption}s
-	 * @return ordered list of action/allow-non-existing pairs to validate
+	 * @param defaultAction     the pointcut's action
+	 * @param declaringTypeName called class
+	 * @param parameters        call arguments
+	 * @return action and allow-missing-path pairs
 	 */
 	private static List<Map.Entry<String, Boolean>> deriveActionChecks(@Nonnull String defaultAction,
 			@Nonnull String declaringTypeName, @Nullable Object[] parameters) {
@@ -1166,24 +1145,11 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return result;
 		}
 
-		// Check for DELETE_ON_CLOSE first - this takes highest priority.
-		// The user's primary intent is to delete the file when using DELETE_ON_CLOSE,
-		// and WRITE is just required to open the channel before deletion.
 		boolean hasDeleteOnClose = options.contains(StandardOpenOption.DELETE_ON_CLOSE);
 
-		// Semantic prioritization for DELETE_ON_CLOSE:
-		// When DELETE_ON_CLOSE is present, we ALWAYS treat this as a "delete" operation
-		// regardless of other options or the default action from the pointcut.
-		// This is because DELETE_ON_CLOSE expresses clear intent: delete the file when done.
 		if (hasDeleteOnClose) {
 			actions.put("delete", false);
-		}
-		// Semantic prioritization: CREATE_NEW indicates the primary intent is file creation.
-		// When CREATE_NEW is present with WRITE, we treat this as a pure "create" operation.
-		// The WRITE option is technically required to write content to the new file, but it
-		// does not represent a separate "overwrite" intent - the file doesn't exist yet.
-		// This allows policies to grant "create" permission without also requiring "overwrite".
-		else {
+		} else {
 			boolean hasCreateNew = options.contains(StandardOpenOption.CREATE_NEW);
 			boolean hasWrite = options.contains(StandardOpenOption.WRITE)
 					|| options.contains(StandardOpenOption.APPEND)
@@ -1222,6 +1188,10 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			}
 		}
 
+		if ("read".equals(defaultAction) && !options.isEmpty() && opensForReading(options)) {
+			actions.merge("read", false, Boolean::logicalOr);
+		}
+
 		// Semantic rule 1: when both "create" (from CREATE option) and "overwrite" (from WRITE option)
 		// are present, the primary intent is "write to file, creating if not exists" = overwrite.
 		// Merge into a single "overwrite" check with allowNonExisting=true so that non-existing
@@ -1246,10 +1216,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 
 		if (actions.isEmpty()) {
-			// If OpenOptions were found but none matched the expected actions for this pointcut,
-			// this pointcut is not responsible for this call - return empty list to skip validation.
-			// This prevents multiple pointcuts from all trying to validate the same call.
-			if (!options.isEmpty()) {
+			if (!options.isEmpty() && "create".equals(defaultAction)) {
 				return Collections.emptyList();
 			}
 			// Check for RandomAccessFile mode string first
@@ -1279,6 +1246,19 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		List<Map.Entry<String, Boolean>> result = new ArrayList<>(actions.size());
 		actions.forEach((act, allowNonExistingPathsToBeConsidered) -> result.add(Map.entry(act, allowNonExistingPathsToBeConsidered)));
 		return result;
+	}
+
+	/**
+	 * Tells whether the Java runtime opens a file for reading with these options:
+	 * when {@code READ} is given, or when neither {@code WRITE} nor {@code APPEND}
+	 * is.
+	 *
+	 * @param options open options of the call
+	 * @return {@code true} if the opened channel can read the file
+	 */
+	private static boolean opensForReading(@Nonnull Set<StandardOpenOption> options) {
+		return options.contains(StandardOpenOption.READ)
+				|| !(options.contains(StandardOpenOption.WRITE) || options.contains(StandardOpenOption.APPEND));
 	}
 
 	/**
