@@ -276,8 +276,9 @@ final class CallTargets {
 
 	/**
 	 * The constructors of a resolved type, the implicit ones included, that may
-	 * take the arguments. As in Java, a varargs constructor is left out when one
-	 * with a fixed number of parameters surely takes them.
+	 * take the arguments. Where some constructor surely takes them without varargs,
+	 * only the most specific of those count, as Java picks; otherwise every one
+	 * that may.
 	 *
 	 * @param type      the resolved type
 	 * @param arguments the argument types, each empty if unknown, or null for any
@@ -292,27 +293,64 @@ final class CallTargets {
 				.filter(constructor -> SourceMethods.takes(constructor.getNumberOfParams(),
 						constructor.hasVariadicParameter(), arguments.size()))
 				.filter(constructor -> accepts(constructor, arguments, false)).toList();
-		boolean fixedSurelyFits = candidates.stream()
-				.anyMatch(constructor -> !constructor.hasVariadicParameter() && accepts(constructor, arguments, true));
-		return candidates.stream().filter(constructor -> !fixedSurelyFits || !constructor.hasVariadicParameter())
-				.map(ResolvedConstructorDeclaration::getQualifiedSignature).toList();
+		List<ResolvedConstructorDeclaration> sure = candidates.stream()
+				.filter(constructor -> accepts(constructor, arguments, true)).toList();
+		List<ResolvedConstructorDeclaration> picked = sure.isEmpty() ? candidates : mostSpecific(sure);
+		return picked.stream().map(ResolvedConstructorDeclaration::getQualifiedSignature).toList();
 	}
 
 	/**
-	 * Whether a constructor's fixed parameters accept the arguments. Leniently, an
-	 * unknown type, a primitive type or a failed check counts as a fit; strictly,
-	 * only a known reference type the parameter takes, or the same primitive type.
+	 * The constructors no other one of the list is more specific than, as Java's
+	 * choice among constructors that all take the arguments.
+	 *
+	 * @param constructors constructors with the same number of parameters
+	 * @return the most specific ones
+	 */
+	private static List<ResolvedConstructorDeclaration> mostSpecific(
+			List<ResolvedConstructorDeclaration> constructors) {
+		return constructors.stream().filter(constructor -> constructors.stream().noneMatch(
+				other -> other != constructor && moreSpecific(other, constructor) && !moreSpecific(constructor, other)))
+				.toList();
+	}
+
+	/**
+	 * Whether every parameter of one constructor surely fits the parameter of the
+	 * other at the same place, so that Java prefers the first.
+	 *
+	 * @param first  the constructor that may be more specific
+	 * @param second the other constructor
+	 * @return true if the first is at least as specific
+	 */
+	private static boolean moreSpecific(ResolvedConstructorDeclaration first, ResolvedConstructorDeclaration second) {
+		return first.getNumberOfParams() == second.getNumberOfParams()
+				&& IntStream.range(0, first.getNumberOfParams()).allMatch(index -> {
+					try {
+						return fits(second.getParam(index).getType(), first.getParam(index).getType(), true);
+					} catch (RuntimeException e) {
+						return false;
+					}
+				});
+	}
+
+	/**
+	 * Whether a constructor accepts the arguments. Strictly, it must take them
+	 * without varargs, as Java tries first: each known argument type must surely
+	 * fit its parameter, a varargs parameter counting as an array. Leniently, an
+	 * unknown type, a primitive type or a failed check counts as a fit.
 	 *
 	 * @param constructor the constructor
 	 * @param arguments   the argument types, each empty if unknown
-	 * @param strict      whether every argument must surely fit
+	 * @param strict      whether every argument must surely fit without varargs
 	 * @return whether the arguments fit
 	 */
 	private static boolean accepts(ResolvedConstructorDeclaration constructor, List<Optional<ResolvedType>> arguments,
 			boolean strict) {
-		int fixed = constructor.hasVariadicParameter() ? constructor.getNumberOfParams() - 1
-				: constructor.getNumberOfParams();
-		return IntStream.range(0, Math.min(fixed, arguments.size())).allMatch(index -> {
+		if (strict && arguments.size() != constructor.getNumberOfParams()) {
+			return false;
+		}
+		int checked = strict || !constructor.hasVariadicParameter() ? constructor.getNumberOfParams()
+				: constructor.getNumberOfParams() - 1;
+		return IntStream.range(0, Math.min(checked, arguments.size())).allMatch(index -> {
 			try {
 				return arguments.get(index)
 						.map(argument -> fits(constructor.getParam(index).getType(), argument, strict)).orElse(!strict);
@@ -365,8 +403,11 @@ final class CallTargets {
 	 */
 	private static List<Optional<ResolvedType>> argumentTypesOf(MethodReferenceExpr reference) {
 		try {
-			return FunctionalInterfaceLogic.getFunctionalMethod(reference.calculateResolvedType())
-					.map(method -> method.getParamTypes().stream().map(CallTargets::withoutWildcard).toList())
+			ResolvedType target = reference.calculateResolvedType();
+			return FunctionalInterfaceLogic.getFunctionalMethod(target)
+					.map(method -> method.getParamTypes().stream().map(
+							type -> withoutWildcard(target.asReferenceType().useThisTypeParametersOnTheGivenType(type)))
+							.toList())
 					.orElse(null);
 		} catch (RuntimeException e) {
 			return null;
@@ -375,12 +416,16 @@ final class CallTargets {
 
 	/**
 	 * A parameter type of a functional interface with a wildcard replaced by its
-	 * bound, or empty for an unbounded wildcard, whose type is unknown.
+	 * bound, or empty for an unbounded wildcard or a type variable left open, whose
+	 * type is unknown.
 	 *
 	 * @param type the parameter type
 	 * @return the type to match arguments against, or empty
 	 */
 	private static Optional<ResolvedType> withoutWildcard(ResolvedType type) {
+		if (type.isTypeVariable()) {
+			return Optional.empty();
+		}
 		if (!type.isWildcard()) {
 			return Optional.of(type);
 		}

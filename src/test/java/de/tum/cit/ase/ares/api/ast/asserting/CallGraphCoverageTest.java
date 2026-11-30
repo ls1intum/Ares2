@@ -263,6 +263,22 @@ class CallGraphCoverageTest {
 	}
 
 	/**
+	 * Among constructors that all take the arguments, only the most specific one
+	 * counts, and a varargs constructor taking an array counts as a fixed one.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void picksTheMostSpecificConstructor() throws IOException {
+		write("C.java", "class C {\n  C(String s) { }\n  C(Object o) { Function<String, C> f = C::new; }\n}\n");
+		assertNoRecursion();
+
+		write("C.java", "class C {\n  C(Object o) { }\n"
+				+ "  C(String... xs) { Function<String[], C> f = C::new; f.apply(xs); }\n}\n");
+		assertRecursion("p.C.C(java.lang.String...)");
+	}
+
+	/**
 	 * The recursion check looks at calls written in the source, not at calls that
 	 * run: a method that only refers to itself counts as recursive.
 	 *
