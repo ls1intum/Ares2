@@ -245,6 +245,24 @@ class CallGraphCoverageTest {
 	}
 
 	/**
+	 * A constructor reference and an implicit super() call reach only the
+	 * constructor Java picks: the one the interface's method fits, and a fixed one
+	 * before a varargs one.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void picksTheConstructorJavaPicks() throws IOException {
+		write("Box.java", "class Box {\n  Box() { }\n  Box(int n) { Supplier<Box> f = Box::new; }\n}\n");
+		write("P.java", "class P {\n  P() { }\n  P(String... xs) { new C(); }\n}\n");
+		write("C.java", "class C extends P {\n}\n");
+		assertNoRecursion();
+
+		write("Box.java", "class Box {\n  Box() { }\n  Box(int n) { Function<Integer, Box> f = Box::new; }\n}\n");
+		assertRecursion("p.Box.Box(int)");
+	}
+
+	/**
 	 * The recursion check looks at calls written in the source, not at calls that
 	 * run: a method that only refers to itself counts as recursive.
 	 *

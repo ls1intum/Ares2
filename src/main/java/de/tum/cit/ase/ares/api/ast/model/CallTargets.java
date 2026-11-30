@@ -25,7 +25,9 @@ import com.github.javaparser.ast.stmt.ExplicitConstructorInvocationStmt;
 import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.resolution.declarations.ResolvedConstructorDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
+import com.github.javaparser.resolution.logic.FunctionalInterfaceLogic;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
+import com.github.javaparser.resolution.types.ResolvedType;
 
 /**
  * Names the methods and constructors a call, a method reference or an object
@@ -108,7 +110,7 @@ final class CallTargets {
 		if (CONSTRUCTOR_REFERENCE.equals(reference.getIdentifier())) {
 			Expression scope = reference.getScope();
 			return scope instanceof TypeExpr typeExpr && !typeExpr.getType().isArrayType()
-					? constructorsOf(typeExpr.getType(), null)
+					? constructorsOf(typeExpr.getType(), argumentTypesOf(reference))
 					: List.of();
 		}
 		try {
@@ -149,7 +151,7 @@ final class CallTargets {
 		try {
 			return List.of(creation.resolve().getQualifiedSignature());
 		} catch (RuntimeException e) {
-			return constructorsOf(creation.getType(), creation.getArguments());
+			return constructorsOf(creation.getType(), argumentTypes(creation.getArguments()));
 		}
 	}
 
@@ -170,7 +172,8 @@ final class CallTargets {
 			if (invocation.isThis()) {
 				String self = caller.map(CallTargets::signatureOf).orElse("");
 				return type.filter(TypeDeclaration.class::isInstance)
-						.map(found -> constructorsOf((TypeDeclaration<?>) found, invocation.getArguments()))
+						.map(found -> constructorsOf((TypeDeclaration<?>) found,
+								argumentTypes(invocation.getArguments())))
 						.orElse(List.of()).stream().filter(target -> !target.equals(self)).toList();
 			}
 			return type.filter(ClassOrInterfaceDeclaration.class::isInstance)
@@ -213,7 +216,8 @@ final class CallTargets {
 		try {
 			ResolvedReferenceTypeDeclaration superclass = type.getExtendedTypes().get(0).resolve().asReferenceType()
 					.getTypeDeclaration().orElseThrow();
-			return superclass.toAst().isPresent() ? constructorsAccepting(superclass, arguments) : List.of();
+			return superclass.toAst().isPresent() ? constructorsAccepting(superclass, argumentTypes(arguments))
+					: List.of();
 		} catch (RuntimeException e) {
 			LOG.debug("No superclass constructor found for {}", type.getNameAsString(), e); //$NON-NLS-1$
 			return List.of();
@@ -228,20 +232,21 @@ final class CallTargets {
 	 */
 	Optional<String> implicitConstructor(TypeDeclaration<?> type) {
 		try {
-			return constructorsAccepting(type.resolve(), new NodeList<>()).stream().findFirst();
+			return constructorsAccepting(type.resolve(), List.of()).stream().findFirst();
 		} catch (RuntimeException e) {
 			return type.getFullyQualifiedName().map(name -> name + "." + type.getNameAsString() + "()"); //$NON-NLS-1$ //$NON-NLS-2$
 		}
 	}
 
 	/**
-	 * The constructors of a written type that may take the given arguments.
+	 * The constructors of a written type that may take arguments of the given
+	 * types.
 	 *
 	 * @param type      the type, as written at the call site
-	 * @param arguments the arguments, or null for any arguments
+	 * @param arguments the argument types, each empty if unknown, or null for any
 	 * @return the qualified signatures, empty if the type cannot be found
 	 */
-	private static List<String> constructorsOf(Type type, NodeList<Expression> arguments) {
+	private static List<String> constructorsOf(Type type, List<Optional<ResolvedType>> arguments) {
 		try {
 			return constructorsAccepting(
 					type.asClassOrInterfaceType().resolve().asReferenceType().getTypeDeclaration().orElseThrow(),
@@ -253,13 +258,14 @@ final class CallTargets {
 	}
 
 	/**
-	 * The constructors of a declared type that may take the given arguments.
+	 * The constructors of a declared type that may take arguments of the given
+	 * types.
 	 *
 	 * @param type      the declared type
-	 * @param arguments the arguments
+	 * @param arguments the argument types, each empty if unknown
 	 * @return the qualified signatures, empty if the type cannot be resolved
 	 */
-	private static List<String> constructorsOf(TypeDeclaration<?> type, NodeList<Expression> arguments) {
+	private static List<String> constructorsOf(TypeDeclaration<?> type, List<Optional<ResolvedType>> arguments) {
 		try {
 			return constructorsAccepting(type.resolve(), arguments);
 		} catch (RuntimeException e) {
@@ -269,43 +275,116 @@ final class CallTargets {
 	}
 
 	/**
-	 * The constructors of a resolved type, the implicit ones included, that take
-	 * the number of arguments and whose parameters accept every argument whose type
-	 * the parser can work out.
+	 * The constructors of a resolved type, the implicit ones included, that may
+	 * take the arguments. As in Java, a varargs constructor is left out when one
+	 * with a fixed number of parameters surely takes them.
 	 *
 	 * @param type      the resolved type
-	 * @param arguments the arguments, or null for any arguments
+	 * @param arguments the argument types, each empty if unknown, or null for any
 	 * @return the qualified signatures
 	 */
 	private static List<String> constructorsAccepting(ResolvedReferenceTypeDeclaration type,
-			NodeList<Expression> arguments) {
-		int count = arguments == null ? -1 : arguments.size();
-		return type.getConstructors().stream()
+			List<Optional<ResolvedType>> arguments) {
+		if (arguments == null) {
+			return type.getConstructors().stream().map(ResolvedConstructorDeclaration::getQualifiedSignature).toList();
+		}
+		List<ResolvedConstructorDeclaration> candidates = type.getConstructors().stream()
 				.filter(constructor -> SourceMethods.takes(constructor.getNumberOfParams(),
-						constructor.hasVariadicParameter(), count))
-				.filter(constructor -> arguments == null || accepts(constructor, arguments))
+						constructor.hasVariadicParameter(), arguments.size()))
+				.filter(constructor -> accepts(constructor, arguments, false)).toList();
+		boolean fixedSurelyFits = candidates.stream()
+				.anyMatch(constructor -> !constructor.hasVariadicParameter() && accepts(constructor, arguments, true));
+		return candidates.stream().filter(constructor -> !fixedSurelyFits || !constructor.hasVariadicParameter())
 				.map(ResolvedConstructorDeclaration::getQualifiedSignature).toList();
 	}
 
 	/**
-	 * Whether a constructor's fixed parameters accept the arguments whose types the
-	 * parser can work out; an argument of unknown type is accepted.
+	 * Whether a constructor's fixed parameters accept the arguments. Leniently, an
+	 * unknown type, a primitive type or a failed check counts as a fit; strictly,
+	 * only a known reference type the parameter takes, or the same primitive type.
 	 *
 	 * @param constructor the constructor
-	 * @param arguments   the arguments
-	 * @return false only if some argument certainly does not fit
+	 * @param arguments   the argument types, each empty if unknown
+	 * @param strict      whether every argument must surely fit
+	 * @return whether the arguments fit
 	 */
-	private static boolean accepts(ResolvedConstructorDeclaration constructor, NodeList<Expression> arguments) {
+	private static boolean accepts(ResolvedConstructorDeclaration constructor, List<Optional<ResolvedType>> arguments,
+			boolean strict) {
 		int fixed = constructor.hasVariadicParameter() ? constructor.getNumberOfParams() - 1
 				: constructor.getNumberOfParams();
 		return IntStream.range(0, Math.min(fixed, arguments.size())).allMatch(index -> {
 			try {
-				return constructor.getParam(index).getType()
-						.isAssignableBy(arguments.get(index).calculateResolvedType());
+				return arguments.get(index)
+						.map(argument -> fits(constructor.getParam(index).getType(), argument, strict)).orElse(!strict);
 			} catch (RuntimeException e) {
-				return true;
+				return !strict;
 			}
 		});
+	}
+
+	/**
+	 * Whether an argument type fits a parameter type. The parser does not box or
+	 * unbox, so where a primitive type is involved only the same primitive type
+	 * surely fits, and anything else fits only leniently.
+	 *
+	 * @param parameter the parameter type
+	 * @param argument  the argument type
+	 * @param strict    whether the fit must be sure
+	 * @return whether the argument fits
+	 */
+	private static boolean fits(ResolvedType parameter, ResolvedType argument, boolean strict) {
+		if (parameter.isPrimitive() || argument.isPrimitive()) {
+			return !strict || parameter.describe().equals(argument.describe());
+		}
+		return parameter.isAssignableBy(argument);
+	}
+
+	/**
+	 * The types of the arguments of a call, each empty where the parser cannot work
+	 * it out.
+	 *
+	 * @param arguments the arguments
+	 * @return their types
+	 */
+	private static List<Optional<ResolvedType>> argumentTypes(NodeList<Expression> arguments) {
+		return arguments.stream().map(argument -> {
+			try {
+				return Optional.of(argument.calculateResolvedType());
+			} catch (RuntimeException e) {
+				return Optional.<ResolvedType>empty();
+			}
+		}).toList();
+	}
+
+	/**
+	 * The parameter types of the method of the interface a constructor reference is
+	 * turned into, such as none for a {@code Supplier}, or null if unknown.
+	 *
+	 * @param reference the constructor reference
+	 * @return the argument types the constructor is called with, or null for any
+	 */
+	private static List<Optional<ResolvedType>> argumentTypesOf(MethodReferenceExpr reference) {
+		try {
+			return FunctionalInterfaceLogic.getFunctionalMethod(reference.calculateResolvedType())
+					.map(method -> method.getParamTypes().stream().map(CallTargets::withoutWildcard).toList())
+					.orElse(null);
+		} catch (RuntimeException e) {
+			return null;
+		}
+	}
+
+	/**
+	 * A parameter type of a functional interface with a wildcard replaced by its
+	 * bound, or empty for an unbounded wildcard, whose type is unknown.
+	 *
+	 * @param type the parameter type
+	 * @return the type to match arguments against, or empty
+	 */
+	private static Optional<ResolvedType> withoutWildcard(ResolvedType type) {
+		if (!type.isWildcard()) {
+			return Optional.of(type);
+		}
+		return type.asWildcard().isBounded() ? Optional.of(type.asWildcard().getBoundedType()) : Optional.empty();
 	}
 
 	/**
