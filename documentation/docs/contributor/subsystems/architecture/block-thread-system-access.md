@@ -476,15 +476,14 @@ At runtime, Ares imports the classes via `ArchitectureMode.getJavaClasses(classP
 
 ```java
 JavaClasses javaClasses = new ClassFileImporter()
-    .withImportOption(location ->
-        !location.toString().replace("\\", "/").contains("/de/tum/cit/ase/ares/api/"))
-    .importPath(classPath);
+    .importPath(classPath)
+    .that(JavaClass.Predicates.resideOutsideOfPackage("de.tum.cit.ase.ares.api.."));
 ```
 
 **What happens:**
 1. `ClassFileImporter` scans the given path for `.class` files
 2. Loads class metadata (methods, fields, dependencies)
-3. Excludes Ares' own framework classes (`/de/tum/cit/ase/ares/api/`), so the rules never flag Ares' trusted advice code
+3. Leaves out Ares' own framework classes, judged by the package written in each class (`de.tum.cit.ase.ares.api` and below), never by the file path, so Ares' trusted advice code is not among the classes the rules check
 4. Creates a `JavaClasses` object containing all analysed classes
 
 Note: the **generated-template** variant (see [6.1](#61-writing-architecture-test-cases)) differs slightly. It uses `ImportOption.Predefined.DO_NOT_INCLUDE_TESTS` and imports by package (`importPackages(...)`) instead of by path.
