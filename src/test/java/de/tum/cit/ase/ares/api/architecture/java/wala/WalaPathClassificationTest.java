@@ -292,6 +292,29 @@ class WalaPathClassificationTest {
 				.isFalse();
 	}
 
+	/**
+	 * An ordinary student frame is not infrastructure of any kind.
+	 */
+	@Test
+	void answersNoForAnOrdinaryStudentFrame() {
+		assertThat(WalaPathClassification.isUnreservedInfrastructureFrame(applicationNode("Lorg/example/Student;")))
+				.isFalse();
+	}
+
+	/**
+	 * Asked on its own, the check calls a path no harmless detour when a frame
+	 * between the given student frame and the forbidden method is student code. The
+	 * WALA rule never asks this, since it passes the nearest student frame.
+	 */
+	@Test
+	void keepsAPathWithStudentCodeInTheMiddle() {
+		CGNode student = applicationNode("Lorg/example/Student;");
+		CGNode middle = applicationNode("Lorg/example/Middle;");
+		CGNode sink = primordialNode("Ljava/lang/Class;");
+
+		assertThat(WalaPathClassification.isFalsePositiveTransitivePath(List.of(student, middle, sink), 0)).isFalse();
+	}
+
 	/** A node without a class loader identity is refused. */
 	@Test
 	void refusesANodeItCannotClassify() {
