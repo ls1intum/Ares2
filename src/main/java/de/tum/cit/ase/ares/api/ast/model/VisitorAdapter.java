@@ -217,7 +217,7 @@ public class VisitorAdapter extends VoidVisitorAdapter<Void> {
 	 */
 	private List<String> implicitSuperTargets(Node type) {
 		return type instanceof ClassOrInterfaceDeclaration declaration
-				? callTargets.superConstructors(declaration, new NodeList<>())
+				? callTargets.superConstructors(declaration, new NodeList<>(), declaration)
 				: List.of();
 	}
 

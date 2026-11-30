@@ -279,6 +279,36 @@ class CallGraphCoverageTest {
 	}
 
 	/**
+	 * Java's choice holds for primitive widening and for varargs too: an int goes
+	 * to the long constructor before the double one, and no arguments go to the
+	 * String varargs constructor before the Object one.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void picksTheMostSpecificConstructorForWideningAndVarargs() throws IOException {
+		write("C.java", "class C {\n  C(long n) { }\n  C(double n) { IntFunction<C> f = C::new; }\n}\n");
+		write("P.java", "class P {\n  P(Object... xs) { new Q(); }\n  P(String... xs) { }\n}\n");
+		write("Q.java", "class Q extends P {\n}\n");
+
+		assertNoRecursion();
+	}
+
+	/**
+	 * A private constructor the call site cannot reach does not hide the one Java
+	 * then calls, even if the private one would be more specific.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void ignoresConstructorsTheCallSiteCannotReach() throws IOException {
+		write("C.java", "class C {\n  private C(String s) { }\n  C(Object o) { new Maker(); }\n}\n");
+		write("Maker.java", "class Maker {\n  Maker() { Function<String, C> f = C::new; f.apply(\"x\"); }\n}\n");
+
+		assertRecursion("p.C.C(java.lang.Object)");
+	}
+
+	/**
 	 * The recursion check looks at calls written in the source, not at calls that
 	 * run: a method that only refers to itself counts as recursive.
 	 *

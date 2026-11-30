@@ -2,6 +2,7 @@ package de.tum.cit.ase.ares.api.ast.model;
 
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -11,6 +12,8 @@ import org.apiguardian.api.API;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.javaparser.ast.AccessSpecifier;
+import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
@@ -46,6 +49,14 @@ final class CallTargets {
 	 * The name a method reference to a constructor uses.
 	 */
 	private static final String CONSTRUCTOR_REFERENCE = "new";
+
+	/**
+	 * For each primitive type, the primitive types it widens to without a cast.
+	 */
+	private static final Map<String, Set<String>> WIDENINGS = Map.of("byte", //$NON-NLS-1$
+			Set.of("short", "int", "long", "float", "double"), "short", Set.of("int", "long", "float", "double"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$
+			"char", Set.of("int", "long", "float", "double"), "int", Set.of("long", "float", "double"), "long", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$
+			Set.of("float", "double"), "float", Set.of("double")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 
 	/**
 	 * The methods of the checked files, for the fallback by name.
@@ -110,7 +121,7 @@ final class CallTargets {
 		if (CONSTRUCTOR_REFERENCE.equals(reference.getIdentifier())) {
 			Expression scope = reference.getScope();
 			return scope instanceof TypeExpr typeExpr && !typeExpr.getType().isArrayType()
-					? constructorsOf(typeExpr.getType(), argumentTypesOf(reference))
+					? constructorsOf(typeExpr.getType(), argumentTypesOf(reference), new Site(reference, false))
 					: List.of();
 		}
 		try {
@@ -151,7 +162,8 @@ final class CallTargets {
 		try {
 			return List.of(creation.resolve().getQualifiedSignature());
 		} catch (RuntimeException e) {
-			return constructorsOf(creation.getType(), argumentTypes(creation.getArguments()));
+			return constructorsOf(creation.getType(), argumentTypes(creation.getArguments()),
+					new Site(creation, creation.getAnonymousClassBody().isPresent()));
 		}
 	}
 
@@ -173,12 +185,12 @@ final class CallTargets {
 				String self = caller.map(CallTargets::signatureOf).orElse("");
 				return type.filter(TypeDeclaration.class::isInstance)
 						.map(found -> constructorsOf((TypeDeclaration<?>) found,
-								argumentTypes(invocation.getArguments())))
+								argumentTypes(invocation.getArguments()), new Site(invocation, false)))
 						.orElse(List.of()).stream().filter(target -> !target.equals(self)).toList();
 			}
 			return type.filter(ClassOrInterfaceDeclaration.class::isInstance)
 					.map(ClassOrInterfaceDeclaration.class::cast)
-					.map(found -> superConstructors(found, invocation.getArguments())).orElse(List.of());
+					.map(found -> superConstructors(found, invocation.getArguments(), invocation)).orElse(List.of());
 		}
 	}
 
@@ -207,16 +219,18 @@ final class CallTargets {
 	 *
 	 * @param type      the class
 	 * @param arguments the arguments, an empty list for the implicit super() call
+	 * @param callSite  where the call is written, or the class for the implicit one
 	 * @return the qualified signatures
 	 */
-	List<String> superConstructors(ClassOrInterfaceDeclaration type, NodeList<Expression> arguments) {
+	List<String> superConstructors(ClassOrInterfaceDeclaration type, NodeList<Expression> arguments, Node callSite) {
 		if (type.isInterface() || type.getExtendedTypes().isEmpty()) {
 			return List.of();
 		}
 		try {
 			ResolvedReferenceTypeDeclaration superclass = type.getExtendedTypes().get(0).resolve().asReferenceType()
 					.getTypeDeclaration().orElseThrow();
-			return superclass.toAst().isPresent() ? constructorsAccepting(superclass, argumentTypes(arguments))
+			return superclass.toAst().isPresent()
+					? constructorsAccepting(superclass, argumentTypes(arguments), new Site(callSite, true))
 					: List.of();
 		} catch (RuntimeException e) {
 			LOG.debug("No superclass constructor found for {}", type.getNameAsString(), e); //$NON-NLS-1$
@@ -232,7 +246,7 @@ final class CallTargets {
 	 */
 	Optional<String> implicitConstructor(TypeDeclaration<?> type) {
 		try {
-			return constructorsAccepting(type.resolve(), List.of()).stream().findFirst();
+			return constructorsAccepting(type.resolve(), List.of(), null).stream().findFirst();
 		} catch (RuntimeException e) {
 			return type.getFullyQualifiedName().map(name -> name + "." + type.getNameAsString() + "()"); //$NON-NLS-1$ //$NON-NLS-2$
 		}
@@ -244,13 +258,14 @@ final class CallTargets {
 	 *
 	 * @param type      the type, as written at the call site
 	 * @param arguments the argument types, each empty if unknown, or null for any
+	 * @param site      where the call is written
 	 * @return the qualified signatures, empty if the type cannot be found
 	 */
-	private static List<String> constructorsOf(Type type, List<Optional<ResolvedType>> arguments) {
+	private static List<String> constructorsOf(Type type, List<Optional<ResolvedType>> arguments, Site site) {
 		try {
 			return constructorsAccepting(
 					type.asClassOrInterfaceType().resolve().asReferenceType().getTypeDeclaration().orElseThrow(),
-					arguments);
+					arguments, site);
 		} catch (RuntimeException e) {
 			LOG.debug("No constructor found for {}", type, e); //$NON-NLS-1$
 			return List.of();
@@ -263,11 +278,13 @@ final class CallTargets {
 	 *
 	 * @param type      the declared type
 	 * @param arguments the argument types, each empty if unknown
+	 * @param site      where the call is written
 	 * @return the qualified signatures, empty if the type cannot be resolved
 	 */
-	private static List<String> constructorsOf(TypeDeclaration<?> type, List<Optional<ResolvedType>> arguments) {
+	private static List<String> constructorsOf(TypeDeclaration<?> type, List<Optional<ResolvedType>> arguments,
+			Site site) {
 		try {
-			return constructorsAccepting(type.resolve(), arguments);
+			return constructorsAccepting(type.resolve(), arguments, site);
 		} catch (RuntimeException e) {
 			LOG.debug("No constructor found for {}", type.getNameAsString(), e); //$NON-NLS-1$
 			return List.of();
@@ -275,57 +292,86 @@ final class CallTargets {
 	}
 
 	/**
-	 * The constructors of a resolved type, the implicit ones included, that may
-	 * take the arguments. Where some constructor surely takes them without varargs,
-	 * only the most specific of those count, as Java picks; otherwise every one
-	 * that may.
+	 * The constructors of a resolved type, the implicit ones included, that the
+	 * call site may reach and that may take the arguments. Where Java's choice is
+	 * sure, first without and then with varargs, only the most specific ones count;
+	 * otherwise every one that may.
 	 *
 	 * @param type      the resolved type
 	 * @param arguments the argument types, each empty if unknown, or null for any
+	 * @param site      where the call is written, or null to skip the access check
 	 * @return the qualified signatures
 	 */
 	private static List<String> constructorsAccepting(ResolvedReferenceTypeDeclaration type,
-			List<Optional<ResolvedType>> arguments) {
+			List<Optional<ResolvedType>> arguments, Site site) {
+		List<ResolvedConstructorDeclaration> reachable = type.getConstructors().stream()
+				.filter(constructor -> site == null || site.reaches(constructor)).toList();
 		if (arguments == null) {
-			return type.getConstructors().stream().map(ResolvedConstructorDeclaration::getQualifiedSignature).toList();
+			return signatures(reachable);
 		}
-		List<ResolvedConstructorDeclaration> candidates = type.getConstructors().stream()
+		List<ResolvedConstructorDeclaration> candidates = reachable.stream()
 				.filter(constructor -> SourceMethods.takes(constructor.getNumberOfParams(),
 						constructor.hasVariadicParameter(), arguments.size()))
 				.filter(constructor -> accepts(constructor, arguments, false)).toList();
-		List<ResolvedConstructorDeclaration> sure = candidates.stream()
+		List<ResolvedConstructorDeclaration> fixed = candidates.stream()
 				.filter(constructor -> accepts(constructor, arguments, true)).toList();
-		List<ResolvedConstructorDeclaration> picked = sure.isEmpty() ? candidates : mostSpecific(sure);
-		return picked.stream().map(ResolvedConstructorDeclaration::getQualifiedSignature).toList();
+		if (!fixed.isEmpty()) {
+			return signatures(mostSpecific(fixed, arguments.size()));
+		}
+		boolean onlyVarargs = arguments.stream().allMatch(Optional::isPresent)
+				&& candidates.stream().allMatch(ResolvedConstructorDeclaration::hasVariadicParameter);
+		List<ResolvedConstructorDeclaration> expanded = onlyVarargs
+				? candidates.stream().filter(constructor -> acceptsExpanded(constructor, arguments)).toList()
+				: List.of();
+		return signatures(expanded.isEmpty() ? candidates : mostSpecific(expanded, arguments.size()));
+	}
+
+	/**
+	 * The qualified signatures of constructors.
+	 *
+	 * @param constructors the constructors
+	 * @return their qualified signatures
+	 */
+	private static List<String> signatures(List<ResolvedConstructorDeclaration> constructors) {
+		return constructors.stream().map(ResolvedConstructorDeclaration::getQualifiedSignature).toList();
 	}
 
 	/**
 	 * The constructors no other one of the list is more specific than, as Java's
 	 * choice among constructors that all take the arguments.
 	 *
-	 * @param constructors constructors with the same number of parameters
+	 * @param constructors the constructors that take the arguments
+	 * @param arguments    the number of arguments
 	 * @return the most specific ones
 	 */
-	private static List<ResolvedConstructorDeclaration> mostSpecific(
-			List<ResolvedConstructorDeclaration> constructors) {
-		return constructors.stream().filter(constructor -> constructors.stream().noneMatch(
-				other -> other != constructor && moreSpecific(other, constructor) && !moreSpecific(constructor, other)))
+	private static List<ResolvedConstructorDeclaration> mostSpecific(List<ResolvedConstructorDeclaration> constructors,
+			int arguments) {
+		return constructors.stream()
+				.filter(constructor -> constructors.stream().noneMatch(other -> other != constructor
+						&& moreSpecific(other, constructor, arguments) && !moreSpecific(constructor, other, arguments)))
 				.toList();
 	}
 
 	/**
 	 * Whether every parameter of one constructor surely fits the parameter of the
-	 * other at the same place, so that Java prefers the first.
+	 * other at the same place, a varargs parameter standing for as many of its
+	 * elements as needed, so that Java prefers the first.
 	 *
-	 * @param first  the constructor that may be more specific
-	 * @param second the other constructor
+	 * @param first     the constructor that may be more specific
+	 * @param second    the other constructor
+	 * @param arguments the number of arguments
 	 * @return true if the first is at least as specific
 	 */
-	private static boolean moreSpecific(ResolvedConstructorDeclaration first, ResolvedConstructorDeclaration second) {
-		return first.getNumberOfParams() == second.getNumberOfParams()
-				&& IntStream.range(0, first.getNumberOfParams()).allMatch(index -> {
+	private static boolean moreSpecific(ResolvedConstructorDeclaration first, ResolvedConstructorDeclaration second,
+			int arguments) {
+		boolean expanded = first.hasVariadicParameter() && second.hasVariadicParameter()
+				&& (arguments != first.getNumberOfParams() || arguments != second.getNumberOfParams());
+		int places = expanded ? Math.max(Math.max(first.getNumberOfParams(), second.getNumberOfParams()), arguments)
+				: first.getNumberOfParams();
+		return (expanded || first.getNumberOfParams() == second.getNumberOfParams())
+				&& IntStream.range(0, places).allMatch(index -> {
 					try {
-						return fits(second.getParam(index).getType(), first.getParam(index).getType(), true);
+						return fits(parameterAt(second, index, expanded), parameterAt(first, index, expanded), true);
 					} catch (RuntimeException e) {
 						return false;
 					}
@@ -333,10 +379,27 @@ final class CallTargets {
 	}
 
 	/**
+	 * The type of a constructor's parameter at a place; with varargs expanded, a
+	 * place at or after the varargs parameter has the type of its elements.
+	 *
+	 * @param constructor the constructor
+	 * @param index       the place
+	 * @param expanded    whether varargs are expanded
+	 * @return the parameter type
+	 */
+	private static ResolvedType parameterAt(ResolvedConstructorDeclaration constructor, int index, boolean expanded) {
+		int last = constructor.getNumberOfParams() - 1;
+		if (expanded && index >= last) {
+			return constructor.getParam(last).getType().asArrayType().getComponentType();
+		}
+		return constructor.getParam(index).getType();
+	}
+
+	/**
 	 * Whether a constructor accepts the arguments. Strictly, it must take them
 	 * without varargs, as Java tries first: each known argument type must surely
 	 * fit its parameter, a varargs parameter counting as an array. Leniently, an
-	 * unknown type, a primitive type or a failed check counts as a fit.
+	 * unknown type, a boxed type or a failed check counts as a fit.
 	 *
 	 * @param constructor the constructor
 	 * @param arguments   the argument types, each empty if unknown
@@ -361,9 +424,28 @@ final class CallTargets {
 	}
 
 	/**
+	 * Whether a varargs constructor surely takes the known arguments with its
+	 * varargs parameter expanded, each extra argument fitting its element type.
+	 *
+	 * @param constructor the varargs constructor
+	 * @param arguments   the argument types, all known
+	 * @return whether every argument surely fits
+	 */
+	private static boolean acceptsExpanded(ResolvedConstructorDeclaration constructor,
+			List<Optional<ResolvedType>> arguments) {
+		return IntStream.range(0, arguments.size()).allMatch(index -> {
+			try {
+				return fits(parameterAt(constructor, index, true), arguments.get(index).orElseThrow(), true);
+			} catch (RuntimeException e) {
+				return false;
+			}
+		});
+	}
+
+	/**
 	 * Whether an argument type fits a parameter type. The parser does not box or
-	 * unbox, so where a primitive type is involved only the same primitive type
-	 * surely fits, and anything else fits only leniently.
+	 * unbox, so a sure fit with a primitive type needs the same type or a widening
+	 * one, such as int to long; anything else with a primitive fits only leniently.
 	 *
 	 * @param parameter the parameter type
 	 * @param argument  the argument type
@@ -371,10 +453,24 @@ final class CallTargets {
 	 * @return whether the argument fits
 	 */
 	private static boolean fits(ResolvedType parameter, ResolvedType argument, boolean strict) {
+		if (parameter.isPrimitive() && argument.isPrimitive()) {
+			return !strict || widens(argument.describe(), parameter.describe());
+		}
 		if (parameter.isPrimitive() || argument.isPrimitive()) {
-			return !strict || parameter.describe().equals(argument.describe());
+			return !strict;
 		}
 		return parameter.isAssignableBy(argument);
+	}
+
+	/**
+	 * Whether a primitive type is the same as or widens to another without a cast.
+	 *
+	 * @param from the argument's primitive type
+	 * @param to   the parameter's primitive type
+	 * @return true for the same type or a widening primitive conversion
+	 */
+	private static boolean widens(String from, String to) {
+		return from.equals(to) || WIDENINGS.getOrDefault(from, Set.of()).contains(to);
 	}
 
 	/**
@@ -486,6 +582,65 @@ final class CallTargets {
 			type.resolve().getAllAncestors().forEach(ancestor -> names.add(ancestor.getQualifiedName()));
 		} catch (RuntimeException e) {
 			LOG.debug("No supertypes found for {}", type.getNameAsString(), e); //$NON-NLS-1$
+		}
+	}
+
+	/**
+	 * Where a constructor call is written, to tell which constructors it may reach
+	 * under Java's access rules.
+	 *
+	 * @param node     the call site
+	 * @param viaSuper whether it calls a superclass constructor, through super(...)
+	 *                 or an anonymous class, which reaches protected ones too
+	 */
+	private record Site(Node node, boolean viaSuper) {
+
+		/**
+		 * Whether the call site may reach a constructor: a public one always, one
+		 * without modifier from the same package, a protected one from there or through
+		 * a superclass call, a private one only within its own file's class.
+		 *
+		 * @param constructor the constructor
+		 * @return false only if Java surely forbids the call
+		 */
+		boolean reaches(ResolvedConstructorDeclaration constructor) {
+			try {
+				AccessSpecifier access = constructor.accessSpecifier();
+				if (access == AccessSpecifier.PUBLIC) {
+					return true;
+				}
+				String callPackage = node.findCompilationUnit().flatMap(CompilationUnit::getPackageDeclaration)
+						.map(declaration -> declaration.getNameAsString()).orElse("");
+				boolean samePackage = constructor.declaringType().getPackageName().equals(callPackage);
+				if (access == AccessSpecifier.NONE) {
+					return samePackage;
+				}
+				if (access == AccessSpecifier.PROTECTED) {
+					return samePackage || viaSuper;
+				}
+				Optional<String> declaringTop = constructor.declaringType().toAst().flatMap(Site::topLevelName);
+				return declaringTop.isPresent() && declaringTop.equals(topLevelName(node));
+			} catch (RuntimeException e) {
+				return true;
+			}
+		}
+
+		/**
+		 * The full name of the top-level class a node is written in.
+		 *
+		 * @param node the node
+		 * @return the full name, if there is one
+		 */
+		private static Optional<String> topLevelName(Node node) {
+			Optional<Node> current = Optional.of(node);
+			Optional<String> name = Optional.empty();
+			while (current.isPresent()) {
+				if (current.get() instanceof TypeDeclaration<?> type && type.isTopLevelType()) {
+					name = type.getFullyQualifiedName();
+				}
+				current = current.get().getParentNode();
+			}
+			return name;
 		}
 	}
 }
