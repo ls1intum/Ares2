@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -20,7 +21,11 @@ import de.tum.cit.ase.ares.integration.ConventionalGradleReport;
 /**
  * Builds actual emitted exercises with Maven and Gradle and executes Jupiter
  * tests.
+ * <p>
+ * Tagged so that the core integration test jobs in maven.yml run it in the part
+ * this tag selects, on another runner than the untagged classes.
  */
+@Tag("core-shard-2")
 class JceConsumerBuildTest {
 
 	/**
