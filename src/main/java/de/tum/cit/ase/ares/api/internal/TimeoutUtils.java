@@ -170,9 +170,26 @@ public final class TimeoutUtils {
 		return String.join(" ", parts); //$NON-NLS-1$
 	}
 
-	private static class WhitelistedThreadFactory implements ThreadFactory {
+	/**
+	 * Creates the thread a test with a strict timeout runs in. The thread is a
+	 * daemon, so a test that never ends cannot keep the Java process alive, and it
+	 * asks for normal priority whatever the calling thread uses.
+	 */
+	private static final class WhitelistedThreadFactory implements ThreadFactory {
+
+		/**
+		 * The number given to the next timeout thread, so that each one has its own
+		 * name ("ajts-to-" followed by the number).
+		 */
 		private static final AtomicInteger TIMEOUT_THREAD_ID = new AtomicInteger(1);
 
+		/**
+		 * Creates a named daemon thread for the given work and asks for normal
+		 * priority.
+		 *
+		 * @param r the work the thread runs
+		 * @return the new thread, not yet started
+		 */
 		@Override
 		public Thread newThread(Runnable r) {
 			var thread = new Thread(r, "ajts-to-" + TIMEOUT_THREAD_ID.getAndIncrement()); //$NON-NLS-1$

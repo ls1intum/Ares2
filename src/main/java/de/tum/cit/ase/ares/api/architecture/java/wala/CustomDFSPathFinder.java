@@ -76,20 +76,15 @@ public class CustomDFSPathFinder {
 	private boolean initialized = false;
 
 	/**
-	 * Holder class for lazy initialization of excluded methods.
-	 * <p>
-	 * Description: Uses initialization-on-demand holder idiom to defer file I/O
-	 * until the excluded methods set is actually needed. This prevents I/O during
-	 * class loading and improves startup time.
-	 * <p>
-	 * Design Rationale: Static initialization that performs I/O can cause class
-	 * loading failures and unexpected exceptions. Lazy initialization defers this
-	 * work until the first actual use.
+	 * Holds the methods to leave out of the search, read from a file. Loading the
+	 * outer class does not read the file; the first use of this holder does, so a
+	 * problem with the file shows up there rather than when the path finder class
+	 * is loaded.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
 	 */
-	private static class ExcludedMethodsHolder {
+	private static final class ExcludedMethodsHolder {
 		/**
 		 * Methods to skip during traversal.
 		 * <p>
