@@ -5,7 +5,9 @@ import java.io.UncheckedIOException;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.CodeSource;
 import java.util.List;
 import java.util.Optional;
@@ -75,9 +77,22 @@ public final class FrameworkConfigurationGuard {
 	 * @throws SecurityException naming the first such file
 	 */
 	public static void requireNone() {
+		requireNoneIn(Path.of(""));
+	}
+
+	/**
+	 * Refuses the run if an output below the given folder carries such a file. An
+	 * output folder that does not exist or cannot be opened, as in a project
+	 * without resources, is skipped; the check assumes the build writes to the
+	 * default folders.
+	 *
+	 * @param workingDirectory the project folder the outputs lie in
+	 * @throws SecurityException naming the first such file
+	 */
+	static void requireNoneIn(@Nonnull Path workingDirectory) {
 		Path aresOrigin = aresOrigin();
 		for (Path output : PRODUCTION_OUTPUTS) {
-			Path absolute = output.toAbsolutePath().normalize();
+			Path absolute = workingDirectory.resolve(output).toAbsolutePath().normalize();
 			if (Files.isDirectory(absolute) && !absolute.equals(aresOrigin)) {
 				firstSettingsFileIn(absolute).ifPresent(file -> {
 					throw new SecurityException(Messages.localized("security.framework.configuration",
@@ -97,7 +112,7 @@ public final class FrameworkConfigurationGuard {
 	@Nonnull
 	static Optional<Path> firstSettingsFileIn(@Nonnull Path output) {
 		Optional<Path> settings = SETTINGS_FILES.stream().sorted().map(output::resolve)
-				.filter(file -> Files.exists(file, LinkOption.NOFOLLOW_LINKS)).findFirst();
+				.filter(FrameworkConfigurationGuard::present).findFirst();
 		if (settings.isPresent()) {
 			return settings;
 		}
@@ -117,19 +132,85 @@ public final class FrameworkConfigurationGuard {
 	@Nonnull
 	private static Optional<Path> firstModuleDescriptorIn(@Nonnull Path output) {
 		Path descriptor = output.resolve(MODULE_DESCRIPTOR);
-		if (Files.exists(descriptor, LinkOption.NOFOLLOW_LINKS)) {
+		if (present(descriptor)) {
 			return Optional.of(descriptor);
 		}
 		Path versions = output.resolve(VERSIONS_FOLDER);
-		if (!Files.isDirectory(versions, LinkOption.NOFOLLOW_LINKS)) {
-			return Optional.empty();
+		Entry versionsEntry = entryAt(versions);
+		if (versionsEntry != Entry.FOLDER) {
+			return versionsEntry == Entry.OTHER ? Optional.of(versions) : Optional.empty();
 		}
 		try (Stream<Path> entries = Files.list(versions)) {
-			return entries.map(version -> version.resolve(MODULE_DESCRIPTOR))
-					.filter(file -> Files.exists(file, LinkOption.NOFOLLOW_LINKS)).sorted().findFirst();
+			return entries.sorted().map(FrameworkConfigurationGuard::moduleDescriptorBelowVersion)
+					.flatMap(Optional::stream).findFirst();
 		} catch (IOException | UncheckedIOException unreadable) {
 			return Optional.of(versions);
 		}
+	}
+
+	/**
+	 * Returns the module descriptor of one folder below the versioned folder, or
+	 * the entry itself when it is a link or cannot be inspected. A plain file there
+	 * holds no descriptor.
+	 *
+	 * @param version an entry of the versioned folder
+	 * @return the descriptor or the entry found
+	 */
+	@Nonnull
+	private static Optional<Path> moduleDescriptorBelowVersion(@Nonnull Path version) {
+		Entry entry = entryAt(version);
+		if (entry != Entry.FOLDER) {
+			return entry == Entry.OTHER ? Optional.of(version) : Optional.empty();
+		}
+		Path descriptor = version.resolve(MODULE_DESCRIPTOR);
+		return present(descriptor) ? Optional.of(descriptor) : Optional.empty();
+	}
+
+	/**
+	 * Tells whether something stands at a path, without following a link there. A
+	 * path Ares cannot inspect counts as present, so an unreadable entry is refused
+	 * rather than passed.
+	 *
+	 * @param path the path
+	 * @return whether the path holds an entry or cannot be inspected
+	 */
+	private static boolean present(@Nonnull Path path) {
+		return entryAt(path) != Entry.ABSENT;
+	}
+
+	/**
+	 * Tells what stands at a path, without following a link there.
+	 *
+	 * @param path the path
+	 * @return the kind of entry; a link, any other special entry and one that
+	 *         cannot be inspected are {@link Entry#OTHER}
+	 */
+	@Nonnull
+	private static Entry entryAt(@Nonnull Path path) {
+		try {
+			BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class,
+					LinkOption.NOFOLLOW_LINKS);
+			if (attributes.isRegularFile()) {
+				return Entry.FILE;
+			}
+			return attributes.isDirectory() ? Entry.FOLDER : Entry.OTHER;
+		} catch (NoSuchFileException absent) {
+			return Entry.ABSENT;
+		} catch (IOException unreadable) {
+			return Entry.OTHER;
+		}
+	}
+
+	/** The kinds of entry the check tells apart. */
+	private enum Entry {
+		/** Nothing stands at the path. */
+		ABSENT,
+		/** A plain file. */
+		FILE,
+		/** A folder, not a link to one. */
+		FOLDER,
+		/** A link, another special entry, or one that cannot be inspected. */
+		OTHER
 	}
 
 	/**
@@ -140,7 +221,7 @@ public final class FrameworkConfigurationGuard {
 	 */
 	@Nonnull
 	private static Optional<Path> firstServiceFileIn(@Nonnull Path serviceFolder) {
-		if (!Files.exists(serviceFolder, LinkOption.NOFOLLOW_LINKS)) {
+		if (!present(serviceFolder)) {
 			return Optional.empty();
 		}
 		if (!Files.isDirectory(serviceFolder, LinkOption.NOFOLLOW_LINKS)) {

@@ -126,10 +126,23 @@ mechanism that applies there.
 A file in `src/main/resources` can make JUnit, ArchUnit, Logback or Mockito create a class the
 student wrote before Ares supervises anything. Ares therefore refuses a compiled submission that
 holds a file below `META-INF/services` or `mockito-extensions`, or a root `archunit.properties`,
-`junit-platform.properties`, Logback file or `jacoco-agent.properties`, and a
-`module-info.class`, whose `provides` lines can do the same. The message names
-the file. An exercise that needs such a file keeps it in `src/test/resources`, which belongs to the
+`archunit_ignore_patterns.txt`, `junit-platform.properties`, Logback file or `jacoco-agent.properties`,
+and a `module-info.class`, whose `provides` lines can do the same. The message names the file. An
+exercise that needs such a file keeps it in `src/test/resources`, which belongs to the
 instructor. The build boundary rejects the same files before the tests start.
+
+Ares runs this check when JUnit opens the test run. That is too late for a JUnit listener named in
+a service file, which JUnit creates even earlier, and for an annotation processor, which the
+compiler runs. Only version 3 of the build boundary stops these: under Maven it rejects the files
+before the compiler starts, and under both build tools before the first test.
+
+The build boundary reports differently under each tool. Under Gradle the build stops with
+`Ares reserved-package validation 3 rejected student output: [...]`, which lists the files. The Maven
+build stops with `Ares reserved-package validation 3 rejected student output.`, which names no file.
+Look in `target/classes` for the names listed above, in any letter case, and for a
+`module-info.class` in any folder. The boundary further refuses any file in the folder of a package
+Ares reserves for itself. When an older boundary lets the build pass, Ares refuses the run at its
+start with a message that names the file and its folder.
 
 ## Notes
 

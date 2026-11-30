@@ -258,6 +258,14 @@ jobs:
             cp -R "examples/ares-exercise-${TOOL}" "${work}"
             printf '%s' "${work}"
           }
+          # Runs the tests of the copy in the current folder, writing output.log.
+          build_copy() {
+            if [ "${TOOL}" = "maven" ]; then
+              mvn -B -ntp -Dares.version="${ARES_VERSION}" test > output.log 2>&1
+            else
+              ./gradlew --no-daemon --init-script "${RUNNER_TEMP}/local-repo.init.gradle" test > output.log 2>&1
+            fi
+          }
           # Builds the copy and fails unless the build fails with the boundary's own
           # diagnostic.
           expect_rejection() {
@@ -265,11 +273,7 @@ jobs:
             label="$2"
             (
               cd "${work}" || exit 1
-              if [ "${TOOL}" = "maven" ]; then
-                mvn -B -ntp -Dares.version="${ARES_VERSION}" test > output.log 2>&1 && status=0 || status=$?
-              else
-                ./gradlew --no-daemon --init-script "${RUNNER_TEMP}/local-repo.init.gradle" test > output.log 2>&1 && status=0 || status=$?
-              fi
+              build_copy && status=0 || status=$?
               if [ "${status}" -eq 0 ]; then
                 echo "::error::${label} survived the build. The reserved-package boundary is not active."
                 tail -50 output.log
@@ -312,6 +316,40 @@ jobs:
             expect_rejection "${work}" "a module-info.class"
           }
           reject_module_info || exit 1
+          # The boundary compares names ignoring case, so a reserved package or a
+          # settings file written in other letters is rejected too.
+          reject_impostor "Javax" "Javax" || exit 1
+          reject_resource "ArchUnit.Properties" || exit 1
+          # A module descriptor is rejected in any folder, the versioned one included.
+          reject_resource "META-INF/versions/17/module-info.class" || exit 1
+          # Ant leaves folders such as CVS out of a scan unless told otherwise, while
+          # Maven compiles a package there. Gradle compiles no sources in such a folder.
+          if [ "${TOOL}" = "maven" ]; then
+            reject_impostor "org/junit/CVS" "org.junit.CVS" || exit 1
+          fi
+          # Builds a copy with ordinary resources, a settings file name below the top,
+          # a plain file below the versioned folder and an ArchUnit settings file among
+          # the instructor's test resources, and fails unless its tests pass, so the
+          # boundary and the check at the start of the run refuse only what they name.
+          accept_ordinary_resources() {
+            work="$(fresh_copy "ordinary-resources")"
+            mkdir -p "${work}/src/main/resources/data" "${work}/src/main/resources/META-INF/versions/17" "${work}/src/test/resources"
+            printf 'penguin\n' > "${work}/src/main/resources/data/words.txt"
+            printf 'resolveMissingDependenciesFromClassPath=true\n' > "${work}/src/main/resources/data/archunit.properties"
+            printf 'notes\n' > "${work}/src/main/resources/META-INF/versions/17/notes.txt"
+            printf 'notes\n' > "${work}/src/main/resources/META-INF/notes.txt"
+            printf 'resolveMissingDependenciesFromClassPath=true\n' > "${work}/src/test/resources/archunit.properties"
+            (
+              cd "${work}" || exit 1
+              if ! build_copy; then
+                echo "::error::Ordinary resources failed the build. The reserved-package boundary refuses more than it names."
+                tail -50 output.log
+                exit 1
+              fi
+              echo "Reserved-package boundary accepted ordinary resources, as required."
+            )
+          }
+          accept_ordinary_resources || exit 1
 
       - name: Confirm the Gradle setup is configuration-cache compatible
         if: matrix.tool == 'gradle'
