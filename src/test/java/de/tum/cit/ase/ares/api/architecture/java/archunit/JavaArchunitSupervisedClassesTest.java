@@ -152,4 +152,219 @@ class JavaArchunitSupervisedClassesTest {
 		assertThatThrownBy(() -> method.invoke(null, anyClass, "com..bad")).hasCauseInstanceOf(SecurityException.class);
 		assertThatCode(() -> method.invoke(null, anyClass, "com.good")).doesNotThrowAnyException();
 	}
+	// ----------------------------------------------------------------
+	// Reading the compiled output and checking the scope against it
+	// ----------------------------------------------------------------
+
+	/**
+	 * Calls a private static helper and passes on what it throws unchanged.
+	 *
+	 * @param name  the helper's name
+	 * @param types the helper's parameter types
+	 * @param args  the arguments
+	 * @return the helper's result
+	 * @throws Throwable whatever the helper throws
+	 */
+	private static Object callHelper(String name, Class<?>[] types, Object... args) throws Throwable {
+		Method method = JavaArchunitSupervisedClasses.class.getDeclaredMethod(name, types);
+		method.setAccessible(true);
+		try {
+			return method.invoke(null, args);
+		} catch (java.lang.reflect.InvocationTargetException thrown) {
+			throw thrown.getCause();
+		}
+	}
+
+	/**
+	 * Builds a compiled class with the given name and package.
+	 *
+	 * @param name        the binary class name
+	 * @param packageName the declared package, empty for the default package
+	 * @return the class
+	 */
+	private static JavaClass compiledClass(String name, String packageName) {
+		JavaClass javaClass = org.mockito.Mockito.mock(JavaClass.class);
+		org.mockito.Mockito.when(javaClass.getName()).thenReturn(name);
+		org.mockito.Mockito.when(javaClass.getPackageName()).thenReturn(packageName);
+		return javaClass;
+	}
+
+	/**
+	 * Fails at once with a clear reason unless the tests run in the repository
+	 * root, where the compiled output of this project lies.
+	 */
+	private static void requireRepositoryRoot() {
+		assertThat(java.nio.file.Path.of("pom.xml")).as("the tests must run in the repository root").isRegularFile();
+	}
+
+	/**
+	 * A package lies in a trusted namespace when it starts with one, with or
+	 * without a trailing dot; a missing, blank or ordinary package lies in none. In
+	 * this repository the copied API is Ares's own.
+	 *
+	 * @throws Throwable if the helper fails
+	 */
+	@Test
+	void findsTheTrustedNamespaceOfAPackage() throws Throwable {
+		Class<?>[] types = { String.class };
+
+		assertThat(callHelper("reservedPrefixOf", types, (Object) null)).isNull();
+		assertThat(callHelper("reservedPrefixOf", types, " ")).isNull();
+		assertThat(callHelper("reservedPrefixOf", types, "java")).isEqualTo("java.");
+		assertThat(callHelper("reservedPrefixOf", types, "java.util")).isEqualTo("java.");
+		assertThat(callHelper("reservedPrefixOf", types, "java.util.")).isEqualTo("java.");
+		assertThat(callHelper("reservedPrefixOf", types, "org.example")).isNull();
+		assertThat(callHelper("reservedPrefixOf", types, "de.tum.cit.ase.ares.api.x"))
+				.isEqualTo("de.tum.cit.ase.ares.api.");
+	}
+
+	/**
+	 * A package lies in a scope when it is the scope or below it on a segment
+	 * boundary.
+	 *
+	 * @throws Throwable if the helper fails
+	 */
+	@Test
+	void comparesTheScopeOnSegmentBoundaries() throws Throwable {
+		Class<?>[] types = { String.class, String.class };
+
+		assertThat(callHelper("isWithinScope", types, "a.b", "a.b")).isEqualTo(true);
+		assertThat(callHelper("isWithinScope", types, "a.b.c", "a.b")).isEqualTo(true);
+		assertThat(callHelper("isWithinScope", types, "a.bc", "a.b")).isEqualTo(false);
+	}
+
+	/**
+	 * Package and module descriptors are recognised by their simple name, also
+	 * inside a package; an ordinary class is not one.
+	 *
+	 * @throws Throwable if the helper fails
+	 */
+	@Test
+	void recognisesTheCompilationDescriptors() throws Throwable {
+		Class<?>[] types = { JavaClass.class };
+
+		assertThat(callHelper("isCompilationMetadata", types, compiledClass("p.package-info", "p"))).isEqualTo(true);
+		assertThat(callHelper("isCompilationMetadata", types, compiledClass("p.module-info", "p"))).isEqualTo(true);
+		assertThat(callHelper("isCompilationMetadata", types, compiledClass("p.Plain", "p"))).isEqualTo(false);
+	}
+
+	/**
+	 * Of a compiled package, only its top-level classes can be supervised: not a
+	 * nested class and not the package descriptor.
+	 *
+	 * @param directory a temporary folder
+	 * @throws Throwable if the fixture cannot be compiled or the helper fails
+	 */
+	@Test
+	void supervisesOnlyTopLevelClasses(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory)
+			throws Throwable {
+		java.nio.file.Path sources = java.nio.file.Files.createDirectories(directory.resolve("src/p"));
+		java.nio.file.Path classes = java.nio.file.Files.createDirectories(directory.resolve("classes"));
+		java.nio.file.Path packageInfo = java.nio.file.Files.writeString(sources.resolve("package-info.java"),
+				"package p;");
+		java.nio.file.Path top = java.nio.file.Files.writeString(sources.resolve("Top.java"),
+				"package p; public class Top { public static class Nested {} }");
+		assertThat(javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null, "--release", "17",
+				"-Xpkginfo:always", "-d", classes.toString(), packageInfo.toString(), top.toString())).isZero();
+		com.tngtech.archunit.core.domain.JavaClasses imported = new ClassFileImporter().importPath(classes);
+		assertThat(imported.contain("p.package-info")).isTrue();
+
+		@SuppressWarnings("unchecked")
+		List<JavaClass> supervisable = (List<JavaClass>) callHelper("supervisableClassesIn",
+				new Class<?>[] { com.tngtech.archunit.core.domain.JavaClasses.class }, imported);
+
+		assertThat(supervisable).extracting(JavaClass::getName).containsExactly("p.Top");
+	}
+
+	/**
+	 * A derived scope is refused when a compiled class has no package, lies in a
+	 * trusted namespace or lies outside the scope, each time naming the class; a
+	 * class inside the scope passes.
+	 */
+	@Test
+	void refusesACompiledClassTheDerivedScopeDoesNotCover() {
+		Class<?>[] types = { List.class, String.class, java.nio.file.Path.class };
+		java.nio.file.Path output = java.nio.file.Path.of("out");
+
+		assertThatThrownBy(() -> callHelper("requireScopeToCover", types, List.of(compiledClass("Loose", "")),
+				"org.example", output)).isInstanceOf(SecurityException.class).hasMessageContaining("Loose")
+						.hasMessageContaining("declares no package");
+		assertThatThrownBy(() -> callHelper("requireScopeToCover", types,
+				List.of(compiledClass("java.evil.Hidden", "java.evil")), "org.example", output))
+						.isInstanceOf(SecurityException.class).hasMessageContaining("java.evil.Hidden")
+						.hasMessageContaining("reserved package java.evil");
+		assertThatThrownBy(() -> callHelper("requireScopeToCover", types,
+				List.of(compiledClass("org.other.Escaped", "org.other")), "org.example", output))
+						.isInstanceOf(SecurityException.class).hasMessageContaining("org.other.Escaped")
+						.hasMessageContaining("lies outside it");
+		assertThatCode(() -> callHelper("requireScopeToCover", types,
+				List.of(compiledClass("org.example.sub.Inside", "org.example.sub")), "org.example", output))
+						.doesNotThrowAnyException();
+	}
+
+	/**
+	 * In a Maven project the compiled production output is target/classes.
+	 *
+	 * @throws Throwable if the helper fails
+	 */
+	@Test
+	void readsTheMavenOutputFolder() throws Throwable {
+		requireRepositoryRoot();
+
+		assertThat(callHelper("productionOutputRoot", new Class<?>[0]))
+				.isEqualTo(java.nio.file.Path.of("target/classes").toAbsolutePath());
+	}
+
+	/**
+	 * Reading the compiled output refuses an empty scope, narrows a pinned scope to
+	 * the classes within it, refuses a pinned scope that matches nothing, and
+	 * refuses a derived scope over this repository, whose classes all lie in Ares's
+	 * own trusted namespace.
+	 *
+	 * @throws Throwable if the helper fails unexpectedly
+	 */
+	@Test
+	void readsTheCompiledOutputOfThisRepository() throws Throwable {
+		requireRepositoryRoot();
+		Class<?>[] types = { String.class, boolean.class };
+		String scope = "de.tum.cit.ase.ares.api.architecture";
+
+		for (String blank : java.util.Arrays.asList(null, "  ")) {
+			assertThatThrownBy(() -> callHelper("importProduction", types, blank, false))
+					.isInstanceOf(SecurityException.class).hasMessageContaining("The supervised scope is empty");
+		}
+		com.tngtech.archunit.core.domain.JavaClasses pinned = (com.tngtech.archunit.core.domain.JavaClasses) callHelper(
+				"importProduction", types, scope, false);
+		assertThat(pinned).isNotEmpty()
+				.allSatisfy(javaClass -> assertThat(
+						javaClass.getPackageName().equals(scope) || javaClass.getPackageName().startsWith(scope + "."))
+								.isTrue());
+		assertThatThrownBy(() -> callHelper("importProduction", types, "no.such.scope", false))
+				.isInstanceOf(SecurityException.class)
+				.hasMessageContaining("\"no.such.scope\" matches no compiled production class");
+		assertThatThrownBy(() -> callHelper("importProduction", types, "de.tum.cit.ase.ares", true))
+				.isInstanceOf(SecurityException.class).hasMessageContaining("declares the reserved package");
+	}
+
+	/**
+	 * A pinned scope is read once and then answered from the cache; a derived scope
+	 * over this repository is refused.
+	 *
+	 * @throws ReflectiveOperationException if the cache cannot be cleared
+	 */
+	@Test
+	void keepsAPinnedScopeAndRefusesADerivedOne() throws ReflectiveOperationException {
+		requireRepositoryRoot();
+		Field cache = JavaArchunitSupervisedClasses.class.getDeclaredField("CACHE");
+		cache.setAccessible(true);
+		((java.util.Map<?, ?>) cache.get(null)).clear();
+		String scope = "de.tum.cit.ase.ares.api.architecture";
+
+		com.tngtech.archunit.core.domain.JavaClasses first = JavaArchunitSupervisedClasses.pinned(scope);
+
+		assertThat(first).isNotEmpty();
+		assertThat(JavaArchunitSupervisedClasses.pinned(scope)).isSameAs(first);
+		assertThatThrownBy(() -> JavaArchunitSupervisedClasses.validated(scope)).isInstanceOf(SecurityException.class)
+				.hasMessageContaining("declares the reserved package");
+	}
 }
