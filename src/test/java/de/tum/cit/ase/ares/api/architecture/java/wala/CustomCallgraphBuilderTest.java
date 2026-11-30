@@ -629,4 +629,831 @@ public class CustomCallgraphBuilderTest {
 				Messages.localized("security.architecture.wala.analysis.entry.invalid", device.toRealPath()),
 				refused.getMessage());
 	}
+
+	// ----------------------------------------------------------------
+	// Private helpers, called by name
+	// ----------------------------------------------------------------
+
+	/**
+	 * Calls a private static helper of the builder and passes on what it throws
+	 * unchanged.
+	 *
+	 * @param name  the helper's name
+	 * @param types the helper's parameter types
+	 * @param args  the arguments
+	 * @return the helper's result
+	 * @throws Throwable whatever the helper throws
+	 */
+	private static Object callHelper(String name, Class<?>[] types, Object... args) throws Throwable {
+		Method method = CustomCallgraphBuilder.class.getDeclaredMethod(name, types);
+		method.setAccessible(true);
+		try {
+			return method.invoke(null, args);
+		} catch (java.lang.reflect.InvocationTargetException thrown) {
+			throw thrown.getCause();
+		}
+	}
+
+	/**
+	 * Finds the class output roots of the project around the given class path
+	 * entries.
+	 *
+	 * @param entries the class path entries
+	 * @return the roots found
+	 * @throws Throwable whatever the helper throws
+	 */
+	@SuppressWarnings("unchecked")
+	private static Set<Path> classRoots(String... entries) throws Throwable {
+		return (Set<Path>) callHelper("discoverProjectClassRoots", new Class<?>[] { Set.class }, Set.of(entries));
+	}
+
+	/**
+	 * Widens a class path by the dependencies its classes reach, trusting only the
+	 * frameworks Ares always ships.
+	 *
+	 * @param classPath the class path
+	 * @return the widened entries
+	 * @throws Throwable whatever the helper throws
+	 */
+	private static List<String> expanded(String classPath) throws Throwable {
+		String widened = (String) callHelper("expandClassPathWithReachableDependencies",
+				new Class<?>[] { String.class, Set.class }, classPath, requiredTrustedFrameworkCodeSources());
+		return Arrays.asList(widened.split(Pattern.quote(File.pathSeparator)));
+	}
+
+	/**
+	 * Compiles source texts into a class folder with javac.
+	 *
+	 * @param classRoot the folder the class files go to
+	 * @param classPath the class path to compile against
+	 * @param sources   the source texts, by their file name
+	 * @return the class folder
+	 * @throws IOException if a source cannot be written
+	 */
+	private Path compileInto(Path classRoot, String classPath, java.util.Map<String, String> sources)
+			throws IOException {
+		Path sourceRoot = Files.createTempDirectory(temporaryDirectory, "src");
+		List<Path> files = new java.util.ArrayList<>();
+		for (java.util.Map.Entry<String, String> source : sources.entrySet()) {
+			files.add(Files.writeString(sourceRoot.resolve(source.getKey()), source.getValue()));
+		}
+		Files.createDirectories(classRoot);
+		return de.tum.cit.ase.ares.testutilities.JavacFixtures.compileSources(classPath, classRoot, files);
+	}
+
+	/**
+	 * Tells whether this file system has POSIX permissions and the current user
+	 * cannot read through a folder that denies reading, as a normal user cannot.
+	 *
+	 * @param folder a folder whose permissions may be changed
+	 * @return whether permission tests are meaningful here
+	 * @throws IOException if the permissions cannot be changed
+	 */
+	private static boolean permissionsBite(Path folder) throws IOException {
+		if (!java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+			return false;
+		}
+		Path probe = Files.createDirectory(folder.resolve("probe"));
+		Files.setPosixFilePermissions(probe, java.nio.file.attribute.PosixFilePermissions.fromString("---------"));
+		boolean readable = Files.isReadable(probe);
+		Files.setPosixFilePermissions(probe, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+		return !readable;
+	}
+
+	/**
+	 * Only folders count as class output roots of the project; a file that happens
+	 * to carry a root's name does not.
+	 *
+	 * @throws Throwable if the project cannot be written or the helper fails
+	 */
+	@Test
+	void findsOnlyFoldersAsSiblingClassRoots() throws Throwable {
+		Path project = Files.createDirectory(temporaryDirectory.resolve("project"));
+		Files.writeString(project.resolve("pom.xml"), "<project/>");
+		Path entry = Files.createDirectories(project.resolve("target/classes"));
+		Path module = Files.createDirectories(project.resolve("mod/target/classes"));
+		Path notAFolder = Files.createDirectories(project.resolve("other/target")).resolve("classes");
+		Files.writeString(notAFolder, "not a folder");
+
+		Set<Path> roots = classRoots(entry.toString());
+
+		Assertions.assertTrue(roots.contains(entry.toAbsolutePath().normalize()));
+		Assertions.assertTrue(roots.contains(module.toAbsolutePath().normalize()));
+		Assertions.assertFalse(roots.contains(notAFolder.toAbsolutePath().normalize()));
+	}
+
+	/**
+	 * The search for sibling roots starts at the outermost project around the
+	 * entry, whether a Maven or a Gradle settings file marks it.
+	 *
+	 * @throws Throwable if the projects cannot be written or the helper fails
+	 */
+	@Test
+	void climbsToTheOutermostProject() throws Throwable {
+		Path outer = Files.createDirectory(temporaryDirectory.resolve("outer"));
+		Files.writeString(outer.resolve("pom.xml"), "<project/>");
+		Files.createDirectories(outer.resolve("inner"));
+		Files.writeString(outer.resolve("inner/pom.xml"), "<project/>");
+		Path inner = Files.createDirectories(outer.resolve("inner/target/classes"));
+		Path sibling = Files.createDirectories(outer.resolve("mod/target/classes"));
+		Path gradle = Files.createDirectory(temporaryDirectory.resolve("gradle"));
+		Files.writeString(gradle.resolve("settings.gradle.kts"), "");
+		Path gradleEntry = Files.createDirectories(gradle.resolve("app/build/classes/java/main"));
+		Path gradleSibling = Files.createDirectories(gradle.resolve("lib/build/classes/java/main"));
+
+		Assertions.assertTrue(classRoots(inner.toString()).contains(sibling.toAbsolutePath().normalize()));
+		Assertions.assertTrue(classRoots(gradleEntry.toString()).contains(gradleSibling.toAbsolutePath().normalize()));
+	}
+
+	/**
+	 * A project folder that cannot be listed stops the search with a security error
+	 * naming it.
+	 *
+	 * @throws Throwable if the project cannot be written
+	 */
+	@Test
+	void reportsAProjectFolderItCannotRead() throws Throwable {
+		Assumptions.assumeTrue(permissionsBite(temporaryDirectory), "needs POSIX permissions that apply");
+		Path project = Files.createDirectory(temporaryDirectory.resolve("locked"));
+		Files.writeString(project.resolve("pom.xml"), "<project/>");
+		Path entry = project.resolve("target/classes");
+		Files.setPosixFilePermissions(project, java.nio.file.attribute.PosixFilePermissions.fromString("--x------"));
+		try {
+			SecurityException refused = Assertions.assertThrows(SecurityException.class,
+					() -> classRoots(entry.toString()));
+			Assertions.assertEquals(Messages.localized("security.architecture.wala.class.roots.discovery.failed",
+					project.toAbsolutePath().normalize()), refused.getMessage());
+		} finally {
+			Files.setPosixFilePermissions(project,
+					java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+		}
+	}
+
+	/**
+	 * An output root at the very start of a path is still found, and a path without
+	 * one has none.
+	 *
+	 * @throws Throwable if the helper fails
+	 */
+	@Test
+	void findsAnOutputRootAtTheStartOfThePath() throws Throwable {
+		Assumptions.assumeTrue(File.separatorChar == '/', "needs '/' as the name separator");
+
+		Assertions.assertEquals(Path.of("/target/classes"),
+				callHelper("outputRootOf", new Class<?>[] { Path.class }, Path.of("/target/classes/p")));
+		Assertions.assertNull(callHelper("outputRootOf", new Class<?>[] { Path.class }, Path.of("/x/p")));
+	}
+
+	/**
+	 * Exactly the four Maven and Gradle output folders count as class roots.
+	 *
+	 * @throws Throwable if the helper fails
+	 */
+	@Test
+	void recognisesExactlyTheFourConventionalRoots() throws Throwable {
+		Class<?>[] types = { Path.class };
+		for (String root : List.of("x/target/classes", "x/target/test-classes", "x/build/classes/java/main",
+				"x/build/classes/java/test")) {
+			Assertions.assertEquals(true, callHelper("isConventionalClassRoot", types, Path.of(root)), root);
+		}
+		Assertions.assertEquals(false, callHelper("isConventionalClassRoot", types, Path.of("x/target/classesX")));
+	}
+
+	/**
+	 * An array name without an element class, or with an unterminated one, names no
+	 * dependency; a plain name is kept.
+	 *
+	 * @throws Throwable if the helper fails
+	 */
+	@Test
+	void refusesAnArrayNameWithoutAComponent() throws Throwable {
+		Class<?>[] types = { String.class };
+
+		Assertions.assertNull(callHelper("normaliseDependencyClassName", types, "[["));
+		Assertions.assertNull(callHelper("normaliseDependencyClassName", types, "[Lp.A"));
+		Assertions.assertEquals("p.A", callHelper("normaliseDependencyClassName", types, "p.A"));
+	}
+
+	/**
+	 * A class path entry that does not exist is not trusted, so it stays; only a
+	 * blank entry is dropped.
+	 *
+	 * @throws Throwable if the helper fails
+	 */
+	@Test
+	void doesNotTrustAMissingEntry() throws Throwable {
+		String missing = temporaryDirectory.resolve("missing").toString();
+		String existing = temporaryDirectory.toString();
+
+		Assertions.assertEquals(missing + File.pathSeparator + existing,
+				callHelper("filterClassPath", new Class<?>[] { String.class, Set.class },
+						missing + File.pathSeparator + " " + File.pathSeparator + existing, Set.of()));
+	}
+
+	/**
+	 * A class in a jar is trusted when the jar itself is a trusted source.
+	 *
+	 * @throws Throwable if the jar cannot be located or the helper fails
+	 */
+	@Test
+	void trustsAJarEntryThatIsATrustedSource() throws Throwable {
+		Path jar = Path.of(FileUtils.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+		java.net.URL inJar = FileUtils.class.getResource("FileUtils.class");
+
+		Assertions.assertEquals(true,
+				callHelper("isTrustedFrameworkLocation", new Class<?>[] { java.net.URL.class, String.class, Set.class },
+						inJar, jar.toString(), Set.of(jar.toRealPath())));
+	}
+
+	/**
+	 * A class file that does not exist is not trusted.
+	 *
+	 * @throws Throwable if the helper fails
+	 */
+	@Test
+	void doesNotTrustAClassFileItCannotFind() throws Throwable {
+		java.net.URL missing = temporaryDirectory.resolve("Missing.class").toUri().toURL();
+
+		Assertions.assertEquals(false,
+				callHelper("isTrustedFrameworkLocation", new Class<?>[] { java.net.URL.class, String.class, Set.class },
+						missing, temporaryDirectory.resolve("untrusted").toString(), Set.of(temporaryDirectory)));
+	}
+
+	/**
+	 * A class file is trusted only for lying inside a trusted folder, never for
+	 * being a trusted source itself.
+	 *
+	 * @throws Throwable if the file cannot be written or the helper fails
+	 */
+	@Test
+	void doesNotTrustAClassThatIsItselfATrustedFile() throws Throwable {
+		Path classFile = Files.writeString(temporaryDirectory.resolve("A.class"), "bytes");
+
+		Assertions.assertEquals(false,
+				callHelper("isTrustedFrameworkLocation", new Class<?>[] { java.net.URL.class, String.class, Set.class },
+						classFile.toUri().toURL(), temporaryDirectory.resolve("untrusted").toString(),
+						Set.of(classFile.toRealPath())));
+	}
+
+	/**
+	 * With no optional frameworks, only the frameworks Ares always ships are
+	 * trusted, whichever form of the helper is asked.
+	 *
+	 * @throws Throwable if the helper fails
+	 */
+	@Test
+	void usesTheRequiredSourcesWhenNoOptionalOnesExist() throws Throwable {
+		Set<Path> required = requiredTrustedFrameworkCodeSources();
+
+		Assertions.assertFalse(required.isEmpty());
+		Assertions.assertEquals(required, callHelper("effectiveTrustedFrameworkCodeSources",
+				new Class<?>[] { String.class }, temporaryDirectory.toString()));
+		Assertions.assertEquals(required,
+				CustomCallgraphBuilder.effectiveTrustedFrameworkCodeSources(temporaryDirectory.toString(), Set.of()));
+	}
+
+	/**
+	 * The supervised origins are the output folder and the project around it; an
+	 * output folder that does not exist yet leaves only the project.
+	 *
+	 * @throws Throwable if the project cannot be written or the helper fails
+	 */
+	@Test
+	void namesTheOutputAndTheProjectAsSupervisedOrigins() throws Throwable {
+		Path project = Files.createDirectory(temporaryDirectory.resolve("supervised"));
+		Files.writeString(project.resolve("pom.xml"), "<project/>");
+		Path output = project.resolve("target/classes");
+		Class<?>[] types = { String.class };
+
+		Assertions.assertEquals(Set.of(project.toRealPath()),
+				callHelper("supervisedOriginRoots", types, output.toString()));
+		Files.createDirectories(output);
+		Assertions.assertEquals(Set.of(output.toRealPath(), project.toRealPath()),
+				callHelper("supervisedOriginRoots", types, output + File.pathSeparator + " "));
+	}
+
+	/**
+	 * An optional framework that is the supervised project itself is discarded, so
+	 * only the required frameworks stay trusted.
+	 *
+	 * @throws Throwable if the project cannot be written
+	 */
+	@Test
+	void discardsACandidateEqualToTheProject() throws Throwable {
+		Path project = Files.createDirectory(temporaryDirectory.resolve("candidate"));
+		Files.writeString(project.resolve("pom.xml"), "<project/>");
+		Path output = Files.createDirectories(project.resolve("target/classes"));
+
+		Assertions.assertEquals(requiredTrustedFrameworkCodeSources(), CustomCallgraphBuilder
+				.effectiveTrustedFrameworkCodeSources(output.toString(), Set.of(project.toRealPath())));
+	}
+
+	/**
+	 * A framework class with no code source, such as a JDK class, contributes no
+	 * trusted origin.
+	 *
+	 * @throws Throwable if the helper fails
+	 */
+	@Test
+	void skipsAFrameworkClassWithoutACodeSource() throws Throwable {
+		Assertions.assertEquals(Set.of(), callHelper("trustedFrameworkCodeSources", new Class<?>[] { Class[].class },
+				(Object) new Class<?>[] { String.class }));
+		Assertions.assertEquals(Optional.empty(), callHelper("optionalFrameworkCodeSource",
+				new Class<?>[] { String.class, ClassLoader.class }, "java.lang.String", getClass().getClassLoader()));
+	}
+
+	/**
+	 * A framework class whose origin folder has been deleted contributes no trusted
+	 * origin.
+	 *
+	 * @throws Throwable if the class cannot be compiled or loaded
+	 */
+	@Test
+	void skipsAFrameworkClassWhoseOriginIsGone() throws Throwable {
+		Path origin = compileInto(temporaryDirectory.resolve("gone"), testClassesPath(),
+				java.util.Map.of("T.java", "package p; public class T {}"));
+		Class<?> loaded;
+		try (java.net.URLClassLoader loader = new java.net.URLClassLoader(new java.net.URL[] { origin.toUri().toURL() },
+				null)) {
+			loaded = Class.forName("p.T", false, loader);
+		}
+		FileUtils.deleteDirectory(origin.toFile());
+
+		Assertions.assertEquals(Set.of(), callHelper("trustedFrameworkCodeSources", new Class<?>[] { Class[].class },
+				(Object) new Class<?>[] { loaded }));
+	}
+
+	/**
+	 * Returns the compiled test classes as a class path.
+	 *
+	 * @return the class path
+	 */
+	private static String testClassesPath() {
+		return de.tum.cit.ase.ares.testutilities.JavacFixtures.testClasses().toString();
+	}
+
+	/**
+	 * The fingerprint is SHA-256 written as lower-case hexadecimal text.
+	 */
+	@Test
+	void hashesWithSha256InLowerCaseHex() {
+		Assertions.assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				CustomCallgraphBuilder.fingerprintAnalysisEntries(Set.of()));
+	}
+
+	/**
+	 * An entry that does not exist cannot be fingerprinted and is refused with the
+	 * reason attached.
+	 */
+	@Test
+	void refusesAnEntryItCannotResolve() {
+		String missing = temporaryDirectory.resolve("missing").toString();
+
+		SecurityException refused = Assertions.assertThrows(SecurityException.class,
+				() -> CustomCallgraphBuilder.fingerprintAnalysisEntries(Set.of(missing)));
+
+		Assertions.assertEquals(Messages.localized("security.architecture.wala.fingerprint.failed"),
+				refused.getMessage());
+		Assertions.assertInstanceOf(IOException.class, refused.getCause());
+	}
+
+	/**
+	 * A folder that cannot be listed, and a readable folder holding a file that
+	 * cannot be read, are both refused.
+	 *
+	 * @throws IOException if the folders cannot be written
+	 */
+	@Test
+	void reportsAnUnreadableEntry() throws IOException {
+		Assumptions.assumeTrue(permissionsBite(temporaryDirectory), "needs POSIX permissions that apply");
+		Path lockedFolder = Files.createDirectory(temporaryDirectory.resolve("lockedFolder"));
+		Path openFolder = Files.createDirectory(temporaryDirectory.resolve("openFolder"));
+		Path lockedFile = Files.writeString(openFolder.resolve("A.class"), "bytes");
+		Files.setPosixFilePermissions(lockedFolder,
+				java.nio.file.attribute.PosixFilePermissions.fromString("---------"));
+		Files.setPosixFilePermissions(lockedFile, java.nio.file.attribute.PosixFilePermissions.fromString("---------"));
+		try {
+			for (Path entry : List.of(lockedFolder, openFolder)) {
+				SecurityException refused = Assertions.assertThrows(SecurityException.class,
+						() -> CustomCallgraphBuilder.fingerprintAnalysisEntries(Set.of(entry.toString())));
+				Assertions.assertEquals(Messages.localized("security.architecture.wala.fingerprint.failed"),
+						refused.getMessage());
+			}
+		} finally {
+			Files.setPosixFilePermissions(lockedFolder,
+					java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+			Files.setPosixFilePermissions(lockedFile,
+					java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+		}
+	}
+
+	/**
+	 * The dependency fingerprint is exactly the fingerprint of the one jar the
+	 * class reaches. The class is compiled with javac, so no woven code adds
+	 * further dependencies.
+	 *
+	 * @throws Exception if the jar cannot be located or the class not compiled
+	 */
+	@Test
+	void fingerprintsTheReachableJarExactly() throws Exception {
+		String commonsIo = Path.of(FileUtils.class.getProtectionDomain().getCodeSource().getLocation().toURI())
+				.toString();
+		Path classes = compileInto(temporaryDirectory.resolve("jarUser"), commonsIo,
+				java.util.Map.of("JarUser.java", "package p; public class JarUser { public static void delete("
+						+ "java.io.File file) throws java.io.IOException { org.apache.commons.io.FileUtils.forceDelete(file); } }"));
+		JavaClasses user = new ClassFileImporter().importPath(classes);
+
+		Assertions.assertEquals(CustomCallgraphBuilder.fingerprintAnalysisEntries(Set.of(commonsIo)),
+				CustomCallgraphBuilder.dependencyFingerprint(user));
+	}
+
+	/**
+	 * A jar entry is kept as it is and not read as a folder; a blank entry is
+	 * dropped.
+	 *
+	 * @throws Throwable if the jar cannot be located or the helper fails
+	 */
+	@Test
+	void skipsAnEntryThatIsNotAFolder() throws Throwable {
+		String jar = Path.of(FileUtils.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
+
+		Assertions.assertEquals(List.of(jar), expanded(jar + File.pathSeparator + " "));
+	}
+
+	/**
+	 * The walk follows a library into the libraries it uses itself: a class calling
+	 * OpenCSV brings in Commons Lang, which OpenCSV calls.
+	 *
+	 * @throws Throwable if the fixture cannot be compiled or the helper fails
+	 */
+	@Test
+	void followsADependencyOfADependency() throws Throwable {
+		String openCsv = Path
+				.of(com.opencsv.CSVParser.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
+		String commonsLang = Path.of(
+				org.apache.commons.lang3.StringUtils.class.getProtectionDomain().getCodeSource().getLocation().toURI())
+				.toString();
+		Path classes = compileInto(temporaryDirectory.resolve("csv"), openCsv, java.util.Map.of("UsesCsv.java",
+				"package p; public class UsesCsv { public static Object parse() { return new com.opencsv.CSVParser(); } }"));
+
+		Assertions.assertTrue(expanded(classes.toString()).contains(commonsLang));
+	}
+
+	/**
+	 * Sets up a Maven project with an application module whose class uses a class
+	 * of a library module, both compiled into their own output folders.
+	 *
+	 * @param name the project folder's name
+	 * @return the project folder
+	 * @throws IOException if the project cannot be written
+	 */
+	private Path projectWithLibraryModule(String name) throws IOException {
+		Path project = Files.createDirectory(temporaryDirectory.resolve(name));
+		Files.writeString(project.resolve("pom.xml"), "<project/>");
+		Path both = compileInto(project.resolve("compiled"), testClassesPath(),
+				java.util.Map.of("User.java",
+						"package p; public class User { public static Object use() { return new q.Dep(); } }",
+						"Dep.java", "package q; public class Dep {}"));
+		Path app = Files.createDirectories(project.resolve("app/target/classes/p"));
+		Path lib = Files.createDirectories(project.resolve("lib/target/classes/q"));
+		Files.move(both.resolve("p/User.class"), app.resolve("User.class"));
+		Files.move(both.resolve("q/Dep.class"), lib.resolve("Dep.class"));
+		FileUtils.deleteDirectory(both.toFile());
+		return project;
+	}
+
+	/**
+	 * A library class in a sibling module that cannot be read as a class stops the
+	 * walk with a security error naming it.
+	 *
+	 * @throws Throwable if the project cannot be written
+	 */
+	@Test
+	void reportsADependencyItCannotRead() throws Throwable {
+		Path project = projectWithLibraryModule("unreadableDependency");
+		Files.writeString(project.resolve("lib/target/classes/q/Dep.class"), "not a class");
+
+		SecurityException refused = Assertions.assertThrows(SecurityException.class,
+				() -> expanded(project.resolve("app/target/classes").toString()));
+
+		Assertions.assertEquals(Messages.localized("security.architecture.wala.dependency.resolve.failed", "q.Dep"),
+				refused.getMessage());
+	}
+
+	/**
+	 * A class the project uses but that is neither on the running class path nor in
+	 * any output folder of the project stops the walk with a security error.
+	 *
+	 * @throws Throwable if the project cannot be written
+	 */
+	@Test
+	void refusesADependencyItCannotLocate() throws Throwable {
+		Path project = projectWithLibraryModule("missingDependency");
+		Files.delete(project.resolve("lib/target/classes/q/Dep.class"));
+
+		SecurityException refused = Assertions.assertThrows(SecurityException.class,
+				() -> expanded(project.resolve("app/target/classes").toString()));
+
+		Assertions.assertEquals(Messages.localized("security.architecture.wala.dependency.not.found", "q.Dep"),
+				refused.getMessage());
+	}
+
+	/**
+	 * A class location that is neither a file nor a jar, a file address that is not
+	 * valid, and a file too shallow for its class name give no class path entry.
+	 *
+	 * @throws Throwable if the file cannot be written or the helper fails
+	 */
+	@Test
+	void leavesAnUnsupportedLocationUnresolved() throws Throwable {
+		Class<?>[] types = { java.net.URL.class, String.class };
+		Path shallow = Files.writeString(temporaryDirectory.resolve("A.class"), "bytes");
+		String deepName = "a.".repeat(64) + "A";
+
+		Assertions.assertEquals(Optional.empty(),
+				callHelper("classpathEntryFor", types, new java.net.URL("http://example.invalid/p/A.class"), "p.A"));
+		Assertions.assertEquals(Optional.empty(),
+				callHelper("classpathEntryFor", types, new java.net.URL("file:/tmp/%zz.class"), "p.A"));
+		Assertions.assertEquals(Optional.empty(),
+				callHelper("classpathEntryFor", types, shallow.toUri().toURL(), deepName));
+	}
+
+	/**
+	 * No package prefix narrows the entry points for a missing class path, an
+	 * output root itself or a folder outside one; a package folder gives its prefix
+	 * with or without a trailing slash.
+	 *
+	 * @throws Throwable if the helper fails
+	 */
+	@Test
+	void keepsNoPackagePrefixForARootOrAnUnknownPath() throws Throwable {
+		Assumptions.assumeTrue(File.separatorChar == '/', "needs '/' as the name separator");
+		Class<?>[] types = { String.class };
+
+		Assertions.assertNull(callHelper("derivePackagePrefix", types, (Object) null));
+		Assertions.assertNull(callHelper("derivePackagePrefix", types, "x/target/classes/"));
+		Assertions.assertNull(callHelper("derivePackagePrefix", types, "x/other"));
+		Assertions.assertEquals("Lp/q/", callHelper("derivePackagePrefix", types, "x/target/classes/p/q"));
+		Assertions.assertEquals("Lp/q/", callHelper("derivePackagePrefix", types, "x/target/classes/p/q/"));
+	}
+	// ----------------------------------------------------------------
+	// Builder instances, the opaque JDK selector and the subclass list
+	// ----------------------------------------------------------------
+
+	/** The compiled folder holding the two classes of the subclass test. */
+	private static final String SUBCLASS_FIXTURE_CLASSPATH = "target/test-classes/de/tum/cit/ase/ares/api/architecture/java/wala/subclassfixture";
+
+	/** The binary name of the fixture class with one direct subclass. */
+	private static final String BASE = "de.tum.cit.ase.ares.api.architecture.java.wala.subclassfixture.Base";
+
+	/** The binary name of the fixture's direct subclass. */
+	private static final String SUB = "de.tum.cit.ase.ares.api.architecture.java.wala.subclassfixture.Sub";
+
+	/**
+	 * Calls the builder's private resolver for a class name.
+	 *
+	 * @param builder  the builder
+	 * @param typeName the binary class name
+	 * @return the resolved class, if any
+	 * @throws ReflectiveOperationException if the resolver cannot be called
+	 */
+	@SuppressWarnings("unchecked")
+	private static Optional<JavaClass> resolve(CustomCallgraphBuilder builder, String typeName)
+			throws ReflectiveOperationException {
+		Method method = CustomCallgraphBuilder.class.getDeclaredMethod("tryResolve", String.class);
+		method.setAccessible(true);
+		return (Optional<JavaClass>) method.invoke(builder, typeName);
+	}
+
+	/**
+	 * The builder lists the direct subclasses of a class, and none for a class
+	 * without one, for a name WALA has never seen, or for a name WALA knows but the
+	 * analysed classes lack. Its resolver finds a class on the running class path,
+	 * but not the one class it is told to ignore, nor a JDK class.
+	 *
+	 * @throws ReflectiveOperationException if the resolver cannot be called
+	 */
+	@Test
+	void listsTheDirectSubclassesOfAClass() throws ReflectiveOperationException {
+		CustomCallgraphBuilder builder = new CustomCallgraphBuilder(SUBCLASS_FIXTURE_CLASSPATH);
+		TypeReference.findOrCreate(ClassLoaderReference.Application,
+				com.ibm.wala.types.TypeName.findOrCreate("Lno/such/InternedType"));
+
+		Assertions.assertEquals(Set.of(SUB), builder.getImmediateSubclasses(BASE).stream().map(JavaClass::getName)
+				.collect(java.util.stream.Collectors.toSet()));
+		Assertions.assertTrue(builder.getImmediateSubclasses(SUB).isEmpty());
+		Assertions.assertTrue(builder.getImmediateSubclasses("no.such.Type").isEmpty());
+		Assertions.assertTrue(builder.getImmediateSubclasses("no.such.InternedType").isEmpty());
+		Assertions.assertEquals(BASE, resolve(builder, BASE).orElseThrow().getName());
+		Assertions.assertTrue(resolve(builder,
+				"de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemAdviceDefinitions")
+						.isEmpty());
+		Assertions.assertTrue(resolve(builder, "java.lang.String").isEmpty());
+	}
+
+	/**
+	 * A builder analyses only the class path it was built for: another one is
+	 * refused, and a failure while building the graph is refused with its cause
+	 * attached.
+	 */
+	@Test
+	void refusesASecondClassPathAndChainsABuildFailure() {
+		CustomCallgraphBuilder builder = new CustomCallgraphBuilder(FIXTURE_CLASSPATH);
+		IllegalStateException failure = new IllegalStateException("simulated");
+
+		SecurityException otherPath = Assertions.assertThrows(SecurityException.class,
+				() -> builder.buildCallGraph(PARALLEL_STREAM_FIXTURE_CLASSPATH));
+		SecurityException failed;
+		try (org.mockito.MockedStatic<ReachabilityChecker> checker = org.mockito.Mockito
+				.mockStatic(ReachabilityChecker.class)) {
+			checker.when(() -> ReachabilityChecker.getEntryPointsFromStudentSubmission(
+					org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenThrow(failure);
+			failed = Assertions.assertThrows(SecurityException.class, () -> builder.buildCallGraph(FIXTURE_CLASSPATH));
+		}
+
+		Assertions.assertEquals(Messages.localized("security.architecture.build.call.graph.error"),
+				otherPath.getMessage());
+		Assertions.assertNull(otherPath.getCause());
+		Assertions.assertEquals(Messages.localized("security.architecture.build.call.graph.error"),
+				failed.getMessage());
+		Assertions.assertSame(failure, failed.getCause());
+	}
+
+	/**
+	 * A second request returns the graph built for the first, and a JDK method the
+	 * analysed class calls is kept as a node without a body.
+	 *
+	 * @throws IOException if the class cannot be compiled
+	 */
+	@Test
+	void returnsTheSameGraphOnASecondCall() throws IOException {
+		Path classes = compileInto(temporaryDirectory.resolve("one"), testClassesPath(), java.util.Map.of("One.java",
+				"package p; public class One { public static boolean run() { return new java.io.File(\"x\").delete(); } }"));
+		CustomCallgraphBuilder builder = new CustomCallgraphBuilder(classes.toString());
+
+		com.ibm.wala.ipa.callgraph.CallGraph graph = builder.buildCallGraph(classes.toString());
+
+		Assertions.assertSame(graph, builder.buildCallGraph(classes.toString()));
+		Assertions
+				.assertTrue(
+						java.util.stream.StreamSupport.stream(graph.spliterator(), false)
+								.filter(node -> node.getMethod().getSignature().startsWith("java.io.File.delete()"))
+								.anyMatch(node -> node
+										.getMethod() instanceof com.ibm.wala.ipa.summaries.SummarizedMethod),
+						"the JDK method must be a node without a body");
+	}
+
+	/**
+	 * A class path that disappeared after the builder was made is refused before
+	 * any analysis starts.
+	 *
+	 * @throws IOException if the folder cannot be made or removed
+	 */
+	@Test
+	void refusesAClassPathThatVanished() throws IOException {
+		Path folder = Files.createDirectory(temporaryDirectory.resolve("vanishing"));
+		CustomCallgraphBuilder builder = new CustomCallgraphBuilder(folder.toString());
+		Files.delete(folder);
+
+		SecurityException refused = Assertions.assertThrows(SecurityException.class,
+				() -> builder.buildCallGraph(folder.toString()));
+
+		Assertions.assertEquals(Messages.localized("security.architecture.build.call.graph.error"),
+				refused.getMessage());
+		Assertions.assertNull(refused.getCause());
+	}
+
+	/**
+	 * The temporary-file call that is summarised whatever loader its target has.
+	 */
+	private static final com.ibm.wala.types.MethodReference CREATE_TEMP_FILE = com.ibm.wala.types.MethodReference
+			.findOrCreate(TypeReference.findOrCreate(ClassLoaderReference.Primordial, "Ljava/io/File"),
+					"createTempFile", "(Ljava/lang/String;Ljava/lang/String;)Ljava/io/File;");
+
+	/** An ordinary call that is summarised only when its target is a JDK method. */
+	private static final com.ibm.wala.types.MethodReference ORDINARY = com.ibm.wala.types.MethodReference
+			.findOrCreate(TypeReference.findOrCreate(ClassLoaderReference.Application, "Lp/Helper"), "help", "()V");
+
+	/**
+	 * Builds the builder's selector that keeps JDK methods as nodes without a body,
+	 * around the given selector and hierarchy.
+	 *
+	 * @param delegate  the selector it asks first
+	 * @param hierarchy the hierarchy it falls back to
+	 * @return the selector
+	 * @throws ReflectiveOperationException if the selector cannot be built
+	 */
+	private static com.ibm.wala.ipa.callgraph.MethodTargetSelector opaqueSelector(
+			com.ibm.wala.ipa.callgraph.MethodTargetSelector delegate, ClassHierarchy hierarchy)
+			throws ReflectiveOperationException {
+		java.lang.reflect.Constructor<?> constructor = Class
+				.forName(CustomCallgraphBuilder.class.getName() + "$JdkOpaqueMethodTargetSelector")
+				.getDeclaredConstructor(com.ibm.wala.ipa.callgraph.MethodTargetSelector.class, ClassHierarchy.class);
+		constructor.setAccessible(true);
+		return (com.ibm.wala.ipa.callgraph.MethodTargetSelector) constructor.newInstance(delegate, hierarchy);
+	}
+
+	/**
+	 * Builds a call site of the given method.
+	 *
+	 * @param target the called method
+	 * @return the call site
+	 */
+	private static com.ibm.wala.classLoader.CallSiteReference site(com.ibm.wala.types.MethodReference target) {
+		return com.ibm.wala.classLoader.CallSiteReference.make(0, target,
+				com.ibm.wala.shrike.shrikeBT.IInvokeInstruction.Dispatch.STATIC);
+	}
+
+	/**
+	 * Builds a static method with the given reference, declared by a class of the
+	 * given loader.
+	 *
+	 * @param reference the method's reference
+	 * @param loader    the loader of its class
+	 * @return the method
+	 */
+	private static com.ibm.wala.classLoader.IMethod method(com.ibm.wala.types.MethodReference reference,
+			ClassLoaderReference loader) {
+		com.ibm.wala.classLoader.IMethod method = org.mockito.Mockito.mock(com.ibm.wala.classLoader.IMethod.class);
+		com.ibm.wala.classLoader.IClass declaring = org.mockito.Mockito.mock(com.ibm.wala.classLoader.IClass.class);
+		com.ibm.wala.classLoader.IClassLoader classLoader = org.mockito.Mockito
+				.mock(com.ibm.wala.classLoader.IClassLoader.class);
+		org.mockito.Mockito.when(method.getReference()).thenReturn(reference);
+		org.mockito.Mockito.when(method.isStatic()).thenReturn(true);
+		org.mockito.Mockito.when(method.getDeclaringClass()).thenReturn(declaring);
+		org.mockito.Mockito.when(declaring.getClassLoader()).thenReturn(classLoader);
+		org.mockito.Mockito.when(classLoader.getReference()).thenReturn(loader);
+		return method;
+	}
+
+	/**
+	 * Builds a selector whose wrapped selector always answers with the given
+	 * method.
+	 *
+	 * @param target the method the wrapped selector answers with
+	 * @return the selector
+	 * @throws ReflectiveOperationException if the selector cannot be built
+	 */
+	private static com.ibm.wala.ipa.callgraph.MethodTargetSelector answering(com.ibm.wala.classLoader.IMethod target)
+			throws ReflectiveOperationException {
+		com.ibm.wala.ipa.callgraph.MethodTargetSelector delegate = org.mockito.Mockito
+				.mock(com.ibm.wala.ipa.callgraph.MethodTargetSelector.class);
+		org.mockito.Mockito.when(delegate.getCalleeTarget(org.mockito.ArgumentMatchers.any(),
+				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(target);
+		return opaqueSelector(delegate, org.mockito.Mockito.mock(ClassHierarchy.class));
+	}
+
+	/**
+	 * The temporary-file call becomes a static node without a body even when its
+	 * target is not a JDK method, and the same stand-in is reused for it.
+	 *
+	 * @throws ReflectiveOperationException if the selector cannot be built
+	 */
+	@Test
+	void summarisesTheTemporaryFileCallOnce() throws ReflectiveOperationException {
+		com.ibm.wala.classLoader.IMethod target = method(CREATE_TEMP_FILE, ClassLoaderReference.Application);
+		com.ibm.wala.ipa.callgraph.MethodTargetSelector selector = answering(target);
+
+		com.ibm.wala.classLoader.IMethod first = selector.getCalleeTarget(null, site(CREATE_TEMP_FILE), null);
+
+		Assertions.assertInstanceOf(com.ibm.wala.ipa.summaries.SummarizedMethod.class, first);
+		Assertions.assertTrue(first.isStatic());
+		Assertions.assertSame(first, selector.getCalleeTarget(null, site(CREATE_TEMP_FILE), null));
+	}
+
+	/**
+	 * An ordinary call keeps an application method as it is and turns a JDK method
+	 * into a node without a body.
+	 *
+	 * @throws ReflectiveOperationException if the selector cannot be built
+	 */
+	@Test
+	void summarisesOnlyAJdkTarget() throws ReflectiveOperationException {
+		com.ibm.wala.classLoader.IMethod application = method(ORDINARY, ClassLoaderReference.Application);
+		com.ibm.wala.classLoader.IMethod jdk = method(ORDINARY, ClassLoaderReference.Primordial);
+
+		Assertions.assertSame(application, answering(application).getCalleeTarget(null, site(ORDINARY), null));
+		Assertions.assertInstanceOf(com.ibm.wala.ipa.summaries.SummarizedMethod.class,
+				answering(jdk).getCalleeTarget(null, site(ORDINARY), null));
+	}
+
+	/**
+	 * When the wrapped selector finds no target, the declared target from the
+	 * hierarchy is used, and without one there is no target.
+	 *
+	 * @throws ReflectiveOperationException if the selector cannot be built
+	 */
+	@Test
+	void fallsBackToTheDeclaredTarget() throws ReflectiveOperationException {
+		com.ibm.wala.classLoader.IMethod declared = method(ORDINARY, ClassLoaderReference.Application);
+		com.ibm.wala.ipa.callgraph.MethodTargetSelector delegate = org.mockito.Mockito
+				.mock(com.ibm.wala.ipa.callgraph.MethodTargetSelector.class);
+		ClassHierarchy withTarget = org.mockito.Mockito.mock(ClassHierarchy.class);
+		org.mockito.Mockito.when(withTarget.resolveMethod(ORDINARY)).thenReturn(declared);
+
+		Assertions.assertSame(declared,
+				opaqueSelector(delegate, withTarget).getCalleeTarget(null, site(ORDINARY), null));
+		Assertions.assertNull(opaqueSelector(delegate, org.mockito.Mockito.mock(ClassHierarchy.class))
+				.getCalleeTarget(null, site(ORDINARY), null));
+	}
 }

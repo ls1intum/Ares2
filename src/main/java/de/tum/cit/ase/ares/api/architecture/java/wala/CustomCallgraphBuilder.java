@@ -702,6 +702,14 @@ public class CustomCallgraphBuilder {
 				});
 	}
 
+	/**
+	 * Lists the direct subclasses of a class that the running program can load. A
+	 * subclass found only on the analysed class path is left out, and so is every
+	 * subclass of a class the analysis does not know.
+	 *
+	 * @param typeName the binary name of the class, such as {@code p.Base}
+	 * @return the direct subclasses, empty if there are none
+	 */
 	@SuppressWarnings("unused")
 	public Set<JavaClass> getImmediateSubclasses(String typeName) {
 		TypeReference reference = TypeReference.find(ClassLoaderReference.Application,
@@ -714,7 +722,8 @@ public class CustomCallgraphBuilder {
 			return Collections.emptySet();
 		}
 		return classHierarchy.getImmediateSubclasses(clazz).stream().map(IClass::getName).map(Object::toString)
-				.map(this::tryResolve).filter(Optional::isPresent).map(Optional::get).collect(Collectors.toSet());
+				.map(walaName -> walaName.substring(1).replace('/', '.')).map(this::tryResolve)
+				.filter(Optional::isPresent).map(Optional::get).collect(Collectors.toSet());
 	}
 
 	/**
