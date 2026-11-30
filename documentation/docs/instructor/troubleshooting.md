@@ -142,7 +142,11 @@ build stops with `Ares reserved-package validation 3 rejected student output.`, 
 Look in `target/classes` for the names listed above, in any letter case, and for a
 `module-info.class` in any folder. The boundary further refuses any file in the folder of a package
 Ares reserves for itself. When an older boundary lets the build pass, Ares refuses the run at its
-start with a message that names the file and its folder.
+start with a message that names the file and its folder. That check looks only in the default
+output folders `target/classes`, `build/classes/java/main` and `build/resources/main`, below the
+folder the tests run in, and not in an output folder the build was told to use instead. It refuses
+the run as well when one of these folders exists but Ares cannot read it, with a message that names
+the folder.
 
 ## Notes
 

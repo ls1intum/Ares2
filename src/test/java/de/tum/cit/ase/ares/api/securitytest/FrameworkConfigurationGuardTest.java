@@ -22,6 +22,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import de.tum.cit.ase.ares.api.localization.Messages;
+
 /**
  * Checks that a compiled submission carrying a settings file a test library
  * reads is found, that ordinary resources are not, and that Ares's own build
@@ -200,6 +202,98 @@ class FrameworkConfigurationGuardTest {
 		Files.writeString(resources.resolve("logback.xml"), "x");
 		assertThatThrownBy(() -> FrameworkConfigurationGuard.requireNoneIn(output))
 				.isInstanceOf(SecurityException.class).hasMessageContaining("logback.xml");
+	}
+
+	/**
+	 * An output folder below a folder that may not be searched cannot be inspected
+	 * and is refused rather than skipped.
+	 *
+	 * @throws IOException if a folder or its permissions cannot be changed
+	 */
+	@Test
+	void refusesAnOutputBelowAFolderItCannotSearch() throws IOException {
+		Assumptions.assumeTrue(output.getFileSystem().supportedFileAttributeViews().contains("posix"));
+		Path target = Files.createDirectories(output.resolve("target/classes")).getParent();
+		Set<PosixFilePermission> before = Files.getPosixFilePermissions(target);
+		Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("r--------"));
+		try {
+			Assumptions.assumeFalse(Files.exists(target.resolve("classes"), LinkOption.NOFOLLOW_LINKS)
+					|| Files.notExists(target.resolve("classes"), LinkOption.NOFOLLOW_LINKS));
+			assertThatThrownBy(() -> FrameworkConfigurationGuard.requireNoneIn(output))
+					.isInstanceOf(SecurityException.class).hasMessage(uninspectable(target.resolve("classes")));
+		} finally {
+			Files.setPosixFilePermissions(target, before);
+		}
+	}
+
+	/**
+	 * A plain file standing where an output folder belongs is refused.
+	 *
+	 * @throws IOException if the file cannot be written
+	 */
+	@Test
+	void refusesAFileInPlaceOfAnOutputFolder() throws IOException {
+		Files.createDirectories(output.resolve("target"));
+		Files.writeString(output.resolve("target/classes"), "x");
+		assertThatThrownBy(() -> FrameworkConfigurationGuard.requireNoneIn(output))
+				.isInstanceOf(SecurityException.class).hasMessage(uninspectable(output.resolve("target/classes")));
+	}
+
+	/**
+	 * A plain file named like the folder an output lies in, such as a file called
+	 * build, leaves no output to inspect, so the run is not refused. The Java 17
+	 * runtime reports the path below it as an inspection failure, Java 25 as
+	 * missing.
+	 *
+	 * @throws IOException if the file cannot be written
+	 */
+	@Test
+	void passesAPlainFileWhereAnOutputsFolderBelongs() throws IOException {
+		Files.writeString(output.resolve("build"), "x");
+		Files.writeString(output.resolve("target"), "x");
+		assertThatCode(() -> FrameworkConfigurationGuard.requireNoneIn(output)).doesNotThrowAnyException();
+	}
+
+	/**
+	 * Builds the refusal for an output folder that cannot be inspected.
+	 *
+	 * @param folder the output folder
+	 * @return the message
+	 */
+	private static String uninspectable(Path folder) {
+		return Messages.localized("security.framework.configuration.uninspectable",
+				folder.toAbsolutePath().normalize().toString());
+	}
+
+	/**
+	 * A link standing for an output folder is followed, so what lies behind it is
+	 * checked: a settings file there is refused, ordinary resources pass.
+	 *
+	 * @param target the folder the link points to
+	 * @throws IOException if a file or the link cannot be made
+	 */
+	@Test
+	void followsALinkedOutputFolder(@TempDir Path target) throws IOException {
+		Files.writeString(target.resolve("allowed.txt"), "x");
+		Files.createDirectories(output.resolve("target"));
+		createLinkOrSkip(output.resolve("target/classes"), target);
+		assertThatCode(() -> FrameworkConfigurationGuard.requireNoneIn(output)).doesNotThrowAnyException();
+		Files.writeString(target.resolve("logback.xml"), "x");
+		assertThatThrownBy(() -> FrameworkConfigurationGuard.requireNoneIn(output))
+				.isInstanceOf(SecurityException.class).hasMessageContaining("logback.xml");
+	}
+
+	/**
+	 * An ordinary resource named META-INF is a plain file, so nothing can lie below
+	 * it and it is left alone. Only the Java 17 runtime reports the paths below it
+	 * as inspection failures, so only there does this test tell the cases apart.
+	 *
+	 * @throws IOException if the file cannot be written
+	 */
+	@Test
+	void leavesAPlainFileNamedMetaInfAlone() throws IOException {
+		Files.writeString(output.resolve("META-INF"), "x");
+		assertThat(FrameworkConfigurationGuard.firstSettingsFileIn(output)).isEmpty();
 	}
 
 	/**

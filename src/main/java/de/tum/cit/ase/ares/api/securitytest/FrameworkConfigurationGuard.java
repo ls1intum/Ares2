@@ -81,25 +81,53 @@ public final class FrameworkConfigurationGuard {
 	}
 
 	/**
-	 * Refuses the run if an output below the given folder carries such a file. An
-	 * output folder that does not exist or cannot be opened, as in a project
-	 * without resources, is skipped; the check assumes the build writes to the
-	 * default folders.
+	 * Refuses the run if an output below the given folder carries such a file. It
+	 * looks only in the default output folders. One that does not exist, as in a
+	 * project without resources or below a plain file, is skipped; one that cannot
+	 * be inspected, or is no folder, is refused. A link to a folder is followed.
 	 *
 	 * @param workingDirectory the project folder the outputs lie in
-	 * @throws SecurityException naming the first such file
+	 * @throws SecurityException naming the first such file or output
 	 */
 	static void requireNoneIn(@Nonnull Path workingDirectory) {
 		Path aresOrigin = aresOrigin();
 		for (Path output : PRODUCTION_OUTPUTS) {
 			Path absolute = workingDirectory.resolve(output).toAbsolutePath().normalize();
-			if (Files.isDirectory(absolute) && !absolute.equals(aresOrigin)) {
+			if (!absolute.equals(aresOrigin) && outputToInspect(absolute)) {
 				firstSettingsFileIn(absolute).ifPresent(file -> {
 					throw new SecurityException(Messages.localized("security.framework.configuration",
 							absolute.relativize(file).toString(), absolute.toString()));
 				});
 			}
 		}
+	}
+
+	/**
+	 * Tells whether an output folder is there to inspect, following a link to it.
+	 *
+	 * @param output the output folder
+	 * @return {@code false} if it does not exist, a dangling link and a path below
+	 *         a plain file included, {@code true} for a folder
+	 * @throws SecurityException if something else stands there or it cannot be
+	 *                           inspected
+	 */
+	private static boolean outputToInspect(@Nonnull Path output) {
+		boolean folder;
+		try {
+			folder = Files.readAttributes(output, BasicFileAttributes.class).isDirectory();
+		} catch (NoSuchFileException absent) {
+			return false;
+		} catch (IOException unreadable) {
+			if (belowAPlainFileAnywhere(output)) {
+				return false;
+			}
+			folder = false;
+		}
+		if (!folder) {
+			throw new SecurityException(
+					Messages.localized("security.framework.configuration.uninspectable", output.toString()));
+		}
+		return true;
 	}
 
 	/**
@@ -136,7 +164,7 @@ public final class FrameworkConfigurationGuard {
 			return Optional.of(descriptor);
 		}
 		Path versions = output.resolve(VERSIONS_FOLDER);
-		Entry versionsEntry = entryAt(versions);
+		Entry versionsEntry = belowAPlainFile(versions) ? Entry.ABSENT : entryAt(versions);
 		if (versionsEntry != Entry.FOLDER) {
 			return versionsEntry == Entry.OTHER ? Optional.of(versions) : Optional.empty();
 		}
@@ -176,6 +204,35 @@ public final class FrameworkConfigurationGuard {
 	 */
 	private static boolean present(@Nonnull Path path) {
 		return entryAt(path) != Entry.ABSENT;
+	}
+
+	/**
+	 * Tells whether any folder a path lies in is a plain file, following links, so
+	 * that nothing can stand at the path. Some Java versions report such a path as
+	 * an inspection failure rather than as missing.
+	 *
+	 * @param path the path
+	 * @return whether one of its parents is a plain file
+	 */
+	private static boolean belowAPlainFileAnywhere(@Nonnull Path path) {
+		for (Path parent = path.getParent(); parent != null; parent = parent.getParent()) {
+			if (Files.isRegularFile(parent)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Tells whether the folder a path lies in is a plain file, such as an ordinary
+	 * resource named META-INF, so that nothing can stand at the path.
+	 *
+	 * @param path the path
+	 * @return whether its parent is a plain file
+	 */
+	private static boolean belowAPlainFile(@Nonnull Path path) {
+		Path parent = path.getParent();
+		return parent != null && entryAt(parent) == Entry.FILE;
 	}
 
 	/**
@@ -221,7 +278,7 @@ public final class FrameworkConfigurationGuard {
 	 */
 	@Nonnull
 	private static Optional<Path> firstServiceFileIn(@Nonnull Path serviceFolder) {
-		if (!present(serviceFolder)) {
+		if (belowAPlainFile(serviceFolder) || !present(serviceFolder)) {
 			return Optional.empty();
 		}
 		if (!Files.isDirectory(serviceFolder, LinkOption.NOFOLLOW_LINKS)) {
