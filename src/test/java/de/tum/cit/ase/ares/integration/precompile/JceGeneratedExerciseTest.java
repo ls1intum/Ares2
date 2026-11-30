@@ -28,9 +28,10 @@ import de.tum.cit.ase.ares.testutilities.MessageTemplates;
  * runs with its own agent.
  * <p>
  * Tagged so that the core integration test jobs in maven.yml run it in the part
- * this tag selects, on another runner than the untagged classes.
+ * this tag selects, on another runner than the untagged classes. A method
+ * tagged with a lower number runs in that earlier part instead.
  */
-@Tag("core-shard-1")
+@Tag("core-shard-2")
 class JceGeneratedExerciseTest {
 
 	/** The JVM argument that lets the aspect read the JVM's start-up values. */
@@ -55,6 +56,7 @@ class JceGeneratedExerciseTest {
 	 * copy of Ares's messages, which it reads without any exemption for Ares's own
 	 * file names.
 	 */
+	@Tag("core-shard-1")
 	@ParameterizedTest
 	@EnumSource(ProgrammingLanguageConfiguration.class)
 	void generatedExerciseJavaHomeChangeBeforeFirstAdviceDoesNotAuthoriseStudentRead(
@@ -83,6 +85,7 @@ class JceGeneratedExerciseTest {
 	}
 
 	/** Requires real generated JCE setup after the enforcement startup marker. */
+	@Tag("core-shard-1")
 	@ParameterizedTest
 	@EnumSource(ProgrammingLanguageConfiguration.class)
 	void generatedExerciseAllowsJcePolicyReads(ProgrammingLanguageConfiguration configuration) throws Exception {
@@ -105,6 +108,7 @@ class JceGeneratedExerciseTest {
 	/**
 	 * Verifies actual file operations and matching controls in the copied backends.
 	 */
+	@Tag("core-shard-1")
 	@ParameterizedTest
 	@EnumSource(ProgrammingLanguageConfiguration.class)
 	void generatedExerciseRetainsFilePermissions(ProgrammingLanguageConfiguration configuration) throws Exception {
@@ -119,6 +123,7 @@ class JceGeneratedExerciseTest {
 	 * A second real generation keeps both emitted contents and executable
 	 * behaviour.
 	 */
+	@Tag("core-shard-1")
 	@ParameterizedTest
 	@EnumSource(ProgrammingLanguageConfiguration.class)
 	void regeneratingExercisePreservesBehaviour(ProgrammingLanguageConfiguration configuration) throws Exception {
