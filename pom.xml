@@ -1379,6 +1379,8 @@
 												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/*Target.class</include>
 												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/JavaInstrumentationAdvice*Toolbox.class</include>
 												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/JavaInstrumentationThreadSystemCallSite.class</include>
+												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/JavaInstrumentationArchiveCallSite.class</include>
+												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/JavaInstrumentationLibraryLoadWeaveRecord.class</include>
 											</includes>
 										</resource>
 									</resources>
@@ -1410,8 +1412,9 @@
 								classes the agent would put on the boot class path are placed there by the
 								copy step above. A few of these tests cannot pass with those classes there, so any
 								test that fails here is skipped, whatever the cause. A separate run without this
-								profile checks the tests themselves. Neither PIT run can measure the agent
-								class itself. -->
+								profile checks the tests themselves. The agent class is measured here too, by the
+								tests that can run without it; a test that needs the agent attached to the
+								JVM fails here and is skipped. -->
 							<execution>
 								<id>mutation-report-without-agent</id>
 								<phase>test</phase>
@@ -1429,12 +1432,14 @@
 										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.*Target</param>
 										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.IgnoreValues*</param>
 										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationThreadSystemCallSite*</param>
+										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationArchiveCallSite*</param>
+										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationLibraryLoadWeaveRecord*</param>
+										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent*</param>
 										<param>de.tum.cit.ase.ares.api.localization.Messages*</param>
 										<param>de.tum.cit.ase.ares.api.util.LruCache*</param>
 									</targetClasses>
 									<targetTests>
-										<param>de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettingsTest</param>
-										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.*Test</param>
+										<param>de.tum.cit.ase.ares.api.aop.*Test</param>
 										<param>de.tum.cit.ase.ares.api.util.LruCacheTest</param>
 									</targetTests>
 								</configuration>
@@ -1453,6 +1458,13 @@
 							<excludedClasses>
 								<param>de.tum.cit.ase.ares.api.*Test$*</param>
 							</excludedClasses>
+							<!-- The AspectJ compiler writes these two methods into every concrete aspect.
+								They have no line in Ares' sources, so a change PIT makes to them points
+								at nothing a contributor could change. -->
+							<excludedMethods>
+								<param>aspectOf</param>
+								<param>hasAspect</param>
+							</excludedMethods>
 						</configuration>
 					</plugin>
 				</plugins>
