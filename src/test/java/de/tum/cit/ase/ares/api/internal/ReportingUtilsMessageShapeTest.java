@@ -194,6 +194,80 @@ class ReportingUtilsMessageShapeTest {
 		assertThat(reported).isExactlyInstanceOf(SecurityException.class).hasMessage(timeout);
 	}
 
+	/** A failure whose message cannot be read. */
+	static class UnreadableMessageFailure extends RuntimeException {
+
+		/** Serial version of this test failure. */
+		private static final long serialVersionUID = 1L;
+
+		/**
+		 * Refuses to give the message.
+		 *
+		 * @return never
+		 */
+		@Override
+		public String getMessage() {
+			throw new IllegalStateException("no message");
+		}
+	}
+
+	/** A test body that finishes gives its result back unchanged. */
+	@Test
+	void finishedTestBodyGivesItsResult() throws Throwable {
+		TestContext visible = TestContextFixtures.of(Fixtures.class, "plain", TestType.PUBLIC);
+
+		assertThat(ReportingUtils.doProceedAndPostProcess(() -> "result", visible)).isEqualTo("result");
+	}
+
+	/** A failing test body is reported as its processed failure. */
+	@Test
+	void failingTestBodyIsReportedProcessed() throws Exception {
+		TestContext hidden = TestContextFixtures.of(Fixtures.class, "plain", TestType.HIDDEN);
+
+		SecurityException reported = assertThrows(SecurityException.class,
+				() -> ReportingUtils.doProceedAndPostProcess(() -> {
+					throw new IllegalStateException(STUDENT_SECRET);
+				}, hidden));
+
+		assertRedacted(reported);
+	}
+
+	/**
+	 * A {@link SecurityException} without a message is not an internal Ares fault
+	 * and is reported as a cleaned copy.
+	 */
+	@Test
+	void securityExceptionWithoutMessageIsNoInternalFault() throws Exception {
+		TestContext visible = TestContextFixtures.of(Fixtures.class, "plain", TestType.PUBLIC);
+
+		SecurityException original = new SecurityException();
+
+		Throwable reported = ReportingUtils.processThrowable(original, visible);
+
+		assertThat(reported).isNotSameAs(original).isExactlyInstanceOf(SecurityException.class).hasMessage(null);
+	}
+
+	/**
+	 * A failure whose message cannot be read is reported as the fixed text that it
+	 * cannot be shown, naming its type.
+	 */
+	@Test
+	void unreadableFailureIsReportedAsNotDisplayable() throws Exception {
+		TestContext visible = TestContextFixtures.of(Fixtures.class, "plain", TestType.PUBLIC);
+		String name = UnreadableMessageFailure.class.getName();
+
+		Throwable reported = inLocale(Locale.ENGLISH,
+				() -> ReportingUtils.processThrowable(new UnreadableMessageFailure(), visible));
+		String expected = inLocale(Locale.ENGLISH,
+				() -> Messages.localized("sanitization.sanitization_failure", name,
+						Messages.localized("sanitization.sanitization_exception_message",
+								UnreadableMessageFailure.class.toString(),
+								"java.lang.IllegalStateException: no message")));
+
+		assertRedacted(reported);
+		assertThat(reported.getMessage()).isEqualTo(expected);
+	}
+
 	/**
 	 * Checks that a fixed Ares text is a plain {@link SecurityException} that
 	 * carries nothing else: no cause, no suppressed failure and no student text.
