@@ -1,0 +1,87 @@
+package de.tum.cit.ase.ares.testutilities;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+
+import de.tum.cit.ase.ares.api.aop.AOPMode;
+import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
+import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
+
+/**
+ * Writes and reads the settings a runtime backend checks against, and calls the
+ * backend's hidden helpers. The settings class can exist twice at run time: the
+ * instrumentation backend reads the copy of the JVM's own class loader, the
+ * AspectJ backend the copy its own class loader finds. Reading the right copy
+ * matters, because the backend writes only its own when it uses up a quota.
+ */
+public final class AdviceSettings {
+
+	/** The binary name of the settings class. */
+	private static final String SETTINGS = "de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings";
+
+	/** Prevents creating instances of this helper. */
+	private AdviceSettings() {
+	}
+
+	/**
+	 * Sets one setting in both copies.
+	 *
+	 * @param mode  the backend under test, passed on to the writer, which writes
+	 *              both copies whatever it is
+	 * @param name  the setting
+	 * @param value its value
+	 */
+	public static void set(AOPMode mode, String name, Object value) {
+		JavaAOPTestCase.setJavaAdviceSettingValue(name, value, "ARCHUNIT", mode.name());
+	}
+
+	/**
+	 * Reads one setting from the copy the given backend reads.
+	 *
+	 * @param mode the backend
+	 * @param name the setting
+	 * @param <T>  the type of the setting
+	 * @return its value there
+	 */
+	@SuppressWarnings("unchecked")
+	public static <T> T read(AOPMode mode, String name) {
+		try {
+			Class<?> copy = mode == AOPMode.INSTRUMENTATION ? Class.forName(SETTINGS, false, null)
+					: JavaAOPTestCaseSettings.class;
+			Field field = copy.getDeclaredField(name);
+			field.setAccessible(true);
+			return (T) field.get(null);
+		} catch (ReflectiveOperationException unreadable) {
+			throw new IllegalStateException(unreadable);
+		}
+	}
+
+	/**
+	 * Calls a static method below public: in some runs the backend class comes from
+	 * the JVM's own class loader, which lets no test in. A runtime exception it
+	 * throws is passed on; anything else is wrapped.
+	 *
+	 * @param owner     the class declaring the method
+	 * @param name      the method
+	 * @param types     its parameter types
+	 * @param arguments the arguments
+	 * @param <T>       the type of the result
+	 * @return the result
+	 */
+	@SuppressWarnings("unchecked")
+	public static <T> T call(Class<?> owner, String name, Class<?>[] types, Object... arguments) {
+		try {
+			Method method = owner.getDeclaredMethod(name, types);
+			method.setAccessible(true);
+			return (T) method.invoke(null, arguments);
+		} catch (InvocationTargetException thrown) {
+			if (thrown.getCause() instanceof RuntimeException unchecked) {
+				throw unchecked;
+			}
+			throw new IllegalStateException(thrown.getCause());
+		} catch (ReflectiveOperationException missing) {
+			throw new IllegalStateException(missing);
+		}
+	}
+}
