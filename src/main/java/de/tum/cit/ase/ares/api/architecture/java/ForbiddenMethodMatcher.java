@@ -7,7 +7,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -39,16 +41,58 @@ public final class ForbiddenMethodMatcher {
 			canonicalise("java.nio.file.Files.createTempFile(java.lang.String, java.lang.String, "
 					+ "java.nio.file.attribute.FileAttribute[])"));
 
+	/**
+	 * The first successful read of each pair of lists, keyed by the pair's ArchUnit
+	 * member, kept for as long as this class is loaded. Both engines, every verdict
+	 * key and every reuse of an analysis therefore check the same methods, and a
+	 * list edited meanwhile takes effect only once this class is loaded again,
+	 * normally in a new Java virtual machine.
+	 */
+	private static final Map<Path, Set<String>> READ_LISTS = new ConcurrentHashMap<>();
+
 	private ForbiddenMethodMatcher() {
 		throw new SecurityException(
 				Messages.localized("security.general.utility.initialization", "ForbiddenMethodMatcher"));
 	}
 
 	/**
-	 * Returns the validated, canonical union for either member of a resource pair.
+	 * Returns the validated, canonical union for either member of a resource pair,
+	 * as first read for that pair. A pair that fails to read is not kept and is
+	 * read again.
+	 *
+	 * @param methodsPath either list of a pair
+	 * @return the forbidden methods of both lists
 	 */
 	@Nonnull
 	public static Set<String> effectiveMethods(@Nonnull Path methodsPath) {
+		return READ_LISTS.computeIfAbsent(archunitMemberOf(methodsPath), ForbiddenMethodMatcher::readEffectiveMethods);
+	}
+
+	/**
+	 * Returns the ArchUnit member of the pair a list belongs to, or the list itself
+	 * when it lies in neither engine's folder, so both members share one key
+	 * wherever {@link #counterpartOf} maps a member back to itself.
+	 *
+	 * @param methodsPath either list of a pair
+	 * @return the pair's key
+	 */
+	@Nonnull
+	private static Path archunitMemberOf(@Nonnull Path methodsPath) {
+		String separator = methodsPath.getFileSystem().getSeparator();
+		String value = methodsPath.toString();
+		boolean walaMember = !value.contains(separator + "archunit" + separator)
+				&& value.contains(separator + "wala" + separator);
+		return walaMember ? counterpartOf(methodsPath) : methodsPath;
+	}
+
+	/**
+	 * Reads the validated, canonical union for either member of a resource pair.
+	 *
+	 * @param methodsPath either list of a pair
+	 * @return the forbidden methods of both lists
+	 */
+	@Nonnull
+	private static Set<String> readEffectiveMethods(@Nonnull Path methodsPath) {
 		Path counterpart = counterpartOf(methodsPath);
 		LinkedHashSet<String> effective = new LinkedHashSet<>();
 		effective.addAll(loadValidated(methodsPath));
