@@ -431,7 +431,7 @@ Link creation APIs and conditional creates (e.g., `FileChannel.open` with create
 
 **Creates files**
 
-> **Note:** `FileChannel.open` and `AsynchronousFileChannel.open` do NOT have dedicated CREATE pointcuts in either AspectJ or Byte Buddy. These methods are monitored via READ pointcuts, and the actual operation type (read/write/create) is determined dynamically by analysing the `OpenOption` parameters via `deriveActionChecks()`. When called with `CREATE` or `CREATE_NEW` options, they are classified as create operations at runtime.
+> **Note:** `FileChannel.open` and `AsynchronousFileChannel.open` do NOT have dedicated CREATE pointcuts in either AspectJ or Byte Buddy. These methods are monitored via READ pointcuts, and the actual operation type (read/write/create) is determined dynamically by analysing the `OpenOption` parameters via `deriveActionChecks()`. When called with `CREATE` or `CREATE_NEW` options, they are classified as create operations at runtime; when the channel opens for reading, Ares checks the read as well.
 
 > **Note:** The two backends differ for buffered wrappers: AspectJ has `BufferedOutputStream.<new>` in its `fileCreateMethods` pointcut, whereas Byte Buddy monitors it only via the OVERWRITE map. `BufferedWriter.<new>` has no dedicated CREATE pointcut in either backend; it is intercepted through the `Writer.<new>` OVERWRITE pointcut (`BufferedWriter` extends `Writer`).
 
@@ -1098,10 +1098,12 @@ List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, 
 
 **Semantic prioritisation rules:**
 
-- **`DELETE_ON_CLOSE` always wins:** whenever it is present, the operation is treated as a pure `("delete", false)` check, regardless of any other options or of which pointcut intercepted the call.
-- **`CREATE_NEW` + write option → create only:** the primary intent is creating a new file; the `WRITE` option is just an implementation detail, so the result is `[("create", true)]` and no "overwrite" check is added.
+- **`DELETE_ON_CLOSE` replaces the other options:** whenever it is present, Ares does not map the other options and checks `("delete", false)`, whichever pointcut intercepted the call. Ares still adds a read check when the channel opens for reading (see below).
+- **`CREATE_NEW` + write option → create, no overwrite:** the primary intent is creating a new file; the `WRITE` option is just an implementation detail, so Ares checks `("create", true)` and adds no "overwrite" check. Ares still adds a read check when the channel opens for reading, for example with `READ`.
 - **`CREATE` + write option → single overwrite check:** "write to file, creating it if absent" is semantically an overwrite, so "create" and "overwrite" are merged into one `("overwrite", true)` check (the `true` keeps non-existing paths validated).
 - **`READ` is always validated separately:** a `READ`+`WRITE` channel can read file contents, so a file that is overwrite-allowed but not read-allowed must not be readable through it.
+- **Ares checks a channel that opens for reading as a read:** Ares intercepts `Files.newByteChannel`, `Files.newInputStream`, `FileChannel.open` and `AsynchronousFileChannel.open` through its read pointcuts. These methods open the file for reading when the call passes `READ`, or passes neither `WRITE` nor `APPEND`. Ares then adds a "read" check to whatever the options name. A create, overwrite or delete grant on a path therefore does not let anyone read it.
+- **Options that name no action:** `SYNC`, `DSYNC` and `SPARSE` map to no action. When a call passes only such options, Ares checks the action of the intercepted method, for example "read" for `Files.newByteChannel` and "overwrite" for `Files.write`. A create pointcut then checks nothing, since without `CREATE` or `CREATE_NEW` the call creates no file.
 
 **Example with StandardOpenOption:**
 ```java
@@ -1129,7 +1131,7 @@ This uses the default action "read" from `JavaInstrumentationReadPathMethodAdvic
 **Why Can CREATE Paths Be Non-Existent?**
 When creating a new file, the file does not exist yet. The security check must validate the path before the file is created.
 
-**Multiple Permissions:** If multiple modes are specified, all corresponding permissions are checked **after** the semantic prioritisation rules above have been applied (e.g., `DELETE_ON_CLOSE` collapses everything to "delete", and create+overwrite is merged into a single "overwrite" check).
+**Multiple Permissions:** If multiple modes are specified, all corresponding permissions are checked **after** the semantic prioritisation rules above have been applied (e.g., `DELETE_ON_CLOSE` replaces the other options with "delete", and create+overwrite is merged into a single "overwrite" check).
 
 **Default:** If no `StandardOpenOption` found, uses the `action` parameter passed to `checkFileSystemInteraction()` based on which method was intercepted (e.g., `FileInputStream` → `"read"`).
 
@@ -1460,9 +1462,11 @@ This section explains why the **detected operation type** may differ from the **
 **Technical Background:**
 The `deriveActionChecks()` method first applies two overriding rules, then maps the remaining options individually:
 
-1. **`DELETE_ON_CLOSE` has the highest priority:** when present, the operation is always classified as `("delete", false)`, regardless of any other options or of which pointcut intercepted the call.
-2. **`CREATE_NEW` + a write option (`WRITE`/`APPEND`/`TRUNCATE_EXISTING`) → create only:** the primary intent is creating a new file, so the result is `[("create", true)]`.
+1. **`DELETE_ON_CLOSE` has the highest priority:** when present, Ares does not map the other options and classifies the operation as `("delete", false)`, whichever pointcut intercepted the call.
+2. **`CREATE_NEW` + a write option (`WRITE`/`APPEND`/`TRUNCATE_EXISTING`) → create, no overwrite:** the primary intent is creating a new file, so Ares checks `("create", true)`.
 3. Otherwise, each option is mapped individually: `CREATE`/`CREATE_NEW` → "create" (non-existing allowed), `WRITE`/`APPEND`/`TRUNCATE_EXISTING` → "overwrite", `READ` → "read", `DELETE_ON_CLOSE` → "delete". Afterwards, a resulting create+overwrite combination (e.g. from plain `CREATE`+`WRITE`) is merged into a single `("overwrite", true)` check.
+
+Two rules follow for every option set. For a call that a read pointcut intercepts, Ares adds `("read", false)` when the channel opens for reading, that is when the call passes `READ`, or passes neither `WRITE` nor `APPEND`. `DELETE_ON_CLOSE` alone therefore yields "delete" and "read", and `READ`+`WRITE`+`CREATE_NEW` yields "create" and "read". If the options name no action at all (only `SYNC`, `DSYNC` or `SPARSE`), Ares checks the action of the pointcut instead, and a create pointcut then checks nothing.
 
 The AspectJ backend (`JavaAspectJFileSystemAdviceDefinitions.aj`) implements the per-option mapping with a switch statement and `Map.merge`:
 
@@ -1492,7 +1496,7 @@ for (StandardOpenOption option : options) {
 
 The Byte Buddy backend (`JavaInstrumentationAdviceFileSystemToolbox.java`) implements the identical logic with an if-else chain over `option.name()` plus a `mergeBoolean()` helper instead of switch/`Map.merge`. This is deliberate: a switch on an enum and method references would generate synthetic inner classes (`SwitchMap`, lambda classes) that may not be present in the agent JAR and would cause `NoClassDefFoundError` at runtime.
 
-**Consequence:** The reported operation reflects the derived intent, not the raw options. `CREATE_NEW`+`WRITE` yields only a "create" check; plain `CREATE`+`WRITE` yields a single "overwrite" check (with non-existing paths still validated); `DELETE_ON_CLOSE` always yields a "delete" check.
+**Consequence:** The reported operation reflects the derived intent, not the raw options. `CREATE_NEW`+`WRITE` yields only a "create" check; plain `CREATE`+`WRITE` yields a single "overwrite" check (with non-existing paths still validated); `DELETE_ON_CLOSE` always yields a "delete" check, plus a "read" check when the channel opens for reading.
 
 **Affected Test Cases:**
 
