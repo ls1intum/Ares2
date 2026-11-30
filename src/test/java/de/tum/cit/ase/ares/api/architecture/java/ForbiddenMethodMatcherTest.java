@@ -179,4 +179,27 @@ class ForbiddenMethodMatcherTest {
 				.isStandardAllowed("java.io.File.createTempFile(java.lang.String, java.lang.String)")).isTrue();
 		assertThat(ForbiddenMethodMatcher.isStandardAllowed("java.io.File.delete()")).isFalse();
 	}
+
+	/**
+	 * An entry without parameters covers its nested classes and its own parameter
+	 * lists, but not a class whose name merely starts the same.
+	 */
+	@Test
+	void coversNestedClassesAndParameterListsOfAnEntryWithoutParameters() {
+		assertThat(ForbiddenMethodMatcher.matches("p.A$Inner.m()", "p.A")).isTrue();
+		assertThat(ForbiddenMethodMatcher.matches("p.A()", "p.A")).isTrue();
+		assertThat(ForbiddenMethodMatcher.matches("p.AB.m()", "p.A")).isFalse();
+	}
+
+	/**
+	 * Blank lines and comment lines in a method list are skipped.
+	 *
+	 * @throws IOException if the list cannot be written
+	 */
+	@Test
+	void skipsBlankAndCommentLines() throws IOException {
+		Path file = policyFile("", "# a comment", "java.lang.System.exit(I)");
+
+		assertThat(ForbiddenMethodMatcher.effectiveMethods(file)).isEqualTo(Set.of("java.lang.System.exit(int)"));
+	}
 }
