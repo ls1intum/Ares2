@@ -15,8 +15,9 @@ import de.tum.cit.ase.ares.testutilities.AspectJJoinPoints;
  * Enters the network check of either backend from a supervised frame, as if a
  * student called the given network method with the given receiver and
  * arguments. Nothing is connected, sent or received. The method need not exist
- * with that signature: the checks read only its name, receiver and arguments,
- * as long as no method is listed for special treatment by name.
+ * with that signature: the decision reads only the declaring class, the name,
+ * the receiver and the arguments, as long as no method is listed for special
+ * treatment by name.
  */
 public final class NetworkAdviceProbe {
 
