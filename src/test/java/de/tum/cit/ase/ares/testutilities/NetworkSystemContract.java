@@ -34,8 +34,9 @@ import example.student.NetworkAdviceProbe;
 /**
  * Runs the same network rules against both runtime backends: which targets an
  * allowlist admits, how a target is found in the arguments and the receiver,
- * and why a call is refused. Nothing is connected, sent or received; the probe
- * only enters each backend's check.
+ * and why a call is refused. Nothing is sent or received and no connection is
+ * opened; one test connects a datagram socket, which only records the peer. The
+ * probe only enters each backend's check.
  */
 public abstract class NetworkSystemContract {
 
@@ -166,7 +167,7 @@ public abstract class NetworkSystemContract {
 	 */
 	private static void assertRefused(ThrowingCallable call, String target, String reasonKey, Object... details) {
 		assertThatThrownBy(call).isInstanceOf(SecurityException.class)
-				.hasMessageMatching("(?s).*" + Pattern.quote(target) + "(?!\\d).*")
+				.hasMessageMatching("(?s).*(?<![\\w.:-])" + Pattern.quote(target) + "(?!\\d).*")
 				.hasMessageContaining(Messages.localized(reasonKey, details));
 	}
 
@@ -227,6 +228,16 @@ public abstract class NetworkSystemContract {
 	}
 
 	/**
+	 * An allowed domain does not admit another domain that merely ends in its name.
+	 */
+	@Test
+	void allowedDomainDoesNotAdmitALookalike() {
+		allow(new String[] { "example.org" }, new int[] { 443 });
+		assertRefused(connectTo(InetSocketAddress.createUnresolved("badexample.org", 443)), "badexample.org:443",
+				NOT_ALLOWED);
+	}
+
+	/**
 	 * An allowed address made of digits does not admit longer addresses ending in
 	 * it.
 	 */
@@ -246,9 +257,10 @@ public abstract class NetworkSystemContract {
 
 	/**
 	 * Lists targets as one argument can carry them, with the target each must be
-	 * read as: URIs with the default port of http and https, URLs with the default
-	 * port of their scheme, text as a URI or as host and port, and addresses with
-	 * or without a port.
+	 * read as: URIs with the default port of http and https and port -1 for other
+	 * or missing schemes, URLs with the default port of their scheme, text as a
+	 * URI, as host and port or as a bracketed IPv6 address with port, and addresses
+	 * with or without a port.
 	 *
 	 * @return one row per written target
 	 * @throws Exception if a URL cannot be built
@@ -348,16 +360,17 @@ public abstract class NetworkSystemContract {
 	}
 
 	/**
-	 * A socket that is not connected names no peer, so it alone causes no refusal.
-	 * Java itself refuses to write to such a socket.
+	 * A receiver connected to an allowed peer passes. Connecting a datagram socket
+	 * only records the peer; nothing is sent.
 	 *
-	 * @throws Exception if the socket cannot be created
+	 * @throws Exception if the socket cannot be opened
 	 */
 	@Test
-	void unconnectedReceiverNamesNoTarget() throws Exception {
-		try (Socket socket = new Socket()) {
-			allow(new String[0], new int[0]);
-			assertThatCode(call("send", Socket.class, "getOutputStream", NO_TYPES, socket)).doesNotThrowAnyException();
+	void receiverConnectedToAnAllowedPeerPasses() throws Exception {
+		try (DatagramSocket socket = new DatagramSocket()) {
+			socket.connect(new InetSocketAddress(LOOPBACK, 12345));
+			allow(new String[] { LOOPBACK_TEXT }, new int[] { 12345 });
+			assertThatCode(call("send", DatagramSocket.class, "send", NO_TYPES, socket)).doesNotThrowAnyException();
 		}
 	}
 
@@ -421,7 +434,7 @@ public abstract class NetworkSystemContract {
 	void callerOutsideTheSupervisedPackageIsNotChecked() {
 		allow(new String[0], new int[0]);
 		set("restrictedPackage", "some.other.package");
-		assertThatCode(connectTo(InetSocketAddress.createUnresolved("evil.example.org", 443)))
+		assertThatCode(connectTo(InetSocketAddress.createUnresolved("good.example.org", 443)))
 				.doesNotThrowAnyException();
 	}
 }
