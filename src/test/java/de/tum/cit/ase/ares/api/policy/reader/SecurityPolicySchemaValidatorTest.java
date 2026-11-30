@@ -593,6 +593,10 @@ class SecurityPolicySchemaValidatorTest {
 						"\"30\"", "policy.schema.integer", "regardingTimeouts[0].timeout", VALUE),
 				broken("commands not an array", ACCESSES, "regardingCommandExecutions", NODES.textNode("java"),
 						"\"java\"", "policy.schema.list", "regardingCommandExecutions", VALUE),
+				broken("thread list not an array", ACCESSES, "regardingThreadCreations", text, "\"x\"",
+						"policy.schema.list", "regardingThreadCreations", VALUE),
+				broken("timeout list not an array", ACCESSES, "regardingTimeouts", text, "\"x\"", "policy.schema.list",
+						"regardingTimeouts", VALUE),
 				broken("bare command invalid", ACCESSES, "regardingCommandExecutions", array(invalidCommand),
 						"\"echo \"", "policy.schema.command", command0, VALUE),
 				broken("command entry neither text nor object", ACCESSES, "regardingCommandExecutions", array(five),
@@ -608,7 +612,7 @@ class SecurityPolicySchemaValidatorTest {
 				broken("argument with control character", command, "withTheseArguments",
 						array(NODES.textNode("\u0001")), NODES.textNode("\u0001").toString(),
 						"policy.schema.command.argument", arguments + "[0]", VALUE)),
-				Stream.concat(brokenRanges(), brokenNullLists()));
+				Stream.concat(brokenRanges(), Stream.concat(brokenNullLists(), brokenSecondEntries())));
 	}
 
 	/**
@@ -684,5 +688,66 @@ class SecurityPolicySchemaValidatorTest {
 						broken("file flag null", ACCESSES + "/regardingFileSystemInteractions/0", "readAllFiles",
 								NODES.nullNode(), "", "policy.schema.null",
 								"regardingFileSystemInteractions[0].readAllFiles")));
+	}
+
+	/**
+	 * Builds one case: a valid policy whose list gets a second entry.
+	 *
+	 * @param caseName    what is broken.
+	 * @param listPointer the list, as a JSON pointer.
+	 * @param field       the field changed in a copy of the first entry, or null.
+	 * @param replacement the changed value, or the whole entry if field is null.
+	 * @param value       the rejected value, for {@link #VALUE}.
+	 * @param keyAndArgs  the expected key and arguments.
+	 * @return the case.
+	 */
+	private static Arguments brokenSecond(String caseName, String listPointer, @Nullable String field,
+			JsonNode replacement, String value, Object... keyAndArgs) {
+		ObjectNode tree = validTree();
+		ArrayNode list = (ArrayNode) tree.at(listPointer);
+		if (field == null) {
+			list.add(replacement);
+		} else {
+			ObjectNode copy = ((ObjectNode) list.get(0)).deepCopy();
+			copy.set(field, replacement);
+			list.add(copy);
+		}
+		return Arguments.of(caseName, tree, value, keyAndArgs[0], Arrays.copyOfRange(keyAndArgs, 1, keyAndArgs.length));
+	}
+
+	/**
+	 * Lists defects in the second entry of each list, so a message that names the
+	 * wrong entry is caught, as only the first entry is broken elsewhere.
+	 *
+	 * @return the cases for the parameterised test.
+	 */
+	static Stream<Arguments> brokenSecondEntries() {
+		JsonNode invalidName = NODES.textNode("1bad");
+		String files = ACCESSES + "/regardingFileSystemInteractions";
+		String commands = ACCESSES + "/regardingCommandExecutions";
+		return Stream.of(
+				brokenSecond("second test class invalid", SUPERVISED + "/theFollowingClassesAreTestClasses", null,
+						invalidName, "\"1bad\"", "policy.schema.test.class", "theFollowingClassesAreTestClasses[1]",
+						VALUE),
+				brokenSecond("second file entry not an object", files, null, NODES.textNode("x"), "\"x\"",
+						"policy.schema.object", "regardingFileSystemInteractions[1]", VALUE),
+				brokenSecond("second file path walks up", files, "onThisPathAndAllPathsBelow", NODES.textNode("../x"),
+						"\"../x\"", "policy.schema.file.path",
+						"regardingFileSystemInteractions[1].onThisPathAndAllPathsBelow", VALUE),
+				brokenSecond("second port negative", ACCESSES + "/regardingNetworkConnections", "onThePort",
+						NODES.numberNode(-1), "-1", "policy.schema.port", "regardingNetworkConnections[1].onThePort",
+						VALUE),
+				brokenSecond("second thread count negative", ACCESSES + "/regardingThreadCreations",
+						"createTheFollowingNumberOfThreads", NODES.numberNode(-1), "-1", "policy.schema.thread.count",
+						"regardingThreadCreations[1].createTheFollowingNumberOfThreads", VALUE),
+				brokenSecond("second import invalid", ACCESSES + "/regardingPackageImports",
+						"importTheFollowingPackage", invalidName, "\"1bad\"", "policy.schema.package.import",
+						"regardingPackageImports[1].importTheFollowingPackage", VALUE),
+				brokenSecond("second timeout zero", ACCESSES + "/regardingTimeouts", "timeout", NODES.numberNode(0),
+						"0", "policy.schema.timeout", "regardingTimeouts[1].timeout", VALUE),
+				brokenSecond("second bare command invalid", commands, null, NODES.textNode("echo "), "\"echo \"",
+						"policy.schema.command", "regardingCommandExecutions[1]", VALUE),
+				brokenSecond("second argument not text", commands + "/0/withTheseArguments", null, NODES.numberNode(5),
+						"5", "policy.schema.text.any", "regardingCommandExecutions[0].withTheseArguments[1]", VALUE));
 	}
 }
