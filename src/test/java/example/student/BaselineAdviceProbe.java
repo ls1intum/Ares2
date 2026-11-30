@@ -95,8 +95,8 @@ public final class BaselineAdviceProbe {
 	}
 
 	/**
-	 * Reads the receiver's fields the way the instrumentation advice does, skipping
-	 * a field it cannot read.
+	 * Reads the receiver's fields the way the instrumentation advice does: a static
+	 * field or one it cannot read leaves its place empty.
 	 *
 	 * @param instance the receiver, or {@code null}
 	 * @return the field values, empty without a receiver
@@ -114,17 +114,22 @@ public final class BaselineAdviceProbe {
 	}
 
 	/**
-	 * Reads one field, or gives {@code null} when the JDK does not allow it.
+	 * Reads one instance field, or gives {@code null} for a static field and when
+	 * the read fails in any way the advice tolerates.
 	 *
 	 * @param field    the field
 	 * @param instance the object holding it
 	 * @return its value, or {@code null}
 	 */
 	private static Object valueOf(Field field, Object instance) {
+		if (Modifier.isStatic(field.getModifiers())) {
+			return null;
+		}
 		try {
 			field.setAccessible(true);
 			return field.get(instance);
-		} catch (InaccessibleObjectException | IllegalAccessException | SecurityException exception) {
+		} catch (InaccessibleObjectException | IllegalAccessException | SecurityException | IllegalArgumentException
+				| NullPointerException | ExceptionInInitializerError exception) {
 			return null;
 		}
 	}
