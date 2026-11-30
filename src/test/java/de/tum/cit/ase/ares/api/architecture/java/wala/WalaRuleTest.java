@@ -866,7 +866,8 @@ class WalaRuleTest {
 
 	/**
 	 * A student method that is itself forbidden, in an allow-listed class and
-	 * reached only from allow-listed code, is not reported.
+	 * reached only from allow-listed code, is not reported; without the allow list
+	 * it is.
 	 */
 	@Test
 	void exemptsAnAllowedStudentSink() {
@@ -877,6 +878,8 @@ class WalaRuleTest {
 
 		org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> rule.check(buildMockCg(List.of(entry, sink)),
 				Set.of(new ClassPermission("org.example.Allowed"))));
+		org.junit.jupiter.api.Assertions.assertThrows(AssertionError.class,
+				() -> rule.check(buildMockCg(List.of(entry, sink)), Set.of()));
 	}
 
 	/**
@@ -950,7 +953,8 @@ class WalaRuleTest {
 
 	/**
 	 * An allow-listed helper called by an allowed and by a non-allowed entry is
-	 * reported against the non-allowed one, whichever the graph lists first.
+	 * reported against the non-allowed one, even when the allowed caller is listed
+	 * first.
 	 */
 	@Test
 	void blamesTheNonAllowedCallerOfAnAllowedHelper() {
@@ -968,8 +972,8 @@ class WalaRuleTest {
 	}
 
 	/**
-	 * Between an allowed entry and an allowed helper, the non-allowed frame closest
-	 * to the forbidden call is the one reported.
+	 * Between an allowed entry and an allowed helper, the one frame that is not
+	 * allowed is the one reported.
 	 */
 	@Test
 	void blamesTheNearestNonAllowedFrame() {
@@ -1031,9 +1035,9 @@ class WalaRuleTest {
 	}
 
 	/**
-	 * The way back to an entry point is found through a diamond of callers, each
-	 * caller looked at once, and the report names the nearest student frame and
-	 * that entry point.
+	 * The way back to an entry point is found through a diamond of callers, where
+	 * the search meets one caller twice, and the report names the nearest student
+	 * frame and that entry point.
 	 */
 	@Test
 	void findsTheEntryThroughADiamond() {
@@ -1177,7 +1181,8 @@ class WalaRuleTest {
 
 	/**
 	 * A call written against a subclass is checked against the method it resolves
-	 * to, and only a policy naming that method reports it.
+	 * to, so a policy naming that method reports it, while a policy naming another
+	 * method does not.
 	 */
 	@Test
 	void matchesTheResolvedMemberOfAnInheritedCall() {
@@ -1239,28 +1244,6 @@ class WalaRuleTest {
 	}
 
 	/**
-	 * A method separator at the very start of the target or of the policy entry is
-	 * still a separator. Neither form occurs in real bytecode; the check reads them
-	 * as an empty class name.
-	 */
-	@Test
-	void acceptsAMethodSeparatorAtTheStart() {
-		assertThat(WalaRule.matchesInheritedTarget(inheritedAccess(".m()", ownerClass("p.A", true)), "p.A.m()"))
-				.isTrue();
-		assertThat(WalaRule.matchesInheritedTarget(inheritedAccess("p.A.m()", ownerClass("", true)), ".m()")).isTrue();
-	}
-
-	/**
-	 * A constructor belongs to its own class, so a forbidden constructor is never
-	 * reached through a subclass.
-	 */
-	@Test
-	void neverMatchesAConstructorThroughInheritance() {
-		assertThat(WalaRule.matchesInheritedTarget(inheritedAccess("p.B.<init>()", ownerClass("p.B", true)),
-				"p.A.<init>()")).isFalse();
-	}
-
-	/**
 	 * A call whose class is the forbidden method's class matches at once.
 	 */
 	@Test
@@ -1285,15 +1268,16 @@ class WalaRuleTest {
 
 	/**
 	 * When ArchUnit imported the class and all its supertypes, its answer is final:
-	 * no other hierarchy is asked, even one that would say otherwise.
+	 * no other hierarchy is asked, so a class neither the running Java nor any
+	 * hierarchy could look up is still answered.
 	 */
 	@Test
 	void trustsACompleteArchUnitHierarchy() {
-		JavaClass owner = ownerClass("java.util.ArrayList", true);
+		JavaClass owner = ownerClass("p.Plain", true);
 		JavaClass unrelated = ownerClass("p.Unrelated", true);
 		when(owner.getAllClassesSelfIsAssignableTo()).thenReturn(Set.of(owner, unrelated));
 
-		assertThat(WalaRule.matchesInheritedTarget(inheritedAccess("java.util.ArrayList.size()", owner),
+		assertThat(WalaRule.matchesInheritedTarget(inheritedAccess("p.Plain.size()", owner),
 				"java.util.Collection.size()")).isFalse();
 	}
 

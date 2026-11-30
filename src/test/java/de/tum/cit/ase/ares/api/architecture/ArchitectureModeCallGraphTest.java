@@ -2,6 +2,9 @@ package de.tum.cit.ase.ares.api.architecture;
 
 import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedConstruction;
@@ -23,13 +26,17 @@ class ArchitectureModeCallGraphTest {
 	@Test
 	void buildsACallGraphOnlyForWala() {
 		CallGraph graph = Mockito.mock(CallGraph.class);
+		List<List<?>> constructorArguments = new ArrayList<>();
 		try (MockedConstruction<CustomCallgraphBuilder> built = Mockito.mockConstruction(CustomCallgraphBuilder.class,
-				(builder, context) -> when(builder.buildCallGraph("some/path")).thenReturn(graph))) {
+				(builder, context) -> {
+					constructorArguments.add(context.arguments());
+					when(builder.buildCallGraph("some/path")).thenReturn(graph);
+				})) {
 			Assertions.assertNull(ArchitectureMode.ARCHUNIT.getCallGraph("some/path"));
 			Assertions.assertTrue(built.constructed().isEmpty());
 
 			Assertions.assertSame(graph, ArchitectureMode.WALA.getCallGraph("some/path"));
-			Assertions.assertEquals(1, built.constructed().size());
+			Assertions.assertEquals(List.of(List.of("some/path")), constructorArguments);
 		}
 	}
 }

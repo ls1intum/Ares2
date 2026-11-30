@@ -703,7 +703,7 @@ public class CustomCallgraphBuilder {
 	}
 
 	/**
-	 * Lists the direct subclasses of a class that the running program can load. A
+	 * Lists those direct subclasses of a class that Ares itself can load. A
 	 * subclass found only on the analysed class path is left out, and so is every
 	 * subclass of a class the analysis does not know.
 	 *

@@ -221,7 +221,7 @@ public class CustomDFSPathFinderTest {
 	 * whole path to the match.
 	 */
 	@Test
-	void descendsIntoAnUnvisitedChildOnce() {
+	void descendsIntoAnUnvisitedChild() {
 		CGNode root = node("p.Root.run()V");
 		CGNode first = node("p.First.run()V");
 		CGNode second = node("p.Second.run()V");

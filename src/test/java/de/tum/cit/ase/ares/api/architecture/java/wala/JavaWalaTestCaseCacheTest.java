@@ -273,14 +273,14 @@ class JavaWalaTestCaseCacheTest {
 	}
 
 	/**
-	 * Only a category that builds a call graph puts the dependencies the classes
-	 * reach into the key: a package-import key is made without looking for them,
-	 * while a file-system key looks for them and refuses one that cannot be found.
+	 * Every category except package imports puts the dependencies the classes reach
+	 * into the key: a package-import key is made without looking for them, while a
+	 * file-system key looks for them and refuses one that cannot be found.
 	 *
 	 * @throws Exception if the fixture cannot be compiled or the key not made
 	 */
 	@Test
-	void hashesTheDependenciesOnlyForACategoryThatNeedsTheCallGraph() throws Exception {
+	void leavesTheDependenciesOutOfThePackageImportKeyOnly() throws Exception {
 		Path classes = de.tum.cit.ase.ares.testutilities.JavacFixtures.compileSourceTexts(
 				Files.createDirectory(temporaryDirectory.resolve("missingDependency")),
 				Map.of("p/UsesMissing.java",

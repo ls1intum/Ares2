@@ -41,8 +41,8 @@ class ArchitectureModeJavaClassesCacheTest {
 	}
 
 	/**
-	 * A jar inside the analysed folder is part of what is read, so replacing it
-	 * makes the next request read the folder again.
+	 * A jar inside the analysed folder counts towards the folder's fingerprint, so
+	 * replacing it makes the next request import the folder again.
 	 *
 	 * @throws IOException if the jar cannot be written
 	 */

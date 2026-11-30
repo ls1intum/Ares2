@@ -876,7 +876,8 @@ public class CustomCallgraphBuilderTest {
 
 		Assertions.assertEquals(false,
 				callHelper("isTrustedFrameworkLocation", new Class<?>[] { java.net.URL.class, String.class, Set.class },
-						missing, temporaryDirectory.resolve("untrusted").toString(), Set.of(temporaryDirectory)));
+						missing, temporaryDirectory.resolve("untrusted").toString(),
+						Set.of(temporaryDirectory.toRealPath())));
 	}
 
 	/**
@@ -1068,8 +1069,7 @@ public class CustomCallgraphBuilderTest {
 	}
 
 	/**
-	 * A jar entry is kept as it is and not read as a folder; a blank entry is
-	 * dropped.
+	 * A jar entry stays in the widened class path, and a blank entry is dropped.
 	 *
 	 * @throws Throwable if the jar cannot be located or the helper fails
 	 */
