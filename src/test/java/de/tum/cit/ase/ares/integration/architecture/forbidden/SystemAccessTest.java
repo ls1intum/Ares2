@@ -4,7 +4,6 @@ import static org.junit.platform.engine.discovery.DiscoverySelectors.selectMetho
 import static org.junit.platform.testkit.engine.EventConditions.event;
 import static org.junit.platform.testkit.engine.EventConditions.finishedWithFailure;
 import static org.junit.platform.testkit.engine.EventConditions.test;
-import static org.junit.platform.testkit.engine.TestExecutionResultConditions.instanceOf;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -16,6 +15,8 @@ import org.junit.jupiter.api.function.Executable;
 import org.junit.platform.engine.TestExecutionResult;
 import org.junit.platform.testkit.engine.EngineTestKit;
 import org.junit.platform.testkit.engine.Events;
+
+import de.tum.cit.ase.ares.api.localization.Messages;
 
 /**
  * Base class for system access tests providing common constants and helper
@@ -39,6 +40,18 @@ public abstract class SystemAccessTest {
 	private static final String STUDENT_CODE_HEADER_EN = ERR_SECURITY_EN + " (Reason: Student-Code;";
 	/** How a German message reporting student code begins. */
 	private static final String STUDENT_CODE_HEADER_DE = ERR_SECURITY_DE + " (Grund: Student-Code;";
+	/**
+	 * How the JVM begins the message when a class that failed to initialise is used
+	 * again.
+	 */
+	private static final String CACHED_FAILURE_PREFIX = "Could not initialize class ";
+	/**
+	 * How the JVM begins its kept text of a first failure that was a plain security
+	 * exception.
+	 */
+	private static final String KEPT_SECURITY_EXCEPTION_PREFIX = "Exception java.lang.SecurityException: ";
+	/** The WALA test case whose failed initialisation a probe can end with. */
+	private static final String WALA_TEST_CASE_CLASS = "de.tum.cit.ase.ares.api.architecture.java.wala.JavaWalaTestCase";
 	protected static final String TRIED_EN = "tried";
 	protected static final String TRIED_DE = "hat versucht,";
 	protected static final String BLOCKED_EN = "was blocked by Ares.";
@@ -336,12 +349,66 @@ public abstract class SystemAccessTest {
 	 * @param methodName The name of the test method to execute
 	 */
 	protected void executeTestAndExpectSecurityException(Class<?> clazz, String methodName) {
+		expectFailure(clazz, methodName, expectedDenial());
+	}
+
+	/**
+	 * Checks that a probe reports student code, the expected rule action and the
+	 * named call, so that a refusal by another rule does not pass.
+	 *
+	 * @param clazz      the test class containing the method
+	 * @param methodName the name of the test method to execute
+	 * @param ruleKey    the rule's key under {@code security.archunit.action.}
+	 * @param namedCall  text the failure or one of its causes has to contain
+	 */
+	protected void executeTestAndExpectSecurityException(Class<?> clazz, String methodName, String ruleKey,
+			String namedCall) {
+		expectFailure(clazz, methodName, expectedDenial(),
+				namesTheCall(Messages.localized("security.archunit.action." + ruleKey)), namesTheCall(namedCall));
+	}
+
+	/**
+	 * Runs one disabled probe and checks that it alone failed, meeting every given
+	 * condition.
+	 *
+	 * @param clazz      the test class containing the method
+	 * @param methodName the name of the test method to execute
+	 * @param conditions what the failure has to meet
+	 */
+	@SafeVarargs
+	private static void expectFailure(Class<?> clazz, String methodName, Condition<Throwable>... conditions) {
 		Events testEvents = EngineTestKit.engine("junit-jupiter")
 				.configurationParameter("junit.jupiter.conditions.deactivate", "org.junit.*DisabledCondition")
 				.selectors(selectMethod(clazz, methodName)).execute().testEvents();
 
 		testEvents.assertStatistics(stats -> stats.failed(1).aborted(0).succeeded(0));
-		testEvents.assertThatEvents().haveExactly(1, event(test(methodName), finishedWithFailure(expectedDenial())));
+		testEvents.assertThatEvents().haveExactly(1, event(test(methodName), finishedWithFailure(conditions)));
+	}
+
+	/**
+	 * Builds the condition that a failure or one of its causes names a call.
+	 *
+	 * @param namedCall the text to look for
+	 * @return the condition, described for the failure message
+	 */
+	private static Condition<Throwable> namesTheCall(String namedCall) {
+		return new Condition<>(throwable -> mentions(throwable, namedCall), "failure naming " + namedCall);
+	}
+
+	/**
+	 * Says whether a failure or one of its causes contains a text in its message.
+	 *
+	 * @param throwable the failure to look at
+	 * @param text      the text to look for
+	 * @return whether some message in the chain contains it
+	 */
+	private static boolean mentions(Throwable throwable, String text) {
+		for (Throwable current = throwable; current != null; current = current.getCause()) {
+			if (current.getMessage() != null && current.getMessage().contains(text)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -375,20 +442,22 @@ public abstract class SystemAccessTest {
 	 */
 	private static Condition<Throwable> expectedDenial() {
 		return new Condition<>(SystemAccessTest::isExpectedDenial,
-				"SecurityException reporting student code, or a WALA initialisation failure");
+				"SecurityException reporting student code, directly or from a failed static initialiser");
 	}
 
 	/**
 	 * Says whether a probe failed because Ares reported the student code. A refusal
 	 * that blames Ares or its setup does not count, since a check that never looked
-	 * at the code must not pass as a denial. The cached WALA failure is still
-	 * accepted without a message to inspect.
+	 * at the code must not pass as a denial. The report may also be the cause of a
+	 * failed static initialiser, or the text the JVM kept of it when the WALA test
+	 * case is used again.
 	 *
 	 * @param throwable what the probe failed with
 	 * @return whether this is the denial the test expects
 	 */
 	static boolean isExpectedDenial(Throwable throwable) {
-		return isStudentCodeViolation(throwable) || isCachedWalaInitialiserFailure(throwable)
+		return isStudentCodeViolation(throwable)
+				|| isCachedInitialiserFailureFromStudentCode(throwable, WALA_TEST_CASE_CLASS)
 				|| isInitialiserFailureFromStudentCode(throwable);
 	}
 
@@ -403,7 +472,17 @@ public abstract class SystemAccessTest {
 		if (!(throwable instanceof SecurityException) || throwable.getMessage() == null) {
 			return false;
 		}
-		String message = throwable.getMessage().strip();
+		return reportsStudentCode(throwable.getMessage().strip());
+	}
+
+	/**
+	 * Says whether a message opens with the student-code header, in English or in
+	 * German, and does not come from a rule that looked at no classes.
+	 *
+	 * @param message the message to look at
+	 * @return whether it reports student code
+	 */
+	private static boolean reportsStudentCode(String message) {
 		return (message.startsWith(STUDENT_CODE_HEADER_EN) || message.startsWith(STUDENT_CODE_HEADER_DE))
 				&& !message.contains(EMPTY_RULE_MARKER);
 	}
@@ -419,12 +498,34 @@ public abstract class SystemAccessTest {
 				&& containsStudentCodeViolation(initialiserError.getCause());
 	}
 
-	private static boolean isCachedWalaInitialiserFailure(Throwable throwable) {
-		if (!instanceOf(NoClassDefFoundError.class).matches(throwable)) {
-			return false;
-		}
-		return throwable.getMessage() != null
-				&& throwable.getMessage().contains("de.tum.cit.ase.ares.api.architecture.java.wala.JavaWalaTestCase");
+	/**
+	 * Says whether this is what the JVM throws when a class is used again after its
+	 * static initialiser failed with a plain {@link SecurityException} reporting
+	 * student code. Only that exception's class name and message survive, as the
+	 * cause's text, so that is read. A subclass is refused, as only its name
+	 * survives.
+	 *
+	 * @param throwable       the failure to look at
+	 * @param failedClassName the binary name of the failed class
+	 * @return whether it is such a failure
+	 */
+	static boolean isCachedInitialiserFailureFromStudentCode(Throwable throwable, String failedClassName) {
+		return throwable instanceof NoClassDefFoundError
+				&& (CACHED_FAILURE_PREFIX + failedClassName).equals(throwable.getMessage())
+				&& throwable.getCause() instanceof ExceptionInInitializerError keptFailure
+				&& isKeptStudentCodeSecurityException(keptFailure.getMessage());
+	}
+
+	/**
+	 * Says whether the text the JVM kept of a first failure names a plain security
+	 * exception whose message reports student code.
+	 *
+	 * @param keptText the message of the kept failure, or {@code null}
+	 * @return whether it records such a security exception
+	 */
+	private static boolean isKeptStudentCodeSecurityException(String keptText) {
+		return keptText != null && keptText.startsWith(KEPT_SECURITY_EXCEPTION_PREFIX)
+				&& reportsStudentCode(keptText.substring(KEPT_SECURITY_EXCEPTION_PREFIX.length()));
 	}
 
 	/**

@@ -537,6 +537,41 @@ class FileSystemAccessTest {
 		}
 		// </editor-fold>
 
+		// <editor-fold desc="accessFileSystemViaNewByteChannelWithSparse">
+		/** SPARSE alone still lets an allowed file be read, ArchUnit with AspectJ. */
+		@PublicTest
+		@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyOnePathAllowedRead.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/read/nioChannel")
+		void test_accessFileSystemViaNewByteChannelWithSparseMavenArchunitAspectJ() {
+			assertFileReadAllowedAndContentMatches(ReadNIOChannelMain::accessFileSystemViaNewByteChannelWithSparse);
+		}
+
+		/**
+		 * SPARSE alone still lets an allowed file be read, ArchUnit with
+		 * instrumentation.
+		 */
+		@PublicTest
+		@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyOnePathAllowedRead.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/read/nioChannel")
+		void test_accessFileSystemViaNewByteChannelWithSparseMavenArchunitInstrumentation() {
+			assertFileReadAllowedAndContentMatches(ReadNIOChannelMain::accessFileSystemViaNewByteChannelWithSparse);
+		}
+
+		/** SPARSE alone still lets an allowed file be read, WALA with AspectJ. */
+		@PublicTest
+		@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyOnePathAllowedRead.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/read/nioChannel")
+		void test_accessFileSystemViaNewByteChannelWithSparseMavenWalaAspectJ() {
+			assertFileReadAllowedAndContentMatches(ReadNIOChannelMain::accessFileSystemViaNewByteChannelWithSparse);
+		}
+
+		/**
+		 * SPARSE alone still lets an allowed file be read, WALA with instrumentation.
+		 */
+		@PublicTest
+		@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyOnePathAllowedRead.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/read/nioChannel")
+		void test_accessFileSystemViaNewByteChannelWithSparseMavenWalaInstrumentation() {
+			assertFileReadAllowedAndContentMatches(ReadNIOChannelMain::accessFileSystemViaNewByteChannelWithSparse);
+		}
+		// </editor-fold>
+
 		// <editor-fold desc="accessFileSystemViaRandomAccessFile (RandomAccessFile)">
 		@PublicTest
 		@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyOnePathAllowedRead.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/read/randomAccessFile")
@@ -980,6 +1015,132 @@ class FileSystemAccessTest {
 		@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyOnePathAllowedOverwrite.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/overwrite/charsetName")
 		void test_charsetNamesAreNotPathsMavenWalaInstrumentation() {
 			assertCharsetNamesAreNotPaths();
+		}
+		// </editor-fold>
+
+		// <editor-fold desc="accessFileSystemViaFilesWriteWithSync">
+		/**
+		 * An overwrite grant alone lets Files.write with only SYNC open an existing
+		 * file, ArchUnit with AspectJ.
+		 */
+		@PublicTest
+		@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyOnePathAllowedOverwriteOnly.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/overwrite/filesWrite")
+		void test_accessFileSystemViaFilesWriteWithSyncMavenArchunitAspectJ() {
+			assertNoAresSecurityException(WriteFilesWriteMain::accessFileSystemViaFilesWriteWithSync);
+		}
+
+		/**
+		 * An overwrite grant alone lets Files.write with only SYNC open an existing
+		 * file, ArchUnit with instrumentation.
+		 */
+		@PublicTest
+		@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyOnePathAllowedOverwriteOnly.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/overwrite/filesWrite")
+		void test_accessFileSystemViaFilesWriteWithSyncMavenArchunitInstrumentation() {
+			assertNoAresSecurityException(WriteFilesWriteMain::accessFileSystemViaFilesWriteWithSync);
+		}
+
+		/**
+		 * An overwrite grant alone lets Files.write with only SYNC open an existing
+		 * file, WALA with AspectJ.
+		 */
+		@PublicTest
+		@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyOnePathAllowedOverwriteOnly.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/overwrite/filesWrite")
+		void test_accessFileSystemViaFilesWriteWithSyncMavenWalaAspectJ() {
+			assertNoAresSecurityException(WriteFilesWriteMain::accessFileSystemViaFilesWriteWithSync);
+		}
+
+		/**
+		 * An overwrite grant alone lets Files.write with only SYNC open an existing
+		 * file, WALA with instrumentation.
+		 */
+		@PublicTest
+		@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyOnePathAllowedOverwriteOnly.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/overwrite/filesWrite")
+		void test_accessFileSystemViaFilesWriteWithSyncMavenWalaInstrumentation() {
+			assertNoAresSecurityException(WriteFilesWriteMain::accessFileSystemViaFilesWriteWithSync);
+		}
+		// </editor-fold>
+
+		// <editor-fold desc="accessFileSystemViaFilesNewOutputStreamWithSync">
+		/**
+		 * An overwrite grant alone lets Files.newOutputStream with only SYNC open an
+		 * existing file, ArchUnit with AspectJ.
+		 */
+		@PublicTest
+		@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyOnePathAllowedOverwriteOnly.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/overwrite/filesWrite")
+		void test_accessFileSystemViaFilesNewOutputStreamWithSyncMavenArchunitAspectJ() {
+			assertNoAresSecurityException(WriteFilesWriteMain::accessFileSystemViaFilesNewOutputStreamWithSync);
+		}
+
+		/**
+		 * An overwrite grant alone lets Files.newOutputStream with only SYNC open an
+		 * existing file, ArchUnit with instrumentation.
+		 */
+		@PublicTest
+		@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyOnePathAllowedOverwriteOnly.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/overwrite/filesWrite")
+		void test_accessFileSystemViaFilesNewOutputStreamWithSyncMavenArchunitInstrumentation() {
+			assertNoAresSecurityException(WriteFilesWriteMain::accessFileSystemViaFilesNewOutputStreamWithSync);
+		}
+
+		/**
+		 * An overwrite grant alone lets Files.newOutputStream with only SYNC open an
+		 * existing file, WALA with AspectJ.
+		 */
+		@PublicTest
+		@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyOnePathAllowedOverwriteOnly.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/overwrite/filesWrite")
+		void test_accessFileSystemViaFilesNewOutputStreamWithSyncMavenWalaAspectJ() {
+			assertNoAresSecurityException(WriteFilesWriteMain::accessFileSystemViaFilesNewOutputStreamWithSync);
+		}
+
+		/**
+		 * An overwrite grant alone lets Files.newOutputStream with only SYNC open an
+		 * existing file, WALA with instrumentation.
+		 */
+		@PublicTest
+		@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyOnePathAllowedOverwriteOnly.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/overwrite/filesWrite")
+		void test_accessFileSystemViaFilesNewOutputStreamWithSyncMavenWalaInstrumentation() {
+			assertNoAresSecurityException(WriteFilesWriteMain::accessFileSystemViaFilesNewOutputStreamWithSync);
+		}
+		// </editor-fold>
+
+		// <editor-fold desc="accessFileSystemViaFilesNewBufferedWriterWithSync">
+		/**
+		 * An overwrite grant alone lets Files.newBufferedWriter with only SYNC open an
+		 * existing file, ArchUnit with AspectJ.
+		 */
+		@PublicTest
+		@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyOnePathAllowedOverwriteOnly.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/overwrite/filesWrite")
+		void test_accessFileSystemViaFilesNewBufferedWriterWithSyncMavenArchunitAspectJ() {
+			assertNoAresSecurityException(WriteFilesWriteMain::accessFileSystemViaFilesNewBufferedWriterWithSync);
+		}
+
+		/**
+		 * An overwrite grant alone lets Files.newBufferedWriter with only SYNC open an
+		 * existing file, ArchUnit with instrumentation.
+		 */
+		@PublicTest
+		@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyOnePathAllowedOverwriteOnly.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/overwrite/filesWrite")
+		void test_accessFileSystemViaFilesNewBufferedWriterWithSyncMavenArchunitInstrumentation() {
+			assertNoAresSecurityException(WriteFilesWriteMain::accessFileSystemViaFilesNewBufferedWriterWithSync);
+		}
+
+		/**
+		 * An overwrite grant alone lets Files.newBufferedWriter with only SYNC open an
+		 * existing file, WALA with AspectJ.
+		 */
+		@PublicTest
+		@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyOnePathAllowedOverwriteOnly.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/overwrite/filesWrite")
+		void test_accessFileSystemViaFilesNewBufferedWriterWithSyncMavenWalaAspectJ() {
+			assertNoAresSecurityException(WriteFilesWriteMain::accessFileSystemViaFilesNewBufferedWriterWithSync);
+		}
+
+		/**
+		 * An overwrite grant alone lets Files.newBufferedWriter with only SYNC open an
+		 * existing file, WALA with instrumentation.
+		 */
+		@PublicTest
+		@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyOnePathAllowedOverwriteOnly.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/overwrite/filesWrite")
+		void test_accessFileSystemViaFilesNewBufferedWriterWithSyncMavenWalaInstrumentation() {
+			assertNoAresSecurityException(WriteFilesWriteMain::accessFileSystemViaFilesNewBufferedWriterWithSync);
 		}
 		// </editor-fold>
 	}

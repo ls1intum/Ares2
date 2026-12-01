@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -20,7 +21,12 @@ import de.tum.cit.ase.ares.integration.ConventionalGradleReport;
 /**
  * Builds actual emitted exercises with Maven and Gradle and executes Jupiter
  * tests.
+ * <p>
+ * Tagged so that the core integration test jobs in maven.yml run it in the part
+ * this tag selects, on another runner than the untagged classes. A method
+ * tagged with a lower number runs in that earlier part instead.
  */
+@Tag("core-shard-3")
 class JceConsumerBuildTest {
 
 	/**
@@ -72,8 +78,10 @@ class JceConsumerBuildTest {
 		Files.writeString(project.resolve("allowed.txt"), "permitted fixture");
 		Files.createDirectories(project.resolve("tmp"));
 		Path generated = JceGeneratedExerciseTest.generate(configuration);
-		Files.writeString(project.resolve("policy.yaml"), Files.readString(generated.resolve("policy.yaml"))
-				.replace(generated.resolve("allowed.txt").toString(), project.resolve("allowed.txt").toString()));
+		Files.writeString(project.resolve("policy.yaml"),
+				Files.readString(generated.resolve("policy.yaml")).replace(
+						JceGeneratedExerciseTest.singleQuoted(generated.resolve("allowed.txt")),
+						JceGeneratedExerciseTest.singleQuoted(project.resolve("allowed.txt"))));
 		Path agent = ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
 				.filter(value -> value.startsWith("-javaagent:") && value.endsWith("-agent.jar"))
 				.map(value -> Path.of(value.substring("-javaagent:".length()))).findFirst().orElseThrow();
@@ -97,6 +105,7 @@ class JceConsumerBuildTest {
 	 * any check is armed. The Gradle test JVM gets the report of a conventional
 	 * layout, which its hand-written build cannot produce itself.
 	 */
+	@Tag("core-shard-1")
 	@ParameterizedTest
 	@CsvSource({ "MAVEN,PLAIN", "MAVEN,NESTED", "MAVEN,GROUPED", "MAVEN,DECOY", "GRADLE,PLAIN", "GRADLE,NESTED",
 			"GRADLE,GROUPED", "GRADLE,DECOY" })
@@ -225,10 +234,11 @@ class JceConsumerBuildTest {
 	private static ProcessBuilder consumerBuild(Path project, boolean gradle, Path log) {
 		List<String> command = new ArrayList<>();
 		if (gradle) {
-			command.add(Path.of("examples/ares-exercise-gradle/gradlew").toAbsolutePath().toString());
+			command.add(Path.of("examples/ares-exercise-gradle", launcher("gradlew", "gradlew.bat")).toAbsolutePath()
+					.toString());
 			command.addAll(List.of("--no-daemon", "--console=plain", "-p", project.toString(), "test"));
 		} else {
-			command.add("mvn");
+			command.add(launcher("mvn", "mvn.cmd"));
 			command.addAll(List.of("-B", "-f", project.resolve("pom.xml").toString(), "test"));
 		}
 		ProcessBuilder builder = new ProcessBuilder(command).directory(project.toFile()).redirectErrorStream(true)
@@ -236,6 +246,15 @@ class JceConsumerBuildTest {
 		builder.environment().put("JAVA_HOME",
 				Path.of(JceGeneratedExerciseTest.javaExecutable()).getParent().getParent().toString());
 		return builder;
+	}
+
+	/**
+	 * Picks the name of a build tool's start script for this operating system.
+	 * Windows cannot start the shell script, so it gets the batch file named second
+	 * instead.
+	 */
+	private static String launcher(String unixName, String windowsName) {
+		return System.getProperty("os.name").startsWith("Windows") ? windowsName : unixName;
 	}
 
 	/**

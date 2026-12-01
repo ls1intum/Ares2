@@ -2,6 +2,7 @@ package de.tum.cit.ase.ares.api.jupiter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
@@ -14,6 +15,7 @@ import static org.junit.platform.testkit.engine.TestExecutionResultConditions.me
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.HashMap;
@@ -22,6 +24,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.AfterAll;
@@ -40,10 +43,13 @@ import org.junit.jupiter.api.extension.InvocationInterceptor.Invocation;
 import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
 import org.junit.jupiter.api.extension.TestInstanceFactory;
 import org.junit.jupiter.api.extension.TestInstanceFactoryContext;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.platform.testkit.engine.EngineExecutionResults;
 import org.junit.platform.testkit.engine.EngineTestKit;
+
+import de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent;
 
 class JupiterSecurityExtensionLifecycleTest {
 	private static final AtomicInteger ENGINE_PREPARATIONS = new AtomicInteger();
@@ -415,10 +421,16 @@ class JupiterSecurityExtensionLifecycleTest {
 				.configurationParameters(configurationParameters).execute();
 	}
 
-	/** Every phase sees an armed guard, and it is closed at the end. */
+	/**
+	 * Every phase sees an armed guard, and it is closed at the end. The test method
+	 * is prepared three times: for the constructor, for the setup method, and again
+	 * for the teardown method, as the guard closes after the test.
+	 */
 	@Test
 	void setupAndTeardownMethodsRunWithTheGuardArmed() throws ReflectiveOperationException {
 		runFixture(SetupPhasesFixture.class);
+
+		assertEquals(3, ENGINE_PREPARATIONS.get());
 
 		assertEquals(List.of("beforeAll=true", "constructor=true", "beforeEach=true", "test=true", "afterEach=true",
 				"afterAll=true"), OBSERVATIONS);
@@ -605,6 +617,163 @@ class JupiterSecurityExtensionLifecycleTest {
 		assertEquals(List.of("beforeAll=true", "constructor=true", "beforeEach=true", "test=true", "afterEach=true",
 				"afterAll=true"), OBSERVATIONS);
 		assertNull(restrictedPackageField().get(null));
+	}
+
+	/**
+	 * A failed class transformation that is still unreported is reported when the
+	 * guard closes after the test, with the recorded failure as its cause.
+	 */
+	@Test
+	void pendingTransformationFailureIsReportedAfterTheTest() throws Throwable {
+		JupiterSecurityExtension extension = nonArmingExtension();
+		ExtensionContext context = contextWithStore();
+		IllegalStateException cause = new IllegalStateException("transformation failed");
+		extension.beforeTestExecution(context);
+
+		withPendingTransformationFailure(cause, () -> {
+			SecurityException reported = assertThrows(SecurityException.class,
+					() -> extension.afterTestExecution(context));
+			assertSame(cause, reported.getCause());
+		});
+	}
+
+	/**
+	 * After a call that finished, a failed class transformation is reported as the
+	 * failure of the call.
+	 */
+	@Test
+	void pendingTransformationFailureFailsAFinishedCall() throws Throwable {
+		JupiterSecurityExtension extension = nonArmingExtension();
+		ExtensionContext context = contextWithStore();
+		IllegalStateException cause = new IllegalStateException("transformation failed");
+
+		withPendingTransformationFailure(cause, () -> {
+			SecurityException reported = assertThrows(SecurityException.class,
+					() -> extension.interceptGenericInvocation(() -> "result", context, Optional.empty()));
+			assertSame(cause, reported.getCause());
+		});
+	}
+
+	/**
+	 * After a call that failed, its own failure is reported, with the failed class
+	 * transformation attached as a suppressed failure.
+	 */
+	@Test
+	void pendingTransformationFailureIsAttachedToAFailedCall() throws Throwable {
+		JupiterSecurityExtension extension = nonArmingExtension();
+		ExtensionContext context = contextWithStore();
+		IllegalStateException cause = new IllegalStateException("transformation failed");
+		IllegalArgumentException failure = new IllegalArgumentException("test failed");
+
+		withPendingTransformationFailure(cause, () -> {
+			IllegalArgumentException reported = assertThrows(IllegalArgumentException.class,
+					() -> extension.interceptGenericInvocation(() -> {
+						throw failure;
+					}, context, Optional.empty()));
+			assertSame(failure, reported);
+			assertEquals(1, reported.getSuppressed().length);
+			assertSame(cause, reported.getSuppressed()[0].getCause());
+		});
+	}
+
+	/**
+	 * A failing setup method closes the guard, and a failed class transformation
+	 * found while closing is attached to the setup failure.
+	 */
+	@Test
+	@SuppressWarnings("unchecked")
+	void pendingTransformationFailureIsAttachedToAFailedSetupMethod() throws Throwable {
+		JupiterSecurityExtension extension = nonArmingExtension();
+		ExtensionContext context = contextWithStore();
+		IllegalStateException cause = new IllegalStateException("transformation failed");
+		IllegalArgumentException failure = new IllegalArgumentException("setup failed");
+
+		withPendingTransformationFailure(cause, () -> {
+			IllegalArgumentException reported = assertThrows(IllegalArgumentException.class,
+					() -> extension.interceptBeforeEachMethod(() -> {
+						throw failure;
+					}, mock(ReflectiveInvocationContext.class), context));
+			assertSame(failure, reported);
+			assertEquals(1, reported.getSuppressed().length);
+			assertSame(cause, reported.getSuppressed()[0].getCause());
+		});
+	}
+
+	/**
+	 * A preparation that asks for preparation again for the same context does not
+	 * start a second one.
+	 */
+	@Test
+	void reentrantPreparationPreparesOnce() throws Exception {
+		AtomicInteger preparations = new AtomicInteger();
+		ExtensionContext context = contextWithStore();
+		JupiterSecurityExtension extension = new JupiterSecurityExtension() {
+			/** Counts the preparation and asks for it again from inside. */
+			@Override
+			void prepareSecurity(ExtensionContext extensionContext) {
+				preparations.incrementAndGet();
+				try {
+					beforeTestExecution(extensionContext);
+				} catch (Exception exception) {
+					throw new IllegalStateException(exception);
+				}
+			}
+		};
+
+		extension.beforeTestExecution(context);
+
+		assertEquals(1, preparations.get());
+	}
+
+	/**
+	 * Builds an extension whose preparation does nothing, so the tests can watch
+	 * opening and closing the guard alone.
+	 *
+	 * @return the extension
+	 */
+	private static JupiterSecurityExtension nonArmingExtension() {
+		return new JupiterSecurityExtension() {
+			/** Does nothing. */
+			@Override
+			void prepareSecurity(ExtensionContext context) {
+			}
+		};
+	}
+
+	/**
+	 * Runs a step while the instrumentation agent holds an unreported failed class
+	 * transformation with the given cause, and puts back what it held before.
+	 *
+	 * @param cause the cause of the failed transformation
+	 * @param step  the step
+	 * @throws Throwable what the step throws
+	 */
+	private static void withPendingTransformationFailure(Throwable cause, Executable step) throws Throwable {
+		AtomicReference<Object> pending = pendingTransformationFailure();
+		Object saved = pending.get();
+		Class<?> failureType = Class.forName(JavaInstrumentationAgent.class.getName() + "$TransformationFailure");
+		Constructor<?> constructor = failureType.getDeclaredConstructor(String.class, Throwable.class);
+		constructor.setAccessible(true);
+		pending.set(constructor.newInstance("example.Transformed", cause));
+		try {
+			step.execute();
+		} finally {
+			pending.set(saved);
+		}
+	}
+
+	/**
+	 * Gives the holder in which the instrumentation agent keeps an unreported
+	 * failed class transformation.
+	 *
+	 * @return the holder
+	 * @throws ReflectiveOperationException if the holder cannot be read
+	 */
+	@SuppressWarnings("unchecked")
+	private static AtomicReference<Object> pendingTransformationFailure() throws ReflectiveOperationException {
+		Field field = JavaInstrumentationAgent.class.getDeclaredField("TRANSFORMATION_FAILURE");
+		field.setAccessible(true);
+		return (AtomicReference<Object>) field.get(null);
 	}
 
 	private static void setRestrictedPackage(String value) {

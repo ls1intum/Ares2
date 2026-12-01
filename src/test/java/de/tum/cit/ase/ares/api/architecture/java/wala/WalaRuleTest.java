@@ -1,14 +1,21 @@
 package de.tum.cit.ase.ares.api.architecture.java.wala;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -24,14 +31,19 @@ import com.ibm.wala.core.util.strings.Atom;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.ibm.wala.ipa.cha.IClassHierarchy;
+import com.ibm.wala.shrike.shrikeCT.InvalidClassFileException;
 import com.ibm.wala.types.ClassLoaderReference;
 import com.ibm.wala.types.TypeName;
 import com.ibm.wala.types.TypeReference;
 import com.tngtech.archunit.core.domain.AccessTarget;
 import com.tngtech.archunit.core.domain.JavaAccess;
 import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaCodeUnit;
+import com.tngtech.archunit.core.domain.JavaMember;
 
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase;
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ClassPermission;
 
 class WalaRuleTest {
@@ -59,7 +71,7 @@ class WalaRuleTest {
 
 	/**
 	 * Creates a student-code CGNode classified as Application-loaded in the
-	 * anonymous.Student class. isInfraFrame returns false for this node.
+	 * org.example.Student class. isInfraFrame returns false for this node.
 	 */
 	private static CGNode applicationNode(String signature, String walaType) {
 		CGNode node = mock(CGNode.class);
@@ -77,7 +89,7 @@ class WalaRuleTest {
 	}
 
 	private static CGNode studentNode(String signature) {
-		return applicationNode(signature, "Lanonymous/Student;");
+		return applicationNode(signature, "Lorg/example/Student;");
 	}
 
 	/**
@@ -139,33 +151,27 @@ class WalaRuleTest {
 	}
 
 	// ----------------------------------------------------------------
-	// A path with no student frame at all.
+	// A path through a helper class of the exercise.
 	//
-	// anonymous.toolclasses. and metatest. are skipped when looking for the student
-	// frame, but supervised code may be named into them: they were removed from the
-	// reserved list because they are one downstream consumer's helpers rather than
-	// something Ares could be confused with. That left a blind spot. A supervised
-	// class declaring package metatest made every frame on its path infrastructure,
-	// no approach was ever evaluated, and the sink was dropped: the forbidden call
-	// was found and then reported to nobody.
-	//
-	// The two cases are told apart by whether supervised code was free to declare
-	// the namespace that was skipped. Ares' own api is skipped and reserved, so a
-	// path through it stays a silent drop, as the infra-only test below pins.
+	// A helper class is code the student is examined with, whatever its package is
+	// called, so it is judged like any other student frame. Only a path made of
+	// JDK or framework frames alone is dropped silently, as the test below pins.
 	// ----------------------------------------------------------------
 
+	/**
+	 * A helper class that calls the forbidden method itself is reported, and the
+	 * report names the helper.
+	 */
 	@Test
-	void allInfrastructurePathEnteredByNameIsRefusedRatherThanDropped() {
-		CGNode helper = applicationInfraByNameNode("metatest.Helper.run()V", "Lmetatest/Helper;");
+	void aHelperThatCallsTheSinkItselfIsReported() {
+		CGNode helper = applicationNode("org.example.helpers.Helper.run()V", "Lorg/example/helpers/Helper;");
 		CGNode forbidden = jdkForbiddenNode("java.lang.Thread.<init>(Ljava/lang/Runnable;)V", "Thread");
-		WalaRule rule = new WalaRule("Manipulates threads", Set.of("java.lang.Thread.<init>(Ljava/lang/Runnable;)"));
 
-		SecurityException refused = org.junit.jupiter.api.Assertions.assertThrows(SecurityException.class,
-				() -> rule.check(buildMockCg(List.of(helper, forbidden))),
-				"a supervised scope inside a skipped namespace must not silently drop its violations");
+		AssertionError err = runAndExpectError(List.of(helper, forbidden),
+				new WalaRule("Manipulates threads", Set.of("java.lang.Thread.<init>(Ljava/lang/Runnable;)")));
 
-		assertThat(refused.getMessage()).as("the refusal must name the frame that was stepped over")
-				.contains("metatest.Helper.run()");
+		assertThat(err).as("a helper class of the exercise must not hide its own forbidden call").isNotNull();
+		assertThat(err.getMessage()).contains("Method <org.example.helpers.Helper.run()>");
 	}
 
 	@Test
@@ -180,16 +186,17 @@ class WalaRuleTest {
 		org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> rule.check(buildMockCg(List.of(entry, forbidden))));
 	}
 
+	/**
+	 * Two ways into one sink: a student call through Ares code, which is a harmless
+	 * detour and reports nothing, and a helper class calling the sink itself. The
+	 * harmless branch must not excuse the helper. The predecessors list the helper
+	 * first, so the walk, a stack, evaluates the harmless branch before it.
+	 */
 	@Test
-	void aBranchThroughNameableInfrastructureIsRefusedEvenWhenAnotherBranchEvaluates() {
-		// Two ways into one sink. One ends in an ordinary student caller and is a
-		// false-positive transitive path, so it evaluates and reports nothing. The
-		// other consists only of a frame supervised code may declare for itself.
-		// Deciding per sink let the first silently excuse the second: any approach
-		// that evaluates without throwing was enough to suppress the refusal.
-		CGNode student = studentNode("anonymous.Student.run()V");
+	void aHarmlessBranchDoesNotExcuseAHelperBranchIntoTheSameSink() {
+		CGNode student = studentNode("org.example.Student.run()V");
 		CGNode aresInfra = aresInfraNode("de.tum.cit.ase.ares.api.Helper.help()V");
-		CGNode helper = applicationInfraByNameNode("metatest.Helper.run()V", "Lmetatest/Helper;");
+		CGNode helper = applicationNode("org.example.helpers.Helper.run()V", "Lorg/example/helpers/Helper;");
 		CGNode forbidden = jdkForbiddenNode("java.lang.Thread.<init>(Ljava/lang/Runnable;)V", "Thread");
 
 		java.util.Map<CGNode, List<CGNode>> successors = new java.util.HashMap<>();
@@ -198,21 +205,16 @@ class WalaRuleTest {
 		successors.put(helper, List.of(forbidden));
 		java.util.Map<CGNode, List<CGNode>> predecessors = new java.util.HashMap<>();
 		predecessors.put(aresInfra, List.of(student));
-		// The order is load-bearing for what this test is about. The walk is a stack,
-		// so listing the helper first makes the ordinary branch pop first and evaluate
-		// before the nameable-infrastructure branch is examined at all. Reversed, the
-		// refusal would happen before anything evaluated and the test would pass
-		// without exercising the case it exists for.
 		predecessors.put(forbidden, List.of(helper, aresInfra));
 
 		CallGraph cg = buildBranchingCg(List.of(student, aresInfra, helper, forbidden), List.of(student, helper),
 				successors, predecessors);
 		WalaRule rule = new WalaRule("Manipulates threads", Set.of("java.lang.Thread.<init>(Ljava/lang/Runnable;)"));
 
-		SecurityException refused = org.junit.jupiter.api.Assertions.assertThrows(SecurityException.class,
-				() -> rule.check(cg), "an evaluated branch must not excuse a parallel nameable-infrastructure branch");
+		AssertionError reported = org.junit.jupiter.api.Assertions.assertThrows(AssertionError.class,
+				() -> rule.check(cg), "a harmless branch must not excuse a parallel helper branch");
 
-		assertThat(refused.getMessage()).contains("metatest.Helper.run()");
+		assertThat(reported.getMessage()).contains("Method <org.example.helpers.Helper.run()>");
 	}
 
 	/**
@@ -229,14 +231,6 @@ class WalaRuleTest {
 		when(cg.getPredNodes(any())).thenAnswer(
 				inv -> new java.util.ArrayList<>(predecessors.getOrDefault(inv.getArgument(0), List.of())).iterator());
 		return cg;
-	}
-
-	/**
-	 * An application-loaded frame that is infrastructure only because of its
-	 * package name, which is the shape supervised code can produce for itself.
-	 */
-	private static CGNode applicationInfraByNameNode(String signature, String walaType) {
-		return applicationNode(signature, walaType);
 	}
 
 	private static AssertionError runAndExpectError(List<CGNode> path, WalaRule rule) {
@@ -309,9 +303,9 @@ class WalaRuleTest {
 
 	@Test
 	void compilerGeneratedLambdaMetafactoryNodeIsNotReportedAsReflection() {
-		CGNode student = studentNode("anonymous.Student.lambda()V");
+		CGNode student = studentNode("org.example.Student.lambda()V");
 		CGNode bootstrap = jdkForbiddenNode(
-				"java.lang.invoke.LambdaMetafactory.call$anonymous$Student$0()Ljava/lang/Runnable;",
+				"java.lang.invoke.LambdaMetafactory.call$org$example$Student$0()Ljava/lang/Runnable;",
 				"LambdaMetafactory");
 		runAndExpectNoError(List.of(student, bootstrap), new WalaRule("Uses reflection", Set.of("java.lang.invoke")));
 	}
@@ -322,14 +316,14 @@ class WalaRuleTest {
 
 	@Test
 	void studentRootedShallowPathThrowsWithStudentCaller() {
-		CGNode student = studentNode("anonymous.Student.callForbidden()V");
+		CGNode student = studentNode("org.example.Student.callForbidden()V");
 		CGNode forbidden = jdkForbiddenNode("java.lang.Class.forName(Ljava/lang/String;)Ljava/lang/Class;", "Class");
 		AssertionError err = runAndExpectError(List.of(student, forbidden),
 				new WalaRule("Manipulates class loading", Set.of("java.lang.Class.forName(Ljava/lang/String;)")));
 		assertThat(err).isNotNull();
 		// WalaRule renders signatures in ArchUnit source-form, dropping the JVM
 		// return-type descriptor, so the caller appears as callForbidden() not ()V.
-		assertThat(err.getMessage()).contains("Method <anonymous.Student.callForbidden()>");
+		assertThat(err.getMessage()).contains("Method <org.example.Student.callForbidden()>");
 	}
 
 	// ----------------------------------------------------------------
@@ -342,8 +336,8 @@ class WalaRuleTest {
 
 	@Test
 	void deepPathReportsNearestStudentFrameToForbiddenSink() {
-		CGNode studentOuter = studentNode("anonymous.Student.outerCall()V");
-		CGNode studentInner = studentNode("anonymous.Student.innerCall()V");
+		CGNode studentOuter = studentNode("org.example.Student.outerCall()V");
+		CGNode studentInner = studentNode("org.example.Student.innerCall()V");
 		CGNode forbidden = jdkForbiddenNode(
 				"sun.nio.ch.DatagramChannelImpl.connect(Ljava/net/SocketAddress;Z)Ljava/nio/channels/DatagramChannel;",
 				"DatagramChannelImpl");
@@ -353,39 +347,49 @@ class WalaRuleTest {
 		// innerCall is the nearest student frame and must appear as the Method
 		// <caller>,
 		// rendered in ArchUnit source-form without the JVM return-type descriptor.
-		assertThat(err.getMessage()).contains("Method <anonymous.Student.innerCall()>");
+		assertThat(err.getMessage()).contains("Method <org.example.Student.innerCall()>");
 	}
 
 	// ----------------------------------------------------------------
-	// Test 4: student → project-test-helper (anonymous.toolclasses.) → forbidden
-	// JDK.
-	// The toolclasses helper is in INFRA_PREFIXES (so it is not reported as the
-	// student frame) but is deliberately NOT in TRANSITIVE_FALSE_POSITIVE_PREFIXES.
-	// A student routing into a forbidden API through such a helper is therefore a
-	// REAL violation: the rule fires and attributes it to the nearest student
-	// frame.
+	// Test 4: student → helper class of the exercise → forbidden JDK method.
+	// The helper is a student frame like any other, so the violation is reported
+	// and blamed on the helper, the frame closest to the forbidden call.
 	// ----------------------------------------------------------------
 
+	/**
+	 * A student call that reaches the forbidden method through a helper class is
+	 * reported, and the report names the helper as the caller.
+	 */
 	@Test
 	void transitiveHelperPathToForbiddenFires() {
-		CGNode studentA = studentNode("anonymous.Student.runTask()V");
-		CGNode toolHelper = mock(CGNode.class);
-		IMethod toolMethod = mock(IMethod.class);
-		IClass toolCls = mock(IClass.class);
-		IClassLoader toolLoader = mock(IClassLoader.class);
-		when(toolHelper.getMethod()).thenReturn(toolMethod);
-		when(toolMethod.getSignature()).thenReturn("anonymous.toolclasses.TaskHelper.run()V");
-		when(toolMethod.getDeclaringClass()).thenReturn(toolCls);
-		when(toolCls.getClassLoader()).thenReturn(toolLoader);
-		when(toolLoader.getReference()).thenReturn(ClassLoaderReference.Application);
-		when(toolCls.getReference()).thenReturn(TypeReference.findOrCreate(ClassLoaderReference.Application,
-				TypeName.findOrCreate("Lanonymous/toolclasses/TaskHelper;")));
+		CGNode studentA = studentNode("org.example.Student.runTask()V");
+		CGNode toolHelper = applicationNode("org.example.helpers.TaskHelper.run()V",
+				"Lorg/example/helpers/TaskHelper;");
 		CGNode forbidden = jdkForbiddenNode("java.lang.Thread.<init>(Ljava/lang/Runnable;)V", "Thread");
 
 		AssertionError err = runAndExpectError(List.of(studentA, toolHelper, forbidden),
 				new WalaRule("Manipulates threads", Set.of("java.lang.Thread.<init>(Ljava/lang/Runnable;)")));
-		assertThat(err).as("path through a project test helper into a forbidden API must fire").isNotNull();
-		assertThat(err.getMessage()).contains("Method <anonymous.Student.runTask()>");
+		assertThat(err).as("path through a helper class into a forbidden API must fire").isNotNull();
+		assertThat(err.getMessage()).contains("Method <org.example.helpers.TaskHelper.run()>");
+	}
+
+	/**
+	 * A path through a helper class is judged from the helper on, exactly as if the
+	 * helper had started it: a helper that reaches the forbidden method only
+	 * through JDK code is the same harmless detour as a student class doing so.
+	 */
+	@Test
+	void aPathThroughAHelperIsJudgedLikeOneStartingAtTheHelper() {
+		CGNode student = studentNode("org.example.Student.runTask()V");
+		CGNode helper = applicationNode("org.example.helpers.TaskHelper.run()V", "Lorg/example/helpers/TaskHelper;");
+		CGNode executors = jdkForbiddenNode(
+				"java.util.concurrent.Executors.newCachedThreadPool()Ljava/util/concurrent/ExecutorService;",
+				"Executors");
+		CGNode thread = jdkForbiddenNode("java.lang.Thread.<init>(Ljava/lang/Runnable;)V", "Thread");
+		WalaRule rule = new WalaRule("Manipulates threads", Set.of("java.lang.Thread.<init>(Ljava/lang/Runnable;)"));
+
+		runAndExpectNoError(List.of(helper, executors, thread), rule);
+		runAndExpectNoError(List.of(student, helper, executors, thread), rule);
 	}
 
 	// ----------------------------------------------------------------
@@ -400,7 +404,7 @@ class WalaRuleTest {
 		// A student method is itself listed as forbidden. This is a theoretical edge
 		// case
 		// (production forbidden methods are always JDK), but we must pin the behaviour.
-		CGNode selfForbidden = studentNode("anonymous.Student.selfForbidden()V");
+		CGNode selfForbidden = studentNode("org.example.Student.selfForbidden()V");
 		// Override the mock to also supply getName() for WalaRule.check's
 		// declaringClass line
 		IMethod selfMethod = selfForbidden.getMethod();
@@ -415,10 +419,10 @@ class WalaRuleTest {
 		when(typeName.getClassName()).thenReturn(Atom.findOrCreateAsciiAtom("Student"));
 
 		AssertionError err = runAndExpectError(List.of(selfForbidden),
-				new WalaRule("Test rule", Set.of("anonymous.Student.selfForbidden")));
+				new WalaRule("Test rule", Set.of("org.example.Student.selfForbidden")));
 		assertThat(err).as("size==1 student-self must fire AssertionError").isNotNull();
 		// callerIdx == 0 == size-1: fallback uses path.get(0) which is the same frame.
-		assertThat(err.getMessage()).contains("anonymous.Student.selfForbidden");
+		assertThat(err.getMessage()).contains("org.example.Student.selfForbidden");
 
 		SecurityException parsed = null;
 		try {
@@ -451,7 +455,7 @@ class WalaRuleTest {
 
 	@Test
 	void transitiveJdkExecutorToThreadIsSuppressed() {
-		CGNode student = studentNode("anonymous.Student.callForbidden()V");
+		CGNode student = studentNode("org.example.Student.callForbidden()V");
 		CGNode executors = jdkForbiddenNode(
 				"java.util.concurrent.Executors.newCachedThreadPool()Ljava/util/concurrent/ExecutorService;",
 				"Executors");
@@ -465,6 +469,12 @@ class WalaRuleTest {
 	// Each variant uses a realistic full WALA signature beginning with the literal.
 	// ----------------------------------------------------------------
 
+	/**
+	 * An API that student code once could call unreported now raises a violation,
+	 * whose text names caller and target and opens with the Ares error template.
+	 *
+	 * @param apiPrefix the forbidden API
+	 */
 	@ParameterizedTest
 	@ValueSource(strings = { "java.lang.Thread.<init>", "java.lang.Thread.interrupt",
 			"java.lang.ClassLoader.getSystemClassLoader", "java.lang.ClassLoader.loadLibrary", "java.lang.Runtime.load",
@@ -478,7 +488,7 @@ class WalaRuleTest {
 		String fullSig = sigAndClass[0];
 		String simpleClass = sigAndClass[1];
 
-		CGNode student = studentNode("anonymous.Student.callApi()V");
+		CGNode student = studentNode("org.example.Student.callApi()V");
 		CGNode forbidden = jdkForbiddenNode(fullSig, simpleClass);
 
 		AssertionError err = runAndExpectError(List.of(student, forbidden),
@@ -489,8 +499,10 @@ class WalaRuleTest {
 		// type), so assert on the descriptor-free caller and the forbidden class+method
 		// name rather than the raw WALA signature held in REALISTIC_SIGNATURES.
 		String forbiddenName = fullSig.substring(0, fullSig.indexOf('('));
-		assertThat(err.getMessage()).contains("Method <anonymous.Student.callApi()>")
+		assertThat(err.getMessage()).contains("Method <org.example.Student.callApi()>")
 				.contains("calls method <" + forbiddenName + "(");
+		assertThat(err.getMessage()).matches("(?s)(Ares Security Error \\(Reason: Student-Code; Stage: Execution\\)"
+				+ "|Ares Sicherheitsfehler \\(Grund: Student-Code; Phase: Ausf\u00fchrung\\)): '.*");
 	}
 
 	// ----------------------------------------------------------------
@@ -515,7 +527,7 @@ class WalaRuleTest {
 		// When nearestStudentFrame returns size-1 (student is the forbidden node),
 		// WalaRule falls back to path[0] as callerSignature. For size==1 this is the
 		// same frame, so callerSig == forbiddenSig == studentSig.
-		CGNode selfForbidden = studentNode("anonymous.Student.selfForbidden()V");
+		CGNode selfForbidden = studentNode("org.example.Student.selfForbidden()V");
 		IMethod selfMethod2 = selfForbidden.getMethod();
 		IClass cls2 = selfMethod2.getDeclaringClass();
 		com.ibm.wala.types.TypeName typeName2 = mock(com.ibm.wala.types.TypeName.class);
@@ -528,9 +540,9 @@ class WalaRuleTest {
 		when(typeName2.getClassName()).thenReturn(Atom.findOrCreateAsciiAtom("Student"));
 
 		AssertionError err = runAndExpectError(List.of(selfForbidden),
-				new WalaRule("Test rule", Set.of("anonymous.Student.selfForbidden")));
+				new WalaRule("Test rule", Set.of("org.example.Student.selfForbidden")));
 		assertThat(err).isNotNull();
-		assertThat(err.getMessage()).contains("anonymous.Student.selfForbidden");
+		assertThat(err.getMessage()).contains("org.example.Student.selfForbidden");
 	}
 
 	// ----------------------------------------------------------------
@@ -544,7 +556,7 @@ class WalaRuleTest {
 	/**
 	 * Student CGNode in an arbitrary declaring class (for distinct allow-list
 	 * identities). {@code walaType} is the WALA class TypeName form WITHOUT a
-	 * trailing {@code ';'} (e.g. {@code Lanonymous/Allowed}), matching what real
+	 * trailing {@code ';'} (e.g. {@code Lorg/example/Allowed}), matching what real
 	 * {@code IClass.getName().toString()} returns.
 	 */
 	private static CGNode studentNodeInClass(String signature, String walaType) {
@@ -556,8 +568,8 @@ class WalaRuleTest {
 
 	@Test
 	void allowListedCallerDoesNotMaskNonAllowedCallerOfSameSink() {
-		CGNode allowedCaller = studentNodeInClass("anonymous.Allowed.help()V", "Lanonymous/Allowed");
-		CGNode evilCaller = studentNodeInClass("anonymous.Evil.attack()V", "Lanonymous/Evil");
+		CGNode allowedCaller = studentNodeInClass("org.example.Allowed.help()V", "Lorg/example/Allowed");
+		CGNode evilCaller = studentNodeInClass("org.example.Evil.attack()V", "Lorg/example/Evil");
 		CGNode forbidden = jdkForbiddenNode("java.lang.Class.forName(Ljava/lang/String;)Ljava/lang/Class;", "Class");
 
 		CallGraph cg = mock(CallGraph.class);
@@ -575,13 +587,13 @@ class WalaRuleTest {
 
 		AssertionError thrown = null;
 		try {
-			rule.check(cg, Set.of(new ClassPermission("anonymous.Allowed")));
+			rule.check(cg, Set.of(new ClassPermission("org.example.Allowed")));
 		} catch (AssertionError ae) {
 			thrown = ae;
 		}
 		assertThat(thrown).as("non-allowed caller of a shared sink must not be masked by an allow-listed caller")
 				.isNotNull();
-		assertThat(thrown.getMessage()).contains("Method <anonymous.Evil.attack()>");
+		assertThat(thrown.getMessage()).contains("Method <org.example.Evil.attack()>");
 	}
 
 	// ----------------------------------------------------------------
@@ -625,7 +637,7 @@ class WalaRuleTest {
 		List<CGNode> callers = new java.util.ArrayList<>();
 		Set<ClassPermission> allowedClasses = new java.util.HashSet<>();
 		for (int i = 0; i < 64; i++) {
-			String className = "anonymous.Allowed" + i;
+			String className = "org.example.Allowed" + i;
 			callers.add(studentNodeInClass(className + ".help()V", "L" + className.replace('.', '/')));
 			allowedClasses.add(new ClassPermission(className));
 		}
@@ -728,5 +740,666 @@ class WalaRuleTest {
 
 		assertThat(WalaRule.matchesInheritedTarget(access, "java.util.Collection.parallelStream()", hierarchy))
 				.isTrue();
+	}
+
+	// ----------------------------------------------------------------
+	// Which sink, which caller, which line: the parts of the report
+	// ----------------------------------------------------------------
+
+	/** The forbidden method every allow-list test below calls. */
+	private static final String FOR_NAME = "java.lang.Class.forName(Ljava/lang/String;)Ljava/lang/Class;";
+
+	/** The policy entry that forbids {@link #FOR_NAME}. */
+	private static final String FOR_NAME_FORBIDDEN = "java.lang.Class.forName(Ljava/lang/String;)";
+
+	/**
+	 * Creates a student node that is itself the forbidden method, with what the
+	 * report reads from it: its class name and an unknown source line.
+	 *
+	 * @param signature the method signature
+	 * @return the node
+	 */
+	private static CGNode studentSink(String signature) {
+		CGNode node = studentNode(signature);
+		IMethod method = node.getMethod();
+		com.ibm.wala.types.TypeName typeName = mock(com.ibm.wala.types.TypeName.class);
+		when(method.getDeclaringClass().getName()).thenReturn(typeName);
+		when(typeName.getClassName()).thenReturn(Atom.findOrCreateAsciiAtom("Student"));
+		try {
+			Mockito.doReturn(null).when(method).getSourcePosition(0);
+		} catch (InvalidClassFileException impossible) {
+			throw new IllegalStateException(impossible);
+		}
+		return node;
+	}
+
+	/**
+	 * Runs the rule and returns the violation it raises.
+	 *
+	 * @param rule    the rule
+	 * @param cg      the call graph
+	 * @param allowed the classes exempt from the rule
+	 * @return the violation
+	 */
+	private static AssertionError violation(WalaRule rule, CallGraph cg, Set<ClassPermission> allowed) {
+		return org.junit.jupiter.api.Assertions.assertThrows(AssertionError.class, () -> rule.check(cg, allowed));
+	}
+
+	/**
+	 * With two forbidden sinks the one whose signature sorts first is reported,
+	 * whatever order the call graph lists them in.
+	 */
+	@Test
+	void reportsTheSinkThatSortsFirst() {
+		CGNode threadCaller = studentNode("org.example.Student.startThread()V");
+		CGNode fileCaller = studentNode("org.example.Student.deleteFile()V");
+		CGNode thread = jdkForbiddenNode("java.lang.Thread.start()V", "Thread");
+		CGNode file = jdkForbiddenNode("java.io.File.delete()Z", "File");
+		CallGraph cg = buildBranchingCg(List.of(threadCaller, thread, fileCaller, file),
+				List.of(threadCaller, fileCaller), Map.of(threadCaller, List.of(thread), fileCaller, List.of(file)),
+				Map.of(thread, List.of(threadCaller), file, List.of(fileCaller)));
+		WalaRule rule = new WalaRule("Rule", Set.of("java.io.File.delete", "java.lang.Thread.start"));
+
+		assertThat(violation(rule, cg, Set.of()).getMessage()).contains("calls method <java.io.File.delete()>");
+	}
+
+	/**
+	 * A missing node among the graph's nodes, its entry points or a node's callees
+	 * is skipped, and the violation behind it is still reported.
+	 */
+	@Test
+	void skipsAMissingNodeInTheGraph() {
+		CGNode student = studentNode("org.example.Student.callForbidden()V");
+		CGNode sink = jdkForbiddenNode(FOR_NAME, "Class");
+		CallGraph cg = buildBranchingCg(Arrays.asList(null, student, sink), Arrays.asList(null, student),
+				Map.of(student, Arrays.asList(null, sink)), Map.of(sink, List.of(student)));
+
+		assertThat(violation(new WalaRule("Rule", Set.of(FOR_NAME_FORBIDDEN)), cg, Set.of()).getMessage())
+				.contains("Method <org.example.Student.callForbidden()>");
+	}
+
+	/**
+	 * Creating a temporary file is allowed without a policy entry, even when its
+	 * whole class is forbidden.
+	 */
+	@Test
+	void doesNotReportTheTemporaryFileCall() {
+		CGNode student = studentNode("org.example.Student.makeTemp()V");
+		CGNode sink = jdkForbiddenNode(
+				"java.io.File.createTempFile(Ljava/lang/String;Ljava/lang/String;)Ljava/io/File;", "File");
+
+		runAndExpectNoError(List.of(student, sink), new WalaRule("Rule", Set.of("java.io.File")));
+	}
+
+	/**
+	 * Only the generated lambda helpers of the lambda factory, whose names carry a
+	 * {@code $}, are left out. A call to the factory itself is reported.
+	 */
+	@Test
+	void reportsALambdaFactoryCallWithoutASyntheticSuffix() {
+		CGNode student = studentNode("org.example.Student.buildLambda()V");
+		CGNode factory = jdkForbiddenNode("java.lang.invoke.LambdaMetafactory.metafactory()V", "LambdaMetafactory");
+
+		AssertionError err = runAndExpectError(List.of(student, factory),
+				new WalaRule("Uses reflection", Set.of("java.lang.invoke")));
+
+		assertThat(err).isNotNull();
+		assertThat(err.getMessage()).contains("Method <org.example.Student.buildLambda()>");
+	}
+
+	/**
+	 * When the student frame is the forbidden method itself, the report names the
+	 * entry point that leads to it as the caller.
+	 */
+	@Test
+	void blamesTheEntryWhenTheStudentFrameIsTheSink() {
+		CGNode entry = studentNode("org.example.Student.main()V");
+		CGNode sink = studentSink("org.example.Student.selfForbidden()V");
+
+		AssertionError err = runAndExpectError(List.of(entry, sink),
+				new WalaRule("Rule", Set.of("org.example.Student.selfForbidden")));
+
+		assertThat(err).isNotNull();
+		assertThat(err.getMessage()).contains("Method <org.example.Student.main()>")
+				.contains("calls method <org.example.Student.selfForbidden()>");
+	}
+
+	/**
+	 * A student method that is itself forbidden, in an allow-listed class and
+	 * reached only from allow-listed code, is not reported; without the allow list
+	 * it is.
+	 */
+	@Test
+	void exemptsAnAllowedStudentSink() {
+		CGNode entry = studentNodeInClass("org.example.Allowed.main()V", "Lorg/example/Allowed");
+		CGNode sink = studentSink("org.example.Allowed.selfForbidden()V");
+		when(sink.getMethod().getDeclaringClass().getName()).thenReturn(TypeName.findOrCreate("Lorg/example/Allowed"));
+		WalaRule rule = new WalaRule("Rule", Set.of("org.example.Allowed.selfForbidden"));
+
+		org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> rule.check(buildMockCg(List.of(entry, sink)),
+				Set.of(new ClassPermission("org.example.Allowed"))));
+		org.junit.jupiter.api.Assertions.assertThrows(AssertionError.class,
+				() -> rule.check(buildMockCg(List.of(entry, sink)), Set.of()));
+	}
+
+	/**
+	 * The report gives the source line WALA knows for the forbidden call.
+	 *
+	 * @throws InvalidClassFileException never, the source position is mocked
+	 */
+	@Test
+	void reportsTheSourceLine() throws InvalidClassFileException {
+		CGNode student = studentNode("org.example.Student.callForbidden()V");
+		CGNode sink = jdkForbiddenNode(FOR_NAME, "Class");
+		IMethod.SourcePosition position = mock(IMethod.SourcePosition.class);
+		when(position.getFirstLine()).thenReturn(42);
+		IMethod sinkMethod = sink.getMethod();
+		Mockito.doReturn(position).when(sinkMethod).getSourcePosition(0);
+
+		AssertionError err = runAndExpectError(List.of(student, sink),
+				new WalaRule("Rule", Set.of(FOR_NAME_FORBIDDEN)));
+
+		assertThat(err).isNotNull();
+		assertThat(err.getMessage()).contains("(Class.java:42)");
+	}
+
+	/**
+	 * A class file WALA cannot read stops the check with a security error rather
+	 * than a report without a line.
+	 *
+	 * @throws InvalidClassFileException never, the exception is mocked
+	 */
+	@Test
+	void refusesAnUnreadableClassFile() throws InvalidClassFileException {
+		CGNode student = studentNode("org.example.Student.callForbidden()V");
+		CGNode sink = jdkForbiddenNode(FOR_NAME, "Class");
+		IMethod sinkMethod = sink.getMethod();
+		Mockito.doThrow(new InvalidClassFileException(0, "broken")).when(sinkMethod).getSourcePosition(0);
+		WalaRule rule = new WalaRule("Rule", Set.of(FOR_NAME_FORBIDDEN));
+
+		SecurityException refused = org.junit.jupiter.api.Assertions.assertThrows(SecurityException.class,
+				() -> rule.check(buildMockCg(List.of(student, sink))));
+
+		assertThat(refused).hasMessage(Messages.localized("security.architecture.invalid.class.file"));
+	}
+
+	// ----------------------------------------------------------------
+	// Allow-listed helpers: the violation is blamed on the frame that is not
+	// allowed
+	// ----------------------------------------------------------------
+
+	/**
+	 * Builds the call graph of the allow-list tests: the given entries, an
+	 * allow-listed helper that calls the forbidden method, and the given callers of
+	 * each node.
+	 *
+	 * @param entries      the entry points
+	 * @param nodes        every node apart from the helper and the sink
+	 * @param helper       the allow-listed helper
+	 * @param sink         the forbidden method
+	 * @param predecessors the callers of each node, in order
+	 * @return the call graph
+	 */
+	private static CallGraph allowListGraph(List<CGNode> entries, List<CGNode> nodes, CGNode helper, CGNode sink,
+			Map<CGNode, List<CGNode>> predecessors) {
+		Map<CGNode, List<CGNode>> successors = new HashMap<>();
+		predecessors.forEach((callee, callers) -> callers
+				.forEach(caller -> successors.computeIfAbsent(caller, unused -> new ArrayList<>()).add(callee)));
+		List<CGNode> all = new ArrayList<>(nodes);
+		all.add(helper);
+		all.add(sink);
+		return buildBranchingCg(all, entries, successors, predecessors);
+	}
+
+	/**
+	 * An allow-listed helper called by an allowed and by a non-allowed entry is
+	 * reported against the non-allowed one, even when the allowed caller is listed
+	 * first.
+	 */
+	@Test
+	void blamesTheNonAllowedCallerOfAnAllowedHelper() {
+		CGNode allowedEntry = studentNodeInClass("org.example.Allowed2.main()V", "Lorg/example/Allowed2");
+		CGNode evilEntry = studentNodeInClass("org.example.Evil.main()V", "Lorg/example/Evil");
+		CGNode helper = studentNodeInClass("org.example.Allowed.help()V", "Lorg/example/Allowed");
+		CGNode sink = jdkForbiddenNode(FOR_NAME, "Class");
+		CallGraph cg = allowListGraph(List.of(allowedEntry, evilEntry), List.of(allowedEntry, evilEntry), helper, sink,
+				Map.of(helper, List.of(allowedEntry, evilEntry), sink, List.of(helper)));
+
+		AssertionError err = violation(new WalaRule("Rule", Set.of(FOR_NAME_FORBIDDEN)), cg,
+				Set.of(new ClassPermission("org.example.Allowed"), new ClassPermission("org.example.Allowed2")));
+
+		assertThat(err.getMessage()).contains("Method <org.example.Evil.main()>");
+	}
+
+	/**
+	 * Between an allowed entry and an allowed helper, the one frame that is not
+	 * allowed is the one reported.
+	 */
+	@Test
+	void blamesTheNearestNonAllowedFrame() {
+		CGNode allowedEntry = studentNodeInClass("org.example.Allowed2.main()V", "Lorg/example/Allowed2");
+		CGNode middle = studentNodeInClass("org.example.Middle.run()V", "Lorg/example/Middle");
+		CGNode helper = studentNodeInClass("org.example.Allowed.help()V", "Lorg/example/Allowed");
+		CGNode sink = jdkForbiddenNode(FOR_NAME, "Class");
+		CallGraph cg = allowListGraph(List.of(allowedEntry), List.of(allowedEntry, middle), helper, sink,
+				Map.of(helper, List.of(middle), middle, List.of(allowedEntry), sink, List.of(helper)));
+
+		AssertionError err = violation(new WalaRule("Rule", Set.of(FOR_NAME_FORBIDDEN)), cg,
+				Set.of(new ClassPermission("org.example.Allowed"), new ClassPermission("org.example.Allowed2")));
+
+		assertThat(err.getMessage()).contains("Method <org.example.Middle.run()>");
+	}
+
+	/**
+	 * When the nearest non-allowed caller of an allowed helper cannot be reached
+	 * from any entry point, the report falls back to a path from an entry point.
+	 */
+	@Test
+	void fallsBackWhenTheNonAllowedCallerIsUnreachable() {
+		CGNode orphan = studentNodeInClass("org.example.Orphan.run()V", "Lorg/example/Orphan");
+		CGNode evilEntry = studentNodeInClass("org.example.Evil.main()V", "Lorg/example/Evil");
+		CGNode helper = studentNodeInClass("org.example.Allowed.help()V", "Lorg/example/Allowed");
+		CGNode sink = jdkForbiddenNode(FOR_NAME, "Class");
+		CallGraph cg = allowListGraph(List.of(evilEntry), List.of(orphan, evilEntry), helper, sink,
+				Map.of(helper, Arrays.asList(null, orphan, evilEntry), sink, List.of(helper)));
+
+		AssertionError err = violation(new WalaRule("Rule", Set.of(FOR_NAME_FORBIDDEN)), cg,
+				Set.of(new ClassPermission("org.example.Allowed")));
+
+		assertThat(err.getMessage()).contains("Method <org.example.Evil.main()>");
+	}
+
+	/**
+	 * A frame whose class WALA cannot name counts as not allowed: the report blames
+	 * it, and, with the callers in this order, shows the allowed entry point.
+	 */
+	@Test
+	void treatsAnUnreadableFrameAsNotAllowed() {
+		CGNode allowedEntry = studentNodeInClass("org.example.Allowed2.main()V", "Lorg/example/Allowed2");
+		CGNode evilEntry = studentNodeInClass("org.example.Evil.main()V", "Lorg/example/Evil");
+		CGNode unreadable = studentNode("org.example.Unreadable.run()V");
+		when(unreadable.getMethod().getDeclaringClass().getName()).thenThrow(new IllegalStateException("unnamed"));
+		CGNode sink = jdkForbiddenNode(FOR_NAME, "Class");
+		Map<CGNode, List<CGNode>> successors = Map.of(allowedEntry, List.of(unreadable), evilEntry, List.of(unreadable),
+				unreadable, List.of(sink));
+		Map<CGNode, List<CGNode>> predecessors = Map.of(unreadable, List.of(allowedEntry, evilEntry), sink,
+				List.of(unreadable));
+		CallGraph cg = buildBranchingCg(List.of(allowedEntry, evilEntry, unreadable, sink),
+				List.of(allowedEntry, evilEntry), successors, predecessors);
+
+		AssertionError err = violation(new WalaRule("Rule", Set.of(FOR_NAME_FORBIDDEN)), cg,
+				Set.of(new ClassPermission("org.example.Allowed2")));
+
+		assertThat(err.getMessage()).contains("Method <org.example.Unreadable.run()>")
+				.endsWith("accesses <org.example.Allowed2.main()>");
+	}
+
+	/**
+	 * The way back to an entry point is found through a diamond of callers, where
+	 * the search meets one caller twice, and the report names the nearest student
+	 * frame and that entry point.
+	 */
+	@Test
+	void findsTheEntryThroughADiamond() {
+		CGNode entry = studentNodeInClass("org.example.Entry.main()V", "Lorg/example/Entry");
+		CGNode top = studentNodeInClass("org.example.Top.run()V", "Lorg/example/Top");
+		CGNode left = studentNodeInClass("org.example.Left.run()V", "Lorg/example/Left");
+		CGNode right = studentNodeInClass("org.example.Right.run()V", "Lorg/example/Right");
+		CGNode caller = studentNodeInClass("org.example.Caller.run()V", "Lorg/example/Caller");
+		CGNode sink = jdkForbiddenNode(FOR_NAME, "Class");
+		Map<CGNode, List<CGNode>> successors = Map.of(entry, List.of(top), top, List.of(left, right), left,
+				List.of(caller), right, List.of(caller), caller, List.of(sink));
+		Map<CGNode, List<CGNode>> predecessors = Map.of(top, List.of(entry), left, List.of(top), right, List.of(top),
+				caller, List.of(left, right), sink, List.of(caller));
+		CallGraph cg = buildBranchingCg(List.of(entry, top, left, right, caller, sink), List.of(entry), successors,
+				predecessors);
+
+		AssertionError err = violation(new WalaRule("Rule", Set.of(FOR_NAME_FORBIDDEN)), cg, Set.of());
+
+		assertThat(err.getMessage()).contains("Method <org.example.Caller.run()>")
+				.endsWith("accesses <org.example.Entry.main()>");
+	}
+
+	// ----------------------------------------------------------------
+	// Direct accesses read by ArchUnit
+	// ----------------------------------------------------------------
+
+	/**
+	 * Builds an ArchUnit access from one method to another, as the direct check
+	 * reads it.
+	 *
+	 * @param origin         the full name of the calling method
+	 * @param originOwner    the full name of the calling class
+	 * @param target         the full name of the called method
+	 * @param targetOwner    the full name of the called class
+	 * @param resolvedMember the full name of the method the call resolves to, if
+	 *                       any
+	 * @return the access
+	 */
+	private static JavaAccess<?> access(String origin, String originOwner, String target, String targetOwner,
+			Optional<String> resolvedMember) {
+		JavaAccess<?> access = mock(JavaAccess.class);
+		JavaCodeUnit originUnit = mock(JavaCodeUnit.class);
+		JavaClass originClass = mock(JavaClass.class);
+		AccessTarget accessTarget = mock(AccessTarget.class);
+		JavaClass ownerClass = mock(JavaClass.class);
+		when(originUnit.getFullName()).thenReturn(origin);
+		when(originClass.getFullName()).thenReturn(originOwner);
+		when(accessTarget.getFullName()).thenReturn(target);
+		Optional<JavaMember> member = resolvedMember.map(name -> {
+			JavaMember resolved = mock(JavaMember.class);
+			when(resolved.getFullName()).thenReturn(name);
+			return resolved;
+		});
+		Mockito.doReturn(member).when(accessTarget).resolveMember();
+		when(ownerClass.getFullName()).thenReturn(targetOwner);
+		when(ownerClass.getSimpleName()).thenReturn(targetOwner.substring(targetOwner.lastIndexOf('.') + 1));
+		when(ownerClass.isFullyImported()).thenReturn(true);
+		when(ownerClass.getAllClassesSelfIsAssignableTo()).thenReturn(Set.of(ownerClass));
+		Mockito.doReturn(originUnit).when(access).getOrigin();
+		when(access.getOriginOwner()).thenReturn(originClass);
+		Mockito.doReturn(accessTarget).when(access).getTarget();
+		when(access.getTargetOwner()).thenReturn(ownerClass);
+		when(access.getLineNumber()).thenReturn(7);
+		return access;
+	}
+
+	/**
+	 * Builds the imported classes of the direct check: one class making the given
+	 * accesses in the given order. Every stream is new, so a test may check twice.
+	 *
+	 * @param accesses the accesses
+	 * @return the imported classes
+	 */
+	private static JavaClasses classes(JavaAccess<?>... accesses) {
+		JavaClasses javaClasses = mock(JavaClasses.class);
+		JavaClass javaClass = mock(JavaClass.class);
+		Set<JavaAccess<?>> ordered = new LinkedHashSet<>(Arrays.asList(accesses));
+		when(javaClass.getAccessesFromSelf()).thenReturn(ordered);
+		when(javaClasses.stream()).thenAnswer(invocation -> Stream.of(javaClass));
+		return javaClasses;
+	}
+
+	/**
+	 * Of two forbidden direct calls the one that sorts first is reported, whatever
+	 * order ArchUnit lists them in.
+	 */
+	@Test
+	void reportsTheDirectAccessThatSortsFirst() {
+		JavaClasses javaClasses = classes(
+				access("z.Z.run()", "z.Z", "java.io.File.delete()", "java.io.File", Optional.empty()),
+				access("a.A.run()", "a.A", "java.io.File.delete()", "java.io.File", Optional.empty()));
+		WalaRule rule = new WalaRule("Rule", Set.of("java.io.File.delete()"));
+
+		AssertionError err = org.junit.jupiter.api.Assertions.assertThrows(AssertionError.class,
+				() -> rule.checkDirectAccesses(javaClasses, Set.of()));
+
+		assertThat(err.getMessage()).contains("Method <a.A.run()>");
+	}
+
+	/**
+	 * A direct call to a method the called class inherits from a forbidden class is
+	 * reported, although the call names the subclass.
+	 */
+	@Test
+	void reportsADirectCallInheritedFromAForbiddenClass() {
+		JavaAccess<?> access = access("a.A.run()", "a.A", "p.Sub.m()", "p.Sub", Optional.empty());
+		JavaClass sub = access.getTargetOwner();
+		JavaClass base = ownerClass("p.Base", true);
+		when(sub.getAllClassesSelfIsAssignableTo()).thenReturn(Set.of(sub, base));
+		JavaClasses javaClasses = classes(access);
+
+		org.junit.jupiter.api.Assertions.assertThrows(AssertionError.class,
+				() -> new WalaRule("Rule", Set.of("p.Base.m()")).checkDirectAccesses(javaClasses, Set.of(), null));
+	}
+
+	/**
+	 * A direct call from an allow-listed class is not reported.
+	 */
+	@Test
+	void exemptsADirectAccessFromAnAllowedClass() {
+		JavaClasses javaClasses = classes(
+				access("a.A.run()", "a.A", "java.io.File.delete()", "java.io.File", Optional.empty()));
+		WalaRule rule = new WalaRule("Rule", Set.of("java.io.File.delete()"));
+
+		org.junit.jupiter.api.Assertions.assertDoesNotThrow(
+				() -> rule.checkDirectAccesses(javaClasses, Set.of(new ClassPermission("a.A")), null));
+	}
+
+	/**
+	 * A direct call that creates a temporary file is allowed, even when its whole
+	 * class is forbidden.
+	 */
+	@Test
+	void allowsTheTemporaryFileCallDirectly() {
+		JavaClasses javaClasses = classes(access("a.A.run()", "a.A",
+				"java.io.File.createTempFile(java.lang.String, java.lang.String)", "java.io.File", Optional.empty()));
+		WalaRule rule = new WalaRule("Rule", Set.of("java.io.File"));
+
+		org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> rule.checkDirectAccesses(javaClasses, Set.of()));
+	}
+
+	/**
+	 * A call written against a subclass is checked against the method it resolves
+	 * to, so a policy naming that method reports it, while a policy naming another
+	 * method does not.
+	 */
+	@Test
+	void matchesTheResolvedMemberOfAnInheritedCall() {
+		JavaClasses javaClasses = classes(access("a.A.run()", "a.A", "p.Sub.m()", "p.Sub", Optional.of("p.Base.m()")));
+
+		org.junit.jupiter.api.Assertions.assertThrows(AssertionError.class,
+				() -> new WalaRule("Rule", Set.of("p.Base.m()")).checkDirectAccesses(javaClasses, Set.of(), null));
+		org.junit.jupiter.api.Assertions.assertDoesNotThrow(
+				() -> new WalaRule("Rule", Set.of("p.Other.m()")).checkDirectAccesses(javaClasses, Set.of(), null));
+	}
+
+	// ----------------------------------------------------------------
+	// Inherited targets
+	// ----------------------------------------------------------------
+
+	/**
+	 * Builds an access to the given method of the given class, for the inherited
+	 * target check.
+	 *
+	 * @param target      the full name of the called method
+	 * @param targetOwner the called class
+	 * @return the access
+	 */
+	private static JavaAccess<?> inheritedAccess(String target, JavaClass targetOwner) {
+		JavaAccess<?> access = mock(JavaAccess.class);
+		AccessTarget accessTarget = mock(AccessTarget.class);
+		when(accessTarget.getFullName()).thenReturn(target);
+		Mockito.doReturn(accessTarget).when(access).getTarget();
+		when(access.getTargetOwner()).thenReturn(targetOwner);
+		return access;
+	}
+
+	/**
+	 * Builds an imported class with the given name that ArchUnit did or did not
+	 * import fully, assignable only to itself.
+	 *
+	 * @param fullName      the class name
+	 * @param fullyImported whether ArchUnit imported it fully
+	 * @return the class
+	 */
+	private static JavaClass ownerClass(String fullName, boolean fullyImported) {
+		JavaClass owner = mock(JavaClass.class);
+		when(owner.getFullName()).thenReturn(fullName);
+		when(owner.isFullyImported()).thenReturn(fullyImported);
+		when(owner.getAllClassesSelfIsAssignableTo()).thenReturn(Set.of(owner));
+		return owner;
+	}
+
+	/**
+	 * A field access, or a method name without a class, never matches a forbidden
+	 * method through inheritance.
+	 */
+	@Test
+	void rejectsATargetWithoutParameters() {
+		JavaClass owner = ownerClass("p.A", true);
+
+		assertThat(WalaRule.matchesInheritedTarget(inheritedAccess("p.A.f", owner), "p.A.m()")).isFalse();
+		assertThat(WalaRule.matchesInheritedTarget(inheritedAccess("m()", owner), "p.A.m()")).isFalse();
+	}
+
+	/**
+	 * A call whose class is the forbidden method's class matches at once.
+	 */
+	@Test
+	void matchesWhenTheTargetIsTheForbiddenOwner() {
+		assertThat(WalaRule.matchesInheritedTarget(inheritedAccess("p.A.m()", ownerClass("p.A", true)), "p.A.m()"))
+				.isTrue();
+	}
+
+	/**
+	 * A class whose supertypes ArchUnit cannot list stops the check with a security
+	 * error.
+	 */
+	@Test
+	void refusesAHierarchyArchUnitCannotList() {
+		JavaClass owner = ownerClass("p.B", true);
+		when(owner.getAllClassesSelfIsAssignableTo()).thenThrow(new IllegalStateException("incomplete"));
+
+		assertThatThrownBy(() -> WalaRule.matchesInheritedTarget(inheritedAccess("p.B.m()", owner), "p.A.m()"))
+				.isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("security.architecture.wala.inherited.target.unclassifiable", "p.B"));
+	}
+
+	/**
+	 * When ArchUnit imported the class and all its supertypes, its answer is final:
+	 * no other hierarchy is asked, so a class neither the running Java nor any
+	 * hierarchy could look up is still answered.
+	 */
+	@Test
+	void trustsACompleteArchUnitHierarchy() {
+		JavaClass owner = ownerClass("p.Plain", true);
+		JavaClass unrelated = ownerClass("p.Unrelated", true);
+		when(owner.getAllClassesSelfIsAssignableTo()).thenReturn(Set.of(owner, unrelated));
+
+		assertThat(WalaRule.matchesInheritedTarget(inheritedAccess("p.Plain.size()", owner),
+				"java.util.Collection.size()")).isFalse();
+	}
+
+	/**
+	 * A class the running Java knows is not a subclass of a forbidden class the
+	 * running Java does not know.
+	 */
+	@Test
+	void answersFalseForAForbiddenOwnerTheRuntimeLacks() {
+		JavaClass owner = ownerClass("java.util.ArrayList", false);
+
+		assertThat(WalaRule.matchesInheritedTarget(inheritedAccess("java.util.ArrayList.size()", owner),
+				"no.such.Forbidden.size()")).isFalse();
+	}
+
+	/**
+	 * When ArchUnit did not import the class fully, the running Java decides, and a
+	 * class it knows to implement the forbidden interface matches.
+	 */
+	@Test
+	void answersFromTheRuntimeHierarchy() {
+		JavaClass owner = ownerClass("java.util.ArrayList", false);
+
+		assertThat(WalaRule.matchesInheritedTarget(inheritedAccess("java.util.ArrayList.size()", owner),
+				"java.util.Collection.size()")).isTrue();
+	}
+
+	/**
+	 * Student callers found behind a framework frame count towards the limit of
+	 * callers looked at per forbidden method, although each of those paths is a
+	 * harmless detour. A missing caller, and the framework frame calling itself,
+	 * are skipped on the way.
+	 */
+	@Test
+	void countsTheCallersBehindAFrameworkFrameTowardsTheLimit() {
+		CGNode sink = jdkForbiddenNode(FOR_NAME, "Class");
+		CGNode framework = aresInfraNode("de.tum.cit.ase.ares.api.Helper.load()V");
+		List<CGNode> callers = new ArrayList<>();
+		for (int i = 0; i < 64; i++) {
+			callers.add(studentNodeInClass("org.example.Caller" + i + ".run()V", "Lorg/example/Caller" + i));
+		}
+		Map<CGNode, List<CGNode>> successors = new HashMap<>();
+		callers.forEach(caller -> successors.put(caller, List.of(framework)));
+		successors.put(framework, List.of(framework, sink));
+		List<CGNode> all = new ArrayList<>(callers);
+		all.add(framework);
+		all.add(sink);
+		List<CGNode> callersOfFramework = new ArrayList<>(Arrays.asList(null, framework));
+		callersOfFramework.addAll(callers);
+		CallGraph cg = buildBranchingCg(all, callers, successors,
+				Map.of(sink, List.of(framework), framework, callersOfFramework));
+		WalaRule rule = new WalaRule("Rule", Set.of(FOR_NAME_FORBIDDEN));
+
+		assertThatThrownBy(() -> rule.check(cg)).isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("security.architecture.wala.approaches.limit", "Rule", 64, FOR_NAME));
+	}
+
+	/**
+	 * Builds a WALA hierarchy that answers each looked-up class through the given
+	 * function.
+	 *
+	 * @param lookup the answer for each type reference
+	 * @return the hierarchy
+	 */
+	private static IClassHierarchy hierarchy(java.util.function.Function<TypeReference, IClass> lookup) {
+		IClassHierarchy hierarchy = mock(IClassHierarchy.class);
+		when(hierarchy.lookupClass(any(TypeReference.class)))
+				.thenAnswer(invocation -> lookup.apply(invocation.getArgument(0, TypeReference.class)));
+		return hierarchy;
+	}
+
+	/**
+	 * For a class the running Java does not know, WALA's hierarchy decides: no
+	 * forbidden class means no match, and so does a forbidden class that is not a
+	 * supertype; a class found only by the application loader counts as found.
+	 */
+	@Test
+	void answersFromTheWalaHierarchy() {
+		JavaAccess<?> access = inheritedAccess("example.CustomList.parallelStream()",
+				ownerClass("example.CustomList", false));
+		String forbidden = "java.util.Collection.parallelStream()";
+		IClass target = mock(IClass.class);
+		IClass collection = mock(IClass.class);
+		IClassHierarchy withoutForbidden = hierarchy(
+				reference -> "Lexample/CustomList".equals(reference.getName().toString()) ? target : null);
+		IClassHierarchy unrelated = hierarchy(
+				reference -> "Lexample/CustomList".equals(reference.getName().toString()) ? target : collection);
+		IClassHierarchy applicationOnly = hierarchy(reference -> {
+			if ("Lexample/CustomList".equals(reference.getName().toString())) {
+				return ClassLoaderReference.Application.equals(reference.getClassLoader()) ? target : null;
+			}
+			return collection;
+		});
+		when(applicationOnly.isAssignableFrom(collection, target)).thenReturn(true);
+
+		assertThat(WalaRule.matchesInheritedTarget(access, forbidden, withoutForbidden)).isFalse();
+		assertThat(WalaRule.matchesInheritedTarget(access, forbidden, unrelated)).isFalse();
+		assertThat(WalaRule.matchesInheritedTarget(access, forbidden, applicationOnly)).isTrue();
+	}
+
+	/**
+	 * When WALA's hierarchy lacks the called class, or fails while looking it up,
+	 * the check stops with a security error, and a security error raised inside the
+	 * lookup is passed on unchanged.
+	 */
+	@Test
+	void refusesWhatTheWalaHierarchyCannotAnswer() {
+		JavaAccess<?> access = inheritedAccess("example.CustomList.parallelStream()",
+				ownerClass("example.CustomList", false));
+		String forbidden = "java.util.Collection.parallelStream()";
+		SecurityException raised = new SecurityException("raised inside the lookup");
+
+		assertThatThrownBy(() -> WalaRule.matchesInheritedTarget(access, forbidden, hierarchy(reference -> null)))
+				.isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("security.architecture.wala.inherited.target.hierarchy.incomplete",
+						"example.CustomList", "java.util.Collection"));
+		assertThatThrownBy(() -> WalaRule.matchesInheritedTarget(access, forbidden, hierarchy(reference -> {
+			throw new IllegalStateException("broken");
+		}))).isInstanceOf(SecurityException.class).hasMessage(
+				Messages.localized("security.architecture.wala.inherited.target.unclassifiable", "example.CustomList"));
+		assertThatThrownBy(() -> WalaRule.matchesInheritedTarget(access, forbidden, hierarchy(reference -> {
+			throw raised;
+		}))).isSameAs(raised);
 	}
 }
