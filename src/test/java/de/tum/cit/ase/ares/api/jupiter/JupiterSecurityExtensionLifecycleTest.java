@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.jupiter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -18,6 +19,8 @@ import static org.mockito.Mockito.when;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,9 +52,18 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.platform.testkit.engine.EngineExecutionResults;
 import org.junit.platform.testkit.engine.EngineTestKit;
 
+import net.bytebuddy.ByteBuddy;
+import net.bytebuddy.description.modifier.Ownership;
+import net.bytebuddy.description.modifier.Visibility;
+import net.bytebuddy.dynamic.loading.ClassLoadingStrategy;
+import net.bytebuddy.implementation.MethodCall;
+
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent;
 
 class JupiterSecurityExtensionLifecycleTest {
+	/** The binary name of the settings class. */
+	private static final String SETTINGS = "de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings";
+
 	private static final AtomicInteger ENGINE_PREPARATIONS = new AtomicInteger();
 
 	public static class CountingSecurityExtension extends JupiterSecurityExtension {
@@ -791,18 +803,36 @@ class JupiterSecurityExtensionLifecycleTest {
 		return field;
 	}
 
+	/**
+	 * Builds a context with a store of its own and no parent store.
+	 *
+	 * @return the context
+	 */
 	private ExtensionContext contextWithStore() {
+		return contextWithStore(null);
+	}
+
+	/**
+	 * Builds a context with a store of its own that, like JUnit's, also reads the
+	 * entries of the given parent store.
+	 *
+	 * @param parent the store of the parent context, or {@code null} for none
+	 * @return the context
+	 */
+	private ExtensionContext contextWithStore(ExtensionContext.Store parent) {
 		ExtensionContext context = mock(ExtensionContext.class);
 		Map<Object, Object> values = new HashMap<>();
 		ExtensionContext.Store store = new ExtensionContext.Store() {
+			/** Reads an own entry, or else the parent's entry for the key. */
 			@Override
 			public Object get(Object key) {
-				return values.get(key);
+				return values.containsKey(key) || parent == null ? values.get(key) : parent.get(key);
 			}
 
+			/** Reads the entry as {@link #get(Object)} does, cast to the given type. */
 			@Override
 			public <V> V get(Object key, Class<V> requiredType) {
-				return requiredType.cast(values.get(key));
+				return requiredType.cast(get(key));
 			}
 
 			@Override
@@ -843,5 +873,258 @@ class JupiterSecurityExtensionLifecycleTest {
 		};
 		when(context.getStore(org.mockito.ArgumentMatchers.any())).thenReturn(store);
 		return context;
+	}
+
+	/**
+	 * Arming first resets a setting another test left behind, in both copies of the
+	 * settings class: the one of the usual class loader and the one of the JVM's
+	 * own class loader.
+	 *
+	 * @throws Exception if the settings cannot be read or written
+	 */
+	@Test
+	void preparationResetsBothSettingsCopiesBeforeArming() throws Exception {
+		List<Object> seen = new ArrayList<>();
+		JupiterSecurityExtension extension = new JupiterSecurityExtension() {
+			/** Records both copies of the setting when the policy would be applied. */
+			@Override
+			void prepareSecurity(ExtensionContext context) {
+				seen.add(readSetting(appRestrictedPackageField()));
+				seen.add(readSetting(bootRestrictedPackageField()));
+			}
+		};
+		try {
+			writeSetting(appRestrictedPackageField(), OTHER_TEST_POLICY);
+			writeSetting(bootRestrictedPackageField(), OTHER_TEST_POLICY);
+
+			extension.beforeTestExecution(contextWithStore());
+
+			assertEquals(Arrays.asList(null, null), seen);
+		} finally {
+			writeSetting(appRestrictedPackageField(), null);
+			writeSetting(bootRestrictedPackageField(), null);
+		}
+	}
+
+	/**
+	 * A failed preparation also resets what it had already written into the copy of
+	 * the JVM's own class loader.
+	 *
+	 * @throws Exception if the setting cannot be read or written
+	 */
+	@Test
+	void failedPreparationResetsTheCopyOfTheJvmsOwnClassLoader() throws Exception {
+		JupiterSecurityExtension extension = new JupiterSecurityExtension() {
+			/** Writes a setting into the JVM's own copy, then fails. */
+			@Override
+			void prepareSecurity(ExtensionContext context) {
+				writeSetting(bootRestrictedPackageField(), "stale.package");
+				throw new IllegalStateException("deliberate preparation failure");
+			}
+		};
+		try {
+			assertThrows(IllegalStateException.class, () -> extension.beforeTestExecution(contextWithStore()));
+
+			assertNull(readSetting(bootRestrictedPackageField()));
+		} finally {
+			writeSetting(bootRestrictedPackageField(), null);
+		}
+	}
+
+	/**
+	 * Closing the guard after the test resets both copies of the settings class.
+	 *
+	 * @throws Exception if the settings cannot be read or written
+	 */
+	@Test
+	void closingResetsBothSettingsCopies() throws Exception {
+		JupiterSecurityExtension extension = nonArmingExtension();
+		ExtensionContext context = contextWithStore();
+		extension.beforeTestExecution(context);
+		try {
+			writeSetting(appRestrictedPackageField(), "armed");
+			writeSetting(bootRestrictedPackageField(), "armed");
+
+			extension.afterTestExecution(context);
+
+			assertNull(readSetting(appRestrictedPackageField()));
+			assertNull(readSetting(bootRestrictedPackageField()));
+		} finally {
+			writeSetting(appRestrictedPackageField(), null);
+			writeSetting(bootRestrictedPackageField(), null);
+		}
+	}
+
+	/**
+	 * A test method is armed even while the guard of its class is armed, because a
+	 * method must never take the state of its class as its own.
+	 *
+	 * @throws Throwable if a step fails
+	 */
+	@Test
+	void aTestMethodDoesNotTakeTheGuardStateOfItsClass() throws Throwable {
+		AtomicInteger preparations = new AtomicInteger();
+		JupiterSecurityExtension extension = new JupiterSecurityExtension() {
+			/** Counts the preparation. */
+			@Override
+			void prepareSecurity(ExtensionContext context) {
+				preparations.incrementAndGet();
+			}
+		};
+		ExtensionContext classContext = contextWithStore();
+		ExtensionContext methodContext = contextWithStore(classContext.getStore(ExtensionContext.Namespace.GLOBAL));
+		when(methodContext.getTestMethod()).thenReturn(Optional.of(EngineFixture.class.getDeclaredMethod("ordinary")));
+
+		extension.interceptGenericInvocation(() -> {
+			extension.beforeTestExecution(methodContext);
+			return null;
+		}, classContext, Optional.empty());
+
+		assertEquals(2, preparations.get());
+	}
+
+	/**
+	 * When the reset after a failed preparation fails as well, the preparation's
+	 * failure is reported with the reset failure attached to it.
+	 */
+	@Test
+	void aResetFailingAfterAFailedPreparationIsAttachedToTheFailure() {
+		AtomicInteger resets = new AtomicInteger();
+		ClassLoader standIn = loaderWithStandInSettings(() -> {
+			if (resets.incrementAndGet() > 1) {
+				throw new IllegalStateException("deliberate reset failure");
+			}
+		});
+		IllegalStateException failure = new IllegalStateException("deliberate preparation failure");
+		JupiterSecurityExtension extension = new JupiterSecurityExtension() {
+			/** Fails. */
+			@Override
+			void prepareSecurity(ExtensionContext context) {
+				throw failure;
+			}
+		};
+		Thread thread = Thread.currentThread();
+		ClassLoader previous = thread.getContextClassLoader();
+		thread.setContextClassLoader(standIn);
+		IllegalStateException reported;
+		try {
+			reported = assertThrows(IllegalStateException.class,
+					() -> extension.beforeTestExecution(contextWithStore()));
+		} finally {
+			thread.setContextClassLoader(previous);
+		}
+
+		assertSame(failure, reported);
+		assertEquals(1, reported.getSuppressed().length);
+		assertInstanceOf(SecurityException.class, reported.getSuppressed()[0]);
+	}
+
+	/**
+	 * A request to close the guard that arrives while it is closing does nothing,
+	 * so the settings are reset once.
+	 *
+	 * @throws Exception if a step fails
+	 */
+	@Test
+	void closingAgainWhileClosingResetsOnce() throws Exception {
+		JupiterSecurityExtension extension = nonArmingExtension();
+		ExtensionContext context = contextWithStore();
+		extension.beforeTestExecution(context);
+		AtomicInteger resets = new AtomicInteger();
+		ClassLoader standIn = loaderWithStandInSettings(() -> {
+			if (resets.incrementAndGet() == 1) {
+				try {
+					extension.afterTestExecution(context);
+				} catch (Exception unexpected) {
+					throw new IllegalStateException(unexpected);
+				}
+			}
+		});
+		Thread thread = Thread.currentThread();
+		ClassLoader previous = thread.getContextClassLoader();
+		thread.setContextClassLoader(standIn);
+		try {
+			extension.afterTestExecution(context);
+		} finally {
+			thread.setContextClassLoader(previous);
+		}
+
+		assertEquals(1, resets.get());
+	}
+
+	/**
+	 * Builds a class loader whose settings class is a stand-in: its reset method
+	 * runs the given step instead of resetting anything.
+	 *
+	 * @param reset the step the reset method runs
+	 * @return the class loader that holds the stand-in
+	 */
+	private static ClassLoader loaderWithStandInSettings(Runnable reset) {
+		return new ByteBuddy().subclass(Object.class).name(SETTINGS)
+				.defineMethod("reset", void.class, Visibility.PUBLIC, Ownership.STATIC).intercept(MethodCall.run(reset))
+				.make().load(JupiterSecurityExtensionLifecycleTest.class.getClassLoader(),
+						ClassLoadingStrategy.Default.CHILD_FIRST)
+				.getLoaded().getClassLoader();
+	}
+
+	/**
+	 * Reads a setting and turns a reflection failure into an assertion failure.
+	 *
+	 * @param field the setting
+	 * @return its value
+	 */
+	private static Object readSetting(Field field) {
+		try {
+			return field.get(null);
+		} catch (ReflectiveOperationException exception) {
+			throw new AssertionError(exception);
+		}
+	}
+
+	/**
+	 * Writes a setting and turns a reflection failure into an assertion failure.
+	 *
+	 * @param field the setting
+	 * @param value its new value
+	 */
+	private static void writeSetting(Field field, Object value) {
+		try {
+			field.set(null, value);
+		} catch (ReflectiveOperationException exception) {
+			throw new AssertionError(exception);
+		}
+	}
+
+	/**
+	 * Gives the restricted package of the settings copy in the JVM's own class
+	 * loader, where the attached Ares agent placed it. Without the agent there is
+	 * no such copy, and the test is skipped.
+	 *
+	 * @return the field
+	 */
+	private static Field bootRestrictedPackageField() {
+		try {
+			Field field = Class.forName(SETTINGS, false, null).getDeclaredField("restrictedPackage");
+			field.setAccessible(true);
+			return field;
+		} catch (ClassNotFoundException absent) {
+			Assumptions.abort("the Ares agent is not attached, so there is no copy in the JVM's own class loader");
+			throw new IllegalStateException(absent);
+		} catch (NoSuchFieldException missing) {
+			throw new AssertionError(missing);
+		}
+	}
+
+	/**
+	 * Gives the restricted package of the settings copy of the usual class loader.
+	 *
+	 * @return the field
+	 */
+	private static Field appRestrictedPackageField() {
+		try {
+			return restrictedPackageField();
+		} catch (ReflectiveOperationException exception) {
+			throw new AssertionError(exception);
+		}
 	}
 }

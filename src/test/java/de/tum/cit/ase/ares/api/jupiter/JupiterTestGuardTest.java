@@ -2,19 +2,20 @@ package de.tum.cit.ase.ares.api.jupiter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
-import java.lang.reflect.Method;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtensionContext;
+import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
 
 import de.tum.cit.ase.ares.api.Deadline;
 import de.tum.cit.ase.ares.api.localization.Messages;
+import de.tum.cit.ase.ares.testutilities.MethodContexts;
 
 /**
  * Checks the guard around a test method call: a hidden test does not run before
@@ -68,12 +69,19 @@ class JupiterTestGuardTest {
 	 * @throws NoSuchMethodException if there is no such method
 	 */
 	private static ExtensionContext contextFor(String methodName) throws NoSuchMethodException {
-		Method method = Fixtures.class.getDeclaredMethod(methodName);
-		ExtensionContext context = mock(ExtensionContext.class);
-		when(context.getTestMethod()).thenReturn(Optional.of(method));
-		when(context.getTestClass()).thenReturn(Optional.of(Fixtures.class));
-		when(context.getParent()).thenReturn(Optional.empty());
-		when(context.getDisplayName()).thenReturn(methodName);
-		return context;
+		return MethodContexts.contextFor(Fixtures.class, methodName);
+	}
+
+	/**
+	 * Building a test instance runs the constructor call and gives back the
+	 * instance it built.
+	 */
+	@Test
+	@SuppressWarnings("unchecked")
+	void testClassConstructorGivesBackTheBuiltInstance() throws Throwable {
+		Object instance = new Object();
+
+		assertSame(instance, new JupiterTestGuard().interceptTestClassConstructor(() -> instance,
+				mock(ReflectiveInvocationContext.class), contextFor("visible")));
 	}
 }

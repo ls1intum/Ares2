@@ -389,4 +389,21 @@ public class JavaArchitectureTestCaseTest {
 				() -> instance.writeArchitectureTestCase("WALA", ""));
 		assertEquals(Messages.localized("security.architecture.scope.missing"), thrown.getMessage());
 	}
+
+	/**
+	 * A dependency on an array type names the package of the array's element type,
+	 * not the JVM's array notation.
+	 */
+	@Test
+	void namesThePackageOfAnArrayElementType() {
+		String rule = Messages.localized("security.architecture.package.import");
+		String message = "Architecture Violation [Priority: MEDIUM] - Rule '" + rule + "' was violated (1 times):\n"
+				+ "Method <a.B.m([Ljava.io.File;)> has parameter of type <[Ljava.io.File;> in (B.java:0)";
+
+		SecurityException thrown = assertThrows(SecurityException.class,
+				() -> JavaArchitectureTestCase.parseErrorMessage(new AssertionError(message)));
+
+		assertEquals(Messages.localized("security.archunit.package.import.violation", "a.B", "java.io"),
+				thrown.getMessage());
+	}
 }

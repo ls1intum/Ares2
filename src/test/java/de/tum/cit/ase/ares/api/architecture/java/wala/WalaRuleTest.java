@@ -1402,4 +1402,146 @@ class WalaRuleTest {
 			throw raised;
 		}))).isSameAs(raised);
 	}
+
+	/**
+	 * A forbidden method written without its class never matches through
+	 * inheritance, since there is no class to inherit from.
+	 */
+	@Test
+	void rejectsAForbiddenMethodWithoutAClass() {
+		assertThat(WalaRule.matchesInheritedTarget(inheritedAccess("p.A.m()", ownerClass("p.A", true)), "m()"))
+				.isFalse();
+	}
+
+	/**
+	 * When ArchUnit imported the class but not all of its supertypes, its answer is
+	 * not final, and a class neither the running Java nor any hierarchy knows stops
+	 * the check with a security error.
+	 */
+	@Test
+	void refusesWhenASupertypeWasNotImportedFully() {
+		JavaClass owner = ownerClass("p.Plain", true);
+		JavaClass partial = ownerClass("p.Partial", false);
+		when(owner.getAllClassesSelfIsAssignableTo()).thenReturn(Set.of(owner, partial));
+
+		assertThatThrownBy(() -> WalaRule.matchesInheritedTarget(inheritedAccess("p.Plain.size()", owner),
+				"java.util.Collection.size()")).isInstanceOf(SecurityException.class).hasMessage(
+						Messages.localized("security.architecture.wala.inherited.target.hierarchy.incomplete",
+								"p.Plain", "java.util.Collection"));
+	}
+
+	/**
+	 * An entry point listed twice, and a missing one, change nothing: the
+	 * non-allowed caller of the allowed helper is still the one reported.
+	 */
+	@Test
+	void readsEveryEntryPointOnce() {
+		CGNode evilEntry = studentNodeInClass("org.example.Evil.main()V", "Lorg/example/Evil");
+		CGNode helper = studentNodeInClass("org.example.Allowed.help()V", "Lorg/example/Allowed");
+		CGNode sink = jdkForbiddenNode(FOR_NAME, "Class");
+		CallGraph cg = allowListGraph(Arrays.asList(evilEntry, null, evilEntry), List.of(evilEntry), helper, sink,
+				Map.of(helper, List.of(evilEntry), sink, List.of(helper)));
+
+		AssertionError err = violation(new WalaRule("Rule", Set.of(FOR_NAME_FORBIDDEN)), cg,
+				Set.of(new ClassPermission("org.example.Allowed")));
+
+		assertThat(err.getMessage()).contains("Method <org.example.Evil.main()>");
+	}
+
+	/**
+	 * The search for the non-allowed caller of an allowed helper skips a missing
+	 * caller and an Ares frame it has already met, looks through the Ares frames
+	 * between them and reports the student frame behind them.
+	 */
+	@Test
+	void looksThroughAnAresFrameForTheNonAllowedCaller() {
+		CGNode evilEntry = studentNodeInClass("org.example.Evil.main()V", "Lorg/example/Evil");
+		CGNode infra = aresInfraNode("de.tum.cit.ase.ares.api.Helper.relay()V");
+		CGNode otherInfra = aresInfraNode("de.tum.cit.ase.ares.api.Helper.pass()V");
+		CGNode helper = studentNodeInClass("org.example.Allowed.help()V", "Lorg/example/Allowed");
+		CGNode sink = jdkForbiddenNode(FOR_NAME, "Class");
+		CallGraph cg = allowListGraph(List.of(evilEntry), List.of(evilEntry, infra, otherInfra), helper, sink,
+				Map.of(helper, Arrays.asList(null, infra, otherInfra), infra, List.of(otherInfra), otherInfra,
+						List.of(evilEntry), sink, List.of(helper)));
+
+		AssertionError err = violation(new WalaRule("Rule", Set.of(FOR_NAME_FORBIDDEN)), cg,
+				Set.of(new ClassPermission("org.example.Allowed")));
+
+		assertThat(err.getMessage()).contains("Method <org.example.Evil.main()>");
+	}
+
+	/**
+	 * A frame whose class has no name counts as not allowed, like one whose name
+	 * cannot be read: the report blames it.
+	 */
+	@Test
+	void treatsAFrameWithoutAClassNameAsNotAllowed() {
+		CGNode allowedEntry = studentNodeInClass("org.example.Allowed2.main()V", "Lorg/example/Allowed2");
+		CGNode evilEntry = studentNodeInClass("org.example.Evil.main()V", "Lorg/example/Evil");
+		CGNode nameless = studentNode("org.example.Nameless.run()V");
+		when(nameless.getMethod().getDeclaringClass().getName()).thenReturn(null);
+		CGNode sink = jdkForbiddenNode(FOR_NAME, "Class");
+		Map<CGNode, List<CGNode>> successors = Map.of(allowedEntry, List.of(nameless), evilEntry, List.of(nameless),
+				nameless, List.of(sink));
+		Map<CGNode, List<CGNode>> predecessors = Map.of(nameless, List.of(allowedEntry, evilEntry), sink,
+				List.of(nameless));
+		CallGraph cg = buildBranchingCg(List.of(allowedEntry, evilEntry, nameless, sink),
+				List.of(allowedEntry, evilEntry), successors, predecessors);
+
+		AssertionError err = violation(new WalaRule("Rule", Set.of(FOR_NAME_FORBIDDEN)), cg,
+				Set.of(new ClassPermission("org.example.Allowed2")));
+
+		assertThat(err.getMessage()).contains("Method <org.example.Nameless.run()>");
+	}
+
+	/**
+	 * A student caller of the forbidden method that no entry point reaches is not
+	 * reported, and the reachable one still is.
+	 */
+	@Test
+	void reportsOnlyTheCallerAnEntryPointReaches() {
+		CGNode evilEntry = studentNodeInClass("org.example.Evil.main()V", "Lorg/example/Evil");
+		CGNode orphan = studentNodeInClass("org.example.Orphan.run()V", "Lorg/example/Orphan");
+		CGNode sink = jdkForbiddenNode(FOR_NAME, "Class");
+		CallGraph cg = buildBranchingCg(List.of(evilEntry, orphan, sink), List.of(evilEntry),
+				Map.of(evilEntry, List.of(sink), orphan, List.of(sink)), Map.of(sink, List.of(orphan, evilEntry)));
+
+		AssertionError err = violation(new WalaRule("Rule", Set.of(FOR_NAME_FORBIDDEN)), cg, Set.of());
+
+		assertThat(err.getMessage()).contains("Method <org.example.Evil.main()>").doesNotContain("org.example.Orphan");
+	}
+
+	/**
+	 * An Ares frame that calls the forbidden method but that no entry point reaches
+	 * does not stop the check, so an allowed caller of that method passes.
+	 */
+	@Test
+	void anUnreachableAresCallerDoesNotStopTheCheck() {
+		CGNode allowedEntry = studentNodeInClass("org.example.Allowed.main()V", "Lorg/example/Allowed");
+		CGNode infra = aresInfraNode("de.tum.cit.ase.ares.api.Helper.relay()V");
+		CGNode sink = jdkForbiddenNode(FOR_NAME, "Class");
+		CallGraph cg = buildBranchingCg(List.of(allowedEntry, infra, sink), List.of(allowedEntry),
+				Map.of(allowedEntry, List.of(sink), infra, List.of(sink)), Map.of(sink, List.of(infra, allowedEntry)));
+
+		org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> new WalaRule("Rule", Set.of(FOR_NAME_FORBIDDEN))
+				.check(cg, Set.of(new ClassPermission("org.example.Allowed"))));
+	}
+
+	/**
+	 * A node WALA gives no signature is never taken for the forbidden method, and
+	 * the real violation beside it is still reported.
+	 */
+	@Test
+	void aNodeWithoutASignatureIsNoForbiddenMethod() {
+		CGNode evilEntry = studentNodeInClass("org.example.Evil.main()V", "Lorg/example/Evil");
+		CGNode unnamed = studentNodeInClass("org.example.Unnamed.run()V", "Lorg/example/Unnamed");
+		when(unnamed.getMethod().getSignature()).thenReturn(null);
+		CGNode sink = jdkForbiddenNode(FOR_NAME, "Class");
+		CallGraph cg = buildBranchingCg(List.of(unnamed, evilEntry, sink), List.of(evilEntry),
+				Map.of(evilEntry, List.of(sink)), Map.of(sink, List.of(evilEntry)));
+
+		AssertionError err = violation(new WalaRule("Rule", Set.of(FOR_NAME_FORBIDDEN)), cg, Set.of());
+
+		assertThat(err.getMessage()).contains("Method <org.example.Evil.main()>");
+	}
 }

@@ -31,6 +31,12 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.MockedStatic;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 import de.tum.cit.ase.ares.api.localization.Messages;
 
@@ -1090,5 +1096,35 @@ class ExemptedClassNestsTest {
 		if (variant == Variant.WRONG_LENGTH) {
 			out.writeShort(0);
 		}
+	}
+
+	/**
+	 * An essential entry without a class file is kept by its exact name and noted
+	 * quietly, at debug level, so a reader of the log can see why it gained no
+	 * nested classes.
+	 */
+	@Test
+	void anEntryWithoutAClassFileIsNotedQuietly() {
+		String missing = "example.nest.NoSuchClass";
+		Logger logger = (Logger) LoggerFactory.getLogger(ExemptedClassNests.class);
+		Level previousLevel = logger.getLevel();
+		ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		logger.addAppender(appender);
+		logger.setLevel(Level.DEBUG);
+		List<String> exempted;
+		try {
+			exempted = ExemptedClassNests.expandThroughLoader(List.of(missing), LOADER);
+		} finally {
+			logger.setLevel(previousLevel);
+			logger.detachAppender(appender);
+		}
+
+		assertEquals(List.of(missing), exempted);
+		assertTrue(
+				appender.list.stream()
+						.anyMatch(event -> event.getLevel() == Level.DEBUG
+								&& Arrays.asList(event.getArgumentArray()).contains(missing)),
+				appender.list.toString());
 	}
 }
