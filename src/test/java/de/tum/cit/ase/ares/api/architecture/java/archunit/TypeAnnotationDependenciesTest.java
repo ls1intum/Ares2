@@ -749,4 +749,14 @@ class TypeAnnotationDependenciesTest {
 
 		assertEquals(Set.of("p.Allowed"), TypeAnnotationDependencies.typesNamedByTypeAnnotations(bytes));
 	}
+
+	/**
+	 * The package of a class name is everything before its last dot, and a class in
+	 * the unnamed package has an empty one.
+	 */
+	@Test
+	void takesThePackageBeforeTheLastDot() {
+		assertEquals("a.b", TypeAnnotationDependencies.packageOf("a.b.C"));
+		assertEquals("", TypeAnnotationDependencies.packageOf("Plain"));
+	}
 }
