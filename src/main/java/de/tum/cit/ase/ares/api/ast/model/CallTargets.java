@@ -26,11 +26,14 @@ import com.github.javaparser.ast.expr.ObjectCreationExpr;
 import com.github.javaparser.ast.expr.TypeExpr;
 import com.github.javaparser.ast.stmt.ExplicitConstructorInvocationStmt;
 import com.github.javaparser.ast.type.Type;
+import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.ResolvedConstructorDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import com.github.javaparser.resolution.logic.FunctionalInterfaceLogic;
+import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
+import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 
 /**
  * Names the methods and constructors a call, a method reference or an object
@@ -72,9 +75,15 @@ final class CallTargets {
 			.collect(Collectors.toUnmodifiableMap(Map.Entry::getValue, Map.Entry::getKey));
 
 	/**
-	 * Classes every wrapper class is, so a boxed primitive surely fits them.
+	 * Finds the JDK's wrapper classes, to box a primitive argument.
 	 */
-	private static final Set<String> BOXING_TARGETS = Set.of("java.lang.Object", "java.io.Serializable"); //$NON-NLS-1$ //$NON-NLS-2$
+	private static final TypeSolver JDK_TYPES = new ReflectionTypeSolver();
+
+	/**
+	 * The last of Java's three phases of choosing a constructor, the one that
+	 * expands varargs.
+	 */
+	private static final int VARARGS_PHASE = 3;
 
 	/**
 	 * The methods of the checked files, for the fallback by name.
@@ -310,10 +319,9 @@ final class CallTargets {
 	}
 
 	/**
-	 * The constructors of a resolved type, the implicit ones included, that the
-	 * call site may reach and that may take the arguments. Where Java's choice is
-	 * sure, first without and then with varargs, only the most specific ones count;
-	 * otherwise every one that may.
+	 * The reachable constructors of a type, implicit ones included, that may take
+	 * the arguments. Java's phases are tried in turn; the first that surely takes
+	 * some gives its most specific ones, but an unsure phase gives all that may.
 	 *
 	 * @param type      the resolved type
 	 * @param arguments the argument types, each empty if unknown, or null for any
@@ -330,23 +338,21 @@ final class CallTargets {
 		List<ResolvedConstructorDeclaration> candidates = reachable.stream()
 				.filter(constructor -> SourceMethods.takes(constructor.getNumberOfParams(),
 						constructor.hasVariadicParameter(), arguments.size()))
-				.filter(constructor -> accepts(constructor, arguments, false)).toList();
-		List<ResolvedConstructorDeclaration> fixed = candidates.stream()
-				.filter(constructor -> accepts(constructor, arguments, true)).toList();
-		if (!fixed.isEmpty()) {
-			return signatures(mostSpecific(fixed, arguments.size(), false));
+				.filter(constructor -> accepts(constructor, arguments)).toList();
+		for (int phase = 1; phase <= VARARGS_PHASE; phase++) {
+			int current = phase;
+			List<Fit> fits = reachable.stream().map(constructor -> applicable(constructor, arguments, current))
+					.toList();
+			if (fits.contains(Fit.MAYBE)) {
+				return signatures(candidates);
+			}
+			List<ResolvedConstructorDeclaration> sure = IntStream.range(0, reachable.size())
+					.filter(index -> fits.get(index) == Fit.YES).mapToObj(reachable::get).toList();
+			if (!sure.isEmpty()) {
+				return signatures(mostSpecific(sure, arguments.size(), phase == VARARGS_PHASE));
+			}
 		}
-		List<ResolvedConstructorDeclaration> boxed = candidates.stream()
-				.filter(constructor -> acceptsWithBoxing(constructor, arguments)).toList();
-		if (!boxed.isEmpty()) {
-			return signatures(mostSpecific(boxed, arguments.size(), false));
-		}
-		boolean onlyVarargs = arguments.stream().allMatch(Optional::isPresent)
-				&& candidates.stream().allMatch(ResolvedConstructorDeclaration::hasVariadicParameter);
-		List<ResolvedConstructorDeclaration> expanded = onlyVarargs
-				? candidates.stream().filter(constructor -> acceptsExpanded(constructor, arguments)).toList()
-				: List.of();
-		return signatures(expanded.isEmpty() ? candidates : mostSpecific(expanded, arguments.size(), true));
+		return signatures(candidates);
 	}
 
 	/**
@@ -395,7 +401,8 @@ final class CallTargets {
 		return (expanded || first.getNumberOfParams() == second.getNumberOfParams())
 				&& IntStream.range(0, places).allMatch(index -> {
 					try {
-						return fits(parameterAt(second, index, expanded), parameterAt(first, index, expanded), true);
+						return strictFit(parameterAt(second, index, expanded),
+								parameterAt(first, index, expanded)) == Fit.YES;
 					} catch (RuntimeException e) {
 						return false;
 					}
@@ -420,113 +427,144 @@ final class CallTargets {
 	}
 
 	/**
-	 * Whether a constructor accepts the arguments. Strictly, it must take them
-	 * without varargs, as Java tries first: each known argument type must surely
-	 * fit its parameter, a varargs parameter counting as an array. Leniently, an
-	 * unknown type, a boxed type or a failed check counts as a fit.
+	 * Whether a constructor may accept the arguments: each known argument type of a
+	 * reference type must fit its fixed parameter; an unknown type, a primitive
+	 * type or a failed check counts as a fit.
 	 *
 	 * @param constructor the constructor
 	 * @param arguments   the argument types, each empty if unknown
-	 * @param strict      whether every argument must surely fit without varargs
-	 * @return whether the arguments fit
+	 * @return whether the arguments may fit
 	 */
-	private static boolean accepts(ResolvedConstructorDeclaration constructor, List<Optional<ResolvedType>> arguments,
-			boolean strict) {
-		if (strict && arguments.size() != constructor.getNumberOfParams()) {
-			return false;
-		}
-		int checked = strict || !constructor.hasVariadicParameter() ? constructor.getNumberOfParams()
-				: constructor.getNumberOfParams() - 1;
-		return IntStream.range(0, Math.min(checked, arguments.size())).allMatch(index -> {
+	private static boolean accepts(ResolvedConstructorDeclaration constructor, List<Optional<ResolvedType>> arguments) {
+		int fixed = constructor.hasVariadicParameter() ? constructor.getNumberOfParams() - 1
+				: constructor.getNumberOfParams();
+		return IntStream.range(0, Math.min(fixed, arguments.size())).allMatch(index -> {
 			try {
 				return arguments.get(index)
-						.map(argument -> fits(constructor.getParam(index).getType(), argument, strict)).orElse(!strict);
+						.map(argument -> argument.isPrimitive() || constructor.getParam(index).getType().isPrimitive()
+								|| constructor.getParam(index).getType().isAssignableBy(argument))
+						.orElse(true);
 			} catch (RuntimeException e) {
-				return !strict;
+				return true;
 			}
 		});
 	}
 
 	/**
-	 * Whether a constructor surely takes the known arguments without varargs once
-	 * boxing and unboxing are allowed, as Java tries second.
+	 * Whether a constructor surely, surely not or maybe takes the arguments in one
+	 * of Java's three phases: without boxing, with boxing, and with varargs
+	 * expanded, where each extra argument must fit the varargs element type.
 	 *
 	 * @param constructor the constructor
 	 * @param arguments   the argument types, each empty if unknown
-	 * @return whether every argument surely fits with boxing
+	 * @param phase       1, 2 or 3
+	 * @return whether it takes them in that phase
 	 */
-	private static boolean acceptsWithBoxing(ResolvedConstructorDeclaration constructor,
-			List<Optional<ResolvedType>> arguments) {
-		return arguments.size() == constructor.getNumberOfParams()
-				&& IntStream.range(0, arguments.size()).allMatch(index -> {
-					try {
-						return fitsWithBoxing(constructor.getParam(index).getType(),
-								arguments.get(index).orElseThrow());
-					} catch (RuntimeException e) {
-						return false;
-					}
-				});
+	private static Fit applicable(ResolvedConstructorDeclaration constructor, List<Optional<ResolvedType>> arguments,
+			int phase) {
+		int parameters = constructor.getNumberOfParams();
+		boolean expanded = phase == VARARGS_PHASE;
+		boolean arityFits = expanded ? constructor.hasVariadicParameter() && arguments.size() >= parameters - 1
+				: arguments.size() == parameters;
+		Fit fit = arityFits ? Fit.YES : Fit.NO;
+		for (int index = 0; fit != Fit.NO && index < arguments.size(); index++) {
+			fit = fit.and(argumentFit(constructor, arguments.get(index), index, phase));
+		}
+		return fit;
 	}
 
 	/**
-	 * Whether an argument type surely fits a parameter type once boxing and
-	 * unboxing are allowed: a boxed number unboxes and may then widen, and a
-	 * primitive boxes into its wrapper or a type every wrapper is.
+	 * Whether one argument fits its parameter in a phase, maybe if its type is
+	 * unknown or the check fails.
+	 *
+	 * @param constructor the constructor
+	 * @param argument    the argument type, empty if unknown
+	 * @param index       the argument's place
+	 * @param phase       1, 2 or 3
+	 * @return whether it fits
+	 */
+	private static Fit argumentFit(ResolvedConstructorDeclaration constructor, Optional<ResolvedType> argument,
+			int index, int phase) {
+		if (argument.isEmpty()) {
+			return Fit.MAYBE;
+		}
+		try {
+			ResolvedType parameter = parameterAt(constructor, index, phase == VARARGS_PHASE);
+			return phase == 1 ? strictFit(parameter, argument.get()) : looseFit(parameter, argument.get());
+		} catch (RuntimeException e) {
+			return Fit.MAYBE;
+		}
+	}
+
+	/**
+	 * Whether an argument fits a parameter without boxing: the same or a widened
+	 * primitive type, or a subtype.
 	 *
 	 * @param parameter the parameter type
 	 * @param argument  the argument type
-	 * @return whether the argument surely fits
+	 * @return whether it fits
 	 */
-	private static boolean fitsWithBoxing(ResolvedType parameter, ResolvedType argument) {
-		if (parameter.isPrimitive() && argument.isReferenceType()) {
-			String unboxed = UNBOXED.get(argument.asReferenceType().getQualifiedName());
-			return unboxed != null && widens(unboxed, parameter.describe());
-		}
-		if (parameter.isReferenceType() && argument.isPrimitive()) {
-			String wrapper = BOXED.get(argument.describe());
-			String target = parameter.asReferenceType().getQualifiedName();
-			return wrapper != null && (target.equals(wrapper) || BOXING_TARGETS.contains(target));
-		}
-		return fits(parameter, argument, true);
-	}
-
-	/**
-	 * Whether a varargs constructor surely takes the known arguments with its
-	 * varargs parameter expanded, each extra argument fitting its element type.
-	 *
-	 * @param constructor the varargs constructor
-	 * @param arguments   the argument types, all known
-	 * @return whether every argument surely fits
-	 */
-	private static boolean acceptsExpanded(ResolvedConstructorDeclaration constructor,
-			List<Optional<ResolvedType>> arguments) {
-		return IntStream.range(0, arguments.size()).allMatch(index -> {
-			try {
-				return fits(parameterAt(constructor, index, true), arguments.get(index).orElseThrow(), true);
-			} catch (RuntimeException e) {
-				return false;
-			}
-		});
-	}
-
-	/**
-	 * Whether an argument type fits a parameter type. The parser does not box or
-	 * unbox, so a sure fit with a primitive type needs the same type or a widening
-	 * one, such as int to long; anything else with a primitive fits only leniently.
-	 *
-	 * @param parameter the parameter type
-	 * @param argument  the argument type
-	 * @param strict    whether the fit must be sure
-	 * @return whether the argument fits
-	 */
-	private static boolean fits(ResolvedType parameter, ResolvedType argument, boolean strict) {
+	private static Fit strictFit(ResolvedType parameter, ResolvedType argument) {
 		if (parameter.isPrimitive() && argument.isPrimitive()) {
-			return !strict || widens(argument.describe(), parameter.describe());
+			return widens(argument.describe(), parameter.describe()) ? Fit.YES : Fit.NO;
 		}
 		if (parameter.isPrimitive() || argument.isPrimitive()) {
-			return !strict;
+			return Fit.NO;
 		}
-		return parameter.isAssignableBy(argument);
+		return subtypeFit(parameter, argument);
+	}
+
+	/**
+	 * Whether an argument fits a parameter with boxing allowed: a wrapper unboxes
+	 * and may then widen, and a primitive boxes into its wrapper class, which must
+	 * then be a subtype of the parameter.
+	 *
+	 * @param parameter the parameter type
+	 * @param argument  the argument type
+	 * @return whether it fits
+	 */
+	private static Fit looseFit(ResolvedType parameter, ResolvedType argument) {
+		if (parameter.isPrimitive() && argument.isReferenceType()) {
+			String unboxed = UNBOXED.get(argument.asReferenceType().getQualifiedName());
+			return unboxed != null && widens(unboxed, parameter.describe()) ? Fit.YES : Fit.NO;
+		}
+		if (parameter.isReferenceType() && argument.isPrimitive()) {
+			return subtypeFit(parameter, new ReferenceTypeImpl(JDK_TYPES.solveType(BOXED.get(argument.describe()))));
+		}
+		if (parameter.isPrimitive() || argument.isPrimitive()) {
+			return strictFit(parameter, argument);
+		}
+		return subtypeFit(parameter, argument);
+	}
+
+	/**
+	 * Whether a reference type is a subtype of a parameter type; a negative answer
+	 * counts only as maybe where type variables or wildcards are involved, which
+	 * the parser does not always judge right.
+	 *
+	 * @param parameter the parameter type
+	 * @param argument  the argument type
+	 * @return whether it fits
+	 */
+	private static Fit subtypeFit(ResolvedType parameter, ResolvedType argument) {
+		if (parameter.isAssignableBy(argument)) {
+			return Fit.YES;
+		}
+		return isGeneric(parameter) || isGeneric(argument) ? Fit.MAYBE : Fit.NO;
+	}
+
+	/**
+	 * Whether a type is or holds a type variable, a wildcard or type arguments.
+	 *
+	 * @param type the type
+	 * @return true if it is generic in any of these ways
+	 */
+	private static boolean isGeneric(ResolvedType type) {
+		if (type.isArray()) {
+			return isGeneric(type.asArrayType().getComponentType());
+		}
+		return type.isTypeVariable() || type.isWildcard()
+				|| type.isReferenceType() && !type.asReferenceType().typeParametersValues().isEmpty();
 	}
 
 	/**
@@ -649,6 +687,32 @@ final class CallTargets {
 			type.resolve().getAllAncestors().forEach(ancestor -> names.add(ancestor.getQualifiedName()));
 		} catch (RuntimeException e) {
 			LOG.debug("No supertypes found for {}", type.getNameAsString(), e); //$NON-NLS-1$
+		}
+	}
+
+	/**
+	 * Whether a constructor takes the arguments: surely, surely not, or maybe.
+	 */
+	private enum Fit {
+		/** It surely takes them. */
+		YES,
+		/** It surely does not. */
+		NO,
+		/** It cannot be told. */
+		MAYBE;
+
+		/**
+		 * The fit of two parts together: no if either is no, else maybe if either is
+		 * maybe.
+		 *
+		 * @param other the other part
+		 * @return the combined fit
+		 */
+		Fit and(Fit other) {
+			if (this == NO || other == NO) {
+				return NO;
+			}
+			return this == MAYBE || other == MAYBE ? MAYBE : YES;
 		}
 	}
 

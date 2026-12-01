@@ -292,8 +292,22 @@ class CallGraphCoverageTest {
 		write("Q.java", "class Q extends P {\n}\n");
 		write("D.java", "class D {\n  D(long n) { }\n  D(double n) { Function<Integer, D> f = D::new; }\n}\n");
 		write("E.java", "class E {\n  E(int... xs) { }\n  E(long... xs) { IntFunction<E> f = E::new; }\n}\n");
+		write("F.java", "class F {\n  F(long... xs) { }\n  F(double... xs) { Function<Integer, F> f = F::new; }\n}\n");
 
 		assertNoRecursion();
+	}
+
+	/**
+	 * A boxed argument reaches a constructor taking a supertype of its wrapper,
+	 * such as Number for an int, before one taking Object.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void seesRecursionThroughABoxedArgument() throws IOException {
+		write("C.java", "class C {\n  C(Object o) { }\n  C(Number n) { IntFunction<C> f = C::new; f.apply(1); }\n}\n");
+
+		assertRecursion("p.C.C(java.lang.Number)");
 	}
 
 	/**
