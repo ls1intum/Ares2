@@ -299,15 +299,18 @@ class CallGraphCoverageTest {
 
 	/**
 	 * A boxed argument reaches a constructor taking a supertype of its wrapper,
-	 * such as Number for an int, before one taking Object.
+	 * such as Number for an int, or a type variable, before one taking Object.
 	 *
 	 * @throws IOException if a file cannot be written
 	 */
 	@Test
 	void seesRecursionThroughABoxedArgument() throws IOException {
 		write("C.java", "class C {\n  C(Object o) { }\n  C(Number n) { IntFunction<C> f = C::new; f.apply(1); }\n}\n");
-
 		assertRecursion("p.C.C(java.lang.Number)");
+
+		write("C.java",
+				"class C {\n  C(Object o) { }\n  <T extends Number> C(T n) { IntFunction<C> f = C::new; f.apply(1); }\n}\n");
+		assertRecursion("p.C.C(T)");
 	}
 
 	/**

@@ -475,7 +475,8 @@ final class CallTargets {
 
 	/**
 	 * Whether one argument fits its parameter in a phase, maybe if its type is
-	 * unknown or the check fails.
+	 * unknown, the check fails, or a no involves a type variable, whose inferred
+	 * type the parser does not know.
 	 *
 	 * @param constructor the constructor
 	 * @param argument    the argument type, empty if unknown
@@ -490,7 +491,8 @@ final class CallTargets {
 		}
 		try {
 			ResolvedType parameter = parameterAt(constructor, index, phase == VARARGS_PHASE);
-			return phase == 1 ? strictFit(parameter, argument.get()) : looseFit(parameter, argument.get());
+			Fit fit = phase == 1 ? strictFit(parameter, argument.get()) : looseFit(parameter, argument.get());
+			return fit == Fit.NO && (isGeneric(parameter) || isGeneric(argument.get())) ? Fit.MAYBE : fit;
 		} catch (RuntimeException e) {
 			return Fit.MAYBE;
 		}
