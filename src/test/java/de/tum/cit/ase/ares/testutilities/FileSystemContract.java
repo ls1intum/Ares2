@@ -1038,8 +1038,9 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * Only values that name a local file become a path: no value, a web address and
-	 * an unreadable path name do not.
+	 * Only values that name a local file become a path, made absolute, so on
+	 * Windows it gains the current drive: no value, a web address and an unreadable
+	 * path name do not.
 	 *
 	 * @throws IOException if an address cannot be built
 	 */
@@ -1051,7 +1052,8 @@ public abstract class FileSystemContract {
 		assertThat(pathOf(new URL("file:/a b/c.txt"))).isNull();
 		assertThat(pathOf("bad\u0000name")).isNull();
 		assertThat(pathOf(42)).isNull();
-		assertThat(pathOf(URI.create("file:///tmp/data.txt"))).isEqualTo(Path.of(URI.create("file:///tmp/data.txt")));
+		assertThat(pathOf(URI.create("file:///tmp/data.txt")))
+				.isEqualTo(Path.of(URI.create("file:///tmp/data.txt")).toAbsolutePath());
 	}
 
 	/**
