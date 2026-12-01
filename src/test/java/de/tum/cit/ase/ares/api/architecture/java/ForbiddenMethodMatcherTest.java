@@ -202,4 +202,29 @@ class ForbiddenMethodMatcherTest {
 
 		assertThat(ForbiddenMethodMatcher.effectiveMethods(file)).isEqualTo(Set.of("java.lang.System.exit(int)"));
 	}
+
+	/**
+	 * An entry without parameters covers exactly what it names, such as a field,
+	 * and also the methods of its class, named after a dot.
+	 */
+	@Test
+	void coversWhatAnEntryNamesAndTheMethodsOfItsClass() {
+		assertThat(ForbiddenMethodMatcher.matches("p.A.m()", "p.A")).isTrue();
+		assertThat(ForbiddenMethodMatcher.matches("p.A.f", "p.A.f")).isTrue();
+	}
+
+	/**
+	 * A closing parenthesis before the opening one, and a second opening or closing
+	 * parenthesis, are refused.
+	 *
+	 * @throws IOException if a list cannot be written
+	 */
+	@Test
+	void refusesParenthesesInTheWrongOrderOrTwice() throws IOException {
+		for (String entry : new String[] { "a.b)(c", "a.b((c)", "a.b(c))" }) {
+			Path file = policyFile(entry);
+			assertThatThrownBy(() -> ForbiddenMethodMatcher.effectiveMethods(file))
+					.isInstanceOf(SecurityException.class).hasMessage(malformed(file, entry));
+		}
+	}
 }

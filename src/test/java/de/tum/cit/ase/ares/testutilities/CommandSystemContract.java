@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.Constructor;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -23,6 +24,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
+import de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJCommandSystemAdviceDefinitions;
+import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceCommandSystemToolbox;
 import de.tum.cit.ase.ares.api.localization.Messages;
 
 import example.student.CommandAdviceProbe;
@@ -611,5 +614,195 @@ public abstract class CommandSystemContract {
 		ForeignCommandList() {
 			super(List.of((Object) new String[] { "echo", "hello" }));
 		}
+	}
+
+	/**
+	 * Names the class that holds the command helpers of the backend under test.
+	 *
+	 * @return the helper class
+	 */
+	private Class<?> commandHelpers() {
+		return commandMode() == AOPMode.ASPECTJ ? JavaAspectJCommandSystemAdviceDefinitions.class
+				: JavaInstrumentationAdviceCommandSystemToolbox.class;
+	}
+
+	/**
+	 * Calls a hidden command helper of the backend under test.
+	 *
+	 * @param name      the helper
+	 * @param types     its parameter types
+	 * @param arguments the arguments
+	 * @param <T>       the type of the result
+	 * @return the result
+	 */
+	private <T> T commandHelper(String name, Class<?>[] types, Object... arguments) {
+		return AdviceSettings.call(commandHelpers(), name, types, arguments);
+	}
+
+	/**
+	 * Names the backend's own type describing a command to check.
+	 *
+	 * @return the type
+	 * @throws ClassNotFoundException if the type is missing
+	 */
+	private Class<?> commandTargetType() throws ClassNotFoundException {
+		return Class.forName(commandHelpers().getPackageName() + ".CommandTarget", false,
+				commandHelpers().getClassLoader());
+	}
+
+	/**
+	 * Builds the backend's own description of a command.
+	 *
+	 * @param command   the command, or null
+	 * @param arguments its arguments
+	 * @return the description
+	 * @throws ReflectiveOperationException if the description type is missing
+	 */
+	private Object commandTarget(String command, String... arguments) throws ReflectiveOperationException {
+		Constructor<?> constructor = commandTargetType().getDeclaredConstructor(String.class, String[].class);
+		constructor.setAccessible(true);
+		return constructor.newInstance(command, arguments);
+	}
+
+	/**
+	 * Without a command there is nothing to refuse, while missing lists refuse
+	 * every command.
+	 *
+	 * @throws ReflectiveOperationException if the description type is missing
+	 */
+	@Test
+	void missingPartsOfACommandCheckDecideAsDocumented() throws ReflectiveOperationException {
+		Class<?>[] types = new Class<?>[] { commandTargetType(), String[].class, String[][].class };
+		String[] commands = new String[] { "echo" };
+		String[][] arguments = new String[][] { { "*" } };
+		assertThat((Boolean) commandHelper("checkIfCommandIsForbidden", types, null, commands, arguments)).isFalse();
+		assertThat((Boolean) commandHelper("checkIfCommandIsForbidden", types, commandTarget("echo"), commands, null))
+				.isTrue();
+		assertThat((Boolean) commandHelper("checkIfCommandIsForbidden", types, commandTarget("echo"), commands,
+				new String[0][])).isTrue();
+		assertThat((Boolean) commandHelper("checkIfCommandIsForbidden", types, commandTarget("echo"), null, arguments))
+				.isTrue();
+		assertThat(
+				(Boolean) commandHelper("checkIfCommandIsForbidden", types, commandTarget(null), commands, arguments))
+						.isTrue();
+	}
+
+	/**
+	 * Arguments match when both are missing, not when only one is, and an allowed
+	 * argument also matches a path ending in it after a separator.
+	 */
+	@Test
+	void argumentsMatchAsDocumented() {
+		Class<?>[] types = new Class<?>[] { String[].class, String[].class };
+		assertThat((Boolean) commandHelper("argumentsMatch", types, null, null)).isTrue();
+		assertThat((Boolean) commandHelper("argumentsMatch", types, null, new String[] { "a" })).isFalse();
+		assertThat((Boolean) commandHelper("argumentsMatch", types, new String[] { "a" }, null)).isFalse();
+		assertThat((Boolean) commandHelper("argumentsMatch", types, new String[] { "x.txt" },
+				new String[] { "/tmp/x.txt" })).isTrue();
+		assertThat((Boolean) commandHelper("argumentsMatch", types, new String[] { "x.txt" },
+				new String[] { "C:\\tmp\\x.txt" })).isTrue();
+		assertThat((Boolean) commandHelper("argumentsMatch", types, new String[] { "x.txt" },
+				new String[] { "/tmp/yx.txt" })).isFalse();
+		assertThat((Boolean) commandHelper("argumentsMatch", types, new String[] { "" }, new String[] { "/tmp/" }))
+				.isFalse();
+	}
+
+	/**
+	 * Nothing, a list holding something other than text and a blank command line
+	 * name no command.
+	 */
+	@Test
+	void onlyTextNamesACommand() {
+		Class<?>[] types = new Class<?>[] { Object.class };
+		assertThat((Object) commandHelper("variableToCommand", types, (Object) null)).isNull();
+		assertThat((Object) commandHelper("variableToCommand", types, List.of("echo", 1))).isNull();
+		assertThat((Object) commandHelper("variableToCommand", types, "   ")).isNull();
+		assertThat((Object) commandHelper("variableToCommand", types, (Object) new String[0])).isNull();
+		assertThat((Object) commandHelper("variableToCommand", types, 42)).isNull();
+	}
+
+	/**
+	 * Nothing, bytes and values that hold no command are never refused or named,
+	 * and nested lists are searched entry by entry.
+	 */
+	@Test
+	void onlyACommandIsRefusedOrNamed() {
+		Class<?>[] types = new Class<?>[] { Object.class, String[].class, String[][].class };
+		String[] commands = new String[] { "echo" };
+		String[][] arguments = new String[][] { { "*" } };
+		List<List<String>> nested = List.of(List.of("echo", "hello"));
+		assertThat((Boolean) commandHelper("analyseViolation", types, new Byte[] { 1 }, commands, arguments)).isFalse();
+		assertThat((Boolean) commandHelper("analyseViolation", types, 42, commands, arguments)).isFalse();
+		assertThat((Boolean) commandHelper("analyseViolation", types, nested, commands, arguments)).isFalse();
+		assertThat((String) commandHelper("extractViolationPath", types, null, commands, arguments)).isNull();
+		assertThat((String) commandHelper("extractViolationPath", types, new Byte[] { 1 }, commands, arguments))
+				.isNull();
+		assertThat((String) commandHelper("extractViolationPath", types, nested, commands, arguments)).isNull();
+		assertThat((String) commandHelper("extractViolationPath", types, 42, commands, arguments)).isNull();
+		assertThat((String) commandHelper("extractViolationPath", types, List.of(new ProcessBuilder("echo")), commands,
+				arguments)).isNull();
+		assertThat(
+				(String) commandHelper("extractViolationPath", types, List.of(List.of("rm", "x")), commands, arguments))
+						.contains("rm");
+	}
+
+	/**
+	 * The executable check names nothing for values that hold no command, and names
+	 * a pipeline with a foreign element as invalid.
+	 */
+	@Test
+	void theExecutableCheckNamesOnlyCommands() {
+		Class<?>[] types = new Class<?>[] { Object.class, String[].class };
+		String[] paths = new String[] { "/nowhere" };
+		assertThat((String) commandHelper("extractExecutablePathViolation", types, new Byte[] { 1 }, paths)).isNull();
+		assertThat((String) commandHelper("extractExecutablePathViolation", types, 42, paths)).isNull();
+		assertThat((String) commandHelper("extractExecutablePathViolation", types, List.of(List.of()), paths)).isNull();
+		assertThat((String) commandHelper("extractExecutablePathViolation", types,
+				List.of(new ProcessBuilder("echo"), "foreign"), paths))
+						.isEqualTo(Messages.localized("security.advice.command.pipeline.element.invalid"));
+	}
+
+	/** A blank or malformed path is no path to compare. */
+	@Test
+	void aBlankOrMalformedPathIsNoPath() {
+		Class<?>[] types = new Class<?>[] { String.class };
+		assertThat((Path) commandHelper("commandToComparablePath", types, (Object) null)).isNull();
+		assertThat((Path) commandHelper("commandToComparablePath", types, " ")).isNull();
+		assertThat((Path) commandHelper("commandToComparablePath", types, "bad\u0000name")).isNull();
+	}
+
+	/**
+	 * On Windows a command is also looked for with the endings that mark a file as
+	 * a program there, and elsewhere only as written.
+	 */
+	@Test
+	void windowsAlsoTriesProgramEndings() {
+		String previous = System.getProperty("os.name");
+		String pathExtensions = System.getenv("PATHEXT");
+		try {
+			System.setProperty("os.name", "Windows 11");
+			String[] endings = commandHelper("executableExtensions", new Class<?>[0]);
+			if (pathExtensions == null || pathExtensions.isBlank()) {
+				assertThat(endings).containsExactly("", ".EXE", ".BAT", ".CMD", ".COM");
+			} else {
+				assertThat(endings).startsWith("").hasSize(pathExtensions.split(File.pathSeparator).length + 1);
+			}
+			System.setProperty("os.name", "Linux");
+			assertThat((String[]) commandHelper("executableExtensions", new Class<?>[0])).containsExactly("");
+		} finally {
+			System.setProperty("os.name", previous);
+		}
+	}
+
+	/**
+	 * A check started while another check runs on the same thread is skipped, as
+	 * only the outermost call is checked; outside it the same call is refused.
+	 */
+	@Test
+	void aNestedCommandCheckIsSkipped() {
+		allow(new String[] { "echo" }, new String[][] { { "hello" } });
+		AdviceSettings.whileACheckRuns(commandMode(),
+				() -> assertThatCode(exec("forbidden-command")).doesNotThrowAnyException());
+		assertRefused(exec("forbidden-command"), "forbidden-command", NOT_ALLOWED);
 	}
 }

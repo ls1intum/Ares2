@@ -7,6 +7,8 @@ import java.lang.reflect.Method;
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
+import de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJAbstractAdviceDefinitions;
+import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceAbstractToolbox;
 
 /**
  * Writes and reads the settings a runtime backend checks against, and calls the
@@ -82,6 +84,27 @@ public final class AdviceSettings {
 			throw new IllegalStateException(thrown.getCause());
 		} catch (ReflectiveOperationException missing) {
 			throw new IllegalStateException(missing);
+		}
+	}
+
+	/**
+	 * Runs an action as if a check of the given backend were already running on
+	 * this thread. The backends check only the outermost call, so a check the
+	 * action starts is skipped; the mark is removed afterwards, also on failure.
+	 *
+	 * @param mode   the backend
+	 * @param action the action
+	 */
+	public static void whileACheckRuns(AOPMode mode, Runnable action) {
+		Class<?> base = mode == AOPMode.ASPECTJ ? JavaAspectJAbstractAdviceDefinitions.class
+				: JavaInstrumentationAdviceAbstractToolbox.class;
+		if (!AdviceSettings.<Boolean>call(base, "enterAdvice", new Class<?>[0])) {
+			throw new IllegalStateException("a check was already running on this thread");
+		}
+		try {
+			action.run();
+		} finally {
+			call(base, "exitAdvice", new Class<?>[0]);
 		}
 	}
 }

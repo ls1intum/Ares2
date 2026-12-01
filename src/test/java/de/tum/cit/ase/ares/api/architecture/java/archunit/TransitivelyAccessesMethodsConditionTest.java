@@ -609,4 +609,63 @@ public class TransitivelyAccessesMethodsConditionTest {
 		assertEquals(List.of(), temporary);
 		assertEquals(1, named.size(), named::toString);
 	}
+
+	/**
+	 * A method that reaches the plain temporary-file call through another method.
+	 */
+	private static final String INDIRECT_TEMPORARY = """
+			package p;
+			/** Reaches the plain temporary-file call through another method. */
+			public class IndirectTemporary {
+				/** Asks for a temporary file through {@code Temporary}. */
+				public java.io.File run() throws java.io.IOException {
+					return new Temporary().run();
+				}
+			}
+			""";
+
+	/**
+	 * A method that reaches the temporary-file call with a named directory through
+	 * another method.
+	 */
+	private static final String INDIRECT_NAMED_DIRECTORY = """
+			package p;
+			/** Reaches the temporary-file call with a named directory through another method. */
+			public class IndirectNamedDirectory {
+				/** Asks for a temporary file in the given directory through {@code NamedDirectory}. */
+				public java.io.File run(java.io.File directory) throws java.io.IOException {
+					return new NamedDirectory().run(directory);
+				}
+			}
+			""";
+
+	/**
+	 * The plain temporary-file call stays allowed when it is reached through
+	 * another method, even with a predicate that matches every call on
+	 * {@code java.io.File}, while the call with a named directory is still reported
+	 * on such a chain.
+	 *
+	 * @param directory the directory the fixtures are compiled in
+	 * @throws IOException if a fixture cannot be written
+	 */
+	@Test
+	void keepsTheTemporaryFileCallAllowedOnAChain(@TempDir Path directory) throws IOException {
+		JavaClasses classes = compileAndImport(directory,
+				Map.of("p/Temporary.java", TEMPORARY, "p/IndirectTemporary.java", INDIRECT_TEMPORARY,
+						"p/NamedDirectory.java", NAMED_DIRECTORY, "p/IndirectNamedDirectory.java",
+						INDIRECT_NAMED_DIRECTORY));
+		TransitivelyAccessesMethodsCondition condition = new TransitivelyAccessesMethodsCondition(
+				new DescribedPredicate<JavaAccess<?>>("calls anything on File") {
+					/** Tells whether the access targets a member of {@code java.io.File}. */
+					@Override
+					public boolean test(JavaAccess<?> access) {
+						return "java.io.File".equals(access.getTarget().getOwner().getFullName());
+					}
+				});
+		condition.init(classes);
+		List<String> named = check(condition, classes, "p.IndirectNamedDirectory");
+
+		assertEquals(List.of(), check(condition, classes, "p.IndirectTemporary"));
+		assertEquals(1, named.size(), named::toString);
+	}
 }
