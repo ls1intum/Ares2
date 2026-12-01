@@ -9,11 +9,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.integration.testuser.subject.structural.AbstractClassExtension;
 import de.tum.cit.ase.ares.integration.testuser.subject.structural.SomeAbstractClass;
 import de.tum.cit.ase.ares.integration.testuser.subject.structural.SomeClass;
 import de.tum.cit.ase.ares.integration.testuser.subject.structural.SomeInterface;
 import de.tum.cit.ase.ares.integration.testuser.subject.structural.subpackage.SubpackageClass;
+import de.tum.cit.ase.ares.testutilities.PrivateConstructors;
 
 class ClassMemberAccessorTest {
 
@@ -113,5 +115,30 @@ class ClassMemberAccessorTest {
 	void getStaticMethodFromInterface(boolean findNonPublic) {
 		assertThrows(NoSuchMethodException.class,
 				() -> ClassMemberAccessor.getMethod(SomeClass.class, "getOne", findNonPublic, new Class[] {}));
+	}
+
+	/** The class only offers static methods and refuses to be created. */
+	@Test
+	void refusesToBeCreated() {
+		assertThat(PrivateConstructors.failureOf(ClassMemberAccessor.class)).isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("security.general.utility.initialization", "ClassMemberAccessor"));
+	}
+
+	/**
+	 * Without forced access, a private method and a private attribute of the class
+	 * itself are still found, so the caller can report them as denied.
+	 *
+	 * @throws ReflectiveOperationException if either is not found
+	 */
+	@Test
+	void findsOwnPrivateMembersWithoutForcedAccess() throws ReflectiveOperationException {
+		Method method = ClassMemberAccessor.getMethod(ClassMemberAccessor.class, "getClassHierarchy", false,
+				new Class[] { Class.class });
+		Field field = ClassMemberAccessor.getField(StringSimilarity.class, "JW_COEF", false);
+
+		assertThat(method.getDeclaringClass()).isEqualTo(ClassMemberAccessor.class);
+		assertThat(Modifier.isPrivate(method.getModifiers())).isTrue();
+		assertThat(field.getDeclaringClass()).isEqualTo(StringSimilarity.class);
+		assertThat(Modifier.isPrivate(field.getModifiers())).isTrue();
 	}
 }
