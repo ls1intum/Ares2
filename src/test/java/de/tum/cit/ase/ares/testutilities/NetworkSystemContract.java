@@ -1,8 +1,12 @@
 package de.tum.cit.ase.ares.testutilities;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
@@ -12,7 +16,12 @@ import java.net.SocketAddress;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLConnection;
+import java.net.UnixDomainSocketAddress;
 import java.net.UnknownHostException;
+import java.nio.channels.DatagramChannel;
+import java.nio.channels.SocketChannel;
+import java.nio.file.Path;
+import java.util.BitSet;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -27,6 +36,8 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
+import de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJNetworkSystemAdviceDefinitions;
+import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceNetworkSystemToolbox;
 import de.tum.cit.ase.ares.api.localization.Messages;
 
 import example.student.NetworkAdviceProbe;
@@ -436,5 +447,352 @@ public abstract class NetworkSystemContract {
 		set("restrictedPackage", "some.other.package");
 		assertThatCode(connectTo(InetSocketAddress.createUnresolved("good.example.org", 443)))
 				.doesNotThrowAnyException();
+	}
+
+	/** An address that shows only its class name and identity, as the JDK does. */
+	private static final class Marker extends SocketAddress {
+
+		/** Version of the serialised form. */
+		private static final long serialVersionUID = 1L;
+	}
+
+	/** An address of an address family the backends do not know. */
+	private static final class Rendered extends SocketAddress {
+
+		/** Version of the serialised form. */
+		private static final long serialVersionUID = 1L;
+
+		/** What the address shows. */
+		private final String text;
+
+		/**
+		 * Creates the address.
+		 *
+		 * @param text what the address shows
+		 */
+		private Rendered(String text) {
+			this.text = text;
+		}
+
+		/**
+		 * Shows the address.
+		 *
+		 * @return what the address shows
+		 */
+		@Override
+		public String toString() {
+			return text;
+		}
+	}
+
+	/**
+	 * Names the class that holds the network helpers of the backend under test.
+	 *
+	 * @return the helper class
+	 */
+	private Class<?> networkHelpers() {
+		return networkMode() == AOPMode.ASPECTJ ? JavaAspectJNetworkSystemAdviceDefinitions.class
+				: JavaInstrumentationAdviceNetworkSystemToolbox.class;
+	}
+
+	/**
+	 * Calls a hidden network helper of the backend under test.
+	 *
+	 * @param name      the helper
+	 * @param types     its parameter types
+	 * @param arguments the arguments
+	 * @param <T>       the type of the result
+	 * @return the result
+	 */
+	private <T> T networkHelper(String name, Class<?>[] types, Object... arguments) {
+		return AdviceSettings.call(networkHelpers(), name, types, arguments);
+	}
+
+	/**
+	 * Shows the target the backend finds in a value.
+	 *
+	 * @param value the value
+	 * @return the target as {@code host:port}, or null if the value names none
+	 */
+	private String targetOf(Object value) {
+		return shown(networkHelper("variableToTarget", new Class<?>[] { Object.class }, value));
+	}
+
+	/**
+	 * Shows a target of the backend.
+	 *
+	 * @param target the target, or null
+	 * @return the target as {@code host:port}, or null
+	 */
+	private static String shown(Object target) {
+		if (target == null) {
+			return null;
+		}
+		try {
+			Method display = target.getClass().getDeclaredMethod("toDisplayString");
+			display.setAccessible(true);
+			return (String) display.invoke(target);
+		} catch (ReflectiveOperationException unreadable) {
+			throw new IllegalStateException(unreadable);
+		}
+	}
+
+	/**
+	 * Unconnected and closed sockets and channels name no target, while connected
+	 * datagram ones name their peer.
+	 *
+	 * @throws IOException if a socket or channel cannot be opened
+	 */
+	@Test
+	void onlyAConnectedEndpointNamesATarget() throws IOException {
+		try (Socket socket = new Socket();
+				SocketChannel channel = SocketChannel.open();
+				DatagramSocket datagram = new DatagramSocket();
+				DatagramChannel connected = DatagramChannel.open()) {
+			assertThat(targetOf(null)).isNull();
+			assertThat(targetOf(socket)).isNull();
+			assertThat(targetOf(channel)).isNull();
+			assertThat(targetOf(datagram)).isNull();
+			connected.connect(new InetSocketAddress(LOOPBACK, 12345));
+			assertThat(targetOf(connected)).isEqualTo(LOOPBACK_TEXT + ":12345");
+			datagram.connect(new InetSocketAddress(LOOPBACK, 12346));
+			assertThat(targetOf(datagram)).isEqualTo(LOOPBACK_TEXT + ":12346");
+		}
+		SocketChannel closed = SocketChannel.open();
+		closed.close();
+		DatagramChannel closedDatagram = DatagramChannel.open();
+		closedDatagram.close();
+		assertThat(targetOf(closed)).isNull();
+		assertThat(targetOf(closedDatagram)).isNull();
+	}
+
+	/**
+	 * A target handed over as such is kept as it is.
+	 *
+	 * @throws ReflectiveOperationException if the target type is missing
+	 */
+	@Test
+	void aTargetStaysATarget() throws ReflectiveOperationException {
+		Constructor<?> constructor = networkTargetType().getDeclaredConstructor(String.class, int.class);
+		constructor.setAccessible(true);
+		Object target = constructor.newInstance("example.org", 443);
+		assertThat((Object) networkHelper("variableToTarget", new Class<?>[] { Object.class }, target))
+				.isSameAs(target);
+	}
+
+	/**
+	 * Names the backend's own type describing a network target.
+	 *
+	 * @return the type
+	 * @throws ClassNotFoundException if the type is missing
+	 */
+	private Class<?> networkTargetType() throws ClassNotFoundException {
+		return Class.forName(networkHelpers().getPackageName() + ".NetworkTarget", false,
+				networkHelpers().getClassLoader());
+	}
+
+	/**
+	 * An address of an unknown family is read from what it shows: a host and a
+	 * port, the whole text without a port, or nothing at all for the default text.
+	 */
+	@Test
+	void anUnknownAddressIsReadFromWhatItShows() {
+		Class<?>[] types = new Class<?>[] { SocketAddress.class };
+		assertThat(shown(networkHelper("socketAddressToTarget", types, new Rendered("/example.org:8080"))))
+				.isEqualTo("example.org:8080");
+		assertThat(shown(networkHelper("socketAddressToTarget", types, new Rendered("example.org:http"))))
+				.isEqualTo("example.org:http:-1");
+		assertThat(shown(networkHelper("socketAddressToTarget", types, new Rendered("future-family"))))
+				.isEqualTo("future-family:-1");
+		assertThat((Object) networkHelper("socketAddressToTarget", types, new Marker())).isNull();
+	}
+
+	/**
+	 * A written target with several colons outside brackets, or a port that is no
+	 * number, names no target.
+	 */
+	@Test
+	void aMalformedWrittenTargetNamesNone() {
+		Class<?>[] types = new Class<?>[] { String.class };
+		assertThat((Object) networkHelper("stringToHostPortTarget", types, "a:b:c")).isNull();
+		assertThat((Object) networkHelper("stringToHostPortTarget", types, "example.org:http")).isNull();
+		assertThat(shown(networkHelper("stringToHostPortTarget", types, "example.org:8080")))
+				.isEqualTo("example.org:8080");
+	}
+
+	/** A port outside the valid range is no port. */
+	@Test
+	void aPortOutsideTheRangeIsNoPort() {
+		Class<?>[] types = new Class<?>[] { Object.class };
+		assertThat((Integer) networkHelper("extractPort", types, 65_536)).isNull();
+		assertThat((Integer) networkHelper("extractPort", types, -1)).isNull();
+		assertThat((Integer) networkHelper("extractPort", types, 65_535)).isEqualTo(65_535);
+	}
+
+	/** A host followed by a port among the arguments forms one target. */
+	@Test
+	void aHostAndPortAmongTheArgumentsFormOneTarget() {
+		assertThat(shown(networkHelper("parametersToTarget", new Class<?>[] { Object[].class },
+				(Object) new Object[] { "example.org", 8080 }))).isEqualTo("example.org:8080");
+		assertThat((Object) networkHelper("parametersToTarget", new Class<?>[] { Object[].class },
+				(Object) new Object[] { 1, 2 })).isNull();
+	}
+
+	/**
+	 * Arguments already used for one target are not paired again with the next
+	 * argument.
+	 */
+	@Test
+	void usedArgumentsAreNotPairedAgain() {
+		BitSet used = new BitSet();
+		used.set(0);
+		Object target = networkHelper("parametersToTarget", new Class<?>[] { Object[].class, BitSet.class },
+				new Object[] { "first.example.org", "second.example.org", 8080 }, used);
+		assertThat(shown(target)).isEqualTo("second.example.org:8080");
+		assertThat(used.get(1)).isTrue();
+		assertThat(used.get(2)).isTrue();
+	}
+
+	/** Two used arguments form no pair, so no target is found among them. */
+	@Test
+	void usedArgumentsFormNoPair() {
+		BitSet used = new BitSet();
+		used.set(1);
+		Object target = networkHelper("parametersToTarget", new Class<?>[] { Object[].class, BitSet.class },
+				new Object[] { "first.example.org", "second.example.org", 8080 }, used);
+		assertThat(target).isNull();
+		assertThat(used.cardinality()).isEqualTo(1);
+	}
+
+	/**
+	 * Nothing and bytes name no refused target, while a refused target is named
+	 * once found.
+	 */
+	@Test
+	void onlyARefusedTargetIsNamed() {
+		Class<?>[] types = new Class<?>[] { Object.class, String[].class, int[].class };
+		String[] hosts = new String[] { "example.org" };
+		int[] ports = new int[] { 443 };
+		assertThat((String) networkHelper("extractViolationPath", types, null, hosts, ports)).isNull();
+		assertThat((String) networkHelper("extractViolationPath", types, new Byte[] { 1 }, hosts, ports)).isNull();
+		assertThat((String) networkHelper("extractViolationPath", types, "example.org:443", hosts, ports)).isNull();
+		assertThat((String) networkHelper("extractViolationPath", types, "other.org:443", hosts, ports))
+				.isEqualTo("other.org:443");
+		assertThat((Boolean) networkHelper("analyseViolation", types, new Byte[] { 1 }, hosts, ports)).isFalse();
+	}
+
+	/**
+	 * A noted address is the receiver's own binding only on the same port, and then
+	 * only as the same address or as the address meaning any local one.
+	 *
+	 * @throws UnknownHostException if an address cannot be built
+	 */
+	@Test
+	void theOwnBindingNeedsTheSamePortAndAddress() throws UnknownHostException {
+		InetSocketAddress local = new InetSocketAddress(LOOPBACK, 5000);
+		Class<?>[] types = new Class<?>[] { InetSocketAddress.class, Object.class };
+		assertThat((Boolean) networkHelper("isOwnLocalBinding", types, local, "text")).isFalse();
+		assertThat((Boolean) networkHelper("isOwnLocalBinding", types, local, new InetSocketAddress(LOOPBACK, 5001)))
+				.isFalse();
+		assertThat((Boolean) networkHelper("isOwnLocalBinding", types, local, new InetSocketAddress(LOOPBACK, 5000)))
+				.isTrue();
+		assertThat((Boolean) networkHelper("isOwnLocalBinding", types, local, new InetSocketAddress(5000))).isTrue();
+		assertThat((Boolean) networkHelper("isOwnLocalBinding", types, local,
+				new InetSocketAddress(InetAddress.getByAddress(new byte[] { 10, 0, 0, 1 }), 5000))).isFalse();
+		assertThat((Boolean) networkHelper("isOwnLocalBinding", types, local,
+				InetSocketAddress.createUnresolved("example.org", 5000))).isFalse();
+	}
+
+	/**
+	 * The own end of a socket that is not bound is unknown, and so is the own end
+	 * of anything that is no socket or channel.
+	 *
+	 * @throws IOException if a socket or channel cannot be opened
+	 */
+	@Test
+	void anUnboundReceiverHasNoOwnEnd() throws IOException {
+		Class<?>[] types = new Class<?>[] { Object.class };
+		try (Socket socket = new Socket(); SocketChannel channel = SocketChannel.open()) {
+			assertThat((Object) networkHelper("ownLocalEndpoint", types, socket)).isNull();
+			assertThat((Object) networkHelper("ownLocalEndpoint", types, channel)).isNull();
+			assertThat((Object) networkHelper("ownLocalEndpoint", types, "text")).isNull();
+		}
+		SocketChannel closed = SocketChannel.open();
+		closed.close();
+		assertThat((Object) networkHelper("ownLocalEndpoint", types, closed)).isNull();
+	}
+
+	/**
+	 * Notes of the receiver's own binding are dropped before the peers are checked,
+	 * while a note of another endpoint is kept.
+	 *
+	 * @throws IOException if the socket cannot be opened
+	 */
+	@Test
+	void theOwnBindingIsDroppedFromTheNotes() throws IOException {
+		try (DatagramSocket socket = new DatagramSocket(new InetSocketAddress(LOOPBACK, 0))) {
+			InetSocketAddress own = (InetSocketAddress) socket.getLocalSocketAddress();
+			InetSocketAddress peer = new InetSocketAddress(LOOPBACK, own.getPort() == 9 ? 10 : 9);
+			Object[] kept = networkHelper("withoutOwnLocalEndpoint", new Class<?>[] { Object.class, Object[].class },
+					socket, new Object[] { own, peer });
+			assertThat(kept).containsExactly(null, peer);
+		}
+	}
+
+	/**
+	 * No target is never refused, and a host only matches a named allowed host or
+	 * the star.
+	 *
+	 * @throws ClassNotFoundException if the target type is missing
+	 */
+	@Test
+	void hostsMatchOnlyANamedHostOrTheStar() throws ClassNotFoundException {
+		assertThat((Boolean) networkHelper("checkIfNetworkIsForbidden",
+				new Class<?>[] { networkTargetType(), String[].class, int[].class }, null,
+				new String[] { "example.org" }, new int[] { 443 })).isFalse();
+		Class<?>[] types = new Class<?>[] { String.class, String.class };
+		assertThat((Boolean) networkHelper("hostMatches", types, null, "example.org")).isFalse();
+		assertThat((Boolean) networkHelper("hostMatches", types, " ", "example.org")).isFalse();
+		assertThat((Boolean) networkHelper("hostMatches", types, "example.org", null)).isFalse();
+		assertThat((Boolean) networkHelper("hostMatches", types, "example.org", " ")).isFalse();
+		assertThat((Boolean) networkHelper("hostMatches", types, null, "*")).isTrue();
+		assertThat((Boolean) networkHelper("hostMatches", types, " Example.ORG ", "example.org")).isTrue();
+	}
+
+	/**
+	 * A packet without an address names no target, and a local socket file is named
+	 * by its path without a port.
+	 */
+	@Test
+	void packetsAndLocalSocketsAreReadAsDocumented() {
+		assertThat(targetOf(new DatagramPacket(new byte[1], 1))).isNull();
+		UnixDomainSocketAddress local = UnixDomainSocketAddress.of(Path.of("tmp", "ares.sock").toAbsolutePath());
+		assertThat(targetOf(local)).isEqualTo(local.getPath() + ":-1");
+	}
+
+	/**
+	 * A check started while another check runs on the same thread is skipped, as
+	 * only the outermost call is checked; outside it the same call is refused.
+	 */
+	@Test
+	void aNestedNetworkCheckIsSkipped() {
+		allow(new String[] { "example.org" }, new int[] { 443 });
+		InetSocketAddress other = new InetSocketAddress(LOOPBACK, 8080);
+		AdviceSettings.whileACheckRuns(networkMode(),
+				() -> assertThatCode(connectTo(other)).doesNotThrowAnyException());
+		assertThatThrownBy(connectTo(other)).isInstanceOf(SecurityException.class);
+	}
+
+	/**
+	 * A JDK address that is neither a host with a port nor a local socket file is
+	 * read from what it shows, and names no target when it shows no endpoint.
+	 *
+	 * @throws ReflectiveOperationException if the JDK class used is missing
+	 */
+	@Test
+	void aJdkAddressShowingNoEndpointNamesNoTarget() throws ReflectiveOperationException {
+		Object marker = ClosedObjects.allocate(Class.forName("java.net.DatagramSocket$1"));
+		assertThat(marker).isInstanceOf(SocketAddress.class);
+		assertThat(targetOf(marker)).isNull();
 	}
 }

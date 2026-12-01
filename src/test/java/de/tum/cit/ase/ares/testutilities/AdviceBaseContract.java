@@ -3,8 +3,10 @@ package de.tum.cit.ase.ares.testutilities;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.lang.reflect.InvocationTargetException;
 import java.util.Locale;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -12,6 +14,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+
+import net.bytebuddy.ByteBuddy;
+import net.bytebuddy.description.modifier.Ownership;
+import net.bytebuddy.description.modifier.Visibility;
+import net.bytebuddy.dynamic.loading.ClassLoadingStrategy;
+import net.bytebuddy.implementation.FixedValue;
 
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJAbstractAdviceDefinitions;
@@ -415,5 +423,115 @@ public abstract class AdviceBaseContract {
 		assertThatThrownBy(() -> call("getValueFromSettings", TEXT, (Object) null))
 				.isInstanceOf(SecurityException.class)
 				.hasMessage(Messages.localized("security.advice.null.pointer.exception", (Object) null));
+	}
+
+	/**
+	 * Writing a setting is refused, naming it, when the setting does not exist, has
+	 * no name, gets a value of the wrong type or cannot be changed, and works
+	 * otherwise.
+	 */
+	@Test
+	void writingASettingIsRefusedUnlessItFits() {
+		Class<?>[] types = new Class<?>[] { String.class, Object.class };
+		assertThatThrownBy(() -> call("setValueToSettings", types, "noSuchSetting", "x"))
+				.isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("security.advice.no.such.field.exception", "noSuchSetting"));
+		assertThatThrownBy(() -> call("setValueToSettings", types, null, "x")).isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("security.advice.null.pointer.exception", (Object) null));
+		assertThatThrownBy(() -> call("setValueToSettings", types, "aopMode", new int[0]))
+				.isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("security.advice.illegal.argument.exception", "aopMode"));
+		assertThatThrownBy(() -> call("setValueToSettings", types, "SETTINGS_LOCK", new Object()))
+				.isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("security.advice.illegal.access.exception", "SETTINGS_LOCK"));
+		call("setValueToSettings", types, "restrictedPackage", "example.written");
+		assertThat((String) call("getValueFromSettings", TEXT, "restrictedPackage")).isEqualTo("example.written");
+	}
+
+	/**
+	 * Without the message texts on the class path of the current thread, a text is
+	 * replaced by its key.
+	 */
+	@Test
+	void withoutMessageTextsTheKeyIsShown() {
+		assertThat((String) withContextLoader(new ClassLoader(null) {
+		}, () -> call("localize", new Class<?>[] { String.class, Object[].class }, "some.key", new Object[0])))
+				.isEqualTo("some.key");
+	}
+
+	/**
+	 * A message class that answers no text yields a fixed key instead of asking
+	 * again, which could repeat without end.
+	 */
+	@Test
+	void aMessageClassWithoutTextYieldsTheFixedKey() {
+		assertThat((String) withContextLoader(silentMessagesLoader(),
+				() -> call("localize", new Class<?>[] { String.class, Object[].class }, "some.key", new Object[0])))
+						.isEqualTo("security.localization.method.return.type");
+	}
+
+	/**
+	 * Runs a question with another class loader as the current thread's own.
+	 *
+	 * @param loader   the class loader
+	 * @param question the question
+	 * @param <T>      the type of the answer
+	 * @return the answer
+	 */
+	protected static <T> T withContextLoader(ClassLoader loader, Supplier<T> question) {
+		Thread current = Thread.currentThread();
+		ClassLoader previous = current.getContextClassLoader();
+		current.setContextClassLoader(loader);
+		try {
+			return question.get();
+		} finally {
+			current.setContextClassLoader(previous);
+		}
+	}
+
+	/**
+	 * Builds a class loader that holds a message class of the right name whose text
+	 * lookup answers nothing.
+	 *
+	 * @return the class loader
+	 */
+	protected static ClassLoader silentMessagesLoader() {
+		return new ByteBuddy().subclass(Object.class).name("de.tum.cit.ase.ares.api.localization.Messages")
+				.defineMethod("localized", String.class, Visibility.PUBLIC, Ownership.STATIC)
+				.withParameters(String.class, Object[].class).intercept(FixedValue.nullValue()).make()
+				.load(new ClassLoader(null) {
+				}, ClassLoadingStrategy.Default.WRAPPER).getLoaded().getClassLoader();
+	}
+
+	/**
+	 * A rule that keeps all arguments or none has no position to give.
+	 *
+	 * @param constant the name of the rule
+	 */
+	@ParameterizedTest
+	@CsvSource({ "ALL", "NONE" })
+	void aRuleWithoutPositionHasNone(String constant) {
+		Object rule = ignoreValues(constant, null);
+		assertThatThrownBy(() -> invokeIndex(rule)).isInstanceOf(IllegalStateException.class)
+				.hasMessage(Messages.localized("aop.ignore.index.not.available", constant));
+	}
+
+	/**
+	 * Asks a filter rule for its position.
+	 *
+	 * @param rule the rule
+	 * @return the position
+	 */
+	private static Object invokeIndex(Object rule) {
+		try {
+			return rule.getClass().getMethod("getIndex").invoke(rule);
+		} catch (InvocationTargetException thrown) {
+			if (thrown.getCause() instanceof RuntimeException unchecked) {
+				throw unchecked;
+			}
+			throw new IllegalStateException(thrown.getCause());
+		} catch (ReflectiveOperationException missing) {
+			throw new IllegalStateException(missing);
+		}
 	}
 }

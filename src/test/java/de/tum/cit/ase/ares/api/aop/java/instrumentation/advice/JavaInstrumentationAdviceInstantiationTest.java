@@ -43,7 +43,8 @@ class JavaInstrumentationAdviceInstantiationTest {
 			JavaInstrumentationExecuteCommandConstructorAdvice.class,
 			JavaInstrumentationConnectNetworkConstructorAdvice.class,
 			JavaInstrumentationSendNetworkConstructorAdvice.class,
-			JavaInstrumentationReceiveNetworkConstructorAdvice.class })
+			JavaInstrumentationReceiveNetworkConstructorAdvice.class, JavaInstrumentationThreadSystemCallSite.class,
+			JavaInstrumentationArchiveCallSite.class })
 	void hiddenConstructorRefuses(Class<?> advice) throws ReflectiveOperationException {
 		Constructor<?> hidden = advice.getDeclaredConstructor();
 		hidden.setAccessible(true);
@@ -51,5 +52,25 @@ class JavaInstrumentationAdviceInstantiationTest {
 		assertThat(wrapper.getCause()).isInstanceOf(SecurityException.class)
 				.hasMessage(Messages.localized(REFUSAL_KEY, advice.getSimpleName()))
 				.hasMessageContaining(advice.getSimpleName());
+	}
+
+	/**
+	 * Runs the hidden constructor of one toolbox. Each toolbox extends the shared
+	 * base, whose own constructor refuses first, so the refusal names the base.
+	 *
+	 * @param toolbox the toolbox class
+	 * @throws ReflectiveOperationException if the class has no constructor without
+	 *                                      parameters
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { JavaInstrumentationAdviceFileSystemToolbox.class,
+			JavaInstrumentationAdviceNetworkSystemToolbox.class, JavaInstrumentationAdviceCommandSystemToolbox.class,
+			JavaInstrumentationAdviceThreadSystemToolbox.class })
+	void aToolboxIsRefusedByItsBase(Class<?> toolbox) throws ReflectiveOperationException {
+		Constructor<?> hidden = toolbox.getDeclaredConstructor();
+		hidden.setAccessible(true);
+		InvocationTargetException wrapper = assertThrows(InvocationTargetException.class, hidden::newInstance);
+		assertThat(wrapper.getCause()).isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized(REFUSAL_KEY, "JavaInstrumentationAdviceAbstractToolbox"));
 	}
 }
