@@ -23,6 +23,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mockito.MockedStatic.Verification;
 
+import de.tum.cit.ase.ares.testutilities.NameOrderFixture;
+
 /**
  * Checks that every instrumentation advice calls the right toolbox check with
  * the expected arguments, and lets that check's refusal through. The toolboxes
@@ -291,6 +293,31 @@ class JavaInstrumentationAdviceForwardingTest {
 		Object[] attributes = forwardedAttributes(row, FIXTURE);
 		assertThat(attributes).hasSize(Fixture.class.getDeclaredFields().length).contains(FIXTURE.secret())
 				.doesNotContain(Fixture.STATIC_SENTINEL);
+	}
+
+	/**
+	 * Lists the method advices whose toolbox keeps one receiver field by its place,
+	 * the file and command advices.
+	 *
+	 * @return one named row per advice
+	 */
+	static Stream<Named<MethodAdvice>> placeKeepingAdvices() {
+		return methodAdvices()
+				.filter(row -> row.getPayload().toolbox() == JavaInstrumentationAdviceFileSystemToolbox.class
+						|| row.getPayload().toolbox() == JavaInstrumentationAdviceCommandSystemToolbox.class);
+	}
+
+	/**
+	 * A file or command advice passes the receiver's field values in the order of
+	 * the field names, with an empty place for a static field.
+	 *
+	 * @param row the advice under test
+	 */
+	@ParameterizedTest
+	@MethodSource("placeKeepingAdvices")
+	void methodAdviceForwardsTheReceiverFieldsInNameOrder(MethodAdvice row) {
+		Object[] attributes = forwardedAttributes(row, new NameOrderFixture("zulu", "alpha"));
+		assertThat(attributes).containsExactly(null, "alpha", "zulu");
 	}
 
 	/**

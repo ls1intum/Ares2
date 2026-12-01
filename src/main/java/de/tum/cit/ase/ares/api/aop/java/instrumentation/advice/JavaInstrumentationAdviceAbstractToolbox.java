@@ -8,6 +8,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -1067,22 +1068,43 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	// <editor-fold desc="Field index lookup (Instrumentation-only)">
 
 	/**
-	 * Resolves the index of a named field within the given class.
+	 * Orders fields by name, the order the file and command advice read a
+	 * receiver's fields in.
+	 */
+	@Nonnull
+	private static final Comparator<Field> FIELD_NAME_ORDER = Comparator.comparing(Field::getName);
+
+	/**
+	 * Lists the fields a class declares, sorted by name.
 	 * <p>
-	 * Description: Returns the positional index of the first field whose name
-	 * matches {@code fieldName}. Used to avoid hard-coding field indices that can
-	 * shift across JDK versions (e.g. JDK 21 added a LOGGER field to
-	 * {@link ProcessBuilder}).
+	 * Java lists declared fields in no fixed order, but a field kept by its place
+	 * (see {@link #findFieldIndex}) must be at the same place on every call. The
+	 * file and command advice read a receiver's fields through this.
 	 *
-	 * @param clazz     the class whose declared fields are inspected
-	 * @param fieldName the name of the field to locate
-	 * @return the zero-based index of the matching field
-	 * @throws SecurityException if no field with that name exists
+	 * @param type the class whose own fields are listed
+	 * @return its declared fields, sorted by name
+	 */
+	@Nonnull
+	public static Field[] declaredFieldsInNameOrder(@Nonnull Class<?> type) {
+		Field[] fields = type.getDeclaredFields();
+		Arrays.sort(fields, FIELD_NAME_ORDER);
+		return fields;
+	}
+
+	/**
+	 * Gives the place of a named field among the declared fields sorted by name,
+	 * the order the advice reads them in. Looking the place up by name avoids fixed
+	 * numbers that shift across JDK versions.
+	 *
+	 * @param clazz     the class
+	 * @param fieldName the field's name
+	 * @return its place, counting from zero
+	 * @throws SecurityException if no field has that name
 	 * @since 2.0.0
 	 * @author Markus Paulsen
 	 */
 	static int findFieldIndex(@Nonnull Class<?> clazz, @Nonnull String fieldName) {
-		Field[] fields = clazz.getDeclaredFields();
+		Field[] fields = declaredFieldsInNameOrder(clazz);
 		for (int i = 0; i < fields.length; i++) {
 			if (fieldName.equals(fields[i].getName())) {
 				return i;

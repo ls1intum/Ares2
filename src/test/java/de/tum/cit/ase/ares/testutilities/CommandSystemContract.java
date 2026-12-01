@@ -355,6 +355,19 @@ public abstract class CommandSystemContract {
 	}
 
 	/**
+	 * The receiver's fields are checked in the order of their names, not in the
+	 * order the JVM happens to list them, so the first refused field is the first
+	 * by name.
+	 */
+	@Test
+	void receiverFieldsAreCheckedInNameOrder() {
+		NameOrderFixture receiver = new NameOrderFixture("zulu-command", "alpha-command");
+		allow(new String[] { "echo" }, new String[][] { { "hello" } });
+		assertRefused(call(NameOrderFixture.class, "run", new Class<?>[0], receiver, new Object[0]), "alpha-command",
+				NOT_ALLOWED);
+	}
+
+	/**
 	 * A pipeline is checked builder by builder, with each builder's command as it
 	 * is when the pipeline starts.
 	 */
