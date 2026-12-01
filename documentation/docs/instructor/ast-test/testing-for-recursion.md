@@ -147,6 +147,9 @@ any other form fails the test with "does not match the regular expression".
   does.
 - Two local classes of the same name, declared in different methods of one class, count as one
   class, so their calls can form a chain that never runs.
+- A call inside a method of an anonymous class counts for the method or constructor that creates
+  the anonymous class, even if nothing calls that method. The parser gives an anonymous class a
+  new name each time it looks at it, so the check cannot follow a call into such a method.
 - A file the parser cannot read fails `hasRecursion()` and `hasNoRecursion()` alike, as
   [the overview](./what-is-an-ast-check.md#notes) explains. Two files that declare the same class
   fail them too.

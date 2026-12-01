@@ -59,6 +59,24 @@ final class CallTargets {
 			Set.of("float", "double"), "float", Set.of("double")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 
 	/**
+	 * For each wrapper class, the primitive type it unboxes to.
+	 */
+	private static final Map<String, String> UNBOXED = Map.of("java.lang.Byte", "byte", "java.lang.Short", "short", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+			"java.lang.Character", "char", "java.lang.Integer", "int", "java.lang.Long", "long", "java.lang.Float", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+			"float", "java.lang.Double", "double", "java.lang.Boolean", "boolean"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+
+	/**
+	 * For each primitive type, the wrapper class it boxes into.
+	 */
+	private static final Map<String, String> BOXED = UNBOXED.entrySet().stream()
+			.collect(Collectors.toUnmodifiableMap(Map.Entry::getValue, Map.Entry::getKey));
+
+	/**
+	 * Classes every wrapper class is, so a boxed primitive surely fits them.
+	 */
+	private static final Set<String> BOXING_TARGETS = Set.of("java.lang.Object", "java.io.Serializable"); //$NON-NLS-1$ //$NON-NLS-2$
+
+	/**
 	 * The methods of the checked files, for the fallback by name.
 	 */
 	private final SourceMethods sourceMethods;
@@ -316,14 +334,19 @@ final class CallTargets {
 		List<ResolvedConstructorDeclaration> fixed = candidates.stream()
 				.filter(constructor -> accepts(constructor, arguments, true)).toList();
 		if (!fixed.isEmpty()) {
-			return signatures(mostSpecific(fixed, arguments.size()));
+			return signatures(mostSpecific(fixed, arguments.size(), false));
+		}
+		List<ResolvedConstructorDeclaration> boxed = candidates.stream()
+				.filter(constructor -> acceptsWithBoxing(constructor, arguments)).toList();
+		if (!boxed.isEmpty()) {
+			return signatures(mostSpecific(boxed, arguments.size(), false));
 		}
 		boolean onlyVarargs = arguments.stream().allMatch(Optional::isPresent)
 				&& candidates.stream().allMatch(ResolvedConstructorDeclaration::hasVariadicParameter);
 		List<ResolvedConstructorDeclaration> expanded = onlyVarargs
 				? candidates.stream().filter(constructor -> acceptsExpanded(constructor, arguments)).toList()
 				: List.of();
-		return signatures(expanded.isEmpty() ? candidates : mostSpecific(expanded, arguments.size()));
+		return signatures(expanded.isEmpty() ? candidates : mostSpecific(expanded, arguments.size(), true));
 	}
 
 	/**
@@ -342,13 +365,15 @@ final class CallTargets {
 	 *
 	 * @param constructors the constructors that take the arguments
 	 * @param arguments    the number of arguments
+	 * @param expanded     whether they take them with varargs expanded
 	 * @return the most specific ones
 	 */
 	private static List<ResolvedConstructorDeclaration> mostSpecific(List<ResolvedConstructorDeclaration> constructors,
-			int arguments) {
+			int arguments, boolean expanded) {
 		return constructors.stream()
-				.filter(constructor -> constructors.stream().noneMatch(other -> other != constructor
-						&& moreSpecific(other, constructor, arguments) && !moreSpecific(constructor, other, arguments)))
+				.filter(constructor -> constructors.stream().noneMatch(
+						other -> other != constructor && moreSpecific(other, constructor, arguments, expanded)
+								&& !moreSpecific(constructor, other, arguments, expanded)))
 				.toList();
 	}
 
@@ -360,12 +385,11 @@ final class CallTargets {
 	 * @param first     the constructor that may be more specific
 	 * @param second    the other constructor
 	 * @param arguments the number of arguments
+	 * @param expanded  whether both take the arguments with varargs expanded
 	 * @return true if the first is at least as specific
 	 */
 	private static boolean moreSpecific(ResolvedConstructorDeclaration first, ResolvedConstructorDeclaration second,
-			int arguments) {
-		boolean expanded = first.hasVariadicParameter() && second.hasVariadicParameter()
-				&& (arguments != first.getNumberOfParams() || arguments != second.getNumberOfParams());
+			int arguments, boolean expanded) {
 		int places = expanded ? Math.max(Math.max(first.getNumberOfParams(), second.getNumberOfParams()), arguments)
 				: first.getNumberOfParams();
 		return (expanded || first.getNumberOfParams() == second.getNumberOfParams())
@@ -421,6 +445,49 @@ final class CallTargets {
 				return !strict;
 			}
 		});
+	}
+
+	/**
+	 * Whether a constructor surely takes the known arguments without varargs once
+	 * boxing and unboxing are allowed, as Java tries second.
+	 *
+	 * @param constructor the constructor
+	 * @param arguments   the argument types, each empty if unknown
+	 * @return whether every argument surely fits with boxing
+	 */
+	private static boolean acceptsWithBoxing(ResolvedConstructorDeclaration constructor,
+			List<Optional<ResolvedType>> arguments) {
+		return arguments.size() == constructor.getNumberOfParams()
+				&& IntStream.range(0, arguments.size()).allMatch(index -> {
+					try {
+						return fitsWithBoxing(constructor.getParam(index).getType(),
+								arguments.get(index).orElseThrow());
+					} catch (RuntimeException e) {
+						return false;
+					}
+				});
+	}
+
+	/**
+	 * Whether an argument type surely fits a parameter type once boxing and
+	 * unboxing are allowed: a boxed number unboxes and may then widen, and a
+	 * primitive boxes into its wrapper or a type every wrapper is.
+	 *
+	 * @param parameter the parameter type
+	 * @param argument  the argument type
+	 * @return whether the argument surely fits
+	 */
+	private static boolean fitsWithBoxing(ResolvedType parameter, ResolvedType argument) {
+		if (parameter.isPrimitive() && argument.isReferenceType()) {
+			String unboxed = UNBOXED.get(argument.asReferenceType().getQualifiedName());
+			return unboxed != null && widens(unboxed, parameter.describe());
+		}
+		if (parameter.isReferenceType() && argument.isPrimitive()) {
+			String wrapper = BOXED.get(argument.describe());
+			String target = parameter.asReferenceType().getQualifiedName();
+			return wrapper != null && (target.equals(wrapper) || BOXING_TARGETS.contains(target));
+		}
+		return fits(parameter, argument, true);
 	}
 
 	/**

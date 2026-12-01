@@ -279,9 +279,9 @@ class CallGraphCoverageTest {
 	}
 
 	/**
-	 * Java's choice holds for primitive widening and for varargs too: an int goes
-	 * to the long constructor before the double one, and no arguments go to the
-	 * String varargs constructor before the Object one.
+	 * Java's choice holds for primitive widening, unboxing and varargs too: an int
+	 * or Integer goes to the long constructor before the double one, no arguments
+	 * go to String varargs before Object varargs, and an int to int varargs.
 	 *
 	 * @throws IOException if a file cannot be written
 	 */
@@ -290,6 +290,8 @@ class CallGraphCoverageTest {
 		write("C.java", "class C {\n  C(long n) { }\n  C(double n) { IntFunction<C> f = C::new; }\n}\n");
 		write("P.java", "class P {\n  P(Object... xs) { new Q(); }\n  P(String... xs) { }\n}\n");
 		write("Q.java", "class Q extends P {\n}\n");
+		write("D.java", "class D {\n  D(long n) { }\n  D(double n) { Function<Integer, D> f = D::new; }\n}\n");
+		write("E.java", "class E {\n  E(int... xs) { }\n  E(long... xs) { IntFunction<E> f = E::new; }\n}\n");
 
 		assertNoRecursion();
 	}
