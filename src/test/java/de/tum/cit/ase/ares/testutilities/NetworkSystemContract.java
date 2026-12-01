@@ -18,6 +18,7 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.net.UnixDomainSocketAddress;
 import java.net.UnknownHostException;
+import java.net.http.HttpRequest;
 import java.nio.channels.DatagramChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.file.Path;
@@ -33,6 +34,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.MockMakers;
+import org.mockito.Mockito;
 
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
@@ -270,8 +274,8 @@ public abstract class NetworkSystemContract {
 	 * Lists targets as one argument can carry them, with the target each must be
 	 * read as: URIs with the default port of http and https and port -1 for other
 	 * or missing schemes, URLs with the default port of their scheme, text as a
-	 * URI, as host and port or as a bracketed IPv6 address with port, and addresses
-	 * with or without a port.
+	 * URI, as host and port or as a bracketed IPv6 address with port, addresses
+	 * with or without a port, and a web request by its address.
 	 *
 	 * @return one row per written target
 	 * @throws Exception if a URL cannot be built
@@ -291,7 +295,9 @@ public abstract class NetworkSystemContract {
 				Arguments.of("http://evil.example.org/path", "evil.example.org:80"),
 				Arguments.of("[" + ipv6Loopback + "]:80", ipv6Loopback + ":80"),
 				Arguments.of(LOOPBACK, LOOPBACK_TEXT + ":-1"),
-				Arguments.of(new InetSocketAddress(LOOPBACK, 80), LOOPBACK_TEXT + ":80"));
+				Arguments.of(new InetSocketAddress(LOOPBACK, 80), LOOPBACK_TEXT + ":80"),
+				Arguments.of(HttpRequest.newBuilder(URI.create("http://evil.example.org:8080/")).build(),
+						"evil.example.org:8080"));
 	}
 
 	/**
@@ -794,5 +800,57 @@ public abstract class NetworkSystemContract {
 		Object marker = ClosedObjects.allocate(Class.forName("java.net.DatagramSocket$1"));
 		assertThat(marker).isInstanceOf(SocketAddress.class);
 		assertThat(targetOf(marker)).isNull();
+	}
+
+	/**
+	 * Network objects of types the JDK did not define are refused before the check
+	 * reads them: a socket, two channels and a web request standing in for the
+	 * JDK's own. The stand-in is never asked anything, so none of its code runs.
+	 *
+	 * @param type the network type a stand-in is made for
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { Socket.class, SocketChannel.class, DatagramChannel.class, HttpRequest.class })
+	void aNetworkObjectOfAnUnknownTypeIsRefused(Class<?> type) {
+		Object standIn = Mockito.mock(type, Mockito.withSettings().mockMaker(MockMakers.SUBCLASS));
+		allow(new String[] { ALLOWED_ADDRESS }, new int[] { 443 });
+		assertThatThrownBy(call("connect", Socket.class, "connect", new Class<?>[] { type }, null, standIn))
+				.isInstanceOf(SecurityException.class).hasMessageContaining("not a JDK type");
+		Mockito.verifyNoInteractions(standIn);
+	}
+
+	/**
+	 * Text is no port, and an address that shows nothing before its colon is read
+	 * as a whole text without a port.
+	 */
+	@Test
+	void textIsNoPortAndALeadingColonNamesNoHost() {
+		assertThat((Integer) networkHelper("extractPort", new Class<?>[] { Object.class }, "8080")).isNull();
+		assertThat(shown(
+				networkHelper("socketAddressToTarget", new Class<?>[] { SocketAddress.class }, new Rendered(":8080"))))
+						.isEqualTo(":8080:-1");
+	}
+
+	/**
+	 * A blank host is shown as unknown, a web address keeps a port it names itself,
+	 * and a packet without a port names no target.
+	 *
+	 * @throws IOException if the web address cannot be built
+	 */
+	@Test
+	void incompleteAddressesAreReadAsDocumented() throws IOException {
+		assertThat(targetOf(InetSocketAddress.createUnresolved("", 80))).isEqualTo("<unknown>:80");
+		assertThat(targetOf(URI.create("http://good.example.org:8080/").toURL())).isEqualTo("good.example.org:8080");
+		assertThat(targetOf(new DatagramPacket(new byte[1], 1, LOOPBACK, 0))).isNull();
+	}
+
+	/** With no backend selected, nothing is checked. */
+	@Test
+	void anUnselectedBackendChecksNothing() {
+		allow(new String[] { "good.example.org" }, new int[] { 443 });
+		InetSocketAddress other = new InetSocketAddress(LOOPBACK, 8080);
+		assertThatThrownBy(connectTo(other)).isInstanceOf(SecurityException.class);
+		set("aopMode", "");
+		assertThatCode(connectTo(other)).doesNotThrowAnyException();
 	}
 }

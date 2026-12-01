@@ -175,4 +175,38 @@ class JavaAOPTestCaseWriterTest {
 		assertThat(written)
 				.contains("new String[] {\"a\"}, new String[] {\"b\"}, new String[] {}, new String[] {\"7\"}");
 	}
+
+	/**
+	 * The other ways of writing whole numbers and tables of them are written like
+	 * their plain forms.
+	 */
+	@Test
+	void boxedNumbersAreWrittenLikePlainOnes() {
+		assertThat((String) AdviceSettings.call(JavaAOPTestCase.class, "generateAdviceSettingValue", LINE, "Integer",
+				"limit", 5)).isEqualTo(String.format("private static int limit = 5;%n"));
+		assertThat((String) AdviceSettings.call(JavaAOPTestCase.class, "generateAdviceSettingValue", LINE, "Integer[]",
+				"limits", List.of(1, 2))).isEqualTo(String.format("private static int[] limits = new int[] {1, 2};%n"));
+		assertThat((String) AdviceSettings.call(JavaAOPTestCase.class, "generateAdviceSettingValue", LINE, "int[][]",
+				"grid", List.of(List.of(1))))
+						.isEqualTo(String.format("private static int[][] grid = new int[][] {new int[]{1}};%n"));
+	}
+
+	/**
+	 * Running a file test case puts its path into the list of its one allowed
+	 * action only, and running a command test case keeps each command's arguments.
+	 */
+	@Test
+	void runningACaseSetsItsLists() {
+		testCase(JavaAOPTestCaseSupported.FILESYSTEM_INTERACTION,
+				() -> List.of(new FilePermission("/tmp/data", true, false, false, false, false)))
+						.executeAOPTestCase("ARCHUNIT", "ASPECTJ");
+		assertThat((String[]) AdviceSettings.read(AOPMode.ASPECTJ, "pathsAllowedToBeRead"))
+				.containsExactly("/tmp/data");
+		assertThat((String[]) AdviceSettings.read(AOPMode.ASPECTJ, "pathsAllowedToBeCreated")).isEmpty();
+		testCase(JavaAOPTestCaseSupported.COMMAND_EXECUTION,
+				() -> List.of(new CommandPermission("echo", List.of("hi", "there")))).executeAOPTestCase("ARCHUNIT",
+						"ASPECTJ");
+		assertThat((String[][]) AdviceSettings.read(AOPMode.ASPECTJ, "argumentsAllowedToBePassed"))
+				.isDeepEqualTo(new String[][] { { "hi", "there" } });
+	}
 }

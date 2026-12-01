@@ -124,4 +124,18 @@ class AOPModeConfigurationTest {
 		assertThat(AOPMode.ASPECTJ.nonFSFormatValues("p", "M")).containsExactly(new String[] { "p", "p", "M" },
 				new String[] { "p", "p" });
 	}
+
+	/**
+	 * A line of the list of files to copy as text files is checked like any other
+	 * copy line, so a bad number there is refused too.
+	 *
+	 * @param count the number in the line
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "two", "-1", "101" })
+	void aBadCountInTheTextFileListIsRefused(String count) {
+		answerWith(List.of(List.of("templates/A.java", count, "A.java")));
+		assertThatThrownBy(AOPMode.ASPECTJ::getCopyFSConfigurationEntries).isInstanceOf(SecurityException.class)
+				.hasMessageContaining(count);
+	}
 }

@@ -12,6 +12,7 @@ import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.RandomAccessFile;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
@@ -32,6 +33,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.jar.JarFile;
 import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -1098,6 +1100,8 @@ public abstract class FileSystemContract {
 				new Object[] { "f", true, "x" })).isFalse();
 		assertThat((Boolean) fileHelper("hasAppendFalseParameter", types, "java.io.FileWriter", new Object[] { "f" }))
 				.isFalse();
+		assertThat((Boolean) fileHelper("hasAppendFalseParameter", types, "java.io.FileWriter", new Object[] { false }))
+				.isTrue();
 		assertThat((Boolean) fileHelper("hasAppendFalseParameter", types, "java.io.Reader", new Object[] { false }))
 				.isFalse();
 	}
@@ -1336,5 +1340,372 @@ public abstract class FileSystemContract {
 			assertThat(refusal("read", method(ZipFile.class, "entries", new Class<?>[0], own)))
 					.hasMessageContaining("OwnArchive").hasMessageContaining("JDK");
 		}
+	}
+
+	/**
+	 * A call of {@code Files.copy} between two paths.
+	 *
+	 * @param source  the file read
+	 * @param target  the file written
+	 * @param options the copy options
+	 * @return the call
+	 */
+	private static Call copy(Path source, Path target, CopyOption... options) {
+		return method(Files.class, "copy", new Class<?>[] { Path.class, Path.class, CopyOption[].class }, null, source,
+				target, options);
+	}
+
+	/**
+	 * Copying reads the source against the read list alone: without a read rule,
+	 * with a read rule for another folder and with one for the source's folder.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void copyingReadsTheSourceAgainstTheReadList(@TempDir Path directory) throws IOException {
+		Path source = existing(directory);
+		Call call = copy(source, directory.resolve("copy.txt"));
+		grant(directory, "overwrite", "create");
+		assertDenied("read", call, "read", source, missingRule("read"));
+		grant(directory.resolve("other"), "read");
+		assertDenied("read", call, "read", source, notListed());
+		grant(directory, "read");
+		assertAllowed("read", call);
+	}
+
+	/**
+	 * Copying writes the target against the create list, or against the overwrite
+	 * list when it may replace an existing file.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void copyingWritesTheTargetAgainstTheCreateOrOverwriteList(@TempDir Path directory) throws IOException {
+		Path source = existing(directory);
+		Path target = directory.resolve("copy.txt");
+		Call create = copy(source, target);
+		Call replace = copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+		grant(directory, "create");
+		assertAllowed("overwrite", create);
+		assertDenied("overwrite", replace, "overwrite", target, missingRule("overwrite"));
+		grant(directory, "overwrite");
+		assertAllowed("overwrite", replace);
+		assertDenied("overwrite", create, "create", target, missingRule("create"));
+	}
+
+	/**
+	 * Creating a new file that is only appended to or truncated asks the create
+	 * list alone, like creating it to write into.
+	 *
+	 * @param truncate  whether to truncate instead of appending
+	 * @param directory the test folder
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void createNewWithAppendOrTruncateAsksOnlyTheCreateList(boolean truncate, @TempDir Path directory) {
+		Path missing = directory.resolve("new.txt");
+		Call call = open(missing, StandardOpenOption.CREATE_NEW,
+				truncate ? StandardOpenOption.TRUNCATE_EXISTING : StandardOpenOption.APPEND);
+		grant(directory, "create");
+		assertAllowed("overwrite", call);
+		grant(directory, "overwrite");
+		assertDenied("overwrite", call, "overwrite", missing, missingRule("create"));
+	}
+
+	/**
+	 * A channel opened through a read method asks the overwrite list when it
+	 * truncates, and the read list when it only creates, beside the list of the
+	 * other option.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void aReadChannelAlsoAsksTheListOfEachOption(@TempDir Path directory) throws IOException {
+		Path file = existing(directory);
+		grant(directory, "read");
+		assertDenied("read", byteChannel(file, StandardOpenOption.TRUNCATE_EXISTING), "overwrite", file,
+				missingRule("overwrite"));
+		grant(directory, "create");
+		assertDenied("read", byteChannel(file, StandardOpenOption.CREATE), "read", file, missingRule("read"));
+		grant(directory, "create", "read");
+		assertAllowed("read", byteChannel(file, StandardOpenOption.CREATE));
+	}
+
+	/**
+	 * A link whose target is missing counts as a file that does not exist yet where
+	 * the action may make one: deleting, creating, writing with create-if-missing
+	 * and a writing random access file, each only under a rule for its folder.
+	 * Reading it is refused.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the folder cannot be resolved
+	 */
+	@Test
+	void aDanglingLinkMayBeWrittenButNotRead(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path link = danglingLink(folder);
+		Path other = folder.resolve("other");
+		Call delete = method(Files.class, "delete", new Class<?>[] { Path.class }, null, link);
+		Call write = open(link, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+		grant(other, "delete", "create", "overwrite");
+		assertThat(refusal("delete", delete)).hasMessageContaining(link.getFileName().toString());
+		assertThat(refusal("create", createFile(link))).hasMessageContaining(link.getFileName().toString());
+		assertThat(refusal("overwrite", write)).hasMessageContaining(link.getFileName().toString());
+		grant(folder, "delete");
+		assertAllowed("delete", delete);
+		grant(folder, "create");
+		assertAllowed("create", createFile(link));
+		grant(folder, "overwrite");
+		assertAllowed("overwrite", write);
+		grant(folder, "read", "overwrite");
+		assertAllowed("read", randomAccess(link, "rw"));
+		assertThat(refusal("read", read(Path.class, link))).hasMessageContaining(link.getFileName().toString());
+	}
+
+	/**
+	 * A random access file call without a mode keeps the action of the call.
+	 *
+	 * @param directory the test folder
+	 */
+	@Test
+	void aRandomAccessCallWithoutModeKeepsTheCallsAction(@TempDir Path directory) {
+		Path missing = directory.resolve("new.txt");
+		Call call = constructor(RandomAccessFile.class, new Class<?>[] { String.class }, missing.toString());
+		grant(directory, "read");
+		assertDenied("create", call, "create", missing, missingRule("create"));
+		grant(directory, "create");
+		assertAllowed("create", call);
+	}
+
+	/** A holder whose only field names a file, as a receiver's field would. */
+	private static final class ClassFileHolder {
+
+		/** The file the holder names. */
+		private final Path file;
+
+		/**
+		 * Names a file.
+		 *
+		 * @param file the file
+		 */
+		private ClassFileHolder(Path file) {
+			this.file = file;
+		}
+
+		/**
+		 * Gives the named file.
+		 *
+		 * @return the file
+		 */
+		private Path file() {
+			return file;
+		}
+	}
+
+	/**
+	 * A class file outside the rules is refused like any other file while no class
+	 * is being loaded, whether an argument, the receiver or a field of the receiver
+	 * names it.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the class file cannot be written
+	 */
+	@Test
+	void aClassFileIsRefusedWhileNoClassIsLoaded(@TempDir Path directory) throws IOException {
+		Path classFile = Files.writeString(directory.resolve("Hidden.class"), "data");
+		ClassFileHolder holder = new ClassFileHolder(classFile);
+		grant(directory.resolve("other"), "read");
+		assertDenied("read", read(Path.class, classFile), "read", classFile, notListed());
+		assertDenied("read", method(File.class, "length", new Class<?>[0], classFile.toFile()), "read", classFile,
+				notListed());
+		assertThat(refusal("read", method(ClassFileHolder.class, "file", new Class<?>[0], holder)))
+				.hasMessageContaining(holder.file().getFileName().toString());
+	}
+
+	/**
+	 * An archive method whose receiver does not fit its class is refused before
+	 * anything is read: a plain archive under the name of a Java archive, and no
+	 * archive at all.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the archive cannot be written or opened
+	 */
+	@Test
+	void anArchiveCallWithAnUnfittingReceiverIsRefused(@TempDir Path directory) throws IOException {
+		Path archive = directory.resolve("data.zip");
+		try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(archive))) {
+			zip.putNextEntry(new ZipEntry("inside.txt"));
+			zip.closeEntry();
+		}
+		grant(directory, "read");
+		String expected = Messages.localized("security.advice.file.system.unknown.action", "archive receiver");
+		try (ZipFile plain = new ZipFile(archive.toFile())) {
+			assertThat(refusal("read", method(JarFile.class, "entries", new Class<?>[0], plain))).hasMessage(expected);
+		}
+		assertThat(refusal("read",
+				method(ZipFile.class, "getInputStream", new Class<?>[] { ZipEntry.class }, null, new ZipEntry("x"))))
+						.hasMessage(expected);
+	}
+
+	/**
+	 * A path of a type the JDK did not define is refused before it is used, even
+	 * under a rule allowing every path.
+	 */
+	@Test
+	void aPathOfAnUnknownTypeIsRefused() {
+		Path foreign = (Path) Proxy.newProxyInstance(FileSystemContract.class.getClassLoader(),
+				new Class<?>[] { Path.class }, (proxy, called, arguments) -> {
+					throw new AssertionError("the check called " + called.getName());
+				});
+		set("pathsAllowedToBeRead", new String[] { "*" });
+		assertThat(refusal("read", read(Path.class, foreign))).hasMessageContaining("not a JDK type");
+	}
+
+	/**
+	 * An array of paths counts as refused only when one of its entries is refused.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void anArrayIsRefusedOnlyForARefusedEntry(@TempDir Path directory) throws IOException {
+		Path file = existing(directory);
+		Class<?>[] types = new Class<?>[] { Object.class, String[].class, boolean.class };
+		assertThat((Boolean) fileHelper("analyseViolation", types, new Object[] { file },
+				new String[] { directory.toString() }, true)).isFalse();
+		assertThat((Boolean) fileHelper("analyseViolation", types, new Object[] { file },
+				new String[] { directory.resolve("other").toString() }, true)).isTrue();
+	}
+
+	/**
+	 * A path the call is made on is checked itself, also when nothing else in the
+	 * call names a file.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void aPathTheCallIsMadeOnIsChecked(@TempDir Path directory) throws IOException {
+		Path file = existing(directory);
+		Call call = method(Path.class, "toRealPath", new Class<?>[] { LinkOption[].class }, file,
+				(Object) new LinkOption[0]);
+		grant(directory.resolve("other"), "read");
+		assertDenied("read", call, "read", file, notListed());
+		grant(directory, "read");
+		assertAllowed("read", call);
+	}
+
+	/**
+	 * A method that a file chooser view reads by its first argument alone checks
+	 * every argument when it is called on any other class.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test folder cannot be created
+	 */
+	@Test
+	void theSameMethodOnAnotherClassChecksEveryArgument(@TempDir Path directory) throws IOException {
+		Path folder = Files.createDirectory(directory.resolve("folder"));
+		Path outside = directory.resolve("outside.txt");
+		Call call = method(Object.class, "getChild", new Class<?>[] { File.class, String.class }, new Object(),
+				folder.toFile(), outside.toString());
+		grant(folder, "read");
+		assertDenied("read", call, "read", outside, notListed());
+	}
+
+	/**
+	 * A temporary file in the JVM's own temporary folder needs no rule, while one
+	 * in any other folder needs a create rule for that folder, and the refusal says
+	 * whether a create rule exists at all.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the temporary folder cannot be resolved
+	 */
+	@Test
+	void aTempFileNeedsARuleOutsideTheJvmsTempFolder(@TempDir Path directory) throws IOException {
+		Path temp = Path.of(System.getProperty("java.io.tmpdir")).toRealPath();
+		Class<?>[] types = new Class<?>[] { Path.class, String.class, String.class, FileAttribute[].class };
+		Call inTemp = method(Files.class, "createTempFile", types, null, temp, "ares", ".tmp", new FileAttribute<?>[0]);
+		Call elsewhere = method(Files.class, "createTempFile", types, null, directory, "ares", ".tmp",
+				new FileAttribute<?>[0]);
+		Runnable restoreFrozen = AdviceSettings.remember("frozenDefaultTempDirectory");
+		try {
+			set("frozenDefaultTempDirectory", temp.toString());
+			grant(directory.resolve("other"), "create");
+			assertAllowed("create", inTemp);
+			assertDenied("create", elsewhere, "create", directory, notListed());
+			grant(directory, "read");
+			assertDenied("create", elsewhere, "create", directory, missingRule("create"));
+		} finally {
+			restoreFrozen.run();
+		}
+	}
+
+	/**
+	 * A native library of the running JDK may be loaded without a rule, while a
+	 * file of the same name in another folder needs one.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the stand-in library cannot be written
+	 */
+	@Test
+	void aJdkLibraryMayBeLoaded(@TempDir Path directory) throws IOException {
+		Path library = Path.of(System.getProperty("sun.boot.library.path"), System.mapLibraryName("net"));
+		Assumptions.assumeTrue(Files.isRegularFile(library), "this JDK has no network library file");
+		Path standIn = Files.writeString(directory.resolve(library.getFileName().toString()), "library");
+		grant(directory.resolve("other"), "execute");
+		assertAllowed("execute",
+				method(System.class, "load", new Class<?>[] { String.class }, null, library.toString()));
+		assertDenied("execute", method(System.class, "load", new Class<?>[] { String.class }, null, standIn.toString()),
+				"execute", standIn, notListed());
+	}
+
+	/**
+	 * A mode that is no text and options of other kinds name no action of their
+	 * own, and a temporary file request that leaves its folder out names no folder.
+	 *
+	 * @param directory the test folder
+	 */
+	@Test
+	void unreadableModesAndOptionsAreLeftOut(@TempDir Path directory) {
+		Path missing = directory.resolve("new.txt");
+		Call call = constructor(RandomAccessFile.class, new Class<?>[] { String.class, Object.class },
+				missing.toString(), 5);
+		grant(directory, "read");
+		assertDenied("create", call, "create", missing, missingRule("create"));
+		Class<?>[] many = new Class<?>[] { Object[].class };
+		assertThat((Set<Object>) fileHelper("extractStandardOpenOptions", many,
+				(Object) new Object[] { Set.of(LinkOption.NOFOLLOW_LINKS), new String[] { "x" } })).isEmpty();
+		Class<?>[] types = new Class<?>[] { String.class, Object[].class, String.class, String.class };
+		assertThat((Object) fileHelper("resolveExplicitTempDirectory", types, "java.io.File",
+				new Object[] { "a", "b", null }, "m", "s")).isNull();
+	}
+
+	/**
+	 * The preferences store is refused for having no rule at all when none is set.
+	 */
+	@Test
+	void thePreferencesStoreWithoutAnyRuleSaysSo() {
+		set("pathsAllowedToBeRead", new String[0]);
+		Call flush = method(java.util.prefs.Preferences.class, "flush", new Class<?>[0], null);
+		assertThat(refusal("read", flush))
+				.hasMessageContaining(Messages.localized("security.advice.denial.reason.no.rule.file"));
+	}
+
+	/**
+	 * With no backend selected, nothing is checked.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void anUnselectedBackendChecksNothing(@TempDir Path directory) throws IOException {
+		Path file = existing(directory);
+		grant(directory.resolve("other"), "read");
+		assertDenied("read", read(Path.class, file), "read", file, notListed());
+		set("aopMode", "");
+		assertAllowed("read", read(Path.class, file));
 	}
 }

@@ -60,6 +60,41 @@ public final class AdviceSettings {
 	}
 
 	/**
+	 * Remembers one setting in both copies, for a test that changes a setting no
+	 * reset clears. Running the result writes each copy back as it was.
+	 *
+	 * @param name the setting
+	 * @return the action that puts both copies back
+	 */
+	public static Runnable remember(String name) {
+		Object instrumentationCopy = read(AOPMode.INSTRUMENTATION, name);
+		Object aspectJCopy = read(AOPMode.ASPECTJ, name);
+		return () -> {
+			writeCopy(AOPMode.ASPECTJ, name, aspectJCopy);
+			writeCopy(AOPMode.INSTRUMENTATION, name, instrumentationCopy);
+		};
+	}
+
+	/**
+	 * Writes one setting into the copy the given backend reads only.
+	 *
+	 * @param mode  the backend
+	 * @param name  the setting
+	 * @param value its value
+	 */
+	private static void writeCopy(AOPMode mode, String name, Object value) {
+		try {
+			Class<?> copy = mode == AOPMode.INSTRUMENTATION ? Class.forName(SETTINGS, false, null)
+					: JavaAOPTestCaseSettings.class;
+			Field field = copy.getDeclaredField(name);
+			field.setAccessible(true);
+			field.set(null, value);
+		} catch (ReflectiveOperationException unwritable) {
+			throw new IllegalStateException(unwritable);
+		}
+	}
+
+	/**
 	 * Calls a static method below public: in some runs the backend class comes from
 	 * the JVM's own class loader, which lets no test in. A runtime exception it
 	 * throws is passed on; anything else is wrapped.

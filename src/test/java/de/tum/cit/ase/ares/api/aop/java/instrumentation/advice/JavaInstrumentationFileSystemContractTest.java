@@ -6,7 +6,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.ReadableByteChannel;
+import java.nio.channels.WritableByteChannel;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -159,5 +165,90 @@ class JavaInstrumentationFileSystemContractTest extends FileSystemContract {
 				System.setProperty("maven.repo.local", repository);
 			}
 		}
+	}
+
+	/**
+	 * Moving data between channels checks the file of the channel it is called on:
+	 * reading for {@code transferTo}, overwriting for {@code transferFrom}. The
+	 * channel data comes from is not checked again, as opening it was.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written or opened
+	 */
+	@Test
+	void aChannelTransferChecksTheChannelsOwnFile(@TempDir Path directory) throws IOException {
+		Path file = Files.writeString(directory.resolve("data.txt"), "data");
+		Path other = Files.writeString(Files.createDirectory(directory.resolve("other")).resolve("source.txt"), "data");
+		try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ);
+				FileChannel source = FileChannel.open(other, StandardOpenOption.READ)) {
+			Call transferTo = new Call(FileChannel.class, "transferTo",
+					"(long,long,java.nio.channels.WritableByteChannel)",
+					new Class<?>[] { long.class, long.class, WritableByteChannel.class },
+					new Object[] { 0L, 1L, channel }, channel);
+			Call transferFrom = new Call(FileChannel.class, "transferFrom",
+					"(java.nio.channels.ReadableByteChannel,long,long)",
+					new Class<?>[] { ReadableByteChannel.class, long.class, long.class },
+					new Object[] { source, 0L, 1L }, channel);
+			AdviceSettings.set(fileSystemMode(), "pathsAllowedToBeRead", new String[0]);
+			assertThatThrownBy(() -> BaselineAdviceProbe.check(fileSystemMode(), "read", transferTo))
+					.isInstanceOf(SecurityException.class).hasMessageContaining(file.getFileName().toString());
+			AdviceSettings.set(fileSystemMode(), "pathsAllowedToBeRead", new String[] { directory.toString() });
+			assertThatCode(() -> BaselineAdviceProbe.check(fileSystemMode(), "read", transferTo))
+					.doesNotThrowAnyException();
+			AdviceSettings.set(fileSystemMode(), "pathsAllowedToBeOverwritten", new String[0]);
+			assertThatThrownBy(() -> BaselineAdviceProbe.check(fileSystemMode(), "overwrite", transferFrom))
+					.isInstanceOf(SecurityException.class).hasMessageContaining(file.getFileName().toString());
+			AdviceSettings.set(fileSystemMode(), "pathsAllowedToBeOverwritten", new String[] { file.toString() });
+			assertThatCode(() -> BaselineAdviceProbe.check(fileSystemMode(), "overwrite", transferFrom))
+					.doesNotThrowAnyException();
+		}
+	}
+
+	/**
+	 * Small helpers answer no for what they cannot use: an argument outside the
+	 * call, a path without a parent, a step that does not write, a missing path and
+	 * a value that is no folder.
+	 */
+	@Test
+	void helpersAnswerNoForWhatTheyCannotUse() {
+		Class<?>[] at = new Class<?>[] { Object[].class, int.class };
+		assertThat((Object) helper("parameterAt", at, null, 0)).isNull();
+		assertThat((Object) helper("parameterAt", at, new Object[] { "a" }, -1)).isNull();
+		assertThat((Object) helper("parameterAt", at, new Object[] { "a" }, 1)).isNull();
+		assertThat((Object) helper("parameterAt", at, new Object[] { "a" }, 0)).isEqualTo("a");
+		String root = Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath().getRoot().toString();
+		assertThat((Boolean) helper("isDirectlyInside", new Class<?>[] { String.class, String.class }, root, root))
+				.isFalse();
+		Class<?>[] step = new Class<?>[] { String.class, String.class, String.class, String.class };
+		assertThat((Boolean) helper("isJdkTempFileCreation", step, "read", "java.nio.file.Files", "createFile", root))
+				.isFalse();
+		assertThat((Boolean) helper("isJdkTempFileCreation", step, "create", "java.nio.file.Files", "createFile", null))
+				.isFalse();
+		assertThat((Boolean) helper("isEntropySourceRead", new Class<?>[] { String.class, String.class }, "read", null))
+				.isFalse();
+		Runnable restoreFrozen = AdviceSettings.remember("frozenDefaultTempDirectory");
+		try {
+			String temp = System.getProperty("java.io.tmpdir");
+			AdviceSettings.set(fileSystemMode(), "frozenDefaultTempDirectory", temp);
+			Class<?>[] value = new Class<?>[] { Object.class };
+			assertThat((Boolean) helper("isFrozenDefaultTempDirectory", value, 42)).isFalse();
+		} finally {
+			restoreFrozen.run();
+		}
+	}
+
+	/**
+	 * Without a supervised package, nothing is checked.
+	 *
+	 * @param directory the test folder
+	 */
+	@Test
+	void anEmptySupervisedPackageChecksNothing(@TempDir Path directory) {
+		AdviceSettings.set(fileSystemMode(), "pathsAllowedToBeRead", new String[0]);
+		Call call = new Call(File.class, "length", "()", new Class<?>[0], new Object[0], directory.toFile());
+		assertThatThrownBy(() -> BaselineAdviceProbe.check(fileSystemMode(), "read", call))
+				.isInstanceOf(SecurityException.class);
+		AdviceSettings.set(fileSystemMode(), "restrictedPackage", "");
+		assertThatCode(() -> BaselineAdviceProbe.check(fileSystemMode(), "read", call)).doesNotThrowAnyException();
 	}
 }
