@@ -258,9 +258,8 @@ There are two importer variants, depending on where the analysis runs:
 *Runtime execution path (`ArchitectureMode.getJavaClasses(classPath)`):*
 ```java
 JavaClasses javaClasses = new ClassFileImporter()
-    .withImportOption(location ->
-        !location.toString().replace("\\", "/").contains("/de/tum/cit/ase/ares/api/"))  // Exclude Ares internal classes
-    .importPath(classPath);  // Import everything on the class path
+    .importPath(classPath)  // Import everything on the class path
+    .that(JavaClass.Predicates.resideOutsideOfPackage("de.tum.cit.ase.ares.api.."));  // Leave out Ares internal classes
 ```
 
 *Generated-code template path (`JavaArchunitTestCase.javaClassesAsCode()`):*
@@ -277,7 +276,7 @@ JavaClasses javaClasses = new ClassFileImporter()
 **What happens:**
 1. ClassFileImporter scans the classpath (runtime path) or the given packages (generated-code path) for `.class` files
 2. Loads class metadata (methods, fields, dependencies)
-3. Excludes Ares internal classes (`/de/tum/cit/ase/ares/api/`); the generated-code variant excludes test classes
+3. Leaves out Ares internal classes, judged by the package written in each class (`de.tum.cit.ase.ares.api` and below), never by the file path; the generated-code variant excludes test classes
 4. Creates `JavaClasses` object containing all analysed classes
 
 **Analysis Process:**
