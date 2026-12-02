@@ -560,9 +560,9 @@ public abstract class FileSystemContract {
 	/** An action the file check does not know is refused. */
 	@Test
 	void anUnknownActionIsRefused() {
-		SecurityException refused = refusal("inspect", read(Path.class, Path.of("unused.txt").toAbsolutePath()));
+		SecurityException refused = refusal("rename", read(Path.class, Path.of("unused.txt").toAbsolutePath()));
 		assertThat(refused.getMessage())
-				.isEqualTo(Messages.localized("security.advice.file.system.unknown.action", "inspect"));
+				.isEqualTo(Messages.localized("security.advice.file.system.unknown.action", "rename"));
 	}
 
 	/**

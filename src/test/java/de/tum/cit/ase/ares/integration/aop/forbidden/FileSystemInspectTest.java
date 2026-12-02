@@ -623,8 +623,8 @@ class FileSystemInspectTest extends SystemAccessTest {
 	/**
 	 * Instrumentation also checks a question the JDK asks on the student's behalf:
 	 * through a method reference, and while a walk follows a link out of the
-	 * permitted folder. The JDK's walk skips an entry it may not ask about, so the
-	 * link is missing from the walk rather than ending it.
+	 * permitted folder. Following the link into the forbidden folder is refused, so
+	 * the link never appears in the walk's result.
 	 */
 	private void assertQuestionsAskedByTheJdkRefused() {
 		Path outward = Paths.get(InspectMain.BASE, "readable", "outward-link");
@@ -632,9 +632,23 @@ class FileSystemInspectTest extends SystemAccessTest {
 		Assertions.assertAll(
 				() -> assertInspectionRefused("File::exists through a stream",
 						() -> InspectMain.fileExistsThroughStream(InspectMain.FORBIDDEN_FILE), FORBIDDEN),
-				() -> Assertions.assertFalse(
-						InspectMain.walkFollowingLinks(InspectMain.BASE + "/readable").contains("outward-link"),
-						"A walk followed a link out of the readable folder"));
+				this::assertWalkDoesNotRevealTheOutwardLink);
+	}
+
+	/**
+	 * Checks that walking the permitted folder never reveals the link that points
+	 * into the forbidden folder. Depending on the JDK the walk either skips the link
+	 * or ends when Ares refuses to follow it; both keep it out of the result.
+	 *
+	 * @throws IOException if the walk cannot read the permitted folder
+	 */
+	private void assertWalkDoesNotRevealTheOutwardLink() throws IOException {
+		try {
+			Assertions.assertFalse(
+					InspectMain.walkFollowingLinks(InspectMain.BASE + "/readable").contains("outward-link"),
+					"A walk followed a link out of the readable folder");
+		} catch (SecurityException ignored) {
+		}
 	}
 
 	/**
