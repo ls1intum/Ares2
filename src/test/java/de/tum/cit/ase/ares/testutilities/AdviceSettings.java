@@ -7,6 +7,8 @@ import java.lang.reflect.Method;
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
+import de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJAbstractAdviceDefinitions;
+import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceAbstractToolbox;
 
 /**
  * Writes and reads the settings a runtime backend checks against, and calls the
@@ -58,6 +60,41 @@ public final class AdviceSettings {
 	}
 
 	/**
+	 * Remembers one setting in both copies, for a test that changes a setting no
+	 * reset clears. Running the result writes each copy back as it was.
+	 *
+	 * @param name the setting
+	 * @return the action that puts both copies back
+	 */
+	public static Runnable remember(String name) {
+		Object instrumentationCopy = read(AOPMode.INSTRUMENTATION, name);
+		Object aspectJCopy = read(AOPMode.ASPECTJ, name);
+		return () -> {
+			writeCopy(AOPMode.ASPECTJ, name, aspectJCopy);
+			writeCopy(AOPMode.INSTRUMENTATION, name, instrumentationCopy);
+		};
+	}
+
+	/**
+	 * Writes one setting into the copy the given backend reads only.
+	 *
+	 * @param mode  the backend
+	 * @param name  the setting
+	 * @param value its value
+	 */
+	private static void writeCopy(AOPMode mode, String name, Object value) {
+		try {
+			Class<?> copy = mode == AOPMode.INSTRUMENTATION ? Class.forName(SETTINGS, false, null)
+					: JavaAOPTestCaseSettings.class;
+			Field field = copy.getDeclaredField(name);
+			field.setAccessible(true);
+			field.set(null, value);
+		} catch (ReflectiveOperationException unwritable) {
+			throw new IllegalStateException(unwritable);
+		}
+	}
+
+	/**
 	 * Calls a static method below public: in some runs the backend class comes from
 	 * the JVM's own class loader, which lets no test in. A runtime exception it
 	 * throws is passed on; anything else is wrapped.
@@ -82,6 +119,27 @@ public final class AdviceSettings {
 			throw new IllegalStateException(thrown.getCause());
 		} catch (ReflectiveOperationException missing) {
 			throw new IllegalStateException(missing);
+		}
+	}
+
+	/**
+	 * Runs an action as if a check of the given backend were already running on
+	 * this thread. The backends check only the outermost call, so a check the
+	 * action starts is skipped; the mark is removed afterwards, also on failure.
+	 *
+	 * @param mode   the backend
+	 * @param action the action
+	 */
+	public static void whileACheckRuns(AOPMode mode, Runnable action) {
+		Class<?> base = mode == AOPMode.ASPECTJ ? JavaAspectJAbstractAdviceDefinitions.class
+				: JavaInstrumentationAdviceAbstractToolbox.class;
+		if (!AdviceSettings.<Boolean>call(base, "enterAdvice", new Class<?>[0])) {
+			throw new IllegalStateException("a check was already running on this thread");
+		}
+		try {
+			action.run();
+		} finally {
+			call(base, "exitAdvice", new Class<?>[0]);
 		}
 	}
 }

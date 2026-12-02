@@ -1456,4 +1456,56 @@ public class CustomCallgraphBuilderTest {
 		Assertions.assertNull(opaqueSelector(delegate, org.mockito.Mockito.mock(ClassHierarchy.class))
 				.getCalleeTarget(null, site(ORDINARY), null));
 	}
+
+	/**
+	 * Outside every Maven or Gradle project, the search for the project around an
+	 * output folder climbs to the root of the file system and stops there.
+	 *
+	 * @throws Throwable if the helper fails
+	 */
+	@Test
+	void climbsToTheFileSystemRootOutsideEveryProject() throws Throwable {
+		Path output = Files.createDirectories(temporaryDirectory.resolve("loose/target/classes"));
+		Assumptions.assumeTrue(output.getRoot() != null && java.util.stream.Stream.iterate(output, Path::getParent)
+				.takeWhile(java.util.Objects::nonNull)
+				.noneMatch(path -> java.util.stream.Stream.of("pom.xml", "settings.gradle", "settings.gradle.kts")
+						.anyMatch(marker -> Files.isRegularFile(path.resolve(marker)))),
+				"a folder above the temporary folder holds a project");
+
+		Assertions.assertEquals(output.getRoot(),
+				callHelper("containingProjectRoot", new Class<?>[] { Path.class }, output));
+	}
+
+	/**
+	 * The search for the project around an output folder stops at the outermost
+	 * folder of a nested build.
+	 *
+	 * @throws Throwable if the helper fails
+	 */
+	@Test
+	void findsTheOutermostFolderOfANestedBuild() throws Throwable {
+		Path parent = Files.createDirectories(temporaryDirectory.resolve("parent"));
+		Files.writeString(parent.resolve("settings.gradle"), "");
+		Path module = Files.createDirectories(parent.resolve("module"));
+		Files.writeString(module.resolve("pom.xml"), "<project/>");
+		Path output = Files.createDirectories(module.resolve("target/classes"));
+
+		Assertions.assertEquals(parent, callHelper("containingProjectRoot", new Class<?>[] { Path.class }, output));
+	}
+
+	/**
+	 * A class path with an existing entry is accepted even when it also holds blank
+	 * entries, and one with only blank entries is refused.
+	 *
+	 * @throws Throwable if the helper fails unexpectedly
+	 */
+	@Test
+	void ignoresBlankEntriesWhenCheckingTheClassPath() throws Throwable {
+		Class<?>[] types = { String.class };
+		String blanks = " " + File.pathSeparator + File.pathSeparator;
+
+		Assertions.assertDoesNotThrow(
+				() -> callHelper("validateClassPath", types, blanks + temporaryDirectory.toString()));
+		Assertions.assertThrows(SecurityException.class, () -> callHelper("validateClassPath", types, blanks));
+	}
 }

@@ -10,6 +10,7 @@ import org.aspectj.runtime.reflect.Factory;
 
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemAdviceDefinitions;
+import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceAbstractToolbox;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceFileSystemToolbox;
 
 /**
@@ -95,8 +96,8 @@ public final class BaselineAdviceProbe {
 	}
 
 	/**
-	 * Reads the receiver's fields the way the instrumentation advice does: a static
-	 * field or one it cannot read leaves its place empty.
+	 * Reads the receiver's fields the way the instrumentation advice does: in name
+	 * order, and a static field or one it cannot read leaves its place empty.
 	 *
 	 * @param instance the receiver, or {@code null}
 	 * @return the field values, empty without a receiver
@@ -105,7 +106,7 @@ public final class BaselineAdviceProbe {
 		if (instance == null) {
 			return new Object[0];
 		}
-		Field[] fields = instance.getClass().getDeclaredFields();
+		Field[] fields = JavaInstrumentationAdviceAbstractToolbox.declaredFieldsInNameOrder(instance.getClass());
 		Object[] values = new Object[fields.length];
 		for (int i = 0; i < fields.length; i++) {
 			values[i] = valueOf(fields[i], instance);

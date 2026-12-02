@@ -637,8 +637,8 @@ class FileSystemInspectTest extends SystemAccessTest {
 
 	/**
 	 * Checks that walking the permitted folder never reveals the link that points
-	 * into the forbidden folder. Depending on the JDK the walk either skips the link
-	 * or ends when Ares refuses to follow it; both keep it out of the result.
+	 * into the forbidden folder. Depending on the JDK the walk either skips the
+	 * link or ends when Ares refuses to follow it; both keep it out of the result.
 	 *
 	 * @throws IOException if the walk cannot read the permitted folder
 	 */

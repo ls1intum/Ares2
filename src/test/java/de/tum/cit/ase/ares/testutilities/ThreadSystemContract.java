@@ -3,8 +3,23 @@ package de.tum.cit.ase.ares.testutilities;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.SubmissionPublisher;
+import java.util.stream.Stream;
 
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
@@ -14,6 +29,7 @@ import org.junit.jupiter.api.Test;
 
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemAdviceDefinitions;
+import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceThreadSystemToolbox;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationThreadSystemCallSite;
 import de.tum.cit.ase.ares.api.localization.Messages;
 
@@ -139,9 +155,17 @@ public abstract class ThreadSystemContract {
 	 * @return the remembered class, or null if none
 	 */
 	private String recorded(Thread thread) {
-		Class<?> owner = threadMode() == AOPMode.ASPECTJ ? JavaAspectJThreadSystemAdviceDefinitions.class
+		return AdviceSettings.call(recordOwner(), "getRecordedThreadClass", new Class<?>[] { Thread.class }, thread);
+	}
+
+	/**
+	 * Names the class that remembers the task class of each admitted thread.
+	 *
+	 * @return the class
+	 */
+	private Class<?> recordOwner() {
+		return threadMode() == AOPMode.ASPECTJ ? JavaAspectJThreadSystemAdviceDefinitions.class
 				: JavaInstrumentationThreadSystemCallSite.class;
-		return AdviceSettings.call(owner, "getRecordedThreadClass", new Class<?>[] { Thread.class }, thread);
 	}
 
 	/**
@@ -408,6 +432,326 @@ public abstract class ThreadSystemContract {
 		assertThatThrownBy(
 				() -> ThreadAdviceProbe.check(threadMode(), "create", TaskHolder.class, "run", NO_TYPES, holder))
 						.isInstanceOf(SecurityException.class).hasMessageContaining(TASK);
+		assertThat(remaining()).containsExactly(1);
+	}
+
+	/**
+	 * Names the class that holds the thread helpers of the backend under test.
+	 *
+	 * @return the helper class
+	 */
+	private Class<?> helpers() {
+		return threadMode() == AOPMode.ASPECTJ ? JavaAspectJThreadSystemAdviceDefinitions.class
+				: JavaInstrumentationAdviceThreadSystemToolbox.class;
+	}
+
+	/**
+	 * Calls a hidden thread helper of the backend under test.
+	 *
+	 * @param name      the helper
+	 * @param types     its parameter types
+	 * @param arguments the arguments
+	 * @param <T>       the type of the result
+	 * @return the result
+	 */
+	private <T> T helper(String name, Class<?>[] types, Object... arguments) {
+		return AdviceSettings.call(helpers(), name, types, arguments);
+	}
+
+	/**
+	 * Builds the backend's own description of a thread to check.
+	 *
+	 * @param className the class name it carries, or null
+	 * @return the description
+	 * @throws ReflectiveOperationException if the description type is missing
+	 */
+	private Object threadTarget(String className) throws ReflectiveOperationException {
+		Constructor<?> constructor = threadTargetType().getDeclaredConstructor(String.class);
+		constructor.setAccessible(true);
+		return constructor.newInstance(className);
+	}
+
+	/**
+	 * Names the backend's own type describing a thread to check.
+	 *
+	 * @return the type
+	 * @throws ClassNotFoundException if the type is missing
+	 */
+	private Class<?> threadTargetType() throws ClassNotFoundException {
+		return Class.forName(helpers().getPackageName() + ".ThreadTarget", false, helpers().getClassLoader());
+	}
+
+	/**
+	 * Asks the backend whether a thread is refused under the given lists.
+	 *
+	 * @param target  the thread description, or null
+	 * @param classes the allowed classes
+	 * @param numbers the quotas
+	 * @return whether it is refused
+	 * @throws ClassNotFoundException if the description type is missing
+	 */
+	private boolean forbidden(Object target, String[] classes, int[] numbers) throws ClassNotFoundException {
+		return helper("checkIfThreadIsForbidden",
+				new Class<?>[] { threadTargetType(), String[].class, int[].class, boolean.class }, target, classes,
+				numbers, true);
+	}
+
+	/**
+	 * Runs the check for an operation that starts threads without handing over a
+	 * task, as if supervised code called it.
+	 *
+	 * @param owner  the class declaring the operation
+	 * @param method the operation
+	 * @param types  its parameter types
+	 * @param items  its arguments, none of them a task
+	 * @return the call, to run inside an assertion
+	 */
+	private ThrowingCallable implicit(Class<?> owner, String method, Class<?>[] types, Object... items) {
+		return () -> ThreadAdviceProbe.check(threadMode(), "create", owner, method, types, null, items);
+	}
+
+	/** A parallel stream needs an entry of its own and uses its quota. */
+	@Test
+	void aParallelStreamNeedsItsOwnEntry() {
+		allow(new String[] { "<implicit-thread-op:parallelStream>" }, new int[] { 1 });
+		assertThatCode(implicit(Collection.class, "parallelStream", NO_TYPES)).doesNotThrowAnyException();
+		assertThat(remaining()).containsExactly(0);
+		assertRefused(implicit(Collection.class, "parallelStream", NO_TYPES), NOT_ALLOWED);
+	}
+
+	/** The star admits named thread classes, but no parallel operation. */
+	@Test
+	void theStarDoesNotAdmitAParallelOperation() {
+		allow(new String[] { "*" }, new int[] { 5 });
+		assertRefused(implicit(Stream.class, "parallel", NO_TYPES), NOT_ALLOWED);
+		assertThat(remaining()).containsExactly(5);
+	}
+
+	/**
+	 * Publishing an item counts as an operation of the publisher, by its method.
+	 */
+	@Test
+	void publishingNeedsTheEntryOfItsMethod() {
+		allow(new String[] { "<implicit-thread-op:SubmissionPublisher.submit>" }, new int[] { 1 });
+		Class<?>[] item = new Class<?>[] { Object.class };
+		assertRefused(implicit(SubmissionPublisher.class, "offer", item, "item"), NOT_ALLOWED);
+		assertThat(remaining()).containsExactly(1);
+		assertThatCode(implicit(SubmissionPublisher.class, "submit", item, "item")).doesNotThrowAnyException();
+		assertThat(remaining()).containsExactly(0);
+	}
+
+	/** Submitting to any other type without a task starts nothing to check. */
+	@Test
+	void submittingWithoutATaskElsewhereIsNotCounted() {
+		allow(new String[] { TASK }, new int[] { 1 });
+		assertThatCode(implicit(ExecutorService.class, "submit", new Class<?>[] { Object.class }, "item"))
+				.doesNotThrowAnyException();
+		assertThat(remaining()).containsExactly(1);
+	}
+
+	/** Only the operations that start threads behind the scenes get a name. */
+	@Test
+	void onlyKnownOperationsGetAnImplicitName() {
+		Class<?>[] types = new Class<?>[] { String.class, String.class };
+		assertThat((String) helper("implicitThreadOperationToken", types, "java.util.List", null)).isNull();
+		assertThat((String) helper("implicitThreadOperationToken", types, "java.util.List", "stream")).isNull();
+		assertThat((String) helper("implicitThreadOperationToken", types, "java.util.List", "offer")).isNull();
+		assertThat((String) helper("implicitThreadOperationToken", types, SubmissionPublisher.class.getName(), "offer"))
+				.isEqualTo("<implicit-thread-op:SubmissionPublisher.offer>");
+	}
+
+	/** Without a supervised package, no caller counts as supervised. */
+	@Test
+	void withoutAPackageNoCallerIsSupervised() {
+		Class<?>[] types = new Class<?>[] { String.class };
+		assertThat((Boolean) helper("isImmediateCallerWithinRestrictedPackage", types, (Object) null)).isFalse();
+		assertThat((Boolean) helper("isImmediateCallerWithinRestrictedPackage", types, "")).isFalse();
+	}
+
+	/**
+	 * A missing quota list refuses, and a missing thread or class name is not
+	 * refused, since there is nothing to check.
+	 *
+	 * @throws ReflectiveOperationException if the description type is missing
+	 */
+	@Test
+	void missingPartsDecideAsDocumented() throws ReflectiveOperationException {
+		assertThat((Boolean) helper("handleFoundClassIsForbidden", new Class<?>[] { int[].class, int.class }, null, 0))
+				.isTrue();
+		assertThat(forbidden(null, new String[] { TASK }, new int[] { 1 })).isFalse();
+		assertThat(forbidden(threadTarget(null), new String[] { TASK }, new int[] { 1 })).isFalse();
+		assertThat(forbidden(threadTarget(TASK), new String[0], new int[] { 1 })).isTrue();
+		assertThat(forbidden(threadTarget(TASK), new String[] { TASK }, null)).isTrue();
+		assertThat(forbidden(threadTarget(TASK), new String[] { TASK }, new int[0])).isTrue();
+		assertThat(forbidden(threadTarget(TASK), null, new int[] { 1 })).isTrue();
+		assertThat(remaining()).isNull();
+	}
+
+	/** Nothing, a plain text and a byte array name no thread class. */
+	@Test
+	void nonTasksNameNoThreadClass() {
+		Class<?>[] one = new Class<?>[] { Object.class };
+		assertThat((String) helper("variableToClassname", one, (Object) null)).isNull();
+		assertThat((String) helper("variableToClassname", one, "text")).isNull();
+		assertThat((Boolean) helper("isThreadFieldHolder", one, (Object) null)).isFalse();
+		Set<String> names = new LinkedHashSet<>();
+		helper("collectThreadClassNames", new Class<?>[] { Object.class, Set.class }, new Byte[] { 1 }, names);
+		helper("collectThreadClassNames", new Class<?>[] { Object.class, Set.class }, new byte[] { 1 }, names);
+		helper("collectThreadClassNames", new Class<?>[] { Object.class, Set.class },
+				new Object[] { new NamedTask(), "text" }, names);
+		assertThat(names).containsExactly(TASK);
+	}
+
+	/** An object without a task field is refused as a thread holder. */
+	@Test
+	void aHolderWithoutTaskFieldIsRefused() {
+		assertThatThrownBy(() -> helper("getTaskFromThreadFieldHolder", new Class<?>[] { Object.class }, "no holder"))
+				.isInstanceOf(SecurityException.class).hasCauseInstanceOf(NoSuchFieldException.class);
+	}
+
+	/**
+	 * When plain reflection may not open a holder's class, the task is still read
+	 * by the fallback, both when it is empty and when it holds a task.
+	 *
+	 * @throws ReflectiveOperationException if the JDK classes used are missing
+	 */
+	@Test
+	void aClosedHolderIsReadByTheFallback() throws ReflectiveOperationException {
+		Class<?> holderType = Class.forName("javax.management.monitor.Monitor$SchedulerTask");
+		Class<?> taskType = Class.forName("javax.management.monitor.Monitor$MonitorTask");
+		Object holder = ClosedObjects.allocate(holderType);
+		Class<?>[] one = new Class<?>[] { Object.class };
+		assertThat((String) helper("getTaskFromThreadFieldHolder", one, holder)).isNull();
+		ClosedObjects.put(holder, holderType.getDeclaredField("task"), ClosedObjects.allocate(taskType));
+		assertThat((String) helper("getTaskFromThreadFieldHolder", one, holder)).isEqualTo(taskType.getName());
+	}
+
+	/**
+	 * When plain reflection may not open a field, its value is still read by the
+	 * fallback.
+	 *
+	 * @throws NoSuchFieldException if the JDK field used is missing
+	 */
+	@Test
+	void aClosedFieldIsReadByTheFallback() throws NoSuchFieldException {
+		ZonedDateTime moment = ZonedDateTime.of(2026, 12, 1, 12, 0, 0, 0, ZoneOffset.UTC);
+		Object value = helper("readField", new Class<?>[] { Field.class, Object.class },
+				ZonedDateTime.class.getDeclaredField("dateTime"), moment);
+		assertThat(value).isEqualTo(moment.toLocalDateTime());
+	}
+
+	/**
+	 * A virtual thread keeps its task where the backend cannot read it, so it is
+	 * named by a placeholder that no rule admits.
+	 *
+	 * @throws ReflectiveOperationException if the JDK has no virtual threads
+	 */
+	@Test
+	void aVirtualThreadIsNamedByThePlaceholder() throws ReflectiveOperationException {
+		assumeTrue(Runtime.version().feature() >= 21, "virtual threads exist from Java 21 on");
+		Thread thread = ClosedObjects.unstartedVirtualThread(new NamedTask());
+		assertThat((String) helper("variableToClassname", new Class<?>[] { Object.class }, thread))
+				.isEqualTo("<unresolved-thread-class>");
+	}
+
+	/**
+	 * Remembering no class keeps nothing, and remembering a thread again replaces
+	 * the class remembered before. The entry is removed again afterwards.
+	 *
+	 * @throws ReflectiveOperationException if the remembered classes cannot be read
+	 */
+	@Test
+	void rememberingAgainReplacesTheClass() throws ReflectiveOperationException {
+		Class<?>[] types = new Class<?>[] { Thread.class, String.class };
+		Thread thread = new Thread(new NamedTask());
+		try {
+			AdviceSettings.call(recordOwner(), "recordAllowedThread", types, thread, null);
+			assertThat(recorded(thread)).isNull();
+			AdviceSettings.call(recordOwner(), "recordAllowedThread", types, thread, "first");
+			AdviceSettings.call(recordOwner(), "recordAllowedThread", types, thread, "second");
+			assertThat(recorded(thread)).isEqualTo("second");
+		} finally {
+			forgetRecorded(thread);
+		}
+		assertThat(recorded(thread)).isNull();
+	}
+
+	/**
+	 * Removes what the backend remembers about a thread, so no test leaves an entry
+	 * behind.
+	 *
+	 * @param thread the thread
+	 * @throws ReflectiveOperationException if the remembered classes cannot be read
+	 */
+	@SuppressWarnings("unchecked")
+	private void forgetRecorded(Thread thread) throws ReflectiveOperationException {
+		Field field = recordOwner().getDeclaredField("ALLOWED_THREAD_CLASSES");
+		field.setAccessible(true);
+		Map<WeakReference<Thread>, String> remembered = (Map<WeakReference<Thread>, String>) field.get(null);
+		synchronized (remembered) {
+			remembered.keySet().removeIf(reference -> reference.get() == thread);
+		}
+	}
+
+	/**
+	 * A thread description shows its class name, or a placeholder when it has none.
+	 *
+	 * @throws ReflectiveOperationException if the description type is missing
+	 */
+	@Test
+	void aThreadDescriptionShowsItsClass() throws ReflectiveOperationException {
+		Method display = threadTargetType().getDeclaredMethod("toDisplayString");
+		display.setAccessible(true);
+		assertThat(display.invoke(threadTarget(null))).isEqualTo("<unknown>");
+		assertThat(display.invoke(threadTarget(TASK))).isEqualTo(TASK);
+	}
+
+	/**
+	 * A check started while another check runs on the same thread is skipped, as
+	 * only the outermost call is checked; outside it the same call is refused.
+	 */
+	@Test
+	void aNestedThreadCheckIsSkipped() {
+		allow(new String[] { CALLABLE }, new int[] { 1 });
+		AdviceSettings.whileACheckRuns(threadMode(),
+				() -> assertThatCode(execute(new NamedTask())).doesNotThrowAnyException());
+		assertRefused(execute(new NamedTask()), NOT_ALLOWED);
+		assertThat(remaining()).containsExactly(1);
+	}
+
+	/**
+	 * A task written as a lambda counts only for the lambda entry, and that entry's
+	 * quota is used.
+	 */
+	@Test
+	void aLambdaTaskCountsOnlyForTheLambdaEntry() {
+		Runnable lambda = () -> {
+		};
+		allow(new String[] { TASK }, new int[] { 1 });
+		assertRefused(execute(lambda), NOT_ALLOWED);
+		allow(new String[] { "Lambda-Expression" }, new int[] { 1 });
+		assertThatCode(execute(lambda)).doesNotThrowAnyException();
+		assertThat(remaining()).containsExactly(0);
+	}
+
+	/**
+	 * Tasks handed over in a list are each looked at, so a refused task after an
+	 * allowed one is still found, and tasks of one class use the quota once.
+	 */
+	@Test
+	void tasksInAListAreCheckedAndCountedOncePerClass() {
+		Runnable lambda = () -> {
+		};
+		ThrowingCallable mixed = () -> ThreadAdviceProbe.check(threadMode(), "create", ExecutorService.class,
+				"invokeAll", new Class<?>[] { Collection.class }, null, List.of(new NamedTask(), lambda));
+		ThrowingCallable invokeAll = () -> ThreadAdviceProbe.check(threadMode(), "create", ExecutorService.class,
+				"invokeAll", new Class<?>[] { Collection.class }, null, List.of(new NamedTask(), new NamedTask()));
+		allow(new String[] { TASK }, new int[] { 2 });
+		assertRefused(mixed, NOT_ALLOWED);
+		allow(new String[] { CALLABLE }, new int[] { 1 });
+		assertRefused(invokeAll, NOT_ALLOWED);
+		allow(new String[] { TASK }, new int[] { 2 });
+		assertThatCode(invokeAll).doesNotThrowAnyException();
 		assertThat(remaining()).containsExactly(1);
 	}
 }

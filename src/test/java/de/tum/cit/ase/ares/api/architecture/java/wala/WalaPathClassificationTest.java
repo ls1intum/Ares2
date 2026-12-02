@@ -337,4 +337,20 @@ class WalaPathClassificationTest {
 		assertThat(WalaPathClassification
 				.packageNameOf(TypeReference.findOrCreate(ClassLoaderReference.Application, "LFoo"))).isEqualTo("");
 	}
+
+	/**
+	 * A frame without a declaring class, and a frame defined by the JDK's own or
+	 * the platform class loader, are not unreserved infrastructure.
+	 */
+	@Test
+	void answersNoForAFrameWithoutAClassOrFromAJdkLoader() {
+		CGNode noClass = applicationNode("Lnet/bytebuddy/Helper;");
+		when(noClass.getMethod().getDeclaringClass()).thenReturn(null);
+
+		assertThat(WalaPathClassification.isUnreservedInfrastructureFrame(noClass)).isFalse();
+		assertThat(WalaPathClassification.isUnreservedInfrastructureFrame(primordialNode("Lnet/bytebuddy/Helper;")))
+				.isFalse();
+		assertThat(WalaPathClassification.isUnreservedInfrastructureFrame(mockNode(ClassLoaderReference.Extension,
+				ref(ClassLoaderReference.Primordial, "Lnet/bytebuddy/Helper;")))).isFalse();
+	}
 }
