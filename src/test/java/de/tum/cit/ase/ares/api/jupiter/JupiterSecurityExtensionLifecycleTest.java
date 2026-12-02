@@ -152,6 +152,12 @@ class JupiterSecurityExtensionLifecycleTest {
 	/** Marker standing for the policy another test left armed. */
 	private static final String OTHER_TEST_POLICY = "armed by another test";
 
+	/** The setting that holds the paths a test may read. */
+	private static final String ALLOWED_READS = "pathsAllowedToBeRead";
+
+	/** The setting that holds the thread which ended the last test. */
+	private static final String ENDED_ON_THREAD = "supervisionEndedOnThread";
+
 	/** Whether the guard was armed, recorded by each phase of a fixture. */
 	private static final List<String> OBSERVATIONS = new CopyOnWriteArrayList<>();
 
@@ -897,82 +903,89 @@ class JupiterSecurityExtensionLifecycleTest {
 	}
 
 	/**
-	 * Arming first resets a setting another test left behind, in both copies of the
+	 * Arming first ends the test another test left behind, in both copies of the
 	 * settings class: the one of the usual class loader and the one of the JVM's
-	 * own class loader.
+	 * own class loader. Its allowances are gone, and this thread goes unchecked.
 	 *
 	 * @throws Exception if the settings cannot be read or written
 	 */
 	@Test
-	void preparationResetsBothSettingsCopiesBeforeArming() throws Exception {
+	void preparationEndsTheEarlierTestInBothSettingsCopiesBeforeArming() throws Exception {
 		List<Object> seen = new ArrayList<>();
 		JupiterSecurityExtension extension = new JupiterSecurityExtension() {
-			/** Records both copies of the setting when the policy would be applied. */
+			/** Records both copies of the settings when the policy would be applied. */
 			@Override
 			void prepareSecurity(ExtensionContext context) {
-				seen.add(readSetting(appRestrictedPackageField()));
-				seen.add(readSetting(bootRestrictedPackageField()));
+				seen.add(readSetting(appSettingsField(ALLOWED_READS)));
+				seen.add(readSetting(bootSettingsField(ALLOWED_READS)));
+				seen.add(readSetting(appSettingsField(ENDED_ON_THREAD)));
+				seen.add(readSetting(bootSettingsField(ENDED_ON_THREAD)));
 			}
 		};
+		List<Object> before = bothCopies();
 		try {
-			writeSetting(appRestrictedPackageField(), OTHER_TEST_POLICY);
-			writeSetting(bootRestrictedPackageField(), OTHER_TEST_POLICY);
+			writeSetting(appSettingsField(ALLOWED_READS), new String[] { OTHER_TEST_POLICY });
+			writeSetting(bootSettingsField(ALLOWED_READS), new String[] { OTHER_TEST_POLICY });
 
 			extension.beforeTestExecution(contextWithStore());
 
-			assertEquals(Arrays.asList(null, null), seen);
+			assertEquals(Arrays.asList(null, null, Thread.currentThread(), Thread.currentThread()), seen);
 		} finally {
-			writeSetting(appRestrictedPackageField(), null);
-			writeSetting(bootRestrictedPackageField(), null);
+			restoreBothCopies(before);
 		}
 	}
 
 	/**
-	 * A failed preparation also resets what it had already written into the copy of
-	 * the JVM's own class loader.
-	 *
-	 * @throws Exception if the setting cannot be read or written
-	 */
-	@Test
-	void failedPreparationResetsTheCopyOfTheJvmsOwnClassLoader() throws Exception {
-		JupiterSecurityExtension extension = new JupiterSecurityExtension() {
-			/** Writes a setting into the JVM's own copy, then fails. */
-			@Override
-			void prepareSecurity(ExtensionContext context) {
-				writeSetting(bootRestrictedPackageField(), "stale.package");
-				throw new IllegalStateException("deliberate preparation failure");
-			}
-		};
-		try {
-			assertThrows(IllegalStateException.class, () -> extension.beforeTestExecution(contextWithStore()));
-
-			assertNull(readSetting(bootRestrictedPackageField()));
-		} finally {
-			writeSetting(bootRestrictedPackageField(), null);
-		}
-	}
-
-	/**
-	 * Closing the guard after the test resets both copies of the settings class.
+	 * A failed preparation also ends what it had already armed in the copy of the
+	 * JVM's own class loader: its allowances are gone.
 	 *
 	 * @throws Exception if the settings cannot be read or written
 	 */
 	@Test
-	void closingResetsBothSettingsCopies() throws Exception {
+	void failedPreparationEndsTheTestInTheCopyOfTheJvmsOwnClassLoader() throws Exception {
+		JupiterSecurityExtension extension = new JupiterSecurityExtension() {
+			/** Writes an allowance into the JVM's own copy, then fails. */
+			@Override
+			void prepareSecurity(ExtensionContext context) {
+				writeSetting(bootSettingsField(ALLOWED_READS), new String[] { "stale" });
+				throw new IllegalStateException("deliberate preparation failure");
+			}
+		};
+		List<Object> before = bothCopies();
+		try {
+			assertThrows(IllegalStateException.class, () -> extension.beforeTestExecution(contextWithStore()));
+
+			assertNull(readSetting(bootSettingsField(ALLOWED_READS)));
+			assertSame(Thread.currentThread(), readSetting(bootSettingsField(ENDED_ON_THREAD)));
+		} finally {
+			restoreBothCopies(before);
+		}
+	}
+
+	/**
+	 * Closing the guard after the test ends it in both copies of the settings
+	 * class: the allowances are gone, and this thread goes unchecked.
+	 *
+	 * @throws Exception if the settings cannot be read or written
+	 */
+	@Test
+	void closingEndsTheTestInBothSettingsCopies() throws Exception {
 		JupiterSecurityExtension extension = nonArmingExtension();
 		ExtensionContext context = contextWithStore();
 		extension.beforeTestExecution(context);
+		List<Object> before = bothCopies();
 		try {
-			writeSetting(appRestrictedPackageField(), "armed");
-			writeSetting(bootRestrictedPackageField(), "armed");
+			writeSetting(appSettingsField(ALLOWED_READS), new String[] { "armed" });
+			writeSetting(bootSettingsField(ALLOWED_READS), new String[] { "armed" });
 
 			extension.afterTestExecution(context);
 
-			assertNull(readSetting(appRestrictedPackageField()));
-			assertNull(readSetting(bootRestrictedPackageField()));
+			assertNull(readSetting(appSettingsField(ALLOWED_READS)));
+			assertNull(readSetting(bootSettingsField(ALLOWED_READS)));
+			assertSame(Thread.currentThread(), readSetting(appSettingsField(ENDED_ON_THREAD)));
+			assertSame(Thread.currentThread(), readSetting(bootSettingsField(ENDED_ON_THREAD)));
 		} finally {
-			writeSetting(appRestrictedPackageField(), null);
-			writeSetting(bootRestrictedPackageField(), null);
+			restoreBothCopies(before);
 		}
 	}
 
@@ -1005,8 +1018,8 @@ class JupiterSecurityExtensionLifecycleTest {
 	}
 
 	/**
-	 * When the reset after a failed preparation fails as well, the preparation's
-	 * failure is reported with the reset failure attached to it.
+	 * When ending the test after a failed preparation fails as well, the
+	 * preparation's failure is reported with that failure attached to it.
 	 */
 	@Test
 	void aResetFailingAfterAFailedPreparationIsAttachedToTheFailure() {
@@ -1042,7 +1055,7 @@ class JupiterSecurityExtensionLifecycleTest {
 
 	/**
 	 * A request to close the guard that arrives while it is closing does nothing,
-	 * so the settings are reset once.
+	 * so the test is ended once.
 	 *
 	 * @throws Exception if a step fails
 	 */
@@ -1074,16 +1087,17 @@ class JupiterSecurityExtensionLifecycleTest {
 	}
 
 	/**
-	 * Builds a class loader whose settings class is a stand-in: its reset method
-	 * runs the given step instead of resetting anything.
+	 * Builds a class loader whose settings class is a stand-in: its method that
+	 * ends a test runs the given step instead of ending anything.
 	 *
-	 * @param reset the step the reset method runs
+	 * @param endSupervision the step the method runs
 	 * @return the class loader that holds the stand-in
 	 */
-	private static ClassLoader loaderWithStandInSettings(Runnable reset) {
+	private static ClassLoader loaderWithStandInSettings(Runnable endSupervision) {
 		return new ByteBuddy().subclass(Object.class).name(SETTINGS)
-				.defineMethod("reset", void.class, Visibility.PUBLIC, Ownership.STATIC).intercept(MethodCall.run(reset))
-				.make().load(JupiterSecurityExtensionLifecycleTest.class.getClassLoader(),
+				.defineMethod("endSupervision", void.class, Visibility.PUBLIC, Ownership.STATIC)
+				.intercept(MethodCall.run(endSupervision)).make()
+				.load(JupiterSecurityExtensionLifecycleTest.class.getClassLoader(),
 						ClassLoadingStrategy.Default.CHILD_FIRST)
 				.getLoaded().getClassLoader();
 	}
@@ -1117,15 +1131,16 @@ class JupiterSecurityExtensionLifecycleTest {
 	}
 
 	/**
-	 * Gives the restricted package of the settings copy in the JVM's own class
-	 * loader, where the attached Ares agent placed it. Without the agent there is
-	 * no such copy, and the test is skipped.
+	 * Gives a setting of the settings copy in the JVM's own class loader, where the
+	 * attached Ares agent placed it. Without the agent there is no such copy, and
+	 * the test is skipped.
 	 *
+	 * @param name the setting
 	 * @return the field
 	 */
-	private static Field bootRestrictedPackageField() {
+	private static Field bootSettingsField(String name) {
 		try {
-			Field field = Class.forName(SETTINGS, false, null).getDeclaredField("restrictedPackage");
+			Field field = Class.forName(SETTINGS, false, null).getDeclaredField(name);
 			field.setAccessible(true);
 			return field;
 		} catch (ClassNotFoundException absent) {
@@ -1137,15 +1152,40 @@ class JupiterSecurityExtensionLifecycleTest {
 	}
 
 	/**
-	 * Gives the restricted package of the settings copy of the usual class loader.
+	 * Gives a setting of the settings copy of the usual class loader.
 	 *
+	 * @param name the setting
 	 * @return the field
 	 */
-	private static Field appRestrictedPackageField() {
+	private static Field appSettingsField(String name) {
 		try {
-			return restrictedPackageField();
+			return settingsField(name);
 		} catch (ReflectiveOperationException exception) {
 			throw new AssertionError(exception);
 		}
+	}
+
+	/**
+	 * Reads the read allowances and the thread that ended the last test, in both
+	 * copies of the settings class.
+	 *
+	 * @return the four values, the usual copy first
+	 */
+	private static List<Object> bothCopies() {
+		return Arrays.asList(readSetting(appSettingsField(ALLOWED_READS)),
+				readSetting(bootSettingsField(ALLOWED_READS)), readSetting(appSettingsField(ENDED_ON_THREAD)),
+				readSetting(bootSettingsField(ENDED_ON_THREAD)));
+	}
+
+	/**
+	 * Writes back the values {@link #bothCopies()} read.
+	 *
+	 * @param values the four values, the usual copy first
+	 */
+	private static void restoreBothCopies(List<Object> values) {
+		writeSetting(appSettingsField(ALLOWED_READS), values.get(0));
+		writeSetting(bootSettingsField(ALLOWED_READS), values.get(1));
+		writeSetting(appSettingsField(ENDED_ON_THREAD), values.get(2));
+		writeSetting(bootSettingsField(ENDED_ON_THREAD), values.get(3));
 	}
 }

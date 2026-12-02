@@ -595,9 +595,9 @@ public abstract class ThreadSystemContract {
 		assertThat((String) helper("variableToClassname", one, "text")).isNull();
 		assertThat((Boolean) helper("isThreadFieldHolder", one, (Object) null)).isFalse();
 		Set<String> names = new LinkedHashSet<>();
-		helper("collectThreadClassNames", new Class<?>[] { Object.class, Set.class }, new Byte[] { 1 }, names);
-		helper("collectThreadClassNames", new Class<?>[] { Object.class, Set.class }, new byte[] { 1 }, names);
-		helper("collectThreadClassNames", new Class<?>[] { Object.class, Set.class },
+		helper("collectThreadClassNames", new Class<?>[] { Object.class, Collection.class }, new Byte[] { 1 }, names);
+		helper("collectThreadClassNames", new Class<?>[] { Object.class, Collection.class }, new byte[] { 1 }, names);
+		helper("collectThreadClassNames", new Class<?>[] { Object.class, Collection.class },
 				new Object[] { new NamedTask(), "text" }, names);
 		assertThat(names).containsExactly(TASK);
 	}
@@ -736,10 +736,10 @@ public abstract class ThreadSystemContract {
 
 	/**
 	 * Tasks handed over in a list are each looked at, so a refused task after an
-	 * allowed one is still found, and tasks of one class use the quota once.
+	 * allowed one is still found, and each task uses the quota of its class.
 	 */
 	@Test
-	void tasksInAListAreCheckedAndCountedOncePerClass() {
+	void tasksInAListAreCheckedAndEachUsesTheQuota() {
 		Runnable lambda = () -> {
 		};
 		ThrowingCallable mixed = () -> ThreadAdviceProbe.check(threadMode(), "create", ExecutorService.class,
@@ -750,8 +750,10 @@ public abstract class ThreadSystemContract {
 		assertRefused(mixed, NOT_ALLOWED);
 		allow(new String[] { CALLABLE }, new int[] { 1 });
 		assertRefused(invokeAll, NOT_ALLOWED);
+		allow(new String[] { TASK }, new int[] { 1 });
+		assertRefused(invokeAll, NOT_ALLOWED);
 		allow(new String[] { TASK }, new int[] { 2 });
 		assertThatCode(invokeAll).doesNotThrowAnyException();
-		assertThat(remaining()).containsExactly(1);
+		assertThat(remaining()).containsExactly(0);
 	}
 }
