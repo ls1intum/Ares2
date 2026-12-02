@@ -134,7 +134,20 @@ under [AST](/contributor/subsystems/ast).
 - `excludeMainMethod()` removes a `public static void main` only when its parameter reads
   `String[]`, as in `String[] args` or `String args[]`. It keeps `main(String... args)` and
   `main(java.lang.String[] args)`, so the constructs inside them still count.
-- A file the parser cannot read ends the test with an error instead of a failure message. Syntax
-  newer than the language level does that, and so does a local `enum`, which JavaParser 3.28.2
-  cannot parse at any language level. The recursion check differs here, as
-  [Testing for Recursion](./testing-for-recursion.md#notes) explains.
+- A check reads every file ending in `.java` at and below the folder, hidden folders and folders
+  whose names are no Java names included, and it follows symbolic links, even to targets outside
+  the folder. A file reached twice is read once. Every other file is never opened, so resources,
+  images or compiled classes cannot break a check. Neither are the files that the default
+  excludes of Maven and Gradle leave out: files whose names start with `._` or `.#`, and the
+  folders `.git`, `.svn`, `CVS`, `.hg`, `SCCS` and `.bzr`.
+- A file the parser cannot read fails the test with "Source file not checked:", the file and the
+  line and column of the first problem. The message never quotes the file. Syntax newer than the
+  language level does that, and so does a local `enum`, which JavaParser 3.28.2 cannot parse at
+  any language level.
+- Unicode escapes are read the way the Java compiler reads them, so code written after an escaped
+  line break in a comment counts. A file the check cannot read that way fails the test with
+  "Source file not checked:" too. That happens for an escape whose four digits are not ASCII hex
+  digits, and for escaped and written backslashes that the parser pairs differently from the
+  compiler. It happens for bytes that are not text in the encoding of the build as well, and for a
+  name that holds a character the compiler leaves out of names, such as a soft hyphen. An honest
+  solution does not contain them.
