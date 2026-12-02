@@ -951,6 +951,91 @@ public class SecurityPolicyYAMLReaderTest {
 		}
 
 		/**
+		 * Checks that a missing parser text is replaced by the failure's class name
+		 * too.
+		 */
+		@Test
+		void aMissingParserTextFallsBackToTheClassName() {
+			assertEquals(new SecurityPolicyYAMLReader.ParserProblem(1, 1, "JsonParseException"),
+					SecurityPolicyYAMLReader.parserProblemOf(jacksonFailure(null, 1, 1, null)));
+		}
+
+		/**
+		 * Checks that a Jackson line or column of zero or below gives no position, as
+		 * both count from 1.
+		 *
+		 * @param line   the line, counted from 1.
+		 * @param column the column, counted from 1.
+		 */
+		@ParameterizedTest(name = "line {0}, column {1}")
+		@CsvSource({ "0, 5", "-1, 5", "3, 0" })
+		void aJacksonPositionBelowOneGivesNoPosition(int line, int column) {
+			assertNull(SecurityPolicyYAMLReader.parserProblemOf(jacksonFailure("broken", line, column, null)));
+		}
+
+		/**
+		 * Checks that a SnakeYAML mark on its first line and column is still used, as
+		 * SnakeYAML counts from 0.
+		 */
+		@Test
+		void aMarkAtTheVeryStartIsUsed() {
+			MarkedYAMLException scanner = markedFailure(0, 0, null);
+			assertEquals(new SecurityPolicyYAMLReader.ParserProblem(1, 1, scanner.getMessage().strip()),
+					SecurityPolicyYAMLReader.parserProblemOf(jacksonFailure("wrapped", 10, 59, scanner)));
+		}
+
+		/**
+		 * Checks that a SnakeYAML mark with a negative line or column is not trusted,
+		 * so Jackson's location gives the position.
+		 *
+		 * @param line   the mark's line, counted from 0.
+		 * @param column the mark's column, counted from 0.
+		 */
+		@ParameterizedTest(name = "mark line {0}, column {1}")
+		@CsvSource({ "-1, 2", "2, -1" })
+		void aNegativeMarkFallsBackToJacksonsLocation(int line, int column) {
+			MarkedYAMLException scanner = markedFailure(line, column, null);
+			assertEquals(new SecurityPolicyYAMLReader.ParserProblem(12, 21, "wrapped"),
+					SecurityPolicyYAMLReader.parserProblemOf(jacksonFailure("wrapped", 12, 21, scanner)));
+		}
+
+		/**
+		 * Checks that a cause without text, or with blank text, is named by its class
+		 * alone.
+		 *
+		 * @param text the cause's text, or null.
+		 */
+		@ParameterizedTest(name = "text \"{0}\"")
+		@CsvSource(value = { "NULL", "'  '" }, nullValues = "NULL")
+		void aCauseWithoutTextIsNamedByItsClass(String text) {
+			assertEquals("IllegalStateException", SecurityPolicyYAMLReader.causeOf(new IllegalStateException(text)));
+		}
+
+		/**
+		 * Checks that the cause chain of the named cause is walked once although it
+		 * loops back, and that its innermost failure is named.
+		 */
+		@Test
+		void aCyclicChainNamesItsInnermostCause() {
+			IllegalStateException outer = new IllegalStateException("outer");
+			IllegalArgumentException inner = new IllegalArgumentException("inner", outer);
+			outer.initCause(inner);
+			assertEquals("IllegalArgumentException: inner", SecurityPolicyYAMLReader.causeOf(outer));
+		}
+
+		/**
+		 * Checks that an Ares message in the chain is quoted without its prefix, even
+		 * when a failure without text lies underneath it.
+		 */
+		@Test
+		void anAresCauseIsQuotedWithoutItsPrefix() {
+			RuntimeException denied = new RuntimeException(
+					"Ares Security Error (Reason: Student-Code; Stage: Execution): access denied",
+					new IllegalStateException());
+			assertEquals("access denied", SecurityPolicyYAMLReader.causeOf(denied));
+		}
+
+		/**
 		 * Checks that without a trustworthy position the reader keeps its general
 		 * reading failure.
 		 */

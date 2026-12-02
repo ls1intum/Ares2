@@ -2,8 +2,10 @@ package de.tum.cit.ase.ares.api.util;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Map;
 import java.util.stream.LongStream;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -27,5 +29,34 @@ class LruCacheTest {
 
 			assertThat(cache).containsOnlyKeys(expectedKeys);
 		}
+	}
+
+	/** The cache reports the size it was created with. */
+	@Test
+	void reportsItsMaximumSize() {
+		assertThat(new LruCache<String, String>(7).getMaxCacheSize()).isEqualTo(7);
+	}
+
+	/** A cache of size zero keeps nothing. */
+	@Test
+	void keepsNothingWithSizeZero() {
+		var cache = new LruCache<String, String>(0);
+
+		cache.put("key", "value");
+
+		assertThat(cache).isEmpty();
+	}
+
+	/** The synchronised cache keeps the most recently used entries too. */
+	@Test
+	void synchronisedCacheEvictsTheLeastRecentlyUsedEntry() {
+		Map<String, Integer> cache = LruCache.synchronizedCache(2);
+
+		cache.put("a", 1);
+		cache.put("b", 2);
+		assertThat(cache.get("a")).isEqualTo(1);
+		cache.put("c", 3);
+
+		assertThat(cache).containsOnlyKeys("a", "c").containsEntry("a", 1);
 	}
 }

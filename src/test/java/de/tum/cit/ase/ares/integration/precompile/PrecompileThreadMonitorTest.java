@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -23,7 +24,11 @@ import de.tum.cit.ase.ares.testutilities.MessageTemplates;
  * and archive calls working. AspectJ checks where it weaves; instrumentation
  * only after rewriting the calls in the student's package, which the generated
  * agent has to set up on its own.
+ * <p>
+ * Tagged so that the core integration test jobs in maven.yml run it in the part
+ * this tag selects, on another runner than the untagged classes.
  */
+@Tag("core-shard-2")
 class PrecompileThreadMonitorTest {
 
 	/** The package of the generated exercise's student code. */

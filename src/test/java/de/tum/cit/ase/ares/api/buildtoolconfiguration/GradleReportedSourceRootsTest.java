@@ -2,10 +2,13 @@ package de.tum.cit.ase.ares.api.buildtoolconfiguration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -19,6 +22,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import de.tum.cit.ase.ares.api.localization.Messages;
 
@@ -253,5 +258,87 @@ class GradleReportedSourceRootsTest {
 				GradleReportedSourceRoots.parse(brokenEscape, root).detail());
 		assertEquals(Messages.localized("security.gradle.sourceroots.detail.charset", notUtf8),
 				GradleReportedSourceRoots.parse(brokenUtf8, root).detail());
+	}
+
+	/**
+	 * A report without one of its folder lists is malformed and names the list.
+	 */
+	@Test
+	void refusesAReportWithoutAFolderList() {
+		Map<String, String> values = validReport();
+		values.remove("ares.gradle.mainSourceRoots");
+
+		GradleReportedSourceRoots.Report report = GradleReportedSourceRoots.parse(values, root);
+
+		assertEquals(GradleReportedSourceRoots.Outcome.MALFORMED, report.outcome());
+		assertEquals(Messages.localized("security.gradle.sourceroots.detail.missing", "ares.gradle.mainSourceRoots"),
+				report.detail());
+	}
+
+	/**
+	 * A valid report hands out the main folders and both outputs it was read with.
+	 *
+	 * @throws IOException if the main folder cannot be created
+	 */
+	@Test
+	void handsOutTheReportedFoldersAndOutputs() throws IOException {
+		Files.createDirectories(root.resolve("assignment"));
+
+		GradleReportedSourceRoots.Report report = GradleReportedSourceRoots.parse(validReport(), root);
+
+		assertEquals(List.of(root.resolve("assignment")), report.mainSources());
+		assertEquals(root.resolve("build/classes/java/main"), report.mainOutput());
+		assertEquals(root.resolve("build/classes/java/test"), report.testOutput());
+	}
+
+	/**
+	 * Escapes using the first and the last digit and letter of each hexadecimal
+	 * range, in both cases, are decoded, and the last ASCII character is kept as
+	 * written. The reported problem carries the decoded text.
+	 */
+	@Test
+	void decodesEscapesAtTheEdgesOfEachHexRange() {
+		Map<String, String> values = new HashMap<>(
+				Map.of("ares.gradle.sourceRoots.version", "1", "ares.gradle.projectDir", encode(root.toString()),
+						"ares.gradle.sourceRoots.problem", "%30%39%4a%4f%4A%4F\u007f"));
+
+		GradleReportedSourceRoots.Report report = GradleReportedSourceRoots.parse(values, root);
+
+		assertEquals(GradleReportedSourceRoots.Outcome.PROBLEM, report.outcome());
+		assertEquals("09JOJO\u007f", report.detail());
+	}
+
+	/**
+	 * An escape cut short at the end, an escape with a character just outside a
+	 * hexadecimal range, and the first character beyond ASCII are refused as not
+	 * encoded.
+	 *
+	 * @param written the test set value as written
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "%", "%4", "a%4", "%4z", "%2/", "%3:", "%6`", "%6g", "%4@", "%4G", "\u0080" })
+	void refusesAnIncompleteOrOutOfRangeEscape(String written) {
+		Map<String, String> values = validReport();
+		values.put("ares.gradle.testSet", written);
+
+		GradleReportedSourceRoots.Report report = GradleReportedSourceRoots.parse(values, root);
+
+		assertEquals(GradleReportedSourceRoots.Outcome.MALFORMED, report.outcome(), written);
+		assertEquals(Messages.localized("security.gradle.sourceroots.detail.encoding", written), report.detail());
+	}
+
+	/**
+	 * The utility class refuses to be built.
+	 *
+	 * @throws ReflectiveOperationException if the constructor is missing
+	 */
+	@Test
+	void refusesToBeInstantiated() throws ReflectiveOperationException {
+		Constructor<GradleReportedSourceRoots> constructor = GradleReportedSourceRoots.class.getDeclaredConstructor();
+		constructor.setAccessible(true);
+		InvocationTargetException thrown = assertThrows(InvocationTargetException.class, constructor::newInstance);
+		SecurityException cause = assertInstanceOf(SecurityException.class, thrown.getCause());
+		assertEquals(Messages.localized("security.general.utility.initialization", "GradleReportedSourceRoots"),
+				cause.getMessage());
 	}
 }

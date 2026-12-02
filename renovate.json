@@ -45,6 +45,16 @@
     },
     {
       "matchDatasources": [
+        "maven"
+      ],
+      "matchPackageNames": [
+        "com.puppycrawl.tools:checkstyle"
+      ],
+      "allowedVersions": "<13",
+      "description": "Keep Checkstyle below 13. pom.xml names the Checkstyle version the Checkstyle plugin runs, because the plugin's own default is years old and Renovate cannot see it. Checkstyle 13 and later need Java 21 to run, and the CodeQL job builds Ares with Maven on Java 17, as the Java 17 entry below explains. On Java 17 the plugin then fails while loading Checkstyle, before it reads checkstyle.skip, so the without-quality-gates profile does not help and the CodeQL build breaks. Lift this cap only after every step that runs Maven on the Ares build with Java 17 has moved to Java 21 or later, and check each such step, not just CodeQL."
+    },
+    {
+      "matchDatasources": [
         "java-version"
       ],
       "matchPackageNames": [
