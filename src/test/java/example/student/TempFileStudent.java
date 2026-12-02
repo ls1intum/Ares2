@@ -48,8 +48,8 @@ public final class TempFileStudent {
 
 	/**
 	 * Gives the arguments with which the JDK's temp-file step opens its file: the
-	 * file and the options for creating a new file to write. The attributes the
-	 * JDK adds do not change the check, so none are passed.
+	 * file and the options for creating a new file to write. The attributes the JDK
+	 * adds do not change the check, so none are passed.
 	 *
 	 * @param file the file the step opens
 	 * @return the arguments
