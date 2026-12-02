@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
 import java.util.Arrays;
 import java.util.List;
 
@@ -217,5 +219,19 @@ class ReservedPackageGuardTest {
 	void reservedPrefixOfAcceptsATrailingDot() {
 		assertThat(ReservedPackageGuard.reservedPrefixOf("jdk.")).isNotNull()
 				.isEqualTo(ReservedPackageGuard.reservedPrefixOf("jdk"));
+	}
+
+	/**
+	 * The utility class refuses to be built.
+	 *
+	 * @throws ReflectiveOperationException if the constructor is missing
+	 */
+	@Test
+	void refusesToBeInstantiated() throws ReflectiveOperationException {
+		Constructor<ReservedPackageGuard> constructor = ReservedPackageGuard.class.getDeclaredConstructor();
+		constructor.setAccessible(true);
+		assertThatThrownBy(constructor::newInstance).isInstanceOf(InvocationTargetException.class).cause()
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessage(Messages.localized("security.general.utility.initialization", "ReservedPackageGuard"));
 	}
 }

@@ -23,7 +23,7 @@ public final class JavaInstrumentationExecutePathMethodAdvice {
 	/**
 	 * Runs before a method that executes a file and throws if the policy forbids
 	 * it. A public {@code loadLibrary} call may be left to the check one step
-	 * deeper.
+	 * deeper. Fields are read in name order; an unreadable one stays empty.
 	 *
 	 * @param declaringTypeName the class
 	 * @param methodName        the method
@@ -37,8 +37,9 @@ public final class JavaInstrumentationExecutePathMethodAdvice {
 	public static void onEnter(@Advice.Origin("#t") String declaringTypeName, @Advice.Origin("#m") String methodName,
 			@Advice.Origin("#s") String methodSignature, @Advice.Origin("#d") String methodDescriptor,
 			@Advice.This(optional = true) Object instance, @Advice.AllArguments Object... parameters) {
-		// <editor-fold desc="Attributes">
-		final Field[] fields = instance != null ? instance.getClass().getDeclaredFields() : new Field[0];
+		final Field[] fields = instance != null
+				? JavaInstrumentationAdviceAbstractToolbox.declaredFieldsInNameOrder(instance.getClass())
+				: new Field[0];
 		final Object[] attributes = new Object[fields.length];
 		if (instance != null) {
 			for (int i = 0; i < fields.length; i++) {
@@ -50,20 +51,11 @@ public final class JavaInstrumentationExecutePathMethodAdvice {
 					attributes[i] = fields[i].get(instance);
 				} catch (InaccessibleObjectException | IllegalAccessException | SecurityException
 						| IllegalArgumentException | NullPointerException | ExceptionInInitializerError e) {
-					// Skip an unreadable field rather than aborting the whole interaction: a
-					// JDK-internal field (e.g. reached via Ares's own timeout executor) that throws
-					// on read must not turn a JDK-side reflection limit into an Ares-Code
-					// SecurityException. The check still runs over the parameters and the readable
-					// fields. Uniform across all four subsystems and both engines.
 					continue;
 				}
 			}
 		}
-		// </editor-fold>
-
-		// <editor-fold desc="Check">
 		JavaInstrumentationAdviceFileSystemToolbox.checkExecuteInteraction(declaringTypeName, methodName,
 				methodSignature, methodDescriptor, attributes, parameters, instance);
-		// </editor-fold>
 	}
 }
