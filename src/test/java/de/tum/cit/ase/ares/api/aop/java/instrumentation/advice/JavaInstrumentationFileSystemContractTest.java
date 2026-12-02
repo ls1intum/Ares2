@@ -126,19 +126,21 @@ class JavaInstrumentationFileSystemContractTest extends FileSystemContract {
 	@Test
 	void aRandomAccessFileWithoutModeNamesNoAction() {
 		Class<?>[] types = new Class<?>[] { Object[].class };
-		assertThat((String) helper("getRandomAccessFileModeAction", types, (Object) null)).isNull();
-		assertThat((String) helper("getRandomAccessFileModeAction", types, (Object) new Object[] { "f" })).isNull();
-		assertThat((String) helper("getRandomAccessFileModeAction", types, (Object) new Object[] { "f", 1 })).isNull();
+		assertThat((Object) helper("getRandomAccessFileModeActions", types, (Object) null)).isNull();
+		assertThat((Object) helper("getRandomAccessFileModeActions", types, (Object) new Object[] { "f" })).isNull();
+		assertThat((Object) helper("getRandomAccessFileModeActions", types, (Object) new Object[] { "f", 1 })).isNull();
 	}
 
-	/** A check of one argument's role without any argument checks nothing. */
+	/**
+	 * A check of one argument's role without any argument checks nothing, even
+	 * under an empty list.
+	 */
 	@Test
 	void aRoleCheckWithoutArgumentsChecksNothing() {
-		AdviceSettings.set(fileSystemMode(), "pathsAllowedToBeRead", new String[0]);
 		assertThatCode(() -> helper("checkSinglePathRole",
-				new Class<?>[] { String.class, String.class, Object[].class, boolean.class, String.class, String.class,
-						String.class },
-				"read", "pathsAllowedToBeRead", new Object[0], false, "m", null, "s")).doesNotThrowAnyException();
+				new Class<?>[] { String.class, String[].class, Object[].class, boolean.class, String.class,
+						String.class, String.class },
+				"read", new String[0], new Object[0], false, "m", null, "s")).doesNotThrowAnyException();
 	}
 
 	/**
@@ -219,11 +221,11 @@ class JavaInstrumentationFileSystemContractTest extends FileSystemContract {
 		String root = Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath().getRoot().toString();
 		assertThat((Boolean) helper("isDirectlyInside", new Class<?>[] { String.class, String.class }, root, root))
 				.isFalse();
-		Class<?>[] step = new Class<?>[] { String.class, String.class, String.class, String.class };
-		assertThat((Boolean) helper("isJdkTempFileCreation", step, "read", "java.nio.file.Files", "createFile", root))
-				.isFalse();
-		assertThat((Boolean) helper("isJdkTempFileCreation", step, "create", "java.nio.file.Files", "createFile", null))
-				.isFalse();
+		Class<?>[] step = new Class<?>[] { String.class, String.class, String.class, Object.class, String.class };
+		assertThat((Boolean) helper("isJdkTempFileCreation", step, "read", "java.nio.file.Files", "createFile", null,
+				root)).isFalse();
+		assertThat((Boolean) helper("isJdkTempFileCreation", step, "create", "java.nio.file.Files", "createFile", null,
+				null)).isFalse();
 		assertThat((Boolean) helper("isEntropySourceRead", new Class<?>[] { String.class, String.class }, "read", null))
 				.isFalse();
 		Runnable restoreFrozen = AdviceSettings.remember("frozenDefaultTempDirectory");
