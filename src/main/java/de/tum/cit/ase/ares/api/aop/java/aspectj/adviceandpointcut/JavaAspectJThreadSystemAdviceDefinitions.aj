@@ -145,7 +145,7 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	 * are passed over; a student-package frame refuses.
 	 *
 	 * @param restrictedPackage the student package prefix
-	 * @return whether the timeout worker made it
+	 * @return whether it creates the timeout worker
 	 */
 	private static boolean isThreadCreationFromAresTimeout(@Nullable String restrictedPackage) {
 		return java.lang.StackWalker.getInstance().walk(frames -> {
