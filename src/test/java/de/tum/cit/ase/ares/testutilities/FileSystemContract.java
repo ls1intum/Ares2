@@ -512,6 +512,23 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * The receiver's fields are checked in the order of their names, not in the
+	 * order the JVM happens to list them, so the first refused file is the first by
+	 * name.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void receiverFieldsAreCheckedInNameOrder(@TempDir Path directory) throws IOException {
+		Path zulu = Files.writeString(directory.resolve("zulu.txt"), "zulu");
+		Path alpha = Files.writeString(directory.resolve("alpha.txt"), "alpha");
+		grant(directory.resolve("elsewhere"), "read");
+		Call call = method(NameOrderFixture.class, "run", new Class<?>[0], new NameOrderFixture(zulu, alpha));
+		assertThat(refusal("read", call).getMessage()).contains(alpha.toString()).doesNotContain(zulu.toString());
+	}
+
+	/**
 	 * A listed file that does not exist yet may be created; its neighbour may not.
 	 *
 	 * @param directory the test folder

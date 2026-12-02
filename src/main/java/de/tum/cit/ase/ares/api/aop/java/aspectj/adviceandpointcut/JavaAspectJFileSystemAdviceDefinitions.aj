@@ -41,23 +41,18 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	// <editor-fold desc="Constants">
 
 	/**
-	 * Resolves the index of a named field within the given class.
-	 * <p>
-	 * Description: Returns the positional index of the first field whose name
-	 * matches {@code fieldName}. Used to avoid hard-coding field indices that can
-	 * shift across JDK versions (e.g. JDK 21 added a LOGGER field to
-	 * {@link ProcessBuilder}).
+	 * Gives the place of a named field among the declared fields sorted by name,
+	 * the order the advice reads them in. Looking the place up by name avoids
+	 * fixed numbers that shift across JDK versions. A missing field is refused
+	 * rather than read as place 0, which would check the wrong field.
 	 */
 	private static int findFieldIndex(Class<?> clazz, String fieldName) {
-		java.lang.reflect.Field[] fields = clazz.getDeclaredFields();
+		java.lang.reflect.Field[] fields = declaredFieldsInNameOrder(clazz);
 		for (int i = 0; i < fields.length; i++) {
 			if (fieldName.equals(fields[i].getName())) {
 				return i;
 			}
 		}
-		// Fail closed (mirrors the instrumentation backend): a not-found field must not
-		// silently default to index 0, which would make the attribute ignore-filter keep
-		// the wrong field and skip the command/path that actually needs checking.
 		throw new SecurityException(localize("security.instrumentation.field.not.found", fieldName, clazz.getName()));
 	}
 
@@ -1671,7 +1666,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if (instance != null) {
 			try {
 				@Nonnull
-				java.lang.reflect.Field[] fields = instance.getClass().getDeclaredFields();
+				java.lang.reflect.Field[] fields = declaredFieldsInNameOrder(instance.getClass());
 				attributes = new Object[fields.length];
 				for (int i = 0; i < fields.length; i++) {
 					if (java.lang.reflect.Modifier.isStatic(fields[i].getModifiers())) {

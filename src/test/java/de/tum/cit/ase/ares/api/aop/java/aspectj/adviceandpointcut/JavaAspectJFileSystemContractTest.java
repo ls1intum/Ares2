@@ -17,6 +17,7 @@ import org.junit.jupiter.api.io.TempDir;
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.testutilities.AdviceSettings;
 import de.tum.cit.ase.ares.testutilities.FileSystemContract;
+import de.tum.cit.ase.ares.testutilities.NameOrderFixture;
 
 import example.student.BaselineAdviceProbe;
 import example.student.BaselineAdviceProbe.Call;
@@ -32,6 +33,14 @@ class JavaAspectJFileSystemContractTest extends FileSystemContract {
 	@Override
 	protected AOPMode fileSystemMode() {
 		return AOPMode.ASPECTJ;
+	}
+
+	/**
+	 * This backend's field lookup counts among the declared fields sorted by name.
+	 */
+	@Test
+	void aFieldIsFoundAtItsPlace() {
+		NameOrderFixture.assertLookupCountsInNameOrder(JavaAspectJFileSystemAdviceDefinitions.class);
 	}
 
 	/**

@@ -3,7 +3,9 @@ package de.tum.cit.ase.ares.testutilities;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -174,6 +176,18 @@ public abstract class AdviceBaseContract {
 	 */
 	private void forgetStack() {
 		call("checkIfCallstackCriteriaIsViolated", CRITERIA, NOBODY, new String[0], "java.lang.Thread", "start");
+	}
+
+	/**
+	 * A class's declared fields are listed sorted by name, its static field among
+	 * them.
+	 */
+	@Test
+	void declaredFieldsAreListedInNameOrder() {
+		Field[] fields = call("declaredFieldsInNameOrder", new Class<?>[] { Class.class }, NameOrderFixture.class);
+		assertThat(fields).extracting(Field::getName).containsExactly("MIKE", "alpha", "zulu")
+				.containsExactlyInAnyOrderElementsOf(
+						Arrays.stream(NameOrderFixture.class.getDeclaredFields()).map(Field::getName).toList());
 	}
 
 	/** A positive quota is lowered by one into a new array. */
