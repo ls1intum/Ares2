@@ -62,7 +62,7 @@ lists every part and the rules for writing a new message.
 | `Ares refuses to run tests while JUnit parallel execution is enabled` on every test | `junit.jupiter.execution.parallel.enabled=true` is set in `junit-platform.properties`, the build file or a system property. Ares keeps one policy for the whole JVM, so a test that ends in parallel could lift it while another test still runs student code | Remove the setting or set it to `false`. Setting the execution mode to `same_thread` is not enough, because Ares refuses whenever this setting reads `true` |
 | `logback.xml occurs multiple times on the classpath` | The agent JAR and the ordinary Ares JAR each carry one | A warning only; enforcement is unaffected |
 | `[Xlint:adviceDidNotMatch]` warnings during compilation | An `_ASPECTJ` build reports each Ares advice that found no matching join point in the woven code | Expected and non-fatal when the exercise performs none of those operations. Their presence shows the weaver processed the Ares aspects, so do not suppress the category |
-| The reserved-package check never runs under `gradlew test` | A boundary version 1 snippet hooked `check` alone | Migrate to boundary version 2, which gates every `Test` task too (the Gradle step above) |
+| The reserved-package check never runs under `gradlew test` | A boundary version 1 snippet hooked `check` alone | Migrate to boundary version 3, which gates every `Test` task too (the Gradle step above) |
 | A Gradle file-system watcher (FSEvents) warning at build start | Gradle's native file watching could not start in this environment | A warning only; it does not affect compilation or tests. Pass `--no-watch-fs` to silence it |
 | Policy seems to have no effect | Wrong `withinPath` | Gradle: `classes/java/main/<package/path>`, Maven: `classes/<package/path>` |
 | `Ares found no compiled classes in <folder>` | The `withinPath` or the supervised package names a folder without compiled classes, while the project has compiled classes elsewhere. Ares refuses rather than pass every static check unchecked | Gradle: `classes/java/main/<package/path>`, Maven: `classes/<package/path>` |
@@ -85,7 +85,7 @@ lists every part and the rules for writing a new message.
 | `InaccessibleObjectException` at runtime | An incomplete list of module-access flags | Use the complete list from the step named in section 4.1 of this guide or the step named in section 4.2 of this guide |
 | Coverage reports nothing after the migration | A plain `<argLine>` overwrote the property JaCoCo sets | Prefix Surefire's `<argLine>` with `@{argLine}` and declare an empty `<argLine>` property |
 | `[Xlint:adviceDidNotMatch]` warnings during compilation | An `_ASPECTJ` build reports each Ares advice that found no matching join point in the woven code | Expected and non-fatal when the exercise performs none of those operations. Their presence shows the weaver processed the Ares aspects, so do not suppress the category |
-| The reserved-package check never runs under `gradlew test` | The snippet hooks `check` alone | Use boundary version 2, which gates every `Test` task too (the step named in section 8.1 of this guide) |
+| The reserved-package check never runs under `gradlew test` | The snippet hooks `check` alone | Use boundary version 3, which gates every `Test` task too (the step named in section 8.1 of this guide) |
 | `Ambiguous project: both Maven and Gradle descriptors are active` | The project has both a `pom.xml` and a `build.gradle`, and no policy names the build tool | Remove the descriptor you do not use, or supply a policy that names the configuration explicitly |
 
 ## The build succeeds but nothing is enforced
@@ -120,6 +120,33 @@ Version gate, unknown fields, and values the enforcement layers cannot honour.
 
 Policy resource limits are generated but not dispatched in Postcompile. `@StrictTimeout` is the
 mechanism that applies there.
+
+## The run stops because the submission contains a settings file
+
+A file in `src/main/resources` can make JUnit, ArchUnit, Logback or Mockito create a class the
+student wrote before Ares supervises anything. Ares therefore refuses a compiled submission that
+holds a file below `META-INF/services` or `mockito-extensions`, or a root `archunit.properties`,
+`archunit_ignore_patterns.txt`, `junit-platform.properties`, Logback file or `jacoco-agent.properties`,
+and a `module-info.class`, whose `provides` lines can do the same. The message names the file. An
+exercise that needs such a file keeps it in `src/test/resources`, which belongs to the
+instructor. The build boundary rejects the same files before the tests start.
+
+Ares runs this check when JUnit opens the test run. That is too late for a JUnit listener named in
+a service file, which JUnit creates even earlier, and for an annotation processor, which the
+compiler runs. Only version 3 of the build boundary stops these: under Maven it rejects the files
+before the compiler starts, and under both build tools before the first test.
+
+The build boundary reports differently under each tool. Under Gradle the build stops with
+`Ares reserved-package validation 3 rejected student output: [...]`, which lists the files. The Maven
+build stops with `Ares reserved-package validation 3 rejected student output.`, which names no file.
+Look in `target/classes` for the names listed above, in any letter case, and for a
+`module-info.class` in any folder. The boundary further refuses any file in the folder of a package
+Ares reserves for itself. When an older boundary lets the build pass, Ares refuses the run at its
+start with a message that names the file and its folder. That check looks only in the default
+output folders `target/classes`, `build/classes/java/main` and `build/resources/main`, below the
+folder the tests run in, and not in an output folder the build was told to use instead. It refuses
+the run as well when one of these folders exists but Ares cannot read it, with a message that names
+the folder.
 
 ## Notes
 
