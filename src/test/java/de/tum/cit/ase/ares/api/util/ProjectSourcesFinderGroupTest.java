@@ -148,7 +148,72 @@ class ProjectSourcesFinderGroupTest {
 				Arguments.of("myproject.group = 'de.tum.cit.aet'", null), Arguments.of("group = \"${base}.aet\"", null),
 				Arguments.of("group = 'de.tum' + '.cit.aet'", null),
 				Arguments.of("group = 'de.tum.cit.aet'\ngroup = computeGroup()", null),
-				Arguments.of("group = 'de.tum.cit.aet'\nprintln group", null), Arguments.of("group = ''", null));
+				Arguments.of("group = 'de.tum.cit.aet'\nprintln group", null), Arguments.of("group = ''", null),
+				Arguments.of("x group = 'de.tum.cit.aet'", null), Arguments.of(" group = 'de.tum.cit.aet'", group),
+				Arguments.of("(\ngroup = 'de.tum.cit.aet'", null), Arguments.of("do\ngroup = 'de.tum.cit.aet'", null),
+				Arguments.of("println version\ngroup = 'de.tum.cit.aet'", group),
+				Arguments.of("// ${ignored}\ngroup = 'de.tum.cit.aet'", group),
+				Arguments.of("${x}\ngroup = 'de.tum.cit.aet'", group),
+				Arguments.of("}\ngroup = 'de.tum.cit.aet'", group), Arguments.of("{ {\ngroup = 'de.tum.cit.aet'", null),
+				Arguments.of("subprojects {\n  version = '1'\n  group = 'de.tum.cit.aet'; }", null),
+				Arguments.of("group = '\\de.tum'", null), Arguments.of("group = computeGroup()", null),
+				Arguments.of("group = 'de.tum.cit.aet\nversion = '1'", null));
+	}
+
+	/**
+	 * The end of a descriptor without a line break ends a statement like one.
+	 *
+	 * @param descriptor the build.gradle content, written exactly
+	 * @param expected   the group read, or null
+	 */
+	@ParameterizedTest
+	@MethodSource("descriptorsEndingWithoutALineBreak")
+	void readsTheGroupUpToTheEndOfTheDescriptor(String descriptor, String expected) throws IOException {
+		Files.writeString(projectRoot.resolve("build.gradle"), descriptor);
+		Files.writeString(projectRoot.resolve("gradle.properties"), "group=from.properties\n");
+
+		assertEquals(Optional.ofNullable(expected), ProjectSourcesFinder.declaredGroup(projectRoot, BuildMode.GRADLE));
+	}
+
+	/**
+	 * Descriptors whose last character ends the group setting, and the group each
+	 * declares.
+	 *
+	 * @return the cases
+	 */
+	static Stream<Arguments> descriptorsEndingWithoutALineBreak() {
+		String group = "de.tum.cit.aet";
+		return Stream.of(Arguments.of("group", null), Arguments.of("group =", null),
+				Arguments.of("group = 'de.tum.cit.aet'", group), Arguments.of("group = 'de.tum.cit.aet'  ", group),
+				Arguments.of("group = 'de.tum.cit.aet'\nversion", group),
+				Arguments.of("project.group = 'de.tum.cit.aet'\nproject", null), Arguments.of("group = 'abc", null));
+	}
+
+	/**
+	 * A descriptor that cannot be read as text declares a group that cannot be
+	 * known, which still keeps gradle.properties from answering.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void readsNoGroupFromADescriptorThatIsNotText() throws IOException {
+		Files.write(projectRoot.resolve("build.gradle"), new byte[] { (byte) 0xC3, (byte) 0x28 });
+		Files.writeString(projectRoot.resolve("gradle.properties"), "group=from.properties\n");
+
+		assertEquals(Optional.empty(), ProjectSourcesFinder.declaredGroup(projectRoot, BuildMode.GRADLE));
+	}
+
+	/**
+	 * A gradle.properties file that cannot be parsed declares no group.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void readsNoGroupFromBrokenGradleProperties() throws IOException {
+		Files.writeString(projectRoot.resolve("build.gradle"), "plugins { id 'java' }\n");
+		Files.writeString(projectRoot.resolve("gradle.properties"), "group=\\uZZZZ\n");
+
+		assertEquals(Optional.empty(), ProjectSourcesFinder.declaredGroup(projectRoot, BuildMode.GRADLE));
 	}
 
 	/**

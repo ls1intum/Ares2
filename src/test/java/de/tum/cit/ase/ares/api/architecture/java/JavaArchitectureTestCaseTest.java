@@ -355,4 +355,55 @@ public class JavaArchitectureTestCaseTest {
 
 		assertEquals(expectedFileSystemMessage(caller, "x.Y.z()", expectedParent), thrown);
 	}
+
+	/**
+	 * In an import report, a line naming fewer than two things is skipped, and a
+	 * stray closing bracket between the names does not hide the second name.
+	 */
+	@Test
+	void testParseErrorMessage_withImportNoise_readsTheNamesAroundIt() {
+		String message = "Architecture Violation [Priority: MEDIUM] - Rule 'Imports forbidden packages' was violated (2 times):\n"
+				+ "Only <com.example.Lonely> is named here\n"
+				+ "Class <com.example.Test> > depends on <java.io.File> in (Test.java:0)";
+		SecurityException thrown = assertThrows(SecurityException.class,
+				() -> JavaArchitectureTestCase.parseErrorMessage(new AssertionError(message)));
+		assertEquals(Messages.localized("security.archunit.package.import.violation", "com.example.Test", "java.io"),
+				thrown.getMessage());
+	}
+
+	/**
+	 * A WALA test cannot be written for a blank supervised scope, since the written
+	 * test would analyse nothing.
+	 */
+	@Test
+	void testWriteArchitectureTestCase_wala_refusesABlankScope() {
+		JavaClasses mockJavaClasses = Mockito.mock(JavaClasses.class);
+		Mockito.when(mockJavaClasses.iterator()).thenReturn(Collections.emptyIterator());
+		JavaArchitectureTestCase instance = JavaArchitectureTestCase.builder()
+				.javaArchitectureTestCaseSupported(JavaArchitectureTestCaseSupported.PACKAGE_IMPORT)
+				.allowedPackages(Collections.emptySet()).javaClasses(mockJavaClasses)
+				.callGraph(Mockito.mock(com.ibm.wala.ipa.callgraph.CallGraph.class)).supervisedPackage(" ")
+				.supervisedScopeWasDerived(false).build();
+
+		SecurityException thrown = assertThrows(SecurityException.class,
+				() -> instance.writeArchitectureTestCase("WALA", ""));
+		assertEquals(Messages.localized("security.architecture.scope.missing"), thrown.getMessage());
+	}
+
+	/**
+	 * A dependency on an array type names the package of the array's element type,
+	 * not the JVM's array notation.
+	 */
+	@Test
+	void namesThePackageOfAnArrayElementType() {
+		String rule = Messages.localized("security.architecture.package.import");
+		String message = "Architecture Violation [Priority: MEDIUM] - Rule '" + rule + "' was violated (1 times):\n"
+				+ "Method <a.B.m([Ljava.io.File;)> has parameter of type <[Ljava.io.File;> in (B.java:0)";
+
+		SecurityException thrown = assertThrows(SecurityException.class,
+				() -> JavaArchitectureTestCase.parseErrorMessage(new AssertionError(message)));
+
+		assertEquals(Messages.localized("security.archunit.package.import.violation", "a.B", "java.io"),
+				thrown.getMessage());
+	}
 }

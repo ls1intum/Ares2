@@ -180,4 +180,24 @@ class JavaArchitectureTestCaseExecutionTest {
 
 		assertSame(graph, testCase.getCallGraph());
 	}
+
+	/**
+	 * A permission for Ares's api itself is also written for the copy below the
+	 * scope, and a permission outside it is written once.
+	 */
+	@Test
+	void writesTheCopiedCounterpartOfTheAresApiItself() {
+		JavaClasses clean = new ClassFileImporter().importClasses(CleanFixture.class);
+		JavaArchitectureTestCase testCase = JavaArchitectureTestCase.builder()
+				.javaArchitectureTestCaseSupported(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION)
+				.allowedPackages(Set.of(new PackagePermission("de.tum.cit.ase.ares.api"),
+						new PackagePermission("org.example.ares.apix")))
+				.javaClasses(clean).supervisedPackage("student.pkg").build();
+
+		String written = testCase.allowedPackagesAsCopiedCode();
+
+		assertTrue(written.contains("\"de.tum.cit.ase.ares.api\""), written);
+		assertTrue(written.contains("\"student.pkg.ares.api\""), written);
+		assertEquals(1, written.split("org\\.example\\.ares\\.apix", -1).length - 1, written);
+	}
 }

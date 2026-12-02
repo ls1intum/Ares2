@@ -440,7 +440,7 @@ Link creation APIs and conditional creates (e.g., `FileChannel.open` with create
 
 **Creates files**
 
-> **Note:** `FileChannel.open` and `AsynchronousFileChannel.open` do NOT have dedicated CREATE pointcuts in either AspectJ or Byte Buddy. These methods are monitored via READ pointcuts, and the actual operation type (read/write/create) is determined dynamically by analysing the `OpenOption` parameters via `deriveActionChecks()`. When called with `CREATE` or `CREATE_NEW` options, they are classified as create operations at runtime.
+> **Note:** `FileChannel.open` and `AsynchronousFileChannel.open` do NOT have dedicated CREATE pointcuts in either AspectJ or Byte Buddy. These methods are monitored via READ pointcuts, and the actual operation type (read/write/create) is determined dynamically by analysing the `OpenOption` parameters via `deriveActionChecks()`. When called with `CREATE` or `CREATE_NEW` options, they are classified as create operations at runtime; when the channel opens for reading, Ares checks the read as well.
 
 > **Note:** The two backends differ for buffered wrappers: AspectJ has `BufferedOutputStream.<new>` in its `fileCreateMethods` pointcut, whereas Byte Buddy monitors it only via the OVERWRITE map. `BufferedWriter.<new>` has no dedicated CREATE pointcut in either backend; it is intercepted through the `Writer.<new>` OVERWRITE pointcut (`BufferedWriter` extends `Writer`).
 
@@ -1137,7 +1137,7 @@ This uses the default action "read" from `JavaInstrumentationReadPathMethodAdvic
 **Why Can CREATE Paths Be Non-Existent?**
 When creating a new file, the file does not exist yet. The security check must validate the path before the file is created.
 
-**Multiple Permissions:** If multiple modes are specified, all corresponding permissions are checked **after** the semantic prioritisation rules above have been applied (e.g., `DELETE_ON_CLOSE` collapses everything to "delete", and create+overwrite is merged into a single "overwrite" check).
+**Multiple Permissions:** If multiple modes are specified, all corresponding permissions are checked **after** the semantic prioritisation rules above have been applied (e.g., `DELETE_ON_CLOSE` replaces the other options with "delete", and create+overwrite is merged into a single "overwrite" check).
 
 **Default:** If no `StandardOpenOption` found, uses the `action` parameter passed to `checkFileSystemInteraction()` based on which method was intercepted (e.g., `FileInputStream` → `"read"`).
 

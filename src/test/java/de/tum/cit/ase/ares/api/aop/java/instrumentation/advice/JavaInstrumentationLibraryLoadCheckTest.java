@@ -23,6 +23,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
+import de.tum.cit.ase.ares.testutilities.AdviceSettings;
 
 import example.student.InstrumentationSecurityProbe;
 
@@ -154,11 +155,11 @@ class JavaInstrumentationLibraryLoadCheckTest {
 	 * @param libraryName a name that is not plain
 	 */
 	@ParameterizedTest
-	@ValueSource(strings = { "ares\\net", "../net", "a/net", "net.x", "", "net\0" })
+	@ValueSource(strings = { "ares\\net", "../net", "a/net", "net.x", "", "net\0", "/net", "\\net", ".net", "\0net" })
 	void onlyAPlainNameIsAPlainLibraryName(String libraryName) {
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.isPlainLibraryName(libraryName)).isFalse();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.isPlainLibraryName(null)).isFalse();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.isPlainLibraryName("net")).isTrue();
+		assertThat(Helpers.isPlainLibraryName(libraryName)).isFalse();
+		assertThat(Helpers.isPlainLibraryName(null)).isFalse();
+		assertThat(Helpers.isPlainLibraryName("net")).isTrue();
 	}
 
 	/**
@@ -178,9 +179,8 @@ class JavaInstrumentationLibraryLoadCheckTest {
 				Files.createDirectories(mapped.getParent());
 				Files.writeString(mapped, "library");
 				assertThat(mapped).as("%s in %s", libraryName, folder).isRegularFile();
-				assertThat(JavaInstrumentationAdviceFileSystemToolbox.isJdkOwnLibraryLoad("java.lang.Runtime",
-						"loadLibrary0", LOAD_LIBRARY0, Object.class, libraryName, directory))
-								.as("%s in %s", libraryName, folder).isFalse();
+				assertThat(Helpers.isJdkOwnLibraryLoad("java.lang.Runtime", "loadLibrary0", LOAD_LIBRARY0, Object.class,
+						libraryName, directory)).as("%s in %s", libraryName, folder).isFalse();
 			}
 		}
 	}
@@ -206,11 +206,10 @@ class JavaInstrumentationLibraryLoadCheckTest {
 			Files.writeString(outside, "library");
 			assertThat(outside.getParent()).as(libraryName).isNotEqualTo(bin);
 			assertThat(raw).as(libraryName).isRegularFile();
-			assertThat(JavaInstrumentationAdviceFileSystemToolbox.isBootLibraryFile(bin, libraryName)).as(libraryName)
-					.isFalse();
+			assertThat(Helpers.isBootLibraryFile(bin, libraryName)).as(libraryName).isFalse();
 		}
 		Files.writeString(bin.resolve(System.mapLibraryName("net")), "library");
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.isBootLibraryFile(bin, "net")).isTrue();
+		assertThat(Helpers.isBootLibraryFile(bin, "net")).isTrue();
 	}
 
 	/**
@@ -252,14 +251,14 @@ class JavaInstrumentationLibraryLoadCheckTest {
 	@Test
 	void onlyTheExactMethodCanBeExempt() {
 		Path directory = capturedBootLibraryDirectory();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.isJdkOwnLibraryLoad("java.lang.Runtime", "loadLibrary0",
-				LOAD_LIBRARY0, Object.class, "net", directory)).isTrue();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.isJdkOwnLibraryLoad("java.lang.Runtime", "loadLibrary0",
+		assertThat(Helpers.isJdkOwnLibraryLoad("java.lang.Runtime", "loadLibrary0", LOAD_LIBRARY0, Object.class, "net",
+				directory)).isTrue();
+		assertThat(Helpers.isJdkOwnLibraryLoad("java.lang.Runtime", "loadLibrary0",
 				"(java.lang.Class,java.lang.String)", Object.class, "net", directory)).isFalse();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.isJdkOwnLibraryLoad("java.lang.System", "loadLibrary",
-				"(Ljava/lang/String;)V", Object.class, "net", directory)).isFalse();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.isJdkOwnLibraryLoad("java.lang.Runtime", "load0",
-				LOAD_LIBRARY0, Object.class, "net", directory)).isFalse();
+		assertThat(Helpers.isJdkOwnLibraryLoad("java.lang.System", "loadLibrary", "(Ljava/lang/String;)V", Object.class,
+				"net", directory)).isFalse();
+		assertThat(Helpers.isJdkOwnLibraryLoad("java.lang.Runtime", "load0", LOAD_LIBRARY0, Object.class, "net",
+				directory)).isFalse();
 	}
 
 	/**
@@ -270,11 +269,10 @@ class JavaInstrumentationLibraryLoadCheckTest {
 	void onlyBootAndPlatformClassesAreJdkCallers() throws ClassNotFoundException {
 		Class<?> platformClass = Class.forName("java.sql.Connection", false, ClassLoader.getPlatformClassLoader());
 		assertThat(platformClass.getClassLoader()).isSameAs(ClassLoader.getPlatformClassLoader());
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.isJdkCaller(platformClass)).isTrue();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.isJdkCaller(Object.class)).isTrue();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.isJdkCaller(InstrumentationSecurityProbe.class))
-				.isFalse();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.isJdkCaller(null)).isFalse();
+		assertThat(Helpers.isJdkCaller(platformClass)).isTrue();
+		assertThat(Helpers.isJdkCaller(Object.class)).isTrue();
+		assertThat(Helpers.isJdkCaller(InstrumentationSecurityProbe.class)).isFalse();
+		assertThat(Helpers.isJdkCaller(null)).isFalse();
 	}
 
 	/**
@@ -284,14 +282,12 @@ class JavaInstrumentationLibraryLoadCheckTest {
 	@Test
 	void deferringNeedsAnAuditedReleaseAndTheRecord() {
 		for (int release : new int[] { 17, 21, 25 }) {
-			assertThat(JavaInstrumentationAdviceFileSystemToolbox.shouldDeferToLoadLibrary0(release, true))
-					.as("release %d", release).isTrue();
-			assertThat(JavaInstrumentationAdviceFileSystemToolbox.shouldDeferToLoadLibrary0(release, false))
-					.as("release %d without the record", release).isFalse();
+			assertThat(Helpers.shouldDeferToLoadLibrary0(release, true)).as("release %d", release).isTrue();
+			assertThat(Helpers.shouldDeferToLoadLibrary0(release, false)).as("release %d without the record", release)
+					.isFalse();
 		}
 		for (int release : new int[] { 16, 18, 19, 20, 22, 23, 24, 26 }) {
-			assertThat(JavaInstrumentationAdviceFileSystemToolbox.shouldDeferToLoadLibrary0(release, true))
-					.as("release %d", release).isFalse();
+			assertThat(Helpers.shouldDeferToLoadLibrary0(release, true)).as("release %d", release).isFalse();
 		}
 	}
 
@@ -301,16 +297,11 @@ class JavaInstrumentationLibraryLoadCheckTest {
 	 */
 	@Test
 	void onlyThePublicLoadLibraryMethodsMayDefer() {
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.isPublicLoadLibrary("java.lang.System", "loadLibrary",
-				"(Ljava/lang/String;)V")).isTrue();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.isPublicLoadLibrary("java.lang.Runtime", "loadLibrary",
-				"(Ljava/lang/String;)V")).isTrue();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.isPublicLoadLibrary("java.lang.System", "load",
-				"(Ljava/lang/String;)V")).isFalse();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.isPublicLoadLibrary("java.lang.Runtime", "loadLibrary",
-				"(java.lang.String)")).isFalse();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.isPublicLoadLibrary("java.awt.Desktop", "loadLibrary",
-				"(Ljava/lang/String;)V")).isFalse();
+		assertThat(Helpers.isPublicLoadLibrary("java.lang.System", "loadLibrary", "(Ljava/lang/String;)V")).isTrue();
+		assertThat(Helpers.isPublicLoadLibrary("java.lang.Runtime", "loadLibrary", "(Ljava/lang/String;)V")).isTrue();
+		assertThat(Helpers.isPublicLoadLibrary("java.lang.System", "load", "(Ljava/lang/String;)V")).isFalse();
+		assertThat(Helpers.isPublicLoadLibrary("java.lang.Runtime", "loadLibrary", "(java.lang.String)")).isFalse();
+		assertThat(Helpers.isPublicLoadLibrary("java.awt.Desktop", "loadLibrary", "(Ljava/lang/String;)V")).isFalse();
 	}
 
 	/**
@@ -337,24 +328,19 @@ class JavaInstrumentationLibraryLoadCheckTest {
 	@Test
 	void anUnacceptedBootLibraryPathGivesNoFolder(@TempDir Path home) {
 		String lib = home.resolve("lib").toString();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.trustedBootLibraryDirectory(home.toString(), null,
+		assertThat(Helpers.trustedBootLibraryDirectory(home.toString(), null, File.pathSeparator)).isNull();
+		assertThat(Helpers.trustedBootLibraryDirectory(home.toString(), "", File.pathSeparator)).isNull();
+		assertThat(Helpers.trustedBootLibraryDirectory(home.toString(), lib + File.pathSeparator + lib,
 				File.pathSeparator)).isNull();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.trustedBootLibraryDirectory(home.toString(), "",
-				File.pathSeparator)).isNull();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.trustedBootLibraryDirectory(home.toString(),
-				lib + File.pathSeparator + lib, File.pathSeparator)).isNull();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.trustedBootLibraryDirectory(home.toString(), "lib",
-				File.pathSeparator)).isNull();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.trustedBootLibraryDirectory(home.toString(),
+		assertThat(Helpers.trustedBootLibraryDirectory(home.toString(), "lib", File.pathSeparator)).isNull();
+		assertThat(Helpers.trustedBootLibraryDirectory(home.toString(),
 				home.getParent().resolve("elsewhere").toString(), File.pathSeparator)).isNull();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.trustedBootLibraryDirectory(home.toString(),
+		assertThat(Helpers.trustedBootLibraryDirectory(home.toString(),
 				home.resolve("lib").resolve("..").resolve("..").resolve("elsewhere").toString(), File.pathSeparator))
 						.isNull();
-		assertThat(
-				JavaInstrumentationAdviceFileSystemToolbox.trustedBootLibraryDirectory(null, lib, File.pathSeparator))
-						.isNull();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.trustedBootLibraryDirectory(home.toString(), lib,
-				File.pathSeparator)).isEqualTo(home.resolve("lib"));
+		assertThat(Helpers.trustedBootLibraryDirectory(null, lib, File.pathSeparator)).isNull();
+		assertThat(Helpers.trustedBootLibraryDirectory(home.toString(), lib, File.pathSeparator))
+				.isEqualTo(home.resolve("lib"));
 	}
 
 	/**
@@ -369,13 +355,12 @@ class JavaInstrumentationLibraryLoadCheckTest {
 	void theWindowsLayoutUsesTheBinFolder(@TempDir Path home) throws IOException {
 		Path bin = Files.createDirectories(home.resolve("bin"));
 		Files.writeString(bin.resolve(System.mapLibraryName("net")), "library");
-		Path directory = JavaInstrumentationAdviceFileSystemToolbox.trustedBootLibraryDirectory(home.toString(),
-				bin.toString(), ";");
+		Path directory = Helpers.trustedBootLibraryDirectory(home.toString(), bin.toString(), ";");
 		assertThat(directory).isEqualTo(bin);
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.isJdkOwnLibraryLoad("java.lang.Runtime", "loadLibrary0",
-				LOAD_LIBRARY0, Object.class, "net", directory)).isTrue();
-		assertThat(JavaInstrumentationAdviceFileSystemToolbox.isJdkOwnLibraryLoad("java.lang.Runtime", "loadLibrary0",
-				LOAD_LIBRARY0, Object.class, "zip", directory)).isFalse();
+		assertThat(Helpers.isJdkOwnLibraryLoad("java.lang.Runtime", "loadLibrary0", LOAD_LIBRARY0, Object.class, "net",
+				directory)).isTrue();
+		assertThat(Helpers.isJdkOwnLibraryLoad("java.lang.Runtime", "loadLibrary0", LOAD_LIBRARY0, Object.class, "zip",
+				directory)).isFalse();
 	}
 
 	/**
@@ -384,9 +369,8 @@ class JavaInstrumentationLibraryLoadCheckTest {
 	 */
 	@Test
 	void theRunningJdkLibraryFolderIsAccepted() {
-		assertThat(capturedBootLibraryDirectory()).isNotNull().isEqualTo(
-				JavaInstrumentationAdviceFileSystemToolbox.trustedBootLibraryDirectory(System.getProperty("java.home"),
-						System.getProperty(BOOT_LIBRARY_PATH), File.pathSeparator));
+		assertThat(capturedBootLibraryDirectory()).isNotNull().isEqualTo(Helpers.trustedBootLibraryDirectory(
+				System.getProperty("java.home"), System.getProperty(BOOT_LIBRARY_PATH), File.pathSeparator));
 	}
 
 	/**
@@ -627,5 +611,138 @@ class JavaInstrumentationLibraryLoadCheckTest {
 		protected String findLibrary(String libname) {
 			return Path.of(System.getProperty("java.io.tmpdir"), System.mapLibraryName(libname)).toString();
 		}
+	}
+
+	/**
+	 * Calls the toolbox's library helpers by reflection, so the calls also reach a
+	 * toolbox the JVM's own class loader holds, which lets no direct call from this
+	 * package in.
+	 */
+	private static final class Helpers {
+
+		/** The toolbox holding the helpers. */
+		private static final Class<?> TOOLBOX = JavaInstrumentationAdviceFileSystemToolbox.class;
+
+		/** Prevents creating instances of this helper. */
+		private Helpers() {
+		}
+
+		/**
+		 * Asks whether a library name is plain.
+		 *
+		 * @param libraryName the name
+		 * @return the toolbox's answer
+		 */
+		static boolean isPlainLibraryName(String libraryName) {
+			return AdviceSettings.<Boolean>call(TOOLBOX, "isPlainLibraryName", new Class<?>[] { String.class },
+					libraryName);
+		}
+
+		/**
+		 * Asks whether a call is the JDK loading its own library.
+		 *
+		 * @param type       the class declaring the method
+		 * @param method     the method
+		 * @param descriptor the method descriptor
+		 * @param caller     the class asking for the library
+		 * @param name       the library name
+		 * @param directory  the JDK's library folder
+		 * @return the toolbox's answer
+		 */
+		static boolean isJdkOwnLibraryLoad(String type, String method, String descriptor, Class<?> caller, String name,
+				Path directory) {
+			return AdviceSettings.<Boolean>call(TOOLBOX, "isJdkOwnLibraryLoad",
+					new Class<?>[] { String.class, String.class, String.class, Class.class, String.class, Path.class },
+					type, method, descriptor, caller, name, directory);
+		}
+
+		/**
+		 * Asks whether a library name maps to a file right inside a folder.
+		 *
+		 * @param directory   the folder
+		 * @param libraryName the name
+		 * @return the toolbox's answer
+		 */
+		static boolean isBootLibraryFile(Path directory, String libraryName) {
+			return AdviceSettings.<Boolean>call(TOOLBOX, "isBootLibraryFile",
+					new Class<?>[] { Path.class, String.class }, directory, libraryName);
+		}
+
+		/**
+		 * Asks whether a class belongs to the JDK.
+		 *
+		 * @param caller the class
+		 * @return the toolbox's answer
+		 */
+		static boolean isJdkCaller(Class<?> caller) {
+			return AdviceSettings.<Boolean>call(TOOLBOX, "isJdkCaller", new Class<?>[] { Class.class }, caller);
+		}
+
+		/**
+		 * Asks whether a public load should leave the check to the inner method.
+		 *
+		 * @param release the JDK feature release
+		 * @param woven   whether the inner method was woven
+		 * @return the toolbox's answer
+		 */
+		static boolean shouldDeferToLoadLibrary0(int release, boolean woven) {
+			return AdviceSettings.<Boolean>call(TOOLBOX, "shouldDeferToLoadLibrary0",
+					new Class<?>[] { int.class, boolean.class }, release, woven);
+		}
+
+		/**
+		 * Asks whether a call is a public {@code loadLibrary} method.
+		 *
+		 * @param type       the class declaring the method
+		 * @param method     the method
+		 * @param descriptor the method descriptor
+		 * @return the toolbox's answer
+		 */
+		static boolean isPublicLoadLibrary(String type, String method, String descriptor) {
+			return AdviceSettings.<Boolean>call(TOOLBOX, "isPublicLoadLibrary",
+					new Class<?>[] { String.class, String.class, String.class }, type, method, descriptor);
+		}
+
+		/**
+		 * Asks for the JDK's library folder the toolbox trusts.
+		 *
+		 * @param javaHome  the Java home
+		 * @param path      the JDK's library path
+		 * @param separator the path separator
+		 * @return the toolbox's answer
+		 */
+		static Path trustedBootLibraryDirectory(String javaHome, String path, String separator) {
+			return AdviceSettings.call(TOOLBOX, "trustedBootLibraryDirectory",
+					new Class<?>[] { String.class, String.class, String.class }, javaHome, path, separator);
+		}
+	}
+
+	/**
+	 * A name that cannot be read as a path, under an execute allow-list that lists
+	 * only other files, is refused because the name is not listed.
+	 */
+	@Test
+	void aNameThatIsNoPathIsRefusedAsNotListed() {
+		configure(new String[] { Path.of("elsewhere").toAbsolutePath().toString() });
+		assertThatThrownBy(
+				() -> InstrumentationSecurityProbe.checkLibraryLoad0(InstrumentationSecurityProbe.class, "net\0"))
+						.isInstanceOf(SecurityException.class)
+						.hasMessageContaining(JavaInstrumentationAdviceAbstractToolbox
+								.localize("security.advice.denial.reason.target.not.allowed.file"));
+	}
+
+	/**
+	 * A library check started inside another check, or while the other backend is
+	 * selected, refuses nothing, not even a name that is no path.
+	 */
+	@Test
+	void aNestedOrForeignLibraryCheckRefusesNothing() {
+		AdviceSettings.whileACheckRuns(AOPMode.INSTRUMENTATION, () -> assertThatCode(
+				() -> InstrumentationSecurityProbe.checkLibraryLoad0(InstrumentationSecurityProbe.class, "net\0"))
+						.doesNotThrowAnyException());
+		JavaAOPTestCase.setJavaAdviceSettingValue("aopMode", "ASPECTJ", "ARCH", "INSTRUMENTATION");
+		assertThatCode(
+				() -> InstrumentationSecurityProbe.checkLibraryLoad0(InstrumentationSecurityProbe.class, "net\0"))
+						.doesNotThrowAnyException();
 	}
 }

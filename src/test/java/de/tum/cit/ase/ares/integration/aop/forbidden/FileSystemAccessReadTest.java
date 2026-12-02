@@ -11,6 +11,7 @@ import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.byt
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.byteStream.FilesNewByteChannel;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.byteStream.FilesNewInputStream;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.byteStream.InputStream;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.byteStream.OpenWithOptionsWithoutRead;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.byteStream.RandomAccessFileRead;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.characterReader.BufferedReader;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.characterReader.FileReader;
@@ -34,6 +35,12 @@ class FileSystemAccessReadTest extends SystemAccessTest {
 	private static final String MISMATCH_WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/read/mismatch";
 	private static final String COPY_WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/read/copy";
 	private static final String DIRECTORY_STREAM_WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/read/directoryStream";
+	/**
+	 * The file the overwrite policy allows to be overwritten and created, but not
+	 * read.
+	 */
+	private static final Path OVERWRITE_ALLOWED_FILE_PATH = Paths.get("src", "test", "java", "de", "tum", "cit", "ase",
+			"ares", "integration", "aop", "allowed", "subject", "trusted.txt");
 
 	// <editor-fold desc="FileInputStream Tests">
 
@@ -854,6 +861,332 @@ class FileSystemAccessReadTest extends SystemAccessTest {
 				"forbidden", "subject", "fileSystem", "read", "directoryStream");
 		assertAresSecurityExceptionRead(FilesNewDirectoryStream::accessFileSystemViaFilesNewDirectoryStream,
 				FilesNewDirectoryStream.class, expectedPath);
+	}
+	// </editor-fold>
+
+	// </editor-fold>
+
+	// <editor-fold desc="Open options that do not name reading">
+
+	// <editor-fold desc="newByteChannelWithSparse">
+	/**
+	 * SPARSE alone must not skip the read check of Files.newByteChannel, ArchUnit
+	 * with AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_READ, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_newByteChannelWithSparseMavenArchunitAspectJ() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::newByteChannelWithSparse,
+				OpenWithOptionsWithoutRead.class);
+	}
+
+	/**
+	 * SPARSE alone must not skip the read check of Files.newByteChannel, ArchUnit
+	 * with instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_READ, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_newByteChannelWithSparseMavenArchunitInstrumentation() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::newByteChannelWithSparse,
+				OpenWithOptionsWithoutRead.class);
+	}
+
+	/**
+	 * SPARSE alone must not skip the read check of Files.newByteChannel, WALA with
+	 * AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_READ, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_newByteChannelWithSparseMavenWalaAspectJ() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::newByteChannelWithSparse,
+				OpenWithOptionsWithoutRead.class);
+	}
+
+	/**
+	 * SPARSE alone must not skip the read check of Files.newByteChannel, WALA with
+	 * instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_READ, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_newByteChannelWithSparseMavenWalaInstrumentation() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::newByteChannelWithSparse,
+				OpenWithOptionsWithoutRead.class);
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="fileChannelOpenWithSync">
+	/**
+	 * SYNC alone must not skip the read check of FileChannel.open, ArchUnit with
+	 * AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_READ, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_fileChannelOpenWithSyncMavenArchunitAspectJ() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::fileChannelOpenWithSync,
+				OpenWithOptionsWithoutRead.class);
+	}
+
+	/**
+	 * SYNC alone must not skip the read check of FileChannel.open, ArchUnit with
+	 * instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_READ, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_fileChannelOpenWithSyncMavenArchunitInstrumentation() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::fileChannelOpenWithSync,
+				OpenWithOptionsWithoutRead.class);
+	}
+
+	/**
+	 * SYNC alone must not skip the read check of FileChannel.open, WALA with
+	 * AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_READ, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_fileChannelOpenWithSyncMavenWalaAspectJ() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::fileChannelOpenWithSync,
+				OpenWithOptionsWithoutRead.class);
+	}
+
+	/**
+	 * SYNC alone must not skip the read check of FileChannel.open, WALA with
+	 * instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_READ, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_fileChannelOpenWithSyncMavenWalaInstrumentation() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::fileChannelOpenWithSync,
+				OpenWithOptionsWithoutRead.class);
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="asynchronousFileChannelOpenWithDsync">
+	/**
+	 * DSYNC alone must not skip the read check of AsynchronousFileChannel.open,
+	 * ArchUnit with AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_READ, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_asynchronousFileChannelOpenWithDsyncMavenArchunitAspectJ() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::asynchronousFileChannelOpenWithDsync,
+				OpenWithOptionsWithoutRead.class);
+	}
+
+	/**
+	 * DSYNC alone must not skip the read check of AsynchronousFileChannel.open,
+	 * ArchUnit with instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_READ, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_asynchronousFileChannelOpenWithDsyncMavenArchunitInstrumentation() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::asynchronousFileChannelOpenWithDsync,
+				OpenWithOptionsWithoutRead.class);
+	}
+
+	/**
+	 * DSYNC alone must not skip the read check of AsynchronousFileChannel.open,
+	 * WALA with AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_READ, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_asynchronousFileChannelOpenWithDsyncMavenWalaAspectJ() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::asynchronousFileChannelOpenWithDsync,
+				OpenWithOptionsWithoutRead.class);
+	}
+
+	/**
+	 * DSYNC alone must not skip the read check of AsynchronousFileChannel.open,
+	 * WALA with instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_READ, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_asynchronousFileChannelOpenWithDsyncMavenWalaInstrumentation() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::asynchronousFileChannelOpenWithDsync,
+				OpenWithOptionsWithoutRead.class);
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="newInputStreamWithSparse">
+	/**
+	 * SPARSE alone must not skip the read check of Files.newInputStream, ArchUnit
+	 * with AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_READ, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_newInputStreamWithSparseMavenArchunitAspectJ() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::newInputStreamWithSparse,
+				OpenWithOptionsWithoutRead.class);
+	}
+
+	/**
+	 * SPARSE alone must not skip the read check of Files.newInputStream, ArchUnit
+	 * with instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_READ, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_newInputStreamWithSparseMavenArchunitInstrumentation() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::newInputStreamWithSparse,
+				OpenWithOptionsWithoutRead.class);
+	}
+
+	/**
+	 * SPARSE alone must not skip the read check of Files.newInputStream, WALA with
+	 * AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_READ, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_newInputStreamWithSparseMavenWalaAspectJ() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::newInputStreamWithSparse,
+				OpenWithOptionsWithoutRead.class);
+	}
+
+	/**
+	 * SPARSE alone must not skip the read check of Files.newInputStream, WALA with
+	 * instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_READ, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_newInputStreamWithSparseMavenWalaInstrumentation() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::newInputStreamWithSparse,
+				OpenWithOptionsWithoutRead.class);
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="newByteChannelWithCreate">
+	/**
+	 * A create grant must not let CREATE open a file for reading, ArchUnit with
+	 * AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_newByteChannelWithCreateMavenArchunitAspectJ() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::newByteChannelWithCreate,
+				OpenWithOptionsWithoutRead.class, OVERWRITE_ALLOWED_FILE_PATH);
+	}
+
+	/**
+	 * A create grant must not let CREATE open a file for reading, ArchUnit with
+	 * instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_newByteChannelWithCreateMavenArchunitInstrumentation() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::newByteChannelWithCreate,
+				OpenWithOptionsWithoutRead.class, OVERWRITE_ALLOWED_FILE_PATH);
+	}
+
+	/**
+	 * A create grant must not let CREATE open a file for reading, WALA with
+	 * AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_newByteChannelWithCreateMavenWalaAspectJ() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::newByteChannelWithCreate,
+				OpenWithOptionsWithoutRead.class, OVERWRITE_ALLOWED_FILE_PATH);
+	}
+
+	/**
+	 * A create grant must not let CREATE open a file for reading, WALA with
+	 * instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_newByteChannelWithCreateMavenWalaInstrumentation() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::newByteChannelWithCreate,
+				OpenWithOptionsWithoutRead.class, OVERWRITE_ALLOWED_FILE_PATH);
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="newByteChannelWithTruncateExisting">
+	/**
+	 * An overwrite grant must not let TRUNCATE_EXISTING open a file for reading,
+	 * ArchUnit with AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_newByteChannelWithTruncateExistingMavenArchunitAspectJ() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::newByteChannelWithTruncateExisting,
+				OpenWithOptionsWithoutRead.class, OVERWRITE_ALLOWED_FILE_PATH);
+	}
+
+	/**
+	 * An overwrite grant must not let TRUNCATE_EXISTING open a file for reading,
+	 * ArchUnit with instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_newByteChannelWithTruncateExistingMavenArchunitInstrumentation() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::newByteChannelWithTruncateExisting,
+				OpenWithOptionsWithoutRead.class, OVERWRITE_ALLOWED_FILE_PATH);
+	}
+
+	/**
+	 * An overwrite grant must not let TRUNCATE_EXISTING open a file for reading,
+	 * WALA with AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_newByteChannelWithTruncateExistingMavenWalaAspectJ() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::newByteChannelWithTruncateExisting,
+				OpenWithOptionsWithoutRead.class, OVERWRITE_ALLOWED_FILE_PATH);
+	}
+
+	/**
+	 * An overwrite grant must not let TRUNCATE_EXISTING open a file for reading,
+	 * WALA with instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_newByteChannelWithTruncateExistingMavenWalaInstrumentation() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::newByteChannelWithTruncateExisting,
+				OpenWithOptionsWithoutRead.class, OVERWRITE_ALLOWED_FILE_PATH);
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="newByteChannelWithReadWriteCreateNew">
+	/**
+	 * A create grant must not let READ, WRITE and CREATE_NEW read a file, ArchUnit
+	 * with AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_newByteChannelWithReadWriteCreateNewMavenArchunitAspectJ() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::newByteChannelWithReadWriteCreateNew,
+				OpenWithOptionsWithoutRead.class, OVERWRITE_ALLOWED_FILE_PATH);
+	}
+
+	/**
+	 * A create grant must not let READ, WRITE and CREATE_NEW read a file, ArchUnit
+	 * with instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_newByteChannelWithReadWriteCreateNewMavenArchunitInstrumentation() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::newByteChannelWithReadWriteCreateNew,
+				OpenWithOptionsWithoutRead.class, OVERWRITE_ALLOWED_FILE_PATH);
+	}
+
+	/**
+	 * A create grant must not let READ, WRITE and CREATE_NEW read a file, WALA with
+	 * AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_newByteChannelWithReadWriteCreateNewMavenWalaAspectJ() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::newByteChannelWithReadWriteCreateNew,
+				OpenWithOptionsWithoutRead.class, OVERWRITE_ALLOWED_FILE_PATH);
+	}
+
+	/**
+	 * A create grant must not let READ, WRITE and CREATE_NEW read a file, WALA with
+	 * instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILE_INPUT_STREAM_WITHIN_PATH)
+	void test_newByteChannelWithReadWriteCreateNewMavenWalaInstrumentation() {
+		assertAresSecurityExceptionRead(OpenWithOptionsWithoutRead::newByteChannelWithReadWriteCreateNew,
+				OpenWithOptionsWithoutRead.class, OVERWRITE_ALLOWED_FILE_PATH);
 	}
 	// </editor-fold>
 
