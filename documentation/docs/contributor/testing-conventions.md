@@ -44,6 +44,51 @@ mvn test -Pintegration-core-tests               # core integration tests
 mvn test -Dtest=SomeTest#someMethod             # a single test
 ```
 
+## Mutation and order-dependence runs
+
+Three workflows check the tests themselves rather than Ares. None of them runs on a pull
+request; start one by hand from the Actions tab of the repository ("Run workflow"). GitHub only
+offers a workflow once its file is on `main`, and then lets you pick the branch to run it on.
+
+| Workflow | What it finds | Inputs |
+| --- | --- | --- |
+| Mutation Testing (PIT) | a small change to the code that no test notices | tests, target classes |
+| Mutation Testing (Descartes) | a method whose whole body can vanish without a test noticing | tests, target classes |
+| Order Dependence (NonDex) | a test that passes only while the Java Development Kit (JDK) keeps an order it never promised | test groups, seeds, first seed |
+
+**PIT and Descartes** use the unit tests by default. The input `unit-and-enforcement` adds the
+enforcement integration tests of all four mode combinations, selected together rather than one
+mode per job as in CI; such a run takes many hours. The input `target-classes` narrows the run
+to some classes, for example `de.tum.cit.ase.ares.api.io.*`. The `mutation` profile always
+makes a second, short run without the Ares agent over a fixed list of classes that the agent
+otherwise loads itself; the summary counts each class from one run only. The run summary
+shows a table per folder below `api`, and the run attaches the full reports. Nothing
+fails because a score is low.
+
+**NonDex** runs each selected group once as usual and then once per seed with the JDK
+shuffling what its documentation leaves unordered, such as the iteration order of a
+`HashMap`. A job fails when any test fails in any of those runs. Two limits apply:
+
+- NonDex shuffles only the Java Virtual Machine (JVM) that Surefire starts. Builds and Java
+  processes that a test starts itself, as the core integration tests do, run unshuffled.
+- NonDex replaces part of the JDK with copies of its own. `CustomCallgraphBuilderTest`
+  checks exactly which jar files a class reaches, so one of its tests fails under NonDex by
+  design. The workflow leaves that one test out, and `.github/nondex/excluded-tests.txt` says
+  why; the normal CI still runs it.
+
+Tests that need the external echo server skip themselves in these runs, as they do locally. The
+NonDex summary lists every skipped test. Measured locally, one shuffled run took between 2 and
+30 minutes per enforcement mode, the longest with instrumentation.
+
+The same runs locally:
+
+```bash
+mvn test -Pmutation -DoutputFormats=XML,HTML                    # PIT
+mvn test -Pmutation,mutation-descartes                           # Descartes
+mvn -Punit-core-tests process-test-classes \
+    edu.illinois:nondex-maven-plugin:nondex -DnondexRuns=3       # NonDex
+```
+
 ## A fixture must live outside the boundary it helps test
 
 A sandboxed test Java Virtual Machine (JVM) must **never spin up its own server** to test incoming or outgoing
