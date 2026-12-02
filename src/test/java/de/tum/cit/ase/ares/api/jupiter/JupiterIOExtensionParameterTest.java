@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.jupiter;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
@@ -386,5 +387,81 @@ public class JupiterIOExtensionParameterTest {
 		Throwable thrown = assertThrows(Throwable.class,
 				() -> extension.handleTestExecutionException(mock(ExtensionContext.class), failure));
 		assertSame(failure, thrown);
+	}
+
+	/**
+	 * The refusal this resolver threw is reported unwrapped when JUnit hands it
+	 * back inside its wrapper.
+	 */
+	@Test
+	void recordedRefusalIsReportedUnwrapped() throws Exception {
+		SecurityException refusal = recordRefusal();
+
+		Throwable thrown = assertThrows(Throwable.class, () -> extension.handleTestExecutionException(current,
+				new ParameterResolutionException("wrapped", refusal)));
+
+		assertSame(refusal, thrown);
+	}
+
+	/**
+	 * With a refusal recorded, a wrapper around something else is passed on
+	 * unchanged.
+	 */
+	@Test
+	void recordedRefusalLeavesAnotherWrapperAlone() throws Exception {
+		recordRefusal();
+		ParameterResolutionException wrapped = new ParameterResolutionException("wrapped",
+				new SecurityException("other"));
+
+		Throwable thrown = assertThrows(Throwable.class,
+				() -> extension.handleTestExecutionException(current, wrapped));
+
+		assertSame(wrapped, thrown);
+	}
+
+	/**
+	 * With a refusal recorded, a failure that is not a parameter wrapper is passed
+	 * on unchanged, even when the refusal is its cause.
+	 */
+	@Test
+	void recordedRefusalLeavesAnotherKindOfFailureAlone() throws Exception {
+		SecurityException refusal = recordRefusal();
+		IllegalStateException failure = new IllegalStateException("student failure", refusal);
+
+		Throwable thrown = assertThrows(Throwable.class,
+				() -> extension.handleTestExecutionException(current, failure));
+
+		assertSame(failure, thrown);
+	}
+
+	/** A recorded refusal is unwrapped only once. */
+	@Test
+	void recordedRefusalIsUnwrappedOnlyOnce() throws Exception {
+		SecurityException refusal = recordRefusal();
+		ParameterResolutionException second = new ParameterResolutionException("second", refusal);
+
+		assertThrows(SecurityException.class, () -> extension.handleTestExecutionException(current,
+				new ParameterResolutionException("first", refusal)));
+		Throwable thrown = assertThrows(Throwable.class, () -> extension.handleTestExecutionException(current, second));
+
+		assertSame(second, thrown);
+	}
+
+	/** Tearing down without a set-up console manager does nothing. */
+	@Test
+	void afterEachWithoutBeforeEachDoesNothing() {
+		assertDoesNotThrow(() -> new JupiterIOExtension().afterEach(mock(ExtensionContext.class)));
+	}
+
+	/**
+	 * Lets the resolver refuse a console checker under a manager without one, so
+	 * the refusal is recorded.
+	 *
+	 * @return the refusal
+	 * @throws NoSuchMethodException if the fixture method is missing
+	 */
+	private SecurityException recordRefusal() throws NoSuchMethodException {
+		ParameterContext parameter = start("noneManager", IOTester.class);
+		return assertThrows(SecurityException.class, () -> extension.resolveParameter(parameter, current));
 	}
 }

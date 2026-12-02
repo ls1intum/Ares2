@@ -20,6 +20,7 @@ import javax.annotation.Nullable;
 
 import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.opencsv.exceptions.CsvException;
+import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 
@@ -406,15 +407,17 @@ public enum ArchitectureMode {
 		}
 	}
 
+	/**
+	 * Imports the classes of a folder or jar for the architecture rules, and leaves
+	 * out of the returned set every class whose package written inside it is
+	 * {@code de.tum.cit.ase.ares.api} or lies below it. The file path is never
+	 * used, so a student package such as
+	 * {@code com.student.de.tum.cit.ase.ares.api} is still checked. A kept class
+	 * can still reach the code of a left-out class through its calls.
+	 */
 	private static JavaClasses importJavaClasses(Path analysisPath) {
-		// Exclude Ares' own framework classes from analysis: the architecture rules
-		// must only inspect the student/project code, never Ares' trusted advice (which
-		// legitimately calls e.g. System.getProperty), otherwise the rules flag the
-		// framework itself and every instrumented test fails with a self-interception.
-		return new ClassFileImporter()
-				.withImportOption(
-						location -> !location.toString().replace("\\", "/").contains("/de/tum/cit/ase/ares/api/"))
-				.importPath(analysisPath);
+		return new ClassFileImporter().importPath(analysisPath)
+				.that(JavaClass.Predicates.resideOutsideOfPackage("de.tum.cit.ase.ares.api.."));
 	}
 
 	private static JavaClasses awaitJavaClasses(FutureTask<JavaClasses> importTask, Path analysisPath) {

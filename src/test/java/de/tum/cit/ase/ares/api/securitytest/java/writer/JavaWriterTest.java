@@ -564,6 +564,41 @@ public class JavaWriterTest {
 		@Test
 		@DisplayName("Should write a settings holder whose constructor refuses with the Ares error template")
 		void writesASettingsHolderWhoseConstructorRefusesWithTheTemplate() throws IOException {
+			List<Path> result = writeWithOneSetting();
+
+			String name = TestBehaviorConfiguration.GENERATED_CLASS_NAME;
+			String expected = JavaAOPTestCaseToolbox.escapeJavaString(Messages.localized(
+					"security.writer.settings.holder.instantiation", name.substring(name.lastIndexOf('.') + 1)));
+			String written = Files.readString(generatedSettingsClassPath());
+			assertTrue(written.contains("throw new SecurityException(\"" + expected + "\");"));
+			assertTrue(written.contains("\tpublic static final int LIMIT = 1;"), written);
+			assertTrue(result.contains(generatedSettingsClassPath().toRealPath()), result.toString());
+		}
+
+		/**
+		 * A settings holder that cannot be written is refused with its target, and the
+		 * reason is kept as the cause.
+		 *
+		 * @throws IOException if the blocking folder cannot be created
+		 */
+		@Test
+		void refusesASettingsHolderThatCannotBeWritten() throws IOException {
+			Path blocked = Files.createDirectories(generatedSettingsClassPath()).toRealPath();
+
+			SecurityException refused = assertThrows(SecurityException.class, this::writeWithOneSetting);
+
+			assertEquals(Messages.localized("security.writer.settings.class.write.failed", blocked),
+					refused.getMessage());
+			assertInstanceOf(IOException.class, refused.getCause());
+		}
+
+		/**
+		 * Writes the test cases with a test behaviour that contributes one field, with
+		 * the files other than the settings holder stubbed out.
+		 *
+		 * @return the written files
+		 */
+		private List<Path> writeWithOneSetting() {
 			TestBehaviorConfiguration configured = mock(TestBehaviorConfiguration.class);
 			when(configured.literalFieldAssignments())
 					.thenReturn(List.of("public static final int LIMIT = 1;" + System.lineSeparator()));
@@ -573,16 +608,9 @@ public class JavaWriterTest {
 				stubAopModeDefaults();
 				stubFileToolsDefaults(mockedFileTools);
 				stubPhobosDefaults(mockedPhobos);
-
-				javaWriter.writeTestCases(buildMode, architectureMode, aopMode, essentialPackages, essentialClasses,
-						testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases, javaAOPTestCases,
-						javaPhobosTestCases, configured, testSourceRoot());
-
-				String name = TestBehaviorConfiguration.GENERATED_CLASS_NAME;
-				String expected = JavaAOPTestCaseToolbox.escapeJavaString(Messages.localized(
-						"security.writer.settings.holder.instantiation", name.substring(name.lastIndexOf('.') + 1)));
-				assertTrue(Files.readString(generatedSettingsClassPath())
-						.contains("throw new SecurityException(\"" + expected + "\");"));
+				return javaWriter.writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,
+						essentialClasses, testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases,
+						javaAOPTestCases, javaPhobosTestCases, configured, testSourceRoot());
 			}
 		}
 

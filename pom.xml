@@ -18,7 +18,7 @@
 		<!-- 1. Testing: 1.3 AssertJ -->
 		<assertj-version>3.27.7</assertj-version>
 		<!-- 1. Testing: 1.4 Mockito -->
-		<mockito-version>5.24.0</mockito-version>
+		<mockito-version>5.25.0</mockito-version>
 		<objenesis-version>3.6</objenesis-version>
 		<!-- 2. Architecture: 2.1 Archunit -->
 		<archunit-version>1.5.1</archunit-version>
@@ -72,6 +72,10 @@
 		<apiguardian-api-version>1.1.2</apiguardian-api-version>
 		<!-- Others -->
 		<spotless.version>3.12.0</spotless.version>
+		<!-- Checkstyle 13 and later need Java 21 to run, and the CodeQL job builds on Java 17.
+			See the Checkstyle plugin below and the cap in renovate.json. -->
+		<checkstyle-version>12.3.1</checkstyle-version>
+		<pmd-version>7.30.0</pmd-version>
 		<!-- if JaCoCo is not executed -->
 		<argLine></argLine>
 		<!-- Isolate test classes so WALA state and test-created threads cannot accumulate
@@ -871,7 +875,23 @@
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-checkstyle-plugin</artifactId>
 				<version>3.6.0</version>
+				<!-- Without this the plugin runs its own default, Checkstyle 9.3, and Renovate never
+					sees an engine to update because the plugin itself is current. 12.x is the newest
+					line that runs on Java 17. Skipping does not help with 13 and later: on Java 17 the
+					plugin fails while loading Checkstyle, before it reads checkstyle.skip, so the
+					CodeQL build with without-quality-gates would break. -->
+				<dependencies>
+					<dependency>
+						<groupId>com.puppycrawl.tools</groupId>
+						<artifactId>checkstyle</artifactId>
+						<version>${checkstyle-version}</version>
+					</dependency>
+				</dependencies>
 				<configuration>
+					<!-- Checkstyle does not discard its cache when its own version changes, so a run
+						after an upgrade can skip unchanged files the old version passed and hide new
+						findings in them. A file per version makes an upgrade check everything again. -->
+					<cacheFile>${project.build.directory}${file.separator}checkstyle-cachefile-${checkstyle-version}</cacheFile>
 					<configLocation>${basedir}${file.separator}.settings${file.separator}checkstyle-rules.xml</configLocation>
 					<suppressionsLocation>${basedir}${file.separator}.settings${file.separator}checkstyle-suppressions.xml</suppressionsLocation>
 					<!-- Test sources carry the harness that decides whether a security violation was
@@ -898,6 +918,31 @@
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-pmd-plugin</artifactId>
 				<version>3.28.0</version>
+				<!-- Without this the plugin runs its own default PMD, which Renovate cannot see. These
+					are the four PMD modules the plugin itself depends on, all moved together so that no
+					module of the old version stays on the plugin's class path. -->
+				<dependencies>
+					<dependency>
+						<groupId>net.sourceforge.pmd</groupId>
+						<artifactId>pmd-core</artifactId>
+						<version>${pmd-version}</version>
+					</dependency>
+					<dependency>
+						<groupId>net.sourceforge.pmd</groupId>
+						<artifactId>pmd-java</artifactId>
+						<version>${pmd-version}</version>
+					</dependency>
+					<dependency>
+						<groupId>net.sourceforge.pmd</groupId>
+						<artifactId>pmd-javascript</artifactId>
+						<version>${pmd-version}</version>
+					</dependency>
+					<dependency>
+						<groupId>net.sourceforge.pmd</groupId>
+						<artifactId>pmd-jsp</artifactId>
+						<version>${pmd-version}</version>
+					</dependency>
+				</dependencies>
 				<configuration>
 					<rulesets>
 						<ruleset>${basedir}${file.separator}.settings${file.separator}pmd-rules.xml</ruleset>
@@ -1379,6 +1424,8 @@
 												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/*Target.class</include>
 												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/JavaInstrumentationAdvice*Toolbox.class</include>
 												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/JavaInstrumentationThreadSystemCallSite.class</include>
+												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/JavaInstrumentationArchiveCallSite.class</include>
+												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/JavaInstrumentationLibraryLoadWeaveRecord.class</include>
 											</includes>
 										</resource>
 									</resources>
@@ -1410,8 +1457,9 @@
 								classes the agent would put on the boot class path are placed there by the
 								copy step above. A few of these tests cannot pass with those classes there, so any
 								test that fails here is skipped, whatever the cause. A separate run without this
-								profile checks the tests themselves. Neither PIT run can measure the agent
-								class itself. -->
+								profile checks the tests themselves. The agent class is measured here too, by the
+								tests that can run without it; a test that needs the agent attached to the
+								JVM fails here and is skipped. -->
 							<execution>
 								<id>mutation-report-without-agent</id>
 								<phase>test</phase>
@@ -1429,12 +1477,14 @@
 										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.*Target</param>
 										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.IgnoreValues*</param>
 										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationThreadSystemCallSite*</param>
+										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationArchiveCallSite*</param>
+										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationLibraryLoadWeaveRecord*</param>
+										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent*</param>
 										<param>de.tum.cit.ase.ares.api.localization.Messages*</param>
 										<param>de.tum.cit.ase.ares.api.util.LruCache*</param>
 									</targetClasses>
 									<targetTests>
-										<param>de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettingsTest</param>
-										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.*Test</param>
+										<param>de.tum.cit.ase.ares.api.aop.*Test</param>
 										<param>de.tum.cit.ase.ares.api.util.LruCacheTest</param>
 									</targetTests>
 								</configuration>
@@ -1453,6 +1503,13 @@
 							<excludedClasses>
 								<param>de.tum.cit.ase.ares.api.*Test$*</param>
 							</excludedClasses>
+							<!-- The AspectJ compiler writes these two methods into every concrete aspect.
+								They have no line in Ares' sources, so a change PIT makes to them points
+								at nothing a contributor could change. -->
+							<excludedMethods>
+								<param>aspectOf</param>
+								<param>hasAspect</param>
+							</excludedMethods>
 						</configuration>
 					</plugin>
 				</plugins>
