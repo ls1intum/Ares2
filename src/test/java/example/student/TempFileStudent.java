@@ -3,7 +3,9 @@ package example.student;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
+import java.util.EnumSet;
 import java.util.concurrent.atomic.AtomicReference;
 
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceFileSystemToolbox;
@@ -41,7 +43,20 @@ public final class TempFileStudent {
 	public static void checkTempFileStep(Path file) {
 		JavaInstrumentationAdviceFileSystemToolbox.checkFileSystemInteraction("overwrite", "java.nio.file.Files",
 				"newByteChannel", "(java.nio.file.Path,java.util.Set,java.nio.file.attribute.FileAttribute[])",
-				new Object[0], new Object[] { file }, null);
+				new Object[0], tempFileStepArguments(file), null);
+	}
+
+	/**
+	 * Gives the arguments with which the JDK's temp-file step opens its file: the
+	 * file and the options for creating a new file to write. The attributes the
+	 * JDK adds do not change the check, so none are passed.
+	 *
+	 * @param file the file the step opens
+	 * @return the arguments
+	 */
+	public static Object[] tempFileStepArguments(Path file) {
+		return new Object[] { file, EnumSet.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE),
+				new FileAttribute<?>[0] };
 	}
 
 	/**

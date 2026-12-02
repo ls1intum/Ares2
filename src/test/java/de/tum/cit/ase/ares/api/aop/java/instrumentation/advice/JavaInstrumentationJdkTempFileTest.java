@@ -98,7 +98,7 @@ class JavaInstrumentationJdkTempFileTest {
 				JavaInstrumentationAdviceFileSystemToolbox.checkFileSystemInteraction("overwrite",
 						"java.nio.file.Files", "newByteChannel",
 						"(java.nio.file.Path,java.util.Set,java.nio.file.attribute.FileAttribute[])", new Object[0],
-						new Object[] { file }, null);
+						TempFileStudent.tempFileStepArguments(file), null);
 			} catch (SecurityException refused) {
 				refusal.set(refused);
 			}
@@ -157,9 +157,9 @@ class JavaInstrumentationJdkTempFileTest {
 	}
 
 	/**
-	 * Fixes a folder as the default temporary folder and lets the supervised code
-	 * create files in it, so only the step under test is checked against the empty
-	 * overwrite list. Skips the test where the JDK asks no attribute for its name.
+	 * Fixes a folder as the default temporary folder, in which no rule lets anyone
+	 * create a file, so the step under test passes only by the JDK's own pass.
+	 * Skips the test where the JDK asks no attribute for its name.
 	 *
 	 * @param directory the folder
 	 * @return its real path
@@ -170,7 +170,7 @@ class JavaInstrumentationJdkTempFileTest {
 				"the JDK asks file attributes for their names only on systems with Unix permissions");
 		Path folder = directory.toRealPath();
 		AdviceSettings.set(AOPMode.INSTRUMENTATION, FROZEN, folder.toString());
-		AdviceSettings.set(AOPMode.INSTRUMENTATION, "pathsAllowedToBeCreated", new String[] { folder.toString() });
+		AdviceSettings.set(AOPMode.INSTRUMENTATION, "pathsAllowedToBeCreated", new String[0]);
 		return folder;
 	}
 
