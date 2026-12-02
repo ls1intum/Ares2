@@ -236,8 +236,10 @@ class JavaInstrumentationJdkTempFileTest {
 		assertThat(refusal.get()).isNotNull().hasMessageContaining(nested.toString());
 		refusal.set(null);
 		AdviceSettings.set(AOPMode.INSTRUMENTATION, FROZEN, null);
-		createTempFile(folder, new TrustedAttribute(folder.resolve("ares2.tmp"), refusal));
-		assertThat(refusal.get()).isNotNull();
+		Path granted = Files.createDirectory(folder.resolve("granted"));
+		AdviceSettings.set(AOPMode.INSTRUMENTATION, "pathsAllowedToBeCreated", new String[] { granted.toString() });
+		createTempFile(granted, new TrustedAttribute(folder.resolve("ares2.tmp"), refusal));
+		assertThat(refusal.get()).isNotNull().hasMessageContaining(folder.resolve("ares2.tmp").toString());
 	}
 
 	/**
