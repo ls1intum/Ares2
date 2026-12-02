@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 
 import java.io.ByteArrayInputStream;
@@ -242,13 +243,16 @@ class ExemptedClassNestsLoaderOriginTest {
 				() -> ExemptedClassNests.expandThroughLoader(List.of(HOST), loader, List.of(work.resolve("output")))));
 	}
 
-	/** A network share address becomes a Windows share path. */
+	/**
+	 * A network share address becomes a Windows share path. The connection is a
+	 * stand-in, since opening a share that does not exist fails on Windows.
+	 */
 	@Test
 	@EnabledOnOs(OS.WINDOWS)
 	void aShareAddressBecomesASharePath() throws IOException {
 		URL share = new URL("file://server/share/dir/X.class");
 		assertEquals(Path.of("\\\\server\\share\\dir\\X.class"),
-				ExemptedClassNests.backingPath(share, share.openConnection()).orElseThrow());
+				ExemptedClassNests.backingPath(share, mock(URLConnection.class)).orElseThrow());
 	}
 
 	/**
