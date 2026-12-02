@@ -13,6 +13,7 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.Collection;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executor;
@@ -715,6 +716,42 @@ public abstract class ThreadSystemContract {
 		AdviceSettings.whileACheckRuns(threadMode(),
 				() -> assertThatCode(execute(new NamedTask())).doesNotThrowAnyException());
 		assertRefused(execute(new NamedTask()), NOT_ALLOWED);
+		assertThat(remaining()).containsExactly(1);
+	}
+
+	/**
+	 * A task written as a lambda counts only for the lambda entry, and that entry's
+	 * quota is used.
+	 */
+	@Test
+	void aLambdaTaskCountsOnlyForTheLambdaEntry() {
+		Runnable lambda = () -> {
+		};
+		allow(new String[] { TASK }, new int[] { 1 });
+		assertRefused(execute(lambda), NOT_ALLOWED);
+		allow(new String[] { "Lambda-Expression" }, new int[] { 1 });
+		assertThatCode(execute(lambda)).doesNotThrowAnyException();
+		assertThat(remaining()).containsExactly(0);
+	}
+
+	/**
+	 * Tasks handed over in a list are each looked at, so a refused task after an
+	 * allowed one is still found, and tasks of one class use the quota once.
+	 */
+	@Test
+	void tasksInAListAreCheckedAndCountedOncePerClass() {
+		Runnable lambda = () -> {
+		};
+		ThrowingCallable mixed = () -> ThreadAdviceProbe.check(threadMode(), "create", ExecutorService.class,
+				"invokeAll", new Class<?>[] { Collection.class }, null, List.of(new NamedTask(), lambda));
+		ThrowingCallable invokeAll = () -> ThreadAdviceProbe.check(threadMode(), "create", ExecutorService.class,
+				"invokeAll", new Class<?>[] { Collection.class }, null, List.of(new NamedTask(), new NamedTask()));
+		allow(new String[] { TASK }, new int[] { 2 });
+		assertRefused(mixed, NOT_ALLOWED);
+		allow(new String[] { CALLABLE }, new int[] { 1 });
+		assertRefused(invokeAll, NOT_ALLOWED);
+		allow(new String[] { TASK }, new int[] { 2 });
+		assertThatCode(invokeAll).doesNotThrowAnyException();
 		assertThat(remaining()).containsExactly(1);
 	}
 }
