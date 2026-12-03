@@ -119,12 +119,6 @@ Ares checks a write or truncate through an open channel only where the code open
 transfers, not at each call. Ares refuses a write through a link that points to a missing file,
 while a copy or move with `REPLACE_EXISTING` replaces such a link under `overwriteAllFiles`.
 
-**A class-path resource is read from where the build put it.** Ares checks
-`Class.getResourceAsStream` and `ClassLoader.getResourceAsStream` as a read of the file that
-holds the resource. That file is the copy in the build output, `target/classes` or
-`target/test-classes` with Maven, not the one in `src/main/resources`, so the entry names the
-copy. Ares checks a resource inside a JAR as a read of that JAR.
-
 `createRestrictive(path)` builds an entry that names a path and grants nothing, which is how a deny-all default is expressed for a path that must still be mentioned.
 
 **All six fields are required.** `SecurityPolicySchemaValidator` passes the file field set as both the accepted and the required set, so an entry that leaves a boolean out is rejected when the policy is loaded rather than read as a denial. Write `false` explicitly for every operation the entry does not permit. Omitting the whole entry is what expresses "nothing is permitted here".

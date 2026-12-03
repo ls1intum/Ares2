@@ -1176,60 +1176,6 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		return both;
 	}
 
-	/**
-	 * Finds the file a {@code getResourceAsStream} call would read, so that file is
-	 * checked instead of the resource name. A resource in a JAR stands for that
-	 * JAR, one in the Java runtime image needs no check, and a missing resource
-	 * reads nothing.
-	 *
-	 * @param instance   the {@code Class} or JDK class loader the call is made on
-	 * @param parameters the call arguments, the resource name first
-	 * @return the values to check as paths, or {@code null} to check the call as it
-	 *         is
-	 */
-	@Nullable
-	private static Object[] resourceReadTargets(@Nullable Object instance, @Nullable Object[] parameters) {
-		if (parameters == null || parameters.length != 1 || !(parameters[0] instanceof String name)) {
-			return null;
-		}
-		URL resource;
-		if (instance instanceof Class<?> type) {
-			resource = type.getResource(name);
-		} else if (instance instanceof ClassLoader loader && isJdkClassLoader(loader)) {
-			resource = loader.getResource(name);
-		} else {
-			return null;
-		}
-		if (resource == null || "jrt".equals(resource.getProtocol())) {
-			return new Object[0];
-		}
-		try {
-			if ("file".equals(resource.getProtocol())) {
-				return new Object[] { Path.of(resource.toURI()) };
-			}
-			if ("jar".equals(resource.getProtocol())) {
-				String location = resource.getPath();
-				int separator = location.indexOf("!/");
-				return new Object[] { Path.of(new URI(separator < 0 ? location : location.substring(0, separator))) };
-			}
-		} catch (URISyntaxException | IllegalArgumentException | java.nio.file.FileSystemNotFoundException e) {
-			return null;
-		}
-		return null;
-	}
-
-	/**
-	 * Tells whether a class loader belongs to the JDK, so asking it where a
-	 * resource lies runs no supervised code.
-	 *
-	 * @param loader the class loader
-	 * @return whether its class was loaded by the bootstrap or platform loader
-	 */
-	private static boolean isJdkClassLoader(@Nonnull ClassLoader loader) {
-		ClassLoader definingLoader = loader.getClass().getClassLoader();
-		return definingLoader == null || definingLoader == ClassLoader.getPlatformClassLoader();
-	}
-
 	// <editor-fold desc="Copy/transfer per-parameter role special case (I-114)">
 
 	/**
@@ -2295,15 +2241,6 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
 			// </editor-fold>
 
-			if ("getResourceAsStream".equals(methodName)) {
-				@Nullable
-				Object[] resourceTargets = resourceReadTargets(instance, parameters);
-				if (resourceTargets != null) {
-					parameters = resourceTargets;
-					instance = null;
-					attributes = new Object[0];
-				}
-			}
 			if (checkCopyOrTransferSpecialCase(action, declaringTypeName, methodName, parameters, instance,
 					fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature)) {
 				return;
