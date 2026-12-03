@@ -140,8 +140,8 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * Creating a new file to write into asks the create list alone; for
-	 * {@code Files.newOutputStream} the denial calls it overwriting.
+	 * Creating a new file to write into asks the create list alone, and a denial
+	 * names it as creating.
 	 *
 	 * @param directory the test folder
 	 */
@@ -151,7 +151,7 @@ public abstract class FileSystemContract {
 		grant(directory, "create");
 		assertAllowed("overwrite", open(missing, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE));
 		grant(directory, "overwrite");
-		assertDenied("overwrite", open(missing, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), "overwrite",
+		assertDenied("overwrite", open(missing, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), "create",
 				missing, missingRule("create"));
 	}
 
@@ -170,21 +170,24 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * Writing with create-if-missing asks the overwrite list, also for a file that
-	 * does not exist yet.
+	 * Writing with create-if-missing asks the overwrite list for a file that exists
+	 * and the create list for a file that does not exist yet.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException if the test file cannot be written
 	 */
 	@Test
-	void createWithWriteAsksTheOverwriteList(@TempDir Path directory) throws IOException {
+	void createWithWriteAsksByWhetherTheFileExists(@TempDir Path directory) throws IOException {
 		Path file = existing(directory);
 		Path missing = directory.resolve("new.txt");
 		grant(directory, "overwrite");
 		assertAllowed("overwrite", open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE));
+		assertDenied("overwrite", open(missing, StandardOpenOption.CREATE, StandardOpenOption.WRITE), "create", missing,
+				missingRule("create"));
 		grant(directory, "create");
-		assertDenied("overwrite", open(missing, StandardOpenOption.CREATE, StandardOpenOption.WRITE), "overwrite",
-				missing, missingRule("overwrite"));
+		assertAllowed("overwrite", open(missing, StandardOpenOption.CREATE, StandardOpenOption.WRITE));
+		assertDenied("overwrite", open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE), "overwrite", file,
+				missingRule("overwrite"));
 	}
 
 	/**
@@ -225,25 +228,28 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * A write call with only create-if-missing still asks the overwrite list.
+	 * A write call with only create-if-missing, to which the JDK adds writing, asks
+	 * the overwrite list for a file that exists and the create list for a file that
+	 * does not exist yet.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException if the test file cannot be written
 	 */
 	@Test
-	void writeWithOnlyCreateAsksTheOverwriteList(@TempDir Path directory) throws IOException {
+	void writeWithOnlyCreateAsksByWhetherTheFileExists(@TempDir Path directory) throws IOException {
 		Path file = existing(directory);
 		Path missing = directory.resolve("new.txt");
 		grant(directory, "overwrite");
 		assertAllowed("overwrite", open(file, StandardOpenOption.CREATE));
+		assertDenied("overwrite", open(missing, StandardOpenOption.CREATE), "create", missing, missingRule("create"));
 		grant(directory, "create");
-		assertDenied("overwrite", open(missing, StandardOpenOption.CREATE), "overwrite", missing,
-				missingRule("overwrite"));
+		assertAllowed("overwrite", open(missing, StandardOpenOption.CREATE));
+		assertDenied("overwrite", open(file, StandardOpenOption.CREATE), "overwrite", file, missingRule("overwrite"));
 	}
 
 	/**
-	 * A write call with only create-new keeps asking the create list, though the
-	 * denial calls it overwriting.
+	 * A write call with only create-new asks the create list, and a denial names it
+	 * as creating.
 	 *
 	 * @param directory the test folder
 	 */
@@ -253,7 +259,7 @@ public abstract class FileSystemContract {
 		grant(directory, "create");
 		assertAllowed("overwrite", open(missing, StandardOpenOption.CREATE_NEW));
 		grant(directory, "overwrite");
-		assertDenied("overwrite", open(missing, StandardOpenOption.CREATE_NEW), "overwrite", missing,
+		assertDenied("overwrite", open(missing, StandardOpenOption.CREATE_NEW), "create", missing,
 				missingRule("create"));
 	}
 
@@ -324,8 +330,9 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * Without appending, a stream counts as overwriting; with appending, it stays a
-	 * create. Both are named as overwriting the file.
+	 * A stream or writer constructor asks the overwrite list for a file that exists
+	 * and the create list for a file that does not exist yet, whether it appends or
+	 * not.
 	 *
 	 * @param writer    whether to use a file writer instead of a stream
 	 * @param directory the test folder
@@ -333,17 +340,22 @@ public abstract class FileSystemContract {
 	 */
 	@ParameterizedTest
 	@ValueSource(booleans = { false, true })
-	void theAppendFlagDecidesTheList(boolean writer, @TempDir Path directory) throws IOException {
+	void aWriteConstructorAsksByWhetherTheFileExists(boolean writer, @TempDir Path directory) throws IOException {
 		Path file = existing(directory);
-		grant(directory, "create");
-		assertDenied("create", appending(writer, file, false), "overwrite", file, missingRule("overwrite"));
-		grant(directory, "overwrite");
-		assertDenied("create", appending(writer, file, true), "overwrite", file, missingRule("create"));
+		Path missing = directory.resolve("new.txt");
+		for (boolean append : new boolean[] { false, true }) {
+			grant(directory, "create");
+			assertDenied("create", appending(writer, file, append), "overwrite", file, missingRule("overwrite"));
+			assertAllowed("create", appending(writer, missing, append));
+			grant(directory, "overwrite");
+			assertAllowed("create", appending(writer, file, append));
+			assertDenied("create", appending(writer, missing, append), "create", missing, missingRule("create"));
+		}
 	}
 
 	/**
-	 * A create denial of a call that writes names it as overwriting; a plain create
-	 * keeps its own name.
+	 * A call that writes a new file asks the create list, and a denial names it as
+	 * creating, as for a plain create.
 	 *
 	 * @param method    the method of {@code Files}, or a class name for a
 	 *                  constructor
@@ -351,7 +363,7 @@ public abstract class FileSystemContract {
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = { "newOutputStream", "newBufferedWriter", "java.io.PrintWriter", "createFile" })
-	void aWritingCreateIsNamedAsOverwriting(String method, @TempDir Path directory) {
+	void aWritingCreateIsNamedAsCreating(String method, @TempDir Path directory) {
 		Path missing = directory.resolve("new.txt");
 		Call call = switch (method) {
 		case "java.io.PrintWriter" -> constructor(PrintWriter.class, new Class<?>[] { String.class },
@@ -362,8 +374,9 @@ public abstract class FileSystemContract {
 				new OpenOption[0]);
 		};
 		grant(directory, "overwrite");
-		assertDenied("create", call, "createFile".equals(method) ? "create" : "overwrite", missing,
-				missingRule("create"));
+		assertDenied("create", call, "create", missing, missingRule("create"));
+		grant(directory, "create");
+		assertAllowed("create", call);
 	}
 
 	/**
@@ -1003,21 +1016,22 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * A link whose target is missing is refused when only existing files count, and
-	 * is judged by where it lies when missing files count too.
+	 * A link whose target is missing cannot be resolved, so it is refused, also
+	 * where missing files count. A missing file below it is judged by where it lies
+	 * when missing files count.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException                  if the folder cannot be resolved
 	 * @throws ReflectiveOperationException if the target type is missing
 	 */
 	@Test
-	void aDanglingLinkIsJudgedByTheRuleForMissingFiles(@TempDir Path directory)
+	void aDanglingLinkIsRefusedAlsoWhereMissingFilesCount(@TempDir Path directory)
 			throws IOException, ReflectiveOperationException {
 		Path folder = directory.toRealPath();
 		Path link = danglingLink(folder);
 		String[] allowed = new String[] { folder.toString() };
 		assertThat(pathForbidden(link, allowed, false)).isTrue();
-		assertThat(pathForbidden(link, allowed, true)).isFalse();
+		assertThat(pathForbidden(link, allowed, true)).isTrue();
 		assertThat(pathForbidden(link.resolve("child"), allowed, true)).isFalse();
 		assertThat(pathForbidden(link.resolve("child"), new String[] { folder.resolve("other").toString() }, true))
 				.isTrue();
@@ -1100,27 +1114,34 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * Only the last true or false among the arguments of a writer or stream decides
-	 * whether it appends, and other classes never truncate by a flag.
+	 * A writer or stream constructor stands for opening its file for writing,
+	 * whatever its append flag says, and the constructor of another class keeps the
+	 * action of the call.
 	 */
 	@Test
-	void theLastFlagDecidesAppending() {
-		Class<?>[] types = new Class<?>[] { String.class, Object[].class };
-		assertThat((Boolean) fileHelper("hasAppendFalseParameter", types, "java.io.FileWriter", null)).isFalse();
-		assertThat((Boolean) fileHelper("hasAppendFalseParameter", types, "java.io.FileWriter", new Object[0]))
-				.isFalse();
-		assertThat((Boolean) fileHelper("hasAppendFalseParameter", types, "java.io.FileWriter",
-				new Object[] { "f", true, false })).isTrue();
-		assertThat((Boolean) fileHelper("hasAppendFalseParameter", types, "java.io.FileOutputStream",
-				new Object[] { "f", false, true })).isFalse();
-		assertThat((Boolean) fileHelper("hasAppendFalseParameter", types, "java.io.FileWriter",
-				new Object[] { "f", true, "x" })).isFalse();
-		assertThat((Boolean) fileHelper("hasAppendFalseParameter", types, "java.io.FileWriter", new Object[] { "f" }))
-				.isFalse();
-		assertThat((Boolean) fileHelper("hasAppendFalseParameter", types, "java.io.FileWriter", new Object[] { false }))
-				.isTrue();
-		assertThat((Boolean) fileHelper("hasAppendFalseParameter", types, "java.io.Reader", new Object[] { false }))
-				.isFalse();
+	void aWriteConstructorOpensForWritingWhateverItsFlag() {
+		Map.Entry<String, Boolean> write = Map.entry("write", true);
+		assertThat(constructorChecks("java.io.FileWriter", null)).containsExactly(write);
+		assertThat(constructorChecks("java.io.FileWriter", new Object[] { "f", true, false })).containsExactly(write);
+		assertThat(constructorChecks("java.io.FileOutputStream", new Object[] { "f", false, true }))
+				.containsExactly(write);
+		assertThat(constructorChecks("java.io.FileWriter", new Object[] { "f" })).containsExactly(write);
+		assertThat(constructorChecks("java.io.Reader", new Object[] { false }))
+				.containsExactly(Map.entry("read", false));
+	}
+
+	/**
+	 * Asks the backend which checks a constructor call stands for, seen by the read
+	 * advice.
+	 *
+	 * @param owner     the class of the constructor
+	 * @param arguments the constructor arguments
+	 * @return each action with whether a missing path is checked
+	 */
+	private List<Map.Entry<String, Boolean>> constructorChecks(String owner, Object[] arguments) {
+		return fileHelper("deriveActionChecks",
+				new Class<?>[] { String.class, String.class, String.class, Object[].class, Object.class }, "read",
+				owner, "<init>", arguments, null);
 	}
 
 	/** Missing arguments and options other than replacing hold no replace flag. */
@@ -1162,15 +1183,21 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * Delete-on-close adds a delete check to opening a file, beside the action of
-	 * the call itself.
+	 * Delete-on-close adds a delete check to opening a file, beside the read or
+	 * overwrite check the other options ask for.
 	 */
 	@Test
 	void deleteOnCloseAddsADeleteCheck() {
-		List<Map.Entry<String, Boolean>> checks = fileHelper("deriveActionChecks",
-				new Class<?>[] { String.class, String.class, Object[].class }, "read", "java.nio.file.Files",
-				new Object[] { Path.of("x"), new OpenOption[] { StandardOpenOption.DELETE_ON_CLOSE } });
-		assertThat(checks).extracting(Map.Entry::getKey).contains("delete");
+		Class<?>[] types = new Class<?>[] { String.class, String.class, String.class, Object[].class, Object.class };
+		List<Map.Entry<String, Boolean>> read = fileHelper("deriveActionChecks", types, "read", "java.nio.file.Files",
+				"newByteChannel",
+				new Object[] { Path.of("x"), new OpenOption[] { StandardOpenOption.DELETE_ON_CLOSE } }, null);
+		assertThat(read).containsExactly(Map.entry("delete", false), Map.entry("read", false));
+		List<Map.Entry<String, Boolean>> write = fileHelper("deriveActionChecks", types, "read", "java.nio.file.Files",
+				"newByteChannel", new Object[] { Path.of("x"),
+						new OpenOption[] { StandardOpenOption.WRITE, StandardOpenOption.DELETE_ON_CLOSE } },
+				null);
+		assertThat(write).containsExactly(Map.entry("delete", false), Map.entry("overwrite", false));
 	}
 
 	/**
@@ -1208,7 +1235,8 @@ public abstract class FileSystemContract {
 
 	/**
 	 * Moving data between channels counts as reading the source or overwriting the
-	 * target, so any other action on such a call is refused.
+	 * target: {@code transferTo} is checked for both, {@code transferFrom} for
+	 * overwriting alone. Any other action on such a call is refused.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException if the test file cannot be written or opened
@@ -1223,8 +1251,9 @@ public abstract class FileSystemContract {
 			Call transferFrom = method(FileChannel.class, "transferFrom",
 					new Class<?>[] { ReadableByteChannel.class, long.class, long.class }, channel, channel, 0L, 1L);
 			assertAllowed("read", transferTo);
+			assertAllowed("overwrite", transferTo);
 			assertAllowed("overwrite", transferFrom);
-			assertThat(refusal("overwrite", transferTo)).hasMessageContaining("overwrite");
+			assertThat(refusal("create", transferTo)).hasMessageContaining("create");
 			assertThat(refusal("read", transferFrom)).hasMessageContaining("read");
 		}
 	}
@@ -1393,23 +1422,27 @@ public abstract class FileSystemContract {
 
 	/**
 	 * Copying writes the target against the create list, or against the overwrite
-	 * list when it may replace an existing file.
+	 * list when it replaces a file that exists.
 	 *
 	 * @param directory the test folder
-	 * @throws IOException if the test file cannot be written
+	 * @throws IOException if the test files cannot be written
 	 */
 	@Test
 	void copyingWritesTheTargetAgainstTheCreateOrOverwriteList(@TempDir Path directory) throws IOException {
 		Path source = existing(directory);
 		Path target = directory.resolve("copy.txt");
+		Path old = Files.writeString(directory.resolve("old.txt"), "old");
 		Call create = copy(source, target);
-		Call replace = copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+		Call replaceNothing = copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+		Call replace = copy(source, old, StandardCopyOption.REPLACE_EXISTING);
 		grant(directory, "create");
 		assertAllowed("overwrite", create);
-		assertDenied("overwrite", replace, "overwrite", target, missingRule("overwrite"));
+		assertAllowed("overwrite", replaceNothing);
+		assertDenied("overwrite", replace, "overwrite", old, missingRule("overwrite"));
 		grant(directory, "overwrite");
 		assertAllowed("overwrite", replace);
 		assertDenied("overwrite", create, "create", target, missingRule("create"));
+		assertDenied("overwrite", replaceNothing, "create", target, missingRule("create"));
 	}
 
 	/**
@@ -1428,58 +1461,54 @@ public abstract class FileSystemContract {
 		grant(directory, "create");
 		assertAllowed("overwrite", call);
 		grant(directory, "overwrite");
-		assertDenied("overwrite", call, "overwrite", missing, missingRule("create"));
+		assertDenied("overwrite", call, "create", missing, missingRule("create"));
 	}
 
 	/**
-	 * A channel opened through a read method asks the overwrite list when it
-	 * truncates, and the read list when it only creates, beside the list of the
-	 * other option.
+	 * A channel opened without a write option is opened for reading, and the JDK
+	 * then ignores create and truncate, so it asks the read list alone.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException if the test file cannot be written
 	 */
 	@Test
-	void aReadChannelAlsoAsksTheListOfEachOption(@TempDir Path directory) throws IOException {
+	void aChannelWithoutWritingAsksOnlyTheReadList(@TempDir Path directory) throws IOException {
 		Path file = existing(directory);
+		Call truncate = byteChannel(file, StandardOpenOption.TRUNCATE_EXISTING);
+		Call create = byteChannel(file, StandardOpenOption.CREATE);
+		grant(directory, "create", "overwrite");
+		assertDenied("read", truncate, "read", file, missingRule("read"));
+		assertDenied("read", create, "read", file, missingRule("read"));
 		grant(directory, "read");
-		assertDenied("read", byteChannel(file, StandardOpenOption.TRUNCATE_EXISTING), "overwrite", file,
-				missingRule("overwrite"));
-		grant(directory, "create");
-		assertDenied("read", byteChannel(file, StandardOpenOption.CREATE), "read", file, missingRule("read"));
-		grant(directory, "create", "read");
-		assertAllowed("read", byteChannel(file, StandardOpenOption.CREATE));
+		assertAllowed("read", truncate);
+		assertAllowed("read", create);
 	}
 
 	/**
-	 * A link whose target is missing counts as a file that does not exist yet where
-	 * the action may make one: deleting, creating, writing with create-if-missing
-	 * and a writing random access file, each only under a rule for its folder.
-	 * Reading it is refused.
+	 * A link whose target is missing may be deleted, only under a rule for its
+	 * folder, since a deletion removes the link itself. Creating, writing, opening
+	 * for random access and reading through it are refused, even where its folder
+	 * allows every action.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException if the folder cannot be resolved
 	 */
 	@Test
-	void aDanglingLinkMayBeWrittenButNotRead(@TempDir Path directory) throws IOException {
+	void aDanglingLinkMayBeDeletedButNotOpened(@TempDir Path directory) throws IOException {
 		Path folder = directory.toRealPath();
 		Path link = danglingLink(folder);
-		Path other = folder.resolve("other");
+		String name = link.getFileName().toString();
 		Call delete = method(Files.class, "delete", new Class<?>[] { Path.class }, null, link);
 		Call write = open(link, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-		grant(other, "delete", "create", "overwrite");
-		assertThat(refusal("delete", delete)).hasMessageContaining(link.getFileName().toString());
-		assertThat(refusal("create", createFile(link))).hasMessageContaining(link.getFileName().toString());
-		assertThat(refusal("overwrite", write)).hasMessageContaining(link.getFileName().toString());
+		grant(folder.resolve("other"), "delete");
+		assertThat(refusal("delete", delete)).hasMessageContaining(name);
 		grant(folder, "delete");
 		assertAllowed("delete", delete);
-		grant(folder, "create");
-		assertAllowed("create", createFile(link));
-		grant(folder, "overwrite");
-		assertAllowed("overwrite", write);
-		grant(folder, "read", "overwrite");
-		assertAllowed("read", randomAccess(link, "rw"));
-		assertThat(refusal("read", read(Path.class, link))).hasMessageContaining(link.getFileName().toString());
+		grant(folder, ACTIONS);
+		assertThat(refusal("create", createFile(link))).hasMessageContaining(name);
+		assertThat(refusal("overwrite", write)).hasMessageContaining(name);
+		assertThat(refusal("read", randomAccess(link, "rw"))).hasMessageContaining(name);
+		assertThat(refusal("read", read(Path.class, link))).hasMessageContaining(name);
 	}
 
 	/**

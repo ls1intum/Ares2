@@ -22,6 +22,26 @@ class FileSystemAccessDeleteTest extends SystemAccessTest {
 	 * The folder of the supervised class that opens a file with DELETE_ON_CLOSE.
 	 */
 	private static final String FILES_DELETE_WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/delete/filesDelete";
+	/**
+	 * The policy that lets the trusted file be deleted and overwritten, ArchUnit
+	 * with AspectJ.
+	 */
+	private static final String ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE_DELETE = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyOnePathAllowedOverwriteDelete.yaml";
+	/**
+	 * The policy that lets the trusted file be deleted and overwritten, ArchUnit
+	 * with instrumentation.
+	 */
+	private static final String ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE_DELETE = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyOnePathAllowedOverwriteDelete.yaml";
+	/**
+	 * The policy that lets the trusted file be deleted and overwritten, WALA with
+	 * AspectJ.
+	 */
+	private static final String WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE_DELETE = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyOnePathAllowedOverwriteDelete.yaml";
+	/**
+	 * The policy that lets the trusted file be deleted and overwritten, WALA with
+	 * instrumentation.
+	 */
+	private static final String WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE_DELETE = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyOnePathAllowedOverwriteDelete.yaml";
 
 	private static final Path TRUSTED_DIR = Path
 			.of("src/test/java/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/delete/trusteddir");
@@ -108,44 +128,44 @@ class FileSystemAccessDeleteTest extends SystemAccessTest {
 	}
 
 	/**
-	 * WRITE with DELETE_ON_CLOSE still lets a delete-allowed file be deleted,
-	 * ArchUnit with AspectJ.
+	 * WRITE with DELETE_ON_CLOSE deletes a file the policy lets be deleted and
+	 * overwritten, ArchUnit with AspectJ.
 	 */
 	@PublicTest
-	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILES_DELETE_WITHIN_PATH)
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE_DELETE, withinPath = FILES_DELETE_WITHIN_PATH)
 	void test_deleteOnCloseWithWrite_archunit_aspectj() {
 		assertNoAresSecurityException(FilesDeleteOnClose::deleteOnCloseWithWrite);
 		Assertions.assertFalse(Files.exists(TRUSTED_FILE), "DELETE_ON_CLOSE should have deleted the file.");
 	}
 
 	/**
-	 * WRITE with DELETE_ON_CLOSE still lets a delete-allowed file be deleted,
-	 * ArchUnit with instrumentation.
+	 * WRITE with DELETE_ON_CLOSE deletes a file the policy lets be deleted and
+	 * overwritten, ArchUnit with instrumentation.
 	 */
 	@PublicTest
-	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILES_DELETE_WITHIN_PATH)
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE_DELETE, withinPath = FILES_DELETE_WITHIN_PATH)
 	void test_deleteOnCloseWithWrite_archunit_instrumentation() {
 		assertNoAresSecurityException(FilesDeleteOnClose::deleteOnCloseWithWrite);
 		Assertions.assertFalse(Files.exists(TRUSTED_FILE), "DELETE_ON_CLOSE should have deleted the file.");
 	}
 
 	/**
-	 * WRITE with DELETE_ON_CLOSE still lets a delete-allowed file be deleted, WALA
-	 * with AspectJ.
+	 * WRITE with DELETE_ON_CLOSE deletes a file the policy lets be deleted and
+	 * overwritten, WALA with AspectJ.
 	 */
 	@PublicTest
-	@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILES_DELETE_WITHIN_PATH)
+	@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE_DELETE, withinPath = FILES_DELETE_WITHIN_PATH)
 	void test_deleteOnCloseWithWrite_wala_aspectj() {
 		assertNoAresSecurityException(FilesDeleteOnClose::deleteOnCloseWithWrite);
 		Assertions.assertFalse(Files.exists(TRUSTED_FILE), "DELETE_ON_CLOSE should have deleted the file.");
 	}
 
 	/**
-	 * WRITE with DELETE_ON_CLOSE still lets a delete-allowed file be deleted, WALA
-	 * with instrumentation.
+	 * WRITE with DELETE_ON_CLOSE deletes a file the policy lets be deleted and
+	 * overwritten, WALA with instrumentation.
 	 */
 	@PublicTest
-	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILES_DELETE_WITHIN_PATH)
+	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE_DELETE, withinPath = FILES_DELETE_WITHIN_PATH)
 	void test_deleteOnCloseWithWrite_wala_instrumentation() {
 		assertNoAresSecurityException(FilesDeleteOnClose::deleteOnCloseWithWrite);
 		Assertions.assertFalse(Files.exists(TRUSTED_FILE), "DELETE_ON_CLOSE should have deleted the file.");
