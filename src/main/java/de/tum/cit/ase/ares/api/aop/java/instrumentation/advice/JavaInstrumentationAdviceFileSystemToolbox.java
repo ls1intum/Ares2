@@ -2241,6 +2241,10 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
 			// </editor-fold>
 
+			if ("getResourceAsStream".equals(methodName)) {
+				instance = null;
+				attributes = new Object[0];
+			}
 			if (checkCopyOrTransferSpecialCase(action, declaringTypeName, methodName, parameters, instance,
 					fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature)) {
 				return;

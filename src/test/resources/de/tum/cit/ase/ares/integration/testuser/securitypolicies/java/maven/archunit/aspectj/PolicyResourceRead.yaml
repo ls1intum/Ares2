@@ -6,15 +6,15 @@ regardingTheSupervisedCode:
   theFollowingClassesAreTestClasses:
     - "de.tum.cit.ase.ares.integration.aop.allowed.ResourceReadTest"
   theFollowingResourceAccessesArePermitted:
-    # The build copies the resource into the test output, so that is the path
-    # the policy names.
+    # Ares checks a resource by its name taken as a path, so the entry names
+    # the resource name the supervised code passes.
     regardingFileSystemInteractions:
       - readAllFiles: true
         overwriteAllFiles: false
         createAllFiles: false
         executeAllFiles: false
         deleteAllFiles: false
-        onThisPathAndAllPathsBelow: "target/test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/resources/data.txt"
+        onThisPathAndAllPathsBelow: "data.txt"
     regardingNetworkConnections: [ ]
     regardingCommandExecutions: [ ]
     regardingThreadCreations: [ ]

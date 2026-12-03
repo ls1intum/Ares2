@@ -207,6 +207,7 @@ Read APIs listed below access file contents or metadata without modifying them.
 | java.nio.file.spi.FileSystemProvider | newFileChannel | ✅ | ✅ |
 | java.nio.file.spi.FileSystemProvider | newAsynchronousFileChannel | ✅ | ✅ |
 | java.nio.file.Files | readAllBytes | ✅ | ✅ |
+| java.lang.Class | getResourceAsStream | ✅ | ❌ (reached through `ClassLoader.getResourceAsStream` for a class on the class path) |
 | java.lang.ClassLoader | getResourceAsStream | ✅ | ✅ |
 
 **Reads UTF-8 text/tokens fully**
