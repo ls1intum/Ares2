@@ -16,6 +16,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
+import java.net.MalformedURLException;
+import java.net.URL;
+import java.net.URLConnection;
+import java.net.URLStreamHandler;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -752,8 +756,8 @@ class ExemptedClassNestsTest {
 	}
 
 	/**
-	 * A loader without a parent that returns, for every name, a stream that fails
-	 * when it is read.
+	 * A loader without a parent that returns, for every name, an address whose
+	 * stream fails when it is read.
 	 */
 	private static final class UnreadableLoader extends ClassLoader {
 
@@ -762,10 +766,34 @@ class ExemptedClassNestsTest {
 			super(null);
 		}
 
-		/** Returns a stream that fails on every read, whatever the name. */
+		/** Returns an address whose stream fails on every read, whatever the name. */
 		@Override
-		public InputStream getResourceAsStream(String name) {
-			return new FailingStream();
+		public URL getResource(String name) {
+			try {
+				return new URL(null, "unreadable:/" + name, new URLStreamHandler() {
+
+					/** Opens a connection whose stream fails on every read. */
+					@Override
+					protected URLConnection openConnection(URL address) {
+						return new URLConnection(address) {
+
+							/** Connects to nothing. */
+							@Override
+							public void connect() {
+								connected = true;
+							}
+
+							/** Returns a stream that fails on every read. */
+							@Override
+							public InputStream getInputStream() {
+								return new FailingStream();
+							}
+						};
+					}
+				});
+			} catch (MalformedURLException impossible) {
+				throw new IllegalStateException(impossible);
+			}
 		}
 	}
 

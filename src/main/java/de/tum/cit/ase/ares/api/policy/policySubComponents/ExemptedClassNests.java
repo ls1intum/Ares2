@@ -2,12 +2,22 @@ package de.tum.cit.ase.ares.api.policy.policySubComponents;
 
 import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.net.JarURLConnection;
+import java.net.URISyntaxException;
+import java.net.URL;
+import java.net.URLConnection;
+import java.nio.ByteBuffer;
+import java.nio.channels.SeekableByteChannel;
+import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.security.CodeSource;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
@@ -23,6 +33,7 @@ import javax.annotation.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildToolConfiguration;
 import de.tum.cit.ase.ares.api.localization.Messages;
 
 /**
@@ -38,6 +49,13 @@ public final class ExemptedClassNests {
 
 	/** The largest class file read; a larger one counts as unreadable. */
 	static final int MAX_CLASS_FILE_BYTES = 16 * 1024 * 1024;
+
+	/** The file name ending of a class file. */
+	private static final String CLASS_SUFFIX = ".class";
+
+	/** The real location Ares' own classes were loaded from, or null if unknown. */
+	@Nullable
+	private static final Path ARES_LOCATION = aresLocation();
 
 	/** Prevents instances of this utility. */
 	private ExemptedClassNests() {
@@ -108,17 +126,67 @@ public final class ExemptedClassNests {
 
 	/**
 	 * Returns the exempted classes plus the classes each one lists as declared
-	 * inside it, read through a loader that only sees trusted classes, such as
-	 * Ares's own for its essential classes.
+	 * inside it, read through the given loader with no folder treated as untrusted.
+	 * This method does not check where a class file comes from.
 	 *
 	 * @param classNames the exempted binary class names
-	 * @param loader     the trusted loader, or {@code null} for none
+	 * @param loader     the loader, or {@code null} for none
 	 * @return the exempted names and their nest members, without repeats
 	 */
 	@Nonnull
 	public static List<String> expandThroughLoader(@Nonnull Collection<String> classNames,
 			@Nullable ClassLoader loader) {
-		return expand(classNames, className -> readThroughLoader(className, loader));
+		return expandThroughLoader(classNames, loader, List.of());
+	}
+
+	/**
+	 * Like the method above, but a class file below an untrusted folder, such as
+	 * the exercise's output, adds no nested classes unless it is Ares' own copy.
+	 * The loader is trusted to say where its files are.
+	 *
+	 * @param classNames     the exempted binary class names
+	 * @param loader         the loader, or {@code null} for none
+	 * @param untrustedRoots folders whose class files must not widen an exemption
+	 * @return the exempted names and their nest members, without repeats
+	 */
+	@Nonnull
+	public static List<String> expandThroughLoader(@Nonnull Collection<String> classNames, @Nullable ClassLoader loader,
+			@Nonnull Collection<Path> untrustedRoots) {
+		List<Path> roots = canonicalRoots(untrustedRoots);
+		return expand(classNames, className -> readThroughLoader(className, loader, roots));
+	}
+
+	/**
+	 * Resolves the untrusted folders to their real locations. A folder none of
+	 * whose parents exists is left out, since nothing can lie below it.
+	 *
+	 * @param roots the untrusted folders
+	 * @return their real locations
+	 * @throws SecurityException if a real location cannot be read
+	 */
+	@Nonnull
+	private static List<Path> canonicalRoots(@Nonnull Collection<Path> roots) {
+		List<Path> canonical = new ArrayList<>();
+		for (Path root : roots) {
+			if (hasExistingAncestor(root)) {
+				canonical.add(BuildToolConfiguration.canonicalise(root));
+			}
+		}
+		return List.copyOf(canonical);
+	}
+
+	/**
+	 * Tells whether a path or one of its parents exists.
+	 *
+	 * @param path the path
+	 * @return {@code true} if some part of it exists
+	 */
+	private static boolean hasExistingAncestor(@Nonnull Path path) {
+		Path current = path.toAbsolutePath().normalize();
+		while (current != null && !Files.exists(current)) {
+			current = current.getParent();
+		}
+		return current != null;
 	}
 
 	/**
@@ -178,10 +246,10 @@ public final class ExemptedClassNests {
 
 	/**
 	 * Refuses a supervised production class named like an exempted class or one of
-	 * its nest members, so a student cannot gain an exemption by such a name.
+	 * its nest members. It checks each file's path and, for files ending in
+	 * {@code .class} in any letter case, the name their bytecode declares.
 	 *
-	 * @param productionOutputRoot the complete compiled production output, or
-	 *                             {@code null} if unknown
+	 * @param productionOutputRoot the compiled production output, or null
 	 * @param restrictedPackage    the prefix runtime checks treat as supervised
 	 * @param exemptedClassNames   the expanded exempted names
 	 * @throws SecurityException if a collision exists or the output is unreadable
@@ -195,8 +263,8 @@ public final class ExemptedClassNests {
 		Set<String> exempted = Set.copyOf(exemptedClassNames);
 		try (Stream<Path> files = Files.walk(productionOutputRoot)) {
 			files.peek(file -> requireNoLink(productionOutputRoot, file))
-					.filter(file -> file.toString().endsWith(".class"))
-					.map(file -> binaryNameOf(productionOutputRoot, file))
+					.filter(ExemptedClassNests::endsWithClassSuffixInAnyCase)
+					.flatMap(file -> namesOf(productionOutputRoot, file))
 					.filter(name -> name.startsWith(restrictedPackage) && exempted.contains(name)).findFirst()
 					.ifPresent(name -> {
 						throw new SecurityException(
@@ -207,6 +275,69 @@ public final class ExemptedClassNests {
 					Messages.localized("security.policy.exempted.class.output.unreadable", productionOutputRoot),
 					unreadable);
 		}
+	}
+
+	/**
+	 * Tells whether a path's file name ends in {@code .class}, ignoring the letter
+	 * case of those six characters.
+	 *
+	 * @param file the path
+	 * @return {@code true} for a name ending in {@code .class} in any case
+	 */
+	private static boolean endsWithClassSuffixInAnyCase(@Nonnull Path file) {
+		String name = file.toString();
+		return name.regionMatches(true, name.length() - CLASS_SUFFIX.length(), CLASS_SUFFIX, 0, CLASS_SUFFIX.length());
+	}
+
+	/**
+	 * Returns the class names a file in the production output may stand for: the
+	 * name its path spells, for a name ending exactly in {@code .class}, and the
+	 * name its bytecode declares, for a regular file Ares can read that far.
+	 *
+	 * @param root the production output root
+	 * @param file a file below it whose name ends in {@code .class} in any case
+	 * @return the names, possibly none
+	 */
+	@Nonnull
+	private static Stream<String> namesOf(@Nonnull Path root, @Nonnull Path file) {
+		Stream<String> byPath = file.toString().endsWith(CLASS_SUFFIX) ? Stream.of(binaryNameOf(root, file))
+				: Stream.empty();
+		return Stream.concat(byPath, declaredNameOf(file).stream());
+	}
+
+	/**
+	 * Reads the class name a file's bytecode declares, without following links.
+	 * Only the start of the file is read, up to the declared name.
+	 *
+	 * @param file the file
+	 * @return the dotted binary name, or empty if the file is not a regular file or
+	 *         not readable as a class file that far
+	 */
+	@Nonnull
+	private static Optional<String> declaredNameOf(@Nonnull Path file) {
+		if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+			return Optional.empty();
+		}
+		try (SeekableByteChannel channel = Files.newByteChannel(file, StandardOpenOption.READ,
+				LinkOption.NOFOLLOW_LINKS)) {
+			return Optional.of(declaredNameOf(channel));
+		} catch (IOException | MalformedClassFileException unreadable) {
+			return Optional.empty();
+		}
+	}
+
+	/**
+	 * Reads the class name a class file declares from a channel positioned at its
+	 * start. It keeps only small facts about each constant and reads the text of
+	 * the declared name alone, so a file full of long texts costs little memory.
+	 *
+	 * @param channel the channel
+	 * @return the dotted binary name
+	 * @throws IOException if the file ends early
+	 */
+	@Nonnull
+	static String declaredNameOf(@Nonnull SeekableByteChannel channel) throws IOException {
+		return new DeclaredClassName(channel).read();
 	}
 
 	/**
@@ -234,7 +365,7 @@ public final class ExemptedClassNests {
 	@Nonnull
 	private static String binaryNameOf(@Nonnull Path root, @Nonnull Path file) {
 		String relative = root.relativize(file).toString().replace('\\', '/');
-		return relative.substring(0, relative.length() - ".class".length()).replace('/', '.');
+		return relative.substring(0, relative.length() - CLASS_SUFFIX.length()).replace('/', '.');
 	}
 
 	/**
@@ -284,21 +415,131 @@ public final class ExemptedClassNests {
 
 	/**
 	 * Reads a class file through a loader, refusing anything larger than
-	 * {@link #MAX_CLASS_FILE_BYTES}.
+	 * {@link #MAX_CLASS_FILE_BYTES} and any file that may not widen an exemption.
+	 * The bytes come from the same connection whose location was checked.
 	 *
-	 * @param className the binary class name
-	 * @param loader    the loader, or {@code null}
-	 * @return the class file bytes, or empty if unavailable
+	 * @param className      the binary class name
+	 * @param loader         the loader, or {@code null}
+	 * @param untrustedRoots the real locations of the untrusted folders
+	 * @return the class file bytes, or empty if unavailable or not allowed
 	 */
 	@Nonnull
-	private static Optional<byte[]> readThroughLoader(@Nonnull String className, @Nullable ClassLoader loader) {
+	private static Optional<byte[]> readThroughLoader(@Nonnull String className, @Nullable ClassLoader loader,
+			@Nonnull List<Path> untrustedRoots) {
 		if (loader == null) {
 			return Optional.empty();
 		}
-		try (InputStream input = loader.getResourceAsStream(className.replace('.', '/') + ".class")) {
-			return input == null ? Optional.empty() : capped(input);
+		URL resource = loader.getResource(className.replace('.', '/') + ".class");
+		if (resource == null) {
+			return Optional.empty();
+		}
+		try {
+			URLConnection connection = resource.openConnection();
+			connection.setUseCaches(false);
+			if (!mayWiden(resource, connection, untrustedRoots, className)) {
+				LOG.warn("Ares adds no nested classes of {}, because its class file {} is not in a trusted place.",
+						className, resource);
+				return Optional.empty();
+			}
+			try (InputStream input = connection.getInputStream()) {
+				return capped(input);
+			}
 		} catch (IOException unreadable) {
 			return Optional.empty();
+		}
+	}
+
+	/**
+	 * Tells whether a class file found through a loader may add nested classes:
+	 * always without untrusted folders, otherwise for the Java runtime image, Ares'
+	 * own copy, or a file outside every untrusted folder, never for an unknown
+	 * place.
+	 *
+	 * @param resource       the class file's address
+	 * @param connection     the connection opened to that address
+	 * @param untrustedRoots the real locations of the untrusted folders
+	 * @param className      the binary class name
+	 * @return {@code true} if the file may widen the exemption
+	 */
+	private static boolean mayWiden(@Nonnull URL resource, @Nonnull URLConnection connection,
+			@Nonnull List<Path> untrustedRoots, @Nonnull String className) {
+		if (untrustedRoots.isEmpty() || "jrt".equals(resource.getProtocol())) {
+			return true;
+		}
+		Optional<Path> backing = backingPath(resource, connection);
+		if (backing.isEmpty()) {
+			return false;
+		}
+		Path real;
+		try {
+			real = backing.get().toRealPath();
+		} catch (IOException unresolvable) {
+			return false;
+		}
+		return isOwnCopy(real, ARES_LOCATION, className) || untrustedRoots.stream().noneMatch(real::startsWith);
+	}
+
+	/**
+	 * Returns the file on disk behind a class file's address: the file itself for a
+	 * {@code file:} address, the archive for a {@code jar:} address of a local
+	 * archive, and nothing for any other address.
+	 *
+	 * @param resource   the class file's address
+	 * @param connection the connection opened to that address
+	 * @return the file on disk, not yet resolved to its real location
+	 */
+	@Nonnull
+	static Optional<Path> backingPath(@Nonnull URL resource, @Nonnull URLConnection connection) {
+		try {
+			if ("file".equals(resource.getProtocol())) {
+				return Optional.of(Path.of(resource.toURI()));
+			}
+			if (connection instanceof JarURLConnection archive
+					&& "file".equals(archive.getJarFileURL().getProtocol())) {
+				return Optional.of(Path.of(archive.getJarFileURL().toURI()));
+			}
+			return Optional.empty();
+		} catch (URISyntaxException | IllegalArgumentException | FileSystemNotFoundException unusable) {
+			return Optional.empty();
+		}
+	}
+
+	/**
+	 * Tells whether a file is Ares' own copy of a class: the archive Ares was
+	 * loaded from, or, when Ares was loaded from a folder, exactly the file in that
+	 * folder that holds the class. This trusts the location, not the file's
+	 * content.
+	 *
+	 * @param location     the real location of the file
+	 * @param aresLocation the real location Ares was loaded from, or {@code null}
+	 * @param className    the binary class name
+	 * @return {@code true} if the file is Ares' own copy
+	 */
+	static boolean isOwnCopy(@Nonnull Path location, @Nullable Path aresLocation, @Nonnull String className) {
+		if (aresLocation == null) {
+			return false;
+		}
+		if (Files.isDirectory(aresLocation)) {
+			return location.equals(aresLocation.resolve(className.replace('.', '/') + ".class"));
+		}
+		return location.equals(aresLocation);
+	}
+
+	/**
+	 * Returns the real location Ares' own classes were loaded from.
+	 *
+	 * @return the archive or folder, or {@code null} if it cannot be worked out
+	 */
+	@Nullable
+	private static Path aresLocation() {
+		CodeSource source = ExemptedClassNests.class.getProtectionDomain().getCodeSource();
+		if (source == null || source.getLocation() == null) {
+			return null;
+		}
+		try {
+			return Path.of(source.getLocation().toURI()).toRealPath();
+		} catch (URISyntaxException | IllegalArgumentException | FileSystemNotFoundException | IOException unusable) {
+			return null;
 		}
 	}
 
@@ -345,6 +586,165 @@ public final class ExemptedClassNests {
 	@Nonnull
 	private static MalformedClassFileException malformed(@Nonnull String key, @Nonnull Object... args) {
 		return new MalformedClassFileException(Messages.localized(key, args));
+	}
+
+	/**
+	 * Reads only the class name a class file declares. Per constant it keeps the
+	 * tag, the name index of a class constant and the position of a text, and it
+	 * skips every text but the declared name, so memory stays small however large
+	 * the constant pool is.
+	 */
+	private static final class DeclaredClassName {
+
+		/** The class file being read. */
+		private final SeekableByteChannel channel;
+
+		/** The constant-pool tag of each index, 0 for unusable slots. */
+		private int[] tags;
+
+		/** The name index of each {@code Class} constant, by index. */
+		private int[] classNameIndices;
+
+		/** The position of each {@code Utf8} constant's length field, by index. */
+		private long[] textPositions;
+
+		/**
+		 * Prepares to read the class file behind the channel.
+		 *
+		 * @param channel the channel, positioned at the start of the file
+		 */
+		private DeclaredClassName(@Nonnull SeekableByteChannel channel) {
+			this.channel = channel;
+		}
+
+		/**
+		 * Reads the file up to the declared class and returns its name.
+		 *
+		 * @return the dotted binary name
+		 * @throws IOException if the file ends early
+		 */
+		@Nonnull
+		private String read() throws IOException {
+			if (readBytes(4).getInt() != 0xCAFEBABE) {
+				throw malformed("security.policy.exempted.class.file.not.class.file");
+			}
+			readBytes(4);
+			int count = readUnsignedShort();
+			if (count == 0) {
+				throw malformed("security.policy.exempted.class.file.constant.pool.empty");
+			}
+			tags = new int[count];
+			classNameIndices = new int[count];
+			textPositions = new long[count];
+			int index = 1;
+			while (index < count) {
+				int tag = Byte.toUnsignedInt(readBytes(1).get());
+				tags[index] = tag;
+				index = skipConstant(tag, index, count) + 1;
+			}
+			readUnsignedShort();
+			return className(readUnsignedShort());
+		}
+
+		/**
+		 * Notes what the declared name may need from one constant and moves past it,
+		 * returning the index it ended on, one further for the two-slot {@code Long}
+		 * and {@code Double}.
+		 *
+		 * @param tag   the entry's tag
+		 * @param index the entry's index
+		 * @param count the constant-pool count
+		 * @return the last index the entry occupies
+		 * @throws IOException if the file ends early
+		 */
+		private int skipConstant(int tag, int index, int count) throws IOException {
+			switch (tag) {
+			case 1 -> {
+				textPositions[index] = channel.position();
+				skip(readUnsignedShort());
+			}
+			case 7 -> classNameIndices[index] = readUnsignedShort();
+			case 8, 16, 19, 20 -> skip(2);
+			case 15 -> skip(3);
+			case 3, 4, 9, 10, 11, 12, 17, 18 -> skip(4);
+			case 5, 6 -> {
+				skip(8);
+				if (index + 1 >= count) {
+					throw malformed("security.policy.exempted.class.file.two.slot.constant.at.end");
+				}
+				return index + 1;
+			}
+			default -> throw malformed("security.policy.exempted.class.file.constant.tag.unknown", tag);
+			}
+			return index;
+		}
+
+		/**
+		 * Returns the binary class name a {@code Class} constant names, reading only
+		 * that one text.
+		 *
+		 * @param index the constant-pool index
+		 * @return the dotted binary name
+		 * @throws IOException if the file ends early
+		 */
+		@Nonnull
+		private String className(int index) throws IOException {
+			if (index <= 0 || index >= tags.length || tags[index] != 7) {
+				throw malformed("security.policy.exempted.class.file.class.constant.invalid", index);
+			}
+			int nameIndex = classNameIndices[index];
+			if (nameIndex <= 0 || nameIndex >= tags.length || tags[nameIndex] != 1) {
+				throw malformed("security.policy.exempted.class.file.text.constant.invalid", nameIndex);
+			}
+			channel.position(textPositions[nameIndex]);
+			int length = readUnsignedShort();
+			channel.position(textPositions[nameIndex]);
+			byte[] text = readBytes(2 + length).array();
+			String internal = new DataInputStream(new ByteArrayInputStream(text)).readUTF();
+			if (internal.isEmpty() || internal.startsWith("[") || internal.indexOf('.') >= 0) {
+				throw malformed("security.policy.exempted.class.file.class.name.malformed", internal);
+			}
+			return internal.replace('/', '.');
+		}
+
+		/**
+		 * Reads a two-byte unsigned number.
+		 *
+		 * @return the number
+		 * @throws IOException if the file ends early
+		 */
+		private int readUnsignedShort() throws IOException {
+			return Short.toUnsignedInt(readBytes(2).getShort());
+		}
+
+		/**
+		 * Reads exactly the given number of bytes, however the channel splits them.
+		 *
+		 * @param length the number of bytes
+		 * @return the bytes, ready to be read
+		 * @throws IOException if the file ends before that many bytes
+		 */
+		@Nonnull
+		private ByteBuffer readBytes(int length) throws IOException {
+			ByteBuffer buffer = ByteBuffer.allocate(length);
+			while (buffer.hasRemaining()) {
+				if (channel.read(buffer) < 0) {
+					throw new EOFException();
+				}
+			}
+			return buffer.flip();
+		}
+
+		/**
+		 * Moves past the given number of bytes. Moving past the end is noticed by the
+		 * next read.
+		 *
+		 * @param length the number of bytes
+		 * @throws IOException if the position cannot be set
+		 */
+		private void skip(long length) throws IOException {
+			channel.position(channel.position() + length);
+		}
 	}
 
 	/**
