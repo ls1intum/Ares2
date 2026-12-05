@@ -20,7 +20,7 @@ own work grading instructions and escape every check.
 
 > **Audience:** IT-Education experts with no security background.
 > **Scope:** All classes inside `de.tum.cit.ase.ares.api.securitytest` — the abstract factory/builder, the Java-specific factory, and the `creator`, `essentialModel`, `executer`, `writer`, `projectScanner`, and `specific` sub-packages.
-> **Ares Version:** 2.2.1
+> **Ares Version:** 2.2.2
 
 **Related documentation:**
 - [Security Policy Manual](../policy/security-policy-manual.md) — how to write a security policy YAML file
@@ -303,10 +303,10 @@ Each invocation proceeds through two phases — extraction (reading class data f
 
    | Source | Rationale |
    |---|---|
-   | Essential packages (from YAML) | `java.lang` and `java.io`, each matched as that package only, and Ares infrastructure such as `org.aspectj`, which must never be blocked |
+   | Essential packages (from YAML) | `java.lang` and `java.io`, each with the packages below it, and Ares infrastructure such as `org.aspectj`, which must never be blocked |
    | Policy-permitted packages | Packages the instructor explicitly allows via `regardingPackageImports`; without a policy, `java` and every package below it |
 
-   The student's own packages are not part of this set. The `PACKAGE_IMPORT` rule adds them when it runs, each matched as that package only, from the classes it checks. A test class does not grant its package, and the supervised code must never depend on a test class or on a class named like one nested in it.
+   The student's own packages are not part of this set. The `PACKAGE_IMPORT` rule adds them when it runs, each with the packages below it, from the classes it checks. A test class does not grant its package, and the supervised code must never depend on a test class or on a class named like one nested in it.
 
 3. **Preparation — computing allowed classes:**
    Two sources are merged: `essentialClasses` ∪ `testClasses`, each wrapped in a `ClassPermission`. These classes are exempt from all restrictions.
@@ -335,7 +335,7 @@ Both are isomorphic Java Records with seven sub-lists:
 
 | Sub-list | Example content (`EssentialClasses.yaml`) | Example content (`EssentialPackages.yaml`) |
 |---|---|---|
-| `essentialJava*` | *(empty)* | `java.lang`, `java.io` (each matched as that package only) |
+| `essentialJava*` | *(empty)* | `java.lang`, `java.io` (each with the packages below it) |
 | `essentialArchunit*` | `de.tum.cit.ase.ares.api.architecture.java.archunit` | *(empty)* |
 | `essentialWala*` | `de.tum.cit.ase.ares.api.architecture.java.wala` | *(empty)* |
 | `essentialAspectJ*` | `de.tum.cit.ase.ares.api.aop.java.aspectj` | `org.aspectj` |
@@ -517,7 +517,7 @@ The pick then follows this order:
 2. **The topmost declared package.** A declared package with another declared package above it drops out, so nested packages always yield their parent. Between unrelated packages each weighs with everything below it, the heaviest wins, and ties go by name. A broad answer is not a gap but can be a false positive. Both runtime backends match a frame's class name against the package as a plain prefix, so a wide scope takes in unrelated classes whose names start the same way. The check before enforcement refuses a derived package that contains a reserved namespace, which keeps the framework and the test runtime outside.
 3. **The configured default** (see [Section 10.3](#103-javaprogrammingexerciseprojectscanner)), where the project declares nothing at all, with a warning naming the roots that were searched.
 
-Step 1 is skipped entirely when the discovered source roots are not known to be the whole of the main source set. Two things lead there: a descriptor can declare a root this reader cannot resolve, such as a computed list, and it can declare one that resolves cleanly but names a directory the project does not contain, which is passed over. Either way `BuildToolConfiguration.productionRootsComplete()` reports it, for Maven as well as for Gradle. Counting declarations across part of a project produces an answer indistinguishable from one taken across all of it, so a partial set is not counted at all and the compiled output is read instead.
+Step 1 is skipped entirely when the discovered source roots are not known to be the whole of the main source set. Two things lead there: a descriptor can declare a root this reader cannot resolve, such as a computed list, and it can declare one that resolves cleanly but names a directory the project does not contain, which is passed over. Either way `BuildToolConfiguration.productionRootsComplete()` reports it, for Maven as well as for Gradle. For a Gradle project that applies `GradleSourceRoots.gradle`, Gradle reports the source folders to the test run. `GradleReportedSourceRoots` takes them as complete and never reads the build file. The exempt test classes are then the ones the scan recognises across the reported test source set, whatever `--tests`, includes or tags select for the run. Counting declarations across part of a project produces an answer indistinguishable from one taken across all of it, so a partial set is not counted at all and the compiled output is read instead.
 
 > **The derived package is a heuristic. What turns it into a boundary is the check that follows it.**
 >
@@ -538,7 +538,7 @@ Step 1 is skipped entirely when the discovered source roots are not known to be 
 >
 > The **vote is influenceable by whoever can add files to the project**, and in an Artemis exercise that includes the student. The check above refuses a scope that leaves compiled classes out, but not one drawn *around* them: a scope that covers everything passes by construction. The package-import allow-list no longer follows the scope for that reason, and names the packages the validated output declares instead.
 >
-> The **output directory is assumed, not read**. Step 2 and the check both look in `target/classes` or `build/classes/java/main`, so a build that writes its output elsewhere is not followed there. Together with the vacuous pass above, that is the sharp edge of this section: a project whose output goes somewhere else looks exactly like a project that compiled nothing, and both pass with the same warning. An exercise configured with a custom output destination is therefore not enforced by the derived path at all, and nothing fails to say so. Such an exercise must declare its scope in a policy.
+> The **output directory is assumed, not read**, except for a Gradle project that applies `GradleSourceRoots.gradle`, whose main output Gradle reports. Otherwise step 2 and the check both look in `target/classes` or `build/classes/java/main`, so a build that writes its output elsewhere is not followed there. Together with the vacuous pass above, that is the sharp edge of this section: a project whose output goes somewhere else looks exactly like a project that compiled nothing, and both pass with the same warning. An exercise configured with a custom output destination is therefore not enforced by the derived path at all, and nothing fails to say so. Such an exercise must declare its scope in a policy.
 >
 > **The last-resort default guarantees nothing by itself.** If the project does not contain it, the analysis path resolves to a directory that does not exist. Where anything at all is compiled, the check above catches it: those classes lie outside the default, so the run is refused by name. Where nothing is compiled it does not, and the warning is again all a reader gets.
 >

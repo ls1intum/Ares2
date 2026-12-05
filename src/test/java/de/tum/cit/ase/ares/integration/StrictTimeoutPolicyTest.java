@@ -4,7 +4,6 @@ import static de.tum.cit.ase.ares.testutilities.CustomConditions.finishedSuccess
 import static de.tum.cit.ase.ares.testutilities.CustomConditions.testFailedWith;
 
 import org.junit.platform.testkit.engine.Events;
-import org.opentest4j.AssertionFailedError;
 
 import de.tum.cit.ase.ares.integration.testuser.StrictTimeoutPolicyUser;
 import de.tum.cit.ase.ares.testutilities.TestTest;
@@ -26,8 +25,8 @@ class StrictTimeoutPolicyTest {
 	/** The policy alone stops an endless loop. */
 	@TestTest
 	void policyStopsAnEndlessLoop() {
-		tests.assertThatEvents().haveExactly(1, testFailedWith("policyStopsAnEndlessLoop", AssertionFailedError.class,
-				"execution timed out after 200 ms"));
+		tests.assertThatEvents().haveExactly(1, testFailedWith("policyStopsAnEndlessLoop", SecurityException.class,
+				"Ares Security Error (Reason: Student-Code; Stage: Execution): The execution timed out after 200 ms."));
 	}
 
 	/** A test inside the policy's limit passes. */

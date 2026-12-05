@@ -1,7 +1,7 @@
 package de.tum.cit.ase.ares.api.internal;
 
 import static de.tum.cit.ase.ares.api.internal.BlacklistedInvoker.invokeChecked;
-import static de.tum.cit.ase.ares.api.localization.Messages.localizedFailure;
+import static de.tum.cit.ase.ares.api.localization.Messages.localized;
 
 import java.time.Duration;
 import java.util.*;
@@ -12,7 +12,6 @@ import java.util.function.IntConsumer;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.junit.jupiter.api.function.ThrowingSupplier;
-import org.opentest4j.AssertionFailedError;
 
 import de.tum.cit.ase.ares.api.*;
 import de.tum.cit.ase.ares.api.context.*;
@@ -288,17 +287,19 @@ public final class TimeoutUtils {
 	}
 
 	/**
-	 * Builds the timeout failure. With privileged-only reporting on it is wrapped
-	 * as privileged, so a public timeout keeps its own text rather than the
-	 * policy's message.
+	 * Builds the failure for a test that ran past its strict timeout. It is a
+	 * {@link SecurityException} with the Ares prefix, blaming the student code. The
+	 * English text keeps the words "timed out after" because Artemis looks for
+	 * them. When the policy turns privileged-only reporting on it is thrown
+	 * wrapped, so it keeps its own text rather than the policy's message.
 	 *
-	 * @param timeout           the timeout that passed.
+	 * @param timeout           the timeout that was exceeded
 	 * @param privilegedTimeout whether the policy turns privileged-only reporting
-	 *                          on.
-	 * @return the failure to throw.
+	 *                          on
+	 * @return the failure to throw
 	 */
-	private static AssertionFailedError generateTimeoutFailure(Duration timeout, boolean privilegedTimeout) {
-		var failure = localizedFailure("timeout.failure_message", formatDuration(timeout)); //$NON-NLS-1$
+	private static SecurityException generateTimeoutFailure(Duration timeout, boolean privilegedTimeout) {
+		var failure = new SecurityException(localized("timeout.failure_message", formatDuration(timeout))); //$NON-NLS-1$
 		if (privilegedTimeout) {
 			throw new PrivilegedException(failure);
 		}
@@ -326,9 +327,26 @@ public final class TimeoutUtils {
 		return String.join(" ", parts); //$NON-NLS-1$
 	}
 
-	private static class WhitelistedThreadFactory implements ThreadFactory {
+	/**
+	 * Creates the thread a test with a strict timeout runs in. The thread is a
+	 * daemon, so a test that never ends cannot keep the Java process alive, and it
+	 * asks for normal priority whatever the calling thread uses.
+	 */
+	private static final class WhitelistedThreadFactory implements ThreadFactory {
+
+		/**
+		 * The number given to the next timeout thread, so that each one has its own
+		 * name ("ajts-to-" followed by the number).
+		 */
 		private static final AtomicInteger TIMEOUT_THREAD_ID = new AtomicInteger(1);
 
+		/**
+		 * Creates a named daemon thread for the given work and asks for normal
+		 * priority.
+		 *
+		 * @param r the work the thread runs
+		 * @return the new thread, not yet started
+		 */
 		@Override
 		public Thread newThread(Runnable r) {
 			var thread = new Thread(r, "ajts-to-" + TIMEOUT_THREAD_ID.getAndIncrement()); //$NON-NLS-1$

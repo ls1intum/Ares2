@@ -30,7 +30,7 @@ class OutputMirroringPolicyTest {
 	@TestTest
 	void policyLimitStopsTooMuchOutput() {
 		tests.assertThatEvents().haveExactly(MODE_COMBINATIONS, testFailedWith("policyLimitStopsTooMuchOutput",
-				SecurityException.class, "too much standard output", Option.MESSAGE_CONTAINS));
+				SecurityException.class, "Too much standard output", Option.MESSAGE_CONTAINS));
 	}
 
 	/** Output within the limit passes and is recorded. */
@@ -45,6 +45,6 @@ class OutputMirroringPolicyTest {
 	@TestTest
 	void annotationKeepsThePolicyLimit() {
 		tests.assertThatEvents().haveExactly(MODE_COMBINATIONS, testFailedWith("annotationKeepsThePolicyLimit",
-				SecurityException.class, "too much standard output", Option.MESSAGE_CONTAINS));
+				SecurityException.class, "Too much standard output", Option.MESSAGE_CONTAINS));
 	}
 }
