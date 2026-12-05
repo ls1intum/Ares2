@@ -1,6 +1,5 @@
 package de.tum.cit.ase.ares.api.policy.policySubComponents;
 
-import java.lang.annotation.AnnotationFormatError;
 import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.ZoneId;
@@ -239,7 +238,7 @@ public record VisibilityAndScheduleConfiguration(@Nullable String theDeadlineIs,
 		}
 		try {
 			return TestGuardUtils.parseDeadline(value.strip());
-		} catch (AnnotationFormatError | DateTimeException malformed) {
+		} catch (SecurityException | DateTimeException malformed) {
 			throw new IllegalArgumentException(
 					Messages.localized("policy.behavior.hidden.tests.value.invalid", field, value), malformed);
 		}

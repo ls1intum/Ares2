@@ -41,13 +41,16 @@ public final class ReportingUtils {
 	}
 
 	/**
-	 * Replaces a hidden result before its original throwable is logged or reported;
-	 * an Ares fault in a hidden test is logged as a fixed line only. An abort keeps
-	 * its status, while any other hidden failure stays failed.
+	 * Turns a failure into what the report shows. A hidden test keeps only its
+	 * status: failed or aborted, with no text, cause or stack, and an Ares fault in
+	 * it is logged as a fixed line only. Otherwise an internal fault shows a fixed
+	 * prefixed {@link SecurityException} asking to contact the instructor. Any
+	 * other failure is cleaned, or replaced by the instructor text under
+	 * privileged-only reporting.
 	 *
-	 * @param t       the test's throwable
-	 * @param context the test context
-	 * @return the throwable safe for the result listener
+	 * @param t       the failure the test threw
+	 * @param context the context of the test
+	 * @return the failure to report
 	 */
 	public static Throwable processThrowable(Throwable t, TestContext context) {
 		if (context.findTestType().orElse(null) == TestType.HIDDEN) {
@@ -59,7 +62,7 @@ public final class ReportingUtils {
 			LOG.error("Ares internal error during test execution", t); //$NON-NLS-1$
 		}
 		if (aresInternalError) {
-			return new AssertionError(localized("reporting.ares_internal_error")); //$NON-NLS-1$
+			return new SecurityException(localized("reporting.ares_internal_error")); //$NON-NLS-1$
 		}
 		Optional<String> nonprivilegedFailureMessage = ConfigurationUtils.getNonprivilegedFailureMessage(context);
 		if (nonprivilegedFailureMessage.isPresent()) {

@@ -4,7 +4,6 @@ import static de.tum.cit.ase.ares.testutilities.CustomConditions.finishedSuccess
 import static de.tum.cit.ase.ares.testutilities.CustomConditions.testFailedWith;
 
 import org.junit.platform.testkit.engine.Events;
-import org.opentest4j.AssertionFailedError;
 
 import de.tum.cit.ase.ares.integration.testuser.HiddenTestsPolicyUser;
 import de.tum.cit.ase.ares.testutilities.CustomConditions.Option;
@@ -21,7 +20,7 @@ import de.tum.cit.ase.ares.testutilities.UserTestResults;
 class HiddenTestsPolicyTest {
 
 	/** The message of a hidden test held back before its deadline. */
-	private static final String BEFORE_DEADLINE = "hidden tests will be executed after the deadline.";
+	private static final String BEFORE_DEADLINE = "Ares Security Error (Reason: Ares-Code; Stage: Execution): Hidden tests will be executed after the deadline.";
 
 	/** The results of running {@link HiddenTestsPolicyUser}. */
 	@UserTestResults
@@ -37,14 +36,14 @@ class HiddenTestsPolicyTest {
 	@TestTest
 	void policyFutureDeadlineBlocks() {
 		tests.assertThatEvents().haveExactly(1,
-				testFailedWith("policyFutureDeadlineBlocks", AssertionFailedError.class, BEFORE_DEADLINE));
+				testFailedWith("policyFutureDeadlineBlocks", SecurityException.class, BEFORE_DEADLINE));
 	}
 
 	/** An annotation's extension adds to the policy's deadline. */
 	@TestTest
 	void annotationExtensionAddsToThePolicy() {
 		tests.assertThatEvents().haveExactly(1,
-				testFailedWith("annotationExtensionAddsToThePolicy", AssertionFailedError.class, BEFORE_DEADLINE));
+				testFailedWith("annotationExtensionAddsToThePolicy", SecurityException.class, BEFORE_DEADLINE));
 	}
 
 	/** A method deadline wins over the policy's. */

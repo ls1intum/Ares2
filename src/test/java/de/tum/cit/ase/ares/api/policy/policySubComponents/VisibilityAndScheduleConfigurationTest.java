@@ -3,7 +3,6 @@ package de.tum.cit.ase.ares.api.policy.policySubComponents;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.lang.annotation.AnnotationFormatError;
 import java.time.Duration;
 import java.time.ZonedDateTime;
 import java.util.Locale;
@@ -153,7 +152,7 @@ class VisibilityAndScheduleConfigurationTest {
 	@Test
 	void theAnnotationKeepsItsOwnFormat() {
 		assertThat(TestGuardUtils.parseDuration("1d 12h")).isEqualTo(Duration.ofHours(36));
-		assertThatThrownBy(() -> TestGuardUtils.parseDuration("36 HOURS")).isInstanceOf(AnnotationFormatError.class)
+		assertThatThrownBy(() -> TestGuardUtils.parseDuration("36 HOURS")).isInstanceOf(SecurityException.class)
 				.hasMessage(Messages.localized("test_guard.invalid_extended_deadline_format", "36 HOURS"));
 	}
 

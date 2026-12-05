@@ -41,23 +41,18 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 	// <editor-fold desc="Constants">
 
 	/**
-	 * Resolves the index of a named field within the given class.
-	 * <p>
-	 * Description: Returns the positional index of the first field whose name
-	 * matches {@code fieldName}. Used to avoid hard-coding field indices that can
-	 * shift across JDK versions (e.g. JDK 21 added a LOGGER field to
-	 * {@link ProcessBuilder}).
+	 * Gives the place of a named field among the declared fields sorted by name,
+	 * the order the advice reads them in. Looking the place up by name avoids
+	 * fixed numbers that shift across JDK versions. A missing field is refused
+	 * rather than read as place 0, which would check the wrong field.
 	 */
 	private static int findFieldIndex(Class<?> clazz, String fieldName) {
-		Field[] fields = clazz.getDeclaredFields();
+		Field[] fields = declaredFieldsInNameOrder(clazz);
 		for (int i = 0; i < fields.length; i++) {
 			if (fieldName.equals(fields[i].getName())) {
 				return i;
 			}
 		}
-		// Fail closed (mirrors the instrumentation backend): a not-found field must not
-		// silently default to index 0, which would make the attribute ignore-filter keep
-		// the wrong field and skip the command that actually needs checking.
 		throw new SecurityException(localize("security.instrumentation.field.not.found", fieldName, clazz.getName()));
 	}
 
@@ -679,6 +674,19 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 		}
 		return null;
 	}
+
+	/**
+	 * Puts a denied command in double quotes for the denial message, so a command
+	 * with spaces such as {@code echo hi} reads as one thing. Only the message uses
+	 * this.
+	 *
+	 * @param command the denied command as shown to the reader
+	 * @return the command in double quotes
+	 */
+	@Nonnull
+	private static String quoteCommand(@Nonnull String command) {
+		return "\"" + command + "\"";
+	}
 	// </editor-fold>
 
 	// </editor-fold>
@@ -776,7 +784,7 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 		boolean criticalCommandFieldUnreadable = false;
 		if (instance != null) {
 			@Nonnull
-			Field[] fields = instance.getClass().getDeclaredFields();
+			Field[] fields = declaredFieldsInNameOrder(instance.getClass());
 			attributes = new Object[fields.length];
 			for (int i = 0; i < fields.length; i++) {
 				if (java.lang.reflect.Modifier.isStatic(fields[i].getModifiers())) {
@@ -813,8 +821,8 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 		if (criticalCommandFieldUnreadable) {
 			throw new SecurityException(localize(
 					"security.advice.illegal.command.execution", commandSystemMethodToCheck, localizeAction(action), "<unknown>",
-					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod)
-							+ " | " + buildDenialReason(noAllowRuleConfigured)));
+					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
+					buildDenialReason("command", action, noAllowRuleConfigured)));
 		}
 		// <editor-fold desc="Check parameters">
 		@Nullable
@@ -825,9 +833,9 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 		if (commandIllegallyExecutedThroughParameter != null) {
 			throw new SecurityException(localize(
 					"security.advice.illegal.command.execution", commandSystemMethodToCheck, localizeAction(action),
-					commandIllegallyExecutedThroughParameter,
-					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod)
-							+ " | " + buildDenialReason(noAllowRuleConfigured)));
+					quoteCommand(commandIllegallyExecutedThroughParameter),
+					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
+					buildDenialReason("command", action, noAllowRuleConfigured)));
 		}
 		@Nullable
 		String pathIllegallyExecutedThroughParameter = (parameters == null || parameters.length == 0) ? null
@@ -842,8 +850,8 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 			throw new SecurityException(localize(
 					"security.advice.illegal.file.execution", commandSystemMethodToCheck, localizeAction(action),
 					pathIllegallyExecutedThroughParameter,
-					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod)
-							+ " | " + localize("security.advice.denial.reason.command.executable.path.not.allowed")));
+					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
+					localize("security.advice.denial.reason.command.executable.path.not.allowed")));
 		}
 		// </editor-fold>
 		// <editor-fold desc="Check attributes">
@@ -855,9 +863,9 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 		if (commandIllegallyExecutedThroughAttribute != null) {
 			throw new SecurityException(localize(
 					"security.advice.illegal.command.execution", commandSystemMethodToCheck, localizeAction(action),
-					commandIllegallyExecutedThroughAttribute,
-					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod)
-							+ " | " + buildDenialReason(noAllowRuleConfigured)));
+					quoteCommand(commandIllegallyExecutedThroughAttribute),
+					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
+					buildDenialReason("command", action, noAllowRuleConfigured)));
 		}
 		@Nullable
 		String pathIllegallyExecutedThroughAttribute = (attributes == null || attributes.length == 0) ? null
@@ -872,8 +880,8 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 			throw new SecurityException(localize(
 					"security.advice.illegal.file.execution", commandSystemMethodToCheck, localizeAction(action),
 					pathIllegallyExecutedThroughAttribute,
-					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod)
-							+ " | " + localize("security.advice.denial.reason.command.executable.path.not.allowed")));
+					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
+					localize("security.advice.denial.reason.command.executable.path.not.allowed")));
 		}
 		// </editor-fold>
 	}

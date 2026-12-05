@@ -7,7 +7,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import java.lang.annotation.AnnotationFormatError;
 import java.lang.reflect.Method;
 import java.time.ZonedDateTime;
 import java.util.Optional;
@@ -88,14 +87,14 @@ class ConfigurationUtilsHiddenTestsTest {
 	@Test
 	void noPolicyMeansAnnotationsOnly() throws Exception {
 		assertThatThrownBy(() -> TestGuardUtils.extractDeadline(context(NoPolicy.class, "test")))
-				.isInstanceOf(AnnotationFormatError.class);
+				.isInstanceOf(SecurityException.class);
 	}
 
 	/** A deactivated policy contributes nothing. */
 	@Test
 	void deactivatedPolicyMeansAnnotationsOnly() throws Exception {
 		assertThatThrownBy(() -> TestGuardUtils.extractDeadline(context(DeactivatedPolicy.class, "test")))
-				.isInstanceOf(AnnotationFormatError.class);
+				.isInstanceOf(SecurityException.class);
 	}
 
 	/** A policy without the category contributes nothing. */

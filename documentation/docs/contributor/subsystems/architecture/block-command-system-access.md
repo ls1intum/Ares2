@@ -117,7 +117,7 @@ Access is **BLOCKED** 🔴 when **ALL** conditions are true:
 **Test Code (No Restrictions):**
 - Classes on the `allowedClasses` allow-list
 - Ares internal code (`de.tum.cit.ase.ares.api.*` is excluded from the ArchUnit import and classified as infrastructure by WALA)
-- In WALA mode, infrastructure frames identified by `WalaPathClassification` (`java.`, `javax.`, `sun.`, `jdk.`, `com.sun.`, Ares, Byte Buddy, AspectJ, WALA, ArchUnit, and the configured test-helper prefixes)
+- In WALA mode, infrastructure frames identified by `WalaPathClassification` (`java.`, `javax.`, `sun.`, `jdk.`, `com.sun.`, Ares, Byte Buddy, AspectJ, WALA and ArchUnit)
 
 **Student Code (Subject to Security Checks):**
 - ArchUnit mode: every imported class from the analysed classpath except excluded Ares internals, unless the class is allow-listed
@@ -258,9 +258,8 @@ There are two importer variants, depending on where the analysis runs:
 *Runtime execution path (`ArchitectureMode.getJavaClasses(classPath)`):*
 ```java
 JavaClasses javaClasses = new ClassFileImporter()
-    .withImportOption(location ->
-        !location.toString().replace("\\", "/").contains("/de/tum/cit/ase/ares/api/"))  // Exclude Ares internal classes
-    .importPath(classPath);  // Import everything on the class path
+    .importPath(classPath)  // Import everything on the class path
+    .that(JavaClass.Predicates.resideOutsideOfPackage("de.tum.cit.ase.ares.api.."));  // Leave out Ares internal classes
 ```
 
 *Generated-code template path (`JavaArchunitTestCase.javaClassesAsCode()`):*
@@ -277,7 +276,7 @@ JavaClasses javaClasses = new ClassFileImporter()
 **What happens:**
 1. ClassFileImporter scans the classpath (runtime path) or the given packages (generated-code path) for `.class` files
 2. Loads class metadata (methods, fields, dependencies)
-3. Excludes Ares internal classes (`/de/tum/cit/ase/ares/api/`); the generated-code variant excludes test classes
+3. Leaves out Ares internal classes, judged by the package written in each class (`de.tum.cit.ase.ares.api` and below), never by the file path; the generated-code variant excludes test classes
 4. Creates `JavaClasses` object containing all analysed classes
 
 **Analysis Process:**
@@ -444,7 +443,7 @@ Method <de.student.StudentCode.exploit()> transitively accesses method <java.lan
 throw new SecurityException(
     "Ares Security Error (Reason: Student-Code; Stage: Execution): " +
     "de.student.StudentCode.exploit() tried to illegally execute a command " +
-    "via java.lang.Runtime.exec(java.lang.String) (called by de.student.StudentCode) " +
+    "via java.lang.Runtime.exec(java.lang.String) (called by de.student.StudentCode), " +
     "but was blocked by Ares."
 );
 ```
@@ -614,11 +613,10 @@ Path: [StudentCode.exploit, ProcessBuilder.<init>, ProcessBuilder.start]
 ```java
 // Package prefixes classified as infrastructure (never attributed as student code)
 public static final List<String> INFRA_PREFIXES = List.of("java.", "javax.", "sun.", "jdk.", "com.sun.",
-        "de.tum.cit.ase.ares.api.", "net.bytebuddy.", "org.aspectj.", "com.ibm.wala.", "com.tngtech.archunit.",
-        "anonymous.toolclasses.", "metatest.");
+        "de.tum.cit.ase.ares.api.", "net.bytebuddy.", "org.aspectj.", "com.ibm.wala.", "com.tngtech.archunit.");
 
 // Subset that indicates a genuine transitive-JDK false positive
-// (project test helpers are deliberately omitted)
+// (helper classes of the exercise are student code and never belong here)
 static final List<String> TRANSITIVE_FALSE_POSITIVE_PREFIXES = List.of("java.", "javax.", "sun.", "jdk.",
         "com.sun.", "de.tum.cit.ase.ares.", "net.bytebuddy.", "org.aspectj.", "com.ibm.wala.",
         "com.tngtech.archunit.");
@@ -874,7 +872,7 @@ java.lang.ProcessBuilder.startPipeline
     <dependency>
         <groupId>de.tum.cit.ase</groupId>
         <artifactId>ares</artifactId>
-        <version>2.2.1</version>
+        <version>2.2.2</version>
     </dependency>
 </dependencies>
 ```

@@ -1,9 +1,12 @@
 package de.tum.cit.ase.ares.api.util;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 
 import org.junit.jupiter.api.Test;
+
+import de.tum.cit.ase.ares.testutilities.PrivateConstructors;
 
 /**
  * Golden-master tests for {@link StringSimilarity}. The expected values were
@@ -62,5 +65,49 @@ class StringSimilarityTest {
 		assertThat(StringSimilarity.jaroWinklerSimilarity("x", "x")).isEqualTo(1.0);
 		assertThat(StringSimilarity.normalizedLevenshteinSimilarity("x", "x")).isEqualTo(1.0);
 		assertThat(StringSimilarity.damerauLevenshteinDistance("x", "x")).isEqualTo(0.0);
+	}
+
+	/** The class only offers static methods and refuses to be created. */
+	@Test
+	void refusesToBeCreated() {
+		assertThat(PrivateConstructors.failureOf(StringSimilarity.class))
+				.isInstanceOf(UnsupportedOperationException.class)
+				.hasMessage("StringSimilarity is a utility class and should not be instantiated");
+	}
+
+	/** Every measure refuses a missing string and names which one is missing. */
+	@Test
+	void refusesAMissingString() {
+		assertThatThrownBy(() -> StringSimilarity.jaroWinklerSimilarity(null, "x"))
+				.isInstanceOf(NullPointerException.class).hasMessage("s1 must not be null");
+		assertThatThrownBy(() -> StringSimilarity.jaroWinklerSimilarity("x", null))
+				.isInstanceOf(NullPointerException.class).hasMessage("s2 must not be null");
+		assertThatThrownBy(() -> StringSimilarity.normalizedLevenshteinSimilarity(null, "x"))
+				.isInstanceOf(NullPointerException.class).hasMessage("s1 must not be null");
+		assertThatThrownBy(() -> StringSimilarity.normalizedLevenshteinSimilarity("x", null))
+				.isInstanceOf(NullPointerException.class).hasMessage("s2 must not be null");
+		assertThatThrownBy(() -> StringSimilarity.damerauLevenshteinDistance(null, "x"))
+				.isInstanceOf(NullPointerException.class).hasMessage("s1 must not be null");
+		assertThatThrownBy(() -> StringSimilarity.damerauLevenshteinDistance("x", null))
+				.isInstanceOf(NullPointerException.class).hasMessage("s2 must not be null");
+	}
+
+	/**
+	 * An empty string shares nothing with a non-empty one, whichever comes first.
+	 */
+	@Test
+	void anEmptyStringSharesNothing() {
+		assertThat(StringSimilarity.normalizedLevenshteinSimilarity("", "abc")).isEqualTo(0.0);
+		assertThat(StringSimilarity.normalizedLevenshteinSimilarity("abc", "")).isEqualTo(0.0);
+		assertThat(StringSimilarity.damerauLevenshteinDistance("", "Main")).isEqualTo(4.0);
+	}
+
+	/**
+	 * A string found at the end of a longer one still costs every character in
+	 * front of it, so the measure is not a search for a part of the string.
+	 */
+	@Test
+	void countsTheCharactersInFrontOfAMatchingEnd() {
+		assertThat(StringSimilarity.normalizedLevenshteinSimilarity("ab", "xxab")).isEqualTo(0.5);
 	}
 }

@@ -9,9 +9,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -31,6 +35,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.NetworkPermission;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.PackagePermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ProgrammingLanguageConfiguration;
 import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicyReader;
 import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicySchemaValidator;
@@ -87,35 +92,45 @@ class SecurityPolicyStrictSchemaTest {
 		assertTrue(failure.getCause() != null);
 	}
 
-	/** Values of exactMatchOnly the reader accepts, with what each binds to. */
-	static Stream<Arguments> exactMatchOnlyValues() {
-		return Stream.of(Arguments.of("", false), Arguments.of("\n        exactMatchOnly: true", true),
-				Arguments.of("\n        exactMatchOnly: false", false));
+	/**
+	 * Binds a package entry through the real policy reader to the package it names.
+	 */
+	@Test
+	void bindsThePackageThroughTheRealReader() throws IOException {
+		SecurityPolicy policy = read(validYaml());
+		assertEquals(new PackagePermission("java.util"), policy.regardingTheSupervisedCode()
+				.theFollowingResourceAccessesArePermitted().regardingPackageImports().get(0));
 	}
 
 	/**
-	 * Binds exactMatchOnly through the real policy reader, a missing key as false.
+	 * Lets the schema refuse a package entry with an exactMatchOnly field as an
+	 * unknown field, whatever its value, since every package permission covers the
+	 * packages below it.
+	 *
+	 * @param value the value written for the field
 	 */
 	@ParameterizedTest
 	@MethodSource("exactMatchOnlyValues")
-	void bindsExactMatchOnlyThroughTheRealReader(String field, boolean expected) throws IOException {
-		SecurityPolicy policy = read(validYaml().replace("importTheFollowingPackage: java.util",
-				"importTheFollowingPackage: java.util" + field));
-		assertEquals(expected, policy.regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
-				.regardingPackageImports().get(0).exactMatchOnly());
+	void rejectsAnExactMatchOnlyField(String value) {
+		SecurityException failure = assertThrows(SecurityException.class,
+				() -> read(validYaml().replace("importTheFollowingPackage: java.util",
+						"importTheFollowingPackage: java.util\n        exactMatchOnly: " + value)));
+		Throwable violation = failure;
+		while (violation != null && !(violation instanceof SecurityPolicySchemaValidator.PolicySchemaViolation)) {
+			violation = violation.getCause();
+		}
+		assertInstanceOf(SecurityPolicySchemaValidator.PolicySchemaViolation.class, violation,
+				"the schema itself must refuse the field");
+		assertTrue(violation.getMessage().contains("exactMatchOnly"), violation.getMessage());
 	}
 
-	/** Refuses an exactMatchOnly that is not a boolean. */
-	@ParameterizedTest
-	@MethodSource("invalidExactMatchOnlyValues")
-	void rejectsExactMatchOnlyThatIsNotABoolean(String value) {
-		assertThrows(SecurityException.class, () -> read(validYaml().replace("importTheFollowingPackage: java.util",
-				"importTheFollowingPackage: java.util\n        exactMatchOnly: " + value)));
-	}
-
-	/** Values of exactMatchOnly the reader refuses. */
-	static Stream<String> invalidExactMatchOnlyValues() {
-		return Stream.of("null", "\"true\"", "1", "yes");
+	/**
+	 * Values of the removed exactMatchOnly field.
+	 *
+	 * @return the values
+	 */
+	static Stream<String> exactMatchOnlyValues() {
+		return Stream.of("true", "false");
 	}
 
 	@ParameterizedTest
@@ -304,12 +319,13 @@ class SecurityPolicyStrictSchemaTest {
 
 	/**
 	 * Checks that {@code ${PROJECT_ROOT}} is inserted as plain text after parsing,
-	 * not parsed again as YAML. The root therefore carries YAML-special characters,
-	 * quotes, a backslash and a non-ASCII letter, but no control characters.
+	 * not parsed again as YAML. The root therefore carries YAML-special characters
+	 * and a non-ASCII letter, plus a double quote and a backslash where the file
+	 * system takes them, but no control characters.
 	 */
 	@Test
 	void expandsProjectRootAsScalarDataAfterParsing() throws IOException {
-		Path unusualRoot = tempDirectory.resolve("root: #quote '\" \\ ä end");
+		Path unusualRoot = tempDirectory.resolve(unusualRootName());
 		Files.createDirectories(unusualRoot);
 		Path file = write(validYaml().replace("/tmp/data", "${PROJECT_ROOT}/line\\nname"));
 		SecurityPolicy policy = new SecurityPolicyYAMLReader(new YAMLMapper(), unusualRoot)
@@ -322,7 +338,9 @@ class SecurityPolicyStrictSchemaTest {
 
 	/**
 	 * A reader chosen without a project root expands {@code ${PROJECT_ROOT}} to the
-	 * folder the policy file sits in.
+	 * folder the policy file sits in. It compares paths, not text, since the
+	 * expansion keeps the policy's forward slash beside the backslashes of a
+	 * Windows root.
 	 */
 	@Test
 	void selectedReaderWithoutARootExpandsProjectRootToThePolicyFolder() throws IOException {
@@ -331,12 +349,14 @@ class SecurityPolicyStrictSchemaTest {
 				.readSecurityPolicyFrom(file);
 		String path = policy.regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
 				.regardingFileSystemInteractions().get(0).onThisPathAndAllPathsBelow();
-		assertEquals(file.toAbsolutePath().normalize().getParent().resolve("data").toString(), path);
+		assertEquals(file.toAbsolutePath().normalize().getParent().resolve("data"), Path.of(path));
 	}
 
 	/**
 	 * A reader chosen with a project root expands {@code ${PROJECT_ROOT}} to that
-	 * root, wherever the policy file sits.
+	 * root, wherever the policy file sits. It compares paths, not text, since the
+	 * expansion keeps the policy's forward slash beside the backslashes of a
+	 * Windows root.
 	 */
 	@Test
 	void selectedReaderWithARootExpandsProjectRootToThatRoot() throws IOException {
@@ -346,7 +366,7 @@ class SecurityPolicyStrictSchemaTest {
 				.readSecurityPolicyFrom(file);
 		String path = policy.regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
 				.regardingFileSystemInteractions().get(0).onThisPathAndAllPathsBelow();
-		assertEquals(root.resolve("data").toString(), path);
+		assertEquals(root.resolve("data"), Path.of(path));
 	}
 
 	/**
@@ -356,10 +376,13 @@ class SecurityPolicyStrictSchemaTest {
 	 */
 	@Test
 	void rejectsControlCharacterInExpandedProjectRoot() throws IOException {
-		Path controlCharacterRoot = tempDirectory.resolve("rootWith\u0001Control");
 		Path file = write(validYaml().replace("/tmp/data", "${PROJECT_ROOT}/data"));
-		assertThrows(SecurityException.class, () -> new SecurityPolicyYAMLReader(new YAMLMapper(), controlCharacterRoot)
-				.readSecurityPolicyFrom(file));
+		try (FileSystem anyName = fileSystemTakingAnyName()) {
+			Path controlCharacterRoot = anyName.getPath("/rootWith\u0001Control");
+			assertThrows(SecurityException.class,
+					() -> new SecurityPolicyYAMLReader(new YAMLMapper(), controlCharacterRoot)
+							.readSecurityPolicyFrom(file));
+		}
 	}
 
 	@Test
@@ -446,10 +469,41 @@ class SecurityPolicyStrictSchemaTest {
 		return new SecurityPolicyYAMLReader(new YAMLMapper(), tempDirectory).readSecurityPolicyFrom(write(yaml));
 	}
 
+	/**
+	 * A file system that takes a control character in a folder name. Windows
+	 * refuses one in any path of its own file system, so a root holding one could
+	 * not be made there. A ZIP file system takes it on every platform.
+	 *
+	 * @return the file system, which the caller closes
+	 * @throws IOException if the archive cannot be created
+	 */
+	private FileSystem fileSystemTakingAnyName() throws IOException {
+		return FileSystems.newFileSystem(tempDirectory.resolve("names.zip"), Map.of("create", "true"));
+	}
+
 	private Path write(String yaml) throws IOException {
 		Path file = tempDirectory.resolve("policy-" + Integer.toUnsignedString(yaml.hashCode()) + ".yaml");
 		Files.writeString(file, yaml);
 		return file;
+	}
+
+	/**
+	 * A folder name full of characters that mean something in YAML, so a root
+	 * pasted into the document as text would change it. It is the whole set where
+	 * the file system takes it, and otherwise the part a Windows name may hold:
+	 * Windows refuses a colon and a double quote in a name, and reads a backslash
+	 * as a separator.
+	 *
+	 * @return the folder name
+	 */
+	private String unusualRootName() {
+		String everyCharacter = "root: #quote '\" \\ ä end";
+		try {
+			tempDirectory.resolve(everyCharacter);
+			return everyCharacter;
+		} catch (InvalidPathException refused) {
+			return "root #quote ' ä [list], {map} &anchor !tag %directive @at `tick";
+		}
 	}
 
 	private static String validYaml() {
@@ -489,8 +543,8 @@ class SecurityPolicyStrictSchemaTest {
 
 	/**
 	 * Checks that calling the private constructor of
-	 * {@link SecurityPolicySchemaValidator} through reflection fails with an
-	 * {@link UnsupportedOperationException}.
+	 * {@link SecurityPolicySchemaValidator} through reflection fails with a
+	 * {@link SecurityException}.
 	 */
 	@Test
 	void schemaValidatorCannotBeInstantiatedReflectively() throws NoSuchMethodException {
@@ -498,7 +552,7 @@ class SecurityPolicyStrictSchemaTest {
 				.getDeclaredConstructor();
 		constructor.setAccessible(true);
 		InvocationTargetException thrown = assertThrows(InvocationTargetException.class, constructor::newInstance);
-		assertInstanceOf(UnsupportedOperationException.class, thrown.getCause());
+		assertInstanceOf(SecurityException.class, thrown.getCause());
 	}
 
 	/**
