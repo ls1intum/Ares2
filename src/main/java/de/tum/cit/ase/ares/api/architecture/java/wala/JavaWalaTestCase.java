@@ -66,8 +66,8 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 	 */
 	private static final class CachedOutcome {
 		/**
-		 * The violation as {@link JavaArchitectureTestCase#cachedFormOf} wrote it, or
-		 * {@code null} when the rule passed.
+		 * The refusal as {@link #cachedFormOfRefusal} wrote it, or {@code null} when
+		 * the rule passed.
 		 */
 		@Nullable
 		final String violationMessage;
@@ -714,7 +714,7 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 		CachedOutcome cached = RULE_OUTCOME_CACHE.get(key);
 		if (cached != null) {
 			if (cached.violationMessage != null) {
-				throw JavaArchitectureTestCase.violationFromMessage(cached.violationMessage);
+				throw refusalFromCache(cached.violationMessage);
 			}
 			return;
 		}
@@ -728,7 +728,7 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 		try {
 			CachedOutcome outcome = evaluation.get();
 			if (outcome.violationMessage != null) {
-				throw JavaArchitectureTestCase.violationFromMessage(outcome.violationMessage);
+				throw refusalFromCache(outcome.violationMessage);
 			}
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
@@ -753,13 +753,45 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 	private CachedOutcome evaluateAndCache(@Nonnull String key, @Nonnull String architectureMode,
 			@Nonnull String aopMode) {
 		Optional<SecurityException> result = runRuleAndCapture(architectureMode, aopMode);
-		Optional<String> violation = result.flatMap(JavaArchitectureTestCase::cachedFormOf);
-		if (result.isPresent() && violation.isEmpty()) {
-			throw result.get();
-		}
-		CachedOutcome outcome = new CachedOutcome(violation.orElse(null));
+		CachedOutcome outcome = new CachedOutcome(result.map(JavaWalaTestCase::cachedFormOfRefusal).orElse(null));
 		RULE_OUTCOME_CACHE.put(key, outcome);
 		return outcome;
+	}
+
+	/**
+	 * Marks a cached refusal that was a plain {@link SecurityException} rather than
+	 * a blocked action, such as an error in Ares itself, so it is rebuilt as a
+	 * plain one and never shortened like a student's blocked action.
+	 */
+	private static final char PLAIN_REFUSAL = '\u0001';
+
+	/**
+	 * The text a refusal is cached as: a blocked action in the form
+	 * {@link JavaArchitectureTestCase#cachedFormOf} writes, any other refusal
+	 * marked as plain, with an empty text for none.
+	 *
+	 * @param refusal the refusal the rule raised.
+	 * @return the cached text
+	 */
+	@Nonnull
+	private static String cachedFormOfRefusal(@Nonnull SecurityException refusal) {
+		return JavaArchitectureTestCase.cachedFormOf(refusal)
+				.orElseGet(() -> PLAIN_REFUSAL + Objects.toString(refusal.getMessage(), ""));
+	}
+
+	/**
+	 * Rebuilds a cached refusal: a plain {@link SecurityException} for one cached
+	 * as plain, otherwise the blocked action with its action and target.
+	 *
+	 * @param cached the text {@link #cachedFormOfRefusal} wrote.
+	 * @return the refusal to throw
+	 */
+	@Nonnull
+	private static SecurityException refusalFromCache(@Nonnull String cached) {
+		if (!cached.isEmpty() && cached.charAt(0) == PLAIN_REFUSAL) {
+			return new SecurityException(cached.substring(1));
+		}
+		return JavaArchitectureTestCase.violationFromMessage(cached);
 	}
 
 	/**

@@ -553,6 +553,34 @@ class JavaWalaTestCaseExecutionTest {
 	}
 
 	/**
+	 * A refusal that is not a blocked action, such as an error in Ares itself,
+	 * stays a plain {@link SecurityException} with its own text on the first run
+	 * and when the second run is served from the cache, so no feedback level can
+	 * shorten it like a student's blocked action. The call graph is built once.
+	 */
+	@Test
+	void keepsAPlainRefusalPlainWhenServedFromTheCache() {
+		AtomicInteger calls = new AtomicInteger();
+		String text = "Ares Security Error (Reason: Ares-Code; Stage: Execution): broken setup";
+		JavaWalaTestCase testCase = testCase(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION,
+				new ClassFileImporter().importClasses(CleanFixture.class), () -> {
+					calls.incrementAndGet();
+					throw new SecurityException(text);
+				}, uniquePermission());
+
+		SecurityException first = assertThrows(SecurityException.class,
+				() -> testCase.executeArchitectureTestCase("WALA", ""));
+		SecurityException second = assertThrows(SecurityException.class,
+				() -> testCase.executeArchitectureTestCase("WALA", ""));
+
+		assertEquals(SecurityException.class, first.getClass());
+		assertEquals(SecurityException.class, second.getClass());
+		assertEquals(text, first.getMessage());
+		assertEquals(text, second.getMessage());
+		assertEquals(1, calls.get());
+	}
+
+	/**
 	 * The two scope-aware constructors that take a ready call graph hand that graph
 	 * to the rule, which refuses it for having no entry points.
 	 */

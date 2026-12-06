@@ -279,15 +279,18 @@ class ConfigurationUtilsTest {
 								.localized("policy.behavior.write.grant.policy", Path.of(CLASS_POLICY), CLASS_POLICY));
 	}
 
-	/** A policy letting tested code write in its folder is refused. */
+	/**
+	 * A policy letting tested code write in its folder is refused. The folder is
+	 * written with forward slashes, as a policy must on every system.
+	 */
 	@Test
 	void aWriteGrantOnThePolicyFolderIsRefused() throws Exception {
-		grantOnTheClassPolicy(Path.of(CLASS_POLICY).getParent().toString(), true);
+		String folder = CLASS_POLICY.substring(0, CLASS_POLICY.lastIndexOf('/'));
+		grantOnTheClassPolicy(folder, true);
 		assertThatThrownBy(() -> ConfigurationUtils
 				.testBehavior(JupiterContext.of(methodContext(classContext(), "classPolicyTest"))))
-						.isInstanceOf(SecurityException.class)
-						.hasMessage(Messages.localized("policy.behavior.write.grant.policy", Path.of(CLASS_POLICY),
-								Path.of(CLASS_POLICY).getParent().toString()));
+						.isInstanceOf(SecurityException.class).hasMessage(Messages
+								.localized("policy.behavior.write.grant.policy", Path.of(CLASS_POLICY), folder));
 	}
 
 	/**
