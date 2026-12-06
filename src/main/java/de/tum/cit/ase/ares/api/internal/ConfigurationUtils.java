@@ -7,6 +7,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -58,6 +59,12 @@ public final class ConfigurationUtils {
 	/** The store namespace holding the read test-behaviour configurations. */
 	private static final ExtensionContext.Namespace NAMESPACE = ExtensionContext.Namespace
 			.create(ConfigurationUtils.class);
+
+	/**
+	 * How many paths, the policy's and every link target met on the way, the policy
+	 * guard walks before it refuses the policy, as a link loop would.
+	 */
+	private static final int MAXIMUM_LINKS_FOLLOWED = 40;
 
 	/** Not instantiable. */
 	private ConfigurationUtils() {
@@ -281,7 +288,7 @@ public final class ConfigurationUtils {
 	 * @throws SecurityException naming the entry, when such a grant exists.
 	 */
 	private static void requireNoWriteGrantOnThePolicy(Path policyPath, SupervisedCode supervisedCode) {
-		Path policy = policyPath.toAbsolutePath().normalize();
+		Path policy = policyPath.toAbsolutePath();
 		supervisedCode.theFollowingResourceAccessesArePermitted().regardingFileSystemInteractions().stream()
 				.filter(entry -> entry.overwriteAllFiles() || entry.createAllFiles())
 				.map(FilePermission::onThisPathAndAllPathsBelow).filter(granted -> covers(granted, policy, policyPath))
@@ -297,7 +304,7 @@ public final class ConfigurationUtils {
 	 * them, so a link to the policy cannot be swapped; {@code *} covers every file.
 	 *
 	 * @param granted    the granted path, as written in the policy.
-	 * @param policy     the policy file, absolute and normalised.
+	 * @param policy     the policy file, absolute.
 	 * @param policyPath the policy file as named, for the refusal.
 	 * @return true when the grant reaches the policy file.
 	 * @throws SecurityException when a location cannot be resolved.
@@ -306,48 +313,114 @@ public final class ConfigurationUtils {
 		if ("*".equals(granted.strip())) {
 			return true;
 		}
-		Path grantedPath;
-		try {
-			grantedPath = Path.of(granted.strip());
-		} catch (InvalidPathException invalid) {
-			return false;
-		}
-		Path grantedLocation = realLocation(grantedPath, policyPath, granted);
+		Path grantedLocation = realLocation(grantedPath(granted, policyPath), policyPath, granted);
 		return realLocation(policy, policyPath, granted).startsWith(grantedLocation)
 				|| entriesOnTheWay(policy, policyPath, granted).stream()
 						.anyMatch(entry -> entry.startsWith(grantedLocation));
 	}
 
 	/**
-	 * Where each name on the way to the policy is stored, without following that
-	 * name itself: its real folder plus the name. Whoever may write there can
-	 * replace a folder or link on the way, so the policy's own location changes.
+	 * The granted path as a path, so a grant Ares cannot read refuses the policy
+	 * instead of being skipped.
 	 *
-	 * @param policy     the policy file, absolute and normalised.
+	 * @param granted    the granted path, as written in the policy.
+	 * @param policyPath the policy file as named, for the refusal.
+	 * @return the granted path.
+	 * @throws SecurityException when the text is not a valid path.
+	 */
+	private static Path grantedPath(String granted, Path policyPath) {
+		try {
+			return Path.of(granted.strip());
+		} catch (InvalidPathException invalid) {
+			throw unresolvable(policyPath, granted, invalid);
+		}
+	}
+
+	/**
+	 * Where each name on the way to the policy is stored, without following that
+	 * name itself, and the same for every name on the way to where a link on that
+	 * way points, link after link. Whoever may write where one of them is stored
+	 * can swap it, so the policy's own location changes.
+	 *
+	 * @param policy     the policy file, absolute.
 	 * @param policyPath the policy file as named, for the refusal.
 	 * @param granted    the granted path as written, for the refusal.
-	 * @return the stored location of every name on the path.
-	 * @throws SecurityException when a location cannot be resolved.
+	 * @return the stored location of every name met on the way.
+	 * @throws SecurityException when a location cannot be resolved or the links go
+	 *                           on for more than {@link #MAXIMUM_LINKS_FOLLOWED}.
 	 */
 	private static List<Path> entriesOnTheWay(Path policy, Path policyPath, String granted) {
 		List<Path> entries = new ArrayList<>();
-		Path current = policy;
-		for (Path parent = current.getParent(); parent != null; parent = parent.getParent()) {
-			Path name = current.getFileName();
-			if (name == null) {
-				throw new SecurityException(
-						Messages.localized("policy.behavior.write.grant.unresolvable", policyPath, granted));
+		Deque<Path> waysToWalk = new ArrayDeque<>(List.of(policy));
+		Set<Path> walked = new HashSet<>();
+		while (!waysToWalk.isEmpty()) {
+			Path way = waysToWalk.pop();
+			if (walked.add(way)) {
+				if (walked.size() > MAXIMUM_LINKS_FOLLOWED) {
+					throw unresolvable(policyPath, granted, null);
+				}
+				for (Path entry : storedNamesOn(way, policyPath, granted)) {
+					entries.add(entry);
+					linkTarget(entry, policyPath, granted).ifPresent(waysToWalk::push);
+				}
 			}
-			entries.add(realLocation(parent, policyPath, granted).resolve(name.toString()));
-			current = parent;
 		}
 		return entries;
 	}
 
 	/**
+	 * Where each name on one path is stored: its real folder plus the name. The
+	 * names {@code .} and {@code ..} are not stored anywhere and are skipped.
+	 *
+	 * @param way        the path, absolute.
+	 * @param policyPath the policy file as named, for the refusal.
+	 * @param granted    the granted path as written, for the refusal.
+	 * @return the stored location of every name on the path.
+	 * @throws SecurityException when a location cannot be resolved.
+	 */
+	private static List<Path> storedNamesOn(Path way, Path policyPath, String granted) {
+		List<Path> names = new ArrayList<>();
+		Path current = way;
+		for (Path parent = current.getParent(); parent != null; parent = parent.getParent()) {
+			Path fileName = current.getFileName();
+			if (fileName == null) {
+				throw unresolvable(policyPath, granted, null);
+			}
+			String name = fileName.toString();
+			if (!".".equals(name) && !"..".equals(name)) {
+				names.add(realLocation(parent, policyPath, granted).resolve(name));
+			}
+			current = parent;
+		}
+		return names;
+	}
+
+	/**
+	 * Where a link points, as an absolute path read beside the link, when the
+	 * stored name is a link.
+	 *
+	 * @param entry      the stored location of a name.
+	 * @param policyPath the policy file as named, for the refusal.
+	 * @param granted    the granted path as written, for the refusal.
+	 * @return the link's target; empty when the name is not a link.
+	 * @throws SecurityException when the link cannot be read.
+	 */
+	private static Optional<Path> linkTarget(Path entry, Path policyPath, String granted) {
+		if (!Files.isSymbolicLink(entry)) {
+			return Optional.empty();
+		}
+		try {
+			return Optional.of(entry.resolveSibling(Files.readSymbolicLink(entry)).toAbsolutePath());
+		} catch (IOException | InvalidPathException unreadable) {
+			throw unresolvable(policyPath, granted, unreadable);
+		}
+	}
+
+	/**
 	 * Where a path really leads: its nearest existing ancestor with every link
 	 * resolved, followed by the part that does not exist yet, as the runtime checks
-	 * treat a path that is still to be created.
+	 * treat a path that is still to be created. Links are resolved before
+	 * {@code ..} is applied, so {@code link/..} means the link target's parent.
 	 *
 	 * @param path       the path.
 	 * @param policyPath the policy file as named, for the refusal.
@@ -357,20 +430,52 @@ public final class ConfigurationUtils {
 	 *                           is refused rather than trusted.
 	 */
 	private static Path realLocation(Path path, Path policyPath, String granted) {
-		Path absolute = path.toAbsolutePath().normalize();
+		Path absolute = path.toAbsolutePath();
 		Path existing = absolute;
-		while (existing != null && !Files.exists(existing)) {
+		while (existing != null && isMissing(existing, policyPath, granted)) {
 			existing = existing.getParent();
 		}
 		if (existing == null) {
-			return absolute;
+			return absolute.normalize();
 		}
 		try {
 			return existing.toRealPath().resolve(existing.relativize(absolute)).normalize();
-		} catch (IOException unresolvable) {
-			throw new SecurityException(
-					Messages.localized("policy.behavior.write.grant.unresolvable", policyPath, granted), unresolvable);
+		} catch (IOException unreadable) {
+			throw unresolvable(policyPath, granted, unreadable);
 		}
+	}
+
+	/**
+	 * Whether nothing, not even a link, is stored at a path.
+	 *
+	 * @param path       the path.
+	 * @param policyPath the policy file as named, for the refusal.
+	 * @param granted    the granted path as written, for the refusal.
+	 * @return true when the path is certainly missing.
+	 * @throws SecurityException when Ares cannot tell, for example because a folder
+	 *                           on the way cannot be read.
+	 */
+	private static boolean isMissing(Path path, Path policyPath, String granted) {
+		if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+			return false;
+		}
+		if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) {
+			return true;
+		}
+		throw unresolvable(policyPath, granted, null);
+	}
+
+	/**
+	 * The refusal for a grant whose real location Ares cannot work out.
+	 *
+	 * @param policyPath the policy file as named.
+	 * @param granted    the granted path as written.
+	 * @param cause      why, or null when there is no exception to keep.
+	 * @return the exception to throw.
+	 */
+	private static SecurityException unresolvable(Path policyPath, String granted, Exception cause) {
+		return new SecurityException(
+				Messages.localized("policy.behavior.write.grant.unresolvable", policyPath, granted), cause);
 	}
 
 	/**
