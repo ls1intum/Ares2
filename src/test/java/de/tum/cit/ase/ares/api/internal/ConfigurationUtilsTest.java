@@ -14,8 +14,13 @@ import java.io.IOException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.Comparator;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Stream;
 
 import javax.tools.ToolProvider;
 
@@ -210,6 +215,18 @@ class ConfigurationUtilsTest {
 	/** The class policy, named through a link inside {@link #LINKING_FOLDER}. */
 	private static final String LINKED_POLICY = LINKING_FOLDER + "/links/ClassPolicy.yaml";
 
+	/** A folder holding the chain of two file links to the class policy. */
+	private static final String CHAIN_FOLDER = "target/test-behavior-cache-chain";
+
+	/** The ordinary folder that holds the second link of the chain. */
+	private static final String CHAIN_WORK_FOLDER = CHAIN_FOLDER + "/work";
+
+	/**
+	 * The class policy, named through a file link that leads to a second file link
+	 * inside {@link #CHAIN_WORK_FOLDER}, which leads to the policy.
+	 */
+	private static final String CHAINED_POLICY = CHAIN_FOLDER + "/named/ClassPolicy.yaml";
+
 	/** The method-level policy, with a different message. */
 	private static final String METHOD_POLICY = "target/test-behavior-cache/MethodPolicy.yaml";
 
@@ -354,6 +371,93 @@ class ConfigurationUtilsTest {
 		}
 	}
 
+	/**
+	 * A write grant on the ordinary folder holding the second of two chained file
+	 * links is refused: the tested code could move that folder away and put a
+	 * policy of its own where the first link leads.
+	 *
+	 * @throws Exception if the links or the policy cannot be written
+	 */
+	@Test
+	void aWriteGrantOnTheFolderOfASecondChainedLinkIsRefused() throws Exception {
+		Path bridge = Path.of(CHAIN_WORK_FOLDER, "bridge", "ClassPolicy.yaml");
+		try {
+			link(bridge, Path.of(CLASS_POLICY).toAbsolutePath());
+			link(Path.of(CHAINED_POLICY), bridge.toAbsolutePath());
+			grantOnTheClassPolicy(CHAIN_WORK_FOLDER, true);
+			assertThatThrownBy(() -> ConfigurationUtils
+					.testBehavior(JupiterContext.of(methodContext(classContext(), "chainedPolicyTest"))))
+							.isInstanceOf(SecurityException.class).hasMessage(Messages.localized(
+									"policy.behavior.write.grant.policy", Path.of(CHAINED_POLICY), CHAIN_WORK_FOLDER));
+		} finally {
+			deleteTree(Path.of(CHAIN_FOLDER));
+		}
+	}
+
+	/**
+	 * A write grant below a folder Ares cannot look into refuses the policy, since
+	 * Ares cannot tell where the grant really leads.
+	 *
+	 * @throws Exception if the folder or the policy cannot be written
+	 */
+	@Test
+	void aWriteGrantBelowAnUnreadableFolderIsRefused() throws Exception {
+		Path closed = Path.of(CHAIN_FOLDER, "closed");
+		Files.createDirectories(closed);
+		String granted = CHAIN_FOLDER + "/closed/inside/file";
+		try {
+			try {
+				Files.setPosixFilePermissions(closed, Set.of());
+			} catch (UnsupportedOperationException unsupported) {
+				Assumptions.abort("This file system has no POSIX permissions");
+			}
+			Assumptions.assumeFalse(Files.isExecutable(closed), "This user can look into any folder");
+			grantOnTheClassPolicy(granted, true);
+			assertThatThrownBy(() -> ConfigurationUtils
+					.testBehavior(JupiterContext.of(methodContext(classContext(), "classPolicyTest"))))
+							.isInstanceOf(SecurityException.class).hasMessage(Messages.localized(
+									"policy.behavior.write.grant.unresolvable", Path.of(CLASS_POLICY), granted));
+		} finally {
+			Files.setPosixFilePermissions(closed, PosixFilePermissions.fromString("rwx------"));
+			deleteTree(Path.of(CHAIN_FOLDER));
+		}
+	}
+
+	/**
+	 * Creates a symbolic link, replacing what was there, or skips the test where
+	 * the file system cannot.
+	 *
+	 * @param link   where the link goes.
+	 * @param target where it leads.
+	 * @throws IOException if the folder of the link cannot be created
+	 */
+	private static void link(Path link, Path target) throws IOException {
+		Files.createDirectories(link.getParent());
+		Files.deleteIfExists(link);
+		try {
+			Files.createSymbolicLink(link, target);
+		} catch (IOException | UnsupportedOperationException unsupported) {
+			Assumptions.abort("This file system cannot create a symbolic link");
+		}
+	}
+
+	/**
+	 * Deletes a folder and everything in it, without following links.
+	 *
+	 * @param root the folder.
+	 * @throws IOException if something cannot be deleted
+	 */
+	private static void deleteTree(Path root) throws IOException {
+		if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
+			return;
+		}
+		try (Stream<Path> paths = Files.walk(root)) {
+			for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+				Files.delete(path);
+			}
+		}
+	}
+
 	/** A write grant elsewhere, or only reading the policy file, is accepted. */
 	@Test
 	void aWriteGrantElsewhereOrAReadGrantIsAccepted() throws Exception {
@@ -495,6 +599,11 @@ class ConfigurationUtilsTest {
 		/** Uses the class policy, named through a link. */
 		@Policy(LINKED_POLICY)
 		void linkedPolicyTest() {
+		}
+
+		/** Uses the class policy, named through a chain of two file links. */
+		@Policy(CHAINED_POLICY)
+		void chainedPolicyTest() {
 		}
 
 		/** Uses a deactivated policy. */
