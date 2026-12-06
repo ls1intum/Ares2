@@ -7,10 +7,16 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.ZonedDateTime;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.platform.commons.annotation.Testable;
@@ -30,7 +36,8 @@ import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 /**
  * Checks how a hidden test's schedule and type are resolved: the method
  * annotation first, then the class annotation, then the active policy. Uses
- * real policy files whose list names this class's own fixtures.
+ * real policy files whose list names this class's own fixtures, most of them
+ * written before the tests from {@link #LIST_POLICIES}.
  */
 class ConfigurationUtilsHiddenTestsTest {
 
@@ -39,6 +46,115 @@ class ConfigurationUtilsHiddenTestsTest {
 
 	/** The policy with every field set and a list naming the fixtures. */
 	private static final String FULL = FIXTURES + "PolicyHiddenTestsFull.yaml";
+
+	/**
+	 * Where {@link #writeListPolicies()} writes the policies that differ from each
+	 * other only in their visibility lists.
+	 */
+	private static final String LISTS = "target/hidden-tests-policies/";
+
+	/**
+	 * The visibility lists of each written policy, by file name. Each entry names a
+	 * fixture of this class, written without the class prefix.
+	 */
+	private static final Map<String, Lists> LIST_POLICIES = Map.ofEntries(
+			Map.entry("PolicyHiddenTestsContradictingClass", new Lists(false, List.of("PublicClass"), List.of())),
+			Map.entry("PolicyHiddenTestsContradictingMethod",
+					new Lists(false, List.of("ListedWithPublicMethod"), List.of())),
+			Map.entry("PolicyHiddenTestsInheritedInterface",
+					new Lists(false,
+							List.of("InheritsInterfaceDefaults#interfaceDefault",
+									"InheritsInterfaceDefaults#grandparentDefault"),
+							List.of())),
+			Map.entry("PolicyHiddenTestsInheritedUnsupervised",
+					new Lists(false, List.of("InheritingUnsupervisedTest#test"), List.of())),
+			Map.entry("PolicyHiddenTestsNotATest", new Lists(false, List.of("Helpers#helper"), List.of("NoTests"))),
+			Map.entry("PolicyHiddenTestsOverriddenTest",
+					new Lists(false, List.of(), List.of("OverridingSupervised#test"))),
+			Map.entry("PolicyHiddenTestsSupervisedByClass",
+					new Lists(false, List.of("SupervisedByClass#test"), List.of())),
+			Map.entry("PolicyHiddenTestsUnlistedHidden",
+					new Lists(true, List.of(), List.of("UnlistedHidden#publicMethod"))),
+			Map.entry("PolicyHiddenTestsUnmatchedClass", new Lists(false, List.of("NoSuchClass"), List.of())),
+			Map.entry("PolicyHiddenTestsUnmatchedMethod", new Lists(false, List.of("Methods#noSuchMethod"), List.of())),
+			Map.entry("PolicyHiddenTestsUnmatchedPublic",
+					new Lists(false, List.of(), List.of("Methods#noSuchPublicMethod"))),
+			Map.entry("PolicyHiddenTestsUnsupervisedClass", new Lists(false, List.of("UnsupervisedClass"), List.of())),
+			Map.entry("PolicyHiddenTestsUnsupervisedMethod",
+					new Lists(false, List.of("UnsupervisedMethod#test"), List.of())));
+
+	/**
+	 * Writes every policy of {@link #LIST_POLICIES}, each with the deadline
+	 * 2000-01-01 and the lists it names, before any test reads one.
+	 *
+	 * @throws IOException when a policy cannot be written
+	 */
+	@BeforeAll
+	static void writeListPolicies() throws IOException {
+		Files.createDirectories(Path.of(LISTS));
+		for (Map.Entry<String, Lists> policy : LIST_POLICIES.entrySet()) {
+			Files.writeString(Path.of(LISTS + policy.getKey() + ".yaml"), policy.getValue().policyText());
+		}
+	}
+
+	/**
+	 * One written policy's visibility settings.
+	 *
+	 * @param unlistedHidden whether tests not listed are hidden.
+	 * @param hidden         the hidden entries, without the class prefix.
+	 * @param shown          the public entries, without the class prefix.
+	 */
+	private record Lists(boolean unlistedHidden, List<String> hidden, List<String> shown) {
+
+		/** The prefix every entry of the lists shares: this class's name and a dot. */
+		private static final String PREFIX = ConfigurationUtilsHiddenTestsTest.class.getName() + ".";
+
+		/**
+		 * The policy text with these settings.
+		 *
+		 * @return the YAML text.
+		 */
+		String policyText() {
+			return """
+					thisPolicyFileCompliesToThePolicyVersion: 2
+					regardingTheSupervisedCode:
+					  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
+					  theSupervisedCodeUsesTheFollowingPackage: "de.tum.cit.ase.ares.integration.testuser.subject"
+					  theMainClassInsideThisPackageIs: "Main"
+					  theFollowingClassesAreTestClasses: [ ]
+					  theFollowingResourceAccessesArePermitted:
+					    regardingFileSystemInteractions: [ ]
+					    regardingNetworkConnections: [ ]
+					    regardingCommandExecutions: [ ]
+					    regardingThreadCreations: [ ]
+					    regardingPackageImports: [ ]
+					    regardingTimeouts: [ ]
+					  theFollowingTestBehaviorIsConfigured:
+					    regardingTheVisibilityAndScheduleOfTheTestCases:
+					      theDeadlineIs: "2000-01-01 00:00 UTC"
+					      testsNotListedHereAreHidden: %s
+					""".formatted(unlistedHidden) + list("theFollowingTestsAreHidden", hidden)
+					+ list("theFollowingTestsArePublic", shown);
+		}
+
+		/**
+		 * One visibility list in YAML, or nothing when it is empty.
+		 *
+		 * @param field   the list's field name.
+		 * @param entries the entries, without the class prefix.
+		 * @return the YAML lines.
+		 */
+		private static String list(String field, List<String> entries) {
+			if (entries.isEmpty()) {
+				return "";
+			}
+			StringBuilder yaml = new StringBuilder("      ").append(field).append(":\n");
+			for (String entry : entries) {
+				yaml.append("        - \"").append(PREFIX).append(entry).append("\"\n");
+			}
+			return yaml.toString();
+		}
+	}
 
 	/** The policy's deadline plus its one-day extension. */
 	private static final ZonedDateTime POLICY_DEADLINE = ZonedDateTime.parse("2000-01-02T00:00Z[UTC]");
@@ -483,7 +599,7 @@ class ConfigurationUtilsHiddenTestsTest {
 	}
 
 	/** A public class a policy lists as hidden. */
-	@Policy(FIXTURES + "PolicyHiddenTestsContradictingClass.yaml")
+	@Policy(LISTS + "PolicyHiddenTestsContradictingClass.yaml")
 	@Public
 	static class PublicClass {
 		/** Read reflectively. */
@@ -493,7 +609,7 @@ class ConfigurationUtilsHiddenTestsTest {
 	}
 
 	/** A class a policy lists as hidden, one of whose tests is public. */
-	@Policy(FIXTURES + "PolicyHiddenTestsContradictingMethod.yaml")
+	@Policy(LISTS + "PolicyHiddenTestsContradictingMethod.yaml")
 	static class ListedWithPublicMethod {
 		/** Read reflectively. */
 		@HiddenTest
@@ -507,7 +623,7 @@ class ConfigurationUtilsHiddenTestsTest {
 	}
 
 	/** A class under a policy listing a class that does not exist. */
-	@Policy(FIXTURES + "PolicyHiddenTestsUnmatchedClass.yaml")
+	@Policy(LISTS + "PolicyHiddenTestsUnmatchedClass.yaml")
 	static class UnmatchedClass {
 		/** Read reflectively. */
 		@Testable
@@ -516,7 +632,7 @@ class ConfigurationUtilsHiddenTestsTest {
 	}
 
 	/** A class under a policy listing a method that does not exist. */
-	@Policy(FIXTURES + "PolicyHiddenTestsUnmatchedMethod.yaml")
+	@Policy(LISTS + "PolicyHiddenTestsUnmatchedMethod.yaml")
 	static class UnmatchedMethod {
 		/** Read reflectively. */
 		@Testable
@@ -527,7 +643,7 @@ class ConfigurationUtilsHiddenTestsTest {
 	/**
 	 * A class under a policy listing its helper method and a class without tests.
 	 */
-	@Policy(FIXTURES + "PolicyHiddenTestsNotATest.yaml")
+	@Policy(LISTS + "PolicyHiddenTestsNotATest.yaml")
 	static class Helpers {
 		/** Read reflectively. */
 		@Testable
@@ -565,7 +681,7 @@ class ConfigurationUtilsHiddenTestsTest {
 	}
 
 	/** A class under a policy listing the default methods it inherits. */
-	@Policy(FIXTURES + "PolicyHiddenTestsInheritedInterface.yaml")
+	@Policy(LISTS + "PolicyHiddenTestsInheritedInterface.yaml")
 	static class InheritsInterfaceDefaults implements DefaultTests {
 		/** Read reflectively. */
 		@Testable
@@ -576,7 +692,7 @@ class ConfigurationUtilsHiddenTestsTest {
 	/**
 	 * A class under a policy that hides unlisted tests, one method listed public.
 	 */
-	@Policy(FIXTURES + "PolicyHiddenTestsUnlistedHidden.yaml")
+	@Policy(LISTS + "PolicyHiddenTestsUnlistedHidden.yaml")
 	static class UnlistedHidden {
 		/** Read reflectively. */
 		@Testable
@@ -590,7 +706,7 @@ class ConfigurationUtilsHiddenTestsTest {
 	}
 
 	/** A public class under a policy that hides unlisted tests. */
-	@Policy(FIXTURES + "PolicyHiddenTestsUnlistedHidden.yaml")
+	@Policy(LISTS + "PolicyHiddenTestsUnlistedHidden.yaml")
 	@Public
 	static class UnlistedHiddenButPublicClass {
 		/** Read reflectively. */
@@ -600,7 +716,7 @@ class ConfigurationUtilsHiddenTestsTest {
 	}
 
 	/** A class under a policy whose public list names a missing method. */
-	@Policy(FIXTURES + "PolicyHiddenTestsUnmatchedPublic.yaml")
+	@Policy(LISTS + "PolicyHiddenTestsUnmatchedPublic.yaml")
 	static class UnmatchedPublic {
 		/** Read reflectively. */
 		@Testable
@@ -609,7 +725,7 @@ class ConfigurationUtilsHiddenTestsTest {
 	}
 
 	/** A class under a policy whose hidden list names its unannotated test. */
-	@Policy(FIXTURES + "PolicyHiddenTestsUnsupervisedMethod.yaml")
+	@Policy(LISTS + "PolicyHiddenTestsUnsupervisedMethod.yaml")
 	static class UnsupervisedMethod {
 		/** Read reflectively; no Ares annotation puts it under Ares. */
 		@Testable
@@ -620,7 +736,7 @@ class ConfigurationUtilsHiddenTestsTest {
 	/**
 	 * A class under a policy whose hidden list names it, without Ares annotations.
 	 */
-	@Policy(FIXTURES + "PolicyHiddenTestsUnsupervisedClass.yaml")
+	@Policy(LISTS + "PolicyHiddenTestsUnsupervisedClass.yaml")
 	static class UnsupervisedClass {
 		/** Read reflectively; no Ares annotation puts it under Ares. */
 		@Testable
@@ -631,7 +747,7 @@ class ConfigurationUtilsHiddenTestsTest {
 	/**
 	 * A hidden class under a policy whose hidden list names its unannotated test.
 	 */
-	@Policy(FIXTURES + "PolicyHiddenTestsSupervisedByClass.yaml")
+	@Policy(LISTS + "PolicyHiddenTestsSupervisedByClass.yaml")
 	@Hidden
 	static class SupervisedByClass {
 		/** Read reflectively; the class annotation puts it under Ares. */
@@ -641,7 +757,7 @@ class ConfigurationUtilsHiddenTestsTest {
 	}
 
 	/** A class under a policy whose hidden list names a test it only inherits. */
-	@Policy(FIXTURES + "PolicyHiddenTestsInheritedUnsupervised.yaml")
+	@Policy(LISTS + "PolicyHiddenTestsInheritedUnsupervised.yaml")
 	static class InheritingUnsupervisedTest extends UnsupervisedBase {
 	}
 
@@ -657,7 +773,7 @@ class ConfigurationUtilsHiddenTestsTest {
 	 * A class under a policy whose public list names its test, which overrides an
 	 * unannotated one.
 	 */
-	@Policy(FIXTURES + "PolicyHiddenTestsOverriddenTest.yaml")
+	@Policy(LISTS + "PolicyHiddenTestsOverriddenTest.yaml")
 	static class OverridingSupervised extends UnsupervisedBase {
 		/** Read reflectively; its own annotation puts it under Ares. */
 		@Override
