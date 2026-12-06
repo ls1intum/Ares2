@@ -204,6 +204,12 @@ class ConfigurationUtilsTest {
 	/** The class-level policy, rewritten by the tests. */
 	private static final String CLASS_POLICY = "target/test-behavior-cache/ClassPolicy.yaml";
 
+	/** A folder the linked-policy test grants write access on. */
+	private static final String LINKING_FOLDER = "target/test-behavior-cache-named";
+
+	/** The class policy, named through a link inside {@link #LINKING_FOLDER}. */
+	private static final String LINKED_POLICY = LINKING_FOLDER + "/links/ClassPolicy.yaml";
+
 	/** The method-level policy, with a different message. */
 	private static final String METHOD_POLICY = "target/test-behavior-cache/MethodPolicy.yaml";
 
@@ -320,11 +326,40 @@ class ConfigurationUtilsTest {
 		}
 	}
 
+	/**
+	 * A policy named through a link that lies in a write-granted folder is refused,
+	 * although the file the link leads to lies elsewhere: the tested code could
+	 * replace the link with a policy of its own.
+	 *
+	 * @throws Exception if the link or the policy cannot be written
+	 */
+	@Test
+	void aWriteGrantOnTheFolderOfALinkToThePolicyIsRefused() throws Exception {
+		Path link = Path.of(LINKED_POLICY).getParent();
+		Files.createDirectories(link.getParent());
+		Files.deleteIfExists(link);
+		try {
+			Files.createSymbolicLink(link, Path.of(CLASS_POLICY).getParent().toAbsolutePath());
+		} catch (IOException | UnsupportedOperationException unsupported) {
+			Assumptions.abort("This file system cannot create a symbolic link");
+		}
+		try {
+			grantOnTheClassPolicy(LINKING_FOLDER, true);
+			assertThatThrownBy(() -> ConfigurationUtils
+					.testBehavior(JupiterContext.of(methodContext(classContext(), "linkedPolicyTest"))))
+							.isInstanceOf(SecurityException.class).hasMessage(Messages.localized(
+									"policy.behavior.write.grant.policy", Path.of(LINKED_POLICY), LINKING_FOLDER));
+		} finally {
+			Files.deleteIfExists(link);
+		}
+	}
+
 	/** A write grant elsewhere, or only reading the policy file, is accepted. */
 	@Test
 	void aWriteGrantElsewhereOrAReadGrantIsAccepted() throws Exception {
 		grantOnTheClassPolicy("target/test-behavior-elsewhere", true);
 		ConfigurationUtils.testBehavior(JupiterContext.of(methodContext(classContext(), "classPolicyTest")));
+		writePolicies();
 		grantOnTheClassPolicy(CLASS_POLICY, false);
 		ConfigurationUtils.testBehavior(JupiterContext.of(methodContext(classContext(), "classPolicyTest")));
 	}
@@ -455,6 +490,11 @@ class ConfigurationUtilsTest {
 		/** Uses its own policy. */
 		@Policy(METHOD_POLICY)
 		void methodPolicyTest() {
+		}
+
+		/** Uses the class policy, named through a link. */
+		@Policy(LINKED_POLICY)
+		void linkedPolicyTest() {
 		}
 
 		/** Uses a deactivated policy. */

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
@@ -293,9 +294,9 @@ public final class ConfigurationUtils {
 	}
 
 	/**
-	 * Whether a granted path is the policy file or a folder holding it, compared by
-	 * where both really lead, links included, as the runtime checks compare them;
-	 * the wildcard {@code *} covers every file.
+	 * Whether a granted path reaches the policy file or any folder or link on the
+	 * way to it, compared by where they really lead, as the runtime checks compare
+	 * them, so a link to the policy cannot be swapped; {@code *} covers every file.
 	 *
 	 * @param granted    the granted path, as written in the policy.
 	 * @param policy     the policy file, absolute and normalised.
@@ -313,7 +314,31 @@ public final class ConfigurationUtils {
 		} catch (InvalidPathException invalid) {
 			return false;
 		}
-		return realLocation(policy, policyPath, granted).startsWith(realLocation(grantedPath, policyPath, granted));
+		Path grantedLocation = realLocation(grantedPath, policyPath, granted);
+		return realLocation(policy, policyPath, granted).startsWith(grantedLocation)
+				|| entriesOnTheWay(policy, policyPath, granted).stream()
+						.anyMatch(entry -> entry.startsWith(grantedLocation));
+	}
+
+	/**
+	 * Where each name on the way to the policy is stored, without following that
+	 * name itself: its real folder plus the name. Whoever may write there can
+	 * replace a folder or link on the way, so the policy's own location changes.
+	 *
+	 * @param policy     the policy file, absolute and normalised.
+	 * @param policyPath the policy file as named, for the refusal.
+	 * @param granted    the granted path as written, for the refusal.
+	 * @return the stored location of every name on the path.
+	 * @throws SecurityException when a location cannot be resolved.
+	 */
+	private static List<Path> entriesOnTheWay(Path policy, Path policyPath, String granted) {
+		List<Path> entries = new ArrayList<>();
+		Path current = policy;
+		for (Path parent = current.getParent(); parent != null; parent = parent.getParent()) {
+			entries.add(realLocation(parent, policyPath, granted).resolve(String.valueOf(current.getFileName())));
+			current = parent;
+		}
+		return entries;
 	}
 
 	/**
