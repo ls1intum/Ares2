@@ -12,6 +12,7 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -129,6 +130,12 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 */
 	@Nonnull
 	private static final String FILE_SYSTEM_VIEW = "javax.swing.filechooser.FileSystemView";
+
+	/**
+	 * The most dangling links Ares follows for one path before it refuses it, as
+	 * the operating system gives up on a loop of links.
+	 */
+	private static final int MAXIMUM_DANGLING_LINK_HOPS = 40;
 
 	/**
 	 * Returns which arguments of a call are checked as paths. The exact rule wins;
@@ -1664,19 +1671,17 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Returns what a call may write: nothing for a read or a run, only the
-	 * destination of a copy, and otherwise every path argument and the receiver,
-	 * so the source of a move and the original of a link count too. Text written
-	 * through {@code Files} is content, not a path, and no collection is opened, so
-	 * no tested code runs inside this check.
+	 * What a call may write: the destination of a copy, otherwise every path
+	 * argument and the receiver. Content is skipped: text given to {@code Files}
+	 * and arguments the method's rule ignores, such as {@code writeUTF} text.
 	 *
-	 * @param action            the file-system action
-	 * @param declaringTypeName the method's class
-	 * @param methodName        the called method
-	 * @param parameters        the call arguments
-	 * @param instance          the receiver, or {@code null}
-	 * @param actionsToValidate what the call does, as the grant check reads it
-	 * @return the values to compare with the protected files
+	 * @param action            the action
+	 * @param declaringTypeName the class
+	 * @param methodName        the method
+	 * @param parameters        the arguments
+	 * @param instance          the receiver
+	 * @param actionsToValidate the derived actions
+	 * @return the values to compare
 	 */
 	@Nonnull
 	private static List<Object> writeTargets(@Nonnull String action, @Nonnull String declaringTypeName,
@@ -1693,7 +1698,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return targets;
 		}
 		if (parameters != null) {
-			for (Object parameter : parameters) {
+			for (Object parameter : filterVariables(parameters,
+					parameterIgnoreValues(declaringTypeName + "." + methodName, methodName, instance))) {
 				if (isPathArgument(declaringTypeName, parameter)) {
 					targets.add(parameter);
 				}
@@ -1826,6 +1832,22 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 */
 	@Nonnull
 	private static Path realLocation(@Nonnull Path path) {
+		return realLocation(path, 0);
+	}
+
+	/**
+	 * Where a path really leads, as {@link #realLocation(Path)}. A dangling link,
+	 * whose target does not exist yet, leads where the operating system would
+	 * create through it.
+	 *
+	 * @param path an absolute path, {@code ..} parts kept
+	 * @param hops the dangling links followed so far
+	 * @return the real location
+	 * @throws SecurityException if an existing part cannot be resolved, or after
+	 *                           {@link #MAXIMUM_DANGLING_LINK_HOPS} links
+	 */
+	@Nonnull
+	private static Path realLocation(@Nonnull Path path, int hops) {
 		Path ancestor = path;
 		while (ancestor != null && !Files.exists(ancestor, LinkOption.NOFOLLOW_LINKS)) {
 			ancestor = ancestor.getParent();
@@ -1835,9 +1857,39 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		try {
 			return ancestor.toRealPath().resolve(ancestor.relativize(path)).normalize();
+		} catch (NoSuchFileException dangling) {
+			return realLocation(throughDanglingLink(ancestor, hops, dangling).resolve(ancestor.relativize(path)),
+					hops + 1);
 		} catch (IOException | RuntimeException unresolvable) {
 			throw new SecurityException(localize("security.advice.file.system.unknown.action", "unresolvable path"),
 					unresolvable);
+		}
+	}
+
+	/**
+	 * Where a dangling link points, resolved against its folder as the operating
+	 * system does.
+	 *
+	 * @param link    an existing link whose target does not exist
+	 * @param hops    the dangling links followed so far
+	 * @param failure why the link could not be resolved
+	 * @return the absolute target
+	 * @throws SecurityException if it is no link, cannot be read, or the hop
+	 *                           limit is reached
+	 */
+	@Nonnull
+	private static Path throughDanglingLink(@Nonnull Path link, int hops, @Nonnull IOException failure) {
+		if (hops >= MAXIMUM_DANGLING_LINK_HOPS || !Files.isSymbolicLink(link)) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", "unresolvable path"),
+					failure);
+		}
+		try {
+			Path target = Files.readSymbolicLink(link);
+			Path folder = link.getParent();
+			return (folder == null ? target : folder.resolve(target)).toAbsolutePath();
+		} catch (IOException | RuntimeException unreadable) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", "unresolvable path"),
+					unreadable);
 		}
 	}
 

@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.file.CopyOption;
 import java.nio.file.Files;
@@ -164,6 +166,21 @@ public abstract class PolicyFileProtectionContract {
 	}
 
 	/**
+	 * Text written into a data stream is content, so naming the policy in it
+	 * changes nothing.
+	 *
+	 * @param method the {@code DataOutputStream} method writing text
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "writeUTF", "writeChars", "writeBytes" })
+	void textWrittenIntoADataStreamIsContentNotAPath(String method) {
+		Call writeText = new Call(DataOutputStream.class, method, "(Ljava/lang/String;)",
+				new Class<?>[] { String.class }, new Object[] { policy.toString() },
+				new DataOutputStream(new ByteArrayOutputStream()));
+		assertThatCode(() -> BaselineAdviceProbe.check(mode(), "overwrite", writeText)).doesNotThrowAnyException();
+	}
+
+	/**
 	 * The check never copies a collection argument, so no code of the tested code's
 	 * own collection runs inside it.
 	 */
@@ -246,6 +263,51 @@ public abstract class PolicyFileProtectionContract {
 	void theRefusalUsesTheSelectedLanguage(String language) {
 		Locale.setDefault(Locale.forLanguageTag(language));
 		assertRefused("overwrite", write(policy));
+	}
+
+	/**
+	 * A write through a link whose target does not exist yet follows the grants as
+	 * usual, since it leads where the operating system would create the file.
+	 *
+	 * @throws IOException if the folder or the link cannot be made
+	 */
+	@Test
+	void aWriteThroughADanglingLinkFollowsTheGrants() throws IOException {
+		Path elsewhere = Files.createDirectories(folder.resolve("elsewhere"));
+		Path dangling = elsewhere.resolve("dangling");
+		makeLink(dangling, elsewhere.resolve("missing"));
+		assertThatCode(() -> BaselineAdviceProbe.check(mode(), "overwrite", write(dangling)))
+				.doesNotThrowAnyException();
+	}
+
+	/**
+	 * A loop of links leads nowhere, so a write through it is refused.
+	 *
+	 * @throws IOException if the folder or the links cannot be made
+	 */
+	@Test
+	void aWriteThroughALoopOfLinksIsRefused() throws IOException {
+		Path elsewhere = Files.createDirectories(folder.resolve("elsewhere"));
+		Path first = elsewhere.resolve("first");
+		Path second = elsewhere.resolve("second");
+		makeLink(first, second);
+		makeLink(second, first);
+		assertThatThrownBy(() -> BaselineAdviceProbe.check(mode(), "overwrite", write(first.resolve("file"))))
+				.isInstanceOf(SecurityException.class);
+	}
+
+	/**
+	 * Makes a symbolic link, or skips the test where the file system cannot.
+	 *
+	 * @param link   the link
+	 * @param target where it points
+	 */
+	private static void makeLink(Path link, Path target) {
+		try {
+			Files.createSymbolicLink(link, target);
+		} catch (UnsupportedOperationException | IOException noLinks) {
+			Assumptions.abort("This file system cannot make symbolic links: " + noLinks);
+		}
 	}
 
 	/**

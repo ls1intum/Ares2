@@ -739,7 +739,7 @@ Two rules keep the tested code from writing a policy file:
 - **When Ares reads the policy**, it refuses a rule with `overwriteAllFiles` or `createAllFiles` whose path is the policy file itself or the folder holding it, links followed. Ares accepts a rule on `*` or on a folder further up.
 - **While the tests run**, both runtime checks refuse to overwrite, create, delete or move any of these policy files, whatever the rules allow. The policy file of the running test counts too. Ares follows a symbolic link before it applies a `..` after it, as the file system does. Ares refuses to move a folder that holds one of these files as well. Other files in the same folder follow the rules as usual, and Ares does not take text written into a file for a path.
 
-Two limits remain. A policy file named only by a class outside the test output folder is not protected while the tests run. A hard link to a policy file made before the run is not recognised as that file, though the kept reading still protects the run.
+Three limits remain. A policy file named only by a class outside the test output folder is not protected while the tests run. A hard link to a policy file made before the run is not recognised as that file, though the kept reading still protects the run. Ares keeps its readings, and the list of files it protects, for as long as the Java process runs. Maven and Gradle start a new process for every test run, so a changed policy is read again the next time the tests run. A custom launcher that runs the tests twice in one process keeps the first reading, even after the policy file changed.
 
 ## 11. Troubleshooting
 
