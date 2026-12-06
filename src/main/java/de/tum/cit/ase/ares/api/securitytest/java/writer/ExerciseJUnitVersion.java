@@ -157,11 +157,12 @@ final class ExerciseJUnitVersion {
 	 * The ways a build file names a JUnit Jupiter or JUnit BOM version: Maven's
 	 * dependency entry, then Gradle's coordinate text. Each captures the whole
 	 * value, also a {@code ${...}} lookup, so a value that is not a number is seen
-	 * too.
+	 * too. A Gradle range such as {@code [5.12,5.14)} keeps its closing bracket.
 	 */
 	private static final List<Pattern> VERSION_SETTINGS = List.of(Pattern.compile(
 			"<artifactId>\\s*junit-(?:jupiter[\\w-]*|bom)\\s*</artifactId>\\s*<version>\\s*([^<]*?)\\s*</version>"),
-			Pattern.compile("org\\.junit(?:\\.jupiter)?:junit-(?:jupiter[\\w-]*|bom):((?:\\$\\{[^}]*}|[^'\"\\s)@])*)"));
+			Pattern.compile(
+					"org\\.junit(?:\\.jupiter)?:junit-(?:jupiter[\\w-]*|bom):([\\[(][^'\"\\s@]*[\\])]|(?:\\$\\{[^}]*}|[^'\"\\s)@])*)"));
 
 	/**
 	 * A version number such as {@code 5.12.2} or {@code 5.13.0-M1}: numeric parts
@@ -722,7 +723,7 @@ final class ExerciseJUnitVersion {
 	 * @return the text with every comment removed
 	 */
 	@Nonnull
-	private static String withoutComments(@Nonnull String buildFile, @Nonnull String text) {
+	static String withoutComments(@Nonnull String buildFile, @Nonnull String text) {
 		Pattern comment = "pom.xml".equals(buildFile) ? XML_COMMENT : GRADLE_COMMENT;
 		return comment.matcher(text).replaceAll(" ");
 	}

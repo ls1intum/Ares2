@@ -107,4 +107,18 @@ class JavaAspectJThreadSystemAdviceDefinitionsTest {
 		GeneratedStackFrames.compile(tempDir)
 				.verifyRegisteredHookLoader(JavaAspectJThreadSystemAdviceDefinitions.class);
 	}
+
+	/**
+	 * The copied checks find the exercise's package from their own fixed suffix, so
+	 * an exercise package that itself contains {@code ares.api.} keeps its whole
+	 * name, and Ares's own package is found as before.
+	 */
+	@Test
+	void theCopiedPackageKeepsAnExercisePackageNamedLikeAres() {
+		org.junit.jupiter.api.Assertions.assertEquals("org.ares.api.exercise.",
+				JavaAspectJThreadSystemAdviceDefinitions.copiedChecksPrefix(
+						"org.ares.api.exercise.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemAdviceDefinitions"));
+		org.junit.jupiter.api.Assertions.assertEquals("de.tum.cit.ase.", JavaAspectJThreadSystemAdviceDefinitions
+				.copiedChecksPrefix(JavaAspectJThreadSystemAdviceDefinitions.class.getName()));
+	}
 }

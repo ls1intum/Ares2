@@ -1103,11 +1103,14 @@ class GeneratedFailureReportingTest {
 		 * @return the text
 		 */
 		private static String inEnglish(java.util.function.Supplier<String> text) {
+			Locale originalDefault = Locale.getDefault();
 			Locale originalLocale = Locale.getDefault(Locale.Category.DISPLAY);
 			try {
+				Locale.setDefault(Locale.ENGLISH);
 				Locale.setDefault(Locale.Category.DISPLAY, Locale.ENGLISH);
 				return text.get();
 			} finally {
+				Locale.setDefault(originalDefault);
 				Locale.setDefault(Locale.Category.DISPLAY, originalLocale);
 			}
 		}
@@ -1281,8 +1284,8 @@ class GeneratedFailureReportingTest {
 					full.resolveSibling(full.getFileName() + "-resources").toString(),
 					System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")));
 			Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-					"-cp", classPath, "com.example.probe.FullViolationProbe", VIOLATION, mode, full.toUri().toString())
-							.redirectErrorStream(true).start();
+					"-Duser.language=en", "-Duser.country=US", "-cp", classPath, "com.example.probe.FullViolationProbe",
+					VIOLATION, mode, full.toUri().toString()).redirectErrorStream(true).start();
 			try {
 				java.util.concurrent.CompletableFuture<String> drained = GeneratedCodeRuns.drain(process);
 				assertThat(process.waitFor(60, TimeUnit.SECONDS)).as("the probe finished").isTrue();

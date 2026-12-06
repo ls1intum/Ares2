@@ -252,7 +252,7 @@ final class StrictTimeoutSources {
 
 				/**
 				 * The iterator of a result that is not a stream, in every shape JUnit accepts,
-				 * through the running engine's own conversion for one with only an
+				 * an {@code Iterable} through its spliterator as JUnit reads it, and through the running engine's own conversion for one with only an
 				 * {@code iterator()} method; null when the engine accepts none and reports it
 				 * itself.
 				 *
@@ -261,7 +261,7 @@ final class StrictTimeoutSources {
 				 */
 				private static Iterator<?> plainIterator(Object result) {
 					if (result instanceof Iterable<?> iterable) {
-						return iterable.iterator();
+						return java.util.Spliterators.iterator(iterable.spliterator());
 					}
 					if (result instanceof Iterator<?> iterator) {
 						return iterator;

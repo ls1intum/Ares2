@@ -85,7 +85,8 @@ final class ExerciseLanguageLevel {
 	}
 
 	/**
-	 * The version a build file sets with one setting.
+	 * The version a build file sets with one setting, comments left out, so a
+	 * commented-out setting names no version.
 	 *
 	 * @param buildFile the build file; may not exist.
 	 * @param setting   the setting's pattern, with the version as its group.
@@ -98,7 +99,9 @@ final class ExerciseLanguageLevel {
 			return Optional.empty();
 		}
 		try {
-			Matcher matcher = setting.matcher(Files.readString(buildFile));
+			String text = ExerciseJUnitVersion.withoutComments(String.valueOf(buildFile.getFileName()),
+					Files.readString(buildFile));
+			Matcher matcher = setting.matcher(text);
 			return matcher.find() ? Optional.of(matcher.group(1)) : Optional.empty();
 		} catch (IOException unreadable) {
 			throw new SecurityException(Messages.localized("security.writer.generated.hooks.io", buildFile.toString()),

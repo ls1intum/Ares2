@@ -58,6 +58,21 @@ class JupiterTestGuardTest {
 				refusal.getMessage());
 	}
 
+	/**
+	 * A deadline with seconds or a fraction keeps them in the message, so it never
+	 * names an earlier time than the guard checks; a whole minute is shown as
+	 * before.
+	 */
+	@Test
+	void theDeadlineInAMessageKeepsItsPrecision() {
+		assertEquals("2099-01-01 12:00:45.5 UTC", TestGuardUtils.deadlineInMessages(
+				java.time.ZonedDateTime.of(2099, 1, 1, 12, 0, 45, 500_000_000, java.time.ZoneId.of("UTC"))));
+		assertEquals("2099-01-01 12:00:45 UTC", TestGuardUtils
+				.deadlineInMessages(java.time.ZonedDateTime.of(2099, 1, 1, 12, 0, 45, 0, java.time.ZoneId.of("UTC"))));
+		assertEquals("2099-01-01 12:00 UTC", TestGuardUtils
+				.deadlineInMessages(java.time.ZonedDateTime.of(2099, 1, 1, 12, 0, 0, 0, java.time.ZoneId.of("UTC"))));
+	}
+
 	/** A public test runs and gives back its result. */
 	@Test
 	void publicTestRunsAndGivesItsResult() throws Throwable {

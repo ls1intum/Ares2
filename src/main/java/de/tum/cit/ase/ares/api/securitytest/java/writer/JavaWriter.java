@@ -467,7 +467,8 @@ public class JavaWriter implements Writer {
 		Objects.requireNonNull(policyFile, "policyFile must not be null");
 		Path validatedTestFolderPath = confineToProject(testFolderPath);
 		GeneratedHookFiles hookFiles = new GeneratedHookFiles(projectRoot, buildConfiguration, this::confineToProject);
-		HiddenTestsWriter hiddenTestsWriter = new HiddenTestsWriter(hookFiles, ExerciseLanguageLevel.of(projectRoot));
+		HiddenTestsWriter hiddenTestsWriter = new HiddenTestsWriter(hookFiles,
+				() -> ExerciseLanguageLevel.of(projectRoot));
 		OutputMirroringWriter.requireSupported(testBehaviorConfiguration);
 		hiddenTestsWriter.requireMatches(testBehaviorConfiguration, validatedTestFolderPath);
 		if (FailureReportingWriter.contributes(testBehaviorConfiguration)

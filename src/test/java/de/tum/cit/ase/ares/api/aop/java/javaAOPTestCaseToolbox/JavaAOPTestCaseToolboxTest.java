@@ -122,14 +122,16 @@ public class JavaAOPTestCaseToolboxTest {
 
 	/**
 	 * A value longer than one class-file constant holds still compiles and keeps
-	 * its exact text, surrogate pairs included.
+	 * its exact text, surrogate pairs included, one of them across the boundary of
+	 * the first literal.
 	 *
 	 * @param folder where the class is compiled.
 	 * @throws Exception if compiling or loading fails
 	 */
 	@Test
 	public void aStringTooLongForOneConstantStillCompiles(@TempDir Path folder) throws Exception {
-		String value = "\u00e9\uD83D\uDE00\"\\".repeat(20_000);
+		String value = "xyz" + "\u00e9\uD83D\uDE00\"\\".repeat(20_000);
+		Assertions.assertTrue(Character.isHighSurrogate(value.charAt(15_999)));
 		String assignment = JavaAOPTestCaseToolbox.getPublicStaticFinalStringAssignment("message", value);
 		Assertions.assertTrue(assignment.contains("String.join("), assignment.substring(0, 80));
 		Path source = folder.resolve("LongConstant.java");

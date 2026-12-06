@@ -256,6 +256,12 @@ class GeneratedAllHooksTest {
 						+ " @TestFactory Cases cases() { return new Cases(); }");
 		fixture(fixtures, "HiddenNullFactoryFixture",
 				"@TestFactory java.util.List<DynamicTest> cases() { return null; }");
+		fixture(fixtures, "SpliteratorFactoryFixture",
+				"public static final class Cases implements Iterable<DynamicTest> {"
+						+ " @Override public java.util.Iterator<DynamicTest> iterator() { throw new UnsupportedOperationException(\"iterator\"); }"
+						+ " @Override public java.util.Spliterator<DynamicTest> spliterator() {"
+						+ " return java.util.List.of(DynamicTest.dynamicTest(\"case\", () -> { })).spliterator(); } }"
+						+ " @TestFactory Cases cases() { return new Cases(); }");
 		fixture(fixtures, "OrderedFactoryFixture",
 				"static final java.util.concurrent.atomic.AtomicInteger CURRENT = new java.util.concurrent.atomic.AtomicInteger();"
 						+ " @TestFactory java.util.stream.Stream<DynamicTest> cases() { return java.util.stream.Stream.of(1, 2)"
@@ -533,6 +539,28 @@ class GeneratedAllHooksTest {
 	}
 
 	/**
+	 * A factory returning an {@code Iterable} that supplies its tests only through
+	 * its spliterator, as JUnit reads it, passes with every hook, each alone and
+	 * all together in both orders.
+	 *
+	 * @param reversed whether the hooks are registered the other way round.
+	 * @throws Exception if the run cannot be set up
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void aFactoryIterableIsReadThroughItsSpliterator(boolean reversed) throws Exception {
+		String fixture = "com.example.fixtures.SpliteratorFactoryFixture";
+		EngineExecutionResults all = run(fixture, reversed);
+		assertThat(all.allEvents().failed().count()).isZero();
+		assertThat(all.testEvents().succeeded().count()).isEqualTo(1);
+		for (String hook : List.of("GeneratedStrictTimeout", "GeneratedHiddenTests", "GeneratedFailureReporting")) {
+			EngineExecutionResults alone = runWithOnly(fixture, hook);
+			assertThat(alone.allEvents().failed().count()).as(hook).isZero();
+			assertThat(alone.testEvents().succeeded().count()).as(hook).isEqualTo(1);
+		}
+	}
+
+	/**
 	 * A hidden factory returning null still gets JUnit's own refusal, which the
 	 * hooks hide like any hidden failure, instead of failing inside a hook.
 	 *
@@ -545,7 +573,8 @@ class GeneratedAllHooksTest {
 		EngineExecutionResults results = run("com.example.fixtures.HiddenNullFactoryFixture", reversed);
 		assertThat(results.allEvents().failed().count()).isEqualTo(1);
 		assertThat(results.allEvents().failed().stream().map(GeneratedAllHooksTest::messageOf))
-				.noneMatch(message -> message.contains("getClass") || message.contains("NullPointerException"));
+				.noneMatch(message -> message.contains("getClass") || message.contains("NullPointerException"))
+				.allMatch(message -> message.contains("must not return null"));
 	}
 
 	/**
@@ -599,6 +628,8 @@ class GeneratedAllHooksTest {
 		}
 		assertThat(results.testEvents().started().stream().map(event -> event.getTestDescriptor().getDisplayName()))
 				.containsExactlyElementsOf(expected);
+		assertThat(results.testEvents().succeeded().count()).isEqualTo(500);
+		assertThat(results.allEvents().failed().count()).isZero();
 	}
 
 	/**
@@ -1558,8 +1589,9 @@ class GeneratedAllHooksTest {
 				probeClasses.toString(),
 				System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"))));
 		String classPath = String.join(File.pathSeparator, entries);
-		return new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-cp", classPath,
-				"com.example.probe.HooksProbe", className, hooks).redirectErrorStream(true).start();
+		return new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+				"-Duser.language=en", "-Duser.country=US", "-cp", classPath, "com.example.probe.HooksProbe", className,
+				hooks).redirectErrorStream(true).start();
 	}
 
 	/**
@@ -2273,7 +2305,9 @@ class GeneratedAllHooksTest {
 				"com.example.fixtures.Shown", "com.example.fixtures.Inherits#glides",
 				"com.example.fixtures.MixedFixture#secret", "com.example.fixtures.DivingBase#dives",
 				"com.example.fixtures.SourcedFixture", "com.example.fixtures.CrossingFactoryFixture",
-				"com.example.fixtures.ContradictingFixture");
+				"com.example.fixtures.ContradictingFixture", "com.example.fixtures.ContradictingTemplateFixture",
+				"com.example.fixtures.OverloadFixture", "com.example.fixtures.WrongElementFactoryFixture",
+				"com.example.fixtures.CrossingSetupFixture");
 
 		/** The public entries of the policies that do not hide unlisted tests. */
 		private static final List<String> PUBLIC = List.of("com.example.fixtures.Shown#shown");
@@ -2769,6 +2803,73 @@ class GeneratedAllHooksTest {
 		}
 
 		/**
+		 * A hidden test whose setup ran during the early run keeps that decision when
+		 * the early run ends before its body: the body and the teardown run too, so a
+		 * fixture the setup opened is closed.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void aTestKeepsItsSetupsDecisionWhenTheEarlyRunEnds() throws Exception {
+			System.clearProperty("ares.test.crossing.body");
+			System.clearProperty("ares.test.crossing.teardown");
+			try {
+				EngineExecutionResults results = run(crossing, "CrossingSetupFixture", Locale.ENGLISH);
+				assertThat(failureMessages(results)).isEmpty();
+				assertThat(System.getProperty("ares.test.crossing.body")).isEqualTo("true");
+				assertThat(System.getProperty("ares.test.crossing.teardown")).isEqualTo("true");
+			} finally {
+				System.clearProperty("ares.test.crossing.body");
+				System.clearProperty("ares.test.crossing.teardown");
+			}
+		}
+
+		/**
+		 * A hidden-list entry that contradicts a parameterised test's public annotation
+		 * is refused before the deadline, naming the entry and the annotation, in
+		 * JUnit's report of a failed condition, instead of only skipping the template.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void aContradictingTemplateIsRefusedBeforeTheDeadline() throws Exception {
+			Captured captured = captured(() -> run(future, "ContradictingTemplateFixture", Locale.ENGLISH));
+			String refusal = String.format(
+					bundle(Locale.ENGLISH).getString("policy.behavior.visibility.entry.contradicts.annotation"),
+					"theFollowingTestsAreHidden", "com.example.fixtures.ContradictingTemplateFixture", "PublicTest",
+					"com.example.fixtures.ContradictingTemplateFixture#template");
+			assertThat(failureMessages(captured.results())).containsExactly(
+					"Failed to evaluate condition [de.tum.cit.ase.ares.generated.GeneratedHiddenTests]: " + refusal);
+			assertThat(skipReasons(captured.results())).isEmpty();
+			assertThat(captured.output()).doesNotContain("SECRET");
+		}
+
+		/**
+		 * The annotation of the test method JUnit selected decides agreement: a public
+		 * overload of the same name is not read, so the unannotated hidden test is held
+		 * back rather than refused.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void anOverloadsAnnotationDoesNotCount() throws Exception {
+			assertThat(failureMessages(run(future, "OverloadFixture", Locale.ENGLISH)))
+					.containsExactly(beforeDeadline(Locale.ENGLISH));
+		}
+
+		/**
+		 * A hidden factory element that is no test fails inside the hook's guard, so
+		 * the report shows the hidden marker and nothing of the element.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void aHiddenFactorysWrongElementIsRedacted() throws Exception {
+			assertThat(failureMessages(run(past, "WrongElementFactoryFixture", Locale.ENGLISH)))
+					.containsExactly(hiddenFailure());
+		}
+
+		/**
 		 * A test on the public list runs and shows its real failure, while a method
 		 * entry on the hidden list wins over its class's public entry.
 		 *
@@ -3186,6 +3287,13 @@ class GeneratedAllHooksTest {
 							+ "cutOff.setAccessible(true); cutOff.setLong(null, 0L); "
 							+ "return java.util.stream.Stream.of(DynamicTest.dynamicTest(\"case\", () -> { " + secret
 							+ " })).onClose(() -> System.setProperty(\"ares.test.crossing.closed\", \"true\")); }");
+			fixture(folder, "CrossingSetupFixture",
+					"@BeforeEach void setUp() throws ReflectiveOperationException { java.lang.reflect.Field cutOff = Class.forName(\""
+							+ TestBehaviorConfiguration.GENERATED_CLASS_NAME + "\").getDeclaredField(\""
+							+ TestBehaviorConfiguration.VISIBILITY_RUN_BEFORE_FIELD_NAME + "\"); "
+							+ "cutOff.setAccessible(true); cutOff.setLong(null, 0L); }"
+							+ " @AfterEach void tearDown() { System.setProperty(\"ares.test.crossing.teardown\", \"true\"); }",
+					"@Test void runs() { System.setProperty(\"ares.test.crossing.body\", \"true\"); }");
 			fixture(folder, "LifecycleFixture",
 					"@BeforeEach void setUp() { System.err.print(\"SECRET_GENERATED_SETUP\"); throw new IllegalStateException(\"secret setup\"); }",
 					"@Test void test() {}");
@@ -3211,6 +3319,13 @@ class GeneratedAllHooksTest {
 					+ " @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @interface HiddenTest {}";
 			fixture(folder, "ContradictingFixture", annotations, "@PublicTest @Test void contradicts() { " + secret
 					+ " } @HiddenTest @Test void agrees() { " + secret + " }");
+			fixture(folder, "ContradictingTemplateFixture", annotations,
+					"@PublicTest @org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.ValueSource(ints = { 1 }) void template(int value) { "
+							+ secret + " }");
+			fixture(folder, "OverloadFixture", annotations,
+					"@Test void check() { " + secret + " } @PublicTest void check(int value) { }");
+			fixture(folder, "WrongElementFactoryFixture", "",
+					"@SuppressWarnings(\"rawtypes\") @TestFactory java.util.List cases() { return java.util.List.of(\"SECRET_ELEMENT\"); }");
 			fixture(folder, "Layered", "@Test void top() { " + secret + " }",
 					"@Nested class Inner { @Test void deep() { throw new IllegalStateException(\"visible\"); } }");
 			fixture(folder, "GeneratedHiddenTestsSentinelTest", "",

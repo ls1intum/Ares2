@@ -104,7 +104,8 @@ final class HiddenTestsSources {
 				/**
 				 * Skips a hidden test template, such as a parameterised test, before the
 				 * deadline. JUnit asks this before it runs the template's argument sources,
-				 * so their student code cannot print or fail while the test is held back.
+				 * so their student code cannot print or fail while the test is held back. A
+				 * list entry contradicting the template's annotation is refused first.
 				 *
 				 * @param context the test's or container's context
 				 * @return disabled with the deadline message for a held-back hidden template
@@ -115,6 +116,7 @@ final class HiddenTestsSources {
 							.filter(method -> AnnotationSupport.isAnnotated(method, TestTemplate.class));
 					if (template.isPresent() && context.getTestClass().isPresent()
 							&& isHidden(context.getTestClass().get(), Optional.of(template.get().getName())) && isHeldBack()) {
+						requireAgreement(context.getTestClass().get(), template.get());
 						return ConditionEvaluationResult.disabled(@MESSAGES@.localized("test_guard.hidden_test_before_deadline_message", @SETTINGS@.@DEADLINE_TEXT@));
 					}
 					return ConditionEvaluationResult.enabled("");
@@ -284,7 +286,7 @@ final class HiddenTestsSources {
 
 				/**
 				 * The iterator of a result that is not a stream, in every shape JUnit accepts,
-				 * through the running engine's own conversion for one with only an
+				 * an {@code Iterable} through its spliterator as JUnit reads it, and through the running engine's own conversion for one with only an
 				 * {@code iterator()} method; null when the engine accepts none and reports it
 				 * itself.
 				 *
@@ -293,7 +295,7 @@ final class HiddenTestsSources {
 				 */
 				private static Iterator<?> plainIterator(Object result) {
 					if (result instanceof Iterable<?> iterable) {
-						return iterable.iterator();
+						return java.util.Spliterators.iterator(iterable.spliterator());
 					}
 					if (result instanceof Iterator<?> iterator) {
 						return iterator;
@@ -342,7 +344,9 @@ final class HiddenTestsSources {
 				}
 
 				/**
-				 * The given test, with a container's children produced lazily under the guard too.
+				 * The given test, with a container's children produced lazily under the guard
+				 * too. An element that is no test fails inside the guard, so a hidden factory
+				 * reports it like any other hidden failure.
 				 *
 				 * @param item the produced test or container
 				 * @param context the factory's context
@@ -350,7 +354,7 @@ final class HiddenTestsSources {
 				 */
 				private static DynamicNode guardedNode(Object item, ExtensionContext context) {
 					if (!(item instanceof DynamicContainer container)) {
-						return (DynamicNode) item;
+						return uncheckedStep(() -> (DynamicNode) item, context);
 					}
 					Stream<? extends DynamicNode> children = container.getChildren();
 					Iterator<?> source = uncheckedStep(() -> streamIterator(children), context);
@@ -534,11 +538,11 @@ final class HiddenTestsSources {
 				 */
 				private static <T> T guarded(Invocation<T> invocation, ExtensionContext context, boolean scheduled)
 						throws Throwable {
-					Optional<String> methodName = nearest(context, ExtensionContext::getTestMethod).map(Method::getName);
+					Optional<Method> method = nearest(context, ExtensionContext::getTestMethod);
 					Optional<Class<?>> testClass = nearest(context, ExtensionContext::getTestClass);
-					GUARDING.set(testClass.map(Class::getName).orElse("") + "#" + methodName.orElse(""));
+					GUARDING.set(testClass.map(Class::getName).orElse("") + "#" + method.map(Method::getName).orElse(""));
 					try {
-						return decide(invocation, testClass, methodName, scheduled);
+						return decide(invocation, testClass, method, () -> scheduled && isHeldBack(context));
 					} finally {
 						GUARDING.remove();
 					}
@@ -551,20 +555,21 @@ final class HiddenTestsSources {
 				 * @param <T> the invocation's result type
 				 * @param invocation the invocation
 				 * @param testClass the test's class, if any
-				 * @param methodName the test's method name, if any
-				 * @param scheduled whether a hidden test is held back before the deadline
+				 * @param method the test's method, if any
+				 * @param heldBack whether a hidden test is held back now
 				 * @return the invocation's result
 				 * @throws Throwable a hidden test's redacted failure, or the test's own
 				 */
 				private static <T> T decide(Invocation<T> invocation, Optional<Class<?>> testClass,
-						Optional<String> methodName, boolean scheduled) throws Throwable {
-					if (testClass.isPresent() && methodName.isPresent()) {
-						requireAgreement(testClass.get(), methodName.get());
+						Optional<Method> method, java.util.function.BooleanSupplier heldBack) throws Throwable {
+					Optional<String> methodName = method.map(Method::getName);
+					if (testClass.isPresent() && method.isPresent()) {
+						requireAgreement(testClass.get(), method.get());
 					}
 					if (testClass.isEmpty() || !isHidden(testClass.get(), methodName)) {
 						return invocation.proceed();
 					}
-					if (scheduled && isHeldBack()) {
+					if (heldBack.getAsBoolean()) {
 						invocation.skip();
 						throw new HiddenTestScheduled(@MESSAGES@.localized("test_guard.hidden_test_before_deadline_message", @SETTINGS@.@DEADLINE_TEXT@));
 					}
@@ -634,6 +639,26 @@ final class HiddenTestsSources {
 					}
 				}
 
+				/**
+				 * Whether one test is held back, read once for it and kept, so its setup, its
+				 * body and its teardown follow the same decision even when the deadline
+				 * passes between them. The key names the test, since a store also returns what
+				 * an enclosing context, such as a factory's, put under the same key.
+				 *
+				 * @param context the test's context
+				 * @return true when the test is held back
+				 */
+				private static boolean isHeldBack(ExtensionContext context) {
+					ExtensionContext.Store store = context.getStore(ExtensionContext.Namespace.create(GeneratedHiddenTests.class));
+					String key = "heldBack " + context.getUniqueId();
+					Object decided = store.get(key);
+					if (decided == null) {
+						decided = isHeldBack();
+						store.put(key, decided);
+					}
+					return Boolean.TRUE.equals(decided);
+				}
+
 				/** Whether hidden tests are held back now: before the deadline, unless their early run has begun. */
 				private static boolean isHeldBack() {
 					long now = System.currentTimeMillis();
@@ -643,13 +668,14 @@ final class HiddenTestsSources {
 				/**
 				 * Skips a hidden test's own setup or teardown while the test is held back, so
 				 * no student code runs for it before the deadline; otherwise runs it without
-				 * visible output.
+				 * visible output. The test's one decision is used, so a teardown runs exactly
+				 * when its setup ran.
 				 */
 				private static void guardEachMethod(Invocation<Void> invocation, ExtensionContext context) throws Throwable {
 					Optional<Class<?>> testClass = nearest(context, ExtensionContext::getTestClass);
 					Optional<String> methodName = nearest(context, ExtensionContext::getTestMethod).map(Method::getName);
 					if (testClass.isPresent() && methodName.isPresent() && isHidden(testClass.get(), methodName)
-							&& isHeldBack()) {
+							&& isHeldBack(context)) {
 						invocation.skip();
 						return;
 					}
@@ -915,14 +941,15 @@ final class HiddenTestsSources {
 				 * the entry and the annotation, before the test runs.
 				 *
 				 * @param testClass the test's class
-				 * @param methodName the test's method name
+				 * @param method the test's method, the one JUnit selected
 				 */
-				private static void requireAgreement(Class<?> testClass, String methodName) {
+				private static void requireAgreement(Class<?> testClass, Method method) {
 					if (isGeneratedTest(testClass)) {
 						return;
 					}
+					String methodName = method.getName();
 					Optional<Listed> listed = listedEntry(testClass, methodName);
-					Optional<java.lang.annotation.Annotation> annotation = visibilityAnnotation(testClass, methodName);
+					Optional<java.lang.annotation.Annotation> annotation = visibilityAnnotation(testClass, method);
 					if (listed.isEmpty() || annotation.isEmpty()) {
 						return;
 					}
@@ -962,16 +989,19 @@ final class HiddenTestsSources {
 
 				/**
 				 * The nearest visibility annotation of a test, recognised by its simple name:
-				 * on the method, else on its class or a class it is nested in.
+				 * on the method JUnit selected or a declaration it overrides, with the same
+				 * parameters, so an overload of the same name does not count; else on its
+				 * class or a class it is nested in.
 				 *
 				 * @param testClass the test's class
-				 * @param methodName the test's method name
+				 * @param selected the test's method
 				 * @return the annotation, empty when the test carries none
 				 */
-				private static Optional<java.lang.annotation.Annotation> visibilityAnnotation(Class<?> testClass, String methodName) {
+				private static Optional<java.lang.annotation.Annotation> visibilityAnnotation(Class<?> testClass, Method selected) {
 					Stream<java.lang.reflect.AnnotatedElement> methods = typeHierarchy(testClass).stream()
 							.flatMap(type -> Stream.of(type.getDeclaredMethods()))
-							.filter(method -> method.getName().equals(methodName))
+							.filter(method -> method.getName().equals(selected.getName())
+									&& java.util.Arrays.equals(method.getParameterTypes(), selected.getParameterTypes()))
 							.map(java.lang.reflect.AnnotatedElement.class::cast);
 					Stream<java.lang.reflect.AnnotatedElement> classes = Stream
 							.<Class<?>>iterate(testClass, java.util.Objects::nonNull, Class::getEnclosingClass)

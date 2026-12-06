@@ -340,6 +340,47 @@ class GeneratedHookFilesTest {
 	}
 
 	/**
+	 * A build file that names an auto-detection setting only inside a comment is no
+	 * conflict, in Maven and in Gradle, while the same setting outside a comment is
+	 * refused.
+	 *
+	 * @param buildFile the build file.
+	 * @param commented the setting inside a comment.
+	 * @param active    the same setting outside one.
+	 * @throws IOException if the build file cannot be written
+	 */
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = {
+			"pom.xml|<!-- <junit.jupiter.extensions.autodetection.enabled>true</junit.jupiter.extensions.autodetection.enabled> -->|<junit.jupiter.extensions.autodetection.enabled>true</junit.jupiter.extensions.autodetection.enabled>",
+			"build.gradle|// systemProperty 'junit.jupiter.extensions.autodetection.enabled', 'true'|systemProperty 'junit.jupiter.extensions.autodetection.enabled', 'true'" })
+	void aSettingInsideABuildFileCommentIsNoConflict(String buildFile, String commented, String active)
+			throws IOException {
+		Files.writeString(projectRoot.resolve(buildFile), commented);
+		assertThat(files(null).register(resources, contribution(List.of("FirstHook")))).isNotEmpty();
+
+		Files.writeString(projectRoot.resolve(buildFile), active);
+		assertThatThrownBy(() -> files(null).register(resources, contribution(List.of("FirstHook"))))
+				.isInstanceOf(SecurityException.class).hasMessageContaining(buildFile);
+	}
+
+	/**
+	 * Registering nothing leaves an instructor's settings file without a generated
+	 * block byte for byte as it was, a trailing space included.
+	 *
+	 * @throws IOException if a file cannot be written or read
+	 */
+	@Test
+	void registeringNothingLeavesAFileWithoutABlockUnchanged() throws IOException {
+		String own = System.lineSeparator() + "junit.jupiter.displayname.generator.default=a " + System.lineSeparator()
+				+ System.lineSeparator();
+		Files.writeString(properties(), own);
+
+		files(null).register(resources, GeneratedHookFiles.Contribution.NONE);
+
+		assertThat(Files.readString(properties())).isEqualTo(own);
+	}
+
+	/**
 	 * Registering nothing removes the generated blocks and keeps the instructor's
 	 * lines.
 	 *
@@ -677,6 +718,29 @@ class GeneratedHookFilesTest {
 				"[5.12,6),(,5.11]|true", "(,5.12]|false", "(,6)|false", "(,5.12.1)|false", "[5.12,6),(,7)|false" })
 		void aRangeWithoutALowestVersionIsCheckedByItsHighest(String range, boolean refused) throws IOException {
 			aRangeIsCheckedByItsLowestVersion(range, refused);
+		}
+
+		/**
+		 * A Gradle coordinate with a range is read with its closing bracket and checked
+		 * like a Maven range: one from 5.12 is accepted, one below it is refused.
+		 *
+		 * @param range   the range.
+		 * @param refused whether the build is refused.
+		 * @throws IOException if the build file cannot be written
+		 */
+		@ParameterizedTest
+		@CsvSource(delimiter = '|', value = { "[5.12,5.14)|false", "[5.12,6)|false", "[5.11,5.14)|true",
+				"(,5.12)|true" })
+		void aGradleRangeIsReadWithItsClosingBracket(String range, boolean refused) throws IOException {
+			write("build.gradle",
+					"dependencies { testImplementation 'org.junit.jupiter:junit-jupiter:" + range + "' }");
+			if (refused) {
+				assertThatThrownBy(() -> ExerciseJUnitVersion.requireIncludeFilterSupport(projectRoot))
+						.isInstanceOf(SecurityException.class).hasMessageContaining(range);
+			} else {
+				assertThatCode(() -> ExerciseJUnitVersion.requireIncludeFilterSupport(projectRoot))
+						.doesNotThrowAnyException();
+			}
 		}
 
 		/**
@@ -1040,8 +1104,8 @@ class GeneratedHookFilesTest {
 					.doesNotThrowAnyException();
 			String messages = "com.example.ares.api.localization.Messages";
 			for (String source : new String[] { StrictTimeoutSources.jupiterHook(messages, true),
-					OutputMirroringSources.jupiterHook(messages, true),
-					FailureReportingSources.jupiterHook(messages) }) {
+					OutputMirroringSources.jupiterHook(messages, true), FailureReportingSources.jupiterHook(messages),
+					HiddenTestsSources.jupiterHook(messages, "com.example", "\"\"", "\"\"") }) {
 				assertThat(source).contains("requireSupportedJUnitEngine(loadedJUnitEngineVersion());")
 						.doesNotContain(ExerciseJUnitVersion.ENGINE_CHECK);
 			}
@@ -1683,6 +1747,49 @@ class GeneratedHookFilesTest {
 			Files.writeString(projectRoot.resolve("pom.xml"),
 					"<project><properties><maven.compiler.source>99</maven.compiler.source></properties></project>");
 			assertThat(ExerciseLanguageLevel.of(projectRoot)).isEqualTo(LanguageLevel.JAVA_25);
+		}
+
+		/**
+		 * Without the visibility setting the writer never reads the exercise's Java
+		 * version, so a build file it could not decode does not stop the run; with the
+		 * setting it is read.
+		 */
+		@Test
+		void theLanguageLevelIsReadOnlyForTheVisibilitySetting() {
+			java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
+			HiddenTestsWriter lazy = new HiddenTestsWriter(
+					new GeneratedHookFiles(projectRoot, null, UnaryOperator.identity()), () -> {
+						reads.incrementAndGet();
+						return LanguageLevel.JAVA_25;
+					});
+			TestBehaviorConfiguration without = TestBehaviorConfiguration.builder().build();
+
+			lazy.requireMatches(without, testFolder);
+			assertThat(lazy.write(without, PACKAGE, testFolder).written()).isEmpty();
+			assertThat(reads).hasValue(0);
+
+			assertThatThrownBy(() -> lazy.requireMatches(configured("com.example.Missing"), testFolder))
+					.isInstanceOf(SecurityException.class);
+			assertThat(reads).hasValue(1);
+		}
+
+		/**
+		 * A commented-out compiler setting before the active one is ignored, in Maven
+		 * and in Gradle, so the active version decides.
+		 *
+		 * @throws IOException if a build file cannot be written
+		 */
+		@Test
+		void aCommentedOutLanguageLevelIsIgnored() throws IOException {
+			Files.writeString(projectRoot.resolve("pom.xml"),
+					"<project><properties><!-- <maven.compiler.release>17</maven.compiler.release> -->"
+							+ "<maven.compiler.release>21</maven.compiler.release></properties></project>");
+			assertThat(ExerciseLanguageLevel.of(projectRoot)).isEqualTo(LanguageLevel.JAVA_21);
+			Files.delete(projectRoot.resolve("pom.xml"));
+			Files.writeString(projectRoot.resolve("build.gradle"),
+					"// java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }\n"
+							+ "java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }");
+			assertThat(ExerciseLanguageLevel.of(projectRoot)).isEqualTo(LanguageLevel.JAVA_21);
 		}
 
 		/**

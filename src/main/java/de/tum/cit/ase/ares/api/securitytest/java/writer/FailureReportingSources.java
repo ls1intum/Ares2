@@ -279,7 +279,8 @@ final class FailureReportingSources {
 
 				/**
 				 * The tests a factory result holds, in every shape JUnit accepts, including an
-				 * object with a public {@code iterator()} method. A stream whose iterator cannot
+				 * object with a public {@code iterator()} method; an {@code Iterable} is read
+				 * through its spliterator, as JUnit reads it. A stream whose iterator cannot
 				 * be made is closed before the failure is reported.
 				 *
 				 * @param result the factory's result
@@ -294,7 +295,7 @@ final class FailureReportingSources {
 						return streamIterator(stream);
 					}
 					if (result instanceof Iterable<?> iterable) {
-						return iterable.iterator();
+						return java.util.Spliterators.iterator(iterable.spliterator());
 					}
 					if (result instanceof Iterator<?> iterator) {
 						return iterator;
@@ -703,28 +704,31 @@ final class FailureReportingSources {
 				/**
 				 * Queues a failure's readable cause, suppressed failures and readable group
 				 * members for the search; false when the queue reached the traversal budget or
-				 * the group's members cannot be read, so the search is not complete.
+				 * the group's members cannot be read, so the search is not complete. It stops
+				 * at the first failure that no longer fits, so a failure with very many
+				 * attachments is not enumerated past the budget.
 				 */
 				private static boolean queueAttached(Throwable failure, boolean causeReadable,
 						java.util.ArrayDeque<Throwable> pending) {
-					boolean complete = true;
 					Throwable cause = causeReadable ? causeOf(failure) : null;
-					if (cause != null) {
-						complete &= queued(cause, pending);
+					if (cause != null && !queued(cause, pending)) {
+						return false;
 					}
 					for (Throwable suppressed : failure.getSuppressed()) {
-						complete &= queued(suppressed, pending);
+						if (!queued(suppressed, pending)) {
+							return false;
+						}
 					}
 					java.util.List<Throwable> members = aggregateMembers(failure);
 					if (members == null) {
 						return false;
 					}
 					for (Throwable member : members) {
-						if (member != null) {
-							complete &= queued(member, pending);
+						if (member != null && !queued(member, pending)) {
+							return false;
 						}
 					}
-					return complete;
+					return true;
 				}
 
 				/** Adds one failure to the search queue unless the queue holds the traversal budget already. */

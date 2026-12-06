@@ -210,8 +210,20 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 */
 	@Nonnull
 	private static String copiedChecksPrefix() {
-		String name = JavaInstrumentationAdviceThreadSystemToolbox.class.getName();
-		return name.substring(0, name.indexOf("ares.api."));
+		return copiedChecksPrefix(JavaInstrumentationAdviceThreadSystemToolbox.class.getName());
+	}
+
+	/**
+	 * The package prefix of a copied check's class name: everything before the
+	 * checks' own fixed {@code ares.api.aop.java.} part, so an exercise package
+	 * that itself contains {@code ares.api.} keeps its whole name.
+	 *
+	 * @param className the check's fully qualified class name.
+	 * @return the prefix, ending in a dot
+	 */
+	@Nonnull
+	static String copiedChecksPrefix(@Nonnull String className) {
+		return className.substring(0, className.lastIndexOf("ares.api.aop.java."));
 	}
 
 	/**

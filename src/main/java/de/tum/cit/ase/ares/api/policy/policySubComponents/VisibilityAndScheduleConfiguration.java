@@ -247,7 +247,8 @@ public record VisibilityAndScheduleConfiguration(@Nullable String theDeadlineIs,
 	}
 
 	/**
-	 * Parses a duration in the {@code @ExtendedDeadline} format.
+	 * Parses a duration in the policy format: a whole number and a {@code TimeUnit}
+	 * name, such as {@code 36 HOURS}.
 	 *
 	 * @param value the value.
 	 * @return the positive duration
@@ -353,7 +354,9 @@ public record VisibilityAndScheduleConfiguration(@Nullable String theDeadlineIs,
 		 *
 		 * @since 2.3.0
 		 * @author Luka Petrovic
-		 * @param theDeadlineIsExtendedBy the extension, such as {@code 1d 12h}.
+		 * @param theDeadlineIsExtendedBy the extension, a whole number and a
+		 *                                {@code TimeUnit} name, such as
+		 *                                {@code 36 HOURS}.
 		 * @return the updated Builder.
 		 */
 		@Nonnull

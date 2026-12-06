@@ -1,15 +1,14 @@
 package de.tum.cit.ase.ares.api.policy.policySubComponents;
 
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 import de.tum.cit.ase.ares.api.aop.java.javaAOPTestCaseToolbox.JavaAOPTestCaseToolbox;
+import de.tum.cit.ase.ares.api.internal.TestGuardUtils;
 
 /**
  * Wraps the behavioural settings a policy configures for its tests, parallel to
@@ -93,13 +92,6 @@ public record TestBehaviorConfiguration(@Nullable StrictTimeoutConfiguration reg
 	public static final String VISIBILITY_DEADLINE_TEXT_FIELD_NAME = "REGARDING_THE_VISIBILITY_AND_SCHEDULE_THE_DEADLINE_TEXT";
 
 	/**
-	 * How the deadline appears in messages: date, time and the zone it was given
-	 * in.
-	 */
-	private static final DateTimeFormatter DEADLINE_IN_MESSAGES = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm VV",
-			Locale.ROOT);
-
-	/**
 	 * Name of the generated field holding the early-run date in epoch milliseconds,
 	 * {@link Long#MIN_VALUE} when not configured.
 	 */
@@ -150,8 +142,9 @@ public record TestBehaviorConfiguration(@Nullable StrictTimeoutConfiguration reg
 		if (visibility != null) {
 			assignments.add(JavaAOPTestCaseToolbox.getPublicStaticFinalLongAssignment(VISIBILITY_DEADLINE_FIELD_NAME,
 					visibility.effectiveDeadline().toInstant().toEpochMilli()));
-			assignments.add(JavaAOPTestCaseToolbox.getPublicStaticFinalStringAssignment(
-					VISIBILITY_DEADLINE_TEXT_FIELD_NAME, DEADLINE_IN_MESSAGES.format(visibility.effectiveDeadline())));
+			assignments.add(
+					JavaAOPTestCaseToolbox.getPublicStaticFinalStringAssignment(VISIBILITY_DEADLINE_TEXT_FIELD_NAME,
+							TestGuardUtils.deadlineInMessages(visibility.effectiveDeadline())));
 			assignments.add(JavaAOPTestCaseToolbox.getPublicStaticFinalLongAssignment(VISIBILITY_RUN_BEFORE_FIELD_NAME,
 					visibility.alwaysRunBefore().map(date -> date.toInstant().toEpochMilli()).orElse(Long.MIN_VALUE)));
 			assignments.add(JavaAOPTestCaseToolbox.getPublicStaticFinalBooleanAssignment(

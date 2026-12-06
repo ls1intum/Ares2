@@ -236,15 +236,17 @@ final class GeneratedHookFiles {
 
 	/**
 	 * Refuses to continue when a build file sets one of JUnit's auto-detection
-	 * settings, since such a setting overrides the generated one and cannot be read
-	 * from here, so the generator could not tell which extensions load.
+	 * settings outside a comment, since such a setting overrides the generated one
+	 * and cannot be read from here, so the generator could not tell which
+	 * extensions load.
 	 *
 	 * @throws SecurityException naming the build file and the setting
 	 */
 	private void requireNoAutodetectionSettingInBuildFiles() {
 		for (String buildFile : BUILD_FILES) {
 			Path file = projectRoot.resolve(buildFile);
-			Optional<String> setting = readLines(file).map(lines -> String.join("\n", lines))
+			Optional<String> setting = readLines(file)
+					.map(lines -> ExerciseJUnitVersion.withoutComments(buildFile, String.join("\n", lines)))
 					.flatMap(GeneratedHookFiles::autodetectionSetting);
 			if (setting.isPresent()) {
 				throw new SecurityException(Messages.localized("security.writer.generated.hooks.build.conflict",
@@ -399,21 +401,36 @@ final class GeneratedHookFiles {
 	}
 
 	/**
-	 * Removes the generated block from a file, deleting the file when nothing of
-	 * the instructor's remains.
+	 * Removes the generated block and the blank lines written before it from a
+	 * file, deleting the file when nothing of the instructor's remains; a file
+	 * without the block is left as it is.
 	 *
 	 * @param file the file to clean.
 	 */
 	private static void removeBlock(@Nonnull Path file) {
-		if (!Files.isRegularFile(file)) {
+		if (!hasBlock(file)) {
 			return;
 		}
-		List<String> remaining = linesOutsideBlock(file);
+		List<String> remaining = new ArrayList<>(linesOutsideBlock(file));
 		if (remaining.stream().allMatch(String::isBlank)) {
 			deleteIfPresent(file);
 			return;
 		}
-		writeFile(file, String.join(System.lineSeparator(), remaining).strip() + System.lineSeparator());
+		while (remaining.get(remaining.size() - 1).isBlank()) {
+			remaining.remove(remaining.size() - 1);
+		}
+		writeFile(file, String.join(System.lineSeparator(), remaining) + System.lineSeparator());
+	}
+
+	/**
+	 * Whether a file holds the generated block, so a file without one, such as an
+	 * instructor's own settings, is never rewritten.
+	 *
+	 * @param file the file to check; may not exist.
+	 * @return true when a line opens the generated block
+	 */
+	private static boolean hasBlock(@Nonnull Path file) {
+		return readLines(file).orElse(List.of()).stream().anyMatch(line -> BLOCK_BEGIN.equals(line.strip()));
 	}
 
 	/**

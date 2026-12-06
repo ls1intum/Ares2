@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 import javax.annotation.Nonnull;
 
@@ -30,17 +31,33 @@ final class HiddenTestsWriter {
 	@Nonnull
 	private final GeneratedHookFiles hookFiles;
 
-	/** The Java version the exercise compiles its test sources for. */
+	/**
+	 * Reads the Java version the exercise compiles its test sources for. It is read
+	 * only when the setting is present, so an exercise without it never has its
+	 * build files decoded here.
+	 */
 	@Nonnull
-	private final LanguageLevel languageLevel;
+	private final Supplier<LanguageLevel> languageLevel;
 
 	/**
-	 * Creates the writer for one exercise.
+	 * Creates the writer for one exercise with a known Java version.
 	 *
 	 * @param hookFiles     the shared generated-file handling.
 	 * @param languageLevel the Java version the exercise compiles for.
 	 */
 	HiddenTestsWriter(@Nonnull GeneratedHookFiles hookFiles, @Nonnull LanguageLevel languageLevel) {
+		this(hookFiles, () -> languageLevel);
+		Objects.requireNonNull(languageLevel, "languageLevel must not be null");
+	}
+
+	/**
+	 * Creates the writer for one exercise, reading its Java version only when the
+	 * test sources are checked.
+	 *
+	 * @param hookFiles     the shared generated-file handling.
+	 * @param languageLevel reads the Java version the exercise compiles for.
+	 */
+	HiddenTestsWriter(@Nonnull GeneratedHookFiles hookFiles, @Nonnull Supplier<LanguageLevel> languageLevel) {
 		this.hookFiles = Objects.requireNonNull(hookFiles, "hookFiles must not be null");
 		this.languageLevel = Objects.requireNonNull(languageLevel, "languageLevel must not be null");
 	}
@@ -91,7 +108,7 @@ final class HiddenTestsWriter {
 		if (hiddenTests == null) {
 			return;
 		}
-		TestSourceDeclarations declarations = new TestSourceDeclarations(testFolderPath, languageLevel);
+		TestSourceDeclarations declarations = new TestSourceDeclarations(testFolderPath, languageLevel.get());
 		for (String entry : hiddenTests.theFollowingTestsAreHidden()) {
 			requireMatch("theFollowingTestsAreHidden", entry, declarations);
 		}

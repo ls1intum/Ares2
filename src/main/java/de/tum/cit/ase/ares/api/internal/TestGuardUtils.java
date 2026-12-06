@@ -7,7 +7,9 @@ import java.lang.annotation.*;
 import java.lang.reflect.*;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoField;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
@@ -45,18 +47,29 @@ public final class TestGuardUtils {
 	private static final DateTimeFormatter DEADLINE_IN_MESSAGES = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm VV", //$NON-NLS-1$
 			Locale.ROOT);
 
+	/**
+	 * How a deadline with seconds or a fraction of one appears in a message, such
+	 * as {@code 2099-01-01 12:00:45.5 UTC}, so the message never names an earlier
+	 * time than the one the guard checks.
+	 */
+	private static final DateTimeFormatter PRECISE_DEADLINE_IN_MESSAGES = new DateTimeFormatterBuilder()
+			.appendPattern("yyyy-MM-dd HH:mm:ss").appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true) //$NON-NLS-1$
+			.appendPattern(" VV").toFormatter(Locale.ROOT); //$NON-NLS-1$
+
 	private TestGuardUtils() {
 	}
 
 	/**
 	 * A deadline as messages show it, such as
-	 * {@code 2026-12-24 23:59 Europe/Berlin}.
+	 * {@code 2026-12-24 23:59 Europe/Berlin}, with its seconds and fraction when it
+	 * has them.
 	 *
 	 * @param deadline the deadline.
 	 * @return the deadline with its time zone
 	 */
 	public static String deadlineInMessages(ZonedDateTime deadline) {
-		return DEADLINE_IN_MESSAGES.format(deadline);
+		boolean wholeMinute = deadline.getSecond() == 0 && deadline.getNano() == 0;
+		return (wholeMinute ? DEADLINE_IN_MESSAGES : PRECISE_DEADLINE_IN_MESSAGES).format(deadline);
 	}
 
 	/**

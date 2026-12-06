@@ -76,9 +76,11 @@ public final class GeneratedCodeRuns {
 	 */
 	public static EngineExecutionResults runIn(ClassLoader loader, String className, Locale locale,
 			Map<String, String> parameters) throws ClassNotFoundException {
+		Locale originalDefault = Locale.getDefault();
 		Locale originalLocale = Locale.getDefault(Locale.Category.DISPLAY);
 		ClassLoader originalLoader = Thread.currentThread().getContextClassLoader();
 		try {
+			Locale.setDefault(locale);
 			Locale.setDefault(Locale.Category.DISPLAY, locale);
 			Thread.currentThread().setContextClassLoader(loader);
 			EngineTestKit.Builder builder = EngineTestKit.engine("junit-jupiter");
@@ -86,6 +88,7 @@ public final class GeneratedCodeRuns {
 			return builder.selectors(DiscoverySelectors.selectClass(loader.loadClass(className))).execute();
 		} finally {
 			Thread.currentThread().setContextClassLoader(originalLoader);
+			Locale.setDefault(originalDefault);
 			Locale.setDefault(Locale.Category.DISPLAY, originalLocale);
 		}
 	}
