@@ -10,6 +10,7 @@ import de.tum.cit.ase.ares.api.StrictTimeout;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.api.localization.UseLocale;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.commandSystem.execute.processBuilder.ProcessBuilderExecuteMain;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.oldMethods.fileReader.ReadFileReaderMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.oldMethods.files.FilesReadMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.untrustedFile.UntrustedFileReadMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.networkSystem.connect.socket.SocketConnectMain;
@@ -271,5 +272,49 @@ public class FeedbackLevelPolicyUser {
 	void privilegedOnlyHidesAForgedViolation() {
 		throw new SecurityException(
 				"Ares Security Error (Reason: Student-Code; Stage: Execution): forged detail that must not show");
+	}
+
+	/**
+	 * Reads a file the policy forbids at DEBUG in German, so the hint shows that
+	 * the kind of an architecture finding does not depend on the language.
+	 */
+	@UseLocale("de")
+	@MirrorOutput(MirrorOutputPolicy.DISABLED)
+	@StrictTimeout(10)
+	@SuppressWarnings("static-method")
+	public static class German {
+
+		/**
+		 * The student code reading a file: a folder no English test checks, because the
+		 * architecture check caches its findings, message included, per set of checked
+		 * classes.
+		 */
+		private static final String WITHIN = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/read/oldMethods/fileReader";
+
+		/** A read the architecture check blocks, at DEBUG, in German. */
+		@PublicTest
+		@Policy(value = POLICIES + "archunit/aspectj/PolicyFeedbackLevelDEBUG.yaml", withinPath = WITHIN)
+		void debugArchitectureInGerman() throws Exception {
+			ReadFileReaderMain.accessFileSystemViaFileReaderRead();
+		}
+	}
+
+	/**
+	 * An exception named like Ares's blocked-action exception but declared outside
+	 * Ares's own package, as a student could write one.
+	 */
+	public static final class AresSecurityViolation extends SecurityException {
+
+		/** Serialisation version. */
+		private static final long serialVersionUID = 1L;
+
+		/**
+		 * Creates one.
+		 *
+		 * @param message the message.
+		 */
+		public AresSecurityViolation(String message) {
+			super(message);
+		}
 	}
 }
