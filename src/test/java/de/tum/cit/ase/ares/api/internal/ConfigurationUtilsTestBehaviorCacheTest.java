@@ -9,6 +9,8 @@ import static org.mockito.Mockito.when;
 
 import java.io.IOException;
 import java.lang.reflect.Method;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -37,11 +39,47 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 	/** The method-level policy, with a different timeout. */
 	private static final String METHOD_POLICY = "target/test-behavior-cache/MethodPolicy.yaml";
 
-	/** Writes both policies before each test. */
+	/** The policy naming a custom I/O manager. */
+	private static final String MANAGER_POLICY = "target/test-behavior-cache/ManagerPolicy.yaml";
+
+	/** The custom manager the policy names, accepted under the test loader. */
+	private static final String MANAGER = IOManagerReferenceTest.class.getCanonicalName() + ".RecordingManager";
+
+	/** Writes the policies before each test. */
 	@BeforeEach
 	void writePolicies() throws IOException {
 		write(CLASS_POLICY, "2 SECONDS");
 		write(METHOD_POLICY, "7 SECONDS");
+		writeManagerPolicy();
+	}
+
+	/**
+	 * A test class of another loader that shares the policy gets the manager
+	 * checked against its own loader, not the one the first class was given.
+	 */
+	@Test
+	void theCustomManagerIsCheckedForEachLoader() throws Exception {
+		ExtensionContext classContext = classContext();
+		JupiterContext first = JupiterContext.of(methodContext(classContext, "managerPolicyTest"));
+		JupiterContext foreign = JupiterContext
+				.of(methodContext(classContext, "managerPolicyTest", foreignFixtureClass()));
+
+		assertThat(ConfigurationUtils.findPolicyCustomIOManager(first))
+				.contains(IOManagerReferenceTest.RecordingManager.class);
+		assertThatThrownBy(() -> ConfigurationUtils.findPolicyCustomIOManager(foreign))
+				.isInstanceOf(SecurityException.class).hasMessageContaining(MANAGER);
+	}
+
+	/** The same loader keeps the manager it was given, also for a later test. */
+	@Test
+	void theSameLoaderKeepsItsManager() throws Exception {
+		ExtensionContext classContext = classContext();
+		JupiterContext first = JupiterContext.of(methodContext(classContext, "managerPolicyTest"));
+		JupiterContext second = JupiterContext.of(methodContext(classContext, "managerPolicyTest"));
+
+		assertThat(ConfigurationUtils.findPolicyCustomIOManager(first))
+				.isEqualTo(ConfigurationUtils.findPolicyCustomIOManager(second))
+				.contains(IOManagerReferenceTest.RecordingManager.class);
 	}
 
 	/** A rewrite after the first read changes nothing for the same class. */
@@ -138,6 +176,47 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 	}
 
 	/**
+	 * Writes the policy naming the custom manager, with the test classes and the
+	 * student package under which the test loader accepts it.
+	 */
+	private static void writeManagerPolicy() throws IOException {
+		Path file = Path.of(MANAGER_POLICY);
+		Files.createDirectories(file.getParent());
+		Files.writeString(file, """
+				thisPolicyFileCompliesToThePolicyVersion: 2
+				regardingTheSupervisedCode:
+				  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
+				  theSupervisedCodeUsesTheFollowingPackage: "de.tum.cit.ase.ares.api.policy.policySubComponents"
+				  theMainClassInsideThisPackageIs: "PolicyDuration"
+				  theFollowingClassesAreTestClasses:
+				    - "%s"
+				  theFollowingResourceAccessesArePermitted:
+				    regardingFileSystemInteractions: []
+				    regardingNetworkConnections: []
+				    regardingCommandExecutions: []
+				    regardingThreadCreations: []
+				    regardingPackageImports: []
+				    regardingTimeouts: []
+				  theFollowingTestBehaviorIsConfigured:
+				    regardingTheOutputOfTheTestCases:
+				      theInputAndOutputAreManagedBy: CUSTOM
+				      theCustomInputAndOutputManagerIs: "%s"
+				""".formatted(IOManagerReferenceTest.class.getCanonicalName(), MANAGER));
+	}
+
+	/**
+	 * The fixture class loaded again by a loader that sees the test output but not
+	 * Ares, so the manager cannot be loaded through it.
+	 *
+	 * @return the fixture class of the other loader.
+	 */
+	private static Class<?> foreignFixtureClass() throws Exception {
+		URL testOutput = CacheFixture.class.getProtectionDomain().getCodeSource().getLocation();
+		URLClassLoader foreign = new URLClassLoader(new URL[] { testOutput }, ClassLoader.getPlatformClassLoader());
+		return Class.forName(CacheFixture.class.getName(), false, foreign);
+	}
+
+	/**
 	 * Writes a policy with the given strict timeout.
 	 *
 	 * @param path    where to write it.
@@ -212,9 +291,23 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 	 */
 	private static ExtensionContext methodContext(ExtensionContext classContext, String methodName)
 			throws NoSuchMethodException {
+		return methodContext(classContext, methodName, CacheFixture.class);
+	}
+
+	/**
+	 * A method context below a class context, reporting the given test class, whose
+	 * loader is the one Ares uses for the test.
+	 *
+	 * @param classContext the class context.
+	 * @param methodName   the fixture method.
+	 * @param testClass    the test class reported.
+	 * @return the context.
+	 */
+	private static ExtensionContext methodContext(ExtensionContext classContext, String methodName, Class<?> testClass)
+			throws NoSuchMethodException {
 		Method method = CacheFixture.class.getDeclaredMethod(methodName);
 		ExtensionContext methodContext = mock(ExtensionContext.class);
-		when(methodContext.getTestClass()).thenReturn(Optional.of(CacheFixture.class));
+		when(methodContext.getTestClass()).thenReturn(Optional.<Class<?>>of(testClass));
 		when(methodContext.getTestMethod()).thenReturn(Optional.of(method));
 		when(methodContext.getElement()).thenReturn(Optional.of(method));
 		when(methodContext.getParent()).thenReturn(Optional.of(classContext));
@@ -233,6 +326,12 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 		/** Uses its own policy. */
 		@Policy(METHOD_POLICY)
 		void methodPolicyTest() {
+			// Read through the mocked context only.
+		}
+
+		/** Uses the policy naming a custom manager. */
+		@Policy(MANAGER_POLICY)
+		void managerPolicyTest() {
 			// Read through the mocked context only.
 		}
 

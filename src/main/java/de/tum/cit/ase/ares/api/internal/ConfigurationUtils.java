@@ -2,7 +2,10 @@ package de.tum.cit.ase.ares.api.internal;
 
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
 
@@ -63,7 +66,7 @@ public final class ConfigurationUtils {
 						.stream())
 				.flatMap(method -> AnnotationSupport.findAnnotation(method, Policy.class).stream()))
 				.map(ConfigurationUtils::activePolicyPathOrNone).flatMap(Optional::stream)
-				.forEach(path -> reading(classContext, path, loaderOf(testClass)));
+				.forEach(path -> reading(classContext, path));
 	}
 
 	/**
@@ -116,12 +119,12 @@ public final class ConfigurationUtils {
 			ExtensionContext classContext = classContextOf(jupiter.getExtensionContext());
 			Optional<Reading> earlier = earlierReading(classContext, policy.get());
 			if (earlier.isPresent()) {
-				return behaviorOf(earlier.get());
+				return behaviorOf(earlier.get(), loader);
 			}
 			return policy.flatMap(ConfigurationUtils::activePolicyPath).map(path -> cached(classContext, path, loader))
 					.orElse(PolicyBehavior.NONE);
 		}
-		return policy.flatMap(ConfigurationUtils::activePolicyPath).map(path -> read(path, loader))
+		return policy.flatMap(ConfigurationUtils::activePolicyPath).map(path -> behaviorOf(readingOf(path), loader))
 				.orElse(PolicyBehavior.NONE);
 	}
 
@@ -237,22 +240,45 @@ public final class ConfigurationUtils {
 	 * @return the configuration.
 	 */
 	private static PolicyBehavior cached(ExtensionContext classContext, Path policyPath, ClassLoader loader) {
-		return behaviorOf(reading(classContext, policyPath, loader));
+		return behaviorOf(reading(classContext, policyPath), loader);
 	}
 
 	/**
-	 * What a cached reading configures, or its stored error thrown again, so every
-	 * test using a broken policy fails with the same error.
+	 * What a reading configures for the given loader, or its stored error thrown
+	 * again, so every test using a broken policy fails with the same error. The
+	 * custom I/O manager is checked per loader, since each loader can find a
+	 * different class under the same name.
 	 *
-	 * @param reading the cached reading.
+	 * @param reading the reading.
+	 * @param loader  the loader of the test classes.
 	 * @return the configuration.
 	 * @throws RuntimeException the error the reading failed with
 	 */
-	private static PolicyBehavior behaviorOf(Reading reading) {
+	private static PolicyBehavior behaviorOf(Reading reading, ClassLoader loader) {
 		if (reading.failure() != null) {
 			throw reading.failure();
 		}
-		return reading.behavior();
+		return reading.managers().computeIfAbsent(loader, ignored -> checkedBehavior(reading, loader)).orElseThrow();
+	}
+
+	/**
+	 * Checks the custom I/O manager a reading names against one loader, keeping a
+	 * refusal as the result so the loader's later tests fail with the same error.
+	 *
+	 * @param reading the reading, read without failure.
+	 * @param loader  the loader of the test classes.
+	 * @return the configuration, or the refusal.
+	 */
+	private static Checked checkedBehavior(Reading reading, ClassLoader loader) {
+		try {
+			Optional<Class<? extends IOManager<?>>> customIOManager = Optional
+					.ofNullable(reading.behavior().regardingTheOutputOfTheTestCases())
+					.flatMap(OutputConfiguration::customManagerClassName)
+					.map(name -> IOManagerReference.resolve(name, reading.supervisedCode(), loader));
+			return new Checked(new PolicyBehavior(reading.behavior(), customIOManager), null);
+		} catch (RuntimeException refused) {
+			return new Checked(null, refused);
+		}
 	}
 
 	/**
@@ -261,17 +287,28 @@ public final class ConfigurationUtils {
 	 *
 	 * @param classContext the class context, whose run's store holds the cache.
 	 * @param policyPath   the policy file.
-	 * @param loader       the loader of the test classes.
 	 * @return the reading.
 	 */
-	private static Reading reading(ExtensionContext classContext, Path policyPath, ClassLoader loader) {
-		return runStore(classContext).getOrComputeIfAbsent(key(policyPath), ignored -> {
-			try {
-				return new Reading(read(policyPath, loader), null);
-			} catch (RuntimeException unreadable) {
-				return new Reading(null, unreadable);
-			}
-		}, Reading.class);
+	private static Reading reading(ExtensionContext classContext, Path policyPath) {
+		return runStore(classContext).getOrComputeIfAbsent(key(policyPath), ignored -> readingOf(policyPath),
+				Reading.class);
+	}
+
+	/**
+	 * Reads a policy file's test behaviour through the reader, never the director,
+	 * keeping a failure as the result.
+	 *
+	 * @param policyPath the policy file.
+	 * @return the reading.
+	 */
+	private static Reading readingOf(Path policyPath) {
+		try {
+			SupervisedCode supervisedCode = supervisedCodeOf(policyPath);
+			return new Reading(supervisedCode, supervisedCode.theFollowingTestBehaviorIsConfiguredOrEmpty(), null,
+					Collections.synchronizedMap(new HashMap<>()));
+		} catch (RuntimeException unreadable) {
+			return new Reading(null, null, unreadable, Collections.synchronizedMap(new HashMap<>()));
+		}
 	}
 
 	/**
@@ -287,30 +324,38 @@ public final class ConfigurationUtils {
 
 	/**
 	 * One policy file's reading as kept in the cache: what it configures, or why it
-	 * could not be read.
+	 * could not be read, and its custom I/O manager as checked per loader.
 	 *
-	 * @param behavior what the file configures; null when it could not be read.
-	 * @param failure  why it could not be read; null when it was read.
+	 * @param supervisedCode the supervised-code part; null when unreadable.
+	 * @param behavior       what the file configures; null when unreadable.
+	 * @param failure        why it could not be read; null when it was read.
+	 * @param managers       the configuration as checked for each loader.
 	 */
-	private record Reading(PolicyBehavior behavior, RuntimeException failure) {
+	private record Reading(SupervisedCode supervisedCode, TestBehaviorConfiguration behavior, RuntimeException failure,
+			Map<ClassLoader, Checked> managers) {
 	}
 
 	/**
-	 * Reads a policy file's test behaviour through the reader, never the director,
-	 * and checks a custom I/O manager it names.
+	 * A reading's configuration as checked for one loader, or why its custom I/O
+	 * manager was refused there.
 	 *
-	 * @param policyPath the policy file.
-	 * @param loader     the loader of the test classes.
-	 * @return the configuration; empty when the file configures none.
+	 * @param behavior the configuration; null when refused.
+	 * @param refusal  why the manager was refused; null when accepted.
 	 */
-	private static PolicyBehavior read(Path policyPath, ClassLoader loader) {
-		SupervisedCode supervisedCode = supervisedCodeOf(policyPath);
-		TestBehaviorConfiguration behavior = supervisedCode.theFollowingTestBehaviorIsConfiguredOrEmpty();
-		Optional<Class<? extends IOManager<?>>> customIOManager = Optional
-				.ofNullable(behavior.regardingTheOutputOfTheTestCases())
-				.flatMap(OutputConfiguration::customManagerClassName)
-				.map(name -> IOManagerReference.resolve(name, supervisedCode, loader));
-		return new PolicyBehavior(behavior, customIOManager);
+	private record Checked(PolicyBehavior behavior, RuntimeException refusal) {
+
+		/**
+		 * Returns the configuration, or throws the kept refusal.
+		 *
+		 * @return the configuration.
+		 * @throws RuntimeException the refusal
+		 */
+		private PolicyBehavior orElseThrow() {
+			if (refusal != null) {
+				throw refusal;
+			}
+			return behavior;
+		}
 	}
 
 	/**
