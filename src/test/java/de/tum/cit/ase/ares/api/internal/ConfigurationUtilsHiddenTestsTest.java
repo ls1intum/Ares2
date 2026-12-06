@@ -296,6 +296,39 @@ class ConfigurationUtilsHiddenTestsTest {
 	}
 
 	/**
+	 * A public-list entry naming a {@code @PublicTest} method that overrides an
+	 * unannotated test of its superclass is accepted, since JUnit runs only the
+	 * overriding method and Ares supervises it.
+	 *
+	 * @throws Exception if the fixture cannot be read
+	 */
+	@Test
+	void anEntryNamingAnOverridingSupervisedTestIsAccepted() throws Exception {
+		TestContext context = context(OverridingSupervisedTest.class, "test");
+		when(context.findTestType()).thenReturn(Optional.of(TestType.PUBLIC));
+
+		assertThatCode(() -> TestGuardUtils.checkForHidden(context)).doesNotThrowAnyException();
+	}
+
+	/**
+	 * A hidden-list entry naming an unannotated test a class inherits and does not
+	 * override is still refused, since JUnit runs that test outside Ares.
+	 *
+	 * @throws Exception if the fixture cannot be read
+	 */
+	@Test
+	void anEntryNamingAnInheritedUnsupervisedTestFailsEveryTest() throws Exception {
+		TestContext context = mock(TestContext.class);
+		when(context.testMethod()).thenReturn(Optional.of(UnsupervisedBase.class.getDeclaredMethod("test")));
+		when(context.testClass()).thenReturn(Optional.of(InheritingUnsupervisedTest.class));
+		when(context.displayName()).thenReturn(Optional.of("test"));
+		when(context.findTestType()).thenReturn(Optional.of(TestType.HIDDEN));
+
+		assertThatThrownBy(() -> TestGuardUtils.checkForHidden(context)).isInstanceOf(SecurityException.class)
+				.hasMessageContaining("InheritingUnsupervisedTest#test").hasMessageContaining("does not supervise");
+	}
+
+	/**
 	 * A mocked context for a fixture method.
 	 *
 	 * @param type       the fixture class.
@@ -603,6 +636,32 @@ class ConfigurationUtilsHiddenTestsTest {
 	static class SupervisedByClass {
 		/** Read reflectively; the class annotation puts it under Ares. */
 		@Testable
+		void test() {
+		}
+	}
+
+	/** A class under a policy whose hidden list names a test it only inherits. */
+	@Policy(FIXTURES + "PolicyHiddenTestsInheritedUnsupervised.yaml")
+	static class InheritingUnsupervisedTest extends UnsupervisedBase {
+	}
+
+	/** A class with an unannotated test that a subclass overrides. */
+	static class UnsupervisedBase {
+		/** Read reflectively; overridden below, so JUnit never runs it. */
+		@Testable
+		void test() {
+		}
+	}
+
+	/**
+	 * A class under a policy whose public list names its test, which overrides an
+	 * unannotated one.
+	 */
+	@Policy(FIXTURES + "PolicyHiddenTestsOverriddenTest.yaml")
+	static class OverridingSupervisedTest extends UnsupervisedBase {
+		/** Read reflectively; its own annotation puts it under Ares. */
+		@Override
+		@PublicTest
 		void test() {
 		}
 	}

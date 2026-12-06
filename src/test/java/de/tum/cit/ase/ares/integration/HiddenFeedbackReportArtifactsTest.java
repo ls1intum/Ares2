@@ -97,8 +97,8 @@ class HiddenFeedbackReportArtifactsTest {
 						apply from: '%s'
 						"""
 						.formatted(JUNIT_VERSION, JUNIT_VERSION, script.toString().replace("\\", "/")));
-		String output = run(List.of(Path.of("examples/ares-exercise-gradle/gradlew").toAbsolutePath().toString(),
-				"--no-daemon", "-p", project.toString(), "test"), project);
+		String output = run(List.of(Path.of("examples/ares-exercise-gradle", launcher("gradlew", "gradlew.bat"))
+				.toAbsolutePath().toString(), "--no-daemon", "-p", project.toString(), "test"), project);
 		Path xml = project.resolve("build/test-results/test/TEST-org.example.HiddenFeedbackArtifactFixtureTest.xml");
 		assertOpaqueFailure(xml);
 		assertThat(Files.readString(xml)).contains("VISIBLE_PUBLIC_REPORT", "PUBLIC_STDOUT", "PUBLIC_STDERR")
@@ -124,7 +124,7 @@ class HiddenFeedbackReportArtifactsTest {
 						</project>
 						"""
 						.formatted(JUNIT_VERSION));
-		String output = run(List.of("mvn", "-q", "test"), project);
+		String output = run(List.of(launcher("mvn", "mvn.cmd"), "-q", "test"), project);
 		Path xml = project.resolve("target/surefire-reports/TEST-org.example.HiddenFeedbackArtifactFixtureTest.xml");
 		assertOpaqueFailure(xml);
 		assertThat(Files.readString(xml)).contains("VISIBLE_PUBLIC_REPORT", "PUBLIC_STDOUT", "PUBLIC_STDERR")
@@ -133,6 +133,15 @@ class HiddenFeedbackReportArtifactsTest {
 				project.resolve("target/surefire-reports/org.example.HiddenFeedbackArtifactFixtureTest.txt")))
 						.doesNotContain("SECRET_HIDDEN");
 		assertThat(output).doesNotContain("SECRET_HIDDEN");
+	}
+
+	/**
+	 * Picks the name of a build tool's start script for this operating system.
+	 * Windows cannot start the shell script, so it gets the batch file named second
+	 * instead.
+	 */
+	private static String launcher(String unixName, String windowsName) {
+		return System.getProperty("os.name").startsWith("Windows") ? windowsName : unixName;
 	}
 
 	/** Runs a probe that must fail because both fixture tests fail. */

@@ -4,10 +4,12 @@ import java.io.IOException;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -290,9 +292,9 @@ public final class ConfigurationUtils {
 	}
 
 	/**
-	 * Whether a granted path is the policy file or a folder holding it, compared by
-	 * where both really lead, links included, as the runtime checks compare them;
-	 * the wildcard {@code *} covers every file.
+	 * Whether a granted path reaches the policy file or any folder or link on the
+	 * way to it, compared by where they really lead, as the runtime checks compare
+	 * them, so a link to the policy cannot be swapped; {@code *} covers every file.
 	 *
 	 * @param granted    the granted path, as written in the policy.
 	 * @param policy     the policy file, absolute and normalised.
@@ -310,7 +312,29 @@ public final class ConfigurationUtils {
 		} catch (InvalidPathException invalid) {
 			return false;
 		}
-		return realLocation(policy, policyPath, granted).startsWith(realLocation(grantedPath, policyPath, granted));
+		Path grantedLocation = realLocation(grantedPath, policyPath, granted);
+		return realLocation(policy, policyPath, granted).startsWith(grantedLocation)
+				|| entriesOnTheWay(policy, policyPath, granted).stream()
+						.anyMatch(entry -> entry.startsWith(grantedLocation));
+	}
+
+	/**
+	 * Where each name on the way to the policy is stored, without following that
+	 * name itself: its real folder plus the name. Whoever may write there can
+	 * replace a folder or link on the way, so the policy's own location changes.
+	 *
+	 * @param policy     the policy file, absolute and normalised.
+	 * @param policyPath the policy file as named, for the refusal.
+	 * @param granted    the granted path as written, for the refusal.
+	 * @return the stored location of every name on the path.
+	 * @throws SecurityException when a location cannot be resolved.
+	 */
+	private static List<Path> entriesOnTheWay(Path policy, Path policyPath, String granted) {
+		List<Path> entries = new ArrayList<>();
+		for (Path current = policy; current.getParent() != null; current = current.getParent()) {
+			entries.add(realLocation(current.getParent(), policyPath, granted).resolve(current.getFileName()));
+		}
+		return entries;
 	}
 
 	/**
@@ -490,8 +514,7 @@ public final class ConfigurationUtils {
 		if (!visited.add(type)) {
 			return Stream.empty();
 		}
-		Stream<Method> own = typeHierarchy(type).flatMap(current -> Stream.of(current.getDeclaredMethods()))
-				.filter(ConfigurationUtils::isTestMethod);
+		Stream<Method> own = effectiveMethods(type).filter(ConfigurationUtils::isTestMethod);
 		Stream<Method> nested = Stream.of(type.getDeclaredClasses())
 				.filter(inner -> AnnotationSupport.isAnnotated(inner, Nested.class))
 				.flatMap(inner -> allTestMethods(inner, visited));
@@ -552,8 +575,8 @@ public final class ConfigurationUtils {
 	 * @return the test methods.
 	 */
 	private static Stream<Method> testMethods(Class<?> type, String methodName) {
-		return typeHierarchy(type).flatMap(current -> Stream.of(current.getDeclaredMethods()))
-				.filter(method -> method.getName().equals(methodName)).filter(ConfigurationUtils::isTestMethod);
+		return effectiveMethods(type).filter(method -> method.getName().equals(methodName))
+				.filter(ConfigurationUtils::isTestMethod);
 	}
 
 	/**
@@ -568,8 +591,8 @@ public final class ConfigurationUtils {
 		if (!visited.add(type)) {
 			return true;
 		}
-		boolean own = typeHierarchy(type).flatMap(current -> Stream.of(current.getDeclaredMethods()))
-				.filter(ConfigurationUtils::isTestMethod).allMatch(method -> isSupervised(type, method));
+		boolean own = effectiveMethods(type).filter(ConfigurationUtils::isTestMethod)
+				.allMatch(method -> isSupervised(type, method));
 		return own && Stream.of(type.getDeclaredClasses())
 				.filter(nested -> AnnotationSupport.isAnnotated(nested, Nested.class))
 				.allMatch(nested -> holdsOnlySupervisedTests(nested, visited));
@@ -605,8 +628,8 @@ public final class ConfigurationUtils {
 	 * @return whether such a test exists.
 	 */
 	private static boolean hasTestMethod(Class<?> type, String methodName) {
-		return typeHierarchy(type).flatMap(current -> Stream.of(current.getDeclaredMethods()))
-				.filter(method -> method.getName().equals(methodName)).anyMatch(ConfigurationUtils::isTestMethod);
+		return effectiveMethods(type).filter(method -> method.getName().equals(methodName))
+				.anyMatch(ConfigurationUtils::isTestMethod);
 	}
 
 	/**
@@ -621,8 +644,7 @@ public final class ConfigurationUtils {
 		if (!visited.add(type)) {
 			return false;
 		}
-		boolean own = typeHierarchy(type).flatMap(current -> Stream.of(current.getDeclaredMethods()))
-				.anyMatch(ConfigurationUtils::isTestMethod);
+		boolean own = effectiveMethods(type).anyMatch(ConfigurationUtils::isTestMethod);
 		return own || Stream.of(type.getDeclaredClasses())
 				.filter(nested -> AnnotationSupport.isAnnotated(nested, Nested.class))
 				.anyMatch(nested -> holdsTest(nested, visited));
@@ -672,6 +694,40 @@ public final class ConfigurationUtils {
 	private static boolean declaresMethod(Class<?> type, String methodName) {
 		return typeHierarchy(type).flatMap(current -> Stream.of(current.getDeclaredMethods())).map(Method::getName)
 				.anyMatch(methodName::equals);
+	}
+
+	/**
+	 * The methods a class declares or inherits, without a declaration a type
+	 * searched earlier overrides with the same name and parameters, so a test is
+	 * judged by the declaration JUnit runs. Private and static ones are all kept.
+	 *
+	 * @param type the class.
+	 * @return the methods.
+	 */
+	private static Stream<Method> effectiveMethods(Class<?> type) {
+		Set<List<Object>> overriding = new HashSet<>();
+		return typeHierarchy(type).flatMap(current -> Stream.of(current.getDeclaredMethods()))
+				.filter(method -> isNotOverridable(method) || overriding.add(signatureOf(method)));
+	}
+
+	/**
+	 * Whether a method cannot be overridden, being private or static.
+	 *
+	 * @param method the method.
+	 * @return whether no other declaration replaces it.
+	 */
+	private static boolean isNotOverridable(Method method) {
+		return Modifier.isPrivate(method.getModifiers()) || Modifier.isStatic(method.getModifiers());
+	}
+
+	/**
+	 * A method's name and parameter types, which an overriding method shares.
+	 *
+	 * @param method the method.
+	 * @return the signature.
+	 */
+	private static List<Object> signatureOf(Method method) {
+		return List.of(method.getName(), List.of(method.getParameterTypes()));
 	}
 
 	/**
