@@ -29,7 +29,7 @@ class ArchitectureMessageLanguageTest extends SystemAccessTest {
 	 * the language of the test.
 	 */
 	@Test
-	void archunitReportsInTheLanguageOfEachTest() {
+	void archunitReportsInTheLanguageOfEachTestMavenArchunitAspectJ_test() {
 		assertThat(refusalOf(EnglishProbes.class, "archunit")).startsWith(ERR_SECURITY_EN);
 		assertThat(refusalOf(GermanProbes.class, "archunit")).startsWith(ERR_SECURITY_DE);
 	}
@@ -39,7 +39,7 @@ class ArchitectureMessageLanguageTest extends SystemAccessTest {
 	 * language of the test.
 	 */
 	@Test
-	void walaReportsInTheLanguageOfEachTest() {
+	void walaReportsInTheLanguageOfEachTestMavenWalaAspectJ_test() {
 		assertThat(refusalOf(EnglishProbes.class, "wala")).startsWith(ERR_SECURITY_EN);
 		assertThat(refusalOf(GermanProbes.class, "wala")).startsWith(ERR_SECURITY_DE);
 	}
