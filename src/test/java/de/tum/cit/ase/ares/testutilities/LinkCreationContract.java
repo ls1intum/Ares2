@@ -241,6 +241,72 @@ public abstract class LinkCreationContract {
 	}
 
 	/**
+	 * Moving a folder onto a place a read permission names something inside of
+	 * needs the file that lands there to be readable already, so a folder cannot
+	 * carry an unreadable file into a readable name. Once it may be read, the move
+	 * is allowed.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void aFolderMoveCannotMakeAFileInsideItReadable() throws IOException {
+		Path folder = Files.createDirectories(root.resolve("hidden/folder"));
+		Path scratch = Files.createDirectories(root.resolve("scratch"));
+		Files.writeString(folder.resolve("secret.txt"), "secret");
+		Path moved = scratch.resolve("moved");
+		String[] both = new String[] { scratch.toString(), root.resolve("hidden").toString() };
+		install(new String[] { moved.resolve("secret.txt").toString() }, both, both);
+
+		assertThatThrownBy(() -> check("overwrite", move(folder, moved))).isInstanceOf(SecurityException.class)
+				.hasMessageContaining("secret.txt");
+		assertThatThrownBy(() -> check("overwrite", renameTo(folder.toFile(), moved.toFile())))
+				.isInstanceOf(SecurityException.class);
+		install(new String[] { moved.resolve("secret.txt").toString(), folder.toString() }, both, both);
+		assertThatCode(() -> check("overwrite", move(folder, moved))).doesNotThrowAnyException();
+	}
+
+	/**
+	 * A move onto a link replaces the link itself, so the readable name it leaves
+	 * counts, not the unreadable file the link points to: an unreadable file cannot
+	 * be moved there.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void aMoveOntoALinkChecksTheNameItLeaves() throws IOException {
+		Path hidden = Files.createDirectories(root.resolve("hidden"));
+		Path shown = Files.createDirectories(root.resolve("shown"));
+		Path secret = Files.writeString(hidden.resolve("secret.txt"), "secret");
+		Path alias = shown.resolve("alias");
+		makeLink(alias, Files.writeString(hidden.resolve("target"), "target"));
+		String[] both = new String[] { shown.toString(), hidden.toString() };
+		install(new String[] { shown.toString() }, both, both);
+
+		assertThatThrownBy(() -> check("overwrite", move(secret, alias))).isInstanceOf(SecurityException.class)
+				.hasMessageContaining("secret.txt");
+	}
+
+	/**
+	 * A move onto a link in a place that may not be read needs no read permission,
+	 * even when the link points to a readable file, since the link is replaced.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void aMoveOntoALinkInAnUnreadablePlaceNeedsNoRead() throws IOException {
+		Path hidden = Files.createDirectories(root.resolve("hidden"));
+		Path dark = Files.createDirectories(root.resolve("dark"));
+		Path shown = Files.createDirectories(root.resolve("shown"));
+		Path file = Files.writeString(hidden.resolve("file"), "text");
+		Path alias = dark.resolve("alias");
+		makeLink(alias, Files.writeString(shown.resolve("target"), "target"));
+		String[] all = new String[] { hidden.toString(), dark.toString(), shown.toString() };
+		install(new String[] { shown.toString() }, all, all);
+
+		assertThatCode(() -> check("overwrite", move(file, alias))).doesNotThrowAnyException();
+	}
+
+	/**
 	 * A link inside a relative target is followed before the {@code ..} after it,
 	 * as the operating system does: {@code alias/../allowed} from {@code work} lies
 	 * beside the folder the alias points to, not in {@code work}.

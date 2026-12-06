@@ -109,26 +109,52 @@ public final class JavaAOPTestCaseSettings {
 	}
 
 	/**
-	 * The real place a path names now: its nearest existing folder with links
-	 * followed, then the part still to be made, as written. If no existing folder
-	 * of the path can be followed to its real place, as for a link whose target is
-	 * missing, the path is {@link #UNRESOLVABLE}.
+	 * The real place a path names now, walked as the file system walks it: its
+	 * nearest existing folder with its links and parent steps followed in order,
+	 * then the part still to be made, as written. A path no existing folder of
+	 * which can be followed, or with a parent step in the part still to be made, is
+	 * {@link #UNRESOLVABLE}.
 	 *
 	 * @param path the path as written
 	 * @return the real place, or {@link #UNRESOLVABLE}
 	 */
 	private static String realPlace(String path) {
 		try {
-			Path absolute = Path.of(path).toAbsolutePath().normalize();
+			Path absolute = Path.of(path).toAbsolutePath();
 			Path ancestor = absolute;
 			while (ancestor != null && !Files.exists(ancestor, LinkOption.NOFOLLOW_LINKS)) {
 				ancestor = ancestor.getParent();
 			}
-			return ancestor == null ? UNRESOLVABLE
-					: ancestor.toRealPath().resolve(ancestor.relativize(absolute)).toString();
+			if (ancestor == null) {
+				return UNRESOLVABLE;
+			}
+			Path rest = ancestor.getNameCount() == absolute.getNameCount() ? null
+					: absolute.subpath(ancestor.getNameCount(), absolute.getNameCount());
+			return hasParentStep(rest) ? UNRESOLVABLE
+					: rest == null ? ancestor.toRealPath().toString()
+							: ancestor.toRealPath().resolve(rest.normalize().toString()).toString();
 		} catch (InvalidPathException | IOException | SecurityException unreadable) {
 			return UNRESOLVABLE;
 		}
+	}
+
+	/**
+	 * Tells whether a path still to be made steps up with {@code ..}, which the
+	 * file system cannot apply to a name that does not exist yet.
+	 *
+	 * @param rest the part still to be made, or {@code null}
+	 * @return whether it has a parent step
+	 */
+	private static boolean hasParentStep(Path rest) {
+		if (rest == null) {
+			return false;
+		}
+		for (Path name : rest) {
+			if ("..".equals(name.toString())) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

@@ -60,6 +60,28 @@ class JavaAOPTestCaseSettingsPinningTest {
 	}
 
 	/**
+	 * A {@code ..} after a link is applied after the link, as the file system
+	 * applies it, so the pin names the place the operating system reaches; a
+	 * {@code ..} after a missing name drops the path. Skipped where the system
+	 * applies {@code ..} first.
+	 *
+	 * @throws IOException if a folder cannot be made
+	 */
+	@Test
+	void aParentStepAfterALinkIsPinnedWhereTheSystemGoes() throws IOException {
+		Path deep = Files.createDirectories(root.resolve("outside/deep"));
+		Path work = Files.createDirectories(root.resolve("work"));
+		makeLink(work.resolve("link"), deep);
+		Assumptions.assumeTrue(Files.isDirectory(work.resolve("link/../deep")),
+				"this system applies .. before it follows a link");
+
+		assertThat(JavaAOPTestCaseSettings.pinnedPaths(new String[] { work.resolve("link/../x").toString() }))
+				.containsExactly(root.toRealPath().resolve("outside/x").toString());
+		assertThat(JavaAOPTestCaseSettings.pinnedPaths(new String[] { work.resolve("missing/../x").toString() }))
+				.isEmpty();
+	}
+
+	/**
 	 * A path made later as a real folder is pinned to where that folder really is.
 	 *
 	 * @throws IOException if the folder cannot be made
@@ -133,6 +155,13 @@ class JavaAOPTestCaseSettingsPinningTest {
 			makeLink(dangling, root.resolve("nowhere"));
 			assertThat((String[]) settings.getMethod("pinnedPaths", String[].class).invoke(null,
 					(Object) new String[] { dangling.toString() })).isEmpty();
+			Path deep = Files.createDirectories(root.resolve("outside/deep"));
+			makeLink(root.resolve("pivot"), deep);
+			if (Files.isDirectory(root.resolve("pivot/../deep"))) {
+				assertThat((String[]) settings.getMethod("pinnedPaths", String[].class).invoke(null,
+						(Object) new String[] { root.resolve("pivot/../x").toString() }))
+								.containsExactly(root.toRealPath().resolve("outside/x").toString());
+			}
 		}
 	}
 

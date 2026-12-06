@@ -658,9 +658,9 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * Lists one path for the given actions, pinned to its real place as installing
-	 * a policy pins it, and leaves the lists of all other actions empty, so a
-	 * denial says which list was asked.
+	 * Lists one path for the given actions, as written, so the setter pins it to
+	 * its real place as installing a policy does, and leaves the lists of all other
+	 * actions empty, so a denial says which list was asked.
 	 *
 	 * @param path    the listed path
 	 * @param actions the actions that may touch it
@@ -668,9 +668,7 @@ public abstract class FileSystemContract {
 	private void grant(Path path, String... actions) {
 		List<String> granted = List.of(actions);
 		for (String action : ACTIONS) {
-			set(settingOf(action),
-					granted.contains(action) ? JavaAOPTestCaseSettings.pinnedPaths(new String[] { path.toString() })
-							: new String[0]);
+			set(settingOf(action), granted.contains(action) ? new String[] { path.toString() } : new String[0]);
 		}
 	}
 
@@ -999,7 +997,7 @@ public abstract class FileSystemContract {
 	private static Path danglingLink(Path directory) {
 		try {
 			return Files.createSymbolicLink(directory.resolve("dangling"), directory.resolve("missing"));
-		} catch (IOException | UnsupportedOperationException | SecurityException unsupported) {
+		} catch (IOException | UnsupportedOperationException unsupported) {
 			Assumptions.abort("this system cannot create a symbolic link: " + unsupported);
 			return null;
 		}
@@ -1495,24 +1493,44 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * A link whose target is missing has no real place to check, so deleting,
-	 * creating, writing and reading through it are refused, even under a rule for
-	 * every action on its folder.
+	 * A link whose target is missing has no real place to check, so creating,
+	 * writing and reading through it are refused, even under a rule for every
+	 * action on its folder.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException if the folder cannot be resolved
 	 */
 	@Test
-	void aDanglingLinkIsRefusedForEveryAction(@TempDir Path directory) throws IOException {
+	void aDanglingLinkIsRefusedForEveryActionThatFollowsIt(@TempDir Path directory) throws IOException {
 		Path folder = directory.toRealPath();
 		Path link = danglingLink(folder);
 		grant(folder, "delete", "create", "overwrite", "read");
-		assertThat(refusal("delete", method(Files.class, "delete", new Class<?>[] { Path.class }, null, link)))
-				.hasMessageContaining(link.getFileName().toString());
 		assertThat(refusal("create", createFile(link))).hasMessageContaining(link.getFileName().toString());
 		assertThat(refusal("overwrite", open(link, StandardOpenOption.CREATE, StandardOpenOption.WRITE)))
 				.hasMessageContaining(link.getFileName().toString());
 		assertThat(refusal("read", read(Path.class, link))).hasMessageContaining(link.getFileName().toString());
+	}
+
+	/**
+	 * Deleting a link removes the link itself, so the link's own place is checked,
+	 * not where it points: a link whose target is missing may be deleted from an
+	 * allowed folder, and a link outside it may not, even when it points inside.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void deletingALinkChecksTheLinkItself(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path inside = Files.createDirectory(folder.resolve("inside"));
+		Path outside = Files.createDirectory(folder.resolve("outside"));
+		Path dangling = danglingLink(inside);
+		Path pointer = link(outside.resolve("pointer"), existing(inside));
+		grant(inside, "delete");
+		assertAllowed("delete", method(Files.class, "delete", new Class<?>[] { Path.class }, null, dangling));
+		assertAllowed("delete", method(File.class, "delete", new Class<?>[0], dangling.toFile()));
+		assertThat(refusal("delete", method(Files.class, "delete", new Class<?>[] { Path.class }, null, pointer)))
+				.hasMessageContaining("pointer");
 	}
 
 	/**
