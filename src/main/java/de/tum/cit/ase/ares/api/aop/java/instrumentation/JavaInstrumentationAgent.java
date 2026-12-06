@@ -528,6 +528,8 @@ public final class JavaInstrumentationAgent {
 		return List.of(
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_READ_FILES,
 						JavaInstrumentationBindingDefinitions::createReadPathMethodBinding),
+				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_OPEN_WITH_AN_OPTION_SET,
+						JavaInstrumentationBindingDefinitions::createOpenWithOptionSetMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_OVERWRITE_FILES,
 						JavaInstrumentationBindingDefinitions::createOverwritePathMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_CREATE_FILES,

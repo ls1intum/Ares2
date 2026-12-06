@@ -13,13 +13,14 @@ import java.nio.channels.NetworkChannel;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
-import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1628,26 +1629,44 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	// </editor-fold>
 
 	/**
-	 * Derives the file actions to check for one call. Opening a file for writing
-	 * yields {@link #WRITE_ACTION}. Options decide where a method takes them, the
-	 * mode for {@code RandomAccessFile}, and the pointcut's action otherwise.
+	 * Returns the parameter types named in a method's signature as the advice
+	 * renders it, such as {@code (java.nio.file.Path,[Ljava.nio.file.OpenOption;)},
+	 * or none for a signature of any other shape.
+	 *
+	 * @param methodSignature the signature
+	 * @return the type names
+	 */
+	@Nonnull
+	private static String[] parameterTypeNames(@Nullable String methodSignature) {
+		int end = methodSignature == null ? -1 : methodSignature.indexOf(')');
+		if (end < 1 || methodSignature.charAt(0) != '(' || end == 1) {
+			return new String[0];
+		}
+		return methodSignature.substring(1, end).split(",", -1);
+	}
+
+	/**
+	 * Derives the file actions to check for one call: options where a method takes
+	 * them, the mode for {@code RandomAccessFile}, the pointcut's action otherwise.
+	 * Opening for writing yields {@link #WRITE_ACTION}.
 	 *
 	 * @param defaultAction     the pointcut's action
-	 * @param declaringTypeName the called method's class
-	 * @param methodName        the called method
-	 * @param parameters        the call arguments
-	 * @param instance          the receiver, or {@code null} for a static call
-	 * @return each action with whether a missing path is checked
+	 * @param declaringTypeName the method's class
+	 * @param methodName        the method
+	 * @param parameters        the arguments
+	 * @param parameterTypes    their declared types, as the JVM names them
+	 * @param instance          the receiver, or {@code null}
+	 * @return each action, with whether a missing path is checked
 	 */
 	private static List<Map.Entry<String, Boolean>> deriveActionChecks(@Nonnull String defaultAction,
 			@Nonnull String declaringTypeName, @Nonnull String methodName, @Nullable Object[] parameters,
-			@Nullable Object instance) {
+			@Nonnull String[] parameterTypes, @Nullable Object instance) {
 		FileChannel.MapMode mapMode = extractMapMode(parameters);
 		if (mapMode != null) {
 			return List.of(Map.entry("READ_ONLY".equals(mapMode.toString()) ? "read" : "overwrite", false));
 		}
 		String methodKey = openingMethodKey(declaringTypeName, methodName, instance);
-		Set<StandardOpenOption> options = extractStandardOpenOptions(parameters);
+		Set<StandardOpenOption> options = extractStandardOpenOptions(parameters, methodName, parameterTypes);
 		if (WRITE_OPENING_METHODS.contains(methodKey) || CHANNEL_OPENING_METHODS.contains(methodKey)) {
 			return openOptionActions(effectiveOpenOptions(methodKey, options));
 		}
@@ -1690,27 +1709,86 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Extracts all {@link StandardOpenOption}s from the provided method arguments.
-	 * <p>
-	 * Description: Traverses arrays, collections, and nested option containers to
-	 * normalise the input into an {@link EnumSet} of distinct
-	 * {@link StandardOpenOption} values.
-	 * </p>
-	 *
-	 * @param parameters intercepted method arguments
-	 * @return set of discovered {@link StandardOpenOption}s (empty if none found)
-	 * @since 2.0.0
+	 * The names of the methods that open a file with their options as a set, given
+	 * as their second argument: the provider's, the secure directory stream's, and
+	 * those of {@code Files}, {@code FileChannel} and
+	 * {@code AsynchronousFileChannel}.
 	 */
-	private static Set<StandardOpenOption> extractStandardOpenOptions(@Nullable Object[] parameters) {
+	@Nonnull
+	private static final Set<String> OPTION_SET_OPENING_NAMES = Set.of("newByteChannel", "newFileChannel",
+			"newAsynchronousFileChannel", "open");
+
+	/**
+	 * The declared types, as the JVM names them, of a parameter that holds open
+	 * options as an array.
+	 */
+	@Nonnull
+	private static final Set<String> OPTION_ARRAY_TYPES = Set.of("[Ljava.nio.file.OpenOption;",
+			"[Ljava.nio.file.StandardOpenOption;", "[Ljava.nio.file.LinkOption;");
+
+	/**
+	 * Collects the standard open options of a call from its option parameter alone:
+	 * an array of options, or the option set of an opening. No other argument is
+	 * read, so the check walks no collection the code made, such as the lines of
+	 * {@code Files.write}.
+	 *
+	 * @param parameters     the call arguments
+	 * @param methodName     the called method
+	 * @param parameterTypes the declared parameter types, as the JVM names them
+	 * @return the standard options found, empty if none
+	 */
+	private static Set<StandardOpenOption> extractStandardOpenOptions(@Nullable Object[] parameters,
+			@Nonnull String methodName, @Nonnull String[] parameterTypes) {
 		EnumSet<StandardOpenOption> collectedOptions = EnumSet.noneOf(StandardOpenOption.class);
 		if (parameters == null) {
 			return collectedOptions;
 		}
-		for (@Nullable
-		Object parameter : parameters) {
-			collectStandardOpenOptions(parameter, collectedOptions);
+		for (int i = 0; i < parameters.length && i < parameterTypes.length; i++) {
+			if (OPTION_ARRAY_TYPES.contains(parameterTypes[i]) && parameters[i] instanceof Object[] array) {
+				addStandardOpenOptions(Arrays.asList(array), collectedOptions);
+			} else if (i == 1 && "java.util.Set".equals(parameterTypes[i])
+					&& OPTION_SET_OPENING_NAMES.contains(methodName)) {
+				addStandardOpenOptions(optionSetToRead(parameters[i]), collectedOptions);
+			}
 		}
 		return collectedOptions;
+	}
+
+	/**
+	 * Returns the option set of an opening if walking it runs no code of the
+	 * supervised code: a set of exactly the class {@code HashSet}, as the copy Ares
+	 * hands the JDK is, or an {@code EnumSet}. Any other set means an opening whose
+	 * options were not copied, and is refused.
+	 *
+	 * @param options the option set, or {@code null}
+	 * @return the set, or an empty list for {@code null}
+	 * @throws SecurityException for any other set
+	 */
+	@Nonnull
+	private static Iterable<?> optionSetToRead(@Nullable Object options) {
+		if (options == null) {
+			return List.of();
+		}
+		if (options.getClass() == HashSet.class || options instanceof EnumSet<?>) {
+			return (Set<?>) options;
+		}
+		throw new SecurityException(localize("security.advice.file.system.unknown.action", "option set"));
+	}
+
+	/**
+	 * Adds the elements that are standard open options, without looking into any
+	 * other element.
+	 *
+	 * @param options the elements
+	 * @param target  the set the options are added to
+	 */
+	private static void addStandardOpenOptions(@Nonnull Iterable<?> options,
+			@Nonnull EnumSet<StandardOpenOption> target) {
+		for (Object option : options) {
+			if (option instanceof StandardOpenOption standardOption) {
+				target.add(standardOption);
+			}
+		}
 	}
 
 	/**
@@ -1736,45 +1814,6 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 		}
 		return null;
-	}
-
-	/**
-	 * Collects {@link StandardOpenOption}s from a single candidate object.
-	 * <p>
-	 * Description: Supports direct {@link StandardOpenOption} instances, the wider
-	 * {@link OpenOption} abstraction, arrays, and {@link Collection} containers,
-	 * recursing into nested structures where required.
-	 * </p>
-	 *
-	 * @param candidate potential holder of {@link StandardOpenOption}s
-	 * @param target    accumulation set for discovered options
-	 * @since 2.0.0
-	 */
-	private static void collectStandardOpenOptions(@Nullable Object candidate,
-			@Nonnull EnumSet<StandardOpenOption> target) {
-		if (candidate == null) {
-			return;
-		}
-		if (candidate instanceof StandardOpenOption) {
-			target.add((StandardOpenOption) candidate);
-		} else if (candidate instanceof OpenOption) {
-			if (candidate instanceof StandardOpenOption) {
-				target.add((StandardOpenOption) candidate);
-			}
-		} else if (candidate instanceof Collection<?>) {
-			Collection<?> collection = (Collection<?>) candidate;
-			for (Object element : collection) {
-				collectStandardOpenOptions(element, target);
-			}
-		} else if (candidate.getClass().isArray()) {
-			Class<?> componentType = candidate.getClass().getComponentType();
-			if (componentType != null && OpenOption.class.isAssignableFrom(componentType)) {
-				int length = Array.getLength(candidate);
-				for (int i = 0; i < length; i++) {
-					collectStandardOpenOptions(Array.get(candidate, i), target);
-				}
-			}
-		}
 	}
 
 	/**
@@ -2254,7 +2293,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				return;
 			}
 			List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName,
-					methodName, parameters, instance);
+					methodName, parameters, parameterTypeNames(methodSignature), instance);
 			IgnoreValues ignoredParameters = parameterIgnoreValues(declaringTypeName + "." + methodName, methodName,
 					instance);
 			boolean createsAFile = false;
@@ -2278,6 +2317,207 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		} finally {
 			exitAdvice();
 		}
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="Openings with an option set">
+
+	/**
+	 * Copies the option set of an opening, walking the code's own set once. The
+	 * advice calls this outside the check, so any code the set runs is supervised
+	 * like other code.
+	 *
+	 * @param options the set the call was given, or {@code null}
+	 * @return a new set with the same elements, or {@code null}
+	 */
+	@Nullable
+	public static Set<Object> snapshotOfOpenOptions(@Nullable Object options) {
+		return options == null ? null : new HashSet<>((Collection<?>) options);
+	}
+
+	/**
+	 * Adds {@code CREATE_NEW} to a copied option set where the opening would create
+	 * a missing file that the policy lets the supervised code create but not
+	 * overwrite. Nothing is added for a call outside the supervised code or inside
+	 * a running check.
+	 *
+	 * @param path              the file
+	 * @param snapshot          the copied options, changed in place
+	 * @param declaringTypeName the called method's class
+	 * @param methodName        the called method
+	 * @return whether {@code CREATE_NEW} was added
+	 */
+	public static boolean addCreateNewWhereOnlyCreationIsAllowed(@Nullable Object path, @Nullable Set<Object> snapshot,
+			@Nonnull String declaringTypeName, @Nonnull String methodName) {
+		if (snapshot == null || !(path instanceof Path file) || !createsAMissingFile(standardOptions(snapshot))) {
+			return false;
+		}
+		if (!enterAdvice()) {
+			return false;
+		}
+		boolean onlyCreation;
+		try {
+			onlyCreation = onlyCreationIsAllowed(file, declaringTypeName, methodName);
+		} finally {
+			exitAdvice();
+		}
+		if (onlyCreation) {
+			snapshot.add(StandardOpenOption.CREATE_NEW);
+		}
+		return onlyCreation;
+	}
+
+	/**
+	 * Returns the arguments of a call with its option set replaced by the standard
+	 * options of the copy, so the check walks nothing the code made.
+	 *
+	 * @param parameters the arguments as the call made them
+	 * @param snapshot   the copied options, or {@code null}
+	 * @return the arguments the check is given
+	 */
+	@Nonnull
+	public static Object[] withStandardOpenOptions(@Nullable Object[] parameters, @Nullable Set<Object> snapshot) {
+		Object[] checked = parameters == null ? new Object[0] : parameters.clone();
+		if (checked.length > 1) {
+			checked[1] = snapshot == null ? null : standardOptions(snapshot);
+		}
+		return checked;
+	}
+
+	/**
+	 * Reads the receiver's fields in name order, for the check. A field it cannot
+	 * read stays empty, so a JDK limit on reflection does not refuse legal code.
+	 *
+	 * @param instance the receiver, or {@code null}
+	 * @return the field values, empty without a receiver
+	 */
+	@Nonnull
+	public static Object[] receiverAttributes(@Nullable Object instance) {
+		if (instance == null) {
+			return new Object[0];
+		}
+		Field[] fields = declaredFieldsInNameOrder(instance.getClass());
+		Object[] attributes = new Object[fields.length];
+		for (int i = 0; i < fields.length; i++) {
+			attributes[i] = instanceFieldValueOrNull(fields[i], instance);
+		}
+		return attributes;
+	}
+
+	/**
+	 * Returns the value of an instance field, or {@code null} for a static field or
+	 * one the JDK does not let Ares read.
+	 *
+	 * @param field    the field
+	 * @param instance the object holding it
+	 * @return the value, or {@code null}
+	 */
+	@Nullable
+	private static Object instanceFieldValueOrNull(@Nonnull Field field, @Nonnull Object instance) {
+		if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+			return null;
+		}
+		try {
+			field.setAccessible(true);
+			return field.get(instance);
+		} catch (InaccessibleObjectException | IllegalAccessException | SecurityException | IllegalArgumentException
+				| NullPointerException | ExceptionInInitializerError unreadable) {
+			return null;
+		}
+	}
+
+	/**
+	 * Returns what an opening with an added {@code CREATE_NEW} throws to the code:
+	 * the overwrite refusal where the JDK found the file already there, which the
+	 * opening would otherwise have replaced, and what it threw otherwise.
+	 *
+	 * @param thrown            what the opening threw
+	 * @param path              the file
+	 * @param declaringTypeName the called method's class
+	 * @param methodName        the called method
+	 * @param methodSignature   its parameter types
+	 * @return the exception to throw
+	 */
+	@Nonnull
+	public static Throwable replacementRefusalOr(@Nonnull Throwable thrown, @Nullable Object path,
+			@Nonnull String declaringTypeName, @Nonnull String methodName, @Nonnull String methodSignature) {
+		if (!(thrown instanceof java.nio.file.FileAlreadyExistsException) || !enterAdvice()) {
+			return thrown;
+		}
+		try {
+			@Nullable
+			String restrictedPackage = getValueFromSettings("restrictedPackage");
+			@Nullable
+			String[] overwrite = getValueFromSettings("pathsAllowedToBeOverwritten");
+			@Nullable
+			String methodToCheck = checkIfCallstackCriteriaIsViolated(restrictedPackage,
+					getValueFromSettings("allowedListedClasses"), declaringTypeName, methodName);
+			FileTarget target = variableToTarget(path, true);
+			return new SecurityException(localize("security.advice.illegal.file.execution",
+					methodToCheck == null ? declaringTypeName + "." + methodName : methodToCheck,
+					localizeAction("overwrite"), target == null ? String.valueOf(path) : target.path().toString(),
+					describeSignature(declaringTypeName + "." + methodName + methodSignature)
+							+ describeCaller(findFirstMethodOutsideOfRestrictedPackage(restrictedPackage)),
+					buildDenialReason("file", "overwrite", overwrite == null || overwrite.length == 0)));
+		} finally {
+			exitAdvice();
+		}
+	}
+
+	/**
+	 * Tells whether standard options make the JDK create a missing file and write
+	 * it, without {@code CREATE_NEW} already making it refuse an existing one.
+	 *
+	 * @param options the standard options of the opening
+	 * @return whether the opening creates a missing file
+	 */
+	private static boolean createsAMissingFile(@Nonnull Set<StandardOpenOption> options) {
+		boolean writes = options.contains(StandardOpenOption.WRITE) || options.contains(StandardOpenOption.APPEND);
+		return writes && options.contains(StandardOpenOption.CREATE)
+				&& !options.contains(StandardOpenOption.CREATE_NEW);
+	}
+
+	/**
+	 * Tells whether Ares supervises the run, the call comes from the supervised
+	 * code, and the policy lets that code create the missing file but not overwrite
+	 * it. Runs inside the check's guard.
+	 *
+	 * @param file              the file
+	 * @param declaringTypeName the called method's class
+	 * @param methodName        the called method
+	 * @return whether only its creation is allowed
+	 */
+	private static boolean onlyCreationIsAllowed(@Nonnull Path file, @Nonnull String declaringTypeName,
+			@Nonnull String methodName) {
+		@Nullable
+		String aopMode = getValueFromSettings("aopMode");
+		@Nullable
+		String restrictedPackage = getValueFromSettings("restrictedPackage");
+		if (!"INSTRUMENTATION".equals(aopMode) || restrictedPackage == null || restrictedPackage.isEmpty()
+				|| isProjectSourcesFinderInProgress()) {
+			return false;
+		}
+		FileTarget target = variableToTarget(file, true);
+		if (target == null || Files.exists(target.path(), LinkOption.NOFOLLOW_LINKS)
+				|| checkIfPathIsForbidden(target, getValueFromSettings("pathsAllowedToBeCreated"), true)
+				|| !checkIfPathIsForbidden(target, getValueFromSettings("pathsAllowedToBeOverwritten"), true)) {
+			return false;
+		}
+		return checkIfCallstackCriteriaIsViolated(restrictedPackage, getValueFromSettings("allowedListedClasses"),
+				declaringTypeName, methodName) != null;
+	}
+
+	/**
+	 * Picks the standard options out of a copied option set, its own elements only.
+	 *
+	 * @param options the options
+	 * @return the standard ones among them
+	 */
+	@Nonnull
+	private static EnumSet<StandardOpenOption> standardOptions(@Nonnull Iterable<?> options) {
+		EnumSet<StandardOpenOption> standard = EnumSet.noneOf(StandardOpenOption.class);
+		addStandardOpenOptions(options, standard);
+		return standard;
 	}
 	// </editor-fold>
 

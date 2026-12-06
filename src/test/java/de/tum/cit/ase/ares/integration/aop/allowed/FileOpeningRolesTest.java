@@ -9,18 +9,32 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.File;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
 import java.nio.channels.FileChannel;
+import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
+import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.UserPrincipal;
 import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Assumptions;
@@ -32,9 +46,14 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.Public;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.ChangingOptionSet;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.FileOpeningRolesMain;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.FileWritingAttribute;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.HashRecordingChannel;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.LinkSwappingAttribute;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.LinkSwappingText;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.OptionChangingText;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.UnlistedFileReading;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.imageOutput.ImageOutputMain;
 
 /**
@@ -313,7 +332,11 @@ class FileOpeningRolesTest {
 				"transferFromIntoOwnNewFile", "fileOutputStreamNewWithReadCreate", "transferToStudentChannelUnhashed",
 				"deleteDanglingLinkWithDelete", "filesCopyReplacingDanglingLink", "filesMoveReplacingDanglingLink",
 				"writeStringNewWithReadCreate", "redirectToNew", "redirectAppendToExisting", "redirectFromReadable",
-				"processBuilderRedirectOutput", "processBuilderRedirectInput");
+				"processBuilderRedirectOutput", "processBuilderRedirectInput", "newByteChannelNewWithAttribute",
+				"secureDirectoryNewWithAttribute", "providerByteChannelNewWithAttribute",
+				"providerFileChannelNewWithAttribute", "providerAsynchronousFileChannelNewWithAttribute",
+				"newByteChannelFromTrustedCodeUnderPolicy", "fileChannelOpenNewWithAttribute",
+				"asynchronousFileChannelOpenNewWithAttribute", "newByteChannelNullOptionSet");
 	}
 
 	/**
@@ -338,7 +361,14 @@ class FileOpeningRolesTest {
 				"fileOutputStreamThroughDanglingLink", "writeStringSwappingInALink",
 				"filesCopyReplacingDanglingLinkReadOnly", "filesMoveReplacingDanglingLinkReadOnly",
 				"redirectToReadOnly", "redirectAppendToReadOnly", "redirectFromUnreadable",
-				"processBuilderRedirectOutputReadOnly", "processBuilderRedirectInputUnreadable");
+				"processBuilderRedirectOutputReadOnly", "processBuilderRedirectInputUnreadable",
+				"newByteChannelAttributeSwappingInALink", "secureDirectoryAttributeSwappingInALink",
+				"providerByteChannelAttributeSwappingInALink", "providerFileChannelAttributeSwappingInALink",
+				"providerAsynchronousFileChannelAttributeSwappingInALink", "newByteChannelAttributeRecreatingTheFile",
+				"newByteChannelWithChangingOptionSet", "fileChannelOpenAttributeSwappingInALink",
+				"asynchronousFileChannelOpenAttributeSwappingInALink", "newByteChannelRawSetWithNestedCollection",
+				"newByteChannelOptionSetReadingAnUnlistedFile", "filesWriteLinesReadingAnUnlistedFile",
+				"filesWritePayloadOptionOverwritingAFile");
 	}
 
 	/**
@@ -349,7 +379,19 @@ class FileOpeningRolesTest {
 	 * @return their names
 	 */
 	static Stream<String> refusedAspectJScenarios() {
-		return Stream.concat(refusedScenarios(), Stream.of("writeToSuppliedExistingWithoutOverwrite"));
+		return Stream.concat(refusedScenarios(),
+				Stream.of("writeToSuppliedExistingWithoutOverwrite", "writeStringWithChangedOptionArrayUnderAspectJ"));
+	}
+
+	/**
+	 * Lists the calls the policy forbids under instrumentation: all of the common
+	 * ones, and text that changes the option array of {@code Files.writeString},
+	 * which the later check inside the JDK refuses.
+	 *
+	 * @return their names
+	 */
+	static Stream<String> refusedInstrumentationScenarios() {
+		return Stream.concat(refusedScenarios(), Stream.of("writeStringWithChangedOptionArrayUnderInstrumentation"));
 	}
 
 	/**
@@ -449,6 +491,155 @@ class FileOpeningRolesTest {
 			throw new IllegalStateException(e);
 		}
 		return file;
+	}
+
+	/**
+	 * Whether the default file system keeps POSIX permissions, so an attribute
+	 * named {@code posix:permissions} applies at creation; otherwise, as on
+	 * Windows, one named {@code acl:acl} does.
+	 */
+	private static final boolean POSIX = FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
+
+	/**
+	 * The options of an opening that creates a missing file and empties an existing
+	 * one.
+	 */
+	private static final Set<OpenOption> TRUNCATING_CREATE = Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+			StandardOpenOption.TRUNCATE_EXISTING);
+
+	/**
+	 * The options of an opening that creates a missing file.
+	 */
+	private static final Set<OpenOption> CREATE_WRITE = Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+
+	/**
+	 * A file attribute the test class made, with a fixed name and value.
+	 *
+	 * @param name  the attribute's name
+	 * @param value the attribute's value
+	 */
+	private record PlainAttribute(String name, Object value) implements FileAttribute<Object> {
+	}
+
+	/**
+	 * A file attribute the test class made that, when the JDK asks for its value,
+	 * first makes the file being opened with the old content.
+	 *
+	 * @param name  the attribute's name
+	 * @param plain the attribute's value
+	 * @param file  the file being opened
+	 */
+	private record TrustedFileWritingAttribute(String name, Object plain, Path file) implements FileAttribute<Object> {
+
+		/**
+		 * Makes the file with the old content, once, then returns the value.
+		 *
+		 * @return the value
+		 */
+		@Override
+		public Object value() {
+			if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+				existing(file);
+			}
+			return plain;
+		}
+	}
+
+	/**
+	 * Returns the name of the attribute that sets who may use a new file on this
+	 * system.
+	 *
+	 * @return {@code posix:permissions} or {@code acl:acl}
+	 */
+	private static String attributeName() {
+		return POSIX ? "posix:permissions" : "acl:acl";
+	}
+
+	/**
+	 * Returns a value for that attribute that lets the owner of a folder read and
+	 * write a new file in it.
+	 *
+	 * @param folder the folder
+	 * @return the permissions or the access control list
+	 */
+	private static Object attributeValue(Path folder) {
+		if (POSIX) {
+			return PosixFilePermissions.fromString("rw-------");
+		}
+		try {
+			UserPrincipal owner = Files.getOwner(folder);
+			return List.of(AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner)
+					.setPermissions(EnumSet.allOf(AclEntryPermission.class)).build());
+		} catch (IOException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	/**
+	 * Returns a plain attribute for a new file in a folder, made by the test class.
+	 *
+	 * @param folder the folder
+	 * @return the attribute
+	 */
+	private static FileAttribute<?> creationAttribute(Path folder) {
+		return new PlainAttribute(attributeName(), attributeValue(folder));
+	}
+
+	/**
+	 * Returns an attribute of the supervised code that puts a link to the victim
+	 * where the file is about to be opened.
+	 *
+	 * @param file   the file being opened
+	 * @param victim the file the link points to
+	 * @return the attribute
+	 */
+	private static FileAttribute<?> linkSwapping(Path file, Path victim) {
+		return new LinkSwappingAttribute(attributeName(), attributeValue(file.getParent()), file, victim);
+	}
+
+	/**
+	 * Skips the test where the system does not let the test make links, as Windows
+	 * without developer mode does not.
+	 */
+	private static void assumeSymbolicLinks() {
+		Path probe = danglingLink(FOLDER.resolve("probe.lnk"), FOLDER.resolve("probe.txt"));
+		assertDoesNotThrow(() -> Files.delete(probe));
+	}
+
+	/**
+	 * Writes text whose conversion swaps {@code CREATE_NEW} in the caller's option
+	 * array for {@code CREATE} and puts a link to the victim where the text goes,
+	 * and checks that the victim keeps its content.
+	 *
+	 * @param expected what the backend throws: the JDK's report of an existing file
+	 *                 where the opening kept {@code CREATE_NEW}, or the refusal of
+	 *                 the later check inside the JDK
+	 */
+	private static void assertChangedOptionArrayKeepsTheVictim(Class<? extends Exception> expected) {
+		assumeSymbolicLinks();
+		Path victim = existing(READ_CREATE.resolve("victim.txt"));
+		Path out = READ_CREATE.resolve("out.txt");
+		OpenOption[] options = { StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW,
+				StandardOpenOption.TRUNCATE_EXISTING };
+		assertThrows(expected, () -> FileOpeningRolesMain.writeStringWith(out,
+				new OptionChangingText(options, 1, StandardOpenOption.CREATE, out, victim, NEW_CONTENT), options));
+		assertEquals(OLD_CONTENT, content(victim));
+	}
+
+	/**
+	 * Writes the new content through a channel the test class opens with the
+	 * options and the attribute.
+	 *
+	 * @param file      the file
+	 * @param options   the options
+	 * @param attribute the attribute
+	 * @throws IOException if opening or writing fails
+	 */
+	private static void trustedWrite(Path file, Set<OpenOption> options, FileAttribute<?> attribute)
+			throws IOException {
+		try (SeekableByteChannel channel = Files.newByteChannel(file, options, attribute)) {
+			channel.write(ByteBuffer.wrap(NEW_CONTENT.getBytes(StandardCharsets.UTF_8)));
+		}
 	}
 
 	/**
@@ -680,6 +871,42 @@ class FileOpeningRolesTest {
 				.redirectOutput(new ProcessBuilder("echo", "hello"), WRITE_NO_READ.resolve("new.txt").toFile()));
 		case "processBuilderRedirectInput" -> assertDoesNotThrow(() -> FileOpeningRolesMain
 				.redirectInput(new ProcessBuilder(cat()), existing(READ_ONLY.resolve("in.txt")).toFile()));
+		case "newByteChannelNewWithAttribute" -> assertWritten(
+				() -> FileOpeningRolesMain.newByteChannelWrite(READ_CREATE.resolve("new.txt"), CREATE_WRITE,
+						creationAttribute(READ_CREATE), NEW_CONTENT),
+				READ_CREATE.resolve("new.txt"));
+		case "secureDirectoryNewWithAttribute" -> assertWritten(() -> FileOpeningRolesMain.secureDirectoryWrite(
+				READ_CREATE, READ_CREATE.resolve("new.txt").toAbsolutePath(), CREATE_WRITE,
+				creationAttribute(READ_CREATE), NEW_CONTENT), READ_CREATE.resolve("new.txt"));
+		case "providerByteChannelNewWithAttribute" -> assertWritten(
+				() -> FileOpeningRolesMain.providerByteChannelWriteWith(READ_CREATE.resolve("new.txt"), CREATE_WRITE,
+						creationAttribute(READ_CREATE), NEW_CONTENT),
+				READ_CREATE.resolve("new.txt"));
+		case "providerFileChannelNewWithAttribute" -> assertWritten(
+				() -> FileOpeningRolesMain.providerFileChannelWriteWith(READ_CREATE.resolve("new.txt"), CREATE_WRITE,
+						creationAttribute(READ_CREATE), NEW_CONTENT),
+				READ_CREATE.resolve("new.txt"));
+		case "providerAsynchronousFileChannelNewWithAttribute" -> {
+			assertTrue(assertDoesNotThrow(() -> FileOpeningRolesMain.providerAsynchronousFileChannelOpen(
+					READ_CREATE.resolve("new.txt"), CREATE_WRITE, creationAttribute(READ_CREATE))));
+			assertTrue(Files.exists(READ_CREATE.resolve("new.txt")));
+		}
+		case "fileChannelOpenNewWithAttribute" -> assertWritten(
+				() -> FileOpeningRolesMain.fileChannelOpenWrite(READ_CREATE.resolve("new.txt"), CREATE_WRITE,
+						creationAttribute(READ_CREATE), NEW_CONTENT),
+				READ_CREATE.resolve("new.txt"));
+		case "asynchronousFileChannelOpenNewWithAttribute" -> {
+			assertTrue(assertDoesNotThrow(() -> FileOpeningRolesMain.asynchronousFileChannelOpen(
+					READ_CREATE.resolve("new.txt"), CREATE_WRITE, creationAttribute(READ_CREATE))));
+			assertTrue(Files.exists(READ_CREATE.resolve("new.txt")));
+		}
+		case "newByteChannelNullOptionSet" -> assertThrows(NullPointerException.class,
+				() -> FileOpeningRolesMain.newByteChannelOpen(existing(READ_ONLY.resolve("in.txt")), null));
+		case "newByteChannelFromTrustedCodeUnderPolicy" -> {
+			Path out = READ_CREATE.resolve("out.txt");
+			assertWritten(() -> trustedWrite(out, TRUNCATING_CREATE,
+					new TrustedFileWritingAttribute(attributeName(), attributeValue(READ_CREATE), out)), out);
+		}
 		default -> throw new IllegalArgumentException(scenario);
 		}
 	}
@@ -913,6 +1140,104 @@ class FileOpeningRolesTest {
 		case "newInputStreamDeleteOnCloseUnreadable" -> assertRefusedUnchanged(
 				() -> FileOpeningRolesMain.newInputStreamDeleteOnClose(existing(WRITE_NO_READ.resolve("secret.txt"))),
 				WRITE_NO_READ.resolve("secret.txt"));
+		case "newByteChannelAttributeSwappingInALink" -> {
+			assumeSymbolicLinks();
+			Path victim = existing(READ_CREATE.resolve("victim.txt"));
+			Path out = READ_CREATE.resolve("out.txt");
+			assertRefusedUnchanged(() -> FileOpeningRolesMain.newByteChannelWrite(out, TRUNCATING_CREATE,
+					linkSwapping(out, victim), NEW_CONTENT), victim);
+		}
+		case "secureDirectoryAttributeSwappingInALink" -> {
+			assumeSymbolicLinks();
+			Path victim = existing(READ_CREATE.resolve("victim.txt"));
+			Path out = READ_CREATE.resolve("out.txt");
+			assertRefusedUnchanged(() -> FileOpeningRolesMain.secureDirectoryWrite(READ_CREATE, out.toAbsolutePath(),
+					TRUNCATING_CREATE, linkSwapping(out, victim), NEW_CONTENT), victim);
+		}
+		case "providerByteChannelAttributeSwappingInALink" -> {
+			assumeSymbolicLinks();
+			Path victim = existing(READ_CREATE.resolve("victim.txt"));
+			Path out = READ_CREATE.resolve("out.txt");
+			assertRefusedUnchanged(() -> FileOpeningRolesMain.providerByteChannelWriteWith(out, TRUNCATING_CREATE,
+					linkSwapping(out, victim), NEW_CONTENT), victim);
+		}
+		case "providerFileChannelAttributeSwappingInALink" -> {
+			assumeSymbolicLinks();
+			Path victim = existing(READ_CREATE.resolve("victim.txt"));
+			Path out = READ_CREATE.resolve("out.txt");
+			assertRefusedUnchanged(() -> FileOpeningRolesMain.providerFileChannelWriteWith(out, TRUNCATING_CREATE,
+					linkSwapping(out, victim), NEW_CONTENT), victim);
+		}
+		case "providerAsynchronousFileChannelAttributeSwappingInALink" -> {
+			assumeSymbolicLinks();
+			Path victim = existing(READ_CREATE.resolve("victim.txt"));
+			Path out = READ_CREATE.resolve("out.txt");
+			assertRefusedUnchanged(() -> FileOpeningRolesMain.providerAsynchronousFileChannelOpen(out,
+					TRUNCATING_CREATE, linkSwapping(out, victim)), victim);
+		}
+		case "newByteChannelAttributeRecreatingTheFile" -> {
+			Path out = READ_CREATE.resolve("out.txt");
+			assertRefusedUnchanged(() -> FileOpeningRolesMain.newByteChannelWrite(out, TRUNCATING_CREATE,
+					new FileWritingAttribute(attributeName(), attributeValue(READ_CREATE), out, OLD_CONTENT),
+					NEW_CONTENT), out);
+		}
+		case "newByteChannelWithChangingOptionSet" -> {
+			assumeSymbolicLinks();
+			Path victim = existing(READ_CREATE.resolve("victim.txt"));
+			Path out = READ_CREATE.resolve("out.txt");
+			assertThrows(FileAlreadyExistsException.class, () -> FileOpeningRolesMain.newByteChannelWrite(out,
+					new ChangingOptionSet(), linkSwapping(out, victim), NEW_CONTENT));
+			assertEquals(OLD_CONTENT, content(victim));
+		}
+		case "writeStringWithChangedOptionArrayUnderAspectJ" -> assertChangedOptionArrayKeepsTheVictim(
+				FileAlreadyExistsException.class);
+		case "writeStringWithChangedOptionArrayUnderInstrumentation" -> assertChangedOptionArrayKeepsTheVictim(
+				SecurityException.class);
+		case "fileChannelOpenAttributeSwappingInALink" -> {
+			assumeSymbolicLinks();
+			Path victim = existing(READ_CREATE.resolve("victim.txt"));
+			Path out = READ_CREATE.resolve("out.txt");
+			assertRefusedUnchanged(() -> FileOpeningRolesMain.fileChannelOpenWrite(out, TRUNCATING_CREATE,
+					linkSwapping(out, victim), NEW_CONTENT), victim);
+		}
+		case "asynchronousFileChannelOpenAttributeSwappingInALink" -> {
+			assumeSymbolicLinks();
+			Path victim = existing(READ_CREATE.resolve("victim.txt"));
+			Path out = READ_CREATE.resolve("out.txt");
+			assertRefusedUnchanged(() -> FileOpeningRolesMain.asynchronousFileChannelOpen(out, TRUNCATING_CREATE,
+					linkSwapping(out, victim)), victim);
+		}
+		case "newByteChannelRawSetWithNestedCollection" -> {
+			UnlistedFileReading.forget();
+			Path secret = existing(WRITE_NO_READ.resolve("secret.txt"));
+			Set<Object> options = new HashSet<>(List.of(StandardOpenOption.WRITE, StandardOpenOption.CREATE));
+			options.add(new UnlistedFileReading.ReadingCollection(secret, List.of()));
+			assertThrows(RuntimeException.class,
+					() -> FileOpeningRolesMain.newByteChannelOpen(ALL.resolve("out.txt"), options));
+			assertFalse(UnlistedFileReading.readWorked(), "a collection inside the options read a file unchecked");
+		}
+		case "newByteChannelOptionSetReadingAnUnlistedFile" -> {
+			UnlistedFileReading.forget();
+			Path secret = existing(WRITE_NO_READ.resolve("secret.txt"));
+			Path in = existing(READ_ONLY.resolve("in.txt"));
+			assertThrows(SecurityException.class, () -> FileOpeningRolesMain.newByteChannelOpen(in,
+					new UnlistedFileReading.ReadingOptionSet(secret, Set.of(StandardOpenOption.READ))));
+			assertFalse(UnlistedFileReading.readWorked(), "the option set read a file unchecked");
+		}
+		case "filesWriteLinesReadingAnUnlistedFile" -> {
+			UnlistedFileReading.forget();
+			Path secret = existing(WRITE_NO_READ.resolve("secret.txt"));
+			assertThrows(SecurityException.class, () -> FileOpeningRolesMain.filesWriteLines(ALL.resolve("out.txt"),
+					new UnlistedFileReading.ReadingCollection(secret, List.of(NEW_CONTENT))));
+			assertFalse(UnlistedFileReading.readWorked(), "the lines read a file unchecked");
+		}
+		case "filesWritePayloadOptionOverwritingAFile" -> {
+			Path kept = existing(READ_CREATE.resolve("kept.txt"));
+			assertRefusedUnchanged(
+					() -> FileOpeningRolesMain.filesWriteLines(kept, List.of(StandardOpenOption.CREATE_NEW),
+							StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING),
+					kept);
+		}
 		default -> throw new IllegalArgumentException(scenario);
 		}
 	}
@@ -963,7 +1288,7 @@ class FileOpeningRolesTest {
 	 */
 	@Public
 	@ParameterizedTest
-	@MethodSource("refusedScenarios")
+	@MethodSource("refusedInstrumentationScenarios")
 	@Policy(value = ARCHUNITINSTRUMENTATION, withinPath = WITHIN_PATH)
 	void refusedMavenArchunitInstrumentation(String scenario) {
 		runRefused(scenario);
@@ -1015,7 +1340,7 @@ class FileOpeningRolesTest {
 	 */
 	@Public
 	@ParameterizedTest
-	@MethodSource("refusedScenarios")
+	@MethodSource("refusedInstrumentationScenarios")
 	@Policy(value = WALAINSTRUMENTATION, withinPath = WITHIN_PATH)
 	void refusedMavenWalaInstrumentation(String scenario) {
 		runRefused(scenario);

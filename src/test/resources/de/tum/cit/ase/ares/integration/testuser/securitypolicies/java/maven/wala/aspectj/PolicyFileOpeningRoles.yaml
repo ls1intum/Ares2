@@ -51,6 +51,7 @@ regardingTheSupervisedCode:
       - importTheFollowingPackage: "java.nio.channels"
       - importTheFollowingPackage: "java.nio.charset"
       - importTheFollowingPackage: "java.nio.file"
+      - importTheFollowingPackage: "java.nio.file.attribute"
       - importTheFollowingPackage: "java.nio.file.spi"
       - importTheFollowingPackage: "java.util"
       - importTheFollowingPackage: "javax.imageio"

@@ -33,6 +33,7 @@ import javax.annotation.Nullable;
 import javax.annotation.Nonnull;
 
 import org.aspectj.lang.JoinPoint;
+import org.aspectj.lang.reflect.CodeSignature;
 import org.aspectj.lang.reflect.MethodSignature;
 //</editor-fold>
 
@@ -1415,9 +1416,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 	/**
 	 * Returns {@code true} if {@code parameters} contains
-	 * {@link StandardCopyOption#REPLACE_EXISTING}, scanning into varargs arrays
-	 * the same way {@link #collectStandardOpenOptions} does for
-	 * {@link StandardOpenOption}.
+	 * {@link StandardCopyOption#REPLACE_EXISTING}, scanning into varargs arrays.
 	 */
 	private static boolean hasReplaceExisting(@Nullable Object[] parameters) {
 		if (parameters == null) {
@@ -1681,26 +1680,47 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	// </editor-fold>
 
 	/**
-	 * Derives the file actions to check for one call. Opening a file for writing
-	 * yields {@link #WRITE_ACTION}. Options decide where a method takes them, the
-	 * mode for {@code RandomAccessFile}, and the pointcut's action otherwise.
+	 * Returns the declared parameter types of the intercepted method or
+	 * constructor, as the JVM names them, or none for any other join point.
+	 *
+	 * @param signature the signature of the join point
+	 * @return the type names
+	 */
+	@Nonnull
+	private static String[] parameterTypeNames(@Nonnull org.aspectj.lang.Signature signature) {
+		if (!(signature instanceof CodeSignature code) || code.getParameterTypes() == null) {
+			return new String[0];
+		}
+		Class<?>[] types = code.getParameterTypes();
+		String[] names = new String[types.length];
+		for (int i = 0; i < types.length; i++) {
+			names[i] = types[i].getName();
+		}
+		return names;
+	}
+
+	/**
+	 * Derives the file actions to check for one call: options where a method takes
+	 * them, the mode for {@code RandomAccessFile}, the pointcut's action otherwise.
+	 * Opening for writing yields {@link #WRITE_ACTION}.
 	 *
 	 * @param defaultAction     the pointcut's action
-	 * @param declaringTypeName the called method's class
-	 * @param methodName        the called method
-	 * @param parameters        the call arguments
-	 * @param instance          the receiver, or {@code null} for a static call
-	 * @return each action with whether a missing path is checked
+	 * @param declaringTypeName the method's class
+	 * @param methodName        the method
+	 * @param parameters        the arguments
+	 * @param parameterTypes    their declared types, as the JVM names them
+	 * @param instance          the receiver, or {@code null}
+	 * @return each action, with whether a missing path is checked
 	 */
 	private static List<Map.Entry<String, Boolean>> deriveActionChecks(@Nonnull String defaultAction,
 			@Nonnull String declaringTypeName, @Nonnull String methodName, @Nullable Object[] parameters,
-			@Nullable Object instance) {
+			@Nonnull String[] parameterTypes, @Nullable Object instance) {
 		FileChannel.MapMode mapMode = extractMapMode(parameters);
 		if (mapMode != null) {
 			return List.of(Map.entry(mapMode == FileChannel.MapMode.READ_ONLY ? "read" : "overwrite", false));
 		}
 		String methodKey = openingMethodKey(declaringTypeName, methodName, instance);
-		Set<StandardOpenOption> options = extractStandardOpenOptions(parameters);
+		Set<StandardOpenOption> options = extractStandardOpenOptions(parameters, methodName, parameterTypes);
 		if (WRITE_OPENING_METHODS.contains(methodKey) || CHANNEL_OPENING_METHODS.contains(methodKey)) {
 			return openOptionActions(effectiveOpenOptions(methodKey, options));
 		}
@@ -1743,27 +1763,91 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Extracts all {@link StandardOpenOption}s from the provided method arguments.
-	 * <p>
-	 * Description: Traverses arrays, collections, and nested option containers to
-	 * normalise the input into an {@link EnumSet} of distinct
-	 * {@link StandardOpenOption} values.
-	 * </p>
-	 *
-	 * @param parameters intercepted method arguments
-	 * @return set of discovered {@link StandardOpenOption}s (empty if none found)
-	 * @since 2.0.0
+	 * The names of the methods that open a file with their options as a set, given
+	 * as their second argument: the provider's, the secure directory stream's, and
+	 * those of {@code Files}, {@code FileChannel} and
+	 * {@code AsynchronousFileChannel}.
 	 */
-	private static Set<StandardOpenOption> extractStandardOpenOptions(@Nullable Object[] parameters) {
+	@Nonnull
+	private static final Set<String> OPTION_SET_OPENING_NAMES = Set.of("newByteChannel", "newFileChannel",
+			"newAsynchronousFileChannel", "open");
+
+	/**
+	 * The declared types, as the JVM names them, of a parameter that holds open
+	 * options as an array.
+	 */
+	@Nonnull
+	private static final Set<String> OPTION_ARRAY_TYPES = Set.of("[Ljava.nio.file.OpenOption;",
+			"[Ljava.nio.file.StandardOpenOption;", "[Ljava.nio.file.LinkOption;");
+
+	/**
+	 * Collects the standard open options of a call from its option parameter
+	 * alone: an array of options, or the option set of an opening. No other
+	 * argument is read, so the check walks no collection the code made, such as
+	 * the lines of {@code Files.write}.
+	 *
+	 * @param parameters     the call arguments
+	 * @param methodName     the called method
+	 * @param parameterTypes the declared parameter types, as the JVM names them
+	 * @return the standard options found, empty if none
+	 */
+	private static Set<StandardOpenOption> extractStandardOpenOptions(@Nullable Object[] parameters,
+			@Nonnull String methodName, @Nonnull String[] parameterTypes) {
 		EnumSet<StandardOpenOption> collectedOptions = EnumSet.noneOf(StandardOpenOption.class);
 		if (parameters == null) {
 			return collectedOptions;
 		}
-		for (@Nullable
-		Object parameter : parameters) {
-			collectStandardOpenOptions(parameter, collectedOptions);
+		for (int i = 0; i < parameters.length && i < parameterTypes.length; i++) {
+			if (OPTION_ARRAY_TYPES.contains(parameterTypes[i]) && parameters[i] instanceof Object[] array) {
+				addStandardOpenOptions(Arrays.asList(array), collectedOptions);
+			} else if (i == 1 && "java.util.Set".equals(parameterTypes[i])
+					&& OPTION_SET_OPENING_NAMES.contains(methodName)) {
+				addStandardOpenOptions(optionSetToRead(parameters[i]), collectedOptions);
+			}
 		}
 		return collectedOptions;
+	}
+
+	/**
+	 * Returns the option set of an opening as the JDK gets it: the copy the around
+	 * advice below made of this very set, or a set whose walking runs no code of
+	 * the supervised code, exactly a {@code HashSet} or an {@code EnumSet}. Any
+	 * other set means an opening whose options were not copied, and is refused.
+	 *
+	 * @param options the option set the call was given, or {@code null}
+	 * @return the set to read, or an empty list for {@code null}
+	 * @throws SecurityException for any other set
+	 */
+	@Nonnull
+	private static Iterable<?> optionSetToRead(@Nullable Object options) {
+		if (options == null) {
+			return List.of();
+		}
+		@Nullable
+		Object[] copy = OPTION_SET_COPY.get();
+		if (copy != null && copy[0] == options) {
+			return (Set<?>) copy[1];
+		}
+		if (options.getClass() == HashSet.class || options instanceof EnumSet<?>) {
+			return (Set<?>) options;
+		}
+		throw new SecurityException(localize("security.advice.file.system.unknown.action", "option set"));
+	}
+
+	/**
+	 * Adds the elements that are standard open options, without looking into any
+	 * other element.
+	 *
+	 * @param options the elements
+	 * @param target  the set the options are added to
+	 */
+	private static void addStandardOpenOptions(@Nonnull Iterable<?> options,
+			@Nonnull EnumSet<StandardOpenOption> target) {
+		for (Object option : options) {
+			if (option instanceof StandardOpenOption standardOption) {
+				target.add(standardOption);
+			}
+		}
 	}
 
 	/**
@@ -1788,45 +1872,6 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			}
 		}
 		return null;
-	}
-
-	/**
-	 * Collects {@link StandardOpenOption}s from a single candidate object.
-	 * <p>
-	 * Description: Supports direct {@link StandardOpenOption} instances, the wider
-	 * {@link OpenOption} abstraction, arrays, and {@link Collection} containers,
-	 * recursing into nested structures where required.
-	 * </p>
-	 *
-	 * @param candidate potential holder of {@link StandardOpenOption}s
-	 * @param target    accumulation set for discovered options
-	 * @since 2.0.0
-	 */
-	private static void collectStandardOpenOptions(@Nullable Object candidate,
-			@Nonnull EnumSet<StandardOpenOption> target) {
-		if (candidate == null) {
-			return;
-		}
-		if (candidate instanceof StandardOpenOption) {
-			target.add((StandardOpenOption) candidate);
-		} else if (candidate instanceof OpenOption) {
-			if (candidate instanceof StandardOpenOption) {
-				target.add((StandardOpenOption) candidate);
-			}
-		} else if (candidate instanceof Collection<?>) {
-			Collection<?> collection = (Collection<?>) candidate;
-			for (Object element : collection) {
-				collectStandardOpenOptions(element, target);
-			}
-		} else if (candidate.getClass().isArray()) {
-			Class<?> componentType = candidate.getClass().getComponentType();
-			if (componentType != null && OpenOption.class.isAssignableFrom(componentType)) {
-				int length = Array.getLength(candidate);
-				for (int i = 0; i < length; i++) {
-					collectStandardOpenOptions(Array.get(candidate, i), target);
-				}
-			}
-		}
 	}
 
 	/**
@@ -2202,7 +2247,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return;
 		}
 		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName, methodName,
-				parameters, instance);
+				parameters, parameterTypeNames(thisJoinPoint.getSignature()), instance);
 		@Nonnull
 		IgnoreValues ignoredParameters = parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature),
 				methodName, instance);
@@ -2334,71 +2379,115 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			"newBufferedWriter");
 
 	/**
-	 * Returns the options an opening should run with so that it cannot replace a
-	 * file that appears after its check. {@code CREATE_NEW} is added where the call
-	 * would create a missing file that the policy lets the code create but not
-	 * overwrite; otherwise the options come back unchanged.
+	 * The option set of the opening being checked on this thread, paired with the
+	 * copy the around advice hands the JDK in its place. The check reads the
+	 * arguments of the call as the code made them, so it takes the copy from here.
+	 */
+	@Nonnull
+	private static final ThreadLocal<Object[]> OPTION_SET_COPY = new ThreadLocal<>();
+
+	/**
+	 * Notes the copy of an option set for the check of the call, and returns the
+	 * note it replaces, so a nested opening cannot leave its own behind.
 	 *
-	 * @param writeMethod whether the method always opens for writing
-	 * @param path        the file the call opens
-	 * @param options     the options of the call
-	 * @return the options to run with
+	 * @param options  the set the call was given
+	 * @param snapshot its copy
+	 * @return the note replaced, or {@code null}
 	 */
 	@Nullable
-	static OpenOption[] atomicCreationOptions(boolean writeMethod, @Nullable Object path,
-			@Nullable OpenOption[] options) {
-		if (options == null || !createsAMissingFile(writeMethod, standardOptions(Arrays.asList(options)))
-				|| !onlyCreationIsAllowed(path)) {
-			return options;
-		}
-		OpenOption[] atomic = Arrays.copyOf(options, options.length + 1);
-		atomic[options.length] = StandardOpenOption.CREATE_NEW;
-		return atomic;
+	static Object[] noteOptionSetCopy(@Nullable Object options, @Nullable Object snapshot) {
+		@Nullable
+		Object[] previous = OPTION_SET_COPY.get();
+		OPTION_SET_COPY.set(new Object[] { options, snapshot });
+		return previous;
 	}
 
 	/**
-	 * Returns the option set an opening should run with, as
-	 * {@link #atomicCreationOptions(boolean, Object, OpenOption[])} does for an
-	 * array. Where it adds {@code CREATE_NEW} it hands the JDK a copy, so the JDK
-	 * does not read the code's own set after the check.
+	 * Puts back the note an opening replaced once that opening has returned.
 	 *
-	 * @param path    the file the call opens
+	 * @param previous the note replaced, or {@code null}
+	 */
+	static void restoreOptionSetCopy(@Nullable Object[] previous) {
+		if (previous == null) {
+			OPTION_SET_COPY.remove();
+		} else {
+			OPTION_SET_COPY.set(previous);
+		}
+	}
+
+	/**
+	 * Copies the options of an opening before its check, so the JDK gets the very
+	 * options the check saw and the code's own set is walked once, outside the
+	 * check: an array is cloned, a set copied into a new {@code HashSet}. Anything
+	 * else, {@code null} included, comes back as it is.
+	 *
 	 * @param options the options of the call
-	 * @return the options to run with
+	 * @return the copy to run with
 	 */
 	@Nullable
-	static Set<?> atomicCreationOptions(@Nullable Object path, @Nullable Set<?> options) {
-		if (options == null) {
-			return null;
+	static Object optionSnapshot(@Nullable Object options) {
+		if (options instanceof OpenOption[] array) {
+			return array.clone();
 		}
-		Set<Object> copy = new HashSet<>(options);
-		if (!createsAMissingFile(false, standardOptions(copy)) || !onlyCreationIsAllowed(path)) {
-			return options;
+		if (options instanceof Set<?> set) {
+			return new HashSet<Object>(set);
 		}
-		copy.add(StandardOpenOption.CREATE_NEW);
-		return copy;
+		return options;
 	}
 
 	/**
-	 * Returns the options an opening should run with, for either shape of options
-	 * a call takes: an array, or a set.
+	 * Tells whether the around advices below copy the options of an opening: only
+	 * while Ares enforces a policy with AspectJ. Otherwise they leave the call and
+	 * its options alone, so the woven call behaves as an unwoven one.
+	 *
+	 * @return whether the options are copied
+	 */
+	static boolean optionsAreCopied() {
+		return "ASPECTJ".equals(getValueFromSettings("aopMode"));
+	}
+
+	/**
+	 * Tells whether an opening, by the copy of its options, would create a missing
+	 * file that the policy lets the supervised code create but not overwrite, so
+	 * the copy should also say {@code CREATE_NEW}.
 	 *
 	 * @param joinPoint the intercepted call
 	 * @param path      the file the call opens
-	 * @param options   the options of the call
+	 * @param snapshot  the copied options
+	 * @return whether {@code CREATE_NEW} is to be added
+	 */
+	static boolean needsAtomicCreation(@Nonnull JoinPoint joinPoint, @Nullable Object path,
+			@Nullable Object snapshot) {
+		boolean writeMethod = false;
+		Set<StandardOpenOption> standard;
+		if (snapshot instanceof OpenOption[] array) {
+			writeMethod = WRITE_OPENING_METHOD_NAMES.contains(joinPoint.getSignature().getName());
+			standard = standardOptions(Arrays.asList(array));
+		} else if (snapshot instanceof Set<?> set) {
+			standard = standardOptions(set);
+		} else {
+			return false;
+		}
+		return createsAMissingFile(writeMethod, standard) && onlyCreationIsAllowed(path, joinPoint);
+	}
+
+	/**
+	 * Returns the copied options with {@code CREATE_NEW} added: a longer array of
+	 * options, or the same copied set with one more element.
+	 *
+	 * @param snapshot the copied options, an array or a set
 	 * @return the options to run with
 	 */
-	@Nullable
-	static Object atomicCreationOptions(@Nonnull JoinPoint joinPoint, @Nullable Object path,
-			@Nullable Object options) {
-		if (options instanceof OpenOption[] array) {
-			return atomicCreationOptions(WRITE_OPENING_METHOD_NAMES.contains(joinPoint.getSignature().getName()), path,
-					array);
+	@Nonnull
+	@SuppressWarnings("unchecked")
+	static Object withCreateNew(@Nonnull Object snapshot) {
+		if (snapshot instanceof OpenOption[] array) {
+			OpenOption[] atomic = Arrays.copyOf(array, array.length + 1, OpenOption[].class);
+			atomic[array.length] = StandardOpenOption.CREATE_NEW;
+			return atomic;
 		}
-		if (options instanceof Set<?> set) {
-			return atomicCreationOptions(path, set);
-		}
-		return options;
+		((Set<Object>) snapshot).add(StandardOpenOption.CREATE_NEW);
+		return snapshot;
 	}
 
 	/**
@@ -2473,27 +2562,31 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Tells whether Ares supervises the run and the policy lets the code create the
+	 * Tells whether Ares supervises the run, the call comes from the supervised
+	 * code outside any running check, and the policy lets that code create the
 	 * missing file but not overwrite it.
 	 *
-	 * @param path the file
+	 * @param path      the file
+	 * @param joinPoint the intercepted call
 	 * @return whether only its creation is allowed
 	 */
-	private static boolean onlyCreationIsAllowed(@Nullable Object path) {
+	private static boolean onlyCreationIsAllowed(@Nullable Object path, @Nonnull JoinPoint joinPoint) {
 		@Nullable
 		String aopMode = getValueFromSettings("aopMode");
 		@Nullable
 		String restrictedPackage = getValueFromSettings("restrictedPackage");
 		if (!"ASPECTJ".equals(aopMode) || restrictedPackage == null || restrictedPackage.isEmpty()
-				|| !(path instanceof Path)) {
+				|| !(path instanceof Path) || isAdviceInProgress() || isProjectSourcesFinderInProgress()) {
 			return false;
 		}
 		FileTarget target = variableToTarget(path, true);
-		if (target == null || Files.exists(target.path(), LinkOption.NOFOLLOW_LINKS)) {
+		if (target == null || Files.exists(target.path(), LinkOption.NOFOLLOW_LINKS)
+				|| checkIfPathIsForbidden(target, getValueFromSettings("pathsAllowedToBeCreated"), true)
+				|| !checkIfPathIsForbidden(target, getValueFromSettings("pathsAllowedToBeOverwritten"), true)) {
 			return false;
 		}
-		return !checkIfPathIsForbidden(target, getValueFromSettings("pathsAllowedToBeCreated"), true)
-				&& checkIfPathIsForbidden(target, getValueFromSettings("pathsAllowedToBeOverwritten"), true);
+		return checkIfCallstackCriteriaIsViolated(restrictedPackage, getValueFromSettings("allowedListedClasses"),
+				joinPoint.getSignature().getDeclaringTypeName(), joinPoint.getSignature().getName()) != null;
 	}
 
 	/**
@@ -2520,13 +2613,12 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Lets an opening with an option array that may only create its file run with
-	 * {@code CREATE_NEW}. The JDK then refuses a file that appears between the
-	 * check and the opening, as one can through a link the code makes while the
-	 * JDK reads the code's text. It runs before the check, which then sees the
-	 * options the JDK gets. Its body calls only helpers of this aspect, since it is
-	 * woven into the code's own class and must not name packages the policy does
-	 * not let that class use.
+	 * Lets an opening with an option array run with a copy of its options, taken
+	 * before the check, and with {@code CREATE_NEW} added where it may only create
+	 * its file. The JDK then gets the options the check saw, and refuses a file
+	 * that appears after the check. Its body calls only helpers of this aspect,
+	 * since it is woven into the code's own class and must not name packages the
+	 * policy does not let that class use.
 	 */
 	Object around(Object path, Object options):
 			(call(* java.nio.file.Files.write(java.nio.file.Path, .., java.nio.file.OpenOption...)) ||
@@ -2538,37 +2630,50 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 					call(* java.nio.channels.AsynchronousFileChannel.open(java.nio.file.Path, java.nio.file.OpenOption...)) ||
 					call(* java.nio.file.spi.FileSystemProvider+.newOutputStream(java.nio.file.Path, java.nio.file.OpenOption...)))
 			&& args(path, .., options) {
-		Object atomic = atomicCreationOptions(thisJoinPoint, path, options);
-		if (atomic == options) {
+		if (!optionsAreCopied()) {
 			return proceed(path, options);
 		}
+		Object snapshot = optionSnapshot(options);
+		if (!needsAtomicCreation(thisJoinPoint, path, snapshot)) {
+			return proceed(path, snapshot);
+		}
 		try {
-			return proceed(path, atomic);
+			return proceed(path, withCreateNew(snapshot));
 		} catch (Throwable thrown) {
 			throw replacementRefusal(thrown, path, thisJoinPoint, thisEnclosingJoinPointStaticPart);
 		}
 	}
 
 	/**
-	 * Lets an opening with an option set that may only create its file run with
-	 * {@code CREATE_NEW}, as the advice above does for an option array.
+	 * Lets an opening with an option set, the secure directory stream's included,
+	 * run with a copy of its options, as the advice above does for an option array.
+	 * The check reads the call's own arguments, so the copy is noted for it.
 	 */
 	Object around(Object path, Object options):
 			(call(* java.nio.file.Files.newByteChannel(java.nio.file.Path, java.util.Set, ..)) ||
-					call(* java.nio.channels.FileChannel.open(java.nio.file.Path, java.util.Set, ..)) ||
-					call(* java.nio.channels.AsynchronousFileChannel.open(java.nio.file.Path, java.util.Set, ..)) ||
+					call(* java.nio.channels.FileChannel+.open(java.nio.file.Path, java.util.Set, ..)) ||
+					call(* java.nio.channels.AsynchronousFileChannel+.open(java.nio.file.Path, java.util.Set, ..)) ||
 					call(* java.nio.file.spi.FileSystemProvider+.newByteChannel(java.nio.file.Path, java.util.Set, ..)) ||
 					call(* java.nio.file.spi.FileSystemProvider+.newFileChannel(java.nio.file.Path, java.util.Set, ..)) ||
-					call(* java.nio.file.spi.FileSystemProvider+.newAsynchronousFileChannel(java.nio.file.Path, java.util.Set, ..)))
+					call(* java.nio.file.spi.FileSystemProvider+.newAsynchronousFileChannel(java.nio.file.Path, java.util.Set, ..)) ||
+					call(* java.nio.file.SecureDirectoryStream+.newByteChannel(*, java.util.Set, ..)))
 			&& args(path, options, ..) {
-		Object atomic = atomicCreationOptions(thisJoinPoint, path, options);
-		if (atomic == options) {
+		if (!optionsAreCopied()) {
 			return proceed(path, options);
 		}
+		Object snapshot = optionSnapshot(options);
+		Object[] previous = noteOptionSetCopy(options, snapshot);
 		try {
-			return proceed(path, atomic);
-		} catch (Throwable thrown) {
-			throw replacementRefusal(thrown, path, thisJoinPoint, thisEnclosingJoinPointStaticPart);
+			if (!needsAtomicCreation(thisJoinPoint, path, snapshot)) {
+				return proceed(path, snapshot);
+			}
+			try {
+				return proceed(path, withCreateNew(snapshot));
+			} catch (Throwable thrown) {
+				throw replacementRefusal(thrown, path, thisJoinPoint, thisEnclosingJoinPointStaticPart);
+			}
+		} finally {
+			restoreOptionSetCopy(previous);
 		}
 	}
 

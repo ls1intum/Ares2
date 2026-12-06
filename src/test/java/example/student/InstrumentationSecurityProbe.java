@@ -293,8 +293,7 @@ public final class InstrumentationSecurityProbe {
 		Object[] parameters = { file,
 				new StandardOpenOption[] { StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE } };
 		JavaInstrumentationAdviceFileSystemToolbox.checkFileSystemInteraction("create", "java.nio.channels.FileChannel",
-				"open", "(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/nio/channels/FileChannel;", null,
-				parameters, null);
+				"open", "(java.nio.file.Path,[Ljava.nio.file.OpenOption;)", null, parameters, null);
 		FileChannel channel = FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
 		JavaInstrumentationAdviceFileSystemToolbox.rememberCreatedHandle(channel, false);
 		return channel;
@@ -310,8 +309,7 @@ public final class InstrumentationSecurityProbe {
 		Object[] parameters = { file,
 				new StandardOpenOption[] { StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE } };
 		JavaInstrumentationAdviceFileSystemToolbox.checkFileSystemInteraction("create", "java.nio.channels.FileChannel",
-				"open", "(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/nio/channels/FileChannel;", null,
-				parameters, null);
+				"open", "(java.nio.file.Path,[Ljava.nio.file.OpenOption;)", null, parameters, null);
 		JavaInstrumentationAdviceFileSystemToolbox.rememberCreatedHandle(null, true);
 	}
 
@@ -396,5 +394,18 @@ public final class InstrumentationSecurityProbe {
 		check.setAccessible(true);
 		return (String) check.invoke(null, restrictedPackage, allowedClasses,
 				InstrumentationSecurityProbe.class.getName(), "checkCallstackCriteria");
+	}
+
+	/**
+	 * Asks the toolbox, as the supervised code, whether a set-taking opening of a
+	 * file gets {@code CREATE_NEW}.
+	 *
+	 * @param file    the file
+	 * @param options the copied options, changed in place
+	 * @return whether {@code CREATE_NEW} was added
+	 */
+	public static boolean addCreateNewAsStudent(Path file, java.util.Set<Object> options) {
+		return JavaInstrumentationAdviceFileSystemToolbox.addCreateNewWhereOnlyCreationIsAllowed(file, options,
+				"java.nio.file.Files", "newByteChannel");
 	}
 }

@@ -68,6 +68,50 @@ import example.student.StudentFileSystemView;
  */
 public abstract class FileSystemContract {
 
+	/**
+	 * The parameter types of the hidden helper that derives the checks of a call.
+	 */
+	private static final Class<?>[] DERIVE_ACTION_CHECKS = { String.class, String.class, String.class, Object[].class,
+			String[].class, Object.class };
+
+	/**
+	 * How the JVM names a parameter declared as an array of open options.
+	 */
+	private static final String OPTION_ARRAY = "[Ljava.nio.file.OpenOption;";
+
+	/**
+	 * The parameter types of an opening with an option set, as the JVM names them.
+	 */
+	private static final String[] OPTION_SET_OPENING = { "java.nio.file.Path", "java.util.Set",
+			"[Ljava.nio.file.attribute.FileAttribute;" };
+
+	/**
+	 * A collection that fails the test whenever it is walked, so a check that walks
+	 * it inside its guard shows.
+	 */
+	private static final class UnwalkableCollection extends java.util.AbstractCollection<Object> {
+
+		/**
+		 * Fails the test.
+		 *
+		 * @return never
+		 */
+		@Override
+		public java.util.Iterator<Object> iterator() {
+			throw new AssertionError("the check walked a collection the code made");
+		}
+
+		/**
+		 * Returns a size without walking.
+		 *
+		 * @return one
+		 */
+		@Override
+		public int size() {
+			return 1;
+		}
+	}
+
 	/** The five file actions, in the order of their allow-lists. */
 	private static final String[] ACTIONS = { "read", "overwrite", "create", "execute", "delete" };
 
@@ -264,14 +308,16 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * Open options handed over as a set are found as well as an array.
+	 * Open options handed over as a set, in the plain copy Ares hands the JDK, are
+	 * found as well as an array.
 	 *
 	 * @param directory the test folder
 	 */
 	@Test
 	void optionsInASetAreFound(@TempDir Path directory) {
 		Path missing = directory.resolve("new.txt");
-		Set<OpenOption> options = Set.copyOf(EnumSet.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE));
+		Set<OpenOption> options = new java.util.HashSet<>(
+				EnumSet.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE));
 		Call call = method(Files.class, "newByteChannel",
 				new Class<?>[] { Path.class, Set.class, FileAttribute[].class }, null, missing, options,
 				new FileAttribute<?>[0]);
@@ -825,7 +871,7 @@ public abstract class FileSystemContract {
 	 * @return the call
 	 */
 	private static Call method(Class<?> owner, String name, Class<?>[] types, Object instance, Object... arguments) {
-		String signature = Arrays.stream(types).map(Class::getTypeName).collect(Collectors.joining(",", "(", ")"));
+		String signature = Arrays.stream(types).map(Class::getName).collect(Collectors.joining(",", "(", ")"));
 		return new Call(owner, name, signature, types, arguments, instance);
 	}
 
@@ -1139,9 +1185,8 @@ public abstract class FileSystemContract {
 	 * @return each action with whether a missing path is checked
 	 */
 	private List<Map.Entry<String, Boolean>> constructorChecks(String owner, Object[] arguments) {
-		return fileHelper("deriveActionChecks",
-				new Class<?>[] { String.class, String.class, String.class, Object[].class, Object.class }, "read",
-				owner, "<init>", arguments, null);
+		return fileHelper("deriveActionChecks", DERIVE_ACTION_CHECKS, "read", owner, "<init>", arguments, new String[0],
+				null);
 	}
 
 	/** Missing arguments and options other than replacing hold no replace flag. */
@@ -1168,18 +1213,71 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * Missing arguments give no options and no mapping mode, and an option that is
-	 * not a standard open option is left out.
+	 * Missing arguments give no options and no mapping mode. Only a parameter
+	 * declared as an option array is read, and an option that is not a standard
+	 * open option is left out.
 	 */
 	@Test
 	void onlyStandardOpenOptionsAreCollected() {
 		Class<?>[] many = new Class<?>[] { Object[].class };
-		assertThat((Set<Object>) fileHelper("extractStandardOpenOptions", many, (Object) null)).isEmpty();
+		assertThat(options(null, "write")).isEmpty();
 		assertThat((MapMode) fileHelper("extractMapMode", many, (Object) null)).isNull();
-		assertThat((Set<Object>) fileHelper("extractStandardOpenOptions", many,
-				(Object) new Object[] { null, LinkOption.NOFOLLOW_LINKS, StandardOpenOption.READ,
-						new OpenOption[] { LinkOption.NOFOLLOW_LINKS, StandardOpenOption.APPEND } }))
-								.containsExactlyInAnyOrder(StandardOpenOption.READ, StandardOpenOption.APPEND);
+		assertThat(options(
+				new Object[] { null, StandardOpenOption.READ,
+						new OpenOption[] { LinkOption.NOFOLLOW_LINKS, StandardOpenOption.APPEND } },
+				"write", "java.lang.Object", "java.nio.file.StandardOpenOption", OPTION_ARRAY))
+						.containsExactly(StandardOpenOption.APPEND);
+	}
+
+	/**
+	 * The text of {@code Files.write} is never read for options, so an option put
+	 * among the lines does not make the call a create, and lines the code made are
+	 * not walked inside the check, not even through a JDK wrapper.
+	 */
+	@Test
+	void theLinesOfAWriteAreNoOptions() {
+		Object[] arguments = { Path.of("x"), List.of(StandardOpenOption.CREATE_NEW),
+				new OpenOption[] { StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING } };
+		assertThat(options(arguments, "write", "java.nio.file.Path", "java.lang.Iterable", OPTION_ARRAY))
+				.containsExactlyInAnyOrder(StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
+		Object[] wrapped = { Path.of("x"), java.util.Collections.unmodifiableCollection(new UnwalkableCollection()),
+				new OpenOption[0] };
+		assertThatCode(() -> options(wrapped, "write", "java.nio.file.Path", "java.lang.Iterable", OPTION_ARRAY))
+				.doesNotThrowAnyException();
+	}
+
+	/**
+	 * The option set of an opening is read from the copy Ares makes, a plain
+	 * {@code HashSet} or an {@code EnumSet}, by its own elements only. Any other
+	 * set is refused rather than read as no options.
+	 */
+	@Test
+	void anOptionSetIsReadOnlyFromTheCopy() {
+		java.util.HashSet<Object> copy = new java.util.HashSet<>(
+				List.of(StandardOpenOption.WRITE, StandardOpenOption.CREATE, new UnwalkableCollection()));
+		assertThat(options(new Object[] { Path.of("x"), copy, new FileAttribute<?>[0] }, "newByteChannel",
+				OPTION_SET_OPENING)).containsExactlyInAnyOrder(StandardOpenOption.WRITE, StandardOpenOption.CREATE);
+		assertThat(options(new Object[] { Path.of("x"), EnumSet.of(StandardOpenOption.READ), null }, "open",
+				OPTION_SET_OPENING)).containsExactly(StandardOpenOption.READ);
+		assertThat(options(new Object[] { Path.of("x"), null, null }, "newFileChannel", OPTION_SET_OPENING)).isEmpty();
+		Object[] own = { Path.of("x"), new java.util.LinkedHashSet<>(List.of(StandardOpenOption.READ)), null };
+		assertThrows(SecurityException.class, () -> options(own, "newByteChannel", OPTION_SET_OPENING));
+		Object[] other = { Path.of("x"), new java.util.LinkedHashSet<>(List.of(StandardOpenOption.WRITE)) };
+		assertThat(options(other, "setPosixFilePermissions", "java.nio.file.Path", "java.util.Set")).isEmpty();
+	}
+
+	/**
+	 * Asks the backend for the standard options of a call.
+	 *
+	 * @param arguments  the call arguments
+	 * @param methodName the called method
+	 * @param types      the declared parameter types, as the JVM names them
+	 * @return the options found
+	 */
+	@SuppressWarnings("unchecked")
+	private Set<Object> options(Object[] arguments, String methodName, String... types) {
+		return fileHelper("extractStandardOpenOptions", new Class<?>[] { Object[].class, String.class, String[].class },
+				arguments, methodName, types);
 	}
 
 	/**
@@ -1188,15 +1286,17 @@ public abstract class FileSystemContract {
 	 */
 	@Test
 	void deleteOnCloseAddsADeleteCheck() {
-		Class<?>[] types = new Class<?>[] { String.class, String.class, String.class, Object[].class, Object.class };
-		List<Map.Entry<String, Boolean>> read = fileHelper("deriveActionChecks", types, "read", "java.nio.file.Files",
-				"newByteChannel",
-				new Object[] { Path.of("x"), new OpenOption[] { StandardOpenOption.DELETE_ON_CLOSE } }, null);
-		assertThat(read).containsExactly(Map.entry("delete", false), Map.entry("read", false));
-		List<Map.Entry<String, Boolean>> write = fileHelper("deriveActionChecks", types, "read", "java.nio.file.Files",
-				"newByteChannel", new Object[] { Path.of("x"),
-						new OpenOption[] { StandardOpenOption.WRITE, StandardOpenOption.DELETE_ON_CLOSE } },
+		String[] parameterTypes = { "java.nio.file.Path", OPTION_ARRAY };
+		List<Map.Entry<String, Boolean>> read = fileHelper("deriveActionChecks", DERIVE_ACTION_CHECKS, "read",
+				"java.nio.file.Files", "newByteChannel",
+				new Object[] { Path.of("x"), new OpenOption[] { StandardOpenOption.DELETE_ON_CLOSE } }, parameterTypes,
 				null);
+		assertThat(read).containsExactly(Map.entry("delete", false), Map.entry("read", false));
+		List<Map.Entry<String, Boolean>> write = fileHelper("deriveActionChecks", DERIVE_ACTION_CHECKS, "read",
+				"java.nio.file.Files", "newByteChannel",
+				new Object[] { Path.of("x"),
+						new OpenOption[] { StandardOpenOption.WRITE, StandardOpenOption.DELETE_ON_CLOSE } },
+				parameterTypes, null);
 		assertThat(write).containsExactly(Map.entry("delete", false), Map.entry("overwrite", false));
 	}
 
@@ -1721,9 +1821,8 @@ public abstract class FileSystemContract {
 				missing.toString(), 5);
 		grant(directory, "read");
 		assertDenied("create", call, "create", missing, missingRule("create"));
-		Class<?>[] many = new Class<?>[] { Object[].class };
-		assertThat((Set<Object>) fileHelper("extractStandardOpenOptions", many,
-				(Object) new Object[] { Set.of(LinkOption.NOFOLLOW_LINKS), new String[] { "x" } })).isEmpty();
+		assertThat(options(new Object[] { Set.of(LinkOption.NOFOLLOW_LINKS), new String[] { "x" } }, "m",
+				"java.util.Set", "[Ljava.lang.String;")).isEmpty();
 		Class<?>[] types = new Class<?>[] { String.class, Object[].class, String.class, String.class };
 		assertThat((Object) fileHelper("resolveExplicitTempDirectory", types, "java.io.File",
 				new Object[] { "a", "b", null }, "m", "s")).isNull();

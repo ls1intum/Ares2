@@ -736,6 +736,81 @@ public final class JavaInstrumentationPointcutDefinitions {
 					List.of("createDirectory", "createLink", "createSymbolicLink")));
 	// </editor-fold>
 
+	// <editor-fold desc="Open with an option set">
+	/**
+	 * The classes whose methods open a file with their options as a set. Only the
+	 * classes are chosen through this map; the methods are chosen by
+	 * {@link #getOpenWithOptionSetMatcher()}.
+	 */
+	public static final Map<String, List<String>> METHODS_WHICH_OPEN_WITH_AN_OPTION_SET = Map.ofEntries(
+			Map.entry("java.nio.file.Files", List.of("newByteChannel")),
+			Map.entry("java.nio.channels.FileChannel", List.of("open")),
+			Map.entry("java.nio.channels.AsynchronousFileChannel", List.of("open")),
+			Map.entry("java.nio.file.spi.FileSystemProvider",
+					List.of("newAsynchronousFileChannel", "newByteChannel", "newFileChannel")),
+			Map.entry("java.nio.file.SecureDirectoryStream", List.of("newByteChannel")));
+
+	/**
+	 * Selects the methods that open a file with their options as a set, by name and
+	 * parameter types, in the class that declares them or in any implementation: a
+	 * path first, the option set second, the attributes last, with an executor
+	 * before them for asynchronous channels, returning the channel the API names.
+	 * Bridges and abstract methods are left out, so each opening is advised once,
+	 * where it runs.
+	 *
+	 * @return the matcher of those methods
+	 */
+	public static ElementMatcher.Junction<MethodDescription> getOpenWithOptionSetMatcher() {
+		return opensWithAnOptionSet("java.nio.file.Files", "newByteChannel", false,
+				java.nio.channels.SeekableByteChannel.class)
+						.or(opensWithAnOptionSet("java.nio.channels.FileChannel", "open", false,
+								java.nio.channels.FileChannel.class))
+						.or(opensWithAnOptionSet("java.nio.channels.AsynchronousFileChannel", "open", true,
+								java.nio.channels.AsynchronousFileChannel.class))
+						.or(opensWithAnOptionSet("java.nio.file.spi.FileSystemProvider", "newByteChannel", false,
+								java.nio.channels.SeekableByteChannel.class))
+						.or(opensWithAnOptionSet("java.nio.file.spi.FileSystemProvider", "newFileChannel", false,
+								java.nio.channels.FileChannel.class))
+						.or(opensWithAnOptionSet("java.nio.file.spi.FileSystemProvider", "newAsynchronousFileChannel",
+								true, java.nio.channels.AsynchronousFileChannel.class))
+						.or(opensWithAnOptionSet("java.nio.file.SecureDirectoryStream", "newByteChannel", false,
+								java.nio.channels.SeekableByteChannel.class));
+	}
+
+	/**
+	 * Selects one opening with an option set by its owner, name and parameter
+	 * types. The path may be declared as {@code Path} or, in a secure directory
+	 * stream, as its type variable's {@code Object}.
+	 *
+	 * @param owner         the class or interface that declares the opening
+	 * @param name          the method name
+	 * @param takesExecutor whether an executor comes before the attributes
+	 * @param returned      the channel type the opening returns, or a subtype
+	 * @return the matcher of that opening and its implementations
+	 */
+	private static ElementMatcher.Junction<MethodDescription> opensWithAnOptionSet(String owner, String name,
+			boolean takesExecutor, Class<?> returned) {
+		ElementMatcher.Junction<TypeDescription> ownerOrImplementation = ElementMatchers.<TypeDescription>named(owner)
+				.or(ElementMatchers.hasSuperType(ElementMatchers.named(owner)));
+		int attributes = takesExecutor ? 3 : 2;
+		ElementMatcher.Junction<MethodDescription> matcher = ElementMatchers.<MethodDescription>named(name)
+				.and(ElementMatchers.isDeclaredBy(ownerOrImplementation))
+				.and(ElementMatchers.not(ElementMatchers.isBridge()))
+				.and(ElementMatchers.not(ElementMatchers.isAbstract()))
+				.and(ElementMatchers.takesArguments(attributes + 1))
+				.and(ElementMatchers.takesArgument(0,
+						ElementMatchers.<TypeDescription>is(java.nio.file.Path.class)
+								.or(ElementMatchers.is(Object.class))))
+				.and(ElementMatchers.takesArgument(1, java.util.Set.class))
+				.and(ElementMatchers.returns(ElementMatchers.isSubTypeOf(returned)))
+				.and(ElementMatchers.takesArgument(attributes, java.nio.file.attribute.FileAttribute[].class));
+		if (takesExecutor) {
+			matcher = matcher.and(ElementMatchers.takesArgument(2, java.util.concurrent.ExecutorService.class));
+		}
+		return matcher;
+	}
+	// </editor-fold>
+
 	// <editor-fold desc="Create Thread">
 	/**
 	 * This map contains the methods which can create threads. The map keys

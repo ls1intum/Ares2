@@ -9,6 +9,7 @@ import java.io.PrintWriter;
 import java.io.RandomAccessFile;
 import java.io.UnsupportedEncodingException;
 import java.nio.ByteBuffer;
+import java.nio.channels.AsynchronousFileChannel;
 import java.nio.channels.FileChannel;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.SeekableByteChannel;
@@ -17,10 +18,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.CopyOption;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileAttribute;
 import java.nio.file.spi.FileSystemProvider;
 import java.util.EnumSet;
 import java.util.Formatter;
@@ -528,5 +531,169 @@ public final class FileOpeningRolesMain {
 	 */
 	public static ProcessBuilder redirectInput(ProcessBuilder builder, File file) {
 		return builder.redirectInput(file);
+	}
+
+	/**
+	 * Opens a file through {@code Files.newByteChannel} with an option set and an
+	 * attribute, and writes the text through it.
+	 *
+	 * @param file      the file
+	 * @param options   the options
+	 * @param attribute the attribute
+	 * @param text      the text
+	 * @throws IOException if opening or writing fails
+	 */
+	public static void newByteChannelWrite(Path file, Set<? extends OpenOption> options, FileAttribute<?> attribute,
+			String text) throws IOException {
+		try (SeekableByteChannel channel = Files.newByteChannel(file, options, attribute)) {
+			channel.write(ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8)));
+		}
+	}
+
+	/**
+	 * Opens a file through {@code Files.newByteChannel} with an option set the
+	 * caller may have filled with anything, and closes it again.
+	 *
+	 * @param file    the file
+	 * @param options the options, not checked to be options
+	 * @return whether the channel was open
+	 * @throws IOException if opening fails
+	 */
+	@SuppressWarnings("unchecked")
+	public static boolean newByteChannelOpen(Path file, Set<?> options) throws IOException {
+		try (SeekableByteChannel channel = Files.newByteChannel(file, (Set<? extends OpenOption>) options)) {
+			return channel.isOpen();
+		}
+	}
+
+	/**
+	 * Opens a file through the provider's {@code newByteChannel} with an option set
+	 * and an attribute, and writes the text through it.
+	 *
+	 * @param file      the file
+	 * @param options   the options
+	 * @param attribute the attribute
+	 * @param text      the text
+	 * @throws IOException if opening or writing fails
+	 */
+	public static void providerByteChannelWriteWith(Path file, Set<? extends OpenOption> options,
+			FileAttribute<?> attribute, String text) throws IOException {
+		try (SeekableByteChannel channel = provider(file).newByteChannel(file, options, attribute)) {
+			channel.write(ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8)));
+		}
+	}
+
+	/**
+	 * Opens a file through the provider's {@code newFileChannel} with an option set
+	 * and an attribute, and writes the text through it.
+	 *
+	 * @param file      the file
+	 * @param options   the options
+	 * @param attribute the attribute
+	 * @param text      the text
+	 * @throws IOException if opening or writing fails
+	 */
+	public static void providerFileChannelWriteWith(Path file, Set<? extends OpenOption> options,
+			FileAttribute<?> attribute, String text) throws IOException {
+		try (FileChannel channel = provider(file).newFileChannel(file, options, attribute)) {
+			channel.write(ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8)));
+		}
+	}
+
+	/**
+	 * Opens a file through the provider's {@code newAsynchronousFileChannel} with
+	 * an option set and an attribute, and closes it again.
+	 *
+	 * @param file      the file
+	 * @param options   the options
+	 * @param attribute the attribute
+	 * @return whether the channel was open
+	 * @throws IOException if opening fails
+	 */
+	public static boolean providerAsynchronousFileChannelOpen(Path file, Set<? extends OpenOption> options,
+			FileAttribute<?> attribute) throws IOException {
+		try (AsynchronousFileChannel channel = provider(file).newAsynchronousFileChannel(file, options, null,
+				attribute)) {
+			return channel.isOpen();
+		}
+	}
+
+	/**
+	 * Opens a file through {@code FileChannel.open} with an option set and an
+	 * attribute, and writes the text through it.
+	 *
+	 * @param file      the file
+	 * @param options   the options
+	 * @param attribute the attribute
+	 * @param text      the text
+	 * @throws IOException if opening or writing fails
+	 */
+	public static void fileChannelOpenWrite(Path file, Set<? extends OpenOption> options, FileAttribute<?> attribute,
+			String text) throws IOException {
+		try (FileChannel channel = FileChannel.open(file, options, attribute)) {
+			channel.write(ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8)));
+		}
+	}
+
+	/**
+	 * Opens a file through {@code AsynchronousFileChannel.open} with an option set
+	 * and an attribute, and closes it again.
+	 *
+	 * @param file      the file
+	 * @param options   the options
+	 * @param attribute the attribute
+	 * @return whether the channel was open
+	 * @throws IOException if opening fails
+	 */
+	public static boolean asynchronousFileChannelOpen(Path file, Set<? extends OpenOption> options,
+			FileAttribute<?> attribute) throws IOException {
+		try (AsynchronousFileChannel channel = AsynchronousFileChannel.open(file, options, null, attribute)) {
+			return channel.isOpen();
+		}
+	}
+
+	/**
+	 * Opens a file through a secure directory stream on a folder with an option set
+	 * and an attribute, and writes the text through it.
+	 *
+	 * @param folder    the folder the stream is opened on
+	 * @param file      the file, as given to the stream
+	 * @param options   the options
+	 * @param attribute the attribute
+	 * @param text      the text
+	 * @throws IOException if opening or writing fails
+	 */
+	public static void secureDirectoryWrite(Path folder, Path file, Set<? extends OpenOption> options,
+			FileAttribute<?> attribute, String text) throws IOException {
+		try (SecureDirectoryStream<Path> directory = secureDirectory(folder);
+				SeekableByteChannel channel = directory.newByteChannel(file, options, attribute)) {
+			channel.write(ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8)));
+		}
+	}
+
+	/**
+	 * Writes text into a file with {@code Files.writeString}, with the very option
+	 * array the caller gave.
+	 *
+	 * @param file    the file
+	 * @param text    the text
+	 * @param options the options
+	 * @throws IOException if writing fails
+	 */
+	public static void writeStringWith(Path file, CharSequence text, OpenOption[] options) throws IOException {
+		Files.writeString(file, text, options);
+	}
+
+	/**
+	 * Writes lines into a file with {@code Files.write}, whatever the lines hold.
+	 *
+	 * @param file    the file
+	 * @param lines   the lines, not checked to be text
+	 * @param options the options
+	 * @throws IOException if writing fails
+	 */
+	@SuppressWarnings("unchecked")
+	public static void filesWriteLines(Path file, Iterable<?> lines, OpenOption... options) throws IOException {
+		Files.write(file, (Iterable<? extends CharSequence>) lines, options);
 	}
 }
