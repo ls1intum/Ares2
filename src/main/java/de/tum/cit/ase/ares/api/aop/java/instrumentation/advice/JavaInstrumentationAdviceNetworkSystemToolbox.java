@@ -887,8 +887,8 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 			throw AresSecurityViolation.create("network", action, targetFromParameters.toDisplayString(),
 					localize("security.advice.illegal.network.execution", networkSystemMethodToCheck,
 							localizeAction(action), targetFromParameters.toDisplayString(),
-							fullMethodSignature + describeCaller(studentCalledMethod) + " | "
-									+ buildDenialReason(noAllowRuleConfigured)));
+							describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
+							buildDenialReason("network", action, noAllowRuleConfigured)));
 		}
 		// Mask out indices already consumed by parametersToTarget so the per-parameter
 		// scan does not re-resolve the same host (or local-bind host) as a port=-1
@@ -914,8 +914,8 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 			throw AresSecurityViolation.create("network", action, networkIllegallyInteractedThroughParameter,
 					localize("security.advice.illegal.network.execution", networkSystemMethodToCheck,
 							localizeAction(action), networkIllegallyInteractedThroughParameter,
-							fullMethodSignature + describeCaller(studentCalledMethod) + " | "
-									+ buildDenialReason(noAllowRuleConfigured)));
+							describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
+							buildDenialReason("network", action, noAllowRuleConfigured)));
 		}
 		// </editor-fold>
 		// <editor-fold desc="Check receiver instance">
@@ -925,8 +925,8 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 			throw AresSecurityViolation.create("network", action, targetFromReceiver.toDisplayString(),
 					localize("security.advice.illegal.network.execution", networkSystemMethodToCheck,
 							localizeAction(action), targetFromReceiver.toDisplayString(),
-							fullMethodSignature + describeCaller(studentCalledMethod) + " | "
-									+ buildDenialReason(noAllowRuleConfigured)));
+							describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
+							buildDenialReason("network", action, noAllowRuleConfigured)));
 		}
 		// </editor-fold>
 		// <editor-fold desc="Check attributes">
@@ -942,8 +942,8 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 			throw AresSecurityViolation.create("network", action, networkIllegallyInteractedThroughAttribute,
 					localize("security.advice.illegal.network.execution", networkSystemMethodToCheck,
 							localizeAction(action), networkIllegallyInteractedThroughAttribute,
-							fullMethodSignature + describeCaller(studentCalledMethod) + " | "
-									+ buildDenialReason(noAllowRuleConfigured)));
+							describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
+							buildDenialReason("network", action, noAllowRuleConfigured)));
 		}
 		// </editor-fold>
 	}

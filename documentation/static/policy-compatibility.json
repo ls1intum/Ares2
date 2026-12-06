@@ -10,6 +10,14 @@
       ]
     },
     {
+      "version": "2.2.2",
+      "minimumPolicyFormat": 1,
+      "maximumPolicyFormat": 1,
+      "testBehaviorKeys": [
+        "theFollowingTestBehaviorIsConfigured"
+      ]
+    },
+    {
       "version": "2.3.0",
       "minimumPolicyFormat": 1,
       "maximumPolicyFormat": 2,

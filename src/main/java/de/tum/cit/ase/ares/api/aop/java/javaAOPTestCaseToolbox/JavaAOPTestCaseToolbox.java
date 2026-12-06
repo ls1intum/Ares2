@@ -39,7 +39,7 @@ public final class JavaAOPTestCaseToolbox {
 	 * @return the escaped literal body
 	 */
 	@Nonnull
-	private static String escapeJavaString(@Nonnull String raw) {
+	public static String escapeJavaString(@Nonnull String raw) {
 		return escapedBody(raw);
 	}
 

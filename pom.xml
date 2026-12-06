@@ -4,11 +4,12 @@
 	<modelVersion>4.0.0</modelVersion>
 	<groupId>de.tum.cit.ase</groupId>
 	<artifactId>ares</artifactId>
-	<version>2.2.1</version>
+	<version>2.2.2</version>
 	<properties>
 		<!-- 0. General Project Settings -->
 		<maven.compiler.source>17</maven.compiler.source>
 		<maven.compiler.target>17</maven.compiler.target>
+		<maven.compiler.release>17</maven.compiler.release>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 		<project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 		<!-- 1. Testing: 1.1 JUnit -->
@@ -17,7 +18,7 @@
 		<!-- 1. Testing: 1.3 AssertJ -->
 		<assertj-version>3.27.7</assertj-version>
 		<!-- 1. Testing: 1.4 Mockito -->
-		<mockito-version>5.24.0</mockito-version>
+		<mockito-version>5.25.0</mockito-version>
 		<objenesis-version>3.6</objenesis-version>
 		<!-- 2. Architecture: 2.1 Archunit -->
 		<archunit-version>1.5.1</archunit-version>
@@ -66,11 +67,15 @@
 		<!-- 7. Small Tooling Libraries -->
 		<jgrapht-core-version>1.5.3</jgrapht-core-version>
 		<!-- 8. Logging  -->
-		<logback-version>1.6.7</logback-version>
+		<logback-version>1.6.8</logback-version>
 		<!-- 8. API  -->
 		<apiguardian-api-version>1.1.2</apiguardian-api-version>
 		<!-- Others -->
-		<spotless.version>3.11.0</spotless.version>
+		<spotless.version>3.12.0</spotless.version>
+		<!-- Checkstyle 13 and later need Java 21 to run, and the CodeQL job builds on Java 17.
+			See the Checkstyle plugin below and the cap in renovate.json. -->
+		<checkstyle-version>12.3.1</checkstyle-version>
+		<pmd-version>7.30.0</pmd-version>
 		<!-- if JaCoCo is not executed -->
 		<argLine></argLine>
 		<!-- Isolate test classes so WALA state and test-created threads cannot accumulate
@@ -90,6 +95,10 @@
 		<jacoco-method-coverage-minimum>0.65</jacoco-method-coverage-minimum>
 		<pitest-version>1.30.2</pitest-version>
 		<pitest-junit5-plugin-version>1.2.3</pitest-junit5-plugin-version>
+		<!-- The engine the `mutation-descartes` profile swaps in for PIT's own. -->
+		<descartes-version>1.3.4</descartes-version>
+		<!-- The order-dependence checker the NonDex workflow calls by goal alone. -->
+		<nondex-version>2.2.5</nondex-version>
 		<!-- full certificate fingerprint: 23E62BB282A473EE4DDA2F8763EFD39363D21A8D -->
 		<gpg.key.id>23E62BB282A473EE4DDA2F8763EFD39363D21A8D</gpg.key.id>
 	</properties>
@@ -404,6 +413,17 @@
 				<filtering>false</filtering>
 			</resource>
 		</resources>
+		<!-- Only a version: nothing binds NonDex to a phase. The NonDex workflow calls its goal
+			by name, so the version lives here, where Renovate keeps it current. -->
+		<pluginManagement>
+			<plugins>
+				<plugin>
+					<groupId>edu.illinois</groupId>
+					<artifactId>nondex-maven-plugin</artifactId>
+					<version>${nondex-version}</version>
+				</plugin>
+			</plugins>
+		</pluginManagement>
 		<plugins>
 			<!-- 1. Clean -->
 			<plugin>
@@ -491,14 +511,18 @@
 				<dependencies>
 					<dependency>
 						<groupId>org.aspectj</groupId>
-						<!-- Kept in sync with the aspectjrt runtime via the shared property;
-							see the aspectj-version note for why this is pinned to 1.9.24. -->
+						<!-- Uses the shared aspectj-version property, so ajc and the aspectjrt
+							runtime always have the same version. -->
 						<artifactId>aspectjtools</artifactId>
 						<version>${aspectj-version}</version>
 					</dependency>
 				</dependencies>
 				<configuration>
 					<forceAjcCompile>true</forceAjcCompile>
+					<!-- On a JDK newer than 17, ajc still compiles against that JDK's own class
+						library despite this release setting, so an aspect calling a newer API
+						would build. CompiledClassesJava17LibraryTest is what catches that. -->
+					<release>${maven.compiler.release}</release>
 					<complianceLevel>17</complianceLevel>
 					<source>17</source>
 					<target>17</target>
@@ -816,7 +840,7 @@
 			<plugin>
 				<groupId>org.codehaus.mojo</groupId>
 				<artifactId>versions-maven-plugin</artifactId>
-				<version>2.25.2</version>
+				<version>2.25.3</version>
 			</plugin>
 			<plugin>
 				<groupId>com.diffplug.spotless</groupId>
@@ -866,7 +890,23 @@
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-checkstyle-plugin</artifactId>
 				<version>3.6.0</version>
+				<!-- Without this the plugin runs its own default, Checkstyle 9.3, and Renovate never
+					sees an engine to update because the plugin itself is current. 12.x is the newest
+					line that runs on Java 17. Skipping does not help with 13 and later: on Java 17 the
+					plugin fails while loading Checkstyle, before it reads checkstyle.skip, so the
+					CodeQL build with without-quality-gates would break. -->
+				<dependencies>
+					<dependency>
+						<groupId>com.puppycrawl.tools</groupId>
+						<artifactId>checkstyle</artifactId>
+						<version>${checkstyle-version}</version>
+					</dependency>
+				</dependencies>
 				<configuration>
+					<!-- Checkstyle does not discard its cache when its own version changes, so a run
+						after an upgrade can skip unchanged files the old version passed and hide new
+						findings in them. A file per version makes an upgrade check everything again. -->
+					<cacheFile>${project.build.directory}${file.separator}checkstyle-cachefile-${checkstyle-version}</cacheFile>
 					<configLocation>${basedir}${file.separator}.settings${file.separator}checkstyle-rules.xml</configLocation>
 					<suppressionsLocation>${basedir}${file.separator}.settings${file.separator}checkstyle-suppressions.xml</suppressionsLocation>
 					<!-- Test sources carry the harness that decides whether a security violation was
@@ -893,6 +933,31 @@
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-pmd-plugin</artifactId>
 				<version>3.28.0</version>
+				<!-- Without this the plugin runs its own default PMD, which Renovate cannot see. These
+					are the four PMD modules the plugin itself depends on, all moved together so that no
+					module of the old version stays on the plugin's class path. -->
+				<dependencies>
+					<dependency>
+						<groupId>net.sourceforge.pmd</groupId>
+						<artifactId>pmd-core</artifactId>
+						<version>${pmd-version}</version>
+					</dependency>
+					<dependency>
+						<groupId>net.sourceforge.pmd</groupId>
+						<artifactId>pmd-java</artifactId>
+						<version>${pmd-version}</version>
+					</dependency>
+					<dependency>
+						<groupId>net.sourceforge.pmd</groupId>
+						<artifactId>pmd-javascript</artifactId>
+						<version>${pmd-version}</version>
+					</dependency>
+					<dependency>
+						<groupId>net.sourceforge.pmd</groupId>
+						<artifactId>pmd-jsp</artifactId>
+						<version>${pmd-version}</version>
+					</dependency>
+				</dependencies>
 				<configuration>
 					<rulesets>
 						<ruleset>${basedir}${file.separator}.settings${file.separator}pmd-rules.xml</ruleset>
@@ -1336,7 +1401,9 @@
 			<properties>
 				<!-- What the first PIT run changes and which tests look for it. Both can be
 					narrowed on the command line with -D, as a run over everything takes a very
-					long time. The second PIT run has fixed lists and ignores these. -->
+					long time. The second PIT run has fixed lists and ignores these. The tests are
+					one comma-separated list, so several patterns can be passed at once; PIT's `*`
+					also crosses package boundaries. -->
 				<pitest-target-classes>de.tum.cit.ase.ares.api.*</pitest-target-classes>
 				<pitest-target-tests>de.tum.cit.ase.ares.api.*Test</pitest-target-tests>
 			</properties>
@@ -1374,6 +1441,8 @@
 												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/*Target.class</include>
 												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/JavaInstrumentationAdvice*Toolbox.class</include>
 												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/JavaInstrumentationThreadSystemCallSite.class</include>
+												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/JavaInstrumentationArchiveCallSite.class</include>
+												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/JavaInstrumentationLibraryLoadWeaveRecord.class</include>
 											</includes>
 										</resource>
 									</resources>
@@ -1405,8 +1474,9 @@
 								classes the agent would put on the boot class path are placed there by the
 								copy step above. A few of these tests cannot pass with those classes there, so any
 								test that fails here is skipped, whatever the cause. A separate run without this
-								profile checks the tests themselves. Neither PIT run can measure the agent
-								class itself. -->
+								profile checks the tests themselves. The agent class is measured here too, by the
+								tests that can run without it; a test that needs the agent attached to the
+								JVM fails here and is skipped. -->
 							<execution>
 								<id>mutation-report-without-agent</id>
 								<phase>test</phase>
@@ -1424,12 +1494,14 @@
 										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.*Target</param>
 										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.IgnoreValues*</param>
 										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationThreadSystemCallSite*</param>
+										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationArchiveCallSite*</param>
+										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationLibraryLoadWeaveRecord*</param>
+										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent*</param>
 										<param>de.tum.cit.ase.ares.api.localization.Messages*</param>
 										<param>de.tum.cit.ase.ares.api.util.LruCache*</param>
 									</targetClasses>
 									<targetTests>
-										<param>de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettingsTest</param>
-										<param>de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.*Test</param>
+										<param>de.tum.cit.ase.ares.api.aop.*Test</param>
 										<param>de.tum.cit.ase.ares.api.util.LruCacheTest</param>
 									</targetTests>
 								</configuration>
@@ -1439,15 +1511,54 @@
 							<targetClasses>
 								<param>${pitest-target-classes}</param>
 							</targetClasses>
-							<targetTests>
-								<param>${pitest-target-tests}</param>
-							</targetTests>
+							<targetTests>${pitest-target-tests}</targetTests>
 							<!-- The target pattern also matches classes nested in test classes. PIT
 								adds its own fields to those, so a test that compares every field of
 								such a class fails and PIT stops before it changes anything. -->
 							<excludedClasses>
 								<param>de.tum.cit.ase.ares.api.*Test$*</param>
 							</excludedClasses>
+							<!-- The AspectJ compiler writes these two methods into every concrete aspect.
+								They have no line in Ares' sources, so a change PIT makes to them points
+								at nothing a contributor could change. -->
+							<excludedMethods>
+								<param>aspectOf</param>
+								<param>hasAspect</param>
+							</excludedMethods>
+						</configuration>
+					</plugin>
+				</plugins>
+			</build>
+		</profile>
+		<!-- Swaps PIT's own mutations for Descartes, which empties whole method bodies, so a
+			method whose body can vanish without any test noticing shows up. Only ever used
+			together with `mutation` (-Pmutation,mutation-descartes), whose two runs it changes.
+			A profile of its own because Descartes also brings filters of its own that are on by
+			default and would change what `mutation` alone measures. -->
+		<profile>
+			<id>mutation-descartes</id>
+			<build>
+				<plugins>
+					<plugin>
+						<groupId>org.pitest</groupId>
+						<artifactId>pitest-maven</artifactId>
+						<version>${pitest-version}</version>
+						<dependencies>
+							<dependency>
+								<groupId>eu.stamp-project</groupId>
+								<artifactId>descartes</artifactId>
+								<version>${descartes-version}</version>
+							</dependency>
+						</dependencies>
+						<configuration>
+							<mutationEngine>descartes</mutationEngine>
+							<!-- METHODS is Descartes' own report: which methods are tested,
+								partly tested, or pseudo-tested (run by tests that notice nothing). -->
+							<outputFormats>
+								<param>XML</param>
+								<param>HTML</param>
+								<param>METHODS</param>
+							</outputFormats>
 						</configuration>
 					</plugin>
 				</plugins>

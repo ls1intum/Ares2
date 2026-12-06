@@ -40,6 +40,7 @@ import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentati
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceNetworkSystemToolbox;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceThreadSystemToolbox;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationArchiveCallSite;
+import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationLibraryLoadWeaveRecord;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationThreadSystemCallSite;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.NetworkTarget;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.ThreadTarget;
@@ -121,7 +122,9 @@ public final class JavaInstrumentationAgent {
 	 */
 	private static final Object ACTIVATION_LOCK = new Object();
 	/**
-	 * Whether the transformers are installed. Once true, it stays true.
+	 * Whether the transformers are installed. It is set only after the step that
+	 * seals the library-load weave record, so a caller that sees it true never
+	 * reads that record before the seal. Once true, it stays true.
 	 */
 	private static volatile boolean activated;
 	/**
@@ -150,8 +153,10 @@ public final class JavaInstrumentationAgent {
 	}
 
 	/**
-	 * Initialises Ares before supervised code and optionally installs
-	 * instrumentation.
+	 * Initialises Ares before supervised code. If an instrumentation policy is
+	 * compiled in, as Precompile does, it also installs instrumentation and
+	 * registers the compiled student package whose calls are rewritten. Unreadable
+	 * settings fail start-up.
 	 *
 	 * @param agentArgs The agent arguments.
 	 * @param inst      The instrumentation instance.
@@ -173,6 +178,7 @@ public final class JavaInstrumentationAgent {
 
 		if (isPolicyCompiledIn()) {
 			installTransformersOnce();
+			registerCompiledRestrictedPackage();
 		}
 	}
 
@@ -197,8 +203,9 @@ public final class JavaInstrumentationAgent {
 	/**
 	 * Installs the pointcut transformers and application call-site transformer
 	 * exactly once. A failed attempt, or a class it could not transform, is kept
-	 * and rethrown by every later one, so a half-finished installation is never
-	 * repeated and never ignored.
+	 * and rethrown by every later one. The library-load weave record is open only
+	 * during this attempt and sealed after it, whatever its outcome. Only a
+	 * successful attempt marks the agent as activated, and only after that seal.
 	 *
 	 * @throws SecurityException if the agent is not attached or installing failed
 	 */
@@ -210,15 +217,17 @@ public final class JavaInstrumentationAgent {
 			throwIfActivationFailed();
 			Instrumentation currentInstrumentation = instrumentation;
 			Factory currentFactory = classInjectorFactory;
+			boolean installed = false;
 			try {
 				if (currentInstrumentation == null || currentFactory == null) {
 					throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
 							.localize("security.instrumentation.agent.not.attached"));
 				}
+				callWeaveRecord(bootWeaveRecord(), "open");
 				installAgentBuilder(currentInstrumentation, currentFactory, guardedPointcuts());
 				installThreadCallSiteBuilder(currentInstrumentation, currentFactory);
 				throwIfPermanentFailure();
-				activated = true;
+				installed = true;
 			} catch (SecurityException failure) {
 				activationFailure = failure;
 				throw failure;
@@ -226,7 +235,76 @@ public final class JavaInstrumentationAgent {
 				activationFailure = new SecurityException(JavaInstrumentationAdviceAbstractToolbox
 						.localize("security.instrumentation.agent.installation.error", "instrumentation"), failure);
 				throw activationFailure;
+			} finally {
+				sealBootWeaveRecord(installed && wasTransformed(Runtime.class));
 			}
+			activated = true;
+		}
+	}
+
+	/**
+	 * Seals the weave record the advice reads for good, see
+	 * {@link #sealWeaveRecord(Object, boolean)}.
+	 *
+	 * @param runtimeTransformed whether installing succeeded and transformed
+	 *                           {@code java.lang.Runtime}
+	 */
+	private static void sealBootWeaveRecord(boolean runtimeTransformed) {
+		sealWeaveRecord(bootWeaveRecord(), runtimeTransformed);
+	}
+
+	/**
+	 * Seals a weave record for good. If installing failed or did not transform
+	 * {@code java.lang.Runtime}, the record is opened once more first, which wipes
+	 * any mark, so the public {@code loadLibrary} checks keep checking.
+	 *
+	 * @param record             the record, or {@code null}
+	 * @param runtimeTransformed whether installing succeeded and transformed
+	 *                           {@code java.lang.Runtime}
+	 */
+	static void sealWeaveRecord(Object record, boolean runtimeTransformed) {
+		if (!runtimeTransformed) {
+			callWeaveRecord(record, "open");
+		}
+		callWeaveRecord(record, "seal");
+	}
+
+	/**
+	 * Returns the weave record held by the JVM's own loader, which the advice
+	 * reads. This class sees a second copy under the application loader, so the
+	 * JVM's copy is reached by reflection.
+	 *
+	 * @return the record, or {@code null} if it cannot be reached
+	 */
+	private static Object bootWeaveRecord() {
+		try {
+			Class<?> recordClass = Class.forName(JavaInstrumentationLibraryLoadWeaveRecord.class.getName(), true, null);
+			Field installation = recordClass.getDeclaredField("INSTALLATION");
+			installation.setAccessible(true);
+			return installation.get(null);
+		} catch (ReflectiveOperationException | LinkageError | RuntimeException failure) {
+			return null;
+		}
+	}
+
+	/**
+	 * Calls a method without arguments on a weave record by reflection, since its
+	 * methods are package-private. A failure is ignored: an unmarked or unsealed
+	 * record makes no public check defer.
+	 *
+	 * @param record     the record, or {@code null} to do nothing
+	 * @param methodName {@code open} or {@code seal}
+	 */
+	private static void callWeaveRecord(Object record, String methodName) {
+		if (record == null) {
+			return;
+		}
+		try {
+			Method method = record.getClass().getDeclaredMethod(methodName);
+			method.setAccessible(true);
+			method.invoke(record);
+		} catch (ReflectiveOperationException | LinkageError | RuntimeException failure) {
+			return;
 		}
 	}
 
@@ -346,17 +424,76 @@ public final class JavaInstrumentationAgent {
 	/**
 	 * Reports whether compiled settings or unreadable settings require JDK
 	 * transformers at startup.
+	 *
+	 * @return false only if the settings are readable and name no mode or AspectJ
 	 */
 	private static boolean isPolicyCompiledIn() {
 		try {
-			Field aopMode = Class.forName(JavaAOPTestCaseSettings.class.getName(), true, null)
-					.getDeclaredField("aopMode");
-			aopMode.setAccessible(true);
-			Object mode = aopMode.get(null);
+			Object mode = compiledSetting("aopMode");
 			return mode != null && !"ASPECTJ".equals(mode);
 		} catch (ReflectiveOperationException | RuntimeException | LinkageError unreadable) {
 			return true;
 		}
+	}
+
+	/**
+	 * Reads one field of the settings copy on the boot class loader, which holds
+	 * the values Precompile compiled in, if any. Failures reach the caller, so an
+	 * unreadable field is never mistaken for an empty one.
+	 *
+	 * @param name The field name.
+	 * @return The value, possibly null.
+	 * @throws ReflectiveOperationException If the class or the field cannot be
+	 *                                      reached.
+	 */
+	private static Object compiledSetting(String name) throws ReflectiveOperationException {
+		Field field = Class.forName(JavaAOPTestCaseSettings.class.getName(), true, null).getDeclaredField(name);
+		field.setAccessible(true);
+		return field.get(null);
+	}
+
+	/**
+	 * Registers the student package of a compiled-in policy, so its monitor, thread
+	 * start and archive calls are rewritten; in Precompile nothing else does. If
+	 * the mode is unset or AspectJ, it registers nothing. Unreadable settings, or a
+	 * compiled mode without a package name, are a damaged policy and fail start-up.
+	 *
+	 * @throws SecurityException If the mode cannot be read, or a mode is compiled
+	 *                           in but the package is missing, blank or unreadable.
+	 */
+	private static void registerCompiledRestrictedPackage() {
+		Object mode;
+		try {
+			mode = compiledSetting("aopMode");
+		} catch (ReflectiveOperationException | RuntimeException | LinkageError unreadable) {
+			throw registrationFailure(unreadable);
+		}
+		if (mode == null || "ASPECTJ".equals(mode)) {
+			return;
+		}
+		Object restrictedPackage;
+		try {
+			restrictedPackage = compiledSetting("restrictedPackage");
+		} catch (ReflectiveOperationException | RuntimeException | LinkageError unreadable) {
+			throw registrationFailure(unreadable);
+		}
+		if (!(restrictedPackage instanceof String packageName) || packageName.isBlank()) {
+			throw registrationFailure(null);
+		}
+		registerThreadMonitorRestrictedPackage(packageName);
+	}
+
+	/**
+	 * The start-up failure for compiled-in settings whose student package cannot be
+	 * registered.
+	 *
+	 * @param cause Why the mode or the package could not be read, or null if the
+	 *              package is missing, blank or not text.
+	 * @return The exception to throw.
+	 */
+	private static SecurityException registrationFailure(Throwable cause) {
+		return new SecurityException(JavaInstrumentationAdviceAbstractToolbox
+				.localize("security.instrumentation.agent.installation.error", "Object monitor call sites"), cause);
 	}
 
 	/**
@@ -398,6 +535,8 @@ public final class JavaInstrumentationAgent {
 						JavaInstrumentationBindingDefinitions::createCreatePathMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_EXECUTE_FILES,
 						JavaInstrumentationBindingDefinitions::createExecutePathMethodBinding),
+				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_LOAD_LIBRARIES_FOR_A_CALLER,
+						JavaInstrumentationBindingDefinitions::createLoadLibrary0MethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_DELETE_FILES,
 						JavaInstrumentationBindingDefinitions::createDeletePathMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_CREATE_THREADS,
@@ -553,6 +692,8 @@ public final class JavaInstrumentationAgent {
 
 			// Step 3: Load target value types (used by concrete toolboxes)
 			injectClassesSafely(classInjector, Map.ofEntries(
+					Map.entry(JavaInstrumentationLibraryLoadWeaveRecord.class.getName(),
+							ClassFileLocator.ForClassLoader.read(JavaInstrumentationLibraryLoadWeaveRecord.class)),
 					Map.entry(FileTarget.class.getName(), ClassFileLocator.ForClassLoader.read(FileTarget.class)),
 					Map.entry(NetworkTarget.class.getName(), ClassFileLocator.ForClassLoader.read(NetworkTarget.class)),
 					Map.entry(ThreadTarget.class.getName(), ClassFileLocator.ForClassLoader.read(ThreadTarget.class)),
