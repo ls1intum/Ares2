@@ -7,6 +7,7 @@ import java.io.UncheckedIOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.URISyntaxException;
+import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -50,9 +51,9 @@ import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicyReader;
  * {@code @BeforeEach}, {@code @AfterEach}, {@code @BeforeAll} and
  * {@code @AfterAll} code around it. The class phases are guarded only if the
  * class itself carries {@code @Policy}. A per-method test instance is built
- * under the policy of its test method. It refuses to run while JUnit parallel
- * execution is enabled. Each policy file is read once per run and kept, and the
- * policy files of the run are protected from writes by the tested code.
+ * under the policy of its test method. It refuses JUnit parallel execution.
+ * Each policy file is read once per run, and the run's policy files are
+ * protected from writes by the tested code.
  */
 @API(status = Status.INTERNAL)
 public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, TestInstantiationAwareExtension,
@@ -76,6 +77,12 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	 * included, so a policy file changed while tests run changes nothing.
 	 */
 	private static final Map<ReadingKey, PolicyReading> POLICY_READINGS = new ConcurrentHashMap<>();
+
+	/**
+	 * Every reading checked for write grants, per name it was used under, since
+	 * whether a grant reaches the policy depends on the folder of that name.
+	 */
+	private static final Map<NamedReadingKey, PolicyReading> CHECKED_READINGS = new ConcurrentHashMap<>();
 
 	/**
 	 * The real location of each policy name met in this run, so a test still finds
@@ -102,6 +109,15 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	 * @param withinPath   where the bytecode under test lies
 	 */
 	private record ReadingKey(@Nonnull Path realLocation, @Nonnull Path withinPath) {
+	}
+
+	/**
+	 * What one write-grant check is kept under.
+	 *
+	 * @param name    the policy file's name, made absolute
+	 * @param reading the reading checked
+	 */
+	private record NamedReadingKey(@Nonnull String name, @Nonnull ReadingKey reading) {
 	}
 
 	private enum LifecycleState {
@@ -276,23 +292,26 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	}
 
 	/**
-	 * Returns the policy read from a file in this run, reading and checking it on
-	 * first use. A reading that failed fails every later test that uses it with the
-	 * same exception.
+	 * Returns the policy read from a file in this run, reading it on first use and
+	 * checking its write grants once per name. A failure fails every later test
+	 * that uses the same name with the same exception.
 	 *
 	 * @param policyPath the policy file, as named
 	 * @param withinPath where the bytecode under test lies
 	 * @return the policy
-	 * @throws RuntimeException the exception the reading failed with
+	 * @throws RuntimeException the exception the reading or the check failed with
 	 */
 	@Nonnull
 	static SecurityPolicy keptReading(@Nonnull Path policyPath, @Nonnull Path withinPath) {
-		PolicyReading reading = POLICY_READINGS.computeIfAbsent(new ReadingKey(realLocation(policyPath), withinPath),
-				ignored -> read(policyPath));
-		if (reading.failure() != null) {
-			throw reading.failure();
+		ReadingKey key = new ReadingKey(realLocation(policyPath), withinPath);
+		PolicyReading parsed = POLICY_READINGS.computeIfAbsent(key, ignored -> read(policyPath));
+		PolicyReading checked = CHECKED_READINGS.computeIfAbsent(
+				new NamedReadingKey(policyPath.toAbsolutePath().toString(), key),
+				ignored -> checkWriteGrants(policyPath, parsed));
+		if (checked.failure() != null) {
+			throw checked.failure();
 		}
-		return reading.policy();
+		return checked.policy();
 	}
 
 	/**
@@ -314,8 +333,7 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	}
 
 	/**
-	 * Reads a policy file and refuses it when it lets the tested code write its own
-	 * file or folder, keeping a failure instead of throwing it.
+	 * Reads a policy file, keeping a failure instead of throwing it.
 	 *
 	 * @param policyPath the policy file, as named
 	 * @return the reading
@@ -323,11 +341,31 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	@Nonnull
 	private static PolicyReading read(@Nonnull Path policyPath) {
 		try {
-			SecurityPolicy policy = SecurityPolicyReader
-					.selectSecurityPolicyReader(policyPath, Path.of("").toAbsolutePath())
-					.readSecurityPolicyFrom(policyPath);
-			PolicyWriteGrantGuard.requireNoWriteGrantOnThePolicy(policyPath, policy);
-			return new PolicyReading(policy, null);
+			return new PolicyReading(
+					SecurityPolicyReader.selectSecurityPolicyReader(policyPath, Path.of("").toAbsolutePath())
+							.readSecurityPolicyFrom(policyPath),
+					null);
+		} catch (RuntimeException refused) {
+			return new PolicyReading(null, refused);
+		}
+	}
+
+	/**
+	 * Refuses a reading under a name when the policy lets the tested code write
+	 * that name's file or folder, keeping a failure instead of throwing it.
+	 *
+	 * @param policyPath the policy file, as named
+	 * @param parsed     the reading of the file
+	 * @return the reading, or the refusal
+	 */
+	@Nonnull
+	private static PolicyReading checkWriteGrants(@Nonnull Path policyPath, @Nonnull PolicyReading parsed) {
+		if (parsed.failure() != null) {
+			return parsed;
+		}
+		try {
+			PolicyWriteGrantGuard.requireNoWriteGrantOnThePolicy(policyPath, parsed.policy());
+			return parsed;
 		} catch (RuntimeException refused) {
 			return new PolicyReading(null, refused);
 		}
@@ -352,14 +390,33 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	}
 
 	/**
-	 * Protects the policy file a test uses, also when the scan did not find it, for
-	 * example because it was written after the scan.
+	 * Protects the policy file a test uses, also when the scan did not find it, and
+	 * the file its name leads to now, which differs once a link was pointed
+	 * elsewhere after the reading.
 	 *
 	 * @param policyPath the policy file as named, or {@code null} for none
 	 */
-	private static void protectSelectedPolicy(@Nullable Path policyPath) {
+	static void protectSelectedPolicy(@Nullable Path policyPath) {
 		if (policyPath != null) {
-			JavaAOPTestCase.protectPolicyFiles(Set.of(realLocation(policyPath).toString()));
+			Set<String> places = new TreeSet<>();
+			places.add(realLocation(policyPath).toString());
+			currentLocation(policyPath).ifPresent(places::add);
+			JavaAOPTestCase.protectPolicyFiles(places);
+		}
+	}
+
+	/**
+	 * Returns where a name leads now, links followed.
+	 *
+	 * @param policyPath the policy file, as named
+	 * @return its real location; empty when it leads nowhere now
+	 */
+	@Nonnull
+	private static Optional<String> currentLocation(@Nonnull Path policyPath) {
+		try {
+			return Optional.of(policyPath.toRealPath().toString());
+		} catch (IOException missing) {
+			return Optional.empty();
 		}
 	}
 
@@ -367,34 +424,38 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	 * Returns the folder a test class was compiled to, when it is a folder.
 	 *
 	 * @param testClass the test class
-	 * @return the folder; empty for a class from a JAR or of unknown origin
+	 * @return the folder; empty for a class from a file such as a JAR, or with no
+	 *         location at all
+	 * @throws SecurityException if the class has a location Ares cannot place,
+	 *                           since its folder could not be scanned
 	 */
 	@Nonnull
 	static Optional<Path> testOutputFolderOf(@Nonnull Class<?> testClass) {
+		CodeSource source = testClass.getProtectionDomain().getCodeSource();
+		if (source == null || source.getLocation() == null) {
+			return Optional.empty();
+		}
 		try {
-			CodeSource source = testClass.getProtectionDomain().getCodeSource();
-			if (source == null || source.getLocation() == null) {
+			Path place = Path.of(source.getLocation().toURI());
+			if (Files.isRegularFile(place)) {
 				return Optional.empty();
 			}
-			Path folder = Path.of(source.getLocation().toURI());
-			return Files.isDirectory(folder) ? Optional.of(folder.toRealPath()) : Optional.empty();
-		} catch (URISyntaxException | IllegalArgumentException | IOException | SecurityException unknown) {
-			return Optional.empty();
+			return Optional.of(place.toRealPath());
+		} catch (URISyntaxException | IllegalArgumentException | FileSystemNotFoundException | IOException
+				| SecurityException unknown) {
+			throw scanFailed(source.getLocation(), unknown);
 		}
 	}
 
 	/**
-	 * Reads every policy file the compiled classes of a folder name, class level,
-	 * method level, inherited and through other annotations, deactivated ones
-	 * included, and lists their real locations. The class files are only read: no
-	 * class is loaded, since instrumentation rewrites a student class only when it
-	 * is first loaded after its policy is installed.
+	 * Reads every policy file the compiled classes of a folder name, on classes,
+	 * methods, supertypes and other annotations, and lists their real locations.
+	 * Class files are read, never loaded: instrumentation rewrites a student class
+	 * only when it is first loaded after its policy is installed.
 	 *
-	 * @param testOutputFolder the folder of compiled test classes
-	 * @param loader           the loader whose class files complete the hierarchy
 	 * @return the real locations, without repeats
-	 * @throws SecurityException if the folder cannot be read, since a partial list
-	 *                           would leave policy files unprotected
+	 * @throws SecurityException if a class file cannot be read, since a partial
+	 *                           list would leave policy files unprotected
 	 */
 	@Nonnull
 	static Set<String> readAndListPolicyFiles(@Nonnull Path testOutputFolder, @Nonnull ClassLoader loader) {
@@ -404,7 +465,7 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 				ClassFileLocator.ForClassLoader.of(loader))) {
 			TypePool pool = TypePool.Default.of(locator);
 			for (String name : compiledClassNames(testOutputFolder)) {
-				for (Policy policy : policiesOf(pool, name)) {
+				for (Policy policy : policiesOf(testOutputFolder, pool, name)) {
 					readAndLocate(policy).ifPresent(realLocations::add);
 				}
 			}
@@ -482,7 +543,7 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	 * @return the refusal
 	 */
 	@Nonnull
-	private static SecurityException scanFailed(@Nonnull Path folder, @Nonnull Exception cause) {
+	private static SecurityException scanFailed(@Nonnull Object folder, @Nonnull Exception cause) {
 		return new SecurityException(localize("security.policy.scan.failed", folder), cause);
 	}
 
@@ -504,20 +565,20 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	 * Returns every {@code @Policy} a compiled class, its supertypes or their
 	 * methods carry, read from the class files alone.
 	 *
-	 * @param pool the class files
-	 * @param name the binary class name
-	 * @return the annotations; empty when the class cannot be read
+	 * @param folder the folder being scanned, for the refusal
+	 * @param pool   the class files
+	 * @param name   the binary class name
+	 * @return the annotations
+	 * @throws SecurityException if the class or one of its supertypes cannot be
+	 *                           read
 	 */
 	@Nonnull
-	private static Collection<Policy> policiesOf(@Nonnull TypePool pool, @Nonnull String name) {
+	private static Collection<Policy> policiesOf(@Nonnull Path folder, @Nonnull TypePool pool, @Nonnull String name) {
 		List<Policy> policies = new ArrayList<>();
 		try {
-			TypePool.Resolution resolution = pool.describe(name);
-			if (resolution.isResolved()) {
-				collectPolicies(resolution.resolve(), new HashSet<>(), policies);
-			}
+			collectPolicies(pool.describe(name).resolve(), new HashSet<>(), policies);
 		} catch (RuntimeException unreadable) {
-			return List.copyOf(policies);
+			throw scanFailed(folder, unreadable);
 		}
 		return policies;
 	}

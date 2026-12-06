@@ -6,8 +6,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.IOException;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
+import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.CodeSource;
+import java.security.ProtectionDomain;
+import java.security.cert.Certificate;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -16,7 +20,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import net.bytebuddy.ByteBuddy;
+import net.bytebuddy.dynamic.DynamicType;
+
 import de.tum.cit.ase.ares.api.Policy;
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.testutilities.PolicyFiles;
 
 /**
@@ -240,6 +248,101 @@ class JupiterSecurityExtensionPolicyScanTest {
 		assertThatThrownBy(() -> JupiterSecurityExtension.keptReading(Path.of(BROKEN_POLICY), Path.of("")))
 				.isInstanceOf(RuntimeException.class);
 		assertThat(JupiterSecurityExtension.keptReading(Path.of(CLASS_POLICY), Path.of(""))).isNotNull();
+	}
+
+	/**
+	 * A class file that cannot be read fails the scan instead of leaving the
+	 * policies it names out of the list.
+	 *
+	 * @throws IOException if a fixture cannot be written
+	 */
+	@Test
+	void anUnreadableClassFileFailsTheScan() throws IOException {
+		copy(ClassLevel.class);
+		Files.write(output.resolve("Corrupt.class"), new byte[] { 1, 2, 3 });
+
+		assertThatThrownBy(() -> JupiterSecurityExtension.readAndListPolicyFiles(output, loader()))
+				.isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("security.policy.scan.failed", output));
+	}
+
+	/**
+	 * A class whose supertype cannot be found fails the scan, since the supertype
+	 * could name a policy.
+	 *
+	 * @throws IOException if a fixture cannot be written
+	 */
+	@Test
+	void aMissingSupertypeFailsTheScan() throws IOException {
+		DynamicType.Unloaded<?> base = new ByteBuddy().subclass(Object.class).name("example.scan.MissingBase").make();
+		byte[] orphan = new ByteBuddy().subclass(base.getTypeDescription()).name("example.scan.Orphan").make()
+				.getBytes();
+		Path target = output.resolve("example/scan/Orphan.class");
+		Files.createDirectories(target.getParent());
+		Files.write(target, orphan);
+
+		assertThatThrownBy(() -> JupiterSecurityExtension.readAndListPolicyFiles(output, loader()))
+				.isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("security.policy.scan.failed", output));
+	}
+
+	/**
+	 * A test class whose location does not exist cannot be scanned, so it is
+	 * refused instead of treated as coming from a JAR.
+	 *
+	 * @throws Exception if the class cannot be defined
+	 */
+	@Test
+	void aTestClassFromAMissingLocationIsRefused() throws Exception {
+		Class<?> located = classAt(output.resolve("missing").toUri().toURL());
+
+		assertThatThrownBy(() -> JupiterSecurityExtension.testOutputFolderOf(located))
+				.isInstanceOf(SecurityException.class);
+	}
+
+	/**
+	 * A test class from a file such as a JAR has no output folder to scan.
+	 *
+	 * @throws Exception if the class cannot be defined
+	 */
+	@Test
+	void aTestClassFromAFileHasNoFolder() throws Exception {
+		Path jar = Files.write(output.resolve("tests.jar"), new byte[0]);
+
+		assertThat(JupiterSecurityExtension.testOutputFolderOf(classAt(jar.toUri().toURL()))).isEmpty();
+	}
+
+	/**
+	 * Defines a fresh class as loaded from the given location.
+	 *
+	 * @param location where the class claims to come from
+	 * @return the class
+	 */
+	private static Class<?> classAt(URL location) {
+		byte[] bytes = new ByteBuddy().subclass(Object.class).name("example.scan.Located").make().getBytes();
+		return new DefiningLoader().define("example.scan.Located", bytes,
+				new ProtectionDomain(new CodeSource(location, (Certificate[]) null), null));
+	}
+
+	/** A loader that defines one class with a chosen origin. */
+	private static final class DefiningLoader extends ClassLoader {
+
+		/** Makes the loader. */
+		private DefiningLoader() {
+			super(JupiterSecurityExtensionPolicyScanTest.class.getClassLoader());
+		}
+
+		/**
+		 * Defines a class.
+		 *
+		 * @param name   the binary name
+		 * @param bytes  the class file
+		 * @param domain where the class claims to come from
+		 * @return the class
+		 */
+		private Class<?> define(String name, byte[] bytes, ProtectionDomain domain) {
+			return defineClass(name, bytes, 0, bytes.length, domain);
+		}
 	}
 
 	/**

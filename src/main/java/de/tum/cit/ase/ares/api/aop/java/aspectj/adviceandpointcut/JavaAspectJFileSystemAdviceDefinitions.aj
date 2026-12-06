@@ -15,6 +15,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
@@ -1132,10 +1133,6 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * naming no action use the pointcut's action; a create pointcut then checks
 	 * nothing.
 	 *
-	 * @param defaultAction     the pointcut's action
-	 * @param declaringTypeName called class
-	 * @param methodName        called method
-	 * @param parameters        call arguments
 	 * @return action and allow-missing-path pairs
 	 */
 	private static List<Map.Entry<String, Boolean>> deriveActionChecks(@Nonnull String defaultAction,
@@ -1360,9 +1357,6 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * collection. Another collection is never iterated, so the tested code's own
 	 * collection cannot run inside the check.
 	 *
-	 * @param candidate       one argument, or an element of one
-	 * @param target          the options found so far
-	 * @param readCollections whether the method takes an option set
 	 * @return {@code false} if a collection could not be read without running it
 	 */
 	private static boolean collectStandardOpenOptions(@Nullable Object candidate,
@@ -1664,23 +1658,12 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Refuses a write to a policy file of the test run, whatever the grants say,
-	 * so a {@code *} grant cannot let the tested code change its own rules. Runs
-	 * before the grant check. The refusal text is built only on a refusal: building
-	 * it looks up messages, which loads classes, and a class load inside this
-	 * check can re-enter it.
+	 * Refuses a write to a policy file of the test run whatever the grants say, so
+	 * a {@code *} grant cannot let the tested code change its own rules. Runs
+	 * before the grant check. The refusal text is built only on a refusal: looking
+	 * up messages loads classes, and a class load here can re-enter this check.
 	 *
-	 * @param action the file-system action
-	 * @param declaringTypeName the method's class
-	 * @param methodName the called method
-	 * @param parameters the call arguments
-	 * @param instance the receiver, or {@code null}
-	 * @param actionsToValidate what the call does, as the grant check reads it
-	 * @param systemMethodToCheck the method named in the refusal
-	 * @param fullMethodSignature the called method's signature, for the refusal
-	 * @param studentCalledMethod the student method, for the refusal
-	 * @param thisJoinPoint the join point, for the refusal
-	 * @throws SecurityException if the call writes a protected policy file
+	 * @throws SecurityException if the call may write a protected policy file
 	 */
 	private static void checkPolicyFileProtection(@Nonnull String action, @Nonnull String declaringTypeName,
 			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance,
@@ -1696,7 +1679,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		for (Object candidate : writeTargets(action, declaringTypeName, methodName, parameters, instance,
 				actionsToValidate)) {
 			@Nullable
-			String hit = protectedFileReachedBy(candidate, protectedFiles, moves);
+			String hit = instance instanceof SecureDirectoryStream<?> && candidate instanceof Path name
+					&& !name.isAbsolute() ? protectedFileNamed(name, protectedFiles)
+							: protectedFileReachedBy(candidate, protectedFiles, moves);
 			if (hit != null) {
 				throw new SecurityException(localize("security.advice.policy.file.protected", systemMethodToCheck,
 						localizeAction(action), hit, describeDeniedCall(thisJoinPoint, fullMethodSignature)
@@ -1710,12 +1695,6 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * argument and the receiver. Content is skipped: text given to {@code Files}
 	 * and arguments the method's rule ignores, such as {@code writeUTF} text.
 	 *
-	 * @param action            the action
-	 * @param declaringTypeName the class
-	 * @param methodName        the method
-	 * @param parameters        the arguments
-	 * @param instance          the receiver
-	 * @param actionsToValidate the derived actions
 	 * @return the values to compare
 	 */
 	@Nonnull
@@ -1742,6 +1721,43 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		targets.add(instance);
 		return targets;
+	}
+
+	/**
+	 * Returns the protected file a name given to a directory stream may delete.
+	 * The name is read inside the stream's folder, which Ares cannot see, so any
+	 * protected file with the same last name counts as reached.
+	 *
+	 * @param name           a relative name
+	 * @param protectedFiles the real locations of the protected files
+	 * @return the protected file reached, or {@code null}
+	 * @throws SecurityException if the name has no last name to compare
+	 */
+	@Nullable
+	private static String protectedFileNamed(@Nonnull Path name, @Nonnull String[] protectedFiles) {
+		@Nullable
+		Path last = name.normalize().getFileName();
+		if (last == null || last.toString().isEmpty() || "..".equals(last.toString())) {
+			throw unresolvableWriteTarget(null);
+		}
+		for (String protectedFile : protectedFiles) {
+			if (last.toString().equals(String.valueOf(Path.of(protectedFile).getFileName()))) {
+				return protectedFile;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The refusal for a write whose target Ares cannot place, so that the policy
+	 * files stay protected when a path cannot be read.
+	 *
+	 * @param cause why the target cannot be placed, or {@code null}
+	 * @return the refusal
+	 */
+	@Nonnull
+	private static SecurityException unresolvableWriteTarget(@Nullable Exception cause) {
+		return new SecurityException(localize("security.advice.file.system.unknown.action", "unresolvable path"), cause);
 	}
 
 	/**
@@ -1807,9 +1823,6 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * {@code ..} is applied, or {@code null}. For a move, a folder holding a
 	 * protected file counts as reaching it.
 	 *
-	 * @param value          a path, file, URI or text
-	 * @param protectedFiles the real locations of the protected files
-	 * @param moves          whether the call moves or renames
 	 * @return the protected file reached, or {@code null}
 	 * @throws SecurityException if Ares cannot tell where the value leads
 	 */
@@ -1817,7 +1830,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static String protectedFileReachedBy(@Nullable Object value, @Nonnull String[] protectedFiles,
 			boolean moves) {
 		@Nullable
-		Path path = value instanceof String text && text.isEmpty() ? null : asWrittenAbsolute(value);
+		Path path = asWrittenAbsolute(value);
 		if (path == null) {
 			return null;
 		}
@@ -1833,10 +1846,12 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 	/**
 	 * Returns a value as an absolute path with its {@code ..} parts kept, so links
-	 * are followed before them as the file system does.
+	 * are followed before them as the file system does. Streams and channels give
+	 * {@code null}: their file was checked when they were opened.
 	 *
-	 * @param value a path, file, URI or text
-	 * @return the path; {@code null} when the value names no local file
+	 * @param value a path, file, URI, URL, text, stream or channel
+	 * @return the path; {@code null} for a value naming no local file
+	 * @throws SecurityException if a path, file, URI or text cannot be read
 	 */
 	@Nullable
 	private static Path asWrittenAbsolute(@Nullable Object value) {
@@ -1849,10 +1864,14 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				return Path.of(file.getPath()).toAbsolutePath();
 			} else if (value instanceof String text) {
 				return Path.of(text).toAbsolutePath();
+			} else if (value instanceof URI uri) {
+				return "file".equalsIgnoreCase(uri.getScheme()) ? Path.of(uri).toAbsolutePath() : null;
+			} else if (value instanceof URL url) {
+				return "file".equalsIgnoreCase(url.getProtocol()) ? Path.of(url.toURI()).toAbsolutePath() : null;
 			}
-			return variableToPath(value, true);
-		} catch (InvalidPathException notAPath) {
 			return null;
+		} catch (IllegalArgumentException | URISyntaxException unreadable) {
+			throw unresolvableWriteTarget(unreadable);
 		}
 	}
 

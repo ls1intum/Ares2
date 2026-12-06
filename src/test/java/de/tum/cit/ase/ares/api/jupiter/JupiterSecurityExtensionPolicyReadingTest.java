@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
 import de.tum.cit.ase.ares.testutilities.PolicyFiles;
@@ -96,6 +97,57 @@ class JupiterSecurityExtensionPolicyReadingTest {
 	}
 
 	/**
+	 * A name in a folder the policy grants writes on is refused, even after the
+	 * same file was read under a name the grant does not reach.
+	 */
+	@Test
+	void aNameInAGrantedFolderIsRefusedAfterAnAcceptedName() {
+		Path policy = PolicyFiles.writeWithFileGrant(folder.resolve("real/Policy.yaml"), "de.example.aliased",
+				folder.resolve("aliases").toString());
+		Path alias = link(folder.resolve("aliases/Policy.yaml"), policy);
+
+		assertThat(JupiterSecurityExtension.keptReading(policy, Path.of(""))).isNotNull();
+		assertThat(catchThrowable(() -> JupiterSecurityExtension.keptReading(alias, Path.of(""))))
+				.isInstanceOf(SecurityException.class);
+	}
+
+	/**
+	 * A name the grant does not reach is accepted, even after the same file was
+	 * refused under a name in the granted folder.
+	 */
+	@Test
+	void anAcceptedNameIsReadAfterARefusedName() {
+		Path policy = PolicyFiles.writeWithFileGrant(folder.resolve("real/Policy.yaml"), "de.example.aliased",
+				folder.resolve("aliases").toString());
+		Path alias = link(folder.resolve("aliases/Policy.yaml"), policy);
+
+		assertThat(catchThrowable(() -> JupiterSecurityExtension.keptReading(alias, Path.of(""))))
+				.isInstanceOf(SecurityException.class);
+		assertThat(JupiterSecurityExtension.keptReading(policy, Path.of(""))).isNotNull();
+	}
+
+	/**
+	 * A link pointed at another file after its reading protects that file too, so a
+	 * write through the link cannot reach it.
+	 *
+	 * @throws IOException if the link cannot be pointed elsewhere
+	 */
+	@Test
+	void aRetargetedLinkProtectsItsNewTarget() throws IOException {
+		Path first = PolicyFiles.write(folder.resolve("First.yaml"), "de.example.first");
+		Path second = PolicyFiles.write(folder.resolve("Second.yaml"), "de.example.second");
+		Path name = link(folder.resolve("Selected.yaml"), first);
+		JupiterSecurityExtension.protectSelectedPolicy(name);
+		Files.delete(name);
+		link(name, second);
+
+		JupiterSecurityExtension.protectSelectedPolicy(name);
+
+		assertThat(JavaAOPTestCase.protectedPolicyFiles()).contains(first.toRealPath().toString(),
+				second.toRealPath().toString());
+	}
+
+	/**
 	 * Makes a symbolic link, or skips the test where the file system cannot.
 	 *
 	 * @param link   the link
@@ -104,6 +156,7 @@ class JupiterSecurityExtensionPolicyReadingTest {
 	 */
 	private static Path link(Path link, Path target) {
 		try {
+			Files.createDirectories(link.toAbsolutePath().getParent());
 			return Files.createSymbolicLink(link, target);
 		} catch (UnsupportedOperationException | IOException noLinks) {
 			Assumptions.abort("This file system cannot make symbolic links: " + noLinks);

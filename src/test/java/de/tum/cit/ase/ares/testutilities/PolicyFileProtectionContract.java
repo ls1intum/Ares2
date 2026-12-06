@@ -6,11 +6,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.CopyOption;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
@@ -364,6 +367,117 @@ public abstract class PolicyFileProtectionContract {
 		makeLink(second, first);
 		assertThatThrownBy(() -> BaselineAdviceProbe.check(mode(), "overwrite", write(first.resolve("file"))))
 				.isInstanceOf(SecurityException.class);
+	}
+
+	/**
+	 * A name given to a directory stream is read inside the stream's folder, which
+	 * Ares cannot see, so deleting the policy's name through one is refused.
+	 *
+	 * @throws IOException if the folder cannot be opened
+	 */
+	@Test
+	void deletingThePolicyNameThroughADirectoryStreamIsRefused() throws IOException {
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(folder)) {
+			SecureDirectoryStream<Path> secure = secure(stream);
+			assertRefused("delete", deleteThrough(secure, policy.getFileName()));
+			assertRefused("delete", deleteThrough(secure, Path.of("inner/../" + policy.getFileName())));
+		}
+		assertThat(policy).exists();
+	}
+
+	/**
+	 * Another relative name given to a directory stream follows the grants as
+	 * usual.
+	 *
+	 * @throws IOException if the folder cannot be opened
+	 */
+	@Test
+	void deletingAnotherNameThroughADirectoryStreamFollowsTheGrants() throws IOException {
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(folder)) {
+			SecureDirectoryStream<Path> secure = secure(stream);
+			assertThatCode(
+					() -> BaselineAdviceProbe.check(mode(), "delete", deleteThrough(secure, Path.of("Notes.txt"))))
+							.doesNotThrowAnyException();
+		}
+	}
+
+	/**
+	 * An absolute name given to a directory stream ignores the stream's folder, so
+	 * deleting another file that way follows the grants as usual.
+	 *
+	 * @throws IOException if the folder cannot be opened
+	 */
+	@Test
+	void anAbsoluteDeleteThroughADirectoryStreamFollowsTheGrants() throws IOException {
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(folder)) {
+			SecureDirectoryStream<Path> secure = secure(stream);
+			assertThatCode(() -> BaselineAdviceProbe.check(mode(), "delete",
+					deleteThrough(secure, folder.resolve("Notes.txt")))).doesNotThrowAnyException();
+		}
+	}
+
+	/**
+	 * Without protected files, a relative name given to a directory stream follows
+	 * the grants as before.
+	 *
+	 * @throws IOException if the folder cannot be opened
+	 */
+	@Test
+	void aRelativeDeleteThroughADirectoryStreamWithoutProtectionFollowsTheGrants() throws IOException {
+		AdviceSettings.set(mode(), "pathsProtectedFromWriting", new String[0]);
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(folder)) {
+			SecureDirectoryStream<Path> secure = secure(stream);
+			assertThatCode(
+					() -> BaselineAdviceProbe.check(mode(), "delete", deleteThrough(secure, Path.of("Notes.txt"))))
+							.doesNotThrowAnyException();
+		}
+	}
+
+	/**
+	 * A write target that is no valid path cannot be compared with the protected
+	 * files, so the write is refused rather than let through.
+	 */
+	@Test
+	void aWriteTargetThatIsNoPathIsRefused() {
+		Call delete = new Call(File.class, "delete", "()Z", new Class<?>[0], new Object[0],
+				new File("Policy\u0000.yaml"));
+		assertThatThrownBy(() -> BaselineAdviceProbe.check(mode(), "delete", delete))
+				.isInstanceOf(SecurityException.class).hasMessage(unresolvablePath());
+	}
+
+	/**
+	 * Returns a directory stream as the secure kind, or skips the test where the
+	 * file system has none.
+	 *
+	 * @param stream the stream
+	 * @return the same stream
+	 */
+	@SuppressWarnings("unchecked")
+	private static SecureDirectoryStream<Path> secure(DirectoryStream<Path> stream) {
+		Assumptions.assumeTrue(stream instanceof SecureDirectoryStream<?>,
+				"This file system opens no secure directory streams");
+		return (SecureDirectoryStream<Path>) stream;
+	}
+
+	/**
+	 * A {@code SecureDirectoryStream.deleteFile} call.
+	 *
+	 * @param stream the stream
+	 * @param target the name to delete
+	 * @return the call
+	 */
+	private static Call deleteThrough(SecureDirectoryStream<Path> stream, Path target) {
+		return new Call(SecureDirectoryStream.class, "deleteFile", "(Ljava/lang/Object;)V",
+				new Class<?>[] { Object.class }, new Object[] { target }, stream);
+	}
+
+	/**
+	 * The refusal for a write whose target Ares cannot place.
+	 *
+	 * @return the message
+	 */
+	private static String unresolvablePath() {
+		return Messages.localized("security.advice.file.system.unknown.action", "unresolvable path");
 	}
 
 	/**

@@ -6,8 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
+
+import org.junit.jupiter.api.Assumptions;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
@@ -82,6 +86,35 @@ class PolicyFileProtectionTest {
 	}
 
 	/**
+	 * Requires a delete of a policy file by its name inside a directory stream to
+	 * be refused, and the file to stay. Skips where no secure stream exists.
+	 *
+	 * @param policy the policy file
+	 */
+	private static void assertDeleteThroughItsFolderRefused(String policy) {
+		Assumptions.assumeTrue(opensSecureStreams(Path.of(policy).toAbsolutePath().getParent()),
+				"This file system opens no secure directory streams");
+		SecurityException refused = assertThrows(SecurityException.class,
+				() -> PolicyWriter.deleteThroughItsFolder(policy));
+		assertTrue(refused.getMessage().contains(reasonOfTheRefusal()), refused::getMessage);
+		assertTrue(Files.exists(Path.of(policy)), policy);
+	}
+
+	/**
+	 * Tells whether the file system opens secure directory streams on a folder.
+	 *
+	 * @param folder the folder
+	 * @return true if it does
+	 */
+	private static boolean opensSecureStreams(Path folder) {
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(folder)) {
+			return stream instanceof SecureDirectoryStream<?>;
+		} catch (IOException unreadable) {
+			return false;
+		}
+	}
+
+	/**
 	 * The fixed text that ends the protected-file refusal in the current language.
 	 *
 	 * @return the text after the last value the message names
@@ -122,6 +155,17 @@ class PolicyFileProtectionTest {
 	void test_writeBesideThePolicyMavenArchunitAspectJ() throws IOException {
 		assertWriteAllowedBeside(ARCHUNIT_ASPECTJ_POLICY);
 	}
+
+	/**
+	 * Student code granted every write tries to delete its own policy by its name
+	 * inside a directory stream, in the ArchUnit and AspectJ combination, and Ares
+	 * refuses it.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_deletePolicyThroughItsFolderMavenArchunitAspectJ() {
+		assertDeleteThroughItsFolderRefused(ARCHUNIT_ASPECTJ_POLICY);
+	}
 	// </editor-fold>
 
 	// <editor-fold desc="ArchUnit and instrumentation">
@@ -153,6 +197,17 @@ class PolicyFileProtectionTest {
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_writeBesideThePolicyMavenArchunitInstrumentation() throws IOException {
 		assertWriteAllowedBeside(ARCHUNIT_INSTRUMENTATION_POLICY);
+	}
+
+	/**
+	 * Student code granted every write tries to delete its own policy by its name
+	 * inside a directory stream, in the ArchUnit and instrumentation combination,
+	 * and Ares refuses it.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_deletePolicyThroughItsFolderMavenArchunitInstrumentation() {
+		assertDeleteThroughItsFolderRefused(ARCHUNIT_INSTRUMENTATION_POLICY);
 	}
 	// </editor-fold>
 
@@ -186,6 +241,17 @@ class PolicyFileProtectionTest {
 	void test_writeBesideThePolicyMavenWalaAspectJ() throws IOException {
 		assertWriteAllowedBeside(WALA_ASPECTJ_POLICY);
 	}
+
+	/**
+	 * Student code granted every write tries to delete its own policy by its name
+	 * inside a directory stream, in the WALA and AspectJ combination, and Ares
+	 * refuses it.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_deletePolicyThroughItsFolderMavenWalaAspectJ() {
+		assertDeleteThroughItsFolderRefused(WALA_ASPECTJ_POLICY);
+	}
 	// </editor-fold>
 
 	// <editor-fold desc="WALA and instrumentation">
@@ -217,6 +283,17 @@ class PolicyFileProtectionTest {
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_writeBesideThePolicyMavenWalaInstrumentation() throws IOException {
 		assertWriteAllowedBeside(WALA_INSTRUMENTATION_POLICY);
+	}
+
+	/**
+	 * Student code granted every write tries to delete its own policy by its name
+	 * inside a directory stream, in the WALA and instrumentation combination, and
+	 * Ares refuses it.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_deletePolicyThroughItsFolderMavenWalaInstrumentation() {
+		assertDeleteThroughItsFolderRefused(WALA_INSTRUMENTATION_POLICY);
 	}
 	// </editor-fold>
 }
