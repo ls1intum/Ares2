@@ -1172,6 +1172,23 @@ class GeneratedHookFilesTest {
 		}
 
 		/**
+		 * Only the copied class's own suffix is cut from its name, so an exercise
+		 * package that itself contains that sequence still names the copied violation
+		 * classes, in the failure-feedback and the timeout hook.
+		 */
+		@Test
+		void theCopiedPackageKeepsAnEarlierCopyOfTheSuffix() {
+			String exercisePackage = "org.ares.api.localization.Messages.exercise";
+			String messages = exercisePackage + ".ares.api.localization.Messages";
+			for (String source : new String[] { FailureReportingSources.jupiterHook(messages),
+					StrictTimeoutSources.jupiterHook(messages, true) }) {
+				assertThat(source).contains("\"" + exercisePackage
+						+ ".ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceThreadSystemToolbox\"")
+						.doesNotContain("\"org.ares.api.aop.").doesNotContain("@PACKAGE@");
+			}
+		}
+
+		/**
 		 * Writes one file below the project folder, creating its folders.
 		 *
 		 * @param file the file's path.
@@ -1941,6 +1958,69 @@ class GeneratedHookFilesTest {
 		}
 
 		/**
+		 * A static import of a field named like an annotation binds no type, so the
+		 * wildcard import still makes {@code @Test} JUnit's, while a static import of
+		 * an annotation of the test sources binds the name and the method is no test.
+		 *
+		 * @throws IOException if the sources cannot be written
+		 */
+		@Test
+		void aStaticImportBindsAnAnnotationNameOnlyWhenItNamesAType() throws IOException {
+			Path flags = Files.createDirectories(testFolder.resolve("com/example/flags"));
+			Files.writeString(flags.resolve("Flags.java"), """
+					package com.example.flags;
+
+					public final class Flags {
+						public static final int Test = 1;
+
+						public @interface Fake {
+						}
+					}
+					""");
+			Files.writeString(flags.resolve("FlagTest.java"), """
+					package com.example.flags;
+
+					import static com.example.flags.Flags.Test;
+
+					import org.junit.jupiter.api.*;
+
+					class FlagTest {
+						@Test
+						void real() {
+						}
+					}
+					""");
+			Files.writeString(flags.resolve("Holder.java"), """
+					package com.example.flags;
+
+					public final class Holder {
+						public @interface Test {
+						}
+					}
+					""");
+			Files.writeString(flags.resolve("HeldTest.java"), """
+					package com.example.flags;
+
+					import static com.example.flags.Holder.Test;
+
+					import org.junit.jupiter.api.*;
+
+					class HeldTest {
+						@Test
+						void fake() {
+						}
+					}
+					""");
+
+			assertThat(writer(null).write(configured("com.example.flags.FlagTest#real"), PACKAGE, testFolder)
+					.jupiterHooks()).isNotEmpty();
+			assertThatThrownBy(
+					() -> writer(null).write(configured("com.example.flags.HeldTest#fake"), PACKAGE, testFolder))
+							.isInstanceOf(SecurityException.class)
+							.hasMessageContaining("com.example.flags.HeldTest#fake");
+		}
+
+		/**
 		 * A supertype imported singly from outside the test sources is not mistaken for
 		 * a class of the same name in the test class's own package, so a test inherited
 		 * only from that class is refused while the class's own is kept.
@@ -2135,6 +2215,28 @@ class GeneratedHookFilesTest {
 			assertThatThrownBy(() -> lazy.requireMatches(configured("com.example.Missing"), testFolder))
 					.isInstanceOf(SecurityException.class);
 			assertThat(reads).hasValue(1);
+		}
+
+		/**
+		 * Maven compiles the test sources for the test release when one is set, so it
+		 * decides over the main release, and a test release below 16 is refused even
+		 * when the main release is newer.
+		 *
+		 * @throws IOException if a build file cannot be written
+		 */
+		@Test
+		void theTestReleaseDecidesTheLanguageLevel() throws IOException {
+			Files.writeString(projectRoot.resolve("pom.xml"),
+					"<project><properties><maven.compiler.release>11</maven.compiler.release>"
+							+ "<maven.compiler.testRelease>17</maven.compiler.testRelease></properties></project>");
+			assertThat(ExerciseLanguageLevel.of(projectRoot)).isEqualTo(LanguageLevel.JAVA_17);
+			Files.writeString(projectRoot.resolve("pom.xml"),
+					"<project><build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><configuration>"
+							+ "<release>21</release><testRelease>11</testRelease></configuration></plugin></plugins>"
+							+ "</build></project>");
+			assertThat(ExerciseLanguageLevel.of(projectRoot)).isEqualTo(LanguageLevel.JAVA_11);
+			assertThatThrownBy(() -> HiddenTestsWriter.requireSupported(ExerciseLanguageLevel.of(projectRoot)))
+					.isInstanceOf(SecurityException.class);
 		}
 
 		/**

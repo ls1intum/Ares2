@@ -1468,7 +1468,8 @@ final class StrictTimeoutSources {
 				.replace(SETTINGS, TestBehaviorConfiguration.GENERATED_CLASS_NAME)
 				.replace(GRACE, TestBehaviorConfiguration.STRICT_TIMEOUT_GRACE_FIELD_NAME)
 				.replace(TIMEOUT, TestBehaviorConfiguration.STRICT_TIMEOUT_TIMEOUT_FIELD_NAME)
-				.replace(PACKAGE, messagesClass.substring(0, messagesClass.indexOf(".ares.api.localization.Messages")))
+				.replace(PACKAGE,
+						messagesClass.substring(0, messagesClass.lastIndexOf(".ares.api.localization.Messages")))
 				.replace("\n", System.lineSeparator());
 	}
 }

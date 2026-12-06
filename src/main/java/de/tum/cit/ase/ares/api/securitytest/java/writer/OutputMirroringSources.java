@@ -276,6 +276,9 @@ final class OutputMirroringSources {
 					/** The first output found invalid in this test, or null. */
 					private String invalidOutput;
 
+					/** The characters of one decoding step, reused by every check. */
+					private final CharBuffer decoded = CharBuffer.allocate(DECODED_CHUNK);
+
 					/**
 					 * Creates the stream.
 					 *
@@ -336,20 +339,24 @@ final class OutputMirroringSources {
 					/**
 					 * Decodes the bytes since the last flush in bounded chunks, without copying
 					 * them, keeping only the bytes of a character still unfinished at the end.
+					 * Nothing pending means nothing to decode.
 					 * The first output found invalid is kept until the test ends.
 					 *
 					 * @return the output found invalid now, or null when it is valid
 					 */
 					private String check() {
+						if (pending.size() == 0) {
+							return null;
+						}
 						ByteBuffer input = pending.view();
 						CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
 								.onMalformedInput(CodingErrorAction.REPORT)
 								.onUnmappableCharacter(CodingErrorAction.REPORT);
-						CharBuffer output = CharBuffer.allocate(DECODED_CHUNK);
-						CoderResult result = decoder.decode(input, output, false);
+						decoded.clear();
+						CoderResult result = decoder.decode(input, decoded, false);
 						while (result.isOverflow()) {
-							output.clear();
-							result = decoder.decode(input, output, false);
+							decoded.clear();
+							result = decoder.decode(input, decoded, false);
 						}
 						if (result.isError()) {
 							String shown = pending.text();

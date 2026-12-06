@@ -23,6 +23,7 @@ import org.junit.platform.testkit.engine.EngineExecutionResults;
 import org.junit.platform.testkit.engine.Event;
 
 import de.tum.cit.ase.ares.api.localization.Messages;
+import de.tum.cit.ase.ares.api.policy.PolicyValueValidator;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
 import de.tum.cit.ase.ares.testutilities.GeneratedCodeRuns;
 
@@ -977,9 +978,9 @@ class GeneratedFailureReportingTest {
 		 * holding a space reads as two), a target that is the wildcard {@code *}, port
 		 * zero, a thread, whose denial may be an exhausted quota, a path holding a
 		 * {@code ${...}} placeholder, which the policy expands, and a target cut at the
-		 * 200-character field limit. A command without arguments gets its entry with an
-		 * empty argument list, and a path with a {@code *} that is not the whole path
-		 * gets its entry too, since only the whole value is the wildcard.
+		 * 200-character field limit, and a path holding a {@code *} anywhere, which the
+		 * policy refuses unless it is the whole path. A command without arguments gets
+		 * its entry with an empty argument list.
 		 *
 		 * @throws Exception if the generated hook cannot be loaded
 		 */
@@ -1005,13 +1006,12 @@ class GeneratedFailureReportingTest {
 			assertThat(renderedAtDebug(new Blocked("file", "read", "/home/${user}/notes")))
 					.endsWith(inEnglish(() -> SecurityViolationFeedbackTexts.debugCategory("",
 							"regardingFileSystemInteractions", java.util.Optional.of("SecurityPolicy.yaml"))));
-			assertThat(renderedAtDebug(new Blocked("file", "read", "/data/a *")))
-					.isEqualTo(inEnglish(() -> SecurityViolationFeedbackTexts.debug(
-							"Main.run tried to illegally read /data/a * but was blocked by Ares.", "read", "/data/a *",
-							java.util.Optional.of("SecurityPolicy.yaml"),
-							SecurityViolationFeedbackTexts.lines("- onThisPathAndAllPathsBelow: \"/data/a *\"",
-									"  readAllFiles: true", "  overwriteAllFiles: false", "  createAllFiles: false",
-									"  executeAllFiles: false", "  deleteAllFiles: false"))));
+			for (String starred : new String[] { "/data/a *", "/tmp/report*.txt" }) {
+				assertThat(PolicyValueValidator.matches(starred, PolicyValueValidator.FILE_PATH_PATTERN)).isFalse();
+				assertThat(renderedAtDebug(new Blocked("file", "read", starred)))
+						.endsWith(inEnglish(() -> SecurityViolationFeedbackTexts.debugCategory("",
+								"regardingFileSystemInteractions", java.util.Optional.of("SecurityPolicy.yaml"))));
+			}
 			String longPath = "/" + "a".repeat(250);
 			assertThat(renderedAtDebug(new Blocked("file", "read", longPath)))
 					.endsWith(inEnglish(() -> SecurityViolationFeedbackTexts.debugCategory("",

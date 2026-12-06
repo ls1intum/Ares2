@@ -277,7 +277,9 @@ final class TestSourceDeclarations {
 	/**
 	 * The canonical names a written type name may stand for, most specific first. A
 	 * single import of the first segment binds it, so the same package and wildcard
-	 * imports are then not looked at, as {@code javac} does.
+	 * imports are then not looked at, as {@code javac} does. A static import binds
+	 * only when it names a class of the test sources, since one naming a field or
+	 * method imports no type.
 	 *
 	 * @param written   the name as written, such as {@code Base} or
 	 *                  {@code Outer.Base}.
@@ -285,7 +287,7 @@ final class TestSourceDeclarations {
 	 * @return the candidate canonical names
 	 */
 	@Nonnull
-	private static List<String> candidateNames(@Nonnull String written, @Nonnull TypeDeclaration<?> declaring) {
+	private List<String> candidateNames(@Nonnull String written, @Nonnull TypeDeclaration<?> declaring) {
 		String firstSegment = written.split("\\.", 2)[0];
 		String rest = written.substring(firstSegment.length());
 		List<String> candidates = new ArrayList<>();
@@ -296,12 +298,13 @@ final class TestSourceDeclarations {
 		Optional<CompilationUnit> unit = declaring.findCompilationUnit();
 		List<ImportDeclaration> imports = unit.<List<ImportDeclaration>>map(CompilationUnit::getImports)
 				.orElse(List.of());
-		List<String> imported = imports.stream().filter(importDeclaration -> !importDeclaration.isAsterisk())
-				.map(ImportDeclaration::getNameAsString)
-				.filter(name -> name.equals(firstSegment) || name.endsWith("." + firstSegment)).map(name -> name + rest)
+		List<ImportDeclaration> singleImports = imports.stream()
+				.filter(importDeclaration -> !importDeclaration.isAsterisk())
+				.filter(importDeclaration -> importDeclaration.getNameAsString().equals(firstSegment)
+						|| importDeclaration.getNameAsString().endsWith("." + firstSegment))
 				.toList();
-		candidates.addAll(imported);
-		if (!imported.isEmpty()) {
+		singleImports.forEach(importDeclaration -> candidates.add(importDeclaration.getNameAsString() + rest));
+		if (singleImports.stream().anyMatch(this::importsAType)) {
 			return candidates;
 		}
 		unit.flatMap(CompilationUnit::getPackageDeclaration)
@@ -310,6 +313,17 @@ final class TestSourceDeclarations {
 		imports.stream().filter(ImportDeclaration::isAsterisk)
 				.forEach(importDeclaration -> candidates.add(importDeclaration.getNameAsString() + "." + written));
 		return candidates;
+	}
+
+	/**
+	 * Whether a single import brings in a type: every plain one does, a static one
+	 * only when it names a class of the test sources rather than a field or method.
+	 *
+	 * @param importDeclaration the import.
+	 * @return true when it binds a type name
+	 */
+	private boolean importsAType(@Nonnull ImportDeclaration importDeclaration) {
+		return !importDeclaration.isStatic() || findClass(importDeclaration.getNameAsString()).isPresent();
 	}
 
 	/**

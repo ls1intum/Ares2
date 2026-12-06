@@ -1474,8 +1474,9 @@ final class FailureReportingSources {
 				}
 
 				/**
-				 * Whether a target is the wildcard where the policy reads one: the whole path, the
-				 * whole host or port of a network target, or one whole word of a command.
+				 * Whether a target holds a wildcard: any {@code *} in a path, which the policy
+				 * accepts only as the whole path, the whole host or port of a network target, or
+				 * one whole word of a command.
 				 */
 				private static boolean holdsAWildcard(String kind, String target) {
 					if ("network".equals(kind)) {
@@ -1486,7 +1487,7 @@ final class FailureReportingSources {
 					if ("command".equals(kind)) {
 						return java.util.List.of(target.split(" ", -1)).contains("*");
 					}
-					return "*".equals(target);
+					return target.contains("*");
 				}
 
 				/** The entry for a command run without arguments. */
@@ -1636,7 +1637,8 @@ final class FailureReportingSources {
 				.replace(ENABLED, TestBehaviorConfiguration.FAILURE_FEEDBACK_PRIVILEGED_ONLY_FIELD_NAME)
 				.replace(MESSAGE, TestBehaviorConfiguration.FAILURE_FEEDBACK_MESSAGE_FIELD_NAME)
 				.replace(LEVEL, TestBehaviorConfiguration.FAILURE_FEEDBACK_LEVEL_FIELD_NAME)
-				.replace(PACKAGE, messagesClass.substring(0, messagesClass.indexOf(".ares.api.localization.Messages")))
+				.replace(PACKAGE,
+						messagesClass.substring(0, messagesClass.lastIndexOf(".ares.api.localization.Messages")))
 				.replace("\n", System.lineSeparator());
 	}
 }

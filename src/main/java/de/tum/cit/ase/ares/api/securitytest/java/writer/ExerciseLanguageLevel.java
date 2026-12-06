@@ -32,10 +32,13 @@ final class ExerciseLanguageLevel {
 	private static final List<String> BUILD_FILES = List.of("pom.xml", "build.gradle", "build.gradle.kts");
 
 	/**
-	 * The settings that name a Java version, most specific first: Maven's release
-	 * and source, then Gradle's toolchain, release and source compatibility.
+	 * The settings that name a Java version, most specific first: Maven's test
+	 * release, which the test sources are compiled for when set, its release and
+	 * source, then Gradle's toolchain, release and source compatibility.
 	 */
 	private static final List<Pattern> VERSION_SETTINGS = List.of(
+			Pattern.compile("<maven\\.compiler\\.testRelease>\\s*(?:1\\.)?(\\d+)\\s*<"),
+			Pattern.compile("<testRelease>\\s*(?:1\\.)?(\\d+)\\s*<"),
 			Pattern.compile("<maven\\.compiler\\.release>\\s*(?:1\\.)?(\\d+)\\s*<"),
 			Pattern.compile("<release>\\s*(?:1\\.)?(\\d+)\\s*<"),
 			Pattern.compile("<maven\\.compiler\\.source>\\s*(?:1\\.)?(\\d+)\\s*<"),
