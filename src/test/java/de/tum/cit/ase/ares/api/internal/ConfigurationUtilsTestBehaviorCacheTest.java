@@ -68,6 +68,10 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 				.contains(IOManagerReferenceTest.RecordingManager.class);
 		assertThatThrownBy(() -> ConfigurationUtils.findPolicyCustomIOManager(foreign))
 				.isInstanceOf(SecurityException.class).hasMessageContaining(MANAGER);
+		assertThatThrownBy(() -> ConfigurationUtils.findPolicyCustomIOManager(foreign))
+				.isInstanceOf(SecurityException.class).hasMessageContaining(MANAGER);
+		assertThat(ConfigurationUtils.findPolicyCustomIOManager(first))
+				.contains(IOManagerReferenceTest.RecordingManager.class);
 	}
 
 	/** The same loader keeps the manager it was given, also for a later test. */
@@ -205,14 +209,16 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 	}
 
 	/**
-	 * The fixture class loaded again by a loader that sees the test output but not
-	 * Ares, so the manager cannot be loaded through it.
+	 * The fixture class loaded again by a loader that defines only the fixture, so
+	 * the manager cannot be loaded through it. It never defines the manager: a
+	 * class whose interface it cannot see would fail the instrumentation agent's
+	 * transformation and so every later test of the run.
 	 *
 	 * @return the fixture class of the other loader.
 	 */
 	private static Class<?> foreignFixtureClass() throws Exception {
 		URL testOutput = CacheFixture.class.getProtectionDomain().getCodeSource().getLocation();
-		URLClassLoader foreign = new URLClassLoader(new URL[] { testOutput }, ClassLoader.getPlatformClassLoader());
+		URLClassLoader foreign = new FixtureOnlyClassLoader(testOutput);
 		return Class.forName(CacheFixture.class.getName(), false, foreign);
 	}
 
@@ -339,6 +345,37 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 		@Policy(value = CLASS_POLICY, activated = false)
 		void deactivatedPolicyTest() {
 			// Read through the mocked context only.
+		}
+	}
+
+	/**
+	 * A loader over the test output that defines the fixture class and nothing else
+	 * from it; anything else comes from the platform loader or is not found.
+	 */
+	private static final class FixtureOnlyClassLoader extends URLClassLoader {
+
+		/**
+		 * Creates the loader.
+		 *
+		 * @param testOutput the test output folder.
+		 */
+		FixtureOnlyClassLoader(URL testOutput) {
+			super(new URL[] { testOutput }, ClassLoader.getPlatformClassLoader());
+		}
+
+		/**
+		 * Defines the fixture class from the test output and refuses every other one.
+		 *
+		 * @param name the binary class name.
+		 * @return the fixture class.
+		 * @throws ClassNotFoundException for any other class.
+		 */
+		@Override
+		protected Class<?> findClass(String name) throws ClassNotFoundException {
+			if (!CacheFixture.class.getName().equals(name)) {
+				throw new ClassNotFoundException(name);
+			}
+			return super.findClass(name);
 		}
 	}
 }
