@@ -133,6 +133,8 @@ public final class IOExtensionUtils {
 	 *
 	 * @param testContext the context of the test
 	 * @return the I/O manager class the policy names
+	 * @throws SecurityException when the policy chooses a custom manager but names
+	 *                           none Ares accepted.
 	 */
 	private static Class<? extends IOManager<?>> policyIOManager(TestContext testContext) {
 		InputOutputManagerKind kind = ConfigurationUtils.findPolicyOutput(testContext)
@@ -140,7 +142,8 @@ public final class IOExtensionUtils {
 		return switch (kind) {
 		case IO_TESTER -> DEFAULT_IO_MANAGER;
 		case NONE -> WithIOManager.None.class;
-		case CUSTOM -> ConfigurationUtils.findPolicyCustomIOManager(testContext).orElseThrow();
+		case CUSTOM -> ConfigurationUtils.findPolicyCustomIOManager(testContext)
+				.orElseThrow(() -> new SecurityException(localized("policy.behavior.io.manager.custom.missing")));
 		};
 	}
 
