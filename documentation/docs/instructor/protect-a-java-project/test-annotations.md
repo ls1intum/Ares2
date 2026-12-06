@@ -72,7 +72,8 @@ syntax is preferred.
 ## Deadlines
 
 Hidden tests require a deadline. If a test method is marked `@Hidden` (or `@HiddenTest`) and
-no deadline is given on the class or on the method itself, JUnit reports:
+neither a `@Deadline` on the class or on the method itself nor a valid `theDeadlineIs` in the
+policy gives one, JUnit reports:
 
 ```text
 java.lang.SecurityException: Ares Security Error (Reason: Ares-Code; Stage: Creation): Cannot find a deadline for the hidden test testPenguinHidden().
@@ -100,7 +101,7 @@ code shown in [Setup](setup.md), passes. If the deadline has not passed, the tes
 pass either. It fails with
 
 ```text
-java.lang.SecurityException: Ares Security Error (Reason: Ares-Code; Stage: Execution): Hidden tests will be executed after 2020-06-09 03:14 Europe/Berlin.
+java.lang.SecurityException: Ares Security Error (Reason: Ares-Code; Stage: Execution): Hidden tests will be executed after 2020-06-09 03:14:00 Europe/Berlin (UTC+02:00).
 ```
 
 and the test was not executed, because the deadline is always checked before any hidden test

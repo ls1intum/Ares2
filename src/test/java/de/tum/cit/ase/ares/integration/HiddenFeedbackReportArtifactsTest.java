@@ -96,7 +96,8 @@ class HiddenFeedbackReportArtifactsTest {
 						test { useJUnitPlatform() }
 						apply from: '%s'
 						"""
-						.formatted(JUNIT_VERSION, JUNIT_VERSION, script.toString().replace("\\", "/")));
+						.formatted(JUNIT_VERSION, JUNIT_VERSION,
+								script.toString().replace("\\", "/").replace("'", "\\'")));
 		String output = run(List.of(Path.of("examples/ares-exercise-gradle", launcher("gradlew", "gradlew.bat"))
 				.toAbsolutePath().toString(), "--no-daemon", "-p", project.toString(), "test"), project);
 		Path xml = project.resolve("build/test-results/test/TEST-org.example.HiddenFeedbackArtifactFixtureTest.xml");
@@ -144,16 +145,25 @@ class HiddenFeedbackReportArtifactsTest {
 		return System.getProperty("os.name").startsWith("Windows") ? windowsName : unixName;
 	}
 
-	/** Runs a probe that must fail because both fixture tests fail. */
+	/**
+	 * Runs a probe that must fail because both fixture tests fail. Its output goes
+	 * to a file, so a full pipe cannot stop the build before the timeout.
+	 */
 	private static String run(List<String> command, Path project) throws Exception {
-		Process process = new ProcessBuilder(command).directory(project.toFile()).redirectErrorStream(true).start();
-		boolean finished = process.waitFor(120, TimeUnit.SECONDS);
-		if (!finished) {
-			process.destroyForcibly();
+		Path log = Files.createTempFile("ares-probe", ".log");
+		try {
+			Process process = new ProcessBuilder(command).directory(project.toFile()).redirectErrorStream(true)
+					.redirectOutput(log.toFile()).start();
+			boolean finished = process.waitFor(120, TimeUnit.SECONDS);
+			if (!finished) {
+				process.destroyForcibly();
+			}
+			assertThat(finished).isTrue();
+			assertThat(process.exitValue()).isNotZero();
+			return Files.readString(log, StandardCharsets.UTF_8);
+		} finally {
+			Files.deleteIfExists(log);
 		}
-		assertThat(finished).isTrue();
-		assertThat(process.exitValue()).isNotZero();
-		return new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
 	}
 
 	/** Finds a generated Gradle page for the named test. */

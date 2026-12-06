@@ -13,6 +13,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
 import org.junit.platform.engine.TestExecutionResult;
@@ -76,6 +77,7 @@ class HiddenFeedbackContractTest {
 	 */
 	@Test
 	void hiddenLifecycleAndCustomIoHaveNoStreams() {
+		HiddenLifecycleOutputUser.PHASES.clear();
 		PrintStream previousOut = System.out;
 		PrintStream previousErr = System.err;
 		ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -91,6 +93,8 @@ class HiddenFeedbackContractTest {
 			System.setErr(previousErr);
 			capture.close();
 		}
+		assertThat(HiddenLifecycleOutputUser.PHASES).containsExactly("beforeAll", "constructor", "beforeEach", "body",
+				"afterEach", "afterAll");
 		assertThat(output.toString(StandardCharsets.UTF_8)).doesNotContain("SECRET_HIDDEN_");
 	}
 
@@ -147,9 +151,24 @@ class HiddenFeedbackContractTest {
 		assertSharedOutputHidden(selectClass(SharedHiddenVisibilityUsers.Interface.class), "SECRET_INTERFACE_SHARED");
 	}
 
+	/**
+	 * A hidden test a subclass overrides with a public one does not hide the
+	 * subclass's shared output, since that class runs only public tests.
+	 */
+	@Test
+	void anOverriddenHiddenMethodLeavesSharedOutputVisible() {
+		assertThat(sharedOutputOf(selectClass(SharedHiddenVisibilityUsers.OverridesHidden.class)))
+				.contains("VISIBLE_OVERRIDE_SHARED");
+	}
+
 	/** Runs one mixed fixture and checks that its shared marker stayed private. */
 	private static void assertSharedOutputHidden(org.junit.platform.engine.discovery.ClassSelector fixture,
 			String marker) {
+		assertThat(sharedOutputOf(fixture)).doesNotContain(marker);
+	}
+
+	/** Runs a fixture whose two tests pass and returns what it printed. */
+	private static String sharedOutputOf(org.junit.platform.engine.discovery.ClassSelector fixture) {
 		PrintStream previousOut = System.out;
 		ByteArrayOutputStream output = new ByteArrayOutputStream();
 		PrintStream capture = new PrintStream(output, true, StandardCharsets.UTF_8);
@@ -161,7 +180,7 @@ class HiddenFeedbackContractTest {
 			System.setOut(previousOut);
 			capture.close();
 		}
-		assertThat(output.toString(StandardCharsets.UTF_8)).doesNotContain(marker);
+		return output.toString(StandardCharsets.UTF_8);
 	}
 
 	/** Inherited hidden methods also protect shared class lifecycle output. */
@@ -215,6 +234,7 @@ class HiddenFeedbackContractTest {
 	@Test
 	void futureConstructorFailureIsOpaque() {
 		FutureHiddenConstructorUser.bodyRan = false;
+		FutureHiddenConstructorUser.constructorRan = false;
 		PrintStream previousOut = System.out;
 		PrintStream previousErr = System.err;
 		ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -232,6 +252,7 @@ class HiddenFeedbackContractTest {
 			System.setErr(previousErr);
 			capture.close();
 		}
+		assertThat(FutureHiddenConstructorUser.constructorRan).isTrue();
 		assertThat(FutureHiddenConstructorUser.bodyRan).isFalse();
 		assertThat(output.toString(StandardCharsets.UTF_8)).doesNotContain("SECRET_FUTURE_CONSTRUCTOR");
 	}
@@ -239,9 +260,11 @@ class HiddenFeedbackContractTest {
 	/** A hidden callback failure is redacted before JUnit receives it. */
 	@Test
 	void hiddenIoCallbackFailureHasNoDiagnostics() {
+		HiddenCallbackFailureUser.callbackRan = false;
 		Events events = EngineTestKit.engine("junit-jupiter").selectors(selectClass(HiddenCallbackFailureUser.class))
 				.execute().testEvents();
 		assertThat(events.failed().count()).isEqualTo(1);
+		assertThat(HiddenCallbackFailureUser.callbackRan).isTrue();
 		assertNoThrowableDetails(events.failed().stream().findFirst().orElseThrow()
 				.getRequiredPayload(TestExecutionResult.class).getThrowable().orElseThrow());
 	}
@@ -249,9 +272,11 @@ class HiddenFeedbackContractTest {
 	/** A hidden policy callback failure is redacted before JUnit receives it. */
 	@Test
 	void hiddenSecurityCallbackFailureHasNoDiagnostics() {
+		HiddenSecurityCallbackFailureUser.bodyRan = false;
 		Events events = EngineTestKit.engine("junit-jupiter")
 				.selectors(selectClass(HiddenSecurityCallbackFailureUser.class)).execute().testEvents();
 		assertThat(events.failed().count()).isEqualTo(1);
+		assertThat(HiddenSecurityCallbackFailureUser.bodyRan).isFalse();
 		assertNoThrowableDetails(events.failed().stream().findFirst().orElseThrow()
 				.getRequiredPayload(TestExecutionResult.class).getThrowable().orElseThrow());
 	}
@@ -326,6 +351,22 @@ class HiddenFeedbackContractTest {
 		assertNull(logged.get(0).getThrowableProxy());
 	}
 
+	/**
+	 * A hidden internal fault in setup or an Ares callback is logged as the same
+	 * fixed line, and a student's own failure there logs nothing.
+	 */
+	@Test
+	void internalErrorInAHiddenCallbackLogsOnlyAFixedLine() {
+		List<ILoggingEvent> logged = logOf(() -> ReportingUtils.redactHiddenLifecycleFailure(
+				new SecurityException("Reason: Ares-Code; JavaAOPTestCaseSettings; SECRET_HIDDEN_INTERNAL")));
+		assertThat(logged).hasSize(1);
+		assertThat(logged.get(0).getFormattedMessage())
+				.isEqualTo("Ares internal error during a hidden test; details are withheld because the test is hidden");
+		assertNull(logged.get(0).getThrowableProxy());
+		assertThat(logOf(() -> ReportingUtils.redactHiddenLifecycleFailure(new SecurityException("SECRET_STUDENT"))))
+				.isEmpty();
+	}
+
 	/** A student's own security exception in a hidden test logs nothing. */
 	@Test
 	void studentSecurityErrorInAHiddenTestLogsNothing() {
@@ -334,14 +375,22 @@ class HiddenFeedbackContractTest {
 
 	/** Runs a throwable through the hidden path and returns what was logged. */
 	private static List<ILoggingEvent> logOfHidden(Throwable thrown) {
+		TestContext context = mock(TestContext.class);
+		when(context.findTestType()).thenReturn(Optional.of(TestType.HIDDEN));
+		return logOf(() -> ReportingUtils.processThrowable(thrown, context));
+	}
+
+	/**
+	 * Runs a redaction, checks that its result carries no details and returns what
+	 * was logged.
+	 */
+	private static List<ILoggingEvent> logOf(Supplier<Throwable> redaction) {
 		Logger logger = (Logger) LoggerFactory.getLogger(ReportingUtils.class);
 		ListAppender<ILoggingEvent> appender = new ListAppender<>();
 		appender.start();
 		logger.addAppender(appender);
 		try {
-			TestContext context = mock(TestContext.class);
-			when(context.findTestType()).thenReturn(Optional.of(TestType.HIDDEN));
-			assertNoThrowableDetails(ReportingUtils.processThrowable(thrown, context));
+			assertNoThrowableDetails(redaction.get());
 			return List.copyOf(appender.list);
 		} finally {
 			logger.detachAppender(appender);

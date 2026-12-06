@@ -1,7 +1,9 @@
 package de.tum.cit.ase.ares.api.policy.policySubComponents;
 
+import java.lang.reflect.Modifier;
 import java.time.DateTimeException;
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayDeque;
@@ -12,6 +14,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -156,9 +159,9 @@ public record VisibilityAndScheduleConfiguration(@Nullable String theDeadlineIs,
 	/**
 	 * The visibility the policy gives a test. The nearest entry wins: the test's
 	 * own class with its method, then each supertype with that method, nearest
-	 * first, then the test's class, then each enclosing class. A method entry never
-	 * reaches into a nested class. Without an entry,
-	 * {@code testsNotListedHereAreHidden} decides.
+	 * first, up to the class declaring the method that runs, then the test's class,
+	 * then each enclosing class. A method entry never reaches into a nested class.
+	 * Without an entry, {@code testsNotListedHereAreHidden} decides.
 	 *
 	 * @param testClass  the test's class.
 	 * @param methodName the test's method, or empty.
@@ -182,7 +185,9 @@ public record VisibilityAndScheduleConfiguration(@Nullable String theDeadlineIs,
 	/**
 	 * The nearest method entry for a test: its own class first, then its
 	 * supertypes, superclasses before interfaces, so an entry naming the class that
-	 * declares an inherited test covers it too.
+	 * declares an inherited test covers it too. The search ends at the first class
+	 * declaring the method, since that declaration is the one that runs and an
+	 * entry on a method it overrides does not name it.
 	 *
 	 * @param testClass the test's class.
 	 * @param method    the test's method name.
@@ -199,13 +204,27 @@ public record VisibilityAndScheduleConfiguration(@Nullable String theDeadlineIs,
 			}
 			Optional<TestType> listed = Optional.ofNullable(current.getCanonicalName())
 					.flatMap(name -> listed(name + "#" + method));
-			if (listed.isPresent()) {
+			if (listed.isPresent() || declaresOverridable(current, method)) {
 				return listed;
 			}
 			Optional.ofNullable(current.getSuperclass()).filter(type -> !seen.contains(type)).ifPresent(pending::add);
 			List.of(current.getInterfaces()).stream().filter(type -> !seen.contains(type)).forEach(pending::add);
 		}
 		return Optional.empty();
+	}
+
+	/**
+	 * Whether a class declares a method of that name that a subclass could
+	 * override, so not a private or static one.
+	 *
+	 * @param type   the class.
+	 * @param method the method's name.
+	 * @return whether such a method is declared
+	 */
+	private static boolean declaresOverridable(@Nonnull Class<?> type, @Nonnull String method) {
+		return Stream.of(type.getDeclaredMethods()).filter(declared -> declared.getName().equals(method))
+				.anyMatch(declared -> !Modifier.isPrivate(declared.getModifiers())
+						&& !Modifier.isStatic(declared.getModifiers()));
 	}
 
 	/**
@@ -236,11 +255,37 @@ public record VisibilityAndScheduleConfiguration(@Nullable String theDeadlineIs,
 			throw new IllegalArgumentException(
 					Messages.localized("policy.behavior.hidden.tests.zone.missing", field, value));
 		}
+		ZonedDateTime date;
 		try {
-			return TestGuardUtils.parseDeadline(value.strip());
-		} catch (SecurityException | DateTimeException malformed) {
+			date = TestGuardUtils.parseDeadline(value.strip());
+		} catch (SecurityException malformed) {
+			throw new IllegalArgumentException(
+					Messages.localized("policy.behavior.hidden.tests.value.invalid", field, value),
+					malformed.getCause());
+		} catch (DateTimeException malformed) {
 			throw new IllegalArgumentException(
 					Messages.localized("policy.behavior.hidden.tests.value.invalid", field, value), malformed);
+		}
+		requireSingleOffset(field, value, date.getZone());
+		return date;
+	}
+
+	/**
+	 * Requires a date's local time to occur exactly once in its time zone, so a
+	 * time skipped or repeated when the clocks change is refused rather than
+	 * silently moved or picked.
+	 *
+	 * @param field the field the value comes from.
+	 * @param value the value, ending in its zone.
+	 * @param zone  the parsed zone.
+	 * @throws IllegalArgumentException naming the field
+	 */
+	private static void requireSingleOffset(@Nonnull String field, @Nonnull String value, @Nonnull ZoneId zone) {
+		String stripped = value.strip();
+		String local = stripped.substring(0, stripped.lastIndexOf(' ')).strip().replace(' ', 'T');
+		if (zone.getRules().getValidOffsets(LocalDateTime.parse(local)).size() != 1) {
+			throw new IllegalArgumentException(
+					Messages.localized("policy.behavior.hidden.tests.time.ambiguous", field, value));
 		}
 	}
 

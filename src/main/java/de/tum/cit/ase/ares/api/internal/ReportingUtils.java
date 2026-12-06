@@ -101,8 +101,16 @@ public final class ReportingUtils {
 		return failure;
 	}
 
-	/** Redacts a class lifecycle failure shared with at least one hidden test. */
+	/**
+	 * Redacts a failure of a hidden test's setup, teardown or Ares callback, or of
+	 * class setup shared with one, logging an Ares fault as the same fixed line a
+	 * hidden test body logs.
+	 *
+	 * @param original the failure.
+	 * @return the fixed hidden result
+	 */
 	public static Throwable redactHiddenLifecycleFailure(Throwable original) {
+		logHiddenInternalError(original);
 		return hiddenResult(original);
 	}
 

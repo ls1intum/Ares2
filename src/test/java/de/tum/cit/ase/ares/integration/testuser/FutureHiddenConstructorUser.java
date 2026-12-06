@@ -12,8 +12,12 @@ public class FutureHiddenConstructorUser {
 	/** Whether the hidden method body ran. */
 	public static boolean bodyRan;
 
+	/** Whether the constructor ran, so the failure is its own. */
+	public static boolean constructorRan;
+
 	/** Emits private text before the constructor fails. */
 	public FutureHiddenConstructorUser() {
+		constructorRan = true;
 		System.err.print("SECRET_FUTURE_CONSTRUCTOR");
 		throw new IllegalStateException("SECRET_FUTURE_CONSTRUCTOR_FAILURE");
 	}

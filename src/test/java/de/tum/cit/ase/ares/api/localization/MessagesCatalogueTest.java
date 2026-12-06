@@ -105,8 +105,7 @@ class MessagesCatalogueTest {
 			"unknown.field.none", "unknown.fields.none", "missing.field", "missing.fields", "null", "text",
 			"text.optional", "text.any", "text.list", "list", "integer", "boolean", "version.single", "version.range",
 			"configuration", "package", "main.class", "test.class", "file.path", "host", "command", "command.argument",
-			"thread.class", "package.import", "port", "thread.count", "timeout", "null.list", "duration",
-			"boolean.optional");
+			"thread.class", "package.import", "port", "thread.count", "timeout", "null.list", "duration");
 
 	/**
 	 * Ares 1 texts that no source references any more; kept until a later pull

@@ -11,7 +11,8 @@ pupils who answer out loud.
 
 It decides whether the teacher says straight away if an answer was right, or only after the
 whole examination. Before the examination is over, the teacher does not even ask a question
-whose answer they keep back, so it leaves no trace.
+whose answer they keep back, so it leaves no trace. Only in a practice round before a set day do
+they ask it early.
 
 The trap: the rule sheet counts only for a question marked one of those two ways. A question
 with neither mark runs with nobody clearing the desks or watching, even with a rule sheet
@@ -30,7 +31,7 @@ gets a say before, around and after every test.
 
 | Class | Purpose |
 | --- | --- |
-| `@Public` / `@Hidden` | Marks whether a test is public or hidden; a hidden test waits until its deadline and then reports only a fixed failure text |
+| `@Public` / `@Hidden` | Marks whether a test is public or hidden; a hidden test waits until its deadline, unless its early-run date has not passed yet, and then reports only a fixed failure text |
 | `@PublicTest` / `@HiddenTest` | The same, combined with JUnit's own `@Test` |
 | `JupiterAresTest` | Internal meta-annotation that registers all four extensions at once |
 | `JupiterSecurityExtension` | Reads the `@Policy` configuration and applies the sandbox around each test and around the constructor and setup and teardown methods, resetting it afterwards. A phase that runs before any method policy is known needs a class `@Policy` |
@@ -52,7 +53,9 @@ annotation runs unsupervised.
 is written against the framework-agnostic `TestContext` rather than against JUnit, which keeps that logic independent of the test framework.
 
 The deadline check runs in the guard **before** the test body executes. Before that deadline,
-Ares skips the body and shows the scheduling message, which names the deadline. After the
+Ares skips the body and shows the scheduling message, which names the deadline. The one exception
+is the early run: while the date in `@ActivateHiddenBefore` or the policy's
+`theHiddenTestsAreRunBefore` has not passed yet, the hidden test runs. After the
 deadline, a hidden failure keeps its grading status, but Ares replaces its failure with the fixed
 text `Hidden test failed.` and withholds its reason, stack and console output. This covers failures that reach Ares. A failure in a callback of an instructor's own JUnit extension goes to JUnit directly and keeps its text. Class-level `@BeforeAll` and `@AfterAll` reach Ares only when the class carries `@Public` or `@Hidden`. JUnit applies an extension declared on a method to that method alone.
 

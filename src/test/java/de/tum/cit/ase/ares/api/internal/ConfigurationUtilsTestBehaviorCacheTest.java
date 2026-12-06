@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchRuntimeException;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -110,6 +111,26 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 		assertThat(
 				ConfigurationUtils.findPolicyVisibilityAndSchedule(other).orElseThrow().effectiveDeadline().getYear())
 						.isEqualTo(2002);
+	}
+
+	/**
+	 * Another test class of the same run gets the run's failed reading after the
+	 * file was moved away, not a different error about the missing file.
+	 */
+	@Test
+	void anotherClassOfTheRunKeepsTheFailedReadingOfAMovedFile() throws Exception {
+		Files.writeString(Path.of(CLASS_POLICY), "thisPolicyFileCompliesToThePolicyVersion: [\n");
+		ExtensionContext firstClass = classContext();
+		JupiterContext firstTest = JupiterContext.of(methodContext(firstClass, "classPolicyTest"));
+		ConfigurationUtils.prepareTestBehavior(firstTest);
+		RuntimeException first = catchRuntimeException(
+				() -> ConfigurationUtils.findPolicyVisibilityAndSchedule(firstTest));
+		assertThat(first).isNotNull();
+		Files.move(Path.of(CLASS_POLICY), Path.of(CLASS_POLICY + ".moved"), StandardCopyOption.REPLACE_EXISTING);
+
+		JupiterContext other = JupiterContext.of(methodContext(classContextIn(firstClass), "classPolicyTest"));
+		assertThat(catchRuntimeException(() -> ConfigurationUtils.findPolicyVisibilityAndSchedule(other)))
+				.isSameAs(first);
 	}
 
 	/** A deactivated policy contributes no test behaviour. */

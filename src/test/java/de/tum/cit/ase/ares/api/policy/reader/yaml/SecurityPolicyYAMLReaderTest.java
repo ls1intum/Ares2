@@ -545,6 +545,68 @@ public class SecurityPolicyYAMLReaderTest {
 		}
 
 		/**
+		 * A quoted visibility switch is refused as a required true or false, without
+		 * suggesting to leave out a field the category requires.
+		 *
+		 * @param tempDir where the policy is written.
+		 * @throws IOException if the policy cannot be written.
+		 */
+		@Test
+		@DisplayName("Should refuse a quoted visibility switch as required")
+		void aQuotedVisibilitySwitchIsRefusedAsRequired(@TempDir Path tempDir) throws IOException {
+			Path policyFile = tempDir.resolve("switch.yaml");
+			Files.writeString(policyFile, minimalPolicy(2).stripTrailing()
+					+ "\n  theFollowingTestBehaviorIsConfigured: { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: 'true' } }\n");
+			Locale displayLocale = Locale.getDefault(Locale.Category.DISPLAY);
+			try {
+				Locale.setDefault(Locale.Category.DISPLAY, Locale.ENGLISH);
+				String refusal = assertThrows(SecurityException.class, () -> reader.readSecurityPolicyFrom(policyFile))
+						.getMessage();
+				assertTrue(refusal.contains("testsNotListedHereAreHidden")
+						&& refusal.contains("written without quotes.") && !refusal.contains("left out"), refusal);
+			} finally {
+				Locale.setDefault(Locale.Category.DISPLAY, displayLocale);
+			}
+		}
+
+		/**
+		 * A date the policy cannot use is refused with a first line naming its field,
+		 * not only the inner parser's text: one that is not a date, and one the clocks
+		 * skip or repeat in its time zone.
+		 *
+		 * @param field   the date's field.
+		 * @param value   the date.
+		 * @param tempDir where the policy is written.
+		 * @throws IOException if the policy cannot be written.
+		 */
+		@ParameterizedTest(name = "[{index}] {0} = {1}")
+		@DisplayName("Should name the field of a date it cannot use")
+		@CsvSource(delimiter = '|', value = { "theDeadlineIs | 2000-13-01 00:00 UTC",
+				"theHiddenTestsAreRunBefore | 2000-13-01 00:00 UTC", "theDeadlineIs | 2026-03-29 02:30 Europe/Berlin",
+				"theHiddenTestsAreRunBefore | 2026-10-25 02:30 Europe/Berlin" })
+		void anUnusableDateNamesItsField(String field, String value, @TempDir Path tempDir) throws IOException {
+			String deadline = "theDeadlineIs".equals(field) ? value : "2000-01-01 00:00 UTC";
+			String before = "theHiddenTestsAreRunBefore".equals(field) ? ", theHiddenTestsAreRunBefore: '" + value + "'"
+					: "";
+			Path policyFile = tempDir.resolve("date.yaml");
+			Files.writeString(policyFile, minimalPolicy(2).stripTrailing()
+					+ "\n  theFollowingTestBehaviorIsConfigured: { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '"
+					+ deadline + "', testsNotListedHereAreHidden: false" + before + " } }\n");
+			Locale displayLocale = Locale.getDefault(Locale.Category.DISPLAY);
+			try {
+				Locale.setDefault(Locale.Category.DISPLAY, Locale.ENGLISH);
+				SecurityException refused = assertThrows(SecurityException.class,
+						() -> reader.readSecurityPolicyFrom(policyFile));
+				assertTrue(
+						refused.getMessage().lines().findFirst().orElseThrow()
+								.contains("regardingTheVisibilityAndScheduleOfTheTestCases." + field + " is"),
+						refused::getMessage);
+			} finally {
+				Locale.setDefault(Locale.Category.DISPLAY, displayLocale);
+			}
+		}
+
+		/**
 		 * A category key from an earlier draft of the format is refused, naming it.
 		 *
 		 * @param category the old key.

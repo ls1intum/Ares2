@@ -128,24 +128,32 @@ public final class ConfigurationUtils {
 	}
 
 	/**
-	 * Returns what an active policy's file configured when the class already read
-	 * it, without checking that the file still exists, so a test that moves its
-	 * policy afterwards keeps the reading it started with.
+	 * Returns what an active policy's file configured when the run already read it,
+	 * without checking that the file still exists, so a test that moves its policy
+	 * afterwards keeps the reading it started with, a failed one included.
 	 *
 	 * @param classContext the class context, whose run's store holds the cache.
 	 * @param policy       the annotation.
-	 * @return the earlier reading; empty when there is none or it failed.
+	 * @return the earlier reading; empty when there is none.
+	 * @throws RuntimeException the earlier reading's failure, when it failed.
 	 */
 	private static Optional<PolicyBehavior> earlierReading(ExtensionContext classContext, Policy policy) {
 		if (!policy.activated() || policy.value().isBlank()) {
 			return Optional.empty();
 		}
+		Reading reading;
 		try {
-			return Optional.ofNullable(runStore(classContext).get(key(Path.of(policy.value())), Reading.class))
-					.map(Reading::behavior);
+			reading = runStore(classContext).get(key(Path.of(policy.value())), Reading.class);
 		} catch (InvalidPathException invalid) {
 			return Optional.empty();
 		}
+		if (reading == null) {
+			return Optional.empty();
+		}
+		if (reading.failure() != null) {
+			throw reading.failure();
+		}
+		return Optional.of(reading.behavior());
 	}
 
 	/**
@@ -405,25 +413,37 @@ public final class ConfigurationUtils {
 			throw new SecurityException(Messages.localized("policy.behavior.hidden.tests.unsupervised", field, entry));
 		}
 		TestType listed = "theFollowingTestsAreHidden".equals(field) ? TestType.HIDDEN : TestType.PUBLIC;
-		Stream<Method> named = hash < 0 ? allTestMethods(testClass.get(), new HashSet<>())
-				: testMethods(testClass.get(), entry.substring(hash + 1));
-		named.forEach(method -> requireAgreement(field, entry, listed, testClass.get(), method));
+		Stream<RunTest> named = hash < 0 ? allTestMethods(testClass.get(), new HashSet<>())
+				: testMethods(testClass.get(), entry.substring(hash + 1))
+						.map(method -> new RunTest(testClass.get(), method));
+		named.forEach(test -> requireAgreement(field, entry, listed, test));
+	}
+
+	/**
+	 * A test as JUnit runs it: the method and the class it runs in, which for an
+	 * inherited test is the subclass, not the class declaring the method.
+	 *
+	 * @param owner  the class the test runs in.
+	 * @param method the test method.
+	 */
+	private record RunTest(Class<?> owner, Method method) {
 	}
 
 	/**
 	 * Every JUnit test method of a class, declared, inherited or in a
-	 * {@code @Nested} class.
+	 * {@code @Nested} class, with the class it runs in.
 	 *
 	 * @param type    the class.
 	 * @param visited the classes already searched, against cycles.
-	 * @return the test methods
+	 * @return the tests
 	 */
-	private static Stream<Method> allTestMethods(Class<?> type, Set<Class<?>> visited) {
+	private static Stream<RunTest> allTestMethods(Class<?> type, Set<Class<?>> visited) {
 		if (!visited.add(type)) {
 			return Stream.empty();
 		}
-		Stream<Method> own = effectiveMethods(type).filter(ConfigurationUtils::isTestMethod);
-		Stream<Method> nested = Stream.of(type.getDeclaredClasses())
+		Stream<RunTest> own = effectiveMethods(type).filter(ConfigurationUtils::isTestMethod)
+				.map(method -> new RunTest(type, method));
+		Stream<RunTest> nested = Stream.of(type.getDeclaredClasses())
 				.filter(inner -> AnnotationSupport.isAnnotated(inner, Nested.class))
 				.flatMap(inner -> allTestMethods(inner, visited));
 		return Stream.concat(own, nested);
@@ -432,22 +452,23 @@ public final class ConfigurationUtils {
 	/**
 	 * Requires a listed test's Ares annotation to give it the visibility of the
 	 * list, since the annotation decides and the entry would otherwise be ignored.
+	 * The annotation is looked up as the test run finds it: on the method, then on
+	 * the class the test runs in and the classes around that one.
 	 *
 	 * @param field  the list the entry is in.
 	 * @param entry  the entry.
 	 * @param listed the visibility the list gives.
-	 * @param owner  the class the entry names.
-	 * @param method the listed test method.
+	 * @param test   the listed test and the class it runs in.
 	 * @throws SecurityException when the annotation gives the other visibility
 	 */
-	private static void requireAgreement(String field, String entry, TestType listed, Class<?> owner, Method method) {
-		Optional<Annotation> carrier = aresAnnotationOf(method).or(
-				() -> Stream.<Class<?>>iterate(method.getDeclaringClass(), Objects::nonNull, Class::getEnclosingClass)
+	private static void requireAgreement(String field, String entry, TestType listed, RunTest test) {
+		Optional<Annotation> carrier = aresAnnotationOf(test.method())
+				.or(() -> Stream.<Class<?>>iterate(test.owner(), Objects::nonNull, Class::getEnclosingClass)
 						.map(ConfigurationUtils::aresAnnotationOf).flatMap(Optional::stream).findFirst());
 		carrier.filter(annotation -> typeOf(annotation) != listed).ifPresent(annotation -> {
-			throw new SecurityException(
-					Messages.localized("policy.behavior.visibility.entry.contradicts.annotation", field, entry,
-							annotation.annotationType().getSimpleName(), owner.getName() + "#" + method.getName()));
+			throw new SecurityException(Messages.localized("policy.behavior.visibility.entry.contradicts.annotation",
+					field, entry, annotation.annotationType().getSimpleName(),
+					test.owner().getName() + "#" + test.method().getName()));
 		});
 	}
 
@@ -612,7 +633,7 @@ public final class ConfigurationUtils {
 	 * @param type the class.
 	 * @return the methods.
 	 */
-	private static Stream<Method> effectiveMethods(Class<?> type) {
+	public static Stream<Method> effectiveMethods(Class<?> type) {
 		Set<List<Object>> overriding = new HashSet<>();
 		return typeHierarchy(type).flatMap(current -> Stream.of(current.getDeclaredMethods()))
 				.filter(method -> isNotOverridable(method) || overriding.add(signatureOf(method)));
@@ -644,7 +665,7 @@ public final class ConfigurationUtils {
 	 * @param type the class.
 	 * @return the types, each once.
 	 */
-	private static Stream<Class<?>> typeHierarchy(Class<?> type) {
+	public static Stream<Class<?>> typeHierarchy(Class<?> type) {
 		Set<Class<?>> found = new LinkedHashSet<>();
 		Deque<Class<?>> pending = new ArrayDeque<>(List.of(type));
 		while (!pending.isEmpty()) {

@@ -15,6 +15,9 @@ import de.tum.cit.ase.ares.api.jupiter.HiddenTest;
 @WithIOManager(HiddenCallbackFailureUser.ThrowingManager.class)
 public class HiddenCallbackFailureUser {
 
+	/** Whether the failing I/O callback was entered, so the failure is its own. */
+	public static volatile boolean callbackRan;
+
 	/** The body is never reached after the callback fails. */
 	@HiddenTest
 	void hidden() {
@@ -26,6 +29,7 @@ public class HiddenCallbackFailureUser {
 		/** Fails before the hidden method can start. */
 		@Override
 		public void beforeTestExecution(AresIOContext context) {
+			callbackRan = true;
 			throw new AssertionError("SECRET_CALLBACK_FAILURE");
 		}
 

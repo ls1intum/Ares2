@@ -59,6 +59,10 @@ class ConfigurationUtilsHiddenTestsTest {
 	 */
 	private static final Map<String, Lists> LIST_POLICIES = Map.ofEntries(
 			Map.entry("PolicyHiddenTestsContradictingClass", new Lists(false, List.of("PublicClass"), List.of())),
+			Map.entry("PolicyHiddenTestsHiddenChildOfPublic",
+					new Lists(false, List.of("HiddenChildOfPublic"), List.of())),
+			Map.entry("PolicyHiddenTestsPublicChildOfHidden",
+					new Lists(false, List.of("PublicChildOfHidden"), List.of())),
 			Map.entry("PolicyHiddenTestsContradictingMethod",
 					new Lists(false, List.of("ListedWithPublicMethod"), List.of())),
 			Map.entry("PolicyHiddenTestsInheritedInterface",
@@ -261,6 +265,41 @@ class ConfigurationUtilsHiddenTestsTest {
 		assertThatThrownBy(() -> ConfigurationUtils.findPolicyVisibilityAndSchedule(context(PublicClass.class, "test")))
 				.isInstanceOf(SecurityException.class).hasMessageContaining("PublicClass")
 				.hasMessageContaining("contradicts the annotation @Public ");
+	}
+
+	/**
+	 * An inherited test is judged by the class annotation of the class it runs in,
+	 * not of the class around its declaration: a hidden entry agreeing with a
+	 * {@code @Hidden} subclass is accepted, and one contradicting a {@code @Public}
+	 * subclass is refused, whatever the declaring class sits in.
+	 *
+	 * @throws Exception if the fixture cannot be read
+	 */
+	@Test
+	void anInheritedTestIsJudgedByTheClassItRunsIn() throws Exception {
+		Method inherited = PublicOuter.Base.class.getDeclaredMethod("inheritedTest");
+		assertThat(ConfigurationUtils
+				.findPolicyVisibilityAndSchedule(inheritedContext(HiddenChildOfPublic.class, inherited))).isPresent();
+		assertThatThrownBy(() -> ConfigurationUtils.findPolicyVisibilityAndSchedule(
+				inheritedContext(PublicChildOfHidden.class, HiddenOuter.Base.class.getDeclaredMethod("inheritedTest"))))
+						.isInstanceOf(SecurityException.class)
+						.hasMessageContaining("contradicts the annotation @Public ")
+						.hasMessageContaining("PublicChildOfHidden#inheritedTest");
+	}
+
+	/**
+	 * A mocked context for a test a class inherits.
+	 *
+	 * @param type   the class running the test.
+	 * @param method the inherited test method.
+	 * @return the context
+	 */
+	private static TestContext inheritedContext(Class<?> type, Method method) {
+		TestContext context = mock(TestContext.class);
+		when(context.testMethod()).thenReturn(Optional.of(method));
+		when(context.testClass()).thenReturn(Optional.of(type));
+		when(context.displayName()).thenReturn(Optional.of(method.getName()));
+		return context;
 	}
 
 	/**
@@ -606,6 +645,42 @@ class ConfigurationUtilsHiddenTestsTest {
 		@Testable
 		void test() {
 		}
+	}
+
+	/** A public class around a class declaring a test only subclasses run. */
+	@Public
+	static class PublicOuter {
+		/** Declares a test its hidden subclass runs. */
+		static class Base {
+			/** Read reflectively. */
+			@Testable
+			void inheritedTest() {
+			}
+		}
+	}
+
+	/** A hidden class a policy lists as hidden, inheriting a test. */
+	@Hidden
+	@Policy(LISTS + "PolicyHiddenTestsHiddenChildOfPublic.yaml")
+	static class HiddenChildOfPublic extends PublicOuter.Base {
+	}
+
+	/** A hidden class around a class declaring a test only subclasses run. */
+	@Hidden
+	static class HiddenOuter {
+		/** Declares a test its public subclass runs. */
+		static class Base {
+			/** Read reflectively. */
+			@Testable
+			void inheritedTest() {
+			}
+		}
+	}
+
+	/** A public class a policy lists as hidden, inheriting a test. */
+	@Public
+	@Policy(LISTS + "PolicyHiddenTestsPublicChildOfHidden.yaml")
+	static class PublicChildOfHidden extends HiddenOuter.Base {
 	}
 
 	/** A class a policy lists as hidden, one of whose tests is public. */

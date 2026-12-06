@@ -3,6 +3,9 @@ package de.tum.cit.ase.ares.api.internal;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.Locale;
 import java.util.function.Supplier;
 
@@ -121,6 +124,22 @@ class ReportingUtilsMessageShapeTest {
 	}
 
 	/**
+	 * A deadline is shown to the second the guard compares, with any fraction and
+	 * the offset it has, so the two readings of a time the clocks repeat differ.
+	 */
+	@Test
+	void aDeadlineIsShownWithSecondsFractionAndOffset() {
+		assertThat(
+				TestGuardUtils.deadlineInMessages(TestGuardUtils.parseDeadline("2026-12-24 23:59:30.5 Europe/Berlin"))) //$NON-NLS-1$
+						.isEqualTo("2026-12-24 23:59:30.5 Europe/Berlin (UTC+01:00)"); //$NON-NLS-1$
+		ZonedDateTime repeated = ZonedDateTime.of(LocalDateTime.of(2026, 10, 25, 2, 30), ZoneId.of("Europe/Berlin")); //$NON-NLS-1$
+		assertThat(TestGuardUtils.deadlineInMessages(repeated.withEarlierOffsetAtOverlap()))
+				.isEqualTo("2026-10-25 02:30:00 Europe/Berlin (UTC+02:00)"); //$NON-NLS-1$
+		assertThat(TestGuardUtils.deadlineInMessages(repeated.withLaterOffsetAtOverlap()))
+				.isEqualTo("2026-10-25 02:30:00 Europe/Berlin (UTC+01:00)"); //$NON-NLS-1$
+	}
+
+	/**
 	 * A hidden test run before its deadline is refused with a prefixed
 	 * {@link SecurityException} that blames Ares while the test runs.
 	 */
@@ -135,9 +154,10 @@ class ReportingUtilsMessageShapeTest {
 
 		assertRedacted(english);
 		assertThat(english.getMessage()).isEqualTo(
-				"Ares Security Error (Reason: Ares-Code; Stage: Execution): Hidden tests will be executed after 2999-01-01 00:00 UTC."); //$NON-NLS-1$
+				"Ares Security Error (Reason: Ares-Code; Stage: Execution): Hidden tests will be executed after 2999-01-01 00:00:00 UTC (UTC+00:00)."); //$NON-NLS-1$
 		assertRedacted(german);
-		assertThat(german.getMessage()).startsWith("Ares Sicherheitsfehler (Grund: Ares-Code; Phase: Ausführung): "); //$NON-NLS-1$
+		assertThat(german.getMessage()).startsWith("Ares Sicherheitsfehler (Grund: Ares-Code; Phase: Ausführung): ") //$NON-NLS-1$
+				.contains("2999-01-01 00:00:00 UTC (UTC+00:00)"); //$NON-NLS-1$
 	}
 
 	/**

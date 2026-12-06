@@ -1,5 +1,9 @@
 package de.tum.cit.ase.ares.integration.testuser;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -22,38 +26,47 @@ import de.tum.cit.ase.ares.api.jupiter.HiddenTest;
 @Policy(activated = false)
 public class HiddenLifecycleOutputUser {
 
+	/** The phases that ran, in order, so the failure is the body's own. */
+	public static final List<String> PHASES = Collections.synchronizedList(new ArrayList<>());
+
 	/** Emits output while a hidden test instance is constructed. */
 	public HiddenLifecycleOutputUser() {
+		PHASES.add("constructor");
 		System.out.print("SECRET_HIDDEN_CONSTRUCTOR");
 	}
 
 	/** Emits output before the class's tests. */
 	@BeforeAll
 	static void beforeAll() {
+		PHASES.add("beforeAll");
 		System.out.print("SECRET_HIDDEN_BEFORE_ALL");
 	}
 
 	/** Emits output before the hidden test body. */
 	@BeforeEach
 	void beforeEach() {
+		PHASES.add("beforeEach");
 		System.out.print("SECRET_HIDDEN_BEFORE_EACH");
 	}
 
 	/** Emits output after the hidden test body. */
 	@AfterEach
 	void afterEach() {
+		PHASES.add("afterEach");
 		System.err.print("SECRET_HIDDEN_AFTER_EACH");
 	}
 
 	/** Emits output after the class's tests. */
 	@AfterAll
 	static void afterAll() {
+		PHASES.add("afterAll");
 		System.err.print("SECRET_HIDDEN_AFTER_ALL");
 	}
 
 	/** Emits output from a hidden test body. */
 	@HiddenTest
 	void hiddenBody() {
+		PHASES.add("body");
 		System.out.print("SECRET_HIDDEN_BODY");
 		throw new AssertionError("SECRET_HIDDEN_FAILURE");
 	}

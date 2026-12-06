@@ -93,14 +93,47 @@ class VisibilityAndScheduleConfigurationTest {
 	}
 
 	/**
-	 * An extension that would carry the deadline past the last representable date
-	 * is refused when the policy is read, naming the field, not later while a test
-	 * is scheduled.
+	 * A valid extension that would carry the deadline past the last representable
+	 * date is refused when the policy is read, naming the field, not later while a
+	 * test is scheduled.
 	 */
 	@Test
 	void anExtensionPastTheLastDateIsRefused() {
-		assertThatThrownBy(() -> base().theDeadlineIsExtendedBy("9223372036854775807 SECONDS").build())
-				.isInstanceOf(IllegalArgumentException.class).hasMessageContaining("theDeadlineIsExtendedBy");
+		assertThatThrownBy(
+				() -> VisibilityAndScheduleConfiguration.builder().theDeadlineIs("+999999999-12-31 23:59:59 UTC")
+						.testsNotListedHereAreHidden(false).theDeadlineIsExtendedBy("1 SECONDS").build())
+								.isInstanceOf(IllegalArgumentException.class)
+								.hasMessageContaining("theDeadlineIsExtendedBy");
+	}
+
+	/**
+	 * A local time the clocks skip or repeat in its zone is refused, naming the
+	 * field and asking for an offset.
+	 *
+	 * @param value the date.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "2026-03-29 02:30 Europe/Berlin", "2026-10-25 02:30 Europe/Berlin" })
+	void aTimeTheClocksSkipOrRepeatIsRefused(String value) {
+		assertThatThrownBy(() -> VisibilityAndScheduleConfiguration.builder().theDeadlineIs(value)
+				.testsNotListedHereAreHidden(false).build()).isInstanceOf(IllegalArgumentException.class)
+						.hasMessageContaining("theDeadlineIs").hasMessageContaining("UTC offset");
+		assertThatThrownBy(() -> base().theHiddenTestsAreRunBefore(value).build())
+				.isInstanceOf(IllegalArgumentException.class).hasMessageContaining("theHiddenTestsAreRunBefore");
+	}
+
+	/**
+	 * The same times given with an offset, and the hours next to a clock change,
+	 * are accepted.
+	 *
+	 * @param value the date.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "2026-03-29 02:30 +01:00", "2026-10-25 02:30 +02:00", "2026-03-29 03:30 Europe/Berlin",
+			"2026-10-25 03:30 Europe/Berlin" })
+	void aTimeWithASingleOffsetIsAccepted(String value) {
+		assertThat(VisibilityAndScheduleConfiguration.builder().theDeadlineIs(value).testsNotListedHereAreHidden(false)
+				.build().effectiveDeadline()).isEqualTo(TestGuardUtils.parseDeadline(value));
 	}
 
 	/** A missing or blank deadline is refused. */
@@ -270,6 +303,24 @@ class VisibilityAndScheduleConfigurationTest {
 		assertThat(nearer.visibilityOf(Derived.class, Optional.of("check"))).contains(TestType.PUBLIC);
 	}
 
+	/**
+	 * An entry on a superclass method does not reach a subclass that overrides it,
+	 * so the override falls to the unlisted switch, while a subclass that only
+	 * inherits the method keeps the entry.
+	 */
+	@Test
+	void aMethodEntryDoesNotReachAnOverride() {
+		String declared = Declaring.class.getCanonicalName() + "#check";
+		VisibilityAndScheduleConfiguration unlistedHidden = VisibilityAndScheduleConfiguration.builder()
+				.theDeadlineIs(DEADLINE).testsNotListedHereAreHidden(true).publicTests(declared).build();
+		VisibilityAndScheduleConfiguration unlistedUntyped = base().publicTests(declared).build();
+
+		assertThat(unlistedHidden.visibilityOf(Inheriting.class, Optional.of("check"))).contains(TestType.PUBLIC);
+		assertThat(unlistedHidden.visibilityOf(Overriding.class, Optional.of("check"))).contains(TestType.HIDDEN);
+		assertThat(unlistedHidden.visibilityOf(BelowOverriding.class, Optional.of("check"))).contains(TestType.HIDDEN);
+		assertThat(unlistedUntyped.visibilityOf(Overriding.class, Optional.of("check"))).isEmpty();
+	}
+
 	/** A nested class entry wins over its enclosing class entry. */
 	@Test
 	void aNestedClassEntryWinsOverItsEnclosingClass() {
@@ -346,5 +397,28 @@ class VisibilityAndScheduleConfigurationTest {
 
 	/** A fixture class inheriting the tests of {@link Base}. */
 	static class Derived extends Base {
+	}
+
+	/** A fixture class declaring a test method. */
+	static class Declaring {
+		/** Read reflectively. */
+		void check() {
+		}
+	}
+
+	/** A fixture class inheriting {@link Declaring}'s test unchanged. */
+	static class Inheriting extends Declaring {
+	}
+
+	/** A fixture class overriding {@link Declaring}'s test. */
+	static class Overriding extends Declaring {
+		/** Read reflectively. */
+		@Override
+		void check() {
+		}
+	}
+
+	/** A fixture class inheriting the override of {@link Overriding}. */
+	static class BelowOverriding extends Overriding {
 	}
 }

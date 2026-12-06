@@ -11,8 +11,12 @@ import de.tum.cit.ase.ares.api.jupiter.HiddenTest;
 @Policy("missing-hidden-policy.yaml")
 public class HiddenSecurityCallbackFailureUser {
 
+	/** Whether the body ran, which it must not after policy setup fails. */
+	public static volatile boolean bodyRan;
+
 	/** The body is never reached after policy setup fails. */
 	@HiddenTest
 	void hidden() {
+		bodyRan = true;
 	}
 }

@@ -4,6 +4,7 @@ import static de.tum.cit.ase.ares.api.internal.ReportingUtils.doProceedAndPostPr
 import static de.tum.cit.ase.ares.api.internal.ReportingUtils.redactHiddenLifecycleFailure;
 import static de.tum.cit.ase.ares.api.internal.TestGuardUtils.checkForHidden;
 
+import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.HashSet;
@@ -196,43 +197,42 @@ public final class JupiterTestGuard
 		return context.getTestClass().map(JupiterTestGuard::hasHiddenMethodInHierarchy).orElse(false);
 	}
 
-	/** Finds a hidden method on this class, its parents, or its interfaces. */
+	/**
+	 * Finds a hidden test of this class, inherited ones and nested ones included.
+	 */
 	private static boolean hasHiddenMethodInHierarchy(Class<?> type) {
-		return hasHiddenMethodInHierarchy(type, new HashSet<>());
+		return hasHiddenTest(type, new HashSet<>());
 	}
 
 	/**
-	 * Traverses a type once, including inherited default test methods and the
-	 * {@code @Nested} classes below it at any depth, whose tests share this class's
-	 * {@code @BeforeAll} and {@code @AfterAll}.
+	 * Whether a class runs a hidden test: a hidden annotation on it or a supertype,
+	 * a hidden method among the declarations it runs, so not one it overrides, or a
+	 * hidden test in a {@code @Nested} class below it or its supertypes, at any
+	 * depth, whose tests share this class's {@code @BeforeAll} and
+	 * {@code @AfterAll}.
 	 */
-	private static boolean hasHiddenMethodInHierarchy(Class<?> type, Set<Class<?>> visited) {
-		if (type == null || !visited.add(type)) {
+	private static boolean hasHiddenTest(Class<?> type, Set<Class<?>> visited) {
+		if (!visited.add(type)) {
 			return false;
 		}
-		if (AnnotationSupport.findAnnotation(type, JupiterAresTest.class).map(JupiterAresTest::value)
-				.orElse(null) == TestType.HIDDEN) {
-			return true;
-		}
+		return ConfigurationUtils.effectiveMethods(type).anyMatch(JupiterTestGuard::isMarkedHidden)
+				|| ConfigurationUtils.typeHierarchy(type)
+						.anyMatch(current -> isMarkedHidden(current) || hasHiddenNestedTest(current, visited));
+	}
+
+	/** Whether a {@code @Nested} class a type declares runs a hidden test. */
+	private static boolean hasHiddenNestedTest(Class<?> type, Set<Class<?>> visited) {
 		for (Class<?> nested : type.getDeclaredClasses()) {
-			if (AnnotationSupport.isAnnotated(nested, Nested.class) && hasHiddenMethodInHierarchy(nested, visited)) {
-				return true;
-			}
-		}
-		for (Method method : type.getDeclaredMethods()) {
-			if (AnnotationSupport.findAnnotation(method, JupiterAresTest.class).map(JupiterAresTest::value)
-					.orElse(null) == TestType.HIDDEN) {
-				return true;
-			}
-		}
-		if (hasHiddenMethodInHierarchy(type.getSuperclass(), visited)) {
-			return true;
-		}
-		for (Class<?> parent : type.getInterfaces()) {
-			if (hasHiddenMethodInHierarchy(parent, visited)) {
+			if (AnnotationSupport.isAnnotated(nested, Nested.class) && hasHiddenTest(nested, visited)) {
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/** Whether a class or method carries an Ares annotation that hides it. */
+	private static boolean isMarkedHidden(AnnotatedElement element) {
+		return AnnotationSupport.findAnnotation(element, JupiterAresTest.class).map(JupiterAresTest::value)
+				.orElse(null) == TestType.HIDDEN;
 	}
 }

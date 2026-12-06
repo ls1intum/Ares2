@@ -7,6 +7,7 @@ import java.lang.annotation.*;
 import java.lang.reflect.*;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
 import java.util.Locale;
 import java.util.Objects;
@@ -40,18 +41,22 @@ public final class TestGuardUtils {
 			.compile("(?:(?<d>\\d++)d)?\\s*+(?:\\b(?<h>\\d++)h)?\\s*+(?:\\b(?<m>\\d++)m)?", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
 
 	/**
-	 * How a deadline appears in a message: date, time and the time zone it was
-	 * given in, such as {@code 2026-12-24 23:59 Europe/Berlin}.
+	 * How a deadline appears in a message: date, time to the second the guard
+	 * compares, with any fraction, the time zone it was given in and the offset
+	 * from UTC it has then, such as
+	 * {@code 2026-12-24 23:59:00 Europe/Berlin (UTC+01:00)}.
 	 */
-	private static final DateTimeFormatter DEADLINE_IN_MESSAGES = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm VV", //$NON-NLS-1$
-			Locale.ROOT);
+	private static final DateTimeFormatter DEADLINE_IN_MESSAGES = new DateTimeFormatterBuilder()
+			.append(DateTimeFormatter.ISO_LOCAL_DATE).appendLiteral(' ').append(DateTimeFormatter.ISO_LOCAL_TIME)
+			.appendLiteral(' ').appendZoneId().appendLiteral(" (UTC").appendOffset("+HH:MM", "+00:00") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+			.appendLiteral(')').toFormatter(Locale.ROOT);
 
 	private TestGuardUtils() {
 	}
 
 	/**
 	 * A deadline as messages show it, such as
-	 * {@code 2026-12-24 23:59 Europe/Berlin}.
+	 * {@code 2026-12-24 23:59:00 Europe/Berlin (UTC+01:00)}.
 	 *
 	 * @param deadline the deadline.
 	 * @return the deadline with its time zone

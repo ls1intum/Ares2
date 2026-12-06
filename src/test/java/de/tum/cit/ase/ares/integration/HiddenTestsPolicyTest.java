@@ -3,6 +3,8 @@ package de.tum.cit.ase.ares.integration;
 import static de.tum.cit.ase.ares.testutilities.CustomConditions.finishedSuccessfully;
 import static de.tum.cit.ase.ares.testutilities.CustomConditions.testFailedWith;
 
+import java.util.Locale;
+
 import org.junit.platform.testkit.engine.Events;
 
 import de.tum.cit.ase.ares.api.internal.TestGuardUtils;
@@ -114,14 +116,21 @@ class HiddenTestsPolicyTest {
 	}
 
 	/**
-	 * The message of a hidden test held back before a deadline.
+	 * The message of a hidden test held back before a deadline, in English, the
+	 * language the fixture runs in, whatever the machine's language.
 	 *
 	 * @param deadline  the deadline as the policy states it.
 	 * @param extension days the annotation adds.
 	 * @return the message
 	 */
 	private static String beforeDeadline(String deadline, long extension) {
-		return Messages.localized("test_guard.hidden_test_before_deadline_message",
-				TestGuardUtils.deadlineInMessages(TestGuardUtils.parseDeadline(deadline).plusDays(extension)));
+		Locale displayLocale = Locale.getDefault(Locale.Category.DISPLAY);
+		try {
+			Locale.setDefault(Locale.Category.DISPLAY, Locale.ENGLISH);
+			return Messages.localized("test_guard.hidden_test_before_deadline_message",
+					TestGuardUtils.deadlineInMessages(TestGuardUtils.parseDeadline(deadline).plusDays(extension)));
+		} finally {
+			Locale.setDefault(Locale.Category.DISPLAY, displayLocale);
+		}
 	}
 }

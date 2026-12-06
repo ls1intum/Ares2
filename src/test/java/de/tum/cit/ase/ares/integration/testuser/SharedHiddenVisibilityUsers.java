@@ -80,4 +80,38 @@ public final class SharedHiddenVisibilityUsers {
 		void visible() {
 		}
 	}
+
+	/** A class whose hidden test a subclass replaces with a public one. */
+	@Policy(activated = false)
+	public static class HiddenBase {
+
+		/** Hidden here, overridden below. */
+		@HiddenTest
+		@Deadline("2000-01-01 00:00")
+		void replaced() {
+		}
+	}
+
+	/** Public class that overrides its only hidden test with a public one. */
+	@Public
+	@Policy(activated = false)
+	public static class OverridesHidden extends HiddenBase {
+
+		/** Shared output stays visible: the class runs no hidden test. */
+		@BeforeAll
+		static void sharedSetup() {
+			System.out.print("VISIBLE_OVERRIDE_SHARED");
+		}
+
+		/** The public declaration that runs instead of the hidden one. */
+		@Override
+		@PublicTest
+		void replaced() {
+		}
+
+		/** A public control method. */
+		@PublicTest
+		void visible() {
+		}
+	}
 }
