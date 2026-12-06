@@ -32,13 +32,16 @@ import de.tum.cit.ase.ares.api.jupiter.HiddenTest;
 import de.tum.cit.ase.ares.api.jupiter.JupiterContext;
 import de.tum.cit.ase.ares.api.jupiter.Public;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
+import de.tum.cit.ase.ares.api.localization.UseLocale;
 
 /**
  * Checks how a hidden test's schedule and type are resolved: the method
  * annotation first, then the class annotation, then the active policy. Uses
  * real policy files whose list names this class's own fixtures, most of them
- * written before the tests from {@link #LIST_POLICIES}.
+ * written before the tests from {@link #LIST_POLICIES}. Runs in English, since
+ * several checks compare refusal text.
  */
+@UseLocale("en")
 class ConfigurationUtilsHiddenTestsTest {
 
 	/** Where the hidden-test policy fixtures live. */

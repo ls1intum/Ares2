@@ -71,19 +71,23 @@ syntax is preferred.
 
 ## Deadlines
 
-Hidden tests require a deadline. If a test method is marked `@Hidden` (or `@HiddenTest`) and
-neither a `@Deadline` on the class or on the method itself nor a valid `theDeadlineIs` in the
-policy gives one, JUnit reports:
+Hidden tests require a deadline. If a test method is marked `@Hidden` (or `@HiddenTest`), no
+`@Deadline` on the method or on its class gives one, and the policy has no
+`regardingTheVisibilityAndScheduleOfTheTestCases` section, JUnit reports:
 
 ```text
 java.lang.SecurityException: Ares Security Error (Reason: Ares-Code; Stage: Creation): Cannot find a deadline for the hidden test testPenguinHidden().
 ```
 
+A policy that has that section must set `theDeadlineIs` to a date Ares can read. If the section
+leaves it out or gives a date Ares cannot read, Ares refuses the policy itself, with an error naming
+`theDeadlineIs`, and the message above does not appear.
+
 Tell Ares 2 the deadline with another annotation:
 
 ```java
 // Format must be ISO_LOCAL_DATE(T| )ISO_LOCAL_TIME( ZONE_ID)?
-@Deadline("2020-06-09 03:14 Europe/Berlin")
+@Deadline("2099-06-09 03:14 Europe/Berlin")
 public class PenguinTest {
     // ...
 }
@@ -97,11 +101,11 @@ The security policy can set one deadline for the whole exercise instead, under
 
 That is enough to make the example work. Try varying the deadline: if the given
 `LocalDateTime` lies in the past, the test method is executed and, together with the student
-code shown in [Setup](setup.md), passes. If the deadline has not passed, the test does not
+code shown in [Setup](setup.md), passes. If the deadline has not passed, as in the example above, the test does not
 pass either. It fails with
 
 ```text
-java.lang.SecurityException: Ares Security Error (Reason: Ares-Code; Stage: Execution): Hidden tests will be executed after 2020-06-09 03:14:00 Europe/Berlin (UTC+02:00).
+java.lang.SecurityException: Ares Security Error (Reason: Ares-Code; Stage: Execution): Hidden tests will be executed after 2099-06-09 03:14:00 Europe/Berlin (UTC+02:00).
 ```
 
 and the test was not executed, because the deadline is always checked before any hidden test

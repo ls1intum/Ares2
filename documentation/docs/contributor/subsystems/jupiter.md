@@ -54,8 +54,10 @@ is written against the framework-agnostic `TestContext` rather than against JUni
 
 The deadline check runs in the guard **before** the test body executes. Before that deadline,
 Ares skips the body and shows the scheduling message, which names the deadline. The one exception
-is the early run: while the date in `@ActivateHiddenBefore` or the policy's
-`theHiddenTestsAreRunBefore` has not passed yet, the hidden test runs. After the
+is the early run: while the nearest early-run date has not passed yet, the hidden test runs. That
+date is the method's `@ActivateHiddenBefore`, else the class's, else the policy's
+`theHiddenTestsAreRunBefore`, so a method date that has passed holds the test back even while a
+later policy date has not. After the
 deadline, a hidden failure keeps its grading status, but Ares replaces its failure with the fixed
 text `Hidden test failed.` and withholds its reason, stack and console output. This covers failures that reach Ares. A failure in a callback of an instructor's own JUnit extension goes to JUnit directly and keeps its text. Class-level `@BeforeAll` and `@AfterAll` reach Ares only when the class carries `@Public` or `@Hidden`. JUnit applies an extension declared on a method to that method alone.
 

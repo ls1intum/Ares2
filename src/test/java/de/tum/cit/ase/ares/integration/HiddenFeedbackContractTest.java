@@ -162,6 +162,19 @@ class HiddenFeedbackContractTest {
 				.contains("VISIBLE_OVERRIDE_SHARED");
 	}
 
+	/**
+	 * A hidden test inherited from a superclass, or from the more specific of two
+	 * interfaces, hides shared output however the supertypes are declared, since
+	 * that is the declaration JUnit runs.
+	 */
+	@Test
+	void theInheritedDeclarationJUnitRunsDecidesSharedVisibility() {
+		assertSharedOutputHidden(selectClass(SharedHiddenVisibilityUsers.SuperclassBeatsDefault.class),
+				"SECRET_SUPERCLASS_SHARED");
+		assertSharedOutputHidden(selectClass(SharedHiddenVisibilityUsers.SubinterfaceBeatsParent.class),
+				"SECRET_SUBINTERFACE_SHARED");
+	}
+
 	/** Runs one mixed fixture and checks that its shared marker stayed private. */
 	private static void assertSharedOutputHidden(org.junit.platform.engine.discovery.ClassSelector fixture,
 			String marker) {

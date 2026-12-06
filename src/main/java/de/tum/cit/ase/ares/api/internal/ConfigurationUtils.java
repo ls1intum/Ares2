@@ -6,10 +6,9 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
-import java.util.Deque;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -660,21 +659,37 @@ public final class ConfigurationUtils {
 	}
 
 	/**
-	 * Returns a class and all its supertypes, interfaces included.
+	 * Returns a class and all its supertypes, each once, in the order Java picks an
+	 * inherited method: the class and its superclasses first, then the interfaces,
+	 * each before the interfaces it extends. A superclass method thereby beats an
+	 * interface default with the same signature.
 	 *
 	 * @param type the class.
 	 * @return the types, each once.
 	 */
 	public static Stream<Class<?>> typeHierarchy(Class<?> type) {
-		Set<Class<?>> found = new LinkedHashSet<>();
-		Deque<Class<?>> pending = new ArrayDeque<>(List.of(type));
-		while (!pending.isEmpty()) {
-			Class<?> current = pending.pop();
-			if (found.add(current)) {
-				Optional.ofNullable(current.getSuperclass()).ifPresent(pending::add);
-				pending.addAll(List.of(current.getInterfaces()));
+		List<Class<?>> classes = Stream.<Class<?>>iterate(type, Objects::nonNull, Class::getSuperclass).toList();
+		List<Class<?>> superinterfacesFirst = new ArrayList<>();
+		Set<Class<?>> seen = new HashSet<>();
+		classes.forEach(current -> addInterfacesSuperFirst(current, seen, superinterfacesFirst));
+		Collections.reverse(superinterfacesFirst);
+		return Stream.concat(classes.stream(), superinterfacesFirst.stream());
+	}
+
+	/**
+	 * Adds the interfaces a type implements, each after every interface it extends,
+	 * so the reversed list puts a subinterface before its parents.
+	 *
+	 * @param type  the type whose interfaces are added.
+	 * @param seen  the interfaces already added.
+	 * @param order the list being built.
+	 */
+	private static void addInterfacesSuperFirst(Class<?> type, Set<Class<?>> seen, List<Class<?>> order) {
+		for (Class<?> implemented : type.getInterfaces()) {
+			if (seen.add(implemented)) {
+				addInterfacesSuperFirst(implemented, seen, order);
+				order.add(implemented);
 			}
 		}
-		return found.stream();
 	}
 }

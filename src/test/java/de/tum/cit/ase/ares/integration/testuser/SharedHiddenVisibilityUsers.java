@@ -114,4 +114,80 @@ public final class SharedHiddenVisibilityUsers {
 		void visible() {
 		}
 	}
+
+	/** A class whose public hidden test is inherited two levels down. */
+	@Policy(activated = false)
+	public static class HiddenGrandparent {
+
+		/** The hidden declaration JUnit runs in the subclass below. */
+		@HiddenTest
+		@Deadline("2000-01-01 00:00")
+		public void secret() {
+		}
+	}
+
+	/** A class between the hidden test and the class that runs it. */
+	public static class HiddenParent extends HiddenGrandparent {
+	}
+
+	/** An interface with an unannotated default of the same test method. */
+	public interface UnannotatedDefault {
+
+		/** Never run: the superclass method beats this default. */
+		default void secret() {
+		}
+	}
+
+	/** Public class running a superclass hidden test an interface also declares. */
+	@Public
+	@Policy(activated = false)
+	public static class SuperclassBeatsDefault extends HiddenParent implements UnannotatedDefault {
+
+		/** Shared output must be hidden because the superclass test is hidden. */
+		@BeforeAll
+		static void sharedSetup() {
+			System.out.print("SECRET_SUPERCLASS_SHARED");
+		}
+
+		/** A public control method. */
+		@PublicTest
+		void visible() {
+		}
+	}
+
+	/** An interface with an unannotated default test. */
+	public interface PublicDefault {
+
+		/** Never run: the subinterface below replaces it. */
+		default void chosen() {
+		}
+	}
+
+	/** An interface replacing that default with a hidden test. */
+	public interface HiddenOverride extends PublicDefault {
+
+		/** The hidden declaration JUnit runs. */
+		@Override
+		@HiddenTest
+		@Deadline("2000-01-01 00:00")
+		default void chosen() {
+		}
+	}
+
+	/** Public class naming the parent interface before the hidden subinterface. */
+	@Public
+	@Policy(activated = false)
+	public static class SubinterfaceBeatsParent implements PublicDefault, HiddenOverride {
+
+		/** Shared output must be hidden because the subinterface test is hidden. */
+		@BeforeAll
+		static void sharedSetup() {
+			System.out.print("SECRET_SUBINTERFACE_SHARED");
+		}
+
+		/** A public control method. */
+		@PublicTest
+		void visible() {
+		}
+	}
 }
