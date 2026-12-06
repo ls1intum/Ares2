@@ -21,6 +21,12 @@ import de.tum.cit.ase.ares.api.localization.UseLocale;
  */
 class ArchitectureMessageLanguageTest extends SystemAccessTest {
 
+	/** How an English refusal of student code begins. */
+	private static final String STUDENT_REFUSAL_EN = ERR_SECURITY_EN + " (Reason: Student-Code;";
+
+	/** How a German refusal of student code begins. */
+	private static final String STUDENT_REFUSAL_DE = ERR_SECURITY_DE + " (Grund: Student-Code;";
+
 	/** The student classes every probe checks, which run a command. */
 	private static final String RUNTIME_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/commandSystem/execute/runtime";
 
@@ -30,8 +36,8 @@ class ArchitectureMessageLanguageTest extends SystemAccessTest {
 	 */
 	@Test
 	void archunitReportsInTheLanguageOfEachTestMavenArchunitAspectJ_test() {
-		assertThat(refusalOf(EnglishProbes.class, "archunit")).startsWith(ERR_SECURITY_EN);
-		assertThat(refusalOf(GermanProbes.class, "archunit")).startsWith(ERR_SECURITY_DE);
+		assertThat(refusalOf(EnglishProbes.class, "archunit")).startsWith(STUDENT_REFUSAL_EN);
+		assertThat(refusalOf(GermanProbes.class, "archunit")).startsWith(STUDENT_REFUSAL_DE);
 	}
 
 	/**
@@ -40,8 +46,8 @@ class ArchitectureMessageLanguageTest extends SystemAccessTest {
 	 */
 	@Test
 	void walaReportsInTheLanguageOfEachTestMavenWalaAspectJ_test() {
-		assertThat(refusalOf(EnglishProbes.class, "wala")).startsWith(ERR_SECURITY_EN);
-		assertThat(refusalOf(GermanProbes.class, "wala")).startsWith(ERR_SECURITY_DE);
+		assertThat(refusalOf(EnglishProbes.class, "wala")).startsWith(STUDENT_REFUSAL_EN);
+		assertThat(refusalOf(GermanProbes.class, "wala")).startsWith(STUDENT_REFUSAL_DE);
 	}
 
 	/**
