@@ -42,6 +42,13 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 	// <editor-fold desc="Constants">
 
+
+	/**
+	 * The methods that take a set of open options, the only methods whose
+	 * collection arguments are read as options.
+	 */
+	private static final Set<String> OPTION_SET_METHODS = Set.of("newByteChannel", "newFileChannel",
+			"newAsynchronousFileChannel", "open");
 	/**
 	 * Gives the place of a named field among the declared fields sorted by name,
 	 * the order the advice reads them in. Looking the place up by name avoids
@@ -540,6 +547,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			}
 			return false;
 		} else if (observedVariable instanceof List<?>) {
+			requireSelfContainedJdkCollection(observedVariable);
 			for (Object element : (List<?>) observedVariable) {
 				boolean violation = analyseViolation(element, allowedPaths, allowNonExistingPathsToBeConsidered);
 				if (violation) {
@@ -582,6 +590,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			}
 			return null;
 		} else if (observedVariable instanceof List<?>) {
+			requireSelfContainedJdkCollection(observedVariable);
 			for (Object element : (List<?>) observedVariable) {
 				String violationPath = extractViolationPath(element, allowedPaths, allowNonExistingPathsToBeConsidered);
 				if (violationPath != null) {
@@ -1125,12 +1134,16 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 *
 	 * @param defaultAction     the pointcut's action
 	 * @param declaringTypeName called class
+	 * @param methodName        called method
 	 * @param parameters        call arguments
 	 * @return action and allow-missing-path pairs
 	 */
 	private static List<Map.Entry<String, Boolean>> deriveActionChecks(@Nonnull String defaultAction,
-			@Nonnull String declaringTypeName, @Nullable Object[] parameters) {
-		Set<StandardOpenOption> options = extractStandardOpenOptions(parameters);
+			@Nonnull String declaringTypeName, @Nonnull String methodName, @Nullable Object[] parameters) {
+		Set<StandardOpenOption> options = extractStandardOpenOptions(methodName, parameters);
+		if (options == null) {
+			return everyChannelAction();
+		}
 		Map<String, Boolean> actions = new LinkedHashMap<>();
 
 		// Check for FileChannel.MapMode first - this handles FileChannel.map() calls
@@ -1281,27 +1294,40 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Extracts all {@link StandardOpenOption}s from the provided method arguments.
-	 * <p>
-	 * Description: Traverses arrays, collections, and nested option containers to
-	 * normalise the input into an {@link EnumSet} of distinct
-	 * {@link StandardOpenOption} values.
-	 * </p>
+	 * Extracts the {@link StandardOpenOption}s of a call. Collections are read only
+	 * for a method taking an option set, and only when iterating them runs JDK code
+	 * alone; see {@link #collectStandardOpenOptions}.
 	 *
+	 * @param methodName the called method
 	 * @param parameters intercepted method arguments
-	 * @return set of discovered {@link StandardOpenOption}s (empty if none found)
-	 * @since 2.0.0
+	 * @return the options found, or {@code null} if an option set could not be read
 	 */
-	private static Set<StandardOpenOption> extractStandardOpenOptions(@Nullable Object[] parameters) {
+	@Nullable
+	private static Set<StandardOpenOption> extractStandardOpenOptions(@Nonnull String methodName,
+			@Nullable Object[] parameters) {
 		EnumSet<StandardOpenOption> collectedOptions = EnumSet.noneOf(StandardOpenOption.class);
 		if (parameters == null) {
 			return collectedOptions;
 		}
+		boolean readCollections = OPTION_SET_METHODS.contains(methodName);
 		for (@Nullable
 		Object parameter : parameters) {
-			collectStandardOpenOptions(parameter, collectedOptions);
+			if (!collectStandardOpenOptions(parameter, collectedOptions, readCollections)) {
+				return null;
+			}
 		}
 		return collectedOptions;
+	}
+
+	/**
+	 * What a call is checked for when its option set cannot be read: every action
+	 * an opened channel could take, so the call needs every grant.
+	 *
+	 * @return the read, overwrite, create and delete checks
+	 */
+	private static List<Map.Entry<String, Boolean>> everyChannelAction() {
+		return List.of(Map.entry("read", false), Map.entry("overwrite", true), Map.entry("create", true),
+				Map.entry("delete", false));
 	}
 
 	/**
@@ -1329,21 +1355,20 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Collects {@link StandardOpenOption}s from a single candidate object.
-	 * <p>
-	 * Description: Supports direct {@link StandardOpenOption} instances, the wider
-	 * {@link OpenOption} abstraction, arrays, and {@link Collection} containers,
-	 * recursing into nested structures where required.
-	 * </p>
+	 * Collects the {@link StandardOpenOption}s of one argument: an option, an
+	 * option array, or, for a method taking an option set, a self-contained JDK
+	 * collection. Another collection is never iterated, so the tested code's own
+	 * collection cannot run inside the check.
 	 *
-	 * @param candidate potential holder of {@link StandardOpenOption}s
-	 * @param target    accumulation set for discovered options
-	 * @since 2.0.0
+	 * @param candidate       one argument, or an element of one
+	 * @param target          the options found so far
+	 * @param readCollections whether the method takes an option set
+	 * @return {@code false} if a collection could not be read without running it
 	 */
-	private static void collectStandardOpenOptions(@Nullable Object candidate,
-			@Nonnull EnumSet<StandardOpenOption> target) {
+	private static boolean collectStandardOpenOptions(@Nullable Object candidate,
+			@Nonnull EnumSet<StandardOpenOption> target, boolean readCollections) {
 		if (candidate == null) {
-			return;
+			return true;
 		}
 		if (candidate instanceof StandardOpenOption) {
 			target.add((StandardOpenOption) candidate);
@@ -1352,19 +1377,29 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				target.add((StandardOpenOption) candidate);
 			}
 		} else if (candidate instanceof Collection<?>) {
-			Collection<?> collection = (Collection<?>) candidate;
-			for (Object element : collection) {
-				collectStandardOpenOptions(element, target);
+			if (!readCollections) {
+				return true;
+			}
+			if (!isSelfContainedJdkCollection(candidate)) {
+				return false;
+			}
+			for (Object element : (Collection<?>) candidate) {
+				if (!collectStandardOpenOptions(element, target, true)) {
+					return false;
+				}
 			}
 		} else if (candidate.getClass().isArray()) {
 			Class<?> componentType = candidate.getClass().getComponentType();
 			if (componentType != null && OpenOption.class.isAssignableFrom(componentType)) {
 				int length = Array.getLength(candidate);
 				for (int i = 0; i < length; i++) {
-					collectStandardOpenOptions(Array.get(candidate, i), target);
+					if (!collectStandardOpenOptions(Array.get(candidate, i), target, readCollections)) {
+						return false;
+					}
 				}
 			}
 		}
+		return true;
 	}
 
 	/**
@@ -1970,7 +2005,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		@Nullable
 		String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
-		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName, parameters);
+		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName, methodName, parameters);
 		checkPolicyFileProtection(action, declaringTypeName, methodName, parameters, instance, actionsToValidate,
 				systemMethodToCheck, fullMethodSignature, studentCalledMethod, thisJoinPoint);
 		if (checkCopyOrTransferSpecialCase(action, declaringTypeName, methodName, parameters, instance,

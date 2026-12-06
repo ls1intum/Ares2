@@ -15,7 +15,13 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
@@ -196,6 +202,70 @@ public abstract class PolicyFileProtectionContract {
 	}
 
 	/**
+	 * The tested code's own option set is never iterated, so its code cannot run
+	 * inside the check, and the call then needs every grant a channel could use.
+	 *
+	 * @throws IOException if the file cannot be written
+	 */
+	@Test
+	void aStudentOptionSetIsNotIteratedAndNeedsEveryGrant() throws IOException {
+		Path notes = Files.writeString(folder.resolve("Notes.txt"), "notes");
+		AdviceSettings.set(mode(), "pathsAllowedToBeDeleted", new String[0]);
+		IterationRecordingSet options = readOnly();
+		assertThatThrownBy(() -> BaselineAdviceProbe.check(mode(), "read", openChannel(notes, options)))
+				.isInstanceOf(SecurityException.class);
+		assertThat(options.iterated).isFalse();
+	}
+
+	/**
+	 * A JDK view wrapping the tested code's option set is not iterated either,
+	 * since its iterator would call the wrapped set.
+	 *
+	 * @throws IOException if the file cannot be written
+	 */
+	@Test
+	void aJdkViewOfAStudentOptionSetIsNotIterated() throws IOException {
+		Path notes = Files.writeString(folder.resolve("Notes.txt"), "notes");
+		AdviceSettings.set(mode(), "pathsAllowedToBeDeleted", new String[0]);
+		IterationRecordingSet options = readOnly();
+		assertThatThrownBy(() -> BaselineAdviceProbe.check(mode(), "read",
+				openChannel(notes, Collections.unmodifiableSet(options)))).isInstanceOf(SecurityException.class);
+		assertThat(options.iterated).isFalse();
+	}
+
+	/**
+	 * Opening the policy file with the tested code's own option set counts as a
+	 * write, whatever the set would claim, so it is refused.
+	 */
+	@Test
+	void thePolicyOpenedWithAStudentOptionSetIsRefused() {
+		IterationRecordingSet options = readOnly();
+		assertRefused("read", openChannel(policy, options));
+		assertThat(options.iterated).isFalse();
+	}
+
+	/**
+	 * A JDK option set is read as usual, so a read-only channel needs no delete
+	 * grant.
+	 *
+	 * @param kind how the set is made
+	 * @throws IOException if the file cannot be written
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "setOf", "enumSet", "hashSet" })
+	void aJdkOptionSetKeepsItsOptions(String kind) throws IOException {
+		Path notes = Files.writeString(folder.resolve("Notes.txt"), "notes");
+		AdviceSettings.set(mode(), "pathsAllowedToBeDeleted", new String[0]);
+		Set<? extends OpenOption> options = switch (kind) {
+		case "setOf" -> Set.of(StandardOpenOption.READ);
+		case "enumSet" -> EnumSet.of(StandardOpenOption.READ);
+		default -> new HashSet<OpenOption>(List.of(StandardOpenOption.READ));
+		};
+		assertThatCode(() -> BaselineAdviceProbe.check(mode(), "read", openChannel(notes, options)))
+				.doesNotThrowAnyException();
+	}
+
+	/**
 	 * A {@code ..} after a symbolic link leads where the link points, so a write
 	 * reaching the policy that way is refused.
 	 *
@@ -324,6 +394,31 @@ public abstract class PolicyFileProtectionContract {
 	}
 
 	/**
+	 * A {@code Files.newByteChannel} call with an option set.
+	 *
+	 * @param target  the path
+	 * @param options the option set
+	 * @return the call
+	 */
+	private static Call openChannel(Path target, Set<? extends OpenOption> options) {
+		return new Call(Files.class, "newByteChannel", "(Ljava/nio/file/Path;Ljava/util/Set;)",
+				new Class<?>[] { Path.class, Set.class, FileAttribute[].class },
+				new Object[] { target, options, new FileAttribute<?>[0] }, null);
+	}
+
+	/**
+	 * An option set of the tested code's own class asking only to read.
+	 *
+	 * @return the set
+	 */
+	private static IterationRecordingSet readOnly() {
+		IterationRecordingSet options = new IterationRecordingSet();
+		options.add(StandardOpenOption.READ);
+		options.iterated = false;
+		return options;
+	}
+
+	/**
 	 * A {@code Files.newOutputStream} call on a path.
 	 *
 	 * @param target the path
@@ -344,6 +439,27 @@ public abstract class PolicyFileProtectionContract {
 	private void assertRefused(String action, Call call) {
 		assertThatThrownBy(() -> BaselineAdviceProbe.check(mode(), action, call)).isInstanceOf(SecurityException.class)
 				.hasMessageContaining(policy.toString()).hasMessageContaining(reasonOfTheRefusal());
+	}
+
+	/** An option set that records whether it was iterated. */
+	private static final class IterationRecordingSet extends HashSet<OpenOption> {
+
+		/** Keeps the set serialisable. */
+		private static final long serialVersionUID = 1L;
+
+		/** Whether the set was iterated. */
+		private boolean iterated;
+
+		/**
+		 * Records the iteration, then iterates.
+		 *
+		 * @return the iterator
+		 */
+		@Override
+		public Iterator<OpenOption> iterator() {
+			iterated = true;
+			return super.iterator();
+		}
 	}
 
 	/** A list that records whether it was copied into an array. */

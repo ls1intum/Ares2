@@ -1153,12 +1153,28 @@ public abstract class FileSystemContract {
 	@Test
 	void onlyStandardOpenOptionsAreCollected() {
 		Class<?>[] many = new Class<?>[] { Object[].class };
-		assertThat((Set<Object>) fileHelper("extractStandardOpenOptions", many, (Object) null)).isEmpty();
+		Class<?>[] options = new Class<?>[] { String.class, Object[].class };
+		assertThat((Set<Object>) fileHelper("extractStandardOpenOptions", options, "newByteChannel", null)).isEmpty();
 		assertThat((MapMode) fileHelper("extractMapMode", many, (Object) null)).isNull();
-		assertThat((Set<Object>) fileHelper("extractStandardOpenOptions", many,
-				(Object) new Object[] { null, LinkOption.NOFOLLOW_LINKS, StandardOpenOption.READ,
+		assertThat((Set<Object>) fileHelper("extractStandardOpenOptions", options, "newByteChannel",
+				new Object[] { null, LinkOption.NOFOLLOW_LINKS, StandardOpenOption.READ,
 						new OpenOption[] { LinkOption.NOFOLLOW_LINKS, StandardOpenOption.APPEND } }))
 								.containsExactlyInAnyOrder(StandardOpenOption.READ, StandardOpenOption.APPEND);
+	}
+
+	/**
+	 * A collection is read as options only by a method taking an option set, and a
+	 * view whose iteration would call another collection is not read at all.
+	 */
+	@Test
+	void onlyOptionSetsOfOptionSetMethodsAreRead() {
+		Class<?>[] options = new Class<?>[] { String.class, Object[].class };
+		Object[] arguments = new Object[] { Set.of(StandardOpenOption.APPEND) };
+		assertThat((Set<Object>) fileHelper("extractStandardOpenOptions", options, "write", arguments)).isEmpty();
+		assertThat((Set<Object>) fileHelper("extractStandardOpenOptions", options, "newByteChannel", arguments))
+				.containsExactly(StandardOpenOption.APPEND);
+		assertThat((Object) fileHelper("extractStandardOpenOptions", options, "newByteChannel",
+				new Object[] { java.util.Collections.unmodifiableSet(Set.of(StandardOpenOption.APPEND)) })).isNull();
 	}
 
 	/**
@@ -1168,7 +1184,8 @@ public abstract class FileSystemContract {
 	@Test
 	void deleteOnCloseAddsADeleteCheck() {
 		List<Map.Entry<String, Boolean>> checks = fileHelper("deriveActionChecks",
-				new Class<?>[] { String.class, String.class, Object[].class }, "read", "java.nio.file.Files",
+				new Class<?>[] { String.class, String.class, String.class, Object[].class }, "read",
+				"java.nio.file.Files", "newByteChannel",
 				new Object[] { Path.of("x"), new OpenOption[] { StandardOpenOption.DELETE_ON_CLOSE } });
 		assertThat(checks).extracting(Map.Entry::getKey).contains("delete");
 	}
@@ -1692,9 +1709,10 @@ public abstract class FileSystemContract {
 				missing.toString(), 5);
 		grant(directory, "read");
 		assertDenied("create", call, "create", missing, missingRule("create"));
-		Class<?>[] many = new Class<?>[] { Object[].class };
-		assertThat((Set<Object>) fileHelper("extractStandardOpenOptions", many,
-				(Object) new Object[] { Set.of(LinkOption.NOFOLLOW_LINKS), new String[] { "x" } })).isEmpty();
+		assertThat(
+				(Set<Object>) fileHelper("extractStandardOpenOptions", new Class<?>[] { String.class, Object[].class },
+						"newByteChannel", new Object[] { Set.of(LinkOption.NOFOLLOW_LINKS), new String[] { "x" } }))
+								.isEmpty();
 		Class<?>[] types = new Class<?>[] { String.class, Object[].class, String.class, String.class };
 		assertThat((Object) fileHelper("resolveExplicitTempDirectory", types, "java.io.File",
 				new Object[] { "a", "b", null }, "m", "s")).isNull();
