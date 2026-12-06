@@ -18,7 +18,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -1819,7 +1818,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
 			// </editor-fold>
 
-			checkPolicyFileProtection(action, declaringTypeName, methodName, parameters, instance,
+			List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName,
+					parameters);
+			checkPolicyFileProtection(action, declaringTypeName, methodName, parameters, instance, actionsToValidate,
 					fileSystemMethodToCheck, fullMethodSignature, studentCalledMethod);
 			if (checkCopyOrTransferSpecialCase(action, declaringTypeName, methodName, parameters, instance,
 					fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature)) {
@@ -1829,8 +1830,6 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 					fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature)) {
 				return;
 			}
-			List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName,
-					parameters);
 			for (Map.Entry<String, Boolean> actionCheck : actionsToValidate) {
 				checkFileSystemInteractionForAction(actionCheck.getKey(), Boolean.TRUE.equals(actionCheck.getValue()),
 						declaringTypeName, methodName, methodSignature, attributes, parameters, instance,
@@ -1856,6 +1855,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * @param methodName              the called method
 	 * @param parameters              the call arguments
 	 * @param instance                the receiver, or {@code null}
+	 * @param actionsToValidate       what the call does, as the grant check reads
+	 *                                it
 	 * @param fileSystemMethodToCheck the method named in the refusal
 	 * @param fullMethodSignature     the called method's signature, for the refusal
 	 * @param studentCalledMethod     the student method, for the refusal
@@ -1863,16 +1864,18 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 */
 	private static void checkPolicyFileProtection(@Nonnull String action, @Nonnull String declaringTypeName,
 			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance,
-			@Nonnull String fileSystemMethodToCheck, @Nonnull String fullMethodSignature,
-			@Nullable String studentCalledMethod) {
+			@Nonnull List<Map.Entry<String, Boolean>> actionsToValidate, @Nonnull String fileSystemMethodToCheck,
+			@Nonnull String fullMethodSignature, @Nullable String studentCalledMethod) {
 		@Nullable
 		final String[] protectedFiles = getValueFromSettings("pathsProtectedFromWriting");
 		if (protectedFiles == null || protectedFiles.length == 0) {
 			return;
 		}
-		for (Object candidate : writeTargets(action, declaringTypeName, methodName, parameters, instance)) {
+		boolean moves = isMove(declaringTypeName, methodName);
+		for (Object candidate : writeTargets(action, declaringTypeName, methodName, parameters, instance,
+				actionsToValidate)) {
 			@Nullable
-			String hit = protectedFileReachedBy(candidate, protectedFiles);
+			String hit = protectedFileReachedBy(candidate, protectedFiles, moves);
 			if (hit != null) {
 				throw new SecurityException(localize("security.advice.policy.file.protected", fileSystemMethodToCheck,
 						localizeAction(action), hit,
@@ -1883,33 +1886,38 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	/**
 	 * Returns what a call may write: nothing for a read or a run, only the
-	 * destination of a copy, and otherwise every argument and the receiver, so the
-	 * source of a move and the original of a link count too.
+	 * destination of a copy, and otherwise every path argument and the receiver, so
+	 * the source of a move and the original of a link count too. Text written
+	 * through {@code Files} is content, not a path, and no collection is opened, so
+	 * no tested code runs inside this check.
 	 *
 	 * @param action            the file-system action
 	 * @param declaringTypeName the method's class
 	 * @param methodName        the called method
 	 * @param parameters        the call arguments
 	 * @param instance          the receiver, or {@code null}
+	 * @param actionsToValidate what the call does, as the grant check reads it
 	 * @return the values to compare with the protected files
 	 */
 	@Nonnull
 	private static List<Object> writeTargets(@Nonnull String action, @Nonnull String declaringTypeName,
-			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance) {
+			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance,
+			@Nonnull List<Map.Entry<String, Boolean>> actionsToValidate) {
 		List<Object> targets = new ArrayList<>();
-		if (("java.nio.file.Files".equals(declaringTypeName)
-				|| "java.nio.file.spi.FileSystemProvider".equals(declaringTypeName)) && "copy".equals(methodName)) {
-			if ("overwrite".equals(action)) {
-				targets.add(parameterAt(parameters, 1));
+		if (isFilesOrProvider(declaringTypeName) && "copy".equals(methodName)) {
+			if ("overwrite".equals(action) && parameters != null && parameters.length > 1) {
+				targets.add(parameters[1]);
 			}
 			return targets;
 		}
-		if (!writes(action, declaringTypeName, parameters)) {
+		if (!writes(actionsToValidate)) {
 			return targets;
 		}
 		if (parameters != null) {
 			for (Object parameter : parameters) {
-				addFlattened(targets, parameter);
+				if (isPathArgument(declaringTypeName, parameter)) {
+					targets.add(parameter);
+				}
 			}
 		}
 		targets.add(instance);
@@ -1917,17 +1925,55 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Tells whether a call overwrites, creates or deletes, judged by the same open
-	 * options the grant check reads.
+	 * Tells whether a class is {@code Files} or a file-system provider, whose text
+	 * arguments are content rather than paths.
 	 *
-	 * @param action            the file-system action
 	 * @param declaringTypeName the method's class
-	 * @param parameters        the call arguments
+	 * @return true for {@code Files} and {@code FileSystemProvider}
+	 */
+	private static boolean isFilesOrProvider(@Nonnull String declaringTypeName) {
+		return "java.nio.file.Files".equals(declaringTypeName)
+				|| "java.nio.file.spi.FileSystemProvider".equals(declaringTypeName);
+	}
+
+	/**
+	 * Tells whether an argument names a file: a path, file, URI or URL, or text
+	 * outside {@code Files}, where text is content.
+	 *
+	 * @param declaringTypeName the method's class
+	 * @param argument          the argument
+	 * @return true if it may name a file
+	 */
+	private static boolean isPathArgument(@Nonnull String declaringTypeName, @Nullable Object argument) {
+		if (argument instanceof String) {
+			return !isFilesOrProvider(declaringTypeName);
+		}
+		return argument instanceof Path || argument instanceof File || argument instanceof URI
+				|| argument instanceof URL || argument instanceof FileChannel;
+	}
+
+	/**
+	 * Tells whether a call moves or renames, so that a folder holding a protected
+	 * file counts as the file.
+	 *
+	 * @param declaringTypeName the method's class
+	 * @param methodName        the called method
+	 * @return true for a move or rename
+	 */
+	private static boolean isMove(@Nonnull String declaringTypeName, @Nonnull String methodName) {
+		return isFilesOrProvider(declaringTypeName) && "move".equals(methodName)
+				|| "java.io.File".equals(declaringTypeName) && "renameTo".equals(methodName);
+	}
+
+	/**
+	 * Tells whether a call overwrites, creates or deletes, judged by the actions
+	 * the grant check derives from its open options.
+	 *
+	 * @param actionsToValidate what the call does, as the grant check reads it
 	 * @return true if it writes
 	 */
-	private static boolean writes(@Nonnull String action, @Nonnull String declaringTypeName,
-			@Nullable Object[] parameters) {
-		for (Map.Entry<String, Boolean> derived : deriveActionChecks(action, declaringTypeName, parameters)) {
+	private static boolean writes(@Nonnull List<Map.Entry<String, Boolean>> actionsToValidate) {
+		for (Map.Entry<String, Boolean> derived : actionsToValidate) {
 			String key = derived.getKey();
 			if ("overwrite".equals(key) || "create".equals(key) || "delete".equals(key)) {
 				return true;
@@ -1937,39 +1983,28 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Adds a value, or each element of an array or collection, to a list.
-	 *
-	 * @param targets the list
-	 * @param value   the value
-	 */
-	private static void addFlattened(@Nonnull List<Object> targets, @Nullable Object value) {
-		if (value instanceof Object[] array) {
-			targets.addAll(Arrays.asList(array));
-		} else if (value instanceof Collection<?> collection) {
-			targets.addAll(collection);
-		} else {
-			targets.add(value);
-		}
-	}
-
-	/**
-	 * Returns the protected file a value leads to, its links followed, or
-	 * {@code null}.
+	 * Returns the protected file a value leads to, its links followed before any
+	 * {@code ..} is applied, or {@code null}. For a move, a folder holding a
+	 * protected file counts as reaching it.
 	 *
 	 * @param value          a path, file, URI or text
 	 * @param protectedFiles the real locations of the protected files
+	 * @param moves          whether the call moves or renames
 	 * @return the protected file reached, or {@code null}
+	 * @throws SecurityException if Ares cannot tell where the value leads
 	 */
 	@Nullable
-	private static String protectedFileReachedBy(@Nullable Object value, @Nonnull String[] protectedFiles) {
+	private static String protectedFileReachedBy(@Nullable Object value, @Nonnull String[] protectedFiles,
+			boolean moves) {
 		@Nullable
-		Path path = value instanceof String text && text.isEmpty() ? null : variableToPath(value, true);
+		Path path = value instanceof String text && text.isEmpty() ? null : asWrittenAbsolute(value);
 		if (path == null) {
 			return null;
 		}
-		String reached = realLocation(path).toString();
+		Path reached = realLocation(path);
 		for (String protectedFile : protectedFiles) {
-			if (protectedFile.equals(reached)) {
+			Path protectedPath = Path.of(protectedFile);
+			if (protectedPath.equals(reached) || moves && protectedPath.startsWith(reached)) {
 				return protectedFile;
 			}
 		}
@@ -1977,23 +2012,56 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Where a path really leads: itself with every link followed when it exists,
-	 * else its nearest existing folder resolved plus the rest.
+	 * Returns a value as an absolute path with its {@code ..} parts kept, so links
+	 * are followed before them as the file system does.
 	 *
-	 * @param path an absolute path
+	 * @param value a path, file, URI or text
+	 * @return the path; {@code null} when the value names no local file
+	 */
+	@Nullable
+	private static Path asWrittenAbsolute(@Nullable Object value) {
+		try {
+			if (value instanceof Path path) {
+				requireTrustedRuntimeType(path);
+				return path.toAbsolutePath();
+			} else if (value instanceof File file) {
+				requireTrustedRuntimeType(file);
+				return Path.of(file.getPath()).toAbsolutePath();
+			} else if (value instanceof String text) {
+				return Path.of(text).toAbsolutePath();
+			}
+			return variableToPath(value, true);
+		} catch (InvalidPathException notAPath) {
+			return null;
+		}
+	}
+
+	/**
+	 * Where a path really leads: its nearest existing ancestor, the path itself
+	 * when it exists, with every link followed, plus the rest. Links are resolved
+	 * before {@code ..} is applied.
+	 *
+	 * @param path an absolute path, {@code ..} parts kept
 	 * @return the real location
+	 * @throws SecurityException if an existing part cannot be resolved
 	 */
 	@Nonnull
 	private static Path realLocation(@Nonnull Path path) {
-		if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
-			try {
-				return path.toRealPath();
-			} catch (IOException unresolvable) {
-				return path;
-			}
+		Path ancestor = path;
+		while (ancestor != null && !Files.exists(ancestor, LinkOption.NOFOLLOW_LINKS)) {
+			ancestor = ancestor.getParent();
 		}
-		return resolveExistingAncestorRealPath(path);
+		if (ancestor == null) {
+			return path.normalize();
+		}
+		try {
+			return ancestor.toRealPath().resolve(ancestor.relativize(path)).normalize();
+		} catch (IOException | RuntimeException unresolvable) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", "unresolvable path"),
+					unresolvable);
+		}
 	}
+
 	// </editor-fold>
 
 	// <editor-fold desc="Native library loads">

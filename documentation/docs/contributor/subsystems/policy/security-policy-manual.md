@@ -732,12 +732,12 @@ Every record in the `policySubComponents` package provides a `builder()` method 
 
 #### Protecting the policy files
 
-Ares reads each policy file once per test run, the first time a test needs it, and keeps that reading for the rest of the run. At the first supervised test, Ares looks at every compiled class in the test output folder. It reads every policy file their `@Policy` annotations name, class level, method level and inherited, switched-off ones included, and keeps those readings as well. Changing, moving or replacing a policy file while the tests run therefore changes nothing for that run.
+Ares reads each policy file once per test run, the first time a test needs it, and keeps that reading for the rest of the run. At the first supervised test, Ares reads the class files in the test output folder, without loading any class. It reads every policy file their `@Policy` annotations name, class level, method level, inherited and through other annotations, switched-off ones included, and keeps those readings as well. If Ares cannot read that folder, it does not run the tests. Changing, moving or replacing one of these policy files while the tests run therefore changes nothing for that run. A policy file named only by a class outside the test output folder is the exception: Ares reads it when a test first uses it, so a change made before then counts.
 
 Two rules keep the tested code from writing a policy file:
 
 - **When Ares reads the policy**, it refuses a rule with `overwriteAllFiles` or `createAllFiles` whose path is the policy file itself or the folder holding it, links followed. Ares accepts a rule on `*` or on a folder further up.
-- **While the tests run**, both runtime checks refuse to overwrite, create, delete or move any of these policy files, through a symbolic link as well, whatever the rules allow. Other files in the same folder follow the rules as usual.
+- **While the tests run**, both runtime checks refuse to overwrite, create, delete or move any of these policy files, whatever the rules allow. The policy file of the running test counts too. Ares follows a symbolic link before it applies a `..` after it, as the file system does. Ares refuses to move a folder that holds one of these files as well. Other files in the same folder follow the rules as usual, and Ares does not take text written into a file for a path.
 
 Two limits remain. A policy file named only by a class outside the test output folder is not protected while the tests run. A hard link to a policy file made before the run is not recognised as that file, though the kept reading still protects the run.
 
@@ -772,7 +772,7 @@ Ares refuses a write to a policy file of the run with its own message, whatever 
 java.lang.SecurityException: Ares Security Error (Reason: Student-Code; Stage: Execution): com.student.Main.writeOutput tried to overwrite the file /exercise/test/Policy.yaml via java.nio.file.Files.writeString(java.nio.file.Path, java.lang.CharSequence, java.nio.file.OpenOption[]) (called by com.student.MainTest.testMain), but was blocked by Ares, because that file is a security policy of this test run, and no permission lets the tested code change it.
 ```
 
-Ares refuses a policy whose `overwriteAllFiles` or `createAllFiles` rule names its own file or folder when it reads the policy, before any test runs, with a message starting `Ares Security Error (Reason: Ares-Code; Stage: Creation): The policy ... lets the tested code overwrite or create files at ...`. Grant write access outside the folder of the policy file instead, see [Protecting the policy files](#protecting-the-policy-files).
+Ares refuses a policy whose `overwriteAllFiles` or `createAllFiles` rule names its own file or folder when it reads the policy, before the test using that policy runs, with a message starting `Ares Security Error (Reason: Ares-Code; Stage: Creation): The policy ... lets the tested code overwrite or create files at ...`. Grant write access outside the folder of the policy file instead, see [Protecting the policy files](#protecting-the-policy-files).
 
 ### Common Mistakes
 

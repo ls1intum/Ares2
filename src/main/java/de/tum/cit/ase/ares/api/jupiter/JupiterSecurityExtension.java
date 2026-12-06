@@ -3,6 +3,7 @@ package de.tum.cit.ase.ares.api.jupiter;
 import static de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceFileSystemToolbox.localize;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.URISyntaxException;
@@ -12,6 +13,7 @@ import java.nio.file.Path;
 import java.security.CodeSource;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -27,9 +29,12 @@ import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.junit.jupiter.api.extension.*;
 import org.junit.platform.commons.function.Try;
-import org.junit.platform.commons.support.AnnotationSupport;
-import org.junit.platform.commons.support.HierarchyTraversalMode;
-import org.junit.platform.commons.support.ReflectionSupport;
+
+import net.bytebuddy.description.annotation.AnnotationDescription;
+import net.bytebuddy.description.annotation.AnnotationList;
+import net.bytebuddy.description.type.TypeDescription;
+import net.bytebuddy.dynamic.ClassFileLocator;
+import net.bytebuddy.pool.TypePool;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
@@ -243,6 +248,7 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 			Path withinPath = policyOpt.filter(p -> !p.withinPath().isBlank())
 					.map(JupiterSecurityExtension::testAndGetPolicyWithinPath).orElse(Path.of(""));
 			SecurityPolicy keptPolicy = policyPath == null ? null : keptReading(policyPath, withinPath);
+			protectSelectedPolicy(policyPath);
 			SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(policyPath)
 					.projectFolderPath(Path.of("").toAbsolutePath()).withinPath(withinPath)
 					.alreadyReadPolicy(keptPolicy).build().createTestCases().executeTestCases();
@@ -332,13 +338,29 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 
 	/**
 	 * Collects, once per test output folder, the policy files its test classes
-	 * name, reads each and protects it from writes for the rest of the run.
+	 * name, reads each and protects it from writes for the rest of the run. A
+	 * folder counts as done only once its scan succeeded.
 	 *
 	 * @param testClass a test class of the run
 	 */
 	private static void protectPolicyFilesOfTestOutputFolder(@Nonnull Class<?> testClass) {
-		testOutputFolderOf(testClass).filter(folder -> SCANNED_TEST_OUTPUT_FOLDERS.add(folder.toString())).ifPresent(
-				folder -> JavaAOPTestCase.protectPolicyFiles(readAndListPolicyFiles(folder, loaderOf(testClass))));
+		testOutputFolderOf(testClass).filter(folder -> !SCANNED_TEST_OUTPUT_FOLDERS.contains(folder.toString()))
+				.ifPresent(folder -> {
+					JavaAOPTestCase.protectPolicyFiles(readAndListPolicyFiles(folder, loaderOf(testClass)));
+					SCANNED_TEST_OUTPUT_FOLDERS.add(folder.toString());
+				});
+	}
+
+	/**
+	 * Protects the policy file a test uses, also when the scan did not find it, for
+	 * example because it was written after the scan.
+	 *
+	 * @param policyPath the policy file as named, or {@code null} for none
+	 */
+	private static void protectSelectedPolicy(@Nullable Path policyPath) {
+		if (policyPath != null) {
+			JavaAOPTestCase.protectPolicyFiles(Set.of(realLocation(policyPath).toString()));
+		}
 	}
 
 	/**
@@ -363,21 +385,31 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 
 	/**
 	 * Reads every policy file the compiled classes of a folder name, class level,
-	 * method level and inherited, deactivated ones included, and lists their real
-	 * locations. No class is initialised, and a class or policy that cannot be
-	 * loaded or found is skipped.
+	 * method level, inherited and through other annotations, deactivated ones
+	 * included, and lists their real locations. The class files are only read: no
+	 * class is loaded, since instrumentation rewrites a student class only when it
+	 * is first loaded after its policy is installed.
 	 *
 	 * @param testOutputFolder the folder of compiled test classes
-	 * @param loader           the loader of the test classes
+	 * @param loader           the loader whose class files complete the hierarchy
 	 * @return the real locations, without repeats
+	 * @throws SecurityException if the folder cannot be read, since a partial list
+	 *                           would leave policy files unprotected
 	 */
 	@Nonnull
 	static Set<String> readAndListPolicyFiles(@Nonnull Path testOutputFolder, @Nonnull ClassLoader loader) {
 		Set<String> realLocations = new TreeSet<>();
-		for (Class<?> type : compiledClasses(testOutputFolder, loader)) {
-			for (Policy policy : policiesOf(type)) {
-				readAndLocate(policy).ifPresent(realLocations::add);
+		try (ClassFileLocator locator = new ClassFileLocator.Compound(
+				new ClassFileLocator.ForFolder(testOutputFolder.toFile()),
+				ClassFileLocator.ForClassLoader.of(loader))) {
+			TypePool pool = TypePool.Default.of(locator);
+			for (String name : compiledClassNames(testOutputFolder)) {
+				for (Policy policy : policiesOf(pool, name)) {
+					readAndLocate(policy).ifPresent(realLocations::add);
+				}
 			}
+		} catch (IOException unreadable) {
+			throw scanFailed(testOutputFolder, unreadable);
 		}
 		return realLocations;
 	}
@@ -424,23 +456,34 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	}
 
 	/**
-	 * Loads every compiled class of a folder without initialising it.
+	 * Lists the binary names of the compiled classes of a folder.
 	 *
 	 * @param folder the folder
-	 * @param loader the loader
-	 * @return the classes that could be loaded
+	 * @return the names
+	 * @throws SecurityException if the folder cannot be listed completely
 	 */
 	@Nonnull
-	private static List<Class<?>> compiledClasses(@Nonnull Path folder, @Nonnull ClassLoader loader) {
-		List<Class<?>> classes = new ArrayList<>();
+	private static List<String> compiledClassNames(@Nonnull Path folder) {
+		List<String> names = new ArrayList<>();
 		try (Stream<Path> files = Files.walk(folder)) {
 			files.filter(file -> String.valueOf(file.getFileName()).endsWith(".class"))
-					.map(file -> className(folder, file)).flatMap(Optional::stream)
-					.forEach(name -> loadWithoutInitialising(name, loader).ifPresent(classes::add));
-		} catch (IOException | RuntimeException unreadable) {
-			return List.copyOf(classes);
+					.map(file -> className(folder, file)).flatMap(Optional::stream).forEach(names::add);
+		} catch (IOException | UncheckedIOException unreadable) {
+			throw scanFailed(folder, unreadable);
 		}
-		return classes;
+		return names;
+	}
+
+	/**
+	 * The refusal for a test output folder whose classes cannot be read.
+	 *
+	 * @param folder the folder
+	 * @param cause  why it cannot be read
+	 * @return the refusal
+	 */
+	@Nonnull
+	private static SecurityException scanFailed(@Nonnull Path folder, @Nonnull Exception cause) {
+		return new SecurityException(localize("security.policy.scan.failed", folder), cause);
 	}
 
 	/**
@@ -458,38 +501,65 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	}
 
 	/**
-	 * Loads a class without running its static code.
+	 * Returns every {@code @Policy} a compiled class, its supertypes or their
+	 * methods carry, read from the class files alone.
 	 *
-	 * @param name   the binary name
-	 * @param loader the loader
-	 * @return the class; empty when it cannot be loaded
+	 * @param pool the class files
+	 * @param name the binary class name
+	 * @return the annotations; empty when the class cannot be read
 	 */
 	@Nonnull
-	private static Optional<Class<?>> loadWithoutInitialising(@Nonnull String name, @Nonnull ClassLoader loader) {
+	private static Collection<Policy> policiesOf(@Nonnull TypePool pool, @Nonnull String name) {
+		List<Policy> policies = new ArrayList<>();
 		try {
-			return Optional.of(Class.forName(name, false, loader));
-		} catch (ClassNotFoundException | LinkageError unloadable) {
-			return Optional.empty();
+			TypePool.Resolution resolution = pool.describe(name);
+			if (resolution.isResolved()) {
+				collectPolicies(resolution.resolve(), new HashSet<>(), policies);
+			}
+		} catch (RuntimeException unreadable) {
+			return List.copyOf(policies);
 		}
+		return policies;
 	}
 
 	/**
-	 * Returns every {@code @Policy} on a class or its methods, inherited ones
-	 * included.
+	 * Adds the policies of a type, of its methods and of its supertypes, visiting
+	 * each type once.
 	 *
-	 * @param type the class
-	 * @return the annotations; empty when the class cannot be inspected
+	 * @param type     the type
+	 * @param visited  the names of the types already visited
+	 * @param policies where the policies go
 	 */
-	@Nonnull
-	private static Collection<Policy> policiesOf(@Nonnull Class<?> type) {
-		try {
-			List<Policy> policies = new ArrayList<>(
-					AnnotationSupport.findAnnotation(type, Policy.class).stream().toList());
-			ReflectionSupport.findMethods(type, method -> true, HierarchyTraversalMode.TOP_DOWN)
-					.forEach(method -> AnnotationSupport.findAnnotation(method, Policy.class).ifPresent(policies::add));
-			return policies;
-		} catch (LinkageError | RuntimeException uninspectable) {
-			return List.of();
+	private static void collectPolicies(@Nonnull TypeDescription type, @Nonnull Set<String> visited,
+			@Nonnull List<Policy> policies) {
+		if (!visited.add(type.getName()) || type.represents(Object.class)) {
+			return;
+		}
+		addPolicies(type.getDeclaredAnnotations(), new HashSet<>(), policies);
+		type.getDeclaredMethods()
+				.forEach(method -> addPolicies(method.getDeclaredAnnotations(), new HashSet<>(), policies));
+		Optional.ofNullable(type.getSuperClass())
+				.ifPresent(superClass -> collectPolicies(superClass.asErasure(), visited, policies));
+		type.getInterfaces().asErasures().forEach(contract -> collectPolicies(contract, visited, policies));
+	}
+
+	/**
+	 * Adds every {@code @Policy} among annotations, directly or through the
+	 * annotations on their types.
+	 *
+	 * @param annotations the annotations
+	 * @param visited     the annotation types already visited
+	 * @param policies    where the policies go
+	 */
+	private static void addPolicies(@Nonnull AnnotationList annotations, @Nonnull Set<String> visited,
+			@Nonnull List<Policy> policies) {
+		for (AnnotationDescription annotation : annotations) {
+			TypeDescription annotationType = annotation.getAnnotationType();
+			if (annotationType.represents(Policy.class)) {
+				policies.add(annotation.prepare(Policy.class).load());
+			} else if (visited.add(annotationType.getName()) && !annotationType.getName().startsWith("java.")) {
+				addPolicies(annotationType.getDeclaredAnnotations(), visited, policies);
+			}
 		}
 	}
 

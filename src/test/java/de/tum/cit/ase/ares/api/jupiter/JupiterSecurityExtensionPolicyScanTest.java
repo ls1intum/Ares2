@@ -4,9 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -43,6 +46,9 @@ class JupiterSecurityExtensionPolicyScanTest {
 
 	/** Named with a within-path. */
 	private static final String WITHIN_POLICY = FIXTURES + "WithinPolicy.yaml";
+
+	/** Named through an annotation of the test author's own. */
+	private static final String META_POLICY = FIXTURES + "MetaPolicy.yaml";
 
 	/** Not a policy at all. */
 	private static final String BROKEN_POLICY = FIXTURES + "BrokenPolicy.yaml";
@@ -100,6 +106,17 @@ class JupiterSecurityExtensionPolicyScanTest {
 	static class Within {
 	}
 
+	/** An annotation of the test author's own that names a policy. */
+	@Policy(META_POLICY)
+	@Retention(RetentionPolicy.RUNTIME)
+	@interface WithMetaPolicy {
+	}
+
+	/** Names a policy through an annotation of its own. */
+	@WithMetaPolicy
+	static class MetaAnnotated {
+	}
+
 	/** Names a file that is not a policy. */
 	@Policy(BROKEN_POLICY)
 	static class Broken {
@@ -117,7 +134,7 @@ class JupiterSecurityExtensionPolicyScanTest {
 	@BeforeEach
 	void writeTheFixturePolicies() throws IOException {
 		for (String policy : new String[] { CLASS_POLICY, METHOD_POLICY, DEACTIVATED_POLICY, OUTER_POLICY,
-				NESTED_POLICY, WITHIN_POLICY }) {
+				NESTED_POLICY, WITHIN_POLICY, META_POLICY }) {
 			PolicyFiles.write(Path.of(policy), ORIGINAL);
 		}
 		Files.writeString(Path.of(BROKEN_POLICY), "this: [is not a policy");
@@ -138,6 +155,37 @@ class JupiterSecurityExtensionPolicyScanTest {
 		assertThat(listed).containsExactlyInAnyOrder(real(CLASS_POLICY), real(METHOD_POLICY), real(DEACTIVATED_POLICY),
 				real(OUTER_POLICY), real(NESTED_POLICY));
 		assertThat(INITIALISED).isFalse();
+	}
+
+	/**
+	 * The scan only reads class files: it never asks the loader for a class, so a
+	 * student class is first loaded after its policy is installed, when
+	 * instrumentation can still rewrite its calls.
+	 *
+	 * @throws IOException if a fixture cannot be copied
+	 */
+	@Test
+	void theScanLoadsNoClass() throws IOException {
+		copy(ClassLevel.class, MethodLevel.class, Outer.class, Outer.Nested.class, MetaAnnotated.class);
+		RecordingLoader recording = new RecordingLoader(loader());
+
+		Set<String> listed = JupiterSecurityExtension.readAndListPolicyFiles(output, recording);
+
+		assertThat(listed).contains(real(CLASS_POLICY), real(OUTER_POLICY), real(META_POLICY));
+		assertThat(recording.requested).isEmpty();
+	}
+
+	/**
+	 * A policy named through an annotation of the test author's own is listed.
+	 *
+	 * @throws IOException if a fixture cannot be copied
+	 */
+	@Test
+	void aPolicyNamedThroughAnotherAnnotationIsListed() throws IOException {
+		copy(MetaAnnotated.class);
+
+		assertThat(JupiterSecurityExtension.readAndListPolicyFiles(output, loader()))
+				.containsExactly(real(META_POLICY));
 	}
 
 	/**
@@ -208,6 +256,39 @@ class JupiterSecurityExtensionPolicyScanTest {
 			Path target = output.resolve(relative);
 			Files.createDirectories(target.getParent());
 			Files.copy(compiled.resolve(relative), target);
+		}
+	}
+
+	/**
+	 * A loader that records every class it is asked for and hands class files on
+	 * from its parent.
+	 */
+	private static final class RecordingLoader extends ClassLoader {
+
+		/** The names of the classes asked for. */
+		private final Set<String> requested = ConcurrentHashMap.newKeySet();
+
+		/**
+		 * Makes the loader.
+		 *
+		 * @param parent where class files and classes come from
+		 */
+		private RecordingLoader(ClassLoader parent) {
+			super(parent);
+		}
+
+		/**
+		 * Records the name, then loads the class as its parent does.
+		 *
+		 * @param name    the binary name
+		 * @param resolve whether to link the class
+		 * @return the class
+		 * @throws ClassNotFoundException if no class has the name
+		 */
+		@Override
+		protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+			requested.add(name);
+			return super.loadClass(name, resolve);
 		}
 	}
 

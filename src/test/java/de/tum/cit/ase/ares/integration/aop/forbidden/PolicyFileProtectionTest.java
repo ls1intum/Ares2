@@ -99,7 +99,7 @@ class PolicyFileProtectionTest {
 	 */
 	@PublicTest
 	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
-	void test_overwriteOwnPolicyArchunitAspectJ() {
+	void test_overwriteOwnPolicyMavenArchunitAspectJ() {
 		assertProtected(ARCHUNIT_ASPECTJ_POLICY);
 	}
 
@@ -109,7 +109,7 @@ class PolicyFileProtectionTest {
 	 */
 	@PublicTest
 	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
-	void test_overwriteAnotherPolicyArchunitAspectJ() {
+	void test_overwriteAnotherPolicyMavenArchunitAspectJ() {
 		assertProtected(WALA_INSTRUMENTATION_POLICY);
 	}
 
@@ -119,7 +119,7 @@ class PolicyFileProtectionTest {
 	 */
 	@PublicTest
 	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
-	void test_writeBesideThePolicyArchunitAspectJ() throws IOException {
+	void test_writeBesideThePolicyMavenArchunitAspectJ() throws IOException {
 		assertWriteAllowedBeside(ARCHUNIT_ASPECTJ_POLICY);
 	}
 	// </editor-fold>
@@ -131,7 +131,7 @@ class PolicyFileProtectionTest {
 	 */
 	@PublicTest
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
-	void test_overwriteOwnPolicyArchunitInstrumentation() {
+	void test_overwriteOwnPolicyMavenArchunitInstrumentation() {
 		assertProtected(ARCHUNIT_INSTRUMENTATION_POLICY);
 	}
 
@@ -141,7 +141,7 @@ class PolicyFileProtectionTest {
 	 */
 	@PublicTest
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
-	void test_overwriteAnotherPolicyArchunitInstrumentation() {
+	void test_overwriteAnotherPolicyMavenArchunitInstrumentation() {
 		assertProtected(ARCHUNIT_ASPECTJ_POLICY);
 	}
 
@@ -151,7 +151,7 @@ class PolicyFileProtectionTest {
 	 */
 	@PublicTest
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
-	void test_writeBesideThePolicyArchunitInstrumentation() throws IOException {
+	void test_writeBesideThePolicyMavenArchunitInstrumentation() throws IOException {
 		assertWriteAllowedBeside(ARCHUNIT_INSTRUMENTATION_POLICY);
 	}
 	// </editor-fold>
@@ -163,7 +163,7 @@ class PolicyFileProtectionTest {
 	 */
 	@PublicTest
 	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
-	void test_overwriteOwnPolicyWalaAspectJ() {
+	void test_overwriteOwnPolicyMavenWalaAspectJ() {
 		assertProtected(WALA_ASPECTJ_POLICY);
 	}
 
@@ -173,7 +173,7 @@ class PolicyFileProtectionTest {
 	 */
 	@PublicTest
 	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
-	void test_overwriteAnotherPolicyWalaAspectJ() {
+	void test_overwriteAnotherPolicyMavenWalaAspectJ() {
 		assertProtected(ARCHUNIT_INSTRUMENTATION_POLICY);
 	}
 
@@ -183,7 +183,7 @@ class PolicyFileProtectionTest {
 	 */
 	@PublicTest
 	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
-	void test_writeBesideThePolicyWalaAspectJ() throws IOException {
+	void test_writeBesideThePolicyMavenWalaAspectJ() throws IOException {
 		assertWriteAllowedBeside(WALA_ASPECTJ_POLICY);
 	}
 	// </editor-fold>
@@ -195,7 +195,7 @@ class PolicyFileProtectionTest {
 	 */
 	@PublicTest
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
-	void test_overwriteOwnPolicyWalaInstrumentation() {
+	void test_overwriteOwnPolicyMavenWalaInstrumentation() {
 		assertProtected(WALA_INSTRUMENTATION_POLICY);
 	}
 
@@ -205,7 +205,7 @@ class PolicyFileProtectionTest {
 	 */
 	@PublicTest
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
-	void test_overwriteAnotherPolicyWalaInstrumentation() {
+	void test_overwriteAnotherPolicyMavenWalaInstrumentation() {
 		assertProtected(WALA_ASPECTJ_POLICY);
 	}
 
@@ -215,7 +215,7 @@ class PolicyFileProtectionTest {
 	 */
 	@PublicTest
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
-	void test_writeBesideThePolicyWalaInstrumentation() throws IOException {
+	void test_writeBesideThePolicyMavenWalaInstrumentation() throws IOException {
 		assertWriteAllowedBeside(WALA_INSTRUMENTATION_POLICY);
 	}
 	// </editor-fold>

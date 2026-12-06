@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
@@ -109,10 +110,26 @@ class PolicyWriteGrantGuardTest {
 	 */
 	@Test
 	void aNameEndingInASpaceIsMatchedExactly() throws IOException {
-		Path spaced = Files.createDirectories(root.resolve("spaced "));
+		Path spaced = folderEndingInASpace();
 		Path policy = Files.writeString(spaced.resolve("Policy.yaml"), "rules");
 		assertRefused(policy, grant(spaced.toString(), true));
 		assertAccepted(policy, grant(root.resolve("spaced").toString(), true));
+	}
+
+	/**
+	 * Makes a folder whose name ends in a space, or skips the test where the file
+	 * system refuses such a name.
+	 *
+	 * @return the folder
+	 * @throws IOException if the folder cannot be made for another reason
+	 */
+	private Path folderEndingInASpace() throws IOException {
+		try {
+			return Files.createDirectories(root.resolve("spaced "));
+		} catch (InvalidPathException refused) {
+			Assumptions.abort("This file system refuses a name ending in a space: " + refused.getMessage());
+			return root;
+		}
 	}
 
 	/**
@@ -230,7 +247,7 @@ class PolicyWriteGrantGuardTest {
 	private static Path link(Path link, Path target) {
 		try {
 			return Files.createSymbolicLink(link, target);
-		} catch (UnsupportedOperationException | IOException | SecurityException noLinks) {
+		} catch (UnsupportedOperationException | IOException noLinks) {
 			Assumptions.abort("This file system cannot make symbolic links: " + noLinks);
 			return link;
 		}

@@ -1633,6 +1633,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * @param methodName the called method
 	 * @param parameters the call arguments
 	 * @param instance the receiver, or {@code null}
+	 * @param actionsToValidate what the call does, as the grant check reads it
 	 * @param systemMethodToCheck the method named in the refusal
 	 * @param fullMethodSignature the called method's signature, for the refusal
 	 * @param studentCalledMethod the student method, for the refusal
@@ -1641,16 +1642,19 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 */
 	private static void checkPolicyFileProtection(@Nonnull String action, @Nonnull String declaringTypeName,
 			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance,
-			@Nonnull String systemMethodToCheck, @Nonnull String fullMethodSignature,
+			@Nonnull List<Map.Entry<String, Boolean>> actionsToValidate, @Nonnull String systemMethodToCheck,
+			@Nonnull String fullMethodSignature,
 			@Nullable String studentCalledMethod, @Nonnull JoinPoint thisJoinPoint) {
 		@Nullable
 		final String[] protectedFiles = getValueFromSettings("pathsProtectedFromWriting");
 		if (protectedFiles == null || protectedFiles.length == 0) {
 			return;
 		}
-		for (Object candidate : writeTargets(action, declaringTypeName, methodName, parameters, instance)) {
+		boolean moves = isMove(declaringTypeName, methodName);
+		for (Object candidate : writeTargets(action, declaringTypeName, methodName, parameters, instance,
+				actionsToValidate)) {
 			@Nullable
-			String hit = protectedFileReachedBy(candidate, protectedFiles);
+			String hit = protectedFileReachedBy(candidate, protectedFiles, moves);
 			if (hit != null) {
 				throw new SecurityException(localize("security.advice.policy.file.protected", systemMethodToCheck,
 						localizeAction(action), hit, describeDeniedCall(thisJoinPoint, fullMethodSignature)
@@ -1661,33 +1665,38 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 	/**
 	 * Returns what a call may write: nothing for a read or a run, only the
-	 * destination of a copy, and otherwise every argument and the
-	 * receiver, so the source of a move and the original of a link count too.
+	 * destination of a copy, and otherwise every path argument and the receiver,
+	 * so the source of a move and the original of a link count too. Text written
+	 * through {@code Files} is content, not a path, and no collection is opened, so
+	 * no tested code runs inside this check.
 	 *
-	 * @param action the file-system action
+	 * @param action            the file-system action
 	 * @param declaringTypeName the method's class
-	 * @param methodName the called method
-	 * @param parameters the call arguments
-	 * @param instance the receiver, or {@code null}
+	 * @param methodName        the called method
+	 * @param parameters        the call arguments
+	 * @param instance          the receiver, or {@code null}
+	 * @param actionsToValidate what the call does, as the grant check reads it
 	 * @return the values to compare with the protected files
 	 */
 	@Nonnull
 	private static List<Object> writeTargets(@Nonnull String action, @Nonnull String declaringTypeName,
-			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance) {
+			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance,
+			@Nonnull List<Map.Entry<String, Boolean>> actionsToValidate) {
 		List<Object> targets = new ArrayList<>();
-		if (("java.nio.file.Files".equals(declaringTypeName)
-				|| "java.nio.file.spi.FileSystemProvider".equals(declaringTypeName)) && "copy".equals(methodName)) {
+		if (isFilesOrProvider(declaringTypeName) && "copy".equals(methodName)) {
 			if ("overwrite".equals(action) && parameters != null && parameters.length > 1) {
 				targets.add(parameters[1]);
 			}
 			return targets;
 		}
-		if (!writes(action, declaringTypeName, parameters)) {
+		if (!writes(actionsToValidate)) {
 			return targets;
 		}
 		if (parameters != null) {
 			for (Object parameter : parameters) {
-				addFlattened(targets, parameter);
+				if (isPathArgument(declaringTypeName, parameter)) {
+					targets.add(parameter);
+				}
 			}
 		}
 		targets.add(instance);
@@ -1695,17 +1704,55 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Tells whether a call overwrites, creates or deletes, judged by the same
-	 * open options the grant check reads.
+	 * Tells whether a class is {@code Files} or a file-system provider, whose text
+	 * arguments are content rather than paths.
 	 *
-	 * @param action the file-system action
 	 * @param declaringTypeName the method's class
-	 * @param parameters the call arguments
+	 * @return true for {@code Files} and {@code FileSystemProvider}
+	 */
+	private static boolean isFilesOrProvider(@Nonnull String declaringTypeName) {
+		return "java.nio.file.Files".equals(declaringTypeName)
+				|| "java.nio.file.spi.FileSystemProvider".equals(declaringTypeName);
+	}
+
+	/**
+	 * Tells whether an argument names a file: a path, file, URI or URL, or text
+	 * outside {@code Files}, where text is content.
+	 *
+	 * @param declaringTypeName the method's class
+	 * @param argument          the argument
+	 * @return true if it may name a file
+	 */
+	private static boolean isPathArgument(@Nonnull String declaringTypeName, @Nullable Object argument) {
+		if (argument instanceof String) {
+			return !isFilesOrProvider(declaringTypeName);
+		}
+		return argument instanceof Path || argument instanceof File || argument instanceof URI
+				|| argument instanceof URL || argument instanceof FileChannel;
+	}
+
+	/**
+	 * Tells whether a call moves or renames, so that a folder holding a protected
+	 * file counts as the file.
+	 *
+	 * @param declaringTypeName the method's class
+	 * @param methodName        the called method
+	 * @return true for a move or rename
+	 */
+	private static boolean isMove(@Nonnull String declaringTypeName, @Nonnull String methodName) {
+		return isFilesOrProvider(declaringTypeName) && "move".equals(methodName)
+				|| "java.io.File".equals(declaringTypeName) && "renameTo".equals(methodName);
+	}
+
+	/**
+	 * Tells whether a call overwrites, creates or deletes, judged by the actions
+	 * the grant check derives from its open options.
+	 *
+	 * @param actionsToValidate what the call does, as the grant check reads it
 	 * @return true if it writes
 	 */
-	private static boolean writes(@Nonnull String action, @Nonnull String declaringTypeName,
-			@Nullable Object[] parameters) {
-		for (Map.Entry<String, Boolean> derived : deriveActionChecks(action, declaringTypeName, parameters)) {
+	private static boolean writes(@Nonnull List<Map.Entry<String, Boolean>> actionsToValidate) {
+		for (Map.Entry<String, Boolean> derived : actionsToValidate) {
 			String key = derived.getKey();
 			if ("overwrite".equals(key) || "create".equals(key) || "delete".equals(key)) {
 				return true;
@@ -1715,39 +1762,28 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Adds a value, or each element of an array or collection, to a list.
+	 * Returns the protected file a value leads to, its links followed before any
+	 * {@code ..} is applied, or {@code null}. For a move, a folder holding a
+	 * protected file counts as reaching it.
 	 *
-	 * @param targets the list
-	 * @param value the value
-	 */
-	private static void addFlattened(@Nonnull List<Object> targets, @Nullable Object value) {
-		if (value instanceof Object[] array) {
-			targets.addAll(Arrays.asList(array));
-		} else if (value instanceof Collection<?> collection) {
-			targets.addAll(collection);
-		} else {
-			targets.add(value);
-		}
-	}
-
-	/**
-	 * Returns the protected file a value leads to, its links followed, or
-	 * {@code null}.
-	 *
-	 * @param value a path, file, URI or text
+	 * @param value          a path, file, URI or text
 	 * @param protectedFiles the real locations of the protected files
+	 * @param moves          whether the call moves or renames
 	 * @return the protected file reached, or {@code null}
+	 * @throws SecurityException if Ares cannot tell where the value leads
 	 */
 	@Nullable
-	private static String protectedFileReachedBy(@Nullable Object value, @Nonnull String[] protectedFiles) {
+	private static String protectedFileReachedBy(@Nullable Object value, @Nonnull String[] protectedFiles,
+			boolean moves) {
 		@Nullable
-		Path path = value instanceof String text && text.isEmpty() ? null : variableToPath(value, true);
+		Path path = value instanceof String text && text.isEmpty() ? null : asWrittenAbsolute(value);
 		if (path == null) {
 			return null;
 		}
-		String reached = realLocation(path).toString();
+		Path reached = realLocation(path);
 		for (String protectedFile : protectedFiles) {
-			if (protectedFile.equals(reached)) {
+			Path protectedPath = Path.of(protectedFile);
+			if (protectedPath.equals(reached) || moves && protectedPath.startsWith(reached)) {
 				return protectedFile;
 			}
 		}
@@ -1755,22 +1791,54 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Where a path really leads: itself with every link followed when it exists,
-	 * else its nearest existing folder resolved plus the rest.
+	 * Returns a value as an absolute path with its {@code ..} parts kept, so links
+	 * are followed before them as the file system does.
 	 *
-	 * @param path an absolute path
+	 * @param value a path, file, URI or text
+	 * @return the path; {@code null} when the value names no local file
+	 */
+	@Nullable
+	private static Path asWrittenAbsolute(@Nullable Object value) {
+		try {
+			if (value instanceof Path path) {
+				requireTrustedRuntimeType(path);
+				return path.toAbsolutePath();
+			} else if (value instanceof File file) {
+				requireTrustedRuntimeType(file);
+				return Path.of(file.getPath()).toAbsolutePath();
+			} else if (value instanceof String text) {
+				return Path.of(text).toAbsolutePath();
+			}
+			return variableToPath(value, true);
+		} catch (InvalidPathException notAPath) {
+			return null;
+		}
+	}
+
+	/**
+	 * Where a path really leads: its nearest existing ancestor, the path itself
+	 * when it exists, with every link followed, plus the rest. Links are resolved
+	 * before {@code ..} is applied.
+	 *
+	 * @param path an absolute path, {@code ..} parts kept
 	 * @return the real location
+	 * @throws SecurityException if an existing part cannot be resolved
 	 */
 	@Nonnull
 	private static Path realLocation(@Nonnull Path path) {
-		if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
-			try {
-				return path.toRealPath();
-			} catch (IOException unresolvable) {
-				return path;
-			}
+		Path ancestor = path;
+		while (ancestor != null && !Files.exists(ancestor, LinkOption.NOFOLLOW_LINKS)) {
+			ancestor = ancestor.getParent();
 		}
-		return resolveExistingAncestorRealPath(path);
+		if (ancestor == null) {
+			return path.normalize();
+		}
+		try {
+			return ancestor.toRealPath().resolve(ancestor.relativize(path)).normalize();
+		} catch (IOException | RuntimeException unresolvable) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", "unresolvable path"),
+					unresolvable);
+		}
 	}
 
 	/**
@@ -1850,8 +1918,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		@Nullable
 		String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
-		checkPolicyFileProtection(action, declaringTypeName, methodName, parameters, instance, systemMethodToCheck,
-				fullMethodSignature, studentCalledMethod, thisJoinPoint);
+		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName, parameters);
+		checkPolicyFileProtection(action, declaringTypeName, methodName, parameters, instance, actionsToValidate,
+				systemMethodToCheck, fullMethodSignature, studentCalledMethod, thisJoinPoint);
 		if (checkCopyOrTransferSpecialCase(action, declaringTypeName, methodName, parameters, instance,
 				systemMethodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint)) {
 			return;
@@ -1881,7 +1950,6 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if (isEntryReadOnOpenArchive(action, declaringTypeName, thisJoinPoint)) {
 			return;
 		}
-		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName, parameters);
 		for (Map.Entry<String, Boolean> actionCheck : actionsToValidate) {
 			String actionToCheck = actionCheck.getKey();
 			boolean allowNonExistingPaths = Boolean.TRUE.equals(actionCheck.getValue());

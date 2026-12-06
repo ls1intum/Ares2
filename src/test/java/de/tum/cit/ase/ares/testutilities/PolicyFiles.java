@@ -40,7 +40,7 @@ public final class PolicyFiles {
 		String fileGrants = overwrite == null ? " [ ]"
 				: "\n      - readAllFiles: false\n        overwriteAllFiles: true\n        createAllFiles: false\n"
 						+ "        executeAllFiles: false\n        deleteAllFiles: false\n"
-						+ "        onThisPathAndAllPathsBelow: \"" + overwrite + "\"";
+						+ "        onThisPathAndAllPathsBelow: '" + overwrite.replace("'", "''") + "'";
 		String text = """
 				thisPolicyFileCompliesToThePolicyVersion: 1
 				regardingTheSupervisedCode:

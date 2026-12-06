@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
+import java.util.ArrayList;
 import java.util.Locale;
 
 import org.junit.jupiter.api.AfterEach;
@@ -128,7 +129,7 @@ public abstract class PolicyFileProtectionContract {
 		Path link = folder.resolve("link.yaml");
 		try {
 			Files.createSymbolicLink(link, policy);
-		} catch (UnsupportedOperationException | IOException | SecurityException noLinks) {
+		} catch (UnsupportedOperationException | IOException noLinks) {
 			Assumptions.abort("This file system cannot make symbolic links: " + noLinks);
 		}
 		assertRefused("overwrite", write(link));
@@ -147,6 +148,73 @@ public abstract class PolicyFileProtectionContract {
 	@Test
 	void anotherFileInThePolicyFolderIsAllowed() {
 		assertThatCode(() -> BaselineAdviceProbe.check(mode(), "overwrite", write(folder.resolve("Notes.txt"))))
+				.doesNotThrowAnyException();
+	}
+
+	/**
+	 * Text written into an allowed file is content, so naming the policy in it
+	 * changes nothing.
+	 */
+	@Test
+	void textNamingThePolicyIsContentNotAPath() {
+		Call writeText = new Call(Files.class, "writeString", "(Ljava/nio/file/Path;Ljava/lang/CharSequence;)",
+				new Class<?>[] { Path.class, CharSequence.class, OpenOption[].class },
+				new Object[] { folder.resolve("Notes.txt"), policy.toString(), new OpenOption[0] }, null);
+		assertThatCode(() -> BaselineAdviceProbe.check(mode(), "overwrite", writeText)).doesNotThrowAnyException();
+	}
+
+	/**
+	 * The check never copies a collection argument, so no code of the tested code's
+	 * own collection runs inside it.
+	 */
+	@Test
+	void aCollectionArgumentIsNotCopied() {
+		CopyRecordingList lines = new CopyRecordingList();
+		lines.add(policy.toString());
+		Call writeLines = new Call(Files.class, "write", "(Ljava/nio/file/Path;Ljava/lang/Iterable;)",
+				new Class<?>[] { Path.class, Iterable.class, OpenOption[].class },
+				new Object[] { folder.resolve("Notes.txt"), lines, new OpenOption[0] }, null);
+		assertThatCode(() -> BaselineAdviceProbe.check(mode(), "overwrite", writeLines)).doesNotThrowAnyException();
+		assertThat(lines.copied).isFalse();
+	}
+
+	/**
+	 * A {@code ..} after a symbolic link leads where the link points, so a write
+	 * reaching the policy that way is refused.
+	 *
+	 * @throws IOException if a folder or the link cannot be made
+	 */
+	@Test
+	void aParentStepAfterALinkIsResolvedThroughTheLink() throws IOException {
+		Path inner = Files.createDirectories(folder.resolve("inner"));
+		Path elsewhere = Files.createDirectories(folder.resolve("elsewhere"));
+		Path hop = elsewhere.resolve("hop");
+		try {
+			Files.createSymbolicLink(hop, inner);
+		} catch (UnsupportedOperationException | IOException noLinks) {
+			Assumptions.abort("This file system cannot make symbolic links: " + noLinks);
+		}
+		Path route = hop.resolve("..").resolve(policy.getFileName());
+		Assumptions.assumeTrue(Files.exists(route) && Files.isSameFile(route, policy),
+				"The route through the link does not exist");
+		assertRefused("overwrite", write(route));
+	}
+
+	/** Moving the folder that holds the policy file is refused. */
+	@Test
+	void movingTheFolderOfThePolicyIsRefused() {
+		assertRefused("overwrite", move(folder, folder.resolveSibling(folder.getFileName() + "-moved")));
+	}
+
+	/**
+	 * Moving another folder beside the policy file follows the grants as usual.
+	 *
+	 * @throws IOException if the folder cannot be made
+	 */
+	@Test
+	void movingAnotherFolderIsAllowed() throws IOException {
+		Path inner = Files.createDirectories(folder.resolve("inner"));
+		assertThatCode(() -> BaselineAdviceProbe.check(mode(), "overwrite", move(inner, folder.resolve("renamed"))))
 				.doesNotThrowAnyException();
 	}
 
@@ -181,6 +249,19 @@ public abstract class PolicyFileProtectionContract {
 	}
 
 	/**
+	 * A {@code Files.move} call.
+	 *
+	 * @param source what is moved
+	 * @param target where it goes
+	 * @return the call
+	 */
+	private static Call move(Path source, Path target) {
+		return new Call(Files.class, "move", "(Ljava/nio/file/Path;Ljava/nio/file/Path;)",
+				new Class<?>[] { Path.class, Path.class, CopyOption[].class },
+				new Object[] { source, target, new CopyOption[0] }, null);
+	}
+
+	/**
 	 * A {@code Files.newOutputStream} call on a path.
 	 *
 	 * @param target the path
@@ -201,6 +282,27 @@ public abstract class PolicyFileProtectionContract {
 	private void assertRefused(String action, Call call) {
 		assertThatThrownBy(() -> BaselineAdviceProbe.check(mode(), action, call)).isInstanceOf(SecurityException.class)
 				.hasMessageContaining(policy.toString()).hasMessageContaining(reasonOfTheRefusal());
+	}
+
+	/** A list that records whether it was copied into an array. */
+	private static final class CopyRecordingList extends ArrayList<String> {
+
+		/** Keeps the list serialisable. */
+		private static final long serialVersionUID = 1L;
+
+		/** Whether the list was copied into an array. */
+		private boolean copied;
+
+		/**
+		 * Records the copy, then copies.
+		 *
+		 * @return the elements
+		 */
+		@Override
+		public Object[] toArray() {
+			copied = true;
+			return super.toArray();
+		}
 	}
 
 	/**

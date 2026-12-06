@@ -105,7 +105,7 @@ class JupiterSecurityExtensionPolicyReadingTest {
 	private static Path link(Path link, Path target) {
 		try {
 			return Files.createSymbolicLink(link, target);
-		} catch (UnsupportedOperationException | IOException | SecurityException noLinks) {
+		} catch (UnsupportedOperationException | IOException noLinks) {
 			Assumptions.abort("This file system cannot make symbolic links: " + noLinks);
 			return link;
 		}
