@@ -153,8 +153,8 @@ public final class ConfigurationUtils {
 			return Optional.empty();
 		}
 		try {
-			String key = Path.of(policy.value()).toAbsolutePath().normalize().toString();
-			return Optional.ofNullable(runStore(classContext).get(key, Reading.class)).map(Reading::behavior);
+			return Optional.ofNullable(runStore(classContext).get(routeKey(Path.of(policy.value())), Reading.class))
+					.map(Reading::behavior);
 		} catch (InvalidPathException invalid) {
 			return Optional.empty();
 		}
@@ -235,23 +235,80 @@ public final class ConfigurationUtils {
 	}
 
 	/**
-	 * Returns the cached reading of a policy file, reading it on first use. A file
-	 * that cannot be read is kept as its failure, so only the tests using that file
-	 * fail, each with the same error.
+	 * Returns the cached reading of a policy file under one name, checking that
+	 * name on first use. The file's content is read once per run whatever the name,
+	 * while the write-grant check runs once per name, since two names of one file
+	 * can lead through different links. A failure is kept, so each test using that
+	 * name fails with the same error.
 	 *
 	 * @param classContext the class context, whose run's store holds the cache.
-	 * @param policyPath   the policy file.
+	 * @param policyPath   the policy file, as named.
 	 * @return the reading.
 	 */
 	private static Reading reading(ExtensionContext classContext, Path policyPath) {
-		String key = policyPath.toAbsolutePath().normalize().toString();
-		return runStore(classContext).getOrComputeIfAbsent(key, ignored -> {
+		ExtensionContext.Store store = runStore(classContext);
+		Reading earlier = store.get(routeKey(policyPath), Reading.class);
+		if (earlier != null) {
+			return earlier;
+		}
+		Content content = store.getOrComputeIfAbsent(contentKey(policyPath), ignored -> content(policyPath),
+				Content.class);
+		return store.getOrComputeIfAbsent(routeKey(policyPath), ignored -> {
+			if (content.failure() != null) {
+				return new Reading(null, content.failure());
+			}
 			try {
-				return new Reading(read(policyPath), null);
-			} catch (RuntimeException unreadable) {
-				return new Reading(null, unreadable);
+				return new Reading(checkedBehavior(policyPath, content.supervisedCode()), null);
+			} catch (RuntimeException refused) {
+				return new Reading(null, refused);
 			}
 		}, Reading.class);
+	}
+
+	/**
+	 * The cache key of one name of a policy file, kept as written apart from being
+	 * made absolute, so {@code ..} after a link is not removed.
+	 *
+	 * @param policyPath the policy file, as named.
+	 * @return the key.
+	 */
+	private static String routeKey(Path policyPath) {
+		return "route:" + policyPath.toAbsolutePath();
+	}
+
+	/**
+	 * The cache key of a policy file's content, the name with {@code .} and
+	 * {@code ..} removed, as the policy reader opens it.
+	 *
+	 * @param policyPath the policy file, as named.
+	 * @return the key.
+	 */
+	private static String contentKey(Path policyPath) {
+		return "content:" + policyPath.toAbsolutePath().normalize();
+	}
+
+	/**
+	 * Reads a policy file's supervised-code part, keeping a failure instead of
+	 * throwing it.
+	 *
+	 * @param policyPath the policy file.
+	 * @return the content, or why it could not be read.
+	 */
+	private static Content content(Path policyPath) {
+		try {
+			return new Content(supervisedCodeOf(policyPath), null);
+		} catch (RuntimeException unreadable) {
+			return new Content(null, unreadable);
+		}
+	}
+
+	/**
+	 * One policy file's content as kept in the cache.
+	 *
+	 * @param supervisedCode the supervised-code part; null when unreadable.
+	 * @param failure        why it could not be read; null when it was read.
+	 */
+	private record Content(SupervisedCode supervisedCode, RuntimeException failure) {
 	}
 
 	/**
@@ -271,9 +328,31 @@ public final class ConfigurationUtils {
 	 * @return the configuration; empty when the file configures none.
 	 */
 	private static PolicyBehavior read(Path policyPath) {
+		return checkedBehavior(policyPath, supervisedCodeOf(policyPath));
+	}
+
+	/**
+	 * Reads a policy file's supervised-code part through the reader, never the
+	 * director.
+	 *
+	 * @param policyPath the policy file.
+	 * @return the supervised-code part.
+	 */
+	private static SupervisedCode supervisedCodeOf(Path policyPath) {
 		SecurityPolicy securityPolicy = SecurityPolicyReader.selectSecurityPolicyReader(policyPath)
 				.readSecurityPolicyFrom(policyPath);
-		SupervisedCode supervisedCode = securityPolicy.regardingTheSupervisedCode();
+		return securityPolicy.regardingTheSupervisedCode();
+	}
+
+	/**
+	 * Checks a policy's write grants against one name of its file, then returns its
+	 * test behaviour.
+	 *
+	 * @param policyPath     the policy file, as named.
+	 * @param supervisedCode the policy's supervised-code part.
+	 * @return the configuration; empty when the file configures none.
+	 */
+	private static PolicyBehavior checkedBehavior(Path policyPath, SupervisedCode supervisedCode) {
 		requireNoWriteGrantOnThePolicy(policyPath, supervisedCode);
 		return new PolicyBehavior(supervisedCode.theFollowingTestBehaviorIsConfiguredOrEmpty());
 	}
@@ -335,8 +414,9 @@ public final class ConfigurationUtils {
 	}
 
 	/**
-	 * The granted path as a path, so a grant Ares cannot read refuses the policy
-	 * instead of being skipped.
+	 * The granted path as a path, taken exactly as written, spaces included, as the
+	 * runtime checks take it. A grant Ares cannot read refuses the policy instead
+	 * of being skipped.
 	 *
 	 * @param granted    the granted path, as written in the policy.
 	 * @param policyPath the policy file as named, for the refusal.
@@ -345,7 +425,7 @@ public final class ConfigurationUtils {
 	 */
 	private static Path grantedPath(String granted, Path policyPath) {
 		try {
-			return Path.of(granted.strip());
+			return Path.of(granted);
 		} catch (InvalidPathException invalid) {
 			throw unresolvable(policyPath, granted, invalid);
 		}
