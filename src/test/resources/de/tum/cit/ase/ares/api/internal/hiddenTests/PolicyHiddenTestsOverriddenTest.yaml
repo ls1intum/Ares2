@@ -16,4 +16,4 @@ regardingTheSupervisedCode:
       theDeadlineIs: "2000-01-01 00:00 UTC"
       testsNotListedHereAreHidden: false
       theFollowingTestsArePublic:
-        - "de.tum.cit.ase.ares.api.internal.ConfigurationUtilsHiddenTestsTest.OverridingSupervisedTest#test"
+        - "de.tum.cit.ase.ares.api.internal.ConfigurationUtilsHiddenTestsTest.OverridingSupervised#test"

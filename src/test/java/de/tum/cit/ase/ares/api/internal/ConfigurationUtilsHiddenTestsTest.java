@@ -304,7 +304,7 @@ class ConfigurationUtilsHiddenTestsTest {
 	 */
 	@Test
 	void anEntryNamingAnOverridingSupervisedTestIsAccepted() throws Exception {
-		TestContext context = context(OverridingSupervisedTest.class, "test");
+		TestContext context = context(OverridingSupervised.class, "test");
 		when(context.findTestType()).thenReturn(Optional.of(TestType.PUBLIC));
 
 		assertThatCode(() -> TestGuardUtils.checkForHidden(context)).doesNotThrowAnyException();
@@ -658,7 +658,7 @@ class ConfigurationUtilsHiddenTestsTest {
 	 * unannotated one.
 	 */
 	@Policy(FIXTURES + "PolicyHiddenTestsOverriddenTest.yaml")
-	static class OverridingSupervisedTest extends UnsupervisedBase {
+	static class OverridingSupervised extends UnsupervisedBase {
 		/** Read reflectively; its own annotation puts it under Ares. */
 		@Override
 		@PublicTest

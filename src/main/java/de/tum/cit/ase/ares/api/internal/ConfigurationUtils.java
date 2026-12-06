@@ -333,7 +333,12 @@ public final class ConfigurationUtils {
 		List<Path> entries = new ArrayList<>();
 		Path current = policy;
 		for (Path parent = current.getParent(); parent != null; parent = parent.getParent()) {
-			entries.add(realLocation(parent, policyPath, granted).resolve(String.valueOf(current.getFileName())));
+			Path name = current.getFileName();
+			if (name == null) {
+				throw new SecurityException(
+						Messages.localized("policy.behavior.write.grant.unresolvable", policyPath, granted));
+			}
+			entries.add(realLocation(parent, policyPath, granted).resolve(name.toString()));
 			current = parent;
 		}
 		return entries;
