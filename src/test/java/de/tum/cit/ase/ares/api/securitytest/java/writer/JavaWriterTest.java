@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.*;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -367,7 +368,7 @@ public class JavaWriterTest {
 				// Act
 				List<Path> result = javaWriter.writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,
 						essentialClasses, testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases,
-						javaAOPTestCases, javaPhobosTestCases, emptyTestBehaviorConfiguration, tempDir);
+						javaAOPTestCases, javaPhobosTestCases, emptyTestBehaviorConfiguration, sourceRoot());
 
 				// Assert
 				assertNotNull(result);
@@ -424,7 +425,7 @@ public class JavaWriterTest {
 				// Act
 				List<Path> result = javaWriter.writeTestCases(buildMode, architectureMode, aopMode, emptyPackages,
 						emptyClasses, emptyTestClasses, packageName, mainClassInPackageName, emptyArchTestCases,
-						emptyAOPTestCases, javaPhobosTestCases, emptyTestBehaviorConfiguration, tempDir);
+						emptyAOPTestCases, javaPhobosTestCases, emptyTestBehaviorConfiguration, sourceRoot());
 
 				// Assert
 				assertNotNull(result);
@@ -447,7 +448,7 @@ public class JavaWriterTest {
 				// Act
 				javaWriter.writeTestCases(buildMode, architectureMode, aopMode, essentialPackages, essentialClasses,
 						testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases, javaAOPTestCases,
-						javaPhobosTestCases, emptyTestBehaviorConfiguration, tempDir);
+						javaPhobosTestCases, emptyTestBehaviorConfiguration, sourceRoot());
 
 				verify(aopMode).threePartedFileBody(eq("INSTRUMENTATION"), eq(packageName), eq(essentialPackages),
 						argThat(list -> {
@@ -475,7 +476,7 @@ public class JavaWriterTest {
 					javaWriter.writeTestCases(BuildMode.GRADLE, architectureMode, aopMode, essentialPackages,
 							essentialClasses, testClasses, packageName, mainClassInPackageName,
 							javaArchitectureTestCases, javaAOPTestCases, javaPhobosTestCases,
-							emptyTestBehaviorConfiguration, tempDir);
+							emptyTestBehaviorConfiguration, sourceRoot());
 				});
 			}
 		}
@@ -493,7 +494,7 @@ public class JavaWriterTest {
 
 				List<Path> result = javaWriter.writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,
 						essentialClasses, testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases,
-						javaAOPTestCases, javaPhobosTestCases, emptyTestBehaviorConfiguration, tempDir);
+						javaAOPTestCases, javaPhobosTestCases, emptyTestBehaviorConfiguration, sourceRoot());
 
 				assertEquals(3, result.size());
 				assertFalse(Files.exists(generatedSettingsClassPath()));
@@ -647,8 +648,8 @@ public class JavaWriterTest {
 		}
 
 		/**
-		 * Runs the configuration-aware {@code writeTestCases} into {@code tempDir} with
-		 * this class's fixed inputs.
+		 * Runs the configuration-aware {@code writeTestCases} into
+		 * {@link #sourceRoot()} with this class's fixed inputs.
 		 *
 		 * @param testBehaviorConfiguration the behaviour configuration to write.
 		 * @return the written files.
@@ -656,7 +657,7 @@ public class JavaWriterTest {
 		private List<Path> writeWith(TestBehaviorConfiguration testBehaviorConfiguration) {
 			return javaWriter.writeTestCases(buildMode, architectureMode, aopMode, essentialPackages, essentialClasses,
 					testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases, javaAOPTestCases,
-					javaPhobosTestCases, testBehaviorConfiguration, tempDir);
+					javaPhobosTestCases, testBehaviorConfiguration, sourceRoot());
 		}
 
 		/**
@@ -820,7 +821,7 @@ public class JavaWriterTest {
 				stubPhobosDefaults(mockedPhobos);
 				return javaWriter.writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,
 						essentialClasses, testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases,
-						javaAOPTestCases, javaPhobosTestCases, configured, tempDir);
+						javaAOPTestCases, javaPhobosTestCases, configured, sourceRoot());
 			}
 		}
 
@@ -836,7 +837,7 @@ public class JavaWriterTest {
 
 				List<Path> result = javaWriter.writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,
 						essentialClasses, testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases,
-						javaAOPTestCases, javaPhobosTestCases, tempDir);
+						javaAOPTestCases, javaPhobosTestCases, sourceRoot());
 
 				assertEquals(3, result.size());
 				assertFalse(Files.exists(generatedSettingsClassPath()));
@@ -844,7 +845,7 @@ public class JavaWriterTest {
 		}
 
 		/**
-		 * Where the generated settings class lands in {@code tempDir}.
+		 * Where the generated settings class lands below {@link #sourceRoot()}.
 		 *
 		 * @return the path of the generated settings class.
 		 */
@@ -853,7 +854,21 @@ public class JavaWriterTest {
 			int lastDot = fullyQualifiedName.lastIndexOf('.');
 			String settingsPackagePath = fullyQualifiedName.substring(0, lastDot).replace('.', '/');
 			String simpleClassName = fullyQualifiedName.substring(lastDot + 1);
-			return tempDir.resolve(settingsPackagePath).resolve(simpleClassName + ".java");
+			return sourceRoot().resolve(settingsPackagePath).resolve(simpleClassName + ".java");
+		}
+
+		/**
+		 * The test source root the writes go to, {@code src/test/java} inside the
+		 * project, so the test resources beside it stay inside the project too.
+		 *
+		 * @return the created test source root.
+		 */
+		private Path sourceRoot() {
+			try {
+				return Files.createDirectories(tempDir.resolve("src/test/java"));
+			} catch (IOException exception) {
+				throw new UncheckedIOException(exception);
+			}
 		}
 
 		/**
@@ -888,7 +903,7 @@ public class JavaWriterTest {
 			List<Path> result = legacySubclassWriter.writeTestCases(buildMode, architectureMode, aopMode,
 					essentialPackages, essentialClasses, testClasses, packageName, mainClassInPackageName,
 					javaArchitectureTestCases, javaAOPTestCases, javaPhobosTestCases, emptyTestBehaviorConfiguration,
-					tempDir);
+					sourceRoot());
 
 			assertTrue(legacySubclassWriter.releasedOverloadInvoked);
 			assertEquals(List.of(), result);

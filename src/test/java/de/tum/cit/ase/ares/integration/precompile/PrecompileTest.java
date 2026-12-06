@@ -128,7 +128,9 @@ public class PrecompileTest {
 		Path generatedSettingsClass = written.stream()
 				.filter(path -> path.getFileName().toString().equals(simpleClassName + ".java")).findFirst()
 				.orElseThrow(() -> new AssertionError("No generated test-behaviour settings class among: " + written));
-		assertEquals(writeTarget.resolve(TestBehaviorConfiguration.GENERATED_CLASS_NAME.replace('.', '/') + ".java"),
+		assertEquals(
+				writeTarget.toRealPath()
+						.resolve(TestBehaviorConfiguration.GENERATED_CLASS_NAME.replace('.', '/') + ".java"),
 				generatedSettingsClass,
 				"the settings class must land under src/test/java, compiled alongside the rest of the generated sources");
 		assertTrue(Files.exists(generatedSettingsClass));
