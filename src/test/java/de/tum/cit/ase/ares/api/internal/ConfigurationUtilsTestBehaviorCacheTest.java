@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFileAttributeView;
@@ -75,6 +76,17 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 
 	/** The file the system reaches for {@link #DOT_DOT_POLICY}. */
 	private static final String DECOY_POLICY = CHAIN_FOLDER + "/other/ClassPolicy.yaml";
+
+	/**
+	 * The file the policy reader opens for {@link #DOT_DOT_POLICY}, named directly.
+	 */
+	private static final String DIRECT_POLICY = CHAIN_WORK_FOLDER + "/ClassPolicy.yaml";
+
+	/** A folder whose name ends in a space, which a grant must keep. */
+	private static final String SPACED_FOLDER = "target/test-behavior-cache-space ";
+
+	/** A policy inside {@link #SPACED_FOLDER}. */
+	private static final String SPACED_POLICY = SPACED_FOLDER + "/ClassPolicy.yaml";
 
 	/** The method-level policy, with a different timeout. */
 	private static final String METHOD_POLICY = "target/test-behavior-cache/MethodPolicy.yaml";
@@ -285,6 +297,99 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 									Path.of(DOT_DOT_POLICY), CHAIN_WORK_FOLDER + "/ClassPolicy.yaml"));
 		} finally {
 			deleteTree(Path.of(CHAIN_FOLDER));
+		}
+	}
+
+	/**
+	 * A write grant reaching only the file the system finds through the name as
+	 * written, a link before {@code ..}, is refused, although the file the reader
+	 * opens is not granted.
+	 *
+	 * @throws Exception if the folders or the policies cannot be written
+	 */
+	@Test
+	void aWriteGrantOnTheFileReachedThroughTheNameAsWrittenIsRefused() throws Exception {
+		try {
+			linkBeforeDotDotLayout();
+			grantOn(DIRECT_POLICY, DECOY_POLICY, true);
+			assertThatThrownBy(() -> ConfigurationUtils
+					.testBehavior(JupiterContext.of(methodContext(classContext(), "dotDotPolicyTest"))))
+							.isInstanceOf(SecurityException.class).hasMessage(Messages.localized(
+									"policy.behavior.write.grant.policy", Path.of(DOT_DOT_POLICY), DECOY_POLICY));
+		} finally {
+			deleteTree(Path.of(CHAIN_FOLDER));
+		}
+	}
+
+	/**
+	 * Two names of one file are checked each on their own: a name that passes does
+	 * not let a name through a link reuse its result.
+	 *
+	 * @throws Exception if the folders or the policies cannot be written
+	 */
+	@Test
+	void aPassingNameDoesNotClearAnotherNameOfTheSameFile() throws Exception {
+		try {
+			linkBeforeDotDotLayout();
+			grantOn(DIRECT_POLICY, DECOY_POLICY, true);
+			ExtensionContext classContext = classContext();
+			ConfigurationUtils.testBehavior(JupiterContext.of(methodContext(classContext, "directPolicyTest")));
+			assertThatThrownBy(() -> ConfigurationUtils
+					.testBehavior(JupiterContext.of(methodContext(classContext, "dotDotPolicyTest"))))
+							.isInstanceOf(SecurityException.class).hasMessage(Messages.localized(
+									"policy.behavior.write.grant.policy", Path.of(DOT_DOT_POLICY), DECOY_POLICY));
+		} finally {
+			deleteTree(Path.of(CHAIN_FOLDER));
+		}
+	}
+
+	/**
+	 * Builds the layout of {@link #DOT_DOT_POLICY}: the reader opens
+	 * {@link #DIRECT_POLICY}, the system reaches {@link #DECOY_POLICY}.
+	 *
+	 * @throws IOException if the folders or the policies cannot be written
+	 */
+	private static void linkBeforeDotDotLayout() throws IOException {
+		write(DECOY_POLICY, "3 SECONDS");
+		Files.createDirectories(Path.of(CHAIN_FOLDER, "other", "child"));
+		link(Path.of(CHAIN_WORK_FOLDER, "link"), Path.of(CHAIN_FOLDER, "other", "child").toAbsolutePath());
+		write(DIRECT_POLICY, "2 SECONDS");
+	}
+
+	/**
+	 * A write grant on the policy's folder is refused when the folder's name ends
+	 * in a space: the grant is compared as written, as the runtime checks take it.
+	 *
+	 * @throws Exception if the folder or the policy cannot be written
+	 */
+	@Test
+	void aWriteGrantOnAFolderWhoseNameEndsInASpaceIsRefused() throws Exception {
+		try {
+			try {
+				write(SPACED_POLICY, "2 SECONDS");
+			} catch (IOException | InvalidPathException unsupported) {
+				Assumptions.abort("This file system cannot name a folder ending in a space");
+			}
+			grantOn(SPACED_POLICY, SPACED_FOLDER, true);
+			assertThatThrownBy(() -> ConfigurationUtils
+					.testBehavior(JupiterContext.of(methodContext(classContext(), "spacedPolicyTest"))))
+							.isInstanceOf(SecurityException.class).hasMessage(Messages.localized(
+									"policy.behavior.write.grant.policy", Path.of(SPACED_POLICY), SPACED_FOLDER));
+		} finally {
+			deleteSpacedFolder();
+		}
+	}
+
+	/**
+	 * Deletes {@link #SPACED_FOLDER}, where the file system can name it at all.
+	 *
+	 * @throws IOException if something cannot be deleted
+	 */
+	private static void deleteSpacedFolder() throws IOException {
+		try {
+			deleteTree(Path.of(SPACED_FOLDER));
+		} catch (InvalidPathException unnamable) {
+			Assumptions.abort("This file system cannot name a folder ending in a space");
 		}
 	}
 
@@ -534,6 +639,20 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 		/** Uses a policy named with a link before {@code ..}. */
 		@Policy(DOT_DOT_POLICY)
 		void dotDotPolicyTest() {
+			// Read through the mocked context only.
+		}
+
+		/**
+		 * Uses the file the reader opens for {@link #DOT_DOT_POLICY}, named directly.
+		 */
+		@Policy(DIRECT_POLICY)
+		void directPolicyTest() {
+			// Read through the mocked context only.
+		}
+
+		/** Uses a policy in a folder whose name ends in a space. */
+		@Policy(SPACED_POLICY)
+		void spacedPolicyTest() {
 			// Read through the mocked context only.
 		}
 
