@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -92,6 +93,26 @@ class GeneratedHookFilesTest {
 	 *
 	 * @throws IOException if a written file cannot be read
 	 */
+	/**
+	 * Every JAR task of the documented Gradle precompile recipe that collects
+	 * nested classes from the test output also leaves out the generated hooks'
+	 * package, so a hook and its nested classes are never split between the boot
+	 * class path and the test output, where the hook could not reach its own nested
+	 * classes.
+	 *
+	 * @throws IOException if the page cannot be read
+	 */
+	@Test
+	void theGradleRecipeKeepsEachGeneratedHookWithItsNestedClasses() throws IOException {
+		String page = Files
+				.readString(Path.of("documentation/docs/instructor/protect-a-java-project/precompile/gradle.md"));
+		List<String> jarTasks = Stream.of(page.split("tasks\\.register\\(")).filter(task -> task.contains(", Jar)"))
+				.toList();
+
+		assertThat(jarTasks).hasSize(2).allSatisfy(task -> assertThat(task).contains("include '**/*$*.class'")
+				.contains("exclude 'de/tum/cit/ase/ares/generated/**'"));
+	}
+
 	@Test
 	void registersAJupiterHook() throws IOException {
 		files(null).register(resources, contribution(List.of("FirstHook")));
@@ -425,6 +446,44 @@ class GeneratedHookFilesTest {
 
 		assertThat(Files.readString(copiedServices)).contains(INSTRUCTOR_EXTENSION).doesNotContain(FIRST_HOOK);
 		assertThat(copiedProperties).doesNotExist();
+	}
+
+	/**
+	 * With Gradle's build folder moved, registering nothing also cleans the copies
+	 * in that folder's test resources output, while the default output is still
+	 * cleaned.
+	 *
+	 * @throws IOException if a file cannot be written or read
+	 */
+	@Test
+	void registeringNothingCleansACustomisedGradleResourcesOutput() throws IOException {
+		Path main = Files.createDirectories(projectRoot.resolve("out/classes/java/main"));
+		Path test = Files.createDirectories(projectRoot.resolve("out/classes/java/test"));
+		BuildToolConfiguration layout = new BuildToolConfiguration(BuildMode.GRADLE, projectRoot,
+				List.of(Files.createDirectories(projectRoot.resolve("src/main/java"))),
+				List.of(Files.createDirectories(projectRoot.resolve("src/test/java"))), main, test);
+		Files.createDirectories(jupiterServices().getParent());
+		Files.writeString(jupiterServices(), INSTRUCTOR_EXTENSION + System.lineSeparator());
+		files(layout).register(resources, contribution(List.of("FirstHook")));
+		List<Path> copies = new ArrayList<>();
+		for (String root : List.of("out/resources/test", "build/resources/test")) {
+			Path copy = projectRoot.resolve(root).resolve(GeneratedHookFiles.JUPITER_SERVICE_FILE);
+			Files.createDirectories(copy.getParent());
+			Files.copy(jupiterServices(), copy);
+			copies.add(copy);
+		}
+
+		files(layout).register(resources, GeneratedHookFiles.Contribution.NONE);
+
+		for (Path copy : copies) {
+			assertThat(Files.readString(copy)).as(copy.toString()).contains(INSTRUCTOR_EXTENSION)
+					.doesNotContain(FIRST_HOOK);
+		}
+		assertThat(
+				GeneratedHookFiles.gradleResourceCopyRoots(projectRoot, projectRoot.resolve("build/classes/java/test")))
+						.containsExactly(projectRoot.resolve("build/resources/test").normalize());
+		assertThat(GeneratedHookFiles.gradleResourceCopyRoots(projectRoot, projectRoot.resolve("classes")))
+				.containsExactly(projectRoot.resolve("build/resources/test").normalize());
 	}
 
 	/**
@@ -1729,6 +1788,214 @@ class GeneratedHookFilesTest {
 			assertThatThrownBy(
 					() -> writer(null).write(configured("com.example.ComposedTest#old"), PACKAGE, testFolder))
 							.isInstanceOf(SecurityException.class).hasMessageContaining("com.example.ComposedTest#old");
+		}
+
+		/**
+		 * A test annotation is recognised by what its name resolves to: JUnit's own,
+		 * written in full, imported singly or by a wildcard, makes a test, while an
+		 * annotation of the test sources merely named {@code Test} does not.
+		 *
+		 * @throws IOException if the sources cannot be written
+		 */
+		@Test
+		void aTestAnnotationIsRecognisedByWhatItsNameResolvesTo() throws IOException {
+			Path other = Files.createDirectories(testFolder.resolve("com/example/other"));
+			Files.writeString(other.resolve("Test.java"), """
+					package com.example.other;
+
+					public @interface Test {
+					}
+					""");
+			Files.writeString(other.resolve("ShadowTest.java"), """
+					package com.example.other;
+
+					import org.junit.jupiter.api.*;
+
+					class ShadowTest {
+						@Test
+						void fake() {
+						}
+					}
+					""");
+			Files.writeString(testFolder.resolve("com/example/ImportedTest.java"), """
+					package com.example;
+
+					import org.junit.jupiter.api.Test;
+					import org.junit.jupiter.params.*;
+
+					class ImportedTest {
+						@Test
+						void single() {
+						}
+
+						@ParameterizedTest
+						void wildcard(int value) {
+						}
+					}
+					""");
+
+			assertThat(writer(null).write(configured("com.example.ImportedTest#single"), PACKAGE, testFolder)
+					.jupiterHooks()).isNotEmpty();
+			assertThat(writer(null).write(configured("com.example.ImportedTest#wildcard"), PACKAGE, testFolder)
+					.jupiterHooks()).isNotEmpty();
+			assertThatThrownBy(
+					() -> writer(null).write(configured("com.example.other.ShadowTest#fake"), PACKAGE, testFolder))
+							.isInstanceOf(SecurityException.class)
+							.hasMessageContaining("com.example.other.ShadowTest#fake");
+		}
+
+		/**
+		 * A supertype imported singly from outside the test sources is not mistaken for
+		 * a class of the same name in the test class's own package, so a test inherited
+		 * only from that class is refused while the class's own is kept.
+		 *
+		 * @throws IOException if the sources cannot be written
+		 */
+		@Test
+		void aSingleImportWinsOverAClassOfTheSamePackage() throws IOException {
+			Files.writeString(testFolder.resolve("com/example/Base.java"), """
+					package com.example;
+
+					public abstract class Base {
+						@org.junit.jupiter.api.Test
+						void fromThePackage() {
+						}
+					}
+					""");
+			Files.writeString(testFolder.resolve("com/example/ImportedBaseTest.java"), """
+					package com.example;
+
+					import org.example.library.Base;
+
+					class ImportedBaseTest extends Base {
+						@org.junit.jupiter.api.Test
+						void own() {
+						}
+					}
+					""");
+
+			assertThat(writer(null).write(configured("com.example.ImportedBaseTest#own"), PACKAGE, testFolder)
+					.jupiterHooks()).isNotEmpty();
+			assertThatThrownBy(() -> writer(null).write(configured("com.example.ImportedBaseTest#fromThePackage"),
+					PACKAGE, testFolder)).isInstanceOf(SecurityException.class)
+							.hasMessageContaining("com.example.ImportedBaseTest#fromThePackage");
+		}
+
+		/**
+		 * A class entry needs a test the hook can apply it to: a class with only a
+		 * nested test class, or with an inherited test, is accepted, while a helper
+		 * class without any test is refused, naming the entry.
+		 *
+		 * @throws IOException if the sources cannot be written
+		 */
+		@Test
+		void aClassEntryNeedsATestInItsScope() throws IOException {
+			Files.writeString(testFolder.resolve("com/example/Helpers.java"), """
+					package com.example;
+
+					final class Helpers {
+						static int answer() {
+							return 42;
+						}
+
+						static final class Inner {
+							void notATest() {
+							}
+						}
+					}
+					""");
+			Files.writeString(testFolder.resolve("com/example/OuterTest.java"), """
+					package com.example;
+
+					class OuterTest {
+						@org.junit.jupiter.api.Nested
+						class Inner {
+							@org.junit.jupiter.api.Test
+							void deep() {
+							}
+						}
+					}
+					""");
+			Files.writeString(testFolder.resolve("com/example/HeirTest.java"), """
+					package com.example;
+
+					class HeirTest extends com.example.base.AbstractBirdTest {
+					}
+					""");
+
+			assertThat(writer(null).write(configured("com.example.OuterTest"), PACKAGE, testFolder).jupiterHooks())
+					.isNotEmpty();
+			assertThat(writer(null).write(configured("com.example.HeirTest"), PACKAGE, testFolder).jupiterHooks())
+					.isNotEmpty();
+			assertThatThrownBy(() -> writer(null).write(configured("com.example.Helpers"), PACKAGE, testFolder))
+					.isInstanceOf(SecurityException.class).hasMessageContaining("com.example.Helpers");
+		}
+
+		/**
+		 * An exercise compiling its tests for Java 16 or newer, or naming no version,
+		 * gets the hook, since the hook's records and patterns compile there.
+		 *
+		 * @param release the version the build names, or empty for none.
+		 * @throws IOException if the build file cannot be written
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = { "", "16", "17", "21", "25" })
+		void anExerciseOnJava16OrNewerGetsTheHook(String release) throws IOException {
+			if (!release.isEmpty()) {
+				Files.writeString(projectRoot.resolve("pom.xml"), "<project><properties><maven.compiler.release>"
+						+ release + "</maven.compiler.release></properties></project>");
+			}
+
+			assertThat(
+					writer(null).write(configured("com.example.PenguinTest#name"), PACKAGE, testFolder).jupiterHooks())
+							.containsExactly(HiddenTestsSources.JUPITER_HOOK);
+			assertThat(source(HiddenTestsSources.JUPITER_HOOK)).exists();
+		}
+
+		/**
+		 * An exercise compiling its tests for a Java version below 16 is refused before
+		 * its sources are read or anything is written, with the version named in
+		 * English and German, since the generated hook would not compile there.
+		 *
+		 * @param release the version the build names.
+		 * @param shown   the version the message names.
+		 * @throws IOException if the build file cannot be written
+		 */
+		@ParameterizedTest
+		@CsvSource({ "11,11", "1.8,8", "15,15" })
+		void anExerciseBelowJava16IsRefusedBeforeAnythingIsWritten(String release, String shown) throws IOException {
+			Files.writeString(projectRoot.resolve("pom.xml"), "<project><properties><maven.compiler.source>" + release
+					+ "</maven.compiler.source></properties></project>");
+			Files.writeString(testFolder.resolve("com/example/BrokenTest.java"), "class BrokenTest {");
+
+			for (Locale locale : List.of(Locale.ENGLISH, Locale.GERMAN)) {
+				String expected = String
+						.format(ResourceBundle.getBundle("de.tum.cit.ase.ares.api.localization.messages", locale)
+								.getString("security.writer.hidden.tests.java.level"), shown);
+				Locale original = Locale.getDefault(Locale.Category.DISPLAY);
+				try {
+					Locale.setDefault(Locale.Category.DISPLAY, locale);
+					assertThatThrownBy(
+							() -> writer(null).write(configured("com.example.PenguinTest#name"), PACKAGE, testFolder))
+									.isInstanceOf(SecurityException.class).hasMessage(expected);
+				} finally {
+					Locale.setDefault(Locale.Category.DISPLAY, original);
+				}
+			}
+			assertThat(source(HiddenTestsSources.JUPITER_HOOK)).doesNotExist();
+			assertThat(source(HiddenTestsSources.JUPITER_SENTINEL)).doesNotExist();
+		}
+
+		/**
+		 * The level check compares versions, not names: Java 16 passes and Java 15 is
+		 * refused, the boundary the hook's syntax sets.
+		 */
+		@Test
+		void theMinimumLevelIsJava16() {
+			assertThat(HiddenTestsWriter.requireSupported(LanguageLevel.JAVA_16)).isEqualTo(LanguageLevel.JAVA_16);
+			assertThat(HiddenTestsWriter.requireSupported(LanguageLevel.JAVA_25)).isEqualTo(LanguageLevel.JAVA_25);
+			assertThatThrownBy(() -> HiddenTestsWriter.requireSupported(LanguageLevel.JAVA_15))
+					.isInstanceOf(SecurityException.class).hasMessageContaining("Java 15");
 		}
 
 		/**

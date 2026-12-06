@@ -50,8 +50,9 @@ final class OutputMirroringSources {
 			import java.io.OutputStream;
 			import java.io.PrintStream;
 			import java.nio.ByteBuffer;
-			import java.nio.charset.CharacterCodingException;
+			import java.nio.CharBuffer;
 			import java.nio.charset.CharsetDecoder;
+			import java.nio.charset.CoderResult;
 			import java.nio.charset.CodingErrorAction;
 			import java.nio.charset.StandardCharsets;
 
@@ -266,8 +267,14 @@ final class OutputMirroringSources {
 					/** Whether the test closed this stream. */
 					private boolean closed;
 
+					/** How many characters one decoding step produces at most. */
+					private static final int DECODED_CHUNK = 8192;
+
 					/** The bytes since the last flush, checked as UTF-8 on flush. */
-					private final ByteArrayOutputStream pending = new ByteArrayOutputStream();
+					private final Pending pending = new Pending();
+
+					/** The first output found invalid in this test, or null. */
+					private String invalidOutput;
 
 					/**
 					 * Creates the stream.
@@ -320,57 +327,69 @@ final class OutputMirroringSources {
 					 */
 					@Override
 					public synchronized void flush() {
-						byte[] buffered = pending.toByteArray();
-						int complete = completeLength(buffered);
-						pending.reset();
-						pending.write(buffered, complete, buffered.length - complete);
-						byte[] bytes = java.util.Arrays.copyOf(buffered, complete);
+						String rejected = check();
+						if (rejected != null) {
+							throw invalid(rejected);
+						}
+					}
+
+					/**
+					 * Decodes the bytes since the last flush in bounded chunks, without copying
+					 * them, keeping only the bytes of a character still unfinished at the end.
+					 * The first output found invalid is kept until the test ends.
+					 *
+					 * @return the output found invalid now, or null when it is valid
+					 */
+					private String check() {
+						ByteBuffer input = pending.view();
 						CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
 								.onMalformedInput(CodingErrorAction.REPORT)
 								.onUnmappableCharacter(CodingErrorAction.REPORT);
-						try {
-							decoder.decode(ByteBuffer.wrap(bytes));
-						} catch (CharacterCodingException invalid) {
-							throw new IllegalArgumentException(@MESSAGES@.localized("output_tester.output_is_invalid_utf8",
-									new String(bytes, StandardCharsets.UTF_8)), invalid);
+						CharBuffer output = CharBuffer.allocate(DECODED_CHUNK);
+						CoderResult result = decoder.decode(input, output, false);
+						while (result.isOverflow()) {
+							output.clear();
+							result = decoder.decode(input, output, false);
 						}
+						if (result.isError()) {
+							String shown = pending.text();
+							pending.reset();
+							if (invalidOutput == null) {
+								invalidOutput = shown;
+							}
+							return shown;
+						}
+						pending.keepFrom(input.position());
+						return null;
 					}
 
 					/**
-					 * The length of the bytes that end on a whole UTF-8 character: a trailing
-					 * lead byte whose continuation bytes have not arrived yet is left out.
+					 * Checks what is still unflushed, then fails when output was found invalid
+					 * during the test, even if that failure was already reported and handled, or
+					 * when the bytes of an unfinished character are still waiting at the end.
 					 *
-					 * @param bytes the buffered bytes
-					 * @return how many of them to check now
-					 */
-					private static int completeLength(byte[] bytes) {
-						int start = bytes.length;
-						while (start > 0 && bytes.length - start < 3 && (bytes[start - 1] & 0xC0) == 0x80) {
-							start--;
-						}
-						if (start == 0) {
-							return bytes.length;
-						}
-						int lead = bytes[start - 1] & 0xFF;
-						int needed = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
-						return bytes.length - (start - 1) < needed ? start - 1 : bytes.length;
-					}
-
-					/**
-					 * Checks what is still unflushed, then fails when the bytes of an unfinished
-					 * character are still waiting at the end of the test.
-					 *
-					 * @throws IllegalArgumentException if such bytes remain
+					 * @throws IllegalArgumentException if either happened
 					 */
 					synchronized void finish() {
-						flush();
-						if (pending.size() == 0) {
-							return;
+						check();
+						if (invalidOutput == null && pending.size() > 0) {
+							invalidOutput = pending.text();
 						}
-						byte[] rest = pending.toByteArray();
 						pending.reset();
-						throw new IllegalArgumentException(@MESSAGES@.localized("output_tester.output_is_invalid_utf8",
-								new String(rest, StandardCharsets.UTF_8)));
+						if (invalidOutput != null) {
+							throw invalid(invalidOutput);
+						}
+					}
+
+					/**
+					 * The failure for output that is not valid UTF-8.
+					 *
+					 * @param output the output, decoded with replacement characters
+					 * @return the failure naming it
+					 */
+					private static IllegalArgumentException invalid(String output) {
+						return new IllegalArgumentException(@MESSAGES@.localized("output_tester.output_is_invalid_utf8",
+								output));
 					}
 
 					/**
@@ -399,6 +418,40 @@ final class OutputMirroringSources {
 							throw new SecurityException(@MESSAGES@.localized("output_tester.output_maxExceeded", next));
 						}
 						count = next;
+					}
+
+					/**
+					 * The buffered bytes, readable in place so checking them copies nothing.
+					 */
+					private static final class Pending extends ByteArrayOutputStream {
+
+						/**
+						 * The buffered bytes, without a copy.
+						 *
+						 * @return a view of them
+						 */
+						synchronized ByteBuffer view() {
+							return ByteBuffer.wrap(buf, 0, count);
+						}
+
+						/**
+						 * The buffered bytes as text, invalid bytes replaced.
+						 *
+						 * @return the text
+						 */
+						synchronized String text() {
+							return new String(buf, 0, count, StandardCharsets.UTF_8);
+						}
+
+						/**
+						 * Drops the bytes before a position, keeping the rest.
+						 *
+						 * @param start the first byte to keep
+						 */
+						synchronized void keepFrom(int start) {
+							System.arraycopy(buf, start, buf, 0, count - start);
+							count -= start;
+						}
 					}
 				}
 			}

@@ -53,6 +53,12 @@ class GeneratedStrictTimeoutTest {
 	 */
 	private static Path shadowSettings;
 
+	/**
+	 * The generated hooks compiled with an hour's timeout, with the
+	 * interrupted-caller probe, so only an interrupt can end that probe in time.
+	 */
+	private static Path compiledWithLongTimeout;
+
 	/** The generated code nested runs load ahead of {@link #compiled}. */
 	private static Path classes;
 
@@ -86,8 +92,10 @@ class GeneratedStrictTimeoutTest {
 				.filter(line -> line.startsWith("junit.jupiter.extensions.autodetection.include="))
 				.map(line -> line.substring(line.indexOf('=') + 1)).findFirst().orElseThrow();
 		compiled = Files.createDirectories(tempDir.resolve("compiled"));
-		compile(compiled, List.of(testSources.resolve("de/tum/cit/ase/ares/generated"),
-				testSources.resolve("com/example/ares/api/localization"), writeFixtures(tempDir.resolve("fixtures"))),
+		Path fixtures = writeFixtures(tempDir.resolve("fixtures"));
+		compile(compiled,
+				List.of(testSources.resolve("de/tum/cit/ase/ares/generated"),
+						testSources.resolve("com/example/ares/api/localization"), fixtures),
 				testSources.resolve("com/example/ares/api/util/LruCache.java"));
 		shadowSettings = Files.createDirectories(tempDir.resolve("shadow"));
 		Path shadowSource = Files.createDirectories(tempDir.resolve("shadow-source/de/tum/cit/ase/ares/generated"))
@@ -99,7 +107,34 @@ class GeneratedStrictTimeoutTest {
 		assertThat(shadow).as("the shadow settings class must differ from the generated one").isNotEqualTo(settings);
 		Files.writeString(shadowSource, shadow);
 		compile(shadowSettings, List.of(), shadowSource);
+		compiledWithLongTimeout = compileWithLongTimeout(testSources, shadow,
+				fixtures.resolve("com/example/fixtures/InterruptedCallerProbe.java"));
 		classes = compiled;
+	}
+
+	/**
+	 * Compiles a copy of the generated hooks whose settings carry an hour's
+	 * timeout, together with one probe.
+	 *
+	 * @param testSources the generated project's test source root.
+	 * @param settings    the settings source with an hour's timeout.
+	 * @param probe       the probe's source.
+	 * @return the output folder
+	 * @throws IOException if copying or compiling fails
+	 */
+	private static Path compileWithLongTimeout(Path testSources, String settings, Path probe) throws IOException {
+		Path generated = testSources.resolve("de/tum/cit/ase/ares/generated");
+		Path copy = Files.createDirectories(tempDir.resolve("long-timeout-source/de/tum/cit/ase/ares/generated"));
+		try (java.util.stream.Stream<Path> sources = Files.list(generated)) {
+			for (Path source : sources.toList()) {
+				Files.copy(source, copy.resolve(source.getFileName().toString()));
+			}
+		}
+		Files.writeString(copy.resolve("GeneratedTestBehaviorSettings.java"), settings);
+		Path output = Files.createDirectories(tempDir.resolve("compiled-long-timeout"));
+		compile(output, List.of(copy, testSources.resolve("com/example/ares/api/localization")),
+				testSources.resolve("com/example/ares/api/util/LruCache.java"), probe);
+		return output;
 	}
 
 	/** Writes a test-only generated visibility hook for the timeout contract. */
@@ -187,7 +222,8 @@ class GeneratedStrictTimeoutTest {
 	 * Every JUnit invocation kind the interceptor times stops at the limit with the
 	 * localised timeout message, also a factory whose tests are produced lazily, in
 	 * a nested container too or through a result with only a public
-	 * {@code iterator()}.
+	 * {@code iterator()}. The run has its own deadline, interrupting the looping
+	 * fixture, so a missed timeout fails promptly instead of hanging the build.
 	 *
 	 * @param fixture the fixture whose one timed invocation loops.
 	 * @throws Exception if the run cannot be set up
@@ -197,7 +233,9 @@ class GeneratedStrictTimeoutTest {
 			"FactoryFixture", "LazyFactoryFixture", "IteratorFactoryFixture", "PackageIteratorFactoryFixture",
 			"LazyContainerFixture", "TemplateFixture", "DynamicFixture", "AfterEachFixture", "AfterAllFixture" })
 	void everyInvocationKindTimesOut(String fixture) throws Exception {
-		EngineExecutionResults results = runJupiter(fixture, Locale.ENGLISH);
+		EngineExecutionResults results = org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(
+				java.time.Duration.ofSeconds(30), () -> runJupiter(fixture, Locale.ENGLISH),
+				"the generated timeout did not stop the looping fixture");
 
 		assertThat(failureMessages(results)).isNotEmpty().allMatch(timeoutMessage(Locale.ENGLISH)::equals);
 	}
@@ -281,11 +319,15 @@ class GeneratedStrictTimeoutTest {
 		assertThat(results.allEvents().failed().count()).isZero();
 	}
 
-	/** An interrupted caller still halts when its worker ignores cancellation. */
+	/**
+	 * An interrupted caller still halts when its worker ignores cancellation. The
+	 * hooks here time out only after an hour, so the ordinary timeout cannot halt
+	 * the probe within the five seconds allowed: only the interrupt can.
+	 */
 	@Test
 	void interruptedCallerAppliesTerminationGrace() throws Exception {
 		String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-		String classPath = compiled + File.pathSeparator + System.getProperty("java.class.path");
+		String classPath = compiledWithLongTimeout + File.pathSeparator + System.getProperty("java.class.path");
 		Process process = new ProcessBuilder(java, "-cp", classPath, "com.example.fixtures.InterruptedCallerProbe")
 				.redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start();
 		try {

@@ -20,12 +20,20 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.VisibilityAndScheduleC
  * while the policy sets
  * {@code regardingTheVisibilityAndScheduleOfTheTestCases}, and removes them
  * again once it does not. Every entry of both lists must match a class, and a
- * method of it, declared in the test sources.
+ * method of it, declared in the test sources, and the exercise must compile its
+ * tests for Java 16 or newer, since the hook uses records and patterns.
  *
  * @since 2.3.0
  * @author Luka Petrovic
  */
 final class HiddenTestsWriter {
+
+	/**
+	 * The oldest Java version the generated hook compiles on: it declares a record
+	 * and uses pattern matching for {@code instanceof}.
+	 */
+	@Nonnull
+	static final LanguageLevel MINIMUM_LANGUAGE_LEVEL = LanguageLevel.JAVA_16;
 
 	/** The shared generated-file handling of this exercise. */
 	@Nonnull
@@ -95,12 +103,14 @@ final class HiddenTestsWriter {
 	}
 
 	/**
-	 * Fails unless every hidden and public entry of the policy names a test in the
-	 * test sources; does nothing when the setting is absent.
+	 * Fails unless the exercise compiles its tests for Java 16 or newer and every
+	 * hidden and public entry of the policy names a test in the test sources; does
+	 * nothing when the setting is absent.
 	 *
 	 * @param configuration  the policy's behaviour configuration.
 	 * @param testFolderPath the test source root.
-	 * @throws SecurityException naming the first entry no test source matches
+	 * @throws SecurityException naming a Java version below 16, or the first entry
+	 *                           no test source matches
 	 */
 	void requireMatches(@Nonnull TestBehaviorConfiguration configuration, @Nonnull Path testFolderPath) {
 		VisibilityAndScheduleConfiguration hiddenTests = configuration
@@ -108,7 +118,8 @@ final class HiddenTestsWriter {
 		if (hiddenTests == null) {
 			return;
 		}
-		TestSourceDeclarations declarations = new TestSourceDeclarations(testFolderPath, languageLevel.get());
+		LanguageLevel level = requireSupported(languageLevel.get());
+		TestSourceDeclarations declarations = new TestSourceDeclarations(testFolderPath, level);
 		for (String entry : hiddenTests.theFollowingTestsAreHidden()) {
 			requireMatch("theFollowingTestsAreHidden", entry, declarations);
 		}
@@ -118,10 +129,27 @@ final class HiddenTestsWriter {
 	}
 
 	/**
+	 * Fails when the exercise compiles its tests for a Java version the generated
+	 * hook does not compile on.
+	 *
+	 * @param level the Java version the exercise compiles its tests for.
+	 * @return the same level, when it is {@link #MINIMUM_LANGUAGE_LEVEL} or newer
+	 * @throws SecurityException naming the version, when it is older
+	 */
+	@Nonnull
+	static LanguageLevel requireSupported(@Nonnull LanguageLevel level) {
+		if (level.compareTo(MINIMUM_LANGUAGE_LEVEL) < 0) {
+			throw new SecurityException(Messages.localized("security.writer.hidden.tests.java.level",
+					level.name().substring("JAVA_".length()).replace('_', '.')));
+		}
+		return level;
+	}
+
+	/**
 	 * Fails unless an entry names a class declared in the test sources and, if it
-	 * names a method, a test method that class declares or inherits. A method of an
-	 * enclosing class does not count, since the generated hook would never match
-	 * it.
+	 * names a method, a test method that class declares or inherits; a class entry
+	 * needs a test in that class or a class nested in it. A method of an enclosing
+	 * class does not count, since the generated hook would never match it.
 	 *
 	 * @param field        the list the entry is in.
 	 * @param entry        the entry, {@code pkg.Class} or {@code pkg.Class#m}.
@@ -132,8 +160,8 @@ final class HiddenTestsWriter {
 			@Nonnull TestSourceDeclarations declarations) {
 		int hash = entry.indexOf('#');
 		Optional<TypeDeclaration<?>> testClass = declarations.findClass(hash < 0 ? entry : entry.substring(0, hash));
-		boolean matches = testClass.isPresent()
-				&& (hash < 0 || declarations.hasTestMethod(testClass.get(), entry.substring(hash + 1)));
+		boolean matches = testClass.isPresent() && (hash < 0 ? declarations.hasAnyTest(testClass.get())
+				: declarations.hasTestMethod(testClass.get(), entry.substring(hash + 1)));
 		if (!matches) {
 			throw new SecurityException(Messages.localized("security.writer.hidden.tests.unmatched", field, entry));
 		}

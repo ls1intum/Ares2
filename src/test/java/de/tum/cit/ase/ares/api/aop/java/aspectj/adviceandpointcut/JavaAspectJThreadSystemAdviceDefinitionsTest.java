@@ -109,6 +109,20 @@ class JavaAspectJThreadSystemAdviceDefinitionsTest {
 	}
 
 	/**
+	 * With the copied {@code Messages} on the boot class path, as in the Gradle
+	 * recipe, a hook counts as beside the copied checks only when its folder or JAR
+	 * holds the test-output copy of {@code Messages.class}.
+	 *
+	 * @param tempDir where the stand-in classes are compiled.
+	 * @throws Exception if a call fails
+	 */
+	@Test
+	void theCopiedChecksAreFoundBesideAHookWhenMessagesIsBootLoaded(@TempDir Path tempDir) throws Exception {
+		GeneratedStackFrames.compile(tempDir)
+				.verifyCopiedChecksOnTheBootPath(JavaAspectJThreadSystemAdviceDefinitions.class);
+	}
+
+	/**
 	 * The copied checks find the exercise's package from their own fixed suffix, so
 	 * an exercise package that itself contains {@code ares.api.} keeps its whole
 	 * name, and Ares's own package is found as before.

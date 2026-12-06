@@ -1246,14 +1246,18 @@ class GeneratedFailureReportingTest {
 		/**
 		 * With privileged-only reporting at HIGH, an ordinary assertion attached to a
 		 * blocked action as its cause or suppressed failure shows only the policy's
-		 * message, while the blocked action keeps its own text.
+		 * message, while the blocked action keeps its own text: the cause and the one
+		 * suppressed failure each carry that message, and neither is dropped.
 		 *
 		 * @throws Exception if compiling or starting the JVM fails
 		 */
 		@Test
 		void aFullViolationRedactsWhatIsAttachedToIt() throws Exception {
 			String output = runProbe("assertion");
-			assertThat(output).as(output).contains("ares.probe.message=" + VIOLATION).contains(POLICY_MESSAGE)
+			assertThat(output).as(output).contains("ares.probe.message=" + VIOLATION)
+					.contains("ares.probe.cause=" + SHOWN_POLICY_MESSAGE + System.lineSeparator())
+					.contains("ares.probe.suppressed=1" + System.lineSeparator())
+					.contains("ares.probe.suppressed.message=" + SHOWN_POLICY_MESSAGE + System.lineSeparator())
 					.doesNotContain("expected=42").doesNotContain("cause=7").contains("ares.probe.done");
 		}
 
@@ -1341,6 +1345,12 @@ class GeneratedFailureReportingTest {
 									java.io.StringWriter trace = new java.io.StringWriter();
 									reported.printStackTrace(new java.io.PrintWriter(trace));
 									System.out.println("ares.probe.message=" + reported.getMessage());
+									System.out.println("ares.probe.cause="
+											+ (reported.getCause() == null ? "none" : reported.getCause().getMessage()));
+									System.out.println("ares.probe.suppressed=" + reported.getSuppressed().length);
+									for (Throwable suppressed : reported.getSuppressed()) {
+										System.out.println("ares.probe.suppressed.message=" + suppressed.getMessage());
+									}
 									System.out.println("ares.probe.trace=" + trace);
 									System.out.println("ares.probe.done");
 									System.exit(0);

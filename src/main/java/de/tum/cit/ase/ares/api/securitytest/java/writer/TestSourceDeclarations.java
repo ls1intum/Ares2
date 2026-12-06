@@ -126,9 +126,14 @@ final class TestSourceDeclarations {
 		memberClasses(type).forEach(this::indexType);
 	}
 
-	/** The annotations that make a method a JUnit test, by simple name. */
-	private static final Set<String> TEST_ANNOTATIONS = Set.of("Test", "ParameterizedTest", "RepeatedTest",
-			"TestFactory", "TestTemplate", "PublicTest", "HiddenTest");
+	/**
+	 * The annotations that make a method a JUnit or Ares test, by canonical name,
+	 * so a class of the test sources merely named {@code Test} does not count.
+	 */
+	private static final Set<String> TEST_ANNOTATIONS = Set.of("org.junit.jupiter.api.Test",
+			"org.junit.jupiter.params.ParameterizedTest", "org.junit.jupiter.api.RepeatedTest",
+			"org.junit.jupiter.api.TestFactory", "org.junit.jupiter.api.TestTemplate",
+			"de.tum.cit.ase.ares.api.jupiter.PublicTest", "de.tum.cit.ase.ares.api.jupiter.HiddenTest");
 
 	/**
 	 * Whether a class declares a test method of that name or inherits one from a
@@ -141,6 +146,30 @@ final class TestSourceDeclarations {
 	 * @return true when it does
 	 */
 	boolean hasTestMethod(@Nonnull TypeDeclaration<?> testClass, @Nonnull String methodName) {
+		return hasTest(testClass, method -> method.getNameAsString().equals(methodName));
+	}
+
+	/**
+	 * Whether a class, or a class nested in it at any depth, declares or inherits a
+	 * test method, so a class entry covers at least one test the hook can see.
+	 *
+	 * @param testClass the class an entry names.
+	 * @return true when some test falls within the entry
+	 */
+	boolean hasAnyTest(@Nonnull TypeDeclaration<?> testClass) {
+		return hasTest(testClass, method -> true) || memberClasses(testClass).anyMatch(member -> hasAnyTest(member));
+	}
+
+	/**
+	 * Whether a class declares a test method a filter accepts, or inherits one from
+	 * a superclass or interface declared in the test sources.
+	 *
+	 * @param testClass the class.
+	 * @param wanted    which methods count.
+	 * @return true when it does
+	 */
+	private boolean hasTest(@Nonnull TypeDeclaration<?> testClass,
+			@Nonnull java.util.function.Predicate<MethodDeclaration> wanted) {
 		Deque<TypeDeclaration<?>> pending = new ArrayDeque<>(List.of(testClass));
 		Set<TypeDeclaration<?>> visited = new HashSet<>();
 		while (!pending.isEmpty()) {
@@ -149,7 +178,7 @@ final class TestSourceDeclarations {
 				continue;
 			}
 			TypeDeclaration<?> declaring = current;
-			if (current.getMethodsByName(methodName).stream().anyMatch(method -> isTest(method, declaring))) {
+			if (current.getMethods().stream().filter(wanted).anyMatch(method -> isTest(method, declaring))) {
 				return true;
 			}
 			supertypes(current).stream().map(supertype -> resolve(supertype, current)).flatMap(Optional::stream)
@@ -173,7 +202,9 @@ final class TestSourceDeclarations {
 
 	/**
 	 * Whether an annotation is a test annotation, or one declared in the test
-	 * sources that is itself marked with a test annotation, at any depth.
+	 * sources that is itself marked with a test annotation, at any depth. The name
+	 * is looked up like a supertype's, so a declaration of the test sources wins
+	 * over a JUnit annotation of the same simple name it shadows.
 	 *
 	 * @param annotation the annotation as written.
 	 * @param context    the declaration it is written on.
@@ -182,14 +213,17 @@ final class TestSourceDeclarations {
 	 */
 	private boolean marksATest(@Nonnull AnnotationExpr annotation, @Nonnull TypeDeclaration<?> context,
 			@Nonnull Set<TypeDeclaration<?>> seen) {
-		String name = annotation.getNameAsString();
-		if (TEST_ANNOTATIONS.contains(name.substring(name.lastIndexOf('.') + 1))) {
-			return true;
+		for (String candidate : candidateNames(annotation.getNameAsString(), context)) {
+			Optional<TypeDeclaration<?>> declared = findClass(candidate);
+			if (declared.isPresent()) {
+				return declared.get() instanceof AnnotationDeclaration declaration && seen.add(declaration)
+						&& declaration.getAnnotations().stream().anyMatch(meta -> marksATest(meta, declaration, seen));
+			}
+			if (TEST_ANNOTATIONS.contains(candidate)) {
+				return true;
+			}
 		}
-		return candidateNames(name, context).stream().map(this::findClass).flatMap(Optional::stream).findFirst()
-				.filter(AnnotationDeclaration.class::isInstance).filter(seen::add)
-				.map(declared -> declared.getAnnotations().stream().anyMatch(meta -> marksATest(meta, declared, seen)))
-				.orElse(Boolean.FALSE);
+		return false;
 	}
 
 	/**
@@ -241,7 +275,9 @@ final class TestSourceDeclarations {
 	}
 
 	/**
-	 * The canonical names a written type name may stand for, most specific first.
+	 * The canonical names a written type name may stand for, most specific first. A
+	 * single import of the first segment binds it, so the same package and wildcard
+	 * imports are then not looked at, as {@code javac} does.
 	 *
 	 * @param written   the name as written, such as {@code Base} or
 	 *                  {@code Outer.Base}.
@@ -260,10 +296,14 @@ final class TestSourceDeclarations {
 		Optional<CompilationUnit> unit = declaring.findCompilationUnit();
 		List<ImportDeclaration> imports = unit.<List<ImportDeclaration>>map(CompilationUnit::getImports)
 				.orElse(List.of());
-		imports.stream().filter(importDeclaration -> !importDeclaration.isAsterisk())
+		List<String> imported = imports.stream().filter(importDeclaration -> !importDeclaration.isAsterisk())
 				.map(ImportDeclaration::getNameAsString)
-				.filter(name -> name.equals(firstSegment) || name.endsWith("." + firstSegment))
-				.forEach(name -> candidates.add(name + rest));
+				.filter(name -> name.equals(firstSegment) || name.endsWith("." + firstSegment)).map(name -> name + rest)
+				.toList();
+		candidates.addAll(imported);
+		if (!imported.isEmpty()) {
+			return candidates;
+		}
 		unit.flatMap(CompilationUnit::getPackageDeclaration)
 				.ifPresent(packageDeclaration -> candidates.add(packageDeclaration.getNameAsString() + "." + written));
 		candidates.add(written);

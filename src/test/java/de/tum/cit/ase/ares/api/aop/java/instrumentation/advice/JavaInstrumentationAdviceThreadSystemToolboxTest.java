@@ -235,6 +235,20 @@ class JavaInstrumentationAdviceThreadSystemToolboxTest {
 	}
 
 	/**
+	 * With the copied {@code Messages} on the boot class path, as in the Gradle
+	 * recipe, a hook counts as beside the copied checks only when its folder or JAR
+	 * holds the test-output copy of {@code Messages.class}.
+	 *
+	 * @param tempDir where the stand-in classes are compiled.
+	 * @throws Exception if a call fails
+	 */
+	@Test
+	void theCopiedChecksAreFoundBesideAHookWhenMessagesIsBootLoaded(@TempDir Path tempDir) throws Exception {
+		GeneratedStackFrames.compile(tempDir)
+				.verifyCopiedChecksOnTheBootPath(JavaInstrumentationAdviceThreadSystemToolbox.class);
+	}
+
+	/**
 	 * Requires the denial to be the one denial sentence ending with the given
 	 * reason, with no raw message key and no old reason splice left in it, which
 	 * would show that instrumentation could not translate the message.

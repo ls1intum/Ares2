@@ -350,7 +350,8 @@ final class GeneratedHookFiles {
 
 	/**
 	 * Where the build copies test resources: Maven's test output, or Gradle's test
-	 * resources output. Empty when the build layout is unknown.
+	 * resources output, both the default one and the one beside a customised test
+	 * classes folder. Empty when the build layout is unknown.
 	 *
 	 * @return the folders holding copied test resources
 	 */
@@ -361,8 +362,31 @@ final class GeneratedHookFiles {
 		}
 		return switch (buildConfiguration.buildMode()) {
 		case MAVEN -> List.of(buildConfiguration.testOutputRoot());
-		case GRADLE -> List.of(buildConfiguration.projectRoot().resolve(GRADLE_TEST_RESOURCES_OUTPUT));
+		case GRADLE -> gradleResourceCopyRoots(buildConfiguration.projectRoot(), buildConfiguration.testOutputRoot());
 		};
+	}
+
+	/**
+	 * Gradle's test resources outputs: the default one, and, when the test classes
+	 * go to {@code <build folder>/classes/java/test} of a customised build folder,
+	 * that build folder's {@code resources/test} as well.
+	 *
+	 * @param projectRoot    the exercise root.
+	 * @param testOutputRoot where the build puts compiled test classes.
+	 * @return the folders, the default first, each once
+	 */
+	@Nonnull
+	static List<Path> gradleResourceCopyRoots(@Nonnull Path projectRoot, @Nonnull Path testOutputRoot) {
+		Path standard = projectRoot.resolve(GRADLE_TEST_RESOURCES_OUTPUT).normalize();
+		Path classes = testOutputRoot.normalize();
+		Path buildFolder = classes.endsWith(Path.of("classes", "java", "test"))
+				? classes.resolve("../../..").normalize()
+				: null;
+		if (buildFolder == null || classes.getNameCount() < 4) {
+			return List.of(standard);
+		}
+		Path customised = buildFolder.resolve("resources/test");
+		return customised.equals(standard) ? List.of(standard) : List.of(standard, customised);
 	}
 
 	/**

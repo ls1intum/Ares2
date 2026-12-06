@@ -332,6 +332,53 @@ public final class GeneratedStackFrames {
 	}
 
 	/**
+	 * Checks how a backend finds the copied checks when their {@code Messages} is
+	 * on the boot class path, as in the Gradle recipe: a hook folder or JAR counts
+	 * only when the loader lists the test-output copy of {@code Messages.class}
+	 * directly inside it, never a copy in a folder whose name merely starts the
+	 * same, a copy below another path, or no copy at all.
+	 *
+	 * @param backend the class holding the backend's check.
+	 * @throws Exception if a call fails
+	 */
+	public void verifyCopiedChecksOnTheBootPath(Class<?> backend) throws Exception {
+		Method holds = backend.getDeclaredMethod("holdsTheCopiedChecks", java.util.Enumeration.class,
+				java.net.URL.class, String.class);
+		holds.setAccessible(true);
+		String resource = COPIED_MESSAGES.replace('.', '/') + ".class";
+		java.net.URL folder = java.net.URI.create("file:/exercise/build/classes/java/test/").toURL();
+		java.net.URL jar = java.net.URI.create("file:/exercise/build/libs/tests.jar").toURL();
+		java.net.URL bootCopy = java.net.URI.create("jar:file:/exercise/build/libs/instrboot.jar!/" + resource).toURL();
+		java.net.URL folderCopy = java.net.URI.create(folder + resource).toURL();
+		java.net.URL jarCopy = java.net.URI.create("jar:" + jar + "!/" + resource).toURL();
+		java.net.URL lookalikeCopy = java.net.URI.create("file:/exercise/build/classes/java/test2/" + resource).toURL();
+		java.net.URL nestedCopy = java.net.URI.create(folder + "nested/" + resource).toURL();
+		Assertions.assertEquals(true, holds.invoke(null, copies(bootCopy, folderCopy), folder, resource),
+				"a hook in the test output beside the copied Messages must count");
+		Assertions.assertEquals(true, holds.invoke(null, copies(bootCopy, jarCopy), jar, resource),
+				"a hook in a JAR holding the copied Messages must count");
+		Assertions.assertEquals(false, holds.invoke(null, copies(bootCopy), folder, resource),
+				"a folder without the copied Messages must not count");
+		Assertions.assertEquals(false,
+				holds.invoke(null, copies(bootCopy, lookalikeCopy),
+						java.net.URI.create("file:/exercise/build/classes/java/test").toURL(), resource),
+				"a folder whose name only starts like the copy's must not count");
+		Assertions.assertEquals(false, holds.invoke(null, copies(bootCopy, nestedCopy), folder, resource),
+				"a copy below another path of the folder must not count");
+		Assertions.assertEquals(false, holds.invoke(null, copies(), folder, resource), "no copy at all must not count");
+	}
+
+	/**
+	 * The URLs a loader would list for one class file.
+	 *
+	 * @param urls the URLs, in the loader's order.
+	 * @return them as the enumeration {@link ClassLoader#getResources} returns
+	 */
+	private static java.util.Enumeration<java.net.URL> copies(java.net.URL... urls) {
+		return java.util.Collections.enumeration(java.util.List.of(urls));
+	}
+
+	/**
 	 * Checks the generated failure reporting's thread exemption against one
 	 * backend's check: its bounded copying worker is exempt only when loaded beside
 	 * the copied checks, also when the student package covers the generated

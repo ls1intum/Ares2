@@ -333,29 +333,58 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	}
 
 	/**
-	 * Whether a class shares the copied checks' loader and code source location,
-	 * the copy being found through the trusted loader, never the candidate's.
+	 * Whether a class sits beside the copied checks, found through the trusted
+	 * loader, never the candidate's: same loader and code source location as the
+	 * copied {@code Messages}, or, when that copy is on the boot class path as in
+	 * the Gradle recipe, the trusted loader and a location holding the test-output
+	 * copy of {@code Messages.class}.
 	 *
 	 * @param type               the class on the stack.
 	 * @param copiedChecksPrefix the copied checks' package prefix.
 	 * @param trustedLoader      the copied checks' loader.
-	 * @return true when both share that loader and location
+	 * @return true when the class sits beside the copied checks
 	 */
 	private static boolean isBesideTheCopiedChecks(@Nonnull Class<?> type, @Nonnull String copiedChecksPrefix,
 			@Nonnull ClassLoader trustedLoader) {
 		try {
-			Class<?> messages = Class.forName(copiedChecksPrefix + "ares.api.localization.Messages", false,
-					trustedLoader);
-			if (type.getClassLoader() != messages.getClassLoader()) {
+			String messagesName = copiedChecksPrefix + "ares.api.localization.Messages";
+			Class<?> messages = Class.forName(messagesName, false, trustedLoader);
+			java.security.CodeSource source = type.getProtectionDomain().getCodeSource();
+			if (source == null || source.getLocation() == null) {
 				return false;
 			}
-			java.security.CodeSource source = type.getProtectionDomain().getCodeSource();
+			if (messages.getClassLoader() == null) {
+				String resource = messagesName.replace('.', '/') + ".class";
+				return type.getClassLoader() == trustedLoader
+						&& holdsTheCopiedChecks(trustedLoader.getResources(resource), source.getLocation(), resource);
+			}
 			java.security.CodeSource copied = messages.getProtectionDomain().getCodeSource();
-			return source != null && copied != null && source.getLocation() != null && copied.getLocation() != null
+			return type.getClassLoader() == messages.getClassLoader() && copied != null && copied.getLocation() != null
 					&& source.getLocation().toExternalForm().equals(copied.getLocation().toExternalForm());
-		} catch (ClassNotFoundException | LinkageError | RuntimeException unknown) {
+		} catch (ClassNotFoundException | java.io.IOException | LinkageError | RuntimeException unknown) {
 			return false;
 		}
+	}
+
+	/**
+	 * Whether one of the copies a loader lists of a class file lies exactly in the
+	 * given folder or JAR, so a class from there sits beside that copy.
+	 *
+	 * @param copies   every URL the loader lists for the class file.
+	 * @param location the folder or JAR of the class on the stack.
+	 * @param resource the class file's path, such as {@code a/b/C.class}.
+	 * @return true when a copy lies directly in that location
+	 */
+	static boolean holdsTheCopiedChecks(@Nonnull java.util.Enumeration<java.net.URL> copies,
+			@Nonnull java.net.URL location, @Nonnull String resource) {
+		String base = location.toExternalForm();
+		String expected = base.endsWith("/") ? base + resource : "jar:" + base + "!/" + resource;
+		while (copies.hasMoreElements()) {
+			if (copies.nextElement().toExternalForm().equals(expected)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	@Nullable

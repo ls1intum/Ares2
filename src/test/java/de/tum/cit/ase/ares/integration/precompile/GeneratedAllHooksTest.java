@@ -138,6 +138,17 @@ class GeneratedAllHooksTest {
 		Path testSources = Files.createDirectories(project.resolve("src/test/java"));
 		Path fixtures = Files.createDirectories(testSources.resolve("com/example/fixtures"));
 		fixture(fixtures, "PublicFixture", "@Test void fails() { throw new IllegalStateException(\"visible\"); }");
+		fixture(fixtures, "PublicLoudFixture", "@Test void loud() { System.out.print(\"A\".repeat(100001)); }");
+		fixture(fixtures, "LongUtf8Fixture",
+				"@Test void writes() { byte[] text = (\"x\" + \"\\u00e4\".repeat(20000)).getBytes(java.nio.charset.StandardCharsets.UTF_8);"
+						+ " System.out.write(text, 0, text.length); System.out.flush(); }");
+		fixture(fixtures, "LongInvalidUtf8Fixture",
+				"@Test void writes() { byte[] text = (\"x\" + \"\\u00e4\".repeat(20000) + \"??\").getBytes(java.nio.charset.StandardCharsets.UTF_8);"
+						+ " text[text.length - 2] = (byte) 0xC3; text[text.length - 1] = (byte) 0x28;"
+						+ " System.out.write(text, 0, text.length); System.out.flush(); }");
+		fixture(fixtures, "HandledInvalidUtf8Fixture",
+				"@Test void writes() { try { System.out.write(new byte[] { (byte) 0xC3, (byte) 0x28 }, 0, 2);"
+						+ " System.out.flush(); } catch (IllegalArgumentException handled) { Thread.onSpinWait(); } }");
 		fixture(fixtures, "HiddenFixture", "@Test void fails() { System.out.print(\"SECRET_ALL_HOOKS\");"
 				+ " throw new IllegalStateException(\"SECRET_ALL_HOOKS\"); }");
 		fixture(fixtures, "HiddenTimeoutFixture", "@Test void loops() { System.out.print(\"SECRET_TIMEOUT\");"
@@ -159,8 +170,9 @@ class GeneratedAllHooksTest {
 						+ " @TestFactory java.util.stream.Stream<DynamicNode> cases() { return java.util.stream.Stream.<DynamicNode>of("
 						+ "DynamicTest.dynamicTest(\"outer\", () -> Assertions.assertFalse(OUTER.get(), \"outer closed early\")),"
 						+ " DynamicContainer.dynamicContainer(\"box\", java.util.stream.Stream.of(DynamicTest.dynamicTest(\"inner\","
-						+ " () -> Assertions.assertFalse(INNER.get(), \"inner closed early\"))).onClose(() -> INNER.set(true))))"
-						+ ".onClose(() -> OUTER.set(true)); }");
+						+ " () -> Assertions.assertFalse(INNER.get(), \"inner closed early\"))).onClose(() -> { INNER.set(true);"
+						+ " System.setProperty(\"ResourceFactoryFixture.inner\", \"closed\"); })))"
+						+ ".onClose(() -> { OUTER.set(true); System.setProperty(\"ResourceFactoryFixture.outer\", \"closed\"); }); }");
 		fixture(fixtures, "FailingFactoryFixture",
 				"@TestFactory java.util.stream.Stream<DynamicNode> cases() { return java.util.stream.Stream.<DynamicNode>of("
 						+ "DynamicContainer.dynamicContainer(\"box\", java.util.stream.Stream.<DynamicNode>of("
@@ -579,7 +591,8 @@ class GeneratedAllHooksTest {
 
 	/**
 	 * A factory's tests run before the streams that produced them are closed, so a
-	 * resource the factory releases on close is still open while its tests use it.
+	 * resource the factory releases on close is still open while its tests use it,
+	 * and both streams are closed once the run succeeded, with no container failed.
 	 *
 	 * @param reversed whether the hooks are registered the other way round.
 	 * @throws Exception if the run cannot be set up
@@ -587,9 +600,45 @@ class GeneratedAllHooksTest {
 	@ParameterizedTest
 	@ValueSource(booleans = { false, true })
 	void aFactorysStreamsCloseAfterItsTestsRan(boolean reversed) throws Exception {
+		System.clearProperty("ResourceFactoryFixture.outer");
+		System.clearProperty("ResourceFactoryFixture.inner");
 		EngineExecutionResults results = run("com.example.fixtures.ResourceFactoryFixture", reversed);
 		assertThat(results.testEvents().failed().count()).isZero();
 		assertThat(results.testEvents().succeeded().count()).isEqualTo(2);
+		assertThat(results.containerEvents().failed().count()).isZero();
+		assertThat(System.getProperty("ResourceFactoryFixture.outer")).isEqualTo("closed");
+		assertThat(System.getProperty("ResourceFactoryFixture.inner")).isEqualTo("closed");
+	}
+
+	/**
+	 * A valid write far longer than one decoding step passes, so the output hook
+	 * checks a large write in bounded steps without losing a character, while
+	 * invalid bytes at the end of such a write still fail the test.
+	 *
+	 * @throws Exception if the run cannot be set up
+	 */
+	@Test
+	void aLongWriteIsCheckedInBoundedSteps() throws Exception {
+		EngineExecutionResults valid = run("com.example.fixtures.LongUtf8Fixture");
+		assertThat(valid.testEvents().succeeded().count()).isEqualTo(1);
+		assertThat(valid.allEvents().failed().count()).isZero();
+
+		EngineExecutionResults invalid = run("com.example.fixtures.LongInvalidUtf8Fixture");
+		assertThat(invalid.testEvents().failed().stream().map(GeneratedAllHooksTest::messageOf)).singleElement()
+				.asString().startsWith(englishStart("output_tester.output_is_invalid_utf8"));
+	}
+
+	/**
+	 * Output found invalid fails the test even when the test caught the failure of
+	 * the flush that found it, since the hook reports it again when the test ends.
+	 *
+	 * @throws Exception if the run cannot be set up
+	 */
+	@Test
+	void invalidOutputFailsTheTestEvenWhenItsFlushFailureWasCaught() throws Exception {
+		EngineExecutionResults results = run("com.example.fixtures.HandledInvalidUtf8Fixture");
+		assertThat(results.testEvents().failed().stream().map(GeneratedAllHooksTest::messageOf)).singleElement()
+				.asString().startsWith(englishStart("output_tester.output_is_invalid_utf8"));
 	}
 
 	/**
@@ -1079,27 +1128,29 @@ class GeneratedAllHooksTest {
 	/**
 	 * A student class named like the visibility hook, placed before the generated
 	 * output, is never called after a timeout: the strict timeout reports the
-	 * timeout instead of hanging on it.
+	 * timeout of this hidden test with the fixed hidden text instead of hanging.
 	 *
 	 * @param probe where the probe is compiled.
 	 * @throws Exception if compiling or starting the JVM fails
 	 */
 	@Test
 	void aLookalikeVisibilityHookIsNotCalledAfterATimeout(@TempDir Path probe) throws Exception {
-		assertLookalikeIgnored(probe, "com.example.fixtures.HiddenTimeoutFixture",
-				GENERATED + "GeneratedStrictTimeout");
+		assertLookalikeIgnored(probe, "com.example.fixtures.HiddenTimeoutFixture", GENERATED + "GeneratedStrictTimeout",
+				englishStart("test_guard.hidden_test_failed"));
 	}
 
 	/**
 	 * A student class named like the visibility hook, placed before the generated
-	 * output, is never called before a test by the output hook.
+	 * output, is never called before a test by the output hook: a fixture that
+	 * passes without the hook fails only on the output limit the hook enforces.
 	 *
 	 * @param probe where the probe is compiled.
 	 * @throws Exception if compiling or starting the JVM fails
 	 */
 	@Test
 	void aLookalikeVisibilityHookIsNotCalledBeforeATest(@TempDir Path probe) throws Exception {
-		assertLookalikeIgnored(probe, "com.example.fixtures.PublicFixture", GENERATED + "GeneratedOutputMirroring");
+		assertLookalikeIgnored(probe, "com.example.fixtures.PublicLoudFixture", GENERATED + "GeneratedOutputMirroring",
+				englishStart("output_tester.output_maxExceeded"));
 	}
 
 	/**
@@ -1288,20 +1339,25 @@ class GeneratedAllHooksTest {
 
 	/**
 	 * Runs one fixture with one hook and the lookalike visibility hook first on the
-	 * class path, and checks that the run finished with one failure.
+	 * class path, and checks that the run finished with exactly one failure, the
+	 * one that hook reports, so a hook error or the fixture's own failure cannot
+	 * pass for it.
 	 *
 	 * @param probe     where the probe is compiled.
 	 * @param className the fixture class.
 	 * @param hooks     the hook to load.
+	 * @param expected  the start of the failure that hook reports.
 	 * @throws Exception if compiling or starting the JVM fails
 	 */
-	private static void assertLookalikeIgnored(Path probe, String className, String hooks) throws Exception {
+	private static void assertLookalikeIgnored(Path probe, String className, String hooks, String expected)
+			throws Exception {
 		Process process = startInOwnJvm(compileProbe(probe), className, false, hooks, lookalikeVisibility);
 		try {
 			java.util.concurrent.CompletableFuture<String> drained = GeneratedCodeRuns.drain(process);
 			assertThat(process.waitFor(60, TimeUnit.SECONDS)).as("the probe finished").isTrue();
 			String output = drained.get(10, TimeUnit.SECONDS);
 			assertThat(output).as(output).contains(PROBE_DONE).containsOnlyOnce(PROBE_FAILURE);
+			assertThat(probeFailures(output)).as(output).singleElement().asString().startsWith(expected);
 		} finally {
 			process.destroyForcibly();
 		}
@@ -1490,7 +1546,8 @@ class GeneratedAllHooksTest {
 								events.failed().stream()
 										.map(event -> event.getPayload(TestExecutionResult.class)
 												.flatMap(TestExecutionResult::getThrowable).map(HooksProbe::rendered).orElse(""))
-										.forEach(message -> System.out.println("%s" + message));
+										.forEach(message -> System.out.println("%s" + java.util.Base64.getEncoder()
+												.encodeToString(message.getBytes(java.nio.charset.StandardCharsets.UTF_8))));
 								System.out.println("%s" + events.succeeded().count());
 								System.out.println("%s");
 								System.exit(0);
@@ -1507,6 +1564,34 @@ class GeneratedAllHooksTest {
 		Path classes = Files.createDirectories(root.resolve("classes"));
 		compile(classes, List.of(root.resolve("sources")));
 		return classes;
+	}
+
+	/**
+	 * The failure messages a probe printed, each decoded whole from its one record,
+	 * so a message with a line break of its own is never cut short, even when the
+	 * fixture's own output ended without a line break before the record.
+	 *
+	 * @param output the probe's output.
+	 * @return the complete failure messages, in order
+	 */
+	private static List<String> probeFailures(String output) {
+		return output.lines().filter(line -> line.contains(PROBE_FAILURE))
+				.map(line -> new String(
+						java.util.Base64.getDecoder()
+								.decode(line.substring(line.indexOf(PROBE_FAILURE) + PROBE_FAILURE.length())),
+						StandardCharsets.UTF_8))
+				.toList();
+	}
+
+	/**
+	 * The English text of a message up to its first placeholder.
+	 *
+	 * @param key the message key.
+	 * @return the fixed start of the message
+	 */
+	private static String englishStart(String key) {
+		return ResourceBundle.getBundle("de.tum.cit.ase.ares.api.localization.messages", Locale.ENGLISH).getString(key)
+				.split("%s")[0];
 	}
 
 	/**
@@ -1543,8 +1628,7 @@ class GeneratedAllHooksTest {
 			assertThat(process.waitFor(60, TimeUnit.SECONDS)).as("the probe finished").isTrue();
 			String output = drained.get(10, TimeUnit.SECONDS);
 			assertThat(output).as(output).contains(PROBE_DONE);
-			return output.lines().filter(line -> line.startsWith(PROBE_FAILURE))
-					.map(line -> line.substring(PROBE_FAILURE.length())).toList();
+			return probeFailures(output);
 		} finally {
 			process.destroyForcibly();
 		}
