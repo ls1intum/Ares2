@@ -207,7 +207,7 @@ the settings, one JUnit extension per setting, and a sentinel test for each. The
 precompile exercise has no Ares dependency to run a custom manager with. The one for
 `regardingTheFailureFeedbackForTheTestCases` replaces failure text and shortens blocked actions, and the generator writes it only when privileged-only reporting is on or the feedback level is not `HIGH`. The one
 for `regardingTheVisibilityAndScheduleOfTheTestCases` holds back the tests the policy makes hidden
-until the deadline, except before the date `theHiddenTestsAreRunBefore` sets, when they run, and hides why they failed. It needs an exercise that compiles its tests for Java 16 or newer, so the generator stops for an older one. JUnit loads the extensions through the file under
+until the deadline, except before the date `theHiddenTestsAreRunBefore` sets, when they run, and hides why they failed. Three extensions need an exercise that compiles its tests for Java 16 or newer: those for the strict timeout, the failure feedback and the visibility and schedule. For an older exercise, the generator stops before it writes anything. JUnit loads the extensions through the file under
 `META-INF/services`, and `junit-platform.properties` switches JUnit's automatic loading on for
 these hooks and for the extensions the instructor's own service file already registers. If the
 instructor's `junit-platform.properties` already switched automatic loading on, the generator adds

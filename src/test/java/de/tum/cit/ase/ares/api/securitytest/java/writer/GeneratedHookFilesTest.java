@@ -26,6 +26,7 @@ import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -1254,6 +1255,44 @@ class GeneratedHookFilesTest {
 		Path source(String simpleName) {
 			return testFolder.resolve("de/tum/cit/ase/ares/generated").resolve(simpleName + ".java");
 		}
+
+		/**
+		 * Gives the exercise a Maven build naming the Java version its tests compile
+		 * for, the way an instructor would.
+		 *
+		 * @param setting the Maven property, {@code source} or {@code release}.
+		 * @param version the version, or empty to name none.
+		 * @throws IOException if the build file cannot be written
+		 */
+		void compilesFor(String setting, String version) throws IOException {
+			if (!version.isEmpty()) {
+				Files.writeString(projectRoot.resolve("pom.xml"), "<project><properties><maven.compiler." + setting
+						+ ">" + version + "</maven.compiler." + setting + "></properties></project>");
+			}
+		}
+
+		/**
+		 * Checks that a call is refused with the Java version message for a setting, in
+		 * English and in German.
+		 *
+		 * @param call    the call that must be refused.
+		 * @param setting the setting the message names.
+		 * @param shown   the version the message names.
+		 */
+		static void assertRefusedBelowJava16(ThrowingCallable call, String setting, String shown) {
+			for (Locale locale : List.of(Locale.ENGLISH, Locale.GERMAN)) {
+				String expected = String
+						.format(ResourceBundle.getBundle("de.tum.cit.ase.ares.api.localization.messages", locale)
+								.getString("security.writer.hook.java.level"), setting, shown);
+				Locale original = Locale.getDefault(Locale.Category.DISPLAY);
+				try {
+					Locale.setDefault(Locale.Category.DISPLAY, locale);
+					assertThatThrownBy(call).isInstanceOf(SecurityException.class).hasMessage(expected);
+				} finally {
+					Locale.setDefault(Locale.Category.DISPLAY, original);
+				}
+			}
+		}
 	}
 
 	/**
@@ -1353,6 +1392,63 @@ class GeneratedHookFilesTest {
 			assertThat(source(FailureReportingSources.JUPITER_HOOK)).doesNotExist();
 			assertThat(source(FailureReportingSources.JUPITER_SENTINEL)).doesNotExist();
 			assertThat(compiled).doesNotExist();
+		}
+
+		/**
+		 * An exercise compiling its tests for Java 16 or newer, or naming no version,
+		 * gets the failure-reporting hook, since its records and patterns compile
+		 * there.
+		 *
+		 * @param release the version the build names, or empty for none.
+		 * @throws IOException if the build file cannot be written
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = { "", "16", "17", "21", "25" })
+		void anExerciseOnJava16OrNewerGetsTheHook(String release) throws IOException {
+			compilesFor("release", release);
+
+			assertThatCode(() -> writer(null).requireSupported(configuration(true))).doesNotThrowAnyException();
+			assertThat(writer(null).write(configuration(true), PACKAGE, testFolder).jupiterHooks())
+					.containsExactly(FailureReportingSources.JUPITER_HOOK);
+			assertThat(source(FailureReportingSources.JUPITER_HOOK)).exists();
+		}
+
+		/**
+		 * An exercise compiling its tests for a Java version below 16 is refused, both
+		 * by the check run before anything is generated and by the write itself, with
+		 * the setting and the version named in English and German; nothing is written.
+		 *
+		 * @param release the version the build names.
+		 * @param shown   the version the message names.
+		 * @throws IOException if the build file cannot be written
+		 */
+		@ParameterizedTest
+		@CsvSource({ "11,11", "1.8,8", "15,15" })
+		void anExerciseBelowJava16IsRefusedBeforeAnythingIsWritten(String release, String shown) throws IOException {
+			compilesFor("source", release);
+
+			assertRefusedBelowJava16(() -> writer(null).requireSupported(configuration(true)),
+					"regardingTheFailureFeedbackForTheTestCases", shown);
+			assertRefusedBelowJava16(() -> writer(null).write(configuration(true), PACKAGE, testFolder),
+					"regardingTheFailureFeedbackForTheTestCases", shown);
+			assertThat(source(FailureReportingSources.JUPITER_HOOK)).doesNotExist();
+			assertThat(source(FailureReportingSources.JUPITER_SENTINEL)).doesNotExist();
+		}
+
+		/**
+		 * An exercise below Java 16 without the setting is not refused, since no hook
+		 * is asked for.
+		 *
+		 * @throws IOException if the build file cannot be written
+		 */
+		@Test
+		void anOldExerciseWithoutTheSettingIsNotRefused() throws IOException {
+			compilesFor("source", "11");
+
+			assertThatCode(() -> writer(null).requireSupported(TestBehaviorConfiguration.builder().build()))
+					.doesNotThrowAnyException();
+			assertThat(writer(null).write(TestBehaviorConfiguration.builder().build(), PACKAGE, testFolder).written())
+					.isEmpty();
 		}
 
 		/**
@@ -1969,9 +2065,10 @@ class GeneratedHookFilesTest {
 			Files.writeString(testFolder.resolve("com/example/BrokenTest.java"), "class BrokenTest {");
 
 			for (Locale locale : List.of(Locale.ENGLISH, Locale.GERMAN)) {
-				String expected = String
-						.format(ResourceBundle.getBundle("de.tum.cit.ase.ares.api.localization.messages", locale)
-								.getString("security.writer.hidden.tests.java.level"), shown);
+				String expected = String.format(
+						ResourceBundle.getBundle("de.tum.cit.ase.ares.api.localization.messages", locale)
+								.getString("security.writer.hook.java.level"),
+						"regardingTheVisibilityAndScheduleOfTheTestCases", shown);
 				Locale original = Locale.getDefault(Locale.Category.DISPLAY);
 				try {
 					Locale.setDefault(Locale.Category.DISPLAY, locale);
@@ -2469,6 +2566,62 @@ class GeneratedHookFilesTest {
 			assertThat(source(StrictTimeoutSources.JUPITER_HOOK)).doesNotExist();
 			assertThat(source(StrictTimeoutSources.JUPITER_SENTINEL)).doesNotExist();
 			assertThat(compiled).doesNotExist();
+		}
+
+		/**
+		 * An exercise compiling its tests for Java 16 or newer, or naming no version,
+		 * gets the strict-timeout hook, since its records and patterns compile there.
+		 *
+		 * @param release the version the build names, or empty for none.
+		 * @throws IOException if the build file cannot be written
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = { "", "16", "17", "21", "25" })
+		void anExerciseOnJava16OrNewerGetsTheHook(String release) throws IOException {
+			compilesFor("release", release);
+
+			assertThatCode(() -> writer(null).requireSupported(configured())).doesNotThrowAnyException();
+			assertThat(writer(null).write(configured(), PACKAGE, testFolder).jupiterHooks())
+					.containsExactly(StrictTimeoutSources.JUPITER_HOOK);
+			assertThat(source(StrictTimeoutSources.JUPITER_HOOK)).exists();
+		}
+
+		/**
+		 * An exercise compiling its tests for a Java version below 16 is refused, both
+		 * by the check run before anything is generated and by the write itself, with
+		 * the setting and the version named in English and German; nothing is written.
+		 *
+		 * @param release the version the build names.
+		 * @param shown   the version the message names.
+		 * @throws IOException if the build file cannot be written
+		 */
+		@ParameterizedTest
+		@CsvSource({ "11,11", "1.8,8", "15,15" })
+		void anExerciseBelowJava16IsRefusedBeforeAnythingIsWritten(String release, String shown) throws IOException {
+			compilesFor("source", release);
+
+			assertRefusedBelowJava16(() -> writer(null).requireSupported(configured()),
+					"regardingTheStrictTimeoutForTheTestCases", shown);
+			assertRefusedBelowJava16(() -> writer(null).write(configured(), PACKAGE, testFolder),
+					"regardingTheStrictTimeoutForTheTestCases", shown);
+			assertThat(source(StrictTimeoutSources.JUPITER_HOOK)).doesNotExist();
+			assertThat(source(StrictTimeoutSources.JUPITER_SENTINEL)).doesNotExist();
+		}
+
+		/**
+		 * An exercise below Java 16 without the setting is not refused, since no hook
+		 * is asked for.
+		 *
+		 * @throws IOException if the build file cannot be written
+		 */
+		@Test
+		void anOldExerciseWithoutTheSettingIsNotRefused() throws IOException {
+			compilesFor("source", "11");
+
+			assertThatCode(() -> writer(null).requireSupported(TestBehaviorConfiguration.builder().build()))
+					.doesNotThrowAnyException();
+			assertThat(writer(null).write(TestBehaviorConfiguration.builder().build(), PACKAGE, testFolder).written())
+					.isEmpty();
 		}
 
 		/**

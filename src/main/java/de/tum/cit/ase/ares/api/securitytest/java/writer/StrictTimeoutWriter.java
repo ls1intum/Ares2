@@ -49,6 +49,7 @@ final class StrictTimeoutWriter {
 			removeAll(testFolderPath);
 			return GeneratedHookFiles.Contribution.NONE;
 		}
+		requireSupported(configuration);
 		String messagesClass = packageName + ".ares.api.localization.Messages";
 		List<Path> written = new ArrayList<>();
 		written.add(hookFiles.writeSource(testFolderPath, StrictTimeoutSources.JUPITER_HOOK,
@@ -66,6 +67,20 @@ final class StrictTimeoutWriter {
 	private void removeAll(@Nonnull Path testFolderPath) {
 		hookFiles.deleteGenerated(testFolderPath, StrictTimeoutSources.JUPITER_HOOK);
 		hookFiles.deleteGenerated(testFolderPath, StrictTimeoutSources.JUPITER_SENTINEL);
+	}
+
+	/**
+	 * Fails when the policy sets a strict timeout and the exercise compiles its
+	 * tests for a Java version below 16, where the generated hook would not
+	 * compile. Reads the version only when the hook is asked for.
+	 *
+	 * @param configuration the policy's behaviour configuration.
+	 * @throws SecurityException naming the setting and the version
+	 */
+	void requireSupported(@Nonnull TestBehaviorConfiguration configuration) {
+		if (contributes(configuration)) {
+			hookFiles.requireLanguageLevel("regardingTheStrictTimeoutForTheTestCases");
+		}
 	}
 
 	/**

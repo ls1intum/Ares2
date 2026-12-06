@@ -28,13 +28,6 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.VisibilityAndScheduleC
  */
 final class HiddenTestsWriter {
 
-	/**
-	 * The oldest Java version the generated hook compiles on: it declares a record
-	 * and uses pattern matching for {@code instanceof}.
-	 */
-	@Nonnull
-	static final LanguageLevel MINIMUM_LANGUAGE_LEVEL = LanguageLevel.JAVA_16;
-
 	/** The shared generated-file handling of this exercise. */
 	@Nonnull
 	private final GeneratedHookFiles hookFiles;
@@ -133,16 +126,12 @@ final class HiddenTestsWriter {
 	 * hook does not compile on.
 	 *
 	 * @param level the Java version the exercise compiles its tests for.
-	 * @return the same level, when it is {@link #MINIMUM_LANGUAGE_LEVEL} or newer
+	 * @return the same level, when it is Java 16 or newer
 	 * @throws SecurityException naming the version, when it is older
 	 */
 	@Nonnull
 	static LanguageLevel requireSupported(@Nonnull LanguageLevel level) {
-		if (level.compareTo(MINIMUM_LANGUAGE_LEVEL) < 0) {
-			throw new SecurityException(Messages.localized("security.writer.hidden.tests.java.level",
-					level.name().substring("JAVA_".length()).replace('_', '.')));
-		}
-		return level;
+		return GeneratedHookFiles.requireLanguageLevel(level, "regardingTheVisibilityAndScheduleOfTheTestCases");
 	}
 
 	/**

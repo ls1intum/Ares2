@@ -17,6 +17,8 @@ import java.util.stream.Stream;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
+import com.github.javaparser.ParserConfiguration.LanguageLevel;
+
 import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildToolConfiguration;
 import de.tum.cit.ase.ares.api.localization.Messages;
 
@@ -64,6 +66,13 @@ final class GeneratedHookFiles {
 
 	/** The build files a setting for the test run can live in, below the root. */
 	private static final List<String> BUILD_FILES = List.of("pom.xml", "build.gradle", "build.gradle.kts");
+
+	/**
+	 * The oldest Java version every generated hook compiles on: the hooks declare
+	 * records and use pattern matching for {@code instanceof}.
+	 */
+	@Nonnull
+	static final LanguageLevel MINIMUM_LANGUAGE_LEVEL = LanguageLevel.JAVA_16;
 
 	/** The exercise's root folder. */
 	@Nonnull
@@ -114,6 +123,36 @@ final class GeneratedHookFiles {
 		this.projectRoot = Objects.requireNonNull(projectRoot, "projectRoot must not be null");
 		this.buildConfiguration = buildConfiguration;
 		this.confine = Objects.requireNonNull(confine, "confine must not be null");
+	}
+
+	/**
+	 * Fails unless the exercise compiles its tests for Java 16 or newer, as its
+	 * build files name it, since the hook a setting asks for would not compile on
+	 * an older version.
+	 *
+	 * @param setting the policy setting that asks for the hook.
+	 * @throws SecurityException naming the setting and the version, when older
+	 */
+	void requireLanguageLevel(@Nonnull String setting) {
+		requireLanguageLevel(ExerciseLanguageLevel.of(projectRoot), setting);
+	}
+
+	/**
+	 * Fails when a Java version is older than {@link #MINIMUM_LANGUAGE_LEVEL}, the
+	 * oldest the generated hooks compile on.
+	 *
+	 * @param level   the Java version the exercise compiles its tests for.
+	 * @param setting the policy setting that asks for the hook.
+	 * @return the same level, when it is Java 16 or newer
+	 * @throws SecurityException naming the setting and the version, when older
+	 */
+	@Nonnull
+	static LanguageLevel requireLanguageLevel(@Nonnull LanguageLevel level, @Nonnull String setting) {
+		if (level.compareTo(MINIMUM_LANGUAGE_LEVEL) < 0) {
+			throw new SecurityException(Messages.localized("security.writer.hook.java.level", setting,
+					level.name().substring("JAVA_".length()).replace('_', '.')));
+		}
+		return level;
 	}
 
 	/**

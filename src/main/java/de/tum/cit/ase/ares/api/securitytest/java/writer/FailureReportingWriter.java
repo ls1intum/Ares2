@@ -70,6 +70,7 @@ final class FailureReportingWriter {
 			hookFiles.deleteGenerated(testFolderPath, FailureReportingSources.JUPITER_SENTINEL);
 			return GeneratedHookFiles.Contribution.NONE;
 		}
+		requireSupported(configuration);
 		String messagesClass = packageName + ".ares.api.localization.Messages";
 		List<Path> written = List.of(
 				hookFiles.writeSource(testFolderPath, FailureReportingSources.JUPITER_HOOK,
@@ -77,6 +78,20 @@ final class FailureReportingWriter {
 				hookFiles.writeSource(testFolderPath, FailureReportingSources.JUPITER_SENTINEL,
 						FailureReportingSources.jupiterSentinel(messagesClass)));
 		return new GeneratedHookFiles.Contribution(written, List.of(FailureReportingSources.JUPITER_HOOK));
+	}
+
+	/**
+	 * Fails when the policy asks for the failure reporting and the exercise
+	 * compiles its tests for a Java version below 16, where the generated hook
+	 * would not compile. Reads the version only when the hook is asked for.
+	 *
+	 * @param configuration the policy's behaviour configuration.
+	 * @throws SecurityException naming the setting and the version
+	 */
+	void requireSupported(@Nonnull TestBehaviorConfiguration configuration) {
+		if (contributes(configuration)) {
+			hookFiles.requireLanguageLevel("regardingTheFailureFeedbackForTheTestCases");
+		}
 	}
 
 	/**

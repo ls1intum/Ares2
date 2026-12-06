@@ -469,7 +469,11 @@ public class JavaWriter implements Writer {
 		GeneratedHookFiles hookFiles = new GeneratedHookFiles(projectRoot, buildConfiguration, this::confineToProject);
 		HiddenTestsWriter hiddenTestsWriter = new HiddenTestsWriter(hookFiles,
 				() -> ExerciseLanguageLevel.of(projectRoot));
+		FailureReportingWriter failureReportingWriter = new FailureReportingWriter(hookFiles);
+		StrictTimeoutWriter strictTimeoutWriter = new StrictTimeoutWriter(hookFiles);
 		OutputMirroringWriter.requireSupported(testBehaviorConfiguration);
+		failureReportingWriter.requireSupported(testBehaviorConfiguration);
+		strictTimeoutWriter.requireSupported(testBehaviorConfiguration);
 		hiddenTestsWriter.requireMatches(testBehaviorConfiguration, validatedTestFolderPath);
 		if (FailureReportingWriter.contributes(testBehaviorConfiguration)
 				|| StrictTimeoutWriter.contributes(testBehaviorConfiguration)
@@ -482,10 +486,9 @@ public class JavaWriter implements Writer {
 				essentialClasses, testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases,
 				javaAOPTestCases, javaPhobosTestCases, testFolderPath));
 		written.addAll(createTestBehaviorSettingsFiles(testBehaviorConfiguration, validatedTestFolderPath));
-		GeneratedHookFiles.Contribution generated = new FailureReportingWriter(hookFiles)
+		GeneratedHookFiles.Contribution generated = failureReportingWriter
 				.write(testBehaviorConfiguration, packageName, validatedTestFolderPath, policyFile)
-				.and(new StrictTimeoutWriter(hookFiles).write(testBehaviorConfiguration, packageName,
-						validatedTestFolderPath))
+				.and(strictTimeoutWriter.write(testBehaviorConfiguration, packageName, validatedTestFolderPath))
 				.and(new OutputMirroringWriter(hookFiles).write(testBehaviorConfiguration, packageName,
 						validatedTestFolderPath))
 				.and(hiddenTestsWriter.write(testBehaviorConfiguration, packageName, validatedTestFolderPath));
