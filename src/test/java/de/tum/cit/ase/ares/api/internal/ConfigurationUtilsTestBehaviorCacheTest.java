@@ -347,7 +347,9 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 
 	/**
 	 * Builds the layout of {@link #DOT_DOT_POLICY}: the reader opens
-	 * {@link #DIRECT_POLICY}, the system reaches {@link #DECOY_POLICY}.
+	 * {@link #DIRECT_POLICY}, the system reaches {@link #DECOY_POLICY}. Skips where
+	 * the system removes {@code ..} before following links, as Windows does: there
+	 * the name as written reaches the reader's file, so no second file exists.
 	 *
 	 * @throws IOException if the folders or the policies cannot be written
 	 */
@@ -356,6 +358,8 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 		Files.createDirectories(Path.of(CHAIN_FOLDER, "other", "child"));
 		link(Path.of(CHAIN_WORK_FOLDER, "link"), Path.of(CHAIN_FOLDER, "other", "child").toAbsolutePath());
 		write(DIRECT_POLICY, "2002");
+		Assumptions.assumeTrue(Files.isSameFile(Path.of(DOT_DOT_POLICY), Path.of(DECOY_POLICY)),
+				"This system removes .. before following links, so the name as written reaches the reader's file");
 	}
 
 	/**
