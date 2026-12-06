@@ -2,6 +2,11 @@ package de.tum.cit.ase.ares.api.internal.sanitization;
 
 import static de.tum.cit.ase.ares.api.internal.sanitization.ThrowableUtils.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
 import java.lang.reflect.*;
@@ -184,5 +189,271 @@ class ThrowableUtilsTest {
 			}
 		}
 		return true;
+	}
+
+	/**
+	 * An exception whose extra detail, the zone, sorts after its message by name.
+	 */
+	public static class ZoneFailure extends Exception {
+
+		/** Serial version of this test failure. */
+		private static final long serialVersionUID = 1L;
+
+		/** The extra detail. */
+		private final String zone;
+
+		/**
+		 * Creates the failure.
+		 *
+		 * @param zone    the extra detail
+		 * @param message the message
+		 */
+		ZoneFailure(String zone, String message) {
+			super(message);
+			this.zone = zone;
+		}
+
+		/**
+		 * Gives the extra detail.
+		 *
+		 * @return the zone
+		 */
+		public String getZone() {
+			return zone;
+		}
+	}
+
+	/** An exception whose only constructor always throws. */
+	public static class ThrowingFailure extends RuntimeException {
+
+		/** Serial version of this test failure. */
+		private static final long serialVersionUID = 1L;
+
+		/**
+		 * Refuses to be created.
+		 *
+		 * @param message the message
+		 */
+		ThrowingFailure(String message) {
+			super(message);
+			throw new IllegalArgumentException("refused");
+		}
+	}
+
+	/** An exception that cannot be created because it is abstract. */
+	public abstract static class AbstractFailure extends RuntimeException {
+
+		/** Serial version of this test failure. */
+		private static final long serialVersionUID = 1L;
+
+		/**
+		 * Creates the failure in a subclass.
+		 *
+		 * @param message the message
+		 */
+		AbstractFailure(String message) {
+			super(message);
+		}
+	}
+
+	/** An exception without a public constructor. */
+	static final class HiddenConstructorFailure extends RuntimeException {
+
+		/** Serial version of this test failure. */
+		private static final long serialVersionUID = 1L;
+
+		/** Creates the failure, from this class only. */
+		private HiddenConstructorFailure() {
+			super();
+		}
+	}
+
+	/**
+	 * An exception that narrows the type of its cause, which adds a bridge method.
+	 */
+	public static class CovariantFailure extends RuntimeException {
+
+		/** Serial version of this test failure. */
+		private static final long serialVersionUID = 1L;
+
+		/**
+		 * Gives no cause, with a narrower type.
+		 *
+		 * @return always {@code null}
+		 */
+		@Override
+		public synchronized IllegalStateException getCause() {
+			return null;
+		}
+	}
+
+	/** A class with methods of every shape the property reader has to judge. */
+	public static class PropertyShapes {
+
+		/**
+		 * A getter named only "get".
+		 *
+		 * @return a fixed text
+		 */
+		public String get() {
+			return "get";
+		}
+
+		/**
+		 * A getter without an upper-case letter after "get".
+		 *
+		 * @return a fixed text
+		 */
+		public String getfoo() {
+			return "foo";
+		}
+
+		/** A method without a result. */
+		public void getNothing() {
+			getfoo();
+		}
+
+		/**
+		 * A method with a parameter.
+		 *
+		 * @param value any text
+		 * @return the text
+		 */
+		public String getWith(String value) {
+			return value;
+		}
+
+		/**
+		 * A getter for the property x that has no value.
+		 *
+		 * @return always {@code null}
+		 */
+		public String getX() {
+			return null;
+		}
+
+		/**
+		 * A second reader for the property x that has a value.
+		 *
+		 * @return a fixed text
+		 */
+		public String x() {
+			return "value";
+		}
+	}
+
+	/**
+	 * The property cleaner leaves nothing and plain values alone and cleans single
+	 * failures and arrays of failures.
+	 */
+	@Test
+	void propertySanitizerCleansFailuresOnly() {
+		IllegalStateException failure = new IllegalStateException("single");
+
+		Object single = PROPERTY_SANITIZER.apply("cause", failure);
+		Object many = PROPERTY_SANITIZER.apply("suppressed", new Throwable[] { failure });
+
+		assertNull(PROPERTY_SANITIZER.apply("nothing", null));
+		assertEquals("text", PROPERTY_SANITIZER.apply("plain", "text"));
+		assertNotSame(failure, single);
+		assertEquals("single", ((Throwable) single).getMessage());
+		assertSame(Throwable[].class, many.getClass());
+		assertNotSame(failure, ((Throwable[]) many)[0]);
+		assertEquals("single", ((Throwable[]) many)[0].getMessage());
+	}
+
+	/**
+	 * Values of the same type go to the constructor in order of relevance: own
+	 * details before the standard ones, so zone and message do not swap.
+	 */
+	@Test
+	void ownDetailsComeBeforeStandardDetails() throws NoSuchMethodException {
+		ZoneFailure original = new ZoneFailure("Europe/Berlin", "message text");
+		var properties = getRelevantPropertiesWithMethods(ZoneFailure.class, IGNORE_PROPERTIES);
+		var info = ThrowableInfo.of(ZoneFailure.class, retrievePropertyValues(original, properties));
+
+		ZoneFailure copy = (ZoneFailure) getThrowableCreatorFor(ZoneFailure.class,
+				ZoneFailure.class.getDeclaredConstructor(String.class, String.class)).create(info);
+
+		assertEquals("Europe/Berlin", copy.getZone());
+		assertEquals("message text", copy.getMessage());
+	}
+
+	/** A constructor that throws gives a cleaning error with what it threw. */
+	@Test
+	void throwingConstructorGivesSanitizationException() throws NoSuchMethodException {
+		ThrowableCreator creator = getThrowableCreatorFor(ThrowingFailure.class,
+				ThrowingFailure.class.getDeclaredConstructor(String.class));
+
+		SanitizationException failure = assertThrows(SanitizationException.class,
+				() -> creator.create(minimalInfo(ThrowingFailure.class)));
+
+		assertSame(ThrowingFailure.class, failure.getOriginClass());
+		assertEquals("refused", failure.getUnsafeCause().getMessage());
+	}
+
+	/** A class that cannot be created gives a cleaning error. */
+	@Test
+	void abstractClassGivesSanitizationException() throws NoSuchMethodException {
+		ThrowableCreator creator = getThrowableCreatorFor(AbstractFailure.class,
+				AbstractFailure.class.getDeclaredConstructor(String.class));
+
+		SanitizationException failure = assertThrows(SanitizationException.class,
+				() -> creator.create(minimalInfo(AbstractFailure.class)));
+
+		assertSame(AbstractFailure.class, failure.getOriginClass());
+		assertSame(InstantiationException.class, failure.getUnsafeCause().getClass());
+	}
+
+	/** A class without a public constructor has no preferred constructor. */
+	@Test
+	void noPublicConstructorMeansNoPreferredConstructor() {
+		assertNull(findPreferredConstructor(HiddenConstructorFailure.class));
+	}
+
+	/**
+	 * Only methods without parameters, with a result and not made by the compiler
+	 * count as properties; "get" alone and "getfoo" keep their full name.
+	 */
+	@Test
+	void extractPropertyJudgesEveryMethodShape() throws NoSuchMethodException {
+		Method bridge = Stream.of(CovariantFailure.class.getMethods())
+				.filter(method -> "getCause".equals(method.getName()) && method.isBridge()).findFirst().orElseThrow();
+
+		assertNull(extractProperty(bridge));
+		assertEquals("cause", extractProperty(CovariantFailure.class.getMethod("getCause")));
+		assertEquals("get", extractProperty(PropertyShapes.class.getMethod("get")));
+		assertEquals("getfoo", extractProperty(PropertyShapes.class.getMethod("getfoo")));
+		assertNull(extractProperty(PropertyShapes.class.getMethod("getNothing")));
+		assertNull(extractProperty(PropertyShapes.class.getMethod("getWith", String.class)));
+		assertEquals("x", extractProperty(PropertyShapes.class.getMethod("getX")));
+	}
+
+	/**
+	 * Every public reader of a class becomes a property, and of two readers for the
+	 * same property the one with a value wins.
+	 */
+	@Test
+	void propertiesOfAClassAndTheirValues() {
+		var properties = getPropertiesWithMethods(PropertyShapes.class);
+		var ownProperties = properties.stream()
+				.filter(property -> PropertyShapes.class.equals(property.getValue().getDeclaringClass()))
+				.map(Map.Entry::getKey).collect(Collectors.toList());
+
+		Map<String, Object> values = retrievePropertyValues(new PropertyShapes(), properties);
+
+		assertEquals(Set.of("get", "getfoo", "x"), Set.copyOf(ownProperties));
+		assertEquals(4, ownProperties.size());
+		assertEquals("value", values.get("x"));
+	}
+
+	/**
+	 * Builds the details of a failure with only a message.
+	 *
+	 * @param type the type of the failure
+	 * @return the details
+	 */
+	private static ThrowableInfo minimalInfo(Class<? extends Throwable> type) {
+		return ThrowableInfo.of(type, "message", null, new StackTraceElement[0], new Throwable[0], Map.of());
 	}
 }

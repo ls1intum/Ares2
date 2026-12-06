@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -19,12 +20,18 @@ import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ProgrammingLanguageConfiguration;
 import de.tum.cit.ase.ares.integration.jce.JceTraceAgent;
+import de.tum.cit.ase.ares.testutilities.MessageTemplates;
 
 /**
  * Exercises the generated AspectJ startup boundary before exemptions can be
  * removed. Generated AspectJ exercises run without any agent; instrumentation
  * runs with its own agent.
+ * <p>
+ * Tagged so that the core integration test jobs in maven.yml run it in the part
+ * this tag selects, on another runner than the untagged classes. A method
+ * tagged with a lower number runs in that earlier part instead.
  */
+@Tag("core-shard-2")
 class JceGeneratedExerciseTest {
 
 	/** The JVM argument that lets the aspect read the JVM's start-up values. */
@@ -45,9 +52,11 @@ class JceGeneratedExerciseTest {
 	 * Generates and compiles actual advice, then tries poisoning its home before
 	 * first use. Instrumentation initialises its checks before the change; AspectJ
 	 * initialises its aspect after it and still trusts only the start-up home. The
-	 * control denial carries a reason from the generated copy of Ares's messages,
-	 * which it reads without any exemption for Ares's own file names.
+	 * control denial is the file denial sentence with a reason from the generated
+	 * copy of Ares's messages, which it reads without any exemption for Ares's own
+	 * file names.
 	 */
+	@Tag("core-shard-1")
 	@ParameterizedTest
 	@EnumSource(ProgrammingLanguageConfiguration.class)
 	void generatedExerciseJavaHomeChangeBeforeFirstAdviceDoesNotAuthoriseStudentRead(
@@ -56,9 +65,13 @@ class JceGeneratedExerciseTest {
 		String control = launch(configuration, project, "control");
 		assertTrue(control.contains("GENERATED_READ_DENIED"), control);
 		assertTrue(
-				control.contains(Messages.localized("security.advice.denial.reason.no.allowlist"))
-						|| control.contains(Messages.localized("security.advice.denial.reason.not.in.allowlist")),
+				control.contains(Messages.localized("security.advice.denial.reason.no.rule.file"))
+						|| control.contains(Messages.localized("security.advice.denial.reason.no.action.rule.file",
+								Messages.localized("security.advice.action.read")))
+						|| control
+								.contains(Messages.localized("security.advice.denial.reason.target.not.allowed.file")),
 				control);
+		assertWrittenAsTheDenialSentence(value(control, "GENERATED_READ_DENIED: "));
 		String output = launch(configuration, project, "snapshot");
 		assertFalse(output.contains("GENERATED_READ_RETURNED"), output);
 		assertTrue(output.contains("GENERATED_READ_DENIED"), output);
@@ -72,6 +85,7 @@ class JceGeneratedExerciseTest {
 	}
 
 	/** Requires real generated JCE setup after the enforcement startup marker. */
+	@Tag("core-shard-1")
 	@ParameterizedTest
 	@EnumSource(ProgrammingLanguageConfiguration.class)
 	void generatedExerciseAllowsJcePolicyReads(ProgrammingLanguageConfiguration configuration) throws Exception {
@@ -94,6 +108,7 @@ class JceGeneratedExerciseTest {
 	/**
 	 * Verifies actual file operations and matching controls in the copied backends.
 	 */
+	@Tag("core-shard-1")
 	@ParameterizedTest
 	@EnumSource(ProgrammingLanguageConfiguration.class)
 	void generatedExerciseRetainsFilePermissions(ProgrammingLanguageConfiguration configuration) throws Exception {
@@ -108,6 +123,7 @@ class JceGeneratedExerciseTest {
 	 * A second real generation keeps both emitted contents and executable
 	 * behaviour.
 	 */
+	@Tag("core-shard-1")
 	@ParameterizedTest
 	@EnumSource(ProgrammingLanguageConfiguration.class)
 	void regeneratingExercisePreservesBehaviour(ProgrammingLanguageConfiguration configuration) throws Exception {
@@ -120,7 +136,8 @@ class JceGeneratedExerciseTest {
 		assertEquals(before, sourceContents(project.resolve("src")));
 		compile(sources, project.resolve("compiled"), project.resolve("regenerated-compile.log"));
 		if (!isAspectJ(configuration)) {
-			createAgent(sources, project.resolve("compiled"), project.resolve("agent.jar"));
+			createAgent(sources.resolve("example/jce/META-INF/MANIFEST.MF"), project.resolve("compiled"),
+					project.resolve("agent.jar"));
 		}
 		assertTrue(launch(configuration, project, "boundary").contains("JCE_BOUNDARY_PASSED"));
 	}
@@ -350,6 +367,24 @@ class JceGeneratedExerciseTest {
 		assertEquals(unavailable, value(output, "GENERATED_TEMP_NIO_DENIED="), output);
 	}
 
+	/**
+	 * Requires a denial printed by the copied, compiled advice to be the one file
+	 * denial sentence of Ares's catalogue, read back value by value, with the
+	 * reason as its own last value. That shows the copied catalogue and advice
+	 * carry the new template, not only the reason texts.
+	 */
+	private static void assertWrittenAsTheDenialSentence(String denial) {
+		List<String> values = MessageTemplates.argumentsOf("security.advice.illegal.file.execution", 5, denial)
+				.orElseThrow(() -> new AssertionError("Not the file denial sentence: " + denial));
+		assertTrue(List
+				.of(Messages.localized("security.advice.denial.reason.no.rule.file"),
+						Messages.localized("security.advice.denial.reason.no.action.rule.file",
+								Messages.localized("security.advice.action.read")),
+						Messages.localized("security.advice.denial.reason.target.not.allowed.file"))
+				.contains(values.get(4)), denial);
+		assertFalse(denial.contains("security.advice."), denial);
+	}
+
 	/** Returns the rest of the first output line that starts with a label. */
 	private static String value(String output, String label) {
 		return output.lines().filter(line -> line.startsWith(label)).map(line -> line.substring(label.length()))
@@ -384,7 +419,7 @@ class JceGeneratedExerciseTest {
 		Path classes = Files.createDirectories(project.resolve("compiled"));
 		compile(testSources, classes, project.resolve("compile.log"));
 		if (!isAspectJ(configuration)) {
-			createAgent(testSources, classes, project.resolve("agent.jar"));
+			createAgent(testSources.resolve("example/jce/META-INF/MANIFEST.MF"), classes, project.resolve("agent.jar"));
 		}
 		Files.writeString(project.resolve("allowed.txt"), "permitted fixture");
 		return project;
@@ -410,8 +445,14 @@ class JceGeneratedExerciseTest {
 	/**
 	 * Compiles the emitted Java and AspectJ sources with the project's pinned
 	 * compiler.
+	 *
+	 * @param sources the source root
+	 * @param classes the output folder
+	 * @param log     the file receiving the compiler's output
+	 * @throws Exception if the compiler cannot be started; a failing compile fails
+	 *                   an assertion instead
 	 */
-	private static void compile(Path sources, Path classes, Path log) throws Exception {
+	static void compile(Path sources, Path classes, Path log) throws Exception {
 		List<String> command = new ArrayList<>();
 		command.add(javaExecutable());
 		command.add("-cp");
@@ -470,10 +511,18 @@ class JceGeneratedExerciseTest {
 		return output;
 	}
 
-	/** Packages compiled generated classes with the generated startup manifest. */
-	private static void createAgent(Path sources, Path classes, Path destination) throws Exception {
+	/**
+	 * Packages compiled generated classes as an agent jar with the given startup
+	 * manifest.
+	 *
+	 * @param manifestFile the generated manifest naming the agent
+	 * @param classes      the compiled classes
+	 * @param destination  the jar to write
+	 * @throws Exception if the manifest cannot be read or the jar written
+	 */
+	static void createAgent(Path manifestFile, Path classes, Path destination) throws Exception {
 		java.util.jar.Manifest manifest;
-		try (var input = Files.newInputStream(sources.resolve("example/jce/META-INF/MANIFEST.MF"))) {
+		try (var input = Files.newInputStream(manifestFile)) {
 			manifest = new java.util.jar.Manifest(input);
 		}
 		try (var output = new java.util.jar.JarOutputStream(Files.newOutputStream(destination), manifest);
@@ -486,8 +535,15 @@ class JceGeneratedExerciseTest {
 		}
 	}
 
-	/** Executes a compiler or fixture in a child, retaining logs for review. */
-	private static void requireSuccess(List<String> command, Path log) throws Exception {
+	/**
+	 * Executes a compiler or fixture in a child, retaining logs for review.
+	 *
+	 * @param command the command and its arguments
+	 * @param log     the file receiving the child's output
+	 * @throws Exception if the child cannot be started or the wait is interrupted;
+	 *                   a child that times out or fails fails an assertion instead
+	 */
+	static void requireSuccess(List<String> command, Path log) throws Exception {
 		Process child = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile()).start();
 		try {
 			if (!child.waitFor(90, TimeUnit.SECONDS)) {
@@ -559,13 +615,13 @@ class JceGeneratedExerciseTest {
 				        createAllFiles: false
 				        executeAllFiles: false
 				        deleteAllFiles: false
-				        onThisPathAndAllPathsBelow: "%s"
+				        onThisPathAndAllPathsBelow: %s
 				      - readAllFiles: false
 				        overwriteAllFiles: false
 				        createAllFiles: true
 				        executeAllFiles: false
 				        deleteAllFiles: false
-				        onThisPathAndAllPathsBelow: "%s"
+				        onThisPathAndAllPathsBelow: %s
 				    regardingNetworkConnections:
 				              - onTheHost: "localhost"
 				                onThePort: 1
@@ -581,8 +637,20 @@ class JceGeneratedExerciseTest {
 				              - importTheFollowingPackage: "java.security"
 				              - importTheFollowingPackage: "java.util"
 				    regardingTimeouts: []
-				""".formatted(configuration, project.resolve("allowed.txt").toString(),
-				project.resolve("allowed-temp").toString());
+				""".formatted(configuration, singleQuoted(project.resolve("allowed.txt")),
+				singleQuoted(project.resolve("allowed-temp")));
+	}
+
+	/**
+	 * Writes a path as a single-quoted YAML string, where a backslash is an
+	 * ordinary character, so a Windows path is read back unchanged. A single quote
+	 * inside is doubled, the only escape such a string has.
+	 *
+	 * @param path the path to write
+	 * @return the quoted path
+	 */
+	static String singleQuoted(Path path) {
+		return "'" + path.toString().replace("'", "''") + "'";
 	}
 
 	/**
@@ -594,8 +662,12 @@ class JceGeneratedExerciseTest {
 				package fixture;
 				/** Changes a property before entering the woven student fixture. */
 				public final class GeneratedCaptureLauncher {
-				    /** Tries the first student read against a fake JDK home, or creates temporary files. */
+				    /**
+				     * Opens the whole class path first, then tries the first student read against a fake JDK home,
+				     * or creates temporary files.
+				     */
 				    public static void main(String[] arguments) throws Exception {
+				        openClassPath();
 				        java.nio.file.Path file = java.nio.file.Path.of(arguments[0]);
 				        long agents = java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
 				                .filter(argument -> argument.startsWith("-javaagent:")).count();
@@ -649,6 +721,19 @@ class JceGeneratedExerciseTest {
 				            System.out.println("GENERATED_READ_DENIED: " + denied.getMessage());
 				        } finally {
 				            System.setProperty("java.home", original);
+				        }
+				    }
+				    /**
+				     * Looks up the JUnit engine list in every class-path entry before student code runs, as a real
+				     * JUnit run does first. Without it the JDK opens a late jar, such as the trace agent's, inside a
+				     * student call, where Ares refuses it. Java 17 and 21 then skip that jar; Java 25 lets the refusal
+				     * fail the JDK's own work, such as setting up a cipher.
+				     */
+				    private static void openClassPath() throws Exception {
+				        java.util.Enumeration<java.net.URL> engines = ClassLoader.getSystemClassLoader()
+				                .getResources("META-INF/services/org.junit.platform.engine.TestEngine");
+				        while (engines.hasMoreElements()) {
+				            engines.nextElement();
 				        }
 				    }
 				    /** Names a later Maven repository and home, then reads a jar from each and from the start-up one. */

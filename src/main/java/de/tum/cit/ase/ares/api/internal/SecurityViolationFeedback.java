@@ -273,9 +273,10 @@ public final class SecurityViolationFeedback {
 	}
 
 	/**
-	 * Returns the block-style policy entry that allows exactly the action, every
-	 * other flag of the category off, or nothing when no single entry does: a
-	 * target that is the wildcard {@code *}, which the policy reads as "any", a
+	 * Returns the block-style policy entry that allows the action, every other flag
+	 * of the category off; an import entry also covers the packages below it, as
+	 * every package permission does. It returns nothing when no single entry fits:
+	 * a target that is the wildcard {@code *}, which the policy reads as "any", a
 	 * file path holding a {@code ${...}} placeholder, which the reader rewrites, a
 	 * command with arguments, whose argument boundaries the target text no longer
 	 * shows, or a thread, whose denial may be an exhausted quota.
@@ -296,8 +297,7 @@ public final class SecurityViolationFeedback {
 		case "network" -> networkEntryOf(violation.target(),
 				NETWORK_FLAGS.get(List.of("open", "send", "receive").indexOf(operation.get())));
 		case "command" -> Optional.of(commandEntryOf(violation.target()));
-		case "import" -> Optional.of("- importTheFollowingPackage: " + yamlString(violation.target())
-				+ System.lineSeparator() + "  exactMatchOnly: true");
+		case "import" -> Optional.of("- importTheFollowingPackage: " + yamlString(violation.target()));
 		default -> Optional.empty();
 		};
 	}

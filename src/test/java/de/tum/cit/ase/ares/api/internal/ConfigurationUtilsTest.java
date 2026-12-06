@@ -25,6 +25,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.io.TempDir;
 
+import de.tum.cit.ase.ares.api.MirrorOutput;
+import de.tum.cit.ase.ares.api.MirrorOutput.MirrorOutputPolicy;
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.context.TestContext;
 import de.tum.cit.ase.ares.api.jupiter.JupiterContext;
@@ -82,6 +84,50 @@ class ConfigurationUtilsTest {
 		/** The method used to make a test context. */
 		void test() {
 		}
+	}
+
+	/** Holds the methods the annotation test contexts point at. */
+	static class Fixtures {
+		/** Copies output, up to 42 characters. */
+		@MirrorOutput(maxCharCount = 42)
+		void mirrored() {
+		}
+
+		/** Names output copying but switches it off. */
+		@MirrorOutput(MirrorOutputPolicy.DISABLED)
+		void notMirrored() {
+		}
+
+		/** Has no settings. */
+		void plain() {
+		}
+	}
+
+	/** Copying is on with its limit when the annotation switches it on. */
+	@Test
+	void enabledMirrorOutputIsReadWithItsLimit() throws Exception {
+		TestContext context = TestContextFixtures.of(Fixtures.class, "mirrored");
+
+		assertTrue(ConfigurationUtils.shouldMirrorOutput(context));
+		assertEquals(42, ConfigurationUtils.getMaxStandardOutput(context));
+	}
+
+	/** Copying is off when the annotation switches it off. */
+	@Test
+	void disabledMirrorOutputIsOff() throws Exception {
+		TestContext context = TestContextFixtures.of(Fixtures.class, "notMirrored");
+
+		assertFalse(ConfigurationUtils.shouldMirrorOutput(context));
+		assertEquals(MirrorOutput.DEFAULT_MAX_STD_OUT, ConfigurationUtils.getMaxStandardOutput(context));
+	}
+
+	/** Without annotations copying is off and the default limit applies. */
+	@Test
+	void withoutAnnotationsTheDefaultsApply() throws Exception {
+		TestContext context = TestContextFixtures.of(Fixtures.class, "plain");
+
+		assertFalse(ConfigurationUtils.shouldMirrorOutput(context));
+		assertEquals(MirrorOutput.DEFAULT_MAX_STD_OUT, ConfigurationUtils.getMaxStandardOutput(context));
 	}
 
 	/** No policy leaves ordinary failure reporting in effect. */

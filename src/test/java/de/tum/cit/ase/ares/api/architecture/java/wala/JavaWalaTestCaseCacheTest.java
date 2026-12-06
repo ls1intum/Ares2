@@ -271,4 +271,51 @@ class JavaWalaTestCaseCacheTest {
 		Assertions.assertDoesNotThrow(
 				() -> runPackageImport(ExemptionSecondFixture.class, Set.of(), Set.of(fixture, "x.Other")));
 	}
+
+	/**
+	 * Every category except package imports puts the dependencies the classes reach
+	 * into the key: a package-import key is made without looking for them, while a
+	 * file-system key looks for them and refuses one that cannot be found.
+	 *
+	 * @throws Exception if the fixture cannot be compiled or the key not made
+	 */
+	@Test
+	void leavesTheDependenciesOutOfThePackageImportKeyOnly() throws Exception {
+		Path classes = de.tum.cit.ase.ares.testutilities.JavacFixtures.compileSourceTexts(
+				Files.createDirectory(temporaryDirectory.resolve("missingDependency")),
+				Map.of("p/UsesMissing.java",
+						"package p; public class UsesMissing { public static Object use() { return new q.Missing(); } }",
+						"q/Missing.java", "package q; public class Missing {}"));
+		Files.delete(classes.resolve("q/Missing.class"));
+		JavaClasses user = new ClassFileImporter().importPath(classes.resolve("p"));
+
+		Assertions.assertDoesNotThrow(() -> cacheKeyOf(JavaArchitectureTestCaseSupported.PACKAGE_IMPORT, user));
+		java.lang.reflect.InvocationTargetException thrown = Assertions.assertThrows(
+				java.lang.reflect.InvocationTargetException.class,
+				() -> cacheKeyOf(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION, user));
+		Assertions.assertEquals(
+				de.tum.cit.ase.ares.api.localization.Messages
+						.localized("security.architecture.wala.dependency.not.found", "q.Missing"),
+				thrown.getCause().getMessage());
+	}
+
+	/**
+	 * Returns the cache key of a WALA test case of the given category over the
+	 * given classes.
+	 *
+	 * @param supported the category
+	 * @param classes   the analysed classes
+	 * @return the cache key
+	 * @throws ReflectiveOperationException if the key cannot be made, wrapping what
+	 *                                      it throws
+	 */
+	private static String cacheKeyOf(JavaArchitectureTestCaseSupported supported, JavaClasses classes)
+			throws ReflectiveOperationException {
+		JavaWalaTestCase testCase = JavaWalaTestCase.walaBuilder().javaArchitectureTestCaseSupported(supported)
+				.allowedPackages(Set.of()).allowedClasses(Set.of()).javaClasses(classes)
+				.callGraph(Mockito.mock(CallGraph.class)).build();
+		Method cacheKey = JavaWalaTestCase.class.getDeclaredMethod("cacheKey");
+		cacheKey.setAccessible(true);
+		return (String) cacheKey.invoke(testCase);
+	}
 }

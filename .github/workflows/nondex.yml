@@ -1,0 +1,156 @@
+# NonDex, started by hand from the Actions tab: runs tests once as usual and then once per seed
+# with the JDK shuffling what its documentation leaves unordered (HashMap order, getDeclaredFields
+# order, ...). A test that fails only when shuffled relies on an order nobody promised. Only the
+# Surefire JVM is shuffled; JVMs the tests start themselves (generated builds) are not.
+name: Order Dependence (NonDex)
+
+on:
+  workflow_dispatch:
+    inputs:
+      unit-core:
+        description: Unit tests
+        type: boolean
+        default: true
+      unit-architecture:
+        description: Architecture unit tests
+        type: boolean
+        default: true
+      enforcement:
+        description: Enforcement integration tests, one job per mode
+        type: boolean
+        default: true
+      core-integration:
+        description: Core integration tests, one job per part
+        type: boolean
+        default: true
+      seeds:
+        description: Shuffled runs per job, 1 to 10
+        type: number
+        default: 3
+      start-seed:
+        description: Seed of the first shuffled run (NonDex's default is 933178)
+        type: string
+        default: '933178'
+
+permissions: {}
+
+concurrency:
+  group: nondex-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Turns the ticked groups into the job matrix, from the rows in .github/nondex/rows.json, whose
+  # selections NonDexRowsTest keeps equal to maven.yml's. Also checks the numbers once, so no job
+  # starts with a seed Java cannot hold.
+  select:
+    name: Select the test groups
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the matrix
+        id: select
+        env:
+          UNIT_CORE: ${{ inputs.unit-core }}
+          UNIT_ARCHITECTURE: ${{ inputs.unit-architecture }}
+          ENFORCEMENT: ${{ inputs.enforcement }}
+          CORE_INTEGRATION: ${{ inputs.core-integration }}
+          SEEDS: ${{ inputs.seeds }}
+          START_SEED: ${{ inputs.start-seed }}
+        run: |
+          if [[ ! "$SEEDS" =~ ^([1-9]|10)$ ]]; then
+            echo "::error::seeds must be a whole number from 1 to 10."
+            exit 1
+          fi
+          if [[ ! "$START_SEED" =~ ^-?(0|[1-9][0-9]{0,9})$ ]] || (( START_SEED < -2147483648 || START_SEED > 2147483647 )); then
+            echo "::error::start-seed must be a whole number Java's int can hold."
+            exit 1
+          fi
+          groups=()
+          [[ "$UNIT_CORE" == true ]] && groups+=(unit-core)
+          [[ "$UNIT_ARCHITECTURE" == true ]] && groups+=(unit-architecture)
+          [[ "$ENFORCEMENT" == true ]] && groups+=(enforcement)
+          [[ "$CORE_INTEGRATION" == true ]] && groups+=(core-integration)
+          if (( ${#groups[@]} == 0 )); then
+            echo "::error::Tick at least one test group."
+            exit 1
+          fi
+          matrix=$(jq -c '{include: [.[] | select(.group as $g | $ARGS.positional | index($g))]}' .github/nondex/rows.json --args "${groups[@]}")
+          echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
+
+  # One job per selected row. The job fails when Maven fails or when the summary finds a failing
+  # test in any run, the unshuffled one included, which NonDex 2.2.5 itself drops from its result.
+  nondex:
+    name: NonDex (${{ matrix.name }})
+    needs: select
+    runs-on: ubuntu-26.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
+    env:
+      ARGS: ${{ toJSON(matrix.args) }}
+      NAME: ${{ matrix.name }}
+      SEEDS: ${{ inputs.seeds }}
+      START_SEED: ${{ inputs.start-seed }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25.0.5+100000002.0.LTS'
+          distribution: 'temurin'
+          cache: 'maven'
+
+      # As in maven.yml: JceConsumerBuildTest runs real builds through the Gradle wrapper.
+      - name: Restore the Gradle wrapper distribution
+        if: ${{ matrix.gradle }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/wrapper/dists
+          key: ${{ runner.os }}-gradle-wrapper-${{ hashFiles('examples/ares-exercise-gradle/gradle/wrapper/gradle-wrapper.properties') }}
+
+      # The summary reads every run in .nondex, so it must hold this invocation's runs only. Each
+      # row's arguments are separate JSON strings, handed to Maven one by one without the shell
+      # splitting or expanding them.
+      - name: Run NonDex
+        run: |
+          if [[ -e .nondex ]]; then
+            echo "::error::.nondex exists before NonDex ran, so its runs could not be told apart."
+            exit 1
+          fi
+          mapfile -t args < <(jq -r '.[]' <<< "$ARGS")
+          mvn -f pom.xml "${args[@]}" process-test-classes edu.illinois:nondex-maven-plugin:nondex \
+            "-DnondexRuns=${SEEDS}" "-DnondexSeed=${START_SEED}" -Dmaven.compiler.useIncrementalCompilation=false
+
+      - name: Summarise the runs
+        if: ${{ !cancelled() }}
+        run: >-
+          java .github/scripts/SummariseNonDexRuns.java .nondex "$SEEDS" "NonDex: $NAME" >> "$GITHUB_STEP_SUMMARY"
+
+      # .nondex is a hidden folder, which upload-artifact leaves out unless told otherwise.
+      - name: Upload the reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          retention-days: 14
+          name: nondex-${{ matrix.slug }}
+          include-hidden-files: true
+          path: |
+            .nondex/
+            target/surefire-reports/
+          if-no-files-found: warn

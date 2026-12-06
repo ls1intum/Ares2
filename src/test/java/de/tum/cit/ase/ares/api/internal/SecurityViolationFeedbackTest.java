@@ -244,16 +244,15 @@ class SecurityViolationFeedbackTest {
 		}
 	}
 
-	/** A forbidden import names the package, and only that package. */
+	/** A forbidden import names the refused package. */
 	@Test
-	void aForbiddenImportGetsAnExactPackageEntry() {
+	void aForbiddenImportGetsAPackageEntry() {
 		Locale.setDefault(Locale.ENGLISH);
 		SecurityViolationFeedback.Violation finding = new SecurityViolationFeedback.Violation("architecture", "import",
 				"java.net", HIGH);
 		assertThat(SecurityViolationFeedback.render(finding, SecurityViolationFeedbackLevel.DEBUG))
 				.isEqualTo(SecurityViolationFeedbackTexts.debug(HIGH, "import", "java.net", Optional.empty(),
-						SecurityViolationFeedbackTexts.lines("- importTheFollowingPackage: \"java.net\"",
-								"  exactMatchOnly: true")));
+						SecurityViolationFeedbackTexts.lines("- importTheFollowingPackage: \"java.net\"")));
 		assertThat(SecurityViolationFeedback.render(finding, SecurityViolationFeedbackLevel.MEDIUM))
 				.isEqualTo(SecurityViolationFeedbackTexts.low());
 	}
@@ -496,25 +495,26 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
-	 * The DEBUG import entry reads back, allows the blocked package and still
-	 * refuses a package below it.
+	 * The DEBUG import entry reads back and allows the blocked package and the
+	 * packages below it, as every package permission does, but not a package that
+	 * merely starts with the same letters.
 	 *
 	 * @param tempDir where the policy is written.
 	 * @throws Exception if the policy cannot be written or the check not reached
 	 */
 	@Test
-	void theDebugImportEntryAllowsOnlyThatPackage(@TempDir Path tempDir) throws Exception {
+	void theDebugImportEntryAllowsThatPackageAndThoseBelowIt(@TempDir Path tempDir) throws Exception {
 		var permission = readBack(tempDir, "regardingPackageImports",
 				new SecurityViolationFeedback.Violation("architecture", "import", "java.net", HIGH))
 						.regardingPackageImports().get(0);
 		assertThat(permission.importTheFollowingPackage()).isEqualTo("java.net");
-		assertThat(permission.exactMatchOnly()).isTrue();
 		Method permits = Class
 				.forName("de.tum.cit.ase.ares.api.architecture.java.archunit.JavaArchunitTestCaseCollection")
 				.getDeclaredMethod("permits", permission.getClass(), String.class);
 		permits.setAccessible(true);
 		assertThat(permits.invoke(null, permission, "java.net")).isEqualTo(true);
-		assertThat(permits.invoke(null, permission, "java.net.http")).isEqualTo(false);
+		assertThat(permits.invoke(null, permission, "java.net.http")).isEqualTo(true);
+		assertThat(permits.invoke(null, permission, "java.nets")).isEqualTo(false);
 	}
 
 	/**
