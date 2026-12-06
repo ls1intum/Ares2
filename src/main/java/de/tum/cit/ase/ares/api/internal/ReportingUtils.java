@@ -369,13 +369,25 @@ public final class ReportingUtils {
 				Optional<SecurityViolationFeedback.Violation> violation = SecurityViolationFeedback
 						.violationOf(current);
 				if (violation.isPresent()) {
-					return new Inspection(violation.get(), true, skipped, List.of(current.getStackTrace()));
+					return foundIn(current, violation.get(), pending.isEmpty() && carriedBy(current).isEmpty(),
+							skipped || hasSkippedGetter(current));
 				}
 				skipped |= hasSkippedGetter(current);
 				pending.addAll(carriedBy(current));
 			}
 		}
 		return pending.isEmpty() ? new Inspection(null, true, skipped, List.of()) : Inspection.INCOMPLETE;
+	}
+
+	/**
+	 * The result of a search that found a blocked action. It counts as complete
+	 * only when no failure is left unread, neither one still queued nor one the
+	 * blocked action carries, so {@code HIGH} never shows a failure the search did
+	 * not read.
+	 */
+	private static Inspection foundIn(Throwable current, SecurityViolationFeedback.Violation violation,
+			boolean nothingUnread, boolean skipped) {
+		return new Inspection(violation, nothingUnread, skipped, List.of(current.getStackTrace()));
 	}
 
 	/**
@@ -545,15 +557,16 @@ public final class ReportingUtils {
 
 	/**
 	 * Reports a blocked action at the policy's feedback level. {@code HIGH} reports
-	 * the failure as before, unless reading it would call a getter student code
-	 * overrides or does not finish in time; then it reports the blocked action
-	 * itself. The other levels replace it: {@code DEBUG} keeps the blocked action's
-	 * own stack, {@code MEDIUM} and {@code LOW} show none.
+	 * the failure as before, unless the search left a failure unread, reading it
+	 * would call a getter student code overrides, or it does not finish in time;
+	 * then it reports the blocked action itself. The other levels replace it:
+	 * {@code DEBUG} keeps the blocked action's own stack, {@code MEDIUM} and
+	 * {@code LOW} show none.
 	 */
 	private static Throwable renderedViolation(Throwable t, Inspection inspection, SecurityViolationFeedbackLevel level,
 			Optional<String> policyFile) {
 		SecurityViolationFeedback.Violation violation = inspection.violation();
-		if (level == SecurityViolationFeedbackLevel.HIGH && !inspection.skipped()) {
+		if (level == SecurityViolationFeedbackLevel.HIGH && inspection.complete() && !inspection.skipped()) {
 			return sanitizedWithin(t, inspection);
 		}
 		if (level == SecurityViolationFeedbackLevel.HIGH) {
@@ -580,11 +593,13 @@ public final class ReportingUtils {
 	/**
 	 * Whether a failure is Ares failing to set itself up: a security exception
 	 * whose message carries both the Ares-Code reason and the settings class name.
+	 * A blocked action Ares's checks report is never one, whatever its target says.
 	 * Its message is read only when no class of it overrides a failure method, so
 	 * this check runs no student code before the bound starts.
 	 */
 	private static boolean isAresInternalError(Throwable t) {
-		if (!(t instanceof SecurityException) || overridesAFailureMethod(t.getClass())) {
+		if (!(t instanceof SecurityException) || overridesAFailureMethod(t.getClass())
+				|| SecurityViolationFeedback.violationOf(t).isPresent()) {
 			return false;
 		}
 		String message = BlacklistedInvoker.invokeOrElse(t::getMessage, () -> null);

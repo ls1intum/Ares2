@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.function.Executable;
 
 import de.tum.cit.ase.ares.api.Policy;
+import de.tum.cit.ase.ares.api.internal.SecurityViolationFeedback;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.preferences.PreferencesMain;
 
@@ -59,6 +60,20 @@ class PreferencesAccessTest extends SystemAccessTest {
 		SecurityException exception = assertThrows(SecurityException.class, executable);
 		assertTrue(exception.getMessage() != null && exception.getMessage().contains("java.util.prefs"),
 				() -> "Denial should name the Preferences store, but was:\n" + exception.getMessage());
+		assertReportedAsAFileViolation(exception);
+	}
+
+	/**
+	 * Expects the refusal to be one of Ares's own file violations, so the policy's
+	 * feedback level shortens it like any other blocked file access.
+	 *
+	 * @param exception the refusal
+	 */
+	private static void assertReportedAsAFileViolation(SecurityException exception) {
+		assertTrue(
+				SecurityViolationFeedback.violationOf(exception).map(violation -> "file".equals(violation.kind()))
+						.orElse(false),
+				() -> "Denial should be an Ares file violation, but was " + exception.getClass());
 	}
 
 	/**

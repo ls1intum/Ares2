@@ -200,8 +200,9 @@ class SecurityViolationFeedbackTest {
 			assertThat(SecurityViolationFeedback.render(violation, SecurityViolationFeedbackLevel.LOW))
 					.isEqualTo(Texts.low());
 			assertThat(SecurityViolationFeedback.render(violation, SecurityViolationFeedbackLevel.DEBUG,
-					Optional.of("SecurityPolicy1.yml"))).isEqualTo(
-							Texts.debug(HIGH, permission, target, Optional.of("SecurityPolicy1.yml"), entry));
+					Optional.of("SecurityPolicy1.yml")))
+							.isEqualTo(Texts.debug(HIGH, permission, target, Optional.of("SecurityPolicy1.yml"), entry)
+									+ ("network".equals(kind) ? Texts.subdomains("example.org") : ""));
 		}
 	}
 
@@ -261,9 +262,9 @@ class SecurityViolationFeedbackTest {
 	/**
 	 * A command with arguments, whose boundaries the target text no longer shows,
 	 * any target holding the policy's wildcard, port zero, which a policy reads as
-	 * every port, and a thread, whose denial may be an exhausted quota, get the
-	 * category only, so the hint never suggests an entry that allows more or
-	 * changes nothing.
+	 * every port, a thread, whose denial may be an exhausted quota, and a target
+	 * the policy reader would refuse or rewrite get the category only, so the hint
+	 * never suggests an entry that allows more, changes nothing or cannot be read.
 	 *
 	 * @param kind     the kind.
 	 * @param action   the action.
@@ -278,7 +279,14 @@ class SecurityViolationFeedbackTest {
 			"network|connect|127.0.0.1:0|regardingNetworkConnections",
 			"network|send|example.org:000|regardingNetworkConnections",
 			"thread|create|java.lang.Thread|regardingThreadCreations",
-			"file|read|${PROJECT_ROOT}/data|regardingFileSystemInteractions" })
+			"file|read|${PROJECT_ROOT}/data|regardingFileSystemInteractions",
+			"file|read|/data/*|regardingFileSystemInteractions",
+			"file|read|/data/a * b|regardingFileSystemInteractions",
+			"file|read|<java.util.prefs backing store>|regardingFileSystemInteractions",
+			"command|execute|${PROJECT_ROOT}/tool|regardingCommandExecutions",
+			"network|connect|*.example.org:443|regardingNetworkConnections",
+			"network|connect|bad_host.example:443|regardingNetworkConnections",
+			"network|connect|example.org:70000|regardingNetworkConnections" })
 	void anInexactEntryFallsBackToTheCategory(String kind, String action, String target, String category) {
 		Locale.setDefault(Locale.ENGLISH);
 		SecurityViolationFeedback.Violation violation = new SecurityViolationFeedback.Violation(kind, action, target,
@@ -289,23 +297,43 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
-	 * Only a whole value is the policy's wildcard: a path or host that merely holds
-	 * a {@code *} keeps its exact entry, as Ares matches it literally.
+	 * A target the policy reader accepts keeps its exact entry, and a port written
+	 * with leading zeros is written as a plain number, which YAML cannot read as
+	 * octal.
 	 *
 	 * @param kind   the kind.
 	 * @param action the action.
 	 * @param target the target.
-	 * @param first  the entry's first line.
+	 * @param first  the start of the entry.
 	 */
 	@ParameterizedTest
-	@CsvSource(delimiter = '|', value = { "file|read|/data/*|- onThisPathAndAllPathsBelow: \"/data/*\"",
-			"file|read|/data/a * b|- onThisPathAndAllPathsBelow: \"/data/a * b\"",
+	@CsvSource(delimiter = '|', value = {
 			"architecture|import|unknown.tools|- importTheFollowingPackage: \"unknown.tools\"",
-			"network|connect|*.example.org:443|- onTheHost: \"*.example.org\"" })
-	void aTargetMerelyHoldingAStarKeepsItsEntry(String kind, String action, String target, String first) {
+			"file|read|/data/a b|- onThisPathAndAllPathsBelow: \"/data/a b\"",
+			"network|connect|example.org:0443|- onTheHost: \"example.org\"",
+			"network|connect|10.0.0.1:65535|- onTheHost: \"10.0.0.1\"" })
+	void aTargetTheReaderAcceptsKeepsItsEntry(String kind, String action, String target, String first) {
 		assertThat(
 				SecurityViolationFeedback.entryOf(new SecurityViolationFeedback.Violation(kind, action, target, HIGH)))
-						.hasValueSatisfying(entry -> assertThat(entry).startsWith(first));
+						.hasValueSatisfying(
+								entry -> assertThat(entry).startsWith(first).doesNotContain("onThePort: 0"));
+	}
+
+	/**
+	 * A network hint for a host name says that the entry also allows every
+	 * subdomain, as the network checks match one, and a hint for an address does
+	 * not.
+	 */
+	@Test
+	void aHostNameHintNamesItsSubdomains() {
+		Locale.setDefault(Locale.ENGLISH);
+		assertThat(SecurityViolationFeedback.render(
+				new SecurityViolationFeedback.Violation("network", "connect", "example.org:443", HIGH),
+				SecurityViolationFeedbackLevel.DEBUG)).endsWith(System.lineSeparator()
+						+ "The entry also allows the same action on every host whose name ends in .example.org.");
+		assertThat(SecurityViolationFeedback.render(
+				new SecurityViolationFeedback.Violation("network", "connect", "10.0.0.1:443", HIGH),
+				SecurityViolationFeedbackLevel.DEBUG)).doesNotContain("every host whose name");
 	}
 
 	/**
@@ -588,6 +616,7 @@ class SecurityViolationFeedbackTest {
 	 */
 	@Test
 	void aStudentGetCauseIsNeverCalled() throws NoSuchMethodException {
+		Locale.setDefault(Locale.ENGLISH);
 		Throwable reported = ReportingUtils.processThrowable(new SelfCausingException(),
 				contextFor("privilegedOnlyPolicy"));
 		assertThat(reported).isExactlyInstanceOf(SecurityException.class)
@@ -648,6 +677,50 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
+	 * At HIGH, a blocked action found before every failure was read is reported by
+	 * itself, whether the unread failure sits beside it or inside it, while a
+	 * failure carrying nothing else keeps its own report.
+	 *
+	 * @param inside whether the unread failure is carried by the blocked action.
+	 * @throws ReflectiveOperationException if the violation cannot be created
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void aViolationFoundBeforeEveryFailureWasReadIsReportedByItselfAtHigh(boolean inside)
+			throws ReflectiveOperationException {
+		Locale.setDefault(Locale.ENGLISH);
+		SecurityException violation = realViolation();
+		RuntimeException wrapper = new RuntimeException("outer");
+		wrapper.addSuppressed(violation);
+		(inside ? violation : wrapper).addSuppressed(new IllegalStateException("unread"));
+		assertThat(ReportingUtils.processThrowable(wrapper, contextFor("privilegedHighPolicy")))
+				.isExactlyInstanceOf(SecurityException.class).hasMessage(HIGH);
+		RuntimeException alone = new RuntimeException("outer");
+		alone.addSuppressed(realViolation());
+		assertThat(ReportingUtils.processThrowable(alone, contextFor("privilegedHighPolicy")))
+				.hasMessageContaining("outer");
+	}
+
+	/**
+	 * A blocked action whose target happens to hold the words of an Ares setup
+	 * fault is still a blocked action: LOW shortens it instead of reporting an
+	 * error in Ares.
+	 *
+	 * @throws ReflectiveOperationException if the violation cannot be created
+	 */
+	@Test
+	void aTargetResemblingAnInternalErrorFollowsTheLevel() throws ReflectiveOperationException {
+		Locale.setDefault(Locale.ENGLISH);
+		String target = "/tmp/Reason: Ares-Code/JavaAOPTestCaseSettings";
+		java.lang.reflect.Constructor<AresSecurityViolation> constructor = AresSecurityViolation.class
+				.getDeclaredConstructor(String.class, String.class, String.class, String.class);
+		constructor.setAccessible(true);
+		SecurityException violation = constructor.newInstance("file", "read", target,
+				"Main.run tried to illegally read File " + target + " but was blocked by Ares.");
+		assertThat(ReportingUtils.processThrowable(violation, contextFor("lowPolicy"))).hasMessage(LOW_TEXT);
+	}
+
+	/**
 	 * At LOW with only privileged failures reported, a privileged exception
 	 * carrying a student exception whose own getCause hands back a blocked action
 	 * is not shown in full.
@@ -671,6 +744,7 @@ class SecurityViolationFeedbackTest {
 	 */
 	@Test
 	void anOrdinaryWrapperWithItsOwnGetCauseGetsThePolicyMessage() throws ReflectiveOperationException {
+		Locale.setDefault(Locale.ENGLISH);
 		Throwable reported = ReportingUtils.processThrowable(new WrappingException(realViolation()),
 				contextFor("privilegedOnlyPolicy"));
 		assertThat(reported).isExactlyInstanceOf(SecurityException.class)
@@ -1086,6 +1160,7 @@ class SecurityViolationFeedbackTest {
 	 */
 	@Test
 	void anIncompleteSearchOfAnOrdinaryFailureGetsThePolicyMessage() throws NoSuchMethodException {
+		Locale.setDefault(Locale.ENGLISH);
 		Throwable reported = ReportingUtils.processThrowable(withMoreFailuresThanTheSearchReads(),
 				contextFor("privilegedOnlyPolicy"));
 		assertThat(reported).isExactlyInstanceOf(SecurityException.class)
@@ -1729,6 +1804,16 @@ class SecurityViolationFeedbackTest {
 			return high + System.lineSeparator() + Messages.localized("reporting.security.violation.hint",
 					Messages.localized("reporting.security.violation.permission." + permission), target, policy(file))
 					+ System.lineSeparator() + entry;
+		}
+
+		/**
+		 * The note under a network entry for a host name.
+		 *
+		 * @param host the host.
+		 * @return the note on its own line.
+		 */
+		public static String subdomains(String host) {
+			return System.lineSeparator() + Messages.localized("reporting.security.violation.hint.subdomains", host);
 		}
 
 		/**

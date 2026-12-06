@@ -10,6 +10,7 @@ import java.util.Set;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 
+import de.tum.cit.ase.ares.api.policy.PolicyValueValidator;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
 
 /**
@@ -36,6 +37,15 @@ public final class SecurityViolationFeedback {
 	 * The permission flags of a network entry, in the order the manual lists them.
 	 */
 	private static final List<String> NETWORK_FLAGS = List.of("openConnections", "sendData", "receiveData");
+
+	/**
+	 * The target the file checks name for the store behind {@code java.util.prefs},
+	 * which is not a path an entry could name.
+	 */
+	private static final String PREFERENCES_BACKING_STORE = "<java.util.prefs backing store>";
+
+	/** The highest port a network entry may name. */
+	private static final int MAXIMUM_PORT = 65_535;
 
 	/** Not instantiable. */
 	private SecurityViolationFeedback() {
@@ -148,7 +158,24 @@ public final class SecurityViolationFeedback {
 			return localized("reporting.security.violation.hint.category", categoryOf(violation), policy);
 		}
 		return localized("reporting.security.violation.hint", permission.get(), violation.target(), policy)
-				+ System.lineSeparator() + entry.get();
+				+ System.lineSeparator() + entry.get() + subdomainNoteOf(violation);
+	}
+
+	/**
+	 * Returns the note that a network entry for a host name also allows the same
+	 * action on every host ending in a dot and that name, as the network checks
+	 * match it; nothing for any other entry or for a host without a letter.
+	 *
+	 * @param violation the violation.
+	 * @return the note on its own line, or the empty string.
+	 */
+	private static String subdomainNoteOf(Violation violation) {
+		String target = violation.target();
+		String host = target.substring(0, Math.max(target.lastIndexOf(':'), 0));
+		if (!"network".equals(kindOf(violation)) || host.chars().noneMatch(Character::isLetter)) {
+			return "";
+		}
+		return System.lineSeparator() + localized("reporting.security.violation.hint.subdomains", host);
 	}
 
 	/**
@@ -277,18 +304,16 @@ public final class SecurityViolationFeedback {
 	 * of the category off; an import entry also covers the packages below it, as
 	 * every package permission does. It returns nothing when no single entry fits:
 	 * a target that is the wildcard {@code *}, which the policy reads as "any", a
-	 * file path holding a {@code ${...}} placeholder, which the reader rewrites, a
-	 * command with arguments, whose argument boundaries the target text no longer
-	 * shows, or a thread, whose denial may be an exhausted quota.
+	 * target the policy reader would refuse or rewrite, a command with arguments,
+	 * whose argument boundaries the target text no longer shows, or a thread, whose
+	 * denial may be an exhausted quota.
 	 *
 	 * @param violation the violation.
 	 * @return the entry, as YAML.
 	 */
 	static Optional<String> entryOf(Violation violation) {
 		Optional<String> operation = operationOf(violation);
-		if (operation.isEmpty() || holdsAWildcard(violation)
-				|| "file".equals(kindOf(violation)) && violation.target().contains("${")
-				|| "command".equals(kindOf(violation)) && violation.target().contains(" ")) {
+		if (operation.isEmpty() || holdsAWildcard(violation) || !isExpressible(violation)) {
 			return Optional.empty();
 		}
 		return switch (kindOf(violation)) {
@@ -299,6 +324,24 @@ public final class SecurityViolationFeedback {
 		case "command" -> Optional.of(commandEntryOf(violation.target()));
 		case "import" -> Optional.of("- importTheFollowingPackage: " + yamlString(violation.target()));
 		default -> Optional.empty();
+		};
+	}
+
+	/**
+	 * Whether the policy reader would accept the target as written: a file path or
+	 * command its rules allow, holding no {@code ${}, which the reader rewrites,
+	 * and a command without arguments. The store behind {@code java.util.prefs} is
+	 * no path. Network targets are checked where their entry is built. @param
+	 * violation the violation. @return true when an entry can name the target
+	 */
+	private static boolean isExpressible(Violation violation) {
+		String target = violation.target();
+		return switch (kindOf(violation)) {
+		case "file" -> !target.contains("${") && !PREFERENCES_BACKING_STORE.equals(target)
+				&& PolicyValueValidator.matches(target, PolicyValueValidator.FILE_PATH_PATTERN);
+		case "command" -> !target.contains("${") && !target.contains(" ")
+				&& PolicyValueValidator.matches(target, PolicyValueValidator.COMMAND_PATTERN);
+		default -> true;
 		};
 	}
 
@@ -324,19 +367,34 @@ public final class SecurityViolationFeedback {
 	 *
 	 * @param target  the target.
 	 * @param granted the flag to set.
-	 * @return the entry; empty when the target names no port, or port zero, which a
-	 *         policy reads as every port.
+	 * @return the entry; empty when the target names no port, port zero, which a
+	 *         policy reads as every port, a port above 65535 or a host the policy
+	 *         reader refuses.
 	 */
 	private static Optional<String> networkEntryOf(String target, String granted) {
 		int colon = target.lastIndexOf(':');
-		if (colon <= 0 || colon == target.length() - 1
-				|| !target.substring(colon + 1).chars().allMatch(Character::isDigit)
-				|| target.substring(colon + 1).chars().allMatch(digit -> digit == '0')) {
+		String host = colon < 0 ? "" : target.substring(0, colon);
+		int port = portOf(target.substring(colon + 1));
+		if (colon <= 0 || port <= 0 || port > MAXIMUM_PORT
+				|| !PolicyValueValidator.matches(host, PolicyValueValidator.HOST_PATTERN)) {
 			return Optional.empty();
 		}
-		String host = target.substring(0, colon);
-		return Optional.of(flagEntry("onTheHost: " + yamlString(host) + System.lineSeparator() + "  onThePort: "
-				+ target.substring(colon + 1), NETWORK_FLAGS, granted));
+		return Optional.of(flagEntry("onTheHost: " + yamlString(host) + System.lineSeparator() + "  onThePort: " + port,
+				NETWORK_FLAGS, granted));
+	}
+
+	/**
+	 * Reads a port written in decimal digits, so leading zeros never reach the
+	 * entry, where YAML could read them as an octal number.
+	 *
+	 * @param text the port text.
+	 * @return the port; -1 when the text is empty, not digits or too long.
+	 */
+	private static int portOf(String text) {
+		if (text.isEmpty() || text.length() > 9 || !text.chars().allMatch(digit -> digit >= '0' && digit <= '9')) {
+			return -1;
+		}
+		return Integer.parseInt(text);
 	}
 
 	/**

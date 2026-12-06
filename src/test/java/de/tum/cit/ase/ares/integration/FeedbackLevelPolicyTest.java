@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.integration;
 
 import static de.tum.cit.ase.ares.testutilities.CustomConditions.testFailedWith;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 
@@ -124,14 +125,17 @@ class FeedbackLevelPolicyTest {
 
 	/**
 	 * A runtime denial inside the test, with privileged-only reporting on, keeps
-	 * the short text instead of the policy's message, in both backends.
+	 * the short text instead of the policy's message, in both backends. Both bodies
+	 * started, so the denial came from the runtime check and not from an import
+	 * refusal before the body.
 	 */
 	@TestTest
 	void test_runtimeDenialKeepsTheLevelWhenPrivilegedOnly() {
-		tests.assertThatEvents().haveExactly(1,
-				testFailedWith("runtimeDenialKeepsTheLevelWhenPrivilegedOnlyAspectj", SecurityException.class, LOW));
-		tests.assertThatEvents().haveExactly(1, testFailedWith(
-				"runtimeDenialKeepsTheLevelWhenPrivilegedOnlyInstrumentation", SecurityException.class, LOW));
+		for (String name : List.of("runtimeDenialKeepsTheLevelWhenPrivilegedOnlyAspectj",
+				"runtimeDenialKeepsTheLevelWhenPrivilegedOnlyInstrumentation")) {
+			tests.assertThatEvents().haveExactly(1, testFailedWith(name, SecurityException.class, LOW));
+			assertTrue(FeedbackLevelPolicyUser.started(name), () -> name + " never reached its body");
+		}
 	}
 
 	/**

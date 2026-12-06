@@ -221,7 +221,7 @@ class TimeoutUtilsTest {
 				() -> TimeoutUtils.performTimeoutExecution(() -> {
 					Thread.sleep(1000);
 					return null;
-				}, context));
+				}, context, GRACE_PERIOD, REFUSE_FATAL_TERMINATION));
 
 		assertThat(failure.getPriviledgedThrowable().getMessage()).contains("execution timed out after");
 	}
@@ -235,7 +235,7 @@ class TimeoutUtilsTest {
 				() -> TimeoutUtils.performTimeoutExecution(() -> {
 					Thread.sleep(1000);
 					return null;
-				}, context));
+				}, context, GRACE_PERIOD, REFUSE_FATAL_TERMINATION));
 
 		assertThat(failure.getMessage()).contains("execution timed out after");
 	}

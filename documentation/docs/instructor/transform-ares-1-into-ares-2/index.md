@@ -115,7 +115,7 @@ Most test-type and lifecycle annotations survive the migration. Rewrite their pa
 | `de.tum.in.test.api.StrictTimeout` | `de.tum.cit.ase.ares.api.StrictTimeout` |
 | `de.tum.in.test.api.MirrorOutput` | `de.tum.cit.ase.ares.api.MirrorOutput` |
 | `de.tum.in.test.api.WithIOManager` | `de.tum.cit.ase.ares.api.WithIOManager` |
-| `de.tum.in.test.api.PrivilegedExceptionsOnly` | Remove this annotation. From Ares 2.3.0, configure `theFollowingTestBehaviorIsConfigured.regardingTheFailureFeedbackForTheTestCases` in `SecurityPolicy.yaml`, and set `thisPolicyFileCompliesToThePolicyVersion: 2`, which that category requires. |
+| `de.tum.in.test.api.PrivilegedExceptionsOnly` | On Ares 2.2.2, `de.tum.cit.ase.ares.api.PrivilegedExceptionsOnly`. From Ares 2.3.0, remove the annotation and set `onlyPrivilegedExceptionsAreReported: true` under `theFollowingTestBehaviorIsConfigured.regardingTheFailureFeedbackForTheTestCases` in `SecurityPolicy.yaml`, with the annotation's text as `theFailureMessageForOtherExceptionsIs`, and set `thisPolicyFileCompliesToThePolicyVersion: 2`, which that category requires. |
 | `de.tum.in.test.api.TestUtils` | `de.tum.cit.ase.ares.api.TestUtils` |
 | `de.tum.in.test.api.AresConfiguration` | `de.tum.cit.ase.ares.api.AresConfiguration` |
 | `de.tum.in.test.api.localization.UseLocale` | `de.tum.cit.ase.ares.api.localization.UseLocale` |
@@ -339,7 +339,7 @@ Ares 1 and Ares 2 do not express the same things, so this is not a substitution 
 | `@Public`, `@Hidden`, `@PublicTest`, `@HiddenTest` | Faithful | Same annotations, new import |
 | `@Deadline`, `@ExtendedDeadline`, `@ActivateHiddenBefore` | Faithful | Same annotations, new import |
 | `@MirrorOutput`, `@WithIOManager`, `@UseLocale` | Faithful | Same annotations, new import |
-| `@PrivilegedExceptionsOnly` | Manual migration | Remove the annotation; configure `regardingTheFailureFeedbackForTheTestCases` in `SecurityPolicy.yaml` when the policy field is available. |
+| `@PrivilegedExceptionsOnly` | Manual migration | On Ares 2.2.2, same annotation, new import. From Ares 2.3.0, remove it and set `onlyPrivilegedExceptionsAreReported: true` in `regardingTheFailureFeedbackForTheTestCases`, with its text as `theFailureMessageForOtherExceptionsIs`; an empty category `{}` reports every failure in full. |
 | `@StrictTimeout` | Faithful | Same annotation, new import. **Do not** convert to `regardingTimeouts` |
 | `@WhitelistPath` | Approximate | A `regardingFileSystemInteractions` entry with `onThisPathAndAllPathsBelow` |
 | `PathActionLevel` | Approximate | The five independent booleans; see the conversion below |

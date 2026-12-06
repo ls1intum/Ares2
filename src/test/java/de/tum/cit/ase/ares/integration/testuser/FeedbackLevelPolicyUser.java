@@ -1,5 +1,8 @@
 package de.tum.cit.ase.ares.integration.testuser;
 
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
 import org.junit.jupiter.api.MethodOrderer.MethodName;
 import org.junit.jupiter.api.TestMethodOrder;
 
@@ -30,6 +33,22 @@ public class FeedbackLevelPolicyUser {
 
 	/** Where every policy of this class lives, below its mode folder. */
 	private static final String POLICIES = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/";
+
+	/**
+	 * The tests whose body started. A refusal by the architecture analysis comes
+	 * before the body, so a test listed here was denied by the runtime check.
+	 */
+	private static final Set<String> STARTED = ConcurrentHashMap.newKeySet();
+
+	/**
+	 * Whether a test's body started.
+	 *
+	 * @param name the test method's name.
+	 * @return true when the body ran up to the blocked action
+	 */
+	public static boolean started(String name) {
+		return STARTED.contains(name);
+	}
 
 	/** The student code reading a file. */
 	private static final String WITHIN = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/read/oldMethods/files";
@@ -203,6 +222,7 @@ public class FeedbackLevelPolicyUser {
 	@PublicTest
 	@Policy(value = POLICIES + "archunit/aspectj/PolicyFeedbackLevelPrivilegedLowRuntime.yaml", withinPath = WITHIN)
 	void runtimeDenialKeepsTheLevelWhenPrivilegedOnlyAspectj() throws Exception {
+		STARTED.add("runtimeDenialKeepsTheLevelWhenPrivilegedOnlyAspectj");
 		FilesReadMain.accessFileSystemViaFilesRead();
 	}
 
@@ -214,6 +234,7 @@ public class FeedbackLevelPolicyUser {
 	@Policy(value = POLICIES
 			+ "archunit/instrumentation/PolicyFeedbackLevelPrivilegedLowRuntime.yaml", withinPath = WITHIN)
 	void runtimeDenialKeepsTheLevelWhenPrivilegedOnlyInstrumentation() throws Exception {
+		STARTED.add("runtimeDenialKeepsTheLevelWhenPrivilegedOnlyInstrumentation");
 		FilesReadMain.accessFileSystemViaFilesRead();
 	}
 

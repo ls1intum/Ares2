@@ -252,8 +252,9 @@ class ConfigurationUtilsTest {
 	}
 
 	/**
-	 * Another test class of the same run keeps the run's first reading, so test
-	 * code that rewrites the file cannot change a later class's settings.
+	 * Another test class of the same run, naming the same policy file, keeps the
+	 * run's first reading, so test code that rewrites the file cannot change a
+	 * later class's settings.
 	 */
 	@Test
 	void anotherClassOfTheRunKeepsTheFirstReading() throws Exception {
@@ -261,7 +262,8 @@ class ConfigurationUtilsTest {
 		ConfigurationUtils.prepareTestBehavior(JupiterContext.of(methodContext(firstClass, "classPolicyTest")));
 		write(CLASS_POLICY, "9s");
 
-		JupiterContext other = JupiterContext.of(methodContext(classContextIn(firstClass), "classPolicyTest"));
+		ExtensionContext otherClass = classContextIn(firstClass, OtherCacheFixture.class);
+		JupiterContext other = JupiterContext.of(methodContext(otherClass, OtherCacheFixture.class, "classPolicyTest"));
 		assertThat(ConfigurationUtils.findPolicyFailureFeedback(other).orElseThrow()
 				.theFailureMessageForOtherExceptionsIs()).isEqualTo("2s");
 	}
@@ -319,25 +321,36 @@ class ConfigurationUtilsTest {
 	 * @return the context.
 	 */
 	private static ExtensionContext classContext() {
+		return classContext(CacheFixture.class);
+	}
+
+	/**
+	 * A class context of a fixture class with a working store.
+	 *
+	 * @param testClass the fixture class.
+	 * @return the context.
+	 */
+	private static ExtensionContext classContext(Class<?> testClass) {
 		ExtensionContext classContext = mock(ExtensionContext.class);
 		ExtensionContext.Store store = MockStores.workingStore();
 		when(classContext.getStore(any())).thenReturn(store);
-		when(classContext.getTestClass()).thenReturn(Optional.of(CacheFixture.class));
+		when(classContext.getTestClass()).thenReturn(Optional.of(testClass));
 		when(classContext.getTestMethod()).thenReturn(Optional.empty());
-		when(classContext.getElement()).thenReturn(Optional.of(CacheFixture.class));
+		when(classContext.getElement()).thenReturn(Optional.of(testClass));
 		when(classContext.getParent()).thenReturn(Optional.empty());
 		when(classContext.getRoot()).thenReturn(classContext);
 		return classContext;
 	}
 
 	/**
-	 * A class context of {@link CacheFixture} in the run of another class context.
+	 * A class context of a fixture class in the run of another class context.
 	 *
-	 * @param sameRun a class context of the run.
+	 * @param sameRun   a class context of the run.
+	 * @param testClass the fixture class.
 	 * @return the context.
 	 */
-	private static ExtensionContext classContextIn(ExtensionContext sameRun) {
-		ExtensionContext classContext = classContext();
+	private static ExtensionContext classContextIn(ExtensionContext sameRun, Class<?> testClass) {
+		ExtensionContext classContext = classContext(testClass);
 		when(classContext.getRoot()).thenReturn(sameRun);
 		return classContext;
 	}
@@ -351,9 +364,22 @@ class ConfigurationUtilsTest {
 	 */
 	private static ExtensionContext methodContext(ExtensionContext classContext, String methodName)
 			throws NoSuchMethodException {
-		Method method = CacheFixture.class.getDeclaredMethod(methodName);
+		return methodContext(classContext, CacheFixture.class, methodName);
+	}
+
+	/**
+	 * A method context of a fixture class below a class context.
+	 *
+	 * @param classContext the class context.
+	 * @param testClass    the fixture class.
+	 * @param methodName   the fixture method.
+	 * @return the context.
+	 */
+	private static ExtensionContext methodContext(ExtensionContext classContext, Class<?> testClass, String methodName)
+			throws NoSuchMethodException {
+		Method method = testClass.getDeclaredMethod(methodName);
 		ExtensionContext methodContext = mock(ExtensionContext.class);
-		when(methodContext.getTestClass()).thenReturn(Optional.of(CacheFixture.class));
+		when(methodContext.getTestClass()).thenReturn(Optional.of(testClass));
 		when(methodContext.getTestMethod()).thenReturn(Optional.of(method));
 		when(methodContext.getElement()).thenReturn(Optional.of(method));
 		when(methodContext.getParent()).thenReturn(Optional.of(classContext));
@@ -376,6 +402,15 @@ class ConfigurationUtilsTest {
 		/** Uses a deactivated policy. */
 		@Policy(value = CLASS_POLICY, activated = false)
 		void deactivatedPolicyTest() {
+		}
+	}
+
+	/** A second test class naming the same class policy. */
+	@Policy(CLASS_POLICY)
+	static final class OtherCacheFixture {
+
+		/** Uses the class policy. */
+		void classPolicyTest() {
 		}
 	}
 }

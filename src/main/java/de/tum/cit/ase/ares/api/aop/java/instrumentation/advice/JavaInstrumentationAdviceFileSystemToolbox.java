@@ -1637,10 +1637,11 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		});
 		boolean noAllowRuleConfigured = allowedPaths == null || allowedPaths.length == 0;
 		if (isPreferencesBackingStore(declaringTypeName) && !allowsAllPaths(allowedPaths)) {
-			throw new SecurityException(localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
-					localizeAction(action), PREFERENCES_BACKING_STORE,
-					describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
-					buildDenialReason("file", action, noAllowRuleConfigured)));
+			throw AresSecurityViolation.create("file", action, PREFERENCES_BACKING_STORE,
+					localize("security.advice.illegal.file.execution", fileSystemMethodToCheck, localizeAction(action),
+							PREFERENCES_BACKING_STORE,
+							describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
+							buildDenialReason("file", action, noAllowRuleConfigured)));
 		}
 		if (isPreferencesBackingStore(declaringTypeName)) {
 			return;
