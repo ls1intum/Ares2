@@ -61,8 +61,18 @@ public class SecurityPolicyReaderAndDirector {
 	@Nullable
 	private final Path projectFolderPath;
 
+	/**
+	 * Where the bytecode under test lies, relative to the build output.
+	 */
 	@Nonnull
 	private final Path withinPath;
+
+	/**
+	 * A policy already read from the policy file, used instead of reading the file
+	 * again; {@code null} reads the file.
+	 */
+	@Nullable
+	private SecurityPolicy alreadyReadPolicy;
 
 	/**
 	 * The manager for creating and handling security test cases.
@@ -125,7 +135,9 @@ public class SecurityPolicyReaderAndDirector {
 		Path projectRoot = projectFolderPath == null ? Path.of("").toAbsolutePath() : projectFolderPath;
 		@Nullable
 		SecurityPolicy securityPolicy = null;
-		if (securityPolicyFilePath != null && !securityPolicyFilePath.toString().isEmpty()) {
+		if (alreadyReadPolicy != null) {
+			securityPolicy = alreadyReadPolicy;
+		} else if (securityPolicyFilePath != null && !securityPolicyFilePath.toString().isEmpty()) {
 			@Nonnull
 			Path nonNullPolicyPath = securityPolicyFilePath;
 			securityPolicyReader = SecurityPolicyReader.selectSecurityPolicyReader(nonNullPolicyPath, projectRoot);
@@ -234,6 +246,8 @@ public class SecurityPolicyReaderAndDirector {
 		private Path projectFolderPath;
 		@Nonnull
 		private Path withinPath = Path.of("");
+		@Nullable
+		private SecurityPolicy alreadyReadPolicy;
 
 		@Nonnull
 		public Builder securityPolicyFilePath(@Nullable Path securityPolicyFilePath) {
@@ -253,9 +267,25 @@ public class SecurityPolicyReaderAndDirector {
 			return this;
 		}
 
+		/**
+		 * Uses a policy already read from the policy file, so the file is not read
+		 * again when the test cases are created.
+		 *
+		 * @param alreadyReadPolicy the policy, or {@code null} to read the file
+		 * @return this builder
+		 */
+		@Nonnull
+		public Builder alreadyReadPolicy(@Nullable SecurityPolicy alreadyReadPolicy) {
+			this.alreadyReadPolicy = alreadyReadPolicy;
+			return this;
+		}
+
 		@Nonnull
 		public SecurityPolicyReaderAndDirector build() {
-			return new SecurityPolicyReaderAndDirector(securityPolicyFilePath, projectFolderPath, withinPath);
+			SecurityPolicyReaderAndDirector built = new SecurityPolicyReaderAndDirector(securityPolicyFilePath,
+					projectFolderPath, withinPath);
+			built.alreadyReadPolicy = alreadyReadPolicy;
+			return built;
 		}
 	}
 	// </editor-fold>

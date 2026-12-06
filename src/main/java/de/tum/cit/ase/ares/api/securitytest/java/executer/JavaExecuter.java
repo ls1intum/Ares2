@@ -99,6 +99,8 @@ public class JavaExecuter implements Executer {
 				.executeArchitectureTestCase(architectureModeString, aopModeString));
 		javaAOPTestCases
 				.forEach(javaTestCase -> javaTestCase.executeAOPTestCase(architectureModeString, aopModeString));
+		setJavaAdviceSettingValue("pathsProtectedFromWriting", JavaAOPTestCase.protectedPolicyFiles(), architectureMode,
+				aopMode);
 		if (aopMode == AOPMode.INSTRUMENTATION) {
 			JavaInstrumentationAgent.activate();
 		}

@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -1621,6 +1622,158 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
+	 * Refuses a write to a policy file of the test run, whatever the grants say,
+	 * so a {@code *} grant cannot let the tested code change its own rules. Runs
+	 * before the grant check. The refusal text is built only on a refusal: building
+	 * it looks up messages, which loads classes, and a class load inside this
+	 * check can re-enter it.
+	 *
+	 * @param action the file-system action
+	 * @param declaringTypeName the method's class
+	 * @param methodName the called method
+	 * @param parameters the call arguments
+	 * @param instance the receiver, or {@code null}
+	 * @param systemMethodToCheck the method named in the refusal
+	 * @param fullMethodSignature the called method's signature, for the refusal
+	 * @param studentCalledMethod the student method, for the refusal
+	 * @param thisJoinPoint the join point, for the refusal
+	 * @throws SecurityException if the call writes a protected policy file
+	 */
+	private static void checkPolicyFileProtection(@Nonnull String action, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance,
+			@Nonnull String systemMethodToCheck, @Nonnull String fullMethodSignature,
+			@Nullable String studentCalledMethod, @Nonnull JoinPoint thisJoinPoint) {
+		@Nullable
+		final String[] protectedFiles = getValueFromSettings("pathsProtectedFromWriting");
+		if (protectedFiles == null || protectedFiles.length == 0) {
+			return;
+		}
+		for (Object candidate : writeTargets(action, declaringTypeName, methodName, parameters, instance)) {
+			@Nullable
+			String hit = protectedFileReachedBy(candidate, protectedFiles);
+			if (hit != null) {
+				throw new SecurityException(localize("security.advice.policy.file.protected", systemMethodToCheck,
+						localizeAction(action), hit, describeDeniedCall(thisJoinPoint, fullMethodSignature)
+								+ describeCaller(studentCalledMethod)));
+			}
+		}
+	}
+
+	/**
+	 * Returns what a call may write: nothing for a read or a run, only the
+	 * destination of a copy, and otherwise every argument and the
+	 * receiver, so the source of a move and the original of a link count too.
+	 *
+	 * @param action the file-system action
+	 * @param declaringTypeName the method's class
+	 * @param methodName the called method
+	 * @param parameters the call arguments
+	 * @param instance the receiver, or {@code null}
+	 * @return the values to compare with the protected files
+	 */
+	@Nonnull
+	private static List<Object> writeTargets(@Nonnull String action, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance) {
+		List<Object> targets = new ArrayList<>();
+		if (("java.nio.file.Files".equals(declaringTypeName)
+				|| "java.nio.file.spi.FileSystemProvider".equals(declaringTypeName)) && "copy".equals(methodName)) {
+			if ("overwrite".equals(action) && parameters != null && parameters.length > 1) {
+				targets.add(parameters[1]);
+			}
+			return targets;
+		}
+		if (!writes(action, declaringTypeName, parameters)) {
+			return targets;
+		}
+		if (parameters != null) {
+			for (Object parameter : parameters) {
+				addFlattened(targets, parameter);
+			}
+		}
+		targets.add(instance);
+		return targets;
+	}
+
+	/**
+	 * Tells whether a call overwrites, creates or deletes, judged by the same
+	 * open options the grant check reads.
+	 *
+	 * @param action the file-system action
+	 * @param declaringTypeName the method's class
+	 * @param parameters the call arguments
+	 * @return true if it writes
+	 */
+	private static boolean writes(@Nonnull String action, @Nonnull String declaringTypeName,
+			@Nullable Object[] parameters) {
+		for (Map.Entry<String, Boolean> derived : deriveActionChecks(action, declaringTypeName, parameters)) {
+			String key = derived.getKey();
+			if ("overwrite".equals(key) || "create".equals(key) || "delete".equals(key)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Adds a value, or each element of an array or collection, to a list.
+	 *
+	 * @param targets the list
+	 * @param value the value
+	 */
+	private static void addFlattened(@Nonnull List<Object> targets, @Nullable Object value) {
+		if (value instanceof Object[] array) {
+			targets.addAll(Arrays.asList(array));
+		} else if (value instanceof Collection<?> collection) {
+			targets.addAll(collection);
+		} else {
+			targets.add(value);
+		}
+	}
+
+	/**
+	 * Returns the protected file a value leads to, its links followed, or
+	 * {@code null}.
+	 *
+	 * @param value a path, file, URI or text
+	 * @param protectedFiles the real locations of the protected files
+	 * @return the protected file reached, or {@code null}
+	 */
+	@Nullable
+	private static String protectedFileReachedBy(@Nullable Object value, @Nonnull String[] protectedFiles) {
+		@Nullable
+		Path path = value instanceof String text && text.isEmpty() ? null : variableToPath(value, true);
+		if (path == null) {
+			return null;
+		}
+		String reached = realLocation(path).toString();
+		for (String protectedFile : protectedFiles) {
+			if (protectedFile.equals(reached)) {
+				return protectedFile;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Where a path really leads: itself with every link followed when it exists,
+	 * else its nearest existing folder resolved plus the rest.
+	 *
+	 * @param path an absolute path
+	 * @return the real location
+	 */
+	@Nonnull
+	private static Path realLocation(@Nonnull Path path) {
+		if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+			try {
+				return path.toRealPath();
+			} catch (IOException unresolvable) {
+				return path;
+			}
+		}
+		return resolveExistingAncestorRealPath(path);
+	}
+
+	/**
 	 * Performs the file check behind {@link #checkFileSystemInteraction}, which calls it
 	 * only for the outermost advice on a thread. Throws a {@link SecurityException}
 	 * naming the blocked file operation when the policy forbids it.
@@ -1697,6 +1850,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		@Nullable
 		String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
+		checkPolicyFileProtection(action, declaringTypeName, methodName, parameters, instance, systemMethodToCheck,
+				fullMethodSignature, studentCalledMethod, thisJoinPoint);
 		if (checkCopyOrTransferSpecialCase(action, declaringTypeName, methodName, parameters, instance,
 				systemMethodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint)) {
 			return;

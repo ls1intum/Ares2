@@ -1,0 +1,216 @@
+package de.tum.cit.ase.ares.testutilities;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.IOException;
+import java.nio.file.CopyOption;
+import java.nio.file.Files;
+import java.nio.file.OpenOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileAttribute;
+import java.util.Locale;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import de.tum.cit.ase.ares.api.aop.AOPMode;
+import de.tum.cit.ase.ares.api.jupiter.JupiterSecurityExtension;
+import de.tum.cit.ase.ares.api.localization.Messages;
+
+import example.student.BaselineAdviceProbe;
+import example.student.BaselineAdviceProbe.Call;
+
+/**
+ * Checks, against both runtime backends, that no grant lets the tested code
+ * write a protected policy file, while other files keep following the grants.
+ */
+public abstract class PolicyFileProtectionContract {
+
+	/** The folder of the protected policy file. */
+	@TempDir
+	Path folder;
+
+	/** The protected policy file. */
+	private Path policy;
+
+	/** The caller's locale, restored after each test. */
+	private Locale originalLocale;
+
+	/**
+	 * Supplies the backend under test.
+	 *
+	 * @return the backend
+	 */
+	protected abstract AOPMode mode();
+
+	/**
+	 * Writes a policy file and installs a policy granting everything on every path
+	 * while protecting that file.
+	 *
+	 * @throws IOException if the file cannot be written
+	 */
+	@BeforeEach
+	void protectAPolicyFile() throws IOException {
+		originalLocale = Locale.getDefault();
+		policy = Files.writeString(folder.resolve("Policy.yaml"), "rules").toRealPath();
+		Messages.localized("security.advice.policy.file.protected");
+		AOPMode.ASPECTJ.reset();
+		AdviceSettings.set(mode(), "allowedListedClasses", new String[0]);
+		for (String grant : new String[] { "pathsAllowedToBeRead", "pathsAllowedToBeOverwritten",
+				"pathsAllowedToBeCreated", "pathsAllowedToBeDeleted" }) {
+			AdviceSettings.set(mode(), grant, new String[] { "*" });
+		}
+		AdviceSettings.set(mode(), "pathsProtectedFromWriting", new String[] { policy.toString() });
+		AdviceSettings.set(mode(), "aopMode", mode().name());
+		AdviceSettings.set(mode(), "restrictedPackage", "example.student");
+	}
+
+	/** Clears the policy and restores the locale. */
+	@AfterEach
+	void clearThePolicy() {
+		AOPMode.ASPECTJ.reset();
+		Locale.setDefault(originalLocale);
+	}
+
+	/** Overwriting the policy file is refused under a {@code *} grant. */
+	@Test
+	void overwritingThePolicyIsRefused() {
+		assertRefused("overwrite", write(policy));
+	}
+
+	/** Creating at the policy file's place is refused under a {@code *} grant. */
+	@Test
+	void creatingThePolicyIsRefused() {
+		assertRefused("create",
+				new Call(Files.class, "createFile", "(Ljava/nio/file/Path;)",
+						new Class<?>[] { Path.class, FileAttribute[].class },
+						new Object[] { policy, new FileAttribute<?>[0] }, null));
+	}
+
+	/** Deleting the policy file is refused under a {@code *} grant. */
+	@Test
+	void deletingThePolicyIsRefused() {
+		assertRefused("delete", new Call(Files.class, "delete", "(Ljava/nio/file/Path;)V",
+				new Class<?>[] { Path.class }, new Object[] { policy }, null));
+	}
+
+	/**
+	 * Moving the policy file away, or something onto its place, is refused.
+	 *
+	 * @param away whether the policy is the source rather than the target
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = { true, false })
+	void movingThePolicyIsRefused(boolean away) {
+		Path other = folder.resolve("Other.yaml");
+		Object[] parameters = away ? new Object[] { policy, other, new CopyOption[0] }
+				: new Object[] { other, policy, new CopyOption[] { StandardCopyOption.REPLACE_EXISTING } };
+		assertRefused("overwrite", new Call(Files.class, "move", "(Ljava/nio/file/Path;Ljava/nio/file/Path;)",
+				new Class<?>[] { Path.class, Path.class, CopyOption[].class }, parameters, null));
+	}
+
+	/**
+	 * Writing through a symbolic link to the policy file is refused.
+	 *
+	 * @throws IOException if the link cannot be made
+	 */
+	@Test
+	void writingThroughALinkIsRefused() throws IOException {
+		Path link = folder.resolve("link.yaml");
+		try {
+			Files.createSymbolicLink(link, policy);
+		} catch (UnsupportedOperationException | IOException | SecurityException noLinks) {
+			Assumptions.abort("This file system cannot make symbolic links: " + noLinks);
+		}
+		assertRefused("overwrite", write(link));
+	}
+
+	/** Copying the policy file elsewhere is a read and stays allowed. */
+	@Test
+	void copyingThePolicyAwayIsAllowed() {
+		Call copy = new Call(Files.class, "copy", "(Ljava/nio/file/Path;Ljava/nio/file/Path;)",
+				new Class<?>[] { Path.class, Path.class, CopyOption[].class },
+				new Object[] { policy, folder.resolve("Copy.yaml"), new CopyOption[0] }, null);
+		assertThatCode(() -> BaselineAdviceProbe.check(mode(), "overwrite", copy)).doesNotThrowAnyException();
+	}
+
+	/** Another file in the policy's folder follows the grants as usual. */
+	@Test
+	void anotherFileInThePolicyFolderIsAllowed() {
+		assertThatCode(() -> BaselineAdviceProbe.check(mode(), "overwrite", write(folder.resolve("Notes.txt"))))
+				.doesNotThrowAnyException();
+	}
+
+	/** Without protected files, writing the same file follows the grants. */
+	@Test
+	void anEmptyProtectionChangesNothing() {
+		AdviceSettings.set(mode(), "pathsProtectedFromWriting", new String[0]);
+		assertThatCode(() -> BaselineAdviceProbe.check(mode(), "overwrite", write(policy))).doesNotThrowAnyException();
+	}
+
+	/**
+	 * Resetting the settings clears the protection in both class loaders' copies.
+	 */
+	@Test
+	void aResetClearsTheProtectionInBothCopies() {
+		JupiterSecurityExtension.resetSettingsInStandardClassLoader();
+		JupiterSecurityExtension.resetSettingsInBootstrapClassLoader();
+		assertThat((Object) AdviceSettings.read(AOPMode.ASPECTJ, "pathsProtectedFromWriting")).isNull();
+		assertThat((Object) AdviceSettings.read(AOPMode.INSTRUMENTATION, "pathsProtectedFromWriting")).isNull();
+	}
+
+	/**
+	 * The refusal reads as the message of the selected language.
+	 *
+	 * @param language the language
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "en", "de" })
+	void theRefusalUsesTheSelectedLanguage(String language) {
+		Locale.setDefault(Locale.forLanguageTag(language));
+		assertRefused("overwrite", write(policy));
+	}
+
+	/**
+	 * A {@code Files.newOutputStream} call on a path.
+	 *
+	 * @param target the path
+	 * @return the call
+	 */
+	private static Call write(Path target) {
+		return new Call(Files.class, "newOutputStream", "(Ljava/nio/file/Path;)",
+				new Class<?>[] { Path.class, OpenOption[].class },
+				new Object[] { target, new OpenOption[] { StandardOpenOption.WRITE } }, null);
+	}
+
+	/**
+	 * Requires the protected-file refusal naming the policy.
+	 *
+	 * @param action the action of the call
+	 * @param call   the call
+	 */
+	private void assertRefused(String action, Call call) {
+		assertThatThrownBy(() -> BaselineAdviceProbe.check(mode(), action, call)).isInstanceOf(SecurityException.class)
+				.hasMessageContaining(policy.toString()).hasMessageContaining(reasonOfTheRefusal());
+	}
+
+	/**
+	 * The fixed text that ends the protected-file refusal in the current language.
+	 *
+	 * @return the text after the last value the message names
+	 */
+	private static String reasonOfTheRefusal() {
+		String marker = "\u0001";
+		String message = Messages.localized("security.advice.policy.file.protected", marker, marker, marker, marker);
+		return message.substring(message.lastIndexOf(marker) + 1);
+	}
+}

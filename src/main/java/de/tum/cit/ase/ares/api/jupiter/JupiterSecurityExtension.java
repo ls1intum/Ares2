@@ -2,21 +2,43 @@ package de.tum.cit.ase.ares.api.jupiter;
 
 import static de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceFileSystemToolbox.localize;
 
+import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.net.URISyntaxException;
+import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.security.CodeSource;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
+
+import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.junit.jupiter.api.extension.*;
 import org.junit.platform.commons.function.Try;
+import org.junit.platform.commons.support.AnnotationSupport;
+import org.junit.platform.commons.support.HierarchyTraversalMode;
+import org.junit.platform.commons.support.ReflectionSupport;
 
 import de.tum.cit.ase.ares.api.Policy;
+import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent;
 import de.tum.cit.ase.ares.api.context.TestContextUtils;
+import de.tum.cit.ase.ares.api.policy.PolicyWriteGrantGuard;
+import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
+import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicyReader;
 
 /**
  * Arms the security guard for a test method and for the constructor,
@@ -24,7 +46,8 @@ import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
  * {@code @AfterAll} code around it. The class phases are guarded only if the
  * class itself carries {@code @Policy}. A per-method test instance is built
  * under the policy of its test method. It refuses to run while JUnit parallel
- * execution is enabled.
+ * execution is enabled. Each policy file is read once per run and kept, and the
+ * policy files of the run are protected from writes by the tested code.
  */
 @API(status = Status.INTERNAL)
 public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, TestInstantiationAwareExtension,
@@ -42,6 +65,39 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	private static final String CLASS_POLICY_PREPARED_KEY = "class-policy-prepared";
 	/** JUnit setting that lets tests run in several threads at once. */
 	private static final String PARALLEL_EXECUTION_ENABLED_KEY = "junit.jupiter.execution.parallel.enabled";
+
+	/**
+	 * Every policy read in this run, by real location and within-path, failures
+	 * included, so a policy file changed while tests run changes nothing.
+	 */
+	private static final Map<ReadingKey, PolicyReading> POLICY_READINGS = new ConcurrentHashMap<>();
+
+	/**
+	 * The real location of each policy name met in this run, so a test still finds
+	 * the kept reading of a file that was moved after it was read.
+	 */
+	private static final Map<String, Path> REAL_LOCATIONS_BY_NAME = new ConcurrentHashMap<>();
+
+	/** The test output folders whose policy files were already collected. */
+	private static final Set<String> SCANNED_TEST_OUTPUT_FOLDERS = ConcurrentHashMap.newKeySet();
+
+	/**
+	 * One reading of a policy file: the policy, or why it could not be read.
+	 *
+	 * @param policy  the policy; {@code null} when it could not be read
+	 * @param failure why it could not be read; {@code null} when it was read
+	 */
+	private record PolicyReading(@Nullable SecurityPolicy policy, @Nullable RuntimeException failure) {
+	}
+
+	/**
+	 * What one reading is kept under.
+	 *
+	 * @param realLocation the policy file's real location
+	 * @param withinPath   where the bytecode under test lies
+	 */
+	private record ReadingKey(@Nonnull Path realLocation, @Nonnull Path withinPath) {
+	}
 
 	private enum LifecycleState {
 		PREPARING,
@@ -181,15 +237,274 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 		boolean isTestMethodPresent = testContext.testMethod().isPresent();
 
 		if (isAresActivated && (hasPolicyAnnotation || isTestMethodPresent)) {
+			testContext.testClass().ifPresent(JupiterSecurityExtension::protectPolicyFilesOfTestOutputFolder);
 			Path policyPath = policyOpt.filter(p -> !p.value().isBlank())
-					.map(JupiterSecurityExtension::testAndGetPolicyValue).orElse(null);
+					.map(JupiterSecurityExtension::testAndGetPolicyValueOrKeptName).orElse(null);
 			Path withinPath = policyOpt.filter(p -> !p.withinPath().isBlank())
 					.map(JupiterSecurityExtension::testAndGetPolicyWithinPath).orElse(Path.of(""));
+			SecurityPolicy keptPolicy = policyPath == null ? null : keptReading(policyPath, withinPath);
 			SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(policyPath)
-					.projectFolderPath(Path.of("").toAbsolutePath()).withinPath(withinPath).build().createTestCases()
-					.executeTestCases();
+					.projectFolderPath(Path.of("").toAbsolutePath()).withinPath(withinPath)
+					.alreadyReadPolicy(keptPolicy).build().createTestCases().executeTestCases();
 		}
 	}
+
+	// <editor-fold desc="Kept policy readings">
+
+	/**
+	 * Returns the policy file an annotation names, without checking it again when
+	 * this run already read it, so a file moved after its reading keeps working.
+	 *
+	 * @param policyAnnotation the annotation
+	 * @return the policy file as named
+	 */
+	@Nonnull
+	private static Path testAndGetPolicyValueOrKeptName(@Nonnull Policy policyAnnotation) {
+		try {
+			Path named = Path.of(policyAnnotation.value());
+			return REAL_LOCATIONS_BY_NAME.containsKey(named.toAbsolutePath().toString()) ? named
+					: testAndGetPolicyValue(policyAnnotation);
+		} catch (InvalidPathException invalid) {
+			return testAndGetPolicyValue(policyAnnotation);
+		}
+	}
+
+	/**
+	 * Returns the policy read from a file in this run, reading and checking it on
+	 * first use. A reading that failed fails every later test that uses it with the
+	 * same exception.
+	 *
+	 * @param policyPath the policy file, as named
+	 * @param withinPath where the bytecode under test lies
+	 * @return the policy
+	 * @throws RuntimeException the exception the reading failed with
+	 */
+	@Nonnull
+	static SecurityPolicy keptReading(@Nonnull Path policyPath, @Nonnull Path withinPath) {
+		PolicyReading reading = POLICY_READINGS.computeIfAbsent(new ReadingKey(realLocation(policyPath), withinPath),
+				ignored -> read(policyPath));
+		if (reading.failure() != null) {
+			throw reading.failure();
+		}
+		return reading.policy();
+	}
+
+	/**
+	 * Returns the real location of a policy file, remembered per name for the run.
+	 *
+	 * @param policyPath the policy file, as named
+	 * @return its real location
+	 * @throws SecurityException when the file cannot be found
+	 */
+	@Nonnull
+	private static Path realLocation(@Nonnull Path policyPath) {
+		return REAL_LOCATIONS_BY_NAME.computeIfAbsent(policyPath.toAbsolutePath().toString(), ignored -> {
+			try {
+				return policyPath.toRealPath();
+			} catch (IOException missing) {
+				throw new SecurityException(localize("security.policy.reader.path.not.exists", policyPath), missing);
+			}
+		});
+	}
+
+	/**
+	 * Reads a policy file and refuses it when it lets the tested code write its own
+	 * file or folder, keeping a failure instead of throwing it.
+	 *
+	 * @param policyPath the policy file, as named
+	 * @return the reading
+	 */
+	@Nonnull
+	private static PolicyReading read(@Nonnull Path policyPath) {
+		try {
+			SecurityPolicy policy = SecurityPolicyReader
+					.selectSecurityPolicyReader(policyPath, Path.of("").toAbsolutePath())
+					.readSecurityPolicyFrom(policyPath);
+			PolicyWriteGrantGuard.requireNoWriteGrantOnThePolicy(policyPath, policy);
+			return new PolicyReading(policy, null);
+		} catch (RuntimeException refused) {
+			return new PolicyReading(null, refused);
+		}
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="Policy file protection">
+
+	/**
+	 * Collects, once per test output folder, the policy files its test classes
+	 * name, reads each and protects it from writes for the rest of the run.
+	 *
+	 * @param testClass a test class of the run
+	 */
+	private static void protectPolicyFilesOfTestOutputFolder(@Nonnull Class<?> testClass) {
+		testOutputFolderOf(testClass).filter(folder -> SCANNED_TEST_OUTPUT_FOLDERS.add(folder.toString())).ifPresent(
+				folder -> JavaAOPTestCase.protectPolicyFiles(readAndListPolicyFiles(folder, loaderOf(testClass))));
+	}
+
+	/**
+	 * Returns the folder a test class was compiled to, when it is a folder.
+	 *
+	 * @param testClass the test class
+	 * @return the folder; empty for a class from a JAR or of unknown origin
+	 */
+	@Nonnull
+	static Optional<Path> testOutputFolderOf(@Nonnull Class<?> testClass) {
+		try {
+			CodeSource source = testClass.getProtectionDomain().getCodeSource();
+			if (source == null || source.getLocation() == null) {
+				return Optional.empty();
+			}
+			Path folder = Path.of(source.getLocation().toURI());
+			return Files.isDirectory(folder) ? Optional.of(folder.toRealPath()) : Optional.empty();
+		} catch (URISyntaxException | IllegalArgumentException | IOException | SecurityException unknown) {
+			return Optional.empty();
+		}
+	}
+
+	/**
+	 * Reads every policy file the compiled classes of a folder name, class level,
+	 * method level and inherited, deactivated ones included, and lists their real
+	 * locations. No class is initialised, and a class or policy that cannot be
+	 * loaded or found is skipped.
+	 *
+	 * @param testOutputFolder the folder of compiled test classes
+	 * @param loader           the loader of the test classes
+	 * @return the real locations, without repeats
+	 */
+	@Nonnull
+	static Set<String> readAndListPolicyFiles(@Nonnull Path testOutputFolder, @Nonnull ClassLoader loader) {
+		Set<String> realLocations = new TreeSet<>();
+		for (Class<?> type : compiledClasses(testOutputFolder, loader)) {
+			for (Policy policy : policiesOf(type)) {
+				readAndLocate(policy).ifPresent(realLocations::add);
+			}
+		}
+		return realLocations;
+	}
+
+	/**
+	 * Reads the policy file an annotation names and returns its real location.
+	 *
+	 * @param policy the annotation
+	 * @return the real location; empty when it names no existing file
+	 */
+	@Nonnull
+	private static Optional<String> readAndLocate(@Nonnull Policy policy) {
+		if (policy.value().isBlank()) {
+			return Optional.empty();
+		}
+		Path policyPath;
+		Path realLocation;
+		try {
+			policyPath = testAndGetPolicyValue(policy);
+			realLocation = realLocation(policyPath);
+		} catch (SecurityException missing) {
+			return Optional.empty();
+		}
+		withinPathOrNone(policy).ifPresent(withinPath -> POLICY_READINGS
+				.computeIfAbsent(new ReadingKey(realLocation, withinPath), ignored -> read(policyPath)));
+		return Optional.of(realLocation.toString());
+	}
+
+	/**
+	 * Returns the within-path an annotation names, the empty path when it names
+	 * none.
+	 *
+	 * @param policy the annotation
+	 * @return the within-path; empty when it is invalid, which the test that uses
+	 *         it reports
+	 */
+	@Nonnull
+	private static Optional<Path> withinPathOrNone(@Nonnull Policy policy) {
+		try {
+			return Optional.of(policy.withinPath().isBlank() ? Path.of("") : testAndGetPolicyWithinPath(policy));
+		} catch (SecurityException invalid) {
+			return Optional.empty();
+		}
+	}
+
+	/**
+	 * Loads every compiled class of a folder without initialising it.
+	 *
+	 * @param folder the folder
+	 * @param loader the loader
+	 * @return the classes that could be loaded
+	 */
+	@Nonnull
+	private static List<Class<?>> compiledClasses(@Nonnull Path folder, @Nonnull ClassLoader loader) {
+		List<Class<?>> classes = new ArrayList<>();
+		try (Stream<Path> files = Files.walk(folder)) {
+			files.filter(file -> String.valueOf(file.getFileName()).endsWith(".class"))
+					.map(file -> className(folder, file)).flatMap(Optional::stream)
+					.forEach(name -> loadWithoutInitialising(name, loader).ifPresent(classes::add));
+		} catch (IOException | RuntimeException unreadable) {
+			return List.copyOf(classes);
+		}
+		return classes;
+	}
+
+	/**
+	 * Returns the binary class name of a compiled class file.
+	 *
+	 * @param folder the root folder
+	 * @param file   the class file
+	 * @return the name; empty for module and package descriptions
+	 */
+	@Nonnull
+	private static Optional<String> className(@Nonnull Path folder, @Nonnull Path file) {
+		String relative = folder.relativize(file).toString().replace(file.getFileSystem().getSeparator(), ".");
+		String name = relative.substring(0, relative.length() - ".class".length());
+		return name.endsWith("module-info") || name.endsWith("package-info") ? Optional.empty() : Optional.of(name);
+	}
+
+	/**
+	 * Loads a class without running its static code.
+	 *
+	 * @param name   the binary name
+	 * @param loader the loader
+	 * @return the class; empty when it cannot be loaded
+	 */
+	@Nonnull
+	private static Optional<Class<?>> loadWithoutInitialising(@Nonnull String name, @Nonnull ClassLoader loader) {
+		try {
+			return Optional.of(Class.forName(name, false, loader));
+		} catch (ClassNotFoundException | LinkageError unloadable) {
+			return Optional.empty();
+		}
+	}
+
+	/**
+	 * Returns every {@code @Policy} on a class or its methods, inherited ones
+	 * included.
+	 *
+	 * @param type the class
+	 * @return the annotations; empty when the class cannot be inspected
+	 */
+	@Nonnull
+	private static Collection<Policy> policiesOf(@Nonnull Class<?> type) {
+		try {
+			List<Policy> policies = new ArrayList<>(
+					AnnotationSupport.findAnnotation(type, Policy.class).stream().toList());
+			ReflectionSupport.findMethods(type, method -> true, HierarchyTraversalMode.TOP_DOWN)
+					.forEach(method -> AnnotationSupport.findAnnotation(method, Policy.class).ifPresent(policies::add));
+			return policies;
+		} catch (LinkageError | RuntimeException uninspectable) {
+			return List.of();
+		}
+	}
+
+	/**
+	 * Returns the loader of a test class.
+	 *
+	 * @param testClass the test class
+	 * @return its loader, else the thread's
+	 */
+	@Nonnull
+	private static ClassLoader loaderOf(@Nonnull Class<?> testClass) {
+		ClassLoader loader = testClass.getClassLoader();
+		return loader != null ? loader : Thread.currentThread().getContextClassLoader();
+	}
+	// </editor-fold>
 
 	/**
 	 * Resets the security settings after each test method execution.

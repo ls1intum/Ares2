@@ -121,6 +121,13 @@ public final class JavaAOPTestCaseSettings {
 	private static volatile String[] pathsAllowedToBeDeleted = null;
 
 	/**
+	 * Real locations of the policy files of the test run. No grant lets the tested
+	 * code overwrite, create, delete or move them; {@code null} or empty protects
+	 * nothing.
+	 */
+	private static volatile String[] pathsProtectedFromWriting = null;
+
+	/**
 	 * Hosts that are allowed to be connected to.
 	 */
 	private static volatile String[] hostsAllowedToBeConnectedTo = null;
@@ -220,6 +227,7 @@ public final class JavaAOPTestCaseSettings {
 			JavaAOPTestCaseSettings.pathsAllowedToBeCreated = null;
 			JavaAOPTestCaseSettings.pathsAllowedToBeExecuted = null;
 			JavaAOPTestCaseSettings.pathsAllowedToBeDeleted = null;
+			JavaAOPTestCaseSettings.pathsProtectedFromWriting = null;
 			JavaAOPTestCaseSettings.hostsAllowedToBeConnectedTo = null;
 			JavaAOPTestCaseSettings.portsAllowedToBeConnectedTo = null;
 			JavaAOPTestCaseSettings.hostsAllowedToBeSentTo = null;
