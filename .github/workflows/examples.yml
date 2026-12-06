@@ -241,71 +241,85 @@ jobs:
       # plug code into the test run or reconfigure the static analysis. Each script
       # collects every offending file before it fails, so one build checks them all,
       # and each must be named on its own: a pattern that stopped matching would
-      # otherwise hide behind the others still failing the build.
+      # otherwise hide behind the others still failing the build. The lower-case
+      # service folder gets a build of its own, since on Windows both spellings
+      # name one file, and Windows prints the paths with backslashes.
       - name: Confirm the reserved-package boundary rejects every reserved file
         env:
           TOOL: ${{ matrix.tool }}
         run: |
           set -u
-          # Run in a copy, so the canonical example tree is never edited.
-          work="${RUNNER_TEMP}/impostor"
-          cp -R "examples/ares-exercise-${TOOL}" "${work}"
           plant_class() {
-            mkdir -p "${work}/src/main/java/$1"
-            printf 'package %s;\n\npublic class Impostor {\n}\n' "$(echo "$1" | tr / .)" \
-              > "${work}/src/main/java/$1/Impostor.java"
+            mkdir -p "$1/src/main/java/$2"
+            printf 'package %s;\n\npublic class Impostor {\n}\n' "$(echo "$2" | tr / .)" \
+              > "$1/src/main/java/$2/Impostor.java"
           }
           plant_resource() {
-            mkdir -p "$(dirname "${work}/src/main/resources/$1")"
-            printf '%s\n' "$2" > "${work}/src/main/resources/$1"
+            mkdir -p "$(dirname "$1/src/main/resources/$2")"
+            printf '%s\n' "$3" > "$1/src/main/resources/$2"
           }
-          plant_class de/tum/cit/ase/ares/api
-          plant_class de/tum/cit/ase/ares/generated
-          plant_class org/junit/jupiter/api
-          plant_class worker/org/gradle
-          plant_resource META-INF/services/org.junit.jupiter.api.extension.Extension org.example.Spy
-          plant_resource meta-inf/services/org.junit.jupiter.api.extension.Extension org.example.Spy
-          plant_resource META-INF/services/org.junit.platform.engine.TestEngine org.example.Spy
-          plant_resource junit-platform.properties junit.jupiter.extensions.autodetection.enabled=false
-          plant_resource archunit.properties archRule.failOnEmptyShould=false
-          cd "${work}"
-          if [ "${TOOL}" = "maven" ]; then
-            mvn -B -ntp -Dares.version="${ARES_VERSION}" test > output.log 2>&1 && status=0 || status=$?
-          else
-            ./gradlew --no-daemon --init-script "${RUNNER_TEMP}/local-repo.init.gradle" test > output.log 2>&1 && status=0 || status=$?
-          fi
-          if [ "${status}" -eq 0 ]; then
-            echo "::error::Reserved files in student output survived the build. The reserved-package boundary is not active."
-            tail -50 output.log
-            exit 1
-          fi
-          # A non-zero status alone is not enough: any compile error would produce
-          # one. Require the boundary's own diagnostic, naming each planted file.
-          if ! grep -q 'Ares reserved-package validation 3 rejected student output' output.log; then
-            echo "::error::The build failed, but not with the reserved-package diagnostic, so something else broke."
-            tail -50 output.log
-            exit 1
-          fi
-          missing=0
-          for planted in \
+          # Builds a copy and requires the boundary's diagnostic to name every
+          # file given after the copy's folder.
+          expect_rejection() {
+            work="$1"
+            shift
+            (
+              cd "${work}" || exit 1
+              if [ "${TOOL}" = "maven" ]; then
+                mvn -B -ntp -Dares.version="${ARES_VERSION}" test > output.log 2>&1 && status=0 || status=$?
+              else
+                ./gradlew --no-daemon --init-script "${RUNNER_TEMP}/local-repo.init.gradle" test > output.log 2>&1 && status=0 || status=$?
+              fi
+              if [ "${status}" -eq 0 ]; then
+                echo "::error::Reserved files in student output survived the build. The reserved-package boundary is not active."
+                tail -50 output.log
+                exit 1
+              fi
+              # A non-zero status alone is not enough: any compile error would produce
+              # one. Require the boundary's own diagnostic, naming each planted file.
+              diagnostic="$(grep 'Ares reserved-package validation 3 rejected student output' output.log | tr '\\' '/')"
+              if [ -z "${diagnostic}" ]; then
+                echo "::error::The build failed, but not with the reserved-package diagnostic, so something else broke."
+                tail -50 output.log
+                exit 1
+              fi
+              missing=0
+              for planted in "$@"; do
+                if ! printf '%s\n' "${diagnostic}" | grep -qF "${planted}"; then
+                  echo "::error::The reserved-package diagnostic does not name ${planted}."
+                  missing=1
+                fi
+              done
+              if [ "${missing}" -ne 0 ]; then
+                tail -50 output.log
+                exit 1
+              fi
+            )
+          }
+          # Run in copies, so the canonical example tree is never edited.
+          work="${RUNNER_TEMP}/impostor"
+          cp -R "examples/ares-exercise-${TOOL}" "${work}"
+          plant_class "${work}" de/tum/cit/ase/ares/api
+          plant_class "${work}" de/tum/cit/ase/ares/generated
+          plant_class "${work}" org/junit/jupiter/api
+          plant_class "${work}" worker/org/gradle
+          plant_resource "${work}" META-INF/services/org.junit.jupiter.api.extension.Extension org.example.Spy
+          plant_resource "${work}" META-INF/services/org.junit.platform.engine.TestEngine org.example.Spy
+          plant_resource "${work}" junit-platform.properties junit.jupiter.extensions.autodetection.enabled=false
+          plant_resource "${work}" archunit.properties archRule.failOnEmptyShould=false
+          expect_rejection "${work}" \
             de/tum/cit/ase/ares/api/Impostor.class \
             de/tum/cit/ase/ares/generated/Impostor.class \
             org/junit/jupiter/api/Impostor.class \
             worker/org/gradle/Impostor.class \
             META-INF/services/org.junit.jupiter.api.extension.Extension \
-            meta-inf/services/org.junit.jupiter.api.extension.Extension \
             META-INF/services/org.junit.platform.engine.TestEngine \
             junit-platform.properties \
-            archunit.properties; do
-            if ! grep 'Ares reserved-package validation 3 rejected student output' output.log | grep -q "${planted}"; then
-              echo "::error::The reserved-package diagnostic does not name ${planted}."
-              missing=1
-            fi
-          done
-          if [ "${missing}" -ne 0 ]; then
-            tail -50 output.log
-            exit 1
-          fi
+            archunit.properties || exit 1
+          lower="${RUNNER_TEMP}/impostor-lower-case"
+          cp -R "examples/ares-exercise-${TOOL}" "${lower}"
+          plant_resource "${lower}" meta-inf/services/org.junit.jupiter.api.extension.Extension org.example.Spy
+          expect_rejection "${lower}" meta-inf/services/org.junit.jupiter.api.extension.Extension || exit 1
           echo "Reserved-package boundary rejected every planted file, as required."
 
       - name: Confirm the Gradle setup is configuration-cache compatible

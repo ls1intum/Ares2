@@ -257,6 +257,18 @@ class TimeoutUtilsTest {
 	}
 
 	/**
+	 * A timeout below one millisecond is named in the failure message rather than
+	 * left empty, and whole milliseconds keep their short form.
+	 */
+	@Test
+	void aSubMillisecondTimeoutIsNamedInTheMessage() {
+		assertThat(TimeoutUtils.formatDuration(Duration.ofNanos(500_000))).isEqualTo("500 \u00b5s"); //$NON-NLS-1$
+		assertThat(TimeoutUtils.formatDuration(Duration.ofNanos(1_000_250))).isEqualTo("1 ms 250 ns"); //$NON-NLS-1$
+		assertThat(TimeoutUtils.formatDuration(Duration.ofMillis(200))).isEqualTo("200 ms"); //$NON-NLS-1$
+		assertThat(TimeoutUtils.formatDuration(Duration.ZERO)).isEqualTo("0 ms"); //$NON-NLS-1$
+	}
+
+	/**
 	 * The wait hands the future exactly the nanosecond count, not a value rounded
 	 * to milliseconds.
 	 *

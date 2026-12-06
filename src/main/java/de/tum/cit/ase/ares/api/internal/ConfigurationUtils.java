@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
@@ -118,9 +119,9 @@ public final class ConfigurationUtils {
 		ClassLoader loader = loaderOf(context.testClass());
 		if (context instanceof JupiterContext jupiter && policy.isPresent()) {
 			ExtensionContext classContext = classContextOf(jupiter.getExtensionContext());
-			Optional<PolicyBehavior> earlier = earlierReading(classContext, policy.get());
+			Optional<Reading> earlier = earlierReading(classContext, policy.get());
 			if (earlier.isPresent()) {
-				return earlier.get();
+				return behaviorOf(earlier.get());
 			}
 			return policy.flatMap(ConfigurationUtils::activePolicyPath).map(path -> cached(classContext, path, loader))
 					.orElse(PolicyBehavior.NONE);
@@ -130,21 +131,21 @@ public final class ConfigurationUtils {
 	}
 
 	/**
-	 * Returns what an active policy's file configured when the class already read
-	 * it, without checking that the file still exists, so a test that moves its
-	 * policy afterwards keeps the reading it started with.
+	 * Returns an active policy's earlier reading in this run, failed ones included,
+	 * without checking that the file still exists, so a test that moves or deletes
+	 * its policy afterwards keeps the reading, or the error, it started with.
 	 *
 	 * @param classContext the class context, whose run's store holds the cache.
 	 * @param policy       the annotation.
-	 * @return the earlier reading; empty when there is none or it failed.
+	 * @return the earlier reading; empty when there is none.
 	 */
-	private static Optional<PolicyBehavior> earlierReading(ExtensionContext classContext, Policy policy) {
+	private static Optional<Reading> earlierReading(ExtensionContext classContext, Policy policy) {
 		if (!policy.activated() || policy.value().isBlank()) {
 			return Optional.empty();
 		}
 		try {
 			String key = Path.of(policy.value()).toAbsolutePath().normalize().toString();
-			return Optional.ofNullable(runStore(classContext).get(key, Reading.class)).map(Reading::behavior);
+			return Optional.ofNullable(runStore(classContext).get(key, Reading.class));
 		} catch (InvalidPathException invalid) {
 			return Optional.empty();
 		}
@@ -242,7 +243,18 @@ public final class ConfigurationUtils {
 	 * @return the configuration.
 	 */
 	private static PolicyBehavior cached(ExtensionContext classContext, Path policyPath, ClassLoader loader) {
-		Reading reading = reading(classContext, policyPath, loader);
+		return behaviorOf(reading(classContext, policyPath, loader));
+	}
+
+	/**
+	 * What a cached reading configures, or its stored error thrown again, so every
+	 * test using a broken policy fails with the same error.
+	 *
+	 * @param reading the cached reading.
+	 * @return the configuration.
+	 * @throws RuntimeException the error the reading failed with
+	 */
+	private static PolicyBehavior behaviorOf(Reading reading) {
 		if (reading.failure() != null) {
 			throw reading.failure();
 		}
@@ -313,8 +325,8 @@ public final class ConfigurationUtils {
 
 	/**
 	 * Refuses a policy that lets the tested code overwrite or create files on its
-	 * own file, its folder or a folder above, so test code cannot rewrite a policy
-	 * before Ares reads it.
+	 * own file, its folder, a folder above or a link on the way to it. It does not
+	 * look at other policy files a grant may reach.
 	 *
 	 * @param policyPath     the policy file.
 	 * @param supervisedCode the policy's supervised-code part.
@@ -332,9 +344,9 @@ public final class ConfigurationUtils {
 	}
 
 	/**
-	 * Whether a granted path is the policy file or a folder holding it, compared by
-	 * where both really lead, links included, as the runtime checks compare them;
-	 * the wildcard {@code *} covers every file.
+	 * Whether a granted path reaches the policy file or any folder or link on the
+	 * way to it, compared by where they really lead, as the runtime checks compare
+	 * them, so a link to the policy cannot be swapped; {@code *} covers every file.
 	 *
 	 * @param granted    the granted path, as written in the policy.
 	 * @param policy     the policy file, absolute and normalised.
@@ -352,7 +364,31 @@ public final class ConfigurationUtils {
 		} catch (InvalidPathException invalid) {
 			return false;
 		}
-		return realLocation(policy, policyPath, granted).startsWith(realLocation(grantedPath, policyPath, granted));
+		Path grantedLocation = realLocation(grantedPath, policyPath, granted);
+		return realLocation(policy, policyPath, granted).startsWith(grantedLocation)
+				|| entriesOnTheWay(policy, policyPath, granted).stream()
+						.anyMatch(entry -> entry.startsWith(grantedLocation));
+	}
+
+	/**
+	 * Where each name on the way to the policy is stored, without following that
+	 * name itself: its real folder plus the name. Whoever may write there can
+	 * replace a folder or link on the way, so the policy's own location changes.
+	 *
+	 * @param policy     the policy file, absolute and normalised.
+	 * @param policyPath the policy file as named, for the refusal.
+	 * @param granted    the granted path as written, for the refusal.
+	 * @return the stored location of every name on the path.
+	 * @throws SecurityException when a location cannot be resolved.
+	 */
+	private static List<Path> entriesOnTheWay(Path policy, Path policyPath, String granted) {
+		List<Path> entries = new ArrayList<>();
+		Path current = policy;
+		for (Path parent = current.getParent(); parent != null; parent = parent.getParent()) {
+			entries.add(realLocation(parent, policyPath, granted).resolve(String.valueOf(current.getFileName())));
+			current = parent;
+		}
+		return entries;
 	}
 
 	/**

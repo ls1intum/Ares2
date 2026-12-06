@@ -2,6 +2,7 @@ package de.tum.cit.ase.ares.api.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -34,6 +35,18 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 
 	/** The class-level policy, rewritten by the tests. */
 	private static final String CLASS_POLICY = "target/test-behavior-cache/ClassPolicy.yaml";
+
+	/**
+	 * The class policy's folder as a policy writes it, with forward slashes on
+	 * every system, since a policy path with backslashes is refused.
+	 */
+	private static final String CLASS_POLICY_FOLDER = "target/test-behavior-cache";
+
+	/** A folder the linked-policy test grants write access on. */
+	private static final String LINKING_FOLDER = "target/test-behavior-cache-named";
+
+	/** The class policy, named through a link inside {@link #LINKING_FOLDER}. */
+	private static final String LINKED_POLICY = LINKING_FOLDER + "/links/ClassPolicy.yaml";
 
 	/** The method-level policy, with a different timeout. */
 	private static final String METHOD_POLICY = "target/test-behavior-cache/MethodPolicy.yaml";
@@ -97,12 +110,11 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 	/** A policy letting tested code write in its folder is refused. */
 	@Test
 	void aWriteGrantOnThePolicyFolderIsRefused() throws Exception {
-		grantOnTheClassPolicy(Path.of(CLASS_POLICY).getParent().toString(), true);
+		grantOnTheClassPolicy(CLASS_POLICY_FOLDER, true);
 		assertThatThrownBy(() -> ConfigurationUtils
 				.testBehavior(JupiterContext.of(methodContext(classContext(), "classPolicyTest"))))
-						.isInstanceOf(SecurityException.class)
-						.hasMessage(Messages.localized("policy.behavior.write.grant.policy", Path.of(CLASS_POLICY),
-								Path.of(CLASS_POLICY).getParent().toString()));
+						.isInstanceOf(SecurityException.class).hasMessage(Messages.localized(
+								"policy.behavior.write.grant.policy", Path.of(CLASS_POLICY), CLASS_POLICY_FOLDER));
 	}
 
 	/**
@@ -132,11 +144,40 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 		}
 	}
 
+	/**
+	 * A policy named through a link that lies in a write-granted folder is refused,
+	 * although the file the link leads to lies elsewhere: the tested code could
+	 * replace the link with a policy of its own.
+	 *
+	 * @throws Exception if the link or the policy cannot be written
+	 */
+	@Test
+	void aWriteGrantOnTheFolderOfALinkToThePolicyIsRefused() throws Exception {
+		Path link = Path.of(LINKED_POLICY).getParent();
+		Files.createDirectories(link.getParent());
+		Files.deleteIfExists(link);
+		try {
+			Files.createSymbolicLink(link, Path.of(CLASS_POLICY).getParent().toAbsolutePath());
+		} catch (IOException | UnsupportedOperationException unsupported) {
+			Assumptions.abort("This file system cannot create a symbolic link");
+		}
+		try {
+			grantOnTheClassPolicy(LINKING_FOLDER, true);
+			assertThatThrownBy(() -> ConfigurationUtils
+					.testBehavior(JupiterContext.of(methodContext(classContext(), "linkedPolicyTest"))))
+							.isInstanceOf(SecurityException.class).hasMessage(Messages.localized(
+									"policy.behavior.write.grant.policy", Path.of(LINKED_POLICY), LINKING_FOLDER));
+		} finally {
+			Files.deleteIfExists(link);
+		}
+	}
+
 	/** A write grant elsewhere, or only reading the policy file, is accepted. */
 	@Test
 	void aWriteGrantElsewhereOrAReadGrantIsAccepted() throws Exception {
 		grantOnTheClassPolicy("target/test-behavior-elsewhere", true);
 		ConfigurationUtils.testBehavior(JupiterContext.of(methodContext(classContext(), "classPolicyTest")));
+		writePolicies();
 		grantOnTheClassPolicy(CLASS_POLICY, false);
 		ConfigurationUtils.testBehavior(JupiterContext.of(methodContext(classContext(), "classPolicyTest")));
 	}
@@ -188,6 +229,25 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 
 		assertThat(ConfigurationUtils.findPolicyStrictTimeout(context).orElseThrow().timeout())
 				.isEqualTo(Duration.ofSeconds(2));
+	}
+
+	/**
+	 * A policy that failed to read up front keeps its error after its file is
+	 * deleted, rather than reporting the file as missing.
+	 */
+	@Test
+	void aPreparedBrokenPolicyKeepsItsErrorAfterItsFileIsDeleted() throws Exception {
+		write(CLASS_POLICY, "never");
+		ExtensionContext classContext = classContext();
+		JupiterContext context = JupiterContext.of(methodContext(classContext, "classPolicyTest"));
+		ConfigurationUtils.prepareTestBehavior(context);
+		Throwable original = catchThrowable(() -> ConfigurationUtils
+				.findPolicyStrictTimeout(JupiterContext.of(methodContext(classContext, "classPolicyTest"))));
+
+		Files.delete(Path.of(CLASS_POLICY));
+
+		assertThat(original).isInstanceOf(SecurityException.class);
+		assertThatThrownBy(() -> ConfigurationUtils.findPolicyStrictTimeout(context)).isSameAs(original);
 	}
 
 	/** A deactivated policy contributes no test behaviour. */
@@ -294,6 +354,11 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 		@Policy(METHOD_POLICY)
 		void methodPolicyTest() {
 			// Read through the mocked context only.
+		}
+
+		/** Uses the class policy, named through a link. */
+		@Policy(LINKED_POLICY)
+		void linkedPolicyTest() {
 		}
 
 		/** Uses a deactivated policy. */

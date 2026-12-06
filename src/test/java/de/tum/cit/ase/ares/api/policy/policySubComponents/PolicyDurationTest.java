@@ -24,7 +24,8 @@ class PolicyDurationTest {
 	 */
 	@ParameterizedTest
 	@CsvSource({ "2 NANOSECONDS, 2", "2 MICROSECONDS, 2000", "2 MILLISECONDS, 2000000", "2 SECONDS, 2000000000",
-			"2 MINUTES, 120000000000", "2 HOURS, 7200000000000", "2 DAYS, 172800000000000", "0 SECONDS, 0" })
+			"2 MINUTES, 120000000000", "2 HOURS, 7200000000000", "2 DAYS, 172800000000000", "0 SECONDS, 0",
+			"9223372036854775807 NANOSECONDS, 9223372036854775807" })
 	void everyTimeUnitIsRead(String text, long nanos) {
 		assertThat(PolicyDuration.tryParse(text)).contains(Duration.ofNanos(nanos));
 	}
@@ -37,7 +38,7 @@ class PolicyDurationTest {
 	@ParameterizedTest
 	@ValueSource(strings = { "", " ", "2s", "2 seconds", "2 SECOND", "2", "SECONDS", "-1 SECONDS", "2  SECONDS",
 			" 2 SECONDS", "2 SECONDS ", "1 DAYS 12 HOURS", "1.5 SECONDS", "2 WEEKS", "9223372036854775807 DAYS",
-			"99999999999999999999 SECONDS" })
+			"9223372036854775807 MICROSECONDS", "99999999999999999999 SECONDS" })
 	void invalidTextIsNotADuration(String text) {
 		assertThat(PolicyDuration.tryParse(text)).isEmpty();
 	}

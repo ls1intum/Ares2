@@ -3,7 +3,6 @@ package de.tum.cit.ase.ares.integration;
 import static de.tum.cit.ase.ares.testutilities.CustomConditions.finishedSuccessfully;
 import static de.tum.cit.ase.ares.testutilities.CustomConditions.testFailedWith;
 
-import org.junit.jupiter.api.extension.ParameterResolutionException;
 import org.junit.platform.testkit.engine.Events;
 
 import de.tum.cit.ase.ares.integration.testuser.IOManagerPolicyUser;
@@ -37,8 +36,10 @@ class IOManagerPolicyTest {
 	/** The IO tester stops output beyond the policy's limit. */
 	@TestTest
 	void ioTesterEnforcesTheLimit() {
-		tests.assertThatEvents().haveExactly(MODE_COMBINATIONS, testFailedWith("ioTesterEnforcesTheLimit",
-				SecurityException.class, "too much standard output", Option.MESSAGE_CONTAINS));
+		tests.assertThatEvents().haveExactly(MODE_COMBINATIONS,
+				testFailedWith("ioTesterEnforcesTheLimit", SecurityException.class,
+						"Ares Security Error (Reason: Student-Code; Stage: Execution): Too much standard output",
+						Option.MESSAGE_CONTAINS));
 	}
 
 	/** Without a manager, output beyond any limit passes. */
@@ -47,11 +48,16 @@ class IOManagerPolicyTest {
 		tests.assertThatEvents().haveExactly(MODE_COMBINATIONS, finishedSuccessfully("noneLetsOutputThrough"));
 	}
 
-	/** Without a manager, no IO tester can be handed to a test. */
+	/**
+	 * Without a manager, no IO tester can be handed to a test, and Ares refuses the
+	 * test with its own message.
+	 */
 	@TestTest
 	void noneProvidesNoTester() {
 		tests.assertThatEvents().haveExactly(MODE_COMBINATIONS,
-				testFailedWith("noneProvidesNoTester", ParameterResolutionException.class));
+				testFailedWith("noneProvidesNoTester", SecurityException.class,
+						"Ares Security Error (Reason: Ares-Code; Stage: Creation): The test method",
+						Option.MESSAGE_CONTAINS));
 	}
 
 	/** A custom manager from the student output is refused. */

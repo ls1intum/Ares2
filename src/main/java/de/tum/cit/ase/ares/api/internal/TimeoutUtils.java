@@ -306,7 +306,14 @@ public final class TimeoutUtils {
 		return failure;
 	}
 
-	private static String formatDuration(Duration duration) {
+	/**
+	 * Writes a timeout for the failure message, such as "1 s 200 ms", down to the
+	 * nanosecond, so a timeout below one millisecond still names its length.
+	 *
+	 * @param duration the timeout.
+	 * @return its text; "0 ms" for a zero duration.
+	 */
+	static String formatDuration(Duration duration) {
 		List<String> parts = new ArrayList<>();
 		long h = duration.toHours();
 		int m = duration.toMinutesPart();
@@ -324,7 +331,27 @@ public final class TimeoutUtils {
 		if (ms != 0) {
 			parts.add(ms + " ms"); //$NON-NLS-1$
 		}
-		return String.join(" ", parts); //$NON-NLS-1$
+		parts.addAll(subMillisecondParts(duration));
+		return parts.isEmpty() ? "0 ms" : String.join(" ", parts); //$NON-NLS-1$ //$NON-NLS-2$
+	}
+
+	/**
+	 * The microseconds and nanoseconds a timeout holds beyond its whole
+	 * milliseconds, each only when not zero.
+	 *
+	 * @param duration the timeout.
+	 * @return the parts, such as "500 \u00b5s".
+	 */
+	private static List<String> subMillisecondParts(Duration duration) {
+		int belowAMillisecond = duration.toNanosPart() % 1_000_000;
+		List<String> parts = new ArrayList<>();
+		if (belowAMillisecond / 1000 != 0) {
+			parts.add(belowAMillisecond / 1000 + " \u00b5s"); //$NON-NLS-1$
+		}
+		if (belowAMillisecond % 1000 != 0) {
+			parts.add(belowAMillisecond % 1000 + " ns"); //$NON-NLS-1$
+		}
+		return parts;
 	}
 
 	/**
