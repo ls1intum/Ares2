@@ -31,11 +31,15 @@ class JavaAOPTestCaseSettingsPinningTest {
 	@TempDir
 	Path root;
 
-	/** {@code *} and a missing list stay as they are. */
+	/**
+	 * {@code *}, an empty entry and a missing list stay as they are, so the checks
+	 * still refuse an empty entry instead of reading it as the working directory.
+	 */
 	@Test
-	void everyPathAndNoListStayAsTheyAre() {
+	void everyPathAnEmptyEntryAndNoListStayAsTheyAre() {
 		assertThat(JavaAOPTestCaseSettings.pinnedPaths(null)).isNull();
 		assertThat(JavaAOPTestCaseSettings.pinnedPaths(new String[] { "*" })).containsExactly("*");
+		assertThat(JavaAOPTestCaseSettings.pinnedPaths(new String[] { "" })).containsExactly("");
 	}
 
 	/**
@@ -123,6 +127,8 @@ class JavaAOPTestCaseSettingsPinningTest {
 			assertThat(settings).isNotSameAs(JavaAOPTestCaseSettings.class);
 			assertThat(read(settings, "pathsAllowedToBeCreated")).containsExactly(real.toRealPath().toString());
 			assertThat(read(settings, "pathsAllowedToBeOverwritten")).containsExactly(real.toRealPath().toString());
+			assertThat((String[]) settings.getMethod("pinnedPaths", String[].class).invoke(null,
+					(Object) new String[] { "" })).containsExactly("");
 		}
 	}
 
@@ -141,7 +147,8 @@ class JavaAOPTestCaseSettingsPinningTest {
 	}
 
 	/**
-	 * Makes a symbolic link, or skips the test where the file system cannot.
+	 * Makes a symbolic link, or skips the test where the file system cannot. An
+	 * Ares refusal is not a file system limit, so it fails the test.
 	 *
 	 * @param link   the link
 	 * @param target where it points
@@ -149,7 +156,7 @@ class JavaAOPTestCaseSettingsPinningTest {
 	private static void makeLink(Path link, Path target) {
 		try {
 			Files.createSymbolicLink(link, target);
-		} catch (UnsupportedOperationException | IOException | SecurityException noLinks) {
+		} catch (UnsupportedOperationException | IOException noLinks) {
 			Assumptions.abort("This file system cannot make symbolic links: " + noLinks);
 		}
 	}

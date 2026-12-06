@@ -56,16 +56,18 @@ public abstract class LinkCreationContract {
 	/**
 	 * A relative target is read from the link's folder: a grant on the same name
 	 * below the working directory no longer covers it.
+	 *
+	 * @throws IOException if the folder cannot be resolved
 	 */
 	@Test
-	void aRelativeTargetIsReadFromTheLinksFolder() {
+	void aRelativeTargetIsReadFromTheLinksFolder() throws IOException {
 		Path link = root.resolve("work/link");
 		String name = uniqueName();
 		install(new String[] { link.toString(), Path.of(name).toAbsolutePath().toString() }, new String[0]);
 
 		assertThatThrownBy(() -> check("create", symbolicLink(link, Path.of(name))))
 				.isInstanceOf(SecurityException.class)
-				.hasMessageContaining(root.resolve("work").resolve(name).toString());
+				.hasMessageContaining(root.toRealPath().resolve("work").resolve(name).toString());
 	}
 
 	/**
@@ -188,6 +190,89 @@ public abstract class LinkCreationContract {
 	}
 
 	/**
+	 * A link inside a relative target is followed before the {@code ..} after it,
+	 * as the operating system does: {@code alias/../allowed} from {@code work} lies
+	 * beside the folder the alias points to, not in {@code work}.
+	 *
+	 * @throws IOException if a folder cannot be made
+	 */
+	@Test
+	void aLinkInsideARelativeTargetIsFollowedBeforeItsParentStep() throws IOException {
+		Path deep = Files.createDirectories(root.resolve("other/deep"));
+		Path work = Files.createDirectories(root.resolve("work"));
+		makeLink(work.resolve("alias"), deep);
+		Path link = work.resolve("new");
+		install(new String[] { link.toString(), work.resolve("allowed").toString() }, new String[0]);
+
+		assertThatThrownBy(() -> check("create", symbolicLink(link, Path.of("alias/../allowed"))))
+				.isInstanceOf(SecurityException.class)
+				.hasMessageContaining(root.toRealPath().resolve("other/allowed").toString());
+		install(new String[] { link.toString(), root.resolve("other/allowed").toString() }, new String[0]);
+		assertThatCode(() -> check("create", symbolicLink(link, Path.of("alias/../allowed"))))
+				.doesNotThrowAnyException();
+	}
+
+	/**
+	 * A link inside an absolute target is followed before the {@code ..} after it
+	 * too.
+	 *
+	 * @throws IOException if a folder cannot be made
+	 */
+	@Test
+	void aLinkInsideAnAbsoluteTargetIsFollowedBeforeItsParentStep() throws IOException {
+		Path deep = Files.createDirectories(root.resolve("outside/deep"));
+		Path allowed = Files.createDirectories(root.resolve("allowed"));
+		makeLink(allowed.resolve("pivot"), deep);
+		Path link = allowed.resolve("new");
+		install(new String[] { allowed.toString() }, new String[0]);
+
+		assertThatThrownBy(
+				() -> check("create", symbolicLink(link, allowed.toAbsolutePath().resolve("pivot/../secret"))))
+						.isInstanceOf(SecurityException.class)
+						.hasMessageContaining(root.toRealPath().resolve("outside/secret").toString());
+	}
+
+	/**
+	 * A link's own folder is walked as the operating system walks it, so a
+	 * {@code ..} after a linked folder in the link's name leaves that folder's real
+	 * place.
+	 *
+	 * @throws IOException if a folder cannot be made
+	 */
+	@Test
+	void aParentStepInTheLinksNameLeavesALinkedFolder() throws IOException {
+		Path deep = Files.createDirectories(root.resolve("outside/deep"));
+		Path work = Files.createDirectories(root.resolve("work"));
+		makeLink(work.resolve("link"), deep);
+		install(new String[] { work.toString() }, new String[0]);
+
+		assertThatThrownBy(() -> check("create", symbolicLink(work.resolve("link/../l"), Path.of("x"))))
+				.isInstanceOf(SecurityException.class)
+				.hasMessageContaining(root.toRealPath().resolve("outside/x").toString());
+	}
+
+	/**
+	 * A target that cannot be told is refused: a loop of links, and a {@code ..}
+	 * after a name that does not exist yet, which a link made there later could
+	 * redirect.
+	 *
+	 * @throws IOException if a link cannot be made
+	 */
+	@Test
+	void aTargetThatCannotBeToldIsRefused() throws IOException {
+		Path work = Files.createDirectories(root.resolve("work"));
+		makeLink(work.resolve("a"), work.resolve("b"));
+		makeLink(work.resolve("b"), work.resolve("a"));
+		Path link = work.resolve("new");
+		install(new String[] { "*" }, new String[0]);
+
+		assertThatThrownBy(() -> check("create", symbolicLink(link, Path.of("a/x"))))
+				.isInstanceOf(SecurityException.class);
+		assertThatThrownBy(() -> check("create", symbolicLink(link, Path.of("missing/../x"))))
+				.isInstanceOf(SecurityException.class);
+	}
+
+	/**
 	 * Installs a policy granting reading everywhere, creating and overwriting on
 	 * the given places, pinned as the policy installation pins them.
 	 *
@@ -209,7 +294,7 @@ public abstract class LinkCreationContract {
 	private void install(String[] read, String[] create, String[] overwrite) {
 		AOPMode.ASPECTJ.reset();
 		AdviceSettings.set(mode(), "allowedListedClasses", new String[0]);
-		AdviceSettings.set(mode(), "pathsAllowedToBeRead", read);
+		AdviceSettings.set(mode(), "pathsAllowedToBeRead", JavaAOPTestCaseSettings.pinnedPaths(read));
 		AdviceSettings.set(mode(), "pathsAllowedToBeCreated", JavaAOPTestCaseSettings.pinnedPaths(create));
 		AdviceSettings.set(mode(), "pathsAllowedToBeOverwritten", JavaAOPTestCaseSettings.pinnedPaths(overwrite));
 		AdviceSettings.set(mode(), "aopMode", mode().name());
@@ -265,7 +350,8 @@ public abstract class LinkCreationContract {
 
 	/**
 	 * Makes a symbolic link as trusted test code, or skips the test where the file
-	 * system cannot.
+	 * system cannot. An Ares refusal is not a file system limit, so it fails the
+	 * test.
 	 *
 	 * @param link   the link
 	 * @param target where it points
@@ -273,7 +359,7 @@ public abstract class LinkCreationContract {
 	private static void makeLink(Path link, Path target) {
 		try {
 			Files.createSymbolicLink(link, target);
-		} catch (UnsupportedOperationException | IOException | SecurityException noLinks) {
+		} catch (UnsupportedOperationException | IOException noLinks) {
 			Assumptions.abort("This file system cannot make symbolic links: " + noLinks);
 		}
 	}

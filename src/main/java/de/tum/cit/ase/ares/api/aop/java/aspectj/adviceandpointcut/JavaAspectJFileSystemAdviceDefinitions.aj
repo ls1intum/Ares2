@@ -273,18 +273,15 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	// <editor-fold desc="Forbidden handling">
 
 	/**
-	 * Tells whether a path lies outside every allowed path. A missing or empty
-	 * allow-list allows nothing, so every path is forbidden; a {@code *} entry
-	 * allows everything. The path's links are resolved first, so a link cannot lead
-	 * out of an allowed folder; the allowed paths are compared as installed, already
-	 * pinned to their real places, so a link made later cannot move them.
+	 * Tells whether a path lies outside every allowed path. No list or an empty
+	 * one allows nothing; {@code *} allows everything. The path's links are
+	 * followed first; the allowed paths are compared as installed, already pinned.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
 	 * @param target                              the path to test
-	 * @param allowedPathsAsStrings               the allowed paths, possibly null
-	 * @param allowNonExistingPathsToBeConsidered whether a path that does not exist
-	 *                                            yet is still checked
+	 * @param allowedPathsAsStrings               the allowed paths, or null
+	 * @param allowNonExistingPathsToBeConsidered whether a missing path is checked
 	 * @return true if the path is forbidden
 	 */
 	private static boolean checkIfPathIsForbidden(@Nullable FileTarget target, @Nullable String[] allowedPathsAsStrings,
@@ -785,6 +782,26 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if (violation == null) {
 			return;
 		}
+		refusePathRole(actionLabel, noAllowRuleConfigured, violation, systemMethodToCheck, studentCalledMethod,
+				fullMethodSignature, thisJoinPoint);
+	}
+
+	/**
+	 * Refuses one path of a call. The text is built only here, once the call is
+	 * refused.
+	 *
+	 * @param actionLabel           the refused action
+	 * @param noAllowRuleConfigured whether the policy lists nothing for it
+	 * @param violation             the refused path, as shown
+	 * @param systemMethodToCheck   the method named in the refusal
+	 * @param studentCalledMethod   the student method
+	 * @param fullMethodSignature   the signature
+	 * @param thisJoinPoint         the join point
+	 * @throws SecurityException always
+	 */
+	private void refusePathRole(@Nonnull String actionLabel, boolean noAllowRuleConfigured,
+			@Nonnull String violation, @Nonnull String systemMethodToCheck, @Nullable String studentCalledMethod,
+			@Nonnull String fullMethodSignature, @Nonnull JoinPoint thisJoinPoint) {
 		throw new SecurityException(localize("security.advice.illegal.file.execution", systemMethodToCheck,
 				localizeAction(actionLabel), violation, describeDeniedCall(thisJoinPoint, fullMethodSignature)
 						+ describeCaller(studentCalledMethod),
@@ -828,22 +845,19 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Decides a link creation on its own. A symbolic link needs create on its name
-	 * and on its target, a relative target read from the link's folder as the
-	 * operating system reads it. A hard link needs create on its name and overwrite
-	 * on the original, since writing through it changes the original, and its name
-	 * may not be readable or runnable where the original is not.
+	 * Decides a link creation: a symbolic link needs create on its name and on its
+	 * target, a hard link create on its name and overwrite on the original.
 	 *
-	 * @param action              the file-system action
-	 * @param declaringTypeName   the method's class
-	 * @param methodName          the called method
-	 * @param parameters          the call arguments
-	 * @param methodToCheck       the method named in a refusal
-	 * @param studentCalledMethod the student method, for a refusal
-	 * @param fullMethodSignature the signature, for a refusal
-	 * @param thisJoinPoint       the join point, for the refusal
-	 * @return {@code true} if the call made a link and was allowed
-	 * @throws SecurityException if the link is not allowed
+	 * @param action              the action
+	 * @param declaringTypeName   the class
+	 * @param methodName          the method
+	 * @param parameters          the arguments
+	 * @param methodToCheck       for a refusal
+	 * @param studentCalledMethod for a refusal
+	 * @param fullMethodSignature for a refusal
+	 * @param thisJoinPoint       for a refusal
+	 * @return whether it made an allowed link
+	 * @throws SecurityException if refused
 	 */
 	private boolean checkLinkSpecialCase(@Nonnull String action, @Nonnull String declaringTypeName,
 			@Nonnull String methodName, @Nullable Object[] parameters, @Nonnull String methodToCheck,
@@ -857,8 +871,17 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			checkSinglePathRole("create", "pathsAllowedToBeCreated", isolateParameter(parameters, 0), true,
 					methodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
 			@Nullable
-			Object target = linkTargetAsTheSystemReadsIt(parameterAt(parameters, 0), parameterAt(parameters, 1));
-			checkSinglePathRole("create", "pathsAllowedToBeCreated", target == null ? new Object[0] : new Object[] { target },
+			Object target = parameterAt(parameters, 1);
+			@Nullable
+			Object where = target instanceof Path ? linkTargetAsTheSystemReadsIt(parameterAt(parameters, 0), target)
+					: target;
+			if (target instanceof Path && where == null) {
+				@Nullable
+				String[] created = getValueFromSettings("pathsAllowedToBeCreated");
+				refusePathRole("create", created == null || created.length == 0, target.toString(), methodToCheck,
+						studentCalledMethod, fullMethodSignature, thisJoinPoint);
+			}
+			checkSinglePathRole("create", "pathsAllowedToBeCreated", where == null ? new Object[0] : new Object[] { where },
 					true, methodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
 			return true;
 		}
@@ -874,45 +897,133 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Where a symbolic link's target lies, as the operating system reads it: an
-	 * absolute target as it is, a relative one from the real place of the link's
-	 * folder, links in it followed first, which is the working directory for a
-	 * link given as a bare name.
+	 * Where a symbolic link's target lies, as the operating system reads it: a
+	 * relative target from the link's folder, the working directory for a bare
+	 * name, walked as {@link #resolveInSystemOrder} walks it.
 	 *
 	 * @param link   the link's path, as passed
-	 * @param target the target, as passed
-	 * @return the target to check, or {@code null} when it is no path
+	 * @param target the target, a trusted path
+	 * @return the target's real place, or {@code null} when it cannot be told
 	 */
 	@Nullable
-	private static Object linkTargetAsTheSystemReadsIt(@Nullable Object link, @Nullable Object target) {
-		if (!(target instanceof Path)) {
-			return target;
-		}
+	private static Path linkTargetAsTheSystemReadsIt(@Nullable Object link, @Nonnull Object target) {
 		requireTrustedRuntimeType(target);
 		Path targetPath = (Path) target;
 		if (targetPath.isAbsolute()) {
-			return targetPath;
+			return resolveInSystemOrder(targetPath);
 		}
 		@Nullable
-		Path linkPath = variableToPath(link, true);
-		@Nullable
-		Path folder = linkPath == null ? null : linkPath.getParent();
-		Path written = folder == null ? Path.of("").toAbsolutePath() : folder;
-		return resolveExistingAncestorRealPath(written).resolve(targetPath);
+		Path folder = null;
+		if (link instanceof Path) {
+			requireTrustedRuntimeType(link);
+			folder = ((Path) link).toAbsolutePath().getParent();
+		}
+		return resolveInSystemOrder((folder == null ? Path.of("").toAbsolutePath() : folder).resolve(targetPath));
 	}
 
 	/**
-	 * Refuses a hard link whose new name would let the code read or run the
-	 * original where the original itself may not be read or run: the name and the
-	 * original are the same file, and following links does not tell them apart.
+	 * The most links one path may pass through before it counts as a loop, as on
+	 * Linux.
+	 */
+	private static final int MAX_LINK_HOPS = 40;
+
+	/**
+	 * Where a path lies as the operating system walks it: name by name from its
+	 * root, so a link is followed before a later {@code ..} applies. Names from the
+	 * first missing one on are kept as written.
 	 *
-	 * @param parameters          the call arguments: the new name, then the
-	 *                            original
-	 * @param methodToCheck       the method named in a refusal
-	 * @param studentCalledMethod the student method, for a refusal
-	 * @param fullMethodSignature the signature, for a refusal
-	 * @param thisJoinPoint       the join point, for the refusal
-	 * @throws SecurityException if the name would add read or run access
+	 * @param absolute the absolute path, not normalised
+	 * @return the real place, or {@code null} for a loop of links, an unreadable
+	 *         name or a {@code ..} after a missing name
+	 */
+	@Nullable
+	private static Path resolveInSystemOrder(@Nonnull Path absolute) {
+		@Nullable
+		Path current = absolute.getRoot();
+		List<Path> pending = namesOf(absolute);
+		boolean missing = false;
+		int hops = 0;
+		try {
+			while (current != null && !pending.isEmpty()) {
+				String name = pending.remove(0).toString();
+				Path next = current.resolve(name);
+				if ("..".equals(name)) {
+					current = missing ? null : parentOrRoot(current);
+				} else if (".".equals(name)) {
+					continue;
+				} else if (missing || !Files.exists(next, LinkOption.NOFOLLOW_LINKS)) {
+					missing = true;
+					current = next;
+				} else if (Files.isSymbolicLink(next)) {
+					hops++;
+					current = hops > MAX_LINK_HOPS ? null : followStoredLink(current, next, pending);
+				} else {
+					current = next.toRealPath();
+				}
+			}
+			return current;
+		} catch (IOException | SecurityException | UnsupportedOperationException unreadable) {
+			return null;
+		}
+	}
+
+	/**
+	 * Puts the names a link stores in front of the names still to walk.
+	 *
+	 * @param folder  the real folder holding the link
+	 * @param link    the link
+	 * @param pending the names still to walk
+	 * @return where the walk goes on: the link's folder, or the root of an
+	 *         absolute link
+	 * @throws IOException if the link cannot be read
+	 */
+	@Nullable
+	private static Path followStoredLink(@Nonnull Path folder, @Nonnull Path link, @Nonnull List<Path> pending)
+			throws IOException {
+		Path stored = Files.readSymbolicLink(link);
+		pending.addAll(0, namesOf(stored));
+		return stored.isAbsolute() ? stored.getRoot() : folder;
+	}
+
+	/**
+	 * The names of a path, in order, without its root.
+	 *
+	 * @param path the path
+	 * @return its names
+	 */
+	@Nonnull
+	private static List<Path> namesOf(@Nonnull Path path) {
+		List<Path> names = new ArrayList<>();
+		for (int i = 0; i < path.getNameCount(); i++) {
+			names.add(path.getName(i));
+		}
+		return names;
+	}
+
+	/**
+	 * A path's parent, or the path itself at its root, as {@code ..} at the root
+	 * stays there.
+	 *
+	 * @param path the path
+	 * @return its parent or itself
+	 */
+	@Nonnull
+	private static Path parentOrRoot(@Nonnull Path path) {
+		@Nullable
+		Path parent = path.getParent();
+		return parent == null ? path : parent;
+	}
+
+	/**
+	 * Refuses a hard link whose new name may be read or run where the original
+	 * may not, since both names are the same file.
+	 *
+	 * @param parameters          the new name, then the original
+	 * @param methodToCheck       named in a refusal
+	 * @param studentCalledMethod the student method
+	 * @param fullMethodSignature the signature
+	 * @param thisJoinPoint       the join point
+	 * @throws SecurityException if the name adds access
 	 */
 	private void checkHardLinkAddsNoAccess(@Nullable Object[] parameters, @Nonnull String methodToCheck,
 			@Nullable String studentCalledMethod, @Nonnull String fullMethodSignature,

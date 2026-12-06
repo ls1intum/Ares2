@@ -107,7 +107,8 @@ class LinkCreationTest {
 
 	/**
 	 * Requires a write below the granted "late" folder to be refused once trusted
-	 * code has made "late" a link elsewhere, after the run checked the grant.
+	 * code has made "late" a link elsewhere, after the run checked the grant. The
+	 * link is removed again, so a later run does not pin the grant to it.
 	 *
 	 * @param root the working folder of the combination
 	 * @throws IOException if the fixture cannot be prepared
@@ -117,12 +118,27 @@ class LinkCreationTest {
 		Path elsewhere = Files.createDirectories(root.resolve("elsewhere"));
 		assertThrows(NoSuchFileException.class, () -> LinkMaker.write(late.resolve("first.txt").toString()));
 		try {
+			makeLateLink(late, elsewhere);
+			assertThrows(SecurityException.class, () -> LinkMaker.write(late.resolve("second.txt").toString()));
+			assertTrue(Files.notExists(elsewhere.resolve("second.txt")));
+		} finally {
+			Files.deleteIfExists(late);
+		}
+	}
+
+	/**
+	 * Makes "late" a link to the other folder as trusted test code, or skips the
+	 * test where the file system cannot make one.
+	 *
+	 * @param late      the link
+	 * @param elsewhere where it points
+	 */
+	private static void makeLateLink(Path late, Path elsewhere) {
+		try {
 			Files.createSymbolicLink(late.toAbsolutePath(), elsewhere.toAbsolutePath());
 		} catch (UnsupportedOperationException | IOException noLinks) {
 			Assumptions.abort("This file system cannot make symbolic links: " + noLinks);
 		}
-		assertThrows(SecurityException.class, () -> LinkMaker.write(late.resolve("second.txt").toString()));
-		assertTrue(Files.notExists(elsewhere.resolve("second.txt")));
 	}
 
 	/**

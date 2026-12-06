@@ -408,7 +408,7 @@ regardingFileSystemInteractions:
 | `executeAllFiles` | true/false | Allow executing files |
 | `deleteAllFiles` | true/false | Allow deleting files |
 
-**Links.** A path means the real place it named when Ares first switched the policy on in this test run. A symbolic link made there later does not move the permission, so Ares refuses a write through that link. A real folder made there later keeps the permission. Making a symbolic link needs `createAllFiles` on the link and on the place it points to; Ares reads a relative target from the link's folder, as the operating system does. Making a hard link needs `createAllFiles` on the new name and `overwriteAllFiles` on the original, because a write through the new name changes the original.
+**Links.** A path means the real place it named when Ares first switched the policy on in this test run. A symbolic link made there later does not move the permission, so Ares refuses a write through that link. A real folder made there later keeps the permission. Making a symbolic link needs `createAllFiles` on the link and on the place it points to; Ares follows the links in the target before it applies `..`, and reads a relative target from the link's folder, as the operating system does. Ares refuses a target it cannot follow, such as a loop of links. Making a hard link needs `createAllFiles` on the new name and `overwriteAllFiles` on the original, because a write through the new name changes the original. If the new name may be read or run, the original must allow reading or running too, so these two permissions alone can still be refused.
 
 **Example: Allow reading from a data folder**
 

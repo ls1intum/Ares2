@@ -77,7 +77,8 @@ public final class JavaAOPTestCaseSettings {
 
 	/**
 	 * Pins file permission paths to their real places: each one the first time this
-	 * run sees it, then always the same. {@code *} stays as it is.
+	 * run sees it, then always the same. {@code *} and an empty entry stay as
+	 * written, so the checks still refuse an empty entry.
 	 *
 	 * @param paths the paths as written, or {@code null}
 	 * @return the pinned paths, or {@code null}
@@ -88,7 +89,7 @@ public final class JavaAOPTestCaseSettings {
 		}
 		String[] pinned = new String[paths.length];
 		for (int i = 0; i < paths.length; i++) {
-			pinned[i] = paths[i] == null || "*".equals(paths[i]) ? paths[i]
+			pinned[i] = paths[i] == null || "*".equals(paths[i]) || paths[i].isEmpty() ? paths[i]
 					: PINNED_PATHS.computeIfAbsent(paths[i], JavaAOPTestCaseSettings::realPlace);
 		}
 		return pinned;
@@ -97,7 +98,8 @@ public final class JavaAOPTestCaseSettings {
 	/**
 	 * The real place a path names now: its nearest existing folder with links
 	 * followed, then the part still to be made, as written. A path that cannot be
-	 * read stays as written, which matches nothing that was resolved.
+	 * read stays as written, and a checked path that cannot be resolved may keep
+	 * that same spelling and match it.
 	 *
 	 * @param path the path as written
 	 * @return the real place

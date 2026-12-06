@@ -178,18 +178,15 @@ public class JavaAOPTestCase extends AOPTestCase {
 	}
 
 	/**
-	 * Sets the value for a given Java advice setting using reflection.
-	 * <p>
-	 * This method accesses the field of the {@code JavaAOPTestCaseSettings} class
-	 * using reflection and assigns the specified value to it. This allows
-	 * dynamically setting advice configurations based on the security test case
-	 * being executed.
-	 * </p>
+	 * Stores one advice setting in the boot copy of the settings and in the copy of
+	 * the current thread's class loader. A file permission list is pinned to its
+	 * real places first.
 	 *
-	 * @param adviceSetting the name of the advice setting field, must not be null.
-	 * @param value         the value to assign to the advice setting, can be null.
-	 * @throws SecurityException if there is any error during field access or value
-	 *                           assignment.
+	 * @param adviceSetting    the setting name
+	 * @param value            the value, possibly null
+	 * @param architectureMode the architecture mode
+	 * @param aopMode          the AOP mode
+	 * @throws SecurityException if the setting cannot be stored
 	 */
 	public static void setJavaAdviceSettingValue(@Nonnull String adviceSetting, @Nullable Object value,
 			@Nonnull String architectureMode, @Nonnull String aopMode) {

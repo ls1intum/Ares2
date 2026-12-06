@@ -1030,7 +1030,8 @@ public abstract class FileSystemContract {
 	/**
 	 * A listed link whose target is missing is pinned as written, so it covers what
 	 * lies below it now, and no longer once its target appears and the file behind
-	 * it resolves elsewhere.
+	 * it resolves elsewhere. Skipped where the system cannot follow the link to the
+	 * folder made later.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException                  if the folder cannot be resolved
@@ -1045,6 +1046,8 @@ public abstract class FileSystemContract {
 		assertThat(pinned).containsExactly(link.toString());
 		assertThat(pathForbidden(link.resolve("child"), pinned, true)).isFalse();
 		Files.createDirectory(folder.resolve("missing"));
+		Assumptions.assumeTrue(Files.isDirectory(link),
+				"this system cannot follow a file link to a folder, so the target never appears behind it");
 		assertThat(pathForbidden(link.resolve("child"), pinned, true)).isTrue();
 	}
 
@@ -1059,9 +1062,10 @@ public abstract class FileSystemContract {
 	@Test
 	void anEmptyListEntryIsSkipped(@TempDir Path directory) throws IOException, ReflectiveOperationException {
 		Path file = existing(directory);
-		assertThat(pathForbidden(file, new String[] { null, directory.toString() }, true)).isFalse();
+		String granted = directory.toRealPath().toString();
+		assertThat(pathForbidden(file, new String[] { null, granted }, true)).isFalse();
 		assertThat(pathForbidden(file, new String[] { null }, true)).isTrue();
-		assertThat(pathForbidden(null, new String[] { directory.toString() }, true)).isFalse();
+		assertThat(pathForbidden(null, new String[] { granted }, true)).isFalse();
 		assertThat(pathForbidden(file, null, true)).isTrue();
 	}
 
@@ -1094,8 +1098,8 @@ public abstract class FileSystemContract {
 	@Test
 	void onlyARefusedEntryIsNamed(@TempDir Path directory) throws IOException {
 		Path file = existing(directory);
-		String[] none = new String[] { directory.resolve("other").toString() };
-		String[] all = new String[] { directory.toString() };
+		String[] none = new String[] { directory.toRealPath().resolve("other").toString() };
+		String[] all = new String[] { directory.toRealPath().toString() };
 		Class<?>[] types = new Class<?>[] { Object.class, String[].class, boolean.class };
 		assertThat((String) fileHelper("extractViolationPath", types, null, none, true)).isNull();
 		assertThat((String) fileHelper("extractViolationPath", types, new byte[] { 1 }, none, true)).isNull();
@@ -1600,10 +1604,11 @@ public abstract class FileSystemContract {
 	void anArrayIsRefusedOnlyForARefusedEntry(@TempDir Path directory) throws IOException {
 		Path file = existing(directory);
 		Class<?>[] types = new Class<?>[] { Object.class, String[].class, boolean.class };
+		Path granted = directory.toRealPath();
 		assertThat((Boolean) fileHelper("analyseViolation", types, new Object[] { file },
-				new String[] { directory.toString() }, true)).isFalse();
+				new String[] { granted.toString() }, true)).isFalse();
 		assertThat((Boolean) fileHelper("analyseViolation", types, new Object[] { file },
-				new String[] { directory.resolve("other").toString() }, true)).isTrue();
+				new String[] { granted.resolve("other").toString() }, true)).isTrue();
 	}
 
 	/**
