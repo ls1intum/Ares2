@@ -288,14 +288,29 @@ public final class ConfigurationUtils {
 	 * @throws SecurityException naming the entry, when such a grant exists.
 	 */
 	private static void requireNoWriteGrantOnThePolicy(Path policyPath, SupervisedCode supervisedCode) {
-		Path policy = policyPath.toAbsolutePath();
+		List<Path> ways = waysToThePolicy(policyPath);
 		supervisedCode.theFollowingResourceAccessesArePermitted().regardingFileSystemInteractions().stream()
 				.filter(entry -> entry.overwriteAllFiles() || entry.createAllFiles())
-				.map(FilePermission::onThisPathAndAllPathsBelow).filter(granted -> covers(granted, policy, policyPath))
-				.findFirst().ifPresent(granted -> {
+				.map(FilePermission::onThisPathAndAllPathsBelow)
+				.filter(granted -> ways.stream().anyMatch(way -> covers(granted, way, policyPath))).findFirst()
+				.ifPresent(granted -> {
 					throw new SecurityException(
 							Messages.localized("policy.behavior.write.grant.policy", policyPath, granted));
 				});
+	}
+
+	/**
+	 * Every way the policy file may be opened: as named, and with {@code .} and
+	 * {@code ..} removed from the name first, as the policy reader opens it. The
+	 * two lead to different files when a link stands before a {@code ..}, so both
+	 * are protected.
+	 *
+	 * @param policyPath the policy file as named.
+	 * @return the absolute ways, without repeats.
+	 */
+	private static List<Path> waysToThePolicy(Path policyPath) {
+		Path named = policyPath.toAbsolutePath();
+		return Stream.of(named, named.normalize()).distinct().toList();
 	}
 
 	/**
