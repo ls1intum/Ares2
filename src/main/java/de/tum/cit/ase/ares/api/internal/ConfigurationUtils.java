@@ -331,8 +331,10 @@ public final class ConfigurationUtils {
 	 */
 	private static List<Path> entriesOnTheWay(Path policy, Path policyPath, String granted) {
 		List<Path> entries = new ArrayList<>();
-		for (Path current = policy; current.getParent() != null; current = current.getParent()) {
-			entries.add(realLocation(current.getParent(), policyPath, granted).resolve(current.getFileName()));
+		Path current = policy;
+		for (Path parent = current.getParent(); parent != null; parent = parent.getParent()) {
+			entries.add(realLocation(parent, policyPath, granted).resolve(String.valueOf(current.getFileName())));
+			current = parent;
 		}
 		return entries;
 	}
