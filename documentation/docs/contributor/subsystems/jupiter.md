@@ -30,7 +30,7 @@ gets a say before, around and after every test.
 
 | Class | Purpose |
 | --- | --- |
-| `@Public` / `@Hidden` | Marks whether a test is public or hidden; a hidden test waits until its deadline and then reports only its status |
+| `@Public` / `@Hidden` | Marks whether a test is public or hidden; a hidden test waits until its deadline and then reports only a fixed failure text |
 | `@PublicTest` / `@HiddenTest` | The same, combined with JUnit's own `@Test` |
 | `JupiterAresTest` | Internal meta-annotation that registers all four extensions at once |
 | `JupiterSecurityExtension` | Reads the `@Policy` configuration and applies the sandbox around each test and around the constructor and setup and teardown methods, resetting it afterwards. A phase that runs before any method policy is known needs a class `@Policy` |
@@ -52,11 +52,12 @@ annotation runs unsupervised.
 is written against the framework-agnostic `TestContext` rather than against JUnit, which keeps that logic independent of the test framework.
 
 The deadline check runs in the guard **before** the test body executes. Before that deadline,
-Ares skips the body and shows the scheduling message. After the deadline, a hidden failure
-keeps its grading status, but Ares withholds its failure reason, stack and console output. This covers failures that reach Ares. A failure in a callback of an instructor's own JUnit extension goes to JUnit directly and keeps its text. Class-level `@BeforeAll` and `@AfterAll` reach Ares only when the class carries `@Public` or `@Hidden`. JUnit applies an extension declared on a method to that method alone.
+Ares skips the body and shows the scheduling message, which names the deadline. After the
+deadline, a hidden failure keeps its grading status, but Ares replaces its failure with the fixed
+text `Hidden test failed.` and withholds its reason, stack and console output. This covers failures that reach Ares. A failure in a callback of an instructor's own JUnit extension goes to JUnit directly and keeps its text. Class-level `@BeforeAll` and `@AfterAll` reach Ares only when the class carries `@Public` or `@Hidden`. JUnit applies an extension declared on a method to that method alone.
 
 Sometimes JUnit constructs a test and runs setup before Ares checks its method deadline. Ares hides
-output from these phases. A failure in either phase produces a failed result with no details instead
+output from these phases. A failure in either phase produces the same fixed hidden failure instead
 of the scheduling message; Ares still skips the test body.
 
 ## Further reading

@@ -27,6 +27,7 @@ import ch.qos.logback.core.read.ListAppender;
 import de.tum.cit.ase.ares.api.context.TestContext;
 import de.tum.cit.ase.ares.api.context.TestType;
 import de.tum.cit.ase.ares.api.internal.ReportingUtils;
+import de.tum.cit.ase.ares.api.internal.TestGuardUtils;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.integration.testuser.FutureHiddenConstructorUser;
 import de.tum.cit.ase.ares.integration.testuser.HiddenCallbackFailureUser;
@@ -298,13 +299,16 @@ class HiddenFeedbackContractTest {
 				.contains("Unable to make field accessible");
 	}
 
-	/** A future hidden test keeps the existing scheduling message. */
+	/**
+	 * A future hidden test fails with the scheduling message naming its deadline.
+	 */
 	@Test
-	void futureDeadlineReportsSchedule() {
+	void futureDeadlineReportsTheDeadline() {
 		TestExecutionResult result = result("futureHiddenMethod");
 		assertEquals(TestExecutionResult.Status.FAILED, result.getStatus());
 		assertThat(result.getThrowable().orElseThrow().getMessage())
-				.isEqualTo(Messages.localized("test_guard.hidden_test_before_deadline_message"));
+				.isEqualTo(Messages.localized("test_guard.hidden_test_before_deadline_message",
+						TestGuardUtils.deadlineInMessages(TestGuardUtils.parseDeadline("2999-01-01 00:00"))));
 	}
 
 	/**
@@ -352,13 +356,18 @@ class HiddenFeedbackContractTest {
 		assertNoThrowableDetails(result.getThrowable().orElseThrow());
 	}
 
-	/** Checks the detail fields of a student-visible hidden throwable. */
+	/**
+	 * Checks that a student-visible hidden throwable carries only the fixed hidden
+	 * text: no cause, no suppressed failure, no stack and nothing secret.
+	 */
 	private static void assertNoThrowableDetails(Throwable throwable) {
 		assertNotNull(throwable);
-		assertNull(throwable.getMessage());
+		assertThat(throwable.getMessage()).isIn(Messages.localized("test_guard.hidden_test_failed"),
+				Messages.localized("test_guard.hidden_test_aborted"));
 		assertNull(throwable.getCause());
+		assertThat(throwable.getSuppressed()).isEmpty();
 		assertThat(throwable.getStackTrace()).isEmpty();
-		assertThat(throwable.toString()).isEmpty();
+		assertThat(throwable.toString()).doesNotContain("SECRET");
 	}
 
 	/** Finds the finished result for a fixture method by its display name. */

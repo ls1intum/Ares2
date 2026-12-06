@@ -7,6 +7,7 @@ import java.util.Locale;
 import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
+import org.opentest4j.TestAbortedException;
 
 import de.tum.cit.ase.ares.api.Deadline;
 import de.tum.cit.ase.ares.api.PrivilegedExceptionsOnly;
@@ -57,8 +58,8 @@ class ReportingUtilsMessageShapeTest {
 	}
 
 	/**
-	 * A failed hidden test keeps only its failed status and nothing of the original
-	 * failure: no text, no cause, no suppressed failure and no stack.
+	 * A failed hidden test shows only the fixed hidden failure and nothing of the
+	 * original failure: no text, no cause, no suppressed failure and no stack.
 	 */
 	@Test
 	void hiddenFailureKeepsOnlyItsStatusWithoutStudentDetail() throws Exception {
@@ -71,14 +72,31 @@ class ReportingUtilsMessageShapeTest {
 	}
 
 	/**
-	 * A hidden test that meets an internal Ares fault keeps only its failed status,
-	 * with no text, cause or stack, so the fault does not reveal why it failed.
+	 * A hidden test that meets an internal Ares fault shows the same fixed hidden
+	 * failure, reason Student-Code included, so the reason does not reveal why it
+	 * failed.
 	 */
 	@Test
-	void hiddenInternalFaultKeepsOnlyTheFailedStatus() throws Exception {
+	void hiddenInternalFaultShowsTheSameHiddenFailure() throws Exception {
 		TestContext hidden = TestContextFixtures.of(Fixtures.class, "plain", TestType.HIDDEN); //$NON-NLS-1$
 
 		assertHiddenFailure(ReportingUtils.processThrowable(new SecurityException(INTERNAL_FAULT), hidden));
+	}
+
+	/**
+	 * An aborted hidden test stays aborted and shows only the fixed hidden abort,
+	 * without its reason, cause or stack.
+	 */
+	@Test
+	void hiddenAbortStaysAbortedWithTheFixedText() throws Exception {
+		TestContext hidden = TestContextFixtures.of(Fixtures.class, "plain", TestType.HIDDEN); //$NON-NLS-1$
+
+		Throwable reported = ReportingUtils.processThrowable(new TestAbortedException(STUDENT_SECRET), hidden);
+
+		assertThat(reported).isInstanceOf(TestAbortedException.class).hasNoCause()
+				.hasMessage(Messages.localized("test_guard.hidden_test_aborted"));
+		assertThat(reported.getSuppressed()).isEmpty();
+		assertThat(reported.getStackTrace()).isEmpty();
 	}
 
 	/**
@@ -117,7 +135,7 @@ class ReportingUtilsMessageShapeTest {
 
 		assertRedacted(english);
 		assertThat(english.getMessage()).isEqualTo(
-				"Ares Security Error (Reason: Ares-Code; Stage: Execution): Hidden tests will be executed after the deadline."); //$NON-NLS-1$
+				"Ares Security Error (Reason: Ares-Code; Stage: Execution): Hidden tests will be executed after 2999-01-01 00:00 UTC."); //$NON-NLS-1$
 		assertRedacted(german);
 		assertThat(german.getMessage()).startsWith("Ares Sicherheitsfehler (Grund: Ares-Code; Phase: Ausführung): "); //$NON-NLS-1$
 	}
@@ -213,7 +231,7 @@ class ReportingUtilsMessageShapeTest {
 	void failingTestBodyIsReportedProcessed() throws Exception {
 		TestContext hidden = TestContextFixtures.of(Fixtures.class, "plain", TestType.HIDDEN);
 
-		HiddenTestFailure reported = assertThrows(HiddenTestFailure.class,
+		SecurityException reported = assertThrows(SecurityException.class,
 				() -> ReportingUtils.doProceedAndPostProcess(() -> {
 					throw new IllegalStateException(STUDENT_SECRET);
 				}, hidden));
@@ -270,14 +288,15 @@ class ReportingUtilsMessageShapeTest {
 	}
 
 	/**
-	 * Checks that a hidden result is the empty failure marker: no text, cause,
+	 * Checks that a hidden result is the fixed hidden failure: a
+	 * {@link SecurityException} with the hidden-failure text and no cause,
 	 * suppressed failure or stack.
 	 *
 	 * @param reported the failure to check
 	 */
 	private static void assertHiddenFailure(Throwable reported) {
-		assertThat(reported).isExactlyInstanceOf(HiddenTestFailure.class).hasNoCause();
-		assertThat(reported.getMessage()).isNull();
+		assertThat(reported).isExactlyInstanceOf(SecurityException.class).hasNoCause()
+				.hasMessage(Messages.localized("test_guard.hidden_test_failed"));
 		assertThat(reported.getSuppressed()).isEmpty();
 		assertThat(reported.getStackTrace()).isEmpty();
 	}

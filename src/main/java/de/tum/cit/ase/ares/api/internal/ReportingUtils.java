@@ -41,12 +41,12 @@ public final class ReportingUtils {
 	}
 
 	/**
-	 * Turns a failure into what the report shows. A hidden test keeps only its
-	 * status: failed or aborted, with no text, cause or stack, and an Ares fault in
-	 * it is logged as a fixed line only. Otherwise an internal fault shows a fixed
-	 * prefixed {@link SecurityException} asking to contact the instructor. Any
-	 * other failure is cleaned, or replaced by the instructor text under
-	 * privileged-only reporting.
+	 * Turns a failure into what the report shows. A hidden test shows only that it
+	 * failed or was aborted, as a fixed Ares message without cause or stack, also
+	 * for an Ares fault, which is logged as a fixed line only. Otherwise an
+	 * internal fault shows a fixed prefixed {@link SecurityException} asking to
+	 * contact the instructor. Any other failure is cleaned, or replaced by the
+	 * instructor text under privileged-only reporting.
 	 *
 	 * @param t       the failure the test threw
 	 * @param context the context of the test
@@ -83,9 +83,22 @@ public final class ReportingUtils {
 		}
 	}
 
-	/** Returns a status-preserving throwable with no hidden detail or stack. */
+	/**
+	 * The result of a hidden test: aborted stays aborted, anything else is the
+	 * fixed hidden failure. Neither carries the original's text, cause or stack.
+	 */
 	private static Throwable hiddenResult(Throwable original) {
-		return original instanceof TestAbortedException ? new HiddenTestAbort() : new HiddenTestFailure();
+		return original instanceof TestAbortedException ? new HiddenTestAbort() : hiddenFailure();
+	}
+
+	/**
+	 * The fixed failure of a hidden test. Its reason is Student-Code whatever the
+	 * cause, so the reason says nothing about why the hidden test failed.
+	 */
+	private static SecurityException hiddenFailure() {
+		SecurityException failure = new SecurityException(localized("test_guard.hidden_test_failed")); //$NON-NLS-1$
+		failure.setStackTrace(new StackTraceElement[0]);
+		return failure;
 	}
 
 	/** Redacts a class lifecycle failure shared with at least one hidden test. */

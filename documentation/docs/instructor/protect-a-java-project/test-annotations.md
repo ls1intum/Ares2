@@ -100,7 +100,7 @@ code shown in [Setup](setup.md), passes. If the deadline has not passed, the tes
 pass either. It fails with
 
 ```text
-java.lang.SecurityException: Ares Security Error (Reason: Ares-Code; Stage: Execution): Hidden tests will be executed after the deadline.
+java.lang.SecurityException: Ares Security Error (Reason: Ares-Code; Stage: Execution): Hidden tests will be executed after 2020-06-09 03:14 Europe/Berlin.
 ```
 
 and the test was not executed, because the deadline is always checked before any hidden test

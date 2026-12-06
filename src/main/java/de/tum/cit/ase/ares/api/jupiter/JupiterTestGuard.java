@@ -18,6 +18,7 @@ import org.junit.platform.commons.support.AnnotationSupport;
 
 import de.tum.cit.ase.ares.api.Deadline;
 import de.tum.cit.ase.ares.api.context.TestType;
+import de.tum.cit.ase.ares.api.internal.ConfigurationUtils;
 
 /**
  * This class' main purpose is to guard the {@link HiddenTest}s execution and
@@ -26,13 +27,26 @@ import de.tum.cit.ase.ares.api.context.TestType;
  * @author Christian Femers
  */
 @API(status = Status.INTERNAL)
-public final class JupiterTestGuard implements UnifiedInvocationInterceptor, BeforeEachCallback, AfterEachCallback {
+public final class JupiterTestGuard
+		implements UnifiedInvocationInterceptor, BeforeAllCallback, BeforeEachCallback, AfterEachCallback {
 
 	/** Store namespace for the hidden stream capture. */
 	private static final ExtensionContext.Namespace CAPTURE_NAMESPACE = ExtensionContext.Namespace
 			.create(JupiterTestGuard.class);
 	/** Store key for the capture installed before test callbacks. */
 	private static final String CAPTURE_KEY = "hiddenOutputCapture"; //$NON-NLS-1$
+
+	/**
+	 * Checks the policy's visibility entries once for a class that carries an Ares
+	 * annotation itself, so a refused entry fails the class once, before any of its
+	 * tests run, instead of every test. Runs only where JUnit registers the guard
+	 * on the class: {@code @Public} or {@code @Hidden} on the class. A policy that
+	 * cannot be read is left to the tests.
+	 */
+	@Override
+	public void beforeAll(ExtensionContext context) {
+		ConfigurationUtils.requireVisibilityEntriesMatch(JupiterContext.of(context));
+	}
 
 	/** Starts capture before I/O managers and other test callbacks run. */
 	@Override
@@ -175,8 +189,8 @@ public final class JupiterTestGuard implements UnifiedInvocationInterceptor, Bef
 	/**
 	 * Finds a hidden method in a mixed test class for class lifecycle methods.
 	 * Annotations decide alone here: a test is under Ares only through an Ares
-	 * annotation on it or its class, that annotation wins over the policy's lists,
-	 * and a list entry naming a test without one fails every test.
+	 * annotation on it or its class, and a list entry naming a test without one, or
+	 * contradicting its annotation, fails every test.
 	 */
 	private static boolean containsHiddenTest(ExtensionContext context) {
 		return context.getTestClass().map(JupiterTestGuard::hasHiddenMethodInHierarchy).orElse(false);

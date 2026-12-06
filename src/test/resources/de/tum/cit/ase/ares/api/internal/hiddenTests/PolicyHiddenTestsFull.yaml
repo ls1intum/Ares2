@@ -20,4 +20,3 @@ regardingTheSupervisedCode:
       theFollowingTestsAreHidden:
         - "de.tum.cit.ase.ares.api.internal.ConfigurationUtilsHiddenTestsTest.ListedClass"
         - "de.tum.cit.ase.ares.api.internal.ConfigurationUtilsHiddenTestsTest.Methods#listedMethod"
-        - "de.tum.cit.ase.ares.api.internal.ConfigurationUtilsHiddenTestsTest.PublicClass"

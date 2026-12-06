@@ -89,12 +89,12 @@ public class HiddenTestsPolicyUser {
 	}
 
 	/**
-	 * A public test in a class the policy lists stays public. Runs: the annotation
-	 * wins over the policy's list.
+	 * A public test in a class the policy lists as hidden. Never runs: the entry
+	 * contradicts the annotation, so the policy fails the test.
 	 */
 	@PublicTest
 	@Policy(value = POLICIES + "PolicyHiddenTestsListedUser.yaml", withinPath = SUBJECT)
-	void annotationWinsOverTheList() {
+	void contradictingListEntryIsRefused() {
 	}
 
 	/**

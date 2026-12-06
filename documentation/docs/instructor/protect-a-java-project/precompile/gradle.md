@@ -409,13 +409,13 @@ The threat this addresses is student **code** that declares a reserved package, 
 
 ## Keep hidden report details out of build output
 
-A hidden test can fail for grading after its deadline without giving students its failure details. Copy `examples/ares-exercise-gradle/gradle/AresHiddenReports.gradle` from this Ares repository into the exercise's `gradle/` folder and add this line to `build.gradle`:
+A hidden test that fails after its deadline reports only the fixed text `Hidden test failed.`, so its reports need no rewriting. Gradle's console log can still print the details of a failure that escaped Ares. Copy `examples/ares-exercise-gradle/gradle/AresHiddenReports.gradle` from this Ares repository into the exercise's `gradle/` folder and add this line to `build.gradle`:
 
 ```groovy
 apply from: 'gradle/AresHiddenReports.gradle'
 ```
 
-The script removes hidden failure text from the XML report of the `test` task and prevents that task from printing exception stacks in Gradle's console log. It configures the `test` task only. Another test task, such as `integrationTest`, is not covered. The HTML report keeps the test name and failed status; public failure details remain in its report page.
+The script stops the `test` task from printing exceptions, their causes and their stacks in Gradle's console log. It configures the `test` task only. Another test task, such as `integrationTest`, is not covered. The XML and HTML reports keep every test's result: a hidden test shows its fixed text, a public test its own failure.
 
 ## Verify your setup
 

@@ -1,6 +1,8 @@
 package de.tum.cit.ase.ares.api.internal;
 
 import java.io.IOException;
+import java.lang.annotation.Annotation;
+import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -10,6 +12,7 @@ import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -150,11 +153,13 @@ public final class ConfigurationUtils {
 
 	/**
 	 * Returns the active policy's hidden-test schedule and visibility, having
-	 * checked that every entry names a real test class or method.
+	 * checked that every entry names a supervised test and agrees with its
+	 * annotation.
 	 *
 	 * @param context the test context.
 	 * @return the schedule and visibility; empty when not configured.
-	 * @throws IllegalArgumentException when an entry matches nothing.
+	 * @throws SecurityException when an entry matches nothing, no supervised test,
+	 *                           or contradicts an annotation.
 	 */
 	public static Optional<VisibilityAndScheduleConfiguration> findPolicyVisibilityAndSchedule(TestContext context) {
 		VisibilityAndScheduleConfiguration visibility = testBehavior(context)
@@ -162,6 +167,39 @@ public final class ConfigurationUtils {
 		if (visibility == null) {
 			return Optional.empty();
 		}
+		requireMatches(visibility, context);
+		return Optional.of(visibility);
+	}
+
+	/**
+	 * Checks a class's visibility entries once, before its tests run. A policy that
+	 * cannot be read is left to each test, which reports it the way its own
+	 * visibility allows, so a hidden class does not show that error here.
+	 *
+	 * @param context the context of the class.
+	 * @throws SecurityException when an entry matches nothing, no supervised test,
+	 *                           or contradicts an annotation.
+	 */
+	public static void requireVisibilityEntriesMatch(TestContext context) {
+		VisibilityAndScheduleConfiguration visibility;
+		try {
+			visibility = testBehavior(context).regardingTheVisibilityAndScheduleOfTheTestCases();
+		} catch (RuntimeException unreadable) {
+			return;
+		}
+		if (visibility != null) {
+			requireMatches(visibility, context);
+		}
+	}
+
+	/**
+	 * Requires every entry of both visibility lists to match, see
+	 * {@link #requireMatch(String, String, ClassLoader)}.
+	 *
+	 * @param visibility the policy's visibility.
+	 * @param context    the context, whose class loader loads the named classes.
+	 */
+	private static void requireMatches(VisibilityAndScheduleConfiguration visibility, TestContext context) {
 		ClassLoader loader = context.testClass().map(Class::getClassLoader)
 				.orElseGet(() -> Thread.currentThread().getContextClassLoader());
 		for (String entry : visibility.theFollowingTestsAreHidden()) {
@@ -170,7 +208,6 @@ public final class ConfigurationUtils {
 		for (String entry : visibility.theFollowingTestsArePublic()) {
 			requireMatch("theFollowingTestsArePublic", entry, loader);
 		}
-		return Optional.of(visibility);
 	}
 
 	/**
@@ -405,14 +442,15 @@ public final class ConfigurationUtils {
 	 * Requires a visibility entry to name a test Ares supervises: a method entry a
 	 * JUnit test method the class declares or inherits, a class entry a class that
 	 * has one, itself, in a supertype or in a {@code @Nested} class, and every such
-	 * test under an Ares annotation. Any other entry would never apply, so the test
-	 * would silently keep its other visibility, or run unsupervised.
+	 * test under an Ares annotation that gives it the same visibility. Any other
+	 * entry would never apply, so the test would silently keep its other
+	 * visibility, or run unsupervised.
 	 *
 	 * @param field  the list the entry is in, for the message.
 	 * @param entry  the entry.
 	 * @param loader the loader of the test classes.
-	 * @throws IllegalArgumentException when the entry matches nothing, no test, or
-	 *                                  an unsupervised test.
+	 * @throws SecurityException when the entry matches nothing, no test, an
+	 *                           unsupervised test, or contradicts an annotation.
 	 */
 	private static void requireMatch(String field, String entry, ClassLoader loader) {
 		int hash = entry.indexOf('#');
@@ -421,22 +459,89 @@ public final class ConfigurationUtils {
 		boolean matches = testClass.isPresent()
 				&& (hash < 0 || declaresMethod(testClass.get(), entry.substring(hash + 1)));
 		if (!matches) {
-			throw new IllegalArgumentException(
-					Messages.localized("policy.behavior.hidden.tests.unmatched", field, entry));
+			throw new SecurityException(Messages.localized("policy.behavior.hidden.tests.unmatched", field, entry));
 		}
 		boolean namesATest = hash < 0 ? holdsTest(testClass.get(), new HashSet<>())
 				: hasTestMethod(testClass.get(), entry.substring(hash + 1));
 		if (!namesATest) {
-			throw new IllegalArgumentException(
-					Messages.localized("policy.behavior.hidden.tests.not.a.test", field, entry));
+			throw new SecurityException(Messages.localized("policy.behavior.hidden.tests.not.a.test", field, entry));
 		}
 		boolean supervised = hash < 0 ? holdsOnlySupervisedTests(testClass.get(), new HashSet<>())
 				: testMethods(testClass.get(), entry.substring(hash + 1))
 						.allMatch(method -> isSupervised(testClass.get(), method));
 		if (!supervised) {
-			throw new IllegalArgumentException(
-					Messages.localized("policy.behavior.hidden.tests.unsupervised", field, entry));
+			throw new SecurityException(Messages.localized("policy.behavior.hidden.tests.unsupervised", field, entry));
 		}
+		TestType listed = "theFollowingTestsAreHidden".equals(field) ? TestType.HIDDEN : TestType.PUBLIC;
+		Stream<Method> named = hash < 0 ? allTestMethods(testClass.get(), new HashSet<>())
+				: testMethods(testClass.get(), entry.substring(hash + 1));
+		named.forEach(method -> requireAgreement(field, entry, listed, testClass.get(), method));
+	}
+
+	/**
+	 * Every JUnit test method of a class, declared, inherited or in a
+	 * {@code @Nested} class.
+	 *
+	 * @param type    the class.
+	 * @param visited the classes already searched, against cycles.
+	 * @return the test methods
+	 */
+	private static Stream<Method> allTestMethods(Class<?> type, Set<Class<?>> visited) {
+		if (!visited.add(type)) {
+			return Stream.empty();
+		}
+		Stream<Method> own = typeHierarchy(type).flatMap(current -> Stream.of(current.getDeclaredMethods()))
+				.filter(ConfigurationUtils::isTestMethod);
+		Stream<Method> nested = Stream.of(type.getDeclaredClasses())
+				.filter(inner -> AnnotationSupport.isAnnotated(inner, Nested.class))
+				.flatMap(inner -> allTestMethods(inner, visited));
+		return Stream.concat(own, nested);
+	}
+
+	/**
+	 * Requires a listed test's Ares annotation to give it the visibility of the
+	 * list, since the annotation decides and the entry would otherwise be ignored.
+	 *
+	 * @param field  the list the entry is in.
+	 * @param entry  the entry.
+	 * @param listed the visibility the list gives.
+	 * @param owner  the class the entry names.
+	 * @param method the listed test method.
+	 * @throws SecurityException when the annotation gives the other visibility
+	 */
+	private static void requireAgreement(String field, String entry, TestType listed, Class<?> owner, Method method) {
+		Optional<Annotation> carrier = aresAnnotationOf(method).or(
+				() -> Stream.<Class<?>>iterate(method.getDeclaringClass(), Objects::nonNull, Class::getEnclosingClass)
+						.map(ConfigurationUtils::aresAnnotationOf).flatMap(Optional::stream).findFirst());
+		carrier.filter(annotation -> typeOf(annotation) != listed).ifPresent(annotation -> {
+			throw new SecurityException(
+					Messages.localized("policy.behavior.visibility.entry.contradicts.annotation", field, entry,
+							annotation.annotationType().getSimpleName(), owner.getName() + "#" + method.getName()));
+		});
+	}
+
+	/**
+	 * The annotation on an element that makes it an Ares test, such as
+	 * {@code @HiddenTest} or {@code @Public}.
+	 *
+	 * @param element the method or class.
+	 * @return the annotation, if any
+	 */
+	private static Optional<Annotation> aresAnnotationOf(AnnotatedElement element) {
+		return Stream.of(element.getAnnotations())
+				.filter(annotation -> AnnotationSupport.isAnnotated(annotation.annotationType(), JupiterAresTest.class))
+				.findFirst();
+	}
+
+	/**
+	 * The visibility an Ares test annotation gives.
+	 *
+	 * @param annotation an annotation carrying {@link JupiterAresTest}.
+	 * @return hidden or public
+	 */
+	private static TestType typeOf(Annotation annotation) {
+		return AnnotationSupport.findAnnotation(annotation.annotationType(), JupiterAresTest.class).orElseThrow()
+				.value();
 	}
 
 	/**

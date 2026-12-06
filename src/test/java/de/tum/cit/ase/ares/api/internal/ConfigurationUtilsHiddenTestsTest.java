@@ -21,6 +21,7 @@ import de.tum.cit.ase.ares.api.ExtendedDeadline;
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.context.TestContext;
 import de.tum.cit.ase.ares.api.context.TestType;
+import de.tum.cit.ase.ares.api.jupiter.Hidden;
 import de.tum.cit.ase.ares.api.jupiter.HiddenTest;
 import de.tum.cit.ase.ares.api.jupiter.JupiterContext;
 import de.tum.cit.ase.ares.api.jupiter.Public;
@@ -133,16 +134,32 @@ class ConfigurationUtilsHiddenTestsTest {
 		assertThat(jupiterContext(Methods.class, "otherMethod").findTestType()).isEmpty();
 	}
 
-	/** A class-level {@code @Public} wins over the list. */
+	/**
+	 * A hidden-list entry naming a class marked {@code @Public} is refused as a
+	 * {@link SecurityException} naming the entry and the annotation.
+	 *
+	 * @throws Exception if the fixture cannot be read
+	 */
 	@Test
-	void aClassAnnotationWinsOverTheList() throws Exception {
-		assertThat(jupiterContext(PublicClass.class, "test").findTestType()).contains(TestType.PUBLIC);
+	void anEntryContradictingAClassAnnotationIsRefused() throws Exception {
+		assertThatThrownBy(() -> ConfigurationUtils.findPolicyVisibilityAndSchedule(context(PublicClass.class, "test")))
+				.isInstanceOf(SecurityException.class).hasMessageContaining("PublicClass")
+				.hasMessageContaining("contradicts the annotation @Public ");
 	}
 
-	/** A method annotation wins over a listed class. */
+	/**
+	 * A hidden-list entry naming a class with a {@code @PublicTest} method is
+	 * refused, naming that method.
+	 *
+	 * @throws Exception if the fixture cannot be read
+	 */
 	@Test
-	void aMethodAnnotationWinsOverTheList() throws Exception {
-		assertThat(jupiterContext(ListedClass.class, "publicTest").findTestType()).contains(TestType.PUBLIC);
+	void anEntryContradictingAMethodAnnotationIsRefused() throws Exception {
+		assertThatThrownBy(() -> ConfigurationUtils
+				.findPolicyVisibilityAndSchedule(context(ListedWithPublicMethod.class, "publicTest")))
+						.isInstanceOf(SecurityException.class)
+						.hasMessageContaining("contradicts the annotation @PublicTest")
+						.hasMessageContaining("ListedWithPublicMethod#publicTest");
 	}
 
 	/** An entry naming no loadable class fails a public test, naming the entry. */
@@ -151,7 +168,7 @@ class ConfigurationUtilsHiddenTestsTest {
 		TestContext context = context(UnmatchedClass.class, "test");
 		when(context.findTestType()).thenReturn(Optional.of(TestType.PUBLIC));
 
-		assertThatThrownBy(() -> TestGuardUtils.checkForHidden(context)).isInstanceOf(IllegalArgumentException.class)
+		assertThatThrownBy(() -> TestGuardUtils.checkForHidden(context)).isInstanceOf(SecurityException.class)
 				.hasMessageContaining("NoSuchClass");
 	}
 
@@ -161,7 +178,7 @@ class ConfigurationUtilsHiddenTestsTest {
 		TestContext context = context(UnmatchedMethod.class, "test");
 		when(context.findTestType()).thenReturn(Optional.of(TestType.HIDDEN));
 
-		assertThatThrownBy(() -> TestGuardUtils.checkForHidden(context)).isInstanceOf(IllegalArgumentException.class)
+		assertThatThrownBy(() -> TestGuardUtils.checkForHidden(context)).isInstanceOf(SecurityException.class)
 				.hasMessageContaining("Methods#noSuchMethod");
 	}
 
@@ -178,9 +195,8 @@ class ConfigurationUtilsHiddenTestsTest {
 			TestContext context = context(Helpers.class, "test");
 			when(context.findTestType()).thenReturn(Optional.of(type));
 
-			assertThatThrownBy(() -> TestGuardUtils.checkForHidden(context))
-					.isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Helpers#helper")
-					.hasMessageContaining("names no test");
+			assertThatThrownBy(() -> TestGuardUtils.checkForHidden(context)).isInstanceOf(SecurityException.class)
+					.hasMessageContaining("Helpers#helper").hasMessageContaining("names no test");
 		}
 	}
 
@@ -210,8 +226,8 @@ class ConfigurationUtilsHiddenTestsTest {
 			TestContext context = context(UnmatchedPublic.class, "test");
 			when(context.findTestType()).thenReturn(Optional.of(type));
 
-			assertThatThrownBy(() -> TestGuardUtils.checkForHidden(context))
-					.isInstanceOf(IllegalArgumentException.class).hasMessageContaining("theFollowingTestsArePublic")
+			assertThatThrownBy(() -> TestGuardUtils.checkForHidden(context)).isInstanceOf(SecurityException.class)
+					.hasMessageContaining("theFollowingTestsArePublic")
 					.hasMessageContaining("Methods#noSuchPublicMethod");
 		}
 	}
@@ -258,23 +274,23 @@ class ConfigurationUtilsHiddenTestsTest {
 				TestContext context = context(fixture, "test");
 				when(context.findTestType()).thenReturn(Optional.of(type));
 
-				assertThatThrownBy(() -> TestGuardUtils.checkForHidden(context))
-						.isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Unsupervised")
-						.hasMessageContaining("does not supervise");
+				assertThatThrownBy(() -> TestGuardUtils.checkForHidden(context)).isInstanceOf(SecurityException.class)
+						.hasMessageContaining("Unsupervised").hasMessageContaining("does not supervise");
 			}
 		}
 	}
 
 	/**
-	 * An entry naming an unannotated test of a class marked {@code @Public} is
-	 * accepted, since the class annotation puts the test under Ares.
+	 * A hidden-list entry naming an unannotated test of a class marked
+	 * {@code @Hidden} is accepted, since the class annotation puts the test under
+	 * Ares and agrees with the list.
 	 *
 	 * @throws Exception if the fixture cannot be read
 	 */
 	@Test
 	void anEntryNamingATestSupervisedThroughItsClassIsAccepted() throws Exception {
 		TestContext context = context(SupervisedByClass.class, "test");
-		when(context.findTestType()).thenReturn(Optional.of(TestType.PUBLIC));
+		when(context.findTestType()).thenReturn(Optional.of(TestType.HIDDEN));
 
 		assertThatCode(() -> TestGuardUtils.checkForHidden(context)).doesNotThrowAnyException();
 	}
@@ -410,11 +426,6 @@ class ConfigurationUtilsHiddenTestsTest {
 		void test() {
 		}
 
-		/** Read reflectively. */
-		@PublicTest
-		void publicTest() {
-		}
-
 		/** A nested class inside the listed one. */
 		class Inner {
 			/** Read reflectively. */
@@ -438,13 +449,27 @@ class ConfigurationUtilsHiddenTestsTest {
 		}
 	}
 
-	/** A public class the full policy lists. */
-	@Policy(FULL)
+	/** A public class a policy lists as hidden. */
+	@Policy(FIXTURES + "PolicyHiddenTestsContradictingClass.yaml")
 	@Public
 	static class PublicClass {
 		/** Read reflectively. */
 		@Testable
 		void test() {
+		}
+	}
+
+	/** A class a policy lists as hidden, one of whose tests is public. */
+	@Policy(FIXTURES + "PolicyHiddenTestsContradictingMethod.yaml")
+	static class ListedWithPublicMethod {
+		/** Read reflectively. */
+		@HiddenTest
+		void test() {
+		}
+
+		/** Read reflectively. */
+		@PublicTest
+		void publicTest() {
 		}
 	}
 
@@ -571,10 +596,10 @@ class ConfigurationUtilsHiddenTestsTest {
 	}
 
 	/**
-	 * A public class under a policy whose hidden list names its unannotated test.
+	 * A hidden class under a policy whose hidden list names its unannotated test.
 	 */
 	@Policy(FIXTURES + "PolicyHiddenTestsSupervisedByClass.yaml")
-	@Public
+	@Hidden
 	static class SupervisedByClass {
 		/** Read reflectively; the class annotation puts it under Ares. */
 		@Testable

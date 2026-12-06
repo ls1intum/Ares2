@@ -17,6 +17,7 @@ import org.junit.platform.testkit.engine.Events;
 import de.tum.cit.ase.ares.api.Deadline;
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent;
+import de.tum.cit.ase.ares.api.localization.Messages;
 
 /**
  * Checks that an {@link Error} while the guard is armed for a hidden test's
@@ -100,7 +101,8 @@ class JupiterSecurityExtensionHiddenArmingTest {
 		Throwable reported = events.failed().stream().findFirst().orElseThrow().getPayload(TestExecutionResult.class)
 				.orElseThrow().getThrowable().orElseThrow();
 		assertThat(armingThrew).isTrue();
-		assertThat(reported.getClass().getName()).isEqualTo("de.tum.cit.ase.ares.api.internal.HiddenTestFailure");
+		assertThat(reported).isExactlyInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("test_guard.hidden_test_failed"));
 		assertThat(String.valueOf(reported)).doesNotContain("SECRET_ARMING_ERROR");
 		assertThat(reported.getCause()).isNull();
 		assertThat(reached).isFalse();

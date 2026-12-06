@@ -17,11 +17,17 @@ import org.junit.jupiter.api.io.TempDir;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 
-/** Checks the actual Gradle and Maven artefacts for an opaque failed result. */
+/**
+ * Checks the actual Gradle and Maven artefacts: a failed hidden test shows only
+ * its fixed text, while a public failure keeps its details.
+ */
 class HiddenFeedbackReportArtifactsTest {
 
 	/** JUnit release used by the exercise report probes. */
 	private static final String JUNIT_VERSION = "6.1.3";
+
+	/** The fixed text of a failed hidden test. */
+	private static final String HIDDEN_FAILURE = "Ares Security Error (Reason: Student-Code; Stage: Execution): Hidden test failed.";
 
 	/** A failed hidden result and a readable public control. */
 	private static final String FIXTURE = """
@@ -35,12 +41,11 @@ class HiddenFeedbackReportArtifactsTest {
 			import org.junit.jupiter.api.extension.InvocationInterceptor;
 			import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
 			class HiddenFeedbackArtifactFixtureTest {
-			    /** A marker with no diagnostic text. */
-			    static final class HiddenTestFailure extends AssertionError {
-			        /** Removes the stack from the marker. */
-			        HiddenTestFailure() { setStackTrace(new StackTraceElement[0]); }
-			        /** Leaves no text for a report renderer. */
-			        @Override public String toString() { return ""; }
+			    /** The fixed failure Ares reports for a hidden test, without a stack. */
+			    static SecurityException hiddenFailure() {
+			        SecurityException failure = new SecurityException("%s");
+			        failure.setStackTrace(new StackTraceElement[0]);
+			        return failure;
 			    }
 			    /** Reproduces hidden stream capture at the report boundary. */
 			    static final class HiddenOutput implements InvocationInterceptor {
@@ -63,7 +68,7 @@ class HiddenFeedbackReportArtifactsTest {
 			    @ExtendWith(HiddenOutput.class) @Test void hidden() {
 			        System.out.print("SECRET_HIDDEN_OUT");
 			        System.err.print("SECRET_HIDDEN_ERR");
-			        throw new HiddenTestFailure();
+			        throw hiddenFailure();
 			    }
 			    /** Keeps a public failure and its streams readable. */
 			    @Test void publicFailure() {
@@ -72,10 +77,11 @@ class HiddenFeedbackReportArtifactsTest {
 			        throw new AssertionError("VISIBLE_PUBLIC_REPORT");
 			    }
 			}
-			""";
+			""".formatted(HIDDEN_FAILURE);
 
 	/**
-	 * The Gradle finalizer leaves a failed hidden test with an empty failure block.
+	 * Gradle's reports show a failed hidden test with its fixed text only, and its
+	 * console log no secret.
 	 */
 	@Test
 	void gradleReportHidesDiagnostics(@TempDir Path project) throws Exception {
@@ -97,13 +103,12 @@ class HiddenFeedbackReportArtifactsTest {
 		assertOpaqueFailure(xml);
 		assertThat(Files.readString(xml)).contains("VISIBLE_PUBLIC_REPORT", "PUBLIC_STDOUT", "PUBLIC_STDERR")
 				.doesNotContain("SECRET_HIDDEN");
-		assertThat(output).doesNotContain("HiddenTestFailure").doesNotContain("SECRET_HIDDEN");
-		assertThat(Files.readString(findHtml(project, "hidden().html"))).doesNotContain("HiddenTestFailure")
-				.doesNotContain("SECRET_HIDDEN");
+		assertThat(output).doesNotContain("SECRET_HIDDEN");
+		assertThat(Files.readString(findHtml(project, "hidden().html"))).doesNotContain("SECRET_HIDDEN");
 		assertThat(Files.readString(findHtml(project, "publicFailure().html"))).contains("VISIBLE_PUBLIC_REPORT");
 	}
 
-	/** Surefire keeps failure status without a hidden failure message or stack. */
+	/** Surefire shows a failed hidden test with its fixed text only. */
 	@Test
 	void mavenSurefireHidesDiagnostics(@TempDir Path project) throws Exception {
 		Path source = Files.createDirectories(project.resolve("src/test/java/org/example"));
@@ -126,8 +131,8 @@ class HiddenFeedbackReportArtifactsTest {
 				.doesNotContain("SECRET_HIDDEN");
 		assertThat(Files.readString(
 				project.resolve("target/surefire-reports/org.example.HiddenFeedbackArtifactFixtureTest.txt")))
-						.doesNotContain("HiddenTestFailure");
-		assertThat(output).doesNotContain("HiddenTestFailure").doesNotContain("SECRET_HIDDEN");
+						.doesNotContain("SECRET_HIDDEN");
+		assertThat(output).doesNotContain("SECRET_HIDDEN");
 	}
 
 	/** Runs a probe that must fail because both fixture tests fail. */
@@ -149,7 +154,10 @@ class HiddenFeedbackReportArtifactsTest {
 		}
 	}
 
-	/** Asserts that a hidden testcase retains a blank failure element. */
+	/**
+	 * Asserts that the hidden test case has one failed result, which Gradle files
+	 * as a failure and Surefire as an error, carrying the fixed text and no stack.
+	 */
 	private static void assertOpaqueFailure(Path xml) throws Exception {
 		DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
 		factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
@@ -158,11 +166,13 @@ class HiddenFeedbackReportArtifactsTest {
 			Element testcase = (Element) testcases.item(index);
 			if (testcase.getAttribute("name").startsWith("hidden")) {
 				NodeList failures = testcase.getElementsByTagName("failure");
-				assertThat(failures.getLength()).isEqualTo(1);
-				Element failure = (Element) failures.item(0);
-				assertThat(failure.getTextContent()).isBlank();
-				assertThat(failure.getAttribute("message")).isBlank();
-				assertThat(failure.getAttribute("type")).isBlank();
+				NodeList errors = testcase.getElementsByTagName("error");
+				assertThat(failures.getLength() + errors.getLength()).isEqualTo(1);
+				Element failure = (Element) (failures.getLength() == 1 ? failures.item(0) : errors.item(0));
+				assertThat(failure.getAttribute("message")).endsWith(HIDDEN_FAILURE);
+				assertThat(failure.getAttribute("type")).isEqualTo("java.lang.SecurityException");
+				assertThat(failure.getTextContent().strip())
+						.isEqualTo("java.lang.SecurityException: " + HIDDEN_FAILURE);
 				return;
 			}
 		}

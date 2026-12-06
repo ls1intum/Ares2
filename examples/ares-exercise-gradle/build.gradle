@@ -118,7 +118,7 @@ tasks.withType(Test).configureEach {
 // check.dependsOn test and not the reverse.
 apply from: 'gradle/AresReservedPackages.gradle'
 
-// Keeps hidden failures failed while removing their report diagnostics.
+// Keeps exception details and stacks out of the test task's console log.
 apply from: 'gradle/AresHiddenReports.gradle'
 
 // Ares source-root report, version 1. Needed only by tests that run without a
