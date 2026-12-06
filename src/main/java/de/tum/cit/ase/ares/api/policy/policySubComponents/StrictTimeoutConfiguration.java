@@ -16,11 +16,11 @@ import de.tum.cit.ase.ares.api.localization.Messages;
  *
  * @since 2.3.0
  * @author Luka Petrovic
- * @param theTimeoutIs          the timeout; required and above zero.
- * @param theTerminationGraceIs the grace period, or null when not configured;
- *                              zero means stop at once.
+ * @param theStrictTimeoutIs the timeout; required and above zero.
+ * @param theGracePeriodIs   the grace period, or null when not configured; zero
+ *                           means stop at once.
  */
-public record StrictTimeoutConfiguration(@Nonnull String theTimeoutIs, @Nullable String theTerminationGraceIs) {
+public record StrictTimeoutConfiguration(@Nonnull String theStrictTimeoutIs, @Nullable String theGracePeriodIs) {
 
 	/** The longest grace period a policy may configure. */
 	public static final Duration MAXIMUM_TERMINATION_GRACE = Duration.ofDays(1);
@@ -34,15 +34,15 @@ public record StrictTimeoutConfiguration(@Nonnull String theTimeoutIs, @Nullable
 	 * @throws IllegalArgumentException naming the field out of range.
 	 */
 	public StrictTimeoutConfiguration {
-		Duration timeout = PolicyDuration.parse("theTimeoutIs", theTimeoutIs);
+		Duration timeout = PolicyDuration.parse("theStrictTimeoutIs", theStrictTimeoutIs);
 		if (timeout.isZero() || !fitsInNanoseconds(timeout)) {
 			throw new IllegalArgumentException(
-					Messages.localized("policy.behavior.strict.timeouts.timeout.range", theTimeoutIs));
+					Messages.localized("policy.behavior.strict.timeouts.timeout.range", theStrictTimeoutIs));
 		}
-		if (theTerminationGraceIs != null && PolicyDuration.parse("theTerminationGraceIs", theTerminationGraceIs)
+		if (theGracePeriodIs != null && PolicyDuration.parse("theGracePeriodIs", theGracePeriodIs)
 				.compareTo(MAXIMUM_TERMINATION_GRACE) > 0) {
 			throw new IllegalArgumentException(
-					Messages.localized("policy.behavior.strict.timeouts.grace.range", theTerminationGraceIs));
+					Messages.localized("policy.behavior.strict.timeouts.grace.range", theGracePeriodIs));
 		}
 	}
 
@@ -70,7 +70,7 @@ public record StrictTimeoutConfiguration(@Nonnull String theTimeoutIs, @Nullable
 	 */
 	@Nonnull
 	public Duration timeout() {
-		return PolicyDuration.parse("theTimeoutIs", theTimeoutIs);
+		return PolicyDuration.parse("theStrictTimeoutIs", theStrictTimeoutIs);
 	}
 
 	/**
@@ -82,8 +82,7 @@ public record StrictTimeoutConfiguration(@Nonnull String theTimeoutIs, @Nullable
 	 */
 	@Nonnull
 	public Optional<Duration> terminationGrace() {
-		return Optional.ofNullable(theTerminationGraceIs)
-				.map(grace -> PolicyDuration.parse("theTerminationGraceIs", grace));
+		return Optional.ofNullable(theGracePeriodIs).map(grace -> PolicyDuration.parse("theGracePeriodIs", grace));
 	}
 
 	/**
@@ -108,11 +107,11 @@ public record StrictTimeoutConfiguration(@Nonnull String theTimeoutIs, @Nullable
 
 		/** The timeout to build with. */
 		@Nullable
-		private String theTimeoutIs;
+		private String theStrictTimeoutIs;
 
 		/** The grace period to build with, or null for none. */
 		@Nullable
-		private String theTerminationGraceIs;
+		private String theGracePeriodIs;
 
 		/** Use {@link StrictTimeoutConfiguration#builder()}. */
 		private Builder() {
@@ -123,12 +122,12 @@ public record StrictTimeoutConfiguration(@Nonnull String theTimeoutIs, @Nullable
 		 *
 		 * @since 2.3.0
 		 * @author Luka Petrovic
-		 * @param theTimeoutIs the timeout, such as {@code "2 SECONDS"}.
+		 * @param theStrictTimeoutIs the timeout, such as {@code "2 SECONDS"}.
 		 * @return the updated Builder.
 		 */
 		@Nonnull
-		public Builder theTimeoutIs(@Nullable String theTimeoutIs) {
-			this.theTimeoutIs = theTimeoutIs;
+		public Builder theStrictTimeoutIs(@Nullable String theStrictTimeoutIs) {
+			this.theStrictTimeoutIs = theStrictTimeoutIs;
 			return this;
 		}
 
@@ -137,13 +136,13 @@ public record StrictTimeoutConfiguration(@Nonnull String theTimeoutIs, @Nullable
 		 *
 		 * @since 2.3.0
 		 * @author Luka Petrovic
-		 * @param theTerminationGraceIs the grace period, such as
-		 *                              {@code "500 MILLISECONDS"}; may be null.
+		 * @param theGracePeriodIs the grace period, such as {@code "500 MILLISECONDS"};
+		 *                         may be null.
 		 * @return the updated Builder.
 		 */
 		@Nonnull
-		public Builder theTerminationGraceIs(@Nullable String theTerminationGraceIs) {
-			this.theTerminationGraceIs = theTerminationGraceIs;
+		public Builder theGracePeriodIs(@Nullable String theGracePeriodIs) {
+			this.theGracePeriodIs = theGracePeriodIs;
 			return this;
 		}
 
@@ -157,7 +156,7 @@ public record StrictTimeoutConfiguration(@Nonnull String theTimeoutIs, @Nullable
 		 */
 		@Nonnull
 		public StrictTimeoutConfiguration build() {
-			return new StrictTimeoutConfiguration(theTimeoutIs, theTerminationGraceIs);
+			return new StrictTimeoutConfiguration(theStrictTimeoutIs, theGracePeriodIs);
 		}
 	}
 }

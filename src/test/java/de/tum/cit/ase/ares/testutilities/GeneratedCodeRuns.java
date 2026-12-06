@@ -14,6 +14,7 @@ import java.util.stream.Stream;
 import javax.tools.JavaCompiler;
 import javax.tools.ToolProvider;
 
+import org.assertj.core.api.Assertions;
 import org.junit.platform.engine.TestExecutionResult;
 import org.junit.platform.engine.discovery.DiscoverySelectors;
 import org.junit.platform.testkit.engine.EngineExecutionResults;
@@ -151,6 +152,22 @@ public final class GeneratedCodeRuns {
 	 */
 	public static List<String> failureMessages(EngineExecutionResults results) {
 		return results.allEvents().failed().stream().map(GeneratedCodeRuns::messageOf).toList();
+	}
+
+	/**
+	 * Checks that a run failed once, because a generated hook was not active: a
+	 * {@link SecurityException} whose text carries the Ares prefix for an Ares
+	 * setup error.
+	 *
+	 * @param results the run's results.
+	 */
+	public static void assertInactiveHookFailure(EngineExecutionResults results) {
+		Assertions
+				.assertThat(results.allEvents().failed().stream()
+						.map(event -> event.getPayload(TestExecutionResult.class)
+								.flatMap(TestExecutionResult::getThrowable).orElse(null)))
+				.singleElement().isInstanceOf(SecurityException.class).extracting(Throwable::getMessage).asString()
+				.startsWith("Ares Security Error (Reason: Ares-Code; Stage: Creation): ").contains("not active");
 	}
 
 	/**

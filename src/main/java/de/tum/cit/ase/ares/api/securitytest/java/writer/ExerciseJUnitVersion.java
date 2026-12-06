@@ -66,7 +66,7 @@ final class ExerciseJUnitVersion {
 				 */
 				static void requireSupportedJUnitEngine(String version) {
 					if (!readsExtensionFilter(version)) {
-						throw new IllegalStateException(@MESSAGES@.localized("generated.junit.engine.unsupported",
+						throw new SecurityException(@MESSAGES@.localized("generated.junit.engine.unsupported",
 								version == null ? "?" : version, MINIMUM_JUNIT_ENGINE));
 					}
 				}

@@ -100,13 +100,13 @@ final class StrictTimeoutSources {
 						} catch (ClassNotFoundException absent) {
 							continue;
 						} catch (LinkageError broken) {
-							throw new ExceptionInInitializerError(new IllegalStateException(
+							throw new ExceptionInInitializerError(new SecurityException(
 									@MESSAGES@.localized("generated.hook.registration.failed", GeneratedStrictTimeout.class.getName(), checks), broken));
 						}
 						try {
 							copied.getMethod("registerGeneratedHookLoader", Class.class).invoke(null, GeneratedStrictTimeout.class);
 						} catch (ReflectiveOperationException | LinkageError | RuntimeException failed) {
-							throw new ExceptionInInitializerError(new IllegalStateException(
+							throw new ExceptionInInitializerError(new SecurityException(
 									@MESSAGES@.localized("generated.hook.registration.failed", GeneratedStrictTimeout.class.getName(), checks), failed));
 						}
 					}
@@ -538,7 +538,7 @@ final class StrictTimeoutSources {
 						if (isHiddenContext(context)) {
 							throw new HiddenTestFailure();
 						}
-						throw new TimeoutException(@MESSAGES@.localized("timeout.failure_message", format(timeout)));
+						throw new StrictTimeoutExpired(@MESSAGES@.localized("timeout.failure_message", format(timeout)));
 					} catch (InterruptedException interrupted) {
 						try {
 							terminate(future, executor, graceNanos);
@@ -574,13 +574,14 @@ final class StrictTimeoutSources {
 					}
 				}
 
-				/** A timed-out hidden result with no student-facing details. */
-				private static final class HiddenTestFailure extends AssertionError implements java.util.function.Supplier<Throwable> {
+				/** A timed-out hidden result: only the fixed hidden-failure text, without a stack. */
+				private static final class HiddenTestFailure extends SecurityException implements java.util.function.Supplier<Throwable> {
 					/** Serialisation identifier for the generated marker. */
 					private static final long serialVersionUID = 1L;
 
-					/** Removes the generated marker's stack. */
+					/** Carries the fixed text and removes the generated marker's stack. */
 					HiddenTestFailure() {
+						super(@MESSAGES@.localized("test_guard.hidden_test_failed"));
 						setStackTrace(new StackTraceElement[0]);
 					}
 
@@ -589,11 +590,26 @@ final class StrictTimeoutSources {
 					public Throwable get() {
 						return new HiddenTestFailure();
 					}
+				}
 
-					/** Leaves no text for report renderers. */
+				/**
+				 * A test that ran past the strict timeout, with the prefixed timeout text and
+				 * no stack, a class of its own so the reporting hook can recognise it.
+				 */
+				private static final class StrictTimeoutExpired extends SecurityException implements java.util.function.Supplier<Throwable> {
+					/** Serialisation identifier for the generated marker. */
+					private static final long serialVersionUID = 1L;
+
+					/** Carries the timeout text and removes the generated marker's stack. */
+					StrictTimeoutExpired(String message) {
+						super(message);
+						setStackTrace(new StackTraceElement[0]);
+					}
+
+					/** A new marker with the same text, carrying nothing attached to this one. */
 					@Override
-					public String toString() {
-						return "";
+					public Throwable get() {
+						return new StrictTimeoutExpired(getMessage());
 					}
 				}
 
@@ -1125,6 +1141,7 @@ final class StrictTimeoutSources {
 				/** The generated hooks' own failure classes, the only ones in their package Ares trusts. */
 				private static final java.util.Set<String> GENERATED_FAILURES = java.util.Set.of(
 						"de.tum.cit.ase.ares.generated.GeneratedStrictTimeout$HiddenTestFailure",
+						"de.tum.cit.ase.ares.generated.GeneratedStrictTimeout$StrictTimeoutExpired",
 						"de.tum.cit.ase.ares.generated.GeneratedStrictTimeout$DetachedFailure",
 						"de.tum.cit.ase.ares.generated.GeneratedStrictTimeout$DetachedViolation",
 						"de.tum.cit.ase.ares.generated.GeneratedFailureReporting$DetachedFailure",
@@ -1401,7 +1418,7 @@ final class StrictTimeoutSources {
 				@Test
 				void strictTimeoutIsActive() {
 					if (!GeneratedStrictTimeout.isGuarding(GeneratedStrictTimeoutSentinelTest.class.getName() + "#strictTimeoutIsActive")) {
-						throw new AssertionError(@MESSAGES@.localized("generated.strict.timeout.inactive"));
+						throw new SecurityException(@MESSAGES@.localized("generated.strict.timeout.inactive"));
 					}
 				}
 

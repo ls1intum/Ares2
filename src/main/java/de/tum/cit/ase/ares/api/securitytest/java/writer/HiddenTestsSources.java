@@ -30,6 +30,9 @@ final class HiddenTestsSources {
 	/** Placeholder for the deadline field of the settings class. */
 	private static final String DEADLINE = "@DEADLINE@";
 
+	/** Placeholder for the deadline text field of the settings class. */
+	private static final String DEADLINE_TEXT = "@DEADLINE_TEXT@";
+
 	/** Placeholder for the always-run-before field of the settings class. */
 	private static final String ALWAYS_RUN_BEFORE = "@ALWAYS_RUN_BEFORE@";
 
@@ -78,7 +81,6 @@ final class HiddenTestsSources {
 			import org.junit.jupiter.api.extension.InvocationInterceptor;
 			import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
 			import org.junit.platform.commons.support.AnnotationSupport;
-			import org.opentest4j.AssertionFailedError;
 			import org.opentest4j.TestAbortedException;
 
 			/**
@@ -113,7 +115,7 @@ final class HiddenTestsSources {
 							.filter(method -> AnnotationSupport.isAnnotated(method, TestTemplate.class));
 					if (template.isPresent() && context.getTestClass().isPresent()
 							&& isHidden(context.getTestClass().get(), Optional.of(template.get().getName())) && isHeldBack()) {
-						return ConditionEvaluationResult.disabled(@MESSAGES@.localized("test_guard.hidden_test_before_deadline_message"));
+						return ConditionEvaluationResult.disabled(@MESSAGES@.localized("test_guard.hidden_test_before_deadline_message", @SETTINGS@.@DEADLINE_TEXT@));
 					}
 					return ConditionEvaluationResult.enabled("");
 				}
@@ -556,12 +558,15 @@ final class HiddenTestsSources {
 				 */
 				private static <T> T decide(Invocation<T> invocation, Optional<Class<?>> testClass,
 						Optional<String> methodName, boolean scheduled) throws Throwable {
+					if (testClass.isPresent() && methodName.isPresent()) {
+						requireAgreement(testClass.get(), methodName.get());
+					}
 					if (testClass.isEmpty() || !isHidden(testClass.get(), methodName)) {
 						return invocation.proceed();
 					}
 					if (scheduled && isHeldBack()) {
 						invocation.skip();
-						throw new HiddenTestScheduled(@MESSAGES@.localized("test_guard.hidden_test_before_deadline_message"));
+						throw new HiddenTestScheduled(@MESSAGES@.localized("test_guard.hidden_test_before_deadline_message", @SETTINGS@.@DEADLINE_TEXT@));
 					}
 					try (OutputCapture capture = new OutputCapture(!outputLimitGuards(testClass.get(), methodName))) {
 						try {
@@ -697,13 +702,14 @@ final class HiddenTestsSources {
 					return failure instanceof TestAbortedException ? new HiddenTestAbort() : new HiddenTestFailure();
 				}
 
-				/** A failed result whose report text is empty. */
-				private static final class HiddenTestFailure extends AssertionError implements java.util.function.Supplier<Throwable> {
+				/** A failed hidden result: only the fixed hidden-failure text, without a stack. */
+				private static final class HiddenTestFailure extends SecurityException implements java.util.function.Supplier<Throwable> {
 					/** Serialisation identifier for the generated marker. */
 					private static final long serialVersionUID = 1L;
 
-					/** Removes the generated marker's stack. */
+					/** Carries the fixed text and removes the generated marker's stack. */
 					HiddenTestFailure() {
+						super(@MESSAGES@.localized("test_guard.hidden_test_failed"));
 						setStackTrace(new StackTraceElement[0]);
 					}
 
@@ -712,16 +718,10 @@ final class HiddenTestsSources {
 					public Throwable get() {
 						return new HiddenTestFailure();
 					}
-
-					/** Leaves no text for report renderers. */
-					@Override
-					public String toString() {
-						return "";
-					}
 				}
 
-				/** A future hidden test's scheduling notice, preserved by reporting hooks. */
-				private static final class HiddenTestScheduled extends AssertionFailedError
+				/** A future hidden test's scheduling notice naming the deadline, preserved by reporting hooks. */
+				private static final class HiddenTestScheduled extends SecurityException
 						implements java.util.function.Supplier<Throwable> {
 					/** Serialisation identifier for the generated marker. */
 					private static final long serialVersionUID = 1L;
@@ -738,13 +738,17 @@ final class HiddenTestsSources {
 					}
 				}
 
-				/** An aborted result whose report text is empty. */
+				/**
+				 * An aborted hidden result: it keeps the aborted status, which only a
+				 * {@code TestAbortedException} can, and shows only the fixed hidden-abort text.
+				 */
 				private static final class HiddenTestAbort extends TestAbortedException implements java.util.function.Supplier<Throwable> {
 					/** Serialisation identifier for the generated marker. */
 					private static final long serialVersionUID = 1L;
 
-					/** Removes the generated marker's stack. */
+					/** Carries the fixed text and removes the generated marker's stack. */
 					HiddenTestAbort() {
+						super(@MESSAGES@.localized("test_guard.hidden_test_aborted"));
 						setStackTrace(new StackTraceElement[0]);
 					}
 
@@ -752,12 +756,6 @@ final class HiddenTestsSources {
 					@Override
 					public Throwable get() {
 						return new HiddenTestAbort();
-					}
-
-					/** Leaves no text for report renderers. */
-					@Override
-					public String toString() {
-						return "";
 					}
 				}
 
@@ -900,6 +898,89 @@ final class HiddenTestsSources {
 					}
 					return PUBLIC.contains(entry) ? Optional.of(false) : Optional.empty();
 				}
+
+				/** The simple names of the annotations that say a test is hidden. */
+				private static final Set<String> HIDDEN_ANNOTATIONS = Set.of("HiddenTest", "Hidden");
+
+				/** The simple names of the annotations that say a test is public. */
+				private static final Set<String> PUBLIC_ANNOTATIONS = Set.of("PublicTest", "Public");
+
+				/** The entry that decides a test's visibility, and whether it is on the hidden list. */
+				private record Listed(String entry, boolean hidden) {
+				}
+
+				/**
+				 * Refuses a list entry that contradicts the test's own visibility annotation,
+				 * such as a hidden-list entry for a test marked {@code @PublicTest}, naming
+				 * the entry and the annotation, before the test runs.
+				 *
+				 * @param testClass the test's class
+				 * @param methodName the test's method name
+				 */
+				private static void requireAgreement(Class<?> testClass, String methodName) {
+					if (isGeneratedTest(testClass)) {
+						return;
+					}
+					Optional<Listed> listed = listedEntry(testClass, methodName);
+					Optional<java.lang.annotation.Annotation> annotation = visibilityAnnotation(testClass, methodName);
+					if (listed.isEmpty() || annotation.isEmpty()) {
+						return;
+					}
+					String name = annotation.get().annotationType().getSimpleName();
+					if (listed.get().hidden() != HIDDEN_ANNOTATIONS.contains(name)) {
+						throw new SecurityException(@MESSAGES@.localized("policy.behavior.visibility.entry.contradicts.annotation",
+								listed.get().hidden() ? "theFollowingTestsAreHidden" : "theFollowingTestsArePublic",
+								listed.get().entry(), name, testClass.getName() + "#" + methodName));
+					}
+				}
+
+				/**
+				 * The entry deciding a test's visibility, looked up as {@code isHidden} does:
+				 * a method entry first, then its class and each class it is nested in.
+				 *
+				 * @param testClass the test's class
+				 * @param methodName the test's method name
+				 * @return the entry, empty when no entry names the test
+				 */
+				private static Optional<Listed> listedEntry(Class<?> testClass, String methodName) {
+					for (Class<?> type : typeHierarchy(testClass)) {
+						String entry = type.getCanonicalName() + "#" + methodName;
+						Optional<Boolean> hidden = type.getCanonicalName() == null ? Optional.empty() : listedAsHidden(entry);
+						if (hidden.isPresent()) {
+							return Optional.of(new Listed(entry, hidden.get()));
+						}
+					}
+					for (Class<?> current = testClass; current != null; current = current.getEnclosingClass()) {
+						String entry = current.getCanonicalName();
+						Optional<Boolean> hidden = entry == null ? Optional.empty() : listedAsHidden(entry);
+						if (hidden.isPresent()) {
+							return Optional.of(new Listed(entry, hidden.get()));
+						}
+					}
+					return Optional.empty();
+				}
+
+				/**
+				 * The nearest visibility annotation of a test, recognised by its simple name:
+				 * on the method, else on its class or a class it is nested in.
+				 *
+				 * @param testClass the test's class
+				 * @param methodName the test's method name
+				 * @return the annotation, empty when the test carries none
+				 */
+				private static Optional<java.lang.annotation.Annotation> visibilityAnnotation(Class<?> testClass, String methodName) {
+					Stream<java.lang.reflect.AnnotatedElement> methods = typeHierarchy(testClass).stream()
+							.flatMap(type -> Stream.of(type.getDeclaredMethods()))
+							.filter(method -> method.getName().equals(methodName))
+							.map(java.lang.reflect.AnnotatedElement.class::cast);
+					Stream<java.lang.reflect.AnnotatedElement> classes = Stream
+							.<Class<?>>iterate(testClass, java.util.Objects::nonNull, Class::getEnclosingClass)
+							.map(java.lang.reflect.AnnotatedElement.class::cast);
+					return Stream.concat(methods, classes).flatMap(element -> Stream.of(element.getAnnotations()))
+							.filter(found -> HIDDEN_ANNOTATIONS.contains(found.annotationType().getSimpleName())
+									|| PUBLIC_ANNOTATIONS.contains(found.annotationType().getSimpleName()))
+							.findFirst();
+				}
 			}
 			""";
 
@@ -920,7 +1001,7 @@ final class HiddenTestsSources {
 				@Test
 				void hiddenTestsAreActive() {
 					if (!GeneratedHiddenTests.isGuarding(GeneratedHiddenTestsSentinelTest.class.getName() + "#hiddenTestsAreActive")) {
-						throw new AssertionError(@MESSAGES@.localized("generated.hidden.tests.inactive"));
+						throw new SecurityException(@MESSAGES@.localized("generated.hidden.tests.inactive"));
 					}
 				}
 			}
@@ -970,6 +1051,7 @@ final class HiddenTestsSources {
 	private static String fill(@Nonnull String source, @Nonnull String messagesClass) {
 		return ExerciseJUnitVersion.withEngineCheck(source).replace(MESSAGES, messagesClass)
 				.replace(SETTINGS, TestBehaviorConfiguration.GENERATED_CLASS_NAME)
+				.replace(DEADLINE_TEXT, TestBehaviorConfiguration.VISIBILITY_DEADLINE_TEXT_FIELD_NAME)
 				.replace(DEADLINE, TestBehaviorConfiguration.VISIBILITY_DEADLINE_FIELD_NAME)
 				.replace(ALWAYS_RUN_BEFORE, TestBehaviorConfiguration.VISIBILITY_RUN_BEFORE_FIELD_NAME)
 				.replace(UNLISTED, TestBehaviorConfiguration.VISIBILITY_UNLISTED_HIDDEN_FIELD_NAME)

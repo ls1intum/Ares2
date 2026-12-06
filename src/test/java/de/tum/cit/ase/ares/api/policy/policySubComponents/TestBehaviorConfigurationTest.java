@@ -56,16 +56,17 @@ class TestBehaviorConfigurationTest {
 	@Test
 	void theStrictTimeoutIsWrittenInNanoseconds() {
 		String withGrace = assignments(TestBehaviorConfiguration.builder()
-				.regardingTheStrictTimeoutForTheTestCases(StrictTimeoutConfiguration.builder().theTimeoutIs("2 SECONDS")
-						.theTerminationGraceIs("500 MILLISECONDS").build())
+				.regardingTheStrictTimeoutForTheTestCases(StrictTimeoutConfiguration.builder()
+						.theStrictTimeoutIs("2 SECONDS").theGracePeriodIs("500 MILLISECONDS").build())
 				.build());
 		assertThat(withGrace)
-				.contains("REGARDING_THE_STRICT_TIMEOUT_THE_TIMEOUT_NANOS = " + Duration.ofSeconds(2).toNanos() + "L;")
-				.contains("REGARDING_THE_STRICT_TIMEOUT_THE_TERMINATION_GRACE_NANOS = "
-						+ Duration.ofMillis(500).toNanos() + "L;");
+				.contains("REGARDING_THE_STRICT_TIMEOUT_THE_STRICT_TIMEOUT_NANOS = " + Duration.ofSeconds(2).toNanos()
+						+ "L;")
+				.contains("REGARDING_THE_STRICT_TIMEOUT_THE_GRACE_PERIOD_NANOS = " + Duration.ofMillis(500).toNanos()
+						+ "L;");
 		String withoutGrace = assignments(TestBehaviorConfiguration.builder().regardingTheStrictTimeoutForTheTestCases(
-				StrictTimeoutConfiguration.builder().theTimeoutIs("1 MINUTES").build()).build());
-		assertThat(withoutGrace).contains("REGARDING_THE_STRICT_TIMEOUT_THE_TERMINATION_GRACE_NANOS = -1L;");
+				StrictTimeoutConfiguration.builder().theStrictTimeoutIs("1 MINUTES").build()).build());
+		assertThat(withoutGrace).contains("REGARDING_THE_STRICT_TIMEOUT_THE_GRACE_PERIOD_NANOS = -1L;");
 	}
 
 	/** An empty output category writes today's defaults. */
@@ -102,9 +103,9 @@ class TestBehaviorConfigurationTest {
 	}
 
 	/**
-	 * The extension is folded into the deadline and the switch is written as given;
-	 * the test-name lists stay out of the settings class, whose fields any test can
-	 * read.
+	 * The extension is folded into the deadline, also in its text for messages, and
+	 * the switch is written as given; the test-name lists stay out of the settings
+	 * class, whose fields any test can read.
 	 */
 	@Test
 	void theVisibilityCategoryWritesItsValues() {
@@ -117,6 +118,7 @@ class TestBehaviorConfigurationTest {
 		assertThat(written)
 				.contains("REGARDING_THE_VISIBILITY_AND_SCHEDULE_THE_DEADLINE = "
 						+ ZonedDateTime.parse("2000-01-02T00:00Z").toInstant().toEpochMilli() + "L;")
+				.contains("REGARDING_THE_VISIBILITY_AND_SCHEDULE_THE_DEADLINE_TEXT = \"2000-01-02 00:00 UTC\";")
 				.contains("REGARDING_THE_VISIBILITY_AND_SCHEDULE_THE_HIDDEN_TESTS_ARE_RUN_BEFORE = "
 						+ ZonedDateTime.parse("1990-01-01T00:00Z").toInstant().toEpochMilli() + "L;")
 				.contains("TESTS_NOT_LISTED_HERE_ARE_HIDDEN = true;").doesNotContain("THE_FOLLOWING_TESTS_ARE")
@@ -166,13 +168,13 @@ class TestBehaviorConfigurationTest {
 	void allFourCategoriesWriteEveryField() {
 		TestBehaviorConfiguration configuration = TestBehaviorConfiguration.builder()
 				.regardingTheStrictTimeoutForTheTestCases(
-						StrictTimeoutConfiguration.builder().theTimeoutIs("2 SECONDS").build())
+						StrictTimeoutConfiguration.builder().theStrictTimeoutIs("2 SECONDS").build())
 				.regardingTheOutputOfTheTestCases(OutputConfiguration.builder().build())
 				.regardingTheFailureFeedbackForTheTestCases(FailureFeedbackConfiguration.builder().build())
 				.regardingTheVisibilityAndScheduleOfTheTestCases(VisibilityAndScheduleConfiguration.builder()
 						.theDeadlineIs("2000-01-01 00:00 UTC").testsNotListedHereAreHidden(false).build())
 				.build();
-		assertThat(configuration.literalFieldAssignments()).hasSize(2 + 2 + 3 + 3);
+		assertThat(configuration.literalFieldAssignments()).hasSize(2 + 2 + 3 + 4);
 	}
 
 	/**
@@ -196,7 +198,7 @@ class TestBehaviorConfigurationTest {
 		return Stream.of(
 				Arguments.of(TestBehaviorFieldNames.STRICT_TIMEOUT, TestBehaviorConfiguration.builder()
 						.regardingTheStrictTimeoutForTheTestCases(
-								StrictTimeoutConfiguration.builder().theTimeoutIs("2 SECONDS").build())
+								StrictTimeoutConfiguration.builder().theStrictTimeoutIs("2 SECONDS").build())
 						.build()),
 				Arguments.of(TestBehaviorFieldNames.OUTPUT,
 						TestBehaviorConfiguration.builder()

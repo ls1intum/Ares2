@@ -30,10 +30,10 @@ public final class TestBehaviorFieldNames {
 	public static final String VISIBILITY_AND_SCHEDULE = "regardingTheVisibilityAndScheduleOfTheTestCases";
 
 	/** The timeout, a duration. */
-	public static final String THE_TIMEOUT_IS = "theTimeoutIs";
+	public static final String THE_STRICT_TIMEOUT_IS = "theStrictTimeoutIs";
 
 	/** The grace period, a duration. */
-	public static final String THE_TERMINATION_GRACE_IS = "theTerminationGraceIs";
+	public static final String THE_GRACE_PERIOD_IS = "theGracePeriodIs";
 
 	/** Whether output is echoed. */
 	public static final String THE_OUTPUT_IS_MIRRORED = "theOutputIsMirrored";
@@ -76,7 +76,7 @@ public final class TestBehaviorFieldNames {
 
 	/** The fields of each category, in the order the policy lists them. */
 	public static final Map<String, List<String>> FIELDS_BY_CATEGORY = Map.of(STRICT_TIMEOUT,
-			List.of(THE_TIMEOUT_IS, THE_TERMINATION_GRACE_IS), OUTPUT,
+			List.of(THE_STRICT_TIMEOUT_IS, THE_GRACE_PERIOD_IS), OUTPUT,
 			List.of(THE_OUTPUT_IS_MIRRORED, THE_MAXIMUM_NUMBER_OF_OUTPUT_CHARACTERS_IS,
 					THE_INPUT_AND_OUTPUT_ARE_MANAGED_BY, THE_CUSTOM_INPUT_AND_OUTPUT_MANAGER_IS),
 			FAILURE_FEEDBACK,
@@ -87,8 +87,8 @@ public final class TestBehaviorFieldNames {
 					TESTS_NOT_LISTED_HERE_ARE_HIDDEN, THE_FOLLOWING_TESTS_ARE_HIDDEN, THE_FOLLOWING_TESTS_ARE_PUBLIC));
 
 	/** The fields each category requires whenever it is present. */
-	public static final Map<String, Set<String>> REQUIRED_BY_CATEGORY = Map.of(STRICT_TIMEOUT, Set.of(THE_TIMEOUT_IS),
-			OUTPUT, Set.of(), FAILURE_FEEDBACK, Set.of(), VISIBILITY_AND_SCHEDULE,
+	public static final Map<String, Set<String>> REQUIRED_BY_CATEGORY = Map.of(STRICT_TIMEOUT,
+			Set.of(THE_STRICT_TIMEOUT_IS), OUTPUT, Set.of(), FAILURE_FEEDBACK, Set.of(), VISIBILITY_AND_SCHEDULE,
 			Set.of(THE_DEADLINE_IS, TESTS_NOT_LISTED_HERE_ARE_HIDDEN));
 
 	/** Not instantiable. */

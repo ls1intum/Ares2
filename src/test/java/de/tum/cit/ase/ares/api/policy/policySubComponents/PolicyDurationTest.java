@@ -51,10 +51,11 @@ class PolicyDurationTest {
 	/** The refusal names the field, the value and the seven units. */
 	@Test
 	void theRefusalNamesTheFieldAndTheUnits() {
-		assertThatThrownBy(() -> PolicyDuration.parse("theTimeoutIs", "2s"))
+		assertThatThrownBy(() -> PolicyDuration.parse("theStrictTimeoutIs", "2s"))
 				.isInstanceOf(IllegalArgumentException.class)
-				.hasMessage(Messages.localized("policy.behavior.duration.invalid", "theTimeoutIs", "2s"))
-				.hasMessageContaining("theTimeoutIs").hasMessageContaining("NANOSECONDS").hasMessageContaining("DAYS");
+				.hasMessage(Messages.localized("policy.behavior.duration.invalid", "theStrictTimeoutIs", "2s"))
+				.hasMessageContaining("theStrictTimeoutIs").hasMessageContaining("NANOSECONDS")
+				.hasMessageContaining("DAYS");
 	}
 
 	/**

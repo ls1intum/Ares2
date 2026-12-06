@@ -105,13 +105,13 @@ final class FailureReportingSources {
 						} catch (ClassNotFoundException absent) {
 							continue;
 						} catch (LinkageError broken) {
-							throw new ExceptionInInitializerError(new IllegalStateException(
+							throw new ExceptionInInitializerError(new SecurityException(
 									@MESSAGES@.localized("generated.hook.registration.failed", GeneratedFailureReporting.class.getName(), checks), broken));
 						}
 						try {
 							copied.getMethod("registerGeneratedHookLoader", Class.class).invoke(null, GeneratedFailureReporting.class);
 						} catch (ReflectiveOperationException | LinkageError | RuntimeException failed) {
-							throw new ExceptionInInitializerError(new IllegalStateException(
+							throw new ExceptionInInitializerError(new SecurityException(
 									@MESSAGES@.localized("generated.hook.registration.failed", GeneratedFailureReporting.class.getName(), checks), failed));
 						}
 					}
@@ -544,7 +544,7 @@ final class FailureReportingSources {
 				 */
 				static Throwable replacementFor(Throwable throwable) {
 					Throwable fallback = throwable instanceof TestAbortedException ? new TestAbortedException()
-							: @SETTINGS@.@ENABLED@ ? new AssertionError(@SETTINGS@.@MESSAGE@)
+							: @SETTINGS@.@ENABLED@ ? new SecurityException(@MESSAGES@.localized("reporting.nonprivileged.failure", @SETTINGS@.@MESSAGE@))
 									: new DetachedFailure(throwable.getClass().getName(), new StackTraceElement[0]);
 					return bounded(() -> replacementWithin(throwable), fallback);
 				}
@@ -556,6 +556,9 @@ final class FailureReportingSources {
 				private static Throwable replacementWithin(Throwable throwable) {
 					if (isHiddenResult(throwable)) {
 						return freshMarker(throwable);
+					}
+					if (isStrictTimeout(throwable)) {
+						return @SETTINGS@.@ENABLED@ ? timeoutReplacement() : freshMarker(throwable);
 					}
 					Throwable violation = violationIn(throwable);
 					if (violation == UNSEARCHED) {
@@ -577,9 +580,14 @@ final class FailureReportingSources {
 						return new TestAbortedException();
 					}
 					if (throwable instanceof TimeoutException) {
-						return new AssertionError(@MESSAGES@.localized("generated.failure.reporting.timeout"));
+						return timeoutReplacement();
 					}
-					return new AssertionError(@SETTINGS@.@MESSAGE@);
+					return new SecurityException(@MESSAGES@.localized("reporting.nonprivileged.failure", @SETTINGS@.@MESSAGE@));
+				}
+
+				/** The fixed timeout text that privileged-only reporting shows for any timeout. */
+				private static SecurityException timeoutReplacement() {
+					return new SecurityException(@MESSAGES@.localized("generated.failure.reporting.timeout"));
 				}
 
 				/**
@@ -608,7 +616,7 @@ final class FailureReportingSources {
 					if (throwable instanceof TestAbortedException) {
 						return new TestAbortedException();
 					}
-					return @SETTINGS@.@ENABLED@ ? new AssertionError(@SETTINGS@.@MESSAGE@)
+					return @SETTINGS@.@ENABLED@ ? new SecurityException(@MESSAGES@.localized("reporting.nonprivileged.failure", @SETTINGS@.@MESSAGE@))
 							: new DetachedFailure(throwable.getClass().getName(), new StackTraceElement[0]);
 				}
 
@@ -653,7 +661,7 @@ final class FailureReportingSources {
 					if (isViolation(attached)) {
 						return fullViolation(attached, copies);
 					}
-					Throwable redacted = new AssertionError(@SETTINGS@.@MESSAGE@);
+					Throwable redacted = new SecurityException(@MESSAGES@.localized("reporting.nonprivileged.failure", @SETTINGS@.@MESSAGE@));
 					redacted.setStackTrace(new StackTraceElement[0]);
 					copies.put(attached, redacted);
 					return redacted;
@@ -1239,6 +1247,7 @@ final class FailureReportingSources {
 				/** The generated hooks' own failure classes, the only ones in their package Ares trusts. */
 				private static final java.util.Set<String> GENERATED_FAILURES = java.util.Set.of(
 						"de.tum.cit.ase.ares.generated.GeneratedStrictTimeout$HiddenTestFailure",
+						"de.tum.cit.ase.ares.generated.GeneratedStrictTimeout$StrictTimeoutExpired",
 						"de.tum.cit.ase.ares.generated.GeneratedStrictTimeout$DetachedFailure",
 						"de.tum.cit.ase.ares.generated.GeneratedStrictTimeout$DetachedViolation",
 						"de.tum.cit.ase.ares.generated.GeneratedFailureReporting$DetachedFailure",
@@ -1503,6 +1512,15 @@ final class FailureReportingSources {
 							|| type.equals("de.tum.cit.ase.ares.generated.GeneratedStrictTimeout$HiddenTestFailure"))
 							&& fromGeneratedHooks(throwable.getClass());
 				}
+
+				/**
+				 * Whether a failure is the strict timeout hook's own timeout; only the hook's own
+				 * class counts, so a student class of the same name is copied like any other.
+				 */
+				private static boolean isStrictTimeout(Throwable throwable) {
+					return throwable.getClass().getName().equals("de.tum.cit.ase.ares.generated.GeneratedStrictTimeout$StrictTimeoutExpired")
+							&& fromGeneratedHooks(throwable.getClass());
+				}
 			}
 			""";
 
@@ -1524,7 +1542,7 @@ final class FailureReportingSources {
 				@Test
 				void failureReportingIsActive() {
 					if (!GeneratedFailureReporting.isGuarding(GeneratedFailureReportingSentinelTest.class.getName() + "#failureReportingIsActive")) {
-						throw new AssertionError(@MESSAGES@.localized("generated.failure.reporting.inactive"));
+						throw new SecurityException(@MESSAGES@.localized("generated.failure.reporting.inactive"));
 					}
 				}
 

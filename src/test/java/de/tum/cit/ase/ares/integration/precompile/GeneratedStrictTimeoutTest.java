@@ -20,6 +20,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.platform.engine.TestExecutionResult;
 import org.junit.platform.testkit.engine.EngineExecutionResults;
 
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
@@ -93,7 +94,8 @@ class GeneratedStrictTimeoutTest {
 				.resolve("GeneratedTestBehaviorSettings.java");
 		String settings = Files
 				.readString(testSources.resolve("de/tum/cit/ase/ares/generated/GeneratedTestBehaviorSettings.java"));
-		String shadow = settings.replaceAll("THE_TIMEOUT_NANOS = \\d+L;", "THE_TIMEOUT_NANOS = 3600000000000L;");
+		String shadow = settings.replaceAll("THE_STRICT_TIMEOUT_NANOS = \\d+L;",
+				"THE_STRICT_TIMEOUT_NANOS = 3600000000000L;");
 		assertThat(shadow).as("the shadow settings class must differ from the generated one").isNotEqualTo(settings);
 		Files.writeString(shadowSource, shadow);
 		compile(shadowSettings, List.of(), shadowSource);
@@ -121,9 +123,11 @@ class GeneratedStrictTimeoutTest {
 									org.junit.jupiter.api.extension.ExtensionContext context) throws Throwable {
 								try { invocation.proceed(); } catch (Throwable failure) { throw new HiddenTestFailure(); }
 							}
-							public static final class HiddenTestFailure extends AssertionError {
-								public HiddenTestFailure() { setStackTrace(new StackTraceElement[0]); }
-								@Override public String toString() { return ""; }
+							public static final class HiddenTestFailure extends SecurityException {
+								public HiddenTestFailure() {
+									super("Ares Security Error (Reason: Student-Code; Stage: Execution): Hidden test failed.");
+									setStackTrace(new StackTraceElement[0]);
+								}
 							}
 						}
 						""");
@@ -174,8 +178,8 @@ class GeneratedStrictTimeoutTest {
 				    regardingTimeouts: []
 				  theFollowingTestBehaviorIsConfigured:
 				    regardingTheStrictTimeoutForTheTestCases:
-				      theTimeoutIs: "100 MILLISECONDS"
-				      theTerminationGraceIs: "1 SECONDS"
+				      theStrictTimeoutIs: "100 MILLISECONDS"
+				      theGracePeriodIs: "1 SECONDS"
 				""".formatted(configuration);
 	}
 
@@ -211,22 +215,46 @@ class GeneratedStrictTimeoutTest {
 	}
 
 	/**
-	 * A hidden timeout keeps failed status without the duration or worker stack.
+	 * A hidden timeout keeps failed status and shows only the fixed hidden text,
+	 * without the duration or worker stack.
 	 */
 	@Test
 	void hiddenTimeoutHasNoDiagnosticText() throws Exception {
 		EngineExecutionResults results = runJupiter("HiddenTimeoutFixture", Locale.ENGLISH);
 		assertThat(results.testEvents().failed().count()).isEqualTo(1);
-		assertThat(failureMessages(results)).containsExactly("");
+		assertThat(failureMessages(results)).containsExactly(HIDDEN_FAILURE);
 	}
 
-	/** The timeout and hidden interceptors keep both registration orders opaque. */
+	/**
+	 * The timeout and hidden interceptors show only the fixed hidden text in both
+	 * registration orders.
+	 */
 	@Test
 	void hiddenTimeoutHookOrdersStayOpaque() throws Exception {
 		assertThat(failureMessages(GeneratedCodeRuns.runFresh(nestedRunClassPath(),
-				"com.example.fixtures.HiddenTimeoutHiddenFirst", false, include, Locale.ENGLISH))).containsExactly("");
+				"com.example.fixtures.HiddenTimeoutHiddenFirst", false, include, Locale.ENGLISH)))
+						.containsExactly(HIDDEN_FAILURE);
 		assertThat(failureMessages(GeneratedCodeRuns.runFresh(nestedRunClassPath(),
-				"com.example.fixtures.HiddenTimeoutStrictFirst", false, include, Locale.ENGLISH))).containsExactly("");
+				"com.example.fixtures.HiddenTimeoutStrictFirst", false, include, Locale.ENGLISH)))
+						.containsExactly(HIDDEN_FAILURE);
+	}
+
+	/** The fixed text of a failed hidden test, in English. */
+	private static final String HIDDEN_FAILURE = "Ares Security Error (Reason: Student-Code; Stage: Execution): Hidden test failed.";
+
+	/**
+	 * A timed-out test fails with a {@link SecurityException} carrying exactly the
+	 * runtime timeout text, Ares prefix included.
+	 *
+	 * @throws Exception if the run cannot be set up
+	 */
+	@Test
+	void theTimeoutIsAPrefixedSecurityException() throws Exception {
+		assertThat(runJupiter("TestMethodFixture", Locale.ENGLISH).testEvents().failed().stream()
+				.map(event -> event.getPayload(TestExecutionResult.class).flatMap(TestExecutionResult::getThrowable)
+						.orElse(null))).singleElement().isInstanceOf(SecurityException.class)
+								.extracting(Throwable::getMessage).isEqualTo(timeoutMessage(Locale.ENGLISH)).asString()
+								.startsWith("Ares Security Error (Reason: Student-Code; Stage: Execution): ");
 	}
 
 	/**
@@ -336,7 +364,7 @@ class GeneratedStrictTimeoutTest {
 		EngineExecutionResults results = GeneratedCodeRuns.runFresh(nestedRunClassPath(), JUPITER_SENTINEL, false,
 				include, Locale.ENGLISH);
 
-		assertThat(failureMessages(results)).singleElement().asString().contains("not active");
+		GeneratedCodeRuns.assertInactiveHookFailure(results);
 	}
 
 	/**
@@ -382,7 +410,7 @@ class GeneratedStrictTimeoutTest {
 
 			EngineExecutionResults withoutExtension = runIn(loader, JUPITER_SENTINEL, false, Locale.ENGLISH);
 
-			assertThat(failureMessages(withoutExtension)).singleElement().asString().contains("not active");
+			GeneratedCodeRuns.assertInactiveHookFailure(withoutExtension);
 		}
 	}
 
@@ -649,8 +677,7 @@ class GeneratedStrictTimeoutTest {
 		Path projectDir = Files.createDirectories(tempRoot.resolve("halt"));
 		Path policy = projectDir.resolve("SecurityPolicy.yaml");
 		String text = policyText("JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ");
-		String shortGrace = text.replace("theTerminationGraceIs: \"1 SECONDS\"",
-				"theTerminationGraceIs: \"100 MILLISECONDS\"");
+		String shortGrace = text.replace("theGracePeriodIs: \"1 SECONDS\"", "theGracePeriodIs: \"100 MILLISECONDS\"");
 		assertThat(shortGrace).isNotEqualTo(text);
 		Files.writeString(policy, shortGrace);
 		Path testSources = generate(projectDir, policy, "project", "<project/>");

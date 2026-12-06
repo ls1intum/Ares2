@@ -166,7 +166,7 @@ class HiddenTestsWriterTest {
 		assertThat(generated.jupiterHooks()).containsExactly(HiddenTestsSources.JUPITER_HOOK);
 		assertThat(source(HiddenTestsSources.JUPITER_HOOK)).content().contains("implements InvocationInterceptor")
 				.contains(
-						"com.example.ares.api.localization.Messages.localized(\"test_guard.hidden_test_before_deadline_message\")")
+						"com.example.ares.api.localization.Messages.localized(\"test_guard.hidden_test_before_deadline_message\", de.tum.cit.ase.ares.generated.GeneratedTestBehaviorSettings.REGARDING_THE_VISIBILITY_AND_SCHEDULE_THE_DEADLINE_TEXT)")
 				.contains(
 						"private static final List<String> HIDDEN = List.of((\"com.example.PenguinTest#name\").split(");
 		assertThat(source(HiddenTestsSources.JUPITER_SENTINEL)).exists();

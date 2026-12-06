@@ -6,7 +6,9 @@ import static org.junit.platform.commons.support.AnnotationSupport.findAnnotatio
 import java.lang.annotation.*;
 import java.lang.reflect.*;
 import java.time.*;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -36,14 +38,32 @@ public final class TestGuardUtils {
 	private static final Pattern DURATION_PATTERN = Pattern
 			.compile("(?:(?<d>\\d++)d)?\\s*+(?:\\b(?<h>\\d++)h)?\\s*+(?:\\b(?<m>\\d++)m)?", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
 
+	/**
+	 * How a deadline appears in a message: date, time and the time zone it was
+	 * given in, such as {@code 2026-12-24 23:59 Europe/Berlin}.
+	 */
+	private static final DateTimeFormatter DEADLINE_IN_MESSAGES = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm VV", //$NON-NLS-1$
+			Locale.ROOT);
+
 	private TestGuardUtils() {
 	}
 
 	/**
+	 * A deadline as messages show it, such as
+	 * {@code 2026-12-24 23:59 Europe/Berlin}.
+	 *
+	 * @param deadline the deadline.
+	 * @return the deadline with its time zone
+	 */
+	public static String deadlineInMessages(ZonedDateTime deadline) {
+		return DEADLINE_IN_MESSAGES.format(deadline);
+	}
+
+	/**
 	 * Decides whether a test may run now. A hidden test runs only after its
-	 * deadline, with extensions, or before its activation time. Otherwise, and for
-	 * a public test that names a deadline, it throws a {@link SecurityException}
-	 * with the Ares prefix.
+	 * deadline, with extensions, or before its activation time. Otherwise it throws
+	 * a {@link SecurityException} with the Ares prefix naming the deadline, as it
+	 * does for a public test that names a deadline.
 	 *
 	 * @param context the context of the test
 	 * @throws SecurityException if the test is set up wrongly or a hidden test may
@@ -63,7 +83,8 @@ public final class TestGuardUtils {
 			if (activationBefore.map(now::isBefore).orElse(false)) {
 				return;
 			}
-			throw new SecurityException(localized("test_guard.hidden_test_before_deadline_message")); //$NON-NLS-1$
+			throw new SecurityException(localized("test_guard.hidden_test_before_deadline_message", //$NON-NLS-1$
+					deadlineInMessages(finalDeadline)));
 		}
 		if (resolveDeadlineAnnotations(context).hasAnyDeadlineAnnotation()) {
 			throw new SecurityException(localized("test_guard.public_test_cannot_have_deadline", nameOf(context))); //$NON-NLS-1$

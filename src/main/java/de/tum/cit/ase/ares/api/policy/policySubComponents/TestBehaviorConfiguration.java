@@ -1,7 +1,9 @@
 package de.tum.cit.ase.ares.api.policy.policySubComponents;
 
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 import javax.annotation.Nonnull;
@@ -50,13 +52,13 @@ public record TestBehaviorConfiguration(@Nullable StrictTimeoutConfiguration reg
 	public static final String GENERATED_CLASS_NAME = "de.tum.cit.ase.ares.generated.GeneratedTestBehaviorSettings";
 
 	/** Name of the generated field holding the timeout in nanoseconds. */
-	public static final String STRICT_TIMEOUT_TIMEOUT_FIELD_NAME = "REGARDING_THE_STRICT_TIMEOUT_THE_TIMEOUT_NANOS";
+	public static final String STRICT_TIMEOUT_TIMEOUT_FIELD_NAME = "REGARDING_THE_STRICT_TIMEOUT_THE_STRICT_TIMEOUT_NANOS";
 
 	/**
 	 * Name of the generated field holding the grace period in nanoseconds,
 	 * {@value #NOT_CONFIGURED} when not configured.
 	 */
-	public static final String STRICT_TIMEOUT_GRACE_FIELD_NAME = "REGARDING_THE_STRICT_TIMEOUT_THE_TERMINATION_GRACE_NANOS";
+	public static final String STRICT_TIMEOUT_GRACE_FIELD_NAME = "REGARDING_THE_STRICT_TIMEOUT_THE_GRACE_PERIOD_NANOS";
 
 	/** The generated value of a duration that is not configured. */
 	public static final long NOT_CONFIGURED = -1;
@@ -83,6 +85,19 @@ public record TestBehaviorConfiguration(@Nullable StrictTimeoutConfiguration reg
 	 * included, in epoch milliseconds.
 	 */
 	public static final String VISIBILITY_DEADLINE_FIELD_NAME = "REGARDING_THE_VISIBILITY_AND_SCHEDULE_THE_DEADLINE";
+
+	/**
+	 * Name of the generated field holding the effective deadline as messages show
+	 * it, such as {@code 2026-12-24 23:59 Europe/Berlin}.
+	 */
+	public static final String VISIBILITY_DEADLINE_TEXT_FIELD_NAME = "REGARDING_THE_VISIBILITY_AND_SCHEDULE_THE_DEADLINE_TEXT";
+
+	/**
+	 * How the deadline appears in messages: date, time and the zone it was given
+	 * in.
+	 */
+	private static final DateTimeFormatter DEADLINE_IN_MESSAGES = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm VV",
+			Locale.ROOT);
 
 	/**
 	 * Name of the generated field holding the early-run date in epoch milliseconds,
@@ -135,6 +150,8 @@ public record TestBehaviorConfiguration(@Nullable StrictTimeoutConfiguration reg
 		if (visibility != null) {
 			assignments.add(JavaAOPTestCaseToolbox.getPublicStaticFinalLongAssignment(VISIBILITY_DEADLINE_FIELD_NAME,
 					visibility.effectiveDeadline().toInstant().toEpochMilli()));
+			assignments.add(JavaAOPTestCaseToolbox.getPublicStaticFinalStringAssignment(
+					VISIBILITY_DEADLINE_TEXT_FIELD_NAME, DEADLINE_IN_MESSAGES.format(visibility.effectiveDeadline())));
 			assignments.add(JavaAOPTestCaseToolbox.getPublicStaticFinalLongAssignment(VISIBILITY_RUN_BEFORE_FIELD_NAME,
 					visibility.alwaysRunBefore().map(date -> date.toInstant().toEpochMilli()).orElse(Long.MIN_VALUE)));
 			assignments.add(JavaAOPTestCaseToolbox.getPublicStaticFinalBooleanAssignment(

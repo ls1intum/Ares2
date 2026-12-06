@@ -46,7 +46,7 @@ class StrictTimeoutWriterTest extends GeneratedHookFilesTest.Project {
 				.contains("private static <T> T executeWithTimeout(")
 				.contains("future.get(timeoutNanos, TimeUnit.NANOSECONDS)")
 				.contains("com.example.ares.api.localization.Messages.localized(\"timeout.failure_message\"").contains(
-						"de.tum.cit.ase.ares.generated.GeneratedTestBehaviorSettings.REGARDING_THE_STRICT_TIMEOUT_THE_TIMEOUT_NANOS");
+						"de.tum.cit.ase.ares.generated.GeneratedTestBehaviorSettings.REGARDING_THE_STRICT_TIMEOUT_THE_STRICT_TIMEOUT_NANOS");
 		assertThat(source(StrictTimeoutSources.JUPITER_SENTINEL)).content()
 				.contains("class GeneratedStrictTimeoutSentinelTest");
 	}
@@ -108,6 +108,6 @@ class StrictTimeoutWriterTest extends GeneratedHookFilesTest.Project {
 	 */
 	private static TestBehaviorConfiguration configured() {
 		return TestBehaviorConfiguration.builder().regardingTheStrictTimeoutForTheTestCases(
-				StrictTimeoutConfiguration.builder().theTimeoutIs("2 SECONDS").build()).build();
+				StrictTimeoutConfiguration.builder().theStrictTimeoutIs("2 SECONDS").build()).build();
 	}
 }

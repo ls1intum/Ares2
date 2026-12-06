@@ -128,7 +128,7 @@ class ReportingUtilsMessageShapeTest {
 
 		assertRedacted(english);
 		assertThat(english.getMessage()).isEqualTo(
-				"Ares Security Error (Reason: Ares-Code; Stage: Execution): Hidden tests will be executed after the deadline."); //$NON-NLS-1$
+				"Ares Security Error (Reason: Ares-Code; Stage: Execution): Hidden tests will be executed after 2999-01-01 00:00 UTC."); //$NON-NLS-1$
 		assertRedacted(german);
 		assertThat(german.getMessage()).startsWith("Ares Sicherheitsfehler (Grund: Ares-Code; Phase: Ausführung): "); //$NON-NLS-1$
 	}

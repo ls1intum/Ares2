@@ -90,8 +90,8 @@ class FailureReportingWriterTest extends GeneratedHookFilesTest.Project {
 			assertThat(bundle.getString(FailureReportingSources.INACTIVE_KEY)).isNotBlank();
 		}
 		assertThat(ResourceBundle.getBundle("de.tum.cit.ase.ares.api.localization.messages", Locale.GERMAN)
-				.getString(FailureReportingSources.TIMEOUT_KEY))
-						.isEqualTo("Der Test hat das Zeitlimit \u00fcberschritten.");
+				.getString(FailureReportingSources.TIMEOUT_KEY)).isEqualTo(
+						"Ares Sicherheitsfehler (Grund: Student-Code; Phase: Ausf\u00fchrung): Der Test hat das Zeitlimit \u00fcberschritten.");
 	}
 
 	/**

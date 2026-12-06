@@ -47,6 +47,12 @@ import de.tum.cit.ase.ares.testutilities.GeneratedCodeRuns;
  */
 class GeneratedAllHooksTest {
 
+	/** The fixed text of a failed hidden test, in English. */
+	private static final String HIDDEN_FAILURE = "Ares Security Error (Reason: Student-Code; Stage: Execution): Hidden test failed.";
+
+	/** The fixed text of an aborted hidden test, in English. */
+	private static final String HIDDEN_ABORT = "Ares Security Error (Reason: Student-Code; Stage: Execution): Hidden test aborted.";
+
 	/** The generated package. */
 	private static final String GENERATED = "de.tum.cit.ase.ares.generated.";
 
@@ -116,7 +122,7 @@ class GeneratedAllHooksTest {
 						    regardingTimeouts: []
 						  theFollowingTestBehaviorIsConfigured:
 						    regardingTheStrictTimeoutForTheTestCases:
-						      theTimeoutIs: "2 SECONDS"
+						      theStrictTimeoutIs: "2 SECONDS"
 						    regardingTheOutputOfTheTestCases:
 						      theMaximumNumberOfOutputCharactersIs: 100000
 						    regardingTheFailureFeedbackForTheTestCases:
@@ -189,7 +195,7 @@ class GeneratedAllHooksTest {
 				"@Test void fails() { Throwable marker = de.tum.cit.ase.ares.generated.GeneratedHiddenTests"
 						+ ".redactFailure(new AssertionError(\"x\")); marker.addSuppressed(new IllegalStateException(\"inner\") {"
 						+ " @Override public String toString() { while (true) { Thread.onSpinWait(); } } });"
-						+ " throw (AssertionError) marker; }");
+						+ " throw (RuntimeException) marker; }");
 		fixture(fixtures, "AssertEqualsFixture", "@Test void fails() { Assertions.assertEquals(\"a\", \"b\"); }");
 		fixture(fixtures, "BlockedActionFixture",
 				"@Test void reads() { throw " + VIOLATION_PACKAGE + ".ViolationSource.blocked(); }");
@@ -417,18 +423,18 @@ class GeneratedAllHooksTest {
 	}
 
 	/**
-	 * A hidden test that runs too long is stopped and reports nothing, with the
-	 * real generated hooks registered in either order.
+	 * A hidden test that runs too long is stopped and shows only the fixed hidden
+	 * text, with the real generated hooks registered in either order.
 	 *
 	 * @param reversed whether the hooks are registered the other way round.
 	 * @throws Exception if the run cannot be set up
 	 */
 	@ParameterizedTest
 	@ValueSource(booleans = { false, true })
-	void aHiddenTimeoutStaysSilentInEitherOrder(boolean reversed) throws Exception {
+	void aHiddenTimeoutShowsOnlyTheFixedTextInEitherOrder(boolean reversed) throws Exception {
 		Captured captured = captured(() -> run("com.example.fixtures.HiddenTimeoutFixture", reversed));
 		assertThat(captured.results().testEvents().failed().count()).isEqualTo(1);
-		assertThat(messages(captured.results())).containsExactly("");
+		assertThat(messages(captured.results())).containsExactly(HIDDEN_FAILURE);
 		assertThat(captured.output()).doesNotContain("SECRET_TIMEOUT");
 	}
 
@@ -968,20 +974,21 @@ class GeneratedAllHooksTest {
 		Captured captured = captured(() -> run("com.example.fixtures.HiddenAbortFixture", reversed));
 		assertThat(captured.results().testEvents().failed().count()).isZero();
 		assertThat(captured.results().testEvents().aborted().stream().map(GeneratedAllHooksTest::messageOf))
-				.containsExactly("");
+				.containsExactly(HIDDEN_ABORT);
 		assertThat(captured.output()).doesNotContain("SECRET_ABORT");
 	}
 
 	/**
-	 * A hidden failure has no text at all, in either registration order.
+	 * A hidden failure shows only the fixed hidden text, in either registration
+	 * order.
 	 *
 	 * @param reversed whether the hooks are registered the other way round.
 	 * @throws Exception if the run cannot be set up
 	 */
 	@ParameterizedTest
 	@ValueSource(booleans = { false, true })
-	void aHiddenFailureHasNoText(boolean reversed) throws Exception {
-		assertThat(messages(run("com.example.fixtures.HiddenFixture", reversed))).containsExactly("");
+	void aHiddenFailureShowsOnlyTheFixedText(boolean reversed) throws Exception {
+		assertThat(messages(run("com.example.fixtures.HiddenFixture", reversed))).containsExactly(HIDDEN_FAILURE);
 	}
 
 	/**
@@ -1000,22 +1007,23 @@ class GeneratedAllHooksTest {
 
 	/**
 	 * With failure reporting alone, a student class named like a hidden-test marker
-	 * but loaded from the student's own output is copied like any other failure, so
-	 * its looping {@code toString} never runs when the build tool prints it.
+	 * and placed before the generated output cannot stand in for the marker: the
+	 * hook no longer loads, so the run ends, no test passes, and the class's own
+	 * text and looping {@code toString} never reach the build tool.
 	 *
 	 * @param probe where the probe is compiled.
 	 * @throws Exception if compiling or starting the JVM fails
 	 */
 	@Test
-	void aLookalikeHiddenMarkerIsCopied(@TempDir Path probe) throws Exception {
+	void aLookalikeHiddenMarkerStopsTheRun(@TempDir Path probe) throws Exception {
 		Process process = startInOwnJvm(compileProbe(probe), "com.example.fixtures.LookalikeHiddenFixture", false,
 				GENERATED + "GeneratedFailureReporting", forged);
 		try {
 			java.util.concurrent.CompletableFuture<String> drained = GeneratedCodeRuns.drain(process);
 			assertThat(process.waitFor(60, TimeUnit.SECONDS)).as("the probe finished").isTrue();
 			String output = drained.get(10, TimeUnit.SECONDS);
-			assertThat(output).as(output).contains(PROBE_DONE)
-					.contains(PROBE_FAILURE + "de.tum.cit.ase.ares.generated.GeneratedHiddenTests$HiddenTestFailure");
+			assertThat(output).as(output).contains(PROBE_DONE).contains(PROBE_SUCCEEDED + "0")
+					.doesNotContain("lookalike");
 		} finally {
 			process.destroyForcibly();
 		}
@@ -1034,7 +1042,7 @@ class GeneratedAllHooksTest {
 	void aHiddenMarkerWithAttachmentsIsReportedAnew(@TempDir Path probe) throws Exception {
 		List<String> failures = runInOwnJvm(compileProbe(probe), "com.example.fixtures.RedactedMarkerFixture", false,
 				GENERATED + "GeneratedFailureReporting," + GENERATED + "GeneratedHiddenTests");
-		assertThat(failures).containsExactly("");
+		assertThat(failures).containsExactly(HIDDEN_FAILURE);
 	}
 
 	/**
@@ -1065,7 +1073,8 @@ class GeneratedAllHooksTest {
 
 	/**
 	 * With the visibility hook generated but its classes missing, the output hook
-	 * treats a test as hidden: unfinished output fails it without any text.
+	 * treats a test as hidden: unfinished output fails it with only the fixed
+	 * hidden text.
 	 *
 	 * @param withoutVisibility where the output without the visibility hook goes.
 	 * @throws Exception if the run cannot be set up
@@ -1075,13 +1084,13 @@ class GeneratedAllHooksTest {
 		Captured captured = captured(() -> runWithout(withoutVisibility, "com.example.fixtures.HiddenUnflushedFixture",
 				GENERATED + "GeneratedOutputMirroring"));
 		assertThat(captured.results().testEvents().failed().count()).isEqualTo(1);
-		assertThat(messages(captured.results())).containsExactly("");
+		assertThat(messages(captured.results())).containsExactly(HIDDEN_FAILURE);
 		assertThat(captured.output()).doesNotContain("SECRET_UNFLUSHED");
 	}
 
 	/**
 	 * With the visibility hook generated but its classes missing, the timeout hook
-	 * treats a test as hidden and its timeout carries no text.
+	 * treats a test as hidden and its timeout carries only the fixed hidden text.
 	 *
 	 * @param withoutVisibility where the output without the visibility hook goes.
 	 * @throws Exception if the run cannot be set up
@@ -1091,7 +1100,7 @@ class GeneratedAllHooksTest {
 		EngineExecutionResults results = runWithout(withoutVisibility, "com.example.fixtures.HiddenTimeoutFixture",
 				GENERATED + "GeneratedStrictTimeout");
 		assertThat(results.testEvents().failed().count()).isEqualTo(1);
-		assertThat(messages(results)).containsExactly("");
+		assertThat(messages(results)).containsExactly(HIDDEN_FAILURE);
 	}
 
 	/**
@@ -1171,8 +1180,9 @@ class GeneratedAllHooksTest {
 			}
 			java.lang.reflect.Method require = generated.getDeclaredMethod("requireSupportedJUnitEngine", String.class);
 			require.setAccessible(true);
-			assertThat(engineRefusal(require, "5.11.4", Locale.ENGLISH)).contains("version 5.11.4",
-					"JUnit 5.12 or newer");
+			assertThat(engineRefusal(require, "5.11.4", Locale.ENGLISH))
+					.startsWith("Ares Security Error (Reason: Ares-Code; Stage: Creation): ")
+					.contains("version 5.11.4", "JUnit 5.12 or newer");
 			assertThat(engineRefusal(require, null, Locale.GERMAN)).contains("die Version ?", "JUnit 5.12 oder neuer");
 		}
 	}
@@ -1193,7 +1203,7 @@ class GeneratedAllHooksTest {
 			Locale.setDefault(Locale.Category.DISPLAY, locale);
 			require.invoke(null, version);
 		} catch (java.lang.reflect.InvocationTargetException refusal) {
-			assertThat(refusal.getCause()).isInstanceOf(IllegalStateException.class);
+			assertThat(refusal.getCause()).isInstanceOf(SecurityException.class);
 			return refusal.getCause().getMessage();
 		} finally {
 			Locale.setDefault(Locale.Category.DISPLAY, original);
@@ -1267,18 +1277,18 @@ class GeneratedAllHooksTest {
 	}
 
 	/**
-	 * Output a hidden test leaves unfinished fails the test without showing it, in
-	 * either registration order.
+	 * Output a hidden test leaves unfinished fails the test with only the fixed
+	 * hidden text and without showing the output, in either registration order.
 	 *
 	 * @param reversed whether the hooks are registered the other way round.
 	 * @throws Exception if the run cannot be set up
 	 */
 	@ParameterizedTest
 	@ValueSource(booleans = { false, true })
-	void unfinishedHiddenOutputFailsSilently(boolean reversed) throws Exception {
+	void unfinishedHiddenOutputFailsWithTheFixedText(boolean reversed) throws Exception {
 		Captured captured = captured(() -> run("com.example.fixtures.HiddenUnflushedFixture", reversed));
 		assertThat(captured.results().testEvents().failed().count()).isEqualTo(1);
-		assertThat(messages(captured.results())).containsExactly("");
+		assertThat(messages(captured.results())).containsExactly(HIDDEN_FAILURE);
 		assertThat(captured.output()).doesNotContain("SECRET_UNFLUSHED");
 	}
 
@@ -1417,6 +1427,9 @@ class GeneratedAllHooksTest {
 	/** Printed by the probe before each failure message. */
 	private static final String PROBE_FAILURE = "ares.probe.failure=";
 
+	/** Printed by the probe before the number of tests that passed. */
+	private static final String PROBE_SUCCEEDED = "ares.probe.succeeded=";
+
 	/** Printed by the probe once the run has finished. */
 	private static final String PROBE_DONE = "ares.probe.done";
 
@@ -1440,12 +1453,14 @@ class GeneratedAllHooksTest {
 
 						public final class HooksProbe {
 							public static void main(String[] arguments) {
-								EngineTestKit.engine("junit-jupiter").selectors(DiscoverySelectors.selectClass(arguments[0]))
+								var events = EngineTestKit.engine("junit-jupiter").selectors(DiscoverySelectors.selectClass(arguments[0]))
 										.configurationParameter("%s", "true").configurationParameter("%s", arguments[1])
-										.execute().testEvents().failed().stream()
+										.execute().testEvents();
+								events.failed().stream()
 										.map(event -> event.getPayload(TestExecutionResult.class)
 												.flatMap(TestExecutionResult::getThrowable).map(HooksProbe::rendered).orElse(""))
 										.forEach(message -> System.out.println("%s" + message));
+								System.out.println("%s" + events.succeeded().count());
 								System.out.println("%s");
 								System.exit(0);
 							}
@@ -1457,7 +1472,7 @@ class GeneratedAllHooksTest {
 						}
 						"""
 						.formatted(GeneratedCodeRuns.AUTODETECTION, GeneratedCodeRuns.AUTODETECTION_INCLUDE,
-								PROBE_FAILURE, PROBE_DONE));
+								PROBE_FAILURE, PROBE_SUCCEEDED, PROBE_DONE));
 		Path classes = Files.createDirectories(root.resolve("classes"));
 		compile(classes, List.of(root.resolve("sources")));
 		return classes;
@@ -1892,7 +1907,7 @@ class GeneratedAllHooksTest {
 			NestedRun run = run(silent, SENTINEL, Locale.ENGLISH,
 					Map.of("junit.jupiter.extensions.autodetection.enabled", "false"));
 
-			assertThat(failureMessages(run.results())).singleElement().asString().contains("not active");
+			GeneratedCodeRuns.assertInactiveHookFailure(run.results());
 		}
 
 		/**
@@ -1926,7 +1941,7 @@ class GeneratedAllHooksTest {
 				EngineExecutionResults withoutExtension = runIn(loader, SENTINEL, Locale.ENGLISH,
 						Map.of("junit.jupiter.extensions.autodetection.enabled", "false")).results();
 
-				assertThat(failureMessages(withoutExtension)).singleElement().asString().contains("not active");
+				GeneratedCodeRuns.assertInactiveHookFailure(withoutExtension);
 			}
 		}
 
@@ -2257,7 +2272,8 @@ class GeneratedAllHooksTest {
 				"com.example.fixtures.Nesting.Inner", "com.example.fixtures.Methods#listed",
 				"com.example.fixtures.Shown", "com.example.fixtures.Inherits#glides",
 				"com.example.fixtures.MixedFixture#secret", "com.example.fixtures.DivingBase#dives",
-				"com.example.fixtures.SourcedFixture", "com.example.fixtures.CrossingFactoryFixture");
+				"com.example.fixtures.SourcedFixture", "com.example.fixtures.CrossingFactoryFixture",
+				"com.example.fixtures.ContradictingFixture");
 
 		/** The public entries of the policies that do not hide unlisted tests. */
 		private static final List<String> PUBLIC = List.of("com.example.fixtures.Shown#shown");
@@ -2538,8 +2554,8 @@ class GeneratedAllHooksTest {
 		}
 
 		/**
-		 * After the deadline ordinary hidden failures stay failed without details,
-		 * while a hidden abort keeps its aborted status.
+		 * After the deadline ordinary hidden failures stay failed with only the fixed
+		 * hidden text, while a hidden abort keeps its aborted status.
 		 *
 		 * @throws Exception if the run cannot be set up
 		 */
@@ -2549,7 +2565,7 @@ class GeneratedAllHooksTest {
 
 			assertThat(results.testEvents().succeeded().count()).isEqualTo(1);
 			assertThat(results.testEvents().aborted().count()).isEqualTo(1);
-			assertThat(failureMessages(results)).containsExactly("");
+			assertThat(failureMessages(results)).containsExactly(HIDDEN_FAILURE);
 		}
 
 		/**
@@ -2597,15 +2613,18 @@ class GeneratedAllHooksTest {
 		}
 
 		/**
-		 * Constructor and lifecycle failures of a hidden class expose no message.
+		 * Constructor and lifecycle failures of a hidden class show only the fixed
+		 * hidden text.
 		 *
 		 * @throws Exception if the run cannot be set up
 		 */
 		@Test
 		void hiddenLifecycleAndConstructorsAreOpaque() throws Exception {
-			assertThat(failureMessages(run(future, "ConstructorFixture", Locale.ENGLISH))).containsExactly("");
-			assertThat(failureMessages(run(past, "LifecycleFixture", Locale.ENGLISH))).containsExactly("");
-			assertThat(failureMessages(run(past, "ConstructorFixture", Locale.ENGLISH))).containsExactly("");
+			assertThat(failureMessages(run(future, "ConstructorFixture", Locale.ENGLISH)))
+					.containsExactly(HIDDEN_FAILURE);
+			assertThat(failureMessages(run(past, "LifecycleFixture", Locale.ENGLISH))).containsExactly(HIDDEN_FAILURE);
+			assertThat(failureMessages(run(past, "ConstructorFixture", Locale.ENGLISH)))
+					.containsExactly(HIDDEN_FAILURE);
 		}
 
 		/**
@@ -2665,7 +2684,7 @@ class GeneratedAllHooksTest {
 			EngineExecutionResults results = run(List.of(future), SENTINEL, Locale.ENGLISH,
 					Map.of("junit.jupiter.extensions.autodetection.enabled", "false"));
 
-			assertThat(failureMessages(results)).singleElement().asString().contains("not active");
+			GeneratedCodeRuns.assertInactiveHookFailure(results);
 		}
 
 		/**
@@ -2684,7 +2703,7 @@ class GeneratedAllHooksTest {
 				EngineExecutionResults withoutExtension = runIn(loader, SENTINEL, Locale.ENGLISH,
 						Map.of("junit.jupiter.extensions.autodetection.enabled", "false"));
 
-				assertThat(failureMessages(withoutExtension)).singleElement().asString().contains("not active");
+				GeneratedCodeRuns.assertInactiveHookFailure(withoutExtension);
 			}
 		}
 
@@ -2723,9 +2742,30 @@ class GeneratedAllHooksTest {
 		 */
 		@Test
 		void underUnlistedHiddenAnUnlistedTestsFailuresAreHidden() throws Exception {
-			assertThat(failureMessages(run(visibilityPast, "MethodFixture", Locale.ENGLISH))).containsExactly("");
+			assertThat(failureMessages(run(visibilityPast, "MethodFixture", Locale.ENGLISH)))
+					.containsExactly(HIDDEN_FAILURE);
 			assertThat(failureMessages(run(visibilityPast, "FactoryFixture", Locale.ENGLISH)))
 					.containsExactly(hiddenFailure());
+		}
+
+		/**
+		 * A hidden-list entry that contradicts a test's own public annotation refuses
+		 * that test, naming the entry and the annotation, before the test runs; a test
+		 * of the same class whose annotation agrees is held back as usual.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void aContradictingEntryIsRefused() throws Exception {
+			Captured captured = captured(() -> run(future, "ContradictingFixture", Locale.ENGLISH));
+			String refusal = String.format(
+					bundle(Locale.ENGLISH).getString("policy.behavior.visibility.entry.contradicts.annotation"),
+					"theFollowingTestsAreHidden", "com.example.fixtures.ContradictingFixture", "PublicTest",
+					"com.example.fixtures.ContradictingFixture#contradicts");
+			assertThat(failureMessages(captured.results())).containsExactlyInAnyOrder(refusal,
+					beforeDeadline(Locale.ENGLISH));
+			assertThat(refusal).startsWith("Ares Security Error (Reason: Ares-Code; Stage: Execution): ");
+			assertThat(captured.output()).doesNotContain("SECRET");
 		}
 
 		/**
@@ -2963,12 +3003,13 @@ class GeneratedAllHooksTest {
 		 * @return the message
 		 */
 		private static String beforeDeadline(Locale locale) {
-			return bundle(locale).getString("test_guard.hidden_test_before_deadline_message");
+			return String.format(bundle(locale).getString("test_guard.hidden_test_before_deadline_message"),
+					"2200-01-01 00:00 UTC");
 		}
 
-		/** The absence of a hidden-failure message in a generated result. */
+		/** The fixed text of a failed hidden test in a generated result. */
 		private static String hiddenFailure() {
-			return "";
+			return HIDDEN_FAILURE;
 		}
 
 		/**
@@ -3166,6 +3207,10 @@ class GeneratedAllHooksTest {
 							+ secret + " }");
 			fixture(folder, "Shown", "", "@Test void shown() { throw new IllegalStateException(\"visible\"); }"
 					+ " @Test void secret() { " + secret + " }");
+			String annotations = "@java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @interface PublicTest {}"
+					+ " @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @interface HiddenTest {}";
+			fixture(folder, "ContradictingFixture", annotations, "@PublicTest @Test void contradicts() { " + secret
+					+ " } @HiddenTest @Test void agrees() { " + secret + " }");
 			fixture(folder, "Layered", "@Test void top() { " + secret + " }",
 					"@Nested class Inner { @Test void deep() { throw new IllegalStateException(\"visible\"); } }");
 			fixture(folder, "GeneratedHiddenTestsSentinelTest", "",

@@ -14,6 +14,7 @@ import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
 
 import de.tum.cit.ase.ares.api.Deadline;
+import de.tum.cit.ase.ares.api.internal.TestGuardUtils;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.testutilities.MethodContexts;
 
@@ -51,7 +52,10 @@ class JupiterTestGuardTest {
 				}, contextFor("hiddenBeforeDeadline"), Optional.empty()));
 
 		assertFalse(ran.get());
-		assertEquals(Messages.localized("test_guard.hidden_test_before_deadline_message"), refusal.getMessage());
+		assertEquals(
+				Messages.localized("test_guard.hidden_test_before_deadline_message",
+						TestGuardUtils.deadlineInMessages(TestGuardUtils.parseDeadline("2999-01-01 00:00 UTC"))),
+				refusal.getMessage());
 	}
 
 	/** A public test runs and gives back its result. */

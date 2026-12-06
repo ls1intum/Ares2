@@ -183,13 +183,14 @@ final class OutputMirroringSources {
 					}
 				}
 
-				/** A hidden test's failed result whose report text is empty. */
-				private static final class HiddenOutputFailure extends AssertionError implements java.util.function.Supplier<Throwable> {
+				/** A hidden test's failed result: only the fixed hidden-failure text, without a stack. */
+				private static final class HiddenOutputFailure extends SecurityException implements java.util.function.Supplier<Throwable> {
 					/** Serialisation identifier for the generated marker. */
 					private static final long serialVersionUID = 1L;
 
-					/** Removes the generated marker's stack. */
+					/** Carries the fixed text and removes the generated marker's stack. */
 					HiddenOutputFailure() {
+						super(@MESSAGES@.localized("test_guard.hidden_test_failed"));
 						setStackTrace(new StackTraceElement[0]);
 					}
 
@@ -197,12 +198,6 @@ final class OutputMirroringSources {
 					@Override
 					public Throwable get() {
 						return new HiddenOutputFailure();
-					}
-
-					/** Leaves no text for report renderers. */
-					@Override
-					public String toString() {
-						return "";
 					}
 				}
 
@@ -426,7 +421,7 @@ final class OutputMirroringSources {
 				@Test
 				void outputMirroringIsActive() {
 					if (!GeneratedOutputMirroring.isGuarding(GeneratedOutputMirroringSentinelTest.class.getName() + "#outputMirroringIsActive")) {
-						throw new AssertionError(@MESSAGES@.localized("generated.output.mirroring.inactive"));
+						throw new SecurityException(@MESSAGES@.localized("generated.output.mirroring.inactive"));
 					}
 				}
 			}

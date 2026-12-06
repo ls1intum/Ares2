@@ -685,7 +685,7 @@ public class JavaWriterTest {
 
 				assertEquals(8, result.size(), "3 released outputs, the settings class, 2 sources, 2 registrations");
 				assertTrue(Files.readString(generatedSettingsClassPath())
-						.contains("REGARDING_THE_STRICT_TIMEOUT_THE_TIMEOUT_NANOS = 2000000000L;"));
+						.contains("REGARDING_THE_STRICT_TIMEOUT_THE_STRICT_TIMEOUT_NANOS = 2000000000L;"));
 				assertTrue(Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedStrictTimeout.java")));
 			}
 		}
@@ -716,7 +716,7 @@ public class JavaWriterTest {
 		 */
 		private TestBehaviorConfiguration strictTimeoutConfigured() {
 			return TestBehaviorConfiguration.builder().regardingTheStrictTimeoutForTheTestCases(
-					StrictTimeoutConfiguration.builder().theTimeoutIs("2 SECONDS").build()).build();
+					StrictTimeoutConfiguration.builder().theStrictTimeoutIs("2 SECONDS").build()).build();
 		}
 
 		@Test

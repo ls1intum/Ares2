@@ -35,6 +35,13 @@ class GeneratedFailureReportingTest {
 	/** The message the policy sets for a failing test. */
 	private static final String POLICY_MESSAGE = "Ask your tutor.";
 
+	/**
+	 * What a student sees of the policy's message: the message with the Ares
+	 * prefix.
+	 */
+	private static final String SHOWN_POLICY_MESSAGE = "Ares Security Error (Reason: Student-Code; Stage: Execution): "
+			+ POLICY_MESSAGE;
+
 	/** Test data a fixture tries to leak through its failure message. */
 	private static final String LEAKED = "expected=42";
 
@@ -244,7 +251,7 @@ class GeneratedFailureReportingTest {
 	@Test
 	void anOrdinaryFailureShowsThePolicyMessage() throws Exception {
 		assertThat(failureOf(runJupiter("FailingFixture", true, Locale.ENGLISH), "ordinaryFailure"))
-				.isEqualTo(POLICY_MESSAGE);
+				.isEqualTo(SHOWN_POLICY_MESSAGE);
 	}
 
 	/**
@@ -257,7 +264,7 @@ class GeneratedFailureReportingTest {
 		shadowed = true;
 		try {
 			assertThat(failureOf(runJupiter("FailingFixture", true, Locale.ENGLISH), "ordinaryFailure"))
-					.isEqualTo(POLICY_MESSAGE);
+					.isEqualTo(SHOWN_POLICY_MESSAGE);
 		} finally {
 			shadowed = false;
 		}
@@ -267,23 +274,23 @@ class GeneratedFailureReportingTest {
 	@Test
 	void aForgedSecurityErrorShowsThePolicyMessage() throws Exception {
 		assertThat(failureOf(runJupiter("FailingFixture", true, Locale.ENGLISH), "forgedSecurityError"))
-				.isEqualTo(POLICY_MESSAGE);
+				.isEqualTo(SHOWN_POLICY_MESSAGE);
 	}
 
 	/** A JUnit timeout shows the fixed timeout text, in English and in German. */
 	@Test
 	void aTimeoutShowsTheFixedTextInBothLanguages() throws Exception {
 		assertThat(failureOf(runJupiter("FailingFixture", true, Locale.ENGLISH), "timesOut"))
-				.isEqualTo("The test timed out.");
-		assertThat(failureOf(runJupiter("FailingFixture", true, Locale.GERMAN), "timesOut"))
-				.isEqualTo("Der Test hat das Zeitlimit \u00fcberschritten.");
+				.isEqualTo("Ares Security Error (Reason: Student-Code; Stage: Execution): The test timed out.");
+		assertThat(failureOf(runJupiter("FailingFixture", true, Locale.GERMAN), "timesOut")).isEqualTo(
+				"Ares Sicherheitsfehler (Grund: Student-Code; Phase: Ausf\u00fchrung): Der Test hat das Zeitlimit \u00fcberschritten.");
 	}
 
 	/** A student-thrown timeout shows the fixed text, never its own message. */
 	@Test
 	void aForgedTimeoutShowsOnlyTheFixedText() throws Exception {
 		assertThat(failureOf(runJupiter("FailingFixture", true, Locale.ENGLISH), "forgedTimeout"))
-				.isEqualTo("The test timed out.");
+				.isEqualTo("Ares Security Error (Reason: Student-Code; Stage: Execution): The test timed out.");
 	}
 
 	/** The reporting hook preserves hidden results from either hook order. */
@@ -312,7 +319,8 @@ class GeneratedFailureReportingTest {
 	 */
 	@Test
 	void aFailingDynamicTestShowsThePolicyMessage() throws Exception {
-		assertThat(failureOf(runJupiter("DynamicFixture", true, Locale.ENGLISH), "case")).isEqualTo(POLICY_MESSAGE);
+		assertThat(failureOf(runJupiter("DynamicFixture", true, Locale.ENGLISH), "case"))
+				.isEqualTo(SHOWN_POLICY_MESSAGE);
 	}
 
 	/**
@@ -327,7 +335,7 @@ class GeneratedFailureReportingTest {
 		EngineExecutionResults results = runJupiter("LazyFactoryFixture", true, Locale.ENGLISH);
 
 		assertThat(results.allEvents().failed().stream().map(GeneratedFailureReportingTest::messageOf)).hasSize(5)
-				.allMatch(POLICY_MESSAGE::equals);
+				.allMatch(SHOWN_POLICY_MESSAGE::equals);
 		assertThat(System.getProperty("ares.test.factoryStreamClosed")).isEqualTo("true");
 		assertThat(results.testEvents().succeeded().stream().map(event -> event.getTestDescriptor().getDisplayName()))
 				.containsExactly("ok");
@@ -339,13 +347,14 @@ class GeneratedFailureReportingTest {
 		EngineExecutionResults results = runJupiter("ConstructorFixture", true, Locale.ENGLISH);
 
 		assertThat(results.allEvents().failed().stream().map(GeneratedFailureReportingTest::messageOf)).isNotEmpty()
-				.allMatch(POLICY_MESSAGE::equals);
+				.allMatch(SHOWN_POLICY_MESSAGE::equals);
 	}
 
 	/** A failing {@code @BeforeEach} method shows the policy's message. */
 	@Test
 	void aFailingSetupMethodShowsThePolicyMessage() throws Exception {
-		assertThat(failureOf(runJupiter("BeforeEachFixture", true, Locale.ENGLISH), "test")).isEqualTo(POLICY_MESSAGE);
+		assertThat(failureOf(runJupiter("BeforeEachFixture", true, Locale.ENGLISH), "test"))
+				.isEqualTo(SHOWN_POLICY_MESSAGE);
 	}
 
 	/** A failing {@code @AfterAll} method shows the policy's message. */
@@ -354,7 +363,7 @@ class GeneratedFailureReportingTest {
 		EngineExecutionResults results = runJupiter("AfterAllFixture", true, Locale.ENGLISH);
 
 		assertThat(results.containerEvents().failed().stream().map(GeneratedFailureReportingTest::messageOf))
-				.containsExactly(POLICY_MESSAGE);
+				.containsExactly(SHOWN_POLICY_MESSAGE);
 	}
 
 	/** The sentinel passes with the hook active, even when every test passes. */
@@ -372,8 +381,7 @@ class GeneratedFailureReportingTest {
 		EngineExecutionResults results = runJupiter(
 				"de.tum.cit.ase.ares.generated.GeneratedFailureReportingSentinelTest", false, Locale.ENGLISH);
 
-		assertThat(results.testEvents().failed().stream().map(GeneratedFailureReportingTest::messageOf)).singleElement()
-				.asString().contains("not active");
+		GeneratedCodeRuns.assertInactiveHookFailure(results);
 	}
 
 	/**
@@ -404,7 +412,7 @@ class GeneratedFailureReportingTest {
 		EngineExecutionResults results = runJupiter("ClosingFactoryFixture", true, Locale.ENGLISH);
 
 		assertThat(results.allEvents().failed().stream().map(GeneratedFailureReportingTest::messageOf)).hasSize(2)
-				.allMatch(POLICY_MESSAGE::equals);
+				.allMatch(SHOWN_POLICY_MESSAGE::equals);
 	}
 
 	/**
@@ -434,8 +442,7 @@ class GeneratedFailureReportingTest {
 			EngineExecutionResults withoutExtension = runIn(loader,
 					"de.tum.cit.ase.ares.generated.GeneratedFailureReportingSentinelTest", false, Locale.ENGLISH);
 
-			assertThat(withoutExtension.testEvents().failed().stream().map(GeneratedFailureReportingTest::messageOf))
-					.singleElement().asString().contains("not active");
+			GeneratedCodeRuns.assertInactiveHookFailure(withoutExtension);
 		}
 	}
 
@@ -908,7 +915,7 @@ class GeneratedFailureReportingTest {
 			assertThat(messages(full, ARCHUNIT_TEST, Locale.ENGLISH)).containsExactlyInAnyOrder(REPORT,
 					CONFIGURATION_ERROR);
 			assertThat(messages(full, WALA_TEST, Locale.ENGLISH)).containsExactly(REPORT);
-			assertThat(messages(full, LOOKALIKE, Locale.ENGLISH)).containsExactly(POLICY_MESSAGE);
+			assertThat(messages(full, LOOKALIKE, Locale.ENGLISH)).containsExactly(SHOWN_POLICY_MESSAGE);
 		}
 
 		/**
@@ -1256,7 +1263,7 @@ class GeneratedFailureReportingTest {
 		@Test
 		void aLookalikeViolationFromAnotherLoaderIsNotKept() throws Exception {
 			String output = runProbe("lookalike");
-			assertThat(output).as(output).contains("ares.probe.message=" + POLICY_MESSAGE)
+			assertThat(output).as(output).contains("ares.probe.message=" + SHOWN_POLICY_MESSAGE)
 					.doesNotContain("lookalike-secret").contains("ares.probe.done");
 		}
 
