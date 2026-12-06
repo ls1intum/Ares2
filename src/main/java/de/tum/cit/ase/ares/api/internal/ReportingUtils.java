@@ -105,7 +105,7 @@ public final class ReportingUtils {
 		Optional<String> nonprivilegedFailureMessage = ConfigurationUtils.getNonprivilegedFailureMessage(context);
 		if (inspection.violation() == null && nonprivilegedFailureMessage.isPresent()
 				&& !(t instanceof PrivilegedException)) {
-			return new AssertionError(nonprivilegedFailureMessage.get());
+			return nonprivilegedFailure(nonprivilegedFailureMessage.get());
 		}
 		return inspectedReport(t, inspection, ConfigurationUtils.getSecurityViolationFeedbackLevel(context),
 				ConfigurationUtils.findPolicyFileName(context));
@@ -152,7 +152,7 @@ public final class ReportingUtils {
 	 */
 	public static Throwable processLifecycleFailure(Throwable t, TestContext context) {
 		if (!(t instanceof IncompleteExecutionException) && context.findTestType().orElse(null) == TestType.HIDDEN) {
-			return new AssertionError(localized("test_guard.hidden_test_failed")); //$NON-NLS-1$
+			return new SecurityException(localized("test_guard.hidden_test_failed")); //$NON-NLS-1$
 		}
 		try {
 			ConfigurationUtils.findPolicyFailureFeedback(context);
@@ -168,8 +168,19 @@ public final class ReportingUtils {
 			return processBlockedAction(t, context);
 		}
 		Inspection inspection = inspect(t);
-		return inspection.violation() == null ? new AssertionError(nonprivilegedFailureMessage.get())
+		return inspection.violation() == null ? nonprivilegedFailure(nonprivilegedFailureMessage.get())
 				: blockedActionReport(t, inspection, context);
+	}
+
+	/**
+	 * The instructor's replacement text for a failure that is not privileged, with
+	 * the Ares prefix, so students see it as any other failure Ares reports.
+	 *
+	 * @param text the instructor's text.
+	 * @return the failure to report.
+	 */
+	private static SecurityException nonprivilegedFailure(String text) {
+		return new SecurityException(localized("reporting.nonprivileged.failure", text)); //$NON-NLS-1$
 	}
 
 	/**

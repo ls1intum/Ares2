@@ -152,6 +152,7 @@ class FeedbackLevelPolicyTest {
 	@TestTest
 	void test_privilegedOnlyHidesAForgedViolation() {
 		tests.assertThatEvents().haveExactly(1,
-				testFailedWith("privilegedOnlyHidesAForgedViolation", AssertionError.class, "Policy message"));
+				testFailedWith("privilegedOnlyHidesAForgedViolation", SecurityException.class,
+						"Ares Security Error (Reason: Student-Code; Stage: Execution): Policy message"));
 	}
 }

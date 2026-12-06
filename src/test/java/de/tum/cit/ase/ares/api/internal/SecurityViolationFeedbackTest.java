@@ -589,7 +589,8 @@ class SecurityViolationFeedbackTest {
 	void aStudentGetCauseIsNeverCalled() throws NoSuchMethodException {
 		Throwable reported = ReportingUtils.processThrowable(new SelfCausingException(),
 				contextFor("privilegedOnlyPolicy"));
-		assertThat(reported).isExactlyInstanceOf(AssertionError.class).hasMessage("Policy message");
+		assertThat(reported).isExactlyInstanceOf(SecurityException.class)
+				.hasMessage("Ares Security Error (Reason: Student-Code; Stage: Execution): Policy message");
 		assertThat(SelfCausingException.asked).isFalse();
 	}
 
@@ -671,7 +672,8 @@ class SecurityViolationFeedbackTest {
 	void anOrdinaryWrapperWithItsOwnGetCauseGetsThePolicyMessage() throws ReflectiveOperationException {
 		Throwable reported = ReportingUtils.processThrowable(new WrappingException(realViolation()),
 				contextFor("privilegedOnlyPolicy"));
-		assertThat(reported).isExactlyInstanceOf(AssertionError.class).hasMessage("Policy message");
+		assertThat(reported).isExactlyInstanceOf(SecurityException.class)
+				.hasMessage("Ares Security Error (Reason: Student-Code; Stage: Execution): Policy message");
 	}
 
 	/**
@@ -926,7 +928,8 @@ class SecurityViolationFeedbackTest {
 		TestContext context = contextFor("noPolicy");
 		when(context.findTestType()).thenReturn(Optional.of(TestType.HIDDEN));
 		assertThat(ReportingUtils.processLifecycleFailure(new IllegalStateException("secret detail"), context))
-				.isExactlyInstanceOf(AssertionError.class).hasMessageNotContaining("secret detail");
+				.isExactlyInstanceOf(SecurityException.class)
+				.hasMessage("Ares Security Error (Reason: Student-Code; Stage: Execution): Hidden test failed.");
 		org.opentest4j.TestAbortedException aborted = new org.opentest4j.TestAbortedException("not yet");
 		assertThat(ReportingUtils.processLifecycleFailure(aborted, context)).isSameAs(aborted);
 	}
@@ -1084,7 +1087,8 @@ class SecurityViolationFeedbackTest {
 	void anIncompleteSearchOfAnOrdinaryFailureGetsThePolicyMessage() throws NoSuchMethodException {
 		Throwable reported = ReportingUtils.processThrowable(withMoreFailuresThanTheSearchReads(),
 				contextFor("privilegedOnlyPolicy"));
-		assertThat(reported).isExactlyInstanceOf(AssertionError.class).hasMessage("Policy message");
+		assertThat(reported).isExactlyInstanceOf(SecurityException.class)
+				.hasMessage("Ares Security Error (Reason: Student-Code; Stage: Execution): Policy message");
 	}
 
 	/**

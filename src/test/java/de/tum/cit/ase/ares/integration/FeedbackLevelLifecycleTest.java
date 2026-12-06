@@ -70,8 +70,9 @@ class FeedbackLevelLifecycleTest {
 		List<Throwable> failures = failuresIn(EngineTestKit.engine(JupiterEngineDescriptor.ENGINE_ID)
 				.selectors(DiscoverySelectors.selectClass(FeedbackLevelLifecycleUsers.PrivilegedOnlySetupFails.class))
 				.execute().testEvents());
-		assertThat(failures).singleElement().satisfies(
-				failure -> assertThat(failure).isExactlyInstanceOf(AssertionError.class).hasMessage("Policy message"));
+		assertThat(failures).singleElement()
+				.satisfies(failure -> assertThat(failure).isExactlyInstanceOf(SecurityException.class)
+						.hasMessage("Ares Security Error (Reason: Student-Code; Stage: Execution): Policy message"));
 	}
 
 	/**
