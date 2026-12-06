@@ -1,0 +1,235 @@
+package de.tum.cit.ase.ares.testutilities;
+
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileAttribute;
+import java.util.UUID;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import de.tum.cit.ase.ares.api.aop.AOPMode;
+import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
+import de.tum.cit.ase.ares.api.localization.Messages;
+
+import example.student.BaselineAdviceProbe;
+import example.student.BaselineAdviceProbe.Call;
+
+/**
+ * Checks, against both runtime backends, that a link is checked where the
+ * operating system puts it and that a grant keeps meaning the real place it had
+ * when the run first installed it, even after a link is made there.
+ */
+public abstract class LinkCreationContract {
+
+	/** The folder all files of a test live in. */
+	@TempDir
+	Path root;
+
+	/**
+	 * Supplies the backend under test.
+	 *
+	 * @return the backend
+	 */
+	protected abstract AOPMode mode();
+
+	/** Starts every test without a policy. */
+	@BeforeEach
+	void clearThePolicyBefore() {
+		Messages.localized("security.advice.illegal.file.execution");
+		AOPMode.ASPECTJ.reset();
+	}
+
+	/** Clears the policy again. */
+	@AfterEach
+	void clearThePolicyAfter() {
+		AOPMode.ASPECTJ.reset();
+	}
+
+	/**
+	 * A relative target is read from the link's folder: a grant on the same name
+	 * below the working directory no longer covers it.
+	 */
+	@Test
+	void aRelativeTargetIsReadFromTheLinksFolder() {
+		Path link = root.resolve("work/link");
+		String name = uniqueName();
+		install(new String[] { link.toString(), Path.of(name).toAbsolutePath().toString() }, new String[0]);
+
+		assertThatThrownBy(() -> check("create", symbolicLink(link, Path.of(name))))
+				.isInstanceOf(SecurityException.class)
+				.hasMessageContaining(root.resolve("work").resolve(name).toString());
+	}
+
+	/**
+	 * A link given as a bare name reads a relative target from the working
+	 * directory.
+	 */
+	@Test
+	void aBareLinkNameReadsItsTargetFromTheWorkingDirectory() {
+		String linkName = uniqueName();
+		String targetName = uniqueName();
+		install(new String[] { Path.of(linkName).toAbsolutePath().toString(),
+				Path.of(targetName).toAbsolutePath().toString() }, new String[0]);
+
+		assertThatCode(() -> check("create", symbolicLink(Path.of(linkName), Path.of(targetName))))
+				.doesNotThrowAnyException();
+	}
+
+	/** An absolute target is checked as it is. */
+	@Test
+	void anAbsoluteTargetIsCheckedAsItIs() {
+		Path link = root.resolve("work/link");
+		install(new String[] { link.toString(), root.resolve("allowed").toString() }, new String[0]);
+
+		assertThatCode(() -> check("create", symbolicLink(link, root.resolve("allowed/inside"))))
+				.doesNotThrowAnyException();
+		assertThatThrownBy(() -> check("create", symbolicLink(link, root.resolve("elsewhere"))))
+				.isInstanceOf(SecurityException.class).hasMessageContaining(root.resolve("elsewhere").toString());
+	}
+
+	/**
+	 * A grant on a place that did not exist keeps its first meaning after a link is
+	 * made there, also when the policy is installed again for a later test.
+	 *
+	 * @throws IOException if a folder cannot be made
+	 */
+	@Test
+	void aLinkMadeLaterCannotRedirectAGrant() throws IOException {
+		Path link = root.resolve("work/link");
+		Path config = Files.createDirectories(root.resolve("config"));
+		Files.createDirectories(root.resolve("work"));
+		install(new String[] { link.toString() }, new String[] { link.toString() });
+		makeLink(link, config);
+
+		assertThatThrownBy(() -> check("overwrite", write(link.resolve("x")))).isInstanceOf(SecurityException.class);
+		install(new String[] { link.toString() }, new String[] { link.toString() });
+		assertThatThrownBy(() -> check("overwrite", write(link.resolve("x")))).isInstanceOf(SecurityException.class);
+	}
+
+	/**
+	 * A grant on a folder that is made later as a real folder keeps working.
+	 *
+	 * @throws IOException if the folder cannot be made
+	 */
+	@Test
+	void aFolderMadeLaterKeepsItsGrant() throws IOException {
+		Path out = root.resolve("target/out");
+		install(new String[] { out.toString() }, new String[] { out.toString() });
+		Files.createDirectories(out);
+
+		assertThatCode(() -> check("overwrite", write(out.resolve("x")))).doesNotThrowAnyException();
+	}
+
+	/**
+	 * A hard link needs overwrite on the original besides create on its name.
+	 *
+	 * @throws IOException if the original cannot be written
+	 */
+	@Test
+	void aHardLinkNeedsOverwriteOnTheOriginal() throws IOException {
+		Path original = Files.writeString(root.resolve("original.txt"), "read only");
+		Path link = root.resolve("hard.txt");
+		install(new String[] { link.toString() }, new String[0]);
+		assertThatThrownBy(() -> check("create", hardLink(link, original))).isInstanceOf(SecurityException.class)
+				.hasMessageContaining(original.toRealPath().toString());
+
+		install(new String[] { link.toString() }, new String[] { original.toString() });
+		assertThatCode(() -> check("create", hardLink(link, original))).doesNotThrowAnyException();
+	}
+
+	/**
+	 * Installs a policy granting reading everywhere, creating and overwriting on
+	 * the given places, pinned as the policy installation pins them.
+	 *
+	 * @param create    the places that may be created
+	 * @param overwrite the places that may be overwritten
+	 */
+	private void install(String[] create, String[] overwrite) {
+		AOPMode.ASPECTJ.reset();
+		AdviceSettings.set(mode(), "allowedListedClasses", new String[0]);
+		AdviceSettings.set(mode(), "pathsAllowedToBeRead", new String[] { "*" });
+		AdviceSettings.set(mode(), "pathsAllowedToBeCreated", JavaAOPTestCaseSettings.pinnedPaths(create));
+		AdviceSettings.set(mode(), "pathsAllowedToBeOverwritten", JavaAOPTestCaseSettings.pinnedPaths(overwrite));
+		AdviceSettings.set(mode(), "aopMode", mode().name());
+		AdviceSettings.set(mode(), "restrictedPackage", "example.student");
+	}
+
+	/**
+	 * Runs one call through the backend.
+	 *
+	 * @param action the action
+	 * @param call   the call
+	 */
+	private void check(String action, Call call) {
+		BaselineAdviceProbe.check(mode(), action, call);
+	}
+
+	/**
+	 * A {@code Files.createSymbolicLink} call.
+	 *
+	 * @param link   the link
+	 * @param target its target
+	 * @return the call
+	 */
+	private static Call symbolicLink(Path link, Path target) {
+		return new Call(Files.class, "createSymbolicLink", "(Ljava/nio/file/Path;Ljava/nio/file/Path;)",
+				new Class<?>[] { Path.class, Path.class, FileAttribute[].class },
+				new Object[] { link, target, new FileAttribute<?>[0] }, null);
+	}
+
+	/**
+	 * A {@code Files.createLink} call.
+	 *
+	 * @param link     the new name
+	 * @param original the existing file
+	 * @return the call
+	 */
+	private static Call hardLink(Path link, Path original) {
+		return new Call(Files.class, "createLink", "(Ljava/nio/file/Path;Ljava/nio/file/Path;)",
+				new Class<?>[] { Path.class, Path.class }, new Object[] { link, original }, null);
+	}
+
+	/**
+	 * A {@code Files.write} call without options.
+	 *
+	 * @param file the file
+	 * @return the call
+	 */
+	private static Call write(Path file) {
+		return new Call(Files.class, "write", "(Ljava/nio/file/Path;[B)",
+				new Class<?>[] { Path.class, byte[].class, java.nio.file.OpenOption[].class },
+				new Object[] { file, new byte[0], new java.nio.file.OpenOption[0] }, null);
+	}
+
+	/**
+	 * Makes a symbolic link as trusted test code, or skips the test where the file
+	 * system cannot.
+	 *
+	 * @param link   the link
+	 * @param target where it points
+	 */
+	private static void makeLink(Path link, Path target) {
+		try {
+			Files.createSymbolicLink(link, target);
+		} catch (UnsupportedOperationException | IOException | SecurityException noLinks) {
+			Assumptions.abort("This file system cannot make symbolic links: " + noLinks);
+		}
+	}
+
+	/**
+	 * A file name no other test uses, below the working directory, never created.
+	 *
+	 * @return the name
+	 */
+	private static String uniqueName() {
+		return "link-target-" + UUID.randomUUID();
+	}
+}

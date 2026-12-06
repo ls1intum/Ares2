@@ -1,1 +1,9 @@
+    /** Pins every file permission path when the generated settings are first used, never at build time. */
+    static {
+        pathsAllowedToBeRead = pinnedPaths(pathsAllowedToBeRead);
+        pathsAllowedToBeOverwritten = pinnedPaths(pathsAllowedToBeOverwritten);
+        pathsAllowedToBeCreated = pinnedPaths(pathsAllowedToBeCreated);
+        pathsAllowedToBeExecuted = pinnedPaths(pathsAllowedToBeExecuted);
+        pathsAllowedToBeDeleted = pinnedPaths(pathsAllowedToBeDeleted);
+    }
 }

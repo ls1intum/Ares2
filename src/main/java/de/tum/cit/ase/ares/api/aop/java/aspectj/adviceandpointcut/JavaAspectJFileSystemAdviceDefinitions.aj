@@ -275,8 +275,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	/**
 	 * Tells whether a path lies outside every allowed path. A missing or empty
 	 * allow-list allows nothing, so every path is forbidden; a {@code *} entry
-	 * allows everything. Links are resolved first, so a link cannot lead out of an
-	 * allowed folder.
+	 * allows everything. The path's links are resolved first, so a link cannot lead
+	 * out of an allowed folder; the allowed paths are compared as installed, already
+	 * pinned to their real places, so a link made later cannot move them.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
@@ -330,16 +331,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 		boolean hasAllowedPrefix = false;
 		for (String allowedPathsAsString : allowedPathsAsStrings) {
-			// Always resolve policy-entry paths even when they do not exist yet,
-			// so that a rule such as "allow protected/file.txt" is not silently
-			// skipped just because the file has not been created yet.
 			@Nullable
-			Path allowedPath = variableToPath(allowedPathsAsString, true);
-			if (allowedPath == null) {
-				continue;
-			}
-
-			if (pathMatches(candidate, allowedPath, allowNonExistingPathsToBeConsidered)) {
+			Path pinnedGrant = variableToPath(allowedPathsAsString, true);
+			if (pinnedGrant != null && candidate.startsWith(pinnedGrant)) {
 				hasAllowedPrefix = true;
 				break;
 			}
@@ -380,50 +374,6 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 	}
 
-	/**
-	 * Checks whether an actual (already resolved) path matches an allowed path.
-	 * <p>
-	 * Description: Resolves symlinks in the allowed path to its canonical form,
-	 * then checks whether the candidate path starts with the resolved allowed path.
-	 * Returns {@code false} if the allowed path does not exist and non-existing
-	 * paths are not permitted.
-	 *
-	 * @param candidate                           the resolved candidate path
-	 * @param allowedPath                         the allowed path to compare
-	 *                                            against
-	 * @param allowNonExistingPathsToBeConsidered whether non-existing paths are
-	 *                                            permitted
-	 * @return {@code true} if the candidate path is covered by the allowed path
-	 * @since 2.0.0
-	 * @author Markus Paulsen
-	 */
-	private static boolean pathMatches(@Nonnull Path candidate, @Nonnull Path allowedPath,
-			boolean allowNonExistingPathsToBeConsidered) {
-		// SECURITY: Also resolve symlinks in allowed paths to canonical form
-		Path normalizedAllowedPath;
-		boolean allowedExists = Files.exists(allowedPath, LinkOption.NOFOLLOW_LINKS);
-
-		if (allowedExists) {
-			try {
-				// Resolve ALL symlinks in allowed path too
-				normalizedAllowedPath = allowedPath.toRealPath();
-			} catch (IOException e) {
-				if (!allowNonExistingPathsToBeConsidered) {
-					return false;
-				}
-				normalizedAllowedPath = allowedPath.normalize().toAbsolutePath();
-			}
-		} else {
-			// Policy entries for non-existing paths must still be honoured. Resolve
-			// symlinks in the allowed path's deepest existing ancestor too, so it matches a
-			// candidate whose own ancestor symlinks were already resolved; otherwise a
-			// policy entry like /tmp/link/new.txt would never match the canonicalised
-			// candidate /real/dir/new.txt.
-			normalizedAllowedPath = resolveExistingAncestorRealPath(allowedPath.normalize().toAbsolutePath());
-		}
-
-		return candidate.startsWith(normalizedAllowedPath);
-	}
 	// </editor-fold>
 
 	// <editor-fold desc="Conversion handling">
@@ -875,6 +825,88 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Decides a link creation on its own. A symbolic link needs create on its name
+	 * and on its target, a relative target read from the link's folder as the
+	 * operating system reads it. A hard link needs create on its name and overwrite
+	 * on the original, since writing through it changes the original.
+	 *
+	 * @param action              the file-system action
+	 * @param declaringTypeName   the method's class
+	 * @param methodName          the called method
+	 * @param parameters          the call arguments
+	 * @param methodToCheck       the method named in a refusal
+	 * @param studentCalledMethod the student method, for a refusal
+	 * @param fullMethodSignature the signature, for a refusal
+	 * @param thisJoinPoint       the join point, for the refusal
+	 * @return {@code true} if the call made a link and was allowed
+	 * @throws SecurityException if the link is not allowed
+	 */
+	private boolean checkLinkSpecialCase(@Nonnull String action, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nullable Object[] parameters, @Nonnull String methodToCheck,
+			@Nullable String studentCalledMethod, @Nonnull String fullMethodSignature,
+			@Nonnull JoinPoint thisJoinPoint) {
+		if (!"create".equals(action) || !("java.nio.file.Files".equals(declaringTypeName)
+				|| "java.nio.file.spi.FileSystemProvider".equals(declaringTypeName))) {
+			return false;
+		}
+		if ("createSymbolicLink".equals(methodName)) {
+			checkSinglePathRole("create", "pathsAllowedToBeCreated", isolateParameter(parameters, 0), true,
+					methodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
+			@Nullable
+			Object target = linkTargetAsTheSystemReadsIt(parameterAt(parameters, 0), parameterAt(parameters, 1));
+			checkSinglePathRole("create", "pathsAllowedToBeCreated", target == null ? new Object[0] : new Object[] { target },
+					true, methodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
+			return true;
+		}
+		if ("createLink".equals(methodName)) {
+			checkSinglePathRole("create", "pathsAllowedToBeCreated", isolateParameter(parameters, 0), true,
+					methodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
+			checkSinglePathRole("overwrite", "pathsAllowedToBeOverwritten", isolateParameter(parameters, 1), false,
+					methodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Where a symbolic link's target lies, as the operating system reads it: an
+	 * absolute target as it is, a relative one from the folder of the link, which
+	 * is the working directory for a link given as a bare name.
+	 *
+	 * @param link   the link's path, as passed
+	 * @param target the target, as passed
+	 * @return the target to check, or {@code null} when it is no path
+	 */
+	@Nullable
+	private static Object linkTargetAsTheSystemReadsIt(@Nullable Object link, @Nullable Object target) {
+		if (!(target instanceof Path)) {
+			return target;
+		}
+		requireTrustedRuntimeType(target);
+		Path targetPath = (Path) target;
+		if (targetPath.isAbsolute()) {
+			return targetPath;
+		}
+		@Nullable
+		Path linkPath = variableToPath(link, true);
+		@Nullable
+		Path folder = linkPath == null ? null : linkPath.getParent();
+		return folder == null ? Path.of("").toAbsolutePath().resolve(targetPath) : folder.resolve(targetPath);
+	}
+
+	/**
+	 * Returns an argument, or {@code null} when the call has none at that place.
+	 *
+	 * @param parameters the arguments
+	 * @param index      the place
+	 * @return the argument, or {@code null}
+	 */
+	@Nullable
+	private static Object parameterAt(@Nullable Object[] parameters, int index) {
+		return parameters == null || index < 0 || index >= parameters.length ? null : parameters[index];
 	}
 
 	/**
@@ -1697,6 +1729,10 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		@Nullable
 		String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
+		if (checkLinkSpecialCase(action, declaringTypeName, methodName, parameters, systemMethodToCheck,
+				studentCalledMethod, fullMethodSignature, thisJoinPoint)) {
+			return;
+		}
 		if (checkCopyOrTransferSpecialCase(action, declaringTypeName, methodName, parameters, instance,
 				systemMethodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint)) {
 			return;

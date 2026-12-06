@@ -50,6 +50,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
+import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
 import de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemAdviceDefinitions;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceFileSystemToolbox;
 import de.tum.cit.ase.ares.api.localization.Messages;
@@ -657,8 +658,9 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * Lists one path for the given actions and leaves the lists of all other
-	 * actions empty, so a denial says which list was asked.
+	 * Lists one path for the given actions, pinned to its real place as installing
+	 * a policy pins it, and leaves the lists of all other actions empty, so a
+	 * denial says which list was asked.
 	 *
 	 * @param path    the listed path
 	 * @param actions the actions that may touch it
@@ -666,7 +668,9 @@ public abstract class FileSystemContract {
 	private void grant(Path path, String... actions) {
 		List<String> granted = List.of(actions);
 		for (String action : ACTIONS) {
-			set(settingOf(action), granted.contains(action) ? new String[] { path.toString() } : new String[0]);
+			set(settingOf(action),
+					granted.contains(action) ? JavaAOPTestCaseSettings.pinnedPaths(new String[] { path.toString() })
+							: new String[0]);
 		}
 	}
 
@@ -1024,19 +1028,24 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * A listed link whose target is missing covers nothing when only existing files
-	 * count, and covers what lies below it when missing files count too.
+	 * A listed link whose target is missing is pinned as written, so it covers what
+	 * lies below it now, and no longer once its target appears and the file behind
+	 * it resolves elsewhere.
 	 *
 	 * @param directory the test folder
-	 * @throws IOException if the folder cannot be resolved
+	 * @throws IOException                  if the folder cannot be resolved
+	 * @throws ReflectiveOperationException if the target type is missing
 	 */
 	@Test
-	void aDanglingListedLinkCoversOnlyMissingFiles(@TempDir Path directory) throws IOException {
+	void aDanglingListedLinkIsPinnedAsWritten(@TempDir Path directory)
+			throws IOException, ReflectiveOperationException {
 		Path folder = directory.toRealPath();
 		Path link = danglingLink(folder);
-		Class<?>[] types = new Class<?>[] { Path.class, Path.class, boolean.class };
-		assertThat((Boolean) fileHelper("pathMatches", types, link.resolve("child"), link, false)).isFalse();
-		assertThat((Boolean) fileHelper("pathMatches", types, link.resolve("child"), link, true)).isTrue();
+		String[] pinned = JavaAOPTestCaseSettings.pinnedPaths(new String[] { link.toString() });
+		assertThat(pinned).containsExactly(link.toString());
+		assertThat(pathForbidden(link.resolve("child"), pinned, true)).isFalse();
+		Files.createDirectory(folder.resolve("missing"));
+		assertThat(pathForbidden(link.resolve("child"), pinned, true)).isTrue();
 	}
 
 	/**

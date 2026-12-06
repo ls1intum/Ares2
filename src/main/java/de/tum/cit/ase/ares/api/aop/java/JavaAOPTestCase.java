@@ -440,17 +440,29 @@ public class JavaAOPTestCase extends AOPTestCase {
 	// <editor-fold desc="Execute security test case methods">
 
 	/**
+	 * Pins file permission paths to their real places, once per run, so a link made
+	 * after a test started cannot move a permission.
+	 *
+	 * @param paths the paths as written
+	 * @return the pinned paths
+	 */
+	@Nonnull
+	private static String[] pinned(@Nonnull List<String> paths) {
+		return JavaAOPTestCaseSettings.pinnedPaths(paths.toArray(String[]::new));
+	}
+
+	/**
 	 * Executes the AOP security test case by setting Java advice settings.
 	 */
 	@Override
 	public void executeAOPTestCase(@Nonnull String architectureMode, @Nonnull String aopMode) {
 		switch ((JavaAOPTestCaseSupported) aopTestCaseSupported) {
-		case FILESYSTEM_INTERACTION -> Map.of("pathsAllowedToBeRead",
-				fileSystemExtractor.getPermittedFilePaths("read").toArray(String[]::new), "pathsAllowedToBeOverwritten",
-				fileSystemExtractor.getPermittedFilePaths("overwrite").toArray(String[]::new),
-				"pathsAllowedToBeCreated", fileSystemExtractor.getPermittedFilePaths("create").toArray(String[]::new),
-				"pathsAllowedToBeExecuted", fileSystemExtractor.getPermittedFilePaths("execute").toArray(String[]::new),
-				"pathsAllowedToBeDeleted", fileSystemExtractor.getPermittedFilePaths("delete").toArray(String[]::new))
+		case FILESYSTEM_INTERACTION -> Map
+				.of("pathsAllowedToBeRead", pinned(fileSystemExtractor.getPermittedFilePaths("read")),
+						"pathsAllowedToBeOverwritten", pinned(fileSystemExtractor.getPermittedFilePaths("overwrite")),
+						"pathsAllowedToBeCreated", pinned(fileSystemExtractor.getPermittedFilePaths("create")),
+						"pathsAllowedToBeExecuted", pinned(fileSystemExtractor.getPermittedFilePaths("execute")),
+						"pathsAllowedToBeDeleted", pinned(fileSystemExtractor.getPermittedFilePaths("delete")))
 				.forEach((k, v) -> JavaAOPTestCase.setJavaAdviceSettingValue(k, v, architectureMode, aopMode));
 		case NETWORK_CONNECTION -> Map
 				.of("hostsAllowedToBeConnectedTo",
