@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeAll;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
@@ -154,6 +155,21 @@ class LinkCreationTest {
 		assertThrows(SecurityException.class, () -> LinkMaker.hardLink(link.toString(), original.toString()));
 		assertDoesNotThrow(() -> Files.readString(original));
 		assertTrue(Files.notExists(link));
+	}
+
+	/**
+	 * Empties every combination's working folder before any policy pins its grants,
+	 * since a dangling link an earlier run left on a granted path would make that
+	 * grant allow nothing for this whole run.
+	 *
+	 * @throws IOException if a folder cannot be emptied
+	 */
+	@BeforeAll
+	static void clearWhatEarlierRunsLeft() throws IOException {
+		for (Path root : List.of(ARCHUNIT_ASPECTJ_ROOT, ARCHUNIT_INSTRUMENTATION_ROOT, WALA_ASPECTJ_ROOT,
+				WALA_INSTRUMENTATION_ROOT)) {
+			fresh(root);
+		}
 	}
 
 	/**

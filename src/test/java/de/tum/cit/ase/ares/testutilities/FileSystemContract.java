@@ -969,15 +969,14 @@ public abstract class FileSystemContract {
 	 *
 	 * @param path    the path, or null for a target without one
 	 * @param allowed the allowed paths
-	 * @param missing whether paths that do not exist yet are considered
 	 * @return whether it is refused
 	 * @throws ReflectiveOperationException if the target type is missing
 	 */
-	private boolean pathForbidden(Path path, String[] allowed, boolean missing) throws ReflectiveOperationException {
+	private boolean pathForbidden(Path path, String[] allowed) throws ReflectiveOperationException {
 		Constructor<?> constructor = fileTargetType().getDeclaredConstructor(Path.class);
 		constructor.setAccessible(true);
-		return fileHelper("checkIfPathIsForbidden", new Class<?>[] { fileTargetType(), String[].class, boolean.class },
-				constructor.newInstance(path), allowed, missing);
+		return fileHelper("checkIfPathIsForbidden", new Class<?>[] { fileTargetType(), String[].class },
+				constructor.newInstance(path), allowed);
 	}
 
 	/**
@@ -1007,48 +1006,79 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * A link whose target is missing is refused when only existing files count, and
-	 * is judged by where it lies when missing files count too.
+	 * A path whose real place cannot be found, such as a link whose target is
+	 * missing or a name below it, is refused even inside an allowed folder, while a
+	 * missing file in a real folder is still judged by where it lies.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException                  if the folder cannot be resolved
 	 * @throws ReflectiveOperationException if the target type is missing
 	 */
 	@Test
-	void aDanglingLinkIsJudgedByTheRuleForMissingFiles(@TempDir Path directory)
+	void aPathWhoseRealPlaceCannotBeFoundIsRefused(@TempDir Path directory)
 			throws IOException, ReflectiveOperationException {
 		Path folder = directory.toRealPath();
 		Path link = danglingLink(folder);
 		String[] allowed = new String[] { folder.toString() };
-		assertThat(pathForbidden(link, allowed, false)).isTrue();
-		assertThat(pathForbidden(link, allowed, true)).isFalse();
-		assertThat(pathForbidden(link.resolve("child"), allowed, true)).isFalse();
-		assertThat(pathForbidden(link.resolve("child"), new String[] { folder.resolve("other").toString() }, true))
+		assertThat(pathForbidden(link, allowed)).isTrue();
+		assertThat(pathForbidden(link.resolve("child"), allowed)).isTrue();
+		assertThat(pathForbidden(folder.resolve("missing-file"), allowed)).isFalse();
+		assertThat(pathForbidden(folder.resolve("missing-file"), new String[] { folder.resolve("other").toString() }))
 				.isTrue();
 	}
 
 	/**
-	 * A listed link whose target is missing is pinned as written, so it covers what
-	 * lies below it now, and no longer once its target appears and the file behind
-	 * it resolves elsewhere. Skipped where the system cannot follow the link to the
-	 * folder made later.
+	 * A {@code ..} after a linked folder is applied after the link, as the
+	 * operating system applies it, so a path that reads as inside an allowed folder
+	 * but lies outside it is refused, existing or not; a {@code ..} after a missing
+	 * name is refused. Skipped where the system applies {@code ..} first.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException                  if a folder cannot be made
+	 * @throws ReflectiveOperationException if the target type is missing
+	 */
+	@Test
+	void aParentStepAfterALinkedFolderIsAppliedAfterTheLink(@TempDir Path directory)
+			throws IOException, ReflectiveOperationException {
+		Path folder = directory.toRealPath();
+		Path deep = Files.createDirectories(folder.resolve("outside/deep"));
+		Files.writeString(folder.resolve("outside/secret"), "secret");
+		Path allowed = Files.createDirectory(folder.resolve("allowed"));
+		try {
+			Files.createSymbolicLink(allowed.resolve("pivot"), deep);
+		} catch (IOException | UnsupportedOperationException unsupported) {
+			Assumptions.abort("this system cannot create a symbolic link: " + unsupported);
+		}
+		Assumptions.assumeTrue(Files.isDirectory(allowed.resolve("pivot/../deep")),
+				"this system applies .. before it follows a link");
+		String[] granted = new String[] { allowed.toString() };
+		assertThat(pathForbidden(allowed.resolve("pivot/../secret"), granted)).isTrue();
+		assertThat(pathForbidden(allowed.resolve("pivot/../new"), granted)).isTrue();
+		assertThat(pathForbidden(allowed.resolve("missing/../new"), granted)).isTrue();
+		assertThat(pathForbidden(allowed.resolve("pivot/new"), new String[] { deep.toString() })).isFalse();
+		assertThat(pathForbidden(allowed.resolve("new"), granted)).isFalse();
+	}
+
+	/**
+	 * A listed link whose target is missing is dropped when it is pinned, so it
+	 * allows nothing, now or once its target appears; another entry of the list
+	 * still counts.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException                  if the folder cannot be resolved
 	 * @throws ReflectiveOperationException if the target type is missing
 	 */
 	@Test
-	void aDanglingListedLinkIsPinnedAsWritten(@TempDir Path directory)
-			throws IOException, ReflectiveOperationException {
+	void aListedDanglingLinkAllowsNothing(@TempDir Path directory) throws IOException, ReflectiveOperationException {
 		Path folder = directory.toRealPath();
 		Path link = danglingLink(folder);
-		String[] pinned = JavaAOPTestCaseSettings.pinnedPaths(new String[] { link.toString() });
-		assertThat(pinned).containsExactly(link.toString());
-		assertThat(pathForbidden(link.resolve("child"), pinned, true)).isFalse();
+		Path other = Files.createDirectory(folder.resolve("other"));
+		String[] pinned = JavaAOPTestCaseSettings.pinnedPaths(new String[] { link.toString(), other.toString() });
+		assertThat(pinned).containsExactly(other.toString());
+		assertThat(pathForbidden(link.resolve("child"), pinned)).isTrue();
+		assertThat(pathForbidden(other.resolve("child"), pinned)).isFalse();
 		Files.createDirectory(folder.resolve("missing"));
-		Assumptions.assumeTrue(Files.isDirectory(link),
-				"this system cannot follow a file link to a folder, so the target never appears behind it");
-		assertThat(pathForbidden(link.resolve("child"), pinned, true)).isTrue();
+		assertThat(JavaAOPTestCaseSettings.pinnedPaths(new String[] { link.toString() })).isEmpty();
 	}
 
 	/**
@@ -1063,10 +1093,10 @@ public abstract class FileSystemContract {
 	void anEmptyListEntryIsSkipped(@TempDir Path directory) throws IOException, ReflectiveOperationException {
 		Path file = existing(directory);
 		String granted = directory.toRealPath().toString();
-		assertThat(pathForbidden(file, new String[] { null, granted }, true)).isFalse();
-		assertThat(pathForbidden(file, new String[] { null }, true)).isTrue();
-		assertThat(pathForbidden(null, new String[] { granted }, true)).isFalse();
-		assertThat(pathForbidden(file, null, true)).isTrue();
+		assertThat(pathForbidden(file, new String[] { null, granted })).isFalse();
+		assertThat(pathForbidden(file, new String[] { null })).isTrue();
+		assertThat(pathForbidden(null, new String[] { granted })).isFalse();
+		assertThat(pathForbidden(file, null)).isTrue();
 	}
 
 	/**
@@ -1465,33 +1495,23 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * A link whose target is missing counts as a file that does not exist yet where
-	 * the action may make one: deleting, creating, writing with create-if-missing
-	 * and a writing random access file, each only under a rule for its folder.
-	 * Reading it is refused.
+	 * A link whose target is missing has no real place to check, so deleting,
+	 * creating, writing and reading through it are refused, even under a rule for
+	 * every action on its folder.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException if the folder cannot be resolved
 	 */
 	@Test
-	void aDanglingLinkMayBeWrittenButNotRead(@TempDir Path directory) throws IOException {
+	void aDanglingLinkIsRefusedForEveryAction(@TempDir Path directory) throws IOException {
 		Path folder = directory.toRealPath();
 		Path link = danglingLink(folder);
-		Path other = folder.resolve("other");
-		Call delete = method(Files.class, "delete", new Class<?>[] { Path.class }, null, link);
-		Call write = open(link, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-		grant(other, "delete", "create", "overwrite");
-		assertThat(refusal("delete", delete)).hasMessageContaining(link.getFileName().toString());
+		grant(folder, "delete", "create", "overwrite", "read");
+		assertThat(refusal("delete", method(Files.class, "delete", new Class<?>[] { Path.class }, null, link)))
+				.hasMessageContaining(link.getFileName().toString());
 		assertThat(refusal("create", createFile(link))).hasMessageContaining(link.getFileName().toString());
-		assertThat(refusal("overwrite", write)).hasMessageContaining(link.getFileName().toString());
-		grant(folder, "delete");
-		assertAllowed("delete", delete);
-		grant(folder, "create");
-		assertAllowed("create", createFile(link));
-		grant(folder, "overwrite");
-		assertAllowed("overwrite", write);
-		grant(folder, "read", "overwrite");
-		assertAllowed("read", randomAccess(link, "rw"));
+		assertThat(refusal("overwrite", open(link, StandardOpenOption.CREATE, StandardOpenOption.WRITE)))
+				.hasMessageContaining(link.getFileName().toString());
 		assertThat(refusal("read", read(Path.class, link))).hasMessageContaining(link.getFileName().toString());
 	}
 

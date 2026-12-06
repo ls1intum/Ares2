@@ -104,7 +104,7 @@ class JavaAOPTestCaseSettingsPinningTest {
 	/**
 	 * The settings precompile writes pin their file permission paths when the
 	 * generated class is first used, not when it is written: a link made between
-	 * the two is followed.
+	 * the two is followed, and a link whose target is missing is dropped.
 	 *
 	 * @throws Exception if the settings cannot be written, compiled or read
 	 */
@@ -129,6 +129,10 @@ class JavaAOPTestCaseSettingsPinningTest {
 			assertThat(read(settings, "pathsAllowedToBeOverwritten")).containsExactly(real.toRealPath().toString());
 			assertThat((String[]) settings.getMethod("pinnedPaths", String[].class).invoke(null,
 					(Object) new String[] { "" })).containsExactly("");
+			Path dangling = root.resolve("dangling");
+			makeLink(dangling, root.resolve("nowhere"));
+			assertThat((String[]) settings.getMethod("pinnedPaths", String[].class).invoke(null,
+					(Object) new String[] { dangling.toString() })).isEmpty();
 		}
 	}
 

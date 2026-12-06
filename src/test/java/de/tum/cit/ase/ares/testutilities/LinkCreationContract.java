@@ -3,7 +3,9 @@ package de.tum.cit.ase.ares.testutilities;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.File;
 import java.io.IOException;
+import java.nio.file.CopyOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileAttribute;
@@ -85,16 +87,22 @@ public abstract class LinkCreationContract {
 				.doesNotThrowAnyException();
 	}
 
-	/** An absolute target is checked as it is. */
+	/**
+	 * An absolute target is checked as it is, and a refusal names its real place,
+	 * so on Windows the long name rather than a short one such as RUNNER~1.
+	 *
+	 * @throws IOException if the folder cannot be resolved
+	 */
 	@Test
-	void anAbsoluteTargetIsCheckedAsItIs() {
+	void anAbsoluteTargetIsCheckedAsItIs() throws IOException {
 		Path link = root.resolve("work/link");
 		install(new String[] { link.toString(), root.resolve("allowed").toString() }, new String[0]);
 
 		assertThatCode(() -> check("create", symbolicLink(link, root.resolve("allowed/inside"))))
 				.doesNotThrowAnyException();
 		assertThatThrownBy(() -> check("create", symbolicLink(link, root.resolve("elsewhere"))))
-				.isInstanceOf(SecurityException.class).hasMessageContaining(root.resolve("elsewhere").toString());
+				.isInstanceOf(SecurityException.class)
+				.hasMessageContaining(root.toRealPath().resolve("elsewhere").toString());
 	}
 
 	/**
@@ -190,6 +198,49 @@ public abstract class LinkCreationContract {
 	}
 
 	/**
+	 * A move may not make a file readable through a readable new place when the
+	 * file itself may not be read, so a hard link made in an unreadable folder
+	 * cannot be renamed into a readable one. Once the file may be read, the move is
+	 * allowed.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void aMoveCannotMakeAnUnreadableFileReadable() throws IOException {
+		Path hidden = Files.createDirectories(root.resolve("hidden"));
+		Path scratch = Files.createDirectories(root.resolve("scratch"));
+		Path secret = Files.writeString(hidden.resolve("linked-secret.txt"), "secret");
+		Path moved = scratch.resolve("moved");
+		String[] both = new String[] { scratch.toString(), hidden.toString() };
+		install(new String[] { scratch.toString() }, both, both);
+
+		assertThatThrownBy(() -> check("overwrite", move(secret, moved))).isInstanceOf(SecurityException.class)
+				.hasMessageContaining("linked-secret.txt");
+		assertThatThrownBy(() -> check("overwrite", renameTo(secret.toFile(), moved.toFile())))
+				.isInstanceOf(SecurityException.class);
+		install(both, both, both);
+		assertThatCode(() -> check("overwrite", move(secret, moved))).doesNotThrowAnyException();
+		assertThatCode(() -> check("overwrite", renameTo(secret.toFile(), moved.toFile()))).doesNotThrowAnyException();
+	}
+
+	/**
+	 * A move into a place that may not be read needs no read permission on the
+	 * moved file, so moving a file out of sight stays allowed.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void aMoveIntoAnUnreadablePlaceNeedsNoRead() throws IOException {
+		Path hidden = Files.createDirectories(root.resolve("hidden"));
+		Path outbox = Files.createDirectories(root.resolve("outbox"));
+		Path file = Files.writeString(hidden.resolve("file"), "text");
+		String[] both = new String[] { outbox.toString(), hidden.toString() };
+		install(new String[] { root.resolve("elsewhere").toString() }, both, both);
+
+		assertThatCode(() -> check("overwrite", move(file, outbox.resolve("file")))).doesNotThrowAnyException();
+	}
+
+	/**
 	 * A link inside a relative target is followed before the {@code ..} after it,
 	 * as the operating system does: {@code alias/../allowed} from {@code work} lies
 	 * beside the folder the alias points to, not in {@code work}.
@@ -247,8 +298,33 @@ public abstract class LinkCreationContract {
 		install(new String[] { work.toString() }, new String[0]);
 
 		assertThatThrownBy(() -> check("create", symbolicLink(work.resolve("link/../l"), Path.of("x"))))
-				.isInstanceOf(SecurityException.class)
-				.hasMessageContaining(root.toRealPath().resolve("outside/x").toString());
+				.isInstanceOf(SecurityException.class);
+	}
+
+	/**
+	 * A {@code ..} after a linked folder in the link's name leaves that folder's
+	 * real place even when the target itself is allowed, so the link cannot be made
+	 * outside the granted folder. Skipped where the system applies {@code ..}
+	 * first, as Windows does, since the name then stays in the granted folder.
+	 *
+	 * @throws IOException if a folder cannot be made
+	 */
+	@Test
+	void aParentStepInTheLinksNameIsWalkedForAnAllowedTarget() throws IOException {
+		Path deep = Files.createDirectories(root.resolve("outside/deep"));
+		Path allowed = Files.createDirectories(root.resolve("allowed"));
+		makeLink(allowed.resolve("pivot"), deep);
+		Assumptions.assumeTrue(Files.isDirectory(allowed.resolve("pivot/../deep")),
+				"this system applies .. before it follows a link, so the name stays in the granted folder");
+		install(new String[] { allowed.toString() }, new String[0]);
+
+		assertThatThrownBy(() -> check("create",
+				symbolicLink(allowed.resolve("pivot/../new"), allowed.toAbsolutePath().resolve("target"))))
+						.isInstanceOf(SecurityException.class)
+						.hasMessageContaining(allowed.resolve("pivot/../new").toString());
+		assertThatCode(
+				() -> check("create", symbolicLink(allowed.resolve("new"), allowed.toAbsolutePath().resolve("target"))))
+						.doesNotThrowAnyException();
 	}
 
 	/**
@@ -334,6 +410,31 @@ public abstract class LinkCreationContract {
 	private static Call hardLink(Path link, Path original) {
 		return new Call(Files.class, "createLink", "(Ljava/nio/file/Path;Ljava/nio/file/Path;)",
 				new Class<?>[] { Path.class, Path.class }, new Object[] { link, original }, null);
+	}
+
+	/**
+	 * A {@code Files.move} call without options.
+	 *
+	 * @param source      the file to move
+	 * @param destination its new place
+	 * @return the call
+	 */
+	private static Call move(Path source, Path destination) {
+		return new Call(Files.class, "move", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)",
+				new Class<?>[] { Path.class, Path.class, CopyOption[].class },
+				new Object[] { source, destination, new CopyOption[0] }, null);
+	}
+
+	/**
+	 * A {@code File.renameTo} call.
+	 *
+	 * @param source      the file to move, the receiver
+	 * @param destination its new place
+	 * @return the call
+	 */
+	private static Call renameTo(File source, File destination) {
+		return new Call(File.class, "renameTo", "(Ljava/io/File;)", new Class<?>[] { File.class },
+				new Object[] { destination }, source);
 	}
 
 	/**

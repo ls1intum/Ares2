@@ -273,19 +273,18 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	// <editor-fold desc="Forbidden handling">
 
 	/**
-	 * Tells whether a path lies outside every allowed path. No list or an empty
-	 * one allows nothing; {@code *} allows everything. The path's links are
-	 * followed first; the allowed paths are compared as installed, already pinned.
+	 * Tells whether a path lies outside every allowed path, pinned already. No list
+	 * or an empty one allows nothing, {@code *} everything. Links are followed
+	 * first; a path whose real place cannot be found is forbidden.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
-	 * @param target                              the path to test
-	 * @param allowedPathsAsStrings               the allowed paths, or null
-	 * @param allowNonExistingPathsToBeConsidered whether a missing path is checked
+	 * @param target the path to test
+	 * @param allowedPathsAsStrings the allowed paths, or null
 	 * @return true if the path is forbidden
 	 */
-	private static boolean checkIfPathIsForbidden(@Nullable FileTarget target, @Nullable String[] allowedPathsAsStrings,
-			boolean allowNonExistingPathsToBeConsidered) {
+	private static boolean checkIfPathIsForbidden(@Nullable FileTarget target,
+			@Nullable String[] allowedPathsAsStrings) {
 		if (target == null || target.path() == null) {
 			return false;
 		}
@@ -311,19 +310,17 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				// Do NOT use NOFOLLOW_LINKS here - we want to follow symlinks to see the real
 				// target
 				candidate = actualPath.toRealPath();
-			} catch (IOException e) {
-				// If we can't resolve the real path for an existing file, fail secure
-				if (!allowNonExistingPathsToBeConsidered) {
-					return true;
-				}
-				// Fall back to normalized absolute path if real path resolution fails
-				candidate = actualPath.normalize().toAbsolutePath();
+			} catch (IOException unresolvable) {
+				return true;
 			}
 		} else {
 			// For non-existing targets, resolve symlinks in the deepest existing ancestor
 			// (usually the parent directory) and re-append the remaining segments, so a
 			// symlinked parent cannot redirect a create/overwrite outside the allow-list.
-			candidate = resolveExistingAncestorRealPath(actualPath.normalize().toAbsolutePath());
+			candidate = resolveExistingAncestorRealPath(actualPath.toAbsolutePath());
+		}
+		if (candidate == null) {
+			return true;
 		}
 
 		boolean hasAllowedPrefix = false;
@@ -344,30 +341,49 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Resolves symlinks in the deepest existing ancestor of a (possibly
-	 * non-existing) absolute path and re-appends the remaining segments. This
-	 * prevents a symlinked parent directory from redirecting a create/overwrite of a
-	 * not-yet-existing leaf outside the allow-list. Falls back to the input path if
-	 * no ancestor exists or the real path cannot be resolved.
+	 * The real place of a path whose last part may not exist yet: its deepest
+	 * existing folder is resolved by the file system, links before {@code ..}, and
+	 * the rest is added as written, so a linked folder cannot redirect a create.
 	 *
-	 * @param absolute the normalised absolute path whose leaf does not exist
-	 * @return the canonicalised path with symlinks in the existing prefix resolved
+	 * @param absolute the absolute path, as passed, not normalised
+	 * @return the real place, or {@code null} if that folder cannot be resolved or
+	 *         a {@code ..} follows a name that does not exist yet
 	 */
-	@Nonnull
+	@Nullable
 	private static Path resolveExistingAncestorRealPath(@Nonnull Path absolute) {
 		Path ancestor = absolute;
 		while (ancestor != null && !Files.exists(ancestor, LinkOption.NOFOLLOW_LINKS)) {
 			ancestor = ancestor.getParent();
 		}
 		if (ancestor == null) {
-			return absolute;
+			return null;
 		}
+		if (ancestor.getNameCount() == absolute.getNameCount()) {
+			return realPathOrNull(ancestor);
+		}
+		Path rest = absolute.subpath(ancestor.getNameCount(), absolute.getNameCount());
+		for (Path name : rest) {
+			if ("..".equals(name.toString())) {
+				return null;
+			}
+		}
+		@Nullable
+		Path real = realPathOrNull(ancestor);
+		return real == null ? null : real.resolve(rest.toString());
+	}
+
+	/**
+	 * The real place of an existing path, links followed.
+	 *
+	 * @param path the path
+	 * @return its real place, or {@code null} if it cannot be resolved
+	 */
+	@Nullable
+	private static Path realPathOrNull(@Nonnull Path path) {
 		try {
-			Path realAncestor = ancestor.toRealPath();
-			Path relative = ancestor.relativize(absolute);
-			return realAncestor.resolve(relative);
-		} catch (IOException ignored) {
-			return absolute;
+			return path.toRealPath();
+		} catch (IOException unresolvable) {
+			return null;
 		}
 	}
 
@@ -375,13 +391,12 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 	// <editor-fold desc="Conversion handling">
 	/**
-	 * Transforms variable values into a normalized absolute path.
-	 * <p>
-	 * Description: Converts the provided variable (Path, URI, URL, String, or File)
-	 * into an absolute normalized Path for security checks, validating existence.
+	 * Turns a value naming a local file into an absolute path for the checks. It is
+	 * not normalised, so {@code ..} stays for the file system to apply after the
+	 * links before it, as the operating system does.
 	 *
 	 * @param variableValue the variable to transform into a Path
-	 * @return the normalized absolute Path
+	 * @return the absolute Path, or {@code null} if the value names no local file
 	 * @throws InvalidPathException if transformation fails
 	 * @since 2.0.0
 	 * @author Markus Paulsen
@@ -397,7 +412,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			} else if (variableValue instanceof Path) {
 				// Path is an interface; only call into trusted JDK path impls.
 				requireTrustedRuntimeType(variableValue);
-				return ((Path) variableValue).normalize().toAbsolutePath();
+				return ((Path) variableValue).toAbsolutePath();
 			} else if (variableValue instanceof URI uri) {
 				if (!"file".equalsIgnoreCase(uri.getScheme())) {
 					return null;
@@ -406,23 +421,23 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				// decision (including the non-existing case) is made uniformly in
 				// checkIfPathIsForbidden. Returning null here would silently allow a
 				// non-existing (e.g. TOCTOU) target.
-				return Path.of(uri).normalize().toAbsolutePath();
+				return Path.of(uri).toAbsolutePath();
 			} else if (variableValue instanceof URL url) {
 				if (!"file".equalsIgnoreCase(url.getProtocol())) {
 					return null;
 				}
-				return Path.of(url.toURI()).normalize().toAbsolutePath();
+				return Path.of(url.toURI()).toAbsolutePath();
 			} else if (variableValue instanceof String) {
 				// Empty string is not a valid path
 				if (variableValue.equals("")) {
 					throw new SecurityException(localize("security.instrumentation.invalid.path", variableValue));
 				}
 				// "/" is the root directory and is a valid path - let it be processed normally
-				return Path.of((String) variableValue).normalize().toAbsolutePath();
+				return Path.of((String) variableValue).toAbsolutePath();
 			} else if (variableValue instanceof File) {
 				// File is not final; a student subclass could run code in toURI().
 				requireTrustedRuntimeType(variableValue);
-				return Path.of(((File) variableValue).toURI()).normalize().toAbsolutePath();
+				return Path.of(((File) variableValue).toURI()).toAbsolutePath();
 			} else {
 				return null;
 			}
@@ -488,7 +503,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return false;
 		} else {
 			FileTarget target = variableToTarget(observedVariable, allowNonExistingPathsToBeConsidered);
-			return checkIfPathIsForbidden(target, allowedPaths, allowNonExistingPathsToBeConsidered);
+			return checkIfPathIsForbidden(target, allowedPaths);
 		}
 	}
 
@@ -530,7 +545,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return null;
 		} else {
 			FileTarget target = variableToTarget(observedVariable, allowNonExistingPathsToBeConsidered);
-			if (checkIfPathIsForbidden(target, allowedPaths, allowNonExistingPathsToBeConsidered)) {
+			if (checkIfPathIsForbidden(target, allowedPaths)) {
 				return target.toDisplayString();
 			}
 		}
@@ -845,19 +860,18 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Decides a link creation: a symbolic link needs create on its name and on its
-	 * target, a hard link create on its name and overwrite on the original.
+	 * Checks a link: a symbolic link needs create on name and target, a hard link
+	 * create on its name and overwrite on the original.
 	 *
-	 * @param action              the action
-	 * @param declaringTypeName   the class
-	 * @param methodName          the method
-	 * @param parameters          the arguments
-	 * @param methodToCheck       for a refusal
-	 * @param studentCalledMethod for a refusal
-	 * @param fullMethodSignature for a refusal
-	 * @param thisJoinPoint       for a refusal
-	 * @return whether it made an allowed link
-	 * @throws SecurityException if refused
+	 * @param action the action
+	 * @param declaringTypeName the class
+	 * @param methodName the method
+	 * @param parameters the arguments
+	 * @param methodToCheck named in a refusal
+	 * @param studentCalledMethod the student method
+	 * @param fullMethodSignature the signature
+	 * @param thisJoinPoint the join point
+	 * @return whether it was a link
 	 */
 	private boolean checkLinkSpecialCase(@Nonnull String action, @Nonnull String declaringTypeName,
 			@Nonnull String methodName, @Nullable Object[] parameters, @Nonnull String methodToCheck,
@@ -890,7 +904,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 					methodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
 			checkSinglePathRole("overwrite", "pathsAllowedToBeOverwritten", isolateParameter(parameters, 1), false,
 					methodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
-			checkHardLinkAddsNoAccess(parameters, methodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
+			checkNameAddsNoAccess(isolateParameter(parameters, 0), isolateParameter(parameters, 1), methodToCheck,
+					studentCalledMethod, fullMethodSignature, thisJoinPoint);
 			return true;
 		}
 		return false;
@@ -1015,26 +1030,60 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Refuses a hard link whose new name may be read or run where the original
-	 * may not, since both names are the same file.
+	 * Refuses a new name for a file, by a hard link or a move, that may be read or
+	 * run where the file may not, since both names reach the same file.
 	 *
-	 * @param parameters          the new name, then the original
-	 * @param methodToCheck       named in a refusal
+	 * @param newName the new name
+	 * @param original the file
+	 * @param methodToCheck named in a refusal
 	 * @param studentCalledMethod the student method
 	 * @param fullMethodSignature the signature
-	 * @param thisJoinPoint       the join point
-	 * @throws SecurityException if the name adds access
+	 * @param thisJoinPoint the join point
+	 * @throws SecurityException if refused
 	 */
-	private void checkHardLinkAddsNoAccess(@Nullable Object[] parameters, @Nonnull String methodToCheck,
-			@Nullable String studentCalledMethod, @Nonnull String fullMethodSignature,
+	private void checkNameAddsNoAccess(@Nonnull Object[] newName, @Nonnull Object[] original,
+			@Nonnull String methodToCheck, @Nullable String studentCalledMethod,
+			@Nonnull String fullMethodSignature,
 			@Nonnull JoinPoint thisJoinPoint) {
 		for (String[] access : new String[][] { { "read", "pathsAllowedToBeRead" },
 				{ "execute", "pathsAllowedToBeExecuted" } }) {
-			if (checkIfVariableCriteriaIsViolated(isolateParameter(parameters, 0), getValueFromSettings(access[1]),
-					IgnoreValues.NONE, true) == null) {
-				checkSinglePathRole(access[0], access[1], isolateParameter(parameters, 1), false, methodToCheck,
-						studentCalledMethod, fullMethodSignature, thisJoinPoint);
+			if (checkIfVariableCriteriaIsViolated(newName, getValueFromSettings(access[1]), IgnoreValues.NONE,
+					true) == null) {
+				checkSinglePathRole(access[0], access[1], original, false, methodToCheck, studentCalledMethod,
+						fullMethodSignature, thisJoinPoint);
 			}
+		}
+	}
+
+	/**
+	 * Refuses a move whose destination may be read or run where the moved file may
+	 * not.
+	 *
+	 * @param action the action
+	 * @param declaringTypeName the class
+	 * @param methodName the method
+	 * @param parameters the arguments
+	 * @param instance the moved file for renameTo
+	 * @param methodToCheck named in a refusal
+	 * @param studentCalledMethod the student method
+	 * @param fullMethodSignature the signature
+	 * @param thisJoinPoint the join point
+	 */
+	private void checkMoveAddsNoAccess(@Nonnull String action, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance,
+			@Nonnull String methodToCheck, @Nullable String studentCalledMethod,
+			@Nonnull String fullMethodSignature,
+			@Nonnull JoinPoint thisJoinPoint) {
+		if (!"overwrite".equals(action)) {
+			return;
+		}
+		if ("move".equals(methodName) && ("java.nio.file.Files".equals(declaringTypeName)
+				|| "java.nio.file.spi.FileSystemProvider".equals(declaringTypeName))) {
+			checkNameAddsNoAccess(isolateParameter(parameters, 1), isolateParameter(parameters, 0), methodToCheck,
+					studentCalledMethod, fullMethodSignature, thisJoinPoint);
+		} else if ("renameTo".equals(methodName) && "java.io.File".equals(declaringTypeName) && instance != null) {
+			checkNameAddsNoAccess(isolateParameter(parameters, 0), new Object[] { instance }, methodToCheck,
+					studentCalledMethod, fullMethodSignature, thisJoinPoint);
 		}
 	}
 
@@ -1870,6 +1919,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		@Nullable
 		String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
+		checkMoveAddsNoAccess(action, declaringTypeName, methodName, parameters, instance, systemMethodToCheck,
+				studentCalledMethod, fullMethodSignature, thisJoinPoint);
 		if (checkLinkSpecialCase(action, declaringTypeName, methodName, parameters, systemMethodToCheck,
 				studentCalledMethod, fullMethodSignature, thisJoinPoint)) {
 			return;

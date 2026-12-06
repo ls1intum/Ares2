@@ -5,6 +5,8 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -70,15 +72,23 @@ public final class JavaAOPTestCaseSettings {
 
 	/**
 	 * Each file permission path as written, mapped to the real place it named the
-	 * first time this run installed it. Never cleared, so a link made later cannot
-	 * move a permission, not even for a later test.
+	 * first time this run installed it, or to {@link #UNRESOLVABLE}. Never cleared,
+	 * so a link made later cannot move a permission, not even for a later test.
 	 */
 	private static final Map<String, String> PINNED_PATHS = new ConcurrentHashMap<>();
 
 	/**
+	 * Marks a permission path whose real place could not be found when it was
+	 * pinned. Such a path is dropped and allows nothing. A path cannot contain the
+	 * NUL character, so no real place equals this mark.
+	 */
+	private static final String UNRESOLVABLE = "\0unresolvable";
+
+	/**
 	 * Pins file permission paths to their real places: each one the first time this
-	 * run sees it, then always the same. {@code *} and an empty entry stay as
-	 * written, so the checks still refuse an empty entry.
+	 * run sees it, then always the same. A path whose real place cannot be found is
+	 * dropped, so it allows nothing. {@code *} and an empty entry stay as written,
+	 * so the checks still refuse an empty entry.
 	 *
 	 * @param paths the paths as written, or {@code null}
 	 * @return the pinned paths, or {@code null}
@@ -87,22 +97,25 @@ public final class JavaAOPTestCaseSettings {
 		if (paths == null) {
 			return null;
 		}
-		String[] pinned = new String[paths.length];
-		for (int i = 0; i < paths.length; i++) {
-			pinned[i] = paths[i] == null || "*".equals(paths[i]) || paths[i].isEmpty() ? paths[i]
-					: PINNED_PATHS.computeIfAbsent(paths[i], JavaAOPTestCaseSettings::realPlace);
+		List<String> pinned = new ArrayList<>(paths.length);
+		for (String path : paths) {
+			String place = path == null || "*".equals(path) || path.isEmpty() ? path
+					: PINNED_PATHS.computeIfAbsent(path, JavaAOPTestCaseSettings::realPlace);
+			if (!UNRESOLVABLE.equals(place)) {
+				pinned.add(place);
+			}
 		}
-		return pinned;
+		return pinned.toArray(new String[0]);
 	}
 
 	/**
 	 * The real place a path names now: its nearest existing folder with links
-	 * followed, then the part still to be made, as written. A path that cannot be
-	 * read stays as written, and a checked path that cannot be resolved may keep
-	 * that same spelling and match it.
+	 * followed, then the part still to be made, as written. If no existing folder
+	 * of the path can be followed to its real place, as for a link whose target is
+	 * missing, the path is {@link #UNRESOLVABLE}.
 	 *
 	 * @param path the path as written
-	 * @return the real place
+	 * @return the real place, or {@link #UNRESOLVABLE}
 	 */
 	private static String realPlace(String path) {
 		try {
@@ -111,10 +124,10 @@ public final class JavaAOPTestCaseSettings {
 			while (ancestor != null && !Files.exists(ancestor, LinkOption.NOFOLLOW_LINKS)) {
 				ancestor = ancestor.getParent();
 			}
-			return ancestor == null ? absolute.toString()
+			return ancestor == null ? UNRESOLVABLE
 					: ancestor.toRealPath().resolve(ancestor.relativize(absolute)).toString();
 		} catch (InvalidPathException | IOException | SecurityException unreadable) {
-			return path;
+			return UNRESOLVABLE;
 		}
 	}
 
