@@ -831,7 +831,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * Decides a link creation on its own. A symbolic link needs create on its name
 	 * and on its target, a relative target read from the link's folder as the
 	 * operating system reads it. A hard link needs create on its name and overwrite
-	 * on the original, since writing through it changes the original.
+	 * on the original, since writing through it changes the original, and its name
+	 * may not be readable or runnable where the original is not.
 	 *
 	 * @param action              the file-system action
 	 * @param declaringTypeName   the method's class
@@ -866,6 +867,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 					methodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
 			checkSinglePathRole("overwrite", "pathsAllowedToBeOverwritten", isolateParameter(parameters, 1), false,
 					methodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
+			checkHardLinkAddsNoAccess(parameters, methodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
 			return true;
 		}
 		return false;
@@ -873,8 +875,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 	/**
 	 * Where a symbolic link's target lies, as the operating system reads it: an
-	 * absolute target as it is, a relative one from the folder of the link, which
-	 * is the working directory for a link given as a bare name.
+	 * absolute target as it is, a relative one from the real place of the link's
+	 * folder, links in it followed first, which is the working directory for a
+	 * link given as a bare name.
 	 *
 	 * @param link   the link's path, as passed
 	 * @param target the target, as passed
@@ -894,7 +897,34 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		Path linkPath = variableToPath(link, true);
 		@Nullable
 		Path folder = linkPath == null ? null : linkPath.getParent();
-		return folder == null ? Path.of("").toAbsolutePath().resolve(targetPath) : folder.resolve(targetPath);
+		Path written = folder == null ? Path.of("").toAbsolutePath() : folder;
+		return resolveExistingAncestorRealPath(written).resolve(targetPath);
+	}
+
+	/**
+	 * Refuses a hard link whose new name would let the code read or run the
+	 * original where the original itself may not be read or run: the name and the
+	 * original are the same file, and following links does not tell them apart.
+	 *
+	 * @param parameters          the call arguments: the new name, then the
+	 *                            original
+	 * @param methodToCheck       the method named in a refusal
+	 * @param studentCalledMethod the student method, for a refusal
+	 * @param fullMethodSignature the signature, for a refusal
+	 * @param thisJoinPoint       the join point, for the refusal
+	 * @throws SecurityException if the name would add read or run access
+	 */
+	private void checkHardLinkAddsNoAccess(@Nullable Object[] parameters, @Nonnull String methodToCheck,
+			@Nullable String studentCalledMethod, @Nonnull String fullMethodSignature,
+			@Nonnull JoinPoint thisJoinPoint) {
+		for (String[] access : new String[][] { { "read", "pathsAllowedToBeRead" },
+				{ "execute", "pathsAllowedToBeExecuted" } }) {
+			if (checkIfVariableCriteriaIsViolated(isolateParameter(parameters, 0), getValueFromSettings(access[1]),
+					IgnoreValues.NONE, true) == null) {
+				checkSinglePathRole(access[0], access[1], isolateParameter(parameters, 1), false, methodToCheck,
+						studentCalledMethod, fullMethodSignature, thisJoinPoint);
+			}
+		}
 	}
 
 	/**

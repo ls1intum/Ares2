@@ -17,6 +17,7 @@ import org.junit.jupiter.api.io.TempDir;
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FilePermission;
 import de.tum.cit.ase.ares.api.util.FileTools;
+import de.tum.cit.ase.ares.testutilities.AdviceSettings;
 import de.tum.cit.ase.ares.testutilities.JavacFixtures;
 
 /**
@@ -66,6 +67,34 @@ class JavaAOPTestCaseSettingsPinningTest {
 		Files.createDirectories(out);
 
 		assertThat(pinned).isEqualTo(out.toRealPath().toString());
+	}
+
+	/**
+	 * A file permission list is pinned whenever it is written, whoever writes it,
+	 * so a folder named through a link or another spelling, such as a short Windows
+	 * name, still matches the real place a check compares; any other list is stored
+	 * as written.
+	 *
+	 * @throws IOException if a folder cannot be made
+	 */
+	@Test
+	void everyWrittenFilePermissionListIsPinned() throws IOException {
+		Path real = Files.createDirectories(root.resolve("real"));
+		Path alias = root.resolve("alias");
+		makeLink(alias, real);
+		try {
+			JavaAOPTestCase.setJavaAdviceSettingValue("pathsAllowedToBeRead",
+					new String[] { alias.resolve("file.txt").toString() }, "ARCHUNIT", "ASPECTJ");
+			JavaAOPTestCase.setJavaAdviceSettingValue("hostsAllowedToBeConnectedTo", new String[] { alias.toString() },
+					"ARCHUNIT", "ASPECTJ");
+
+			assertThat((String[]) AdviceSettings.read(AOPMode.ASPECTJ, "pathsAllowedToBeRead"))
+					.containsExactly(real.toRealPath().resolve("file.txt").toString());
+			assertThat((String[]) AdviceSettings.read(AOPMode.ASPECTJ, "hostsAllowedToBeConnectedTo"))
+					.containsExactly(alias.toString());
+		} finally {
+			JavaAOPTestCaseSettings.reset();
+		}
 	}
 
 	/**

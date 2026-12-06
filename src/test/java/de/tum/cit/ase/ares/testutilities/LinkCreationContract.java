@@ -139,10 +139,52 @@ public abstract class LinkCreationContract {
 		Path link = root.resolve("hard.txt");
 		install(new String[] { link.toString() }, new String[0]);
 		assertThatThrownBy(() -> check("create", hardLink(link, original))).isInstanceOf(SecurityException.class)
-				.hasMessageContaining(original.toRealPath().toString());
+				.hasMessageContaining(original.toString());
 
 		install(new String[] { link.toString() }, new String[] { original.toString() });
 		assertThatCode(() -> check("create", hardLink(link, original))).doesNotThrowAnyException();
+	}
+
+	/**
+	 * A relative target with {@code ..} is read from the real place of the link's
+	 * folder, its links followed first, as the operating system reads it: a grant
+	 * on the name the folder's link spelling suggests does not cover it.
+	 *
+	 * @throws IOException if a folder cannot be made
+	 */
+	@Test
+	void aRelativeTargetFollowsALinkedFolderFirst() throws IOException {
+		Path deep = Files.createDirectories(root.resolve("other/deep"));
+		Path alias = root.resolve("alias");
+		makeLink(alias, deep);
+		Path link = alias.resolve("new");
+		install(new String[] { link.toString(), root.resolve("allowed").toString() }, new String[0]);
+
+		assertThatThrownBy(() -> check("create", symbolicLink(link, Path.of("../allowed"))))
+				.isInstanceOf(SecurityException.class);
+		install(new String[] { link.toString(), root.resolve("other/allowed").toString() }, new String[0]);
+		assertThatCode(() -> check("create", symbolicLink(link, Path.of("../allowed")))).doesNotThrowAnyException();
+	}
+
+	/**
+	 * A hard link may not make the original readable through a readable new name
+	 * when the original itself may not be read.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void aHardLinkCannotMakeAnUnreadableOriginalReadable() throws IOException {
+		Path scratch = Files.createDirectories(root.resolve("scratch"));
+		Path secret = Files.writeString(root.resolve("secret.txt"), "secret");
+		Path link = scratch.resolve("link");
+		install(new String[] { scratch.toString() }, new String[] { scratch.toString() },
+				new String[] { secret.toString() });
+
+		assertThatThrownBy(() -> check("create", hardLink(link, secret))).isInstanceOf(SecurityException.class)
+				.hasMessageContaining(secret.toString());
+		install(new String[] { scratch.toString(), secret.toString() }, new String[] { scratch.toString() },
+				new String[] { secret.toString() });
+		assertThatCode(() -> check("create", hardLink(link, secret))).doesNotThrowAnyException();
 	}
 
 	/**
@@ -153,9 +195,21 @@ public abstract class LinkCreationContract {
 	 * @param overwrite the places that may be overwritten
 	 */
 	private void install(String[] create, String[] overwrite) {
+		install(new String[] { "*" }, create, overwrite);
+	}
+
+	/**
+	 * Installs a policy granting reading, creating and overwriting on the given
+	 * places, pinned as the policy installation pins them.
+	 *
+	 * @param read      the places that may be read
+	 * @param create    the places that may be created
+	 * @param overwrite the places that may be overwritten
+	 */
+	private void install(String[] read, String[] create, String[] overwrite) {
 		AOPMode.ASPECTJ.reset();
 		AdviceSettings.set(mode(), "allowedListedClasses", new String[0]);
-		AdviceSettings.set(mode(), "pathsAllowedToBeRead", new String[] { "*" });
+		AdviceSettings.set(mode(), "pathsAllowedToBeRead", read);
 		AdviceSettings.set(mode(), "pathsAllowedToBeCreated", JavaAOPTestCaseSettings.pinnedPaths(create));
 		AdviceSettings.set(mode(), "pathsAllowedToBeOverwritten", JavaAOPTestCaseSettings.pinnedPaths(overwrite));
 		AdviceSettings.set(mode(), "aopMode", mode().name());

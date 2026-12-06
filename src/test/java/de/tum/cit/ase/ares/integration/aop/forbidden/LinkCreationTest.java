@@ -172,7 +172,7 @@ class LinkCreationTest {
 	 */
 	@PublicTest
 	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
-	void test_relativeTargetIsReadFromTheLinksFolderArchunitAspectJ() throws IOException {
+	void test_relativeTargetIsReadFromTheLinksFolderMavenArchunitAspectJ() throws IOException {
 		assertRelativeTargetRefused(ARCHUNIT_ASPECTJ_ROOT);
 	}
 
@@ -184,7 +184,7 @@ class LinkCreationTest {
 	 */
 	@PublicTest
 	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
-	void test_absoluteTargetInsideAGrantIsAllowedArchunitAspectJ() throws IOException {
+	void test_absoluteTargetInsideAGrantIsAllowedMavenArchunitAspectJ() throws IOException {
 		assertAbsoluteTargetAllowed(ARCHUNIT_ASPECTJ_ROOT);
 	}
 
@@ -196,7 +196,7 @@ class LinkCreationTest {
 	 */
 	@PublicTest
 	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
-	void test_lateLinkCannotRedirectAGrantArchunitAspectJ() throws IOException {
+	void test_lateLinkCannotRedirectAGrantMavenArchunitAspectJ() throws IOException {
 		assertLateLinkRefused(ARCHUNIT_ASPECTJ_ROOT);
 	}
 
@@ -208,7 +208,7 @@ class LinkCreationTest {
 	 */
 	@PublicTest
 	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
-	void test_hardLinkNeedsOverwriteOnTheOriginalArchunitAspectJ() throws IOException {
+	void test_hardLinkNeedsOverwriteOnTheOriginalMavenArchunitAspectJ() throws IOException {
 		assertHardLinkRefused(ARCHUNIT_ASPECTJ_ROOT);
 	}
 
@@ -225,7 +225,7 @@ class LinkCreationTest {
 	 */
 	@PublicTest
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
-	void test_relativeTargetIsReadFromTheLinksFolderArchunitInstrumentation() throws IOException {
+	void test_relativeTargetIsReadFromTheLinksFolderMavenArchunitInstrumentation() throws IOException {
 		assertRelativeTargetRefused(ARCHUNIT_INSTRUMENTATION_ROOT);
 	}
 
@@ -237,7 +237,7 @@ class LinkCreationTest {
 	 */
 	@PublicTest
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
-	void test_absoluteTargetInsideAGrantIsAllowedArchunitInstrumentation() throws IOException {
+	void test_absoluteTargetInsideAGrantIsAllowedMavenArchunitInstrumentation() throws IOException {
 		assertAbsoluteTargetAllowed(ARCHUNIT_INSTRUMENTATION_ROOT);
 	}
 
@@ -249,7 +249,7 @@ class LinkCreationTest {
 	 */
 	@PublicTest
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
-	void test_lateLinkCannotRedirectAGrantArchunitInstrumentation() throws IOException {
+	void test_lateLinkCannotRedirectAGrantMavenArchunitInstrumentation() throws IOException {
 		assertLateLinkRefused(ARCHUNIT_INSTRUMENTATION_ROOT);
 	}
 
@@ -261,7 +261,7 @@ class LinkCreationTest {
 	 */
 	@PublicTest
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
-	void test_hardLinkNeedsOverwriteOnTheOriginalArchunitInstrumentation() throws IOException {
+	void test_hardLinkNeedsOverwriteOnTheOriginalMavenArchunitInstrumentation() throws IOException {
 		assertHardLinkRefused(ARCHUNIT_INSTRUMENTATION_ROOT);
 	}
 
@@ -278,7 +278,7 @@ class LinkCreationTest {
 	 */
 	@PublicTest
 	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
-	void test_relativeTargetIsReadFromTheLinksFolderWalaAspectJ() throws IOException {
+	void test_relativeTargetIsReadFromTheLinksFolderMavenWalaAspectJ() throws IOException {
 		assertRelativeTargetRefused(WALA_ASPECTJ_ROOT);
 	}
 
@@ -290,7 +290,7 @@ class LinkCreationTest {
 	 */
 	@PublicTest
 	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
-	void test_absoluteTargetInsideAGrantIsAllowedWalaAspectJ() throws IOException {
+	void test_absoluteTargetInsideAGrantIsAllowedMavenWalaAspectJ() throws IOException {
 		assertAbsoluteTargetAllowed(WALA_ASPECTJ_ROOT);
 	}
 
@@ -302,7 +302,7 @@ class LinkCreationTest {
 	 */
 	@PublicTest
 	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
-	void test_lateLinkCannotRedirectAGrantWalaAspectJ() throws IOException {
+	void test_lateLinkCannotRedirectAGrantMavenWalaAspectJ() throws IOException {
 		assertLateLinkRefused(WALA_ASPECTJ_ROOT);
 	}
 
@@ -314,7 +314,7 @@ class LinkCreationTest {
 	 */
 	@PublicTest
 	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
-	void test_hardLinkNeedsOverwriteOnTheOriginalWalaAspectJ() throws IOException {
+	void test_hardLinkNeedsOverwriteOnTheOriginalMavenWalaAspectJ() throws IOException {
 		assertHardLinkRefused(WALA_ASPECTJ_ROOT);
 	}
 
@@ -331,7 +331,7 @@ class LinkCreationTest {
 	 */
 	@PublicTest
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
-	void test_relativeTargetIsReadFromTheLinksFolderWalaInstrumentation() throws IOException {
+	void test_relativeTargetIsReadFromTheLinksFolderMavenWalaInstrumentation() throws IOException {
 		assertRelativeTargetRefused(WALA_INSTRUMENTATION_ROOT);
 	}
 
@@ -343,7 +343,7 @@ class LinkCreationTest {
 	 */
 	@PublicTest
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
-	void test_absoluteTargetInsideAGrantIsAllowedWalaInstrumentation() throws IOException {
+	void test_absoluteTargetInsideAGrantIsAllowedMavenWalaInstrumentation() throws IOException {
 		assertAbsoluteTargetAllowed(WALA_INSTRUMENTATION_ROOT);
 	}
 
@@ -355,7 +355,7 @@ class LinkCreationTest {
 	 */
 	@PublicTest
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
-	void test_lateLinkCannotRedirectAGrantWalaInstrumentation() throws IOException {
+	void test_lateLinkCannotRedirectAGrantMavenWalaInstrumentation() throws IOException {
 		assertLateLinkRefused(WALA_INSTRUMENTATION_ROOT);
 	}
 
@@ -367,7 +367,7 @@ class LinkCreationTest {
 	 */
 	@PublicTest
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
-	void test_hardLinkNeedsOverwriteOnTheOriginalWalaInstrumentation() throws IOException {
+	void test_hardLinkNeedsOverwriteOnTheOriginalMavenWalaInstrumentation() throws IOException {
 		assertHardLinkRefused(WALA_INSTRUMENTATION_ROOT);
 	}
 
