@@ -178,9 +178,9 @@ public final class SecurityPolicySchemaValidator {
 			return;
 		}
 		String path = TestBehaviorFieldNames.STRICT_TIMEOUT;
-		requireDuration(node, TestBehaviorFieldNames.THE_TIMEOUT_IS, path);
-		if (node.has(TestBehaviorFieldNames.THE_TERMINATION_GRACE_IS)) {
-			requireDuration(node, TestBehaviorFieldNames.THE_TERMINATION_GRACE_IS, path);
+		requireDuration(node, TestBehaviorFieldNames.THE_STRICT_TIMEOUT_IS, path);
+		if (node.has(TestBehaviorFieldNames.THE_GRACE_PERIOD_IS)) {
+			requireDuration(node, TestBehaviorFieldNames.THE_GRACE_PERIOD_IS, path);
 		}
 	}
 

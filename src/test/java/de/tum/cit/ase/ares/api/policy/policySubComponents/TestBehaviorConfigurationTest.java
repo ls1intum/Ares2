@@ -44,7 +44,7 @@ class TestBehaviorConfigurationTest {
 		return Stream.of(
 				Arguments.of(TestBehaviorFieldNames.STRICT_TIMEOUT, TestBehaviorConfiguration.builder()
 						.regardingTheStrictTimeoutForTheTestCases(
-								StrictTimeoutConfiguration.builder().theTimeoutIs("2 SECONDS").build())
+								StrictTimeoutConfiguration.builder().theStrictTimeoutIs("2 SECONDS").build())
 						.build()),
 				Arguments.of(TestBehaviorFieldNames.OUTPUT, TestBehaviorConfiguration.builder()
 						.regardingTheOutputOfTheTestCases(OutputConfiguration.builder().build()).build()));

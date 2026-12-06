@@ -13,4 +13,4 @@ regardingTheSupervisedCode:
     regardingTimeouts: [ ]
   theFollowingTestBehaviorIsConfigured:
     regardingTheStrictTimeoutForTheTestCases:
-      theTimeoutIs: "20 MILLISECONDS"
+      theStrictTimeoutIs: "20 MILLISECONDS"

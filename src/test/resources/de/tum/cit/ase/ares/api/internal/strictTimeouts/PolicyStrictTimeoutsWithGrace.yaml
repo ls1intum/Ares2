@@ -13,5 +13,5 @@ regardingTheSupervisedCode:
     regardingTimeouts: [ ]
   theFollowingTestBehaviorIsConfigured:
     regardingTheStrictTimeoutForTheTestCases:
-      theTimeoutIs: "500 MILLISECONDS"
-      theTerminationGraceIs: "10 MILLISECONDS"
+      theStrictTimeoutIs: "500 MILLISECONDS"
+      theGracePeriodIs: "10 MILLISECONDS"

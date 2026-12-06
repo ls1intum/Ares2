@@ -49,8 +49,8 @@ public final class TimeoutUtils {
 
 	/**
 	 * The termination grace period the active policy sets with
-	 * {@code theTerminationGraceIs}, checked against its bound. Empty when the
-	 * policy sets none; the caller's period then applies.
+	 * {@code theGracePeriodIs}, checked against its bound. Empty when the policy
+	 * sets none; the caller's period then applies.
 	 *
 	 * @param context the test context to read the policy from.
 	 * @return the configured period, or empty if none was configured.
@@ -62,7 +62,7 @@ public final class TimeoutUtils {
 		}
 		Optional<Duration> configured = policy.get().terminationGrace();
 		if (configured.isPresent()) {
-			terminationGraceNanos(configured.get(), "regardingTheStrictTimeoutForTheTestCases.theTerminationGraceIs"); //$NON-NLS-1$
+			terminationGraceNanos(configured.get(), "regardingTheStrictTimeoutForTheTestCases.theGracePeriodIs"); //$NON-NLS-1$
 		}
 		return configured;
 	}
@@ -110,7 +110,7 @@ public final class TimeoutUtils {
 	 * @param context                       the test context.
 	 * @param defaultTerminationGracePeriod the time the worker gets to stop after
 	 *                                      its interruption when the policy sets no
-	 *                                      {@code theTerminationGraceIs}.
+	 *                                      {@code theGracePeriodIs}.
 	 * @return whatever the execution returned.
 	 * @throws Throwable whatever the execution threw.
 	 */

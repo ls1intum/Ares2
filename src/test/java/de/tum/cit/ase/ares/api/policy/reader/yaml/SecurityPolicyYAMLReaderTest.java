@@ -504,8 +504,8 @@ public class SecurityPolicyYAMLReaderTest {
 			TestBehaviorConfiguration behavior = behavior(tempDir, """
 
 					    regardingTheStrictTimeoutForTheTestCases:
-					      theTimeoutIs: "2 SECONDS"
-					      theTerminationGraceIs: "500 MILLISECONDS"
+					      theStrictTimeoutIs: "2 SECONDS"
+					      theGracePeriodIs: "500 MILLISECONDS"
 					    regardingTheOutputOfTheTestCases:
 					      theOutputIsMirrored: true
 					      theMaximumNumberOfOutputCharactersIs: 1000
@@ -553,15 +553,15 @@ public class SecurityPolicyYAMLReaderTest {
 		@CsvSource(delimiter = '|', value = { "wrapper not an object | []", "wrapper explicit null | null",
 				"unknown category | { regardingSomethingElse: {} }",
 				"category explicit null | { regardingTheStrictTimeoutForTheTestCases: null }",
-				"field explicit null | { regardingTheStrictTimeoutForTheTestCases: { theTimeoutIs: '1 SECONDS', theTerminationGraceIs: null } }",
-				"strict timeout missing timeout | { regardingTheStrictTimeoutForTheTestCases: { theTerminationGraceIs: '1 SECONDS' } }",
-				"strict timeout not a duration | { regardingTheStrictTimeoutForTheTestCases: { theTimeoutIs: 'soon' } }",
-				"strict timeout a number | { regardingTheStrictTimeoutForTheTestCases: { theTimeoutIs: 2 } }",
-				"strict timeout zero | { regardingTheStrictTimeoutForTheTestCases: { theTimeoutIs: '0 SECONDS' } }",
-				"strict timeout old format | { regardingTheStrictTimeoutForTheTestCases: { theTimeoutIs: '2s' } }",
-				"strict timeout lower-case unit | { regardingTheStrictTimeoutForTheTestCases: { theTimeoutIs: '2 seconds' } }",
-				"strict timeout two amounts | { regardingTheStrictTimeoutForTheTestCases: { theTimeoutIs: '1 DAYS 12 HOURS' } }",
-				"grace above one day | { regardingTheStrictTimeoutForTheTestCases: { theTimeoutIs: '1 SECONDS', theTerminationGraceIs: '2 DAYS' } }",
+				"field explicit null | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1 SECONDS', theGracePeriodIs: null } }",
+				"strict timeout missing timeout | { regardingTheStrictTimeoutForTheTestCases: { theGracePeriodIs: '1 SECONDS' } }",
+				"strict timeout not a duration | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: 'soon' } }",
+				"strict timeout a number | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: 2 } }",
+				"strict timeout zero | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '0 SECONDS' } }",
+				"strict timeout old format | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '2s' } }",
+				"strict timeout lower-case unit | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '2 seconds' } }",
+				"strict timeout two amounts | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1 DAYS 12 HOURS' } }",
+				"grace above one day | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1 SECONDS', theGracePeriodIs: '2 DAYS' } }",
 				"mirroring not a boolean | { regardingTheOutputOfTheTestCases: { theOutputIsMirrored: 'yes' } }",
 				"limit not a number | { regardingTheOutputOfTheTestCases: { theMaximumNumberOfOutputCharactersIs: 'many' } }",
 				"limit zero | { regardingTheOutputOfTheTestCases: { theMaximumNumberOfOutputCharactersIs: 0 } }",
@@ -589,7 +589,7 @@ public class SecurityPolicyYAMLReaderTest {
 		 */
 		@ParameterizedTest(name = "[{index}] {0}")
 		@DisplayName("Should reject the unreleased keys the separate pull requests used")
-		@CsvSource(delimiter = '|', value = { "regardingStrictTimeouts | { theTimeoutIs: '1 SECONDS' }",
+		@CsvSource(delimiter = '|', value = { "regardingStrictTimeouts | { theStrictTimeoutIs: '1 SECONDS' }",
 				"regardingOutputMirroring | { theOutputIsMirrored: true }" })
 		void oldCategoryKeysAreRejected(String category, String body, @TempDir Path tempDir) throws IOException {
 			Path policyFile = tempDir.resolve("old.yaml");
@@ -609,8 +609,8 @@ public class SecurityPolicyYAMLReaderTest {
 		@ParameterizedTest(name = "[{index}] {0}")
 		@DisplayName("Should reject the unreleased field names inside the new categories")
 		@CsvSource(delimiter = '|', value = {
-				"theTimeUnitIs | { regardingTheStrictTimeoutForTheTestCases: { theTimeoutIs: '1 SECONDS', theTimeUnitIs: SECONDS } }",
-				"theTerminationGraceUnitIs | { regardingTheStrictTimeoutForTheTestCases: { theTimeoutIs: '1 SECONDS', theTerminationGraceUnitIs: SECONDS } }",
+				"theTimeUnitIs | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1 SECONDS', theTimeUnitIs: SECONDS } }",
+				"theTerminationGraceUnitIs | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1 SECONDS', theTerminationGraceUnitIs: SECONDS } }",
 				"theMaximumCharacterCountIs | { regardingTheOutputOfTheTestCases: { theMaximumCharacterCountIs: 5 } }" })
 		void oldFieldNamesAreRejected(String field, String section, @TempDir Path tempDir) throws IOException {
 			Path policyFile = tempDir.resolve("old-field.yaml");
@@ -631,7 +631,7 @@ public class SecurityPolicyYAMLReaderTest {
 		@ParameterizedTest(name = "[{index}] {0}")
 		@DisplayName("Should refuse a test-behaviour category in a version 1 policy")
 		@CsvSource(delimiter = '|', value = {
-				"regardingTheStrictTimeoutForTheTestCases | { theTimeoutIs: '2 SECONDS' }",
+				"regardingTheStrictTimeoutForTheTestCases | { theStrictTimeoutIs: '2 SECONDS' }",
 				"regardingTheOutputOfTheTestCases | {}" })
 		void aVersionOneFileRefusesTheCategory(String category, String body, @TempDir Path tempDir) throws IOException {
 			Path policyFile = tempDir.resolve("version-one.yaml");

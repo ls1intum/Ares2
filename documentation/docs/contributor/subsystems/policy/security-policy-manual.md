@@ -297,8 +297,8 @@ regardingTheSupervisedCode:
   # OPTIONAL: Behaviour of the tests, see 7.7. Every category inside is optional.
   theFollowingTestBehaviorIsConfigured:
     regardingTheStrictTimeoutForTheTestCases:
-      theTimeoutIs: "2 SECONDS"                      # REQUIRED within this category
-      theTerminationGraceIs: "200 MILLISECONDS"      # OPTIONAL
+      theStrictTimeoutIs: "2 SECONDS"                # REQUIRED within this category
+      theGracePeriodIs: "200 MILLISECONDS"           # OPTIONAL
 
     regardingTheOutputOfTheTestCases:
       theOutputIsMirrored: false                     # OPTIONAL, defaults as shown
@@ -405,20 +405,20 @@ Ares reads these settings once per policy file and test run, when the first test
 
 These categories apply to postcompile exercises. Generating a precompile exercise from a policy that sets `regardingTheStrictTimeoutForTheTestCases` or `regardingTheOutputOfTheTestCases` stops with an error that names the category, so the generated exercise never drops it silently.
 
-**Durations** such as `theTimeoutIs`, `theTerminationGraceIs` and `theDeadlineIsExtendedBy` are one text each. The text is a whole number, one space and the name of a Java `TimeUnit` in capitals: `NANOSECONDS`, `MICROSECONDS`, `MILLISECONDS`, `SECONDS`, `MINUTES`, `HOURS` or `DAYS`. `"2 SECONDS"`, `"500 MILLISECONDS"` and `"36 HOURS"` are durations; `"2s"`, `"2 seconds"`, `"2 SECOND"`, `"1 DAYS 12 HOURS"` and `"2"` are not. Ares refuses a YAML number such as `2` too, and its message names the field and lists the seven units.
+**Durations** such as `theStrictTimeoutIs`, `theGracePeriodIs` and `theDeadlineIsExtendedBy` are one text each. The text is a whole number, one space and the name of a Java `TimeUnit` in capitals: `NANOSECONDS`, `MICROSECONDS`, `MILLISECONDS`, `SECONDS`, `MINUTES`, `HOURS` or `DAYS`. `"2 SECONDS"`, `"500 MILLISECONDS"` and `"36 HOURS"` are durations; `"2s"`, `"2 seconds"`, `"2 SECOND"`, `"1 DAYS 12 HOURS"` and `"2"` are not. Ares refuses a YAML number such as `2` too, and its message names the field and lists the seven units.
 
 #### 7.7.1 Strict timeout
 
 `regardingTheStrictTimeoutForTheTestCases` gives every supervised test a time limit, as `@StrictTimeout` does per test. Ares stops a test that runs longer.
 
-- `theTimeoutIs` (duration, **required** once the category is present): the time limit, above zero.
-- `theTerminationGraceIs` (duration, optional): the time a stopped test gets to finish before Ares halts the test process with exit code 124. At most one day; zero means at once. Without it, a test gets 50 ms.
+- `theStrictTimeoutIs` (duration, **required** once the category is present): the time limit, above zero.
+- `theGracePeriodIs` (duration, optional): the time a stopped test gets to finish before Ares halts the test process with exit code 124. At most one day; zero means at once. Without it, a test gets 50 ms. The halted test has no result of its own, so Gradle's report lists it as skipped while the build fails.
 
 ```yaml
 theFollowingTestBehaviorIsConfigured:
   regardingTheStrictTimeoutForTheTestCases:
-    theTimeoutIs: "2 SECONDS"
-    theTerminationGraceIs: "200 MILLISECONDS"
+    theStrictTimeoutIs: "2 SECONDS"
+    theGracePeriodIs: "200 MILLISECONDS"
 ```
 
 A public test reports "execution timed out after …", even when privileged-only reporting is on.

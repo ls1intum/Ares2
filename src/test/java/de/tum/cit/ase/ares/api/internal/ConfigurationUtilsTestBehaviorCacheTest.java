@@ -220,7 +220,7 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 				    regardingTimeouts: []
 				  theFollowingTestBehaviorIsConfigured:
 				    regardingTheStrictTimeoutForTheTestCases:
-				      theTimeoutIs: "%s"
+				      theStrictTimeoutIs: "%s"
 				""".formatted(timeout));
 	}
 
