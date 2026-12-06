@@ -31,6 +31,7 @@ import de.tum.cit.ase.ares.api.internal.ReportingUtils;
 import de.tum.cit.ase.ares.api.internal.TestGuardUtils;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.integration.testuser.FutureHiddenConstructorUser;
+import de.tum.cit.ase.ares.integration.testuser.FutureHiddenSetupUser;
 import de.tum.cit.ase.ares.integration.testuser.HiddenCallbackFailureUser;
 import de.tum.cit.ase.ares.integration.testuser.HiddenFeedbackUser;
 import de.tum.cit.ase.ares.integration.testuser.HiddenLifecycleOutputUser;
@@ -230,9 +231,12 @@ class HiddenFeedbackContractTest {
 				.doesNotContain("SECRET_NESTED");
 	}
 
-	/** A future hidden body stays skipped if its constructor fails first. */
+	/**
+	 * Before the deadline a hidden test's constructor is held back, so its failure
+	 * and its output never happen and the test fails with the scheduling message.
+	 */
 	@Test
-	void futureConstructorFailureIsOpaque() {
+	void futureConstructorIsHeldBack() {
 		FutureHiddenConstructorUser.bodyRan = false;
 		FutureHiddenConstructorUser.constructorRan = false;
 		PrintStream previousOut = System.out;
@@ -245,16 +249,47 @@ class HiddenFeedbackContractTest {
 			Events future = EngineTestKit.engine("junit-jupiter")
 					.selectors(selectClass(FutureHiddenConstructorUser.class)).execute().testEvents();
 			assertThat(future.failed().count()).isEqualTo(1);
-			assertNoThrowableDetails(future.failed().stream().findFirst().orElseThrow()
-					.getPayload(TestExecutionResult.class).orElseThrow().getThrowable().orElseThrow());
+			assertSchedulingFailure(future);
 		} finally {
 			System.setOut(previousOut);
 			System.setErr(previousErr);
 			capture.close();
 		}
-		assertThat(FutureHiddenConstructorUser.constructorRan).isTrue();
+		assertThat(FutureHiddenConstructorUser.constructorRan).isFalse();
 		assertThat(FutureHiddenConstructorUser.bodyRan).isFalse();
 		assertThat(output.toString(StandardCharsets.UTF_8)).doesNotContain("SECRET_FUTURE_CONSTRUCTOR");
+	}
+
+	/**
+	 * Before the deadline a hidden test's own setup and teardown do not run, and
+	 * the test fails with the scheduling message.
+	 */
+	@Test
+	void futureSetupAndTeardownAreHeldBack() {
+		FutureHiddenSetupUser.PHASES.clear();
+		Events events = EngineTestKit.engine("junit-jupiter").selectors(selectClass(FutureHiddenSetupUser.class))
+				.execute().testEvents();
+		assertThat(events.failed().count()).isEqualTo(1);
+		assertSchedulingFailure(events);
+		assertThat(FutureHiddenSetupUser.PHASES).isEmpty();
+	}
+
+	/** Inside the early-run window a hidden test's own phases all run. */
+	@Test
+	void earlyRunWindowRunsSetupAndTeardown() {
+		FutureHiddenSetupUser.PHASES.clear();
+		Events events = EngineTestKit.engine("junit-jupiter")
+				.selectors(selectClass(FutureHiddenSetupUser.EarlyRun.class)).execute().testEvents();
+		assertThat(events.succeeded().count()).isEqualTo(1);
+		assertThat(FutureHiddenSetupUser.PHASES).containsExactly("constructor", "beforeEach", "body", "afterEach");
+	}
+
+	/** Asserts the single failure carries the hidden test's scheduling message. */
+	private static void assertSchedulingFailure(Events events) {
+		assertThat(events.failed().stream().findFirst().orElseThrow().getRequiredPayload(TestExecutionResult.class)
+				.getThrowable().orElseThrow()).isInstanceOf(SecurityException.class)
+						.hasMessage(Messages.localized("test_guard.hidden_test_before_deadline_message", TestGuardUtils
+								.deadlineInMessages(TestGuardUtils.parseDeadline("2999-01-01 00:00 UTC"))));
 	}
 
 	/** A hidden callback failure is redacted before JUnit receives it. */

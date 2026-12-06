@@ -79,7 +79,9 @@ public final class JupiterTestGuard
 
 	/**
 	 * Hides a hidden test constructor's output and failure details. A per-test
-	 * instance is judged by its own test, a shared one by its class.
+	 * instance is judged by its own test, a shared one by its class. A per-test
+	 * instance of a hidden test is built only when the test itself may run, so
+	 * before the deadline it fails with the test's scheduling message instead.
 	 */
 	@Override
 	public <T> T interceptTestClassConstructor(Invocation<T> invocation,
@@ -87,9 +89,10 @@ public final class JupiterTestGuard
 			throws Throwable {
 		boolean shared = extensionContext.getTestMethod().isEmpty();
 		if (!shared && isHidden(extensionContext)) {
+			JupiterContext jupiterContext = holdBackUntilScheduled(extensionContext);
 			HiddenOutputCapture capture = HiddenOutputCapture.start();
 			try {
-				return doProceedAndPostProcess(invocation, JupiterContext.of(extensionContext));
+				return doProceedAndPostProcess(invocation, jupiterContext);
 			} finally {
 				capture.close();
 			}
@@ -104,14 +107,20 @@ public final class JupiterTestGuard
 		proceedWithLifecycleCapture(invocation, extensionContext, true);
 	}
 
-	/** Hides setup output for a hidden test. */
+	/**
+	 * Hides setup output for a hidden test, and holds the setup back until the test
+	 * itself may run.
+	 */
 	@Override
 	public void interceptBeforeEachMethod(Invocation<Void> invocation,
 			ReflectiveInvocationContext<Method> invocationContext, ExtensionContext extensionContext) throws Throwable {
 		proceedWithLifecycleCapture(invocation, extensionContext, false);
 	}
 
-	/** Hides teardown output for a hidden test. */
+	/**
+	 * Hides teardown output for a hidden test, and holds the teardown back until
+	 * the test itself may run.
+	 */
 	@Override
 	public void interceptAfterEachMethod(Invocation<Void> invocation,
 			ReflectiveInvocationContext<Method> invocationContext, ExtensionContext extensionContext) throws Throwable {
@@ -135,7 +144,9 @@ public final class JupiterTestGuard
 	}
 
 	/**
-	 * Runs a lifecycle phase with output capture if it belongs to a hidden test.
+	 * Runs a lifecycle phase with output capture if it belongs to a hidden test. A
+	 * hidden test's own phase runs only when the test may run; a phase shared by
+	 * the class runs as before.
 	 */
 	private static <T> T proceedWithLifecycleCapture(Invocation<T> invocation, ExtensionContext context, boolean shared)
 			throws Throwable {
@@ -144,7 +155,7 @@ public final class JupiterTestGuard
 			return invocation.proceed();
 		}
 		if (!shared) {
-			return doProceedAndPostProcess(invocation, JupiterContext.of(context));
+			return doProceedAndPostProcess(invocation, holdBackUntilScheduled(context));
 		}
 		HiddenOutputCapture capture = HiddenOutputCapture.start();
 		try {
@@ -159,6 +170,25 @@ public final class JupiterTestGuard
 		} finally {
 			capture.close();
 		}
+	}
+
+	/**
+	 * Lets a hidden test's own phase run only when the test itself may, and fails
+	 * it with the test's scheduling message otherwise. A policy that cannot be read
+	 * fails with the hidden test's fixed text, as the phase itself would have.
+	 *
+	 * @param context the phase's context, which belongs to a hidden test.
+	 * @return the Ares context of the test.
+	 */
+	private static JupiterContext holdBackUntilScheduled(ExtensionContext context) {
+		JupiterContext jupiterContext = JupiterContext.of(context);
+		try {
+			ConfigurationUtils.findPolicyVisibilityAndSchedule(jupiterContext);
+		} catch (RuntimeException | Error failure) {
+			throw callbackFailure(context, failure);
+		}
+		checkForHidden(jupiterContext);
+		return jupiterContext;
 	}
 
 	/** Tells whether the current Jupiter context belongs to a hidden test. */

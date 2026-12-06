@@ -147,7 +147,9 @@ class HiddenFeedbackReportArtifactsTest {
 
 	/**
 	 * Runs a probe that must fail because both fixture tests fail. Its output goes
-	 * to a file, so a full pipe cannot stop the build before the timeout.
+	 * to a file, so a full pipe cannot stop the build before the timeout. The file
+	 * is read byte for byte as Latin-1, since a build on Windows writes its own
+	 * code page rather than UTF-8 and the markers looked for are plain ASCII.
 	 */
 	private static String run(List<String> command, Path project) throws Exception {
 		Path log = Files.createTempFile("ares-probe", ".log");
@@ -160,7 +162,7 @@ class HiddenFeedbackReportArtifactsTest {
 			}
 			assertThat(finished).isTrue();
 			assertThat(process.exitValue()).isNotZero();
-			return Files.readString(log, StandardCharsets.UTF_8);
+			return Files.readString(log, StandardCharsets.ISO_8859_1);
 		} finally {
 			Files.deleteIfExists(log);
 		}
