@@ -12,6 +12,7 @@ import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.Comparator;
@@ -64,6 +65,16 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 	 * inside {@link #CHAIN_WORK_FOLDER}, which leads to the policy.
 	 */
 	private static final String CHAINED_POLICY = CHAIN_FOLDER + "/named/ClassPolicy.yaml";
+
+	/**
+	 * A policy named with a link before {@code ..}: the system reaches
+	 * {@link #DECOY_POLICY} through the link, the policy reader opens the file in
+	 * {@link #CHAIN_WORK_FOLDER}.
+	 */
+	private static final String DOT_DOT_POLICY = CHAIN_WORK_FOLDER + "/link/../ClassPolicy.yaml";
+
+	/** The file the system reaches for {@link #DOT_DOT_POLICY}. */
+	private static final String DECOY_POLICY = CHAIN_FOLDER + "/other/ClassPolicy.yaml";
 
 	/** The method-level policy, with a different timeout. */
 	private static final String METHOD_POLICY = "target/test-behavior-cache/MethodPolicy.yaml";
@@ -224,11 +235,8 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 		Files.createDirectories(closed);
 		String granted = CHAIN_FOLDER + "/closed/inside/file";
 		try {
-			try {
-				Files.setPosixFilePermissions(closed, Set.of());
-			} catch (UnsupportedOperationException unsupported) {
-				Assumptions.abort("This file system has no POSIX permissions");
-			}
+			Assumptions.assumeTrue(hasPosixPermissions(closed), "This file system has no POSIX permissions");
+			Files.setPosixFilePermissions(closed, Set.of());
 			Assumptions.assumeFalse(Files.isExecutable(closed), "This user can look into any folder");
 			grantOnTheClassPolicy(granted, true);
 			assertThatThrownBy(() -> ConfigurationUtils
@@ -236,7 +244,46 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 							.isInstanceOf(SecurityException.class).hasMessage(Messages.localized(
 									"policy.behavior.write.grant.unresolvable", Path.of(CLASS_POLICY), granted));
 		} finally {
-			Files.setPosixFilePermissions(closed, PosixFilePermissions.fromString("rwx------"));
+			if (hasPosixPermissions(closed)) {
+				Files.setPosixFilePermissions(closed, PosixFilePermissions.fromString("rwx------"));
+			}
+			deleteTree(Path.of(CHAIN_FOLDER));
+		}
+	}
+
+	/**
+	 * Whether the file system of a path has POSIX permissions, which Windows does
+	 * not.
+	 *
+	 * @param path the path.
+	 * @return true when its permissions can be set.
+	 */
+	private static boolean hasPosixPermissions(Path path) {
+		return Files.getFileAttributeView(path, PosixFileAttributeView.class) != null;
+	}
+
+	/**
+	 * A write grant on the file the policy reader opens is refused when the name
+	 * holds a link before {@code ..}: the reader removes {@code ..} from the name
+	 * first, while the system follows the link first and reaches another file.
+	 *
+	 * @throws Exception if the folders or the policies cannot be written
+	 */
+	@Test
+	void aWriteGrantOnTheFileTheReaderOpensBehindALinkAndDotDotIsRefused() throws Exception {
+		Path opened = Path.of(CHAIN_WORK_FOLDER, "ClassPolicy.yaml");
+		try {
+			write(DECOY_POLICY, "3 SECONDS");
+			Files.createDirectories(Path.of(CHAIN_FOLDER, "other", "child"));
+			link(Path.of(CHAIN_WORK_FOLDER, "link"), Path.of(CHAIN_FOLDER, "other", "child").toAbsolutePath());
+			write(opened.toString(), "2 SECONDS");
+			grantOn(opened.toString(), CHAIN_WORK_FOLDER + "/ClassPolicy.yaml", true);
+			assertThatThrownBy(() -> ConfigurationUtils
+					.testBehavior(JupiterContext.of(methodContext(classContext(), "dotDotPolicyTest"))))
+							.isInstanceOf(SecurityException.class)
+							.hasMessage(Messages.localized("policy.behavior.write.grant.policy",
+									Path.of(DOT_DOT_POLICY), CHAIN_WORK_FOLDER + "/ClassPolicy.yaml"));
+		} finally {
 			deleteTree(Path.of(CHAIN_FOLDER));
 		}
 	}
@@ -295,7 +342,20 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 	 * @throws IOException if the policy cannot be rewritten
 	 */
 	private static void grantOnTheClassPolicy(String path, boolean overwrite) throws IOException {
-		Path file = Path.of(CLASS_POLICY);
+		grantOn(CLASS_POLICY, path, overwrite);
+	}
+
+	/**
+	 * Gives a policy one file rule on a path, reading and, if asked, overwriting
+	 * it.
+	 *
+	 * @param policy    the policy file.
+	 * @param path      the path of the rule.
+	 * @param overwrite whether the rule lets the tested code overwrite files.
+	 * @throws IOException if the policy cannot be rewritten
+	 */
+	private static void grantOn(String policy, String path, boolean overwrite) throws IOException {
+		Path file = Path.of(policy);
 		Files.writeString(file, Files.readString(file).replace("    regardingFileSystemInteractions: []\n", """
 				    regardingFileSystemInteractions:
 				      - onThisPathAndAllPathsBelow: "%s"
@@ -468,6 +528,12 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 		/** Uses the class policy, named through a chain of two file links. */
 		@Policy(CHAINED_POLICY)
 		void chainedPolicyTest() {
+			// Read through the mocked context only.
+		}
+
+		/** Uses a policy named with a link before {@code ..}. */
+		@Policy(DOT_DOT_POLICY)
+		void dotDotPolicyTest() {
 			// Read through the mocked context only.
 		}
 
