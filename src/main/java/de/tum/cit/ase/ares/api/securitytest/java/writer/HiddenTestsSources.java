@@ -171,8 +171,8 @@ final class HiddenTestsSources {
 
 				/**
 				 * Makes JUnit hand the constructor interception the context of the test method,
-				 * so a per-test instance is judged by its own test, and a public test, even one
-				 * JUnit then skips, is built as usual. A shared instance keeps the class context.
+				 * so a per-test instance is judged by its own test and the classes it builds. A
+				 * shared instance keeps the class context.
 				 */
 				@Override
 				public ExtensionContextScope getTestInstantiationExtensionContextScope(ExtensionContext rootContext) {
@@ -187,33 +187,48 @@ final class HiddenTestsSources {
 				@Override
 				public <T> T interceptTestClassConstructor(Invocation<T> invocation,
 						ReflectiveInvocationContext<Constructor<T>> invocationContext, ExtensionContext context) throws Throwable {
-					if (isSharedPhaseHeldBack(context)) {
-						invocation.skip();
-						throw new HiddenTestScheduled(@MESSAGES@.localized("test_guard.hidden_test_before_deadline_message", @SETTINGS@.@DEADLINE_TEXT@));
-					}
 					Optional<String> disabled = disabledBesideHeldBackSetup(context);
 					if (disabled.isPresent()) {
 						invocation.skip();
 						throw new TestAbortedException(disabled.get());
 					}
+					if (isSharedPhaseHeldBack(context)) {
+						invocation.skip();
+						throw new HiddenTestScheduled(@MESSAGES@.localized("test_guard.hidden_test_before_deadline_message", @SETTINGS@.@DEADLINE_TEXT@));
+					}
 					return guardLifecycle(invocation, context, invocationContext.getExecutable().getDeclaringClass());
 				}
 
 				/**
-				 * The reason JUnit will skip a test marked {@code @Disabled} whose class setup
-				 * was held back, so its instance, which may need that setup, is not built: JUnit
-				 * builds it before it reads {@code @Disabled}. Empty for any other test.
+				 * The reason JUnit will skip a test marked {@code @Disabled} that is itself held
+				 * back, or whose class or an enclosing class had its setup held back, so its
+				 * instances, which may need that setup, are not built: JUnit builds them before
+				 * it reads {@code @Disabled}. Empty for any other test.
 				 */
 				private static Optional<String> disabledBesideHeldBackSetup(ExtensionContext context) {
 					Optional<Method> method = context.getTestMethod();
 					Optional<ExtensionContext> owner = classContextOf(context);
-					if (method.isEmpty() || owner.isEmpty() || !isHeldBack(owner.get())
-							|| !sharedSetupServesHiddenTestsOnly(owner.get().getRequiredTestClass())) {
+					if (method.isEmpty() || owner.isEmpty()) {
 						return Optional.empty();
 					}
-					return AnnotationSupport.findAnnotation(method.get(), org.junit.jupiter.api.Disabled.class)
-							.or(() -> AnnotationSupport.findAnnotation(owner.get().getRequiredTestClass(), org.junit.jupiter.api.Disabled.class))
-							.map(found -> found.value().isEmpty() ? method.get() + " is @Disabled" : found.value());
+					Optional<org.junit.jupiter.api.Disabled> disabled = AnnotationSupport
+							.findAnnotation(method.get(), org.junit.jupiter.api.Disabled.class);
+					if (disabled.isEmpty() || !(isHidden(owner.get().getRequiredTestClass(), Optional.of(method.get().getName()))
+							&& isHeldBack(owner.get()) || setupHeldBackFrom(owner.get()))) {
+						return Optional.empty();
+					}
+					return disabled.map(found -> found.value().isEmpty() ? method.get() + " is @Disabled" : found.value());
+				}
+
+				/** Whether a class, or a class enclosing it, had its shared setup held back. */
+				private static boolean setupHeldBackFrom(ExtensionContext classContext) {
+					for (Optional<ExtensionContext> current = Optional.of(classContext); current.isPresent(); current = current
+							.get().getParent().flatMap(GeneratedHiddenTests::classContextOf)) {
+						if (isHeldBack(current.get()) && sharedSetupServesHiddenTestsOnly(current.get().getRequiredTestClass())) {
+							return true;
+						}
+					}
+					return false;
 				}
 
 				/**
