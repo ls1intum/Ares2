@@ -82,8 +82,8 @@ java.lang.SecurityException: Ares Security Error (Reason: Ares-Code; Stage: Crea
 A policy that has that section must set `theDeadlineIs` to a date Ares can read. If the section
 leaves it out or gives a date Ares cannot read, Ares refuses the policy itself, and the message above
 does not appear. A public test then reports an error naming `theDeadlineIs`. A hidden test reports
-only `Hidden test failed.`, because a hidden test never shows why it failed, so run a public test to
-see which field is wrong.
+only `Hidden test failed.`, because Ares never shows why a hidden test failed when the failure comes
+from Ares. Run a public test that uses the same policy to see which field is wrong.
 
 Tell Ares 2 the deadline with another annotation:
 
