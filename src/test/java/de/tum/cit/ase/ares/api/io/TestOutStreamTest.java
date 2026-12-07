@@ -145,7 +145,7 @@ class TestOutStreamTest {
 	 */
 	@Test
 	void textOfMultiByteCharactersExactlyAtTheLimitIsTaken() {
-		String text = "äöü日本語";
+		String text = "\u00e4\u00f6\u00fc\u65e5\u672c\u8a9e";
 		TestOutStream stream = new TestOutStream(output -> {
 		}, null, text.length());
 
@@ -160,7 +160,7 @@ class TestOutStreamTest {
 	 */
 	@Test
 	void aCharacterSplitOverTwoWritesCountsOnceWhenComplete() {
-		byte[] emoji = "😀".getBytes(StandardCharsets.UTF_8);
+		byte[] emoji = "\ud83d\ude00".getBytes(StandardCharsets.UTF_8);
 		TestOutStream stream = new TestOutStream(output -> {
 		}, null, 2);
 
@@ -176,7 +176,7 @@ class TestOutStreamTest {
 	 */
 	@Test
 	void theWriteThatCompletesACharacterIsTheOneRefused() throws IOException {
-		byte[] cjk = "日".getBytes(StandardCharsets.UTF_8);
+		byte[] cjk = "\u65e5".getBytes(StandardCharsets.UTF_8);
 		TestOutStream stream = new TestOutStream(output -> {
 		}, null, 1);
 		stream.write('a');
@@ -193,13 +193,15 @@ class TestOutStreamTest {
 	 */
 	@Test
 	void aFlushKeepsThePartOfACharacterThatIsStillOpen() throws IOException {
-		byte[] cjk = "日".getBytes(StandardCharsets.UTF_8);
+		byte[] cjk = "\u65e5".getBytes(StandardCharsets.UTF_8);
 		TestOutStream stream = new TestOutStream(output -> {
-		}, null, 0);
-		stream.write(cjk, 0, 2);
+		}, null, 1);
+		stream.write(cjk, 0, 1);
 		assertThrows(IllegalArgumentException.class, stream::flush);
 
-		assertThrows(SecurityException.class, () -> stream.write(cjk, 2, 1));
+		assertDoesNotThrow(() -> stream.write(cjk, 1, 2));
+		SecurityException refused = assertThrows(SecurityException.class, () -> stream.write('x'));
+		assertEquals(localized("output_tester.output_maxExceeded", 2L), refused.getMessage());
 	}
 
 	/**
@@ -217,12 +219,27 @@ class TestOutStreamTest {
 	}
 
 	/**
+	 * An invalid run of several bytes after a valid umlaut counts one character per
+	 * invalid byte and one for the umlaut.
+	 */
+	@Test
+	void anInvalidRunOfSeveralBytesCountsEachByte() {
+		byte[] umlautThenInvalidRun = { (byte) 0xC3, (byte) 0xA4, (byte) 0xED, (byte) 0xA0, (byte) 0x80 };
+		TestOutStream stream = new TestOutStream(output -> {
+		}, null, 4);
+
+		assertDoesNotThrow(() -> stream.write(umlautThenInvalidRun));
+		SecurityException refused = assertThrows(SecurityException.class, () -> stream.write('x'));
+		assertEquals(localized("output_tester.output_maxExceeded", 5L), refused.getMessage());
+	}
+
+	/**
 	 * Resetting also forgets the start of a character that was never finished, so
 	 * the next character counts on its own.
 	 */
 	@Test
 	void resettingForgetsAnUnfinishedCharacter() throws IOException {
-		byte[] cjk = "日".getBytes(StandardCharsets.UTF_8);
+		byte[] cjk = "\u65e5".getBytes(StandardCharsets.UTF_8);
 		TestOutStream stream = new TestOutStream(output -> {
 		}, null, 1);
 		stream.write(cjk, 0, 2);

@@ -124,19 +124,20 @@ final class TestOutStream extends OutputStream {
 		if (closed) {
 			throw new IOException(localized("output_tester.output_closed")); //$NON-NLS-1$
 		}
-		long totalChars = charCount.addAndGet(countCompletedCharacters(bytes, offset, length));
+		long totalChars = addCompletedCharacters(bytes, offset, length);
 		if (totalChars > maxChars) {
 			throw new SecurityException(localized("output_tester.output_maxExceeded", totalChars)); //$NON-NLS-1$
 		}
 	}
 
 	/**
-	 * Counts the characters these bytes complete, as {@link String#length()} would
-	 * for the same text: a character beyond the basic range counts two. A byte that
+	 * Adds the characters these bytes complete to the count and returns the new
+	 * total, under the same lock as a reset. Characters count as in
+	 * {@link String#length()}: one beyond the basic range counts two. A byte that
 	 * is not valid UTF-8 counts one. The start of a character waits for the next
 	 * write.
 	 */
-	private long countCompletedCharacters(byte[] bytes, int offset, int length) {
+	private long addCompletedCharacters(byte[] bytes, int offset, int length) {
 		synchronized (counter) {
 			ByteBuffer input = withOpenCharacter(bytes, offset, length);
 			CharBuffer output = CharBuffer.allocate(Math.min(DECODE_CHUNK, input.remaining() + 1));
@@ -153,7 +154,7 @@ final class TestOutStream extends OutputStream {
 			} while (!result.isUnderflow());
 			openCharacter = new byte[input.remaining()];
 			input.get(openCharacter);
-			return count;
+			return charCount.addAndGet(count);
 		}
 	}
 

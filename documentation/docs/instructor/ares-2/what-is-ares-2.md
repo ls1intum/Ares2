@@ -42,8 +42,9 @@ Its main features are:
    `System.in`. A test provides the console input up front, and reading past it fails with a
    clear message. Writing beyond a set amount of output throws a `SecurityException`, which
    fails the test unless the submission catches it, and `@MirrorOutput(maxCharCount = ...)`
-   changes that amount. The amount counts characters as Java counts the length of a text, so
-   an umlaut counts one and an emoji two, and a byte that is not valid UTF-8 counts one.
+   changes that amount. The amount counts characters as Java counts the length of a text. An
+   umlaut counts one, and so does a byte that is not valid UTF-8. A character beyond the basic
+   range, as many emoji are, counts two.
 5. **Test case result visibility limitation:** public tests run and report straight away.
    Hidden tests do not run before the deadline you set with `@Deadline` and count as failed
    until then. The exception is `@ActivateHiddenBefore`: before the date it names, hidden tests
