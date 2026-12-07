@@ -21,6 +21,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 
 import de.tum.cit.ase.ares.api.Policy;
@@ -285,20 +287,20 @@ class TimeoutUtilsTest {
 	}
 
 	/**
-	 * A timeout too long for a nanosecond count is refused before the worker
-	 * starts, so the overflow never surfaces while student code runs.
+	 * An annotation timeout too long for a nanosecond count, or even for a
+	 * duration, means no limit: the test runs and returns its result.
+	 *
+	 * @param methodName the fixture naming the huge timeout.
 	 */
-	@Test
-	void anUnrepresentableTimeoutIsRefusedBeforeTheWorkerStarts() throws Exception {
-		AtomicBoolean executionStarted = new AtomicBoolean();
-		TestContext context = contextFor("unrepresentableTimeout"); //$NON-NLS-1$
+	@ParameterizedTest
+	@ValueSource(strings = { "hugeMillisecondTimeout", "unrepresentableTimeout", "hugeDayTimeout" })
+	void aHugeAnnotationTimeoutRunsTheTestWithoutALimit(String methodName) throws Throwable {
+		TestContext context = contextFor(methodName);
 
-		assertThrows(IllegalArgumentException.class, () -> TimeoutUtils.performTimeoutExecution(() -> {
-			executionStarted.set(true);
-			return null;
-		}, context, Duration.ofSeconds(5), exitCode -> fail("must not terminate the fork"))); //$NON-NLS-1$
-
-		assertThat(executionStarted).isFalse();
+		assertThat(TimeoutUtils.performTimeoutExecution(() -> "result", context, Duration.ofSeconds(5), //$NON-NLS-1$
+				exitCode -> fail("must not terminate the fork"))).isEqualTo("result"); //$NON-NLS-1$ //$NON-NLS-2$
+		assertThat(TimeoutUtils.timeoutNanos(TimeoutUtils.findTimeout(context).orElseThrow()))
+				.isEqualTo(Long.MAX_VALUE);
 	}
 
 	@Test
@@ -625,6 +627,20 @@ class TimeoutUtilsTest {
 	@StrictTimeout(value = Long.MAX_VALUE, unit = TimeUnit.SECONDS)
 	private static void unrepresentableTimeout() {
 		// Provides a timeout no nanosecond count holds.
+	}
+
+	/** Has the largest timeout in milliseconds, which meant no limit before. */
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@StrictTimeout(value = Long.MAX_VALUE, unit = TimeUnit.MILLISECONDS)
+	private static void hugeMillisecondTimeout() {
+		// Provides a timeout no nanosecond count holds.
+	}
+
+	/** Has a timeout in days too large even for a duration. */
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@StrictTimeout(value = Long.MAX_VALUE, unit = TimeUnit.DAYS)
+	private static void hugeDayTimeout() {
+		// Provides a timeout no duration holds.
 	}
 
 	@SuppressWarnings("PMD.UnusedPrivateMethod")

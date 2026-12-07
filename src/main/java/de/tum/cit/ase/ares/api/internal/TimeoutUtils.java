@@ -41,12 +41,27 @@ public final class TimeoutUtils {
 	 */
 	public static Optional<Duration> findTimeout(TestContext context) {
 		Optional<Duration> annotated = TestContextUtils.findAnnotationIn(context, StrictTimeout.class)
-				.map(st -> Duration.of(st.value(), st.unit().toChronoUnit()));
+				.map(TimeoutUtils::durationOf);
 		Optional<Duration> policy = ConfigurationUtils.findPolicyStrictTimeout(context)
 				.map(StrictTimeoutConfiguration::timeout);
 		boolean policyIsNearer = policy.isPresent()
 				&& ConfigurationUtils.policyLevelComparedTo(context, StrictTimeout.class) < 0;
 		return annotated.isEmpty() || policyIsNearer ? policy : annotated;
+	}
+
+	/**
+	 * The annotation's timeout as a duration. One too long for a duration becomes
+	 * the longest duration, which the wait treats as no limit.
+	 *
+	 * @param strictTimeout the annotation.
+	 * @return its timeout.
+	 */
+	private static Duration durationOf(StrictTimeout strictTimeout) {
+		try {
+			return Duration.of(strictTimeout.value(), strictTimeout.unit().toChronoUnit());
+		} catch (@SuppressWarnings("unused") ArithmeticException tooLong) {
+			return Duration.ofSeconds(Long.MAX_VALUE, 999_999_999);
+		}
 	}
 
 	/**
@@ -167,17 +182,18 @@ public final class TimeoutUtils {
 	/**
 	 * The timeout as a nanosecond count, the precision the wait uses, converted
 	 * before the worker starts so an overflow never surfaces while student code
-	 * runs.
+	 * runs. One too long for the count becomes the largest count, about 292 years,
+	 * so a huge {@link StrictTimeout} means no limit. The policy refuses such a
+	 * timeout when it is read.
 	 *
 	 * @param timeout the timeout to convert.
 	 * @return the timeout in nanoseconds.
-	 * @throws IllegalArgumentException if it does not fit a nanosecond count.
 	 */
 	static long timeoutNanos(Duration timeout) {
 		try {
 			return timeout.toNanos();
-		} catch (ArithmeticException tooLong) {
-			throw new IllegalArgumentException("timeout must fit a nanosecond count, but was " + timeout, tooLong); //$NON-NLS-1$
+		} catch (@SuppressWarnings("unused") ArithmeticException tooLong) {
+			return Long.MAX_VALUE;
 		}
 	}
 
