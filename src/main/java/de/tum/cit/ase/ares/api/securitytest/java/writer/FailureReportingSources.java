@@ -222,16 +222,45 @@ final class FailureReportingSources {
 				}
 
 				/**
-				 * Whether a failure is Ares's own configuration error, such as a scope that
-				 * matches no compiled class, rather than a blocked access. Its text is kept, so
-				 * the instructor sees the problem instead of a blocked-access message.
+				 * Whether a failure is an error the copied Ares classes raised themselves, such
+				 * as a scope that matches no compiled class, rather than a blocked access. Its
+				 * text is kept, so the instructor sees the problem. Decided by its type, a plain
+				 * {@code SecurityException}, and by where it was made, never by its text, which
+				 * may quote a file name a student chose; a blocked access is an
+				 * {@code AssertionError}.
 				 *
 				 * @param throwable the real failure
-				 * @return true when its reason names Ares's own code
+				 * @return true when the copied Ares classes raised it
 				 */
 				static boolean isAresConfigurationError(Throwable throwable) {
-					String message = String.valueOf(throwable.getMessage());
-					return message.contains("(Reason: Ares-Code;") || message.contains("(Grund: Ares-Code;");
+					if (throwable.getClass() != SecurityException.class) {
+						return false;
+					}
+					StackTraceElement[] stack = throwable.getStackTrace();
+					return stack.length > 0 && madeByCopiedAres(stack[0].getClassName());
+				}
+
+				/**
+				 * Whether a class is one of the copied Ares classes: in their package, and
+				 * loaded by the same loader from the same place as the copied {@code Messages}.
+				 *
+				 * @param className the class that made a failure
+				 * @return true for a copied Ares class
+				 */
+				private static boolean madeByCopiedAres(String className) {
+					if (!className.startsWith("@PACKAGE@.ares.api.")) {
+						return false;
+					}
+					try {
+						Class<?> maker = Class.forName(className, false, GeneratedFailureReporting.class.getClassLoader());
+						java.security.CodeSource source = maker.getProtectionDomain().getCodeSource();
+						java.security.CodeSource copied = @MESSAGES@.class.getProtectionDomain().getCodeSource();
+						return maker.getClassLoader() == @MESSAGES@.class.getClassLoader() && source != null && copied != null
+								&& source.getLocation() != null && copied.getLocation() != null
+								&& source.getLocation().toExternalForm().equals(copied.getLocation().toExternalForm());
+					} catch (ClassNotFoundException | RuntimeException | LinkageError unresolvable) {
+						return false;
+					}
 				}
 
 				/**
@@ -535,19 +564,28 @@ final class FailureReportingSources {
 				/**
 				 * The failure to report instead of the real one. A blocked action follows the
 				 * policy's feedback level; with privileged-only reporting on, a blocked action
-				 * wrapped in another failure is reported on its own, a skipped test stays
-				 * skipped without its reason, a timeout shows the fixed text, and everything
-				 * else the policy's message. It runs within a time limit; past it the report
-				 * is the policy's message or the type.
+				 * anywhere in the failure shows only its kind, as at MEDIUM, or less at LOW, a
+				 * skipped test stays skipped without its reason, a timeout shows the fixed
+				 * text, and everything else the policy's message. It runs within a time limit;
+				 * past it the report is the policy's message or the type.
 				 *
 				 * @param throwable the real failure
 				 * @return the failure to report
 				 */
 				static Throwable replacementFor(Throwable throwable) {
 					Throwable fallback = throwable instanceof TestAbortedException ? new TestAbortedException()
-							: @SETTINGS@.@ENABLED@ ? new SecurityException(@MESSAGES@.localized("reporting.nonprivileged.failure", @SETTINGS@.@MESSAGE@))
+							: @SETTINGS@.@ENABLED@ ? nonprivilegedFailure()
 									: new DetachedFailure(throwable.getClass().getName(), new StackTraceElement[0]);
 					return bounded(() -> replacementWithin(throwable), fallback);
+				}
+
+				/**
+				 * The policy's message for a failure that is not a blocked action, under
+				 * privileged-only reporting: a plain {@code AssertionError} without the Ares
+				 * prefix, as Ares reports it outside Precompile.
+				 */
+				private static AssertionError nonprivilegedFailure() {
+					return new AssertionError((Object) @SETTINGS@.@MESSAGE@);
 				}
 
 				/**
@@ -568,14 +606,11 @@ final class FailureReportingSources {
 						}
 						violation = null;
 					}
-					if (violation != null && !"HIGH".equals(@SETTINGS@.@LEVEL@)) {
+					if (violation != null && (@SETTINGS@.@ENABLED@ || !"HIGH".equals(@SETTINGS@.@LEVEL@))) {
 						return renderedViolation(violation);
 					}
 					if (!@SETTINGS@.@ENABLED@) {
 						return checkedCopy(throwable, violation);
-					}
-					if (violation != null) {
-						return fullViolation(violation);
 					}
 					if (throwable instanceof TestAbortedException) {
 						return new TestAbortedException();
@@ -583,7 +618,7 @@ final class FailureReportingSources {
 					if (throwable instanceof TimeoutException) {
 						return timeoutReplacement();
 					}
-					return new SecurityException(@MESSAGES@.localized("reporting.nonprivileged.failure", @SETTINGS@.@MESSAGE@));
+					return nonprivilegedFailure();
 				}
 
 				/** The fixed timeout text that privileged-only reporting shows for any timeout. */
@@ -617,15 +652,15 @@ final class FailureReportingSources {
 					if (throwable instanceof TestAbortedException) {
 						return new TestAbortedException();
 					}
-					return @SETTINGS@.@ENABLED@ ? new SecurityException(@MESSAGES@.localized("reporting.nonprivileged.failure", @SETTINGS@.@MESSAGE@))
+					return @SETTINGS@.@ENABLED@ ? nonprivilegedFailure()
 							: new DetachedFailure(throwable.getClass().getName(), new StackTraceElement[0]);
 				}
 
 				/**
-				 * A blocked action at HIGH with privileged-only reporting on, as a copy: its own
-				 * text, read now on the bounded worker, with each attached cause or suppressed
-				 * failure redacted unless it is itself a blocked action, so neither their text
-				 * nor student code reaches the report.
+				 * A blocked action's full report at DEBUG, as a copy: its own text, read now on
+				 * the bounded worker, with each attached cause or suppressed failure redacted
+				 * unless it is itself a blocked action, so neither their text nor student code
+				 * reaches the report.
 				 */
 				private static Throwable fullViolation(Throwable violation) {
 					return fullViolation(violation, new java.util.IdentityHashMap<>());
@@ -654,9 +689,9 @@ final class FailureReportingSources {
 				}
 
 				/**
-				 * What a failure attached to a blocked action becomes at HIGH with
-				 * privileged-only reporting on: another blocked action keeps its own text, and
-				 * anything else shows only the policy's message.
+				 * What a failure attached to a blocked action becomes in its full report:
+				 * another blocked action keeps its own text, and anything else shows only the
+				 * policy's message.
 				 */
 				private static Throwable redactedAttachment(Throwable attached, java.util.Map<Throwable, Throwable> copies) {
 					if (isViolation(attached)) {
@@ -1300,23 +1335,26 @@ final class FailureReportingSources {
 				}
 
 				/**
-				 * Reports a blocked action at a level other than HIGH: DEBUG adds the entry that
-				 * would allow it to the text and stack HIGH shows, MEDIUM names only the kind of
-				 * action and LOW only that a policy was violated, both without stack.
+				 * Reports a blocked action at a level other than HIGH, or at any level under
+				 * privileged-only reporting: DEBUG adds the entry that would allow it to the
+				 * text and stack HIGH shows, MEDIUM names only the kind of action and LOW only
+				 * that a policy was violated, both without stack. Under privileged-only
+				 * reporting, HIGH and DEBUG name only the kind as MEDIUM does, since the
+				 * action's own text names a target the student chose.
 				 */
 				private static Throwable renderedViolation(Throwable violation) {
 					String kind = field(violation, "kind");
 					String action = field(violation, "action");
 					String target = field(violation, "target");
 					SecurityException rendered;
-					if ("DEBUG".equals(@SETTINGS@.@LEVEL@)) {
+					if ("DEBUG".equals(@SETTINGS@.@LEVEL@) && !@SETTINGS@.@ENABLED@) {
 						Throwable full = fullViolation(violation);
 						String report = String.valueOf(full.getMessage());
 						rendered = new SecurityException("uninspectable".equals(kind) ? report
 								: report + System.lineSeparator() + hintOf(kind, action, target));
 						rendered.setStackTrace(full.getStackTrace());
 					} else {
-						String phrase = "MEDIUM".equals(@SETTINGS@.@LEVEL@) ? phraseOf(kind, operationOf(kind, action)) : null;
+						String phrase = "LOW".equals(@SETTINGS@.@LEVEL@) ? null : phraseOf(kind, operationOf(kind, action));
 						rendered = new SecurityException(phrase == null
 								? @MESSAGES@.localized("reporting.security.violation.low")
 								: @MESSAGES@.localized("reporting.security.violation.medium", @MESSAGES@.localized(phrase)));

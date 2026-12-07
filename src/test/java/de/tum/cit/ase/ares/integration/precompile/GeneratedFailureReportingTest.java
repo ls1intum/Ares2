@@ -38,11 +38,10 @@ class GeneratedFailureReportingTest {
 	private static final String POLICY_MESSAGE = "Ask your tutor.";
 
 	/**
-	 * What a student sees of the policy's message: the message with the Ares
-	 * prefix.
+	 * What a student sees of the policy's message: the message alone, as Ares
+	 * reports it outside Precompile.
 	 */
-	private static final String SHOWN_POLICY_MESSAGE = "Ares Security Error (Reason: Student-Code; Stage: Execution): "
-			+ POLICY_MESSAGE;
+	private static final String SHOWN_POLICY_MESSAGE = POLICY_MESSAGE;
 
 	/** Test data a fixture tries to leak through its failure message. */
 	private static final String LEAKED = "expected=42";
@@ -249,11 +248,20 @@ class GeneratedFailureReportingTest {
 		}
 	}
 
-	/** An ordinary failure shows the policy's message instead of its own. */
+	/**
+	 * An ordinary failure shows the policy's message instead of its own, as a plain
+	 * {@code AssertionError} without the Ares prefix, as Ares reports it outside
+	 * Precompile.
+	 */
 	@Test
 	void anOrdinaryFailureShowsThePolicyMessage() throws Exception {
-		assertThat(failureOf(runJupiter("FailingFixture", true, Locale.ENGLISH), "ordinaryFailure"))
-				.isEqualTo(SHOWN_POLICY_MESSAGE);
+		EngineExecutionResults results = runJupiter("FailingFixture", true, Locale.ENGLISH);
+		assertThat(failureOf(results, "ordinaryFailure")).isEqualTo(POLICY_MESSAGE);
+		assertThat(results.testEvents().failed().stream()
+				.filter(event -> event.getTestDescriptor().getDisplayName().startsWith("ordinaryFailure"))
+				.map(event -> event.getPayload(org.junit.platform.engine.TestExecutionResult.class).orElseThrow()
+						.getThrowable().orElseThrow().getClass().getName()))
+								.containsExactly(AssertionError.class.getName());
 	}
 
 	/**
@@ -871,6 +879,12 @@ class GeneratedFailureReportingTest {
 		 */
 		private static final String CONFIGURATION_ERROR = "Ares Security Error (Reason: Ares-Code; Stage: Creation): no class matches the scope";
 
+		/**
+		 * An architecture report quoting a source file a student named so that it holds
+		 * Ares's own configuration reason, with a path the student chose.
+		 */
+		private static final String FORGED_CONFIGURATION_ERROR = "Architecture Violation: Student.run calls exec in (x(Reason: Ares-Code; Stage: Creation).java:1) /secret/path";
+
 		/** A failure that wraps a blocked action, with a text of its own. */
 		private static final String WRAPPED_TEST = "com.example.fixtures.WrappedViolationTest";
 
@@ -893,8 +907,11 @@ class GeneratedFailureReportingTest {
 		/** Compiled output for a policy at DEBUG. */
 		private static Path debug;
 
+		/** Compiled output for a policy at DEBUG with privileged-only reporting on. */
+		private static Path debugPrivileged;
+
 		/**
-		 * Generates and compiles the precompile output for the three policies.
+		 * Generates and compiles the precompile output for the four policies.
 		 *
 		 * @throws IOException if writing or compiling fails
 		 */
@@ -903,6 +920,7 @@ class GeneratedFailureReportingTest {
 			full = project("full", "HIGH", true);
 			low = project("low", "LOW", false);
 			debug = project("debug", "DEBUG", false);
+			debugPrivileged = project("debug-privileged", "DEBUG", true);
 		}
 
 		/**
@@ -915,7 +933,7 @@ class GeneratedFailureReportingTest {
 		@Test
 		void fullKeepsTheArchitectureReport() throws Exception {
 			assertThat(messages(full, ARCHUNIT_TEST, Locale.ENGLISH)).containsExactlyInAnyOrder(REPORT,
-					CONFIGURATION_ERROR);
+					CONFIGURATION_ERROR, FORGED_CONFIGURATION_ERROR);
 			assertThat(messages(full, WALA_TEST, Locale.ENGLISH)).containsExactly(REPORT);
 			assertThat(messages(full, LOOKALIKE, Locale.ENGLISH)).containsExactly(SHOWN_POLICY_MESSAGE);
 		}
@@ -933,9 +951,23 @@ class GeneratedFailureReportingTest {
 						"Ares Security Error (Reason: Student-Code; Stage: Execution): Supervised code tried to illegally violate a policy, but was blocked by Ares.")
 						.noneMatch(message -> message.contains("/secret/path"));
 				assertThat(messages(low, test, Locale.GERMAN))
-						.filteredOn(message -> !message.equals(CONFIGURATION_ERROR)).singleElement().asString()
-						.startsWith("Ares Sicherheitsfehler").doesNotContain("/secret/path");
+						.filteredOn(message -> !message.equals(CONFIGURATION_ERROR)).isNotEmpty()
+						.allSatisfy(message -> assertThat(message).startsWith("Ares Sicherheitsfehler")
+								.doesNotContain("/secret/path"));
 			}
+		}
+
+		/**
+		 * At LOW, an architecture report that merely quotes Ares's configuration
+		 * reason, as a source file named by a student can, is shortened like any other
+		 * report: only an error Ares itself raised keeps its text.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void aReportQuotingTheConfigurationReasonIsShortened() throws Exception {
+			assertThat(messages(low, ARCHUNIT_TEST, Locale.ENGLISH)).contains(CONFIGURATION_ERROR)
+					.doesNotContain(FORGED_CONFIGURATION_ERROR).noneMatch(message -> message.contains("/secret/path"));
 		}
 
 		/**
@@ -1220,44 +1252,52 @@ class GeneratedFailureReportingTest {
 		}
 
 		/**
-		 * With privileged-only reporting at HIGH, a failure that wraps a blocked action
-		 * reports the blocked action, not the wrapper's own text.
+		 * With privileged-only reporting, a failure that wraps a blocked action reports
+		 * only the kind of the blocked action, at HIGH and at DEBUG alike: neither the
+		 * wrapper's text nor the blocked action's own, which names a target the student
+		 * chose.
 		 *
 		 * @throws Exception if the run cannot be set up
 		 */
 		@Test
-		void aWrappedViolationIsReportedWithoutItsWrapper() throws Exception {
-			assertThat(messages(full, WRAPPED_TEST, Locale.ENGLISH)).containsExactly(VIOLATION);
+		void aWrappedViolationShowsOnlyItsKind() throws Exception {
+			String kindOnly = inEnglish(() -> SecurityViolationFeedbackTexts.medium("file.read"));
+			for (Path project : List.of(full, debugPrivileged)) {
+				assertThat(messages(project, WRAPPED_TEST, Locale.ENGLISH)).containsExactly(kindOnly);
+			}
 		}
 
 		/**
 		 * With privileged-only reporting at HIGH, a blocked action carrying a student
-		 * failure whose {@code toString} never returns is reported as a copy with its
-		 * own text, so printing the report runs no student code, in a JVM of its own.
+		 * failure whose {@code toString} never returns is reported by its kind alone,
+		 * so printing the report runs no student code, in a JVM of its own.
 		 *
 		 * @throws Exception if compiling or starting the JVM fails
 		 */
 		@Test
-		void aFullViolationIsReportedAsACopy() throws Exception {
+		void aViolationWithALoopingAttachmentShowsOnlyItsKind() throws Exception {
 			String output = runProbe("loop");
-			assertThat(output).as(output).contains("ares.probe.message=" + VIOLATION).contains("ares.probe.done");
+			assertThat(output).as(output)
+					.contains(
+							"ares.probe.message=" + inEnglish(() -> SecurityViolationFeedbackTexts.medium("file.read")))
+					.doesNotContain(VIOLATION).contains("ares.probe.done");
 		}
 
 		/**
-		 * With privileged-only reporting at HIGH, an ordinary assertion attached to a
-		 * blocked action as its cause or suppressed failure shows only the policy's
-		 * message, while the blocked action keeps its own text: the cause and the one
-		 * suppressed failure each carry that message, and neither is dropped.
+		 * With privileged-only reporting at HIGH, a blocked action is reported by its
+		 * kind alone, without its own text and without the cause or suppressed failures
+		 * attached to it.
 		 *
 		 * @throws Exception if compiling or starting the JVM fails
 		 */
 		@Test
-		void aFullViolationRedactsWhatIsAttachedToIt() throws Exception {
+		void aViolationShowsNothingAttachedToIt() throws Exception {
 			String output = runProbe("assertion");
-			assertThat(output).as(output).contains("ares.probe.message=" + VIOLATION)
-					.contains("ares.probe.cause=" + SHOWN_POLICY_MESSAGE + System.lineSeparator())
-					.contains("ares.probe.suppressed=1" + System.lineSeparator())
-					.contains("ares.probe.suppressed.message=" + SHOWN_POLICY_MESSAGE + System.lineSeparator())
+			assertThat(output).as(output)
+					.contains(
+							"ares.probe.message=" + inEnglish(() -> SecurityViolationFeedbackTexts.medium("file.read")))
+					.contains("ares.probe.cause=none" + System.lineSeparator())
+					.contains("ares.probe.suppressed=0" + System.lineSeparator()).doesNotContain(VIOLATION)
 					.doesNotContain("expected=42").doesNotContain("cause=7").contains("ares.probe.done");
 		}
 
@@ -1460,7 +1500,12 @@ class GeneratedFailureReportingTest {
 						public void networkSystemShouldNotBeAccessed() {
 							throw new SecurityException("%s");
 						}
-						""".formatted(CONFIGURATION_ERROR) : "";
+
+						@Test
+						public void commandSystemShouldNotBeAccessed() {
+							throw new AssertionError("%s");
+						}
+						""".formatted(CONFIGURATION_ERROR, FORGED_CONFIGURATION_ERROR) : "";
 				files.add(writeClass(sources, className, """
 						import org.junit.jupiter.api.Test;
 
