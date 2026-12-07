@@ -77,14 +77,18 @@ class ConfigurationUtilsOutputMirroringTest {
 
 	/**
 	 * A nearer policy decides only what it writes: one setting only the limit
-	 * leaves the class's {@code @MirrorOutput} deciding mirroring.
+	 * leaves the class's {@code @MirrorOutput} deciding mirroring, whether that
+	 * turns mirroring off or on.
 	 */
 	@Test
 	void aNearerPolicyDecidesOnlyWhatItWrites() throws Exception {
-		TestContext context = contextIn(ClassAnnotationMethodPolicy.class, "limitOnlyPolicy");
+		TestContext disabled = contextIn(ClassAnnotationMethodPolicy.class, "limitOnlyPolicy");
+		TestContext enabled = contextIn(ClassMirroringAnnotationMethodPolicy.class, "limitOnlyPolicy");
 
-		assertThat(ConfigurationUtils.shouldMirrorOutput(context)).isFalse();
-		assertThat(ConfigurationUtils.getMaxStandardOutput(context)).isEqualTo(10);
+		assertThat(ConfigurationUtils.shouldMirrorOutput(disabled)).isFalse();
+		assertThat(ConfigurationUtils.getMaxStandardOutput(disabled)).isEqualTo(10);
+		assertThat(ConfigurationUtils.shouldMirrorOutput(enabled)).isTrue();
+		assertThat(ConfigurationUtils.getMaxStandardOutput(enabled)).isEqualTo(10);
 	}
 
 	/**
@@ -167,14 +171,23 @@ class ConfigurationUtilsOutputMirroringTest {
 		@SuppressWarnings("PMD.UnusedPrivateMethod")
 		@Policy(FIXTURES + "PolicyOutputMirroringFull.yaml")
 		private static void fullPolicy() {
-			// Read reflectively through the mocked context.
 		}
 
 		/** Runs under a policy that only limits to 10. */
 		@SuppressWarnings("PMD.UnusedPrivateMethod")
 		@Policy(FIXTURES + "PolicyOutputMirroringLimitOnly.yaml")
 		private static void limitOnlyPolicy() {
-			// Read reflectively through the mocked context.
+		}
+	}
+
+	/** Has a {@code @MirrorOutput} that mirrors with a limit of 5 on the class. */
+	@MirrorOutput(value = MirrorOutputPolicy.ENABLED, maxCharCount = 5)
+	private static final class ClassMirroringAnnotationMethodPolicy {
+
+		/** Runs under a policy that only limits to 10. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@Policy(FIXTURES + "PolicyOutputMirroringLimitOnly.yaml")
+		private static void limitOnlyPolicy() {
 		}
 	}
 
@@ -186,7 +199,6 @@ class ConfigurationUtilsOutputMirroringTest {
 		@SuppressWarnings("PMD.UnusedPrivateMethod")
 		@MirrorOutput(value = MirrorOutputPolicy.DISABLED, maxCharCount = 20)
 		private static void annotated() {
-			// Read reflectively through the mocked context.
 		}
 	}
 
