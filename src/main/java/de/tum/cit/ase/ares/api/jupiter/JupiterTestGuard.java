@@ -236,7 +236,7 @@ public final class JupiterTestGuard
 
 	/**
 	 * Whether a class runs a hidden test: a hidden annotation on it or a supertype,
-	 * a hidden method among the declarations it runs, so not one it overrides, or a
+	 * a hidden test among those JUnit runs in it, so not one it overrides, or a
 	 * hidden test in a {@code @Nested} class below it or its supertypes, at any
 	 * depth, whose tests share this class's {@code @BeforeAll} and
 	 * {@code @AfterAll}.
@@ -245,7 +245,7 @@ public final class JupiterTestGuard
 		if (!visited.add(type)) {
 			return false;
 		}
-		return ConfigurationUtils.effectiveMethods(type).anyMatch(JupiterTestGuard::isMarkedHidden)
+		return ConfigurationUtils.testMethodsJUnitRuns(type).anyMatch(JupiterTestGuard::isMarkedHidden)
 				|| ConfigurationUtils.typeHierarchy(type)
 						.anyMatch(current -> isMarkedHidden(current) || hasHiddenNestedTest(current, visited));
 	}

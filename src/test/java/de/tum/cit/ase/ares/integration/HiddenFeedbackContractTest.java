@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -175,6 +176,27 @@ class HiddenFeedbackContractTest {
 				"SECRET_SUBINTERFACE_SHARED");
 	}
 
+	/**
+	 * A hidden test counts exactly when JUnit runs it, following Java's access
+	 * rules: a package-private method in another package overrides nothing, a
+	 * private one hides no default, and a protected override replaces the test.
+	 */
+	@Test
+	void hiddenTestsFollowJavaOverridingRules() {
+		assertAll(
+				() -> assertThat(sharedOutputOf(
+						selectClass(SharedHiddenVisibilityUsers.PackagePrivateDoesNotHideDefault.class), 1))
+								.doesNotContain("SECRET_PACKAGE_PRIVATE_DEFAULT_SHARED"),
+				() -> assertSharedOutputHidden(
+						selectClass(SharedHiddenVisibilityUsers.PackagePrivateHiddenIsNotOverridden.class),
+						"SECRET_PACKAGE_PRIVATE_SUPERCLASS_SHARED"),
+				() -> assertSharedOutputHidden(selectClass(SharedHiddenVisibilityUsers.PrivateDoesNotHideDefault.class),
+						"SECRET_PRIVATE_DEFAULT_SHARED"),
+				() -> assertThat(sharedOutputOf(
+						selectClass(SharedHiddenVisibilityUsers.ProtectedOverrideReplacesHidden.class), 1))
+								.contains("VISIBLE_PROTECTED_OVERRIDE_SHARED"));
+	}
+
 	/** Runs one mixed fixture and checks that its shared marker stayed private. */
 	private static void assertSharedOutputHidden(org.junit.platform.engine.discovery.ClassSelector fixture,
 			String marker) {
@@ -183,13 +205,20 @@ class HiddenFeedbackContractTest {
 
 	/** Runs a fixture whose two tests pass and returns what it printed. */
 	private static String sharedOutputOf(org.junit.platform.engine.discovery.ClassSelector fixture) {
+		return sharedOutputOf(fixture, 2);
+	}
+
+	/**
+	 * Runs a fixture, checks how many of its tests passed and returns its output.
+	 */
+	private static String sharedOutputOf(org.junit.platform.engine.discovery.ClassSelector fixture, long passing) {
 		PrintStream previousOut = System.out;
 		ByteArrayOutputStream output = new ByteArrayOutputStream();
 		PrintStream capture = new PrintStream(output, true, StandardCharsets.UTF_8);
 		try {
 			System.setOut(capture);
 			Events events = EngineTestKit.engine("junit-jupiter").selectors(fixture).execute().testEvents();
-			assertThat(events.succeeded().count()).isEqualTo(2);
+			assertThat(events.succeeded().count()).isEqualTo(passing);
 		} finally {
 			System.setOut(previousOut);
 			capture.close();

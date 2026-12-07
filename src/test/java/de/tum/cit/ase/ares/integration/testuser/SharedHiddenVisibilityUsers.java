@@ -15,6 +15,7 @@ import de.tum.cit.ase.ares.api.jupiter.Hidden;
 import de.tum.cit.ase.ares.api.jupiter.HiddenTest;
 import de.tum.cit.ase.ares.api.jupiter.Public;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
+import de.tum.cit.ase.ares.integration.testuser.crosspackage.CrossPackageHiddenBases;
 
 /** Mixed test classes exercising composed and inherited hidden methods. */
 public final class SharedHiddenVisibilityUsers {
@@ -183,6 +184,113 @@ public final class SharedHiddenVisibilityUsers {
 		@BeforeAll
 		static void sharedSetup() {
 			System.out.print("SECRET_SUBINTERFACE_SHARED");
+		}
+
+		/** A public control method. */
+		@PublicTest
+		void visible() {
+		}
+	}
+
+	/** An interface whose hidden test is a default method named secret. */
+	public interface HiddenSecretDefault {
+
+		/** The hidden declaration JUnit runs in the classes below. */
+		@HiddenTest
+		@Deadline("2000-01-01 00:00")
+		default void secret() {
+		}
+	}
+
+	/**
+	 * Public class whose superclass, in another package, has a package-private
+	 * method of the same name, which hides nothing here. JUnit runs the hidden
+	 * default, which fails there because Java picks that inaccessible method.
+	 */
+	@Public
+	@Policy(activated = false)
+	public static class PackagePrivateDoesNotHideDefault extends CrossPackageHiddenBases.UnannotatedPackagePrivate
+			implements HiddenSecretDefault {
+
+		/** Shared output must be hidden because the default test is hidden. */
+		@BeforeAll
+		static void sharedSetup() {
+			System.out.print("SECRET_PACKAGE_PRIVATE_DEFAULT_SHARED");
+		}
+
+		/** A public control method. */
+		@PublicTest
+		void visible() {
+		}
+	}
+
+	/**
+	 * Public class declaring a method of the same name as a package-private hidden
+	 * test in another package, which therefore does not override it.
+	 */
+	@Public
+	@Policy(activated = false)
+	public static class PackagePrivateHiddenIsNotOverridden extends CrossPackageHiddenBases.HiddenPackagePrivate {
+
+		/** Shared output must be hidden because the superclass test still runs. */
+		@BeforeAll
+		static void sharedSetup() {
+			System.out.print("SECRET_PACKAGE_PRIVATE_SUPERCLASS_SHARED");
+		}
+
+		/** Not a test, and no override of the superclass test. */
+		void secret() {
+		}
+
+		/** A public control method. */
+		@PublicTest
+		void visible() {
+		}
+	}
+
+	/** A superclass with a private method of the same name as a hidden default. */
+	public static class PrivateSecret {
+
+		/** Private, so it hides no default of a subclass. */
+		@SuppressWarnings("unused")
+		private void secret() {
+		}
+	}
+
+	/** Public class whose superclass has a private method of the same name. */
+	@Public
+	@Policy(activated = false)
+	public static class PrivateDoesNotHideDefault extends PrivateSecret implements HiddenSecretDefault {
+
+		/** Shared output must be hidden because the default test is hidden. */
+		@BeforeAll
+		static void sharedSetup() {
+			System.out.print("SECRET_PRIVATE_DEFAULT_SHARED");
+		}
+
+		/** A public control method. */
+		@PublicTest
+		void visible() {
+		}
+	}
+
+	/**
+	 * Public class overriding a protected hidden test from another package with a
+	 * method that is not a test, so it runs no hidden test.
+	 */
+	@Public
+	@Policy(activated = false)
+	public static class ProtectedOverrideReplacesHidden extends CrossPackageHiddenBases.HiddenProtected {
+
+		/** Shared output stays visible: the class runs no hidden test. */
+		@BeforeAll
+		static void sharedSetup() {
+			System.out.print("VISIBLE_PROTECTED_OVERRIDE_SHARED");
+		}
+
+		/** The override, which is not a test. */
+		@Override
+		protected void secret() {
 		}
 
 		/** A public control method. */

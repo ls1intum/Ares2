@@ -3,7 +3,6 @@ package de.tum.cit.ase.ares.api.internal;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -440,8 +439,7 @@ public final class ConfigurationUtils {
 		if (!visited.add(type)) {
 			return Stream.empty();
 		}
-		Stream<RunTest> own = effectiveMethods(type).filter(ConfigurationUtils::isTestMethod)
-				.map(method -> new RunTest(type, method));
+		Stream<RunTest> own = testMethodsJUnitRuns(type).map(method -> new RunTest(type, method));
 		Stream<RunTest> nested = Stream.of(type.getDeclaredClasses())
 				.filter(inner -> AnnotationSupport.isAnnotated(inner, Nested.class))
 				.flatMap(inner -> allTestMethods(inner, visited));
@@ -503,8 +501,7 @@ public final class ConfigurationUtils {
 	 * @return the test methods.
 	 */
 	private static Stream<Method> testMethods(Class<?> type, String methodName) {
-		return effectiveMethods(type).filter(method -> method.getName().equals(methodName))
-				.filter(ConfigurationUtils::isTestMethod);
+		return testMethodsJUnitRuns(type).filter(method -> method.getName().equals(methodName));
 	}
 
 	/**
@@ -519,8 +516,7 @@ public final class ConfigurationUtils {
 		if (!visited.add(type)) {
 			return true;
 		}
-		boolean own = effectiveMethods(type).filter(ConfigurationUtils::isTestMethod)
-				.allMatch(method -> isSupervised(type, method));
+		boolean own = testMethodsJUnitRuns(type).allMatch(method -> isSupervised(type, method));
 		return own && Stream.of(type.getDeclaredClasses())
 				.filter(nested -> AnnotationSupport.isAnnotated(nested, Nested.class))
 				.allMatch(nested -> holdsOnlySupervisedTests(nested, visited));
@@ -556,8 +552,7 @@ public final class ConfigurationUtils {
 	 * @return whether such a test exists.
 	 */
 	private static boolean hasTestMethod(Class<?> type, String methodName) {
-		return effectiveMethods(type).filter(method -> method.getName().equals(methodName))
-				.anyMatch(ConfigurationUtils::isTestMethod);
+		return testMethodsJUnitRuns(type).anyMatch(method -> method.getName().equals(methodName));
 	}
 
 	/**
@@ -572,7 +567,7 @@ public final class ConfigurationUtils {
 		if (!visited.add(type)) {
 			return false;
 		}
-		boolean own = effectiveMethods(type).anyMatch(ConfigurationUtils::isTestMethod);
+		boolean own = testMethodsJUnitRuns(type).findAny().isPresent();
 		return own || Stream.of(type.getDeclaredClasses())
 				.filter(nested -> AnnotationSupport.isAnnotated(nested, Nested.class))
 				.anyMatch(nested -> holdsTest(nested, visited));
@@ -625,44 +620,24 @@ public final class ConfigurationUtils {
 	}
 
 	/**
-	 * The methods a class declares or inherits, without a declaration a type
-	 * searched earlier overrides with the same name and parameters, so a test is
-	 * judged by the declaration JUnit runs. Private and static ones are all kept.
+	 * The test methods JUnit runs in a class, declared or inherited. JUnit's own
+	 * search finds them, so a declaration counts exactly when JUnit runs it: one
+	 * another declaration overrides is left out, while a package-private method in
+	 * another package overrides nothing, as in Java. Writing these rules again here
+	 * would let the two drift apart.
 	 *
 	 * @param type the class.
-	 * @return the methods.
+	 * @return the test methods.
 	 */
-	public static Stream<Method> effectiveMethods(Class<?> type) {
-		Set<List<Object>> overriding = new HashSet<>();
-		return typeHierarchy(type).flatMap(current -> Stream.of(current.getDeclaredMethods()))
-				.filter(method -> isNotOverridable(method) || overriding.add(signatureOf(method)));
+	public static Stream<Method> testMethodsJUnitRuns(Class<?> type) {
+		return ReflectionSupport.findMethods(type, ConfigurationUtils::isTestMethod, HierarchyTraversalMode.TOP_DOWN)
+				.stream();
 	}
 
 	/**
-	 * Whether a method cannot be overridden, being private or static.
-	 *
-	 * @param method the method.
-	 * @return whether no other declaration replaces it.
-	 */
-	private static boolean isNotOverridable(Method method) {
-		return Modifier.isPrivate(method.getModifiers()) || Modifier.isStatic(method.getModifiers());
-	}
-
-	/**
-	 * A method's name and parameter types, which an overriding method shares.
-	 *
-	 * @param method the method.
-	 * @return the signature.
-	 */
-	private static List<Object> signatureOf(Method method) {
-		return List.of(method.getName(), List.of(method.getParameterTypes()));
-	}
-
-	/**
-	 * Returns a class and all its supertypes, each once, in the order Java picks an
-	 * inherited method: the class and its superclasses first, then the interfaces,
-	 * each before the interfaces it extends. A superclass method thereby beats an
-	 * interface default with the same signature.
+	 * Returns a class and all its supertypes, each once: the class and its
+	 * superclasses first, then the interfaces, each before the interfaces it
+	 * extends.
 	 *
 	 * @param type the class.
 	 * @return the types, each once.
