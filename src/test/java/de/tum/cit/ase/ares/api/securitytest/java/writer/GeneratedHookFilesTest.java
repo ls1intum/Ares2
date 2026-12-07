@@ -2240,6 +2240,28 @@ class GeneratedHookFilesTest {
 		}
 
 		/**
+		 * A compiler setting inside a Maven profile is not read, since a profile may
+		 * not be active, so a lower test release there does not stop generation.
+		 *
+		 * @throws IOException if a build file cannot be written
+		 */
+		@Test
+		void aProfileSettingDoesNotDecideTheLanguageLevel() throws IOException {
+			Files.writeString(projectRoot.resolve("pom.xml"),
+					"<project><properties><maven.compiler.testRelease>17</maven.compiler.testRelease></properties>"
+							+ "<profiles><profile><id>old</id><properties>"
+							+ "<maven.compiler.testRelease>11</maven.compiler.testRelease></properties></profile>"
+							+ "</profiles></project>");
+			assertThat(ExerciseLanguageLevel.of(projectRoot)).isEqualTo(LanguageLevel.JAVA_17);
+			Files.writeString(projectRoot.resolve("pom.xml"),
+					"<project><profiles><profile><id>old</id><properties>"
+							+ "<maven.compiler.testRelease>11</maven.compiler.testRelease></properties></profile>"
+							+ "</profiles><properties><maven.compiler.release>17</maven.compiler.release>"
+							+ "</properties></project>");
+			assertThat(ExerciseLanguageLevel.of(projectRoot)).isEqualTo(LanguageLevel.JAVA_17);
+		}
+
+		/**
 		 * A commented-out compiler setting before the active one is ignored, in Maven
 		 * and in Gradle, so the active version decides.
 		 *

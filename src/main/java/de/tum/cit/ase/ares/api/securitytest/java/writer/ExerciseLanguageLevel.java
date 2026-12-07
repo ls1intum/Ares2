@@ -47,6 +47,12 @@ final class ExerciseLanguageLevel {
 			Pattern.compile("options\\.release(?:\\.set\\(|\\s*=)\\s*(\\d+)"),
 			Pattern.compile("sourceCompatibility\\s*=\\s*['\"]?(?:JavaVersion\\.VERSION_)?(?:1[._])?(\\d+)"));
 
+	/**
+	 * A Maven profiles section. Its settings are not read, since Ares cannot tell
+	 * which profile the build will activate.
+	 */
+	private static final Pattern MAVEN_PROFILES = Pattern.compile("<profiles\\b.*?</profiles\\s*>", Pattern.DOTALL);
+
 	/** Prevents instantiation: this class only reads build files. */
 	private ExerciseLanguageLevel() {
 		throw new IllegalStateException("ExerciseLanguageLevel is a utility class and should not be instantiated");
@@ -88,8 +94,9 @@ final class ExerciseLanguageLevel {
 	}
 
 	/**
-	 * The version a build file sets with one setting, comments left out, so a
-	 * commented-out setting names no version.
+	 * The version a build file sets with one setting, comments and Maven profiles
+	 * left out, so neither a commented-out setting nor one in a profile that may
+	 * not be active names a version.
 	 *
 	 * @param buildFile the build file; may not exist.
 	 * @param setting   the setting's pattern, with the version as its group.
@@ -102,8 +109,9 @@ final class ExerciseLanguageLevel {
 			return Optional.empty();
 		}
 		try {
-			String text = ExerciseJUnitVersion.withoutComments(String.valueOf(buildFile.getFileName()),
-					Files.readString(buildFile));
+			String text = MAVEN_PROFILES.matcher(ExerciseJUnitVersion
+					.withoutComments(String.valueOf(buildFile.getFileName()), Files.readString(buildFile)))
+					.replaceAll("");
 			Matcher matcher = setting.matcher(text);
 			return matcher.find() ? Optional.of(matcher.group(1)) : Optional.empty();
 		} catch (IOException unreadable) {
