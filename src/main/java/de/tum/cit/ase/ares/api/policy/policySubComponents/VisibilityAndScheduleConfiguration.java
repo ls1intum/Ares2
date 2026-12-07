@@ -53,8 +53,9 @@ public record VisibilityAndScheduleConfiguration(@Nullable String theDeadlineIs,
 
 	/**
 	 * Constructs a VisibilityAndScheduleConfiguration, rejecting a missing deadline
-	 * or visibility switch, a date without a time zone, a malformed value, a
-	 * malformed list entry and an entry in both lists.
+	 * or visibility switch, a date without a time zone, a malformed value, an
+	 * early-run date not before the deadline, a malformed list entry and an entry
+	 * in both lists.
 	 *
 	 * @throws IllegalArgumentException naming the field or entry
 	 */
@@ -67,7 +68,7 @@ public record VisibilityAndScheduleConfiguration(@Nullable String theDeadlineIs,
 			requireReachable(deadline, theDeadlineIsExtendedBy);
 		}
 		if (theHiddenTestsAreRunBefore != null) {
-			parseDate("theHiddenTestsAreRunBefore", theHiddenTestsAreRunBefore);
+			requireBeforeDeadline(deadline, theHiddenTestsAreRunBefore);
 		}
 		if (testsNotListedHereAreHidden == null) {
 			throw new IllegalArgumentException(Messages.localized("policy.behavior.hidden.tests.unlisted.missing"));
@@ -101,6 +102,22 @@ public record VisibilityAndScheduleConfiguration(@Nullable String theDeadlineIs,
 		if (!later) {
 			throw new IllegalArgumentException(Messages.localized("policy.behavior.hidden.tests.value.invalid",
 					"theDeadlineIsExtendedBy", extension));
+		}
+	}
+
+	/**
+	 * Fails unless the early-run date comes before the deadline itself. On or after
+	 * it, hidden tests would run before that date and again after the deadline, so
+	 * at nearly every moment.
+	 *
+	 * @param deadline  the parsed deadline, without its extension.
+	 * @param runBefore the early-run date text.
+	 * @throws IllegalArgumentException naming both fields
+	 */
+	private static void requireBeforeDeadline(@Nonnull ZonedDateTime deadline, @Nonnull String runBefore) {
+		if (!parseDate("theHiddenTestsAreRunBefore", runBefore).isBefore(deadline)) {
+			throw new IllegalArgumentException(
+					Messages.localized("policy.behavior.hidden.tests.run.before.not.before.deadline", runBefore));
 		}
 	}
 

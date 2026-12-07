@@ -93,6 +93,42 @@ class VisibilityAndScheduleConfigurationTest {
 	}
 
 	/**
+	 * An early-run date on or after the deadline is refused, naming both fields, in
+	 * English and German, since hidden tests would then run at nearly every moment.
+	 *
+	 * @param value the early-run date.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "2027-12-24 23:59 Europe/Berlin", "2026-12-24 23:59 Europe/Berlin",
+			"2026-12-24 22:59 UTC" })
+	void anEarlyRunDateNotBeforeTheDeadlineIsRefused(String value) {
+		assertThatThrownBy(() -> base().theHiddenTestsAreRunBefore(value).build())
+				.isInstanceOf(IllegalArgumentException.class).hasMessageStartingWith("Ares Security Error")
+				.hasMessageContaining("theHiddenTestsAreRunBefore").hasMessageContaining("theDeadlineIs");
+		Locale.setDefault(Locale.Category.DISPLAY, Locale.GERMAN);
+
+		assertThatThrownBy(() -> base().theHiddenTestsAreRunBefore(value).build())
+				.hasMessageStartingWith("Ares Sicherheitsfehler").hasMessageContaining("theHiddenTestsAreRunBefore")
+				.hasMessageContaining("theDeadlineIs");
+	}
+
+	/**
+	 * An early-run date before the deadline is accepted, also one minute before it
+	 * and one before the deadline but within its extension's reach.
+	 *
+	 * @param value the early-run date.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "2026-11-01 00:00 Europe/Berlin", "2026-12-24 23:58 Europe/Berlin",
+			"2026-12-24 22:58 UTC" })
+	void anEarlyRunDateBeforeTheDeadlineIsAccepted(String value) {
+		VisibilityAndScheduleConfiguration configuration = base().theDeadlineIsExtendedBy("1 DAYS")
+				.theHiddenTestsAreRunBefore(value).build();
+
+		assertThat(configuration.alwaysRunBefore()).contains(TestGuardUtils.parseDeadline(value));
+	}
+
+	/**
 	 * A valid extension that would carry the deadline past the last representable
 	 * date is refused when the policy is read, naming the field, not later while a
 	 * test is scheduled.
