@@ -6,6 +6,7 @@ import java.io.*;
 import java.nio.*;
 import java.nio.charset.*;
 import java.util.Arrays;
+import java.util.Objects;
 
 final class TestOutStream extends OutputStream {
 
@@ -118,12 +119,14 @@ final class TestOutStream extends OutputStream {
 
 	/**
 	 * Adds the characters a write completes to the count and refuses the write once
-	 * the count passes the limit, before any byte of it is kept or mirrored.
+	 * the count passes the limit, before any byte of it is kept or mirrored. A
+	 * write outside its array is refused first, so it neither counts nor allocates.
 	 */
 	private void checkCharCount(byte[] bytes, int offset, int length) throws IOException {
 		if (closed) {
 			throw new IOException(localized("output_tester.output_closed")); //$NON-NLS-1$
 		}
+		Objects.checkFromIndexSize(offset, length, bytes.length);
 		long totalChars = addCompletedCharacters(bytes, offset, length);
 		if (totalChars > maxChars) {
 			throw new SecurityException(localized("output_tester.output_maxExceeded", totalChars)); //$NON-NLS-1$
