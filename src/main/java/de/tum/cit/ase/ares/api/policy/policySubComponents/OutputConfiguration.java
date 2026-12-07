@@ -18,8 +18,8 @@ import de.tum.cit.ase.ares.api.localization.Messages;
  * @param theOutputIsMirrored                  whether output is echoed; null
  *                                             means off.
  * @param theMaximumNumberOfOutputCharactersIs the output limit per stream, in
- *                                             UTF-8 bytes as the IO tester
- *                                             counts them; null means the
+ *                                             characters as Java counts the
+ *                                             length of a text; null means the
  *                                             annotation's default.
  * @param theInputAndOutputAreManagedBy        the manager; null means
  *                                             {@link InputOutputManagerKind#IO_TESTER}.
@@ -72,8 +72,10 @@ public record OutputConfiguration(@Nullable Boolean theOutputIsMirrored,
 	}
 
 	/**
-	 * Returns the output limit in UTF-8 bytes, the annotation's default when not
-	 * configured. A character outside ASCII counts as two to four bytes.
+	 * Returns the output limit in characters, counted as Java counts the length of
+	 * a text, the annotation's default when not configured. A character beyond the
+	 * basic range, as many emoji are, counts two, and a byte that is not valid
+	 * UTF-8 counts one.
 	 *
 	 * @since 2.3.0
 	 * @author Luka Petrovic
@@ -167,7 +169,7 @@ public record OutputConfiguration(@Nullable Boolean theOutputIsMirrored,
 		 *
 		 * @since 2.3.0
 		 * @author Luka Petrovic
-		 * @param theMaximumNumberOfOutputCharactersIs the limit in UTF-8 bytes; may be
+		 * @param theMaximumNumberOfOutputCharactersIs the limit in characters; may be
 		 *                                             null.
 		 * @return the updated Builder.
 		 */

@@ -55,6 +55,8 @@ final class OutputMirroringSources {
 			import java.nio.charset.CoderResult;
 			import java.nio.charset.CodingErrorAction;
 			import java.nio.charset.StandardCharsets;
+			import java.util.Arrays;
+			import java.util.Objects;
 
 			import org.junit.jupiter.api.extension.AfterEachCallback;
 			import org.junit.jupiter.api.extension.BeforeEachCallback;
@@ -258,11 +260,27 @@ final class OutputMirroringSources {
 					/** Where output is echoed, or null when it is not. */
 					private final OutputStream mirror;
 
-					/** The most bytes this stream accepts. */
+					/**
+					 * The most characters this stream accepts, counted as {@code String.length()}
+					 * counts them.
+					 */
 					private final long limit;
 
-					/** The bytes accepted so far. */
+					/** The characters accepted so far. */
 					private long count;
+
+					/**
+					 * Turns the accepted bytes into characters for the limit, reporting a byte
+					 * that is not UTF-8 so that it counts one.
+					 */
+					private final CharsetDecoder counter = StandardCharsets.UTF_8.newDecoder()
+							.onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT);
+
+					/**
+					 * The first bytes of a character whose last byte has not been accepted yet; at
+					 * most three, as UTF-8 needs at most four bytes for one character.
+					 */
+					private byte[] openCharacter = new byte[0];
 
 					/** Whether the test closed this stream. */
 					private boolean closed;
@@ -283,7 +301,7 @@ final class OutputMirroringSources {
 					 * Creates the stream.
 					 *
 					 * @param mirror where output is echoed, or null
-					 * @param limit  the most bytes accepted
+					 * @param limit  the most characters accepted
 					 */
 					BoundedStream(OutputStream mirror, long limit) {
 						this.mirror = mirror;
@@ -298,7 +316,7 @@ final class OutputMirroringSources {
 					 */
 					@Override
 					public synchronized void write(int b) throws IOException {
-						accept(1);
+						accept(new byte[] { (byte) b }, 0, 1);
 						pending.write(b);
 						if (mirror != null) {
 							mirror.write(b);
@@ -315,7 +333,7 @@ final class OutputMirroringSources {
 					 */
 					@Override
 					public synchronized void write(byte[] b, int offset, int length) throws IOException {
-						accept(length);
+						accept(b, offset, length);
 						pending.write(b, offset, length);
 						if (mirror != null) {
 							mirror.write(b, offset, length);
@@ -408,23 +426,69 @@ final class OutputMirroringSources {
 					}
 
 					/**
-					 * Counts new bytes, refusing them after a close or beyond the limit.
+					 * Counts the characters new bytes complete and refuses them after a close or
+					 * when the count would pass the limit; a refused write changes nothing. The
+					 * start of an unfinished character waits for the next write.
 					 *
-					 * @param newBytes how many bytes are about to be written
+					 * @param bytes  the bytes about to be written
+					 * @param offset where they start
+					 * @param length how many there are
 					 * @throws IOException if the stream was closed
 					 */
-					private void accept(int newBytes) throws IOException {
+					private void accept(byte[] bytes, int offset, int length) throws IOException {
 						if (closed) {
 							throw new IOException(@MESSAGES@.localized("output_tester.output_closed"));
 						}
-						if (newBytes < 0) {
-							throw new IndexOutOfBoundsException("Negative output length");
-						}
-						long next = count + (long) newBytes;
+						Objects.checkFromIndexSize(offset, length, bytes.length);
+						ByteBuffer input = withOpenCharacter(bytes, offset, length);
+						long next = count + completedCharacters(input);
 						if (next < count || next > limit) {
 							throw new SecurityException(@MESSAGES@.localized("output_tester.output_maxExceeded", next));
 						}
+						openCharacter = new byte[input.remaining()];
+						input.get(openCharacter);
 						count = next;
+					}
+
+					/**
+					 * Counts the characters the bytes complete, as {@code String.length()} would:
+					 * one beyond the basic range counts two, and each byte of an invalid run
+					 * counts one. The start of an unfinished character is left unread.
+					 *
+					 * @param input the bytes, read up to an unfinished character
+					 * @return how many characters they complete
+					 */
+					private long completedCharacters(ByteBuffer input) {
+						long characters = 0;
+						CoderResult result;
+						do {
+							decoded.clear();
+							result = counter.decode(input, decoded, false);
+							characters += decoded.position();
+							if (result.isError()) {
+								characters += result.length();
+								input.position(input.position() + result.length());
+							}
+						} while (!result.isUnderflow());
+						return characters;
+					}
+
+					/**
+					 * Puts the start of an unfinished character in front of the new bytes, so the
+					 * decoder reads them as one run.
+					 *
+					 * @param bytes  the new bytes
+					 * @param offset where they start
+					 * @param length how many there are
+					 * @return the joined bytes
+					 */
+					private ByteBuffer withOpenCharacter(byte[] bytes, int offset, int length) {
+						if (openCharacter.length == 0) {
+							return ByteBuffer.wrap(bytes, offset, length);
+						}
+						byte[] joined = Arrays.copyOf(openCharacter, openCharacter.length + length);
+						System.arraycopy(bytes, offset, joined, openCharacter.length, length);
+						return ByteBuffer.wrap(joined);
 					}
 
 					/**

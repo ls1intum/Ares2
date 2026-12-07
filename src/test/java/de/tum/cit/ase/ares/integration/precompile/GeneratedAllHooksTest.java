@@ -1932,6 +1932,57 @@ class GeneratedAllHooksTest {
 		}
 
 		/**
+		 * Ten umlauts and Chinese characters pass the limit of 10, although they need
+		 * 23 bytes, and one more character is refused, reporting 11.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void theLimitCountsCharactersNotBytes() throws Exception {
+			EngineExecutionResults atLimit = run(silent, "MultiByteAtLimitFixture", Locale.ENGLISH).results();
+
+			assertThat(atLimit.testEvents().succeeded().count()).isEqualTo(1);
+			assertThat(atLimit.allEvents().failed().count()).isZero();
+			assertThat(failureMessages(run(silent, "MultiByteOneOverFixture", Locale.ENGLISH).results()))
+					.containsExactly(limitMessage(11));
+		}
+
+		/**
+		 * A character of four bytes split over two writes counts two, as in a Java
+		 * string, once its last byte arrives, so the write completing it past the limit
+		 * is the one refused.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void aSplitFourByteCharacterCountsTwoWhenComplete() throws Exception {
+			EngineExecutionResults split = run(silent, "SplitFourByteFixture", Locale.ENGLISH).results();
+
+			assertThat(split.testEvents().succeeded().count()).isEqualTo(1);
+			assertThat(split.allEvents().failed().count()).isZero();
+			assertThat(failureMessages(run(silent, "CompletingWriteRefusedFixture", Locale.ENGLISH).results()))
+					.containsExactly(limitMessage(11));
+		}
+
+		/**
+		 * Each byte of an invalid run counts one: six letters, an umlaut and an invalid
+		 * run of three bytes fit the limit of 10, so the test fails only on the invalid
+		 * output, and eleven invalid bytes are refused at the limit.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void invalidBytesCountOneCharacterEach() throws Exception {
+			String invalidPrefix = bundle(Locale.ENGLISH).getString("output_tester.output_is_invalid_utf8")
+					.split("%s")[0];
+
+			assertThat(failureMessages(run(silent, "InvalidRunWithinLimitFixture", Locale.ENGLISH).results()))
+					.singleElement().asString().startsWith(invalidPrefix);
+			assertThat(failureMessages(run(silent, "InvalidBytesOverLimitFixture", Locale.ENGLISH).results()))
+					.containsExactly(limitMessage(11));
+		}
+
+		/**
 		 * A test closing {@code System.out} sees its later writes fail, while the real
 		 * console stays open.
 		 *
@@ -2195,6 +2246,16 @@ class GeneratedAllHooksTest {
 		}
 
 		/**
+		 * The English limit message for a count.
+		 *
+		 * @param count the count it reports.
+		 * @return the message
+		 */
+		private static String limitMessage(long count) {
+			return String.format(bundle(Locale.ENGLISH).getString("output_tester.output_maxExceeded"), count);
+		}
+
+		/**
 		 * The failure messages of every failed test and container of a run.
 		 *
 		 * @param results the run's results.
@@ -2324,6 +2385,21 @@ class GeneratedAllHooksTest {
 							@BeforeAll static void capture() { saved = System.out; System.setOut(new java.io.PrintStream(CAPTURE, true)); }
 							@AfterAll static void release() { System.setOut(saved); }""",
 					"@Test void writes() { System.out.println(\"hi\"); Assertions.assertEquals(0, CAPTURE.size()); }");
+			String tenCharacters = "System.out.print(\"\u00e4\u00f6\u00fc\u00c4\u00d6\u00dc\u65e5\u672c\u8a9e\u00df\");";
+			fixture(folder, "MultiByteAtLimitFixture", "", "@Test void writes() { " + tenCharacters + " }");
+			fixture(folder, "MultiByteOneOverFixture", "",
+					"@Test void writes() { " + tenCharacters + " System.out.print(\"x\"); }");
+			String smile = "byte[] smile = { (byte) 0xF0, (byte) 0x9F, (byte) 0x98, (byte) 0x80 };";
+			fixture(folder, "SplitFourByteFixture", "", "@Test void writes() { System.out.print(\"abcdefgh\"); " + smile
+					+ " System.out.write(smile, 0, 2); System.out.write(smile, 2, 2); }");
+			fixture(folder, "CompletingWriteRefusedFixture", "",
+					"@Test void writes() { System.out.print(\"abcdefghi\"); " + smile
+							+ " System.out.write(smile, 0, 3); System.out.write(smile, 3, 1); }");
+			fixture(folder, "InvalidRunWithinLimitFixture", "",
+					"@Test void writes() { System.out.print(\"abcdef\"); System.out.write(new byte[] { (byte) 0xC3, (byte) 0xA4,"
+							+ " (byte) 0xED, (byte) 0xA0, (byte) 0x80 }, 0, 5); }");
+			fixture(folder, "InvalidBytesOverLimitFixture", "", "@Test void writes() { byte[] invalid = new byte[11];"
+					+ " java.util.Arrays.fill(invalid, (byte) 0xFF); System.out.write(invalid, 0, 11); }");
 			return root;
 		}
 
