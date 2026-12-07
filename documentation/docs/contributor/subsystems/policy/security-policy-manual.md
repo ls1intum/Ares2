@@ -491,7 +491,7 @@ theFollowingTestBehaviorIsConfigured:
 
 - `theDeadlineIs` (text, **required**): the deadline, in the `@Deadline` format, ending in a time zone such as `Europe/Berlin` or `UTC`. Hidden tests run once it has passed.
 - `theDeadlineIsExtendedBy` (duration, optional): added to the deadline.
-- `theHiddenTestsAreRunBefore` (text, optional): a date in the same format, before which hidden tests run, as `@ActivateHiddenBefore` does.
+- `theHiddenTestsAreRunBefore` (text, optional): a date in the same format, before which hidden tests run, as `@ActivateHiddenBefore` does. It must come before `theDeadlineIs` itself, without the extension. Ares refuses the policy when it is equal to or later than that date, since hidden tests then run at nearly every moment.
 - `testsNotListedHereAreHidden` (boolean, **required**): whether a test no entry names is hidden (`true`) or left to its annotations (`false`).
 - `theFollowingTestsAreHidden` (list of text, optional): the hidden tests. A fully qualified class name (`org.example.PenguinTest`) covers every test in that class and in its nested classes. A class name followed by `#` and a method name (`org.example.PenguinTest#name`) covers every method of that name the class declares or inherits, but not one of a nested class. Write a nested class with dots (`org.example.PenguinTest.Inner`).
 - `theFollowingTestsArePublic` (list of text, optional): the public tests, written the same way.
