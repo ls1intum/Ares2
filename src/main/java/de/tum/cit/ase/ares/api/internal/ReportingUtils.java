@@ -40,12 +40,11 @@ public final class ReportingUtils {
 	}
 
 	/**
-	 * Turns a failure into what the report shows. A hidden test shows only that it
-	 * failed, as a fixed Ares message without cause or stack, also for an abort and
-	 * for an Ares fault, which is logged as a fixed line only. Otherwise an
-	 * internal fault shows a fixed prefixed {@link SecurityException} asking to
-	 * contact the instructor. Any other failure is cleaned, or replaced by the
-	 * instructor text under privileged-only reporting.
+	 * Turns a failure into what the report shows. A hidden test shows only a fixed
+	 * failure without cause or stack, aborts and Ares faults included. Otherwise an
+	 * Ares fault shows a fixed text asking to contact the instructor, and any other
+	 * failure is cleaned, or replaced by the instructor text under privileged-only
+	 * reporting.
 	 *
 	 * @param t       the failure the test threw
 	 * @param context the context of the test
