@@ -303,6 +303,25 @@ class TimeoutUtilsTest {
 				.isEqualTo(Long.MAX_VALUE);
 	}
 
+	/**
+	 * An annotation timeout too negative for a nanosecond count, or even for a
+	 * duration, still times out at once, as any negative timeout does, instead of
+	 * turning into no limit.
+	 *
+	 * @param methodName the fixture naming the negative timeout.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "hugeNegativeSecondTimeout", "hugeNegativeDayTimeout" })
+	void aHugeNegativeAnnotationTimeoutStillTimesOutAtOnce(String methodName) throws Throwable {
+		TestContext context = contextFor(methodName);
+
+		assertThat(TimeoutUtils.timeoutNanos(TimeoutUtils.findTimeout(context).orElseThrow()))
+				.isEqualTo(Long.MIN_VALUE);
+		assertThrows(SecurityException.class,
+				() -> TimeoutUtils.performTimeoutExecution(TimeoutUtilsTest::spinUntilInterrupted, context,
+						Duration.ofSeconds(5), exitCode -> fail("must not terminate the fork"))); //$NON-NLS-1$
+	}
+
 	@Test
 	void jupiterKeepsItsFiftyMillisecondDefault() throws Exception {
 		java.lang.reflect.Field field = TimeoutUtils.class.getDeclaredField("DEFAULT_TERMINATION_GRACE_PERIOD"); //$NON-NLS-1$
@@ -535,6 +554,13 @@ class TimeoutUtilsTest {
 		return null;
 	}
 
+	/**
+	 * A context for a fixture method declared in this test class.
+	 *
+	 * @param methodName the fixture's name.
+	 * @return the context.
+	 * @throws NoSuchMethodException if the fixture does not exist.
+	 */
 	private static TestContext contextFor(String methodName) throws NoSuchMethodException {
 		return contextIn(TimeoutUtilsTest.class, methodName);
 	}
@@ -565,14 +591,12 @@ class TimeoutUtilsTest {
 		@SuppressWarnings("PMD.UnusedPrivateMethod")
 		@Policy("src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyStrictTimeoutsOnly.yaml")
 		private static void test() {
-			// Read reflectively through the mocked context.
 		}
 
 		/** Runs under a policy that sets no timeout. */
 		@SuppressWarnings("PMD.UnusedPrivateMethod")
 		@Policy("src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyWithoutTestBehavior.yaml")
 		private static void policyWithoutTimeout() {
-			// Read reflectively through the mocked context.
 		}
 	}
 
@@ -586,7 +610,6 @@ class TimeoutUtilsTest {
 		@SuppressWarnings("PMD.UnusedPrivateMethod")
 		@StrictTimeout(value = 300, unit = TimeUnit.MILLISECONDS)
 		private static void test() {
-			// Read reflectively through the mocked context.
 		}
 	}
 
@@ -633,14 +656,24 @@ class TimeoutUtilsTest {
 	@SuppressWarnings("PMD.UnusedPrivateMethod")
 	@StrictTimeout(value = Long.MAX_VALUE, unit = TimeUnit.MILLISECONDS)
 	private static void hugeMillisecondTimeout() {
-		// Provides a timeout no nanosecond count holds.
 	}
 
 	/** Has a timeout in days too large even for a duration. */
 	@SuppressWarnings("PMD.UnusedPrivateMethod")
 	@StrictTimeout(value = Long.MAX_VALUE, unit = TimeUnit.DAYS)
 	private static void hugeDayTimeout() {
-		// Provides a timeout no duration holds.
+	}
+
+	/** Has a negative timeout in seconds too large for a nanosecond count. */
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@StrictTimeout(value = -10_000_000_000L, unit = TimeUnit.SECONDS)
+	private static void hugeNegativeSecondTimeout() {
+	}
+
+	/** Has a negative timeout in days too large even for a duration. */
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@StrictTimeout(value = Long.MIN_VALUE, unit = TimeUnit.DAYS)
+	private static void hugeNegativeDayTimeout() {
 	}
 
 	@SuppressWarnings("PMD.UnusedPrivateMethod")

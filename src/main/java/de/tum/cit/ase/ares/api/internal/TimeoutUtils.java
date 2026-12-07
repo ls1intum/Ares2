@@ -51,7 +51,8 @@ public final class TimeoutUtils {
 
 	/**
 	 * The annotation's timeout as a duration. One too long for a duration becomes
-	 * the longest duration, which the wait treats as no limit.
+	 * the longest duration, which the wait treats as no limit, and one too negative
+	 * the most negative, which times out at once as any negative timeout does.
 	 *
 	 * @param strictTimeout the annotation.
 	 * @return its timeout.
@@ -60,7 +61,8 @@ public final class TimeoutUtils {
 		try {
 			return Duration.of(strictTimeout.value(), strictTimeout.unit().toChronoUnit());
 		} catch (@SuppressWarnings("unused") ArithmeticException tooLong) {
-			return Duration.ofSeconds(Long.MAX_VALUE, 999_999_999);
+			return strictTimeout.value() < 0 ? Duration.ofSeconds(Long.MIN_VALUE)
+					: Duration.ofSeconds(Long.MAX_VALUE, 999_999_999);
 		}
 	}
 
@@ -183,8 +185,8 @@ public final class TimeoutUtils {
 	 * The timeout as a nanosecond count, the precision the wait uses, converted
 	 * before the worker starts so an overflow never surfaces while student code
 	 * runs. One too long for the count becomes the largest count, about 292 years,
-	 * so a huge {@link StrictTimeout} means no limit. The policy refuses such a
-	 * timeout when it is read.
+	 * so a huge {@link StrictTimeout} means no limit; one too negative becomes the
+	 * smallest, so it still times out at once. The policy refuses both when read.
 	 *
 	 * @param timeout the timeout to convert.
 	 * @return the timeout in nanoseconds.
@@ -193,7 +195,7 @@ public final class TimeoutUtils {
 		try {
 			return timeout.toNanos();
 		} catch (@SuppressWarnings("unused") ArithmeticException tooLong) {
-			return Long.MAX_VALUE;
+			return timeout.isNegative() ? Long.MIN_VALUE : Long.MAX_VALUE;
 		}
 	}
 
