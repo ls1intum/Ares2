@@ -103,7 +103,7 @@ public final class JupiterTestGuard
 			}
 		}
 		if (shared) {
-			Optional<RuntimeException> heldBack = sharedPhaseHeldBack(extensionContext);
+			Optional<RuntimeException> heldBack = sharedPhaseDecision(extensionContext);
 			if (heldBack.isPresent()) {
 				throw heldBack.get();
 			}
@@ -190,8 +190,8 @@ public final class JupiterTestGuard
 	}
 
 	/**
-	 * Runs a {@code @BeforeAll} or {@code @AfterAll} method, or skips it while no
-	 * test of the class may run. Each test then fails on its own with its
+	 * Runs a {@code @BeforeAll} or {@code @AfterAll} method, or skips it when the
+	 * class's shared phases are held back. Each test then fails on its own with its
 	 * scheduling message, as a hidden test held back does.
 	 *
 	 * @param invocation the shared phase.
@@ -199,11 +199,43 @@ public final class JupiterTestGuard
 	 * @throws Throwable the phase's failure, redacted when hidden.
 	 */
 	private static void proceedWithSharedPhase(Invocation<Void> invocation, ExtensionContext context) throws Throwable {
-		if (sharedPhaseHeldBack(context).isPresent()) {
+		if (sharedPhaseDecision(context).isPresent()) {
 			invocation.skip();
 			return;
 		}
 		proceedWithLifecycleCapture(invocation, context, true);
+	}
+
+	/**
+	 * Whether a class's shared phases are held back, decided once, at its first
+	 * shared phase, and kept for the class, so its teardown runs exactly when its
+	 * setup ran, even if the schedule changes in between.
+	 *
+	 * @param context the class's context.
+	 * @return the refusal holding the phases back; empty when they run.
+	 */
+	private static Optional<RuntimeException> sharedPhaseDecision(ExtensionContext context) {
+		SharedDecision decision = context.getStore(CAPTURE_NAMESPACE).computeIfAbsent(
+				new SharedDecisionKey(context.getTestClass().orElse(null)),
+				key -> new SharedDecision(sharedPhaseHeldBack(context).orElse(null)), SharedDecision.class);
+		return Optional.ofNullable(decision.heldBack());
+	}
+
+	/**
+	 * The store key of a class's shared-phase decision. It names the class, since a
+	 * nested class's store also sees the entries of the classes around it.
+	 *
+	 * @param testClass the class whose shared phases are decided.
+	 */
+	private record SharedDecisionKey(Class<?> testClass) {
+	}
+
+	/**
+	 * A class's shared-phase decision.
+	 *
+	 * @param heldBack the refusal holding the phases back, or null when they run.
+	 */
+	private record SharedDecision(RuntimeException heldBack) {
 	}
 
 	/**

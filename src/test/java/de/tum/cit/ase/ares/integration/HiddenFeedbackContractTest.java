@@ -10,9 +10,17 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.function.Supplier;
 
@@ -32,6 +40,7 @@ import de.tum.cit.ase.ares.api.context.TestType;
 import de.tum.cit.ase.ares.api.internal.ReportingUtils;
 import de.tum.cit.ase.ares.api.internal.TestGuardUtils;
 import de.tum.cit.ase.ares.api.localization.Messages;
+import de.tum.cit.ase.ares.integration.testuser.ClosingWindowHiddenUser;
 import de.tum.cit.ase.ares.integration.testuser.FutureHiddenClassSetupUsers;
 import de.tum.cit.ase.ares.integration.testuser.FutureHiddenConstructorUser;
 import de.tum.cit.ase.ares.integration.testuser.FutureHiddenSetupUser;
@@ -55,6 +64,33 @@ import de.tum.cit.ase.ares.testutilities.UserTestResults;
  */
 @UserBased(HiddenFeedbackUser.class)
 class HiddenFeedbackContractTest {
+
+	/**
+	 * The policy of {@link ClosingWindowHiddenUser}, whose early-run date the test
+	 * fills in.
+	 */
+	private static final String CLOSING_WINDOW_POLICY = """
+			thisPolicyFileCompliesToThePolicyVersion: 2
+			regardingTheSupervisedCode:
+			  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
+			  theSupervisedCodeUsesTheFollowingPackage: "de.tum.cit.ase.ares"
+			  theMainClassInsideThisPackageIs: "Main"
+			  theFollowingClassesAreTestClasses:
+			    - "de.tum.cit.ase.ares.integration.testuser.ClosingWindowHiddenUser"
+			    - "de.tum.cit.ase.ares.integration.HiddenFeedbackContractTest"
+			  theFollowingResourceAccessesArePermitted:
+			    regardingFileSystemInteractions: []
+			    regardingNetworkConnections: []
+			    regardingCommandExecutions: []
+			    regardingThreadCreations: []
+			    regardingPackageImports: []
+			    regardingTimeouts: []
+			  theFollowingTestBehaviorIsConfigured:
+			    regardingTheVisibilityAndScheduleOfTheTestCases:
+			      theDeadlineIs: "2200-01-01 00:00 UTC"
+			      testsNotListedHereAreHidden: false
+			      theHiddenTestsAreRunBefore: "%s UTC"
+			""";
 
 	/** Results of the supervised fixture class. */
 	@UserTestResults
@@ -376,6 +412,27 @@ class HiddenFeedbackContractTest {
 		assertThat(events.failed().count()).isEqualTo(1);
 		assertSchedulingFailure(events);
 		assertThat(FutureHiddenClassSetupUsers.PHASES).isEmpty();
+	}
+
+	/**
+	 * A hidden class whose early-run window closes while its test runs still runs
+	 * its shared teardown, because its shared setup ran inside the window.
+	 *
+	 * @throws IOException if the policy cannot be written.
+	 */
+	@Test
+	void aWindowClosingDuringTheClassStillRunsItsTeardown() throws IOException {
+		ClosingWindowHiddenUser.PHASES.clear();
+		ZonedDateTime closes = ZonedDateTime.now(ZoneOffset.UTC).plusSeconds(8).truncatedTo(ChronoUnit.SECONDS);
+		ClosingWindowHiddenUser.closesAt = closes.toInstant();
+		Path policy = Path.of(ClosingWindowHiddenUser.POLICY);
+		Files.createDirectories(policy.getParent());
+		Files.writeString(policy, CLOSING_WINDOW_POLICY
+				.formatted(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(closes)));
+		Events events = EngineTestKit.engine("junit-jupiter").selectors(selectClass(ClosingWindowHiddenUser.class))
+				.execute().testEvents();
+		assertThat(events.succeeded().count()).isEqualTo(1);
+		assertThat(ClosingWindowHiddenUser.PHASES).containsExactly("beforeAll", "body", "afterAll");
 	}
 
 	/** Inside the early-run window a hidden class's shared phases all run. */
