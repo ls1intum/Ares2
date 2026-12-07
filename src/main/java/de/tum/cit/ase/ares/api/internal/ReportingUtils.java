@@ -83,8 +83,8 @@ public final class ReportingUtils {
 	 * text, also for an internal Ares fault, which is always logged. Otherwise an
 	 * internal fault shows a fixed text asking to contact the instructor. Both are
 	 * a new prefixed {@link SecurityException} without the original. Any other
-	 * failure is cleaned, or replaced by the instructor text under privileged-only
-	 * reporting.
+	 * failure is cleaned, or reported as {@link #privilegedOnlyReport} says under
+	 * privileged-only reporting.
 	 *
 	 * @param t       the failure the test threw
 	 * @param context the context of the test
@@ -103,12 +103,32 @@ public final class ReportingUtils {
 		}
 		Inspection inspection = inspect(t);
 		Optional<String> nonprivilegedFailureMessage = ConfigurationUtils.getNonprivilegedFailureMessage(context);
-		if (inspection.violation() == null && nonprivilegedFailureMessage.isPresent()
-				&& !(t instanceof PrivilegedException)) {
-			return nonprivilegedFailure(nonprivilegedFailureMessage.get());
+		if (nonprivilegedFailureMessage.isPresent()) {
+			return privilegedOnlyReport(t, inspection, context, nonprivilegedFailureMessage.get());
 		}
 		return inspectedReport(t, inspection, ConfigurationUtils.getSecurityViolationFeedbackLevel(context),
 				ConfigurationUtils.findPolicyFileName(context));
+	}
+
+	/**
+	 * The report under privileged-only reporting. A blocked action found anywhere
+	 * in the failure shows only its kind, as at {@code MEDIUM}, or the {@code LOW}
+	 * text at {@code LOW}, and never the text of the failures around it. Without
+	 * one, a privileged failure is reported as usual and any other failure as the
+	 * instructor's text.
+	 */
+	private static Throwable privilegedOnlyReport(Throwable t, Inspection inspection, TestContext context,
+			String nonprivilegedFailureMessage) {
+		SecurityViolationFeedbackLevel level = ConfigurationUtils.getSecurityViolationFeedbackLevel(context);
+		Optional<String> policyFile = ConfigurationUtils.findPolicyFileName(context);
+		if (inspection.violation() != null) {
+			return renderedViolation(t, inspection,
+					hidesTheTarget(level) ? level : SecurityViolationFeedbackLevel.MEDIUM, policyFile);
+		}
+		if (t instanceof PrivilegedException) {
+			return inspectedReport(t, inspection, level, policyFile);
+		}
+		return nonprivilegedFailure(nonprivilegedFailureMessage);
 	}
 
 	/**
@@ -141,10 +161,10 @@ public final class ReportingUtils {
 	 * Reports a failure of a test's constructor or lifecycle method like one of the
 	 * test: a hidden test's failure as the uniform hidden text, a blocked action at
 	 * the policy's feedback level, and, when the policy reports only privileged
-	 * failures, any other failure as the policy's message. A privileged failure is
-	 * reported as in a test, and an aborted test keeps its own report. When the
-	 * policy file cannot be read, the test fails on that, with the setup failure
-	 * attached.
+	 * failures, as {@link #privilegedOnlyReport} says. A privileged failure is
+	 * reported as in a test, and an aborted test without a blocked action keeps its
+	 * own report. When the policy file cannot be read, the test fails on that, with
+	 * the setup failure attached.
 	 *
 	 * @param t       the failure.
 	 * @param context the test context.
@@ -159,17 +179,17 @@ public final class ReportingUtils {
 		} catch (RuntimeException unreadablePolicy) {
 			return unreadablePolicyReport(unreadablePolicy, t);
 		}
+		Inspection inspection = inspect(t);
+		Optional<String> nonprivilegedFailureMessage = ConfigurationUtils.getNonprivilegedFailureMessage(context);
+		if (nonprivilegedFailureMessage.isPresent()
+				&& (inspection.violation() != null || !(t instanceof IncompleteExecutionException))) {
+			return privilegedOnlyReport(t, inspection, context, nonprivilegedFailureMessage.get());
+		}
 		if (t instanceof PrivilegedException) {
-			return inspectedReport(t, inspect(t), ConfigurationUtils.getSecurityViolationFeedbackLevel(context),
+			return inspectedReport(t, inspection, ConfigurationUtils.getSecurityViolationFeedbackLevel(context),
 					ConfigurationUtils.findPolicyFileName(context));
 		}
-		Optional<String> nonprivilegedFailureMessage = ConfigurationUtils.getNonprivilegedFailureMessage(context);
-		if (nonprivilegedFailureMessage.isEmpty() || t instanceof IncompleteExecutionException) {
-			return processBlockedAction(t, context);
-		}
-		Inspection inspection = inspect(t);
-		return inspection.violation() == null ? nonprivilegedFailure(nonprivilegedFailureMessage.get())
-				: blockedActionReport(t, inspection, context);
+		return blockedActionReport(t, inspection, context);
 	}
 
 	/**

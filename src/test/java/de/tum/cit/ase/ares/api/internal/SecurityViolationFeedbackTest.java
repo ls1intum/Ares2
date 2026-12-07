@@ -58,6 +58,9 @@ class SecurityViolationFeedbackTest {
 	/** What a failure that could not be read completely is reported as. */
 	private static final String UNINSPECTABLE_TEXT = "Ares could not read this failure completely, so its details are not shown.";
 
+	/** The MEDIUM text for a blocked file read, in English. */
+	private static final String MEDIUM_TEXT = "Ares Security Error (Reason: Student-Code; Stage: Execution): Supervised code tried to illegally read a File, but was blocked by Ares.";
+
 	/** The full message an Ares check gives a blocked file read. */
 	private static final String HIGH = "Ares Security Error (Reason: Student-Code; Stage: Execution): Main.run tried to illegally read File /etc/passwd via FileInputStream.<init> but was blocked by Ares.";
 
@@ -653,22 +656,27 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
-	 * At HIGH with only privileged failures reported, a blocked action suppressed
-	 * on a student exception whose own getCause never returns is reported by
-	 * itself, and that getCause is never called.
+	 * At HIGH, a blocked action suppressed on a student exception whose own
+	 * getCause never returns is reported by itself, or only by its kind with only
+	 * privileged failures reported, and that getCause is never called.
 	 *
+	 * @param policy the method carrying the policy.
 	 * @throws ReflectiveOperationException if the violation cannot be created
 	 */
-	@Test
-	void aViolationOnAWrapperWithItsOwnGetCauseIsReportedByItselfAtHigh() throws ReflectiveOperationException {
+	@ParameterizedTest
+	@ValueSource(strings = { "noPolicy", "privilegedHighPolicy" })
+	void aViolationOnAWrapperWithItsOwnGetCauseIsReportedByItselfAtHigh(String policy)
+			throws ReflectiveOperationException {
 		Locale.setDefault(Locale.ENGLISH);
 		HangingCauseException wrapper = new HangingCauseException();
 		wrapper.addSuppressed(realViolation());
+		boolean privilegedOnly = "privilegedHighPolicy".equals(policy);
 		try {
 			Throwable reported = assertTimeoutPreemptively(Duration.ofSeconds(10),
-					() -> ReportingUtils.processThrowable(wrapper, contextFor("privilegedHighPolicy")));
-			assertThat(reported).isExactlyInstanceOf(SecurityException.class).hasMessage(HIGH);
-			assertThat(reported.getStackTrace()).isNotEmpty();
+					() -> ReportingUtils.processThrowable(wrapper, contextFor(policy)));
+			assertThat(reported).isExactlyInstanceOf(SecurityException.class)
+					.hasMessage(privilegedOnly ? MEDIUM_TEXT : HIGH);
+			assertThat(reported.getStackTrace().length == 0).isEqualTo(privilegedOnly);
 			assertThat(HangingCauseException.asked).isFalse();
 		} finally {
 			HangingCauseException.asked = false;
@@ -676,10 +684,12 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
-	 * At HIGH, a blocked action found before every failure was read is reported by
-	 * itself, whether the unread failure sits beside it or inside it, while a
-	 * failure carrying nothing else keeps its own report, also when it carries the
-	 * same blocked action twice, as its cause and as a suppressed failure.
+	 * At HIGH without privileged-only reporting, a blocked action found before
+	 * every failure was read is reported by itself, whether the unread failure sits
+	 * beside it or inside it, while a failure carrying nothing else keeps its own
+	 * report, also when it carries the same blocked action twice, as its cause and
+	 * as a suppressed failure. With privileged-only reporting, each of them shows
+	 * only the kind of the blocked action.
 	 *
 	 * @param inside whether the unread failure is carried by the blocked action.
 	 * @throws ReflectiveOperationException if the violation cannot be created
@@ -693,17 +703,70 @@ class SecurityViolationFeedbackTest {
 		RuntimeException wrapper = new RuntimeException("outer");
 		wrapper.addSuppressed(violation);
 		(inside ? violation : wrapper).addSuppressed(new IllegalStateException("unread"));
-		assertThat(ReportingUtils.processThrowable(wrapper, contextFor("privilegedHighPolicy")))
-				.isExactlyInstanceOf(SecurityException.class).hasMessage(HIGH);
 		RuntimeException alone = new RuntimeException("outer");
 		alone.addSuppressed(realViolation());
-		assertThat(ReportingUtils.processThrowable(alone, contextFor("privilegedHighPolicy")))
-				.hasMessageContaining("outer");
 		SecurityException twice = realViolation();
 		RuntimeException carrier = new RuntimeException("outer", twice);
 		carrier.addSuppressed(twice);
-		assertThat(ReportingUtils.processThrowable(carrier, contextFor("privilegedHighPolicy")))
-				.hasMessageContaining("outer");
+		assertThat(ReportingUtils.processThrowable(wrapper, contextFor("noPolicy")))
+				.isExactlyInstanceOf(SecurityException.class).hasMessage(HIGH);
+		assertThat(ReportingUtils.processThrowable(alone, contextFor("noPolicy"))).hasMessageContaining("outer");
+		assertThat(ReportingUtils.processThrowable(carrier, contextFor("noPolicy"))).hasMessageContaining("outer");
+		for (Throwable failure : List.of(wrapper, alone, carrier)) {
+			assertThat(ReportingUtils.processThrowable(failure, contextFor("privilegedHighPolicy")))
+					.isExactlyInstanceOf(SecurityException.class).hasMessage(MEDIUM_TEXT);
+		}
+	}
+
+	/**
+	 * With privileged-only reporting, a blocked action anywhere in a failure shows
+	 * only its kind at HIGH and DEBUG, and the LOW text at LOW: never the text of
+	 * the failure around it, its expected value, the class name of Ares's exception
+	 * or a stack, and nothing attached.
+	 *
+	 * @param carrier how the blocked action is carried.
+	 * @throws ReflectiveOperationException if the violation cannot be created
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "multiple", "cause", "suppressed", "privileged", "itself" })
+	void underPrivilegedOnlyAViolationShowsNoTextAroundIt(String carrier) throws ReflectiveOperationException {
+		Locale.setDefault(Locale.ENGLISH);
+		SecurityException violation = realViolation();
+		Throwable failure = switch (carrier) {
+		case "multiple" -> new MultipleFailuresError("heading",
+				List.of(new AssertionFailedError("expected: <42> but was: <0>", 42, 0), violation));
+		case "cause" -> new IllegalStateException("TEST_INPUT=secret-arg", violation);
+		case "suppressed" -> {
+			IllegalStateException outer = new IllegalStateException("TEST_INPUT=secret-arg");
+			outer.addSuppressed(violation);
+			yield outer;
+		}
+		case "privileged" -> new PrivilegedException(new IllegalStateException("TEST_INPUT=secret-arg", violation));
+		default -> violation;
+		};
+		for (String policy : List.of("privilegedHighPolicy", "privilegedDebugPolicy", "privilegedOnlyPolicy")) {
+			Throwable reported = ReportingUtils.processThrowable(failure, contextFor(policy));
+			assertThat(reported).as(policy).isExactlyInstanceOf(SecurityException.class)
+					.hasMessage("privilegedOnlyPolicy".equals(policy) ? LOW_TEXT : MEDIUM_TEXT).hasNoCause()
+					.hasNoSuppressedExceptions();
+			assertThat(reported.getStackTrace()).as(policy).isEmpty();
+		}
+	}
+
+	/**
+	 * With privileged-only reporting, a failing setup that carries a blocked action
+	 * shows only its kind, like a failing test.
+	 *
+	 * @throws ReflectiveOperationException if the violation cannot be created
+	 */
+	@Test
+	void underPrivilegedOnlyAViolationInASetupFailureShowsOnlyItsKind() throws ReflectiveOperationException {
+		Locale.setDefault(Locale.ENGLISH);
+		Throwable reported = ReportingUtils.processLifecycleFailure(
+				new IllegalStateException("TEST_INPUT=secret-arg", realViolation()),
+				contextFor("privilegedHighPolicy"));
+		assertThat(reported).isExactlyInstanceOf(SecurityException.class).hasMessage(MEDIUM_TEXT).hasNoCause()
+				.hasNoSuppressedExceptions();
 	}
 
 	/**
@@ -1141,8 +1204,9 @@ class SecurityViolationFeedbackTest {
 
 	/**
 	 * A failure whose own getMessage runs until interrupted, carrying a suppressed
-	 * blocked action, cannot stop the report at HIGH: after the bound, the blocked
-	 * action is reported by itself, also with only privileged failures reported.
+	 * blocked action, cannot stop the report at HIGH: the blocked action is
+	 * reported by itself, or only by its kind with only privileged failures
+	 * reported.
 	 *
 	 * @param policy the method carrying the policy.
 	 * @throws ReflectiveOperationException if the violation cannot be created
@@ -1157,9 +1221,10 @@ class SecurityViolationFeedbackTest {
 		try {
 			Throwable reported = assertTimeoutPreemptively(Duration.ofSeconds(10),
 					() -> ReportingUtils.processThrowable(wrapper, contextFor(policy)));
-			assertThat(reported).isExactlyInstanceOf(SecurityException.class).hasMessage(HIGH)
-					.hasNoSuppressedExceptions();
-			assertThat(reported.getStackTrace()).isNotEmpty();
+			boolean privilegedOnly = "privilegedHighPolicy".equals(policy);
+			assertThat(reported).isExactlyInstanceOf(SecurityException.class)
+					.hasMessage(privilegedOnly ? MEDIUM_TEXT : HIGH).hasNoSuppressedExceptions();
+			assertThat(reported.getStackTrace().length == 0).isEqualTo(privilegedOnly);
 		} finally {
 			wrapper.looping = false;
 		}
@@ -1782,6 +1847,16 @@ class SecurityViolationFeedbackTest {
 	@SuppressWarnings("PMD.UnusedPrivateMethod")
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyPrivilegedExceptionUser.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/testuser/subject")
 	private static void privilegedHighPolicy() {
+		// A policy only, no test behaviour of its own.
+	}
+
+	/**
+	 * Carries a privileged-only policy at DEBUG; used only through the mocked
+	 * context.
+	 */
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyFeedbackLevelPrivilegedDebug.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/testuser/subject")
+	private static void privilegedDebugPolicy() {
 		// A policy only, no test behaviour of its own.
 	}
 
