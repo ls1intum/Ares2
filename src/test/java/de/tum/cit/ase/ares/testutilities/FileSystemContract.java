@@ -93,6 +93,7 @@ public abstract class FileSystemContract {
 		AOPMode.ASPECTJ.reset();
 		set("aopMode", fileSystemMode().name());
 		set("restrictedPackage", "example.student");
+		set("pathsProtectedFromWriting", new String[0]);
 		set("allowedListedClasses", new String[0]);
 	}
 

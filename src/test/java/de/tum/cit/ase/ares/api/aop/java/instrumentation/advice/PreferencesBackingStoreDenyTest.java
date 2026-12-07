@@ -90,6 +90,8 @@ class PreferencesBackingStoreDenyTest {
 		resetSettings();
 		JavaAOPTestCase.setJavaAdviceSettingValue("aopMode", "INSTRUMENTATION", "ARCH", "INSTRUMENTATION");
 		JavaAOPTestCase.setJavaAdviceSettingValue("restrictedPackage", "example.student", "ARCH", "INSTRUMENTATION");
+		JavaAOPTestCase.setJavaAdviceSettingValue("pathsProtectedFromWriting", new String[0], "ARCH",
+				"INSTRUMENTATION");
 		JavaAOPTestCase.setJavaAdviceSettingValue("allowedListedClasses", new String[0], "ARCH", "INSTRUMENTATION");
 	}
 

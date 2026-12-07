@@ -15,6 +15,8 @@ import java.security.cert.Certificate;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -301,15 +303,57 @@ class JupiterSecurityExtensionPolicyScanTest {
 	}
 
 	/**
-	 * A test class from a file such as a JAR has no output folder to scan.
+	 * A test class from a JAR file is placed at that file, so the JAR is scanned
+	 * like a folder.
 	 *
 	 * @throws Exception if the class cannot be defined
 	 */
 	@Test
-	void aTestClassFromAFileHasNoFolder() throws Exception {
+	void aTestClassFromAJarIsPlacedAtTheJar() throws Exception {
 		Path jar = Files.write(output.resolve("tests.jar"), new byte[0]);
 
-		assertThat(JupiterSecurityExtension.testOutputFolderOf(classAt(jar.toUri().toURL()))).isEmpty();
+		assertThat(JupiterSecurityExtension.testOutputFolderOf(classAt(jar.toUri().toURL())))
+				.contains(jar.toRealPath());
+	}
+
+	/**
+	 * The policies named by the test classes of a JAR file are listed, so a policy
+	 * of a test packed in a JAR is protected before any other policy runs.
+	 *
+	 * @throws IOException if the JAR cannot be written
+	 */
+	@Test
+	void thePoliciesOfAJarAreListed() throws IOException {
+		Path jar = output.resolve("tests.jar");
+		Path compiled = JupiterSecurityExtension.testOutputFolderOf(getClass()).orElseThrow();
+		try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+			for (Class<?> fixture : new Class<?>[] { ClassLevel.class, MethodLevel.class }) {
+				String entry = fixture.getName().replace('.', '/') + ".class";
+				out.putNextEntry(new JarEntry(entry));
+				out.write(Files.readAllBytes(compiled.resolve(entry)));
+				out.closeEntry();
+			}
+		}
+
+		assertThat(JupiterSecurityExtension.readAndListPolicyFiles(jar, loader()))
+				.containsExactlyInAnyOrder(real(CLASS_POLICY), real(METHOD_POLICY));
+		assertThat(INITIALISED).isFalse();
+	}
+
+	/**
+	 * A policy file missing at the scan is listed where it would be, so the tested
+	 * code cannot create it before the test that names it runs.
+	 *
+	 * @throws IOException if a fixture cannot be copied
+	 */
+	@Test
+	void aMissingPolicyIsListedWhereItWouldBe() throws IOException {
+		Files.deleteIfExists(Path.of(METHOD_POLICY));
+		copy(MethodLevel.class);
+
+		assertThat(JupiterSecurityExtension.readAndListPolicyFiles(output, loader())).contains(
+				Path.of(FIXTURES).toRealPath().resolve(Path.of(METHOD_POLICY).getFileName()).toString(),
+				real(CLASS_POLICY));
 	}
 
 	/**

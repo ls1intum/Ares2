@@ -88,6 +88,8 @@ class JavaInstrumentationAdviceFileSystemToolboxTest extends JceFileSystemContra
 	private static void configureInstrumentationMode() {
 		JavaAOPTestCase.setJavaAdviceSettingValue("aopMode", "INSTRUMENTATION", "ARCH", "INSTRUMENTATION");
 		JavaAOPTestCase.setJavaAdviceSettingValue("restrictedPackage", "example.student", "ARCH", "INSTRUMENTATION");
+		JavaAOPTestCase.setJavaAdviceSettingValue("pathsProtectedFromWriting", new String[0], "ARCH",
+				"INSTRUMENTATION");
 		JavaAOPTestCase.setJavaAdviceSettingValue("allowedListedClasses", new String[0], "ARCH", "INSTRUMENTATION");
 	}
 
@@ -116,6 +118,8 @@ class JavaInstrumentationAdviceFileSystemToolboxTest extends JceFileSystemContra
 			resetSettings();
 			JavaAOPTestCase.setJavaAdviceSettingValue("aopMode", "INSTRUMENTATION", "ARCH", "INSTRUMENTATION");
 			JavaAOPTestCase.setJavaAdviceSettingValue("restrictedPackage", "de.tum.cit.ase", "ARCH", "INSTRUMENTATION");
+			JavaAOPTestCase.setJavaAdviceSettingValue("pathsProtectedFromWriting", new String[0], "ARCH",
+					"INSTRUMENTATION");
 			JavaAOPTestCase.setJavaAdviceSettingValue("allowedListedClasses", new String[0], "ARCH", "INSTRUMENTATION");
 			String allowedPath = tempDir.toString();
 			JavaAOPTestCase.setJavaAdviceSettingValue("pathsAllowedToBeOverwritten", new String[] { allowedPath },

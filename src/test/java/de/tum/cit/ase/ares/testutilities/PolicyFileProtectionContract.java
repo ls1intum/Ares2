@@ -8,6 +8,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.Proxy;
+import java.nio.channels.FileChannel;
 import java.nio.file.CopyOption;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -443,6 +445,75 @@ public abstract class PolicyFileProtectionContract {
 				new File("Policy\u0000.yaml"));
 		assertThatThrownBy(() -> BaselineAdviceProbe.check(mode(), "delete", delete))
 				.isInstanceOf(SecurityException.class).hasMessage(unresolvablePath());
+	}
+
+	/**
+	 * A path of the tested code's own type given to a directory stream is refused
+	 * before any of its code runs, since nested checks are skipped meanwhile.
+	 *
+	 * @throws IOException if the folder cannot be opened
+	 */
+	@Test
+	void aPathOfTheTestedCodesOwnTypeIsRefusedBeforeItRuns() throws IOException {
+		List<String> called = Collections.synchronizedList(new ArrayList<>());
+		Path own = (Path) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] { Path.class },
+				(proxy, method, arguments) -> {
+					called.add(method.getName());
+					return null;
+				});
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(folder)) {
+			SecureDirectoryStream<Path> secure = secure(stream);
+			assertThatThrownBy(() -> BaselineAdviceProbe.check(mode(), "delete", deleteThrough(secure, own)))
+					.isInstanceOf(SecurityException.class);
+		}
+		assertThat(called).isEmpty();
+	}
+
+	/**
+	 * A file channel that trusted code opened on the policy file and handed over
+	 * cannot be truncated, while a channel on another file follows the grants.
+	 *
+	 * @throws IOException if a channel cannot be opened
+	 */
+	@Test
+	void truncatingThePolicyThroughAHandedOverChannelIsRefused() throws IOException {
+		try (FileChannel onPolicy = FileChannel.open(policy, StandardOpenOption.WRITE);
+				FileChannel onNotes = FileChannel.open(folder.resolve("Notes.txt"), StandardOpenOption.CREATE,
+						StandardOpenOption.WRITE)) {
+			assertRefused("overwrite", truncate(onPolicy));
+			assertThatCode(() -> BaselineAdviceProbe.check(mode(), "overwrite", truncate(onNotes)))
+					.doesNotThrowAnyException();
+		}
+		assertThat(policy).hasContent("rules");
+	}
+
+	/**
+	 * A write while the protected files were never set is refused, since Ares
+	 * cannot tell which files to protect; a read still follows the grants.
+	 *
+	 * @throws IOException if the file cannot be written
+	 */
+	@Test
+	void aWriteWithoutTheProtectionInstalledIsRefused() throws IOException {
+		Path notes = Files.writeString(folder.resolve("Notes.txt"), "notes");
+		AdviceSettings.set(mode(), "pathsProtectedFromWriting", null);
+		assertThatThrownBy(() -> BaselineAdviceProbe.check(mode(), "overwrite", write(notes)))
+				.isInstanceOf(SecurityException.class).hasMessage(Messages.localized(
+						"security.advice.file.system.unknown.action", "policy file protection not installed"));
+		Call read = new Call(Files.class, "readAllBytes", "(Ljava/nio/file/Path;)", new Class<?>[] { Path.class },
+				new Object[] { notes }, null);
+		assertThatCode(() -> BaselineAdviceProbe.check(mode(), "read", read)).doesNotThrowAnyException();
+	}
+
+	/**
+	 * A {@code FileChannel.truncate} call.
+	 *
+	 * @param channel the channel
+	 * @return the call
+	 */
+	private static Call truncate(FileChannel channel) {
+		return new Call(FileChannel.class, "truncate", "(J)", new Class<?>[] { long.class }, new Object[] { 0L },
+				channel);
 	}
 
 	/**

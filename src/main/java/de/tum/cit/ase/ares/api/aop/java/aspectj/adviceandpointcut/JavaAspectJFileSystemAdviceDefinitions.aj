@@ -1663,21 +1663,31 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * before the grant check. The refusal text is built only on a refusal: looking
 	 * up messages loads classes, and a class load here can re-enter this check.
 	 *
-	 * @throws SecurityException if the call may write a protected policy file
+	 * @throws SecurityException if the call may write a protected policy file, or
+	 *                           writes while the protected files were never set
 	 */
 	private static void checkPolicyFileProtection(@Nonnull String action, @Nonnull String declaringTypeName,
 			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance,
 			@Nonnull List<Map.Entry<String, Boolean>> actionsToValidate, @Nonnull String systemMethodToCheck,
 			@Nonnull String fullMethodSignature,
 			@Nullable String studentCalledMethod, @Nonnull JoinPoint thisJoinPoint) {
+		List<Object> targets = writeTargets(action, declaringTypeName, methodName, parameters, instance,
+				actionsToValidate);
+		if (targets.isEmpty()) {
+			return;
+		}
 		@Nullable
 		final String[] protectedFiles = getValueFromSettings("pathsProtectedFromWriting");
-		if (protectedFiles == null || protectedFiles.length == 0) {
+		if (protectedFiles == null) {
+			throw new SecurityException(
+					localize("security.advice.file.system.unknown.action", "policy file protection not installed"));
+		}
+		if (protectedFiles.length == 0) {
 			return;
 		}
 		boolean moves = isMove(declaringTypeName, methodName);
-		for (Object candidate : writeTargets(action, declaringTypeName, methodName, parameters, instance,
-				actionsToValidate)) {
+		for (Object candidate : targets) {
+			requireTrustedIfPath(candidate);
 			@Nullable
 			String hit = instance instanceof SecureDirectoryStream<?> && candidate instanceof Path name
 					&& !name.isAbsolute() ? protectedFileNamed(name, protectedFiles)
@@ -1687,6 +1697,19 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 						localizeAction(action), hit, describeDeniedCall(thisJoinPoint, fullMethodSignature)
 								+ describeCaller(studentCalledMethod)));
 			}
+		}
+	}
+
+	/**
+	 * Refuses a path of a type outside the JDK before any of its methods runs, since
+	 * code of the tested program would run while nested checks are skipped.
+	 *
+	 * @param candidate a value the call may write
+	 * @throws SecurityException if it is a path of an untrusted type
+	 */
+	private static void requireTrustedIfPath(@Nullable Object candidate) {
+		if (candidate instanceof Path) {
+			requireTrustedRuntimeType(candidate);
 		}
 	}
 
@@ -1846,8 +1869,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 	/**
 	 * Returns a value as an absolute path with its {@code ..} parts kept, so links
-	 * are followed before them as the file system does. Streams and channels give
-	 * {@code null}: their file was checked when they were opened.
+	 * are followed before them as the file system does. A file channel gives its
+	 * file, since trusted code may have opened it; streams give {@code null}.
 	 *
 	 * @param value a path, file, URI, URL, text, stream or channel
 	 * @return the path; {@code null} for a value naming no local file
@@ -1868,11 +1891,39 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				return "file".equalsIgnoreCase(uri.getScheme()) ? Path.of(uri).toAbsolutePath() : null;
 			} else if (value instanceof URL url) {
 				return "file".equalsIgnoreCase(url.getProtocol()) ? Path.of(url.toURI()).toAbsolutePath() : null;
+			} else if (value instanceof FileChannel channel) {
+				requireTrustedRuntimeType(channel);
+				return fileChannelPath(channel);
 			}
 			return null;
 		} catch (IllegalArgumentException | URISyntaxException unreadable) {
 			throw unresolvableWriteTarget(unreadable);
 		}
+	}
+
+	/**
+	 * Returns the file a JDK file channel was opened on, read from its private
+	 * field, or {@code null} when it has none or the field cannot be read.
+	 *
+	 * @param fileChannel a JDK file channel
+	 * @return its file as an absolute path, or {@code null}
+	 */
+	@Nullable
+	private static Path fileChannelPath(@Nonnull FileChannel fileChannel) {
+		Class<?> currentType = fileChannel.getClass();
+		while (currentType != null) {
+			try {
+				java.lang.reflect.Field pathField = currentType.getDeclaredField("path");
+				pathField.setAccessible(true);
+				Object path = pathField.get(fileChannel);
+				return path instanceof String text ? Path.of(text).normalize().toAbsolutePath() : null;
+			} catch (NoSuchFieldException missing) {
+				currentType = currentType.getSuperclass();
+			} catch (IllegalAccessException | InaccessibleObjectException inaccessible) {
+				return null;
+			}
+		}
+		return null;
 	}
 
 	/**

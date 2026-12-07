@@ -95,6 +95,7 @@ class PreferencesFolderRuleTest {
 		}
 		JavaAOPTestCase.setJavaAdviceSettingValue("pathsAllowedToBeOverwritten", new String[] { writableEntry },
 				"ARCHUNIT", mode.name());
+		JavaAOPTestCase.setJavaAdviceSettingValue("pathsProtectedFromWriting", new String[0], "ARCHUNIT", mode.name());
 	}
 
 	/**

@@ -10,6 +10,7 @@ import java.net.URISyntaxException;
 import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.CodeSource;
 import java.util.ArrayList;
@@ -21,6 +22,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
@@ -90,7 +93,7 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	 */
 	private static final Map<String, Path> REAL_LOCATIONS_BY_NAME = new ConcurrentHashMap<>();
 
-	/** The test output folders whose policy files were already collected. */
+	/** The test folders and JAR files whose policy files were already collected. */
 	private static final Set<String> SCANNED_TEST_OUTPUT_FOLDERS = ConcurrentHashMap.newKeySet();
 
 	/**
@@ -375,9 +378,9 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	// <editor-fold desc="Policy file protection">
 
 	/**
-	 * Collects, once per test output folder, the policy files its test classes
+	 * Collects, once per test folder or JAR file, the policy files its test classes
 	 * name, reads each and protects it from writes for the rest of the run. A
-	 * folder counts as done only once its scan succeeded.
+	 * location counts as done only once its scan succeeded.
 	 *
 	 * @param testClass a test class of the run
 	 */
@@ -421,13 +424,12 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	}
 
 	/**
-	 * Returns the folder a test class was compiled to, when it is a folder.
+	 * Returns the folder or JAR file a test class was loaded from.
 	 *
 	 * @param testClass the test class
-	 * @return the folder; empty for a class from a file such as a JAR, or with no
-	 *         location at all
+	 * @return the folder or JAR file; empty for a class with no location at all
 	 * @throws SecurityException if the class has a location Ares cannot place,
-	 *                           since its folder could not be scanned
+	 *                           since its classes could not be scanned
 	 */
 	@Nonnull
 	static Optional<Path> testOutputFolderOf(@Nonnull Class<?> testClass) {
@@ -436,11 +438,7 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 			return Optional.empty();
 		}
 		try {
-			Path place = Path.of(source.getLocation().toURI());
-			if (Files.isRegularFile(place)) {
-				return Optional.empty();
-			}
-			return Optional.of(place.toRealPath());
+			return Optional.of(Path.of(source.getLocation().toURI()).toRealPath());
 		} catch (URISyntaxException | IllegalArgumentException | FileSystemNotFoundException | IOException
 				| SecurityException unknown) {
 			throw scanFailed(source.getLocation(), unknown);
@@ -448,10 +446,10 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	}
 
 	/**
-	 * Reads every policy file the compiled classes of a folder name, on classes,
-	 * methods, supertypes and other annotations, and lists their real locations.
-	 * Class files are read, never loaded: instrumentation rewrites a student class
-	 * only when it is first loaded after its policy is installed.
+	 * Reads every policy file the compiled classes of a folder or JAR file name, on
+	 * classes, methods, supertypes and other annotations, and lists their real
+	 * locations. Class files are read, never loaded: instrumentation rewrites a
+	 * student class only when it is first loaded after its policy is installed.
 	 *
 	 * @return the real locations, without repeats
 	 * @throws SecurityException if a class file cannot be read, since a partial
@@ -460,11 +458,13 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	@Nonnull
 	static Set<String> readAndListPolicyFiles(@Nonnull Path testOutputFolder, @Nonnull ClassLoader loader) {
 		Set<String> realLocations = new TreeSet<>();
+		boolean jar = Files.isRegularFile(testOutputFolder);
 		try (ClassFileLocator locator = new ClassFileLocator.Compound(
-				new ClassFileLocator.ForFolder(testOutputFolder.toFile()),
+				jar ? ClassFileLocator.ForJarFile.of(testOutputFolder.toFile())
+						: new ClassFileLocator.ForFolder(testOutputFolder.toFile()),
 				ClassFileLocator.ForClassLoader.of(loader))) {
 			TypePool pool = TypePool.Default.of(locator);
-			for (String name : compiledClassNames(testOutputFolder)) {
+			for (String name : jar ? compiledClassNamesInJar(testOutputFolder) : compiledClassNames(testOutputFolder)) {
 				for (Policy policy : policiesOf(testOutputFolder, pool, name)) {
 					readAndLocate(policy).ifPresent(realLocations::add);
 				}
@@ -476,10 +476,11 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	}
 
 	/**
-	 * Reads the policy file an annotation names and returns its real location.
+	 * Reads the policy file an annotation names and returns its real location, or
+	 * where it would be when it does not exist yet, so it cannot be created later.
 	 *
 	 * @param policy the annotation
-	 * @return the real location; empty when it names no existing file
+	 * @return the location; empty when the name is blank or no valid path
 	 */
 	@Nonnull
 	private static Optional<String> readAndLocate(@Nonnull Policy policy) {
@@ -492,11 +493,41 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 			policyPath = testAndGetPolicyValue(policy);
 			realLocation = realLocation(policyPath);
 		} catch (SecurityException missing) {
-			return Optional.empty();
+			return futureLocation(policy.value());
 		}
 		withinPathOrNone(policy).ifPresent(withinPath -> POLICY_READINGS
 				.computeIfAbsent(new ReadingKey(realLocation, withinPath), ignored -> read(policyPath)));
 		return Optional.of(realLocation.toString());
+	}
+
+	/**
+	 * Returns where a policy file that does not exist yet would be: its nearest
+	 * existing folder, links followed, plus the rest of the name.
+	 *
+	 * @param name the policy file, as named
+	 * @return the location; empty when the name is no valid path
+	 * @throws SecurityException if an existing folder of it cannot be resolved
+	 */
+	@Nonnull
+	static Optional<String> futureLocation(@Nonnull String name) {
+		Path absolute;
+		try {
+			absolute = Path.of(name).toAbsolutePath().normalize();
+		} catch (InvalidPathException invalid) {
+			return Optional.empty();
+		}
+		Path existing = absolute;
+		while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
+			existing = existing.getParent();
+		}
+		if (existing == null) {
+			return Optional.of(absolute.toString());
+		}
+		try {
+			return Optional.of(existing.toRealPath().resolve(existing.relativize(absolute)).toString());
+		} catch (IOException unresolvable) {
+			throw scanFailed(absolute, unresolvable);
+		}
 	}
 
 	/**
@@ -531,6 +562,29 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 					.map(file -> className(folder, file)).flatMap(Optional::stream).forEach(names::add);
 		} catch (IOException | UncheckedIOException unreadable) {
 			throw scanFailed(folder, unreadable);
+		}
+		return names;
+	}
+
+	/**
+	 * Lists the binary names of the compiled classes of a JAR file, leaving out
+	 * versioned copies and module and package descriptions.
+	 *
+	 * @param jar the JAR file
+	 * @return the names
+	 * @throws SecurityException if the JAR file cannot be read
+	 */
+	@Nonnull
+	private static List<String> compiledClassNamesInJar(@Nonnull Path jar) {
+		List<String> names = new ArrayList<>();
+		try (JarFile file = new JarFile(jar.toFile())) {
+			file.stream().map(JarEntry::getName)
+					.filter(entry -> entry.endsWith(".class") && !entry.startsWith("META-INF/")
+							&& !entry.endsWith("module-info.class") && !entry.endsWith("package-info.class"))
+					.map(entry -> entry.substring(0, entry.length() - ".class".length()).replace('/', '.'))
+					.forEach(names::add);
+		} catch (IOException | IllegalStateException unreadable) {
+			throw scanFailed(jar, unreadable);
 		}
 		return names;
 	}
