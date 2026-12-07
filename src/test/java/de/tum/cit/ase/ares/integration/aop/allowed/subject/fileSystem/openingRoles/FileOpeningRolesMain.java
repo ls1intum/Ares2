@@ -636,6 +636,20 @@ public final class FileOpeningRolesMain {
 	}
 
 	/**
+	 * Opens a file for reading through {@code AsynchronousFileChannel.open} with
+	 * single options, and closes it again.
+	 *
+	 * @param file the file
+	 * @return whether the channel was open
+	 * @throws IOException if opening fails
+	 */
+	public static boolean asynchronousFileChannelRead(Path file) throws IOException {
+		try (AsynchronousFileChannel channel = AsynchronousFileChannel.open(file, StandardOpenOption.READ)) {
+			return channel.isOpen();
+		}
+	}
+
+	/**
 	 * Opens a file through {@code AsynchronousFileChannel.open} with an option set
 	 * and an attribute, and closes it again.
 	 *

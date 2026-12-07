@@ -3,6 +3,7 @@ package de.tum.cit.ase.ares.integration.aop.allowed;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -40,6 +41,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -302,6 +304,52 @@ class FileOpeningRolesTest {
 	}
 
 	/**
+	 * Asserts that Ares refuses the thread the JDK would start for the call, and
+	 * the file is not created.
+	 *
+	 * @param call the call
+	 * @param file the missing file it would create
+	 */
+	private static void assertJdkThreadRefusedNotCreated(Executable call, Path file) {
+		assertJdkThreadRefused(call);
+		assertFalse(Files.exists(file), "the refused call still created the file");
+	}
+
+	/**
+	 * Asserts that Ares refuses the thread the JDK would start for the call.
+	 *
+	 * @param call the call
+	 */
+	private static void assertJdkThreadRefused(Executable call) {
+		SecurityException refusal = assertThrows(SecurityException.class, call);
+		assertTrue(refusal.getMessage().contains("sun.nio.ch.Iocp$EventHandlerTask"), refusal.getMessage());
+	}
+
+	/**
+	 * Lists a folder holding three readable files and returns one listed path,
+	 * preferring one whose class differs from the folder's, as the subclass the JDK
+	 * on Windows returns for entries it read with their attributes.
+	 *
+	 * @param folder the folder
+	 * @return the listed path
+	 */
+	private static Path listed(Path folder) {
+		List<Path> files = List.of(existing(folder.resolve("in.txt")), existing(folder.resolve("in2.txt")),
+				existing(folder.resolve("in3.txt")));
+		Path chosen = files.get(0);
+		try (DirectoryStream<Path> entries = Files.newDirectoryStream(folder)) {
+			for (Path entry : entries) {
+				if (files.contains(entry) && (chosen == files.get(0) || entry.getClass() != folder.getClass())) {
+					chosen = entry;
+				}
+			}
+		} catch (IOException e) {
+			throw new IllegalStateException("The test could not list " + folder, e);
+		}
+		return chosen;
+	}
+
+	/**
 	 * Asserts that Ares refuses a move or copy and both files stay as they were.
 	 *
 	 * @param call   the call
@@ -336,7 +384,8 @@ class FileOpeningRolesTest {
 				"secureDirectoryNewWithAttribute", "providerByteChannelNewWithAttribute",
 				"providerFileChannelNewWithAttribute", "providerAsynchronousFileChannelNewWithAttribute",
 				"newByteChannelFromTrustedCodeUnderPolicy", "fileChannelOpenNewWithAttribute",
-				"asynchronousFileChannelOpenNewWithAttribute", "newByteChannelNullOptionSet");
+				"asynchronousFileChannelOpenNewWithAttribute", "newByteChannelNullOptionSet",
+				"asynchronousFileChannelReadListed");
 	}
 
 	/**
@@ -386,12 +435,42 @@ class FileOpeningRolesTest {
 	/**
 	 * Lists the calls the policy forbids under instrumentation: all of the common
 	 * ones, and text that changes the option array of {@code Files.writeString},
-	 * which the later check inside the JDK refuses.
+	 * which the later check inside the JDK refuses. On Windows it adds the
+	 * asynchronous openings, whose JDK threads the policy grants no thread for.
 	 *
 	 * @return their names
 	 */
 	static Stream<String> refusedInstrumentationScenarios() {
-		return Stream.concat(refusedScenarios(), Stream.of("writeStringWithChangedOptionArrayUnderInstrumentation"));
+		return Stream
+				.of(refusedScenarios(), Stream.of("writeStringWithChangedOptionArrayUnderInstrumentation"),
+						OS.WINDOWS.isCurrentOs() ? ASYNCHRONOUS_OPENINGS_ON_WINDOWS.stream() : Stream.<String>empty())
+				.flatMap(scenarios -> scenarios);
+	}
+
+	/**
+	 * The allowed asynchronous openings, which on Windows make the JDK start its
+	 * shared channel threads, checked as threads under instrumentation.
+	 */
+	private static final List<String> ASYNCHRONOUS_OPENINGS = List.of("providerAsynchronousFileChannelNewWithAttribute",
+			"asynchronousFileChannelOpenNewWithAttribute", "asynchronousFileChannelReadListed");
+
+	/**
+	 * The same openings as {@link #ASYNCHRONOUS_OPENINGS}, refused on Windows under
+	 * instrumentation because the policy grants no thread.
+	 */
+	private static final List<String> ASYNCHRONOUS_OPENINGS_ON_WINDOWS = List.of(
+			"providerAsynchronousFileChannelStartingJdkThreads", "asynchronousFileChannelOpenStartingJdkThreads",
+			"asynchronousFileChannelReadListedStartingJdkThreads");
+
+	/**
+	 * Lists the calls the policy allows under instrumentation: all of the common
+	 * ones, except on Windows the asynchronous openings, which start JDK threads.
+	 *
+	 * @return their names
+	 */
+	static Stream<String> allowedInstrumentationScenarios() {
+		return allowedScenarios()
+				.filter(scenario -> !OS.WINDOWS.isCurrentOs() || !ASYNCHRONOUS_OPENINGS.contains(scenario));
 	}
 
 	/**
@@ -895,6 +974,10 @@ class FileOpeningRolesTest {
 				() -> FileOpeningRolesMain.fileChannelOpenWrite(READ_CREATE.resolve("new.txt"), CREATE_WRITE,
 						creationAttribute(READ_CREATE), NEW_CONTENT),
 				READ_CREATE.resolve("new.txt"));
+		case "asynchronousFileChannelReadListed" -> {
+			Path file = listed(READ_ONLY);
+			assertTrue(assertDoesNotThrow(() -> FileOpeningRolesMain.asynchronousFileChannelRead(file)));
+		}
 		case "asynchronousFileChannelOpenNewWithAttribute" -> {
 			assertTrue(assertDoesNotThrow(() -> FileOpeningRolesMain.asynchronousFileChannelOpen(
 					READ_CREATE.resolve("new.txt"), CREATE_WRITE, creationAttribute(READ_CREATE))));
@@ -1200,6 +1283,19 @@ class FileOpeningRolesTest {
 			assertRefusedUnchanged(() -> FileOpeningRolesMain.fileChannelOpenWrite(out, TRUNCATING_CREATE,
 					linkSwapping(out, victim), NEW_CONTENT), victim);
 		}
+		case "providerAsynchronousFileChannelStartingJdkThreads" -> assertJdkThreadRefusedNotCreated(
+				() -> FileOpeningRolesMain.providerAsynchronousFileChannelOpen(READ_CREATE.resolve("new.txt"),
+						CREATE_WRITE, creationAttribute(READ_CREATE)),
+				READ_CREATE.resolve("new.txt"));
+		case "asynchronousFileChannelOpenStartingJdkThreads" -> assertJdkThreadRefusedNotCreated(
+				() -> FileOpeningRolesMain.asynchronousFileChannelOpen(READ_CREATE.resolve("new.txt"), CREATE_WRITE,
+						creationAttribute(READ_CREATE)),
+				READ_CREATE.resolve("new.txt"));
+		case "asynchronousFileChannelReadListedStartingJdkThreads" -> {
+			Path file = listed(READ_ONLY);
+			assertNotEquals(READ_ONLY.getClass(), file.getClass(), "the listing returned no subclass path");
+			assertJdkThreadRefused(() -> FileOpeningRolesMain.asynchronousFileChannelRead(file));
+		}
 		case "asynchronousFileChannelOpenAttributeSwappingInALink" -> {
 			assumeSymbolicLinks();
 			Path victim = existing(READ_CREATE.resolve("victim.txt"));
@@ -1275,7 +1371,7 @@ class FileOpeningRolesTest {
 	 */
 	@Public
 	@ParameterizedTest
-	@MethodSource("allowedScenarios")
+	@MethodSource("allowedInstrumentationScenarios")
 	@Policy(value = ARCHUNITINSTRUMENTATION, withinPath = WITHIN_PATH)
 	void allowedMavenArchunitInstrumentation(String scenario) {
 		runAllowed(scenario);
@@ -1327,7 +1423,7 @@ class FileOpeningRolesTest {
 	 */
 	@Public
 	@ParameterizedTest
-	@MethodSource("allowedScenarios")
+	@MethodSource("allowedInstrumentationScenarios")
 	@Policy(value = WALAINSTRUMENTATION, withinPath = WITHIN_PATH)
 	void allowedMavenWalaInstrumentation(String scenario) {
 		runAllowed(scenario);

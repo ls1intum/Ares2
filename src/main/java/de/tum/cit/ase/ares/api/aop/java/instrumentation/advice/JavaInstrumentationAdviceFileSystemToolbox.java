@@ -2311,12 +2311,62 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				}
 				createsAFile |= "create".equals(actionToCheck);
 			}
+			if (opensOnTheJdkDefaultIocp(declaringTypeName, methodName, parameters, instance)) {
+				JavaInstrumentationAdviceThreadSystemToolbox.checkThreadTheJdkStartsFor(IOCP_THREAD_TASK,
+						declaringTypeName, methodName, methodSignature);
+			}
 			if (createsAFile) {
 				noteAllowedCreation(parameters, ignoredParameters);
 			}
 		} finally {
 			exitAdvice();
 		}
+	}
+
+	/**
+	 * The task of the shared threads that the JDK on Windows starts once per run,
+	 * the first time an asynchronous file channel is opened without an executor.
+	 */
+	@Nonnull
+	private static final String IOCP_THREAD_TASK = "sun.nio.ch.Iocp$EventHandlerTask";
+
+	/**
+	 * Tells whether a call opens an asynchronous file channel through the JDK's
+	 * Windows provider without an executor. The JDK then starts its shared threads
+	 * while setting up a class, which a refusal would break for the whole run, so
+	 * the thread is checked before the call.
+	 *
+	 * @param declaringTypeName the called method's class
+	 * @param methodName        the called method
+	 * @param parameters        its arguments
+	 * @param instance          the receiver, or {@code null}
+	 * @return {@code true} for such an opening
+	 */
+	private static boolean opensOnTheJdkDefaultIocp(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object[] parameters, @Nullable Object instance) {
+		if (parameters == null || parameters.length == 0 || !isJdkWindowsPath(parameters[0])
+				|| (parameters.length >= 3 && parameters[2] != null)) {
+			return false;
+		}
+		return ("java.nio.channels.AsynchronousFileChannel".equals(declaringTypeName) && "open".equals(methodName))
+				|| ("newAsynchronousFileChannel".equals(methodName) && instance != null
+						&& "sun.nio.fs.WindowsFileSystemProvider".equals(instance.getClass().getName()));
+	}
+
+	/**
+	 * Tells whether a value is a path of the JDK's Windows file system, including
+	 * the JDK's subclass a directory listing returns.
+	 *
+	 * @param value the value
+	 * @return {@code true} for such a path
+	 */
+	private static boolean isJdkWindowsPath(@Nullable Object value) {
+		for (Class<?> type = value == null ? null : value.getClass(); type != null; type = type.getSuperclass()) {
+			if ("sun.nio.fs.WindowsPath".equals(type.getName()) && type.getClassLoader() == null) {
+				return true;
+			}
+		}
+		return false;
 	}
 	// </editor-fold>
 
