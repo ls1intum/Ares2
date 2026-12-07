@@ -72,11 +72,17 @@ final class TestOutStream extends OutputStream {
 		currentInput.reset();
 	}
 
+	/**
+	 * Refuses all further output to this capture. The mirror, which is the console
+	 * of the whole test run, is only flushed, never closed.
+	 *
+	 * @throws IOException if flushing the mirror fails
+	 */
 	@Override
 	public void close() throws IOException {
 		closed = true;
 		if (mirror != null) {
-			mirror.close();
+			mirror.flush();
 		}
 	}
 

@@ -159,15 +159,19 @@ The `sanitization/` sub-package (18 classes) cleanses `Throwable` instances to p
 
 ## `io`: Console I/O Testing
 
-This package enables testing of **console input and output** (`System.in` / `System.out` / `System.err`). The central `IOTester` class replaces the standard system streams with test streams, so that expected inputs can be fed to the programme and produced outputs can be asserted against.
+This package enables testing of **console input and output** (`System.in` / `System.out` / `System.err`). The central `IOTester` class replaces `System.in` with a test stream and captures the output, so that expected inputs can be fed to the programme and produced outputs can be asserted against.
+
+At the first Ares call, `PermanentConsoleStreams` sets one permanent stream as `System.out` and one as `System.err`. A test's capture only switches where these write to: the console between tests, the capture of the running test during one. A reference to `System.out` that code kept from that point on therefore writes into the capture and output limit of the test running when the code uses it. Software outside Ares, such as JUnit's own output capture, can set `System.out` to something else in between; Ares sets the permanent stream back at its next installation. A reference kept before the first Ares call still points at the console.
 
 | Class | Purpose |
 |---|---|
 | `IOTester` | Installs/uninstalls test streams; thread-safe |
+| `PermanentConsoleStreams` | Sets and keeps the permanent `System.out` and `System.err` |
+| `SwitchablePrintStream` | The permanent stream, which writes to the console or the current capture |
 | `IOManager<T>` | Strategy interface for I/O test lifecycle |
 | `IOTesterManager` | Default `IOManager` implementation backed by `IOTester` |
 | `InputTester` / `OutputTester` | Management of expected inputs and output assertions |
-| `TestInStream` / `TestOutStream` | Replacement streams for `System.in` and `System.out`/`err` |
+| `TestInStream` / `TestOutStream` | Test stream for `System.in`, capture of `System.out`/`err` |
 | `Line` / `StaticLine` / `DynamicLine` | Models for input/output lines (static text or callback-based) |
 
 `IOTester` is thread-safe: all static methods (`isInstalled()`, `installNew()`, `uninstallCurrent()`) are synchronised, and a volatile flag tracks the installation state.

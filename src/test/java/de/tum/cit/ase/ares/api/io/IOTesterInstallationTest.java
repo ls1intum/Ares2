@@ -32,48 +32,80 @@ class IOTesterInstallationTest {
 	/** The standard input before the test. */
 	private InputStream originalIn;
 
-	/** The standard output before the test. */
-	private PrintStream originalOut;
+	/** The standard output console before the test. */
+	private PrintStream consoleOut;
 
-	/** The error output before the test. */
-	private PrintStream originalErr;
+	/** The error output console before the test. */
+	private PrintStream consoleErr;
 
-	/** Remembers the console streams so every test can put them back. */
+	/**
+	 * Remembers the console streams and consoles so every test can put them back.
+	 */
 	@BeforeEach
 	void rememberStreams() {
 		original = ConsoleStreams.remember();
 		originalIn = original.in();
-		originalOut = original.out();
-		originalErr = original.err();
+		PermanentConsoleStreams.install();
+		consoleOut = PermanentConsoleStreams.consoleOut();
+		consoleErr = PermanentConsoleStreams.consoleErr();
 	}
 
 	/**
-	 * Takes away a checker a test left installed and puts the console streams back.
+	 * Takes away a checker a test left installed and puts the consoles and the
+	 * console streams back.
 	 */
 	@AfterEach
 	void restoreStreams() {
-		original.close();
+		try {
+			PermanentConsoleStreams.replaceConsole(consoleOut, consoleErr);
+		} finally {
+			original.close();
+		}
 	}
 
 	/**
-	 * Installing replaces the three console streams, and uninstalling puts the
-	 * previous ones back.
+	 * Installing replaces the standard input and keeps the permanent output
+	 * streams, which then write into the checker; uninstalling puts the input back
+	 * and lets the permanent streams write to the console again.
 	 */
 	@Test
-	void installingReplacesTheStreamsAndUninstallingRestoresThem() {
-		IOTester.installNew(false, 1_000);
+	void installingSwitchesThePermanentStreamsAndUninstallingSwitchesThemBack() {
+		ByteArrayOutputStream console = new ByteArrayOutputStream();
+		PermanentConsoleStreams.replaceConsole(new PrintStream(console, true, StandardCharsets.UTF_8), consoleErr);
+		IOTester tester = IOTester.installNew(false, 1_000);
+		PrintStream permanentOut = System.out;
+		PrintStream permanentErr = System.err;
 
 		assertTrue(IOTester.isInstalled());
 		assertNotSame(originalIn, System.in);
-		assertNotSame(originalOut, System.out);
-		assertNotSame(originalErr, System.err);
+		assertTrue(PermanentConsoleStreams.isPermanent(permanentOut));
+		assertTrue(PermanentConsoleStreams.isPermanent(permanentErr));
+		permanentOut.print("inside\n");
 
 		IOTester.uninstallCurrent();
+		permanentOut.print("outside\n");
 
 		assertFalse(IOTester.isInstalled());
 		assertSame(originalIn, System.in);
-		assertSame(originalOut, System.out);
-		assertSame(originalErr, System.err);
+		assertSame(permanentOut, System.out);
+		assertSame(permanentErr, System.err);
+		assertEquals("inside", tester.out().getOutputAsString());
+		assertEquals("outside\n", console.toString(StandardCharsets.UTF_8));
+	}
+
+	/**
+	 * An output stream the test set itself is replaced by the permanent one when
+	 * the checker is taken away.
+	 */
+	@Test
+	void uninstallingUndoesAnOutputStreamTheTestSet() {
+		IOTester.installNew(false, 1_000);
+		PrintStream permanentOut = System.out;
+		System.setOut(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+
+		IOTester.uninstallCurrent();
+
+		assertSame(permanentOut, System.out);
 	}
 
 	/** A second checker cannot be installed while one is installed. */
@@ -110,14 +142,14 @@ class IOTesterInstallationTest {
 
 		tester.uninstall();
 		assertFalse(IOTester.isInstalled());
-		assertSame(originalOut, System.out);
+		assertTrue(PermanentConsoleStreams.isPermanent(System.out));
 		IllegalStateException again = assertThrows(IllegalStateException.class, tester::uninstall);
 		assertEquals(localized("io_tester.not_current_instance"), again.getMessage());
 		assertThrows(IllegalStateException.class, tester::reset);
 
 		tester.install();
 		assertTrue(IOTester.isInstalled());
-		assertNotSame(originalOut, System.out);
+		assertTrue(PermanentConsoleStreams.isPermanent(System.out));
 	}
 
 	/**
@@ -178,15 +210,15 @@ class IOTesterInstallationTest {
 	}
 
 	/**
-	 * With mirroring on, what the code under test prints also reaches the previous
-	 * streams, and it is still recorded.
+	 * With mirroring on, what the code under test prints also reaches the consoles,
+	 * and it is still recorded.
 	 */
 	@Test
-	void mirroringAlsoWritesToThePreviousStreams() {
+	void mirroringAlsoWritesToTheConsoles() {
 		ByteArrayOutputStream mirroredOut = new ByteArrayOutputStream();
 		ByteArrayOutputStream mirroredErr = new ByteArrayOutputStream();
-		System.setOut(new PrintStream(mirroredOut, true, StandardCharsets.UTF_8));
-		System.setErr(new PrintStream(mirroredErr, true, StandardCharsets.UTF_8));
+		PermanentConsoleStreams.replaceConsole(new PrintStream(mirroredOut, true, StandardCharsets.UTF_8),
+				new PrintStream(mirroredErr, true, StandardCharsets.UTF_8));
 		IOTester tester = IOTester.installNew(true, 1_000);
 
 		System.out.print("seen\n");
@@ -198,13 +230,13 @@ class IOTesterInstallationTest {
 		assertEquals("also", tester.err().getOutputAsString());
 	}
 
-	/** With mirroring off, the previous streams get nothing. */
+	/** With mirroring off, the consoles get nothing. */
 	@Test
-	void withoutMirroringThePreviousStreamsGetNothing() {
+	void withoutMirroringTheConsolesGetNothing() {
 		ByteArrayOutputStream previousOut = new ByteArrayOutputStream();
 		ByteArrayOutputStream previousErr = new ByteArrayOutputStream();
-		System.setOut(new PrintStream(previousOut, true, StandardCharsets.UTF_8));
-		System.setErr(new PrintStream(previousErr, true, StandardCharsets.UTF_8));
+		PermanentConsoleStreams.replaceConsole(new PrintStream(previousOut, true, StandardCharsets.UTF_8),
+				new PrintStream(previousErr, true, StandardCharsets.UTF_8));
 		IOTester tester = IOTester.installNew(false, 1_000);
 
 		System.out.print("hidden\n");

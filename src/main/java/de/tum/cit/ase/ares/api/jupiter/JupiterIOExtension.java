@@ -6,6 +6,7 @@ import org.junit.jupiter.api.extension.*;
 
 import de.tum.cit.ase.ares.api.internal.IOExtensionUtils;
 import de.tum.cit.ase.ares.api.io.IOTester;
+import de.tum.cit.ase.ares.api.io.PermanentConsoleStreams;
 
 /**
  * Gives a test the console checker of its I/O manager and reports, with an Ares
@@ -23,6 +24,15 @@ public class JupiterIOExtension
 	 * out of the wrapper JUnit puts around it.
 	 */
 	private SecurityException lastRefusal;
+
+	/**
+	 * Creates the extension and sets up the permanent output streams. JUnit creates
+	 * it before the test class is set up, so a reference to {@code System.out} that
+	 * code keeps from then on writes into the capture of the running test.
+	 */
+	public JupiterIOExtension() {
+		PermanentConsoleStreams.install();
+	}
 
 	/**
 	 * Claims an {@link IOTester} parameter always, so a test whose I/O manager
