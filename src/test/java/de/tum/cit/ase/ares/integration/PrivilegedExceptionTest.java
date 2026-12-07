@@ -25,20 +25,19 @@ class PrivilegedExceptionTest {
 
 	@TestTest
 	void test_nonprivilegedFailure() {
-		tests.assertThatEvents().haveExactly(1, testFailedWith(nonprivilegedFailure, SecurityException.class,
-				"Ares Security Error (Reason: Student-Code; Stage: Execution): ABC"));
+		tests.assertThatEvents().haveExactly(1, testFailedWith(nonprivilegedFailure, AssertionError.class, "ABC"));
 	}
 
 	@TestTest
 	void test_nonprivilegedExceptionExtern() {
-		tests.assertThatEvents().haveExactly(1, testFailedWith(nonprivilegedExceptionExtern, SecurityException.class,
-				"Ares Security Error (Reason: Student-Code; Stage: Execution): ABC"));
+		tests.assertThatEvents().haveExactly(1,
+				testFailedWith(nonprivilegedExceptionExtern, AssertionError.class, "ABC"));
 	}
 
 	@TestTest
 	void test_nonprivilegedExceptionIntern() {
-		tests.assertThatEvents().haveExactly(1, testFailedWith(nonprivilegedExceptionIntern, SecurityException.class,
-				"Ares Security Error (Reason: Student-Code; Stage: Execution): ABC"));
+		tests.assertThatEvents().haveExactly(1,
+				testFailedWith(nonprivilegedExceptionIntern, AssertionError.class, "ABC"));
 	}
 
 	@TestTest

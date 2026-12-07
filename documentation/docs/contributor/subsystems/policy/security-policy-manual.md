@@ -404,7 +404,7 @@ Ares reads these settings once per policy file and test run, when the first test
 `regardingTheFailureFeedbackForTheTestCases` says what a student sees when a public test fails. Every field is optional; the defaults are the behaviour without this category. There is no annotation for this any more: Ares 2.3.0 removed `@PrivilegedExceptionsOnly`.
 
 - `onlyPrivilegedExceptionsAreReported` (boolean): `true` replaces the text of every failure except a blocked action and a privileged one with a fixed message. This includes a failing constructor, setup or teardown method; a test skipped by an assumption stays skipped. A privileged failure there keeps its own text, as in the test. Defaults to `false`.
-- `theFailureMessageForOtherExceptionsIs` (text): the fixed message. Defaults to `"Test failed."` when omitted or blank. Students see it with the Ares prefix, like every failure Ares reports: `Ares Security Error (Reason: Student-Code; Stage: Execution): Test failed.`
+- `theFailureMessageForOtherExceptionsIs` (text): the fixed message. Defaults to `"Test failed."` when omitted or blank. Students see it as a plain assertion failure without the Ares prefix, `java.lang.AssertionError: Test failed.`, so a wrong answer is not presented as a security violation.
 - `theSecurityViolationFeedbackLevelIs` (`DEBUG`, `HIGH`, `MEDIUM` or `LOW`): how much a blocked action reveals. Defaults to `HIGH`.
 
 This category applies in Postcompile. In Precompile, Ares refuses to generate the security tests when the policy sets it, and names the category, so a generated exercise never runs without the feedback the instructor chose.

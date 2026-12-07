@@ -173,14 +173,15 @@ public final class ReportingUtils {
 	}
 
 	/**
-	 * The instructor's replacement text for a failure that is not privileged, with
-	 * the Ares prefix, so students see it as any other failure Ares reports.
+	 * The instructor's replacement text for a failure that is not privileged, as a
+	 * plain assertion failure without the Ares prefix, so an ordinary wrong answer
+	 * is not labelled a security violation.
 	 *
 	 * @param text the instructor's text.
 	 * @return the failure to report.
 	 */
-	private static SecurityException nonprivilegedFailure(String text) {
-		return new SecurityException(localized("reporting.nonprivileged.failure", text)); //$NON-NLS-1$
+	private static AssertionError nonprivilegedFailure(String text) {
+		return new AssertionError(text);
 	}
 
 	/**

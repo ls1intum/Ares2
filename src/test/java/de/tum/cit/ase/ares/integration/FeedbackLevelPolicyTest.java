@@ -152,11 +152,13 @@ class FeedbackLevelPolicyTest {
 		}
 	}
 
-	/** A student's own Ares-looking exception gets the policy's message. */
+	/**
+	 * A student's own Ares-looking exception gets the policy's message, as a plain
+	 * assertion failure rather than a security violation.
+	 */
 	@TestTest
 	void test_privilegedOnlyHidesAForgedViolation() {
 		tests.assertThatEvents().haveExactly(1,
-				testFailedWith("privilegedOnlyHidesAForgedViolation", SecurityException.class,
-						"Ares Security Error (Reason: Student-Code; Stage: Execution): Policy message"));
+				testFailedWith("privilegedOnlyHidesAForgedViolation", AssertionError.class, "Policy message"));
 	}
 }

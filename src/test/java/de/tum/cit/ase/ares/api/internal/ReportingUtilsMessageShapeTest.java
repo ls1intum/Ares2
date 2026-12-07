@@ -168,7 +168,8 @@ class ReportingUtilsMessageShapeTest {
 
 	/**
 	 * Under privileged-only reporting a prefixed Ares denial is replaced by the
-	 * instructor text, as a {@link SecurityException} with the Ares prefix.
+	 * instructor text, as a plain {@link AssertionError} without the Ares prefix,
+	 * so an ordinary wrong answer is not labelled a security violation.
 	 */
 	@Test
 	void privilegedOnlyReplacesAPrefixedAresDenialWithTheInstructorText() throws Exception {
@@ -176,23 +177,21 @@ class ReportingUtilsMessageShapeTest {
 
 		Throwable reported = ReportingUtils.processThrowable(new SecurityException(DENIAL), privileged);
 
-		assertThat(reported).isExactlyInstanceOf(SecurityException.class)
-				.hasMessage(Messages.localized("reporting.nonprivileged.failure", INSTRUCTOR_TEXT));
+		assertThat(reported).isExactlyInstanceOf(AssertionError.class).hasMessage(INSTRUCTOR_TEXT);
 	}
 
 	/**
 	 * Under privileged-only reporting a failing constructor or lifecycle method is
-	 * replaced by the same prefixed instructor text as a failing test, and a hidden
-	 * one by the fixed hidden text.
+	 * replaced by the same instructor text as a failing test, and a hidden one by
+	 * the fixed hidden text.
 	 */
 	@Test
-	void lifecycleFailuresGetThePrefixedTexts() throws Exception {
+	void lifecycleFailuresGetTheInstructorAndHiddenTexts() throws Exception {
 		TestContext privileged = TestContextFixtures.of(Fixtures.class, "privilegedOnly", TestType.PUBLIC); //$NON-NLS-1$
 		TestContext hidden = TestContextFixtures.of(Fixtures.class, "privilegedOnly", TestType.HIDDEN); //$NON-NLS-1$
 
 		assertThat(ReportingUtils.processLifecycleFailure(new IllegalStateException(STUDENT_SECRET), privileged))
-				.isExactlyInstanceOf(SecurityException.class)
-				.hasMessage(Messages.localized("reporting.nonprivileged.failure", INSTRUCTOR_TEXT));
+				.isExactlyInstanceOf(AssertionError.class).hasMessage(INSTRUCTOR_TEXT);
 		assertThat(ReportingUtils.processLifecycleFailure(new IllegalStateException(STUDENT_SECRET), hidden))
 				.isExactlyInstanceOf(SecurityException.class)
 				.hasMessage(Messages.localized("test_guard.hidden_test_failed"));

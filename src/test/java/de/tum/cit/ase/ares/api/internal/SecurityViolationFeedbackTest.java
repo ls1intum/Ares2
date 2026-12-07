@@ -619,8 +619,7 @@ class SecurityViolationFeedbackTest {
 		Locale.setDefault(Locale.ENGLISH);
 		Throwable reported = ReportingUtils.processThrowable(new SelfCausingException(),
 				contextFor("privilegedOnlyPolicy"));
-		assertThat(reported).isExactlyInstanceOf(SecurityException.class)
-				.hasMessage("Ares Security Error (Reason: Student-Code; Stage: Execution): Policy message");
+		assertThat(reported).isExactlyInstanceOf(AssertionError.class).hasMessage("Policy message");
 		assertThat(SelfCausingException.asked).isFalse();
 	}
 
@@ -794,8 +793,7 @@ class SecurityViolationFeedbackTest {
 		Locale.setDefault(Locale.ENGLISH);
 		Throwable reported = ReportingUtils.processThrowable(new WrappingException(realViolation()),
 				contextFor("privilegedOnlyPolicy"));
-		assertThat(reported).isExactlyInstanceOf(SecurityException.class)
-				.hasMessage("Ares Security Error (Reason: Student-Code; Stage: Execution): Policy message");
+		assertThat(reported).isExactlyInstanceOf(AssertionError.class).hasMessage("Policy message");
 	}
 
 	/**
@@ -1210,8 +1208,7 @@ class SecurityViolationFeedbackTest {
 		Locale.setDefault(Locale.ENGLISH);
 		Throwable reported = ReportingUtils.processThrowable(withMoreFailuresThanTheSearchReads(),
 				contextFor("privilegedOnlyPolicy"));
-		assertThat(reported).isExactlyInstanceOf(SecurityException.class)
-				.hasMessage("Ares Security Error (Reason: Student-Code; Stage: Execution): Policy message");
+		assertThat(reported).isExactlyInstanceOf(AssertionError.class).hasMessage("Policy message");
 	}
 
 	/**
