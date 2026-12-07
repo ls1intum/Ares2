@@ -69,6 +69,15 @@ public class PenguinTest {
 The combined annotations are functionally equivalent, and can be used where a more concise
 syntax is preferred.
 
+:::warning[Shared setup needs an annotation on the class]
+JUnit applies an extension that a method annotation brings to that method alone. In a class whose
+tests carry only `@PublicTest` or `@HiddenTest`, Ares therefore never sees the class's `@BeforeAll`,
+`@AfterAll` or a constructor shared under `@TestInstance(PER_CLASS)`. They run before the deadline,
+their console output and failure text are shown, and Ares checks the policy's lists for each test
+rather than once for the class. Put `@Public` or `@Hidden` on every class that has hidden tests and
+such shared phases.
+:::
+
 ## Deadlines
 
 Hidden tests require a deadline. If a test method is marked `@Hidden` (or `@HiddenTest`), no
