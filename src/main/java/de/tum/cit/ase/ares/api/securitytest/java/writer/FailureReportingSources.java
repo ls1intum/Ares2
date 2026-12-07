@@ -241,8 +241,10 @@ final class FailureReportingSources {
 				}
 
 				/**
-				 * Whether a class is one of the copied Ares classes: in their package, and
-				 * loaded by the same loader from the same place as the copied {@code Messages}.
+				 * Whether a class is one of the copied Ares classes: in their package, and either
+				 * on the boot class path, where an exercise build puts only copied checks, or
+				 * loaded by the same loader from the same place as the copied {@code Messages}
+				 * or as this hook, which the test output holds beside them.
 				 *
 				 * @param className the class that made a failure
 				 * @return true for a copied Ares class
@@ -253,14 +255,20 @@ final class FailureReportingSources {
 					}
 					try {
 						Class<?> maker = Class.forName(className, false, GeneratedFailureReporting.class.getClassLoader());
-						java.security.CodeSource source = maker.getProtectionDomain().getCodeSource();
-						java.security.CodeSource copied = @MESSAGES@.class.getProtectionDomain().getCodeSource();
-						return maker.getClassLoader() == @MESSAGES@.class.getClassLoader() && source != null && copied != null
-								&& source.getLocation() != null && copied.getLocation() != null
-								&& source.getLocation().toExternalForm().equals(copied.getLocation().toExternalForm());
+						return maker.getClassLoader() == null || besides(maker, @MESSAGES@.class)
+								|| besides(maker, GeneratedFailureReporting.class);
 					} catch (ClassNotFoundException | RuntimeException | LinkageError unresolvable) {
 						return false;
 					}
+				}
+
+				/** Whether two classes share a loader that is not the boot loader, and a known place. */
+				private static boolean besides(Class<?> type, Class<?> other) {
+					java.security.CodeSource source = type.getProtectionDomain().getCodeSource();
+					java.security.CodeSource otherSource = other.getProtectionDomain().getCodeSource();
+					return type.getClassLoader() != null && type.getClassLoader() == other.getClassLoader() && source != null
+							&& otherSource != null && source.getLocation() != null && otherSource.getLocation() != null
+							&& source.getLocation().toExternalForm().equals(otherSource.getLocation().toExternalForm());
 				}
 
 				/**

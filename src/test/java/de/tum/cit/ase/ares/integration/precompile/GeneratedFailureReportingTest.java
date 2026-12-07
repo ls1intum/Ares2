@@ -1333,6 +1333,67 @@ class GeneratedFailureReportingTest {
 		}
 
 		/**
+		 * With the copied {@code Messages} on the boot class path, as the Gradle
+		 * instrumentation recipe puts it, an error the copied architecture classes
+		 * raise still counts as Ares's own and keeps its text at LOW, while the same
+		 * error from a class outside their package does not.
+		 *
+		 * @param bootFolder where the boot copy of {@code Messages} is placed.
+		 * @throws Exception if compiling or starting the JVM fails
+		 */
+		@Test
+		void aConfigurationErrorKeepsItsTextWithMessagesOnTheBootPath(@TempDir Path bootFolder) throws Exception {
+			for (String folder : List.of("com/example/ares/api/localization", "com/example/ares/api/util")) {
+				Files.createDirectories(bootFolder.resolve(folder));
+				try (var copies = Files.list(low.resolve(folder))) {
+					for (Path file : copies.filter(Files::isRegularFile).toList()) {
+						Files.copy(file, bootFolder.resolve(folder).resolve(file.getFileName().toString()));
+					}
+				}
+			}
+			Path probe = Files.createDirectories(tempDir.resolve("boot-probe/sources/com/example/probe"));
+			Files.writeString(probe.resolve("BootProbe.java"),
+					"""
+							package com.example.probe;
+
+							public final class BootProbe {
+								public static void main(String[] arguments) throws Exception {
+									System.out.println("ares.probe.messagesLoader="
+											+ Class.forName("com.example.ares.api.localization.Messages", false,
+													BootProbe.class.getClassLoader()).getClassLoader());
+									java.lang.reflect.Method check = Class.forName("de.tum.cit.ase.ares.generated.GeneratedFailureReporting")
+											.getDeclaredMethod("isAresConfigurationError", Throwable.class);
+									check.setAccessible(true);
+									for (String maker : arguments) {
+										SecurityException error = new SecurityException("configuration");
+										error.setStackTrace(new StackTraceElement[] { new StackTraceElement(maker, "check", null, 1) });
+										System.out.println("ares.probe." + maker + "=" + check.invoke(null, error));
+									}
+									System.exit(0);
+								}
+							}
+							""");
+			Path probeClasses = Files.createDirectories(tempDir.resolve("boot-probe/classes"));
+			GeneratedCodeRuns.compile(probeClasses, List.of(probe.getParent().getParent().getParent()));
+			String classPath = String.join(File.pathSeparator, probeClasses.toString(), low.toString(),
+					low.resolveSibling(low.getFileName() + "-resources").toString(),
+					System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")));
+			Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+					"-Xbootclasspath/a:" + bootFolder, "-cp", classPath, "com.example.probe.BootProbe", ARCHUNIT_TEST,
+					LOOKALIKE).redirectErrorStream(true).start();
+			try {
+				java.util.concurrent.CompletableFuture<String> drained = GeneratedCodeRuns.drain(process);
+				assertThat(process.waitFor(60, TimeUnit.SECONDS)).as("the probe finished").isTrue();
+				String output = drained.get(10, TimeUnit.SECONDS);
+				assertThat(output).as(output).contains("ares.probe.messagesLoader=null")
+						.contains("ares.probe." + ARCHUNIT_TEST + "=true")
+						.contains("ares.probe." + LOOKALIKE + "=false");
+			} finally {
+				process.destroyForcibly();
+			}
+		}
+
+		/**
 		 * Runs the compiled probe in a JVM of its own and returns what it printed.
 		 *
 		 * @param mode what the probe attaches to the blocked action.
