@@ -80,6 +80,7 @@ final class HiddenTestsSources {
 			import org.junit.jupiter.api.extension.ExtensionContext;
 			import org.junit.jupiter.api.extension.InvocationInterceptor;
 			import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
+			import org.junit.jupiter.api.extension.TestInstantiationAwareExtension.ExtensionContextScope;
 			import org.junit.platform.commons.support.AnnotationSupport;
 
 			/**
@@ -103,8 +104,10 @@ final class HiddenTestsSources {
 				/**
 				 * Skips a hidden test template, such as a parameterised test, before the
 				 * deadline. JUnit asks this before it runs the template's argument sources,
-				 * so their student code cannot print or fail while the test is held back. A
-				 * list entry contradicting the template's annotation is refused first.
+				 * so their student code cannot print or fail while the test is held back. It
+				 * follows a decision its class already made, so it never runs once its class
+				 * setup was held back. A list entry contradicting the template's annotation is
+				 * refused first.
 				 *
 				 * @param context the test's or container's context
 				 * @return disabled with the deadline message for a held-back hidden template
@@ -114,7 +117,7 @@ final class HiddenTestsSources {
 					Optional<Method> template = context.getTestMethod()
 							.filter(method -> AnnotationSupport.isAnnotated(method, TestTemplate.class));
 					if (template.isPresent() && context.getTestClass().isPresent()
-							&& isHidden(context.getTestClass().get(), Optional.of(template.get().getName())) && isHeldBack()) {
+							&& isHidden(context.getTestClass().get(), Optional.of(template.get().getName())) && isHeldBack(context)) {
 						requireAgreement(context.getTestClass().get(), template.get());
 						return ConditionEvaluationResult.disabled(@MESSAGES@.localized("test_guard.hidden_test_before_deadline_message", @SETTINGS@.@DEADLINE_TEXT@));
 					}
@@ -167,9 +170,19 @@ final class HiddenTestsSources {
 				}
 
 				/**
+				 * Makes JUnit hand the constructor interception the context of the test method,
+				 * so a per-test instance is judged by its own test, and a public test, even one
+				 * JUnit then skips, is built as usual. A shared instance keeps the class context.
+				 */
+				@Override
+				public ExtensionContextScope getTestInstantiationExtensionContextScope(ExtensionContext rootContext) {
+					return ExtensionContextScope.TEST_METHOD;
+				}
+
+				/**
 				 * Hides constructor output and failure details for a hidden test. Before the
-				 * deadline it builds no instance for a hidden test, nor for a class whose tests
-				 * are all hidden, and fails with the scheduling message instead.
+				 * deadline it builds no instance for a hidden test, nor a shared one for a class
+				 * whose tests are all hidden, and fails with the scheduling message instead.
 				 */
 				@Override
 				public <T> T interceptTestClassConstructor(Invocation<T> invocation,
@@ -178,7 +191,7 @@ final class HiddenTestsSources {
 						invocation.skip();
 						throw new HiddenTestScheduled(@MESSAGES@.localized("test_guard.hidden_test_before_deadline_message", @SETTINGS@.@DEADLINE_TEXT@));
 					}
-					return guardLifecycle(invocation, context);
+					return guardLifecycle(invocation, context, true);
 				}
 
 				/**
@@ -244,7 +257,9 @@ final class HiddenTestsSources {
 						requireAgreement(testClass.get(), method.get());
 						return isHidden(testClass.get(), Optional.of(method.get().getName())) && isHeldBack(context);
 					}
-					return hasTests(testClass.get()) && allTestsHidden(testClass.get()) && isHeldBack(context);
+					boolean hidden = hasTests(testClass.get()) ? allTestsHidden(testClass.get())
+							: isHidden(testClass.get(), Optional.empty());
+					return hidden && isHeldBack(context);
 				}
 
 				/**
@@ -272,17 +287,25 @@ final class HiddenTestsSources {
 
 				/**
 				 * The test methods JUnit finds in a class and its supertypes: every method
-				 * carrying an annotation JUnit marks as testable, such as {@code @Test}.
+				 * carrying an annotation JUnit marks as testable, such as {@code @Test}, except
+				 * one marked {@code @Disabled}, which JUnit never runs.
 				 */
 				private static List<Method> testMethods(Class<?> testClass) {
-					return AnnotationSupport.findAnnotatedMethods(testClass, org.junit.platform.commons.annotation.Testable.class,
-							org.junit.platform.commons.support.HierarchyTraversalMode.TOP_DOWN);
+					return AnnotationSupport
+							.findAnnotatedMethods(testClass, org.junit.platform.commons.annotation.Testable.class,
+									org.junit.platform.commons.support.HierarchyTraversalMode.TOP_DOWN)
+							.stream().filter(test -> !AnnotationSupport.isAnnotated(test, org.junit.jupiter.api.Disabled.class))
+							.toList();
 				}
 
-				/** The nested test classes a class declares, which its shared setup also serves. */
+				/**
+				 * The nested test classes JUnit runs for a class, declared by it or inherited
+				 * from a supertype, as JUnit finds them, except one marked {@code @Disabled}.
+				 */
 				private static List<Class<?>> nestedClasses(Class<?> testClass) {
-					return Stream.of(testClass.getDeclaredClasses())
-							.filter(nested -> nested.isAnnotationPresent(org.junit.jupiter.api.Nested.class)).toList();
+					return org.junit.platform.commons.support.ReflectionSupport
+							.findNestedClasses(testClass, nested -> nested.isAnnotationPresent(org.junit.jupiter.api.Nested.class)
+									&& !AnnotationSupport.isAnnotated(nested, org.junit.jupiter.api.Disabled.class));
 				}
 
 				/**
@@ -723,29 +746,51 @@ final class HiddenTestsSources {
 				}
 
 				/**
-				 * Whether one test is held back, read once for it and kept, so its setup, its
-				 * body and its teardown follow the same decision even when the deadline
-				 * passes between them. The key names the test, since a store also returns what
-				 * an enclosing context, such as a factory's, put under the same key.
+				 * Whether the hidden tests of a context's test class are held back: one decision
+				 * per class, taken at the first phase that asks and kept, so every later phase
+				 * and test of the class follows it even when the deadline or the early run ends
+				 * meanwhile. A class held back by its enclosing class is held back too.
 				 *
-				 * @param context the test's context
-				 * @return true when the test is held back
+				 * @param context any context of the class or of one of its tests
+				 * @return true when its hidden tests are held back
 				 */
 				private static boolean isHeldBack(ExtensionContext context) {
-					ExtensionContext.Store store = context.getStore(ExtensionContext.Namespace.create(GeneratedHiddenTests.class));
-					for (Optional<ExtensionContext> enclosing = context.getParent(); enclosing.isPresent(); enclosing = enclosing
-							.get().getParent()) {
-						if (Boolean.TRUE.equals(store.get("heldBack " + enclosing.get().getUniqueId()))) {
-							return true;
-						}
+					Optional<ExtensionContext> owner = classContextOf(context);
+					return owner.isPresent() ? classDecision(owner.get()) : isHeldBack();
+				}
+
+				/**
+				 * The decision of one test class: its enclosing class's hold-back first, else its
+				 * own, read once and kept in its store under a key naming the class itself, since
+				 * a nested class's store also shows its enclosing class's entries.
+				 */
+				private static boolean classDecision(ExtensionContext classContext) {
+					Optional<ExtensionContext> enclosing = classContext.getParent().flatMap(GeneratedHiddenTests::classContextOf);
+					if (enclosing.isPresent() && classDecision(enclosing.get())) {
+						return true;
 					}
-					String key = "heldBack " + context.getUniqueId();
+					ExtensionContext.Store store = classContext.getStore(ExtensionContext.Namespace.create(GeneratedHiddenTests.class));
+					String key = "heldBack " + classContext.getRequiredTestClass().getName();
 					Object decided = store.get(key);
 					if (decided == null) {
 						decided = isHeldBack();
 						store.put(key, decided);
 					}
 					return Boolean.TRUE.equals(decided);
+				}
+
+				/**
+				 * The context of the test class a context belongs to: itself or the nearest
+				 * enclosing context with a test class and no test method.
+				 */
+				private static Optional<ExtensionContext> classContextOf(ExtensionContext context) {
+					for (Optional<ExtensionContext> current = Optional.of(context); current.isPresent(); current = current.get()
+							.getParent()) {
+						if (current.get().getTestClass().isPresent() && current.get().getTestMethod().isEmpty()) {
+							return current;
+						}
+					}
+					return Optional.empty();
 				}
 
 				/** Whether hidden tests are held back now: before the deadline, unless their early run has begun. */
@@ -773,10 +818,20 @@ final class HiddenTestsSources {
 
 				/** Runs a hidden constructor or lifecycle method without visible output. */
 				private static <T> T guardLifecycle(Invocation<T> invocation, ExtensionContext context) throws Throwable {
+					return guardLifecycle(invocation, context, false);
+				}
+
+				/**
+				 * Runs a constructor or lifecycle method without visible output when it belongs
+				 * to a hidden test, or when it serves the whole class, or builds any instance of
+				 * it, and the class has a hidden test.
+				 */
+				private static <T> T guardLifecycle(Invocation<T> invocation, ExtensionContext context, boolean classWide)
+						throws Throwable {
 					Optional<Class<?>> testClass = nearest(context, ExtensionContext::getTestClass);
 					Optional<String> methodName = nearest(context, ExtensionContext::getTestMethod).map(Method::getName);
 					if (testClass.isEmpty() || !(isHidden(testClass.get(), methodName)
-							|| methodName.isEmpty() && containsHiddenMethod(testClass.get()))) {
+							|| (classWide || methodName.isEmpty()) && containsHiddenMethod(testClass.get()))) {
 						return invocation.proceed();
 					}
 					try (OutputCapture capture = new OutputCapture(!outputLimitGuards(testClass.get(), methodName))) {
@@ -800,9 +855,8 @@ final class HiddenTestsSources {
 							return true;
 						}
 					}
-					for (Class<?> nested : testClass.getDeclaredClasses()) {
-						if (nested.isAnnotationPresent(org.junit.jupiter.api.Nested.class)
-								&& (isHidden(nested, Optional.empty()) || containsHiddenMethod(nested))) {
+					for (Class<?> nested : nestedClasses(testClass)) {
+						if (isHidden(nested, Optional.empty()) || containsHiddenMethod(nested)) {
 							return true;
 						}
 					}
