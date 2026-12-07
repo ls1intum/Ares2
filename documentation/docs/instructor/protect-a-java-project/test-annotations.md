@@ -113,6 +113,11 @@ java.lang.SecurityException: Ares Security Error (Reason: Ares-Code; Stage: Exec
 and the test was not executed, because the deadline is always checked before any hidden test
 method runs.
 
+After the deadline, a failing hidden test shows only `Hidden test failed.` and none of the console
+output its own phases print. Ares replaces `System.out` and `System.err` while each of these phases
+runs. Code that kept the stream from earlier, for example in a static field set during a public
+test, or a thread that keeps running after the phase, can still print to the build log.
+
 :::warning[Always specify the time zone]
 The annotation parser permits leaving the time zone unspecified, but doing so risks running
 the tests at the wrong time when the build agent's time zone differs from the one on your own
