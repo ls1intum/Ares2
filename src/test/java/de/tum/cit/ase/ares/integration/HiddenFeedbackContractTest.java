@@ -376,7 +376,7 @@ class HiddenFeedbackContractTest {
 	void aDisabledPublicTestKeepsTheSharedPhasesBack() {
 		FutureHiddenClassSetupUsers.PHASES.clear();
 		Events events = EngineTestKit.engine("junit-jupiter")
-				.selectors(selectClass(FutureHiddenClassSetupUsers.WithDisabledPublicTest.class)).execute()
+				.selectors(selectClass(FutureHiddenClassSetupUsers.WithDisabledPublicCase.class)).execute()
 				.testEvents();
 		assertThat(events.failed().count()).isEqualTo(1);
 		assertSchedulingFailure(events);
@@ -494,7 +494,7 @@ class HiddenFeedbackContractTest {
 		assertThat(FutureHiddenClassSetupUsers.PHASES).containsExactly("beforeAll", "dueBody", "afterAll");
 		FutureHiddenClassSetupUsers.PHASES.clear();
 		Events mixed = EngineTestKit.engine("junit-jupiter")
-				.selectors(selectClass(FutureHiddenClassSetupUsers.WithPublicTest.class)).execute().testEvents();
+				.selectors(selectClass(FutureHiddenClassSetupUsers.WithPublicCase.class)).execute().testEvents();
 		assertThat(mixed.succeeded().count()).isEqualTo(1);
 		assertSchedulingFailure(mixed);
 		assertThat(FutureHiddenClassSetupUsers.PHASES).containsExactly("beforeAll", "publicBody", "afterAll");

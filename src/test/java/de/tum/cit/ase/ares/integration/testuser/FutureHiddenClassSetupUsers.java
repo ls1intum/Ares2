@@ -194,7 +194,7 @@ public final class FutureHiddenClassSetupUsers {
 	 */
 	@Hidden
 	@Policy(activated = false)
-	public static class WithPublicTest {
+	public static class WithPublicCase {
 
 		/** Records the shared setup. */
 		@BeforeAll
@@ -228,7 +228,7 @@ public final class FutureHiddenClassSetupUsers {
 	 */
 	@Hidden
 	@Policy(activated = false)
-	public static class WithDisabledPublicTest {
+	public static class WithDisabledPublicCase {
 
 		/** Records the shared setup. */
 		@BeforeAll
