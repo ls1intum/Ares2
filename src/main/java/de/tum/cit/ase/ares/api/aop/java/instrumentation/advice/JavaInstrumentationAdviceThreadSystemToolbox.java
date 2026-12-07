@@ -228,14 +228,47 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 
 	/**
 	 * Records the loader of a generated hook, so the identity and location checks
-	 * can find the hooks from the boot class path. The first registration wins; a
-	 * later one, a class that is not a generated hook by name, or one without a
-	 * loader is ignored.
+	 * can find the hooks from the boot class path. Only the hook itself may
+	 * register, from its own code, and only when it is the very hook its loader
+	 * finds beside the copied checks. The first registration wins; any other is
+	 * ignored.
 	 *
 	 * @param hook the generated hook registering itself.
 	 */
 	public static void registerGeneratedHookLoader(@Nullable Class<?> hook) {
-		if (hook != null && hook.getClassLoader() != null && hook.getName().equals(generatedHookOf(hook.getName()))) {
+		acceptRegistration(hook,
+				java.lang.StackWalker.getInstance(java.lang.StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass(),
+				copiedChecksPrefix());
+	}
+
+	/**
+	 * The same registration, with the package prefix the copied checks live below
+	 * given explicitly, so a test can stand in for a copy a precompile run made.
+	 *
+	 * @param hook               the generated hook registering itself.
+	 * @param copiedChecksPrefix the prefix of the copied checks' package, up to
+	 *                           {@code ares.api.}
+	 */
+	static void registerGeneratedHookLoader(@Nullable Class<?> hook, @Nonnull String copiedChecksPrefix) {
+		acceptRegistration(hook,
+				java.lang.StackWalker.getInstance(java.lang.StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass(),
+				copiedChecksPrefix);
+	}
+
+	/**
+	 * Keeps a hook's loader when the hook registers itself, is a generated hook by
+	 * name and is the very class its own loader finds beside the copied checks, so
+	 * code that merely holds a class of that name gets nothing.
+	 *
+	 * @param hook               the class to register.
+	 * @param caller             the class that called the registration.
+	 * @param copiedChecksPrefix the copied checks' package prefix.
+	 */
+	private static void acceptRegistration(@Nullable Class<?> hook, @Nonnull Class<?> caller,
+			@Nonnull String copiedChecksPrefix) {
+		if (hook != null && hook == caller && hook.getClassLoader() != null
+				&& hook.getName().equals(generatedHookOf(hook.getName()))
+				&& isTheGeneratedHook(hook, hook.getName(), copiedChecksPrefix, hook.getClassLoader())) {
 			GENERATED_HOOK_LOADER.compareAndSet(null, hook.getClassLoader());
 		}
 	}

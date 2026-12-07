@@ -68,73 +68,86 @@ public final class GeneratedStackFrames {
 
 			public final class Messages {
 			}
-			""", GENERATED_HOOK, """
-			package de.tum.cit.ase.ares.generated;
+			""", GENERATED_HOOK,
+			"""
+					package de.tum.cit.ase.ares.generated;
 
-			public final class GeneratedStrictTimeout {
-				public static Object executeWithTimeout(java.util.concurrent.Callable<?> body) throws Exception {
-					return body.call();
-				}
+					public final class GeneratedStrictTimeout {
+						public static Object executeWithTimeout(java.util.concurrent.Callable<?> body) throws Exception {
+							return body.call();
+						}
 
-				public static Object bounded(java.util.concurrent.Callable<?> body) throws Exception {
-					return body.call();
-				}
+						public static void register(Class<?> backend, String prefix) throws Exception {
+							java.lang.reflect.Method register = backend.getDeclaredMethod("registerGeneratedHookLoader", Class.class,
+									String.class);
+							register.setAccessible(true);
+							register.invoke(null, GeneratedStrictTimeout.class, prefix);
+						}
 
-				public static Object call(java.util.concurrent.Callable<?> body) throws Exception {
-					return body.call();
-				}
+						public static Object bounded(java.util.concurrent.Callable<?> body) throws Exception {
+							return body.call();
+						}
 
-				public static final class WorkerFactory {
-					public static Object newThread(java.util.concurrent.Callable<?> body) throws Exception {
-						return body.call();
+						public static Object call(java.util.concurrent.Callable<?> body) throws Exception {
+							return body.call();
+						}
+
+						public static final class WorkerFactory {
+							public static Object newThread(java.util.concurrent.Callable<?> body) throws Exception {
+								return body.call();
+							}
+						}
 					}
-				}
-			}
-			""", GENERATED_REPORTING, """
-			package de.tum.cit.ase.ares.generated;
+					""",
+			GENERATED_REPORTING, """
+					package de.tum.cit.ase.ares.generated;
 
-			public final class GeneratedFailureReporting {
-				public static Object bounded(java.util.concurrent.Callable<?> body) throws Exception {
-					return body.call();
-				}
+					public final class GeneratedFailureReporting {
+						public static Object bounded(java.util.concurrent.Callable<?> body) throws Exception {
+							return body.call();
+						}
 
-				public static Object call(java.util.concurrent.Callable<?> body) throws Exception {
-					return body.call();
-				}
-			}
-			""", STUDENT_REPORTING_LOOKALIKE, """
-			package com.example.student;
+						public static Object call(java.util.concurrent.Callable<?> body) throws Exception {
+							return body.call();
+						}
+					}
+					""", STUDENT_REPORTING_LOOKALIKE, """
+					package com.example.student;
 
-			public final class StudentReporting {
-				public static Object bounded(java.util.concurrent.Callable<?> body) throws Exception {
-					return body.call();
-				}
-			}
-			""", OTHER_GENERATED_CLASS, """
-			package de.tum.cit.ase.ares.generated;
+					public final class StudentReporting {
+						public static Object bounded(java.util.concurrent.Callable<?> body) throws Exception {
+							return body.call();
+						}
+					}
+					""", OTHER_GENERATED_CLASS,
+			"""
+					package de.tum.cit.ase.ares.generated;
 
-			public final class OtherHook {
-				public static Object executeWithTimeout(java.util.concurrent.Callable<?> body) throws Exception {
-					return body.call();
-				}
-			}
-			""", STUDENT_LOOKALIKE, """
-			package com.example.student;
+					public final class OtherHook {
+						public static Object executeWithTimeout(java.util.concurrent.Callable<?> body) throws Exception {
+							return body.call();
+						}
+					}
+					""",
+			STUDENT_LOOKALIKE,
+			"""
+					package com.example.student;
 
-			public final class StudentTimeout {
-				public static Object executeWithTimeout(java.util.concurrent.Callable<?> body) throws Exception {
-					return body.call();
-				}
-			}
-			""", STUDENT_CODE, """
-			package com.example.student;
+					public final class StudentTimeout {
+						public static Object executeWithTimeout(java.util.concurrent.Callable<?> body) throws Exception {
+							return body.call();
+						}
+					}
+					""",
+			STUDENT_CODE, """
+					package com.example.student;
 
-			public final class StudentCode {
-				public static Object run(java.util.concurrent.Callable<?> body) throws Exception {
-					return body.call();
-				}
-			}
-			""");
+					public final class StudentCode {
+						public static Object run(java.util.concurrent.Callable<?> body) throws Exception {
+							return body.call();
+						}
+					}
+					""");
 
 	/** Loads the stand-ins compiled beside the copied checks. */
 	private final ClassLoader loader;
@@ -290,9 +303,10 @@ public final class GeneratedStackFrames {
 
 	/**
 	 * Checks the loader a backend's checks use from the boot class path: the
-	 * application loader until a generated hook registers, then the first hook's
-	 * loader, so a hook from a child loader is exempt; a later lookalike, a class
-	 * that is not a hook and a null class change nothing.
+	 * application loader until a generated hook registers itself, then the first
+	 * hook's loader, so a hook from a child loader is exempt; a hook registered by
+	 * other code, a planted copy away from the copied checks, a later lookalike, a
+	 * class that is not a hook and a null class change nothing.
 	 *
 	 * @param backend the class holding the backend's check.
 	 * @throws Exception if a call fails
@@ -318,7 +332,13 @@ public final class GeneratedStackFrames {
 			Assertions.assertSame(ClassLoader.getSystemClassLoader(), trusted.invoke(null, (Object) null),
 					"a null class or a class that is not a hook must not register");
 			register.invoke(null, loader.loadClass(GENERATED_HOOK));
-			register.invoke(null, forgedLoader.loadClass(GENERATED_HOOK));
+			Assertions.assertSame(ClassLoader.getSystemClassLoader(), trusted.invoke(null, (Object) null),
+					"code other than the hook itself must not register the hook's loader");
+			registerItself(plantedLoader, backend);
+			Assertions.assertSame(ClassLoader.getSystemClassLoader(), trusted.invoke(null, (Object) null),
+					"a planted copy away from the copied checks must not register its loader");
+			registerItself(loader, backend);
+			registerItself(forgedLoader, backend);
 			ClassLoader chosen = (ClassLoader) trusted.invoke(null, (Object) null);
 			Assertions.assertSame(loader, chosen, "the first hook's loader must win over a later lookalike");
 			Assertions.assertTrue(
@@ -329,6 +349,19 @@ public final class GeneratedStackFrames {
 			java.util.concurrent.atomic.AtomicReference<Object> restore = (java.util.concurrent.atomic.AtomicReference<Object>) slot;
 			restore.set(before);
 		}
+	}
+
+	/**
+	 * Lets the generated timeout stand-in of a loader register itself with a
+	 * backend, as the generated hook does from its static initialiser.
+	 *
+	 * @param from    the loader the stand-in comes from.
+	 * @param backend the class holding the backend's registration.
+	 * @throws Exception if the call fails
+	 */
+	private static void registerItself(ClassLoader from, Class<?> backend) throws Exception {
+		from.loadClass(GENERATED_HOOK).getMethod("register", Class.class, String.class).invoke(null, backend,
+				COPIED_CHECKS_PREFIX);
 	}
 
 	/**
