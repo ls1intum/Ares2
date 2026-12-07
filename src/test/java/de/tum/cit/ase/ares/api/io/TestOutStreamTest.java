@@ -189,17 +189,20 @@ class TestOutStreamTest {
 
 	/**
 	 * A flush keeps the bytes of a character that is not complete yet, so the
-	 * character still counts when its last byte follows.
+	 * character still counts when its last byte follows and the next flush hands it
+	 * on whole.
 	 */
 	@Test
 	void aFlushKeepsThePartOfACharacterThatIsStillOpen() throws IOException {
 		byte[] cjk = "\u65e5".getBytes(StandardCharsets.UTF_8);
-		TestOutStream stream = new TestOutStream(output -> {
-		}, null, 1);
+		List<String> received = new ArrayList<>();
+		TestOutStream stream = new TestOutStream(output -> received.add(output.toString()), null, 1);
 		stream.write(cjk, 0, 1);
 		assertThrows(IllegalArgumentException.class, stream::flush);
 
 		assertDoesNotThrow(() -> stream.write(cjk, 1, 2));
+		stream.flush();
+		assertEquals(List.of("\u65e5"), received);
 		SecurityException refused = assertThrows(SecurityException.class, () -> stream.write('x'));
 		assertEquals(localized("output_tester.output_maxExceeded", 2L), refused.getMessage());
 	}
