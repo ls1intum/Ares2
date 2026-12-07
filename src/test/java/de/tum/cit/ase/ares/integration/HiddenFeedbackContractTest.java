@@ -66,12 +66,14 @@ class HiddenFeedbackContractTest {
 		assertHiddenFailure("hiddenTimeoutWithSecret");
 	}
 
-	/** A hidden abort keeps its result status without its private reason. */
+	/**
+	 * A hidden test whose code aborts, here with a failed assumption, fails as a
+	 * hidden failure without its private reason instead of being skipped.
+	 */
 	@Test
-	void hiddenAbortKeepsStatusWithoutReason() {
-		TestExecutionResult result = result("hiddenAbortWithSecret");
-		assertEquals(TestExecutionResult.Status.ABORTED, result.getStatus());
-		assertNoThrowableDetails(result.getThrowable().orElseThrow());
+	void hiddenAbortFailsWithoutReason() {
+		assertHiddenFailure("hiddenAbortWithSecret");
+		assertHiddenFailure("hiddenAssumptionWithSecret");
 	}
 
 	/**
@@ -488,8 +490,7 @@ class HiddenFeedbackContractTest {
 	 */
 	private static void assertNoThrowableDetails(Throwable throwable) {
 		assertNotNull(throwable);
-		assertThat(throwable.getMessage()).isIn(Messages.localized("test_guard.hidden_test_failed"),
-				Messages.localized("test_guard.hidden_test_aborted"));
+		assertThat(throwable.getMessage()).isEqualTo(Messages.localized("test_guard.hidden_test_failed"));
 		assertNull(throwable.getCause());
 		assertThat(throwable.getSuppressed()).isEmpty();
 		assertThat(throwable.getStackTrace()).isEmpty();

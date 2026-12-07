@@ -7,7 +7,6 @@ import java.util.*;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.junit.jupiter.api.extension.InvocationInterceptor.Invocation;
-import org.opentest4j.TestAbortedException;
 import org.slf4j.*;
 
 import de.tum.cit.ase.ares.api.context.TestContext;
@@ -42,7 +41,7 @@ public final class ReportingUtils {
 
 	/**
 	 * Turns a failure into what the report shows. A hidden test shows only that it
-	 * failed or was aborted, as a fixed Ares message without cause or stack, also
+	 * failed, as a fixed Ares message without cause or stack, also for an abort and
 	 * for an Ares fault, which is logged as a fixed line only. Otherwise an
 	 * internal fault shows a fixed prefixed {@link SecurityException} asking to
 	 * contact the instructor. Any other failure is cleaned, or replaced by the
@@ -55,7 +54,7 @@ public final class ReportingUtils {
 	public static Throwable processThrowable(Throwable t, TestContext context) {
 		if (context.findTestType().orElse(null) == TestType.HIDDEN) {
 			logHiddenInternalError(t);
-			return hiddenResult(t);
+			return hiddenFailure();
 		}
 		boolean aresInternalError = isAresInternalError(t);
 		if (aresInternalError) {
@@ -84,16 +83,10 @@ public final class ReportingUtils {
 	}
 
 	/**
-	 * The result of a hidden test: aborted stays aborted, anything else is the
-	 * fixed hidden failure. Neither carries the original's text, cause or stack.
-	 */
-	private static Throwable hiddenResult(Throwable original) {
-		return original instanceof TestAbortedException ? new HiddenTestAbort() : hiddenFailure();
-	}
-
-	/**
-	 * The fixed failure of a hidden test. Its reason is Student-Code whatever the
-	 * cause, so the reason says nothing about why the hidden test failed.
+	 * The fixed failure of a hidden test, for every throwable, aborts included,
+	 * since student code can abort a test itself and so turn a failure into a skip.
+	 * Its reason is Student-Code whatever the cause, so the reason says nothing
+	 * about why the hidden test failed.
 	 */
 	private static SecurityException hiddenFailure() {
 		SecurityException failure = new SecurityException(localized("test_guard.hidden_test_failed")); //$NON-NLS-1$
@@ -111,7 +104,7 @@ public final class ReportingUtils {
 	 */
 	public static Throwable redactHiddenLifecycleFailure(Throwable original) {
 		logHiddenInternalError(original);
-		return hiddenResult(original);
+		return hiddenFailure();
 	}
 
 	private static boolean isAresInternalError(Throwable t) {

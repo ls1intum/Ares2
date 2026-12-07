@@ -87,19 +87,25 @@ class ReportingUtilsMessageShapeTest {
 	}
 
 	/**
-	 * An aborted hidden test stays aborted and shows only the fixed hidden abort,
-	 * without its reason, cause or stack.
+	 * An abort in a hidden test, which student code can raise with a failed
+	 * assumption, shows the fixed hidden failure, so student code cannot turn a
+	 * failing hidden test into a skipped one.
 	 */
 	@Test
-	void hiddenAbortStaysAbortedWithTheFixedText() throws Exception {
+	void hiddenAbortBecomesTheHiddenFailure() throws Exception {
 		TestContext hidden = TestContextFixtures.of(Fixtures.class, "plain", TestType.HIDDEN); //$NON-NLS-1$
 
-		Throwable reported = ReportingUtils.processThrowable(new TestAbortedException(STUDENT_SECRET), hidden);
+		assertHiddenFailure(ReportingUtils.processThrowable(new TestAbortedException(STUDENT_SECRET), hidden));
+	}
 
-		assertThat(reported).isInstanceOf(TestAbortedException.class).hasNoCause()
-				.hasMessage(Messages.localized("test_guard.hidden_test_aborted"));
-		assertThat(reported.getSuppressed()).isEmpty();
-		assertThat(reported.getStackTrace()).isEmpty();
+	/** An abort in a public test stays an abort and keeps its reason. */
+	@Test
+	void publicAbortStaysAborted() throws Exception {
+		TestContext visible = TestContextFixtures.of(Fixtures.class, "plain", TestType.PUBLIC); //$NON-NLS-1$
+
+		Throwable reported = ReportingUtils.processThrowable(new TestAbortedException(STUDENT_SECRET), visible);
+
+		assertThat(reported).isInstanceOf(TestAbortedException.class).hasMessageContaining(STUDENT_SECRET);
 	}
 
 	/**

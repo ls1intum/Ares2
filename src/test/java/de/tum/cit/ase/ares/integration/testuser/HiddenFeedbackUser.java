@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.integration.testuser;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.MethodOrderer.MethodName;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.opentest4j.TestAbortedException;
@@ -88,11 +89,18 @@ public class HiddenFeedbackUser {
 		throw new SecurityException(INTERNAL_ARES_ERROR_MESSAGE);
 	}
 
-	/** A hidden abort keeps its status without its private reason. */
+	/** A hidden abort fails without its private reason. */
 	@HiddenTest
 	@Deadline("2000-01-01 00:00")
 	void hiddenAbortWithSecret() {
 		throw new TestAbortedException("SECRET_HIDDEN_ABORT");
+	}
+
+	/** A hidden failed assumption fails without its private reason. */
+	@HiddenTest
+	@Deadline("2000-01-01 00:00")
+	void hiddenAssumptionWithSecret() {
+		Assumptions.assumeTrue(false, "SECRET_HIDDEN_ASSUMPTION");
 	}
 
 	/**
