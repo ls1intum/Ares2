@@ -268,4 +268,43 @@ public final class FutureHiddenClassSetupUsers {
 			}
 		}
 	}
+
+	/**
+	 * A hidden class whose nested class has plain JUnit tests, hidden only through
+	 * this class, with the nested class's own deadline and shared phases.
+	 */
+	@Hidden
+	@Policy(activated = false)
+	public static class HiddenByEnclosingClass {
+
+		/** A nested class sharing one instance, hidden by its enclosing class. */
+		@Nested
+		@Deadline("2999-01-01 00:00 UTC")
+		@TestInstance(Lifecycle.PER_CLASS)
+		class Inner {
+
+			/** Records that the shared instance was built. */
+			Inner() {
+				PHASES.add("constructor");
+			}
+
+			/** Records the shared setup. */
+			@BeforeAll
+			void beforeAll() {
+				PHASES.add("beforeAll");
+			}
+
+			/** Records the shared teardown. */
+			@AfterAll
+			void afterAll() {
+				PHASES.add("afterAll");
+			}
+
+			/** Records the body. */
+			@Test
+			void innerBody() {
+				PHASES.add("innerBody");
+			}
+		}
+	}
 }

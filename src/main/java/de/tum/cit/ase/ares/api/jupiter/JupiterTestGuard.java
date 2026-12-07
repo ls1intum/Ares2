@@ -4,7 +4,6 @@ import static de.tum.cit.ase.ares.api.internal.ReportingUtils.doProceedAndPostPr
 import static de.tum.cit.ase.ares.api.internal.ReportingUtils.redactHiddenLifecycleFailure;
 import static de.tum.cit.ase.ares.api.internal.TestGuardUtils.checkForHidden;
 
-import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.time.ZonedDateTime;
@@ -291,7 +290,8 @@ public final class JupiterTestGuard
 		}
 		ZonedDateTime time = decisionTime(context);
 		RuntimeException first = null;
-		Iterator<PlannedTest> tests = testsBelow(testClass.get(), new HashSet<>()).iterator();
+		Iterator<PlannedTest> tests = testsBelow(testClass.get(), new HashSet<>(), false)
+				.filter(test -> !test.disabled()).iterator();
 		while (tests.hasNext()) {
 			Optional<RuntimeException> refusal = refusalOf(tests.next().contextIn(context), time);
 			if (refusal.isEmpty()) {
@@ -326,36 +326,36 @@ public final class JupiterTestGuard
 
 	/**
 	 * The tests of a class: its own, its inherited ones and those of the
-	 * {@code @Nested} classes it or a supertype declares, at any depth, leaving out
-	 * a method or nested class marked {@code @Disabled}. JUnit's selection and its
-	 * other conditions are not known here, so a test they leave out stays in.
+	 * {@code @Nested} classes it or a supertype declares, at any depth, each marked
+	 * disabled when it or a nested class around it is {@code @Disabled}. JUnit's
+	 * selection and its other conditions are not known here.
 	 *
-	 * @param type    the class.
-	 * @param visited the classes already searched, against cycles.
+	 * @param type     the class.
+	 * @param visited  the classes already searched, against cycles.
+	 * @param disabled whether the class lies in a disabled nested class.
 	 * @return the tests with the class each runs in
 	 */
-	private static Stream<PlannedTest> testsBelow(Class<?> type, Set<Class<?>> visited) {
+	private static Stream<PlannedTest> testsBelow(Class<?> type, Set<Class<?>> visited, boolean disabled) {
 		if (!visited.add(type)) {
 			return Stream.empty();
 		}
-		Stream<PlannedTest> own = ConfigurationUtils.testMethodsJUnitRuns(type)
-				.filter(method -> !AnnotationSupport.isAnnotated(method, Disabled.class))
-				.map(method -> new PlannedTest(type, method));
+		Stream<PlannedTest> own = ConfigurationUtils.testMethodsJUnitRuns(type).map(method -> new PlannedTest(type,
+				method, disabled || AnnotationSupport.isAnnotated(method, Disabled.class)));
 		Stream<PlannedTest> nested = ConfigurationUtils.typeHierarchy(type)
 				.flatMap(current -> Stream.of(current.getDeclaredClasses()))
-				.filter(inner -> AnnotationSupport.isAnnotated(inner, Nested.class))
-				.filter(inner -> !AnnotationSupport.isAnnotated(inner, Disabled.class))
-				.flatMap(inner -> testsBelow(inner, visited));
+				.filter(inner -> AnnotationSupport.isAnnotated(inner, Nested.class)).flatMap(inner -> testsBelow(inner,
+						visited, disabled || AnnotationSupport.isAnnotated(inner, Disabled.class)));
 		return Stream.concat(own, nested);
 	}
 
 	/**
 	 * A test of a class, with the class it runs in.
 	 *
-	 * @param owner  the class running the test.
-	 * @param method the test method.
+	 * @param owner    the class running the test.
+	 * @param method   the test method.
+	 * @param disabled whether {@code @Disabled} keeps JUnit from running it.
 	 */
-	private record PlannedTest(Class<?> owner, Method method) {
+	private record PlannedTest(Class<?> owner, Method method, boolean disabled) {
 
 		/**
 		 * The test's Ares context, as it will be when the test runs, built from its
@@ -456,51 +456,30 @@ public final class JupiterTestGuard
 	}
 
 	/**
-	 * Finds a hidden method in a mixed test class for class lifecycle methods.
-	 * Annotations decide alone here: a test is under Ares only through an Ares
-	 * annotation on it or its class, and a list entry naming a test without one, or
-	 * contradicting its annotation, fails every test.
+	 * Whether a class runs a hidden test, nested ones and disabled ones included,
+	 * judged as each test itself is: by its own annotation, then those of its class
+	 * and the classes around it, then the policy. A policy that cannot be read
+	 * counts as hidden, so the shared phases stay protected.
+	 *
+	 * @param context the class's context.
+	 * @return whether a test below the class is hidden
 	 */
 	private static boolean containsHiddenTest(ExtensionContext context) {
-		return context.getTestClass().map(JupiterTestGuard::hasHiddenMethodInHierarchy).orElse(false);
+		return context.getTestClass().map(type -> testsBelow(type, new HashSet<>(), false)
+				.anyMatch(test -> isHiddenTest(test.contextIn(context)))).orElse(false);
 	}
 
 	/**
-	 * Finds a hidden test of this class, inherited ones and nested ones included.
+	 * Whether a test is hidden, a test whose policy cannot be read included.
+	 *
+	 * @param test the test's Ares context.
+	 * @return whether it counts as hidden
 	 */
-	private static boolean hasHiddenMethodInHierarchy(Class<?> type) {
-		return hasHiddenTest(type, new HashSet<>());
-	}
-
-	/**
-	 * Whether a class runs a hidden test: a hidden annotation on it or a supertype,
-	 * a hidden test among those JUnit runs in it, so not one it overrides, or a
-	 * hidden test in a {@code @Nested} class below it or its supertypes, at any
-	 * depth, whose tests share this class's {@code @BeforeAll} and
-	 * {@code @AfterAll}.
-	 */
-	private static boolean hasHiddenTest(Class<?> type, Set<Class<?>> visited) {
-		if (!visited.add(type)) {
-			return false;
+	private static boolean isHiddenTest(JupiterContext test) {
+		try {
+			return test.findTestType().orElse(null) == TestType.HIDDEN;
+		} catch (RuntimeException unreadable) {
+			return true;
 		}
-		return ConfigurationUtils.testMethodsJUnitRuns(type).anyMatch(JupiterTestGuard::isMarkedHidden)
-				|| ConfigurationUtils.typeHierarchy(type)
-						.anyMatch(current -> isMarkedHidden(current) || hasHiddenNestedTest(current, visited));
-	}
-
-	/** Whether a {@code @Nested} class a type declares runs a hidden test. */
-	private static boolean hasHiddenNestedTest(Class<?> type, Set<Class<?>> visited) {
-		for (Class<?> nested : type.getDeclaredClasses()) {
-			if (AnnotationSupport.isAnnotated(nested, Nested.class) && hasHiddenTest(nested, visited)) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	/** Whether a class or method carries an Ares annotation that hides it. */
-	private static boolean isMarkedHidden(AnnotatedElement element) {
-		return AnnotationSupport.findAnnotation(element, JupiterAresTest.class).map(JupiterAresTest::value)
-				.orElse(null) == TestType.HIDDEN;
 	}
 }

@@ -440,6 +440,20 @@ class HiddenFeedbackContractTest {
 		return EngineTestKit.engine("junit-jupiter").selectors(selectClass(fixture)).execute().testEvents();
 	}
 
+	/**
+	 * A nested class with plain tests, hidden through its enclosing class, builds
+	 * no shared instance and runs no shared phase before its own deadline.
+	 */
+	@Test
+	void aNestedClassHiddenByItsEnclosingClassHoldsBackItsSharedPhases() {
+		FutureHiddenClassSetupUsers.PHASES.clear();
+		EngineExecutionResults results = EngineTestKit.engine("junit-jupiter")
+				.selectors(selectClass(FutureHiddenClassSetupUsers.HiddenByEnclosingClass.class)).execute();
+		assertThat(results.testEvents().succeeded().count()).isZero();
+		assertSchedulingFailure(results.containerEvents());
+		assertThat(FutureHiddenClassSetupUsers.PHASES).isEmpty();
+	}
+
 	/** Inside the early-run window a hidden class's shared phases all run. */
 	@Test
 	void earlyRunWindowRunsSharedPhases() {
