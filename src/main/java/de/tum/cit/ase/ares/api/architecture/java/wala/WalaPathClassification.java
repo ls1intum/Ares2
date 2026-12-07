@@ -60,36 +60,20 @@ public final class WalaPathClassification {
 			"org.gradle.", "org.jacoco.", "com.intellij.", "worker.org.gradle.", "de.tum.in.test.api.");
 
 	/**
-	 * Version of the prefix data above. Version 3 restores the test harness and
-	 * Ares' other non-shaded dependencies, matching the Ares 1 breadth; version 4
-	 * adds the package of the hooks Ares generates in Precompile.
-	 * <p>
-	 * An older snippet now <em>under</em>-reserves and is bypassable, not merely
-	 * over-strict: a copied snippet must be refreshed, since upgrading the Ares
-	 * dependency alone does not update it. One version must not denote two
-	 * different lists.
+	 * Version of the prefix data above; version 4 adds the package of the hooks
+	 * Ares generates in Precompile. An older snippet reserves too little and is
+	 * bypassable, so a copied snippet must be refreshed: upgrading Ares does not
+	 * update it. One version must never denote two lists.
 	 */
 	public static final String RESERVED_PACKAGE_PREFIX_VERSION = "4";
 
 	/**
-	 * Version of the build-side contract that enforces
-	 * {@link #RESERVED_PACKAGE_PREFIXES}, which is versioned separately from the
-	 * prefix data because the two change for different reasons.
-	 * <p>
-	 * Version 2 gates every Gradle {@code Test} task, not only {@code check}.
-	 * Version 1 attached the validation to {@code check} alone, and Gradle's Java
-	 * plugin defines {@code check.dependsOn test} rather than the reverse, so
-	 * {@code gradlew test} never ran it: a grading run that invoked only
-	 * {@code test} accepted student classes under a reserved package. An exercise
-	 * carrying a version 1 snippet is bypassable and must be migrated, which is why
-	 * it must not keep the same identifier. The prefix data is versioned separately
-	 * by {@link #RESERVED_PACKAGE_PREFIX_VERSION} and moved to 2 for its own,
-	 * unrelated reason.
-	 * <p>
-	 * Version 3 carries prefix version 4. The snippets name only this version, so
-	 * it moves with every prefix change a snippet must carry, or an exercise with
-	 * an outdated list would look current.
-	 * </p>
+	 * Version of the build snippets that enforce
+	 * {@link #RESERVED_PACKAGE_PREFIXES}. Version 2 gates every Gradle {@code Test}
+	 * task, not only {@code check}, which {@code gradlew test} skips. Version 3
+	 * carries prefix version 4. The snippets name only this version, so it moves
+	 * with every prefix change, or an exercise with an outdated list would look
+	 * current.
 	 */
 	public static final String RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION = "3";
 
