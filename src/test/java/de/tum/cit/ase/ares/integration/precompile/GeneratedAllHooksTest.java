@@ -50,9 +50,6 @@ class GeneratedAllHooksTest {
 	/** The fixed text of a failed hidden test, in English. */
 	private static final String HIDDEN_FAILURE = "Ares Security Error (Reason: Student-Code; Stage: Execution): Hidden test failed.";
 
-	/** The fixed text of an aborted hidden test, in English. */
-	private static final String HIDDEN_ABORT = "Ares Security Error (Reason: Student-Code; Stage: Execution): Hidden test aborted.";
-
 	/** The generated package. */
 	private static final String GENERATED = "de.tum.cit.ase.ares.generated.";
 
@@ -1042,19 +1039,20 @@ class GeneratedAllHooksTest {
 	}
 
 	/**
-	 * A hidden test that aborts stays aborted, not failed, with no text or output,
-	 * in either registration order.
+	 * A hidden test that aborts itself, as student code can to turn a failure into
+	 * a skip, fails with the fixed hidden text and no output, in either
+	 * registration order.
 	 *
 	 * @param reversed whether the hooks are registered the other way round.
 	 * @throws Exception if the run cannot be set up
 	 */
 	@ParameterizedTest
 	@ValueSource(booleans = { false, true })
-	void aHiddenAbortStaysAnAbort(boolean reversed) throws Exception {
+	void aHiddenAbortIsReportedAsAHiddenFailure(boolean reversed) throws Exception {
 		Captured captured = captured(() -> run("com.example.fixtures.HiddenAbortFixture", reversed));
-		assertThat(captured.results().testEvents().failed().count()).isZero();
-		assertThat(captured.results().testEvents().aborted().stream().map(GeneratedAllHooksTest::messageOf))
-				.containsExactly(HIDDEN_ABORT);
+		assertThat(captured.results().testEvents().aborted().count()).isZero();
+		assertThat(captured.results().testEvents().failed().stream().map(GeneratedAllHooksTest::messageOf))
+				.containsExactly(HIDDEN_FAILURE);
 		assertThat(captured.output()).doesNotContain("SECRET_ABORT");
 	}
 
@@ -2391,7 +2389,8 @@ class GeneratedAllHooksTest {
 				"com.example.fixtures.SourcedFixture", "com.example.fixtures.CrossingFactoryFixture",
 				"com.example.fixtures.ContradictingFixture", "com.example.fixtures.ContradictingTemplateFixture",
 				"com.example.fixtures.OverloadFixture", "com.example.fixtures.WrongElementFactoryFixture",
-				"com.example.fixtures.CrossingSetupFixture");
+				"com.example.fixtures.CrossingSetupFixture", "com.example.fixtures.SharedSetupFixture",
+				"com.example.fixtures.SharedInstanceFixture", "com.example.fixtures.PartlySharedFixture#secret");
 
 		/** The public entries of the policies that do not hide unlisted tests. */
 		private static final List<String> PUBLIC = List.of("com.example.fixtures.Shown#shown");
@@ -2672,8 +2671,8 @@ class GeneratedAllHooksTest {
 		}
 
 		/**
-		 * After the deadline ordinary hidden failures stay failed with only the fixed
-		 * hidden text, while a hidden abort keeps its aborted status.
+		 * After the deadline hidden failures stay failed with only the fixed hidden
+		 * text, and a hidden test that aborts itself fails the same way.
 		 *
 		 * @throws Exception if the run cannot be set up
 		 */
@@ -2682,8 +2681,8 @@ class GeneratedAllHooksTest {
 			EngineExecutionResults results = run(past, "MethodFixture", Locale.ENGLISH);
 
 			assertThat(results.testEvents().succeeded().count()).isEqualTo(1);
-			assertThat(results.testEvents().aborted().count()).isEqualTo(1);
-			assertThat(failureMessages(results)).containsExactly(HIDDEN_FAILURE);
+			assertThat(results.testEvents().aborted().count()).isZero();
+			assertThat(failureMessages(results)).containsExactly(HIDDEN_FAILURE, HIDDEN_FAILURE);
 		}
 
 		/**
@@ -2731,15 +2730,13 @@ class GeneratedAllHooksTest {
 		}
 
 		/**
-		 * Constructor and lifecycle failures of a hidden class show only the fixed
-		 * hidden text.
+		 * After the deadline, constructor and lifecycle failures of a hidden class show
+		 * only the fixed hidden text.
 		 *
 		 * @throws Exception if the run cannot be set up
 		 */
 		@Test
 		void hiddenLifecycleAndConstructorsAreOpaque() throws Exception {
-			assertThat(failureMessages(run(future, "ConstructorFixture", Locale.ENGLISH)))
-					.containsExactly(HIDDEN_FAILURE);
 			assertThat(failureMessages(run(past, "LifecycleFixture", Locale.ENGLISH))).containsExactly(HIDDEN_FAILURE);
 			assertThat(failureMessages(run(past, "ConstructorFixture", Locale.ENGLISH)))
 					.containsExactly(HIDDEN_FAILURE);
@@ -2755,6 +2752,41 @@ class GeneratedAllHooksTest {
 		void aHiddenTestsSetupIsHeldBackBeforeTheDeadline() throws Exception {
 			assertThat(failureMessages(run(future, "LifecycleFixture", Locale.ENGLISH)))
 					.containsExactly(beforeDeadline(Locale.ENGLISH));
+			assertThat(failureMessages(run(future, "ConstructorFixture", Locale.ENGLISH)))
+					.containsExactly(beforeDeadline(Locale.ENGLISH));
+		}
+
+		/**
+		 * Before the deadline, a class whose tests are all hidden runs none of its
+		 * shared setup: no {@code @BeforeAll}, no {@code @AfterAll} and, with one
+		 * instance per class, no constructor; each test, or the class, reports only
+		 * that it is held back. A class with a public test still runs its shared setup,
+		 * and after the deadline every shared setup runs.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void aClassOfHiddenTestsRunsNoSharedSetupBeforeTheDeadline() throws Exception {
+			List<String> properties = List.of("ares.test.shared.setup", "ares.test.shared.teardown",
+					"ares.test.shared.instance", "ares.test.partly.setup");
+			properties.forEach(System::clearProperty);
+			try {
+				assertThat(failureMessages(run(future, "SharedSetupFixture", Locale.ENGLISH))).hasSize(2)
+						.allMatch(beforeDeadline(Locale.ENGLISH)::equals);
+				assertThat(failureMessages(run(future, "SharedInstanceFixture", Locale.ENGLISH))).isNotEmpty()
+						.allMatch(beforeDeadline(Locale.ENGLISH)::equals);
+				assertThat(properties.subList(0, 3)).allMatch(property -> System.getProperty(property) == null);
+				assertThat(failureMessages(run(future, "PartlySharedFixture", Locale.ENGLISH)))
+						.containsExactly(beforeDeadline(Locale.ENGLISH));
+				assertThat(System.getProperty("ares.test.partly.setup")).isEqualTo("ran");
+
+				properties.forEach(System::clearProperty);
+				assertThat(failureMessages(run(past, "SharedSetupFixture", Locale.ENGLISH))).isEmpty();
+				assertThat(failureMessages(run(past, "SharedInstanceFixture", Locale.ENGLISH))).isEmpty();
+				assertThat(properties.subList(0, 3)).allMatch(property -> "ran".equals(System.getProperty(property)));
+			} finally {
+				properties.forEach(System::clearProperty);
+			}
 		}
 
 		/**
@@ -2861,7 +2893,7 @@ class GeneratedAllHooksTest {
 		@Test
 		void underUnlistedHiddenAnUnlistedTestsFailuresAreHidden() throws Exception {
 			assertThat(failureMessages(run(visibilityPast, "MethodFixture", Locale.ENGLISH)))
-					.containsExactly(HIDDEN_FAILURE);
+					.containsExactly(HIDDEN_FAILURE, HIDDEN_FAILURE);
 			assertThat(failureMessages(run(visibilityPast, "FactoryFixture", Locale.ENGLISH)))
 					.containsExactly(hiddenFailure());
 		}
@@ -3381,6 +3413,20 @@ class GeneratedAllHooksTest {
 			fixture(folder, "LifecycleFixture",
 					"@BeforeEach void setUp() { System.err.print(\"SECRET_GENERATED_SETUP\"); throw new IllegalStateException(\"secret setup\"); }",
 					"@Test void test() {}");
+			fixture(folder, "SharedSetupFixture",
+					"@BeforeAll static void setUp() { System.setProperty(\"ares.test.shared.setup\", \"ran\"); }"
+							+ " @AfterAll static void tearDown() { System.setProperty(\"ares.test.shared.teardown\", \"ran\"); }",
+					"@Test void first() {} @Test void second() {}");
+			fixture(folder, "SharedInstanceFixture",
+					"SharedInstanceFixture() { System.setProperty(\"ares.test.shared.instance\", \"ran\"); }",
+					"@Test void first() {} @Test void second() {}");
+			Files.writeString(folder.resolve("SharedInstanceFixture.java"),
+					Files.readString(folder.resolve("SharedInstanceFixture.java")).replace(
+							"class SharedInstanceFixture {",
+							"@TestInstance(TestInstance.Lifecycle.PER_CLASS) class SharedInstanceFixture {"));
+			fixture(folder, "PartlySharedFixture",
+					"@BeforeAll static void setUp() { System.setProperty(\"ares.test.partly.setup\", \"ran\"); }",
+					"@Test void open() {} @Test void secret() {}");
 			fixture(folder, "ConstructorFixture",
 					"ConstructorFixture() { System.out.print(\"SECRET_GENERATED_CONSTRUCTOR\"); throw new IllegalStateException(\"secret constructor\"); }",
 					"@Test void test() {}");
