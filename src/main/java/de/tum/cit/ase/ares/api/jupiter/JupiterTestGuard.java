@@ -268,15 +268,14 @@ public final class JupiterTestGuard
 	}
 
 	/**
-	 * Why a class's shared phases are held back: every test the class declares or
-	 * inherits, {@code @Nested} ones included and {@code @Disabled} ones left out,
-	 * is hidden and may not run now. Any other test lets them run, even one JUnit
-	 * leaves out by selection or another condition. A policy that cannot be read
-	 * holds them back, since every test then fails.
+	 * Why a class's shared phases are held back: a hidden test below it is refused
+	 * at the class's time and no test JUnit runs, {@code @Disabled} ones left out,
+	 * may run then. A public test, or a hidden one that may run, lets them run,
+	 * even one JUnit leaves out by selection or another condition. A policy that
+	 * cannot be read holds them back.
 	 *
 	 * @param context the class's context.
-	 * @return the first test's refusal, redacted when the class is hidden; empty
-	 *         when the shared phases may run.
+	 * @return the first refusal, redacted when hidden; empty when they run.
 	 */
 	private static Optional<RuntimeException> sharedPhaseHeldBack(ExtensionContext context) {
 		Optional<Class<?>> testClass = context.getTestClass();
@@ -290,14 +289,14 @@ public final class JupiterTestGuard
 		}
 		ZonedDateTime time = decisionTime(context);
 		RuntimeException first = null;
-		Iterator<PlannedTest> tests = testsBelow(testClass.get(), new HashSet<>(), false)
-				.filter(test -> !test.disabled()).iterator();
+		Iterator<PlannedTest> tests = testsBelow(testClass.get(), new HashSet<>(), false).iterator();
 		while (tests.hasNext()) {
-			Optional<RuntimeException> refusal = refusalOf(tests.next().contextIn(context), time);
-			if (refusal.isEmpty()) {
+			PlannedTest test = tests.next();
+			Optional<RuntimeException> refusal = refusalOf(test.contextIn(context), time);
+			if (refusal.isEmpty() && !test.disabled()) {
 				return Optional.empty();
 			}
-			if (first == null) {
+			if (first == null && refusal.isPresent()) {
 				first = refusal.get();
 			}
 		}
@@ -325,10 +324,9 @@ public final class JupiterTestGuard
 	}
 
 	/**
-	 * The tests of a class: its own, its inherited ones and those of the
-	 * {@code @Nested} classes it or a supertype declares, at any depth, each marked
-	 * disabled when it or a nested class around it is {@code @Disabled}. JUnit's
-	 * selection and its other conditions are not known here.
+	 * The tests of a class: its own, inherited and {@code @Nested} ones at any
+	 * depth, each marked disabled when it or a nested class around it is
+	 * {@code @Disabled}. JUnit's selection and other conditions are not known here.
 	 *
 	 * @param type     the class.
 	 * @param visited  the classes already searched, against cycles.

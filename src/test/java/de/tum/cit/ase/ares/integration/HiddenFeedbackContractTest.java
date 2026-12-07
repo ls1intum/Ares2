@@ -454,6 +454,22 @@ class HiddenFeedbackContractTest {
 		assertThat(FutureHiddenClassSetupUsers.PHASES).isEmpty();
 	}
 
+	/**
+	 * A hidden class whose every test is disabled runs no shared phase and builds
+	 * no shared instance before its deadline, since no test needs them; a shared
+	 * instance refused fails the class with the scheduling message.
+	 */
+	@Test
+	void aHiddenClassWithOnlyDisabledTestsRunsNoSharedPhase() {
+		FutureHiddenClassSetupUsers.PHASES.clear();
+		EngineTestKit.engine("junit-jupiter").selectors(selectClass(FutureHiddenClassSetupUsers.AllDisabled.class))
+				.execute();
+		EngineExecutionResults shared = EngineTestKit.engine("junit-jupiter")
+				.selectors(selectClass(FutureHiddenClassSetupUsers.AllDisabledSharedInstance.class)).execute();
+		assertSchedulingFailure(shared.containerEvents());
+		assertThat(FutureHiddenClassSetupUsers.PHASES).isEmpty();
+	}
+
 	/** Inside the early-run window a hidden class's shared phases all run. */
 	@Test
 	void earlyRunWindowRunsSharedPhases() {

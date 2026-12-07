@@ -307,4 +307,56 @@ public final class FutureHiddenClassSetupUsers {
 			}
 		}
 	}
+
+	/** A hidden class before its deadline whose every test is disabled. */
+	@Hidden
+	@Deadline("2999-01-01 00:00 UTC")
+	@Policy(activated = false)
+	public static class AllDisabled {
+
+		/** Records the shared setup. */
+		@BeforeAll
+		static void beforeAll() {
+			PHASES.add("beforeAll");
+		}
+
+		/** Records the shared teardown. */
+		@AfterAll
+		static void afterAll() {
+			PHASES.add("afterAll");
+		}
+
+		/** Records the body, which JUnit never runs. */
+		@Test
+		@Disabled
+		void disabledBody() {
+			PHASES.add("disabledBody");
+		}
+	}
+
+	/** The same class sharing one instance. */
+	@Hidden
+	@Deadline("2999-01-01 00:00 UTC")
+	@Policy(activated = false)
+	@TestInstance(Lifecycle.PER_CLASS)
+	public static class AllDisabledSharedInstance {
+
+		/** Records that the shared instance was built. */
+		public AllDisabledSharedInstance() {
+			PHASES.add("constructor");
+		}
+
+		/** Records the shared setup. */
+		@BeforeAll
+		void beforeAll() {
+			PHASES.add("beforeAll");
+		}
+
+		/** Records the body, which JUnit never runs. */
+		@Test
+		@Disabled
+		void disabledBody() {
+			PHASES.add("disabledBody");
+		}
+	}
 }
