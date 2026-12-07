@@ -1,0 +1,93 @@
+# Mutation testing with PIT, started by hand from the Actions tab. PIT changes the code in small
+# ways and reruns the tests; a change no test notices is a gap in the tests. Too slow for every
+# pull request, so it only reports: nothing here fails because a score is low.
+name: Mutation Testing (PIT)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: >-
+          Tests that look for the changes. "unit-and-enforcement" adds the integration tests of all
+          four modes, selected together; that run takes many hours.
+        type: choice
+        options:
+          - unit
+          - unit-and-enforcement
+        default: unit
+      target-classes:
+        description: Classes PIT changes, as a PIT pattern starting with de.tum.cit.ase.ares.api
+        type: string
+        default: 'de.tum.cit.ase.ares.api.*'
+
+permissions: {}
+
+concurrency:
+  group: mutation-pit-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # One runner for the whole run. The `mutation` profile runs PIT twice: once with the Ares agent
+  # over the chosen classes, once without it over a fixed list of classes the agent would load
+  # itself. GitHub stops any job after six hours.
+  pit:
+    name: PIT
+    runs-on: ubuntu-26.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    env:
+      TESTS: ${{ inputs.tests }}
+      TARGET_CLASSES: ${{ inputs.target-classes }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25.0.5+100000002.0.LTS'
+          distribution: 'temurin'
+          cache: 'maven'
+
+      # The inputs reach the shell only through the environment, and the class pattern must stay
+      # inside Ares' own packages, so nothing typed into the form runs as a command.
+      - name: Check the inputs
+        run: |
+          pattern='^de\.tum\.cit\.ase\.ares\.api[A-Za-z0-9_.*$]*$'
+          if [[ ! "$TARGET_CLASSES" =~ $pattern ]]; then
+            echo "::error::target-classes must be a PIT pattern starting with de.tum.cit.ase.ares.api, using only letters, digits, '_', '.', '*' and '\$'."
+            exit 1
+          fi
+
+      # The enforcement scope selects the test classes the four enforcement CI jobs run. PIT finds
+      # nested test classes through their outer class, so FileSystemAccessTest needs no pattern of
+      # its own, unlike in maven.yml. The one class left out has no mode in its test names, so CI
+      # runs it with the core integration tests instead.
+      - name: Run PIT
+        run: |
+          args=(-Pmutation "-Dpitest-target-classes=${TARGET_CLASSES}" "-DoutputFormats=XML,HTML" -Dthreads=4)
+          if [[ "$TESTS" == unit-and-enforcement ]]; then
+            args+=("-Dpitest-target-tests=de.tum.cit.ase.ares.api.*Test,de.tum.cit.ase.ares.integration.aop.allowed.*Test,de.tum.cit.ase.ares.integration.aop.forbidden.*Test,de.tum.cit.ase.ares.integration.architecture.forbidden.*Test" "-DexcludedTestClasses=de.tum.cit.ase.ares.integration.aop.forbidden.AspectJDeclarationNormalisationTest")
+          fi
+          mvn test -f pom.xml "${args[@]}"
+
+      # Uploaded even after a failed run, since a partial report is the one worth reading.
+      - name: Upload the reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          retention-days: 14
+          name: pit-reports
+          path: |
+            target/pit-reports/
+            target/pit-reports-without-agent/
+          if-no-files-found: warn
+
+      - name: Summarise per folder
+        if: ${{ !cancelled() }}
+        run: >-
+          java .github/scripts/SummariseMutationReport.java target/pit-reports target/pit-reports-without-agent
+          pom.xml "$TARGET_CLASSES" "PIT ($TESTS)" >> "$GITHUB_STEP_SUMMARY"
