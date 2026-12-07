@@ -102,12 +102,10 @@ final class HiddenTestsSources {
 				}
 
 				/**
-				 * Skips a hidden test template, such as a parameterised test, before the
-				 * deadline. JUnit asks this before it runs the template's argument sources,
-				 * so their student code cannot print or fail while the test is held back. It
-				 * follows a decision its class already made, so it never runs once its class
-				 * setup was held back. A list entry contradicting the template's annotation is
-				 * refused first.
+				 * Skips a hidden test template, such as a parameterised test, while its class
+				 * holds hidden tests back. JUnit asks this before it runs the argument sources,
+				 * so their student code does not run either. A list entry contradicting the
+				 * template's annotation is refused first.
 				 *
 				 * @param context the test's or container's context
 				 * @return disabled with the deadline message for a held-back hidden template
