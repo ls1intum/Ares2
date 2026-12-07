@@ -288,22 +288,53 @@ public final class ReportingUtils {
 	 * {@link #INSPECTION_TIMEOUT}; empty when it fails or does not finish in time.
 	 * A worker that still runs then is stopped as a timed-out strict timeout is: if
 	 * it ignores the interruption, the test run ends, so student code cannot
-	 * outlive the report and reach later tests.
+	 * outlive the report and reach later tests. The interrupt flag of the calling
+	 * thread, which student code may have set, does not cut the wait short and is
+	 * set again afterwards.
 	 */
 	private static <R> Optional<R> withinTheBound(Callable<R> step) {
+		boolean interrupted = Thread.interrupted();
 		ExecutorService worker = Executors.newSingleThreadExecutor(ReportingUtils::inspectionThread);
 		Future<Optional<R>> running = worker.submit(() -> attempted(step));
 		try {
-			return running.get(INSPECTION_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+			return awaitedUntil(running, System.nanoTime() + INSPECTION_TIMEOUT.toNanos());
 		} catch (TimeoutException | ExecutionException unfinished) {
 			stop(running, worker);
 			return Optional.empty();
-		} catch (InterruptedException interrupted) {
-			stop(running, worker);
-			Thread.currentThread().interrupt();
-			return Optional.empty();
 		} finally {
 			worker.shutdown();
+			if (interrupted) {
+				Thread.currentThread().interrupt();
+			}
+		}
+	}
+
+	/**
+	 * Waits for a step until the deadline, in {@link System#nanoTime()}, and keeps
+	 * waiting when interrupted meanwhile, setting the interrupt flag again at the
+	 * end.
+	 *
+	 * @param running  the step.
+	 * @param deadline when to stop waiting.
+	 * @return what the step returned.
+	 * @throws TimeoutException   when the step is not done by the deadline.
+	 * @throws ExecutionException when the step failed.
+	 */
+	private static <R> Optional<R> awaitedUntil(Future<Optional<R>> running, long deadline)
+			throws TimeoutException, ExecutionException {
+		boolean interrupted = false;
+		try {
+			while (true) {
+				try {
+					return running.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+				} catch (InterruptedException again) {
+					interrupted = true;
+				}
+			}
+		} finally {
+			if (interrupted) {
+				Thread.currentThread().interrupt();
+			}
 		}
 	}
 

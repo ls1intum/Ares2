@@ -1251,6 +1251,28 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
+	 * A test thread whose interrupt flag student code set again, as in the usual
+	 * handling of an interruption, still gets its plain assertion failure reported
+	 * intact, and keeps its interrupt flag.
+	 *
+	 * @throws NoSuchMethodException if the fixture method is missing
+	 */
+	@Test
+	void anInterruptedTestThreadStillGetsItsFailureReported() throws NoSuchMethodException {
+		TestContext context = contextFor("noPolicy");
+		AssertionFailedError failure = new AssertionFailedError("expected: <1> but was: <2>", 1, 2);
+		Thread.currentThread().interrupt();
+		try {
+			Throwable reported = ReportingUtils.processThrowable(failure, context);
+			assertThat(reported).isExactlyInstanceOf(AssertionFailedError.class)
+					.hasMessage("expected: <1> but was: <2>");
+			assertThat(Thread.currentThread().isInterrupted()).isTrue();
+		} finally {
+			Thread.interrupted();
+		}
+	}
+
+	/**
 	 * An ordinary failure at HIGH keeps its report.
 	 *
 	 * @throws NoSuchMethodException if the fixture method is missing
