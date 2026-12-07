@@ -13,7 +13,7 @@ import de.tum.cit.ase.ares.testutilities.UserTestResults;
 
 /**
  * Checks that the policy's output limit bounds supervised tests, that output
- * within it is still recorded, and that an annotation replaces the policy, in
+ * within it is still recorded, and that a nearer annotation replaces it, in
  * each of the four combinations of static analysis and runtime checks.
  */
 @UserBased(OutputMirroringPolicyUser.class)
@@ -40,11 +40,12 @@ class OutputMirroringPolicyTest {
 	}
 
 	/**
-	 * An annotation with a higher limit does not lift the policy's lower one.
+	 * An annotation on the method is nearer than the policy on the class, so its
+	 * higher limit applies.
 	 */
 	@TestTest
-	void annotationKeepsThePolicyLimit() {
-		tests.assertThatEvents().haveExactly(MODE_COMBINATIONS, testFailedWith("annotationKeepsThePolicyLimit",
-				SecurityException.class, "Too much standard output", Option.MESSAGE_CONTAINS));
+	void nearerAnnotationBringsItsOwnLimit() {
+		tests.assertThatEvents().haveExactly(MODE_COMBINATIONS,
+				finishedSuccessfully("nearerAnnotationBringsItsOwnLimit"));
 	}
 }

@@ -1,5 +1,7 @@
 package de.tum.cit.ase.ares.api.internal;
 
+import java.lang.annotation.Annotation;
+import java.lang.reflect.AnnotatedElement;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.Collections;
@@ -7,6 +9,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import org.apiguardian.api.API;
@@ -32,10 +35,11 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfigurat
 import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicyReader;
 
 /**
- * Answers what a test's behavioural settings are. Annotations come first where
- * a feature has one; the active policy file is the default. The policy is read
- * once per file and kept for the test class, before Ares supervises any test
- * code, so a file changed while tests run changes nothing.
+ * Answers what a test's behavioural settings are. For the strict timeout and
+ * the output settings the nearer of the annotation and the active policy wins:
+ * the test method before its class. The policy is read once per file and kept
+ * for the test class, before Ares supervises any test code, so a file changed
+ * while tests run changes nothing.
  */
 @API(status = Status.INTERNAL)
 public final class ConfigurationUtils {
@@ -189,11 +193,10 @@ public final class ConfigurationUtils {
 	}
 
 	/**
-	 * Resolves mirroring and the limit together: the nearest {@code @MirrorOutput}
-	 * decides mirroring and brings its limit, but a lower limit the policy writes
-	 * still applies, so an annotation never lets a test print more than the policy
-	 * allows. Without an annotation the policy decides, else no echo and the
-	 * default limit.
+	 * Resolves mirroring and the limit, each on its own: the nearer of the nearest
+	 * {@code @MirrorOutput} and the policy field wins. At the same level the
+	 * annotation decides mirroring and the lower limit applies. Without either, no
+	 * echo and the default limit.
 	 *
 	 * @param context the test context.
 	 * @return the resolved settings.
@@ -201,14 +204,63 @@ public final class ConfigurationUtils {
 	public static ResolvedOutputMirroring resolveOutputMirroring(TestContext context) {
 		Optional<MirrorOutput> annotation = TestContextUtils.findAnnotationIn(context, MirrorOutput.class);
 		Optional<OutputConfiguration> policy = findPolicyOutput(context);
-		if (annotation.isPresent()) {
-			long annotationLimit = annotation.get().maxCharCount();
-			return new ResolvedOutputMirroring(annotation.get().value().isEnabled(),
-					policy.map(OutputConfiguration::theMaximumNumberOfOutputCharactersIs)
-							.map(policyLimit -> Math.min(annotationLimit, policyLimit)).orElse(annotationLimit));
+		Optional<Boolean> policyMirrored = policy.map(OutputConfiguration::theOutputIsMirrored);
+		Optional<Long> policyLimit = policy.map(OutputConfiguration::theMaximumNumberOfOutputCharactersIs);
+		if (annotation.isEmpty()) {
+			return new ResolvedOutputMirroring(policyMirrored.orElse(false),
+					policyLimit.orElse(MirrorOutput.DEFAULT_MAX_STD_OUT));
 		}
-		return new ResolvedOutputMirroring(policy.map(OutputConfiguration::mirrored).orElse(false),
-				policy.map(OutputConfiguration::maximumCharacterCount).orElse(MirrorOutput.DEFAULT_MAX_STD_OUT));
+		int policyLevel = policyLevelComparedTo(context, MirrorOutput.class);
+		boolean mirrored = policyLevel < 0 && policyMirrored.isPresent() ? policyMirrored.get()
+				: annotation.get().value().isEnabled();
+		return new ResolvedOutputMirroring(mirrored,
+				outputLimit(annotation.get().maxCharCount(), policyLimit, policyLevel));
+	}
+
+	/**
+	 * The output limit when an annotation sets one: the policy's when it is nearer,
+	 * the lower of the two at the same level, else the annotation's.
+	 *
+	 * @param annotationLimit the nearest {@code @MirrorOutput}'s limit.
+	 * @param policyLimit     the limit the policy writes, if any.
+	 * @param policyLevel     the policy's level compared to the annotation's, as
+	 *                        {@link #policyLevelComparedTo} returns it.
+	 * @return the limit that applies.
+	 */
+	private static long outputLimit(long annotationLimit, Optional<Long> policyLimit, int policyLevel) {
+		if (policyLimit.isEmpty() || policyLevel > 0) {
+			return annotationLimit;
+		}
+		return policyLevel < 0 ? policyLimit.get() : Math.min(annotationLimit, policyLimit.get());
+	}
+
+	/**
+	 * Compares how near the active policy and an annotation sit to the test. The
+	 * levels, nearest first, are the test method, its class, then each enclosing
+	 * class; a missing one counts as farthest.
+	 *
+	 * @param context    the test context.
+	 * @param annotation the annotation that can make the same setting.
+	 * @return below zero when the policy is nearer, zero at the same level, above
+	 *         zero when the annotation is nearer.
+	 */
+	static int policyLevelComparedTo(TestContext context, Class<? extends Annotation> annotation) {
+		List<AnnotatedElement> levels = TestContextUtils.getAnnotatedElementsInnermostFirst(context).toList();
+		return Integer.compare(levelOf(levels, Policy.class), levelOf(levels, annotation));
+	}
+
+	/**
+	 * The first level carrying the annotation, found as
+	 * {@link TestContextUtils#findAnnotationIn} finds it.
+	 *
+	 * @param levels     the test method and its classes, nearest first.
+	 * @param annotation the annotation.
+	 * @return its level; the number of levels when none carries it.
+	 */
+	private static int levelOf(List<AnnotatedElement> levels, Class<? extends Annotation> annotation) {
+		return IntStream.range(0, levels.size())
+				.filter(level -> AnnotationSupport.findAnnotation(levels.get(level), annotation).isPresent())
+				.findFirst().orElse(levels.size());
 	}
 
 	/**

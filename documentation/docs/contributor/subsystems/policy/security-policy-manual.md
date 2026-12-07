@@ -445,12 +445,14 @@ theFollowingTestBehaviorIsConfigured:
 
 #### 7.7.5 Precedence
 
-| Setting | Decided by, first match wins |
+For the strict timeout, output mirroring and the output limit, the nearer setting wins, whether it comes from an annotation or from the policy. A setting on the test method beats one on its class, and one on a class beats one on an enclosing class. The policy counts at the level of the `@Policy` that applies. A policy that does not write a field leaves that field to the annotation.
+
+| Setting | Decided by |
 |---|---|
-| Strict timeout | `@StrictTimeout` on the method, then on the class, then the policy, then the default. |
+| Strict timeout | The nearer of the nearest `@StrictTimeout` and the policy. At the same level, the annotation. Without either, no timeout. |
 | Termination grace | The policy, then the default of 50 ms; `@StrictTimeout` has no grace setting. |
-| Output mirroring | The nearest `@MirrorOutput`, then the policy. |
-| Output limit | The lower of the nearest `@MirrorOutput`'s limit and the limit the policy writes. Without an annotation, the policy's limit, then the default. An annotation never raises a limit the policy sets. |
+| Output mirroring | The nearer of the nearest `@MirrorOutput` and the policy. At the same level, the annotation. Without either, off. |
+| Output limit | The nearer of the nearest `@MirrorOutput`'s limit and the policy's. At the same level, the lower of the two. Without either, the default. A nearer `@MirrorOutput` brings its own limit, even its default of 100000000, over a lower one in the policy. |
 | I/O manager | The nearest `@WithIOManager`, then the policy, then `IO_TESTER`. |
 | Policy deactivated, or no policy | No test behaviour from the policy; annotations still apply. |
 

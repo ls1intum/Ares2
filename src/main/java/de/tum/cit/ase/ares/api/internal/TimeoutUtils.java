@@ -32,19 +32,21 @@ public final class TimeoutUtils {
 	}
 
 	/**
-	 * The timeout for a test: the nearest {@link StrictTimeout}, else the active
-	 * policy's {@code regardingTheStrictTimeoutForTheTestCases}, else none.
+	 * The timeout for a test: the nearer of the nearest {@link StrictTimeout} and
+	 * the active policy's {@code regardingTheStrictTimeoutForTheTestCases}, the
+	 * test method before its class; at the same level the annotation. Else none.
 	 *
 	 * @param context the test context.
 	 * @return the timeout, or empty when the test is not bounded
 	 */
 	public static Optional<Duration> findTimeout(TestContext context) {
-		var strictTimeout = TestContextUtils.findAnnotationIn(context, StrictTimeout.class);
-		if (strictTimeout.isPresent()) {
-			return strictTimeout.map(st -> Duration.of(st.value(), st.unit().toChronoUnit()));
-		}
-		Optional<StrictTimeoutConfiguration> policy = ConfigurationUtils.findPolicyStrictTimeout(context);
-		return policy.isEmpty() ? Optional.empty() : Optional.of(policy.get().timeout());
+		Optional<Duration> annotated = TestContextUtils.findAnnotationIn(context, StrictTimeout.class)
+				.map(st -> Duration.of(st.value(), st.unit().toChronoUnit()));
+		Optional<Duration> policy = ConfigurationUtils.findPolicyStrictTimeout(context)
+				.map(StrictTimeoutConfiguration::timeout);
+		boolean policyIsNearer = policy.isPresent()
+				&& ConfigurationUtils.policyLevelComparedTo(context, StrictTimeout.class) < 0;
+		return annotated.isEmpty() || policyIsNearer ? policy : annotated;
 	}
 
 	/**

@@ -63,6 +63,42 @@ class ConfigurationUtilsOutputMirroringTest {
 		assertThat(ConfigurationUtils.getMaxStandardOutput(context)).isEqualTo(MirrorOutput.DEFAULT_MAX_STD_OUT + 1);
 	}
 
+	/**
+	 * A policy on the test method beats a {@code @MirrorOutput} on its class, for
+	 * mirroring and for the limit, since the nearer setting wins.
+	 */
+	@Test
+	void aMethodPolicyBeatsAClassAnnotation() throws Exception {
+		TestContext context = contextIn(ClassAnnotationMethodPolicy.class, "fullPolicy");
+
+		assertThat(ConfigurationUtils.shouldMirrorOutput(context)).isTrue();
+		assertThat(ConfigurationUtils.getMaxStandardOutput(context)).isEqualTo(10);
+	}
+
+	/**
+	 * A nearer policy decides only what it writes: one setting only the limit
+	 * leaves the class's {@code @MirrorOutput} deciding mirroring.
+	 */
+	@Test
+	void aNearerPolicyDecidesOnlyWhatItWrites() throws Exception {
+		TestContext context = contextIn(ClassAnnotationMethodPolicy.class, "limitOnlyPolicy");
+
+		assertThat(ConfigurationUtils.shouldMirrorOutput(context)).isFalse();
+		assertThat(ConfigurationUtils.getMaxStandardOutput(context)).isEqualTo(10);
+	}
+
+	/**
+	 * A {@code @MirrorOutput} on the test method beats a policy on its class, even
+	 * with a higher limit.
+	 */
+	@Test
+	void aMethodAnnotationBeatsAClassPolicy() throws Exception {
+		TestContext context = contextIn(ClassPolicyMethodAnnotation.class, "annotated");
+
+		assertThat(ConfigurationUtils.shouldMirrorOutput(context)).isFalse();
+		assertThat(ConfigurationUtils.getMaxStandardOutput(context)).isEqualTo(20);
+	}
+
 	/** A policy setting only the limit leaves mirroring off. */
 	@Test
 	void aLimitOnlyPolicyLeavesMirroringOff() throws Exception {
@@ -104,11 +140,54 @@ class ConfigurationUtilsOutputMirroringTest {
 	 * @throws NoSuchMethodException if the fixture does not exist
 	 */
 	private static TestContext contextFor(String methodName) throws NoSuchMethodException {
-		Method method = ConfigurationUtilsOutputMirroringTest.class.getDeclaredMethod(methodName);
+		return contextIn(ConfigurationUtilsOutputMirroringTest.class, methodName);
+	}
+
+	/**
+	 * A context for a fixture method declared in the given class.
+	 *
+	 * @param testClass  the class declaring the fixture.
+	 * @param methodName the fixture's name.
+	 * @return the context
+	 * @throws NoSuchMethodException if the fixture does not exist
+	 */
+	private static TestContext contextIn(Class<?> testClass, String methodName) throws NoSuchMethodException {
+		Method method = testClass.getDeclaredMethod(methodName);
 		TestContext context = mock(TestContext.class);
 		when(context.testMethod()).thenReturn(Optional.of(method));
-		when(context.testClass()).thenReturn(Optional.of(ConfigurationUtilsOutputMirroringTest.class));
+		when(context.testClass()).thenReturn(Optional.of(testClass));
 		return context;
+	}
+
+	/** Has a {@code @MirrorOutput} without echo and a limit of 5 on the class. */
+	@MirrorOutput(value = MirrorOutputPolicy.DISABLED, maxCharCount = 5)
+	private static final class ClassAnnotationMethodPolicy {
+
+		/** Runs under a policy that mirrors and limits to 10. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@Policy(FIXTURES + "PolicyOutputMirroringFull.yaml")
+		private static void fullPolicy() {
+			// Read reflectively through the mocked context.
+		}
+
+		/** Runs under a policy that only limits to 10. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@Policy(FIXTURES + "PolicyOutputMirroringLimitOnly.yaml")
+		private static void limitOnlyPolicy() {
+			// Read reflectively through the mocked context.
+		}
+	}
+
+	/** Has a policy that mirrors and limits to 10 on the class. */
+	@Policy(FIXTURES + "PolicyOutputMirroringFull.yaml")
+	private static final class ClassPolicyMethodAnnotation {
+
+		/** Runs under an annotation without echo and a limit of 20. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@MirrorOutput(value = MirrorOutputPolicy.DISABLED, maxCharCount = 20)
+		private static void annotated() {
+			// Read reflectively through the mocked context.
+		}
 	}
 
 	/** Runs under a policy that mirrors and limits to 10. */

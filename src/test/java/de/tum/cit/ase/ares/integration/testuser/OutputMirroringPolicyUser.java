@@ -49,12 +49,12 @@ public class OutputMirroringPolicyUser {
 		}
 
 		/**
-		 * The same long lines under an annotation with the default limit, still stopped
-		 * by the policy's lower limit.
+		 * The same long lines under an annotation on the method with the default limit,
+		 * which is nearer than the policy on the class and so replaces its lower limit.
 		 */
 		@PublicTest
 		@MirrorOutput(MirrorOutputPolicy.DISABLED)
-		void annotationKeepsThePolicyLimit() {
+		void nearerAnnotationBringsItsOwnLimit() {
 			InputOutputPenguin.writeTwoLines();
 		}
 	}

@@ -320,6 +320,33 @@ class TimeoutUtilsTest {
 				.contains(Duration.ofMillis(300));
 	}
 
+	/**
+	 * A policy on the test method beats a {@code @StrictTimeout} on its class,
+	 * since the nearer setting wins.
+	 */
+	@Test
+	void aMethodPolicyBeatsAClassAnnotation() throws Exception {
+		assertThat(TimeoutUtils.findTimeout(contextIn(ClassAnnotationMethodPolicy.class, "test"))) //$NON-NLS-1$
+				.contains(Duration.ofMillis(20));
+	}
+
+	/** A {@code @StrictTimeout} on the test method beats a policy on its class. */
+	@Test
+	void aMethodAnnotationBeatsAClassPolicy() throws Exception {
+		assertThat(TimeoutUtils.findTimeout(contextIn(ClassPolicyMethodAnnotation.class, "test"))) //$NON-NLS-1$
+				.contains(Duration.ofMillis(300));
+	}
+
+	/**
+	 * A nearer policy that sets no timeout leaves the class's
+	 * {@code @StrictTimeout} in force.
+	 */
+	@Test
+	void aNearerPolicyWithoutATimeoutKeepsTheClassAnnotation() throws Exception {
+		assertThat(TimeoutUtils.findTimeout(contextIn(ClassAnnotationMethodPolicy.class, "policyWithoutTimeout"))) //$NON-NLS-1$
+				.contains(Duration.ofSeconds(10));
+	}
+
 	@Test
 	void policyGraceAppliesWhenAnAnnotationSetsTheTimeout() throws Exception {
 		assertThat(TimeoutUtils.findTerminationGracePeriod(contextFor("annotationAndPolicyWithGrace"))) //$NON-NLS-1$
@@ -507,11 +534,58 @@ class TimeoutUtilsTest {
 	}
 
 	private static TestContext contextFor(String methodName) throws NoSuchMethodException {
-		Method method = TimeoutUtilsTest.class.getDeclaredMethod(methodName);
+		return contextIn(TimeoutUtilsTest.class, methodName);
+	}
+
+	/**
+	 * A context for a fixture method declared in the given class.
+	 *
+	 * @param testClass  the class declaring the fixture.
+	 * @param methodName the fixture's name.
+	 * @return the context.
+	 * @throws NoSuchMethodException if the fixture does not exist.
+	 */
+	private static TestContext contextIn(Class<?> testClass, String methodName) throws NoSuchMethodException {
+		Method method = testClass.getDeclaredMethod(methodName);
 		TestContext context = mock(TestContext.class);
 		when(context.testMethod()).thenReturn(Optional.of(method));
-		when(context.testClass()).thenReturn(Optional.of(TimeoutUtilsTest.class));
+		when(context.testClass()).thenReturn(Optional.of(testClass));
 		return context;
+	}
+
+	/**
+	 * Has a 10 s {@code @StrictTimeout} on the class and policies on its methods.
+	 */
+	@StrictTimeout(value = 10, unit = TimeUnit.SECONDS)
+	private static final class ClassAnnotationMethodPolicy {
+
+		/** Runs under a policy with a 20 ms timeout. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@Policy("src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyStrictTimeoutsOnly.yaml")
+		private static void test() {
+			// Read reflectively through the mocked context.
+		}
+
+		/** Runs under a policy that sets no timeout. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@Policy("src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyWithoutTestBehavior.yaml")
+		private static void policyWithoutTimeout() {
+			// Read reflectively through the mocked context.
+		}
+	}
+
+	/**
+	 * Has a policy with a 20 ms timeout on the class and an annotation below it.
+	 */
+	@Policy("src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyStrictTimeoutsOnly.yaml")
+	private static final class ClassPolicyMethodAnnotation {
+
+		/** Runs under a 300 ms {@code @StrictTimeout}. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@StrictTimeout(value = 300, unit = TimeUnit.MILLISECONDS)
+		private static void test() {
+			// Read reflectively through the mocked context.
+		}
 	}
 
 	/** Has no strict timeout, read through the mocked test context. */
