@@ -339,7 +339,7 @@ Ares 1 and Ares 2 do not express the same things, so this is not a substitution 
 | `@Public`, `@Hidden`, `@PublicTest`, `@HiddenTest` | Faithful | Same annotations, new import |
 | `@Deadline`, `@ExtendedDeadline`, `@ActivateHiddenBefore` | Faithful | Same annotations, new import |
 | `@MirrorOutput`, `@WithIOManager`, `@UseLocale` | Faithful | Same annotations, new import |
-| `@PrivilegedExceptionsOnly` | Manual migration | On Ares 2.2.2, same annotation, new import. From Ares 2.3.0, remove it and set `onlyPrivilegedExceptionsAreReported: true` in `regardingTheFailureFeedbackForTheTestCases`, with its text as `theFailureMessageForOtherExceptionsIs`; an empty category `{}` reports every failure in full. |
+| `@PrivilegedExceptionsOnly` | Manual migration | On Ares 2.2.2, same annotation, new import. From Ares 2.3.0, remove it and set `onlyPrivilegedExceptionsAreReported: true` in `regardingTheFailureFeedbackForTheTestCases`, with its text as `theFailureMessageForOtherExceptionsIs`; an empty category `{}` turns off the privileged-only filter, while the feedback level still applies. |
 | `@StrictTimeout` | Faithful | Same annotation, new import. **Do not** convert to `regardingTimeouts` |
 | `@WhitelistPath` | Approximate | A `regardingFileSystemInteractions` entry with `onThisPathAndAllPathsBelow` |
 | `PathActionLevel` | Approximate | The five independent booleans; see the conversion below |

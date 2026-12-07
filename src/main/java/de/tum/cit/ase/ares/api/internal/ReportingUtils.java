@@ -369,7 +369,8 @@ public final class ReportingUtils {
 				Optional<SecurityViolationFeedback.Violation> violation = SecurityViolationFeedback
 						.violationOf(current);
 				if (violation.isPresent()) {
-					return foundIn(current, violation.get(), pending.isEmpty() && carriedBy(current).isEmpty(),
+					return foundIn(current, violation.get(),
+							allSeen(pending, seen) && allSeen(carriedBy(current), seen),
 							skipped || hasSkippedGetter(current));
 				}
 				skipped |= hasSkippedGetter(current);
@@ -377,6 +378,16 @@ public final class ReportingUtils {
 			}
 		}
 		return pending.isEmpty() ? new Inspection(null, true, skipped, List.of()) : Inspection.INCOMPLETE;
+	}
+
+	/**
+	 * Whether every failure in the list was already read, by identity, so a failure
+	 * reached twice, such as a violation that is both a cause and a suppressed
+	 * failure, does not count as unread. @param failures the failures. @param seen
+	 * the failures read so far. @return true when none is unread
+	 */
+	private static boolean allSeen(Collection<Throwable> failures, Set<Throwable> seen) {
+		return failures.stream().allMatch(seen::contains);
 	}
 
 	/**

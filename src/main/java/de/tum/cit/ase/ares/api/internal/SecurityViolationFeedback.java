@@ -6,6 +6,7 @@ import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
@@ -338,11 +339,26 @@ public final class SecurityViolationFeedback {
 		String target = violation.target();
 		return switch (kindOf(violation)) {
 		case "file" -> !target.contains("${") && !PREFERENCES_BACKING_STORE.equals(target)
-				&& PolicyValueValidator.matches(target, PolicyValueValidator.FILE_PATH_PATTERN);
+				&& acceptedSafely(target, PolicyValueValidator.FILE_PATH_PATTERN);
 		case "command" -> !target.contains("${") && !target.contains(" ")
-				&& PolicyValueValidator.matches(target, PolicyValueValidator.COMMAND_PATTERN);
+				&& acceptedSafely(target, PolicyValueValidator.COMMAND_PATTERN);
 		default -> true;
 		};
+	}
+
+	/**
+	 * Whether the policy reader's pattern accepts the value. The file pattern
+	 * checks a path one step per character, so a very long path can run out of
+	 * stack; that counts as not accepted, and the hint falls back to the category
+	 * instead of replacing the report. @param value the value. @param pattern the
+	 * reader's pattern. @return true when the pattern accepts the value
+	 */
+	private static boolean acceptedSafely(String value, Pattern pattern) {
+		try {
+			return PolicyValueValidator.matches(value, pattern);
+		} catch (StackOverflowError tooDeep) {
+			return false;
+		}
 	}
 
 	/**
@@ -376,7 +392,7 @@ public final class SecurityViolationFeedback {
 		String host = colon < 0 ? "" : target.substring(0, colon);
 		int port = portOf(target.substring(colon + 1));
 		if (colon <= 0 || port <= 0 || port > MAXIMUM_PORT
-				|| !PolicyValueValidator.matches(host, PolicyValueValidator.HOST_PATTERN)) {
+				|| !acceptedSafely(host, PolicyValueValidator.HOST_PATTERN)) {
 			return Optional.empty();
 		}
 		return Optional.of(flagEntry("onTheHost: " + yamlString(host) + System.lineSeparator() + "  onThePort: " + port,

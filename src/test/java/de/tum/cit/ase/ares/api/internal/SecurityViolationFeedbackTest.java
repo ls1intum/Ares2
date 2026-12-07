@@ -679,7 +679,8 @@ class SecurityViolationFeedbackTest {
 	/**
 	 * At HIGH, a blocked action found before every failure was read is reported by
 	 * itself, whether the unread failure sits beside it or inside it, while a
-	 * failure carrying nothing else keeps its own report.
+	 * failure carrying nothing else keeps its own report, also when it carries the
+	 * same blocked action twice, as its cause and as a suppressed failure.
 	 *
 	 * @param inside whether the unread failure is carried by the blocked action.
 	 * @throws ReflectiveOperationException if the violation cannot be created
@@ -699,6 +700,52 @@ class SecurityViolationFeedbackTest {
 		alone.addSuppressed(realViolation());
 		assertThat(ReportingUtils.processThrowable(alone, contextFor("privilegedHighPolicy")))
 				.hasMessageContaining("outer");
+		SecurityException twice = realViolation();
+		RuntimeException carrier = new RuntimeException("outer", twice);
+		carrier.addSuppressed(twice);
+		assertThat(ReportingUtils.processThrowable(carrier, contextFor("privilegedHighPolicy")))
+				.hasMessageContaining("outer");
+	}
+
+	/**
+	 * A path too long for the policy reader's pattern to check on a small stack
+	 * gets the category hint at DEBUG instead of breaking the report, while a short
+	 * path checked on the same stack keeps its exact entry.
+	 *
+	 * @throws InterruptedException if the checking thread is interrupted
+	 */
+	@Test
+	void aPathTooLongToCheckFallsBackToTheCategory() throws InterruptedException {
+		Locale.setDefault(Locale.ENGLISH);
+		SecurityViolationFeedback.Violation deep = new SecurityViolationFeedback.Violation("file", "read",
+				"/tmp/" + "ab/".repeat(2700) + "x", HIGH);
+		SecurityViolationFeedback.Violation shallow = new SecurityViolationFeedback.Violation("file", "read", "/tmp/a",
+				HIGH);
+		assertThat(onASmallStack(() -> SecurityViolationFeedback.render(deep, SecurityViolationFeedbackLevel.DEBUG)))
+				.isEqualTo(Texts.debugCategory(HIGH, "regardingFileSystemInteractions", Optional.empty()));
+		assertThat(onASmallStack(() -> SecurityViolationFeedback.entryOf(shallow).isPresent())).isEqualTo(true);
+	}
+
+	/**
+	 * Runs the check on a thread with a 256 KiB stack, so the result does not
+	 * depend on the stack size of the test thread.
+	 *
+	 * @param check the check.
+	 * @return what the check returned, or the error it threw
+	 * @throws InterruptedException if the thread is interrupted
+	 */
+	private static Object onASmallStack(java.util.function.Supplier<Object> check) throws InterruptedException {
+		Object[] result = new Object[1];
+		Thread thread = new Thread(null, () -> {
+			try {
+				result[0] = check.get();
+			} catch (StackOverflowError overflow) {
+				result[0] = overflow;
+			}
+		}, "small-stack-check", 256 * 1024);
+		thread.start();
+		thread.join();
+		return result[0];
 	}
 
 	/**
