@@ -345,6 +345,7 @@ class HiddenFeedbackContractTest {
 		Events nested = EngineTestKit.engine("junit-jupiter")
 				.selectors(selectClass(FutureHiddenClassSetupUsers.HiddenNested.class)).execute().testEvents();
 		assertThat(nested.failed().count()).isEqualTo(2);
+		assertSchedulingFailure(nested);
 		assertThat(FutureHiddenClassSetupUsers.PHASES).isEmpty();
 	}
 
@@ -392,12 +393,13 @@ class HiddenFeedbackContractTest {
 		assertThat(FutureHiddenClassSetupUsers.PHASES).containsExactly("beforeAll", "publicBody", "afterAll");
 	}
 
-	/** Asserts the single failure carries the hidden test's scheduling message. */
+	/** Asserts every failure carries the hidden test's scheduling message. */
 	private static void assertSchedulingFailure(Events events) {
-		assertThat(events.failed().stream().findFirst().orElseThrow().getRequiredPayload(TestExecutionResult.class)
-				.getThrowable().orElseThrow()).isInstanceOf(SecurityException.class)
+		assertThat(events.failed().stream()).isNotEmpty().allSatisfy(
+				failed -> assertThat(failed.getRequiredPayload(TestExecutionResult.class).getThrowable().orElseThrow())
+						.isInstanceOf(SecurityException.class)
 						.hasMessage(Messages.localized("test_guard.hidden_test_before_deadline_message", TestGuardUtils
-								.deadlineInMessages(TestGuardUtils.parseDeadline("2999-01-01 00:00 UTC"))));
+								.deadlineInMessages(TestGuardUtils.parseDeadline("2999-01-01 00:00 UTC")))));
 	}
 
 	/** A hidden callback failure is redacted before JUnit receives it. */

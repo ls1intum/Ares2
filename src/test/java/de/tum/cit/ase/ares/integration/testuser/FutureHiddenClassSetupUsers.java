@@ -104,8 +104,12 @@ public final class FutureHiddenClassSetupUsers {
 			PHASES.add("body");
 		}
 
-		/** A nested class whose test is hidden as well. */
+		/**
+		 * A nested class whose test is hidden as well, with its own deadline, since the
+		 * deadline of an enclosing class does not reach it.
+		 */
 		@Nested
+		@Deadline("2999-01-01 00:00 UTC")
 		class Inner {
 
 			/** Records the nested body. */
