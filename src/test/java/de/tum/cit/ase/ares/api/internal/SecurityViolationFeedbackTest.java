@@ -3,6 +3,8 @@ package de.tum.cit.ase.ares.api.internal;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -16,7 +18,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.assertj.core.api.SoftAssertionError;
 import org.assertj.core.error.AssertJMultipleFailuresError;
@@ -1301,6 +1305,26 @@ class SecurityViolationFeedbackTest {
 			assertThat(reported).isExactlyInstanceOf(AssertionFailedError.class)
 					.hasMessage("expected: <1> but was: <2>");
 			assertThat(Thread.currentThread().isInterrupted()).isTrue();
+		} finally {
+			Thread.interrupted();
+		}
+	}
+
+	/**
+	 * Interruptions that arrive again and again while the report waits cannot hold
+	 * it past its bound: once the deadline has passed, the next interruption ends
+	 * the wait with a timeout, and the interrupt flag is set again.
+	 *
+	 * @throws Exception if the stub cannot be prepared
+	 */
+	@Test
+	@SuppressWarnings("unchecked")
+	void repeatedInterruptionsCannotHoldTheWaitPastItsDeadline() throws Exception {
+		Future<Optional<String>> alwaysInterrupted = mock(Future.class);
+		when(alwaysInterrupted.get(anyLong(), any(TimeUnit.class))).thenThrow(new InterruptedException());
+		try {
+			assertTimeoutPreemptively(Duration.ofSeconds(5), () -> assertThrows(TimeoutException.class,
+					() -> ReportingUtils.awaitedUntil(alwaysInterrupted, System.nanoTime())));
 		} finally {
 			Thread.interrupted();
 		}

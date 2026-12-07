@@ -324,7 +324,8 @@ public final class ReportingUtils {
 	/**
 	 * Waits for a step until the deadline, in {@link System#nanoTime()}, and keeps
 	 * waiting when interrupted meanwhile, setting the interrupt flag again at the
-	 * end.
+	 * end. An interruption after the deadline ends the wait, so interruptions
+	 * arriving again and again cannot hold it open.
 	 *
 	 * @param running  the step.
 	 * @param deadline when to stop waiting.
@@ -332,7 +333,7 @@ public final class ReportingUtils {
 	 * @throws TimeoutException   when the step is not done by the deadline.
 	 * @throws ExecutionException when the step failed.
 	 */
-	private static <R> Optional<R> awaitedUntil(Future<Optional<R>> running, long deadline)
+	static <R> Optional<R> awaitedUntil(Future<Optional<R>> running, long deadline)
 			throws TimeoutException, ExecutionException {
 		boolean interrupted = false;
 		try {
@@ -341,6 +342,9 @@ public final class ReportingUtils {
 					return running.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
 				} catch (InterruptedException again) {
 					interrupted = true;
+					if (!running.isDone() && deadline - System.nanoTime() <= 0) {
+						throw new TimeoutException();
+					}
 				}
 			}
 		} finally {
