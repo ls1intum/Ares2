@@ -1887,10 +1887,10 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	/**
 	 * Tells whether a question about a path no rule names is still allowed: the
-	 * JDK's files, Maven archives, a question another Ares check asks, a folder
-	 * above a permitted path while the JDK creates folders, and a class file or
-	 * archive while the JVM loads a class. The last two need the JDK method to act
-	 * with no student code above it.
+	 * JDK's files, Maven archives, one another Ares check asks, or, with no student
+	 * code above the JDK, one asked for a checked {@code FileSystemView} method, a
+	 * folder above a permitted path being created, or a class file or archive while
+	 * a class loads.
 	 *
 	 * @param path              the path asked about
 	 * @param inspectablePaths  the paths the rules name
@@ -1900,7 +1900,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	private static boolean isExemptInspection(@Nonnull String path, @Nonnull String[] inspectablePaths,
 			@Nonnull String restrictedPackage) {
 		return isPathWithin(path, TRUSTED_JAVA_HOME) || isSystemJarReadExempt(path)
-				|| isAnotherAresCheckAsking(restrictedPackage)
+				|| isAnotherAresCheckAsking(restrictedPackage) || isCheckedFileSystemViewAskingWithoutStudentCode()
 				|| (isStrictAncestorOfAny(path, inspectablePaths)
 						&& isJdkMethodActingWithoutStudentCode(restrictedPackage, CREATE_DIRECTORIES_METHODS))
 				|| ((path.endsWith(".class") || path.endsWith(".jar"))

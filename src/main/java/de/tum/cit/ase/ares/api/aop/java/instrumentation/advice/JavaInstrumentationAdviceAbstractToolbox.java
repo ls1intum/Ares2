@@ -97,21 +97,33 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	@Nonnull
 	private static final Set<String> AUDITED_SHELL_FOLDER_PRODUCERS = Set.of("<init>", "getFileSystemPath",
 			"parseDisplayName", "createShellFolder", "getIShellFolder", "hasAttribute", "pidlsEqual", "listFiles",
-			"getChildByPath", "getLinkLocation", "getLibraries");
+			"getChildByPath", "getLinkLocation", "getLibraries", "getDisplayName", "getFolderType", "getIcon");
 
 	/**
 	 * The JDK class whose file methods in {@link #CHECKED_FILE_SYSTEM_VIEW_ENTRIES}
-	 * Ares already checks as a read of their folder.
+	 * Ares already checks, as a read of their folder or a question about their
+	 * file.
 	 */
 	@Nonnull
 	private static final String FILE_SYSTEM_VIEW = "javax.swing.filechooser.FileSystemView";
 
 	/**
-	 * The methods of {@link #FILE_SYSTEM_VIEW} whose folder argument Ares checks
-	 * before the JDK reaches its shell folders.
+	 * The JDK's Windows subclass of {@link #FILE_SYSTEM_VIEW}. Ares checks its
+	 * overrides of the checked methods too, since it checks subclasses.
 	 */
 	@Nonnull
-	private static final Set<String> CHECKED_FILE_SYSTEM_VIEW_ENTRIES = Set.of("getFiles", "getChild", "isParent");
+	private static final String WINDOWS_FILE_SYSTEM_VIEW = "javax.swing.filechooser.WindowsFileSystemView";
+
+	/**
+	 * The methods of {@link #FILE_SYSTEM_VIEW} whose file argument Ares checks
+	 * before the JDK reaches its shell folders: the reads, then the questions. Keep
+	 * it equal to that class's read and question pointcuts.
+	 */
+	@Nonnull
+	private static final Set<String> CHECKED_FILE_SYSTEM_VIEW_ENTRIES = Set.of("getFiles", "getChild", "isParent",
+			"isRoot", "isTraversable", "getSystemDisplayName", "getSystemTypeDescription", "getSystemIcon",
+			"isFileSystem", "isHiddenFile", "isFileSystemRoot", "isDrive", "isFloppyDrive", "isComputerNode",
+			"getParentDirectory", "isLink", "getLinkLocation");
 
 	/**
 	 * Lazily resolved Class&lt;?&gt; reference for the AOP settings holder, cached
@@ -745,8 +757,49 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 				|| !AUDITED_SHELL_FOLDER_PRODUCERS.contains(producer.getMethodName())) {
 			return false;
 		}
-		return nextJvmFrameMatching(frames, frame -> FILE_SYSTEM_VIEW.equals(frame.getClassName())
-				&& CHECKED_FILE_SYSTEM_VIEW_ENTRIES.contains(frame.getMethodName())) != null;
+		return nextJvmFrameMatching(frames,
+				JavaInstrumentationAdviceAbstractToolbox::isCheckedFileSystemViewEntry) != null;
+	}
+
+	/**
+	 * Tells whether the JDK itself asks about a file while it answers a checked
+	 * {@code FileSystemView} method, as Windows does for the desktop folder while
+	 * listing a permitted one. The file the student named was checked on entry.
+	 *
+	 * @return {@code true} if only JDK code lies between that method and the
+	 *         question
+	 */
+	static boolean isCheckedFileSystemViewAskingWithoutStudentCode() {
+		return STACK_WALKER_WITH_CLASS_REFERENCE
+				.walk(frames -> Boolean.valueOf(isCheckedFileSystemViewAsking(frames.iterator())));
+	}
+
+	/**
+	 * Reads a call stack, newest frame first, as Ares' advice frames, the method
+	 * asked about, then only frames the JVM loaded itself down to a checked
+	 * {@code FileSystemView} method. The asked method is skipped so that a checked
+	 * method never exempts its own check.
+	 *
+	 * @param frames the stack, newest first
+	 * @return {@code true} for exactly that shape
+	 */
+	static boolean isCheckedFileSystemViewAsking(@Nonnull Iterator<StackWalker.StackFrame> frames) {
+		StackWalker.StackFrame asked = nextJvmFrameMatching(frames,
+				frame -> !frame.getClassName().startsWith(ADVICE_PACKAGE));
+		return asked != null && nextJvmFrameMatching(frames,
+				JavaInstrumentationAdviceAbstractToolbox::isCheckedFileSystemViewEntry) != null;
+	}
+
+	/**
+	 * Tells whether a frame runs one of {@link #CHECKED_FILE_SYSTEM_VIEW_ENTRIES}.
+	 *
+	 * @param frame the frame
+	 * @return {@code true} for such a method of {@link #FILE_SYSTEM_VIEW} or
+	 *         {@link #WINDOWS_FILE_SYSTEM_VIEW}
+	 */
+	private static boolean isCheckedFileSystemViewEntry(@Nonnull StackWalker.StackFrame frame) {
+		return (FILE_SYSTEM_VIEW.equals(frame.getClassName()) || WINDOWS_FILE_SYSTEM_VIEW.equals(frame.getClassName()))
+				&& CHECKED_FILE_SYSTEM_VIEW_ENTRIES.contains(frame.getMethodName());
 	}
 
 	/**
