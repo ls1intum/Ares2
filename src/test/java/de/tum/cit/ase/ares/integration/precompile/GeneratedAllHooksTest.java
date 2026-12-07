@@ -3415,18 +3415,18 @@ class GeneratedAllHooksTest {
 					"@Test void test() {}");
 			fixture(folder, "SharedSetupFixture",
 					"@BeforeAll static void setUp() { System.setProperty(\"ares.test.shared.setup\", \"ran\"); }"
-							+ " @AfterAll static void tearDown() { System.setProperty(\"ares.test.shared.teardown\", \"ran\"); }",
-					"@Test void first() {} @Test void second() {}");
+							+ "\n@AfterAll static void tearDown() { System.setProperty(\"ares.test.shared.teardown\", \"ran\"); }",
+					"@Test void first() {}\n@Test void second() {}");
 			fixture(folder, "SharedInstanceFixture",
 					"SharedInstanceFixture() { System.setProperty(\"ares.test.shared.instance\", \"ran\"); }",
-					"@Test void first() {} @Test void second() {}");
+					"@Test void first() {}\n@Test void second() {}");
 			Files.writeString(folder.resolve("SharedInstanceFixture.java"),
 					Files.readString(folder.resolve("SharedInstanceFixture.java")).replace(
 							"class SharedInstanceFixture {",
 							"@TestInstance(TestInstance.Lifecycle.PER_CLASS) class SharedInstanceFixture {"));
 			fixture(folder, "PartlySharedFixture",
 					"@BeforeAll static void setUp() { System.setProperty(\"ares.test.partly.setup\", \"ran\"); }",
-					"@Test void open() {} @Test void secret() {}");
+					"@Test void open() {}\n@Test void secret() {}");
 			fixture(folder, "ConstructorFixture",
 					"ConstructorFixture() { System.out.print(\"SECRET_GENERATED_CONSTRUCTOR\"); throw new IllegalStateException(\"secret constructor\"); }",
 					"@Test void test() {}");

@@ -77,6 +77,7 @@ public final class GeneratedStackFrames {
 							return body.call();
 						}
 
+						/** Registers this class with a backend from its own code, as the generated hook does. */
 						public static void register(Class<?> backend, String prefix) throws Exception {
 							java.lang.reflect.Method register = backend.getDeclaredMethod("registerGeneratedHookLoader", Class.class,
 									String.class);
