@@ -22,6 +22,7 @@ import java.nio.file.attribute.FileAttribute;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.Formatter;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
@@ -503,6 +504,18 @@ public abstract class PolicyFileProtectionContract {
 		Call read = new Call(Files.class, "readAllBytes", "(Ljava/nio/file/Path;)", new Class<?>[] { Path.class },
 				new Object[] { notes }, null);
 		assertThatCode(() -> BaselineAdviceProbe.check(mode(), "read", read)).doesNotThrowAnyException();
+	}
+
+	/**
+	 * A call counted as a write that names no file, such as {@code new Formatter()}
+	 * inside {@code String.format}, is not refused while the protected files were
+	 * never set, since it cannot reach a policy file.
+	 */
+	@Test
+	void aWriteThatNamesNoFileIsNotRefusedWithoutTheProtection() {
+		AdviceSettings.set(mode(), "pathsProtectedFromWriting", null);
+		Call formatter = new Call(Formatter.class, "<init>", "()", new Class<?>[0], new Object[0], null);
+		assertThatCode(() -> BaselineAdviceProbe.check(mode(), "overwrite", formatter)).doesNotThrowAnyException();
 	}
 
 	/**

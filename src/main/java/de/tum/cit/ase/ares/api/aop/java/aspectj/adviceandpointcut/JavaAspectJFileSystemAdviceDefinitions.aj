@@ -1715,8 +1715,10 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 	/**
 	 * What a call may write: the destination of a copy, otherwise every path
-	 * argument and the receiver. Content is skipped: text given to {@code Files}
-	 * and arguments the method's rule ignores, such as {@code writeUTF} text.
+	 * argument and the receiver, if there is one. Content is skipped: text given
+	 * to {@code Files} and arguments the method's rule ignores, such as
+	 * {@code writeUTF} text. A constructor has no receiver yet, so a call such as
+	 * {@code new Formatter()} without a path argument writes no file.
 	 *
 	 * @return the values to compare
 	 */
@@ -1742,7 +1744,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				}
 			}
 		}
-		targets.add(instance);
+		if (instance != null) {
+			targets.add(instance);
+		}
 		return targets;
 	}
 
