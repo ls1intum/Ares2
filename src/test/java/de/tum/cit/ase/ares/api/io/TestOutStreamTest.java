@@ -265,4 +265,22 @@ class TestOutStreamTest {
 			closed = true;
 		}
 	}
+
+	/**
+	 * A write whose offset or length does not fit its array is refused at once,
+	 * also while a character is unfinished, and leaves the count unchanged.
+	 */
+	@Test
+	void aWriteOutsideItsArrayIsRefusedBeforeCounting() {
+		byte[] emoji = "\ud83d\ude00".getBytes(StandardCharsets.UTF_8);
+		TestOutStream stream = new TestOutStream(output -> {
+		}, null, 2);
+
+		assertDoesNotThrow(() -> stream.write(emoji, 0, 2));
+		assertThrows(IndexOutOfBoundsException.class, () -> stream.write(emoji, 0, Integer.MAX_VALUE));
+		assertThrows(IndexOutOfBoundsException.class, () -> stream.write(emoji, 2, -1));
+		assertDoesNotThrow(() -> stream.write(emoji, 2, 2));
+		SecurityException refused = assertThrows(SecurityException.class, () -> stream.write('x'));
+		assertEquals(localized("output_tester.output_maxExceeded", 3L), refused.getMessage());
+	}
 }
