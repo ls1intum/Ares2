@@ -10,20 +10,15 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.time.Clock;
 import java.time.ZoneOffset;
-import java.time.ZonedDateTime;
-import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.function.Supplier;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.platform.engine.TestExecutionResult;
 import org.junit.platform.testkit.engine.EngineExecutionResults;
@@ -38,9 +33,10 @@ import ch.qos.logback.core.read.ListAppender;
 import de.tum.cit.ase.ares.api.context.TestContext;
 import de.tum.cit.ase.ares.api.context.TestType;
 import de.tum.cit.ase.ares.api.internal.ReportingUtils;
+import de.tum.cit.ase.ares.api.internal.SchedulingClockFixture;
 import de.tum.cit.ase.ares.api.internal.TestGuardUtils;
 import de.tum.cit.ase.ares.api.localization.Messages;
-import de.tum.cit.ase.ares.integration.testuser.ClosingWindowHiddenUser;
+import de.tum.cit.ase.ares.integration.testuser.ClockedHiddenClassUsers;
 import de.tum.cit.ase.ares.integration.testuser.FutureHiddenClassSetupUsers;
 import de.tum.cit.ase.ares.integration.testuser.FutureHiddenConstructorUser;
 import de.tum.cit.ase.ares.integration.testuser.FutureHiddenSetupUser;
@@ -64,33 +60,6 @@ import de.tum.cit.ase.ares.testutilities.UserTestResults;
  */
 @UserBased(HiddenFeedbackUser.class)
 class HiddenFeedbackContractTest {
-
-	/**
-	 * The policy of {@link ClosingWindowHiddenUser}, whose early-run date the test
-	 * fills in.
-	 */
-	private static final String CLOSING_WINDOW_POLICY = """
-			thisPolicyFileCompliesToThePolicyVersion: 2
-			regardingTheSupervisedCode:
-			  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
-			  theSupervisedCodeUsesTheFollowingPackage: "de.tum.cit.ase.ares"
-			  theMainClassInsideThisPackageIs: "Main"
-			  theFollowingClassesAreTestClasses:
-			    - "de.tum.cit.ase.ares.integration.testuser.ClosingWindowHiddenUser"
-			    - "de.tum.cit.ase.ares.integration.HiddenFeedbackContractTest"
-			  theFollowingResourceAccessesArePermitted:
-			    regardingFileSystemInteractions: []
-			    regardingNetworkConnections: []
-			    regardingCommandExecutions: []
-			    regardingThreadCreations: []
-			    regardingPackageImports: []
-			    regardingTimeouts: []
-			  theFollowingTestBehaviorIsConfigured:
-			    regardingTheVisibilityAndScheduleOfTheTestCases:
-			      theDeadlineIs: "2200-01-01 00:00 UTC"
-			      testsNotListedHereAreHidden: false
-			      theHiddenTestsAreRunBefore: "%s UTC"
-			""";
 
 	/** Results of the supervised fixture class. */
 	@UserTestResults
@@ -414,25 +383,61 @@ class HiddenFeedbackContractTest {
 		assertThat(FutureHiddenClassSetupUsers.PHASES).isEmpty();
 	}
 
+	/** Puts the system clock back after a test that moved it. */
+	@AfterEach
+	void resetTheSchedulingClock() {
+		SchedulingClockFixture.reset();
+	}
+
 	/**
-	 * A hidden class whose early-run window closes while its test runs still runs
-	 * its shared teardown, because its shared setup ran inside the window.
-	 *
-	 * @throws IOException if the policy cannot be written.
+	 * A hidden class admitted inside its early-run window keeps that decision when
+	 * the window closes mid-class: its later test and its teardown still run.
 	 */
 	@Test
-	void aWindowClosingDuringTheClassStillRunsItsTeardown() throws IOException {
-		ClosingWindowHiddenUser.PHASES.clear();
-		ZonedDateTime closes = ZonedDateTime.now(ZoneOffset.UTC).plusSeconds(8).truncatedTo(ChronoUnit.SECONDS);
-		ClosingWindowHiddenUser.closesAt = closes.toInstant();
-		Path policy = Path.of(ClosingWindowHiddenUser.POLICY);
-		Files.createDirectories(policy.getParent());
-		Files.writeString(policy, CLOSING_WINDOW_POLICY
-				.formatted(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(closes)));
-		Events events = EngineTestKit.engine("junit-jupiter").selectors(selectClass(ClosingWindowHiddenUser.class))
-				.execute().testEvents();
-		assertThat(events.succeeded().count()).isEqualTo(1);
-		assertThat(ClosingWindowHiddenUser.PHASES).containsExactly("beforeAll", "body", "afterAll");
+	void anAdmittedClassStaysAdmittedWhenItsWindowCloses() {
+		Events events = runWithMovingClock(ClockedHiddenClassUsers.ClosingWindow.class);
+		assertThat(events.succeeded().count()).isEqualTo(2);
+		assertThat(ClockedHiddenClassUsers.PHASES).containsExactly("beforeAll", "first", "second", "afterAll");
+	}
+
+	/**
+	 * A hidden class without shared setup is admitted at its first test, so its
+	 * teardown runs even though its window has closed by then.
+	 */
+	@Test
+	void aClassWithoutSharedSetupStillRunsItsTeardown() {
+		Events events = runWithMovingClock(ClockedHiddenClassUsers.ClosingWindowWithoutSetup.class);
+		assertThat(events.succeeded().count()).isEqualTo(2);
+		assertThat(ClockedHiddenClassUsers.PHASES).containsExactly("first", "second", "afterAll");
+	}
+
+	/**
+	 * A hidden class refused before its deadline stays refused when the deadline
+	 * passes mid-class: every test fails with the scheduling message, and neither
+	 * its setup nor its teardown runs.
+	 */
+	@Test
+	void aRefusedClassStaysRefusedWhenItsDeadlinePasses() {
+		Events events = runWithMovingClock(ClockedHiddenClassUsers.PassingDeadline.class);
+		assertThat(events.failed().count()).isEqualTo(2);
+		assertThat(events.failed().stream()).allSatisfy(
+				failed -> assertThat(failed.getRequiredPayload(TestExecutionResult.class).getThrowable().orElseThrow())
+						.hasMessage(Messages.localized("test_guard.hidden_test_before_deadline_message", TestGuardUtils
+								.deadlineInMessages(TestGuardUtils.parseDeadline(ClockedHiddenClassUsers.DEADLINE)))));
+		assertThat(ClockedHiddenClassUsers.PHASES).isEmpty();
+	}
+
+	/**
+	 * Runs a clocked fixture class with the clock at its start time, moved past its
+	 * dates after its first test.
+	 *
+	 * @param fixture the fixture class.
+	 * @return its test events
+	 */
+	private static Events runWithMovingClock(Class<?> fixture) {
+		ClockedHiddenClassUsers.PHASES.clear();
+		SchedulingClockFixture.use(Clock.fixed(ClockedHiddenClassUsers.START, ZoneOffset.UTC));
+		return EngineTestKit.engine("junit-jupiter").selectors(selectClass(fixture)).execute().testEvents();
 	}
 
 	/** Inside the early-run window a hidden class's shared phases all run. */

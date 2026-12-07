@@ -67,7 +67,9 @@ of the scheduling message; Ares still skips the test body. No test of a class ca
 schedule holds it back. The guard then skips the class's `@BeforeAll` and `@AfterAll` and builds no
 shared instance. One public test, or one hidden test that can run, lets them all run.
 The guard does not count a test marked `@Disabled`, but it does count one that JUnit leaves out
-by selection or by another condition.
+by selection or by another condition. The guard reads the time once per top-level test class, at
+the first step it sees, and decides every phase and test of that class and its `@Nested` classes by
+that time.
 
 ## Further reading
 

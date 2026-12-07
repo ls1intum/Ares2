@@ -7,6 +7,7 @@ import static de.tum.cit.ase.ares.api.internal.TestGuardUtils.checkForHidden;
 import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
+import java.time.ZonedDateTime;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.Optional;
@@ -23,6 +24,7 @@ import org.junit.platform.commons.support.AnnotationSupport;
 import de.tum.cit.ase.ares.api.Deadline;
 import de.tum.cit.ase.ares.api.context.TestType;
 import de.tum.cit.ase.ares.api.internal.ConfigurationUtils;
+import de.tum.cit.ase.ares.api.internal.TestGuardUtils;
 
 /**
  * This class' main purpose is to guard the {@link HiddenTest}s execution and
@@ -45,10 +47,11 @@ public final class JupiterTestGuard
 	 * annotation itself, so a refused entry fails the class once, before any of its
 	 * tests run, instead of every test. Runs only where JUnit registers the guard
 	 * on the class: {@code @Public} or {@code @Hidden} on the class. A policy that
-	 * cannot be read is left to the tests.
+	 * cannot be read is left to the tests. Fixes the class's scheduling time.
 	 */
 	@Override
 	public void beforeAll(ExtensionContext context) {
+		decisionTime(context);
 		ConfigurationUtils.requireVisibilityEntriesMatch(JupiterContext.of(context));
 	}
 
@@ -92,6 +95,7 @@ public final class JupiterTestGuard
 	public <T> T interceptTestClassConstructor(Invocation<T> invocation,
 			ReflectiveInvocationContext<Constructor<T>> invocationContext, ExtensionContext extensionContext)
 			throws Throwable {
+		decisionTime(extensionContext);
 		boolean shared = extensionContext.getTestMethod().isEmpty();
 		if (!shared && isHidden(extensionContext)) {
 			JupiterContext jupiterContext = holdBackUntilScheduled(extensionContext);
@@ -156,7 +160,7 @@ public final class JupiterTestGuard
 	public <T> T interceptGenericInvocation(Invocation<T> invocation, ExtensionContext extensionContext,
 			Optional<ReflectiveInvocationContext<?>> invocationContext) throws Throwable {
 		JupiterContext jupiterContext = JupiterContext.of(extensionContext);
-		checkForHidden(jupiterContext);
+		checkForHidden(jupiterContext, decisionTime(extensionContext));
 		return doProceedAndPostProcess(invocation, jupiterContext);
 	}
 
@@ -207,9 +211,35 @@ public final class JupiterTestGuard
 	}
 
 	/**
+	 * The time every scheduling decision of a top-level test class and its
+	 * {@code @Nested} classes uses: read once, at the first event Ares sees, so
+	 * setup, tests and teardown follow one decision even if a date passes mid-run.
+	 *
+	 * @param context any context of the class, its tests or its nested classes.
+	 * @return the scheduling time
+	 */
+	private static ZonedDateTime decisionTime(ExtensionContext context) {
+		ExtensionContext outermost = context;
+		while (outermost.getParent().flatMap(ExtensionContext::getTestClass).isPresent()) {
+			outermost = outermost.getParent().get();
+		}
+		return outermost.getStore(CAPTURE_NAMESPACE).computeIfAbsent(
+				new DecisionTimeKey(outermost.getTestClass().orElse(null)), key -> TestGuardUtils.schedulingTime(),
+				ZonedDateTime.class);
+	}
+
+	/**
+	 * The store key of a top-level class's scheduling time.
+	 *
+	 * @param testClass the top-level test class.
+	 */
+	private record DecisionTimeKey(Class<?> testClass) {
+	}
+
+	/**
 	 * Whether a class's shared phases are held back, decided once, at its first
 	 * shared phase, and kept for the class, so its teardown runs exactly when its
-	 * setup ran, even if the schedule changes in between.
+	 * setup ran.
 	 *
 	 * @param context the class's context.
 	 * @return the refusal holding the phases back; empty when they run.
@@ -259,10 +289,11 @@ public final class JupiterTestGuard
 		} catch (RuntimeException | Error failure) {
 			return Optional.of(callbackFailure(context, failure));
 		}
+		ZonedDateTime time = decisionTime(context);
 		RuntimeException first = null;
 		Iterator<PlannedTest> tests = testsBelow(testClass.get(), new HashSet<>()).iterator();
 		while (tests.hasNext()) {
-			Optional<RuntimeException> refusal = refusalOf(tests.next().contextIn(context));
+			Optional<RuntimeException> refusal = refusalOf(tests.next().contextIn(context), time);
 			if (refusal.isEmpty()) {
 				return Optional.empty();
 			}
@@ -274,18 +305,19 @@ public final class JupiterTestGuard
 	}
 
 	/**
-	 * Why a test may not run now: only a hidden test before its schedule allows it
-	 * is refused, with the message it fails with itself.
+	 * Why a test may not run at the given time: only a hidden test outside its
+	 * schedule is refused, with the message it fails with itself.
 	 *
 	 * @param test the test's Ares context.
+	 * @param time the class's scheduling time.
 	 * @return the refusal; empty when the test may run.
 	 */
-	private static Optional<RuntimeException> refusalOf(JupiterContext test) {
+	private static Optional<RuntimeException> refusalOf(JupiterContext test, ZonedDateTime time) {
 		if (test.findTestType().orElse(null) != TestType.HIDDEN) {
 			return Optional.empty();
 		}
 		try {
-			checkForHidden(test);
+			checkForHidden(test, time);
 			return Optional.empty();
 		} catch (RuntimeException refusal) {
 			return Optional.of(refusal);
@@ -393,7 +425,7 @@ public final class JupiterTestGuard
 		} catch (RuntimeException | Error failure) {
 			throw callbackFailure(context, failure);
 		}
-		checkForHidden(jupiterContext);
+		checkForHidden(jupiterContext, decisionTime(context));
 		return jupiterContext;
 	}
 
