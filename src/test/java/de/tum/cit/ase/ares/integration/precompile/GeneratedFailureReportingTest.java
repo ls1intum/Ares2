@@ -1588,6 +1588,7 @@ class GeneratedFailureReportingTest {
 							throw new SecurityException("%s");
 						}
 
+						/** Fails with a report that only quotes the configuration reason. */
 						@Test
 						public void commandSystemShouldNotBeAccessed() {
 							throw new AssertionError("%s");

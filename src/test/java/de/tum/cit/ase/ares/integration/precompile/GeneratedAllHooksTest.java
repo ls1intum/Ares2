@@ -3611,59 +3611,62 @@ class GeneratedAllHooksTest {
 					"@BeforeEach void setUp() { System.err.print(\"SECRET_GENERATED_SETUP\"); throw new IllegalStateException(\"secret setup\"); }",
 					"@Test void test() {}");
 			fixture(folder, "SharedSetupFixture",
-					"@BeforeAll static void setUp() { System.setProperty(\"ares.test.shared.setup\", \"ran\"); }"
-							+ "\n@AfterAll static void tearDown() { System.setProperty(\"ares.test.shared.teardown\", \"ran\"); }",
-					"@Test void first() {}\n@Test void second() {}");
+					"/** Records that the class setup ran. */\n@BeforeAll static void setUp() { System.setProperty(\"ares.test.shared.setup\", \"ran\"); }"
+							+ "\n/** Records that the class teardown ran. */\n@AfterAll static void tearDown() { System.setProperty(\"ares.test.shared.teardown\", \"ran\"); }",
+					"/** A test. */\n@Test void first() {}\n/** Another test. */\n@Test void second() {}");
 			fixture(folder, "SharedInstanceFixture",
-					"SharedInstanceFixture() { System.setProperty(\"ares.test.shared.instance\", \"ran\"); }",
-					"@Test void first() {}\n@Test void second() {}");
+					"/** Records that the shared instance was built. */\nSharedInstanceFixture() { System.setProperty(\"ares.test.shared.instance\", \"ran\"); }",
+					"/** A test. */\n@Test void first() {}\n/** Another test. */\n@Test void second() {}");
 			Files.writeString(folder.resolve("SharedInstanceFixture.java"),
 					Files.readString(folder.resolve("SharedInstanceFixture.java")).replace(
 							"class SharedInstanceFixture {",
 							"@TestInstance(TestInstance.Lifecycle.PER_CLASS) class SharedInstanceFixture {"));
-			fixture(folder, "NestedBase", "", "@Nested class Inner {\n@Test void deep() {}\n}");
-			fixture(folder, "PublicNestedBase", "", "@Nested class Inner {\n@Test void open() {}\n}");
+			fixture(folder, "NestedBase", "",
+					"/** Hidden nested tests a subclass inherits. */\n@Nested class Inner {\n/** A nested test. */\n@Test void deep() {}\n}");
+			fixture(folder, "PublicNestedBase", "",
+					"/** Public nested tests a subclass inherits. */\n@Nested class Inner {\n/** A nested test. */\n@Test void open() {}\n}");
 			fixture(folder, "InheritedNestedFixture",
-					"@BeforeAll static void setUp() { System.setProperty(\"ares.test.inherited.setup\", \"ran\"); }",
+					"/** Records that the class setup ran. */\n@BeforeAll static void setUp() { System.setProperty(\"ares.test.inherited.setup\", \"ran\"); }",
 					"");
 			Files.writeString(folder.resolve("InheritedNestedFixture.java"),
 					Files.readString(folder.resolve("InheritedNestedFixture.java")).replace(
 							"class InheritedNestedFixture {", "class InheritedNestedFixture extends NestedBase {"));
 			fixture(folder, "MixedInheritedFixture",
-					"@BeforeAll static void setUp() { System.setProperty(\"ares.test.mixedinherited.setup\", \"ran\"); }",
-					"@Test void secret() {}");
+					"/** Records that the class setup ran. */\n@BeforeAll static void setUp() { System.setProperty(\"ares.test.mixedinherited.setup\", \"ran\"); }",
+					"/** A hidden test. */\n@Test void secret() {}");
 			Files.writeString(folder.resolve("MixedInheritedFixture.java"),
 					Files.readString(folder.resolve("MixedInheritedFixture.java")).replace(
 							"class MixedInheritedFixture {", "class MixedInheritedFixture extends PublicNestedBase {"));
 			fixture(folder, "DisabledPublicFixture",
-					"@BeforeAll static void setUp() { System.setProperty(\"ares.test.disabled.setup\", \"ran\"); }",
-					"@Test void secret() {}\n@Disabled @Test void open() {}");
+					"/** Records that the class setup ran. */\n@BeforeAll static void setUp() { System.setProperty(\"ares.test.disabled.setup\", \"ran\"); }",
+					"/** A hidden test. */\n@Test void secret() {}\n/** A public test, never run. */\n@Disabled @Test void open() {}");
 			fixture(folder, "ReleasingTemplateFixture",
-					"@BeforeAll static void setUp() { System.setProperty(\"ares.test.releasing.setup\", \"ran\"); }\n"
-							+ "static java.util.stream.Stream<Integer> values() { System.setProperty(\"ares.test.releasing.source\", \"ran\"); return java.util.stream.Stream.of(1); }\n"
-							+ "public static class Release implements org.junit.jupiter.api.extension.TestInstancePreConstructCallback {\n"
-							+ "@Override public void preConstructTestInstance(org.junit.jupiter.api.extension.TestInstanceFactoryContext factory, org.junit.jupiter.api.extension.ExtensionContext context) throws Exception {\n"
+					"/** Records that the class setup ran. */\n@BeforeAll static void setUp() { System.setProperty(\"ares.test.releasing.setup\", \"ran\"); }\n"
+							+ "/** The template's arguments, recording that they were read. */\nstatic java.util.stream.Stream<Integer> values() { System.setProperty(\"ares.test.releasing.source\", \"ran\"); return java.util.stream.Stream.of(1); }\n"
+							+ "/** Moves the deadline into the past before each instance is built. */\npublic static class Release implements org.junit.jupiter.api.extension.TestInstancePreConstructCallback {\n"
+							+ "/** Moves the deadline into the past. */\n@Override public void preConstructTestInstance(org.junit.jupiter.api.extension.TestInstanceFactoryContext factory, org.junit.jupiter.api.extension.ExtensionContext context) throws Exception {\n"
 							+ "java.lang.reflect.Field deadline = Class.forName(\""
 							+ TestBehaviorConfiguration.GENERATED_CLASS_NAME + "\").getDeclaredField(\""
 							+ TestBehaviorConfiguration.VISIBILITY_DEADLINE_FIELD_NAME
 							+ "\");\ndeadline.setAccessible(true);\ndeadline.setLong(null, 0L);\n}\n}",
-					"@Test @Order(1) void first() {}\n"
-							+ "@org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.MethodSource(\"values\") @Order(2) void each(int value) {}\n"
-							+ "@Test @Order(3) void after() { System.setProperty(\"ares.test.releasing.after\", \"ran\"); }");
+					"/** Runs first. */\n@Test @Order(1) void first() {}\n"
+							+ "/** A hidden parameterised test. */\n@org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.MethodSource(\"values\") @Order(2) void each(int value) {}\n"
+							+ "/** A later test, recording that it ran. */\n@Test @Order(3) void after() { System.setProperty(\"ares.test.releasing.after\", \"ran\"); }");
 			Files.writeString(folder.resolve("ReleasingTemplateFixture.java"),
 					Files.readString(folder.resolve("ReleasingTemplateFixture.java")).replace(
 							"class ReleasingTemplateFixture {",
 							"@TestMethodOrder(MethodOrderer.OrderAnnotation.class) @org.junit.jupiter.api.extension.ExtendWith(ReleasingTemplateFixture.Release.class)\nclass ReleasingTemplateFixture {"));
 			fixture(folder, "ClosingWindowFixture",
-					"@BeforeAll static void setUp() throws ReflectiveOperationException {\nSystem.setProperty(\"ares.test.closing.setup\", \"ran\");\n"
+					"/** Records that the class setup ran and ends the early run. */\n@BeforeAll static void setUp() throws ReflectiveOperationException {\nSystem.setProperty(\"ares.test.closing.setup\", \"ran\");\n"
 							+ "java.lang.reflect.Field cutOff = Class.forName(\""
 							+ TestBehaviorConfiguration.GENERATED_CLASS_NAME + "\").getDeclaredField(\""
 							+ TestBehaviorConfiguration.VISIBILITY_RUN_BEFORE_FIELD_NAME
 							+ "\");\ncutOff.setAccessible(true);\ncutOff.setLong(null, 0L);\n}\n"
-							+ "@AfterAll static void tearDown() { System.setProperty(\"ares.test.closing.teardown\", \"ran\"); }",
-					"@Test void first() { System.setProperty(\"ares.test.closing.body\", \"ran\"); }");
-			fixture(folder, "SecretOuter", "SecretOuter() { System.out.print(\"SECRET_OUTER_CONSTRUCTOR\"); }",
-					"@Test void secret() {}\n@Nested class Inner {\n@Test void open() {}\n}");
+							+ "/** Records that the class teardown ran. */\n@AfterAll static void tearDown() { System.setProperty(\"ares.test.closing.teardown\", \"ran\"); }",
+					"/** A test, recording that it ran. */\n@Test void first() { System.setProperty(\"ares.test.closing.body\", \"ran\"); }");
+			fixture(folder, "SecretOuter",
+					"/** Prints when an outer instance is built. */\nSecretOuter() { System.out.print(\"SECRET_OUTER_CONSTRUCTOR\"); }",
+					"/** A hidden test. */\n@Test void secret() {}\n/** Public nested tests. */\n@Nested class Inner {\n/** A public test. */\n@Test void open() {}\n}");
 			fixture(folder, "DisabledDependentFixture", "/** Whether the class setup ran. */\nstatic boolean ready;\n"
 					+ "/** Marks the class as set up. */\n@BeforeAll static void setUp() { ready = true; }\n"
 					+ "/** Needs the class setup. */\nDisabledDependentFixture() { if (!ready) { throw new IllegalStateException(\"not set up\"); } }",
@@ -3694,11 +3697,11 @@ class GeneratedAllHooksTest {
 								+ mixed + ".Release.class)\nclass " + mixed + " {"));
 			}
 			fixture(folder, "AllDisabledFixture",
-					"@BeforeAll static void setUp() { System.setProperty(\"ares.test.alldisabled.setup\", \"ran\"); }",
-					"@Disabled(\"not yet\") @Test void first() {}");
+					"/** Records that the class setup ran. */\n@BeforeAll static void setUp() { System.setProperty(\"ares.test.alldisabled.setup\", \"ran\"); }",
+					"/** A test, never run. */\n@Disabled(\"not yet\") @Test void first() {}");
 			fixture(folder, "PartlySharedFixture",
-					"@BeforeAll static void setUp() { System.setProperty(\"ares.test.partly.setup\", \"ran\"); }",
-					"@Test void open() {}\n@Test void secret() {}");
+					"/** Records that the class setup ran. */\n@BeforeAll static void setUp() { System.setProperty(\"ares.test.partly.setup\", \"ran\"); }",
+					"/** A public test. */\n@Test void open() {}\n/** A hidden test. */\n@Test void secret() {}");
 			fixture(folder, "ConstructorFixture",
 					"ConstructorFixture() { System.out.print(\"SECRET_GENERATED_CONSTRUCTOR\"); throw new IllegalStateException(\"secret constructor\"); }",
 					"@Test void test() {}");
