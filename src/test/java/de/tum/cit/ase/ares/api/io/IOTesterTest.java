@@ -95,6 +95,23 @@ class IOTesterTest {
 				.getMessage();
 	}
 
+	/**
+	 * A student printing umlauts, Chinese characters and an emoji may print as many
+	 * characters as the limit allows, counted as Java counts the length of the
+	 * text, and the next one fails.
+	 */
+	@Test
+	void theLimitCountsPrintedCharactersNotBytes() {
+		String text = "äöü日本語😀";
+		IOTester.uninstallCurrent();
+		tester = IOTester.installNew(false, text.length());
+
+		System.out.print(text);
+		SecurityException refused = assertThrows(SecurityException.class, () -> System.out.print("x")); //$NON-NLS-1$
+
+		assertThat(refused.getMessage()).isEqualTo(Messages.localized("output_tester.output_maxExceeded", 9L)); //$NON-NLS-1$
+	}
+
 	@Test
 	void staleInstanceCannotReplaceOrUninstallCurrentCapture() {
 		IOTester stale = tester;
