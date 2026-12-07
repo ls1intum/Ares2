@@ -37,8 +37,8 @@ public final class IOExtensionUtils {
 	private final Class<?> controllerClass;
 
 	/**
-	 * Creates the I/O manager the test asks for with {@link WithIOManager}, else
-	 * the one the policy chooses, else the default one.
+	 * Creates the I/O manager the nearer of {@link WithIOManager} and the policy
+	 * chooses, else the default one.
 	 *
 	 * @param testContext the context of the test
 	 * @throws SecurityException if the I/O manager cannot be created
@@ -117,28 +117,35 @@ public final class IOExtensionUtils {
 	}
 
 	/**
-	 * Finds the I/O manager class: the nearest {@link WithIOManager}, else the
-	 * policy's choice, else the default one.
+	 * Finds the I/O manager class: the nearer of the nearest {@link WithIOManager}
+	 * and the policy's {@code theInputAndOutputAreManagedBy}, the test method
+	 * before its class; at the same level the annotation. Else the default one.
 	 *
 	 * @param testContext the context of the test
 	 * @return the I/O manager class
 	 */
 	private static Class<? extends IOManager<?>> ioManagerClassFor(TestContext testContext) {
-		return TestContextUtils.findAnnotationIn(testContext, WithIOManager.class)
-				.<Class<? extends IOManager<?>>>map(WithIOManager::value).orElseGet(() -> policyIOManager(testContext));
+		Optional<WithIOManager> annotation = TestContextUtils.findAnnotationIn(testContext, WithIOManager.class);
+		Optional<InputOutputManagerKind> policy = ConfigurationUtils.findPolicyOutput(testContext)
+				.map(OutputConfiguration::theInputAndOutputAreManagedBy);
+		boolean policyIsNearer = policy.isPresent()
+				&& ConfigurationUtils.policyLevelComparedTo(testContext, WithIOManager.class) < 0;
+		if (annotation.isEmpty() || policyIsNearer) {
+			return policyIOManager(testContext, policy.orElse(InputOutputManagerKind.IO_TESTER));
+		}
+		return annotation.get().value();
 	}
 
 	/**
-	 * Returns the manager the active policy chooses, the I/O tester without one.
+	 * Returns the manager class for the kind the active policy chooses.
 	 *
 	 * @param testContext the context of the test
+	 * @param kind        the kind the policy chooses, the I/O tester without one
 	 * @return the I/O manager class the policy names
 	 * @throws SecurityException when the policy chooses a custom manager but names
 	 *                           none Ares accepted.
 	 */
-	private static Class<? extends IOManager<?>> policyIOManager(TestContext testContext) {
-		InputOutputManagerKind kind = ConfigurationUtils.findPolicyOutput(testContext)
-				.map(OutputConfiguration::managerKind).orElse(InputOutputManagerKind.IO_TESTER);
+	private static Class<? extends IOManager<?>> policyIOManager(TestContext testContext, InputOutputManagerKind kind) {
 		return switch (kind) {
 		case IO_TESTER -> DEFAULT_IO_MANAGER;
 		case NONE -> WithIOManager.None.class;
