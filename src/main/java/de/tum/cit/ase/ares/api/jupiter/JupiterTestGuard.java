@@ -8,8 +8,10 @@ import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
@@ -81,7 +83,9 @@ public final class JupiterTestGuard
 	 * Hides a hidden test constructor's output and failure details. A per-test
 	 * instance is judged by its own test, a shared one by its class. A per-test
 	 * instance of a hidden test is built only when the test itself may run, so
-	 * before the deadline it fails with the test's scheduling message instead.
+	 * before the deadline it fails with the test's scheduling message instead. A
+	 * shared instance is not built while no test of its class may run, and fails
+	 * the class with that message.
 	 */
 	@Override
 	public <T> T interceptTestClassConstructor(Invocation<T> invocation,
@@ -97,14 +101,23 @@ public final class JupiterTestGuard
 				capture.close();
 			}
 		}
+		if (shared) {
+			Optional<RuntimeException> heldBack = sharedPhaseHeldBack(extensionContext);
+			if (heldBack.isPresent()) {
+				throw heldBack.get();
+			}
+		}
 		return proceedWithLifecycleCapture(invocation, extensionContext, shared);
 	}
 
-	/** Hides class setup output when the class includes hidden tests. */
+	/**
+	 * Hides class setup output when the class includes hidden tests, and skips the
+	 * setup while no test of the class may run.
+	 */
 	@Override
 	public void interceptBeforeAllMethod(Invocation<Void> invocation,
 			ReflectiveInvocationContext<Method> invocationContext, ExtensionContext extensionContext) throws Throwable {
-		proceedWithLifecycleCapture(invocation, extensionContext, true);
+		proceedWithSharedPhase(invocation, extensionContext);
 	}
 
 	/**
@@ -127,11 +140,14 @@ public final class JupiterTestGuard
 		proceedWithLifecycleCapture(invocation, extensionContext, false);
 	}
 
-	/** Hides class teardown output when the class includes hidden tests. */
+	/**
+	 * Hides class teardown output when the class includes hidden tests, and skips
+	 * the teardown while no test of the class may run.
+	 */
 	@Override
 	public void interceptAfterAllMethod(Invocation<Void> invocation,
 			ReflectiveInvocationContext<Method> invocationContext, ExtensionContext extensionContext) throws Throwable {
-		proceedWithLifecycleCapture(invocation, extensionContext, true);
+		proceedWithSharedPhase(invocation, extensionContext);
 	}
 
 	/** Checks the deadline and reports a supervised test result. */
@@ -169,6 +185,158 @@ public final class JupiterTestGuard
 			}
 		} finally {
 			capture.close();
+		}
+	}
+
+	/**
+	 * Runs a {@code @BeforeAll} or {@code @AfterAll} method, or skips it while no
+	 * test of the class may run. Each test then fails on its own with its
+	 * scheduling message, as a hidden test held back does.
+	 *
+	 * @param invocation the shared phase.
+	 * @param context    the class's context.
+	 * @throws Throwable the phase's failure, redacted when hidden.
+	 */
+	private static void proceedWithSharedPhase(Invocation<Void> invocation, ExtensionContext context) throws Throwable {
+		if (sharedPhaseHeldBack(context).isPresent()) {
+			invocation.skip();
+			return;
+		}
+		proceedWithLifecycleCapture(invocation, context, true);
+	}
+
+	/**
+	 * Why a class's shared phases are held back: every test JUnit runs in it, its
+	 * {@code @Nested} classes included, is hidden and may not run now. A public or
+	 * unsupervised test, or a hidden one that may run, lets them run. A policy that
+	 * cannot be read holds them back, since every test then fails.
+	 *
+	 * @param context the class's context.
+	 * @return the first test's refusal, redacted when the class is hidden; empty
+	 *         when the shared phases may run.
+	 */
+	private static Optional<RuntimeException> sharedPhaseHeldBack(ExtensionContext context) {
+		Optional<Class<?>> testClass = context.getTestClass();
+		if (testClass.isEmpty() || !containsHiddenTest(context)) {
+			return Optional.empty();
+		}
+		try {
+			ConfigurationUtils.findPolicyVisibilityAndSchedule(JupiterContext.of(context));
+		} catch (RuntimeException | Error failure) {
+			return Optional.of(callbackFailure(context, failure));
+		}
+		RuntimeException first = null;
+		Iterator<PlannedTest> tests = testsBelow(testClass.get(), new HashSet<>()).iterator();
+		while (tests.hasNext()) {
+			Optional<RuntimeException> refusal = refusalOf(tests.next().contextIn(context));
+			if (refusal.isEmpty()) {
+				return Optional.empty();
+			}
+			if (first == null) {
+				first = refusal.get();
+			}
+		}
+		return Optional.ofNullable(first);
+	}
+
+	/**
+	 * Why a test may not run now: only a hidden test before its schedule allows it
+	 * is refused, with the message it fails with itself.
+	 *
+	 * @param test the test's Ares context.
+	 * @return the refusal; empty when the test may run.
+	 */
+	private static Optional<RuntimeException> refusalOf(JupiterContext test) {
+		if (test.findTestType().orElse(null) != TestType.HIDDEN) {
+			return Optional.empty();
+		}
+		try {
+			checkForHidden(test);
+			return Optional.empty();
+		} catch (RuntimeException refusal) {
+			return Optional.of(refusal);
+		}
+	}
+
+	/**
+	 * Every test JUnit runs in a class: its own, its inherited ones and those of
+	 * the {@code @Nested} classes it or a supertype declares, at any depth.
+	 *
+	 * @param type    the class.
+	 * @param visited the classes already searched, against cycles.
+	 * @return the tests with the class each runs in
+	 */
+	private static Stream<PlannedTest> testsBelow(Class<?> type, Set<Class<?>> visited) {
+		if (!visited.add(type)) {
+			return Stream.empty();
+		}
+		Stream<PlannedTest> own = ConfigurationUtils.testMethodsJUnitRuns(type)
+				.map(method -> new PlannedTest(type, method));
+		Stream<PlannedTest> nested = ConfigurationUtils.typeHierarchy(type)
+				.flatMap(current -> Stream.of(current.getDeclaredClasses()))
+				.filter(inner -> AnnotationSupport.isAnnotated(inner, Nested.class))
+				.flatMap(inner -> testsBelow(inner, visited));
+		return Stream.concat(own, nested);
+	}
+
+	/**
+	 * A test JUnit will run, with the class it runs in.
+	 *
+	 * @param owner  the class running the test.
+	 * @param method the test method.
+	 */
+	private record PlannedTest(Class<?> owner, Method method) {
+
+		/**
+		 * The test's Ares context, as it will be when the test runs, built from its
+		 * class's context so the policy is read from the same run.
+		 *
+		 * @param classContext the context of the class whose shared phase runs.
+		 * @return the context
+		 */
+		JupiterContext contextIn(ExtensionContext classContext) {
+			return new PlannedTestContext(classContext, owner, method);
+		}
+	}
+
+	/** The Ares context of a test that has not started yet. */
+	private static final class PlannedTestContext extends JupiterContext {
+
+		/** The class running the test. */
+		private final Class<?> owner;
+
+		/** The test method. */
+		private final Method method;
+
+		/**
+		 * Creates the context.
+		 *
+		 * @param classContext the context of the class whose shared phase runs.
+		 * @param owner        the class running the test.
+		 * @param method       the test method.
+		 */
+		PlannedTestContext(ExtensionContext classContext, Class<?> owner, Method method) {
+			super(classContext);
+			this.owner = owner;
+			this.method = method;
+		}
+
+		/** The test method. */
+		@Override
+		public Optional<Method> testMethod() {
+			return Optional.of(method);
+		}
+
+		/** The class running the test. */
+		@Override
+		public Optional<Class<?>> testClass() {
+			return Optional.of(owner);
+		}
+
+		/** The method's name, as the test's display name is not known yet. */
+		@Override
+		public Optional<String> displayName() {
+			return Optional.of(method.getName() + "()"); //$NON-NLS-1$
 		}
 	}
 

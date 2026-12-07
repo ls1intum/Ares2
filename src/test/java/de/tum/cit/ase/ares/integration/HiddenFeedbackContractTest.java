@@ -18,6 +18,7 @@ import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
 import org.junit.platform.engine.TestExecutionResult;
+import org.junit.platform.testkit.engine.EngineExecutionResults;
 import org.junit.platform.testkit.engine.EngineTestKit;
 import org.junit.platform.testkit.engine.Events;
 import org.slf4j.LoggerFactory;
@@ -31,6 +32,7 @@ import de.tum.cit.ase.ares.api.context.TestType;
 import de.tum.cit.ase.ares.api.internal.ReportingUtils;
 import de.tum.cit.ase.ares.api.internal.TestGuardUtils;
 import de.tum.cit.ase.ares.api.localization.Messages;
+import de.tum.cit.ase.ares.integration.testuser.FutureHiddenClassSetupUsers;
 import de.tum.cit.ase.ares.integration.testuser.FutureHiddenConstructorUser;
 import de.tum.cit.ase.ares.integration.testuser.FutureHiddenSetupUser;
 import de.tum.cit.ase.ares.integration.testuser.HiddenCallbackFailureUser;
@@ -326,6 +328,68 @@ class HiddenFeedbackContractTest {
 				.selectors(selectClass(FutureHiddenSetupUser.EarlyRun.class)).execute().testEvents();
 		assertThat(events.succeeded().count()).isEqualTo(1);
 		assertThat(FutureHiddenSetupUser.PHASES).containsExactly("constructor", "beforeEach", "body", "afterEach");
+	}
+
+	/**
+	 * Before the deadline of a class whose tests are all hidden, its static
+	 * {@code @BeforeAll} and {@code @AfterAll} do not run, and each test fails with
+	 * the scheduling message, nested tests included.
+	 */
+	@Test
+	void futureHiddenClassSkipsItsSharedPhases() {
+		FutureHiddenClassSetupUsers.PHASES.clear();
+		Events events = EngineTestKit.engine("junit-jupiter")
+				.selectors(selectClass(FutureHiddenClassSetupUsers.StaticPhases.class)).execute().testEvents();
+		assertThat(events.failed().count()).isEqualTo(1);
+		assertSchedulingFailure(events);
+		Events nested = EngineTestKit.engine("junit-jupiter")
+				.selectors(selectClass(FutureHiddenClassSetupUsers.HiddenNested.class)).execute().testEvents();
+		assertThat(nested.failed().count()).isEqualTo(2);
+		assertThat(FutureHiddenClassSetupUsers.PHASES).isEmpty();
+	}
+
+	/**
+	 * Before the deadline of a class whose tests are all hidden, its shared
+	 * instance is not built, and the class fails with the scheduling message.
+	 */
+	@Test
+	void futureHiddenClassBuildsNoSharedInstance() {
+		FutureHiddenClassSetupUsers.PHASES.clear();
+		EngineExecutionResults results = EngineTestKit.engine("junit-jupiter")
+				.selectors(selectClass(FutureHiddenClassSetupUsers.SharedInstance.class)).execute();
+		assertThat(results.testEvents().succeeded().count()).isZero();
+		assertSchedulingFailure(results.containerEvents());
+		assertThat(FutureHiddenClassSetupUsers.PHASES).isEmpty();
+	}
+
+	/** Inside the early-run window a hidden class's shared phases all run. */
+	@Test
+	void earlyRunWindowRunsSharedPhases() {
+		FutureHiddenClassSetupUsers.PHASES.clear();
+		Events events = EngineTestKit.engine("junit-jupiter")
+				.selectors(selectClass(FutureHiddenClassSetupUsers.EarlyRun.class)).execute().testEvents();
+		assertThat(events.succeeded().count()).isEqualTo(1);
+		assertThat(FutureHiddenClassSetupUsers.PHASES).containsExactly("constructor", "beforeAll", "body", "afterAll");
+	}
+
+	/**
+	 * A hidden test that may run, or a public test, lets the shared phases run,
+	 * while a hidden test still before its deadline is held back.
+	 */
+	@Test
+	void aTestThatMayRunKeepsTheSharedPhases() {
+		FutureHiddenClassSetupUsers.PHASES.clear();
+		Events due = EngineTestKit.engine("junit-jupiter")
+				.selectors(selectClass(FutureHiddenClassSetupUsers.OneTestDue.class)).execute().testEvents();
+		assertThat(due.succeeded().count()).isEqualTo(1);
+		assertSchedulingFailure(due);
+		assertThat(FutureHiddenClassSetupUsers.PHASES).containsExactly("beforeAll", "dueBody", "afterAll");
+		FutureHiddenClassSetupUsers.PHASES.clear();
+		Events mixed = EngineTestKit.engine("junit-jupiter")
+				.selectors(selectClass(FutureHiddenClassSetupUsers.WithPublicTest.class)).execute().testEvents();
+		assertThat(mixed.succeeded().count()).isEqualTo(1);
+		assertSchedulingFailure(mixed);
+		assertThat(FutureHiddenClassSetupUsers.PHASES).containsExactly("beforeAll", "publicBody", "afterAll");
 	}
 
 	/** Asserts the single failure carries the hidden test's scheduling message. */
