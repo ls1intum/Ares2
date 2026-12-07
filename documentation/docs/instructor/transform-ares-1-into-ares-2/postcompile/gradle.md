@@ -248,22 +248,24 @@ Ares 2 trusts a different set of identities by name, including its own `de.tum.c
 
 They ship inside the Ares JAR under `de/tum/cit/ase/ares/api/configuration/reservedPackages/`, and live in the Ares repository at `src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages/`. Both are reproduced in full below, so you can complete the migration without extracting them.
 
-Two versions are pinned, and your exercise and its continuous integration (CI) must pin both. `RESERVED_PACKAGE_PREFIX_VERSION = 3` is the prefix data. `RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION = 2` is the build-side contract that enforces it.
+Two versions are pinned, and your exercise and its continuous integration (CI) must pin both. `RESERVED_PACKAGE_PREFIX_VERSION = 4` is the prefix data. `RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION = 3` is the build-side contract that enforces it.
 
-Prefix version 3 widened the list to the Ares 1 breadth. A version 1 or 2 snippet now reserves too little rather than too much: it omits the test harness (JUnit, AssertJ) and Ares' other dependencies. A submission that places a class in one of those shadows the code that grades it. Upgrading the Ares dependency does not rewrite a build guard you copied earlier, so refresh any snippet below prefix version 3 from the shipped files. Regenerate any previously generated helper sources too, since the upgrade does not replace their embedded reserved-package list either. This is a breaking change for an affected exercise: the build now rejects a submission that compiled before if it takes a reserved package.
+Prefix version 3 widened the list to the Ares 1 breadth. A version 1 or 2 snippet now reserves too little rather than too much: it omits the test harness (JUnit, AssertJ) and Ares' other dependencies. A submission that places a class in one of those shadows the code that grades it. Upgrading the Ares dependency does not rewrite a build guard you copied earlier, so refresh any snippet below prefix version 3 from the shipped files. Prefix version 4, which boundary version 3 carries, adds `de.tum.cit.ase.ares.generated`, the package of the test hooks Ares generates in Precompile, so refresh a boundary version 2 snippet as well. Regenerate any previously generated helper sources too, since the upgrade does not replace their embedded reserved-package list either. This is a breaking change for an affected exercise: the build now rejects a submission that compiled before if it takes a reserved package.
 
 ### Gradle
 
 Delete the Ares 1 `forbiddenPackageFolders` list and its `test { doFirst { ... } }` assertion. Create `gradle/AresReservedPackages.gradle` with the shipped content, reproduced here in full:
 
 ```gradle
-// Ares reserved-package build boundary, version 2. Apply from the exercise build.
+// Ares reserved-package build boundary, version 3. Apply from the exercise build.
 //
-// Boundary version 2 supersedes version 1, which attached the validation to
-// `check` alone. Gradle's Java plugin defines `check.dependsOn test`, not the
-// reverse, so `gradlew test` never ran it and a student class under a reserved
-// package survived a grading run that only invoked `test`. Every Test task is
-// gated as well now. An exercise still carrying a version 1 snippet is
+// Boundary version 3 also reserves de/tum/cit/ase/ares/generated, the package
+// of the test hooks Ares generates in Precompile, which a version 2 snippet
+// leaves open. Version 2 superseded version 1, which attached the validation
+// to `check` alone. Gradle's Java plugin defines `check.dependsOn test`, not
+// the reverse, so `gradlew test` never ran it and a student class under a
+// reserved package survived a grading run that only invoked `test`. Every Test
+// task is gated as well now. An exercise still carrying an older snippet is
 // bypassable and must be migrated.
 //
 // The build descriptor and the command used to invoke it are trusted instructor
@@ -274,7 +276,7 @@ Delete the Ares 1 `forbiddenPackageFolders` list and its `test { doFirst { ... }
 // code: `tasks.withType(Test)` covers only the project it is applied to.
 import org.gradle.api.tasks.testing.Test
 
-def aresReservedPackageBoundaryVersion = '2'
+def aresReservedPackageBoundaryVersion = '3'
 def aresReservedPackagePatterns = [
         'java/**', 'javax/**', 'sun/**', 'jdk/**', 'com/sun/**',
         'de/tum/cit/ase/ares/api/**', 'de/tum/cit/ase/ares/generated/**',
@@ -288,7 +290,7 @@ def aresReservedPackagePatterns = [
         'de/tum/in/test/api/**'
 ]
 
-tasks.register('verifyAresReservedPackagesV2') {
+tasks.register('verifyAresReservedPackagesV3') {
     dependsOn tasks.named('classes')
     // Resolved at configuration time and declared as an input, so the task body
     // touches no Project API and the build stays configuration-cache compatible.
@@ -325,22 +327,22 @@ tasks.register('verifyAresReservedPackagesV2') {
 // Both hooks are required. `check` covers `gradlew check` and `gradlew build`;
 // the Test hook covers `gradlew test` and any custom Test task, which is what a
 // grading run actually invokes.
-tasks.named('check') { dependsOn tasks.named('verifyAresReservedPackagesV2') }
-tasks.withType(Test).configureEach { dependsOn tasks.named('verifyAresReservedPackagesV2') }
+tasks.named('check') { dependsOn tasks.named('verifyAresReservedPackagesV3') }
+tasks.withType(Test).configureEach { dependsOn tasks.named('verifyAresReservedPackagesV3') }
 ```
 
 Then apply it from your `build.gradle`:
 
 ```gradle
-// Ares reserved-package build boundary, version 2.
+// Ares reserved-package build boundary, version 3.
 apply from: 'gradle/AresReservedPackages.gradle'
 ```
 
-It registers `verifyAresReservedPackagesV2` over `sourceSets.main.output.classesDirs` and attaches it in **two** places, on the last two lines above:
+It registers `verifyAresReservedPackagesV3` over `sourceSets.main.output.classesDirs` and attaches it in **two** places, on the last two lines above:
 
 ```gradle
-tasks.named('check') { dependsOn tasks.named('verifyAresReservedPackagesV2') }
-tasks.withType(Test).configureEach { dependsOn tasks.named('verifyAresReservedPackagesV2') }
+tasks.named('check') { dependsOn tasks.named('verifyAresReservedPackagesV3') }
+tasks.withType(Test).configureEach { dependsOn tasks.named('verifyAresReservedPackagesV3') }
 ```
 
 Both are required. Gradle's Java plugin defines `check.dependsOn test`, **not** the reverse, so a validation hung off `check` alone is never executed by `gradlew test`, which is what a grading run invokes. That was the defect in boundary version 1.
@@ -498,6 +500,6 @@ tasks.withType(Test).configureEach {
     jvmArgumentProviders.add(aresJvmArguments)
 }
 
-// Ares reserved-package build boundary, version 2. See Section 8.1.
+// Ares reserved-package build boundary, version 3. See Section 8.1.
 apply from: 'gradle/AresReservedPackages.gradle'
 ```

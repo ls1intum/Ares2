@@ -282,9 +282,9 @@ Ares 2 trusts a different set of identities by name, including its own `de.tum.c
 
 They ship inside the Ares JAR under `de/tum/cit/ase/ares/api/configuration/reservedPackages/`, and live in the Ares repository at `src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages/`. Both are reproduced in full below, so you can complete the migration without extracting them.
 
-Two versions are pinned, and your exercise and its continuous integration (CI) must pin both. `RESERVED_PACKAGE_PREFIX_VERSION = 3` is the prefix data. `RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION = 2` is the build-side contract that enforces it.
+Two versions are pinned, and your exercise and its continuous integration (CI) must pin both. `RESERVED_PACKAGE_PREFIX_VERSION = 4` is the prefix data. `RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION = 3` is the build-side contract that enforces it.
 
-Prefix version 3 widened the list to the Ares 1 breadth. A version 1 or 2 snippet now reserves too little rather than too much: it omits the test harness (JUnit, AssertJ) and Ares' other dependencies. A submission that places a class in one of those shadows the code that grades it. Upgrading the Ares dependency does not rewrite a build guard you copied earlier, so refresh any snippet below prefix version 3 from the shipped files. Regenerate any previously generated helper sources too, since the upgrade does not replace their embedded reserved-package list either. This is a breaking change for an affected exercise: the build now rejects a submission that compiled before if it takes a reserved package.
+Prefix version 3 widened the list to the Ares 1 breadth. A version 1 or 2 snippet now reserves too little rather than too much: it omits the test harness (JUnit, AssertJ) and Ares' other dependencies. A submission that places a class in one of those shadows the code that grades it. Upgrading the Ares dependency does not rewrite a build guard you copied earlier, so refresh any snippet below prefix version 3 from the shipped files. Prefix version 4, which boundary version 3 carries, adds `de.tum.cit.ase.ares.generated`, the package of the test hooks Ares generates in Precompile, so refresh a boundary version 2 snippet as well. Regenerate any previously generated helper sources too, since the upgrade does not replace their embedded reserved-package list either. This is a breaking change for an affected exercise: the build now rejects a submission that compiled before if it takes a reserved package.
 
 ### Maven
 
@@ -297,7 +297,7 @@ Delete the `maven-enforcer-plugin` execution with the `requireFilesDontExist` ru
   <version>3.2.0</version>
   <executions>
     <execution>
-      <id>verify-ares-reserved-packages-v2</id>
+      <id>verify-ares-reserved-packages-v3</id>
       <phase>process-classes</phase>
       <goals><goal>run</goal></goals>
       <configuration>
@@ -323,7 +323,7 @@ Delete the `maven-enforcer-plugin` execution with the `requireFilesDontExist` ru
               <include name="de/tum/in/test/api/**"/>
             </fileset>
           </resourcecount>
-          <fail message="Ares reserved-package validation 2 rejected student output. No bypass flag is supported.">
+          <fail message="Ares reserved-package validation 3 rejected student output. No bypass flag is supported.">
             <condition><not><equals arg1="${ares.reserved.package.count}" arg2="0"/></not></condition>
           </fail>
         </target>
@@ -335,7 +335,7 @@ Delete the `maven-enforcer-plugin` execution with the `requireFilesDontExist` ru
 
 `process-classes` precedes `test`, so `mvn test` runs it. The Maven binding was already correct at boundary version 1; the version moves to 2 only so both build tools name the same contract.
 
-> **What this boundary does not defend against.** The build descriptor and the command that invokes it are **trusted instructor configuration**. "No bypass flag is supported" describes the shipped snippets: they offer no opt-out of their own. It is not a claim that the check survives an adversary who controls the build. Anyone who can edit `build.gradle` or `pom.xml`, or pass `-x verifyAresReservedPackagesV2`, can remove it. The threat addressed is student **code** that declares a reserved package. Your exercise template and its CI must own the build files and the invocation.
+> **What this boundary does not defend against.** The build descriptor and the command that invokes it are **trusted instructor configuration**. "No bypass flag is supported" describes the shipped snippets: they offer no opt-out of their own. It is not a claim that the check survives an adversary who controls the build. Anyone who can edit `build.gradle` or `pom.xml`, or pass `-x verifyAresReservedPackagesV3`, can remove it. The threat addressed is student **code** that declares a reserved package. Your exercise template and its CI must own the build files and the invocation.
 
 :::warning[Ares does not generate this boundary in either mode]
 The shipped snippets under
@@ -469,7 +469,7 @@ A working version of this file is [`examples/ares-exercise-maven`](https://githu
                 </executions>
             </plugin>
 
-            <!-- 2. Reserved-package build boundary, version 2. Replaces the Ares 1
+            <!-- 2. Reserved-package build boundary, version 3. Replaces the Ares 1
                     maven-enforcer-plugin rule. See Section 8.2. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -477,7 +477,7 @@ A working version of this file is [`examples/ares-exercise-maven`](https://githu
                 <version>3.2.0</version>
                 <executions>
                     <execution>
-                        <id>verify-ares-reserved-packages-v2</id>
+                        <id>verify-ares-reserved-packages-v3</id>
                         <phase>process-classes</phase>
                         <goals><goal>run</goal></goals>
                         <configuration>
@@ -503,7 +503,7 @@ A working version of this file is [`examples/ares-exercise-maven`](https://githu
                                         <include name="de/tum/in/test/api/**"/>
                                     </fileset>
                                 </resourcecount>
-                                <fail message="Ares reserved-package validation 2 rejected student output. No bypass flag is supported.">
+                                <fail message="Ares reserved-package validation 3 rejected student output. No bypass flag is supported.">
                                     <condition><not><equals arg1="${ares.reserved.package.count}" arg2="0"/></not></condition>
                                 </fail>
                             </target>

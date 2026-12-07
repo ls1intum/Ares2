@@ -61,14 +61,15 @@ public final class WalaPathClassification {
 
 	/**
 	 * Version of the prefix data above. Version 3 restores the test harness and
-	 * Ares' other non-shaded dependencies, matching the Ares 1 breadth.
+	 * Ares' other non-shaded dependencies, matching the Ares 1 breadth; version 4
+	 * adds the package of the hooks Ares generates in Precompile.
 	 * <p>
-	 * A version 1 or 2 snippet now <em>under</em>-reserves and is bypassable, not
-	 * merely over-strict: a copied snippet must be refreshed, since upgrading the
-	 * Ares dependency alone does not update it. One version must not denote two
+	 * An older snippet now <em>under</em>-reserves and is bypassable, not merely
+	 * over-strict: a copied snippet must be refreshed, since upgrading the Ares
+	 * dependency alone does not update it. One version must not denote two
 	 * different lists.
 	 */
-	public static final String RESERVED_PACKAGE_PREFIX_VERSION = "3";
+	public static final String RESERVED_PACKAGE_PREFIX_VERSION = "4";
 
 	/**
 	 * Version of the build-side contract that enforces
@@ -84,9 +85,13 @@ public final class WalaPathClassification {
 	 * it must not keep the same identifier. The prefix data is versioned separately
 	 * by {@link #RESERVED_PACKAGE_PREFIX_VERSION} and moved to 2 for its own,
 	 * unrelated reason.
+	 * <p>
+	 * Version 3 carries prefix version 4. The snippets name only this version, so
+	 * it moves with every prefix change a snippet must carry, or an exercise with
+	 * an outdated list would look current.
 	 * </p>
 	 */
-	public static final String RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION = "2";
+	public static final String RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION = "3";
 
 	/**
 	 * Package prefixes of application-loaded framework code (Ares, AspectJ, Byte

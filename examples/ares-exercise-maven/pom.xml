@@ -85,7 +85,7 @@
                 </executions>
             </plugin>
 
-            <!-- 2. Ares reserved-package build boundary, version 2.
+            <!-- 2. Ares reserved-package build boundary, version 3.
                  Copied verbatim from
                  src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages/MavenReservedPackages.xml.
                  process-classes precedes test, so `mvn test` runs it. -->
@@ -95,7 +95,7 @@
                 <version>3.2.0</version>
                 <executions>
                     <execution>
-                        <id>verify-ares-reserved-packages-v2</id>
+                        <id>verify-ares-reserved-packages-v3</id>
                         <phase>process-classes</phase>
                         <goals><goal>run</goal></goals>
                         <configuration>
@@ -121,7 +121,7 @@
                                         <include name="de/tum/in/test/api/**"/>
                                     </fileset>
                                 </resourcecount>
-                                <fail message="Ares reserved-package validation 2 rejected student output. No bypass flag is supported.">
+                                <fail message="Ares reserved-package validation 3 rejected student output. No bypass flag is supported.">
                                     <condition><not><equals arg1="${ares.reserved.package.count}" arg2="0"/></not></condition>
                                 </fail>
                             </target>

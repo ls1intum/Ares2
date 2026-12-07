@@ -1,10 +1,12 @@
-// Ares reserved-package build boundary, version 2. Apply from the exercise build.
+// Ares reserved-package build boundary, version 3. Apply from the exercise build.
 //
-// Boundary version 2 supersedes version 1, which attached the validation to
-// `check` alone. Gradle's Java plugin defines `check.dependsOn test`, not the
-// reverse, so `gradlew test` never ran it and a student class under a reserved
-// package survived a grading run that only invoked `test`. Every Test task is
-// gated as well now. An exercise still carrying a version 1 snippet is
+// Boundary version 3 also reserves de/tum/cit/ase/ares/generated, the package
+// of the test hooks Ares generates in Precompile, which a version 2 snippet
+// leaves open. Version 2 superseded version 1, which attached the validation
+// to `check` alone. Gradle's Java plugin defines `check.dependsOn test`, not
+// the reverse, so `gradlew test` never ran it and a student class under a
+// reserved package survived a grading run that only invoked `test`. Every Test
+// task is gated as well now. An exercise still carrying an older snippet is
 // bypassable and must be migrated.
 //
 // The build descriptor and the command used to invoke it are trusted instructor
@@ -15,7 +17,7 @@
 // code: `tasks.withType(Test)` covers only the project it is applied to.
 import org.gradle.api.tasks.testing.Test
 
-def aresReservedPackageBoundaryVersion = '2'
+def aresReservedPackageBoundaryVersion = '3'
 def aresReservedPackagePatterns = [
         'java/**', 'javax/**', 'sun/**', 'jdk/**', 'com/sun/**',
         'de/tum/cit/ase/ares/api/**', 'de/tum/cit/ase/ares/generated/**',
@@ -29,7 +31,7 @@ def aresReservedPackagePatterns = [
         'de/tum/in/test/api/**'
 ]
 
-tasks.register('verifyAresReservedPackagesV2') {
+tasks.register('verifyAresReservedPackagesV3') {
     dependsOn tasks.named('classes')
     // Resolved at configuration time and declared as an input, so the task body
     // touches no Project API and the build stays configuration-cache compatible.
@@ -66,5 +68,5 @@ tasks.register('verifyAresReservedPackagesV2') {
 // Both hooks are required. `check` covers `gradlew check` and `gradlew build`;
 // the Test hook covers `gradlew test` and any custom Test task, which is what a
 // grading run actually invokes.
-tasks.named('check') { dependsOn tasks.named('verifyAresReservedPackagesV2') }
-tasks.withType(Test).configureEach { dependsOn tasks.named('verifyAresReservedPackagesV2') }
+tasks.named('check') { dependsOn tasks.named('verifyAresReservedPackagesV3') }
+tasks.withType(Test).configureEach { dependsOn tasks.named('verifyAresReservedPackagesV3') }
