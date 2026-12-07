@@ -1333,17 +1333,18 @@ class GeneratedFailureReportingTest {
 		}
 
 		/**
-		 * With the copied {@code Messages} on the boot class path, as the Gradle
-		 * instrumentation recipe puts it, an error the copied architecture classes
-		 * raise still counts as Ares's own and keeps its text at LOW, while the same
-		 * error from a class outside their package does not.
+		 * With the copied architecture classes and {@code Messages} on the boot class
+		 * path, as the Gradle instrumentation recipe can put them, an error such a
+		 * class raises keeps its own text at LOW, while a report that only quotes
+		 * Ares's configuration reason is still shortened.
 		 *
-		 * @param bootFolder where the boot copy of {@code Messages} is placed.
+		 * @param bootFolder where the boot copies are placed.
 		 * @throws Exception if compiling or starting the JVM fails
 		 */
 		@Test
-		void aConfigurationErrorKeepsItsTextWithMessagesOnTheBootPath(@TempDir Path bootFolder) throws Exception {
-			for (String folder : List.of("com/example/ares/api/localization", "com/example/ares/api/util")) {
+		void aConfigurationErrorKeepsItsTextWhenItsMakerIsOnTheBootPath(@TempDir Path bootFolder) throws Exception {
+			for (String folder : List.of("com/example/ares/api/localization", "com/example/ares/api/util",
+					"com/example/ares/api/architecture/java/archunit")) {
 				Files.createDirectories(bootFolder.resolve(folder));
 				try (var copies = Files.list(low.resolve(folder))) {
 					for (Path file : copies.filter(Files::isRegularFile).toList()) {
@@ -1357,17 +1358,21 @@ class GeneratedFailureReportingTest {
 							package com.example.probe;
 
 							public final class BootProbe {
+								/** Runs the boot-loaded stand-in's failing checks and prints what LOW reports for each. */
 								public static void main(String[] arguments) throws Exception {
-									System.out.println("ares.probe.messagesLoader="
-											+ Class.forName("com.example.ares.api.localization.Messages", false,
-													BootProbe.class.getClassLoader()).getClassLoader());
-									java.lang.reflect.Method check = Class.forName("de.tum.cit.ase.ares.generated.GeneratedFailureReporting")
-											.getDeclaredMethod("isAresConfigurationError", Throwable.class);
-									check.setAccessible(true);
-									for (String maker : arguments) {
-										SecurityException error = new SecurityException("configuration");
-										error.setStackTrace(new StackTraceElement[] { new StackTraceElement(maker, "check", null, 1) });
-										System.out.println("ares.probe." + maker + "=" + check.invoke(null, error));
+									Class<?> maker = Class.forName(arguments[0]);
+									System.out.println("ares.probe.makerLoader=" + maker.getClassLoader());
+									java.lang.reflect.Method replacement = Class.forName("de.tum.cit.ase.ares.generated.GeneratedFailureReporting")
+											.getDeclaredMethod("architectureReplacementFor", Throwable.class, String.class);
+									replacement.setAccessible(true);
+									Object instance = maker.getConstructor().newInstance();
+									for (String check : new String[] { "networkSystemShouldNotBeAccessed", "commandSystemShouldNotBeAccessed" }) {
+										try {
+											maker.getMethod(check).invoke(instance);
+										} catch (java.lang.reflect.InvocationTargetException failed) {
+											Throwable reported = (Throwable) replacement.invoke(null, failed.getCause(), "regardingNetworkConnections");
+											System.out.println("ares.probe." + check + "=" + reported.getMessage());
+										}
 									}
 									System.exit(0);
 								}
@@ -1379,15 +1384,19 @@ class GeneratedFailureReportingTest {
 					low.resolveSibling(low.getFileName() + "-resources").toString(),
 					System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")));
 			Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-					"-Xbootclasspath/a:" + bootFolder, "-cp", classPath, "com.example.probe.BootProbe", ARCHUNIT_TEST,
-					LOOKALIKE).redirectErrorStream(true).start();
+					"-Duser.language=en", "-Duser.country=US",
+					"-Xbootclasspath/a:" + bootFolder + File.pathSeparator
+							+ low.resolveSibling(low.getFileName() + "-resources"),
+					"-cp", classPath, "com.example.probe.BootProbe", ARCHUNIT_TEST).redirectErrorStream(true).start();
 			try {
 				java.util.concurrent.CompletableFuture<String> drained = GeneratedCodeRuns.drain(process);
 				assertThat(process.waitFor(60, TimeUnit.SECONDS)).as("the probe finished").isTrue();
 				String output = drained.get(10, TimeUnit.SECONDS);
-				assertThat(output).as(output).contains("ares.probe.messagesLoader=null")
-						.contains("ares.probe." + ARCHUNIT_TEST + "=true")
-						.contains("ares.probe." + LOOKALIKE + "=false");
+				assertThat(output).as(output).contains("ares.probe.makerLoader=null")
+						.contains("ares.probe.networkSystemShouldNotBeAccessed=" + CONFIGURATION_ERROR)
+						.contains("ares.probe.commandSystemShouldNotBeAccessed="
+								+ inEnglish(SecurityViolationFeedbackTexts::low))
+						.doesNotContain("/secret/path");
 			} finally {
 				process.destroyForcibly();
 			}
