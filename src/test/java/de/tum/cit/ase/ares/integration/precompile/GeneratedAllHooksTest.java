@@ -2393,7 +2393,11 @@ class GeneratedAllHooksTest {
 				"com.example.fixtures.SharedInstanceFixture", "com.example.fixtures.PartlySharedFixture#secret",
 				"com.example.fixtures.NestedBase", "com.example.fixtures.MixedInheritedFixture#secret",
 				"com.example.fixtures.DisabledPublicFixture#secret", "com.example.fixtures.ReleasingTemplateFixture",
-				"com.example.fixtures.ClosingWindowFixture", "com.example.fixtures.AllDisabledFixture");
+				"com.example.fixtures.ClosingWindowFixture", "com.example.fixtures.AllDisabledFixture",
+				"com.example.fixtures.SecretOuter#secret", "com.example.fixtures.DisabledDependentFixture#secret",
+				"com.example.fixtures.MixedReleasingFixture#secret", "com.example.fixtures.MixedReleasingFixture#each",
+				"com.example.fixtures.MixedReleasingSharedFixture#secret",
+				"com.example.fixtures.MixedReleasingSharedFixture#each");
 
 		/** The public entries of the policies that do not hide unlisted tests. */
 		private static final List<String> PUBLIC = List.of("com.example.fixtures.Shown#shown");
@@ -2796,6 +2800,58 @@ class GeneratedAllHooksTest {
 		}
 
 		/**
+		 * The outer instance a public nested test needs hides its constructor's output
+		 * when the outer class has a hidden test, since that constructor is the hidden
+		 * test's too.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void anOuterConstructorBuiltForAPublicNestedTestStaysHidden() throws Exception {
+			Captured captured = captured(() -> run(past, "SecretOuter", Locale.ENGLISH));
+			assertThat(captured.results().testEvents().succeeded().count()).isEqualTo(2);
+			assertThat(captured.output()).doesNotContain("SECRET_OUTER_CONSTRUCTOR");
+		}
+
+		/**
+		 * Before the deadline, a test marked {@code @Disabled} in a class whose shared
+		 * setup was held back is not built, since its constructor may need that setup,
+		 * and is reported as skipped rather than failed.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void aDisabledTestBesideAHeldBackSetupIsNotBuilt() throws Exception {
+			EngineExecutionResults results = run(future, "DisabledDependentFixture", Locale.ENGLISH);
+			assertThat(failureMessages(results)).containsExactly(beforeDeadline(Locale.ENGLISH));
+			assertThat(results.testEvents().skipped().count() + results.testEvents().aborted().count()).isEqualTo(1);
+		}
+
+		/**
+		 * A class with public and hidden tests decides at its first step whether its
+		 * hidden tests are held back, so when the deadline passes while its public test
+		 * runs, a later hidden test and a hidden parameterised test stay held back,
+		 * with one instance per test and with one per class.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void aMixedClassDecidesAtItsFirstStep() throws Exception {
+			for (String fixture : List.of("MixedReleasingFixture", "MixedReleasingSharedFixture")) {
+				List<String> properties = List.of("ares.test.mixedreleasing.secret", "ares.test.mixedreleasing.source");
+				properties.forEach(System::clearProperty);
+				try {
+					EngineExecutionResults results = run(releasing, fixture, Locale.ENGLISH);
+					assertThat(properties).as(fixture).allMatch(property -> System.getProperty(property) == null);
+					assertThat(failureMessages(results)).as(fixture).containsExactly(beforeDeadline(Locale.ENGLISH));
+					assertThat(skipReasons(results)).as(fixture).containsExactly(beforeDeadline(Locale.ENGLISH));
+				} finally {
+					properties.forEach(System::clearProperty);
+				}
+			}
+		}
+
+		/**
 		 * Before the deadline, a hidden class whose tests are all marked
 		 * {@code @Disabled} runs no shared setup: having no test that runs does not
 		 * admit it.
@@ -2826,7 +2882,8 @@ class GeneratedAllHooksTest {
 			try {
 				EngineExecutionResults disabled = run(future, "DisabledPublicFixture", Locale.ENGLISH);
 				assertThat(failureMessages(disabled)).containsExactly(beforeDeadline(Locale.ENGLISH));
-				assertThat(disabled.testEvents().skipped().count()).isEqualTo(1);
+				assertThat(disabled.testEvents().skipped().count() + disabled.testEvents().aborted().count())
+						.isEqualTo(1);
 				assertThat(System.getProperty("ares.test.disabled.setup")).isNull();
 			} finally {
 				System.clearProperty("ares.test.disabled.setup");
@@ -3585,6 +3642,32 @@ class GeneratedAllHooksTest {
 							+ "\");\ncutOff.setAccessible(true);\ncutOff.setLong(null, 0L);\n}\n"
 							+ "@AfterAll static void tearDown() { System.setProperty(\"ares.test.closing.teardown\", \"ran\"); }",
 					"@Test void first() { System.setProperty(\"ares.test.closing.body\", \"ran\"); }");
+			fixture(folder, "SecretOuter", "SecretOuter() { System.out.print(\"SECRET_OUTER_CONSTRUCTOR\"); }",
+					"@Test void secret() {}\n@Nested class Inner {\n@Test void open() {}\n}");
+			fixture(folder, "DisabledDependentFixture",
+					"static boolean ready;\n@BeforeAll static void setUp() { ready = true; }\n"
+							+ "DisabledDependentFixture() { if (!ready) { throw new IllegalStateException(\"not set up\"); } }",
+					"@Test void secret() {}\n@Disabled @Test void open() {}");
+			for (String mixed : List.of("MixedReleasingFixture", "MixedReleasingSharedFixture")) {
+				fixture(folder, mixed,
+						"static java.util.stream.Stream<Integer> values() { System.setProperty(\"ares.test.mixedreleasing.source\", \"ran\"); return java.util.stream.Stream.of(1); }\n"
+								+ "public static class Release implements org.junit.jupiter.api.extension.TestInstancePreConstructCallback {\n"
+								+ "@Override public void preConstructTestInstance(org.junit.jupiter.api.extension.TestInstanceFactoryContext factory, org.junit.jupiter.api.extension.ExtensionContext context) throws Exception {\n"
+								+ "java.lang.reflect.Field deadline = Class.forName(\""
+								+ TestBehaviorConfiguration.GENERATED_CLASS_NAME + "\").getDeclaredField(\""
+								+ TestBehaviorConfiguration.VISIBILITY_DEADLINE_FIELD_NAME
+								+ "\");\ndeadline.setAccessible(true);\ndeadline.setLong(null, 0L);\n}\n}",
+						"@Test @Order(1) void open() {}\n"
+								+ "@Test @Order(2) void secret() { System.setProperty(\"ares.test.mixedreleasing.secret\", \"ran\"); }\n"
+								+ "@org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.MethodSource(\"values\") @Order(3) void each(int value) {}");
+				String lifecycle = "MixedReleasingSharedFixture".equals(mixed)
+						? "@TestInstance(TestInstance.Lifecycle.PER_CLASS) "
+						: "";
+				Files.writeString(folder.resolve(mixed + ".java"),
+						Files.readString(folder.resolve(mixed + ".java")).replace("class " + mixed + " {", lifecycle
+								+ "@TestMethodOrder(MethodOrderer.OrderAnnotation.class) @org.junit.jupiter.api.extension.ExtendWith("
+								+ mixed + ".Release.class)\nclass " + mixed + " {"));
+			}
 			fixture(folder, "AllDisabledFixture",
 					"@BeforeAll static void setUp() { System.setProperty(\"ares.test.alldisabled.setup\", \"ran\"); }",
 					"@Disabled @Test void first() {}");
