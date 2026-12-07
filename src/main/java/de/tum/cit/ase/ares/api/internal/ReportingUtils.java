@@ -79,12 +79,11 @@ public final class ReportingUtils {
 	}
 
 	/**
-	 * Turns a failure into what the report shows. A hidden test shows only a fixed
-	 * text, also for an internal Ares fault, which is always logged. Otherwise an
-	 * internal fault shows a fixed text asking to contact the instructor. Both are
-	 * a new prefixed {@link SecurityException} without the original. Any other
-	 * failure is cleaned, or reported as {@link #privilegedOnlyReport} says under
-	 * privileged-only reporting.
+	 * The report of a failure. A hidden test shows only a fixed text, also for an
+	 * internal Ares fault, which is always logged. Otherwise an internal fault
+	 * shows a fixed text asking to contact the instructor; both are a new prefixed
+	 * {@link SecurityException}. Any other failure is cleaned, or reported as
+	 * {@link #privilegedOnlyReport} says under privileged-only reporting.
 	 *
 	 * @param t       the failure the test threw
 	 * @param context the context of the test
@@ -174,12 +173,10 @@ public final class ReportingUtils {
 
 	/**
 	 * Reports a failure of a test's constructor or lifecycle method like one of the
-	 * test: a hidden test's failure as the uniform hidden text, a blocked action at
-	 * the policy's feedback level, and, when the policy reports only privileged
-	 * failures, as {@link #privilegedOnlyReport} says. A privileged failure is
-	 * reported as in a test, and an aborted test without a blocked action keeps its
-	 * own report. When the policy file cannot be read, the test fails on that, with
-	 * the setup failure attached.
+	 * test: a hidden test's as the hidden text, a blocked action at the feedback
+	 * level, and under privileged-only reporting as {@link #privilegedOnlyReport}
+	 * says. An aborted test without a blocked action keeps its report. An
+	 * unreadable policy fails the test, with the setup failure attached.
 	 *
 	 * @param t       the failure.
 	 * @param context the test context.
@@ -235,13 +232,12 @@ public final class ReportingUtils {
 	}
 
 	/**
-	 * Applies the policy's feedback level to an inspected failure that fails
-	 * outside the test invocation. A failure with no blocked action keeps its own
-	 * report: unchanged at {@code HIGH} and {@code DEBUG}, and at {@code MEDIUM}
-	 * and {@code LOW} as the copy made after the search, so nothing attached later
-	 * is shown. At {@code HIGH}, a blocked action in a failure the search could not
-	 * read completely is reported by itself. A blocked action is shown at
-	 * {@link #levelForABlockedAction}.
+	 * Applies the feedback level to an inspected failure outside the test
+	 * invocation. A failure with no blocked action keeps its report: unchanged at
+	 * {@code HIGH} and {@code DEBUG}, at {@code MEDIUM} and {@code LOW} as the copy
+	 * made after the search, so nothing attached later shows. A blocked action is
+	 * shown at {@link #levelForABlockedAction}; at {@code HIGH}, by itself when the
+	 * search could not read the failure completely.
 	 */
 	private static Throwable blockedActionReport(Throwable t, Inspection inspection, TestContext context) {
 		if (inspection.violation() == null) {
@@ -302,12 +298,11 @@ public final class ReportingUtils {
 
 	/**
 	 * Runs one step of a report on its own worker thread and waits at most
-	 * {@link #INSPECTION_TIMEOUT}; empty when it fails or does not finish in time.
-	 * A worker that still runs then is stopped as a timed-out strict timeout is: if
-	 * it ignores the interruption, the test run ends, so student code cannot
-	 * outlive the report and reach later tests. The interrupt flag of the calling
-	 * thread, which student code may have set, does not cut the wait short and is
-	 * set again afterwards.
+	 * {@link #INSPECTION_TIMEOUT}; empty when it fails or runs late. A worker still
+	 * running is stopped as a timed-out strict timeout is: if it ignores the
+	 * interruption, the test run ends, so student code cannot reach later tests. An
+	 * interrupt flag student code set on the caller does not cut the wait short and
+	 * is set again afterwards.
 	 */
 	private static <R> Optional<R> withinTheBound(Callable<R> step) {
 		boolean interrupted = Thread.interrupted();

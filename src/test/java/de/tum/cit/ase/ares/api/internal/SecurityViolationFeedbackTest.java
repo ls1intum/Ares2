@@ -685,11 +685,10 @@ class SecurityViolationFeedbackTest {
 
 	/**
 	 * At HIGH without privileged-only reporting, a blocked action found before
-	 * every failure was read is reported by itself, whether the unread failure sits
-	 * beside it or inside it, while a failure carrying nothing else keeps its own
-	 * report, also when it carries the same blocked action twice, as its cause and
-	 * as a suppressed failure. With privileged-only reporting, each of them shows
-	 * only the kind of the blocked action.
+	 * every failure was read is reported by itself, wherever the unread failure
+	 * sits, while a failure carrying nothing else keeps its report, also when it
+	 * carries the same blocked action twice. Privileged-only reporting shows only
+	 * its kind.
 	 *
 	 * @param inside whether the unread failure is carried by the blocked action.
 	 * @throws ReflectiveOperationException if the violation cannot be created
@@ -1914,7 +1913,6 @@ class SecurityViolationFeedbackTest {
 	@SuppressWarnings("PMD.UnusedPrivateMethod")
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyFeedbackLevelPrivilegedDebug.yaml", withinPath = "test-classes/de/tum/cit/ase/ares/integration/testuser/subject")
 	private static void privilegedDebugPolicy() {
-		// A policy only, no test behaviour of its own.
 	}
 
 	/** Carries no policy; used only through the mocked context. */
