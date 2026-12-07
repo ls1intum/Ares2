@@ -697,7 +697,7 @@ final class FailureReportingSources {
 					if (isViolation(attached)) {
 						return fullViolation(attached, copies);
 					}
-					Throwable redacted = new SecurityException(@MESSAGES@.localized("reporting.nonprivileged.failure", @SETTINGS@.@MESSAGE@));
+					Throwable redacted = nonprivilegedFailure();
 					redacted.setStackTrace(new StackTraceElement[0]);
 					copies.put(attached, redacted);
 					return redacted;

@@ -910,6 +910,9 @@ class GeneratedFailureReportingTest {
 		/** Compiled output for a policy at DEBUG with privileged-only reporting on. */
 		private static Path debugPrivileged;
 
+		/** Compiled output for a policy at LOW with privileged-only reporting on. */
+		private static Path lowPrivileged;
+
 		/**
 		 * Generates and compiles the precompile output for the four policies.
 		 *
@@ -921,6 +924,7 @@ class GeneratedFailureReportingTest {
 			low = project("low", "LOW", false);
 			debug = project("debug", "DEBUG", false);
 			debugPrivileged = project("debug-privileged", "DEBUG", true);
+			lowPrivileged = project("low-privileged", "LOW", true);
 		}
 
 		/**
@@ -1265,6 +1269,19 @@ class GeneratedFailureReportingTest {
 			for (Path project : List.of(full, debugPrivileged)) {
 				assertThat(messages(project, WRAPPED_TEST, Locale.ENGLISH)).containsExactly(kindOnly);
 			}
+		}
+
+		/**
+		 * With privileged-only reporting at LOW, a failure that wraps a blocked action
+		 * keeps the LOW text: privileged-only reporting lowers HIGH and DEBUG to the
+		 * kind of action, but never raises LOW to it.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void aWrappedViolationAtLowShowsTheLowText() throws Exception {
+			assertThat(messages(lowPrivileged, WRAPPED_TEST, Locale.ENGLISH))
+					.containsExactly(inEnglish(SecurityViolationFeedbackTexts::low));
 		}
 
 		/**
