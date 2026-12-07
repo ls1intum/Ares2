@@ -363,6 +363,21 @@ class HiddenFeedbackContractTest {
 		assertThat(FutureHiddenClassSetupUsers.PHASES).isEmpty();
 	}
 
+	/**
+	 * A public test that JUnit never runs, because it or its nested class is
+	 * disabled, does not let the shared phases of a hidden class run.
+	 */
+	@Test
+	void aDisabledPublicTestKeepsTheSharedPhasesBack() {
+		FutureHiddenClassSetupUsers.PHASES.clear();
+		Events events = EngineTestKit.engine("junit-jupiter")
+				.selectors(selectClass(FutureHiddenClassSetupUsers.WithDisabledPublicTest.class)).execute()
+				.testEvents();
+		assertThat(events.failed().count()).isEqualTo(1);
+		assertSchedulingFailure(events);
+		assertThat(FutureHiddenClassSetupUsers.PHASES).isEmpty();
+	}
+
 	/** Inside the early-run window a hidden class's shared phases all run. */
 	@Test
 	void earlyRunWindowRunsSharedPhases() {

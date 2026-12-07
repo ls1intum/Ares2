@@ -6,6 +6,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -218,6 +219,53 @@ public final class FutureHiddenClassSetupUsers {
 		@PublicTest
 		void publicBody() {
 			PHASES.add("publicBody");
+		}
+	}
+
+	/**
+	 * A hidden class with one hidden test before its deadline and public tests that
+	 * JUnit never runs, since they are disabled, so no test may run.
+	 */
+	@Hidden
+	@Policy(activated = false)
+	public static class WithDisabledPublicTest {
+
+		/** Records the shared setup. */
+		@BeforeAll
+		static void beforeAll() {
+			PHASES.add("beforeAll");
+		}
+
+		/** Records the shared teardown. */
+		@AfterAll
+		static void afterAll() {
+			PHASES.add("afterAll");
+		}
+
+		/** Records the hidden body. */
+		@Test
+		@Deadline("2999-01-01 00:00 UTC")
+		void hiddenBody() {
+			PHASES.add("hiddenBody");
+		}
+
+		/** Records the public body, which JUnit never runs. */
+		@PublicTest
+		@Disabled
+		void publicBody() {
+			PHASES.add("publicBody");
+		}
+
+		/** A disabled nested class whose public test JUnit never runs. */
+		@Nested
+		@Disabled
+		class DisabledInner {
+
+			/** Records the nested public body, which JUnit never runs. */
+			@PublicTest
+			void innerPublicBody() {
+				PHASES.add("innerPublicBody");
+			}
 		}
 	}
 }

@@ -66,6 +66,8 @@ output from these phases. A failure in either phase produces the same fixed hidd
 of the scheduling message; Ares still skips the test body. No test of a class can run yet when each one is hidden and its
 schedule holds it back. The guard then skips the class's `@BeforeAll` and `@AfterAll` and builds no
 shared instance. One public test, or one hidden test that can run, lets them all run.
+The guard does not count a test marked `@Disabled`, but it does count one that JUnit leaves out
+by selection or by another condition.
 
 ## Further reading
 

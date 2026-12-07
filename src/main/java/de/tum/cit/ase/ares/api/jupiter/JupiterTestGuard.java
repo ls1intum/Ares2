@@ -15,6 +15,7 @@ import java.util.stream.Stream;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.extension.*;
 import org.junit.platform.commons.support.AnnotationSupport;
@@ -206,10 +207,11 @@ public final class JupiterTestGuard
 	}
 
 	/**
-	 * Why a class's shared phases are held back: every test JUnit runs in it, its
-	 * {@code @Nested} classes included, is hidden and may not run now. A public or
-	 * unsupervised test, or a hidden one that may run, lets them run. A policy that
-	 * cannot be read holds them back, since every test then fails.
+	 * Why a class's shared phases are held back: every test the class declares or
+	 * inherits, {@code @Nested} ones included and {@code @Disabled} ones left out,
+	 * is hidden and may not run now. Any other test lets them run, even one JUnit
+	 * leaves out by selection or another condition. A policy that cannot be read
+	 * holds them back, since every test then fails.
 	 *
 	 * @param context the class's context.
 	 * @return the first test's refusal, redacted when the class is hidden; empty
@@ -259,8 +261,10 @@ public final class JupiterTestGuard
 	}
 
 	/**
-	 * Every test JUnit runs in a class: its own, its inherited ones and those of
-	 * the {@code @Nested} classes it or a supertype declares, at any depth.
+	 * The tests of a class: its own, its inherited ones and those of the
+	 * {@code @Nested} classes it or a supertype declares, at any depth, leaving out
+	 * a method or nested class marked {@code @Disabled}. JUnit's selection and its
+	 * other conditions are not known here, so a test they leave out stays in.
 	 *
 	 * @param type    the class.
 	 * @param visited the classes already searched, against cycles.
@@ -271,16 +275,18 @@ public final class JupiterTestGuard
 			return Stream.empty();
 		}
 		Stream<PlannedTest> own = ConfigurationUtils.testMethodsJUnitRuns(type)
+				.filter(method -> !AnnotationSupport.isAnnotated(method, Disabled.class))
 				.map(method -> new PlannedTest(type, method));
 		Stream<PlannedTest> nested = ConfigurationUtils.typeHierarchy(type)
 				.flatMap(current -> Stream.of(current.getDeclaredClasses()))
 				.filter(inner -> AnnotationSupport.isAnnotated(inner, Nested.class))
+				.filter(inner -> !AnnotationSupport.isAnnotated(inner, Disabled.class))
 				.flatMap(inner -> testsBelow(inner, visited));
 		return Stream.concat(own, nested);
 	}
 
 	/**
-	 * A test JUnit will run, with the class it runs in.
+	 * A test of a class, with the class it runs in.
 	 *
 	 * @param owner  the class running the test.
 	 * @param method the test method.
