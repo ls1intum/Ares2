@@ -63,9 +63,9 @@ text `Hidden test failed.` and withholds its reason, stack and console output. T
 
 Sometimes JUnit constructs a test and runs setup before Ares checks its method deadline. Ares hides
 output from these phases. A failure in either phase produces the same fixed hidden failure instead
-of the scheduling message; Ares still skips the test body. While no test of a class may run, because each is hidden and
-before its schedule allows it, the guard skips the class's `@BeforeAll` and `@AfterAll` and does
-not build a shared instance; one public test, or one hidden test that may run, lets them all run.
+of the scheduling message; Ares still skips the test body. No test of a class can run yet when each one is hidden and its
+schedule holds it back. The guard then skips the class's `@BeforeAll` and `@AfterAll` and builds no
+shared instance. One public test, or one hidden test that can run, lets them all run.
 
 ## Further reading
 
