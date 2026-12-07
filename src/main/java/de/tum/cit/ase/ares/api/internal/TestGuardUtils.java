@@ -51,7 +51,33 @@ public final class TestGuardUtils {
 			.appendLiteral(' ').appendZoneId().appendLiteral(" (UTC").appendOffset("+HH:MM", "+00:00") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 			.appendLiteral(')').toFormatter(Locale.ROOT);
 
+	/**
+	 * The clock hidden tests are scheduled by: the system clock, replaced only by
+	 * Ares's own tests through {@link #useClock(Clock)}.
+	 */
+	private static volatile Clock schedulingClock = Clock.systemDefaultZone();
+
 	private TestGuardUtils() {
+	}
+
+	/**
+	 * The current time as hidden-test scheduling sees it.
+	 *
+	 * @return the current time
+	 */
+	public static ZonedDateTime schedulingTime() {
+		return ZonedDateTime.now(schedulingClock);
+	}
+
+	/**
+	 * Replaces the scheduling clock, so Ares's own tests can move time. It is
+	 * package-private and not part of the API; like every such member, it relies on
+	 * Ares refusing student classes in its own packages.
+	 *
+	 * @param clock the clock to use from now on.
+	 */
+	static void useClock(Clock clock) {
+		schedulingClock = Objects.requireNonNull(clock);
 	}
 
 	/**
@@ -76,13 +102,25 @@ public final class TestGuardUtils {
 	 *                           not run yet
 	 */
 	public static void checkForHidden(TestContext context) {
+		checkForHidden(context, schedulingTime());
+	}
+
+	/**
+	 * Decides whether a test may run at the given time, as
+	 * {@link #checkForHidden(TestContext)} does for the current one.
+	 *
+	 * @param context the context of the test
+	 * @param now     the time to decide for
+	 * @throws SecurityException if the test is set up wrongly or a hidden test may
+	 *                           not run at that time
+	 */
+	public static void checkForHidden(TestContext context, ZonedDateTime now) {
 		Optional<VisibilityAndScheduleConfiguration> policy = ConfigurationUtils
 				.findPolicyVisibilityAndSchedule(context);
 		if (hasAnnotationType(context, TestType.HIDDEN)) {
 			if (hasAnnotationType(context, TestType.PUBLIC)) {
 				throw new SecurityException(localized("test_guard.test_cannot_be_public_and_hidden", nameOf(context))); //$NON-NLS-1$
 			}
-			var now = ZonedDateTime.now();
 			var finalDeadline = extractDeadline(context, policy);
 			if (now.isAfter(finalDeadline)) {
 				return;
