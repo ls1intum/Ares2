@@ -353,6 +353,40 @@ public final class GeneratedStackFrames {
 	}
 
 	/**
+	 * Pins a known limit, so a change to it is noticed: when no generated hook
+	 * registered first, a class loader that defines its own copy of both the hook
+	 * and {@code Messages} in one place passes every check the copied checks can
+	 * make, and its loader wins. Making such a loader is creating a class loader,
+	 * which every generated architecture test set refuses statically and no policy
+	 * can allow.
+	 *
+	 * @param backend the class holding the backend's check.
+	 * @throws Exception if a call fails
+	 */
+	public void verifyForgedFirstRegistrationLimit(Class<?> backend) throws Exception {
+		Assertions.assertTrue(de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCaseSupported.CLASS_LOADING
+				.getStatic()
+				.contains(de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCaseSupported.CLASS_LOADING),
+				"creating a class loader must stay a fixed static refusal");
+		Method trusted = backend.getDeclaredMethod("trustedLoader", ClassLoader.class);
+		trusted.setAccessible(true);
+		Field registered = backend.getDeclaredField("GENERATED_HOOK_LOADER");
+		registered.setAccessible(true);
+		@SuppressWarnings("unchecked")
+		java.util.concurrent.atomic.AtomicReference<Object> slot = (java.util.concurrent.atomic.AtomicReference<Object>) registered
+				.get(null);
+		Object before = slot.get();
+		slot.set(null);
+		try {
+			registerItself(forgedLoader, backend);
+			Assertions.assertSame(forgedLoader, trusted.invoke(null, (Object) null),
+					"the known limit changed: a forged loader registering first is no longer accepted");
+		} finally {
+			slot.set(before);
+		}
+	}
+
+	/**
 	 * Lets the generated timeout stand-in of a loader register itself with a
 	 * backend, as the generated hook does from its static initialiser.
 	 *
