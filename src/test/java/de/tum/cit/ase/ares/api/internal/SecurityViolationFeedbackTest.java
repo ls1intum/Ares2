@@ -754,6 +754,41 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
+	 * With privileged-only reporting at HIGH or DEBUG, a blocked action that fails
+	 * a JUnit callback, such as an architecture finding while Ares prepares the
+	 * test, shows only its kind, with no target, hint or stack.
+	 *
+	 * @param policy the method carrying the policy.
+	 * @throws ReflectiveOperationException if the violation cannot be created
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "privilegedHighPolicy", "privilegedDebugPolicy" })
+	void underPrivilegedOnlyACallbackViolationShowsOnlyItsKind(String policy) throws ReflectiveOperationException {
+		Locale.setDefault(Locale.ENGLISH);
+		Throwable reported = ReportingUtils.processBlockedAction(realViolation(), contextFor(policy));
+		assertThat(reported).isExactlyInstanceOf(SecurityException.class).hasMessage(MEDIUM_TEXT).hasNoCause();
+		assertThat(reported.getStackTrace()).isEmpty();
+	}
+
+	/**
+	 * A blocked action that fails a JUnit callback keeps the LOW text under
+	 * privileged-only reporting at LOW, and its full report, or the hint at DEBUG,
+	 * without privileged-only reporting.
+	 *
+	 * @throws ReflectiveOperationException if the violation cannot be created
+	 */
+	@Test
+	void aCallbackViolationFollowsTheLevelOtherwise() throws ReflectiveOperationException {
+		Locale.setDefault(Locale.ENGLISH);
+		assertThat(ReportingUtils.processBlockedAction(realViolation(), contextFor("privilegedOnlyPolicy")))
+				.hasMessage(LOW_TEXT);
+		SecurityException violation = realViolation();
+		assertThat(ReportingUtils.processBlockedAction(violation, contextFor("noPolicy"))).isSameAs(violation);
+		assertThat(ReportingUtils.processBlockedAction(realViolation(), contextFor("debugPolicy")))
+				.hasMessageStartingWith(HIGH).hasMessageContaining("Allow it by granting the read permission");
+	}
+
+	/**
 	 * With privileged-only reporting, a failing setup that carries a blocked action
 	 * shows only its kind, like a failing test.
 	 *

@@ -122,13 +122,28 @@ public final class ReportingUtils {
 		SecurityViolationFeedbackLevel level = ConfigurationUtils.getSecurityViolationFeedbackLevel(context);
 		Optional<String> policyFile = ConfigurationUtils.findPolicyFileName(context);
 		if (inspection.violation() != null) {
-			return renderedViolation(t, inspection,
-					hidesTheTarget(level) ? level : SecurityViolationFeedbackLevel.MEDIUM, policyFile);
+			return renderedViolation(t, inspection, levelForABlockedAction(context), policyFile);
 		}
 		if (t instanceof PrivilegedException) {
 			return inspectedReport(t, inspection, level, policyFile);
 		}
 		return nonprivilegedFailure(nonprivilegedFailureMessage);
+	}
+
+	/**
+	 * The level a blocked action is shown at: the policy's, but at most
+	 * {@code MEDIUM} when the policy reports only privileged failures, so the
+	 * target, hint and stack never show then; {@code LOW} stays {@code LOW}.
+	 *
+	 * @param context the test context.
+	 * @return the level.
+	 */
+	private static SecurityViolationFeedbackLevel levelForABlockedAction(TestContext context) {
+		SecurityViolationFeedbackLevel level = ConfigurationUtils.getSecurityViolationFeedbackLevel(context);
+		if (hidesTheTarget(level) || ConfigurationUtils.getNonprivilegedFailureMessage(context).isEmpty()) {
+			return level;
+		}
+		return SecurityViolationFeedbackLevel.MEDIUM;
 	}
 
 	/**
@@ -225,20 +240,22 @@ public final class ReportingUtils {
 	 * report: unchanged at {@code HIGH} and {@code DEBUG}, and at {@code MEDIUM}
 	 * and {@code LOW} as the copy made after the search, so nothing attached later
 	 * is shown. At {@code HIGH}, a blocked action in a failure the search could not
-	 * read completely is reported by itself.
+	 * read completely is reported by itself. A blocked action is shown at
+	 * {@link #levelForABlockedAction}.
 	 */
 	private static Throwable blockedActionReport(Throwable t, Inspection inspection, TestContext context) {
-		SecurityViolationFeedbackLevel level = ConfigurationUtils.getSecurityViolationFeedbackLevel(context);
 		if (inspection.violation() == null) {
+			SecurityViolationFeedbackLevel level = ConfigurationUtils.getSecurityViolationFeedbackLevel(context);
 			if (inspection.mayHideAViolation(level)) {
 				return uninspectable();
 			}
 			return hidesTheTarget(level) ? sanitizedWithin(t, inspection) : t;
 		}
-		if (level == SecurityViolationFeedbackLevel.HIGH) {
+		SecurityViolationFeedbackLevel shown = levelForABlockedAction(context);
+		if (shown == SecurityViolationFeedbackLevel.HIGH) {
 			return inspection.complete() && !inspection.skipped() ? t : violationByItself(inspection);
 		}
-		return renderedViolation(t, inspection, level, ConfigurationUtils.findPolicyFileName(context));
+		return renderedViolation(t, inspection, shown, ConfigurationUtils.findPolicyFileName(context));
 	}
 
 	/**
