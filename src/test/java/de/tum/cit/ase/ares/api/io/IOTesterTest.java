@@ -102,14 +102,14 @@ class IOTesterTest {
 	 */
 	@Test
 	void theLimitCountsPrintedCharactersNotBytes() {
-		String text = "äöü日本語😀";
+		String text = "\u00e4\u00f6\u00fc\u65e5\u672c\u8a9e\ud83d\ude00";
 		IOTester.uninstallCurrent();
 		tester = IOTester.installNew(false, text.length());
 
 		System.out.print(text);
-		SecurityException refused = assertThrows(SecurityException.class, () -> System.out.print("x")); //$NON-NLS-1$
+		SecurityException refused = assertThrows(SecurityException.class, () -> System.out.print("x"));
 
-		assertThat(refused.getMessage()).isEqualTo(Messages.localized("output_tester.output_maxExceeded", 9L)); //$NON-NLS-1$
+		assertThat(refused.getMessage()).isEqualTo(Messages.localized("output_tester.output_maxExceeded", 9L));
 	}
 
 	@Test
