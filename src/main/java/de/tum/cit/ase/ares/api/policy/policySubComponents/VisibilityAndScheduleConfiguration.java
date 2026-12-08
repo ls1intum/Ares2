@@ -106,8 +106,8 @@ public record VisibilityAndScheduleConfiguration(@Nullable String theDeadlineIs,
 
 	/**
 	 * Fails unless the early-run date comes before the deadline itself. On or after
-	 * it, hidden tests would run before that date and again after the deadline, so
-	 * at nearly every moment.
+	 * it, hidden tests would run during the whole time before the deadline itself,
+	 * while students work towards it.
 	 *
 	 * @param deadline  the parsed deadline, without its extension.
 	 * @param runBefore the early-run date text.
