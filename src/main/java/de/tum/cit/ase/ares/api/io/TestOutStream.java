@@ -76,9 +76,13 @@ final class TestOutStream extends OutputStream {
 	 * Copies the requested bytes once and then counts, keeps and mirrors only that
 	 * private copy. Another thread may change the caller's array during the write,
 	 * so reading it again after counting could keep bytes that were never counted.
-	 * A slice outside the array is refused before anything is copied.
+	 * A closed stream is reported first, then a slice outside the array is refused
+	 * before anything is copied.
 	 */
 	private void writeCopy(byte[] bytes, int offset, int length) throws IOException {
+		if (closed) {
+			throw new IOException(localized("output_tester.output_closed")); //$NON-NLS-1$
+		}
 		Objects.checkFromIndexSize(offset, length, bytes.length);
 		byte[] copy = Arrays.copyOfRange(bytes, offset, offset + length);
 		checkCharCount(copy, 0, length);
