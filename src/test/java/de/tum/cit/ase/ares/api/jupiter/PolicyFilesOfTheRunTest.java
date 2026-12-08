@@ -159,6 +159,18 @@ class PolicyFilesOfTheRunTest {
 	}
 
 	/**
+	 * Policies named in nested classes that a listed class inherits from its
+	 * superclass are known, also one level deeper.
+	 */
+	@Test
+	void aPolicyInAnInheritedNestedClassIsKnown() {
+		assertThat(PolicyFilesOfTheRun.namedWith(Optional.empty(),
+				List.of(PolicyFilesOfTheRunNestedLaterFixture.class.getName()))).contains(
+						Path.of("nested-fixture/NestedPolicy.yaml").toAbsolutePath(),
+						Path.of("nested-fixture/DeeperPolicy.yaml").toAbsolutePath());
+	}
+
+	/**
 	 * A policy named on a default test that a listed class inherits through the
 	 * interfaces of its superclass is known.
 	 */

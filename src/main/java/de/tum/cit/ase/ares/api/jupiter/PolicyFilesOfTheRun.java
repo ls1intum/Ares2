@@ -169,23 +169,43 @@ public final class PolicyFilesOfTheRun implements TestExecutionListener {
 	}
 
 	/**
-	 * Notes the policy files named on a class, its superclasses and every interface
-	 * above them, their methods and the classes nested in it. A class whose parts
-	 * cannot be loaded is skipped.
+	 * Notes the policy files named on a class, every type above it, their methods
+	 * and the classes nested in any of these, at any depth, as JUnit runs nested
+	 * classes inherited too. Each type is searched once.
 	 *
 	 * @param testClass the class to search
 	 * @param named     where to note the policy files found
 	 */
 	private static void searchClass(@Nonnull Class<?> testClass, @Nonnull Set<Path> named) {
+		Set<Class<?>> searched = new HashSet<>();
+		Deque<Class<?>> pending = new ArrayDeque<>();
+		pending.add(testClass);
+		while (!pending.isEmpty()) {
+			searchTypesAbove(pending.removeFirst(), searched, pending, named);
+		}
+	}
+
+	/**
+	 * Notes the policy files named on a class and every type above it not searched
+	 * yet, and their methods, and queues the classes nested in them. A class whose
+	 * parts cannot be loaded is skipped.
+	 *
+	 * @param type     the class
+	 * @param searched the types searched so far
+	 * @param pending  the classes still to search
+	 * @param named    where to note the policy files found
+	 */
+	private static void searchTypesAbove(@Nonnull Class<?> type, @Nonnull Set<Class<?>> searched,
+			@Nonnull Deque<Class<?>> pending, @Nonnull Set<Path> named) {
 		try {
-			for (Class<?> type : typesAbove(testClass)) {
-				note(type, named);
-				for (Method method : type.getDeclaredMethods()) {
-					note(method, named);
+			for (Class<?> above : typesAbove(type)) {
+				if (searched.add(above)) {
+					note(above, named);
+					for (Method method : above.getDeclaredMethods()) {
+						note(method, named);
+					}
+					pending.addAll(Arrays.asList(above.getDeclaredClasses()));
 				}
-			}
-			for (Class<?> nested : testClass.getDeclaredClasses()) {
-				searchClass(nested, named);
 			}
 		} catch (LinkageError | SecurityException unloadable) {
 			return;
