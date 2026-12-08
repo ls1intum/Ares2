@@ -1850,7 +1850,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	/**
 	 * Checks a question about a file, such as whether it exists, against every path
 	 * a file rule names. Each argument and the receiver are checked on their own,
-	 * so a permitted one cannot hide a forbidden one.
+	 * so a permitted one cannot hide a forbidden one. A question another Ares check
+	 * asks is not judged at all, so a rule entry that names no valid path cannot
+	 * replace that check's own answer.
 	 *
 	 * @param declaringTypeName       the class
 	 * @param methodName              the method
@@ -1865,6 +1867,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			@Nullable Object[] parameters, @Nullable Object instance, @Nonnull String restrictedPackage,
 			@Nonnull String fileSystemMethodToCheck, @Nullable String studentCalledMethod,
 			@Nonnull String fullMethodSignature) {
+		if (isAnotherAresCheckAsking(restrictedPackage)) {
+			return;
+		}
 		String[] inspectablePaths = inspectablePaths();
 		List<Object> observed = new ArrayList<>();
 		if (parameters != null) {
@@ -1887,10 +1892,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	/**
 	 * Tells whether a question about a path no rule names is still allowed: the
-	 * JDK's files, Maven archives, one another Ares check asks, or, with no student
-	 * code above the JDK, one asked for a checked {@code FileSystemView} method, a
-	 * folder above a permitted path being created, or a class file or archive while
-	 * a class loads.
+	 * JDK's files, Maven archives, or, with no student code above the JDK, one
+	 * asked for a checked {@code FileSystemView} method, a folder above a permitted
+	 * path being created, or a class file or archive while a class loads.
 	 *
 	 * @param path              the path asked about
 	 * @param inspectablePaths  the paths the rules name
@@ -1900,7 +1904,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	private static boolean isExemptInspection(@Nonnull String path, @Nonnull String[] inspectablePaths,
 			@Nonnull String restrictedPackage) {
 		return isPathWithin(path, TRUSTED_JAVA_HOME) || isSystemJarReadExempt(path)
-				|| isAnotherAresCheckAsking(restrictedPackage) || isCheckedFileSystemViewAskingWithoutStudentCode()
+				|| isCheckedFileSystemViewAskingWithoutStudentCode()
 				|| (isStrictAncestorOfAny(path, inspectablePaths)
 						&& isJdkMethodActingWithoutStudentCode(restrictedPackage, CREATE_DIRECTORIES_METHODS))
 				|| ((path.endsWith(".class") || path.endsWith(".jar"))
