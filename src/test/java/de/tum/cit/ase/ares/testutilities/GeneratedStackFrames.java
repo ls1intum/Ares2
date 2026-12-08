@@ -357,8 +357,9 @@ public final class GeneratedStackFrames {
 	 * registered first, a class loader that defines its own copy of both the hook
 	 * and {@code Messages} in one place passes every check the copied checks can
 	 * make, and its loader wins. Making such a loader is creating a class loader,
-	 * which every generated architecture test set refuses statically and no policy
-	 * can allow.
+	 * which stays listed among the fixed rules no policy can allow; that the
+	 * generated architecture tests refuse it is checked in
+	 * {@code PrecompileStaticDenialTest}.
 	 *
 	 * @param backend the class holding the backend's check.
 	 * @throws Exception if a call fails
@@ -367,7 +368,7 @@ public final class GeneratedStackFrames {
 		Assertions.assertTrue(de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCaseSupported.CLASS_LOADING
 				.getStatic()
 				.contains(de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCaseSupported.CLASS_LOADING),
-				"creating a class loader must stay a fixed static refusal");
+				"creating a class loader must stay listed among the fixed rules");
 		Method trusted = backend.getDeclaredMethod("trustedLoader", ClassLoader.class);
 		trusted.setAccessible(true);
 		Field registered = backend.getDeclaredField("GENERATED_HOOK_LOADER");
