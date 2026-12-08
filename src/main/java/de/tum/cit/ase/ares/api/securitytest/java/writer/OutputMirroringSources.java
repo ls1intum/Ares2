@@ -324,7 +324,9 @@ final class OutputMirroringSources {
 					}
 
 					/**
-					 * Writes part of an array.
+					 * Writes part of an array. It copies that part once and then counts, keeps and
+					 * echoes only the copy, since another thread may change the caller's array
+					 * meanwhile and must not make it keep bytes it never counted.
 					 *
 					 * @param b      the bytes
 					 * @param offset where to start
@@ -333,10 +335,12 @@ final class OutputMirroringSources {
 					 */
 					@Override
 					public synchronized void write(byte[] b, int offset, int length) throws IOException {
-						accept(b, offset, length);
-						pending.write(b, offset, length);
+						Objects.checkFromIndexSize(offset, length, b.length);
+						byte[] copy = Arrays.copyOfRange(b, offset, offset + length);
+						accept(copy, 0, length);
+						pending.write(copy, 0, length);
 						if (mirror != null) {
-							mirror.write(b, offset, length);
+							mirror.write(copy, 0, length);
 						}
 					}
 

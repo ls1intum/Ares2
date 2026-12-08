@@ -2111,6 +2111,47 @@ class GeneratedAllHooksTest {
 		}
 
 		/**
+		 * The generated output stream hands the console a private copy of the part of
+		 * an array a test writes, never the test's own array, and that copy holds the
+		 * bytes it counted. A thread changing the array during the write therefore
+		 * cannot make it keep or echo bytes it never counted.
+		 *
+		 * @throws Exception if the generated stream cannot be built
+		 */
+		@Test
+		void arrayWritesWorkOnAPrivateCopy() throws Exception {
+			List<byte[]> echoed = new java.util.ArrayList<>();
+			java.io.ByteArrayOutputStream console = new java.io.ByteArrayOutputStream() {
+
+				/** Remembers the array the stream handed over, then records it. */
+				@Override
+				public void write(byte[] bytes, int offset, int length) {
+					echoed.add(bytes);
+					super.write(bytes, offset, length);
+				}
+			};
+			try (URLClassLoader loader = new URLClassLoader(classPath(List.of(silent)),
+					Thread.currentThread().getContextClassLoader())) {
+				java.lang.reflect.Constructor<?> create = Class
+						.forName(GENERATED + "GeneratedOutputMirroring$BoundedStream", false, loader)
+						.getDeclaredConstructor(java.io.OutputStream.class, long.class);
+				create.setAccessible(true);
+				java.io.OutputStream stream = (java.io.OutputStream) create.newInstance(console, 2L);
+				byte[] whole = { (byte) 0xE6, (byte) 0x97, (byte) 0xA5 };
+				byte[] slice = { 'x', 'b', 'x' };
+
+				stream.write(whole);
+				stream.write(slice, 1, 1);
+				stream.flush();
+
+				assertThat(echoed).hasSize(2);
+				assertThat(echoed.get(0)).isNotSameAs(whole).containsExactly(whole);
+				assertThat(echoed.get(1)).isNotSameAs(slice).containsExactly('b');
+				assertThat(console.toByteArray()).containsExactly((byte) 0xE6, (byte) 0x97, (byte) 0xA5, (byte) 'b');
+			}
+		}
+
+		/**
 		 * What one nested run produced.
 		 *
 		 * @param results          the run's results.
