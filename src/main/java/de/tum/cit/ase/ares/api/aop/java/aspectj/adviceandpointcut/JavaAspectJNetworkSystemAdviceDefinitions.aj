@@ -185,6 +185,29 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	}
 
 	/**
+	 * Refuses creating a server socket whose class comes from outside the JDK. Its
+	 * constructor hands the port to the JDK's through {@code super(...)}, which
+	 * AspectJ does not intercept, so the port it listens on could not be checked.
+	 *
+	 * @param thisJoinPoint              the intercepted call
+	 * @param networkSystemMethodToCheck the supervised method making the call
+	 * @throws SecurityException for the constructor of such a class
+	 */
+	private static void refuseServerSocketSubclass(@Nonnull JoinPoint thisJoinPoint,
+			@Nonnull String networkSystemMethodToCheck) {
+		Class<?> type = thisJoinPoint.getSignature().getDeclaringType();
+		if (type == null || !"<init>".equals(thisJoinPoint.getSignature().getName())
+				|| !ServerSocket.class.isAssignableFrom(type)) {
+			return;
+		}
+		ClassLoader loader = type.getClassLoader();
+		if (loader != null && loader != ClassLoader.getPlatformClassLoader()) {
+			throw new SecurityException(localize("security.advice.network.server.socket.subclass",
+					networkSystemMethodToCheck, describeTypeName(type.getName())));
+		}
+	}
+
+	/**
 	 * Returns the local endpoint a server socket is about to listen on, where the
 	 * call names no address: a constructor or factory method given a port, or a
 	 * bind given {@code null}. Without an address the socket listens on every
@@ -1420,6 +1443,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		if (networkSystemMethodToCheck == null) {
 			return;
 		}
+		refuseServerSocketSubclass(thisJoinPoint, networkSystemMethodToCheck);
 		@Nullable
 		String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
 		// </editor-fold>

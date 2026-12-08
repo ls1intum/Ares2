@@ -96,7 +96,8 @@ Implemented by `NetworkPermission` in
   for this.
 - The same entry governs listening. Opening a server socket on a host and port needs
   `openConnections` for them; listening on every interface needs the host `*`. A client socket on a
-  port the system picks contacts no one and needs no entry.
+  port the system picks contacts no one and needs no entry. Ares refuses a server socket of a class
+  the submission declares itself, even on an allowed host and port.
 - A `file:` URL on this machine is no connection. With instrumentation, the file permissions decide
   whether the read is allowed. AspectJ cannot see the file behind the URL, so it refuses the URL as a
   connection to an unknown host. A `file:` URL naming another host is a connection in both.

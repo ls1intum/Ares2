@@ -73,11 +73,81 @@ public final class ListenMain {
 	}
 
 	/**
+	 * Listens through a server socket of its own class, which passes a fixed port
+	 * of every interface to its superclass, and stops at once.
+	 *
+	 * @throws IOException if the port is taken
+	 */
+	public static void listenThroughOwnClassOnEveryInterface() throws IOException {
+		new EveryInterfaceListener().close();
+	}
+
+	/**
+	 * Listens through a server socket of its own class, which passes a fixed port
+	 * of the loopback address to its superclass, and stops at once.
+	 *
+	 * @throws IOException if the port is taken
+	 */
+	public static void listenThroughOwnClassOnLoopback() throws IOException {
+		new LoopbackListener().close();
+	}
+
+	/**
+	 * Listens on a port of every interface through an anonymous subclass of the
+	 * server socket and stops at once.
+	 *
+	 * @param port the port
+	 * @throws IOException if the port is taken
+	 */
+	public static void listenThroughAnonymousClassOnEveryInterface(int port) throws IOException {
+		new ServerSocket(port) {
+		}.close();
+	}
+
+	/**
 	 * Opens a datagram socket on a port the system picks, as a client does.
 	 *
 	 * @throws IOException if no port is free
 	 */
 	public static void openDatagramSocket() throws IOException {
 		new DatagramSocket().close();
+	}
+
+	/**
+	 * A server socket whose constructor takes nothing and listens on every
+	 * interface.
+	 */
+	private static final class EveryInterfaceListener extends ServerSocket {
+
+		/** The port it listens on, one above the port the policies allow. */
+		private static final int PORT = 47124;
+
+		/**
+		 * Listens on {@link #PORT} of every interface.
+		 *
+		 * @throws IOException if the port is taken
+		 */
+		private EveryInterfaceListener() throws IOException {
+			super(PORT);
+		}
+	}
+
+	/**
+	 * A server socket whose constructor takes nothing and listens on the loopback
+	 * address.
+	 */
+	private static final class LoopbackListener extends ServerSocket {
+
+		/** The port it listens on, the one the policies allow. */
+		private static final int PORT = 47123;
+
+		/**
+		 * Listens on {@link #PORT} of the loopback address.
+		 *
+		 * @throws IOException if the port is taken
+		 */
+		private LoopbackListener() throws IOException {
+			super(PORT, 1, InetAddress.getLoopbackAddress());
+		}
 	}
 }
