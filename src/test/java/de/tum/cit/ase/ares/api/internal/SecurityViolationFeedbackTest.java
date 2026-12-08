@@ -19,6 +19,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -868,17 +869,19 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
-	 * At LOW with only privileged failures reported, a privileged exception
+	 * With only privileged failures reported, at any level, a privileged exception
 	 * carrying a student exception whose own getCause hands back a blocked action
 	 * is not shown in full.
 	 *
+	 * @param policy the method carrying the policy.
 	 * @throws ReflectiveOperationException if the violation cannot be created
 	 */
-	@Test
-	void aPrivilegedCarrierWithItsOwnGetCauseIsRedactedAtLow() throws ReflectiveOperationException {
+	@ParameterizedTest
+	@ValueSource(strings = { "privilegedOnlyPolicy", "privilegedHighPolicy", "privilegedDebugPolicy" })
+	void aPrivilegedCarrierWithItsOwnGetCauseIsRedacted(String policy) throws ReflectiveOperationException {
 		Locale.setDefault(Locale.ENGLISH);
-		Throwable reported = ReportingUtils.processThrowable(
-				new PrivilegedException(new WrappingException(realViolation())), contextFor("privilegedOnlyPolicy"));
+		Throwable reported = ReportingUtils
+				.processThrowable(new PrivilegedException(new WrappingException(realViolation())), contextFor(policy));
 		assertThat(reported).isExactlyInstanceOf(SecurityException.class).hasMessage(UNINSPECTABLE_TEXT);
 		assertThat(reported.getStackTrace()).isEmpty();
 	}
@@ -1322,12 +1325,63 @@ class SecurityViolationFeedbackTest {
 	void repeatedInterruptionsCannotHoldTheWaitPastItsDeadline() throws Exception {
 		Future<Optional<String>> alwaysInterrupted = mock(Future.class);
 		when(alwaysInterrupted.get(anyLong(), any(TimeUnit.class))).thenThrow(new InterruptedException());
+		assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
+			try {
+				assertThrows(TimeoutException.class,
+						() -> ReportingUtils.awaitedUntil(alwaysInterrupted, System.nanoTime()));
+				assertThat(Thread.currentThread().isInterrupted()).isTrue();
+			} finally {
+				Thread.interrupted();
+			}
+		});
+	}
+
+	/**
+	 * A report whose worker cannot even start still sets the caller's interrupt
+	 * flag again, which it cleared before starting the worker.
+	 */
+	@Test
+	void aWorkerThatCannotStartKeepsTheInterruptFlag() {
+		Thread.currentThread().interrupt();
 		try {
-			assertTimeoutPreemptively(Duration.ofSeconds(5), () -> assertThrows(TimeoutException.class,
-					() -> ReportingUtils.awaitedUntil(alwaysInterrupted, System.nanoTime())));
+			assertThrows(RejectedExecutionException.class, () -> ReportingUtils.withTheInterruptKept(() -> {
+				throw new RejectedExecutionException("no worker");
+			}));
+			assertThat(Thread.currentThread().isInterrupted()).isTrue();
 		} finally {
 			Thread.interrupted();
 		}
+	}
+
+	/**
+	 * With only privileged failures reported, a test body skipped by an assumption
+	 * stays skipped instead of failing with the policy's message, at any level.
+	 *
+	 * @param policy the method carrying the policy.
+	 * @throws NoSuchMethodException if the fixture method is missing
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "privilegedOnlyPolicy", "privilegedHighPolicy", "privilegedDebugPolicy" })
+	void underPrivilegedOnlyAnAbortedTestStaysAborted(String policy) throws NoSuchMethodException {
+		org.opentest4j.TestAbortedException aborted = assertThrows(org.opentest4j.TestAbortedException.class,
+				() -> org.junit.jupiter.api.Assumptions.assumeTrue(false, "not yet"));
+		assertThat(ReportingUtils.processThrowable(aborted, contextFor(policy)))
+				.isInstanceOf(org.opentest4j.TestAbortedException.class).hasMessageContaining("not yet");
+	}
+
+	/**
+	 * With only privileged failures reported, an aborted test carrying a blocked
+	 * action still shows only the kind of that action.
+	 *
+	 * @throws ReflectiveOperationException if the violation cannot be created
+	 */
+	@Test
+	void underPrivilegedOnlyAnAbortCarryingAViolationShowsOnlyItsKind() throws ReflectiveOperationException {
+		Locale.setDefault(Locale.ENGLISH);
+		org.opentest4j.TestAbortedException aborted = new org.opentest4j.TestAbortedException("not yet",
+				realViolation());
+		assertThat(ReportingUtils.processThrowable(aborted, contextFor("privilegedHighPolicy")))
+				.isExactlyInstanceOf(SecurityException.class).hasMessage(MEDIUM_TEXT);
 	}
 
 	/**

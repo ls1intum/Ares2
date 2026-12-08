@@ -88,6 +88,19 @@ class FeedbackLevelLifecycleTest {
 	}
 
 	/**
+	 * With only privileged failures reported, a test stopped by an assumption is
+	 * still skipped rather than failed.
+	 */
+	@TestTest
+	void test_anAbortedTestStaysSkipped() {
+		Events events = EngineTestKit.engine(JupiterEngineDescriptor.ENGINE_ID)
+				.selectors(DiscoverySelectors.selectClass(FeedbackLevelLifecycleUsers.PrivilegedOnlyTestAborts.class))
+				.execute().testEvents();
+		assertThat(events.aborted().count()).isEqualTo(1);
+		assertThat(events.failed().count()).isZero();
+	}
+
+	/**
 	 * Runs one fixture class and returns its container events.
 	 *
 	 * @param fixture the fixture class.

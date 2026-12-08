@@ -113,18 +113,18 @@ public final class ReportingUtils {
 	 * The report under privileged-only reporting. A blocked action found anywhere
 	 * in the failure shows only its kind, as at {@code MEDIUM}, or the {@code LOW}
 	 * text at {@code LOW}, and never the text of the failures around it. Without
-	 * one, a privileged failure is reported as usual and any other failure as the
-	 * instructor's text.
+	 * one, a privileged failure or an aborted test keeps its report, redacted as at
+	 * {@code MEDIUM} when the search could not read it completely, and any other
+	 * failure is reported as the instructor's text.
 	 */
 	private static Throwable privilegedOnlyReport(Throwable t, Inspection inspection, TestContext context,
 			String nonprivilegedFailureMessage) {
-		SecurityViolationFeedbackLevel level = ConfigurationUtils.getSecurityViolationFeedbackLevel(context);
 		Optional<String> policyFile = ConfigurationUtils.findPolicyFileName(context);
 		if (inspection.violation() != null) {
 			return renderedViolation(t, inspection, levelForABlockedAction(context), policyFile);
 		}
-		if (t instanceof PrivilegedException) {
-			return inspectedReport(t, inspection, level, policyFile);
+		if (t instanceof PrivilegedException || t instanceof IncompleteExecutionException) {
+			return inspectedReport(t, inspection, levelForABlockedAction(context), policyFile);
 		}
 		return nonprivilegedFailure(nonprivilegedFailureMessage);
 	}
@@ -305,19 +305,50 @@ public final class ReportingUtils {
 	 * is set again afterwards.
 	 */
 	private static <R> Optional<R> withinTheBound(Callable<R> step) {
+		return withTheInterruptKept(() -> onAWorker(step));
+	}
+
+	/**
+	 * Clears the caller's interrupt flag while waiting runs, and sets it again
+	 * afterwards, also when waiting fails, such as when the worker cannot start.
+	 *
+	 * @param waiting everything from creating the worker to its result.
+	 * @return what waiting returned.
+	 */
+	static <R> Optional<R> withTheInterruptKept(Supplier<Optional<R>> waiting) {
 		boolean interrupted = Thread.interrupted();
+		try {
+			return waiting.get();
+		} finally {
+			if (interrupted) {
+				Thread.currentThread().interrupt();
+			}
+		}
+	}
+
+	/**
+	 * Starts a step on its own worker thread, waits for it at most
+	 * {@link #INSPECTION_TIMEOUT}, and shuts the worker down afterwards.
+	 */
+	private static <R> Optional<R> onAWorker(Callable<R> step) {
 		ExecutorService worker = Executors.newSingleThreadExecutor(ReportingUtils::inspectionThread);
-		Future<Optional<R>> running = worker.submit(() -> attempted(step));
+		try {
+			return awaitedOrStopped(worker.submit(() -> attempted(step)), worker);
+		} finally {
+			worker.shutdown();
+		}
+	}
+
+	/**
+	 * Waits for a running step until {@link #INSPECTION_TIMEOUT} has passed; empty
+	 * when it fails or runs late, in which case the worker is stopped.
+	 */
+	private static <R> Optional<R> awaitedOrStopped(Future<Optional<R>> running, ExecutorService worker) {
 		try {
 			return awaitedUntil(running, System.nanoTime() + INSPECTION_TIMEOUT.toNanos());
 		} catch (TimeoutException | ExecutionException unfinished) {
 			stop(running, worker);
 			return Optional.empty();
-		} finally {
-			worker.shutdown();
-			if (interrupted) {
-				Thread.currentThread().interrupt();
-			}
 		}
 	}
 

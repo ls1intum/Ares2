@@ -19,8 +19,9 @@ import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.old
 /**
  * Test classes whose constructor or one lifecycle method reads a file the
  * policy forbids, at LOW, so the report of a blocked action outside the test
- * method can be checked for every place it can happen; and two whose setup
- * fails or aborts while only privileged failures are reported.
+ * method can be checked for every place it can happen; two whose setup fails or
+ * aborts, and one whose test aborts, while only privileged failures are
+ * reported.
  */
 @SuppressWarnings({ "static-method", "PMD.TestClassWithoutTestCases" })
 public final class FeedbackLevelLifecycleUsers {
@@ -202,6 +203,20 @@ public final class FeedbackLevelLifecycleUsers {
 		/** The test the setup runs for. */
 		@Test
 		void runs() {
+		}
+	}
+
+	/** Stops its test with an assumption, which skips it. */
+	@Public
+	@UseLocale("en")
+	@MirrorOutput(MirrorOutputPolicy.DISABLED)
+	@Policy(value = PRIVILEGED_ONLY_POLICY, withinPath = HARMLESS_WITHIN)
+	public static final class PrivilegedOnlyTestAborts {
+
+		/** Aborts at once. */
+		@Test
+		void runs() {
+			Assumptions.abort("not today");
 		}
 	}
 }
