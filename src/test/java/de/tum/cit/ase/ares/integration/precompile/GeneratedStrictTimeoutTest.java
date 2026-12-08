@@ -11,7 +11,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.ResourceBundle;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeAll;
@@ -455,8 +454,7 @@ class GeneratedStrictTimeoutTest {
 	 * @return the message for the 100 ms limit
 	 */
 	private static String timeoutMessage(Locale locale) {
-		return String.format(ResourceBundle.getBundle("de.tum.cit.ase.ares.api.localization.messages", locale)
-				.getString("timeout.failure_message"), LIMIT);
+		return String.format(GeneratedCodeRuns.bundle(locale).getString("timeout.failure_message"), LIMIT);
 	}
 
 	/**

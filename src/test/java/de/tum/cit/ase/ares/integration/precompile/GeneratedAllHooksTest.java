@@ -1305,14 +1305,17 @@ class GeneratedAllHooksTest {
 	 */
 	private static String engineRefusal(java.lang.reflect.Method require, String version, Locale locale)
 			throws Exception {
+		Locale originalDefault = Locale.getDefault();
 		Locale original = Locale.getDefault(Locale.Category.DISPLAY);
 		try {
+			Locale.setDefault(locale);
 			Locale.setDefault(Locale.Category.DISPLAY, locale);
 			require.invoke(null, version);
 		} catch (java.lang.reflect.InvocationTargetException refusal) {
 			assertThat(refusal.getCause()).isInstanceOf(SecurityException.class);
 			return refusal.getCause().getMessage();
 		} finally {
+			Locale.setDefault(originalDefault);
 			Locale.setDefault(Locale.Category.DISPLAY, original);
 		}
 		throw new AssertionError("The engine check accepted " + version);
@@ -1615,8 +1618,7 @@ class GeneratedAllHooksTest {
 	 * @return the fixed start of the message
 	 */
 	private static String englishStart(String key) {
-		return ResourceBundle.getBundle("de.tum.cit.ase.ares.api.localization.messages", Locale.ENGLISH).getString(key)
-				.split("%s")[0];
+		return GeneratedCodeRuns.bundle(Locale.ENGLISH).getString(key).split("%s")[0];
 	}
 
 	/**
@@ -2300,6 +2302,7 @@ class GeneratedAllHooksTest {
 		 */
 		private static NestedRun runIn(ClassLoader loader, String className, Locale locale,
 				Map<String, String> parameters) throws Exception {
+			Locale originalDefault = Locale.getDefault();
 			Locale originalLocale = Locale.getDefault(Locale.Category.DISPLAY);
 			ClassLoader originalLoader = Thread.currentThread().getContextClassLoader();
 			PrintStream originalOut = System.out;
@@ -2307,6 +2310,7 @@ class GeneratedAllHooksTest {
 			ByteArrayOutputStream console = new ByteArrayOutputStream();
 			PrintStream consoleStream = new PrintStream(console, true, StandardCharsets.UTF_8);
 			try {
+				Locale.setDefault(locale);
 				Locale.setDefault(Locale.Category.DISPLAY, locale);
 				Thread.currentThread().setContextClassLoader(loader);
 				System.setOut(consoleStream);
@@ -2325,6 +2329,7 @@ class GeneratedAllHooksTest {
 				System.setOut(originalOut);
 				System.setErr(originalErr);
 				Thread.currentThread().setContextClassLoader(originalLoader);
+				Locale.setDefault(originalDefault);
 				Locale.setDefault(Locale.Category.DISPLAY, originalLocale);
 			}
 		}
@@ -2349,7 +2354,7 @@ class GeneratedAllHooksTest {
 		 * @return the bundle
 		 */
 		private static ResourceBundle bundle(Locale locale) {
-			return ResourceBundle.getBundle("de.tum.cit.ase.ares.api.localization.messages", locale);
+			return GeneratedCodeRuns.bundle(locale);
 		}
 
 		/**
@@ -3679,7 +3684,7 @@ class GeneratedAllHooksTest {
 		 * @return the bundle
 		 */
 		private static ResourceBundle bundle(Locale locale) {
-			return ResourceBundle.getBundle("de.tum.cit.ase.ares.api.localization.messages", locale);
+			return GeneratedCodeRuns.bundle(locale);
 		}
 
 		/**

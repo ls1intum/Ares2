@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.ResourceBundle;
 import java.util.stream.Stream;
 
 import javax.tools.JavaCompiler;
@@ -36,6 +37,18 @@ public final class GeneratedCodeRuns {
 
 	/** Not instantiable. */
 	private GeneratedCodeRuns() {
+	}
+
+	/**
+	 * Ares's message bundle in exactly one language. English is the base file, so
+	 * without this a request for English on a German machine would get German.
+	 *
+	 * @param locale the language.
+	 * @return the bundle
+	 */
+	public static ResourceBundle bundle(Locale locale) {
+		return ResourceBundle.getBundle("de.tum.cit.ase.ares.api.localization.messages", locale,
+				ResourceBundle.Control.getNoFallbackControl(ResourceBundle.Control.FORMAT_PROPERTIES));
 	}
 
 	/**
