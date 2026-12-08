@@ -306,8 +306,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * allows everything. Links are resolved first, so a link cannot lead out of an
 	 * allowed folder. An entry that exists but cannot be resolved, such as a link
 	 * to a missing file, is forbidden, except where the check acts on the link
-	 * itself, as a deletion or a replacing copy or move does: then the link's own
-	 * place is checked.
+	 * itself, as a deletion, a move of the link or a replacing copy or move does:
+	 * then the link's own place is checked.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
@@ -383,8 +383,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	/**
 	 * Whether the check running on this thread acts on a link itself rather than on
-	 * the file the link points to: a deletion, or a copy or move that replaces the
-	 * link.
+	 * the file the link points to: a deletion, a move of the link, or a copy or
+	 * move that replaces the link.
 	 */
 	@Nonnull
 	private static final ThreadLocal<Boolean> LINK_ITSELF_IS_CHECKED = new ThreadLocal<>();
@@ -1386,7 +1386,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	/**
 	 * Checks the side of a move that the firing action stands for: reading and
 	 * deleting the source, and writing the target, which is an overwrite when the
-	 * target exists and a create when it does not.
+	 * target exists and a create when it does not. A source that is a link is moved
+	 * itself, so a link to a missing file counts at its own place.
 	 *
 	 * @param action                  the firing action: read, delete or overwrite
 	 * @param parameters              the move's arguments, source first
@@ -1407,7 +1408,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 					fullMethodSignature);
 		}
 		switch (action) {
-		case "read" -> checkSinglePathRole("read", getValueFromSettings("pathsAllowedToBeRead"), source, false,
+		case "read" -> checkSinglePathRole("read", getValueFromSettings("pathsAllowedToBeRead"), source, false, true,
 				fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
 		case "delete" -> checkSinglePathRole("delete", getValueFromSettings("pathsAllowedToBeDeleted"), source, true,
 				fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
