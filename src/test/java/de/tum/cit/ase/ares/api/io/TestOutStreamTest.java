@@ -102,6 +102,7 @@ class TestOutStreamTest {
 		assertEquals(localized("output_tester.output_closed"), single.getMessage());
 		assertThrows(IOException.class, () -> stream.write(new byte[] { 'a' }));
 		assertThrows(IOException.class, () -> stream.write(new byte[] { 'a' }, 0, 1));
+		assertThrows(IOException.class, () -> stream.write(new byte[] { 'a' }, 1, 5));
 	}
 
 	/**
