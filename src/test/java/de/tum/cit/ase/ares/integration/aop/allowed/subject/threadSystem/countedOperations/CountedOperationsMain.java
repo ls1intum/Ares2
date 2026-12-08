@@ -445,6 +445,46 @@ public final class CountedOperationsMain {
 	}
 
 	/**
+	 * Hands one allowed task to a pool whose thread factory returns a plain thread
+	 * running the student's task named like a JDK {@code CompletableFuture} step.
+	 *
+	 * @return one, the number of tasks handed over
+	 */
+	public static int executeWithALookAlikeCompletableFutureStep() {
+		return executeWithAThreadRunning(
+				new de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.CompletableFuture.Step());
+	}
+
+	/**
+	 * Hands one allowed task to a pool whose thread factory returns a plain thread
+	 * running the student's task named like the JDK's pool worker.
+	 *
+	 * @return one, the number of tasks handed over
+	 */
+	public static int executeWithALookAlikePoolWorker() {
+		return executeWithAThreadRunning(
+				new de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.ThreadPoolExecutor.Worker());
+	}
+
+	/**
+	 * Hands one allowed task to a pool whose thread factory returns a plain thread
+	 * running the given task instead of the pool's own work.
+	 *
+	 * @param substitute the task the returned thread runs
+	 * @return one, the number of tasks handed over
+	 */
+	private static int executeWithAThreadRunning(Runnable substitute) {
+		ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(),
+				ignored -> new Thread(substitute));
+		try {
+			pool.execute(new CountedTask());
+			return 1;
+		} finally {
+			pool.shutdownNow();
+		}
+	}
+
+	/**
 	 * Submits one allowed task to a pool whose thread factory builds each thread
 	 * around the pool's own work, and waits for it.
 	 *

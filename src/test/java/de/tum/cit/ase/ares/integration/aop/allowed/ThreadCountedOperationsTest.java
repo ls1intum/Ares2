@@ -1658,4 +1658,46 @@ class ThreadCountedOperationsTest {
 	void invokeAllRunsThroughARelayingPoolMavenWalaInstrumentation() throws Exception {
 		Assertions.assertEquals(1, CountedOperationsMain.invokeAllWithARelayingPool());
 	}
+
+	/**
+	 * A thread from the pool's thread factory whose task is the student's class
+	 * named like a JDK {@code CompletableFuture} step is refused in
+	 * ArchunitInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = WITHIN_PATH)
+	void executeRefusesALookAlikeCompletableFutureStepMavenArchunitInstrumentation() {
+		assertRefused(CountedOperationsMain::executeWithALookAlikeCompletableFutureStep);
+	}
+
+	/**
+	 * A thread from the pool's thread factory whose task is the student's class
+	 * named like the JDK's pool worker is refused in ArchunitInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = WITHIN_PATH)
+	void executeRefusesALookAlikePoolWorkerMavenArchunitInstrumentation() {
+		assertRefused(CountedOperationsMain::executeWithALookAlikePoolWorker);
+	}
+
+	/**
+	 * A thread from the pool's thread factory whose task is the student's class
+	 * named like a JDK {@code CompletableFuture} step is refused in
+	 * WalaInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = WITHIN_PATH)
+	void executeRefusesALookAlikeCompletableFutureStepMavenWalaInstrumentation() {
+		assertRefused(CountedOperationsMain::executeWithALookAlikeCompletableFutureStep);
+	}
+
+	/**
+	 * A thread from the pool's thread factory whose task is the student's class
+	 * named like the JDK's pool worker is refused in WalaInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = WITHIN_PATH)
+	void executeRefusesALookAlikePoolWorkerMavenWalaInstrumentation() {
+		assertRefused(CountedOperationsMain::executeWithALookAlikePoolWorker);
+	}
 }
