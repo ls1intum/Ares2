@@ -288,6 +288,18 @@ final class OutputMirroringSources {
 					/** How many characters one decoding step produces at most. */
 					private static final int DECODED_CHUNK = 8192;
 
+					/**
+					 * The most bytes one character can take in UTF-8, so any bytes complete at
+					 * least one character for every this many of them.
+					 */
+					private static final int MAX_BYTES_PER_CHARACTER = 4;
+
+					/**
+					 * The start of an unfinished character left after the bytes counted last,
+					 * kept as {@link #openCharacter} only when the write is accepted.
+					 */
+					private byte[] countedOpenCharacter = new byte[0];
+
 					/** The bytes since the last flush, checked as UTF-8 on flush. */
 					private final Pending pending = new Pending();
 
@@ -339,6 +351,7 @@ final class OutputMirroringSources {
 							throw new IOException(@MESSAGES@.localized("output_tester.output_closed"));
 						}
 						Objects.checkFromIndexSize(offset, length, b.length);
+						refuseWhatCannotFit(b, offset, length);
 						byte[] copy = Arrays.copyOfRange(b, offset, offset + length);
 						accept(copy, 0, length);
 						pending.write(copy, 0, length);
@@ -447,14 +460,86 @@ final class OutputMirroringSources {
 							throw new IOException(@MESSAGES@.localized("output_tester.output_closed"));
 						}
 						Objects.checkFromIndexSize(offset, length, bytes.length);
-						ByteBuffer input = withOpenCharacter(bytes, offset, length);
-						long next = count + completedCharacters(input);
+						long next = count + completedCharacters(bytes, offset, length);
 						if (next < count || next > limit) {
-							throw new SecurityException(@MESSAGES@.localized("output_tester.output_maxExceeded", next));
+							throw tooMuch(next);
 						}
-						openCharacter = new byte[input.remaining()];
-						input.get(openCharacter);
+						openCharacter = countedOpenCharacter;
 						count = next;
+					}
+
+					/**
+					 * Refuses, before the write is copied, one that cannot fit whatever its bytes
+					 * are: with the start of a character still open they complete at least one
+					 * character per four bytes. The message counts the caller's bytes for the
+					 * exact total; the refused write changes nothing.
+					 *
+					 * @param bytes  the bytes about to be written
+					 * @param offset where they start
+					 * @param length how many there are
+					 */
+					private void refuseWhatCannotFit(byte[] bytes, int offset, int length) {
+						if ((openCharacter.length + (long) length) / MAX_BYTES_PER_CHARACTER > limit - count) {
+							throw tooMuch(count + completedCharacters(bytes, offset, length));
+						}
+					}
+
+					/**
+					 * The failure for output past the limit.
+					 *
+					 * @param total the characters the refused write would bring the count to
+					 * @return the failure naming that total
+					 */
+					private static SecurityException tooMuch(long total) {
+						return new SecurityException(@MESSAGES@.localized("output_tester.output_maxExceeded", total));
+					}
+
+					/**
+					 * Counts the characters new bytes complete after the open start of a character
+					 * and leaves the start they leave open in {@link #countedOpenCharacter}. The
+					 * open start is joined with them one byte at a time until none of its bytes is
+					 * still open, so counting never copies the write.
+					 *
+					 * @param bytes  the new bytes
+					 * @param offset where they start
+					 * @param length how many there are
+					 * @return how many characters they complete
+					 */
+					private long completedCharacters(byte[] bytes, int offset, int length) {
+						byte[] open = openCharacter;
+						long characters = 0;
+						int next = offset;
+						int end = offset + length;
+						while (open.length > 0 && next < end) {
+							ByteBuffer input = withOpenCharacter(open, bytes, next, 1);
+							next++;
+							characters += completedCharacters(input);
+							if (input.remaining() <= 1) {
+								next -= input.remaining();
+								open = new byte[0];
+							} else {
+								open = remainingOf(input);
+							}
+						}
+						if (open.length == 0) {
+							ByteBuffer input = ByteBuffer.wrap(bytes, next, end - next);
+							characters += completedCharacters(input);
+							open = remainingOf(input);
+						}
+						countedOpenCharacter = open;
+						return characters;
+					}
+
+					/**
+					 * The bytes a decoder left unread, the start of a character still open.
+					 *
+					 * @param input the decoded bytes
+					 * @return the bytes left in it
+					 */
+					private static byte[] remainingOf(ByteBuffer input) {
+						byte[] remaining = new byte[input.remaining()];
+						input.get(remaining);
+						return remaining;
 					}
 
 					/**
@@ -484,17 +569,18 @@ final class OutputMirroringSources {
 					 * Puts the start of an unfinished character in front of the new bytes, so the
 					 * decoder reads them as one run.
 					 *
+					 * @param open   the start of an unfinished character
 					 * @param bytes  the new bytes
 					 * @param offset where they start
 					 * @param length how many there are
 					 * @return the joined bytes
 					 */
-					private ByteBuffer withOpenCharacter(byte[] bytes, int offset, int length) {
-						if (openCharacter.length == 0) {
+					private static ByteBuffer withOpenCharacter(byte[] open, byte[] bytes, int offset, int length) {
+						if (open.length == 0) {
 							return ByteBuffer.wrap(bytes, offset, length);
 						}
-						byte[] joined = Arrays.copyOf(openCharacter, openCharacter.length + length);
-						System.arraycopy(bytes, offset, joined, openCharacter.length, length);
+						byte[] joined = Arrays.copyOf(open, open.length + length);
+						System.arraycopy(bytes, offset, joined, open.length, length);
 						return ByteBuffer.wrap(joined);
 					}
 

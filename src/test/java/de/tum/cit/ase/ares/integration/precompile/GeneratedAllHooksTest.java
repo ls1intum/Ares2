@@ -39,6 +39,7 @@ import org.junit.platform.testkit.engine.Event;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfiguration;
 import de.tum.cit.ase.ares.testutilities.GeneratedCodeRuns;
+import de.tum.cit.ase.ares.testutilities.ThreadAllocations;
 
 /**
  * Runs all four hooks a precompile run generates together, from one policy that
@@ -2148,6 +2149,44 @@ class GeneratedAllHooksTest {
 				assertThat(echoed.get(0)).isNotSameAs(whole).containsExactly(whole);
 				assertThat(echoed.get(1)).isNotSameAs(slice).containsExactly('b');
 				assertThat(console.toByteArray()).containsExactly((byte) 0xE6, (byte) 0x97, (byte) 0xA5, (byte) 'b');
+			}
+		}
+
+		/**
+		 * The generated output stream refuses a write far beyond the limit before it
+		 * copies it: the refusal allocates far less than the write's own size, names
+		 * the exact total and echoes nothing. A write that fits still counts a
+		 * character whose start an earlier write left open.
+		 *
+		 * @throws Exception if the generated stream cannot be built
+		 */
+		@Test
+		void aWriteThatCannotFitIsRefusedBeforeItIsCopied() throws Exception {
+			java.io.ByteArrayOutputStream console = new java.io.ByteArrayOutputStream();
+			byte[] huge = new byte[16 * 1024 * 1024];
+			Arrays.fill(huge, (byte) 'a');
+			try (URLClassLoader loader = new URLClassLoader(classPath(List.of(silent)),
+					Thread.currentThread().getContextClassLoader())) {
+				java.lang.reflect.Constructor<?> create = Class
+						.forName(GENERATED + "GeneratedOutputMirroring$BoundedStream", false, loader)
+						.getDeclaredConstructor(java.io.OutputStream.class, long.class);
+				create.setAccessible(true);
+				java.io.OutputStream warmUp = (java.io.OutputStream) create.newInstance(null, 1L);
+				org.junit.jupiter.api.Assertions.assertThrows(SecurityException.class, () -> warmUp.write(huge, 0, 8));
+				java.io.OutputStream stream = (java.io.OutputStream) create.newInstance(console, 1L);
+				SecurityException[] refused = new SecurityException[1];
+
+				long allocated = ThreadAllocations.allocatedWhile(() -> refused[0] = org.junit.jupiter.api.Assertions
+						.assertThrows(SecurityException.class, () -> stream.write(huge)));
+
+				assertThat(refused[0].getMessage()).contains("16777216");
+				assertThat(allocated).isLessThan(huge.length / 16);
+				assertThat(console.size()).isZero();
+				java.io.OutputStream fitting = (java.io.OutputStream) create.newInstance(console, 3L);
+				fitting.write(new byte[] { (byte) 0xE6 });
+				fitting.write(new byte[] { (byte) 0xF0, (byte) 0x9F, (byte) 0x98, (byte) 0x80 });
+				assertThat(org.junit.jupiter.api.Assertions
+						.assertThrows(SecurityException.class, () -> fitting.write('x')).getMessage()).contains(": 4 ");
 			}
 		}
 
