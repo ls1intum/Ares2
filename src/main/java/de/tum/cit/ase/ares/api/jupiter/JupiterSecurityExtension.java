@@ -107,12 +107,14 @@ public class JupiterSecurityExtension
 	/**
 	 * Arms the guard for a container with a policy before JUnit runs anything in
 	 * it, since an argument source, a factory's stream or a closed argument can run
-	 * student code. The guard closes when the container ends. A class with a policy
-	 * is then initialised under it. It never disables anything.
+	 * student code; a container whose policy is deactivated suspends the checks
+	 * instead. Either holds until the container ends. A class with a policy is then
+	 * initialised under it. It never disables a test.
 	 */
 	@Override
 	public ConditionEvaluationResult evaluateExecutionCondition(ExtensionContext extensionContext) {
-		if (isContainer(extensionContext) && armsAPolicy(extensionContext)) {
+		if (isContainer(extensionContext)
+				&& (armsAPolicy(extensionContext) || hasDeactivatedPolicy(extensionContext))) {
 			ExtensionContext.Store store = extensionContext.getStore(NAMESPACE);
 			prepareSecurityOnce(extensionContext, containerKey(extensionContext));
 			store.put(ARMED_CONTAINER_KEY, new ArmedContainer(extensionContext));
@@ -171,6 +173,14 @@ public class JupiterSecurityExtension
 				closeSecurityOnce(extensionContext, stateKey);
 			}
 		}
+	}
+
+	/**
+	 * Whether a deactivated {@code @Policy} applies to the given context.
+	 */
+	private static boolean hasDeactivatedPolicy(ExtensionContext extensionContext) {
+		return TestContextUtils.findAnnotationIn(JupiterContext.of(extensionContext), Policy.class)
+				.filter(policy -> !policy.activated()).isPresent();
 	}
 
 	/**
@@ -365,8 +375,9 @@ public class JupiterSecurityExtension
 	/**
 	 * Arms the innermost armed container around a context again, after a test in it
 	 * or the container's own phase has ended. A container that itself ends looks
-	 * for the one around it. It never suspends the checks: a container that arms no
-	 * policy leaves the test ended, so code left running is refused.
+	 * for the one around it. A container whose policy is deactivated suspends the
+	 * checks again only after a phase that armed no policy either, so code an
+	 * active test left running stays refused.
 	 */
 	private void rearmEnclosingContainer(ExtensionContext extensionContext, String closedKey) {
 		Optional<ExtensionContext> searchFrom = closedKey.equals(containerKey(extensionContext))
@@ -375,8 +386,9 @@ public class JupiterSecurityExtension
 		Optional<ExtensionContext> container = searchFrom
 				.map(context -> context.getStore(NAMESPACE).get(ARMED_CONTAINER_KEY, ArmedContainer.class))
 				.map(ArmedContainer::context);
-		if (container.isPresent() && armsAPolicy(container.get()) && container.get().getStore(NAMESPACE)
-				.get(containerKey(container.get()), LifecycleState.class) == LifecycleState.PREPARED) {
+		if (container.isPresent() && (armsAPolicy(container.get()) || !armsAPolicy(extensionContext))
+				&& container.get().getStore(NAMESPACE).get(containerKey(container.get()),
+						LifecycleState.class) == LifecycleState.PREPARED) {
 			prepareSecurity(container.get());
 		}
 	}

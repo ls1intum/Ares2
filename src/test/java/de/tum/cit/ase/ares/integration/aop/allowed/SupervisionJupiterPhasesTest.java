@@ -13,8 +13,11 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
@@ -266,6 +269,169 @@ class SupervisionJupiterPhasesTest {
 		@PublicTest
 		void argumentWasBuiltUnderThePolicy() {
 			assertEquals(expected, reader.outcome());
+		}
+	}
+
+	/**
+	 * An active test first, then two containers whose policy is deactivated: a
+	 * parameterised test and a test factory. Each builds its elements lazily, and
+	 * each element lets a student thread read the file, which must not be refused.
+	 */
+	@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+	abstract static class DeactivatedContainerFixture {
+
+		/**
+		 * Starts a student thread that reads the allowed file and waits for it.
+		 *
+		 * @return what the thread's read gave
+		 */
+		static String readOnAStudentThread() {
+			LingeringReader.startWaiting();
+			LingeringReader.release();
+			try {
+				LingeringReader.awaitFinished();
+			} catch (InterruptedException interrupted) {
+				Thread.currentThread().interrupt();
+			}
+			return LingeringReader.outcome();
+		}
+
+		/**
+		 * The argument source, which reads on a student thread for each element.
+		 *
+		 * @return what each read gave
+		 */
+		static Stream<String> outcomes() {
+			return Stream.of(1, 2).map(element -> readOnAStudentThread());
+		}
+
+		/** Reads under the policy, so an active policy ran before the containers. */
+		@PublicTest
+		@Order(1)
+		void activeTestReadsFirst() {
+			assertEquals("read", new ProviderReader(TRUSTED_FILE).outcome());
+		}
+
+		/**
+		 * Each read the source made on a student thread was not refused.
+		 *
+		 * @param outcome what the read gave
+		 */
+		@ParameterizedTest
+		@MethodSource("outcomes")
+		@Public
+		@Order(2)
+		@Policy(activated = false)
+		void sourceRanUnchecked(String outcome) {
+			assertEquals("read", outcome);
+		}
+
+		/**
+		 * The factory, whose elements read on a student thread after it returned.
+		 *
+		 * @return a dynamic test per element
+		 */
+		@TestFactory
+		@Public
+		@Order(3)
+		@Policy(activated = false)
+		Stream<DynamicTest> factoryRanUnchecked() {
+			return Stream.of(1, 2).map(element -> {
+				String outcome = readOnAStudentThread();
+				return DynamicTest.dynamicTest("element " + element, () -> assertEquals("read", outcome));
+			});
+		}
+	}
+
+	/** The deactivated container case under ArchunitAspectJ. */
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class DeactivatedContainerArchunitAspectJ extends DeactivatedContainerFixture {
+	}
+
+	/** The deactivated container case under ArchunitInstrumentation. */
+	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class DeactivatedContainerArchunitInstrumentation extends DeactivatedContainerFixture {
+	}
+
+	/** The deactivated container case under WalaAspectJ. */
+	@Policy(value = POLICIES + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class DeactivatedContainerWalaAspectJ extends DeactivatedContainerFixture {
+	}
+
+	/** The deactivated container case under WalaInstrumentation. */
+	@Policy(value = POLICIES + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class DeactivatedContainerWalaInstrumentation extends DeactivatedContainerFixture {
+	}
+
+	/**
+	 * The leftover thread case under ArchunitAspectJ, with a policy on the method
+	 * only inside a parameterised class whose policy is deactivated.
+	 */
+	@Public
+	@ParameterizedClass
+	@MethodSource("runs")
+	@Policy(activated = false)
+	static class LeftoverInDeactivatedClassArchunitAspectJ extends LeftoverFixture {
+
+		/** Checks the run of the class it is given. */
+		@PublicTest
+		@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+		void leftoverThreadIsRefusedBetweenRuns() {
+			checkRun();
+		}
+	}
+
+	/**
+	 * The leftover thread case under ArchunitInstrumentation, with a policy on the
+	 * method only inside a parameterised class whose policy is deactivated.
+	 */
+	@Public
+	@ParameterizedClass
+	@MethodSource("runs")
+	@Policy(activated = false)
+	static class LeftoverInDeactivatedClassArchunitInstrumentation extends LeftoverFixture {
+
+		/** Checks the run of the class it is given. */
+		@PublicTest
+		@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+		void leftoverThreadIsRefusedBetweenRuns() {
+			checkRun();
+		}
+	}
+
+	/**
+	 * The leftover thread case under WalaAspectJ, with a policy on the method only
+	 * inside a parameterised class whose policy is deactivated.
+	 */
+	@Public
+	@ParameterizedClass
+	@MethodSource("runs")
+	@Policy(activated = false)
+	static class LeftoverInDeactivatedClassWalaAspectJ extends LeftoverFixture {
+
+		/** Checks the run of the class it is given. */
+		@PublicTest
+		@Policy(value = POLICIES + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+		void leftoverThreadIsRefusedBetweenRuns() {
+			checkRun();
+		}
+	}
+
+	/**
+	 * The leftover thread case under WalaInstrumentation, with a policy on the
+	 * method only inside a parameterised class whose policy is deactivated.
+	 */
+	@Public
+	@ParameterizedClass
+	@MethodSource("runs")
+	@Policy(activated = false)
+	static class LeftoverInDeactivatedClassWalaInstrumentation extends LeftoverFixture {
+
+		/** Checks the run of the class it is given. */
+		@PublicTest
+		@Policy(value = POLICIES + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+		void leftoverThreadIsRefusedBetweenRuns() {
+			checkRun();
 		}
 	}
 
@@ -730,5 +896,79 @@ class SupervisionJupiterPhasesTest {
 	@Test
 	void staticInitialiserIsSupervisedMavenWalaInstrumentation() {
 		assertAllTestsPass(StaticInitialiserWalaInstrumentation.class, 1);
+	}
+
+	/**
+	 * After an active test, what a deactivated parameterised test's source and a
+	 * deactivated factory's elements run is not checked under ArchunitAspectJ.
+	 */
+	@Test
+	void deactivatedContainersStayUncheckedMavenArchunitAspectJ() {
+		assertAllTestsPass(DeactivatedContainerArchunitAspectJ.class, 5);
+	}
+
+	/**
+	 * After an active test, what a deactivated parameterised test's source and a
+	 * deactivated factory's elements run is not checked under
+	 * ArchunitInstrumentation.
+	 */
+	@Test
+	void deactivatedContainersStayUncheckedMavenArchunitInstrumentation() {
+		assertAllTestsPass(DeactivatedContainerArchunitInstrumentation.class, 5);
+	}
+
+	/**
+	 * After an active test, what a deactivated parameterised test's source and a
+	 * deactivated factory's elements run is not checked under WalaAspectJ.
+	 */
+	@Test
+	void deactivatedContainersStayUncheckedMavenWalaAspectJ() {
+		assertAllTestsPass(DeactivatedContainerWalaAspectJ.class, 5);
+	}
+
+	/**
+	 * After an active test, what a deactivated parameterised test's source and a
+	 * deactivated factory's elements run is not checked under WalaInstrumentation.
+	 */
+	@Test
+	void deactivatedContainersStayUncheckedMavenWalaInstrumentation() {
+		assertAllTestsPass(DeactivatedContainerWalaInstrumentation.class, 5);
+	}
+
+	/**
+	 * A thread an active test left running is still refused between the runs of a
+	 * parameterised class whose policy is deactivated under ArchunitAspectJ.
+	 */
+	@Test
+	void leftoverThreadIsRefusedInADeactivatedClassMavenArchunitAspectJ() {
+		assertAllTestsPass(LeftoverInDeactivatedClassArchunitAspectJ.class, 2);
+	}
+
+	/**
+	 * A thread an active test left running is still refused between the runs of a
+	 * parameterised class whose policy is deactivated under
+	 * ArchunitInstrumentation.
+	 */
+	@Test
+	void leftoverThreadIsRefusedInADeactivatedClassMavenArchunitInstrumentation() {
+		assertAllTestsPass(LeftoverInDeactivatedClassArchunitInstrumentation.class, 2);
+	}
+
+	/**
+	 * A thread an active test left running is still refused between the runs of a
+	 * parameterised class whose policy is deactivated under WalaAspectJ.
+	 */
+	@Test
+	void leftoverThreadIsRefusedInADeactivatedClassMavenWalaAspectJ() {
+		assertAllTestsPass(LeftoverInDeactivatedClassWalaAspectJ.class, 2);
+	}
+
+	/**
+	 * A thread an active test left running is still refused between the runs of a
+	 * parameterised class whose policy is deactivated under WalaInstrumentation.
+	 */
+	@Test
+	void leftoverThreadIsRefusedInADeactivatedClassMavenWalaInstrumentation() {
+		assertAllTestsPass(LeftoverInDeactivatedClassWalaInstrumentation.class, 2);
 	}
 }
