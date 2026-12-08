@@ -14,7 +14,10 @@ import java.io.PrintStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Formattable;
+import java.util.List;
 import java.util.Locale;
 
 import org.junit.jupiter.api.Test;
@@ -126,6 +129,29 @@ class SwitchablePrintStreamTest {
 
 		assertEquals("inner outer" + System.lineSeparator(), text(capture));
 		assertEquals("", text(console));
+	}
+
+	/**
+	 * A value that formats itself is handed the permanent stream as the destination
+	 * of its formatter, never the target, by all four ways of formatting.
+	 */
+	@Test
+	void aValueFormattingItselfSeesOnlyThePermanentStream() {
+		ByteArrayOutputStream capture = new ByteArrayOutputStream();
+		stream.switchTo(new PrintStream(capture, true, StandardCharsets.UTF_8));
+		List<Appendable> destinations = new ArrayList<>();
+		Formattable value = (formatter, flags, width, precision) -> {
+			destinations.add(formatter.out());
+			formatter.format("v");
+		};
+
+		stream.printf("%s", value);
+		stream.printf(Locale.ROOT, "%s", value);
+		stream.format("%s", value);
+		stream.format(Locale.ROOT, "%s", value);
+
+		assertEquals(List.of(stream, stream, stream, stream), destinations);
+		assertEquals("vvvv", text(capture));
 	}
 
 	/** Closing with the console as the target only flushes the console. */

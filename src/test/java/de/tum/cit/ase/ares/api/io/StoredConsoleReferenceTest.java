@@ -11,6 +11,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Formattable;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.AfterAll;
@@ -42,7 +43,7 @@ import de.tum.cit.ase.ares.testutilities.ConsoleStreams;
 public class StoredConsoleReferenceTest {
 
 	/** The number of tests in the fixture. */
-	private static final int FIXTURE_TESTS = 12;
+	private static final int FIXTURE_TESTS = 14;
 
 	/** What reached the console while the fixture ran, and afterwards. */
 	private static final ByteArrayOutputStream CONSOLE = new ByteArrayOutputStream();
@@ -148,6 +149,16 @@ public class StoredConsoleReferenceTest {
 		assertPassed("c1_closingAStoredReferenceClosesTheCurrentCapture");
 		assertPassed("c2_theNextTestCapturesAgain");
 		assertThat(console()).doesNotContain("closed");
+	}
+
+	/**
+	 * The destination a value that formats itself kept during one test writes into
+	 * the capture of a later test and counts against its output limit.
+	 */
+	@Test
+	void aKeptFormatterDestinationCountsAgainstTheLimitOfALaterTest() {
+		assertPassed("e1_keepTheFormatterDestination");
+		assertPassed("e2_keptFormatterDestinationCountsAgainstTheCurrentLimit");
 	}
 
 	/** Output printed directly is captured as before. */
@@ -303,6 +314,9 @@ public class StoredConsoleReferenceTest {
 			static final PrintStream OUT = System.out;
 		}
 
+		/** The destination of a formatter that a value kept while formatting itself. */
+		static Appendable keptDestination;
+
 		/** Sets up the first holder before any test runs. */
 		@BeforeAll
 		static void storeBeforeTheFirstTest() {
@@ -407,6 +421,33 @@ public class StoredConsoleReferenceTest {
 			System.out.close();
 			System.out.println("closed");
 			assertTrue(System.out.checkError());
+		}
+
+		/**
+		 * Formats a value that keeps the destination of its formatter.
+		 *
+		 * @param tester the console checker of the test
+		 */
+		@Test
+		void e1_keepTheFormatterDestination(IOTester tester) {
+			Formattable keeping = (formatter, flags, width, precision) -> keptDestination = formatter.out();
+			System.out.printf("%s", keeping);
+			assertEquals("", tester.out().getOutputAsString());
+		}
+
+		/**
+		 * Writes within the limit, then more than this test allows, through the kept
+		 * destination.
+		 *
+		 * @param tester the console checker of the test
+		 * @throws IOException never, the destination is a print stream
+		 */
+		@Test
+		@MirrorOutput(value = MirrorOutputPolicy.DISABLED, maxCharCount = 5)
+		void e2_keptFormatterDestinationCountsAgainstTheCurrentLimit(IOTester tester) throws IOException {
+			keptDestination.append("kept\n");
+			assertEquals("kept", tester.out().getOutputAsString());
+			assertThrows(SecurityException.class, () -> keptDestination.append("0123456789"));
 		}
 
 		/**

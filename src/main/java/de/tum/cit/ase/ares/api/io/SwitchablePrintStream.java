@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Formatter;
 import java.util.Locale;
 
 /**
@@ -244,31 +245,36 @@ final class SwitchablePrintStream extends PrintStream {
 		target.println(x);
 	}
 
-	/** {@inheritDoc} */
+	/** Formats like {@link #format(Locale, String, Object...)}. */
 	@Override
 	public PrintStream printf(String format, Object... args) {
-		target.printf(format, args);
-		return this;
+		return format(format, args);
 	}
 
-	/** {@inheritDoc} */
+	/** Formats like {@link #format(Locale, String, Object...)}. */
 	@Override
 	public PrintStream printf(Locale l, String format, Object... args) {
-		target.printf(l, format, args);
-		return this;
+		return format(l, format, args);
 	}
 
-	/** {@inheritDoc} */
+	/**
+	 * Formats with the default format locale, like
+	 * {@link #format(Locale, String, Object...)}.
+	 */
 	@Override
 	public PrintStream format(String format, Object... args) {
-		target.format(format, args);
-		return this;
+		return format(Locale.getDefault(Locale.Category.FORMAT), format, args);
 	}
 
-	/** {@inheritDoc} */
+	/**
+	 * Formats into this stream, never into the target, so a value that formats
+	 * itself is only ever given this stream as its destination. Keeping that
+	 * destination therefore always writes where {@code System.out} writes now. No
+	 * lock is held while the values format themselves.
+	 */
 	@Override
 	public PrintStream format(Locale l, String format, Object... args) {
-		target.format(l, format, args);
+		new Formatter((Appendable) this, l).format(format, args);
 		return this;
 	}
 
