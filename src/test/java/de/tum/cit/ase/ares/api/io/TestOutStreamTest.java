@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -251,6 +252,44 @@ class TestOutStreamTest {
 
 		assertDoesNotThrow(() -> stream.write('a'));
 		assertThrows(SecurityException.class, () -> stream.write('b'));
+	}
+
+	/**
+	 * Both array writes hand the mirror a private copy of the requested slice, not
+	 * the caller's array, and that copy holds the bytes that were counted and kept.
+	 * A thread changing the caller's array during a write therefore cannot make the
+	 * stream keep or mirror bytes it never counted.
+	 */
+	@Test
+	void arrayWritesWorkOnAPrivateCopy() throws IOException {
+		List<byte[]> mirrored = new ArrayList<>();
+		List<String> received = new ArrayList<>();
+		ByteArrayOutputStream mirror = new ByteArrayOutputStream() {
+
+			/** Remembers the array the stream handed over, then records it. */
+			@Override
+			public void write(byte[] bytes, int offset, int length) {
+				mirrored.add(bytes);
+				super.write(bytes, offset, length);
+			}
+		};
+		TestOutStream stream = new TestOutStream(output -> received.add(output.toString()), mirror, 2);
+		byte[] whole = { (byte) 0xE6, (byte) 0x97, (byte) 0xA5 };
+		byte[] slice = { 'x', 'b', 'x' };
+
+		stream.write(whole);
+		stream.write(slice, 1, 1);
+		whole[0] = 'a';
+		slice[1] = 'y';
+		stream.flush();
+
+		assertEquals(2, mirrored.size());
+		assertNotSame(whole, mirrored.get(0));
+		assertNotSame(slice, mirrored.get(1));
+		assertArrayEquals(new byte[] { (byte) 0xE6, (byte) 0x97, (byte) 0xA5 }, mirrored.get(0));
+		assertArrayEquals(new byte[] { 'b' }, mirrored.get(1));
+		assertEquals(List.of("\u65e5b"), received);
+		assertArrayEquals(new byte[] { (byte) 0xE6, (byte) 0x97, (byte) 0xA5, 'b' }, mirror.toByteArray());
 	}
 
 	/** An in-memory mirror that remembers whether it was closed. */
