@@ -2739,6 +2739,10 @@ class GeneratedAllHooksTest {
 				EngineExecutionResults results = run(crossing, "CrossingFactoryFixture", Locale.ENGLISH);
 				assertThat(System.getProperty("ares.test.crossing.closed")).isEqualTo("true");
 				assertThat(failureMessages(results)).containsExactly(hiddenFailure());
+				assertThat(results.containerEvents().failed().count()).isZero();
+				assertThat(results.testEvents().failed().stream()
+						.map(event -> event.getTestDescriptor().getDisplayName() + ": " + messageOf(event)))
+								.containsExactly("case: " + hiddenFailure());
 			} finally {
 				System.clearProperty("ares.test.crossing.closed");
 			}
@@ -2871,8 +2875,13 @@ class GeneratedAllHooksTest {
 				assertThat(failureMessages(run(future, "InheritedNestedFixture", Locale.ENGLISH))).isNotEmpty()
 						.allMatch(beforeDeadline(Locale.ENGLISH)::equals);
 				assertThat(System.getProperty("ares.test.inherited.setup")).isNull();
-				run(future, "MixedInheritedFixture", Locale.ENGLISH);
+				EngineExecutionResults mixed = run(future, "MixedInheritedFixture", Locale.ENGLISH);
 				assertThat(System.getProperty("ares.test.mixedinherited.setup")).isEqualTo("ran");
+				assertThat(mixed.testEvents().succeeded().stream()
+						.map(event -> event.getTestDescriptor().getDisplayName())).containsExactly("open()");
+				assertThat(mixed.allEvents().failed().stream()
+						.map(event -> event.getTestDescriptor().getDisplayName() + ": " + messageOf(event)))
+								.containsExactly("secret(): " + beforeDeadline(Locale.ENGLISH));
 			} finally {
 				properties.forEach(System::clearProperty);
 			}
@@ -2939,6 +2948,9 @@ class GeneratedAllHooksTest {
 					assertThat(properties).as(fixture).allMatch(property -> System.getProperty(property) == null);
 					assertThat(failureMessages(results)).as(fixture).containsExactly(beforeDeadline(Locale.ENGLISH));
 					assertThat(skipReasons(results)).as(fixture).containsExactly(beforeDeadline(Locale.ENGLISH));
+					assertThat(results.testEvents().succeeded().stream()
+							.map(event -> event.getTestDescriptor().getDisplayName())).as(fixture)
+									.containsExactly("open()");
 				} finally {
 					properties.forEach(System::clearProperty);
 				}
@@ -3802,7 +3814,13 @@ class GeneratedAllHooksTest {
 								+ TestBehaviorConfiguration.GENERATED_CLASS_NAME + "\").getDeclaredField(\""
 								+ TestBehaviorConfiguration.VISIBILITY_DEADLINE_FIELD_NAME
 								+ "\");\ndeadline.setAccessible(true);\ndeadline.setLong(null, 0L);\n}\n}",
-						"/** Public, runs first. */\n@Test @Order(1) void open() {}\n"
+						"/** Public, runs first, and fails unless the deadline has already been moved into the past. */\n"
+								+ "@Test @Order(1) void open() throws ReflectiveOperationException {\n"
+								+ "java.lang.reflect.Field deadline = Class.forName(\""
+								+ TestBehaviorConfiguration.GENERATED_CLASS_NAME + "\").getDeclaredField(\""
+								+ TestBehaviorConfiguration.VISIBILITY_DEADLINE_FIELD_NAME + "\");\n"
+								+ "deadline.setAccessible(true);\n"
+								+ "if (deadline.getLong(null) >= System.currentTimeMillis()) { throw new IllegalStateException(\"the deadline was not moved\"); }\n}\n"
 								+ "/** Hidden, records that it ran. */\n@Test @Order(2) void secret() { System.setProperty(\"ares.test.mixedreleasing.secret\", \"ran\"); }\n"
 								+ "/** Hidden parameterised test. */\n@org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.MethodSource(\"values\") @Order(3) void each(int value) {}");
 				String lifecycle = "MixedReleasingSharedFixture".equals(mixed)
