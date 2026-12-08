@@ -335,6 +335,9 @@ final class OutputMirroringSources {
 					 */
 					@Override
 					public synchronized void write(byte[] b, int offset, int length) throws IOException {
+						if (closed) {
+							throw new IOException(@MESSAGES@.localized("output_tester.output_closed"));
+						}
 						Objects.checkFromIndexSize(offset, length, b.length);
 						byte[] copy = Arrays.copyOfRange(b, offset, offset + length);
 						accept(copy, 0, length);
