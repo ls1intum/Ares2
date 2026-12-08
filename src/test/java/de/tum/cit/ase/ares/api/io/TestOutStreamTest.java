@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -291,6 +292,95 @@ class TestOutStreamTest {
 		assertArrayEquals(new byte[] { 'b' }, mirrored.get(1));
 		assertEquals(List.of("\u65e5b"), received);
 		assertArrayEquals(new byte[] { (byte) 0xE6, (byte) 0x97, (byte) 0xA5, 'b' }, mirror.toByteArray());
+	}
+
+	/**
+	 * A write far beyond the limit is refused before the stream copies it: the
+	 * refusal allocates far less than the write's own size, names the exact total
+	 * and mirrors nothing.
+	 */
+	@Test
+	void aWriteThatCannotFitIsRefusedBeforeItIsCopied() {
+		ByteArrayOutputStream mirror = new ByteArrayOutputStream();
+		TestOutStream stream = new TestOutStream(output -> {
+		}, mirror, 1);
+		byte[] huge = new byte[16 * 1024 * 1024];
+		Arrays.fill(huge, (byte) 'a');
+		TestOutStream warmUp = new TestOutStream(output -> {
+		}, null, 1);
+		assertThrows(SecurityException.class, () -> warmUp.write(huge, 0, 8));
+		SecurityException[] refused = new SecurityException[1];
+
+		long allocated = allocatedWhile(
+				() -> refused[0] = assertThrows(SecurityException.class, () -> stream.write(huge)));
+
+		assertEquals(localized("output_tester.output_maxExceeded", (long) huge.length), refused[0].getMessage());
+		assertTrue(allocated < huge.length / 16, "the refusal allocated " + allocated + " bytes");
+		assertEquals(0, mirror.size());
+	}
+
+	/**
+	 * A character whose bytes fall into two of the chunks the stream counts in
+	 * counts once, and the count goes on from there.
+	 */
+	@Test
+	void aCharacterAcrossTwoCountingChunksCountsOnce() throws IOException {
+		List<String> received = new ArrayList<>();
+		TestOutStream stream = new TestOutStream(output -> received.add(output.toString()), null, 1024);
+		String text = "a".repeat(1023) + "\u65e5";
+
+		stream.write(text.getBytes(StandardCharsets.UTF_8));
+		stream.flush();
+
+		assertEquals(List.of(text), received);
+		SecurityException refused = assertThrows(SecurityException.class, () -> stream.write('x'));
+		assertEquals(localized("output_tester.output_maxExceeded", 1025L), refused.getMessage());
+	}
+
+	/**
+	 * An open start that the next byte shows to be invalid counts one, and the next
+	 * byte then starts a character of its own, as one longer write counts it.
+	 */
+	@Test
+	void anInvalidOpenStartCountsOneAndTheNextByteStartsAnew() throws IOException {
+		TestOutStream stream = new TestOutStream(output -> {
+		}, null, 3);
+
+		stream.write(new byte[] { (byte) 0xE6 });
+		stream.write(new byte[] { (byte) 0xF0, (byte) 0x9F, (byte) 0x98, (byte) 0x80 });
+
+		SecurityException refused = assertThrows(SecurityException.class, () -> stream.write('x'));
+		assertEquals(localized("output_tester.output_maxExceeded", 4L), refused.getMessage());
+	}
+
+	/**
+	 * How many bytes the current thread allocates while an action runs. Switches
+	 * the measurement on for that time when it is off, then restores the setting.
+	 * Skips the test only when this Java runtime cannot measure it at all, and
+	 * fails when a reading is negative, so an unmeasured run never passes.
+	 *
+	 * @param action the action to measure.
+	 * @return the bytes it allocated
+	 */
+	private static long allocatedWhile(Runnable action) {
+		java.lang.management.ThreadMXBean bean = java.lang.management.ManagementFactory.getThreadMXBean();
+		org.junit.jupiter.api.Assumptions.assumeTrue(
+				bean instanceof com.sun.management.ThreadMXBean measuring
+						&& measuring.isThreadAllocatedMemorySupported(),
+				"this Java runtime cannot measure what a thread allocates");
+		com.sun.management.ThreadMXBean threads = (com.sun.management.ThreadMXBean) bean;
+		boolean wasEnabled = threads.isThreadAllocatedMemoryEnabled();
+		threads.setThreadAllocatedMemoryEnabled(true);
+		try {
+			long before = threads.getCurrentThreadAllocatedBytes();
+			action.run();
+			long after = threads.getCurrentThreadAllocatedBytes();
+			org.junit.jupiter.api.Assertions.assertTrue(before >= 0 && after >= 0,
+					"the allocation readings were " + before + " and " + after);
+			return after - before;
+		} finally {
+			threads.setThreadAllocatedMemoryEnabled(wasEnabled);
+		}
 	}
 
 	/** An in-memory mirror that remembers whether it was closed. */
