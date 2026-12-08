@@ -289,6 +289,9 @@ class GeneratedAllHooksTest {
 				}
 				""".formatted(VIOLATION_PACKAGE, BLOCKED_PATH, BLOCKED_PATH));
 		fixture(fixtures, "AbortFixture", "@Test void aborts() { Assumptions.abort(\"skipped\"); }");
+		fixture(fixtures, "UnreadableAbortFixture",
+				"@Test void aborts() { throw new org.opentest4j.TestAbortedException(\"secret reason\") {"
+						+ " @Override public synchronized Throwable getCause() { return super.getCause(); } }; }");
 		fixture(fixtures, "AbortWithStudentCauseFixture",
 				"@Test void aborts() { throw new org.opentest4j.TestAbortedException(\"skip\", new IllegalStateException(\"cause\")"
 						+ " { @Override public String getMessage() { return \"student\"; } }); }");
@@ -1006,6 +1009,29 @@ class GeneratedAllHooksTest {
 		assertThat(results.testEvents().failed().count()).isZero();
 		assertThat(results.testEvents().aborted().stream().map(GeneratedAllHooksTest::messageOf))
 				.containsExactly("skipped");
+	}
+
+	/**
+	 * A test that aborts with a failure whose cause cannot be read stays aborted,
+	 * in either registration order, and never shows its own reason. The failure
+	 * reporting alone gives it no reason, since its search cannot reach the end;
+	 * after the strict timeout's copy, the abort carries only its type.
+	 *
+	 * @param reversed whether the hooks are registered the other way round.
+	 * @throws Exception if the run cannot be set up
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void anUnreadableAbortStaysAnAbortWithoutItsReason(boolean reversed) throws Exception {
+		EngineExecutionResults results = run("com.example.fixtures.UnreadableAbortFixture", reversed);
+		assertThat(results.testEvents().failed().count()).isZero();
+		assertThat(results.testEvents().aborted().stream().map(GeneratedAllHooksTest::messageOf))
+				.containsExactly("com.example.fixtures.UnreadableAbortFixture$1");
+		EngineExecutionResults reportingOnly = runWithOnly("com.example.fixtures.UnreadableAbortFixture",
+				"GeneratedFailureReporting");
+		assertThat(reportingOnly.testEvents().failed().count()).isZero();
+		assertThat(reportingOnly.testEvents().aborted().stream().map(GeneratedAllHooksTest::messageOf))
+				.containsExactly("");
 	}
 
 	/**
