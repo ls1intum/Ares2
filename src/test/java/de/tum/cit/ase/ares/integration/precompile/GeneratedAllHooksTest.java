@@ -2153,15 +2153,19 @@ class GeneratedAllHooksTest {
 		}
 
 		/**
-		 * The generated output stream refuses a write far beyond the limit before it
-		 * copies it: the refusal allocates far less than the write's own size, names
-		 * the exact total and echoes nothing. A write that fits still counts a
-		 * character whose start an earlier write left open.
+		 * The generated output stream refuses a write past the limit before it copies
+		 * it: the refusal allocates far less than the write's own size, names the exact
+		 * total and echoes nothing, far beyond the limit and with fewer than four bytes
+		 * per character over it. A write with more bytes than the limit has left whose
+		 * characters fit is taken, and a write that fits still counts a character whose
+		 * start an earlier write left open.
 		 *
+		 * @param limit the refusing stream's limit.
 		 * @throws Exception if the generated stream cannot be built
 		 */
-		@Test
-		void aWriteThatCannotFitIsRefusedBeforeItIsCopied() throws Exception {
+		@ParameterizedTest
+		@ValueSource(longs = { 1, 5 * 1024 * 1024 })
+		void aWriteThatCannotFitIsRefusedBeforeItIsCopied(long limit) throws Exception {
 			java.io.ByteArrayOutputStream console = new java.io.ByteArrayOutputStream();
 			byte[] huge = new byte[16 * 1024 * 1024];
 			Arrays.fill(huge, (byte) 'a');
@@ -2173,7 +2177,7 @@ class GeneratedAllHooksTest {
 				create.setAccessible(true);
 				java.io.OutputStream warmUp = (java.io.OutputStream) create.newInstance(null, 1L);
 				org.junit.jupiter.api.Assertions.assertThrows(SecurityException.class, () -> warmUp.write(huge, 0, 8));
-				java.io.OutputStream stream = (java.io.OutputStream) create.newInstance(console, 1L);
+				java.io.OutputStream stream = (java.io.OutputStream) create.newInstance(console, limit);
 				SecurityException[] refused = new SecurityException[1];
 
 				long allocated = ThreadAllocations.allocatedWhile(() -> refused[0] = org.junit.jupiter.api.Assertions
@@ -2187,6 +2191,13 @@ class GeneratedAllHooksTest {
 				fitting.write(new byte[] { (byte) 0xF0, (byte) 0x9F, (byte) 0x98, (byte) 0x80 });
 				assertThat(org.junit.jupiter.api.Assertions
 						.assertThrows(SecurityException.class, () -> fitting.write('x')).getMessage()).contains(": 4 ");
+				java.io.ByteArrayOutputStream taken = new java.io.ByteArrayOutputStream();
+				java.io.OutputStream exact = (java.io.OutputStream) create.newInstance(taken, 5L);
+				exact.write("\u65e5\u65e5".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+				exact.write("abc".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+				assertThat(taken.toString(java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("\u65e5\u65e5abc");
+				assertThat(org.junit.jupiter.api.Assertions
+						.assertThrows(SecurityException.class, () -> exact.write('x')).getMessage()).contains(": 6 ");
 			}
 		}
 

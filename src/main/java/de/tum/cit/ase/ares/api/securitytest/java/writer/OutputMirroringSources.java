@@ -289,12 +289,6 @@ final class OutputMirroringSources {
 					private static final int DECODED_CHUNK = 8192;
 
 					/**
-					 * The most bytes one character can take in UTF-8, so any bytes complete at
-					 * least one character for every this many of them.
-					 */
-					private static final int MAX_BYTES_PER_CHARACTER = 4;
-
-					/**
 					 * The start of an unfinished character left after the bytes counted last,
 					 * kept as {@link #openCharacter} only when the write is accepted.
 					 */
@@ -469,18 +463,23 @@ final class OutputMirroringSources {
 					}
 
 					/**
-					 * Refuses, before the write is copied, one that cannot fit whatever its bytes
-					 * are: with the start of a character still open they complete at least one
-					 * character per four bytes. The message counts the caller's bytes for the
-					 * exact total; the refused write changes nothing.
+					 * Refuses, before the write is copied, one that does not fit. Bytes complete
+					 * at most one character each, so a write with no more bytes than the limit has
+					 * left always fits. Otherwise the caller's bytes are counted where they are, and
+					 * the refused write changes nothing. An accepted write is counted again from
+					 * its copy, since the caller may change the array meanwhile.
 					 *
 					 * @param bytes  the bytes about to be written
 					 * @param offset where they start
 					 * @param length how many there are
 					 */
 					private void refuseWhatCannotFit(byte[] bytes, int offset, int length) {
-						if ((openCharacter.length + (long) length) / MAX_BYTES_PER_CHARACTER > limit - count) {
-							throw tooMuch(count + completedCharacters(bytes, offset, length));
+						if (openCharacter.length + (long) length <= limit - count) {
+							return;
+						}
+						long next = count + completedCharacters(bytes, offset, length);
+						if (next < count || next > limit) {
+							throw tooMuch(next);
 						}
 					}
 
