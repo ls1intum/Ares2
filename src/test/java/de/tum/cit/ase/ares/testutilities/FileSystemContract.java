@@ -1412,7 +1412,8 @@ public abstract class FileSystemContract {
 
 	/**
 	 * Moving data between channels counts as reading the source or overwriting the
-	 * target, so any other action on such a call is refused.
+	 * target, the channel written by {@code transferTo} being checked when it was
+	 * opened, so any other action on such a call is refused.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException if the test file cannot be written or opened
@@ -1427,8 +1428,9 @@ public abstract class FileSystemContract {
 			Call transferFrom = method(FileChannel.class, "transferFrom",
 					new Class<?>[] { ReadableByteChannel.class, long.class, long.class }, channel, channel, 0L, 1L);
 			assertAllowed("read", transferTo);
+			assertAllowed("overwrite", transferTo);
 			assertAllowed("overwrite", transferFrom);
-			assertThat(refusal("overwrite", transferTo)).hasMessageContaining("overwrite");
+			assertThat(refusal("create", transferTo)).hasMessageContaining("create");
 			assertThat(refusal("read", transferFrom)).hasMessageContaining("read");
 		}
 	}

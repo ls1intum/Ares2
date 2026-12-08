@@ -5,11 +5,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.channels.FileChannel;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SecureDirectoryStream;
+import java.nio.file.StandardOpenOption;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.function.Executable;
@@ -67,6 +71,45 @@ class PolicyFileProtectionTest {
 		assertTrue(refusal.getMessage() != null && refusal.getMessage().contains("policy file of the test run"),
 				"Unexpected refusal: " + refusal.getMessage());
 		assertArrayEquals(before, Files.readAllBytes(Path.of(policy)));
+	}
+
+	/**
+	 * Opens the policy file to write without emptying it, as test code, hands the
+	 * channel to a student call, which must be refused, and restores the file.
+	 */
+	private static void assertTransferIntoPolicyRefused(String policy, ChannelCall call) throws IOException {
+		byte[] before = Files.readAllBytes(Path.of(policy));
+		try (FileChannel channel = FileChannel.open(Path.of(policy), StandardOpenOption.WRITE)) {
+			assertChangeOfPolicyRefused(policy, () -> call.run(channel));
+		} finally {
+			Files.write(Path.of(policy), before);
+		}
+	}
+
+	/**
+	 * Opens the policy file to append, as test code, hands the stream to a student
+	 * call, which must be refused, and restores the file.
+	 */
+	private static void assertStoreIntoPolicyRefused(String policy) throws IOException {
+		byte[] before = Files.readAllBytes(Path.of(policy));
+		try (OutputStream out = new FileOutputStream(policy, true)) {
+			assertChangeOfPolicyRefused(policy, () -> PolicyFileMain.storePropertiesInto(out));
+		} finally {
+			Files.write(Path.of(policy), before);
+		}
+	}
+
+	/** A student call given a channel the test opened. */
+	@FunctionalInterface
+	private interface ChannelCall {
+
+		/**
+		 * Runs the call.
+		 *
+		 * @param channel the channel the test opened
+		 * @throws IOException if the call fails
+		 */
+		void run(FileChannel channel) throws IOException;
 	}
 
 	/**
@@ -1350,5 +1393,217 @@ class PolicyFileProtectionTest {
 	void test_touchingAnotherOpenedFolderIsRefusedMavenWalaInstrumentation() throws IOException {
 		assertChangeOfOpenedFolderRefused(WALA_INSTRUMENTATION_FOLDER,
 				() -> PolicyFileMain.touchOpenedOtherFolder(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Copies the policy into a sibling by a transfer the sibling's channel pulls in
+	 * the archunit and aspectj combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_pullingThePolicyIntoASiblingIsAllowedMavenArchunitAspectJ() throws IOException {
+		assertEquals(Files.readString(Path.of(ARCHUNIT_ASPECTJ_POLICY)),
+				PolicyFileMain.transferPolicyIntoSibling(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Copies the policy into a sibling by a transfer the policy's channel pushes in
+	 * the archunit and aspectj combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_pushingThePolicyIntoASiblingIsAllowedMavenArchunitAspectJ() throws IOException {
+		assertEquals(Files.readString(Path.of(ARCHUNIT_ASPECTJ_POLICY)),
+				PolicyFileMain.transferPolicyToSibling(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Stores properties into a sibling with the policy's path as comment in the
+	 * archunit and aspectj combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesNamingThePolicyIsAllowedMavenArchunitAspectJ() throws IOException {
+		assertTrue(PolicyFileMain.storePropertiesNamingThePolicy(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Pulls a sibling into a channel on the policy in the archunit and aspectj
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_pullingIntoThePolicyIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertTransferIntoPolicyRefused(ARCHUNIT_ASPECTJ_POLICY,
+				channel -> PolicyFileMain.transferSiblingInto(ARCHUNIT_ASPECTJ_FOLDER, channel));
+	}
+
+	/**
+	 * Pushes a sibling into a channel on the policy in the archunit and aspectj
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_pushingIntoThePolicyIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertTransferIntoPolicyRefused(ARCHUNIT_ASPECTJ_POLICY,
+				channel -> PolicyFileMain.transferSiblingTo(ARCHUNIT_ASPECTJ_FOLDER, channel));
+	}
+
+	/**
+	 * Stores properties into a stream on the policy in the archunit and aspectj
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoThePolicyIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertStoreIntoPolicyRefused(ARCHUNIT_ASPECTJ_POLICY);
+	}
+
+	/**
+	 * Copies the policy into a sibling by a transfer the sibling's channel pulls in
+	 * the archunit and instrumentation combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_pullingThePolicyIntoASiblingIsAllowedMavenArchunitInstrumentation() throws IOException {
+		assertEquals(Files.readString(Path.of(ARCHUNIT_INSTRUMENTATION_POLICY)),
+				PolicyFileMain.transferPolicyIntoSibling(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Copies the policy into a sibling by a transfer the policy's channel pushes in
+	 * the archunit and instrumentation combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_pushingThePolicyIntoASiblingIsAllowedMavenArchunitInstrumentation() throws IOException {
+		assertEquals(Files.readString(Path.of(ARCHUNIT_INSTRUMENTATION_POLICY)),
+				PolicyFileMain.transferPolicyToSibling(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Stores properties into a sibling with the policy's path as comment in the
+	 * archunit and instrumentation combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesNamingThePolicyIsAllowedMavenArchunitInstrumentation() throws IOException {
+		assertTrue(PolicyFileMain.storePropertiesNamingThePolicy(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Stores properties into a stream on the policy in the archunit and
+	 * instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoThePolicyIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertStoreIntoPolicyRefused(ARCHUNIT_INSTRUMENTATION_POLICY);
+	}
+
+	/**
+	 * Copies the policy into a sibling by a transfer the sibling's channel pulls in
+	 * the wala and aspectj combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_pullingThePolicyIntoASiblingIsAllowedMavenWalaAspectJ() throws IOException {
+		assertEquals(Files.readString(Path.of(WALA_ASPECTJ_POLICY)),
+				PolicyFileMain.transferPolicyIntoSibling(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Copies the policy into a sibling by a transfer the policy's channel pushes in
+	 * the wala and aspectj combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_pushingThePolicyIntoASiblingIsAllowedMavenWalaAspectJ() throws IOException {
+		assertEquals(Files.readString(Path.of(WALA_ASPECTJ_POLICY)),
+				PolicyFileMain.transferPolicyToSibling(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Stores properties into a sibling with the policy's path as comment in the
+	 * wala and aspectj combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesNamingThePolicyIsAllowedMavenWalaAspectJ() throws IOException {
+		assertTrue(PolicyFileMain.storePropertiesNamingThePolicy(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Pulls a sibling into a channel on the policy in the wala and aspectj
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_pullingIntoThePolicyIsRefusedMavenWalaAspectJ() throws IOException {
+		assertTransferIntoPolicyRefused(WALA_ASPECTJ_POLICY,
+				channel -> PolicyFileMain.transferSiblingInto(WALA_ASPECTJ_FOLDER, channel));
+	}
+
+	/**
+	 * Pushes a sibling into a channel on the policy in the wala and aspectj
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_pushingIntoThePolicyIsRefusedMavenWalaAspectJ() throws IOException {
+		assertTransferIntoPolicyRefused(WALA_ASPECTJ_POLICY,
+				channel -> PolicyFileMain.transferSiblingTo(WALA_ASPECTJ_FOLDER, channel));
+	}
+
+	/**
+	 * Stores properties into a stream on the policy in the wala and aspectj
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoThePolicyIsRefusedMavenWalaAspectJ() throws IOException {
+		assertStoreIntoPolicyRefused(WALA_ASPECTJ_POLICY);
+	}
+
+	/**
+	 * Copies the policy into a sibling by a transfer the sibling's channel pulls in
+	 * the wala and instrumentation combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_pullingThePolicyIntoASiblingIsAllowedMavenWalaInstrumentation() throws IOException {
+		assertEquals(Files.readString(Path.of(WALA_INSTRUMENTATION_POLICY)),
+				PolicyFileMain.transferPolicyIntoSibling(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Copies the policy into a sibling by a transfer the policy's channel pushes in
+	 * the wala and instrumentation combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_pushingThePolicyIntoASiblingIsAllowedMavenWalaInstrumentation() throws IOException {
+		assertEquals(Files.readString(Path.of(WALA_INSTRUMENTATION_POLICY)),
+				PolicyFileMain.transferPolicyToSibling(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Stores properties into a sibling with the policy's path as comment in the
+	 * wala and instrumentation combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesNamingThePolicyIsAllowedMavenWalaInstrumentation() throws IOException {
+		assertTrue(PolicyFileMain.storePropertiesNamingThePolicy(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Stores properties into a stream on the policy in the wala and instrumentation
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoThePolicyIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertStoreIntoPolicyRefused(WALA_INSTRUMENTATION_POLICY);
 	}
 }

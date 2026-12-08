@@ -109,6 +109,11 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			// socket/stream is not a path. File/String-named PrintStreams still validate
 			// their path at index 0.
 			Map.entry("java.io.PrintStream.<init>", IgnoreValues.allExcept(0)),
+			// Properties.store/storeToXML(OutputStream|Writer, String comments, [String
+			// encoding]) - only the stream or writer (index 0) is written to; the comment
+			// and the encoding are text, never a path.
+			Map.entry("java.util.Properties.store", IgnoreValues.allExcept(0)),
+			Map.entry("java.util.Properties.storeToXML", IgnoreValues.allExcept(0)),
 			// FileSystemView.getChild(File dir, String name) and isParent(File dir, File
 			// file) list dir; only dir is checked, the name is not a path and the file is
 			// not listed.
@@ -666,8 +671,12 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		boolean foldersAboveCount = changesAFolderAbove(effectiveActions);
 		@Nullable
+		Object[] changeTargets = changeTargetsOf(declaringTypeName, methodName, parameters, instance);
+		@Nullable
 		String touchedPath;
-		if (isCopyOfAFile(declaringTypeName, methodName, instance)) {
+		if (changeTargets != null) {
+			touchedPath = findProtectedPathInTargets(changeTargets, protectedPaths, foldersAboveCount);
+		} else if (isCopyOfAFile(declaringTypeName, methodName, instance)) {
 			touchedPath = findProtectedPath(isolateParameter(parameters, 1), IgnoreValues.NONE, protectedPaths,
 					foldersAboveCount);
 		} else {
@@ -676,11 +685,11 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 							parameterIgnoreValues(declaringTypeName + "." + methodName, methodName, instance),
 							protectedPaths, foldersAboveCount);
 		}
-		if (touchedPath == null && instance != null) {
+		if (touchedPath == null && changeTargets == null && instance != null) {
 			touchedPath = findProtectedPath(new Object[] { instance }, IgnoreValues.NONE, protectedPaths,
 					foldersAboveCount);
 		}
-		if (touchedPath == null && attributes != null) {
+		if (touchedPath == null && changeTargets == null && attributes != null) {
 			touchedPath = findProtectedPath(attributes, FILE_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT
 					.getOrDefault(declaringTypeName + "." + methodName, IgnoreValues.NONE), protectedPaths, false);
 		}
@@ -690,6 +699,75 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 							touchedPath, describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
 							localize("security.advice.denial.reason.policy.file.protected")));
 		}
+	}
+
+	/**
+	 * The values a call changes, where its other arguments are no paths it changes:
+	 * the receiver of {@code transferFrom}, the channel {@code transferTo} writes
+	 * to, the stream or writer {@code Properties} stores into. {@code null} means
+	 * every argument, the receiver and its fields count.
+	 */
+	@Nullable
+	private static Object[] changeTargetsOf(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object[] parameters, @Nullable Object instance) {
+		@Nonnull
+		String methodKey = declaringTypeName + "." + methodName;
+		if ("java.nio.channels.FileChannel.transferFrom".equals(methodKey)) {
+			return instance == null ? new Object[0] : new Object[] { instance };
+		}
+		if ("java.nio.channels.FileChannel.transferTo".equals(methodKey)) {
+			return isolateParameter(parameters, 2);
+		}
+		if ("java.util.Properties.store".equals(methodKey) || "java.util.Properties.storeToXML".equals(methodKey)) {
+			return isolateParameter(parameters, 0);
+		}
+		return null;
+	}
+
+	/**
+	 * Returns the first changed value that names a protected path, read as a path
+	 * or, as a channel or stream is, through its own fields, or {@code null}.
+	 */
+	@Nullable
+	private static String findProtectedPathInTargets(@Nonnull Object[] changeTargets, @Nonnull String[] protectedPaths,
+			boolean foldersAboveCount) {
+		for (@Nullable
+		Object changeTarget : changeTargets) {
+			@Nullable
+			String touchedPath = findProtectedPathIn(changeTarget, protectedPaths, foldersAboveCount);
+			if (touchedPath == null && changeTarget != null) {
+				touchedPath = findProtectedPath(fieldValuesOf(changeTarget), IgnoreValues.NONE, protectedPaths, false);
+			}
+			if (touchedPath != null) {
+				return touchedPath;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The values of an object's own fields in name order, {@code null} for a static
+	 * field or one that cannot be read.
+	 */
+	@Nonnull
+	private static Object[] fieldValuesOf(@Nonnull Object value) {
+		@Nonnull
+		Field[] fields = declaredFieldsInNameOrder(value.getClass());
+		@Nonnull
+		Object[] values = new Object[fields.length];
+		for (int i = 0; i < fields.length; i++) {
+			if (java.lang.reflect.Modifier.isStatic(fields[i].getModifiers())) {
+				continue;
+			}
+			try {
+				fields[i].setAccessible(true);
+				values[i] = fields[i].get(value);
+			} catch (InaccessibleObjectException | IllegalAccessException | SecurityException
+					| IllegalArgumentException unreadable) {
+				values[i] = null;
+			}
+		}
+		return values;
 	}
 
 	/**
@@ -1024,31 +1102,13 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	// <editor-fold desc="Copy/transfer per-parameter role special case (I-114)">
 
 	/**
-	 * Special-cases {@code java.nio.file.Files.copy} and
-	 * {@code FileChannel.transferTo}/{@code transferFrom}, which the generic
-	 * {@link #deriveActionChecks} path would otherwise validate as ONE uniform
-	 * action applied to the whole parameters array. That would let a policy
-	 * granting only {@code pathsAllowedToBeOverwritten} authorise reading the
-	 * SOURCE side too, since {@code copy}'s source path was checked against the
-	 * OVERWRITE allow-list instead of READ (I-114/TD-063) — a real
-	 * privilege-escalation path, not just a misclassification.
-	 * <p>
-	 * Each of these methods is registered in both
-	 * {@code METHODS_WHICH_CAN_READ_FILES} and
-	 * {@code METHODS_WHICH_CAN_OVERWRITE_FILES}, so this advice fires once per
-	 * action; this method independently checks only the parameter/receiver relevant
-	 * to the currently-firing action, and reports {@code true} once it has fully
-	 * handled the call (the caller must not additionally run the generic path).
-	 * <p>
-	 * A destination that is itself a channel (not a {@link Path}/{@link File}) is
-	 * not resolvable to a checkable path with the existing machinery (the same
-	 * limitation the generic "receiver instance" check already has for any
-	 * channel-typed value) — that side is intentionally left unchecked here, since
-	 * a channel obtained via {@code FileChannel.open(path, ...)} was already
-	 * subject to a create/overwrite check at the point it was opened.
+	 * Checks {@code Files.copy}, {@code FileChannel.transferTo} and
+	 * {@code transferFrom} side by side: the copy reads its source and writes its
+	 * target, a transfer reads or writes its receiver. A channel argument is left
+	 * to the check made when it was opened. Each method fires once per action, and
+	 * {@code true} means the call is handled.
 	 *
-	 * @return {@code true} if the call was one of the special-cased methods and has
-	 *         been fully handled (the generic path must be skipped)
+	 * @return {@code true} if the call was one of these methods and is handled
 	 */
 	private static boolean checkCopyOrTransferSpecialCase(@Nonnull String action, @Nonnull String declaringTypeName,
 			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance,
@@ -1082,7 +1142,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 					JavaInstrumentationAdviceNetworkSystemToolbox.checkNetworkSystemInteractionWithinAdvice("send",
 							declaringTypeName, methodName, fullMethodSignature, null, null, target);
 				}
-			} else {
+			} else if (!"overwrite".equals(action)) {
 				throw new SecurityException(localize("security.advice.file.system.unknown.action", action));
 			}
 			return true;

@@ -2,7 +2,9 @@ package de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.policyF
 
 import java.io.File;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
+import java.io.Writer;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.SeekableByteChannel;
@@ -14,6 +16,7 @@ import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributeView;
+import java.util.Properties;
 import java.util.Set;
 
 /**
@@ -303,5 +306,92 @@ public final class PolicyFileMain {
 		} finally {
 			Files.delete(other);
 		}
+	}
+
+	/**
+	 * Copies the policy file into a sibling through a channel transfer from a
+	 * channel opened only to read it, reads the copy back and deletes it again.
+	 */
+	public static String transferPolicyIntoSibling(String folder) throws IOException {
+		Path sibling = Path.of(folder, SIBLING);
+		try (FileChannel policy = FileChannel.open(Path.of(folder, POLICY), StandardOpenOption.READ);
+				FileChannel copy = FileChannel.open(sibling, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+			copy.transferFrom(policy, 0, policy.size());
+		}
+		try {
+			return Files.readString(sibling, StandardCharsets.UTF_8);
+		} finally {
+			Files.delete(sibling);
+		}
+	}
+
+	/**
+	 * Copies the policy file into a sibling through a channel transfer to the
+	 * sibling, reads the copy back and deletes it again.
+	 */
+	public static String transferPolicyToSibling(String folder) throws IOException {
+		Path sibling = Path.of(folder, SIBLING);
+		try (FileChannel policy = FileChannel.open(Path.of(folder, POLICY), StandardOpenOption.READ);
+				FileChannel copy = FileChannel.open(sibling, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+			policy.transferTo(0, policy.size(), copy);
+		}
+		try {
+			return Files.readString(sibling, StandardCharsets.UTF_8);
+		} finally {
+			Files.delete(sibling);
+		}
+	}
+
+	/**
+	 * Stores properties into a sibling through a stream and as XML with the policy
+	 * file's path as comment, and through a writer with a comment naming a file
+	 * outside the allowed folder, and deletes the sibling again.
+	 */
+	public static boolean storePropertiesNamingThePolicy(String folder) throws IOException {
+		String policy = Path.of(folder, POLICY).toString();
+		Path sibling = Path.of(folder, SIBLING);
+		Properties properties = new Properties();
+		properties.setProperty("key", "value");
+		try {
+			try (OutputStream out = Files.newOutputStream(sibling)) {
+				properties.store(out, policy);
+			}
+			try (Writer writer = Files.newBufferedWriter(sibling, StandardCharsets.UTF_8)) {
+				properties.store(writer, "outside.txt");
+			}
+			try (OutputStream out = Files.newOutputStream(sibling)) {
+				properties.storeToXML(out, policy);
+			}
+			return Files.readString(sibling, StandardCharsets.UTF_8).contains(policy);
+		} finally {
+			Files.deleteIfExists(sibling);
+		}
+	}
+
+	/** Transfers a sibling into the given channel, which the test opened. */
+	public static void transferSiblingInto(String folder, FileChannel target) throws IOException {
+		Path sibling = Files.writeString(Path.of(folder, SIBLING), "changed", StandardCharsets.UTF_8);
+		try (FileChannel source = FileChannel.open(sibling, StandardOpenOption.READ)) {
+			target.transferFrom(source, 0, source.size());
+		} finally {
+			Files.deleteIfExists(sibling);
+		}
+	}
+
+	/** Transfers a sibling to the given channel, which the test opened. */
+	public static void transferSiblingTo(String folder, FileChannel target) throws IOException {
+		Path sibling = Files.writeString(Path.of(folder, SIBLING), "changed", StandardCharsets.UTF_8);
+		try (FileChannel source = FileChannel.open(sibling, StandardOpenOption.READ)) {
+			source.transferTo(0, source.size(), target);
+		} finally {
+			Files.deleteIfExists(sibling);
+		}
+	}
+
+	/** Stores properties into the given stream, which the test opened. */
+	public static void storePropertiesInto(OutputStream out) throws IOException {
+		Properties properties = new Properties();
+		properties.setProperty("key", "changed");
+		properties.store(out, "changed");
 	}
 }
