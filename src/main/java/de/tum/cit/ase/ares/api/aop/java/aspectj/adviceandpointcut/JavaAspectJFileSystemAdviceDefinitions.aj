@@ -293,21 +293,17 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	// <editor-fold desc="Forbidden handling">
 
 	/**
-	 * Tells whether a path lies outside every allowed path. A missing or empty
-	 * allow-list allows nothing, so every path is forbidden; a {@code *} entry
-	 * allows everything. Links are resolved first, so a link cannot lead out of an
-	 * allowed folder. An entry that exists but cannot be resolved, such as a link
-	 * to a missing file, is forbidden, except where the check acts on the link
-	 * itself, as a deletion, a move of the link or a replacing copy or move does:
-	 * then the link's own place is checked.
+	 * Tells whether a path lies outside every allowed path. No entry allows
+	 * nothing, {@code *} allows all. Links are resolved first; one that cannot be
+	 * resolved is forbidden unless the call acts on the link itself, which then
+	 * counts at its own place.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
 	 * @param target                              the path to test
-	 * @param allowedPathsAsStrings               the allowed paths, possibly null
-	 * @param allowNonExistingPathsToBeConsidered whether a path that does not exist
-	 *                                            yet is still checked
-	 * @return true if the path is forbidden
+	 * @param allowedPathsAsStrings               the allowed paths
+	 * @param allowNonExistingPathsToBeConsidered whether a missing path is checked
+	 * @return whether the path is forbidden
 	 */
 	private static boolean checkIfPathIsForbidden(@Nullable FileTarget target, @Nullable String[] allowedPathsAsStrings,
 			boolean allowNonExistingPathsToBeConsidered) {
@@ -441,19 +437,15 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Checks whether an actual (already resolved) path matches an allowed path.
-	 * <p>
-	 * Description: Resolves symlinks in the allowed path to its canonical form,
-	 * then checks whether the candidate path starts with the resolved allowed path.
-	 * Returns {@code false} if the allowed path does not exist and non-existing
-	 * paths are not permitted.
+	 * Tells whether a resolved path lies at or below an allowed path, resolved the
+	 * same way. An entry that exists but cannot be resolved counts at its own place
+	 * if it is a link and the call acts on a link itself, and otherwise only where
+	 * missing paths are checked.
 	 *
-	 * @param candidate                           the resolved candidate path
-	 * @param allowedPath                         the allowed path to compare
-	 *                                            against
-	 * @param allowNonExistingPathsToBeConsidered whether non-existing paths are
-	 *                                            permitted
-	 * @return {@code true} if the candidate path is covered by the allowed path
+	 * @param candidate                           the resolved path
+	 * @param allowedPath                         the allowed path
+	 * @param allowNonExistingPathsToBeConsidered whether a missing path is checked
+	 * @return whether the allowed path covers the candidate
 	 * @since 2.0.0
 	 * @author Markus Paulsen
 	 */
@@ -468,10 +460,13 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				// Resolve ALL symlinks in allowed path too
 				normalizedAllowedPath = allowedPath.toRealPath();
 			} catch (IOException e) {
-				if (!allowNonExistingPathsToBeConsidered) {
+				if (Boolean.TRUE.equals(LINK_ITSELF_IS_CHECKED.get()) && Files.isSymbolicLink(allowedPath)) {
+					normalizedAllowedPath = linkLocation(allowedPath);
+				} else if (!allowNonExistingPathsToBeConsidered) {
 					return false;
+				} else {
+					normalizedAllowedPath = allowedPath.normalize().toAbsolutePath();
 				}
-				normalizedAllowedPath = allowedPath.normalize().toAbsolutePath();
 			}
 		} else {
 			// Policy entries for non-existing paths must still be honoured. Resolve
@@ -1216,21 +1211,18 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Checks the side of a move that the firing action stands for: reading and
-	 * deleting the source, and writing the target, which is an overwrite when the
-	 * target exists and a create when it does not. A source that is a link is
-	 * moved itself, so a link to a missing file counts at its own place.
+	 * Checks one side of a move: reading or deleting the source, or writing the
+	 * target. A source link that cannot be resolved counts at its own place.
 	 *
-	 * @param action              the firing action: read, delete or overwrite
-	 * @param parameters          the move's arguments, source first
-	 * @param targetIndex         where the target is among them
-	 * @param secureDirectory     whether a secure directory stream moves, whose
-	 *                            relative paths are refused
-	 * @param systemMethodToCheck the method named in a refusal
-	 * @param studentCalledMethod the student method that made the call
-	 * @param fullMethodSignature the called method's signature
-	 * @param thisJoinPoint       the intercepted call
-	 * @throws SecurityException if the policy forbids that side
+	 * @param action              the action
+	 * @param parameters          the arguments
+	 * @param targetIndex         the target's index
+	 * @param secureDirectory     whether a secure directory moves
+	 * @param systemMethodToCheck the refused method
+	 * @param studentCalledMethod the caller
+	 * @param fullMethodSignature the signature
+	 * @param thisJoinPoint       the call
+	 * @throws SecurityException if forbidden
 	 */
 	private void checkMoveRole(@Nonnull String action, @Nullable Object[] parameters, int targetIndex,
 			boolean secureDirectory, @Nonnull String systemMethodToCheck, @Nullable String studentCalledMethod,

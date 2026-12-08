@@ -103,6 +103,12 @@ class FileOpeningRolesTest {
 	private static final Path ALL = FOLDER.resolve("all");
 
 	/**
+	 * No rule for the folder itself: reading and deleting {@code link.txt} and
+	 * creating {@code moved.txt} are allowed by rules naming those exact paths.
+	 */
+	private static final Path EXACT = FOLDER.resolve("exact");
+
+	/**
 	 * The content every prepared file starts with.
 	 */
 	private static final String OLD_CONTENT = "A old content that is longer than the new one";
@@ -184,7 +190,7 @@ class FileOpeningRolesTest {
 				}
 			}
 		}
-		for (Path folder : List.of(READ_ONLY, WRITE_NO_READ, READ_CREATE, READ_OVERWRITE, READ_DELETE, ALL)) {
+		for (Path folder : List.of(READ_ONLY, WRITE_NO_READ, READ_CREATE, READ_OVERWRITE, READ_DELETE, ALL, EXACT)) {
 			Files.createDirectories(folder);
 		}
 	}
@@ -413,7 +419,9 @@ class FileOpeningRolesTest {
 				"providerFileChannelNewWithAttribute", "providerAsynchronousFileChannelNewWithAttribute",
 				"newByteChannelFromTrustedCodeUnderPolicy", "fileChannelOpenNewWithAttribute",
 				"asynchronousFileChannelOpenNewWithAttribute", "newByteChannelNullOptionSet",
-				"asynchronousFileChannelReadListed", "filesMoveDanglingLink", "secureDirectoryMoveDanglingLink");
+				"asynchronousFileChannelReadListed", "filesMoveDanglingLink", "secureDirectoryMoveDanglingLink",
+				"providerMoveDanglingLink", "filesMoveExactlyListedDanglingLink",
+				"providerMoveExactlyListedDanglingLink", "secureDirectoryMoveExactlyListedDanglingLink");
 	}
 
 	/**
@@ -446,7 +454,8 @@ class FileOpeningRolesTest {
 				"asynchronousFileChannelOpenAttributeSwappingInALink", "newByteChannelRawSetWithNestedCollection",
 				"newByteChannelOptionSetReadingAnUnlistedFile", "filesWriteLinesReadingAnUnlistedFile",
 				"filesWritePayloadOptionOverwritingAFile", "filesMoveDanglingLinkUnreadable",
-				"secureDirectoryMoveDanglingLinkUnreadable");
+				"secureDirectoryMoveDanglingLinkUnreadable", "filesMoveUnlistedDanglingLink",
+				"providerMoveUnlistedDanglingLink", "secureDirectoryMoveUnlistedDanglingLink");
 	}
 
 	/**
@@ -975,6 +984,30 @@ class FileOpeningRolesTest {
 					ALL.resolve("moved.txt").toAbsolutePath()));
 			assertMovedLink(link, ALL.resolve("moved.txt"), FOLDER.resolve("outside.txt"));
 		}
+		case "providerMoveDanglingLink" -> {
+			Path link = danglingLink(ALL.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.providerMove(link.toAbsolutePath(),
+					ALL.resolve("moved.txt").toAbsolutePath(), false));
+			assertMovedLink(link, ALL.resolve("moved.txt"), FOLDER.resolve("outside.txt"));
+		}
+		case "filesMoveExactlyListedDanglingLink" -> {
+			Path link = danglingLink(EXACT.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.filesMove(link.toAbsolutePath(),
+					EXACT.resolve("moved.txt").toAbsolutePath(), false));
+			assertMovedLink(link, EXACT.resolve("moved.txt"), FOLDER.resolve("outside.txt"));
+		}
+		case "providerMoveExactlyListedDanglingLink" -> {
+			Path link = danglingLink(EXACT.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.providerMove(link.toAbsolutePath(),
+					EXACT.resolve("moved.txt").toAbsolutePath(), false));
+			assertMovedLink(link, EXACT.resolve("moved.txt"), FOLDER.resolve("outside.txt"));
+		}
+		case "secureDirectoryMoveExactlyListedDanglingLink" -> {
+			Path link = danglingLink(EXACT.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.secureDirectoryMove(ALL, link.toAbsolutePath(),
+					EXACT.resolve("moved.txt").toAbsolutePath()));
+			assertMovedLink(link, EXACT.resolve("moved.txt"), FOLDER.resolve("outside.txt"));
+		}
 		case "writeStringNewWithReadCreate" -> assertWritten(
 				() -> FileOpeningRolesMain.writeStringText(READ_CREATE.resolve("new.txt"), NEW_CONTENT),
 				READ_CREATE.resolve("new.txt"));
@@ -1150,6 +1183,21 @@ class FileOpeningRolesTest {
 					() -> FileOpeningRolesMain.secureDirectoryMove(ALL, link.toAbsolutePath(),
 							WRITE_NO_READ.resolve("moved.txt").toAbsolutePath()),
 					link, WRITE_NO_READ.resolve("moved.txt"));
+		}
+		case "filesMoveUnlistedDanglingLink" -> {
+			Path link = danglingLink(EXACT.resolve("other.txt"), FOLDER.resolve("outside.txt"));
+			assertRefusedKeepsLink(() -> FileOpeningRolesMain.filesMove(link.toAbsolutePath(),
+					EXACT.resolve("moved.txt").toAbsolutePath(), false), link, EXACT.resolve("moved.txt"));
+		}
+		case "providerMoveUnlistedDanglingLink" -> {
+			Path link = danglingLink(EXACT.resolve("other.txt"), FOLDER.resolve("outside.txt"));
+			assertRefusedKeepsLink(() -> FileOpeningRolesMain.providerMove(link.toAbsolutePath(),
+					EXACT.resolve("moved.txt").toAbsolutePath(), false), link, EXACT.resolve("moved.txt"));
+		}
+		case "secureDirectoryMoveUnlistedDanglingLink" -> {
+			Path link = danglingLink(EXACT.resolve("other.txt"), FOLDER.resolve("outside.txt"));
+			assertRefusedKeepsLink(() -> FileOpeningRolesMain.secureDirectoryMove(ALL, link.toAbsolutePath(),
+					EXACT.resolve("moved.txt").toAbsolutePath()), link, EXACT.resolve("moved.txt"));
 		}
 		case "secureDirectoryListUnreadable" -> assertThrows(SecurityException.class,
 				() -> FileOpeningRolesMain.secureDirectoryList(ALL, WRITE_NO_READ.toAbsolutePath()));
