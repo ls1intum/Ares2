@@ -35,18 +35,20 @@ public final class TimeoutUtils {
 	 * The timeout for a test: the nearer of the nearest {@link StrictTimeout} and
 	 * the active policy's {@code regardingTheStrictTimeoutForTheTestCases}, the
 	 * test method before its class; at the same level the annotation. Else none.
+	 * The annotation is converted only once it has won, so a huge one is refused
+	 * only when it is the timeout that applies.
 	 *
 	 * @param context the test context.
 	 * @return the timeout, or empty when the test is not bounded
+	 * @throws IllegalArgumentException if the annotation that applies is too long.
 	 */
 	public static Optional<Duration> findTimeout(TestContext context) {
-		Optional<Duration> annotated = TestContextUtils.findAnnotationIn(context, StrictTimeout.class)
-				.map(TimeoutUtils::durationOf);
+		Optional<StrictTimeout> annotation = TestContextUtils.findAnnotationIn(context, StrictTimeout.class);
 		Optional<Duration> policy = ConfigurationUtils.findPolicyStrictTimeout(context)
 				.map(StrictTimeoutConfiguration::timeout);
 		boolean policyIsNearer = policy.isPresent()
 				&& ConfigurationUtils.policyLevelComparedTo(context, StrictTimeout.class) < 0;
-		return annotated.isEmpty() || policyIsNearer ? policy : annotated;
+		return annotation.isEmpty() || policyIsNearer ? policy : annotation.map(TimeoutUtils::durationOf);
 	}
 
 	/**

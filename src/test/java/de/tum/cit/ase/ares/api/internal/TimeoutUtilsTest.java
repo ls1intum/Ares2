@@ -368,6 +368,43 @@ class TimeoutUtilsTest {
 				.contains(Duration.ofSeconds(10));
 	}
 
+	/**
+	 * A policy on the test method beats a {@code @StrictTimeout} on its class even
+	 * when that annotation is too long, since only the timeout that applies is
+	 * converted.
+	 */
+	@Test
+	void aMethodPolicyBeatsAHugeClassAnnotation() throws Exception {
+		assertThat(TimeoutUtils.findTimeout(contextIn(HugeClassAnnotationMethodPolicy.class, "test"))) //$NON-NLS-1$
+				.contains(Duration.ofMillis(20));
+	}
+
+	/**
+	 * A huge {@code @StrictTimeout} on the class is still refused when it is the
+	 * timeout that applies, because the nearer policy sets none.
+	 */
+	@Test
+	void aHugeClassAnnotationThatAppliesIsStillRefused() throws Exception {
+		TestContext context = contextIn(HugeClassAnnotationMethodPolicy.class, "policyWithoutTimeout"); //$NON-NLS-1$
+
+		IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class,
+				() -> TimeoutUtils.findTimeout(context));
+		assertThat(refusal).hasMessageContaining("@StrictTimeout").hasMessageContaining("too long"); //$NON-NLS-1$ //$NON-NLS-2$
+	}
+
+	/**
+	 * A huge {@code @StrictTimeout} on the test method beats a policy on its class
+	 * and is refused, since it is the timeout that applies.
+	 */
+	@Test
+	void aHugeMethodAnnotationBeatsAClassPolicyAndIsRefused() throws Exception {
+		TestContext context = contextIn(ClassPolicyMethodAnnotation.class, "hugeTest"); //$NON-NLS-1$
+
+		IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class,
+				() -> TimeoutUtils.findTimeout(context));
+		assertThat(refusal).hasMessageContaining("@StrictTimeout").hasMessageContaining("too long"); //$NON-NLS-1$ //$NON-NLS-2$
+	}
+
 	@Test
 	void policyGraceAppliesWhenAnAnnotationSetsTheTimeout() throws Exception {
 		assertThat(TimeoutUtils.findTerminationGracePeriod(contextFor("annotationAndPolicyWithGrace"))) //$NON-NLS-1$
@@ -610,6 +647,32 @@ class TimeoutUtilsTest {
 		@SuppressWarnings("PMD.UnusedPrivateMethod")
 		@StrictTimeout(value = 300, unit = TimeUnit.MILLISECONDS)
 		private static void test() {
+		}
+
+		/** Has a {@code @StrictTimeout} in days too large even for a duration. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@StrictTimeout(value = Long.MAX_VALUE, unit = TimeUnit.DAYS)
+		private static void hugeTest() {
+		}
+	}
+
+	/**
+	 * Has a {@code @StrictTimeout} on the class too large even for a duration, and
+	 * policies on its methods.
+	 */
+	@StrictTimeout(value = Long.MAX_VALUE, unit = TimeUnit.DAYS)
+	private static final class HugeClassAnnotationMethodPolicy {
+
+		/** Runs under a policy with a 20 ms timeout. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@Policy("src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyStrictTimeoutsOnly.yaml")
+		private static void test() {
+		}
+
+		/** Runs under a policy that sets no timeout. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@Policy("src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyWithoutTestBehavior.yaml")
+		private static void policyWithoutTimeout() {
 		}
 	}
 
