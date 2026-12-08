@@ -6,7 +6,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledForJreRange;
 import org.junit.jupiter.api.condition.JRE;
 import org.junit.jupiter.api.io.TempDir;
@@ -119,17 +118,22 @@ class PrecompileStaticDenialTest {
 	}
 
 	/**
-	 * The generated ArchUnit class-loading test passes an exercise of plain code,
-	 * so its refusal above is tied to the student loader. WALA has no such control
-	 * here: run on this test class path, its call graph reports a class-loading
-	 * call inside a library even for plain code.
+	 * The generated class-loading test of each engine passes an exercise of plain
+	 * code, so its refusal above is tied to the student loader. For WALA this also
+	 * checks that a class-loading call inside a library on the class path, such as
+	 * the one in javax.activation, is not blamed on the student.
 	 *
-	 * @param tempDir the temporary directory
+	 * @param analysis the engine, {@code ARCHUNIT} or {@code WALA}
+	 * @param testCase the generated test class
+	 * @param tempDir  the temporary directory
 	 * @throws Exception if a run fails to start
 	 */
-	@Test
-	void generatedArchunitClassLoadingTestPassesPlainCode(@TempDir Path tempDir) throws Exception {
-		String plain = runExercise("ARCHUNIT", "architecture.java.archunit.JavaArchunitTestCase", tempDir,
+	@ParameterizedTest
+	@CsvSource({ "ARCHUNIT,architecture.java.archunit.JavaArchunitTestCase",
+			"WALA,architecture.java.wala.JavaWalaTestCase" })
+	void generatedClassLoadingTestPassesPlainCode(String analysis, String testCase, @TempDir Path tempDir)
+			throws Exception {
+		String plain = runExercise(analysis, testCase, tempDir,
 				Map.of(PrecompileTypeAnnotationImportTest.EXERCISE_PACKAGE + ".Main", MAIN_SOURCE), false,
 				CLASS_LOADING_METHOD);
 

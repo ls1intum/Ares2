@@ -634,11 +634,15 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 	}
 
 	/**
-	 * Builds a call graph with the class copied beside the generated WALA test.
+	 * Builds a call graph with the class copied beside the generated WALA test. The
+	 * graph covers the whole class path, libraries included, so its entry points
+	 * are narrowed to the supervised package; otherwise a library's own call would
+	 * be reported as the student's.
 	 */
 	private String callGraphAsCode() {
 		String classPathExpr = "System.getProperty(\"java.class.path\")";
-		return "new CustomCallgraphBuilder(" + classPathExpr + ")" + ".buildCallGraph(" + classPathExpr + ")";
+		return "new CustomCallgraphBuilder(" + classPathExpr + ")" + ".buildCallGraph(" + classPathExpr + ", \""
+				+ getSupervisedPackage() + "\")";
 	}
 
 	/**
