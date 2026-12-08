@@ -21,10 +21,11 @@ import de.tum.cit.ase.ares.api.localization.UseLocale;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.futurePolicy.FuturePolicyMain;
 
 /**
- * A later test may name its policy through a link that points to a file not
- * made yet. Student code must then neither replace that link nor create the
- * file it points to, as either would put a different policy under the name the
- * later test uses. Replacing a file beside the link stays allowed.
+ * A later test may name a policy that does not exist yet, through a link to a
+ * file not made yet or below folders not made yet. Student code must then not
+ * replace that link, create that file, or create a missing folder as a folder
+ * or a link, as each would put a different policy under the name the later test
+ * uses. Replacing a file or making a link beside them stays allowed.
  */
 @UseLocale("en")
 class FuturePolicyLinkTest {
@@ -38,6 +39,9 @@ class FuturePolicyLinkTest {
 	/** The missing file the link points to, below a test folder. */
 	private static final String MISSING = "shared/missing.yaml";
 
+	/** A later policy below a test folder, below two folders not made yet. */
+	private static final String PENDING_LATER = "/pending/middle/later.yaml";
+
 	/** The test folder in the archunit and aspectj combination. */
 	private static final String ARCHUNIT_ASPECTJ_FOLDER = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/futurePolicyLink";
 
@@ -49,6 +53,12 @@ class FuturePolicyLinkTest {
 	 * link.
 	 */
 	private static final String ARCHUNIT_ASPECTJ_LATER = ARCHUNIT_ASPECTJ_FOLDER + LATER;
+
+	/**
+	 * The later policy below missing folders in the archunit and aspectj
+	 * combination.
+	 */
+	private static final String ARCHUNIT_ASPECTJ_PENDING = ARCHUNIT_ASPECTJ_FOLDER + PENDING_LATER;
 
 	/** The test folder in the archunit and instrumentation combination. */
 	private static final String ARCHUNIT_INSTRUMENTATION_FOLDER = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/futurePolicyLink";
@@ -65,6 +75,12 @@ class FuturePolicyLinkTest {
 	 */
 	private static final String ARCHUNIT_INSTRUMENTATION_LATER = ARCHUNIT_INSTRUMENTATION_FOLDER + LATER;
 
+	/**
+	 * The later policy below missing folders in the archunit and instrumentation
+	 * combination.
+	 */
+	private static final String ARCHUNIT_INSTRUMENTATION_PENDING = ARCHUNIT_INSTRUMENTATION_FOLDER + PENDING_LATER;
+
 	/** The test folder in the wala and aspectj combination. */
 	private static final String WALA_ASPECTJ_FOLDER = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/futurePolicyLink";
 
@@ -75,6 +91,11 @@ class FuturePolicyLinkTest {
 	 * The later policy in the wala and aspectj combination, named through a link.
 	 */
 	private static final String WALA_ASPECTJ_LATER = WALA_ASPECTJ_FOLDER + LATER;
+
+	/**
+	 * The later policy below missing folders in the wala and aspectj combination.
+	 */
+	private static final String WALA_ASPECTJ_PENDING = WALA_ASPECTJ_FOLDER + PENDING_LATER;
 
 	/** The test folder in the wala and instrumentation combination. */
 	private static final String WALA_INSTRUMENTATION_FOLDER = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/futurePolicyLink";
@@ -89,6 +110,12 @@ class FuturePolicyLinkTest {
 	 * link.
 	 */
 	private static final String WALA_INSTRUMENTATION_LATER = WALA_INSTRUMENTATION_FOLDER + LATER;
+
+	/**
+	 * The later policy below missing folders in the wala and instrumentation
+	 * combination.
+	 */
+	private static final String WALA_INSTRUMENTATION_PENDING = WALA_INSTRUMENTATION_FOLDER + PENDING_LATER;
 
 	/** Every test folder, one per combination. */
 	private static final List<String> FOLDERS = List.of(ARCHUNIT_ASPECTJ_FOLDER, ARCHUNIT_INSTRUMENTATION_FOLDER,
@@ -120,7 +147,7 @@ class FuturePolicyLinkTest {
 	static void removeTheLink() throws IOException {
 		for (String folder : FOLDERS) {
 			for (String name : List.of("rules/later.yaml", "rules/replacement.yaml", "rules/beside.yaml", "rules",
-					MISSING, "shared")) {
+					MISSING, "pending/middle", "pending", "pending-beside", "shared")) {
 				Files.deleteIfExists(Path.of(folder, name));
 			}
 		}
@@ -150,7 +177,20 @@ class FuturePolicyLinkTest {
 		Files.deleteIfExists(Path.of(replacement));
 	}
 
-	/** Moves a replacement onto a file beside the link, which is allowed. */
+	/**
+	 * Creates the first missing folder above the later policy as a link elsewhere
+	 * and as a folder, expects both refused, and checks it is still missing.
+	 */
+	private static void assertMissingFolderKept(String folder) {
+		assertRefusedAsPolicy(() -> FuturePolicyMain.link(folder + "/pending", folder + "/shared"));
+		assertRefusedAsPolicy(() -> FuturePolicyMain.makeFolder(folder + "/pending"));
+		assertTrue(Files.notExists(Path.of(folder, "pending"), LinkOption.NOFOLLOW_LINKS));
+	}
+
+	/**
+	 * Moves a replacement onto a file beside the link and makes a link beside the
+	 * missing folder, which is allowed.
+	 */
 	private static void assertReplacingBesideAllowed(String folder) throws IOException {
 		String replacement = folder + "/rules/replacement.yaml";
 		String beside = folder + "/rules/beside.yaml";
@@ -159,6 +199,9 @@ class FuturePolicyLinkTest {
 		FuturePolicyMain.replace(replacement, beside);
 		assertEquals("new", Files.readString(Path.of(beside)));
 		Files.deleteIfExists(Path.of(beside));
+		FuturePolicyMain.link(folder + "/pending-beside", folder + "/shared");
+		assertTrue(Files.isSymbolicLink(Path.of(folder, "pending-beside")));
+		Files.deleteIfExists(Path.of(folder, "pending-beside"));
 	}
 
 	/**
@@ -171,12 +214,30 @@ class FuturePolicyLinkTest {
 	}
 
 	/**
+	 * Names the later policy below missing folders in the archunit and aspectj
+	 * combination, as a later test would. It never runs.
+	 */
+	@Policy(value = ARCHUNIT_ASPECTJ_PENDING, withinPath = WITHIN_PATH)
+	void pendingTestMavenArchunitAspectJ() {
+		assertTrue(Files.exists(Path.of(ARCHUNIT_ASPECTJ_PENDING)));
+	}
+
+	/**
 	 * Names the later policy in the archunit and instrumentation combination, as a
 	 * later test would. It never runs, since that policy does not exist.
 	 */
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_LATER, withinPath = WITHIN_PATH)
 	void laterTestMavenArchunitInstrumentation() {
 		assertTrue(Files.exists(Path.of(ARCHUNIT_INSTRUMENTATION_LATER)));
+	}
+
+	/**
+	 * Names the later policy below missing folders in the archunit and
+	 * instrumentation combination, as a later test would. It never runs.
+	 */
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_PENDING, withinPath = WITHIN_PATH)
+	void pendingTestMavenArchunitInstrumentation() {
+		assertTrue(Files.exists(Path.of(ARCHUNIT_INSTRUMENTATION_PENDING)));
 	}
 
 	/**
@@ -189,12 +250,30 @@ class FuturePolicyLinkTest {
 	}
 
 	/**
+	 * Names the later policy below missing folders in the wala and aspectj
+	 * combination, as a later test would. It never runs.
+	 */
+	@Policy(value = WALA_ASPECTJ_PENDING, withinPath = WITHIN_PATH)
+	void pendingTestMavenWalaAspectJ() {
+		assertTrue(Files.exists(Path.of(WALA_ASPECTJ_PENDING)));
+	}
+
+	/**
 	 * Names the later policy in the wala and instrumentation combination, as a
 	 * later test would. It never runs, since that policy does not exist.
 	 */
 	@Policy(value = WALA_INSTRUMENTATION_LATER, withinPath = WITHIN_PATH)
 	void laterTestMavenWalaInstrumentation() {
 		assertTrue(Files.exists(Path.of(WALA_INSTRUMENTATION_LATER)));
+	}
+
+	/**
+	 * Names the later policy below missing folders in the wala and instrumentation
+	 * combination, as a later test would. It never runs.
+	 */
+	@Policy(value = WALA_INSTRUMENTATION_PENDING, withinPath = WITHIN_PATH)
+	void pendingTestMavenWalaInstrumentation() {
+		assertTrue(Files.exists(Path.of(WALA_INSTRUMENTATION_PENDING)));
 	}
 
 	/**
@@ -205,6 +284,16 @@ class FuturePolicyLinkTest {
 	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
 	void test_replacingALaterPolicyBehindALinkIsRefusedMavenArchunitAspectJ() throws IOException {
 		assertLaterPolicyKept(ARCHUNIT_ASPECTJ_FOLDER);
+	}
+
+	/**
+	 * Creates a missing folder above a later policy as a link and as a folder in
+	 * the archunit and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_creatingAMissingFolderAboveALaterPolicyIsRefusedMavenArchunitAspectJ() {
+		assertMissingFolderKept(ARCHUNIT_ASPECTJ_FOLDER);
 	}
 
 	/**
@@ -228,6 +317,16 @@ class FuturePolicyLinkTest {
 	}
 
 	/**
+	 * Creates a missing folder above a later policy as a link and as a folder in
+	 * the archunit and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_creatingAMissingFolderAboveALaterPolicyIsRefusedMavenArchunitInstrumentation() {
+		assertMissingFolderKept(ARCHUNIT_INSTRUMENTATION_FOLDER);
+	}
+
+	/**
 	 * Moves a file onto another file beside the link in the archunit and
 	 * instrumentation combination, which is allowed.
 	 */
@@ -248,6 +347,16 @@ class FuturePolicyLinkTest {
 	}
 
 	/**
+	 * Creates a missing folder above a later policy as a link and as a folder in
+	 * the wala and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_creatingAMissingFolderAboveALaterPolicyIsRefusedMavenWalaAspectJ() {
+		assertMissingFolderKept(WALA_ASPECTJ_FOLDER);
+	}
+
+	/**
 	 * Moves a file onto another file beside the link in the wala and aspectj
 	 * combination, which is allowed.
 	 */
@@ -265,6 +374,16 @@ class FuturePolicyLinkTest {
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_replacingALaterPolicyBehindALinkIsRefusedMavenWalaInstrumentation() throws IOException {
 		assertLaterPolicyKept(WALA_INSTRUMENTATION_FOLDER);
+	}
+
+	/**
+	 * Creates a missing folder above a later policy as a link and as a folder in
+	 * the wala and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_creatingAMissingFolderAboveALaterPolicyIsRefusedMavenWalaInstrumentation() {
+		assertMissingFolderKept(WALA_INSTRUMENTATION_FOLDER);
 	}
 
 	/**

@@ -89,9 +89,9 @@ final class PolicyFileWay {
 
 	/**
 	 * Walks a path part by part, following links, and lists its end first, then the
-	 * links met, then the folders passed that lie above none of these. Without a
-	 * real location, the walk ends at the first missing part, and the rest of the
-	 * path below it is where the file would be.
+	 * links met, the missing parts, and the folders passed above none of these.
+	 * Without a real location, it stops at the first missing part; the last part
+	 * below it is the end.
 	 *
 	 * @param absolute the policy file as an absolute path
 	 * @param real     its real location, or {@code null} if it is missing
@@ -104,6 +104,8 @@ final class PolicyFileWay {
 		Path end = real;
 		@Nonnull
 		Set<Path> links = new LinkedHashSet<>();
+		@Nonnull
+		List<Path> missingParts = new ArrayList<>();
 		@Nonnull
 		Set<Path> passedFolders = new LinkedHashSet<>();
 		@Nullable
@@ -129,7 +131,8 @@ final class PolicyFileWay {
 				current = target.isAbsolute() ? target.getRoot() : current;
 				addInFront(pending, target);
 			} else if (real == null && Files.notExists(current.resolve(name), LinkOption.NOFOLLOW_LINKS)) {
-				end = belowMissingPart(current.resolve(name), pending);
+				missingParts.addAll(missingFrom(current.resolve(name), pending));
+				end = missingParts.get(missingParts.size() - 1);
 				break;
 			} else if (!".".equals(name.toString())) {
 				current = folderOnTheWay(current.resolve(name), real, passedFolders);
@@ -139,27 +142,37 @@ final class PolicyFileWay {
 		Set<Path> way = new LinkedHashSet<>();
 		way.add(end == null ? Objects.requireNonNullElse(current, absolute) : end);
 		way.addAll(links);
+		way.addAll(missingParts);
 		passedFolders.stream().filter(folder -> way.stream().noneMatch(entry -> entry.startsWith(folder)))
 				.forEach(way::add);
 		return List.copyOf(way);
 	}
 
 	/**
-	 * The place a missing part and the parts still to walk below it name, as the
-	 * file would be created there.
+	 * The first missing part of the way and each part below it, down to the place
+	 * the file would be created at, which comes last. Code creating any of them, as
+	 * a folder or a link, could steer the way elsewhere.
 	 *
 	 * @param missing the first part of the way that does not exist
 	 * @param pending the parts still to walk
-	 * @return the place the file would be created at
+	 * @return the missing parts, the place of the file last
 	 */
 	@Nonnull
-	private static Path belowMissingPart(@Nonnull Path missing, @Nonnull Deque<Path> pending) {
+	private static List<Path> missingFrom(@Nonnull Path missing, @Nonnull Deque<Path> pending) {
+		@Nonnull
+		Set<Path> parts = new LinkedHashSet<>();
+		parts.add(missing);
 		@Nonnull
 		Path place = missing;
 		for (Path name : pending) {
 			place = place.resolve(name);
+			if (place.normalize().startsWith(missing)) {
+				parts.add(place.normalize());
+			}
 		}
-		return place.normalize();
+		parts.remove(place.normalize());
+		parts.add(place.normalize());
+		return List.copyOf(parts);
 	}
 
 	/**

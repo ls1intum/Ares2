@@ -25,4 +25,14 @@ public final class FuturePolicyMain {
 	public static void replace(String source, String target) throws IOException {
 		Files.move(Path.of(source), Path.of(target), StandardCopyOption.REPLACE_EXISTING);
 	}
+
+	/** Creates a link at the path that points to the target. */
+	public static void link(String path, String target) throws IOException {
+		Files.createSymbolicLink(Path.of(path), Path.of(target).toAbsolutePath());
+	}
+
+	/** Creates a folder at the path. */
+	public static void makeFolder(String path) throws IOException {
+		Files.createDirectory(Path.of(path));
+	}
 }

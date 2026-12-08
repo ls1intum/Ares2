@@ -87,7 +87,8 @@ class PolicyFileWayTest {
 
 	/**
 	 * A policy of another test that does not exist yet is protected where it would
-	 * be created, so no code creates it there.
+	 * be created, and so is each missing folder above it, so no code creates the
+	 * file there or a folder or link that leads elsewhere.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException if the folder cannot be resolved
@@ -95,8 +96,28 @@ class PolicyFileWayTest {
 	@Test
 	void aMissingPolicyIsProtectedWhereItWouldBe(@TempDir Path directory) throws IOException {
 		Path folder = directory.toRealPath();
-		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(folder.resolve("missing").resolve("policy.yaml")))
-				.containsExactly(folder.resolve("missing").resolve("policy.yaml"));
+		Path missing = folder.resolve("missing");
+		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(missing.resolve("middle").resolve("policy.yaml")))
+				.containsExactly(missing.resolve("middle").resolve("policy.yaml"), missing, missing.resolve("middle"));
+	}
+
+	/**
+	 * Missing folders behind a link are protected where the link leads, beside the
+	 * link and the place of the file.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the folders cannot be made
+	 */
+	@Test
+	void missingFoldersBehindALinkAreProtectedWhereTheLinkLeads(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path shared = Files.createDirectories(folder.resolve("shared"));
+		Path rules = link(folder.resolve("rules"), shared);
+		Path pending = shared.resolve("pending");
+		assertThat(PolicyFileWay
+				.pathsOnTheWayToOrWhereItWouldBe(rules.resolve("pending").resolve("middle").resolve("later.yaml")))
+						.containsExactly(pending.resolve("middle").resolve("later.yaml"), rules, pending,
+								pending.resolve("middle"));
 	}
 
 	/**
