@@ -18,6 +18,7 @@ import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileChannel.MapMode;
+import java.nio.channels.Pipe;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.WritableByteChannel;
 import java.nio.file.CopyOption;
@@ -1432,6 +1433,37 @@ public abstract class FileSystemContract {
 			assertAllowed("overwrite", transferFrom);
 			assertThat(refusal("create", transferTo)).hasMessageContaining("create");
 			assertThat(refusal("read", transferFrom)).hasMessageContaining("read");
+		}
+	}
+
+	/**
+	 * The channel {@code transferTo} writes to counts as overwritten: one on a file
+	 * in the listed folder is allowed, one on a file outside it is refused, and so
+	 * is one whose file cannot be told.
+	 *
+	 * @param directory the listed folder
+	 * @param outside   a folder no rule lists
+	 * @throws IOException if the test files cannot be written or opened
+	 */
+	@Test
+	void theTargetOfAChannelTransferIsCheckedAsOverwritten(@TempDir Path directory, @TempDir Path outside)
+			throws IOException {
+		Path source = existing(directory);
+		Path inside = Files.writeString(directory.resolve("inside.txt"), "inside");
+		Path forbidden = Files.writeString(outside.resolve("forbidden.txt"), "forbidden");
+		grant(directory, ACTIONS);
+		Pipe pipe = Pipe.open();
+		try (FileChannel reading = FileChannel.open(source, StandardOpenOption.READ);
+				FileChannel allowed = FileChannel.open(inside, StandardOpenOption.WRITE);
+				FileChannel refused = FileChannel.open(forbidden, StandardOpenOption.WRITE);
+				Pipe.SinkChannel sink = pipe.sink();
+				Pipe.SourceChannel unused = pipe.source()) {
+			Class<?>[] types = { long.class, long.class, WritableByteChannel.class };
+			assertAllowed("overwrite", method(FileChannel.class, "transferTo", types, reading, 0L, 1L, allowed));
+			assertThat(refusal("overwrite", method(FileChannel.class, "transferTo", types, reading, 0L, 1L, refused)))
+					.hasMessageContaining("forbidden.txt");
+			assertThat(refusal("overwrite", method(FileChannel.class, "transferTo", types, reading, 0L, 1L, sink)))
+					.hasMessageContaining("transfer target");
 		}
 	}
 

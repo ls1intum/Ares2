@@ -99,6 +99,27 @@ class PolicyFileProtectionTest {
 		}
 	}
 
+	/**
+	 * Opens a file outside the allowed folder to write, as test code, hands the
+	 * channel to a student transfer into it, expects a file refusal, and checks the
+	 * file is unchanged.
+	 */
+	private static void assertPushOutsideRefused(String folder) throws IOException {
+		Path outside = Files.createTempFile("ares-transfer-target", ".txt");
+		try {
+			Files.writeString(outside, "outside");
+			try (FileChannel channel = FileChannel.open(outside, StandardOpenOption.WRITE)) {
+				SecurityException refusal = assertThrows(SecurityException.class,
+						() -> PolicyFileMain.transferSiblingTo(folder, channel));
+				assertTrue(refusal.getMessage() != null && refusal.getMessage().contains("tried to illegally"),
+						"Unexpected refusal: " + refusal.getMessage());
+			}
+			assertEquals("outside", Files.readString(outside));
+		} finally {
+			Files.deleteIfExists(outside);
+		}
+	}
+
 	/** A student call given a channel the test opened. */
 	@FunctionalInterface
 	private interface ChannelCall {
@@ -1605,5 +1626,25 @@ class PolicyFileProtectionTest {
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_storingPropertiesIntoThePolicyIsRefusedMavenWalaInstrumentation() throws IOException {
 		assertStoreIntoPolicyRefused(WALA_INSTRUMENTATION_POLICY);
+	}
+
+	/**
+	 * Pushes a sibling into a channel on a file outside the allowed folder in the
+	 * archunit and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_pushingOutsideTheAllowedFolderIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertPushOutsideRefused(ARCHUNIT_ASPECTJ_FOLDER);
+	}
+
+	/**
+	 * Pushes a sibling into a channel on a file outside the allowed folder in the
+	 * wala and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_pushingOutsideTheAllowedFolderIsRefusedMavenWalaAspectJ() throws IOException {
+		assertPushOutsideRefused(WALA_ASPECTJ_FOLDER);
 	}
 }

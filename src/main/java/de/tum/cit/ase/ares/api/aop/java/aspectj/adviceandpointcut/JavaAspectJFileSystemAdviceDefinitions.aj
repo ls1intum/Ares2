@@ -1090,9 +1090,11 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	/**
 	 * Checks {@code Files.copy}, {@code FileChannel.transferTo} and
 	 * {@code transferFrom} side by side: the copy reads its source and writes its
-	 * target, a transfer reads or writes its receiver. A channel argument is left
-	 * to the check made when it was opened. Each method fires once per action, and
-	 * {@code true} means the call is handled.
+	 * target, a transfer reads or writes its receiver, and the channel
+	 * {@code transferTo} writes to counts as overwritten through its file. The
+	 * source of {@code transferFrom} is left to the check made when it was opened.
+	 * Each method fires once per action, and {@code true} means the call is
+	 * handled.
 	 *
 	 * @return {@code true} if the call was one of these methods and is handled
 	 */
@@ -1121,12 +1123,18 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		if ("java.nio.channels.FileChannel".equals(declaringTypeName) && "transferTo".equals(methodName)) {
 			if ("read".equals(action)) {
-				// receiver (the channel being read FROM); the target argument (index 2) is
-				// itself a channel and is not checked here — see class-level Javadoc above.
 				checkSinglePathRole("read", "pathsAllowedToBeRead",
 						instance == null ? new Object[0] : new Object[] { instance }, false, systemMethodToCheck,
 						studentCalledMethod, fullMethodSignature, thisJoinPoint);
-			} else if (!"overwrite".equals(action)) {
+			} else if ("overwrite".equals(action)) {
+				@Nullable
+				Path targetPath = transferTargetPath(isolateParameter(parameters, 2));
+				if (targetPath == null) {
+					throw new SecurityException(localize("security.advice.file.system.unknown.action", "transfer target"));
+				}
+				checkSinglePathRole("overwrite", "pathsAllowedToBeOverwritten", new Object[] { targetPath }, false,
+						systemMethodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
+			} else {
 				throw new SecurityException(localize("security.advice.file.system.unknown.action", action));
 			}
 			return true;
@@ -1207,6 +1215,43 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * The file a channel that {@code transferTo} writes to was opened on, or
+	 * {@code null} when it is no file channel of the JDK or its file cannot be
+	 * told, in which case the transfer is refused.
+	 */
+	@Nullable
+	private static Path transferTargetPath(@Nonnull Object[] target) {
+		if (target.length == 0 || !(target[0] instanceof FileChannel fileChannel)
+				|| fileChannel.getClass().getClassLoader() != null) {
+			return null;
+		}
+		return fileChannelPath(fileChannel);
+	}
+
+	/**
+	 * The path a JDK file channel was opened on, read from its {@code path} field,
+	 * exactly as stored, or {@code null} when the channel has none or it cannot be
+	 * read.
+	 */
+	@Nullable
+	private static Path fileChannelPath(@Nonnull FileChannel fileChannel) {
+		Class<?> currentType = fileChannel.getClass();
+		while (currentType != null) {
+			try {
+				java.lang.reflect.Field pathField = currentType.getDeclaredField("path");
+				pathField.setAccessible(true);
+				Object path = pathField.get(fileChannel);
+				return path instanceof String ? Path.of((String) path) : null;
+			} catch (NoSuchFieldException missing) {
+				currentType = currentType.getSuperclass();
+			} catch (IllegalAccessException | InaccessibleObjectException inaccessible) {
+				return null;
+			}
+		}
+		return null;
 	}
 
 	/**
