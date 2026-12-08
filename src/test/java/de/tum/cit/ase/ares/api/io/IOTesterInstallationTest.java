@@ -106,6 +106,49 @@ class IOTesterInstallationTest {
 		IOTester.uninstallCurrent();
 
 		assertSame(permanentOut, System.out);
+		assertSame(consoleOut, PermanentConsoleStreams.consoleOut());
+	}
+
+	/**
+	 * A stream other software set in place of the permanent one, such as a new
+	 * launcher's output capture, becomes the console the permanent stream writes to
+	 * between tests.
+	 */
+	@Test
+	void installingMakesAStreamSetInBetweenTheConsole() {
+		ByteArrayOutputStream console = new ByteArrayOutputStream();
+		PrintStream replacement = new PrintStream(console, true, StandardCharsets.UTF_8);
+		PrintStream permanentOut = System.out;
+		System.setOut(replacement);
+
+		PermanentConsoleStreams.install();
+		permanentOut.print("between\n");
+
+		assertSame(permanentOut, System.out);
+		assertSame(replacement, PermanentConsoleStreams.consoleOut());
+		assertEquals("between\n", console.toString(StandardCharsets.UTF_8));
+	}
+
+	/**
+	 * A stream set in between that itself writes into the permanent stream stays in
+	 * place, also after a test, and output through it reaches the console once.
+	 */
+	@Test
+	void aStreamWritingIntoThePermanentOneStaysInPlace() {
+		ByteArrayOutputStream console = new ByteArrayOutputStream();
+		PermanentConsoleStreams.replaceConsole(new PrintStream(console, true, StandardCharsets.UTF_8), consoleErr);
+		PrintStream wrapper = new PrintStream(System.out, true, StandardCharsets.UTF_8);
+		System.setOut(wrapper);
+
+		IOTester tester = IOTester.installNew(false, 1_000);
+		System.out.print("inside\n");
+		IOTester.uninstallCurrent();
+		PermanentConsoleStreams.install();
+		System.out.print("outside\n");
+
+		assertSame(wrapper, System.out);
+		assertEquals("inside", tester.out().getOutputAsString());
+		assertEquals("outside\n", console.toString(StandardCharsets.UTF_8));
 	}
 
 	/** A second checker cannot be installed while one is installed. */

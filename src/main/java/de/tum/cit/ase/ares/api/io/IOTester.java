@@ -44,6 +44,18 @@ public final class IOTester {
 
 	private final InputStream oldIn;
 
+	/**
+	 * The standard output when this tester was put in place: the permanent stream,
+	 * or a stream other software put around it.
+	 */
+	private PrintStream oldOut;
+
+	/**
+	 * The error output when this tester was put in place: the permanent stream, or
+	 * a stream other software put around it.
+	 */
+	private PrintStream oldErr;
+
 	private final TestInStream in;
 	private final TestOutStream out;
 	private final TestOutStream err;
@@ -97,6 +109,8 @@ public final class IOTester {
 				throw new IllegalStateException(localized("io_tester.already_installed")); //$NON-NLS-1$
 			}
 			PermanentConsoleStreams.install();
+			oldOut = System.out;
+			oldErr = System.err;
 			System.setIn(in);
 			PermanentConsoleStreams.switchTo(new PrintStream(out, true, StandardCharsets.UTF_8),
 					new PrintStream(err, true, StandardCharsets.UTF_8));
@@ -107,8 +121,9 @@ public final class IOTester {
 
 	/**
 	 * Takes this tester away: puts the previous {@code System.in} back, makes the
-	 * permanent output streams write to the console again, and sets them back as
-	 * {@code System.out} and {@code System.err} if the test replaced them.
+	 * permanent output streams write to the console again, and puts back the
+	 * {@code System.out} and {@code System.err} from before, if the test replaced
+	 * them.
 	 *
 	 * @throws IllegalStateException if this is not the current tester in place
 	 */
@@ -119,7 +134,8 @@ public final class IOTester {
 			}
 			System.setIn(oldIn);
 			PermanentConsoleStreams.switchToConsole();
-			PermanentConsoleStreams.install();
+			System.setOut(oldOut);
+			System.setErr(oldErr);
 
 			isInstalled = false;
 		}

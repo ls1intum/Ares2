@@ -19,10 +19,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
-import org.junit.platform.launcher.LauncherDiscoveryRequest;
-import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
-import org.junit.platform.launcher.core.LauncherFactory;
-import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
 import org.junit.platform.testkit.engine.EngineTestKit;
 import org.junit.platform.testkit.engine.Events;
 
@@ -215,19 +211,13 @@ public class StoredConsoleReferenceTest {
 
 	/**
 	 * Two runs of a launcher that captures the output for its report, which puts
-	 * its own stream around {@code System.out}, still pass and reach the console.
+	 * its own stream around the permanent {@code System.out}, still pass, reach the
+	 * console and have the output in their reports.
 	 */
 	@Test
 	void launchersCapturingTheOutputDoNotDisturbTheCapture() {
 		for (int run = 1; run <= 2; run++) {
-			LauncherDiscoveryRequest request = LauncherDiscoveryRequestBuilder.request()
-					.selectors(selectClass(CaptureFixture.class))
-					.configurationParameter("junit.platform.output.capture.stdout", "true")
-					.configurationParameter("junit.platform.output.capture.stderr", "true").build();
-			SummaryGeneratingListener summary = new SummaryGeneratingListener();
-			LauncherFactory.create().execute(request, summary);
-			assertEquals(2, summary.getSummary().getTestsSucceededCount(),
-					() -> String.valueOf(summary.getSummary().getFailures()));
+			assertThat(LauncherCaptureVerifier.run()).contains("launcher marker");
 		}
 		assertEquals(2, console().split("launcher marker", -1).length - 1);
 	}

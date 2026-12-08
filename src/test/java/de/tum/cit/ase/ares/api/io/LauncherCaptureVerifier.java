@@ -17,9 +17,8 @@ import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
  * Runs in a fresh Java process, started by {@link PermanentConsoleProcessTest}.
  * It runs Ares tests twice through a launcher that captures the output for its
  * report, so Ares sets up its permanent streams inside the first run. Both runs
- * must pass. Only the first run's report holds the output of a test without an
- * I/O manager, which is the documented limit. Exits with an error if a check
- * fails.
+ * must pass, and each run's report must hold the output of a test without an
+ * I/O manager. Exits with an error if a check fails.
  */
 public final class LauncherCaptureVerifier {
 
@@ -38,8 +37,8 @@ public final class LauncherCaptureVerifier {
 		if (!first.contains("launcher marker")) {
 			throw new AssertionError("The first run's report misses the output: " + first);
 		}
-		if (second.contains("launcher marker")) {
-			throw new AssertionError("The second run's report unexpectedly has the output: " + second);
+		if (!second.contains("launcher marker")) {
+			throw new AssertionError("The second run's report misses the output: " + second);
 		}
 		System.out.println("after both launcher runs");
 	}
@@ -49,7 +48,7 @@ public final class LauncherCaptureVerifier {
 	 *
 	 * @return the captured standard output of each test, trimmed
 	 */
-	private static List<String> run() {
+	static List<String> run() {
 		LauncherDiscoveryRequest request = LauncherDiscoveryRequestBuilder.request()
 				.selectors(selectClass(StoredConsoleReferenceTest.CaptureFixture.class))
 				.configurationParameter("junit.platform.output.capture.stdout", "true")

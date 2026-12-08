@@ -24,6 +24,12 @@ final class SwitchablePrintStream extends PrintStream {
 	private volatile PrintStream target;
 
 	/**
+	 * Set on a thread while it checks whether another stream writes into this one;
+	 * a flush of this stream on that thread marks it.
+	 */
+	private final ThreadLocal<boolean[]> flushSeen = new ThreadLocal<>();
+
+	/**
 	 * Creates the stream with the console as its target.
 	 *
 	 * @param console the stream written to when no test captures the output
@@ -45,8 +51,9 @@ final class SwitchablePrintStream extends PrintStream {
 	}
 
 	/**
-	 * Replaces the console. Only tests use this, to read what reaches the console;
-	 * if the old console is the target, the new one becomes the target.
+	 * Replaces the console, when other software set a new {@code System.out} or
+	 * when a test reads what reaches the console. If the old console is the target,
+	 * the new one becomes the target.
 	 *
 	 * @param newConsole the new console
 	 */
@@ -80,6 +87,25 @@ final class SwitchablePrintStream extends PrintStream {
 		target = console;
 	}
 
+	/**
+	 * Tells whether the given stream writes into this one, by flushing it and
+	 * watching for a flush of this stream on the same thread. Such a stream must
+	 * never become the console, as the two would then write into each other.
+	 *
+	 * @param other the stream to check
+	 * @return true if flushing the other stream flushed this one
+	 */
+	boolean isWrittenToBy(PrintStream other) {
+		boolean[] seen = new boolean[1];
+		flushSeen.set(seen);
+		try {
+			other.flush();
+		} finally {
+			flushSeen.remove();
+		}
+		return seen[0];
+	}
+
 	/** {@inheritDoc} */
 	@Override
 	public void write(int b) {
@@ -104,9 +130,16 @@ final class SwitchablePrintStream extends PrintStream {
 		target.writeBytes(buf);
 	}
 
-	/** {@inheritDoc} */
+	/**
+	 * Flushes the target, and marks the flush for {@link #isWrittenToBy} if this
+	 * thread is checking another stream.
+	 */
 	@Override
 	public void flush() {
+		boolean[] seen = flushSeen.get();
+		if (seen != null) {
+			seen[0] = true;
+		}
 		target.flush();
 	}
 
