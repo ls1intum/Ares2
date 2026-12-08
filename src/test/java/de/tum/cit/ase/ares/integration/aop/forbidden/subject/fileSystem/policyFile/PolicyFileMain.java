@@ -2,10 +2,15 @@ package de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.policyF
 
 import java.io.File;
 import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 
 /**
  * Student code that tries to change the policy file it runs under, or the
@@ -105,5 +110,49 @@ public final class PolicyFileMain {
 	 */
 	public static void createFolderAgain(String folder) throws IOException {
 		Files.createDirectories(Path.of(folder));
+	}
+
+	/** Empties the policy file through a channel opened for writing. */
+	public static void truncatePolicyThroughChannel(String folder) throws IOException {
+		try (FileChannel channel = FileChannel.open(Path.of(folder, POLICY), StandardOpenOption.WRITE,
+				StandardOpenOption.TRUNCATE_EXISTING)) {
+			channel.force(true);
+		}
+	}
+
+	/**
+	 * Opens the policy file for reading and writing, maps it for writing and
+	 * changes its first character.
+	 */
+	public static void mapPolicyForWriting(String folder) throws IOException {
+		try (FileChannel channel = FileChannel.open(Path.of(folder, POLICY), StandardOpenOption.READ,
+				StandardOpenOption.WRITE)) {
+			channel.map(FileChannel.MapMode.READ_WRITE, 0, channel.size()).put(0, (byte) '#');
+		}
+	}
+
+	/** Writes over the start of the policy file through a byte channel. */
+	public static void writePolicyThroughByteChannel(String folder) throws IOException {
+		try (SeekableByteChannel channel = Files.newByteChannel(Path.of(folder, POLICY), StandardOpenOption.WRITE)) {
+			channel.write(ByteBuffer.wrap("#".getBytes(StandardCharsets.UTF_8)));
+		}
+	}
+
+	/**
+	 * Reads the first byte of the policy file through a file opened for reading
+	 * only.
+	 */
+	public static int readPolicyThroughRandomAccessFile(String folder) throws IOException {
+		try (RandomAccessFile file = new RandomAccessFile(new File(folder, POLICY), "r")) {
+			return file.read();
+		}
+	}
+
+	/**
+	 * Overwrites the file at a path used exactly as given, which may lead through a
+	 * link and then to the folder above the link's target.
+	 */
+	public static void overwriteAtPath(String path) throws IOException {
+		Files.writeString(Path.of(path), "theFollowingClassesAreTestClasses: []");
 	}
 }

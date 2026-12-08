@@ -433,49 +433,53 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * Description: Converts the provided variable (Path, URI, URL, String, or File)
 	 * into an absolute normalized Path for security checks, validating existence.
 	 *
-	 * @param variableValue the variable to transform into a Path
+	 * @param variableValue                       the variable to transform into a
+	 *                                            Path
+	 * @param allowNonExistingPathsToBeConsidered unused, kept so the call sites
+	 *                                            match {@code variableToTarget};
+	 *                                            existence is decided in
+	 *                                            {@code checkIfPathIsForbidden}
 	 * @return the normalized absolute Path
 	 * @throws InvalidPathException if transformation fails
 	 * @since 2.0.0
 	 * @author Markus Paulsen
 	 */
-	// allowNonExistingPathsToBeConsidered is retained for call-site signature symmetry
-	// with variableToTarget; existence is now decided uniformly in checkIfPathIsForbidden.
 	@SuppressWarnings("unused")
 	@Nullable
 	private static Path variableToPath(@Nullable Object variableValue, boolean allowNonExistingPathsToBeConsidered) {
+		@Nullable
+		Path givenPath = variableToGivenPath(variableValue);
+		return givenPath == null ? null : givenPath.normalize().toAbsolutePath();
+	}
+
+	/**
+	 * Turns a path, URI, URL, string or file into the path it names, exactly as
+	 * given: possibly relative and with any {@code ..} still in it. A path or file
+	 * is only used when the JDK implements it, as other code could run anything
+	 * when called. A URI or URL that is no file, an invalid path and any other value
+	 * give {@code null}; an empty string is refused. A path that does not exist yet
+	 * is still returned, so that it is checked too.
+	 */
+	@Nullable
+	private static Path variableToGivenPath(@Nullable Object variableValue) {
 		try {
 			if (variableValue == null) {
 				return null;
 			} else if (variableValue instanceof Path) {
-				// Path is an interface; only call into trusted JDK path impls.
 				requireTrustedRuntimeType(variableValue);
-				return ((Path) variableValue).normalize().toAbsolutePath();
+				return (Path) variableValue;
 			} else if (variableValue instanceof URI uri) {
-				if (!"file".equalsIgnoreCase(uri.getScheme())) {
-					return null;
-				}
-				// Return the resolved path even when it does not exist yet: the allow-list
-				// decision (including the non-existing case) is made uniformly in
-				// checkIfPathIsForbidden. Returning null here would silently allow a
-				// non-existing (e.g. TOCTOU) target.
-				return Path.of(uri).normalize().toAbsolutePath();
+				return "file".equalsIgnoreCase(uri.getScheme()) ? Path.of(uri) : null;
 			} else if (variableValue instanceof URL url) {
-				if (!"file".equalsIgnoreCase(url.getProtocol())) {
-					return null;
-				}
-				return Path.of(url.toURI()).normalize().toAbsolutePath();
+				return "file".equalsIgnoreCase(url.getProtocol()) ? Path.of(url.toURI()) : null;
 			} else if (variableValue instanceof String) {
-				// Empty string is not a valid path
 				if (variableValue.equals("")) {
 					throw new SecurityException(localize("security.instrumentation.invalid.path", variableValue));
 				}
-				// "/" is the root directory and is a valid path - let it be processed normally
-				return Path.of((String) variableValue).normalize().toAbsolutePath();
+				return Path.of((String) variableValue);
 			} else if (variableValue instanceof File) {
-				// File is not final; a student subclass could run code in toURI().
 				requireTrustedRuntimeType(variableValue);
-				return Path.of(((File) variableValue).toURI()).normalize().toAbsolutePath();
+				return Path.of(((File) variableValue).toURI());
 			} else {
 				return null;
 			}
@@ -626,16 +630,22 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	/**
 	 * Refuses a change to the policy file of the running test, whatever the policy
 	 * allows. Ares reads that file again before every test, so code that changed it
-	 * would choose the rules of the tests after it. For overwrite and delete, a
-	 * folder above the file counts too, so the folder cannot be moved away. Reads
-	 * and executions change nothing and pass.
+	 * would choose the rules of the tests after it. The actions are those the call
+	 * is checked for, after its open options, map mode or file mode are read. For
+	 * overwrite and delete, a folder above the file counts too, so the folder
+	 * cannot be moved away. Reads and executions change nothing and pass, and so
+	 * do the Preferences store and new temporary files, whose arguments are keys,
+	 * values or name parts rather than the paths they change.
 	 */
-	private static void refuseChangeOfProtectedPath(@Nonnull String action, @Nonnull String declaringTypeName,
-			@Nonnull String methodName, @Nonnull String fullMethodSignature, @Nullable Object[] attributes,
-			@Nullable Object[] parameters, @Nullable Object instance, @Nonnull String fileSystemMethodToCheck,
-			@Nullable String studentCalledMethod,
+	private static void refuseChangeOfProtectedPath(@Nonnull List<Map.Entry<String, Boolean>> effectiveActions,
+			@Nonnull String declaringTypeName, @Nonnull String methodName, @Nonnull String fullMethodSignature,
+			@Nullable Object[] attributes, @Nullable Object[] parameters, @Nullable Object instance,
+			@Nonnull String fileSystemMethodToCheck, @Nullable String studentCalledMethod,
 			@Nonnull JoinPoint thisJoinPoint) {
-		if (!"overwrite".equals(action) && !"create".equals(action) && !"delete".equals(action)) {
+		@Nullable
+		String action = firstChangingAction(effectiveActions);
+		if (action == null || isPreferencesBackingStore(declaringTypeName)
+				|| isTempFileCreation(declaringTypeName, methodName)) {
 			return;
 		}
 		@Nullable
@@ -643,7 +653,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if (protectedPaths == null || protectedPaths.length == 0) {
 			return;
 		}
-		boolean foldersAboveCount = !"create".equals(action);
+		boolean foldersAboveCount = changesAFolderAbove(effectiveActions);
 		@Nullable
 		String touchedPath;
 		if (isCopyOfAFile(declaringTypeName, methodName, instance)) {
@@ -668,6 +678,35 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 					localizeAction(action), touchedPath, describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
 					localize("security.advice.denial.reason.policy.file.protected")));
 		}
+	}
+
+	/**
+	 * Returns the first of the actions that changes a file, overwrite, create or
+	 * delete, or {@code null} if the call only reads or executes.
+	 */
+	@Nullable
+	private static String firstChangingAction(@Nonnull List<Map.Entry<String, Boolean>> effectiveActions) {
+		for (Map.Entry<String, Boolean> effectiveAction : effectiveActions) {
+			String action = effectiveAction.getKey();
+			if ("overwrite".equals(action) || "create".equals(action) || "delete".equals(action)) {
+				return action;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Tells whether the actions overwrite or delete, for which a folder above the
+	 * protected file counts as changing it, as it could be moved or deleted.
+	 */
+	private static boolean changesAFolderAbove(@Nonnull List<Map.Entry<String, Boolean>> effectiveActions) {
+		for (Map.Entry<String, Boolean> effectiveAction : effectiveActions) {
+			String action = effectiveAction.getKey();
+			if ("overwrite".equals(action) || "delete".equals(action)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -736,16 +775,17 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return null;
 		}
 		@Nullable
-		FileTarget target = variableToTarget(observedVariable, true);
-		if (target == null || !namesProtectedPath(target.path(), protectedPaths, foldersAboveCount)) {
+		Path givenPath = variableToGivenPath(observedVariable);
+		if (givenPath == null || !namesProtectedPath(givenPath, protectedPaths, foldersAboveCount)) {
 			return null;
 		}
-		return target.toDisplayString();
+		return givenPath.toAbsolutePath().toString();
 	}
 
 	/**
-	 * Tells whether a path, with its links resolved as the allow-list check resolves
-	 * them, is a protected path or, when folders above count, a folder above one.
+	 * Tells whether a path as given, with its links resolved before any {@code ..}
+	 * is applied, is a protected path or, when folders above count, a folder above
+	 * one.
 	 */
 	private static boolean namesProtectedPath(@Nullable Path path, @Nonnull String[] protectedPaths,
 			boolean foldersAboveCount) {
@@ -779,21 +819,31 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Resolves a path to its real location: an existing path with every link
-	 * followed, a missing one through its deepest existing folder.
+	 * Resolves a path as given to where the file system takes it: its deepest
+	 * existing part with every link followed, then the missing rest. Removing
+	 * {@code ..} first would be wrong, as {@code link/..} is the folder above the
+	 * link's target, not the folder holding the link.
 	 */
 	@Nonnull
 	private static Path realPathForComparison(@Nonnull Path path) {
 		@Nonnull
-		Path absolute = path.toAbsolutePath().normalize();
-		if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
-			try {
-				return path.toRealPath();
-			} catch (IOException e) {
-				return absolute;
-			}
+		Path absolute = path.toAbsolutePath();
+		@Nullable
+		Path existing = absolute;
+		while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
+			existing = existing.getParent();
 		}
-		return resolveExistingAncestorRealPath(absolute);
+		if (existing == null) {
+			return absolute.normalize();
+		}
+		try {
+			@Nonnull
+			Path realExisting = existing.toRealPath();
+			return existing.getNameCount() == absolute.getNameCount() ? realExisting
+					: realExisting.resolve(absolute.subpath(existing.getNameCount(), absolute.getNameCount())).normalize();
+		} catch (IOException e) {
+			return absolute.normalize();
+		}
 	}
 	// </editor-fold>
 
@@ -1873,8 +1923,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		@Nullable
 		String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
-		refuseChangeOfProtectedPath(action, declaringTypeName, methodName, fullMethodSignature, attributes, parameters,
-				instance, systemMethodToCheck, studentCalledMethod, thisJoinPoint);
+		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName, parameters);
+		refuseChangeOfProtectedPath(actionsToValidate, declaringTypeName, methodName, fullMethodSignature, attributes,
+				parameters, instance, systemMethodToCheck, studentCalledMethod, thisJoinPoint);
 		if (checkCopyOrTransferSpecialCase(action, declaringTypeName, methodName, parameters, instance,
 				systemMethodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint)) {
 			return;
@@ -1904,7 +1955,6 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if (isEntryReadOnOpenArchive(action, declaringTypeName, thisJoinPoint)) {
 			return;
 		}
-		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName, parameters);
 		for (Map.Entry<String, Boolean> actionCheck : actionsToValidate) {
 			String actionToCheck = actionCheck.getKey();
 			boolean allowNonExistingPaths = Boolean.TRUE.equals(actionCheck.getValue());

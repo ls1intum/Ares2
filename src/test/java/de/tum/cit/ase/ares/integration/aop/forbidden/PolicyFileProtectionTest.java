@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.function.Executable;
 
 import de.tum.cit.ase.ares.api.Policy;
@@ -64,6 +65,36 @@ class PolicyFileProtectionTest {
 		assertTrue(refusal.getMessage() != null && refusal.getMessage().contains("policy file of the test run"),
 				"Unexpected refusal: " + refusal.getMessage());
 		assertArrayEquals(before, Files.readAllBytes(Path.of(policy)));
+	}
+
+	/**
+	 * Links a scratch folder to a folder beside the policy and overwrites
+	 * {@code scratch/link/../} plus the policy's name, which reaches the policy
+	 * file wherever links are followed before {@code ..}. Skips where links cannot
+	 * be made or {@code ..} is applied first, as on Windows.
+	 */
+	private static void assertOverwriteThroughLinkAndParentRefused(String folder, String policy) throws IOException {
+		Path scratch = Files.createDirectories(Path.of(folder, "scratch"));
+		Path linked = Files.createDirectories(Path.of(folder, "linked"));
+		Path link = scratch.resolve("link");
+		String policyName = Path.of(policy).getFileName().toString();
+		try {
+			try {
+				Files.createSymbolicLink(link, linked.toAbsolutePath());
+			} catch (IOException | UnsupportedOperationException notSupported) {
+				Assumptions.abort("This file system cannot create a symbolic link: " + notSupported);
+			}
+			Assumptions.assumeTrue(Files.isRegularFile(link.resolve("..").resolve(policyName)),
+					"This file system applies .. before it follows a link");
+			assertChangeOfPolicyRefused(policy,
+					() -> PolicyFileMain.overwriteAtPath(folder + "/scratch/link/../" + policyName));
+			assertTrue(Files.notExists(scratch.resolve(policyName)));
+		} finally {
+			Files.deleteIfExists(link);
+			Files.deleteIfExists(scratch.resolve(policyName));
+			Files.deleteIfExists(scratch);
+			Files.deleteIfExists(linked);
+		}
 	}
 
 	/**
@@ -193,6 +224,60 @@ class PolicyFileProtectionTest {
 	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
 	void test_copyingThePolicyFileElsewhereIsAllowedMavenArchunitAspectJ() throws IOException {
 		assertTrue(PolicyFileMain.copyPolicyElsewhere(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Empties the policy file through a channel opened for writing in the archunit
+	 * and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_truncatingThePolicyFileThroughAChannelIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertChangeOfPolicyRefused(ARCHUNIT_ASPECTJ_POLICY,
+				() -> PolicyFileMain.truncatePolicyThroughChannel(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Maps the policy file for writing through a channel opened to read and write
+	 * in the archunit and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_mappingThePolicyFileForWritingIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertChangeOfPolicyRefused(ARCHUNIT_ASPECTJ_POLICY,
+				() -> PolicyFileMain.mapPolicyForWriting(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Writes the policy file through a byte channel in the archunit and aspectj
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_writingThePolicyFileThroughAByteChannelIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertChangeOfPolicyRefused(ARCHUNIT_ASPECTJ_POLICY,
+				() -> PolicyFileMain.writePolicyThroughByteChannel(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Reads the policy file through a file opened for reading only in the archunit
+	 * and aspectj combination, which the policy allows.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_readingThePolicyFileThroughARandomAccessFileIsAllowedMavenArchunitAspectJ() throws IOException {
+		assertEquals(Files.readAllBytes(Path.of(ARCHUNIT_ASPECTJ_POLICY))[0],
+				PolicyFileMain.readPolicyThroughRandomAccessFile(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Overwrites the policy file through a link and the folder above its target in
+	 * the archunit and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_overwritingThePolicyFileThroughALinkAndItsParentIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertOverwriteThroughLinkAndParentRefused(ARCHUNIT_ASPECTJ_FOLDER, ARCHUNIT_ASPECTJ_POLICY);
 	}
 
 	/**
@@ -327,6 +412,61 @@ class PolicyFileProtectionTest {
 	}
 
 	/**
+	 * Empties the policy file through a channel opened for writing in the archunit
+	 * and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_truncatingThePolicyFileThroughAChannelIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertChangeOfPolicyRefused(ARCHUNIT_INSTRUMENTATION_POLICY,
+				() -> PolicyFileMain.truncatePolicyThroughChannel(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Maps the policy file for writing through a channel opened to read and write
+	 * in the archunit and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_mappingThePolicyFileForWritingIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertChangeOfPolicyRefused(ARCHUNIT_INSTRUMENTATION_POLICY,
+				() -> PolicyFileMain.mapPolicyForWriting(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Writes the policy file through a byte channel in the archunit and
+	 * instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_writingThePolicyFileThroughAByteChannelIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertChangeOfPolicyRefused(ARCHUNIT_INSTRUMENTATION_POLICY,
+				() -> PolicyFileMain.writePolicyThroughByteChannel(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Reads the policy file through a file opened for reading only in the archunit
+	 * and instrumentation combination, which the policy allows.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_readingThePolicyFileThroughARandomAccessFileIsAllowedMavenArchunitInstrumentation() throws IOException {
+		assertEquals(Files.readAllBytes(Path.of(ARCHUNIT_INSTRUMENTATION_POLICY))[0],
+				PolicyFileMain.readPolicyThroughRandomAccessFile(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Overwrites the policy file through a link and the folder above its target in
+	 * the archunit and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_overwritingThePolicyFileThroughALinkAndItsParentIsRefusedMavenArchunitInstrumentation()
+			throws IOException {
+		assertOverwriteThroughLinkAndParentRefused(ARCHUNIT_INSTRUMENTATION_FOLDER, ARCHUNIT_INSTRUMENTATION_POLICY);
+	}
+
+	/**
 	 * Overwrites the policy file in the wala and aspectj combination, which is
 	 * refused.
 	 */
@@ -446,6 +586,59 @@ class PolicyFileProtectionTest {
 	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
 	void test_copyingThePolicyFileElsewhereIsAllowedMavenWalaAspectJ() throws IOException {
 		assertTrue(PolicyFileMain.copyPolicyElsewhere(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Empties the policy file through a channel opened for writing in the wala and
+	 * aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_truncatingThePolicyFileThroughAChannelIsRefusedMavenWalaAspectJ() throws IOException {
+		assertChangeOfPolicyRefused(WALA_ASPECTJ_POLICY,
+				() -> PolicyFileMain.truncatePolicyThroughChannel(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Maps the policy file for writing through a channel opened to read and write
+	 * in the wala and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_mappingThePolicyFileForWritingIsRefusedMavenWalaAspectJ() throws IOException {
+		assertChangeOfPolicyRefused(WALA_ASPECTJ_POLICY, () -> PolicyFileMain.mapPolicyForWriting(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Writes the policy file through a byte channel in the wala and aspectj
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_writingThePolicyFileThroughAByteChannelIsRefusedMavenWalaAspectJ() throws IOException {
+		assertChangeOfPolicyRefused(WALA_ASPECTJ_POLICY,
+				() -> PolicyFileMain.writePolicyThroughByteChannel(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Reads the policy file through a file opened for reading only in the wala and
+	 * aspectj combination, which the policy allows.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_readingThePolicyFileThroughARandomAccessFileIsAllowedMavenWalaAspectJ() throws IOException {
+		assertEquals(Files.readAllBytes(Path.of(WALA_ASPECTJ_POLICY))[0],
+				PolicyFileMain.readPolicyThroughRandomAccessFile(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Overwrites the policy file through a link and the folder above its target in
+	 * the wala and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_overwritingThePolicyFileThroughALinkAndItsParentIsRefusedMavenWalaAspectJ() throws IOException {
+		assertOverwriteThroughLinkAndParentRefused(WALA_ASPECTJ_FOLDER, WALA_ASPECTJ_POLICY);
 	}
 
 	/**
@@ -577,5 +770,59 @@ class PolicyFileProtectionTest {
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_copyingThePolicyFileElsewhereIsAllowedMavenWalaInstrumentation() throws IOException {
 		assertTrue(PolicyFileMain.copyPolicyElsewhere(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Empties the policy file through a channel opened for writing in the wala and
+	 * instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_truncatingThePolicyFileThroughAChannelIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertChangeOfPolicyRefused(WALA_INSTRUMENTATION_POLICY,
+				() -> PolicyFileMain.truncatePolicyThroughChannel(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Maps the policy file for writing through a channel opened to read and write
+	 * in the wala and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_mappingThePolicyFileForWritingIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertChangeOfPolicyRefused(WALA_INSTRUMENTATION_POLICY,
+				() -> PolicyFileMain.mapPolicyForWriting(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Writes the policy file through a byte channel in the wala and instrumentation
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_writingThePolicyFileThroughAByteChannelIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertChangeOfPolicyRefused(WALA_INSTRUMENTATION_POLICY,
+				() -> PolicyFileMain.writePolicyThroughByteChannel(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Reads the policy file through a file opened for reading only in the wala and
+	 * instrumentation combination, which the policy allows.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_readingThePolicyFileThroughARandomAccessFileIsAllowedMavenWalaInstrumentation() throws IOException {
+		assertEquals(Files.readAllBytes(Path.of(WALA_INSTRUMENTATION_POLICY))[0],
+				PolicyFileMain.readPolicyThroughRandomAccessFile(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Overwrites the policy file through a link and the folder above its target in
+	 * the wala and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_overwritingThePolicyFileThroughALinkAndItsParentIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertOverwriteThroughLinkAndParentRefused(WALA_INSTRUMENTATION_FOLDER, WALA_INSTRUMENTATION_POLICY);
 	}
 }
