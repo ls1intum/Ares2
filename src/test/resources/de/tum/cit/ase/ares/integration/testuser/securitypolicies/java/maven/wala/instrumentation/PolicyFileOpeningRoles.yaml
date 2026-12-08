@@ -61,6 +61,18 @@ regardingTheSupervisedCode:
         executeAllFiles: false
         deleteAllFiles: true
         onThisPathAndAllPathsBelow: "target/ares-opening-roles/linkedParent/link.txt"
+      - readAllFiles: false
+        overwriteAllFiles: true
+        createAllFiles: false
+        executeAllFiles: false
+        deleteAllFiles: false
+        onThisPathAndAllPathsBelow: "target/ares-opening-roles/exact/replaced.txt"
+      - readAllFiles: false
+        overwriteAllFiles: false
+        createAllFiles: true
+        executeAllFiles: false
+        deleteAllFiles: true
+        onThisPathAndAllPathsBelow: "target/ares-opening-roles/exact/notReplaced.txt"
     regardingNetworkConnections: [ ]
     regardingCommandExecutions: [ ]
     regardingThreadCreations: [ ]

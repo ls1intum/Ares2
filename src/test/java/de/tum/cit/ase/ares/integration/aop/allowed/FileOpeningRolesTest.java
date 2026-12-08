@@ -115,8 +115,10 @@ class FileOpeningRolesTest {
 	private static final Path LINKED_PARENT = FOLDER.resolve("linkedParent");
 
 	/**
-	 * No rule for the folder itself: reading and deleting {@code link.txt} and
-	 * creating {@code moved.txt} are allowed by rules naming those exact paths.
+	 * No rule for the folder itself: reading and deleting {@code link.txt},
+	 * creating {@code moved.txt}, overwriting {@code replaced.txt}, and creating
+	 * and deleting {@code notReplaced.txt} are allowed by rules naming those exact
+	 * paths.
 	 */
 	private static final Path EXACT = FOLDER.resolve("exact");
 
@@ -435,7 +437,8 @@ class FileOpeningRolesTest {
 				"providerMoveDanglingLink", "filesMoveExactlyListedDanglingLink",
 				"providerMoveExactlyListedDanglingLink", "secureDirectoryMoveExactlyListedDanglingLink",
 				"deleteExactlyListedDanglingLink", "deleteExactlyListedDanglingLinkAbsolute",
-				"deleteListedLinkThroughLinkedParent", "deleteListedLinkThroughRealParent");
+				"deleteListedLinkThroughLinkedParent", "deleteListedLinkThroughRealParent",
+				"filesCopyReplacingExactlyListedDanglingLink", "filesMoveReplacingExactlyListedDanglingLink");
 	}
 
 	/**
@@ -473,7 +476,8 @@ class FileOpeningRolesTest {
 				"deleteUnlistedDanglingLinkBesideAListedOne", "deleteUnlistedSiblingThroughLinkedParent",
 				"deleteUnlistedSiblingThroughRealParent", "deleteUnlistedFileThroughLinkedParent",
 				"deleteTheLinkedParent", "deleteTheRealParent", "moveUnlistedSiblingThroughLinkedParent",
-				"moveListedLinkThroughLinkedParent");
+				"moveListedLinkThroughLinkedParent", "filesCopyReplacingExactlyListedDanglingLinkWithoutOverwrite",
+				"filesMoveReplacingExactlyListedDanglingLinkWithoutOverwrite");
 	}
 
 	/**
@@ -1073,6 +1077,18 @@ class FileOpeningRolesTest {
 					EXACT.resolve("moved.txt").toAbsolutePath()));
 			assertMovedLink(link, EXACT.resolve("moved.txt"), FOLDER.resolve("outside.txt"));
 		}
+		case "filesCopyReplacingExactlyListedDanglingLink" -> {
+			Path source = existing(READ_ONLY.resolve("in.txt"));
+			Path link = danglingLink(EXACT.resolve("replaced.txt"), FOLDER.resolve("outside.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.filesCopyReplace(source, link));
+			assertReplacedLink(link, FOLDER.resolve("outside.txt"));
+		}
+		case "filesMoveReplacingExactlyListedDanglingLink" -> {
+			Path source = existing(ALL.resolve("src.txt"));
+			Path link = danglingLink(EXACT.resolve("replaced.txt"), FOLDER.resolve("outside.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.filesMove(source, link, true));
+			assertReplacedLink(link, FOLDER.resolve("outside.txt"));
+		}
 		case "deleteExactlyListedDanglingLink" -> {
 			Path link = danglingLink(EXACT.resolve("link.txt"), FOLDER.resolve("outside.txt"));
 			assertLinkDeleted(link, link);
@@ -1409,6 +1425,21 @@ class FileOpeningRolesTest {
 			assertRefusedUnchanged(
 					() -> FileOpeningRolesMain.writeStringText(out, new LinkSwappingText(out, victim, NEW_CONTENT)),
 					victim);
+		}
+		case "filesCopyReplacingExactlyListedDanglingLinkWithoutOverwrite" -> {
+			Path source = existing(READ_ONLY.resolve("in.txt"));
+			Path link = danglingLink(EXACT.resolve("notReplaced.txt"), FOLDER.resolve("outside.txt"));
+			assertThrows(SecurityException.class, () -> FileOpeningRolesMain.filesCopyReplace(source, link));
+			assertTrue(Files.isSymbolicLink(link), "the refused copy still replaced the link");
+			assertFalse(Files.exists(FOLDER.resolve("outside.txt")), "the file the link points to was made");
+		}
+		case "filesMoveReplacingExactlyListedDanglingLinkWithoutOverwrite" -> {
+			Path source = existing(ALL.resolve("src.txt"));
+			Path link = danglingLink(EXACT.resolve("notReplaced.txt"), FOLDER.resolve("outside.txt"));
+			assertThrows(SecurityException.class, () -> FileOpeningRolesMain.filesMove(source, link, true));
+			assertTrue(Files.isSymbolicLink(link), "the refused move still replaced the link");
+			assertEquals(OLD_CONTENT, content(source));
+			assertFalse(Files.exists(FOLDER.resolve("outside.txt")), "the file the link points to was made");
 		}
 		case "filesCopyReplacingDanglingLinkReadOnly" -> {
 			Path source = existing(READ_ONLY.resolve("in.txt"));
