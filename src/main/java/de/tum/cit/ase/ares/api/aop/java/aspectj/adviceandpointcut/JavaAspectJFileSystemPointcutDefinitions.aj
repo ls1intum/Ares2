@@ -179,6 +179,8 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.nio.file.Files+.lines(..)) ||
                     call(* java.nio.file.Files+.newBufferedReader(..)) ||
                     call(* java.nio.file.Files+.newByteChannel(..)) ||
+                    call(* java.nio.file.SecureDirectoryStream+.newByteChannel(..)) ||
+                    call(* java.nio.file.SecureDirectoryStream+.newDirectoryStream(..)) ||
                     call(* java.nio.file.Files+.newDirectoryStream(..)) ||
                     call(* java.nio.file.Files+.newInputStream(..)) ||
                     call(* java.nio.file.Files+.readAllBytes(..)) ||
@@ -276,6 +278,7 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.nio.file.Files+.deleteIfExists(..)) ||
                     call(* java.nio.file.Files+.move(..)) ||
                     call(* java.nio.file.SecureDirectoryStream+.deleteFile(..)) ||
+                    call(* java.nio.file.SecureDirectoryStream+.move(..)) ||
                     call(* java.nio.file.SecureDirectoryStream+.deleteDirectory(..)));
 
     pointcut fileSystemReadMethods(): if(false);

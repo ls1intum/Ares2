@@ -6,7 +6,8 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 /**
- * Internal value type representing a resolved file system target.
+ * Internal value type representing a file system target, the path as the code
+ * gave it, made absolute.
  * <p>
  * Description: Wraps a nullable {@link Path} instance. Used throughout the
  * aspect as the canonical representation of a file system endpoint, regardless

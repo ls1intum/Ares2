@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
 
 //<editor-fold desc="imports">
+import java.io.DataOutput;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Array;
@@ -14,6 +15,7 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
@@ -130,9 +132,18 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static final String FILE_SYSTEM_VIEW = "javax.swing.filechooser.FileSystemView";
 
 	/**
+	 * The DataOutput methods whose only argument is text written into the output,
+	 * never a path, on any class that implements DataOutput. The file written to is
+	 * still checked through the receiver.
+	 */
+	@Nonnull
+	private static final Set<String> DATA_OUTPUT_PAYLOAD_METHODS = Set.of("writeUTF", "writeChars", "writeBytes");
+
+	/**
 	 * Returns which arguments of a call are checked as paths. The exact rule wins;
-	 * a receiver whose class extends FileSystemView falls back to that class's
-	 * rule, found by comparing class names, so no desktop class is loaded.
+	 * the text written by a DataOutput is never one; a receiver whose class
+	 * extends FileSystemView falls back to that class's rule, found by comparing
+	 * class names, so no desktop class is loaded.
 	 *
 	 * @param methodKey  the called method as declaring type and name
 	 * @param methodName the called method's name
@@ -146,6 +157,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		IgnoreValues exact = FILE_SYSTEM_IGNORE_PARAMETERS_EXCEPT.get(methodKey);
 		if (exact != null) {
 			return exact;
+		}
+		if (instance instanceof DataOutput && DATA_OUTPUT_PAYLOAD_METHODS.contains(methodName)) {
+			return IgnoreValues.ALL;
 		}
 		if (instance == null || !extendsFileSystemView(instance.getClass())) {
 			return IgnoreValues.NONE;
@@ -275,8 +289,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	/**
 	 * Tells whether a path lies outside every allowed path. A missing or empty
 	 * allow-list allows nothing, so every path is forbidden; a {@code *} entry
-	 * allows everything. Links are resolved first, so a link cannot lead out of an
-	 * allowed folder.
+	 * allows everything. Links on the path as given are followed before any
+	 * {@code ..} is applied, as the file system does, so neither a link nor a
+	 * {@code ..} after one can lead out of an allowed folder.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
@@ -318,14 +333,10 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				if (!allowNonExistingPathsToBeConsidered) {
 					return true;
 				}
-				// Fall back to normalized absolute path if real path resolution fails
-				candidate = actualPath.normalize().toAbsolutePath();
+				candidate = realPathForComparison(actualPath);
 			}
 		} else {
-			// For non-existing targets, resolve symlinks in the deepest existing ancestor
-			// (usually the parent directory) and re-append the remaining segments, so a
-			// symlinked parent cannot redirect a create/overwrite outside the allow-list.
-			candidate = resolveExistingAncestorRealPath(actualPath.normalize().toAbsolutePath());
+			candidate = realPathForComparison(actualPath);
 		}
 
 		boolean hasAllowedPrefix = false;
@@ -350,34 +361,6 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		// bypass the allowlist: doing so would leak file existence and let a
 		// not-yet-created path slip through the rule (TOCTOU).
 		return !hasAllowedPrefix;
-	}
-
-	/**
-	 * Resolves symlinks in the deepest existing ancestor of a (possibly
-	 * non-existing) absolute path and re-appends the remaining segments. This
-	 * prevents a symlinked parent directory from redirecting a create/overwrite of a
-	 * not-yet-existing leaf outside the allow-list. Falls back to the input path if
-	 * no ancestor exists or the real path cannot be resolved.
-	 *
-	 * @param absolute the normalised absolute path whose leaf does not exist
-	 * @return the canonicalised path with symlinks in the existing prefix resolved
-	 */
-	@Nonnull
-	private static Path resolveExistingAncestorRealPath(@Nonnull Path absolute) {
-		Path ancestor = absolute;
-		while (ancestor != null && !Files.exists(ancestor, LinkOption.NOFOLLOW_LINKS)) {
-			ancestor = ancestor.getParent();
-		}
-		if (ancestor == null) {
-			return absolute;
-		}
-		try {
-			Path realAncestor = ancestor.toRealPath();
-			Path relative = ancestor.relativize(absolute);
-			return realAncestor.resolve(relative);
-		} catch (IOException ignored) {
-			return absolute;
-		}
 	}
 
 	/**
@@ -419,7 +402,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			// candidate whose own ancestor symlinks were already resolved; otherwise a
 			// policy entry like /tmp/link/new.txt would never match the canonicalised
 			// candidate /real/dir/new.txt.
-			normalizedAllowedPath = resolveExistingAncestorRealPath(allowedPath.normalize().toAbsolutePath());
+			normalizedAllowedPath = realPathForComparison(allowedPath);
 		}
 
 		return candidate.startsWith(normalizedAllowedPath);
@@ -435,9 +418,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 *
 	 * @param variableValue                       the variable to transform into a
 	 *                                            Path
-	 * @param allowNonExistingPathsToBeConsidered unused, kept so the call sites
-	 *                                            match {@code variableToTarget};
-	 *                                            existence is decided in
+	 * @param allowNonExistingPathsToBeConsidered unused; existence is decided in
 	 *                                            {@code checkIfPathIsForbidden}
 	 * @return the normalized absolute Path
 	 * @throws InvalidPathException if transformation fails
@@ -489,22 +470,21 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Converts a variable value to a {@link FileTarget} if possible.
-	 * <p>
-	 * Description: Delegates to {@link #variableToPath} and wraps the result.
+	 * Converts a variable value to a {@link FileTarget} if possible: the path as
+	 * given, made absolute, with any {@code ..} still in it. The check then follows
+	 * links before it applies {@code ..}, and a refusal names the path the code
+	 * gave.
 	 *
-	 * @param variableValue                       the variable to convert
-	 * @param allowNonExistingPathsToBeConsidered whether to allow non-existing
-	 *                                            paths
+	 * @param variableValue the variable to convert
 	 * @return a {@link FileTarget}, or {@code null} if conversion fails
 	 * @since 2.0.0
 	 * @author Markus Paulsen
 	 */
 	@Nullable
-	private static FileTarget variableToTarget(@Nullable Object variableValue,
-			boolean allowNonExistingPathsToBeConsidered) {
-		Path path = variableToPath(variableValue, allowNonExistingPathsToBeConsidered);
-		return path == null ? null : new FileTarget(path);
+	private static FileTarget variableToTarget(@Nullable Object variableValue) {
+		@Nullable
+		Path givenPath = variableToGivenPath(variableValue);
+		return givenPath == null ? null : new FileTarget(givenPath.toAbsolutePath());
 	}
 	// </editor-fold>
 
@@ -544,7 +524,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			}
 			return false;
 		} else {
-			FileTarget target = variableToTarget(observedVariable, allowNonExistingPathsToBeConsidered);
+			FileTarget target = variableToTarget(observedVariable);
 			return checkIfPathIsForbidden(target, allowedPaths, allowNonExistingPathsToBeConsidered);
 		}
 	}
@@ -586,7 +566,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			}
 			return null;
 		} else {
-			FileTarget target = variableToTarget(observedVariable, allowNonExistingPathsToBeConsidered);
+			FileTarget target = variableToTarget(observedVariable);
 			if (checkIfPathIsForbidden(target, allowedPaths, allowNonExistingPathsToBeConsidered)) {
 				return target.toDisplayString();
 			}
@@ -627,6 +607,29 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 
 	// <editor-fold desc="Protected path handling">
+	/**
+	 * Refuses a call on a secure directory stream that names a file by a relative
+	 * path. The JDK takes such a path from the folder the stream holds open, which
+	 * Ares cannot read, so neither the policy-file protection nor the allow-list
+	 * could tell where it leads. An absolute path is checked as usual.
+	 */
+	private static void refuseDirectoryRelativePath(@Nonnull String action, @Nullable Object[] parameters,
+			@Nullable Object instance, @Nonnull String fileSystemMethodToCheck, @Nonnull String deniedCall) {
+		if (!(instance instanceof SecureDirectoryStream<?>) || parameters == null) {
+			return;
+		}
+		for (Object parameter : parameters) {
+			if (parameter instanceof Path path) {
+				requireTrustedRuntimeType(path);
+				if (!path.isAbsolute()) {
+					throw new SecurityException(localize("security.advice.illegal.file.execution",
+							fileSystemMethodToCheck, localizeAction(action), path.toString(), deniedCall,
+							localize("security.advice.denial.reason.directory.relative.path")));
+				}
+			}
+		}
+	}
+
 	/**
 	 * Refuses a change to the policy file of the running test, whatever the policy
 	 * allows. Ares reads that file again before every test, so code that changed it
@@ -819,30 +822,39 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Resolves a path as given to where the file system takes it: its deepest
-	 * existing part with every link followed, then the missing rest. Removing
+	 * Resolves a path as given to where the file system takes it: its deepest part
+	 * that exists and resolves, with every link followed, then the rest. Removing
 	 * {@code ..} first would be wrong, as {@code link/..} is the folder above the
-	 * link's target, not the folder holding the link.
+	 * link's target, not the folder holding the link. A link to nothing is placed
+	 * in its own folder's real location.
 	 */
 	@Nonnull
 	private static Path realPathForComparison(@Nonnull Path path) {
 		@Nonnull
 		Path absolute = path.toAbsolutePath();
-		@Nullable
-		Path existing = absolute;
-		while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
-			existing = existing.getParent();
+		for (@Nullable
+		Path existing = absolute; existing != null; existing = existing.getParent()) {
+			@Nullable
+			Path realExisting = Files.exists(existing, LinkOption.NOFOLLOW_LINKS) ? realPathOrNull(existing) : null;
+			if (realExisting != null) {
+				return existing.getNameCount() == absolute.getNameCount() ? realExisting
+						: realExisting.resolve(absolute.subpath(existing.getNameCount(), absolute.getNameCount()))
+								.normalize();
+			}
 		}
-		if (existing == null) {
-			return absolute.normalize();
-		}
+		return absolute.normalize();
+	}
+
+	/**
+	 * The real location of an existing path, with every link followed, or
+	 * {@code null} if it cannot be resolved, as for a link to nothing.
+	 */
+	@Nullable
+	private static Path realPathOrNull(@Nonnull Path existing) {
 		try {
-			@Nonnull
-			Path realExisting = existing.toRealPath();
-			return existing.getNameCount() == absolute.getNameCount() ? realExisting
-					: realExisting.resolve(absolute.subpath(existing.getNameCount(), absolute.getNameCount())).normalize();
-		} catch (IOException e) {
-			return absolute.normalize();
+			return existing.toRealPath();
+		} catch (IOException unresolvable) {
+			return null;
 		}
 	}
 	// </editor-fold>
@@ -1309,8 +1321,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Tells whether a directory, with links followed now, is exactly the default
-	 * temp directory the JVM started with; a subdirectory or a link leading
+	 * Tells whether a directory as given, with links followed now before any
+	 * {@code ..}, is exactly the default temp directory the JVM started with; a
+	 * subdirectory or a link leading
 	 * elsewhere does not count, and a directory that does not resolve counts as
 	 * different. Runs inside the advice's guard.
 	 *
@@ -1325,7 +1338,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		try {
 			@Nullable
-			Path candidate = variableToPath(explicitDirectory, true);
+			Path candidate = variableToGivenPath(explicitDirectory);
 			return candidate != null && candidate.toRealPath().equals(TRUSTED_DEFAULT_TEMP_DIRECTORY);
 		} catch (IOException | InvalidPathException unresolvable) {
 			return false;
@@ -1707,10 +1720,11 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * Returns {@code true} when {@code path} resolves to a location at or below
 	 * {@code directory}, using path-element boundaries rather than a raw string
 	 * prefix so that a sibling such as {@code /opt/jdk-17-evil} is not treated as
-	 * being under {@code /opt/jdk-17}. Comparison is purely lexical (no filesystem
-	 * access) to avoid re-entering the interceptors.
+	 * being under {@code /opt/jdk-17}. A path without {@code ..} is compared by its
+	 * text. A path with {@code ..} is compared where the file system takes it, with
+	 * links followed on both sides, as a link before {@code ..} leads elsewhere.
 	 *
-	 * @param path      the already-resolved path string under inspection
+	 * @param path      the path string under inspection, as given
 	 * @param directory the trusted directory root, or {@code null}
 	 * @return true if {@code path} is within {@code directory}
 	 */
@@ -1719,12 +1733,31 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return false;
 		}
 		try {
+			Path candidate = Path.of(path).toAbsolutePath();
+			if (hasParentStep(candidate)) {
+				return realPathForComparison(candidate).startsWith(realPathForComparison(Path.of(directory)));
+			}
 			Path base = Path.of(directory).toAbsolutePath().normalize();
-			Path candidate = Path.of(path).toAbsolutePath().normalize();
-			return candidate.startsWith(base);
+			return candidate.normalize().startsWith(base);
 		} catch (InvalidPathException ignored) {
 			return false;
 		}
+	}
+
+	/**
+	 * Tells whether a path has a {@code ..} element, whose meaning depends on the
+	 * links before it.
+	 *
+	 * @param path the path as given
+	 * @return true if one of its elements is {@code ..}
+	 */
+	private static boolean hasParentStep(@Nonnull Path path) {
+		for (Path element : path) {
+			if ("..".equals(element.toString())) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -1924,6 +1957,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		@Nullable
 		String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
 		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName, parameters);
+		refuseDirectoryRelativePath(action, parameters, instance, systemMethodToCheck,
+				describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod));
 		refuseChangeOfProtectedPath(actionsToValidate, declaringTypeName, methodName, fullMethodSignature, attributes,
 				parameters, instance, systemMethodToCheck, studentCalledMethod, thisJoinPoint);
 		if (checkCopyOrTransferSpecialCase(action, declaringTypeName, methodName, parameters, instance,

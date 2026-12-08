@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.api.aop.java.instrumentation.advice;
 
+import java.io.DataOutput;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Array;
@@ -15,6 +16,7 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
@@ -132,9 +134,18 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	private static final String FILE_SYSTEM_VIEW = "javax.swing.filechooser.FileSystemView";
 
 	/**
+	 * The DataOutput methods whose only argument is text written into the output,
+	 * never a path, on any class that implements DataOutput. The file written to is
+	 * still checked through the receiver.
+	 */
+	@Nonnull
+	private static final Set<String> DATA_OUTPUT_PAYLOAD_METHODS = Set.of("writeUTF", "writeChars", "writeBytes");
+
+	/**
 	 * Returns which arguments of a call are checked as paths. The exact rule wins;
-	 * a receiver whose class extends FileSystemView falls back to that class's
-	 * rule, found by comparing class names, so no desktop class is loaded.
+	 * the text written by a DataOutput is never one; a receiver whose class extends
+	 * FileSystemView falls back to that class's rule, found by comparing class
+	 * names, so no desktop class is loaded.
 	 *
 	 * @param methodKey  the called method as declaring type and name
 	 * @param methodName the called method's name
@@ -148,6 +159,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		IgnoreValues exact = FILE_SYSTEM_IGNORE_PARAMETERS_EXCEPT.get(methodKey);
 		if (exact != null) {
 			return exact;
+		}
+		if (instance instanceof DataOutput && DATA_OUTPUT_PAYLOAD_METHODS.contains(methodName)) {
+			return IgnoreValues.ALL;
 		}
 		if (instance == null || !extendsFileSystemView(instance.getClass())) {
 			return IgnoreValues.NONE;
@@ -270,8 +284,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	/**
 	 * Tells whether a path lies outside every allowed path. A missing or empty
 	 * allow-list allows nothing, so every path is forbidden; a {@code *} entry
-	 * allows everything. Links are resolved first, so a link cannot lead out of an
-	 * allowed folder.
+	 * allows everything. Links on the path as given are followed before any
+	 * {@code ..} is applied, as the file system does, so neither a link nor a
+	 * {@code ..} after one can lead out of an allowed folder.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
@@ -313,14 +328,10 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				if (!allowNonExistingPathsToBeConsidered) {
 					return true;
 				}
-				// Fall back to normalized absolute path if real path resolution fails
-				candidate = actualPath.normalize().toAbsolutePath();
+				candidate = realPathForComparison(actualPath);
 			}
 		} else {
-			// For non-existing targets, resolve symlinks in the deepest existing ancestor
-			// (usually the parent directory) and re-append the remaining segments, so a
-			// symlinked parent cannot redirect a create/overwrite outside the allow-list.
-			candidate = resolveExistingAncestorRealPath(actualPath.normalize().toAbsolutePath());
+			candidate = realPathForComparison(actualPath);
 		}
 
 		boolean hasAllowedPrefix = false;
@@ -345,34 +356,6 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		// bypass the allowlist: doing so would leak file existence and let a
 		// not-yet-created path slip through the rule (TOCTOU).
 		return !hasAllowedPrefix;
-	}
-
-	/**
-	 * Resolves symlinks in the deepest existing ancestor of a (possibly
-	 * non-existing) absolute path and re-appends the remaining segments. This
-	 * prevents a symlinked parent directory from redirecting a create/overwrite of
-	 * a not-yet-existing leaf outside the allow-list. Falls back to the input path
-	 * if no ancestor exists or the real path cannot be resolved.
-	 *
-	 * @param absolute the normalised absolute path whose leaf does not exist
-	 * @return the canonicalised path with symlinks in the existing prefix resolved
-	 */
-	@Nonnull
-	private static Path resolveExistingAncestorRealPath(@Nonnull Path absolute) {
-		Path ancestor = absolute;
-		while (ancestor != null && !Files.exists(ancestor, LinkOption.NOFOLLOW_LINKS)) {
-			ancestor = ancestor.getParent();
-		}
-		if (ancestor == null) {
-			return absolute;
-		}
-		try {
-			Path realAncestor = ancestor.toRealPath();
-			Path relative = ancestor.relativize(absolute);
-			return realAncestor.resolve(relative);
-		} catch (IOException ignored) {
-			return absolute;
-		}
 	}
 
 	/**
@@ -414,7 +397,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			// candidate whose own ancestor symlinks were already resolved; otherwise a
 			// policy entry like /tmp/link/new.txt would never match the canonicalised
 			// candidate /real/dir/new.txt.
-			normalizedAllowedPath = resolveExistingAncestorRealPath(allowedPath.normalize().toAbsolutePath());
+			normalizedAllowedPath = realPathForComparison(allowedPath);
 		}
 
 		return candidate.startsWith(normalizedAllowedPath);
@@ -430,9 +413,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 *
 	 * @param variableValue                       the variable to transform into a
 	 *                                            Path
-	 * @param allowNonExistingPathsToBeConsidered unused, kept so the call sites
-	 *                                            match {@code variableToTarget};
-	 *                                            existence is decided in
+	 * @param allowNonExistingPathsToBeConsidered unused; existence is decided in
 	 *                                            {@code checkIfPathIsForbidden}
 	 * @return the normalized absolute Path
 	 * @throws InvalidPathException if transformation fails
@@ -510,22 +491,21 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Converts a variable value to a {@link FileTarget} if possible.
-	 * <p>
-	 * Description: Delegates to {@link #variableToPath} and wraps the result.
+	 * Converts a variable value to a {@link FileTarget} if possible: the path as
+	 * given, made absolute, with any {@code ..} still in it. The check then follows
+	 * links before it applies {@code ..}, and a refusal names the path the code
+	 * gave.
 	 *
-	 * @param variableValue                       the variable to convert
-	 * @param allowNonExistingPathsToBeConsidered whether to allow non-existing
-	 *                                            paths
+	 * @param variableValue the variable to convert
 	 * @return a {@link FileTarget}, or {@code null} if conversion fails
 	 * @since 2.0.0
 	 * @author Markus Paulsen
 	 */
 	@Nullable
-	private static FileTarget variableToTarget(@Nullable Object variableValue,
-			boolean allowNonExistingPathsToBeConsidered) {
-		Path path = variableToPath(variableValue, allowNonExistingPathsToBeConsidered);
-		return path == null ? null : new FileTarget(path);
+	private static FileTarget variableToTarget(@Nullable Object variableValue) {
+		@Nullable
+		Path givenPath = variableToGivenPath(variableValue);
+		return givenPath == null ? null : new FileTarget(givenPath.toAbsolutePath());
 	}
 	// </editor-fold>
 
@@ -568,7 +548,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 			return false;
 		} else {
-			FileTarget target = variableToTarget(observedVariable, allowNonExistingPathsToBeConsidered);
+			FileTarget target = variableToTarget(observedVariable);
 			return checkIfPathIsForbidden(target, allowedPaths, allowNonExistingPathsToBeConsidered);
 		}
 	}
@@ -613,7 +593,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 			return null;
 		} else {
-			FileTarget target = variableToTarget(observedVariable, allowNonExistingPathsToBeConsidered);
+			FileTarget target = variableToTarget(observedVariable);
 			if (target != null && checkIfPathIsForbidden(target, allowedPaths, allowNonExistingPathsToBeConsidered)) {
 				return target.toDisplayString();
 			}
@@ -653,6 +633,29 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	// </editor-fold>
 
 	// <editor-fold desc="Protected path handling">
+	/**
+	 * Refuses a call on a secure directory stream that names a file by a relative
+	 * path. The JDK takes such a path from the folder the stream holds open, which
+	 * Ares cannot read, so neither the policy-file protection nor the allow-list
+	 * could tell where it leads. An absolute path is checked as usual.
+	 */
+	private static void refuseDirectoryRelativePath(@Nonnull String action, @Nullable Object[] parameters,
+			@Nullable Object instance, @Nonnull String fileSystemMethodToCheck, @Nonnull String deniedCall) {
+		if (!(instance instanceof SecureDirectoryStream<?>) || parameters == null) {
+			return;
+		}
+		for (Object parameter : parameters) {
+			if (parameter instanceof Path path) {
+				requireTrustedRuntimeType(path);
+				if (!path.isAbsolute()) {
+					throw new SecurityException(localize("security.advice.illegal.file.execution",
+							fileSystemMethodToCheck, localizeAction(action), path.toString(), deniedCall,
+							localize("security.advice.denial.reason.directory.relative.path")));
+				}
+			}
+		}
+	}
+
 	/**
 	 * Refuses a change to the policy file of the running test, whatever the policy
 	 * allows. Ares reads that file again before every test, so code that changed it
@@ -846,31 +849,39 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Resolves a path as given to where the file system takes it: its deepest
-	 * existing part with every link followed, then the missing rest. Removing
+	 * Resolves a path as given to where the file system takes it: its deepest part
+	 * that exists and resolves, with every link followed, then the rest. Removing
 	 * {@code ..} first would be wrong, as {@code link/..} is the folder above the
-	 * link's target, not the folder holding the link.
+	 * link's target, not the folder holding the link. A link to nothing is placed
+	 * in its own folder's real location.
 	 */
 	@Nonnull
 	private static Path realPathForComparison(@Nonnull Path path) {
 		@Nonnull
 		Path absolute = path.toAbsolutePath();
-		@Nullable
-		Path existing = absolute;
-		while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
-			existing = existing.getParent();
+		for (@Nullable
+		Path existing = absolute; existing != null; existing = existing.getParent()) {
+			@Nullable
+			Path realExisting = Files.exists(existing, LinkOption.NOFOLLOW_LINKS) ? realPathOrNull(existing) : null;
+			if (realExisting != null) {
+				return existing.getNameCount() == absolute.getNameCount() ? realExisting
+						: realExisting.resolve(absolute.subpath(existing.getNameCount(), absolute.getNameCount()))
+								.normalize();
+			}
 		}
-		if (existing == null) {
-			return absolute.normalize();
-		}
+		return absolute.normalize();
+	}
+
+	/**
+	 * The real location of an existing path, with every link followed, or
+	 * {@code null} if it cannot be resolved, as for a link to nothing.
+	 */
+	@Nullable
+	private static Path realPathOrNull(@Nonnull Path existing) {
 		try {
-			@Nonnull
-			Path realExisting = existing.toRealPath();
-			return existing.getNameCount() == absolute.getNameCount() ? realExisting
-					: realExisting.resolve(absolute.subpath(existing.getNameCount(), absolute.getNameCount()))
-							.normalize();
-		} catch (IOException e) {
-			return absolute.normalize();
+			return existing.toRealPath();
+		} catch (IOException unresolvable) {
+			return null;
 		}
 	}
 	// </editor-fold>
@@ -1191,11 +1202,11 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Tells whether a directory is exactly the default temp directory fixed at
-	 * start-up once symbolic links are followed, so a subdirectory or a link
-	 * leading elsewhere does not count. Following links reads the file system,
-	 * which is safe because this runs inside the advice's guard against calling
-	 * itself. Any failure counts as "not the same directory".
+	 * Tells whether a directory, as given, is exactly the default temp directory
+	 * fixed at start-up once symbolic links are followed before any {@code ..}, so
+	 * a subdirectory or a link leading elsewhere does not count. Following links
+	 * reads the file system, which is safe because this runs inside the advice's
+	 * guard against calling itself. Any failure counts as "not the same directory".
 	 *
 	 * @param explicitDirectory the directory argument, a {@code Path} or a
 	 *                          {@code File}
@@ -1209,7 +1220,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		try {
 			@Nullable
-			Path candidate = variableToPath(explicitDirectory, true);
+			Path candidate = variableToGivenPath(explicitDirectory);
 			return candidate != null && candidate.toRealPath().equals(Path.of(frozenDirectory));
 		} catch (IOException | InvalidPathException unresolvable) {
 			return false;
@@ -1644,10 +1655,11 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * Returns {@code true} when {@code path} resolves to a location at or below
 	 * {@code directory}, using path-element boundaries rather than a raw string
 	 * prefix so that a sibling such as {@code /opt/jdk-17-evil} is not treated as
-	 * being under {@code /opt/jdk-17}. Comparison is purely lexical (no filesystem
-	 * access) to avoid re-entering the interceptors.
+	 * being under {@code /opt/jdk-17}. A path without {@code ..} is compared by its
+	 * text. A path with {@code ..} is compared where the file system takes it, with
+	 * links followed on both sides, as a link before {@code ..} leads elsewhere.
 	 *
-	 * @param path      the already-resolved path string under inspection
+	 * @param path      the path string under inspection, as given
 	 * @param directory the trusted directory root, or {@code null}
 	 * @return true if {@code path} is within {@code directory}
 	 */
@@ -1656,12 +1668,31 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			return false;
 		}
 		try {
+			Path candidate = Path.of(path).toAbsolutePath();
+			if (hasParentStep(candidate)) {
+				return realPathForComparison(candidate).startsWith(realPathForComparison(Path.of(directory)));
+			}
 			Path base = Path.of(directory).toAbsolutePath().normalize();
-			Path candidate = Path.of(path).toAbsolutePath().normalize();
-			return candidate.startsWith(base);
+			return candidate.normalize().startsWith(base);
 		} catch (InvalidPathException ignored) {
 			return false;
 		}
+	}
+
+	/**
+	 * Tells whether a path has a {@code ..} element, whose meaning depends on the
+	 * links before it.
+	 *
+	 * @param path the path as given
+	 * @return true if one of its elements is {@code ..}
+	 */
+	private static boolean hasParentStep(@Nonnull Path path) {
+		for (Path element : path) {
+			if ("..".equals(element.toString())) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -1741,8 +1772,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	/**
 	 * Tells whether a path names an entry directly inside a directory, not deeper,
-	 * once the directory part is resolved to its real location. Any failure counts
-	 * as "not inside".
+	 * once the directory part, as given, is resolved to its real location, with
+	 * links followed before any {@code ..}. Any failure counts as "not inside".
 	 *
 	 * @param path      the path to test
 	 * @param directory the directory, already resolved to its real location
@@ -1751,7 +1782,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	private static boolean isDirectlyInside(@Nonnull String path, @Nonnull String directory) {
 		try {
 			@Nullable
-			Path parent = Path.of(path).toAbsolutePath().normalize().getParent();
+			Path parent = Path.of(path).toAbsolutePath().getParent();
 			return parent != null && parent.toRealPath().equals(Path.of(directory));
 		} catch (IOException | InvalidPathException unresolvable) {
 			return false;
@@ -2049,6 +2080,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 			List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName,
 					parameters);
+			refuseDirectoryRelativePath(action, parameters, instance, fileSystemMethodToCheck,
+					describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod));
 			refuseChangeOfProtectedPath(actionsToValidate, declaringTypeName, methodName, fullMethodSignature,
 					attributes, parameters, instance, fileSystemMethodToCheck, studentCalledMethod);
 			if (checkCopyOrTransferSpecialCase(action, declaringTypeName, methodName, parameters, instance,

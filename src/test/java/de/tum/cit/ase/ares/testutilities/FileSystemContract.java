@@ -1166,6 +1166,37 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * A {@code ..} right after a link leads to the folder above the link's target,
+	 * so a path through it is judged there, for files that exist and files that do
+	 * not yet, also when deciding whether it lies in a trusted folder. Skips where
+	 * {@code ..} is applied before links, as on Windows.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException                  if the test files cannot be written
+	 * @throws ReflectiveOperationException if the target type is missing
+	 */
+	@Test
+	void aParentStepAfterALinkIsJudgedWhereItLeads(@TempDir Path directory)
+			throws IOException, ReflectiveOperationException {
+		Path folder = directory.toRealPath();
+		Path allowed = Files.createDirectories(folder.resolve("allowed"));
+		Path target = Files.createDirectories(folder.resolve("outside").resolve("target"));
+		Files.writeString(folder.resolve("outside").resolve("secret.txt"), "secret");
+		Path link = link(allowed.resolve("link"), target);
+		Assumptions.assumeTrue(Files.isRegularFile(link.resolve("..").resolve("secret.txt")),
+				"this system applies .. before it follows a link");
+		String[] allowList = new String[] { allowed.toString() };
+		assertThat(pathForbidden(link.resolve("..").resolve("secret.txt"), allowList, true)).isTrue();
+		assertThat(pathForbidden(link.resolve("..").resolve("missing.txt"), allowList, true)).isTrue();
+		assertThat(pathForbidden(allowed.resolve("link").resolve("..").resolve("link"), allowList, true)).isTrue();
+		Class<?>[] types = new Class<?>[] { String.class, String.class };
+		assertThat((Boolean) fileHelper("isPathWithin", types, link.resolve("..").resolve("secret.txt").toString(),
+				allowed.toString())).isFalse();
+		assertThat((Boolean) fileHelper("isPathWithin", types, target.resolve("..").resolve("secret.txt").toString(),
+				folder.resolve("outside").toString())).isTrue();
+	}
+
+	/**
 	 * An empty entry in the list is skipped, and a target without a path is never
 	 * refused.
 	 *

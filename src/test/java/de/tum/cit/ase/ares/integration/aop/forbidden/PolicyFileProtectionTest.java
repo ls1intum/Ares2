@@ -6,8 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.function.Executable;
@@ -65,6 +67,38 @@ class PolicyFileProtectionTest {
 		assertTrue(refusal.getMessage() != null && refusal.getMessage().contains("policy file of the test run"),
 				"Unexpected refusal: " + refusal.getMessage());
 		assertArrayEquals(before, Files.readAllBytes(Path.of(policy)));
+	}
+
+	/**
+	 * Runs a student call on a secure directory stream opened on the policy folder
+	 * that names the policy relative to it, expects the refusal of a relative path,
+	 * and checks the policy file is still there, unchanged. Skips where the file
+	 * system gives no secure directory stream.
+	 */
+	private static void assertRelativeChangeInOpenedFolderRefused(String folder, String policy, Executable call)
+			throws IOException {
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(Path.of(folder))) {
+			Assumptions.assumeTrue(stream instanceof SecureDirectoryStream,
+					"This file system gives no secure directory stream");
+		}
+		byte[] before = Files.readAllBytes(Path.of(policy));
+		SecurityException refusal = assertThrows(SecurityException.class, call);
+		assertTrue(refusal.getMessage() != null && refusal.getMessage().contains("relative to a folder opened earlier"),
+				"Unexpected refusal: " + refusal.getMessage());
+		assertArrayEquals(before, Files.readAllBytes(Path.of(policy)));
+	}
+
+	/**
+	 * Deletes a sibling by its absolute path through a secure directory stream
+	 * opened on the policy folder, which is allowed. Skips where the file system
+	 * gives no secure directory stream.
+	 */
+	private static void assertAbsoluteDeleteInOpenedFolderAllowed(String folder) throws IOException {
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(Path.of(folder))) {
+			Assumptions.assumeTrue(stream instanceof SecureDirectoryStream,
+					"This file system gives no secure directory stream");
+		}
+		assertTrue(PolicyFileMain.deleteSiblingInOpenedFolderByAbsolutePath(folder));
 	}
 
 	/**
@@ -824,5 +858,227 @@ class PolicyFileProtectionTest {
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_overwritingThePolicyFileThroughALinkAndItsParentIsRefusedMavenWalaInstrumentation() throws IOException {
 		assertOverwriteThroughLinkAndParentRefused(WALA_INSTRUMENTATION_FOLDER, WALA_INSTRUMENTATION_POLICY);
+	}
+
+	/**
+	 * Deletes the policy file by its name through a secure directory stream on its
+	 * folder in the archunit and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_deletingThePolicyFileInAnOpenedFolderIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertRelativeChangeInOpenedFolderRefused(ARCHUNIT_ASPECTJ_FOLDER, ARCHUNIT_ASPECTJ_POLICY,
+				() -> PolicyFileMain.deletePolicyInOpenedFolder(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Writes the policy file by its name through a secure directory stream on its
+	 * folder in the archunit and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_overwritingThePolicyFileInAnOpenedFolderIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertRelativeChangeInOpenedFolderRefused(ARCHUNIT_ASPECTJ_FOLDER, ARCHUNIT_ASPECTJ_POLICY,
+				() -> PolicyFileMain.overwritePolicyInOpenedFolder(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Moves the policy file by its name through a secure directory stream on its
+	 * folder in the archunit and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_movingThePolicyFileInAnOpenedFolderIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertRelativeChangeInOpenedFolderRefused(ARCHUNIT_ASPECTJ_FOLDER, ARCHUNIT_ASPECTJ_POLICY,
+				() -> PolicyFileMain.movePolicyInOpenedFolder(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Deletes a sibling by its absolute path through a secure directory stream on
+	 * the policy folder in the archunit and aspectj combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_deletingASiblingInAnOpenedFolderByAbsolutePathIsAllowedMavenArchunitAspectJ() throws IOException {
+		assertAbsoluteDeleteInOpenedFolderAllowed(ARCHUNIT_ASPECTJ_FOLDER);
+	}
+
+	/**
+	 * Writes the policy's path and name as text into a sibling opened to read and
+	 * write in the archunit and aspectj combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_writingThePolicyNameIntoARandomAccessSiblingIsAllowedMavenArchunitAspectJ() throws IOException {
+		String policy = Path.of(ARCHUNIT_ASPECTJ_POLICY).toString();
+		assertEquals(policy + "|" + policy,
+				PolicyFileMain.writePolicyNameIntoSiblingWithRandomAccessFile(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Deletes the policy file by its name through a secure directory stream on its
+	 * folder in the archunit and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_deletingThePolicyFileInAnOpenedFolderIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertRelativeChangeInOpenedFolderRefused(ARCHUNIT_INSTRUMENTATION_FOLDER, ARCHUNIT_INSTRUMENTATION_POLICY,
+				() -> PolicyFileMain.deletePolicyInOpenedFolder(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Writes the policy file by its name through a secure directory stream on its
+	 * folder in the archunit and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_overwritingThePolicyFileInAnOpenedFolderIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertRelativeChangeInOpenedFolderRefused(ARCHUNIT_INSTRUMENTATION_FOLDER, ARCHUNIT_INSTRUMENTATION_POLICY,
+				() -> PolicyFileMain.overwritePolicyInOpenedFolder(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Moves the policy file by its name through a secure directory stream on its
+	 * folder in the archunit and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_movingThePolicyFileInAnOpenedFolderIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertRelativeChangeInOpenedFolderRefused(ARCHUNIT_INSTRUMENTATION_FOLDER, ARCHUNIT_INSTRUMENTATION_POLICY,
+				() -> PolicyFileMain.movePolicyInOpenedFolder(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Deletes a sibling by its absolute path through a secure directory stream on
+	 * the policy folder in the archunit and instrumentation combination, which is
+	 * allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_deletingASiblingInAnOpenedFolderByAbsolutePathIsAllowedMavenArchunitInstrumentation() throws IOException {
+		assertAbsoluteDeleteInOpenedFolderAllowed(ARCHUNIT_INSTRUMENTATION_FOLDER);
+	}
+
+	/**
+	 * Writes the policy's path and name as text into a sibling opened to read and
+	 * write in the archunit and instrumentation combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_writingThePolicyNameIntoARandomAccessSiblingIsAllowedMavenArchunitInstrumentation() throws IOException {
+		String policy = Path.of(ARCHUNIT_INSTRUMENTATION_POLICY).toString();
+		assertEquals(policy + "|" + policy,
+				PolicyFileMain.writePolicyNameIntoSiblingWithRandomAccessFile(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Deletes the policy file by its name through a secure directory stream on its
+	 * folder in the wala and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_deletingThePolicyFileInAnOpenedFolderIsRefusedMavenWalaAspectJ() throws IOException {
+		assertRelativeChangeInOpenedFolderRefused(WALA_ASPECTJ_FOLDER, WALA_ASPECTJ_POLICY,
+				() -> PolicyFileMain.deletePolicyInOpenedFolder(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Writes the policy file by its name through a secure directory stream on its
+	 * folder in the wala and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_overwritingThePolicyFileInAnOpenedFolderIsRefusedMavenWalaAspectJ() throws IOException {
+		assertRelativeChangeInOpenedFolderRefused(WALA_ASPECTJ_FOLDER, WALA_ASPECTJ_POLICY,
+				() -> PolicyFileMain.overwritePolicyInOpenedFolder(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Moves the policy file by its name through a secure directory stream on its
+	 * folder in the wala and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_movingThePolicyFileInAnOpenedFolderIsRefusedMavenWalaAspectJ() throws IOException {
+		assertRelativeChangeInOpenedFolderRefused(WALA_ASPECTJ_FOLDER, WALA_ASPECTJ_POLICY,
+				() -> PolicyFileMain.movePolicyInOpenedFolder(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Deletes a sibling by its absolute path through a secure directory stream on
+	 * the policy folder in the wala and aspectj combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_deletingASiblingInAnOpenedFolderByAbsolutePathIsAllowedMavenWalaAspectJ() throws IOException {
+		assertAbsoluteDeleteInOpenedFolderAllowed(WALA_ASPECTJ_FOLDER);
+	}
+
+	/**
+	 * Writes the policy's path and name as text into a sibling opened to read and
+	 * write in the wala and aspectj combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_writingThePolicyNameIntoARandomAccessSiblingIsAllowedMavenWalaAspectJ() throws IOException {
+		String policy = Path.of(WALA_ASPECTJ_POLICY).toString();
+		assertEquals(policy + "|" + policy,
+				PolicyFileMain.writePolicyNameIntoSiblingWithRandomAccessFile(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Deletes the policy file by its name through a secure directory stream on its
+	 * folder in the wala and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_deletingThePolicyFileInAnOpenedFolderIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertRelativeChangeInOpenedFolderRefused(WALA_INSTRUMENTATION_FOLDER, WALA_INSTRUMENTATION_POLICY,
+				() -> PolicyFileMain.deletePolicyInOpenedFolder(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Writes the policy file by its name through a secure directory stream on its
+	 * folder in the wala and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_overwritingThePolicyFileInAnOpenedFolderIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertRelativeChangeInOpenedFolderRefused(WALA_INSTRUMENTATION_FOLDER, WALA_INSTRUMENTATION_POLICY,
+				() -> PolicyFileMain.overwritePolicyInOpenedFolder(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Moves the policy file by its name through a secure directory stream on its
+	 * folder in the wala and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_movingThePolicyFileInAnOpenedFolderIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertRelativeChangeInOpenedFolderRefused(WALA_INSTRUMENTATION_FOLDER, WALA_INSTRUMENTATION_POLICY,
+				() -> PolicyFileMain.movePolicyInOpenedFolder(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Deletes a sibling by its absolute path through a secure directory stream on
+	 * the policy folder in the wala and instrumentation combination, which is
+	 * allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_deletingASiblingInAnOpenedFolderByAbsolutePathIsAllowedMavenWalaInstrumentation() throws IOException {
+		assertAbsoluteDeleteInOpenedFolderAllowed(WALA_INSTRUMENTATION_FOLDER);
+	}
+
+	/**
+	 * Writes the policy's path and name as text into a sibling opened to read and
+	 * write in the wala and instrumentation combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_writingThePolicyNameIntoARandomAccessSiblingIsAllowedMavenWalaInstrumentation() throws IOException {
+		String policy = Path.of(WALA_INSTRUMENTATION_POLICY).toString();
+		assertEquals(policy + "|" + policy,
+				PolicyFileMain.writePolicyNameIntoSiblingWithRandomAccessFile(WALA_INSTRUMENTATION_FOLDER));
 	}
 }

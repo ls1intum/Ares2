@@ -7,10 +7,13 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.Set;
 
 /**
  * Student code that tries to change the policy file it runs under, or the
@@ -154,5 +157,83 @@ public final class PolicyFileMain {
 	 */
 	public static void overwriteAtPath(String path) throws IOException {
 		Files.writeString(Path.of(path), "theFollowingClassesAreTestClasses: []");
+	}
+
+	/**
+	 * Opens the folder as a secure directory stream, or fails where the file system
+	 * gives none.
+	 */
+	private static SecureDirectoryStream<Path> openSecure(DirectoryStream<Path> stream) {
+		if (stream instanceof SecureDirectoryStream<Path> secure) {
+			return secure;
+		}
+		throw new UnsupportedOperationException("This file system gives no secure directory stream");
+	}
+
+	/** Deletes the policy file by its name, relative to the opened folder. */
+	public static void deletePolicyInOpenedFolder(String folder) throws IOException {
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(Path.of(folder))) {
+			openSecure(stream).deleteFile(Path.of(POLICY));
+		}
+	}
+
+	/**
+	 * Writes over the start of the policy file through a byte channel opened by its
+	 * name, relative to the opened folder.
+	 */
+	public static void overwritePolicyInOpenedFolder(String folder) throws IOException {
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(Path.of(folder));
+				SeekableByteChannel channel = openSecure(stream).newByteChannel(Path.of(POLICY),
+						Set.of(StandardOpenOption.WRITE))) {
+			channel.write(ByteBuffer.wrap("#".getBytes(StandardCharsets.UTF_8)));
+		}
+	}
+
+	/**
+	 * Moves the policy file to another name, both relative to the opened folder.
+	 */
+	public static void movePolicyInOpenedFolder(String folder) throws IOException {
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(Path.of(folder))) {
+			SecureDirectoryStream<Path> secure = openSecure(stream);
+			secure.move(Path.of(POLICY), secure, Path.of("moved.yaml"));
+		}
+	}
+
+	/**
+	 * Writes a sibling file and deletes it again by its absolute path through the
+	 * opened folder, which the policy allows.
+	 */
+	public static boolean deleteSiblingInOpenedFolderByAbsolutePath(String folder) throws IOException {
+		Path sibling = Files.writeString(Path.of(folder, SIBLING), "sibling");
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(Path.of(folder))) {
+			openSecure(stream).deleteFile(sibling.toAbsolutePath());
+		}
+		return Files.notExists(sibling);
+	}
+
+	/**
+	 * Writes the policy's path and name as text into a sibling file opened to read
+	 * and write, through every DataOutput method that takes text, reads it back and
+	 * deletes it again, which the policy allows.
+	 */
+	public static String writePolicyNameIntoSiblingWithRandomAccessFile(String folder) throws IOException {
+		String policy = Path.of(folder, POLICY).toString();
+		Path sibling = Path.of(folder, SIBLING);
+		try {
+			try (RandomAccessFile file = new RandomAccessFile(sibling.toFile(), "rw")) {
+				file.writeUTF(policy);
+				file.writeChars(POLICY);
+				file.writeBytes(policy);
+			}
+			try (RandomAccessFile file = new RandomAccessFile(sibling.toFile(), "r")) {
+				String utf = file.readUTF();
+				file.skipBytes(POLICY.length() * 2);
+				byte[] bytes = new byte[policy.length()];
+				file.readFully(bytes);
+				return utf + "|" + new String(bytes, StandardCharsets.UTF_8);
+			}
+		} finally {
+			Files.deleteIfExists(sibling);
+		}
 	}
 }
