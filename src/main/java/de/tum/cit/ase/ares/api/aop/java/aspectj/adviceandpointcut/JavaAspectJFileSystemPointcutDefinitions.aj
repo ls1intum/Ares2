@@ -143,7 +143,9 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
     // Instrumentation rewrites application archive calls to JavaInstrumentationArchiveCallSite,
     // which checks them itself; that check is inactive under an AspectJ policy. Exclude the
     // wrapper here: the agent loads it on the boot class loader, which sees AspectJ only when it
-    // is on the boot class path, so a woven copy stops the agent from starting.
+    // is on the boot class path, so a woven copy stops the agent from starting. The file system
+    // toolbox of instrumentation is loaded there too and lists folders itself, so it is excluded
+    // for the same reason.
     pointcut filesReadMethods():
             (call(* java.awt.Toolkit+.createImage(..)) ||
                     call(* java.awt.Toolkit+.getImage(..)) ||
@@ -229,7 +231,8 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.util.prefs.Preferences+.exportSubtree(..)) ||
                     call(* java.util.prefs.Preferences+.userRoot(..)) ||
                     call(* java.util.prefs.Preferences+.systemRoot(..)))
-            && !within(de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationArchiveCallSite);
+            && !within(de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationArchiveCallSite)
+            && !within(de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceFileSystemToolbox);
 
     // Note: Files.newByteChannel is intentionally NOT included here.
     // It is already in filesReadMethods, and the actual operation (read/write/create)

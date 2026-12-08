@@ -120,6 +120,32 @@ class PolicyFileProtectionTest {
 		}
 	}
 
+	/**
+	 * Opens the policy file to append, as test code, hands the stream to a student
+	 * call that writes into it, which must be refused, and restores the file.
+	 */
+	private static void assertWriteIntoPolicyStreamRefused(String policy, StreamCall call) throws IOException {
+		byte[] before = Files.readAllBytes(Path.of(policy));
+		try (OutputStream out = new FileOutputStream(policy, true)) {
+			assertChangeOfPolicyRefused(policy, () -> call.run(out));
+		} finally {
+			Files.write(Path.of(policy), before);
+		}
+	}
+
+	/** A student call given a stream the test opened. */
+	@FunctionalInterface
+	private interface StreamCall {
+
+		/**
+		 * Runs the call.
+		 *
+		 * @param out the stream the test opened
+		 * @throws IOException if the call fails
+		 */
+		void run(OutputStream out) throws IOException;
+	}
+
 	/** A student call given a channel the test opened. */
 	@FunctionalInterface
 	private interface ChannelCall {
@@ -1646,5 +1672,211 @@ class PolicyFileProtectionTest {
 	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
 	void test_pushingOutsideTheAllowedFolderIsRefusedMavenWalaAspectJ() throws IOException {
 		assertPushOutsideRefused(WALA_ASPECTJ_FOLDER);
+	}
+
+	/**
+	 * Copies a sibling into a stream on the policy in the archunit and aspectj
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingIntoAStreamOnThePolicyIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertWriteIntoPolicyStreamRefused(ARCHUNIT_ASPECTJ_POLICY,
+				out -> PolicyFileMain.copySiblingInto(ARCHUNIT_ASPECTJ_FOLDER, out));
+	}
+
+	/**
+	 * Stores properties into a buffer around a stream on the policy in the archunit
+	 * and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoAWrappedStreamOnThePolicyIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertWriteIntoPolicyStreamRefused(ARCHUNIT_ASPECTJ_POLICY, PolicyFileMain::storePropertiesIntoBuffered);
+	}
+
+	/**
+	 * Stores properties through a writer around a stream on the policy in the
+	 * archunit and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesThroughAWriterOnThePolicyIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertWriteIntoPolicyStreamRefused(ARCHUNIT_ASPECTJ_POLICY, PolicyFileMain::storePropertiesThroughWriter);
+	}
+
+	/**
+	 * Copies a sibling into memory in the archunit and aspectj combination, which
+	 * is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingIntoMemoryIsAllowedMavenArchunitAspectJ() throws IOException {
+		assertEquals("changed", PolicyFileMain.copySiblingIntoMemory(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Copies a sibling into a buffered stream on another sibling in the archunit
+	 * and aspectj combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingIntoAStreamOnASiblingIsAllowedMavenArchunitAspectJ() throws IOException {
+		assertEquals("changed", PolicyFileMain.copySiblingIntoStreamOnAnotherSibling(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Copies a sibling into a stream on the policy in the archunit and
+	 * instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingIntoAStreamOnThePolicyIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertWriteIntoPolicyStreamRefused(ARCHUNIT_INSTRUMENTATION_POLICY,
+				out -> PolicyFileMain.copySiblingInto(ARCHUNIT_INSTRUMENTATION_FOLDER, out));
+	}
+
+	/**
+	 * Stores properties into a buffer around a stream on the policy in the archunit
+	 * and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoAWrappedStreamOnThePolicyIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertWriteIntoPolicyStreamRefused(ARCHUNIT_INSTRUMENTATION_POLICY,
+				PolicyFileMain::storePropertiesIntoBuffered);
+	}
+
+	/**
+	 * Stores properties through a writer around a stream on the policy in the
+	 * archunit and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesThroughAWriterOnThePolicyIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertWriteIntoPolicyStreamRefused(ARCHUNIT_INSTRUMENTATION_POLICY,
+				PolicyFileMain::storePropertiesThroughWriter);
+	}
+
+	/**
+	 * Copies a sibling into memory in the archunit and instrumentation combination,
+	 * which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingIntoMemoryIsAllowedMavenArchunitInstrumentation() throws IOException {
+		assertEquals("changed", PolicyFileMain.copySiblingIntoMemory(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Copies a sibling into a buffered stream on another sibling in the archunit
+	 * and instrumentation combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingIntoAStreamOnASiblingIsAllowedMavenArchunitInstrumentation() throws IOException {
+		assertEquals("changed", PolicyFileMain.copySiblingIntoStreamOnAnotherSibling(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Copies a sibling into a stream on the policy in the wala and aspectj
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingIntoAStreamOnThePolicyIsRefusedMavenWalaAspectJ() throws IOException {
+		assertWriteIntoPolicyStreamRefused(WALA_ASPECTJ_POLICY,
+				out -> PolicyFileMain.copySiblingInto(WALA_ASPECTJ_FOLDER, out));
+	}
+
+	/**
+	 * Stores properties into a buffer around a stream on the policy in the wala and
+	 * aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoAWrappedStreamOnThePolicyIsRefusedMavenWalaAspectJ() throws IOException {
+		assertWriteIntoPolicyStreamRefused(WALA_ASPECTJ_POLICY, PolicyFileMain::storePropertiesIntoBuffered);
+	}
+
+	/**
+	 * Stores properties through a writer around a stream on the policy in the wala
+	 * and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesThroughAWriterOnThePolicyIsRefusedMavenWalaAspectJ() throws IOException {
+		assertWriteIntoPolicyStreamRefused(WALA_ASPECTJ_POLICY, PolicyFileMain::storePropertiesThroughWriter);
+	}
+
+	/**
+	 * Copies a sibling into memory in the wala and aspectj combination, which is
+	 * allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingIntoMemoryIsAllowedMavenWalaAspectJ() throws IOException {
+		assertEquals("changed", PolicyFileMain.copySiblingIntoMemory(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Copies a sibling into a buffered stream on another sibling in the wala and
+	 * aspectj combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingIntoAStreamOnASiblingIsAllowedMavenWalaAspectJ() throws IOException {
+		assertEquals("changed", PolicyFileMain.copySiblingIntoStreamOnAnotherSibling(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Copies a sibling into a stream on the policy in the wala and instrumentation
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingIntoAStreamOnThePolicyIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertWriteIntoPolicyStreamRefused(WALA_INSTRUMENTATION_POLICY,
+				out -> PolicyFileMain.copySiblingInto(WALA_INSTRUMENTATION_FOLDER, out));
+	}
+
+	/**
+	 * Stores properties into a buffer around a stream on the policy in the wala and
+	 * instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoAWrappedStreamOnThePolicyIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertWriteIntoPolicyStreamRefused(WALA_INSTRUMENTATION_POLICY, PolicyFileMain::storePropertiesIntoBuffered);
+	}
+
+	/**
+	 * Stores properties through a writer around a stream on the policy in the wala
+	 * and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesThroughAWriterOnThePolicyIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertWriteIntoPolicyStreamRefused(WALA_INSTRUMENTATION_POLICY, PolicyFileMain::storePropertiesThroughWriter);
+	}
+
+	/**
+	 * Copies a sibling into memory in the wala and instrumentation combination,
+	 * which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingIntoMemoryIsAllowedMavenWalaInstrumentation() throws IOException {
+		assertEquals("changed", PolicyFileMain.copySiblingIntoMemory(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Copies a sibling into a buffered stream on another sibling in the wala and
+	 * instrumentation combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingIntoAStreamOnASiblingIsAllowedMavenWalaInstrumentation() throws IOException {
+		assertEquals("changed", PolicyFileMain.copySiblingIntoStreamOnAnotherSibling(WALA_INSTRUMENTATION_FOLDER));
 	}
 }

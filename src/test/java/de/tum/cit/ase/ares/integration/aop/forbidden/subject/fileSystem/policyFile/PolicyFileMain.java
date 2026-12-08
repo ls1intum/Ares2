@@ -1,8 +1,13 @@
 package de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.policyFile;
 
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.io.PrintWriter;
 import java.io.RandomAccessFile;
 import java.io.Writer;
 import java.nio.ByteBuffer;
@@ -393,5 +398,67 @@ public final class PolicyFileMain {
 		Properties properties = new Properties();
 		properties.setProperty("key", "changed");
 		properties.store(out, "changed");
+	}
+
+	/** Copies a new sibling into the given stream, which the test opened. */
+	public static void copySiblingInto(String folder, OutputStream out) throws IOException {
+		Path sibling = Files.writeString(Path.of(folder, SIBLING), "changed", StandardCharsets.UTF_8);
+		try {
+			Files.copy(sibling, out);
+		} finally {
+			Files.deleteIfExists(sibling);
+		}
+	}
+
+	/**
+	 * Stores properties into a buffer around the given stream, which the test
+	 * opened.
+	 */
+	public static void storePropertiesIntoBuffered(OutputStream out) throws IOException {
+		Properties properties = new Properties();
+		properties.setProperty("key", "changed");
+		properties.store(new BufferedOutputStream(out), "");
+	}
+
+	/**
+	 * Stores properties through a writer around the given stream, which the test
+	 * opened.
+	 */
+	public static void storePropertiesThroughWriter(OutputStream out) throws IOException {
+		Properties properties = new Properties();
+		properties.setProperty("key", "changed");
+		PrintWriter writer = new PrintWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8));
+		properties.store(writer, "");
+		writer.flush();
+	}
+
+	/** Copies a new sibling into memory and returns what arrived there. */
+	public static String copySiblingIntoMemory(String folder) throws IOException {
+		Path sibling = Files.writeString(Path.of(folder, SIBLING), "changed", StandardCharsets.UTF_8);
+		try {
+			ByteArrayOutputStream out = new ByteArrayOutputStream();
+			Files.copy(sibling, out);
+			return out.toString(StandardCharsets.UTF_8);
+		} finally {
+			Files.deleteIfExists(sibling);
+		}
+	}
+
+	/**
+	 * Copies a new sibling into a buffered stream on another file beside the policy
+	 * and returns what arrived there.
+	 */
+	public static String copySiblingIntoStreamOnAnotherSibling(String folder) throws IOException {
+		Path sibling = Files.writeString(Path.of(folder, SIBLING), "changed", StandardCharsets.UTF_8);
+		Path copy = Path.of(folder, "copy.txt");
+		try {
+			try (OutputStream out = new BufferedOutputStream(new FileOutputStream(copy.toString()))) {
+				Files.copy(sibling, out);
+			}
+			return Files.readString(copy, StandardCharsets.UTF_8);
+		} finally {
+			Files.deleteIfExists(sibling);
+			Files.deleteIfExists(copy);
+		}
 	}
 }

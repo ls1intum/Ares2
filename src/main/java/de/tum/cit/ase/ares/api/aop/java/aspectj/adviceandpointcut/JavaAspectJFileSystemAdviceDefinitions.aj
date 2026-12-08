@@ -2,13 +2,19 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
 
 //<editor-fold desc="imports">
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.io.Writer;
 import java.lang.reflect.Array;
 import java.lang.reflect.InaccessibleObjectException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.nio.channels.Channel;
 import java.nio.channels.FileChannel;
+import java.nio.file.DirectoryIteratorException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
@@ -197,6 +203,28 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 */
 	@Nonnull
 	private static final String PREFERENCES_BACKING_STORE = "<java.util.prefs backing store>";
+
+	/** Stands for a log file's generation number, a character no real path holds. */
+	private static final char LOG_GENERATION = '\uE000';
+
+	/** Stands for the unique number a log file pattern places with {@code %u}. */
+	private static final char LOG_UNIQUE = '\uE001';
+
+	/**
+	 * Stands for the unique number the JDK adds after a dot where the pattern
+	 * places none, which it leaves out while the number is zero.
+	 */
+	private static final char LOG_UNIQUE_SUFFIX = '\uE002';
+
+	/** What the JDK adds to a log file's name to name its lock file. */
+	@Nonnull
+	private static final String LOG_LOCK_SUFFIX = ".lck";
+
+	/** The most log files a handler may keep for Ares to check each one. */
+	private static final int MAX_LOG_FILES_CHECKED = 1000;
+
+	/** The most streams, writers and channels followed from one destination. */
+	private static final int MAX_WRAPPERS_FOLLOWED = 32;
 
 	/**
 	 * Returns whether the intercepted call targets the Java Preferences API. Its
@@ -660,13 +688,18 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		boolean foldersAboveCount = changesAFolderAbove(effectiveActions);
 		@Nullable
-		Object[] changeTargets = changeTargetsOf(declaringTypeName, methodName, parameters, instance);
+		boolean logHandler = isLogFileHandlerCreation(declaringTypeName, methodName);
+		@Nullable
+		Object[] changeTargets = logHandler ? new Object[0]
+				: changeTargetsOf(declaringTypeName, methodName, parameters, instance);
 		@Nullable
 		String touchedPath;
-		if (changeTargets != null) {
+		if (logHandler) {
+			touchedPath = findProtectedLogFile(parameters, protectedPaths);
+		} else if (changeTargets != null) {
 			touchedPath = findProtectedPathInTargets(changeTargets, protectedPaths, foldersAboveCount);
 		} else if (isCopyOfAFile(declaringTypeName, methodName, instance)) {
-			touchedPath = findProtectedPath(isolateParameter(parameters, 1), IgnoreValues.NONE, protectedPaths,
+			touchedPath = findProtectedPathInTargets(isolateParameter(parameters, 1), protectedPaths,
 					foldersAboveCount);
 		} else {
 			touchedPath = parameters == null ? null
@@ -714,7 +747,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 	/**
 	 * Returns the first changed value that names a protected path, read as a path
-	 * or, as a channel or stream is, through its own fields, or {@code null}.
+	 * or, for a stream, writer or channel, as the file it writes to, or
+	 * {@code null}.
 	 */
 	@Nullable
 	private static String findProtectedPathInTargets(@Nonnull Object[] changeTargets, @Nonnull String[] protectedPaths,
@@ -723,8 +757,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		Object changeTarget : changeTargets) {
 			@Nullable
 			String touchedPath = findProtectedPathIn(changeTarget, protectedPaths, foldersAboveCount);
-			if (touchedPath == null && changeTarget != null) {
-				touchedPath = findProtectedPath(fieldValuesOf(changeTarget), IgnoreValues.NONE, protectedPaths, false);
+			if (touchedPath == null && (changeTarget instanceof OutputStream || changeTarget instanceof Writer
+					|| changeTarget instanceof Channel)) {
+				touchedPath = findProtectedDestination(changeTarget, protectedPaths);
 			}
 			if (touchedPath != null) {
 				return touchedPath;
@@ -734,28 +769,509 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * The values of an object's own fields in name order, {@code null} for a static
-	 * field or one that cannot be read.
+	 * Returns a protected file a stream, writer or channel writes to, found by
+	 * following what it wraps, or {@code null}.
 	 */
-	@Nonnull
-	private static Object[] fieldValuesOf(@Nonnull Object value) {
-		@Nonnull
-		java.lang.reflect.Field[] fields = declaredFieldsInNameOrder(value.getClass());
-		@Nonnull
-		Object[] values = new Object[fields.length];
-		for (int i = 0; i < fields.length; i++) {
-			if (java.lang.reflect.Modifier.isStatic(fields[i].getModifiers())) {
-				continue;
-			}
-			try {
-				fields[i].setAccessible(true);
-				values[i] = fields[i].get(value);
-			} catch (InaccessibleObjectException | IllegalAccessException | SecurityException
-					| IllegalArgumentException unreadable) {
-				values[i] = null;
+	@Nullable
+	private static String findProtectedDestination(@Nonnull Object destination, @Nonnull String[] protectedPaths) {
+		for (@Nonnull
+		Path file : destinationFilesOf(destination)) {
+			if (namesProtectedPath(file, protectedPaths, false)) {
+				return file.toAbsolutePath().toString();
 			}
 		}
-		return values;
+		return null;
+	}
+
+	/**
+	 * The files a stream, writer or channel writes to, found by following the
+	 * streams, writers and channels it wraps, each once. A chain longer than
+	 * {@link #MAX_WRAPPERS_FOLLOWED} is refused, as Ares could not tell its end.
+	 */
+	@Nonnull
+	private static List<Path> destinationFilesOf(@Nonnull Object destination) {
+		@Nonnull
+		List<Path> files = new ArrayList<>();
+		@Nonnull
+		List<Object> followed = new ArrayList<>();
+		@Nonnull
+		Deque<Object> pending = new ArrayDeque<>();
+		pending.add(destination);
+		while (!pending.isEmpty()) {
+			@Nonnull
+			Object current = pending.removeFirst();
+			if (!holdsSameObject(followed, current)) {
+				if (followed.size() == MAX_WRAPPERS_FOLLOWED) {
+					throw new SecurityException(localize("security.advice.file.system.unknown.action", "stream target"));
+				}
+				followed.add(current);
+				collectDestination(current, files, pending);
+			}
+		}
+		return files;
+	}
+
+	/**
+	 * Whether the list holds this very object. It compares identities, as a
+	 * stream's own {@code equals} could run code of the student.
+	 */
+	private static boolean holdsSameObject(@Nonnull List<Object> objects, @Nonnull Object candidate) {
+		for (@Nonnull
+		Object object : objects) {
+			if (object == candidate) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Notes the file a JDK file channel or a file stream writes to, and queues
+	 * what any other stream, writer or channel wraps. A file channel of the JDK
+	 * wraps nothing further.
+	 */
+	private static void collectDestination(@Nonnull Object current, @Nonnull List<Path> files,
+			@Nonnull Deque<Object> pending) {
+		if (current instanceof FileChannel && current.getClass().getClassLoader() == null) {
+			addPathField(current.getClass(), current, files);
+			return;
+		}
+		if (current instanceof FileOutputStream) {
+			addPathField(FileOutputStream.class, current, files);
+		}
+		queueWrappedDestinations(current, pending);
+	}
+
+	/**
+	 * Adds the file named in the {@code path} field the given JDK class declares,
+	 * if the object holds one. A field Ares cannot read refuses the call.
+	 */
+	private static void addPathField(@Nonnull Class<?> owner, @Nonnull Object holder, @Nonnull List<Path> files) {
+		try {
+			@Nonnull
+			java.lang.reflect.Field pathField = owner.getDeclaredField("path");
+			pathField.setAccessible(true);
+			if (pathField.get(holder) instanceof String path) {
+				files.add(Path.of(path));
+			}
+		} catch (NoSuchFieldException | IllegalAccessException | InaccessibleObjectException | SecurityException
+				| InvalidPathException unreadable) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", "stream target"),
+					unreadable);
+		}
+	}
+
+	/**
+	 * Queues the streams, writers and channels held in the fields that JDK classes
+	 * declare for the object, a writer's lock included. Fields of the student's
+	 * own classes are not read, as reading them could load further classes.
+	 */
+	private static void queueWrappedDestinations(@Nonnull Object current, @Nonnull Deque<Object> pending) {
+		for (@Nullable
+		Class<?> type = current.getClass(); type != null; type = type.getSuperclass()) {
+			if (type.getClassLoader() == null) {
+				for (@Nonnull
+				java.lang.reflect.Field field : declaredFieldsInNameOrder(type)) {
+					@Nullable
+					Object value = leadsToDestination(field) ? readDestinationField(field, current) : null;
+					if (value instanceof OutputStream || value instanceof Writer || value instanceof Channel) {
+						pending.add(value);
+					}
+				}
+			}
+		}
+	}
+
+	/**
+	 * Whether an instance field can hold where its object writes to: a stream,
+	 * writer or channel, or a writer's lock. The encoder of an
+	 * {@code OutputStreamWriter} is left out: it writes to the stream that is the
+	 * writer's lock, and the JDK does not open its fields.
+	 */
+	private static boolean leadsToDestination(@Nonnull java.lang.reflect.Field field) {
+		if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+			return false;
+		}
+		@Nonnull
+		String owner = field.getDeclaringClass().getName();
+		if ("java.io.OutputStreamWriter".equals(owner) && "se".equals(field.getName())) {
+			return false;
+		}
+		@Nonnull
+		Class<?> type = field.getType();
+		return OutputStream.class.isAssignableFrom(type) || Writer.class.isAssignableFrom(type)
+				|| Channel.class.isAssignableFrom(type) || "java.io.Writer".equals(owner) && "lock".equals(field.getName());
+	}
+
+	/**
+	 * Reads a field a JDK class declares. A field Ares cannot read refuses the
+	 * call, as what it holds could be a protected file.
+	 */
+	@Nullable
+	private static Object readDestinationField(@Nonnull java.lang.reflect.Field field, @Nonnull Object holder) {
+		try {
+			field.setAccessible(true);
+			return field.get(holder);
+		} catch (InaccessibleObjectException | IllegalAccessException | SecurityException
+				| IllegalArgumentException unreadable) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", "stream target"),
+					unreadable);
+		}
+	}
+
+	/**
+	 * Whether the call makes a JDK log handler, whose first argument is a pattern
+	 * for file names rather than a path.
+	 */
+	private static boolean isLogFileHandlerCreation(@Nonnull String declaringTypeName, @Nonnull String methodName) {
+		return "java.util.logging.FileHandler".equals(declaringTypeName) && "<init>".equals(methodName);
+	}
+
+	/**
+	 * The file names a log handler's pattern can give, as a path with markers for
+	 * the numbers, or {@code null} for a pattern the JDK refuses itself. A handler
+	 * without arguments is refused, as its pattern comes from the logging setup,
+	 * which Ares cannot read safely before the handler is made.
+	 */
+	@Nullable
+	private static Path logFileTemplate(@Nullable Object[] parameters) {
+		if (parameters == null || parameters.length == 0) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", "log file pattern"));
+		}
+		if (!(parameters[0] instanceof String pattern) || pattern.isEmpty()) {
+			return null;
+		}
+		try {
+			return expandLogFilePattern(Path.of(pattern), logFileCount(parameters));
+		} catch (InvalidPathException invalid) {
+			return null;
+		}
+	}
+
+	/** How many log files the handler keeps: its third argument, or one. */
+	private static int logFileCount(@Nullable Object[] parameters) {
+		return parameters != null && parameters.length >= 3 && parameters[2] instanceof Integer count
+				? Math.max(count, 1)
+				: 1;
+	}
+
+	/**
+	 * Builds a log file name from a pattern the way the JDK's handler does, part
+	 * by part, but leaves markers for the numbers, including those the JDK adds
+	 * after a dot where the pattern places none.
+	 */
+	@Nonnull
+	private static Path expandLogFilePattern(@Nonnull Path pattern, int count) {
+		@Nullable
+		Path result = null;
+		@Nonnull
+		StringBuilder word = new StringBuilder();
+		@Nullable
+		Path previous = null;
+		@Nonnull
+		boolean[] numbersPlaced = new boolean[2];
+		for (@Nonnull
+		Path element : pattern) {
+			if (previous != null) {
+				previous = previous.resolveSibling(word.toString());
+				result = result == null ? previous : result.resolve(previous);
+			}
+			word.setLength(0);
+			@Nullable
+			Path restart = appendLogWord(element.toString(), word, numbersPlaced);
+			result = restart == null ? result : restart;
+			previous = element;
+		}
+		if (count > 1 && !numbersPlaced[0]) {
+			word.append('.').append(LOG_GENERATION);
+		}
+		if (!numbersPlaced[1]) {
+			word.append(LOG_UNIQUE_SUFFIX);
+		}
+		@Nonnull
+		Path last = previous == null ? Path.of(word.toString()) : previous.resolveSibling(word.toString());
+		@Nonnull
+		Path joined = result == null ? last : result.resolve(last);
+		@Nullable
+		Path root = pattern.getRoot();
+		return root == null ? joined : root.resolve(joined);
+	}
+
+	/**
+	 * Adds one part of a log file pattern to the word: {@code %g} and {@code %u}
+	 * as markers, {@code %%} as a percent sign. Returns the folder the last
+	 * {@code %t} or {@code %h} starts the name again at, or {@code null}.
+	 */
+	@Nullable
+	private static Path appendLogWord(@Nonnull String part, @Nonnull StringBuilder word,
+			@Nonnull boolean[] numbersPlaced) {
+		@Nullable
+		Path restart = null;
+		int index = 0;
+		while (index < part.length()) {
+			char character = part.charAt(index);
+			index++;
+			char token = index < part.length() ? Character.toLowerCase(part.charAt(index)) : ' ';
+			if (character != '%' || "tghu%".indexOf(token) < 0) {
+				word.append(character);
+			} else {
+				index++;
+				if (token == 't' || token == 'h') {
+					restart = logRestartFolder(token);
+					word.setLength(0);
+				} else if (token == 'g') {
+					word.append(LOG_GENERATION);
+					numbersPlaced[0] = true;
+				} else if (token == 'u') {
+					word.append(LOG_UNIQUE);
+					numbersPlaced[1] = true;
+				} else {
+					word.append('%');
+				}
+			}
+		}
+		return restart;
+	}
+
+	/**
+	 * The folder {@code %t} or {@code %h} starts a log file name at, read as the
+	 * JDK reads it when the handler is made.
+	 */
+	@Nonnull
+	private static Path logRestartFolder(char token) {
+		@Nullable
+		String folder = token == 't' ? System.getProperty("java.io.tmpdir") : null;
+		if (folder == null) {
+			folder = System.getProperty("user.home");
+		}
+		if (folder == null) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", "log file pattern"));
+		}
+		return Path.of(folder);
+	}
+
+	/**
+	 * Returns a protected path a log handler could change, or {@code null}: a
+	 * protected file or folder one of its file names can be, or an entry of such
+	 * a name that is a link to one. A folder that cannot be told is refused.
+	 */
+	@Nullable
+	private static String findProtectedLogFile(@Nullable Object[] parameters, @Nonnull String[] protectedPaths) {
+		@Nullable
+		Path template = logFileTemplate(parameters);
+		if (template == null) {
+			return null;
+		}
+		@Nonnull
+		Path absolute = template.toAbsolutePath();
+		@Nullable
+		Path name = absolute.getFileName();
+		if (name == null) {
+			return absolute.toString();
+		}
+		int count = logFileCount(parameters);
+		for (@Nonnull
+		Path folder : logFolders(absolute, count)) {
+			@Nullable
+			Path realFolder = realPathForComparison(folder);
+			if (realFolder == null) {
+				return folder.toString();
+			}
+			@Nullable
+			String touchedPath = findProtectedLogFileIn(realFolder, name.toString(), count, protectedPaths);
+			if (touchedPath != null) {
+				return touchedPath;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The folders a log file name can lie in: each part of the way as written, or,
+	 * where a part holds a number, every existing entry there whose name fits.
+	 */
+	@Nonnull
+	private static List<Path> logFolders(@Nonnull Path absolute, int count) {
+		@Nonnull
+		List<Path> folders = new ArrayList<>();
+		folders.add(absolute.getRoot());
+		for (int i = 0; i < absolute.getNameCount() - 1; i++) {
+			@Nonnull
+			String part = absolute.getName(i).toString();
+			@Nonnull
+			List<Path> next = new ArrayList<>();
+			for (@Nonnull
+			Path folder : folders) {
+				if (holdsLogNumber(part)) {
+					next.addAll(entriesNamedLike(folder, part, count));
+				} else {
+					next.add(folder.resolve(part));
+				}
+			}
+			folders = next;
+		}
+		return folders;
+	}
+
+	/** Whether a part of a log file name holds a marker for a number. */
+	private static boolean holdsLogNumber(@Nonnull String part) {
+		return part.indexOf(LOG_GENERATION) >= 0 || part.indexOf(LOG_UNIQUE) >= 0
+				|| part.indexOf(LOG_UNIQUE_SUFFIX) >= 0;
+	}
+
+	/**
+	 * The entries of a folder whose names fit a log file name or its lock file,
+	 * none when it is no folder. A folder Ares cannot list is refused, as an
+	 * entry in it could be a link.
+	 */
+	@Nonnull
+	private static List<Path> entriesNamedLike(@Nonnull Path folder, @Nonnull String template, int count) {
+		@Nonnull
+		List<Path> entries = new ArrayList<>();
+		if (!Files.isDirectory(folder)) {
+			return entries;
+		}
+		try (DirectoryStream<Path> listing = Files.newDirectoryStream(folder)) {
+			for (@Nonnull
+			Path entry : listing) {
+				@Nullable
+				Path entryName = entry.getFileName();
+				if (entryName != null && fitsLogFileName(template, entryName.toString(), count)) {
+					entries.add(entry);
+				}
+			}
+		} catch (IOException | DirectoryIteratorException unreadable) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", "log file folder"),
+					unreadable);
+		}
+		return entries;
+	}
+
+	/**
+	 * Returns a protected path a log file in this folder could change, or
+	 * {@code null}: a protected file or a folder above one, lying right here under
+	 * a fitting name, or an entry of a fitting name that leads to either.
+	 */
+	@Nullable
+	private static String findProtectedLogFileIn(@Nonnull Path realFolder, @Nonnull String template, int count,
+			@Nonnull String[] protectedPaths) {
+		for (@Nonnull
+		String protectedPath : protectedPaths) {
+			for (@Nullable
+			Path above = Path.of(protectedPath); above != null; above = above.getParent()) {
+				@Nullable
+				Path aboveName = above.getFileName();
+				if (aboveName != null && realFolder.equals(above.getParent())
+						&& fitsLogFileName(template, aboveName.toString(), count)) {
+					return above.toString();
+				}
+			}
+		}
+		for (@Nonnull
+		Path entry : entriesNamedLike(realFolder, template, count)) {
+			if (namesProtectedPath(entry, protectedPaths, true)) {
+				return entry.toAbsolutePath().toString();
+			}
+		}
+		return null;
+	}
+
+	/** Whether a name fits a log file name, or the lock file named after it. */
+	private static boolean fitsLogFileName(@Nonnull String template, @Nonnull String name, int count) {
+		int stem = name.length() - LOG_LOCK_SUFFIX.length();
+		return fitsLogName(template, 0, name, 0, count) || stem > 0
+				&& name.regionMatches(true, stem, LOG_LOCK_SUFFIX, 0, LOG_LOCK_SUFFIX.length())
+				&& fitsLogName(template, 0, name.substring(0, stem), 0, count);
+	}
+
+	/**
+	 * Whether the name from {@code at} on fits the template from {@code from} on.
+	 * Letters match regardless of case, as a file system may treat them, and a
+	 * marker takes any number the JDK could write there.
+	 */
+	private static boolean fitsLogName(@Nonnull String template, int from, @Nonnull String name, int at, int count) {
+		if (from == template.length()) {
+			return at == name.length();
+		}
+		char expected = template.charAt(from);
+		if (expected == LOG_GENERATION || expected == LOG_UNIQUE) {
+			return fitsLogNumber(template, from + 1, name, at, expected == LOG_GENERATION ? count : Integer.MAX_VALUE,
+					count);
+		}
+		if (expected == LOG_UNIQUE_SUFFIX) {
+			return fitsLogName(template, from + 1, name, at, count) || at < name.length() && name.charAt(at) == '.'
+					&& fitsLogNumber(template, from + 1, name, at + 1, Integer.MAX_VALUE, count);
+		}
+		return at < name.length() && sameLetter(expected, name.charAt(at))
+				&& fitsLogName(template, from + 1, name, at + 1, count);
+	}
+
+	/**
+	 * Whether a number below the limit, written without leading zeros as the JDK
+	 * writes it, starts the name at {@code at} and the rest fits the template from
+	 * {@code from} on.
+	 */
+	private static boolean fitsLogNumber(@Nonnull String template, int from, @Nonnull String name, int at, long limit,
+			int count) {
+		long value = 0;
+		for (int end = at; end < name.length() && name.charAt(end) >= '0' && name.charAt(end) <= '9'; end++) {
+			value = value * 10 + name.charAt(end) - '0';
+			if (value >= limit || end > at && name.charAt(at) == '0') {
+				return false;
+			}
+			if (fitsLogName(template, from, name, end + 1, count)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Whether two characters are the same letter, regardless of case. */
+	private static boolean sameLetter(char expected, char actual) {
+		return expected == actual || Character.toLowerCase(expected) == Character.toLowerCase(actual)
+				|| Character.toUpperCase(expected) == Character.toUpperCase(actual);
+	}
+
+	/**
+	 * The files a log handler can write, for the allow-list: each numbered file it
+	 * keeps and its lock file, with the unique number zero. Any other call keeps
+	 * its arguments. A handler keeping more than {@link #MAX_LOG_FILES_CHECKED}
+	 * files is refused.
+	 */
+	@Nullable
+	private static Object[] logFilesToCheck(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object[] parameters) {
+		if (!isLogFileHandlerCreation(declaringTypeName, methodName)) {
+			return parameters;
+		}
+		@Nullable
+		Path template = logFileTemplate(parameters);
+		if (template == null) {
+			return parameters;
+		}
+		int count = logFileCount(parameters);
+		if (count > MAX_LOG_FILES_CHECKED) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", "log file count"));
+		}
+		@Nonnull
+		String text = template.toString();
+		@Nonnull
+		Object[] files = new Object[count + 1];
+		for (int generation = 0; generation < count; generation++) {
+			files[generation] = Path.of(logFileName(text, generation));
+		}
+		files[count] = Path.of(logFileName(text, 0) + LOG_LOCK_SUFFIX);
+		return files;
+	}
+
+	/**
+	 * The name a log file template gives for the generation and the unique number
+	 * zero, which the JDK does not add where the pattern places no {@code %u}.
+	 */
+	@Nonnull
+	private static String logFileName(@Nonnull String template, int generation) {
+		return template.replace(String.valueOf(LOG_GENERATION), String.valueOf(generation))
+				.replace(String.valueOf(LOG_UNIQUE), "0").replace(String.valueOf(LOG_UNIQUE_SUFFIX), "");
 	}
 
 	/**
@@ -2130,6 +2646,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if (isEntryReadOnOpenArchive(action, declaringTypeName, thisJoinPoint)) {
 			return;
 		}
+		@Nullable
+		Object[] checkedParameters = logFilesToCheck(declaringTypeName, methodName, parameters);
 		for (Map.Entry<String, Boolean> actionCheck : actionsToValidate) {
 			String actionToCheck = actionCheck.getKey();
 			boolean allowNonExistingPaths = Boolean.TRUE.equals(actionCheck.getValue());
@@ -2152,8 +2670,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			});
 			boolean noAllowRuleConfigured = allowedPaths == null || allowedPaths.length == 0;
 			@Nullable
-			String illegallyInteractedThroughParameter = (parameters == null || parameters.length == 0) ? null
-					: checkIfVariableCriteriaIsViolated(parameters, allowedPaths,
+			String illegallyInteractedThroughParameter = (checkedParameters == null || checkedParameters.length == 0) ? null
+					: checkIfVariableCriteriaIsViolated(checkedParameters, allowedPaths,
 							parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature), methodName,
 									instance),
 							allowNonExistingPaths);
