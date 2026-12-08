@@ -1380,7 +1380,7 @@ final class FailureReportingSources {
 					case "network" -> "connect".equals(lower) ? "open"
 							: "send".equals(lower) || "receive".equals(lower) ? lower : null;
 					case "command" -> "execute".equals(lower) ? "execute" : null;
-					case "thread" -> "create".equals(lower) ? "create" : null;
+					case "thread" -> "create".equals(lower) || "manipulate".equals(lower) ? lower : null;
 					default -> null;
 					};
 				}
@@ -1401,6 +1401,7 @@ final class FailureReportingSources {
 					case "network.receive" -> "reporting.security.violation.phrase.network.receive";
 					case "command.execute" -> "reporting.security.violation.phrase.command.execute";
 					case "thread.create" -> "reporting.security.violation.phrase.thread.create";
+					case "thread.manipulate" -> "reporting.security.violation.phrase.thread.manipulate";
 					default -> null;
 					};
 				}

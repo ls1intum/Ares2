@@ -113,6 +113,7 @@ class MessagesCatalogueTest {
 			"reporting.security.violation.phrase.file.delete", "reporting.security.violation.phrase.network.open",
 			"reporting.security.violation.phrase.network.send", "reporting.security.violation.phrase.network.receive",
 			"reporting.security.violation.phrase.command.execute", "reporting.security.violation.phrase.thread.create",
+			"reporting.security.violation.phrase.thread.manipulate",
 			"reporting.security.violation.phrase.import.import");
 
 	/**

@@ -1087,6 +1087,46 @@ class GeneratedFailureReportingTest {
 		}
 
 		/**
+		 * With privileged-only reporting at HIGH, a blocked thread manipulation shows
+		 * its own kind, as a blocked thread creation does, while LOW still shows only
+		 * that a policy was violated.
+		 *
+		 * @throws Exception if the generated hook cannot be loaded
+		 */
+		@Test
+		void aBlockedThreadManipulationShowsItsKind() throws Exception {
+			assertThat(inEnglish(() -> renderedBy(full, new Blocked("thread", "manipulate", "java.lang.Thread"))))
+					.isEqualTo(inEnglish(() -> SecurityViolationFeedbackTexts.medium("thread.manipulate")));
+			assertThat(inEnglish(() -> renderedBy(full, new Blocked("thread", "create", "java.lang.Thread"))))
+					.isEqualTo(inEnglish(() -> SecurityViolationFeedbackTexts.medium("thread.create")));
+			assertThat(
+					inEnglish(() -> renderedBy(lowPrivileged, new Blocked("thread", "manipulate", "java.lang.Thread"))))
+							.isEqualTo(inEnglish(SecurityViolationFeedbackTexts::low));
+		}
+
+		/**
+		 * Renders a blocked action with the failure reporting of one compiled project.
+		 *
+		 * @param project   the compiled project.
+		 * @param violation the blocked action.
+		 * @return the rendered text
+		 */
+		private static String renderedBy(Path project, Throwable violation) {
+			try (java.net.URLClassLoader loader = new java.net.URLClassLoader(
+					new java.net.URL[] { project.toUri().toURL(),
+							project.resolveSibling(project.getFileName() + "-resources").toUri().toURL() },
+					ArchitectureFeedbackLevel.class.getClassLoader())) {
+				java.lang.reflect.Method rendered = loader
+						.loadClass("de.tum.cit.ase.ares.generated.GeneratedFailureReporting")
+						.getDeclaredMethod("renderedViolation", Throwable.class);
+				rendered.setAccessible(true);
+				return ((Throwable) rendered.invoke(null, violation)).getMessage();
+			} catch (Exception unexpected) {
+				throw new IllegalStateException(unexpected);
+			}
+		}
+
+		/**
 		 * At DEBUG, the report keeps the blocked action's own stack, so an instructor
 		 * sees where the action happened.
 		 *
