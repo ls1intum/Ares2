@@ -100,6 +100,25 @@ class PolicyFileWayTest {
 	}
 
 	/**
+	 * A missing policy of another test behind a link that points to nothing is
+	 * protected where the link leads, then the link itself, as either one replaced
+	 * would put a different policy at the path the test names.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the folders cannot be made
+	 */
+	@Test
+	void aMissingPolicyBehindADanglingLinkIsProtectedWhereTheLinkLeads(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path missing = Files.createDirectories(folder.resolve("shared")).resolve("missing.yaml");
+		Path dangling = link(Files.createDirectories(folder.resolve("rules")).resolve("later.yaml"), missing);
+		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(dangling)).containsExactly(missing, dangling);
+		assertThat(PolicyFileWay
+				.pathsOnTheWayToOrWhereItWouldBe(dangling.resolveSibling("..").resolve("rules").resolve("later.yaml")))
+						.containsExactly(missing, dangling);
+	}
+
+	/**
 	 * Creates a symbolic link, or skips the test where links cannot be made.
 	 *
 	 * @param link   where the link goes

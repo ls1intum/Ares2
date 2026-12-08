@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 import javax.annotation.Nonnull;
@@ -49,15 +50,62 @@ final class PolicyFileWay {
 	 */
 	@Nonnull
 	static List<Path> pathsOnTheWayTo(@Nonnull Path policyPath) throws IOException {
+		return walk(policyPath.toAbsolutePath(), policyPath.toRealPath());
+	}
+
+	/**
+	 * Lists the paths to protect for a policy file of another test, like
+	 * {@link #pathsOnTheWayTo(Path)}. Where that file does not exist yet, the place
+	 * it would be created at comes first, past any link on the way, then the links
+	 * and folders met. Where even the way fails, the place the path names is kept.
+	 *
+	 * @param policyPath the policy file as the other test names it
+	 * @return the paths to protect, never empty
+	 */
+	@Nonnull
+	static List<Path> pathsOnTheWayToOrWhereItWouldBe(@Nonnull Path policyPath) {
+		try {
+			return pathsOnTheWayTo(policyPath);
+		} catch (IOException | SecurityException | InvalidPathException unresolvable) {
+			return wayToWhereItWouldBe(policyPath);
+		}
+	}
+
+	/**
+	 * Lists the paths to protect for a policy file that does not exist, or, where
+	 * its way cannot be walked either, the place its path names.
+	 *
+	 * @param policyPath the missing policy file
+	 * @return the paths to protect, never empty
+	 */
+	@Nonnull
+	private static List<Path> wayToWhereItWouldBe(@Nonnull Path policyPath) {
+		try {
+			return walk(policyPath.toAbsolutePath(), null);
+		} catch (IOException | SecurityException | InvalidPathException unresolvable) {
+			return List.of(whereItWouldBe(policyPath.toAbsolutePath()));
+		}
+	}
+
+	/**
+	 * Walks a path part by part, following links, and lists its end first, then the
+	 * links met, then the folders passed that lie above none of these. Without a
+	 * real location, the walk ends at the first missing part, and the rest of the
+	 * path below it is where the file would be.
+	 *
+	 * @param absolute the policy file as an absolute path
+	 * @param real     its real location, or {@code null} if it is missing
+	 * @return the paths to protect, the end first
+	 * @throws IOException if a part of the way cannot be resolved
+	 */
+	@Nonnull
+	private static List<Path> walk(@Nonnull Path absolute, @Nullable Path real) throws IOException {
+		@Nullable
+		Path end = real;
 		@Nonnull
-		Path real = policyPath.toRealPath();
-		@Nonnull
-		Set<Path> way = new LinkedHashSet<>();
-		way.add(real);
+		Set<Path> links = new LinkedHashSet<>();
 		@Nonnull
 		Set<Path> passedFolders = new LinkedHashSet<>();
-		@Nonnull
-		Path absolute = policyPath.toAbsolutePath();
 		@Nullable
 		Path current = absolute.getRoot();
 		@Nonnull
@@ -75,36 +123,43 @@ final class PolicyFileWay {
 				if (++linksFollowed > MAX_LINKS_FOLLOWED) {
 					throw new FileSystemLoopException(link.toString());
 				}
-				way.add(link.toRealPath(LinkOption.NOFOLLOW_LINKS));
+				links.add(link.toRealPath(LinkOption.NOFOLLOW_LINKS));
 				@Nonnull
 				Path target = Files.readSymbolicLink(link);
 				current = target.isAbsolute() ? target.getRoot() : current;
 				addInFront(pending, target);
+			} else if (real == null && Files.notExists(current.resolve(name), LinkOption.NOFOLLOW_LINKS)) {
+				end = belowMissingPart(current.resolve(name), pending);
+				break;
 			} else if (!".".equals(name.toString())) {
 				current = folderOnTheWay(current.resolve(name), real, passedFolders);
 			}
 		}
+		@Nonnull
+		Set<Path> way = new LinkedHashSet<>();
+		way.add(end == null ? Objects.requireNonNullElse(current, absolute) : end);
+		way.addAll(links);
 		passedFolders.stream().filter(folder -> way.stream().noneMatch(entry -> entry.startsWith(folder)))
 				.forEach(way::add);
 		return List.copyOf(way);
 	}
 
 	/**
-	 * Lists the paths to protect for a policy file of another test, like
-	 * {@link #pathsOnTheWayTo(Path)}. Where that file or its way cannot be resolved
-	 * yet, the place it would be created at is protected instead, so that no code
-	 * creates it there.
+	 * The place a missing part and the parts still to walk below it name, as the
+	 * file would be created there.
 	 *
-	 * @param policyPath the policy file as the other test names it
-	 * @return the paths to protect, never empty
+	 * @param missing the first part of the way that does not exist
+	 * @param pending the parts still to walk
+	 * @return the place the file would be created at
 	 */
 	@Nonnull
-	static List<Path> pathsOnTheWayToOrWhereItWouldBe(@Nonnull Path policyPath) {
-		try {
-			return pathsOnTheWayTo(policyPath);
-		} catch (IOException | SecurityException | InvalidPathException unresolvable) {
-			return List.of(whereItWouldBe(policyPath.toAbsolutePath()));
+	private static Path belowMissingPart(@Nonnull Path missing, @Nonnull Deque<Path> pending) {
+		@Nonnull
+		Path place = missing;
+		for (Path name : pending) {
+			place = place.resolve(name);
 		}
+		return place.normalize();
 	}
 
 	/**
@@ -112,20 +167,20 @@ final class PolicyFileWay {
 	 * real location, named by its real location then.
 	 *
 	 * @param entry         the folder, inside a folder already resolved
-	 * @param real          the real location of the policy file
+	 * @param real          the real location of the policy file, if it exists
 	 * @param passedFolders the folders noted so far
 	 * @return the folder, from which the way goes on
 	 * @throws IOException if the folder does not exist
 	 */
 	@Nonnull
-	private static Path folderOnTheWay(@Nonnull Path entry, @Nonnull Path real, @Nonnull Set<Path> passedFolders)
+	private static Path folderOnTheWay(@Nonnull Path entry, @Nullable Path real, @Nonnull Set<Path> passedFolders)
 			throws IOException {
-		if (real.startsWith(entry)) {
+		if (real != null && real.startsWith(entry)) {
 			return entry;
 		}
 		@Nonnull
 		Path existing = entry.toRealPath(LinkOption.NOFOLLOW_LINKS);
-		if (!real.startsWith(existing)) {
+		if (real == null || !real.startsWith(existing)) {
 			passedFolders.add(existing);
 		}
 		return existing;

@@ -4,8 +4,12 @@ import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Method;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.Deque;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -165,15 +169,16 @@ public final class PolicyFilesOfTheRun implements TestExecutionListener {
 	}
 
 	/**
-	 * Notes the policy files named on a class, its superclasses, their methods and
-	 * the classes nested in it. A class whose parts cannot be loaded is skipped.
+	 * Notes the policy files named on a class, its superclasses and every interface
+	 * above them, their methods and the classes nested in it. A class whose parts
+	 * cannot be loaded is skipped.
 	 *
 	 * @param testClass the class to search
 	 * @param named     where to note the policy files found
 	 */
 	private static void searchClass(@Nonnull Class<?> testClass, @Nonnull Set<Path> named) {
 		try {
-			for (Class<?> type = testClass; type != null && type != Object.class; type = type.getSuperclass()) {
+			for (Class<?> type : typesAbove(testClass)) {
 				note(type, named);
 				for (Method method : type.getDeclaredMethods()) {
 					note(method, named);
@@ -185,6 +190,28 @@ public final class PolicyFilesOfTheRun implements TestExecutionListener {
 		} catch (LinkageError | SecurityException unloadable) {
 			return;
 		}
+	}
+
+	/**
+	 * A class with its superclasses and every interface they implement or extend,
+	 * each once, without {@code Object}.
+	 *
+	 * @param testClass the class
+	 * @return the class and the types above it
+	 */
+	@Nonnull
+	private static Set<Class<?>> typesAbove(@Nonnull Class<?> testClass) {
+		Set<Class<?>> types = new LinkedHashSet<>();
+		Deque<Class<?>> pending = new ArrayDeque<>();
+		pending.add(testClass);
+		while (!pending.isEmpty()) {
+			Class<?> type = pending.removeFirst();
+			if (type != Object.class && types.add(type)) {
+				Optional.ofNullable(type.getSuperclass()).ifPresent(pending::addLast);
+				pending.addAll(Arrays.asList(type.getInterfaces()));
+			}
+		}
+		return types;
 	}
 
 	/**

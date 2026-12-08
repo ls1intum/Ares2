@@ -158,6 +158,17 @@ class PolicyFilesOfTheRunTest {
 						.contains(Path.of("listed-fixture/ListedPolicy.yaml").toAbsolutePath());
 	}
 
+	/**
+	 * A policy named on a default test that a listed class inherits through the
+	 * interfaces of its superclass is known.
+	 */
+	@Test
+	void aPolicyOnAnInheritedDefaultTestIsKnown() {
+		assertThat(PolicyFilesOfTheRun.namedWith(Optional.empty(),
+				List.of(PolicyFilesOfTheRunInheritingFixture.class.getName())))
+						.contains(Path.of("interface-fixture/InheritedPolicy.yaml").toAbsolutePath());
+	}
+
 	/** The class of a running test is searched even without a plan. */
 	@Test
 	void theClassOfTheRunningTestIsSearched() {
