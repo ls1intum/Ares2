@@ -471,6 +471,8 @@ regardingFileSystemInteractions:
 | `executeAllFiles` | true/false | Allow executing files |
 | `deleteAllFiles` | true/false | Allow deleting files |
 
+No entry lets student code change the policy file its test runs under, or move or delete a folder above it. Ares reads that file again before every test. The instructor reference on [file system access](/instructor/policy-reference/file-system-access#what-no-entry-permits) explains the protection.
+
 **Example: Allow reading from a data folder**
 
 ```yaml

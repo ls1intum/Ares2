@@ -647,6 +647,132 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * A protected file may be read but not written, even where every path may be
+	 * written.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void aProtectedFileIsRefusedEvenWhereEveryPathMayChange(@TempDir Path directory) throws IOException {
+		Path policy = protectedPolicy(directory);
+		grantEverything();
+		assertThat(refusal("overwrite", writeString(policy, "rewritten")).getMessage()).contains(protectedFile());
+		assertAllowed("read", read(Path.class, policy));
+	}
+
+	/**
+	 * Without a protected file, a write allowed by the lists stays allowed.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void nothingIsProtectedWithoutAProtectedFile(@TempDir Path directory) throws IOException {
+		Path policy = existing(directory);
+		grantEverything();
+		set("pathsProtectedFromChange", new String[0]);
+		assertAllowed("overwrite", writeString(policy, "rewritten"));
+	}
+
+	/**
+	 * A link to a protected file, or a linked folder above it, leads to the same
+	 * file and is refused as well.
+	 *
+	 * @param viaFolder whether the folder above the file is the link
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void aProtectedFileReachedThroughALinkIsRefused(boolean viaFolder, @TempDir Path directory) throws IOException {
+		Path real = Files.createDirectory(directory.resolve("real"));
+		Path policy = protectedPolicy(real);
+		Path linked = viaFolder ? link(directory.resolve("linked"), real).resolve(policy.getFileName())
+				: link(directory.resolve("linked.txt"), policy);
+		grantEverything();
+		assertThat(refusal("overwrite", writeString(linked, "rewritten")).getMessage()).contains(protectedFile());
+	}
+
+	/**
+	 * A hard link made before the run is the protected file under another name and
+	 * is refused, while copying the protected file elsewhere only reads it and is
+	 * allowed.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void aHardLinkIsRefusedButACopyElsewhereIsAllowed(@TempDir Path directory) throws IOException {
+		Path policy = protectedPolicy(directory);
+		Path hardLink = hardLink(directory.resolve("alias.txt"), policy);
+		grantEverything();
+		assertThat(refusal("overwrite", writeString(hardLink, "rewritten")).getMessage()).contains(protectedFile());
+		assertAllowed("overwrite", copy(policy, directory.resolve("copy.txt")));
+	}
+
+	/**
+	 * Creates a hard link, or skips the test where hard links cannot be made.
+	 *
+	 * @param link   where the link goes
+	 * @param target the existing file
+	 * @return the link
+	 */
+	private static Path hardLink(Path link, Path target) {
+		try {
+			return Files.createLink(link, target);
+		} catch (IOException | UnsupportedOperationException | SecurityException unsupported) {
+			return Assumptions.abort("hard links cannot be created here: " + unsupported);
+		}
+	}
+
+	/**
+	 * The folder holding a protected file may not be deleted, but asking to create
+	 * it again, which changes nothing, is allowed.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void theFolderAboveAProtectedFileMayNotBeDeleted(@TempDir Path directory) throws IOException {
+		Path folder = Files.createDirectory(directory.resolve("folder"));
+		protectedPolicy(folder);
+		grantEverything();
+		Call delete = method(File.class, "delete", new Class<?>[0], folder.toFile());
+		assertThat(refusal("delete", delete).getMessage()).contains(protectedFile());
+		assertAllowed("create", method(File.class, "mkdir", new Class<?>[0], folder.toFile()));
+	}
+
+	/**
+	 * Writes a file into a folder and protects it from change.
+	 *
+	 * @param folder the folder
+	 * @return the protected file
+	 * @throws IOException if it cannot be written or resolved
+	 */
+	private Path protectedPolicy(Path folder) throws IOException {
+		Path policy = existing(folder);
+		set("pathsProtectedFromChange", new String[] { policy.toRealPath().toString() });
+		return policy;
+	}
+
+	/** Lets every action touch every path. */
+	private void grantEverything() {
+		for (String action : ACTIONS) {
+			set(settingOf(action), new String[] { "*" });
+		}
+	}
+
+	/**
+	 * The reason given for a change to a protected file.
+	 *
+	 * @return the reason, in the active language
+	 */
+	private static String protectedFile() {
+		return Messages.localized("security.advice.denial.reason.policy.file.protected");
+	}
+
+	/**
 	 * Sets one advice setting for the backend under test.
 	 *
 	 * @param name  the setting
