@@ -18,6 +18,7 @@ import org.junit.jupiter.api.extension.InvocationInterceptor.Invocation;
 import org.opentest4j.AssertionFailedError;
 import org.opentest4j.IncompleteExecutionException;
 import org.opentest4j.MultipleFailuresError;
+import org.opentest4j.TestAbortedException;
 import org.slf4j.*;
 
 import de.tum.cit.ase.ares.api.context.TestContext;
@@ -113,9 +114,10 @@ public final class ReportingUtils {
 	 * The report under privileged-only reporting. A blocked action found anywhere
 	 * in the failure shows only its kind, as at {@code MEDIUM}, or the {@code LOW}
 	 * text at {@code LOW}, and never the text of the failures around it. Without
-	 * one, a privileged failure or an aborted test keeps its report, redacted as at
-	 * {@code MEDIUM} when the search could not read it completely, and any other
-	 * failure is reported as the instructor's text.
+	 * one, a privileged failure keeps its report, redacted as at {@code MEDIUM}
+	 * when the search could not read it completely; JUnit's own abort stays an
+	 * abort, as {@link #abortReport} says; any other failure is reported as the
+	 * instructor's text.
 	 */
 	private static Throwable privilegedOnlyReport(Throwable t, Inspection inspection, TestContext context,
 			String nonprivilegedFailureMessage) {
@@ -123,10 +125,42 @@ public final class ReportingUtils {
 		if (inspection.violation() != null) {
 			return renderedViolation(t, inspection, levelForABlockedAction(context), policyFile);
 		}
-		if (t instanceof PrivilegedException || t instanceof IncompleteExecutionException) {
+		if (t instanceof PrivilegedException) {
 			return inspectedReport(t, inspection, levelForABlockedAction(context), policyFile);
 		}
+		if (t.getClass() == TestAbortedException.class) {
+			return abortReport(t, nonprivilegedFailureMessage);
+		}
 		return nonprivilegedFailure(nonprivilegedFailureMessage);
+	}
+
+	/**
+	 * The report of JUnit's own abort, never a subclass student code wrote: a new
+	 * abort with the instructor's text and the abort's stack, so neither its own
+	 * message, which the tested code may have written, nor any failure it carries
+	 * is shown. Built within the bound, since reading the stack locks the abort;
+	 * when that cannot finish, the failure could not be read.
+	 *
+	 * @param t    the abort.
+	 * @param text the instructor's text.
+	 * @return the failure to report.
+	 */
+	private static Throwable abortReport(Throwable t, String text) {
+		return withinTheBound(() -> abortWithoutItsOwnText(t, text)).orElseGet(ReportingUtils::uninspectable);
+	}
+
+	/**
+	 * A new abort with the given text and the given abort's stack, and nothing
+	 * else.
+	 *
+	 * @param t    the abort.
+	 * @param text the instructor's text.
+	 * @return the new abort.
+	 */
+	private static Throwable abortWithoutItsOwnText(Throwable t, String text) {
+		TestAbortedException rebuilt = new TestAbortedException(text);
+		rebuilt.setStackTrace(t.getStackTrace());
+		return rebuilt;
 	}
 
 	/**
@@ -175,7 +209,7 @@ public final class ReportingUtils {
 	 * Reports a failure of a test's constructor or lifecycle method like one of the
 	 * test: a hidden test's as the hidden text, a blocked action at the feedback
 	 * level, and under privileged-only reporting as {@link #privilegedOnlyReport}
-	 * says. An aborted test without a blocked action keeps its report. An
+	 * says. Otherwise an aborted test without a blocked action keeps its report. An
 	 * unreadable policy fails the test, with the setup failure attached.
 	 *
 	 * @param t       the failure.
@@ -193,8 +227,7 @@ public final class ReportingUtils {
 		}
 		Inspection inspection = inspect(t);
 		Optional<String> nonprivilegedFailureMessage = ConfigurationUtils.getNonprivilegedFailureMessage(context);
-		if (nonprivilegedFailureMessage.isPresent()
-				&& (inspection.violation() != null || !(t instanceof IncompleteExecutionException))) {
+		if (nonprivilegedFailureMessage.isPresent()) {
 			return privilegedOnlyReport(t, inspection, context, nonprivilegedFailureMessage.get());
 		}
 		if (t instanceof PrivilegedException) {
@@ -305,7 +338,8 @@ public final class ReportingUtils {
 	 * is set again afterwards.
 	 */
 	private static <R> Optional<R> withinTheBound(Callable<R> step) {
-		return withTheInterruptKept(() -> onAWorker(step));
+		return withTheInterruptKept(
+				() -> onAWorker(step, Executors.newSingleThreadExecutor(ReportingUtils::inspectionThread)));
 	}
 
 	/**
@@ -327,11 +361,15 @@ public final class ReportingUtils {
 	}
 
 	/**
-	 * Starts a step on its own worker thread, waits for it at most
-	 * {@link #INSPECTION_TIMEOUT}, and shuts the worker down afterwards.
+	 * Starts a step on the given worker, waits for it at most
+	 * {@link #INSPECTION_TIMEOUT}, and shuts the worker down afterwards, also when
+	 * the step cannot be started.
+	 *
+	 * @param step   the step.
+	 * @param worker the executor to run it on.
+	 * @return what the step returned, or empty when it failed or ran late.
 	 */
-	private static <R> Optional<R> onAWorker(Callable<R> step) {
-		ExecutorService worker = Executors.newSingleThreadExecutor(ReportingUtils::inspectionThread);
+	static <R> Optional<R> onAWorker(Callable<R> step, ExecutorService worker) {
 		try {
 			return awaitedOrStopped(worker.submit(() -> attempted(step)), worker);
 		} finally {

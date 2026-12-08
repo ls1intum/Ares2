@@ -20,6 +20,8 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -1337,25 +1339,98 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
-	 * A report whose worker cannot even start still sets the caller's interrupt
-	 * flag again, which it cleared before starting the worker.
+	 * A report whose worker refuses the step, because it cannot create a thread,
+	 * still shuts the worker down and sets the caller's interrupt flag again, which
+	 * it cleared before starting the worker.
 	 */
 	@Test
 	void aWorkerThatCannotStartKeepsTheInterruptFlag() {
+		ThreadPoolExecutor noThreads = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new SynchronousQueue<>(),
+				step -> null);
 		Thread.currentThread().interrupt();
 		try {
-			assertThrows(RejectedExecutionException.class, () -> ReportingUtils.withTheInterruptKept(() -> {
-				throw new RejectedExecutionException("no worker");
-			}));
+			assertThrows(RejectedExecutionException.class, () -> ReportingUtils
+					.withTheInterruptKept(() -> ReportingUtils.onAWorker(() -> "never", noThreads)));
 			assertThat(Thread.currentThread().isInterrupted()).isTrue();
+			assertThat(noThreads.isShutdown()).isTrue();
 		} finally {
 			Thread.interrupted();
+			noThreads.shutdownNow();
 		}
 	}
 
 	/**
+	 * With only privileged failures reported, JUnit's own abort stays an abort, in
+	 * the test and in a setup method, but shows the policy's message instead of its
+	 * own and none of the failures it carries.
+	 *
+	 * @param policy the method carrying the policy.
+	 * @throws NoSuchMethodException if the fixture method is missing
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "privilegedOnlyPolicy", "privilegedHighPolicy", "privilegedDebugPolicy" })
+	void underPrivilegedOnlyAnAbortLosesWhatItCarries(String policy) throws NoSuchMethodException {
+		org.opentest4j.TestAbortedException aborted = new org.opentest4j.TestAbortedException("not yet",
+				new IllegalStateException("cause secret"));
+		aborted.addSuppressed(new IllegalStateException("suppressed secret"));
+		TestContext context = contextFor(policy);
+		String policyMessage = ConfigurationUtils.getNonprivilegedFailureMessage(context).orElseThrow();
+		for (Throwable reported : List.of(ReportingUtils.processThrowable(aborted, context),
+				ReportingUtils.processLifecycleFailure(aborted, context))) {
+			assertThat(reported).isExactlyInstanceOf(org.opentest4j.TestAbortedException.class)
+					.hasMessage(policyMessage).hasNoCause().hasNoSuppressedExceptions();
+			assertThat(reported.getStackTrace()).isEqualTo(aborted.getStackTrace());
+		}
+	}
+
+	/**
+	 * With only privileged failures reported, an abort of a class student code
+	 * wrote gets the policy's message, in the test and in a setup method, so
+	 * neither its text nor the failures it carries show.
+	 *
+	 * @param policy the method carrying the policy.
+	 * @throws NoSuchMethodException if the fixture method is missing
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "privilegedOnlyPolicy", "privilegedHighPolicy", "privilegedDebugPolicy" })
+	void underPrivilegedOnlyAStudentAbortGetsThePolicyMessage(String policy) throws NoSuchMethodException {
+		StudentAbort aborted = new StudentAbort(new IllegalStateException("cause secret"));
+		aborted.addSuppressed(new IllegalStateException("suppressed secret"));
+		TestContext context = contextFor(policy);
+		String policyMessage = ConfigurationUtils.getNonprivilegedFailureMessage(context).orElseThrow();
+		assertThat(ReportingUtils.processThrowable(aborted, context)).isExactlyInstanceOf(AssertionError.class)
+				.hasMessage(policyMessage).hasNoCause().hasNoSuppressedExceptions();
+		assertThat(ReportingUtils.processLifecycleFailure(aborted, context)).isExactlyInstanceOf(AssertionError.class)
+				.hasMessage(policyMessage).hasNoCause().hasNoSuppressedExceptions();
+	}
+
+	/**
+	 * With only privileged failures reported, an abort of a class student code
+	 * wrote whose cause is a blocked action shows only the kind of that action, in
+	 * the test and in a setup method.
+	 *
+	 * @param policy   the method carrying the policy.
+	 * @param expected the text the policy shows.
+	 * @throws ReflectiveOperationException if the violation cannot be created
+	 */
+	@ParameterizedTest
+	@CsvSource({ "privilegedOnlyPolicy,LOW", "privilegedHighPolicy,MEDIUM", "privilegedDebugPolicy,MEDIUM" })
+	void underPrivilegedOnlyAStudentAbortCarryingAViolationShowsOnlyItsKind(String policy, String expected)
+			throws ReflectiveOperationException {
+		Locale.setDefault(Locale.ENGLISH);
+		StudentAbort aborted = new StudentAbort(realViolation());
+		aborted.addSuppressed(new IllegalStateException("suppressed secret"));
+		TestContext context = contextFor(policy);
+		String text = "LOW".equals(expected) ? LOW_TEXT : MEDIUM_TEXT;
+		assertThat(ReportingUtils.processThrowable(aborted, context)).isExactlyInstanceOf(SecurityException.class)
+				.hasMessage(text).hasNoCause().hasNoSuppressedExceptions();
+		assertThat(ReportingUtils.processLifecycleFailure(aborted, context))
+				.isExactlyInstanceOf(SecurityException.class).hasMessage(text).hasNoCause().hasNoSuppressedExceptions();
+	}
+
+	/**
 	 * With only privileged failures reported, a test body skipped by an assumption
-	 * stays skipped instead of failing with the policy's message, at any level.
+	 * stays skipped, with the policy's message, at any level.
 	 *
 	 * @param policy the method carrying the policy.
 	 * @throws NoSuchMethodException if the fixture method is missing
@@ -1365,8 +1440,35 @@ class SecurityViolationFeedbackTest {
 	void underPrivilegedOnlyAnAbortedTestStaysAborted(String policy) throws NoSuchMethodException {
 		org.opentest4j.TestAbortedException aborted = assertThrows(org.opentest4j.TestAbortedException.class,
 				() -> org.junit.jupiter.api.Assumptions.assumeTrue(false, "not yet"));
-		assertThat(ReportingUtils.processThrowable(aborted, contextFor(policy)))
-				.isInstanceOf(org.opentest4j.TestAbortedException.class).hasMessageContaining("not yet");
+		TestContext context = contextFor(policy);
+		assertThat(ReportingUtils.processThrowable(aborted, context))
+				.isExactlyInstanceOf(org.opentest4j.TestAbortedException.class)
+				.hasMessage(ConfigurationUtils.getNonprivilegedFailureMessage(context).orElseThrow());
+	}
+
+	/**
+	 * With only privileged failures reported, an assumption whose message is the
+	 * text of a blocked action the tested code caught stays skipped, but shows the
+	 * policy's message, so the blocked action's target never shows, in the test and
+	 * in a setup method.
+	 *
+	 * @param policy the method carrying the policy.
+	 * @throws ReflectiveOperationException if the violation cannot be created
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "privilegedOnlyPolicy", "privilegedHighPolicy", "privilegedDebugPolicy" })
+	void underPrivilegedOnlyAnAbortCannotCarryABlockedActionsText(String policy) throws ReflectiveOperationException {
+		String caught = realViolation().getMessage();
+		org.opentest4j.TestAbortedException aborted = assertThrows(org.opentest4j.TestAbortedException.class,
+				() -> org.junit.jupiter.api.Assumptions.assumeTrue(false, caught));
+		assertThat(aborted).hasMessageContaining("/etc/passwd");
+		TestContext context = contextFor(policy);
+		String policyMessage = ConfigurationUtils.getNonprivilegedFailureMessage(context).orElseThrow();
+		for (Throwable reported : List.of(ReportingUtils.processThrowable(aborted, context),
+				ReportingUtils.processLifecycleFailure(aborted, context))) {
+			assertThat(reported).isExactlyInstanceOf(org.opentest4j.TestAbortedException.class)
+					.hasMessage(policyMessage).hasNoCause().hasNoSuppressedExceptions();
+		}
 	}
 
 	/**
@@ -1891,6 +1993,22 @@ class SecurityViolationFeedbackTest {
 		@Override
 		public String getMessage() {
 			return "student text";
+		}
+	}
+
+	/** An abort of a class student code wrote, with a message of its own. */
+	private static final class StudentAbort extends org.opentest4j.TestAbortedException {
+
+		/** Serialisation version. */
+		private static final long serialVersionUID = 1L;
+
+		/**
+		 * Creates the abort with a fixed student message.
+		 *
+		 * @param cause the failure it carries as its cause.
+		 */
+		StudentAbort(Throwable cause) {
+			super("student secret", cause);
 		}
 	}
 

@@ -65,7 +65,7 @@ public final class JupiterTestGuard implements UnifiedInvocationInterceptor {
 	 * Reports a failure of a test's constructor or lifecycle method as the policy's
 	 * failure feedback allows, before Jupiter receives it: a blocked action at the
 	 * feedback level, and, when only privileged failures are reported, any other
-	 * failure except an aborted test as the policy's message.
+	 * failure except JUnit's own abort as the policy's message.
 	 *
 	 * @param context the invocation's context.
 	 * @param failure the failure.
