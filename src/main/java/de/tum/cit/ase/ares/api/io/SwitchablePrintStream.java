@@ -5,6 +5,7 @@ import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Formatter;
+import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
 
@@ -322,17 +323,23 @@ final class SwitchablePrintStream extends PrintStream {
 	}
 
 	/**
-	 * Formats the whole text into a new buffer first and then passes it on in one
-	 * piece, so it is written as a whole without holding a lock while code that
-	 * formats itself runs. Such code gets only the buffer, never a stream, and
-	 * closing its formatter does not stop later formatting.
+	 * Formats the text into a new buffer and passes it on in one piece, so it is
+	 * written as a whole without holding a lock while code that formats itself
+	 * runs. A longer text is passed on in parts once the buffer would hold
+	 * {@link FormatBuffer#CAPACITY} characters, so an output limit stops endless
+	 * formatting. Such code gets only the buffer, never a stream, and closing its
+	 * formatter does not stop later formatting.
 	 */
 	@Override
 	public PrintStream format(Locale l, String format, Object... args) {
-		StringBuilder buffer = new StringBuilder();
-		new Formatter(buffer, l).format(format, args);
-		String text = buffer.toString();
-		pass(destination -> destination.print(text));
+		FormatBuffer buffer = new FormatBuffer(this);
+		String rest;
+		try {
+			new Formatter(buffer, l).format(format, args);
+		} finally {
+			rest = buffer.end();
+		}
+		pass(destination -> destination.print(rest));
 		return this;
 	}
 
@@ -364,6 +371,108 @@ final class SwitchablePrintStream extends PrintStream {
 	public PrintStream append(char c) {
 		pass(destination -> destination.print(c));
 		return this;
+	}
+
+	/**
+	 * The buffer one formatting call writes into. It turns each appended part into
+	 * a string first and passes the buffer and the part on once together they reach
+	 * {@link #CAPACITY} characters, so it never holds that many. It drops what is
+	 * appended after the call ended, so code that kept it reaches no stream.
+	 */
+	private static final class FormatBuffer implements Appendable {
+
+		/** How many characters the buffer holds before it passes them on. */
+		private static final int CAPACITY = 8192;
+
+		/** The print stream the text is passed on through. */
+		private final SwitchablePrintStream owner;
+
+		/** The text not yet passed on. */
+		private final StringBuilder text = new StringBuilder();
+
+		/** Whether the formatting call still runs, so appended text is kept. */
+		private boolean open = true;
+
+		/**
+		 * Creates an empty buffer for one formatting call.
+		 *
+		 * @param owner the print stream the text is passed on through
+		 */
+		FormatBuffer(SwitchablePrintStream owner) {
+			this.owner = owner;
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public Appendable append(CharSequence csq) {
+			add(String.valueOf(csq));
+			return this;
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public Appendable append(CharSequence csq, int start, int end) {
+			CharSequence chars = csq == null ? "null" : csq;
+			add(chars.subSequence(start, end));
+			return this;
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public Appendable append(char c) {
+			add(String.valueOf(c));
+			return this;
+		}
+
+		/**
+		 * Keeps the text, or passes the buffer and the text on once the buffer would be
+		 * full.
+		 *
+		 * @param part the text to append
+		 */
+		private void add(CharSequence part) {
+			for (String full : keep(part.toString())) {
+				owner.pass(destination -> destination.print(full));
+			}
+		}
+
+		/**
+		 * Appends the text while the call runs, unless the buffer would then be full.
+		 *
+		 * @param part the text to append
+		 * @return the texts to pass on in order: none, or the buffer and the part
+		 */
+		private synchronized List<String> keep(String part) {
+			if (!open) {
+				return List.of();
+			}
+			if (part.length() < CAPACITY - text.length()) {
+				text.append(part);
+				return List.of();
+			}
+			return List.of(take(), part);
+		}
+
+		/**
+		 * Ends the call, so later text is dropped, and takes what is left.
+		 *
+		 * @return the text not yet passed on
+		 */
+		synchronized String end() {
+			open = false;
+			return take();
+		}
+
+		/**
+		 * Takes the text out of the buffer.
+		 *
+		 * @return the text the buffer held
+		 */
+		private String take() {
+			String taken = text.toString();
+			text.setLength(0);
+			return taken;
+		}
 	}
 
 	/**

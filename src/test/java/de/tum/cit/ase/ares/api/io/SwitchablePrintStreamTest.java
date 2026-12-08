@@ -3,6 +3,7 @@ package de.tum.cit.ase.ares.api.io;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -11,6 +12,7 @@ import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.io.UncheckedIOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
@@ -254,6 +256,84 @@ class SwitchablePrintStreamTest {
 		stream.format(Locale.ROOT, "%s", "d");
 
 		assertEquals("abcd", text(next));
+	}
+
+	/**
+	 * An object that formats itself without end is stopped by the output limit of
+	 * the capture while it formats, long before it has appended a large text.
+	 */
+	@Test
+	void endlessFormattingIsStoppedByTheOutputLimitWhileItFormats() {
+		int[] appends = new int[1];
+		Formattable endless = (formatter, flags, width, precision) -> {
+			while (appends[0] < 1_000_000) {
+				appends[0]++;
+				formatter.format("x");
+			}
+		};
+		TestOutStream capture = new TestOutStream(output -> {
+		}, null, 5);
+		stream.switchTo(new PrintStream(capture, true, StandardCharsets.UTF_8));
+
+		assertThrows(SecurityException.class, () -> stream.format(Locale.ROOT, "%s", endless));
+
+		assertTrue(appends[0] <= 8192, "appends before the limit stopped the formatting: " + appends[0]);
+	}
+
+	/**
+	 * A very long text appended while formatting is taken as a string from the
+	 * object that gives it, never read character by character into the buffer, so
+	 * the output limit stops it.
+	 */
+	@Test
+	void aVeryLongAppendedTextIsNotCopiedCharacterByCharacter() {
+		CharSequence endless = new CharSequence() {
+			@Override
+			public int length() {
+				return Integer.MAX_VALUE - 8;
+			}
+
+			@Override
+			public char charAt(int index) {
+				throw new IllegalStateException("read character by character");
+			}
+
+			@Override
+			public CharSequence subSequence(int start, int end) {
+				return this;
+			}
+
+			@Override
+			public String toString() {
+				return "0123456789";
+			}
+		};
+		Formattable appending = (formatter, flags, width, precision) -> {
+			try {
+				formatter.out().append(endless, 0, endless.length());
+			} catch (IOException e) {
+				throw new UncheckedIOException(e);
+			}
+		};
+		TestOutStream capture = new TestOutStream(output -> {
+		}, null, 5);
+		stream.switchTo(new PrintStream(capture, true, StandardCharsets.UTF_8));
+
+		assertThrows(SecurityException.class, () -> stream.format(Locale.ROOT, "%s", appending));
+	}
+
+	/**
+	 * A formatted text longer than one part of the buffer reaches the target whole
+	 * and in order.
+	 */
+	@Test
+	void aLongFormattedTextReachesTheTargetWhole() {
+		String longText = "0123456789".repeat(2_000);
+
+		stream.format(Locale.ROOT, "<%s>", longText);
+		stream.flush();
+
+		assertEquals("<" + longText + ">", text(console));
 	}
 
 	/**
