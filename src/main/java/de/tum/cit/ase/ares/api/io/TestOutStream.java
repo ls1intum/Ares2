@@ -63,20 +63,28 @@ final class TestOutStream extends OutputStream {
 	/** Writes all bytes, counting the characters they complete. */
 	@Override
 	public void write(byte[] b) throws IOException {
-		checkCharCount(b, 0, b.length);
-		currentInput.write(b);
-		if (mirror != null) {
-			mirror.write(b);
-		}
+		writeCopy(b, 0, b.length);
 	}
 
 	/** Writes a slice of the bytes, counting the characters it completes. */
 	@Override
 	public void write(byte[] b, int offset, int length) throws IOException {
-		checkCharCount(b, offset, length);
-		currentInput.write(b, offset, length);
+		writeCopy(b, offset, length);
+	}
+
+	/**
+	 * Copies the requested bytes once and then counts, keeps and mirrors only that
+	 * private copy. Another thread may change the caller's array during the write,
+	 * so reading it again after counting could keep bytes that were never counted.
+	 * A slice outside the array is refused before anything is copied.
+	 */
+	private void writeCopy(byte[] bytes, int offset, int length) throws IOException {
+		Objects.checkFromIndexSize(offset, length, bytes.length);
+		byte[] copy = Arrays.copyOfRange(bytes, offset, offset + length);
+		checkCharCount(copy, 0, length);
+		currentInput.write(copy, 0, length);
 		if (mirror != null) {
-			mirror.write(b, offset, length);
+			mirror.write(copy, 0, length);
 		}
 	}
 
