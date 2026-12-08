@@ -50,19 +50,23 @@ public final class TimeoutUtils {
 	}
 
 	/**
-	 * The annotation's timeout as a duration. One too long for a duration becomes
-	 * the longest duration, which the wait treats as no limit, and one too negative
+	 * The annotation's timeout as a duration. One too long for a duration is
+	 * refused, so a huge value never turns into no limit; one too negative becomes
 	 * the most negative, which times out at once as any negative timeout does.
 	 *
 	 * @param strictTimeout the annotation.
 	 * @return its timeout.
+	 * @throws IllegalArgumentException if the timeout is too long for a duration.
 	 */
 	private static Duration durationOf(StrictTimeout strictTimeout) {
 		try {
 			return Duration.of(strictTimeout.value(), strictTimeout.unit().toChronoUnit());
-		} catch (@SuppressWarnings("unused") ArithmeticException tooLong) {
-			return strictTimeout.value() < 0 ? Duration.ofSeconds(Long.MIN_VALUE)
-					: Duration.ofSeconds(Long.MAX_VALUE, 999_999_999);
+		} catch (ArithmeticException tooLong) {
+			if (strictTimeout.value() < 0) {
+				return Duration.ofSeconds(Long.MIN_VALUE);
+			}
+			throw new IllegalArgumentException("@StrictTimeout(" + strictTimeout.value() + " " //$NON-NLS-1$ //$NON-NLS-2$
+					+ strictTimeout.unit() + ") is too long", tooLong); //$NON-NLS-1$
 		}
 	}
 
@@ -184,18 +188,23 @@ public final class TimeoutUtils {
 	/**
 	 * The timeout as a nanosecond count, the precision the wait uses, converted
 	 * before the worker starts so an overflow never surfaces while student code
-	 * runs. One too long for the count becomes the largest count, about 292 years,
-	 * so a huge {@link StrictTimeout} means no limit; one too negative becomes the
-	 * smallest, so it still times out at once. The policy refuses both when read.
+	 * runs. One too long for the count, about 292 years, is refused, so a huge
+	 * {@link StrictTimeout} never means no limit; one too negative becomes the
+	 * smallest count, so it still times out at once. The policy refuses both when
+	 * read.
 	 *
 	 * @param timeout the timeout to convert.
 	 * @return the timeout in nanoseconds.
+	 * @throws IllegalArgumentException if the timeout is too long for the count.
 	 */
 	static long timeoutNanos(Duration timeout) {
 		try {
 			return timeout.toNanos();
-		} catch (@SuppressWarnings("unused") ArithmeticException tooLong) {
-			return timeout.isNegative() ? Long.MIN_VALUE : Long.MAX_VALUE;
+		} catch (ArithmeticException tooLong) {
+			if (timeout.isNegative()) {
+				return Long.MIN_VALUE;
+			}
+			throw new IllegalArgumentException("@StrictTimeout of " + timeout + " is too long", tooLong); //$NON-NLS-1$ //$NON-NLS-2$
 		}
 	}
 

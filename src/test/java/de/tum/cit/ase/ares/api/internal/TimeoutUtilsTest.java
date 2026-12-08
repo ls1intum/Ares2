@@ -288,19 +288,19 @@ class TimeoutUtilsTest {
 
 	/**
 	 * An annotation timeout too long for a nanosecond count, or even for a
-	 * duration, means no limit: the test runs and returns its result.
+	 * duration, is refused before the test runs instead of meaning no limit.
 	 *
 	 * @param methodName the fixture naming the huge timeout.
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = { "hugeMillisecondTimeout", "unrepresentableTimeout", "hugeDayTimeout" })
-	void aHugeAnnotationTimeoutRunsTheTestWithoutALimit(String methodName) throws Throwable {
+	void aHugeAnnotationTimeoutIsRefused(String methodName) throws NoSuchMethodException {
 		TestContext context = contextFor(methodName);
 
-		assertThat(TimeoutUtils.performTimeoutExecution(() -> "result", context, Duration.ofSeconds(5), //$NON-NLS-1$
-				exitCode -> fail("must not terminate the fork"))).isEqualTo("result"); //$NON-NLS-1$ //$NON-NLS-2$
-		assertThat(TimeoutUtils.timeoutNanos(TimeoutUtils.findTimeout(context).orElseThrow()))
-				.isEqualTo(Long.MAX_VALUE);
+		IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class,
+				() -> TimeoutUtils.performTimeoutExecution(() -> fail("must not run the test"), context, //$NON-NLS-1$
+						Duration.ofSeconds(5), exitCode -> fail("must not terminate the fork"))); //$NON-NLS-1$
+		assertThat(refusal).hasMessageContaining("@StrictTimeout").hasMessageContaining("too long"); //$NON-NLS-1$ //$NON-NLS-2$
 	}
 
 	/**
@@ -652,7 +652,7 @@ class TimeoutUtilsTest {
 		// Provides a timeout no nanosecond count holds.
 	}
 
-	/** Has the largest timeout in milliseconds, which meant no limit before. */
+	/** Has the largest timeout in milliseconds, too long for a nanosecond count. */
 	@SuppressWarnings("PMD.UnusedPrivateMethod")
 	@StrictTimeout(value = Long.MAX_VALUE, unit = TimeUnit.MILLISECONDS)
 	private static void hugeMillisecondTimeout() {
