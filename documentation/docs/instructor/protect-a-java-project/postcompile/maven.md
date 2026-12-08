@@ -302,7 +302,7 @@ Two versions are pinned. `RESERVED_PACKAGE_PREFIX_VERSION = 4` is the prefix dat
 
 ### Maven
 
-Apply the shipped `MavenReservedPackages.xml`, a `maven-antrun-plugin` execution bound to `process-classes` that scans `${project.build.outputDirectory}`. `process-classes` precedes `test`, so `mvn test` runs it. The Maven binding was already correct at boundary version 1; it carries version 2 only so that both build tools name the same contract.
+Apply the shipped `MavenReservedPackages.xml`, a `maven-antrun-plugin` execution bound to `process-classes` that scans `${project.build.outputDirectory}`. `process-classes` precedes `test`, so `mvn test` runs it. The Maven binding was already correct at boundary version 1. Its version moved to 2 only so that both build tools name the same contract, and to 3 because boundary version 3 carries prefix version 4.
 
 ### About the forbidden package list
 

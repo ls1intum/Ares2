@@ -333,7 +333,7 @@ Delete the `maven-enforcer-plugin` execution with the `requireFilesDontExist` ru
 </plugin>
 ```
 
-`process-classes` precedes `test`, so `mvn test` runs it. The Maven binding was already correct at boundary version 1; the version moves to 2 only so both build tools name the same contract.
+`process-classes` precedes `test`, so `mvn test` runs it. The Maven binding was already correct at boundary version 1. Its version moved to 2 only so both build tools name the same contract, and to 3 because boundary version 3 carries prefix version 4.
 
 > **What this boundary does not defend against.** The build descriptor and the command that invokes it are **trusted instructor configuration**. "No bypass flag is supported" describes the shipped snippets: they offer no opt-out of their own. It is not a claim that the check survives an adversary who controls the build. Anyone who can edit `build.gradle` or `pom.xml`, or pass `-x verifyAresReservedPackagesV3`, can remove it. The threat addressed is student **code** that declares a reserved package. Your exercise template and its CI must own the build files and the invocation.
 
