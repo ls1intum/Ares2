@@ -675,50 +675,16 @@ final class FailureReportingSources {
 				}
 
 				/**
-				 * A blocked action's full report at DEBUG, as a copy: its own text, read now on
-				 * the bounded worker, with each attached cause or suppressed failure redacted
-				 * unless it is itself a blocked action, so neither their text nor student code
-				 * reaches the report.
+				 * A blocked action's own text and stack at DEBUG, as a copy read now on the
+				 * bounded worker, each only through an accessor the Java runtime or a trusted
+				 * library declares, so no student code runs. Nothing attached to it is read, since the report shows none of it.
 				 */
 				private static Throwable fullViolation(Throwable violation) {
-					return fullViolation(violation, new java.util.IdentityHashMap<>());
-				}
-
-				/** {@link #fullViolation(Throwable)} sharing one budget across the attached failures. */
-				private static Throwable fullViolation(Throwable violation, java.util.Map<Throwable, Throwable> copies) {
 					SecurityException copy = new SecurityException(
 							trustedAccessor(violation, "getMessage") ? violation.getMessage() : null);
 					copy.setStackTrace(trustedAccessor(violation, "getStackTrace") ? violation.getStackTrace()
 							: new StackTraceElement[0]);
-					copies.put(violation, copy);
-					Throwable cause = causeOf(violation);
-					if (cause != null && !copies.containsKey(cause) && copies.size() < TRAVERSAL_LIMIT) {
-						copy.initCause(redactedAttachment(cause, copies));
-					}
-					for (Throwable suppressed : violation.getSuppressed()) {
-						if (copies.size() >= TRAVERSAL_LIMIT) {
-							break;
-						}
-						if (!copies.containsKey(suppressed)) {
-							copy.addSuppressed(redactedAttachment(suppressed, copies));
-						}
-					}
 					return copy;
-				}
-
-				/**
-				 * What a failure attached to a blocked action becomes in its full report:
-				 * another blocked action keeps its own text, and anything else shows only the
-				 * policy's message.
-				 */
-				private static Throwable redactedAttachment(Throwable attached, java.util.Map<Throwable, Throwable> copies) {
-					if (isViolation(attached)) {
-						return fullViolation(attached, copies);
-					}
-					Throwable redacted = nonprivilegedFailure();
-					redacted.setStackTrace(new StackTraceElement[0]);
-					copies.put(attached, redacted);
-					return redacted;
 				}
 
 				/** The longest value of a blocked action the report shows. */
