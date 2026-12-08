@@ -30,6 +30,7 @@ import ch.qos.logback.core.read.ListAppender;
 
 import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildMode;
 import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildToolConfiguration;
+import de.tum.cit.ase.ares.api.localization.Messages;
 
 /**
  * Checks which production source roots discovery reads from Gradle descriptors
@@ -320,15 +321,18 @@ class ProjectSourcesFinderLayoutTest {
 	/**
 	 * A build tool that is named but has no descriptor is reported as such, rather
 	 * than as a project without any descriptor.
+	 *
+	 * @throws IOException if the test folder has no real path
 	 */
 	@Test
-	void reportsANamedBuildToolWithoutItsDescriptor() {
+	void reportsANamedBuildToolWithoutItsDescriptor() throws IOException {
 		Path empty = projectRoot.resolve("a");
 
 		IllegalStateException refused = assertThrows(IllegalStateException.class,
 				() -> ProjectSourcesFinder.discover(empty, BuildMode.MAVEN));
 
-		assertTrue(refused.getMessage().startsWith("Maven was selected but pom.xml is absent"), refused::getMessage);
+		assertEquals(Messages.localized("security.writer.build.descriptor.missing", BuildMode.MAVEN,
+				projectRoot.toRealPath().resolve("a")), refused.getMessage());
 	}
 
 	/**
