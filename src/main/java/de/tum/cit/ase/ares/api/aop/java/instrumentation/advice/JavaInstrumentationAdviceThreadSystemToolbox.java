@@ -78,6 +78,14 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	private static final java.util.concurrent.atomic.AtomicReference<ClassLoader> GENERATED_HOOK_LOADER = new java.util.concurrent.atomic.AtomicReference<>();
 
 	/**
+	 * Whether two different loaders registered a generated hook. Only one loader
+	 * can hold the real hooks, so a second one means one of them is forged, and
+	 * from then on no generated hook is trusted.
+	 */
+	@Nonnull
+	private static final java.util.concurrent.atomic.AtomicBoolean CONFLICTING_HOOK_REGISTRATION = new java.util.concurrent.atomic.AtomicBoolean();
+
+	/**
 	 * Prefix for synthetic allow-list entries representing operations which create
 	 * or use threads without exposing a task object to the intercepted method.
 	 */
@@ -230,8 +238,8 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 * Records the loader of a generated hook, so the identity and location checks
 	 * can find the hooks from the boot class path. Only the hook itself may
 	 * register, from its own code, and only when it is the very hook its loader
-	 * finds beside the copied checks. The first registration wins; any other is
-	 * ignored.
+	 * finds beside the copied checks. The first registration wins; one from another
+	 * loader makes no generated hook trusted any more.
 	 *
 	 * @param hook the generated hook registering itself.
 	 */
@@ -258,7 +266,8 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	/**
 	 * Keeps a hook's loader when the hook registers itself, is a generated hook by
 	 * name and is the very class its own loader finds beside the copied checks, so
-	 * code that merely holds a class of that name gets nothing.
+	 * code that merely holds a class of that name gets nothing. A hook from a
+	 * second, different loader ends all trust in generated hooks.
 	 *
 	 * @param hook               the class to register.
 	 * @param caller             the class that called the registration.
@@ -268,8 +277,10 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			@Nonnull String copiedChecksPrefix) {
 		if (hook != null && hook == caller && hook.getClassLoader() != null
 				&& hook.getName().equals(generatedHookOf(hook.getName()))
-				&& isTheGeneratedHook(hook, hook.getName(), copiedChecksPrefix, hook.getClassLoader())) {
-			GENERATED_HOOK_LOADER.compareAndSet(null, hook.getClassLoader());
+				&& isTheGeneratedHook(hook, hook.getName(), copiedChecksPrefix, hook.getClassLoader())
+				&& !GENERATED_HOOK_LOADER.compareAndSet(null, hook.getClassLoader())
+				&& GENERATED_HOOK_LOADER.get() != hook.getClassLoader()) {
+			CONFLICTING_HOOK_REGISTRATION.set(true);
 		}
 	}
 
@@ -332,7 +343,8 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	/**
 	 * Whether a frame's class is, or is nested in, the very class the trusted
 	 * loader finds under the hook's name, loaded beside the copied checks. A
-	 * same-named class elsewhere, or a failed lookup, gets nothing.
+	 * same-named class elsewhere, a failed lookup, or any class once two loaders
+	 * registered a hook, before or during this check, gets nothing.
 	 *
 	 * @param type               the class on the stack.
 	 * @param hook               the generated hook's name.
@@ -342,9 +354,13 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 */
 	private static boolean isTheGeneratedHook(@Nonnull Class<?> type, @Nonnull String hook,
 			@Nonnull String copiedChecksPrefix, @Nonnull ClassLoader trustedLoader) {
+		if (CONFLICTING_HOOK_REGISTRATION.get()) {
+			return false;
+		}
 		try {
 			return outermostOf(type) == Class.forName(hook, false, trustedLoader)
-					&& isBesideTheCopiedChecks(type, copiedChecksPrefix, trustedLoader);
+					&& isBesideTheCopiedChecks(type, copiedChecksPrefix, trustedLoader)
+					&& !CONFLICTING_HOOK_REGISTRATION.get();
 		} catch (ClassNotFoundException | LinkageError | RuntimeException unknown) {
 			return false;
 		}

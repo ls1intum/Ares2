@@ -339,12 +339,12 @@ public final class GeneratedStackFrames {
 			Assertions.assertSame(ClassLoader.getSystemClassLoader(), trusted.invoke(null, (Object) null),
 					"a planted copy away from the copied checks must not register its loader");
 			registerItself(loader, backend);
-			registerItself(forgedLoader, backend);
+			registerItself(loader, backend);
 			ClassLoader chosen = (ClassLoader) trusted.invoke(null, (Object) null);
-			Assertions.assertSame(loader, chosen, "the first hook's loader must win over a later lookalike");
+			Assertions.assertSame(loader, chosen, "the hook's loader must be registered");
 			Assertions.assertTrue(
 					exempted(copied, chosen, "de.tum.cit.matches.nothing", GENERATED_HOOK, "executeWithTimeout"),
-					"a hook from a child loader must be exempt through the registered loader");
+					"a hook from a child loader must be exempt through the registered loader, also after registering twice");
 		} finally {
 			@SuppressWarnings("unchecked")
 			java.util.concurrent.atomic.AtomicReference<Object> restore = (java.util.concurrent.atomic.AtomicReference<Object>) slot;
@@ -353,38 +353,73 @@ public final class GeneratedStackFrames {
 	}
 
 	/**
-	 * Pins a known limit, so a change to it is noticed: when no generated hook
-	 * registered first, a class loader that defines its own copy of both the hook
-	 * and {@code Messages} in one place passes every check the copied checks can
-	 * make, and its loader wins. Making such a loader is creating a class loader,
-	 * which stays listed among the fixed rules no policy can allow; that the
-	 * generated architecture tests refuse it is checked in
-	 * {@code PrecompileStaticDenialTest}.
+	 * Checks that two loaders registering a hook end all trust, in either order: a
+	 * class loader that defines its own copy of both the hook and {@code Messages}
+	 * passes every check the copied checks can make, so a second registration
+	 * leaves no hook exempt, the real one included. A forged loader that registers
+	 * alone is still trusted; creating one stays listed among the fixed rules, a
+	 * membership checked here, and {@code PrecompileStaticDenialTest} checks that
+	 * the generated architecture tests refuse it.
 	 *
 	 * @param backend the class holding the backend's check.
 	 * @throws Exception if a call fails
 	 */
-	public void verifyForgedFirstRegistrationLimit(Class<?> backend) throws Exception {
+	public void verifyConflictingRegistrationIsRefused(Class<?> backend) throws Exception {
 		Assertions.assertTrue(de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCaseSupported.CLASS_LOADING
 				.getStatic()
 				.contains(de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCaseSupported.CLASS_LOADING),
 				"creating a class loader must stay listed among the fixed rules");
 		Method trusted = backend.getDeclaredMethod("trustedLoader", ClassLoader.class);
+		Method copied = backend.getDeclaredMethod("isThreadCreationFromAresTimeout", String.class, String.class,
+				ClassLoader.class);
 		trusted.setAccessible(true);
+		copied.setAccessible(true);
 		Field registered = backend.getDeclaredField("GENERATED_HOOK_LOADER");
+		Field conflicting = backend.getDeclaredField("CONFLICTING_HOOK_REGISTRATION");
 		registered.setAccessible(true);
+		conflicting.setAccessible(true);
 		@SuppressWarnings("unchecked")
 		java.util.concurrent.atomic.AtomicReference<Object> slot = (java.util.concurrent.atomic.AtomicReference<Object>) registered
 				.get(null);
+		java.util.concurrent.atomic.AtomicBoolean conflict = (java.util.concurrent.atomic.AtomicBoolean) conflicting
+				.get(null);
 		Object before = slot.get();
-		slot.set(null);
+		boolean conflictBefore = conflict.get();
 		try {
-			registerItself(forgedLoader, backend);
-			Assertions.assertSame(forgedLoader, trusted.invoke(null, (Object) null),
-					"the known limit changed: a forged loader registering first is no longer accepted");
+			for (ClassLoader[] order : new ClassLoader[][] { { forgedLoader, loader }, { loader, forgedLoader } }) {
+				slot.set(null);
+				conflict.set(false);
+				registerItself(order[0], backend);
+				Assertions.assertSame(order[0], trusted.invoke(null, (Object) null),
+						"a single registration must be kept");
+				registerItself(order[1], backend);
+				Assertions.assertSame(order[0], trusted.invoke(null, (Object) null),
+						"a later registration must not replace the first");
+				Assertions.assertFalse(exemptedThrough(copied, loader, loader),
+						"once two loaders registered, the real hook must not be exempt");
+				Assertions.assertFalse(exemptedThrough(copied, forgedLoader, forgedLoader),
+						"once two loaders registered, the forged hook must not be exempt");
+			}
 		} finally {
 			slot.set(before);
+			conflict.set(conflictBefore);
 		}
+	}
+
+	/**
+	 * Whether the generated timeout of a loader is exempt when the checks trust the
+	 * given loader.
+	 *
+	 * @param classifier    the backend's check, taking the trusted loader.
+	 * @param from          the loader the timeout stand-in comes from.
+	 * @param trustedLoader the loader the check trusts.
+	 * @return true when the stand-in's thread would be exempt
+	 * @throws Exception if a call fails
+	 */
+	private static boolean exemptedThrough(Method classifier, ClassLoader from, ClassLoader trustedLoader)
+			throws Exception {
+		return (Boolean) inside(from, GENERATED_HOOK, "executeWithTimeout",
+				() -> classifier.invoke(null, "de.tum.cit.matches.nothing", COPIED_CHECKS_PREFIX, trustedLoader));
 	}
 
 	/**

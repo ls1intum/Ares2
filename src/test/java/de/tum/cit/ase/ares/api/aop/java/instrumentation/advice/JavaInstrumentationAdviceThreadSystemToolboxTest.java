@@ -235,18 +235,17 @@ class JavaInstrumentationAdviceThreadSystemToolboxTest {
 	}
 
 	/**
-	 * A known limit, pinned so a change to it is noticed: a class loader bringing
-	 * its own copy of the hook and of {@code Messages} wins when it registers
-	 * before any generated hook, which only a student class loader, refused
-	 * statically, can do.
+	 * A hook registered from a second, different loader, before or after the real
+	 * one, leaves no generated hook exempt, since one of the two must be a forged
+	 * copy.
 	 *
 	 * @param tempDir where the stand-ins are compiled.
 	 * @throws Exception if a call fails
 	 */
 	@Test
-	void aForgedLoaderRegisteringFirstIsAKnownLimit(@TempDir Path tempDir) throws Exception {
+	void aSecondLoaderRegisteringAHookEndsTheTrust(@TempDir Path tempDir) throws Exception {
 		GeneratedStackFrames.compile(tempDir)
-				.verifyForgedFirstRegistrationLimit(JavaInstrumentationAdviceThreadSystemToolbox.class);
+				.verifyConflictingRegistrationIsRefused(JavaInstrumentationAdviceThreadSystemToolbox.class);
 	}
 
 	/**
