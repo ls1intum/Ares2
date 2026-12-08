@@ -5,6 +5,8 @@ import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Field;
 import java.lang.reflect.InaccessibleObjectException;
 import java.lang.reflect.Method;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.List;
@@ -167,6 +169,8 @@ public final class JavaInstrumentationAgent {
 		putToolboxOnBootClassLoader(unsafeFactory);
 		initializeToolboxes();
 		captureTrustedStartupValues();
+		openAddressResolverToBootToolbox(inst);
+		pinBuiltInResolver();
 		java.lang.StackWalker walker = java.lang.StackWalker.getInstance();
 		walker.walk(stream -> stream.limit(1L).count());
 		java.nio.file.Files.exists(java.nio.file.Path.of("."));
@@ -527,6 +531,51 @@ public final class JavaInstrumentationAgent {
 				throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
 						.localize("security.instrumentation.agent.toolbox.installation.failed", toolbox.getName()), e);
 			}
+		}
+	}
+
+	/**
+	 * Opens {@code java.net} to the network toolbox in the boot class loader, so
+	 * its checks can read which resolver the JVM uses for host names without a JVM
+	 * argument. Without that toolbox nothing is opened, and its checks then refuse
+	 * rules that allow a host only by name.
+	 *
+	 * @param inst the instrumentation instance
+	 */
+	private static void openAddressResolverToBootToolbox(Instrumentation inst) {
+		Module javaBase = Object.class.getModule();
+		Module toolbox;
+		try {
+			toolbox = Class.forName(JavaInstrumentationAdviceNetworkSystemToolbox.class.getName(), false, null)
+					.getModule();
+		} catch (ClassNotFoundException absent) {
+			return;
+		}
+		if (inst.isModifiableModule(javaBase)) {
+			inst.redefineModule(javaBase, Set.of(), Map.of(), Map.of("java.net", Set.of(toolbox)), Set.of(), Map.of());
+		}
+	}
+
+	/**
+	 * Makes the JVM choose the JDK's own resolver for host names, unless it chose
+	 * one before. It asks for a name while the platform class loader, which shows
+	 * no resolver from outside the JDK, is the context loader. On a thread of a
+	 * subclass of {@code Thread}, whose methods could run other code, it does
+	 * nothing.
+	 */
+	public static void pinBuiltInResolver() {
+		Thread thread = Thread.currentThread();
+		if (thread.getClass() != Thread.class) {
+			return;
+		}
+		ClassLoader original = thread.getContextClassLoader();
+		thread.setContextClassLoader(ClassLoader.getPlatformClassLoader());
+		try {
+			InetAddress.getAllByName("localhost");
+		} catch (UnknownHostException unresolved) {
+			return;
+		} finally {
+			thread.setContextClassLoader(original);
 		}
 	}
 

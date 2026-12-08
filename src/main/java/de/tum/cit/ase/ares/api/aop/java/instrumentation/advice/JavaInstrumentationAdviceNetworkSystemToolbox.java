@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.aop.java.instrumentation.advice;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
@@ -76,6 +77,12 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	@Nonnull
 	private static final Map<String, IgnoreValues> NETWORK_SYSTEM_IGNORE_PARAMETERS_EXCEPT = Map.ofEntries();
 
+	/**
+	 * The first Java release in which code can replace the resolver that turns host
+	 * names into addresses; before it only the JDK's own exists.
+	 */
+	private static final int FIRST_RELEASE_WITH_RESOLVER_SERVICE = 18;
+
 	// </editor-fold>
 
 	// <editor-fold desc="Constructor">
@@ -103,24 +110,16 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	// <editor-fold desc="Forbidden handling">
 
 	/**
-	 * Checks if a resolved network target is outside the allowed hosts and ports
-	 * whitelist.
-	 * <p>
-	 * Description: Returns {@code true} if {@code allowedHosts} or
-	 * {@code allowedPorts} is null or empty, or if no entry in the parallel
-	 * allowlists matches both the host and the port of {@code target}. Host
-	 * matching is delegated to {@link #hostMatches} and port matching to
-	 * {@link #portMatches}.
+	 * Checks whether a target is outside every allowed host and port pair. A rule
+	 * naming a host by name counts only while the JDK's own resolver turns names
+	 * into addresses; otherwise it is skipped and the other rules still apply.
 	 *
-	 * @param target       the resolved network target to evaluate; may be null
-	 * @param allowedHosts parallel array of allowed hostname patterns; the wildcard
-	 *                     {@code "*"} matches any host
-	 * @param allowedPorts parallel array of allowed port numbers; {@code 0} matches
-	 *                     any port
-	 * @return {@code true} if the target is forbidden; {@code false} if it is
-	 *         explicitly allowed
-	 * @since 2.0.0
-	 * @author Kevin Fischer
+	 * @param target       the target; {@code null} is never forbidden
+	 * @param allowedHosts the allowed hosts, parallel to the ports
+	 * @param allowedPorts the allowed ports, {@code 0} for any
+	 * @return {@code true} if no rule allows the target
+	 * @throws SecurityException if only a skipped host-name rule could have allowed
+	 *                           it, naming why the resolver is not trusted
 	 */
 	private static boolean checkIfNetworkIsForbidden(@Nullable NetworkTarget target, @Nullable String[] allowedHosts,
 			@Nullable int[] allowedPorts) {
@@ -130,14 +129,77 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		if (allowedHosts == null || allowedHosts.length == 0 || allowedPorts == null || allowedPorts.length == 0) {
 			return true;
 		}
+		String resolverRefusal = null;
 		for (int i = 0; i < allowedHosts.length; i++) {
+			if (!portMatches(target.port(), allowedPorts[i])) {
+				continue;
+			}
 			String allowedHost = allowedHosts[i];
-			int allowedPort = allowedPorts[i];
-			if (targetMatches(target, allowedHost) && portMatches(target.port(), allowedPort)) {
+			String untrustedResolver = isHostName(allowedHost) ? untrustedResolverReason() : null;
+			if (untrustedResolver != null) {
+				resolverRefusal = untrustedResolver;
+			} else if (targetMatches(target, allowedHost)) {
 				return false;
 			}
 		}
+		if (resolverRefusal != null) {
+			throw new SecurityException(localize(resolverRefusal, target.toDisplayString()));
+		}
 		return true;
+	}
+
+	/**
+	 * Checks whether an allowed host is a host name, which only a resolver turns
+	 * into addresses, rather than an address, the wildcard or nothing.
+	 *
+	 * @param allowedHost the allowed host from the policy
+	 * @return {@code true} for a host name
+	 */
+	private static boolean isHostName(@Nullable String allowedHost) {
+		return allowedHost != null && !allowedHost.isBlank() && !"*".equals(allowedHost)
+				&& !isAddressLiteral(allowedHost.trim());
+	}
+
+	/**
+	 * Returns why host names cannot be trusted, or {@code null} if the JDK's own
+	 * resolver answers them. It compares the resolver the JVM uses with the JDK's
+	 * by identity and calls nothing supervised code could have supplied.
+	 *
+	 * @return the message key of the reason, or {@code null} if trusted
+	 */
+	@Nullable
+	private static String untrustedResolverReason() {
+		if (Runtime.version().feature() < FIRST_RELEASE_WITH_RESOLVER_SERVICE) {
+			return null;
+		}
+		Object installed;
+		Object builtIn;
+		try {
+			installed = addressResolverField("resolver").get(null);
+			builtIn = addressResolverField("BUILTIN_RESOLVER").get(null);
+		} catch (ReflectiveOperationException | RuntimeException unreadable) {
+			return "security.network.address.resolver.unreadable";
+		}
+		if (installed == null) {
+			return "security.network.address.resolver.unselected";
+		}
+		return installed == builtIn ? null : "security.network.address.resolver.untrusted";
+	}
+
+	/**
+	 * Returns a static field of {@code InetAddress} holding a resolver, made
+	 * readable. That needs {@code java.net} opened to this class, which the Ares
+	 * agent does itself.
+	 *
+	 * @param name the field's name
+	 * @return the readable field
+	 * @throws NoSuchFieldException if the JDK has no such field
+	 */
+	@Nonnull
+	private static Field addressResolverField(@Nonnull String name) throws NoSuchFieldException {
+		Field field = InetAddress.class.getDeclaredField(name);
+		field.setAccessible(true);
+		return field;
 	}
 
 	/**
@@ -305,7 +367,7 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	 * @return {@code true} if it is covered
 	 */
 	private static boolean addressMatches(@Nonnull InetAddress address, @Nonnull String allowedHost) {
-		if (isIpLiteral(allowedHost)) {
+		if (isAddressLiteral(allowedHost)) {
 			return isAmong(address, resolve(allowedHost));
 		}
 		if (isAmong(address, resolve(allowedHost))) {
@@ -316,26 +378,98 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	}
 
 	/**
-	 * Checks whether a host is written as an IPv4 or IPv6 address, which resolving
-	 * only parses, without asking the DNS.
+	 * Checks whether a host is written as an address in a form the JDK only parses
+	 * and never hands to a resolver: four decimal parts without leading zeros, or
+	 * hex digits, colons and dots with at least one colon, optionally in brackets.
 	 *
 	 * @param host the host
-	 * @return {@code true} for an address literal
+	 * @return {@code true} for such an address
 	 */
-	private static boolean isIpLiteral(@Nonnull String host) {
-		if (host.indexOf(':') >= 0) {
-			return true;
+	private static boolean isAddressLiteral(@Nonnull String host) {
+		return isIpv4Literal(host) || isIpv6Literal(host);
+	}
+
+	/**
+	 * Checks whether a host is four decimal parts from 0 to 255, each without a
+	 * leading zero, which the JDK parses without ambiguity.
+	 *
+	 * @param host the host
+	 * @return {@code true} for such an IPv4 address
+	 */
+	private static boolean isIpv4Literal(@Nonnull String host) {
+		int parts = 0;
+		int start = 0;
+		for (int i = 0; i <= host.length(); i++) {
+			if (i == host.length() || host.charAt(i) == '.') {
+				if (!isOctet(host, start, i)) {
+					return false;
+				}
+				parts++;
+				start = i + 1;
+			}
 		}
-		int dots = 0;
-		for (int i = 0; i < host.length(); i++) {
+		return parts == 4;
+	}
+
+	/**
+	 * Checks whether part of a host is a decimal number from 0 to 255 without a
+	 * leading zero.
+	 *
+	 * @param host  the host
+	 * @param start the first index of the part
+	 * @param end   the index after the part
+	 * @return {@code true} for such a number
+	 */
+	private static boolean isOctet(@Nonnull String host, int start, int end) {
+		int length = end - start;
+		if (length < 1 || length > 3 || (length > 1 && host.charAt(start) == '0')) {
+			return false;
+		}
+		int value = 0;
+		for (int i = start; i < end; i++) {
 			char c = host.charAt(i);
-			if (c == '.') {
-				dots++;
-			} else if (c < '0' || c > '9') {
+			if (c < '0' || c > '9') {
+				return false;
+			}
+			value = value * 10 + c - '0';
+		}
+		return value <= 255;
+	}
+
+	/**
+	 * Checks whether a host holds only ASCII hex digits, colons and dots and at
+	 * least one colon, optionally in brackets. The JDK parses such a host as an
+	 * IPv6 address or refuses it, and never asks a resolver.
+	 *
+	 * @param host the host
+	 * @return {@code true} for such a host
+	 */
+	private static boolean isIpv6Literal(@Nonnull String host) {
+		int start = 0;
+		int end = host.length();
+		if (end > 2 && host.charAt(0) == '[' && host.charAt(end - 1) == ']') {
+			start = 1;
+			end--;
+		}
+		boolean colon = false;
+		for (int i = start; i < end; i++) {
+			char c = host.charAt(i);
+			colon |= c == ':';
+			if (c != ':' && c != '.' && !isAsciiHexDigit(c)) {
 				return false;
 			}
 		}
-		return dots == 3;
+		return colon;
+	}
+
+	/**
+	 * Checks whether a character is an ASCII hex digit, in either case.
+	 *
+	 * @param c the character
+	 * @return {@code true} for 0 to 9, a to f and A to F
+	 */
+	private static boolean isAsciiHexDigit(char c) {
+		return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 	}
 
 	/**

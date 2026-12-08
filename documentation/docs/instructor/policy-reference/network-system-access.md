@@ -82,7 +82,18 @@ Implemented by `NetworkPermission` in
 
 - A host name matches the addresses it resolves to. Ares checks an address by the address itself, so
   a name that student code attaches to an address without asking the name service does not help.
-  Ares refuses supervised code that brings its own address resolver.
+- A host name only counts while the resolver of the Java Development Kit (JDK) turns names into
+  addresses. From Java 18 on, code can register a resolver of its own. With instrumentation, the
+  Ares agent makes the Java Virtual Machine (JVM) choose the JDK's resolver as it starts. The JVM
+  then ignores a resolver that the submission or a dependency registers, unless an agent that
+  started earlier chose one. In both modes, Ares checks which resolver the JVM uses. While it is another
+  one, or while the JVM has resolved no host name yet, an entry naming a host admits nothing;
+  entries naming an address or `*` still apply. In Postcompile, Ares refuses supervised classes that
+  implement a resolver before the tests start.
+- With AspectJ, Ares needs the JVM argument `--add-opens java.base/java.net=ALL-UNNAMED` to see
+  which resolver the JVM uses. The documented build files pass it. Without it, an entry naming a
+  host admits nothing, and the refusal names the missing argument. Instrumentation needs no argument
+  for this.
 - The same entry governs listening. Opening a server socket on a host and port needs
   `openConnections` for them; listening on every interface needs the host `*`. A client socket on a
   port the system picks contacts no one and needs no entry.

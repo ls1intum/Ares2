@@ -151,7 +151,8 @@ public class JavaExecuterTest {
 					essentialClasses, testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases,
 					javaAOPTestCases);
 
-			mockedAgent.verifyNoInteractions();
+			mockedAgent.verify(JavaInstrumentationAgent::pinBuiltInResolver);
+			mockedAgent.verifyNoMoreInteractions();
 		}
 	}
 
