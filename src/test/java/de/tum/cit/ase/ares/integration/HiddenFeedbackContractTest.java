@@ -383,6 +383,58 @@ class HiddenFeedbackContractTest {
 		assertThat(FutureHiddenClassSetupUsers.PHASES).isEmpty();
 	}
 
+	/**
+	 * A public test in a nested class JUnit does not run, an abstract or a static
+	 * one, does not let the shared phases of a hidden class run.
+	 */
+	@Test
+	void aPublicTestInANestedClassJUnitSkipsKeepsTheSharedPhasesBack() {
+		for (Class<?> fixture : List.of(FutureHiddenClassSetupUsers.WithAbstractPublicNested.class,
+				FutureHiddenClassSetupUsers.WithStaticPublicNested.class)) {
+			FutureHiddenClassSetupUsers.PHASES.clear();
+			Events events = EngineTestKit.engine("junit-jupiter").selectors(selectClass(fixture)).execute()
+					.testEvents();
+			assertThat(events.succeeded().count()).as(fixture.getSimpleName()).isZero();
+			assertSchedulingFailure(events);
+			assertThat(FutureHiddenClassSetupUsers.PHASES).as(fixture.getSimpleName()).isEmpty();
+		}
+	}
+
+	/**
+	 * Of two nested classes of one name, the subclass's and the inherited one, only
+	 * the one JUnit runs decides: an inherited public test JUnit skips keeps the
+	 * shared phases back, and the subclass's public test lets them run.
+	 */
+	@Test
+	void onlyTheNestedClassJUnitRunsDecidesForItsName() {
+		FutureHiddenClassSetupUsers.PHASES.clear();
+		Events shadowed = EngineTestKit.engine("junit-jupiter")
+				.selectors(selectClass(FutureHiddenClassSetupUsers.ShadowingSubclass.class)).execute().testEvents();
+		assertThat(shadowed.succeeded().count()).isZero();
+		assertSchedulingFailure(shadowed);
+		assertThat(FutureHiddenClassSetupUsers.PHASES).isEmpty();
+		Events shadowing = EngineTestKit.engine("junit-jupiter")
+				.selectors(selectClass(FutureHiddenClassSetupUsers.PublicShadowingSubclass.class)).execute()
+				.testEvents();
+		assertThat(shadowing.succeeded().count()).isEqualTo(1);
+		assertSchedulingFailure(shadowing);
+		assertThat(FutureHiddenClassSetupUsers.PHASES).containsExactly("beforeAll", "innerPublicBody", "afterAll");
+	}
+
+	/**
+	 * An inherited nested class of its own name with a public test lets the shared
+	 * phases of a hidden class run, as JUnit runs it.
+	 */
+	@Test
+	void anInheritedPublicNestedTestKeepsTheSharedPhases() {
+		FutureHiddenClassSetupUsers.PHASES.clear();
+		Events events = EngineTestKit.engine("junit-jupiter")
+				.selectors(selectClass(FutureHiddenClassSetupUsers.InheritingHiddenClass.class)).execute().testEvents();
+		assertThat(events.succeeded().count()).isEqualTo(1);
+		assertSchedulingFailure(events);
+		assertThat(FutureHiddenClassSetupUsers.PHASES).containsExactly("beforeAll", "inheritedPublicBody", "afterAll");
+	}
+
 	/** Puts the system clock back after a test that moved it. */
 	@AfterEach
 	void resetTheSchedulingClock() {

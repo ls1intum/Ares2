@@ -359,4 +359,234 @@ public final class FutureHiddenClassSetupUsers {
 			PHASES.add("disabledBody");
 		}
 	}
+
+	/**
+	 * A hidden class with one hidden test before its deadline and an abstract
+	 * nested class holding a public test, which JUnit never runs, so no test may
+	 * run.
+	 */
+	@Hidden
+	@Policy(activated = false)
+	public static class WithAbstractPublicNested {
+
+		/** Records the shared setup. */
+		@BeforeAll
+		static void beforeAll() {
+			PHASES.add("beforeAll");
+		}
+
+		/** Records the shared teardown. */
+		@AfterAll
+		static void afterAll() {
+			PHASES.add("afterAll");
+		}
+
+		/** Records the hidden body. */
+		@Test
+		@Deadline("2999-01-01 00:00 UTC")
+		void hiddenBody() {
+			PHASES.add("hiddenBody");
+		}
+
+		/** An abstract nested class, which JUnit does not run. */
+		@Nested
+		abstract class AbstractInner {
+
+			/** Records the nested public body, which JUnit never runs. */
+			@PublicTest
+			void innerPublicBody() {
+				PHASES.add("innerPublicBody");
+			}
+		}
+	}
+
+	/**
+	 * A hidden class with one hidden test before its deadline and a static nested
+	 * class holding a public test, which JUnit never runs inside this class, so no
+	 * test may run.
+	 */
+	@Hidden
+	@Policy(activated = false)
+	public static class WithStaticPublicNested {
+
+		/** Records the shared setup. */
+		@BeforeAll
+		static void beforeAll() {
+			PHASES.add("beforeAll");
+		}
+
+		/** Records the shared teardown. */
+		@AfterAll
+		static void afterAll() {
+			PHASES.add("afterAll");
+		}
+
+		/** Records the hidden body. */
+		@Test
+		@Deadline("2999-01-01 00:00 UTC")
+		void hiddenBody() {
+			PHASES.add("hiddenBody");
+		}
+
+		/** A static nested class, which JUnit does not run inside this class. */
+		@Nested
+		static class StaticInner {
+
+			/** Records the nested public body, which JUnit never runs here. */
+			@PublicTest
+			void innerPublicBody() {
+				PHASES.add("innerPublicBody");
+			}
+		}
+	}
+
+	/** A class without a policy whose nested class holds a public test. */
+	@Policy(activated = false)
+	public abstract static class ShadowedBase {
+
+		/** A nested class that a subclass replaces with one of the same name. */
+		@Nested
+		class Inner {
+
+			/** Records the public body, which JUnit never runs in the subclass. */
+			@PublicTest
+			void basePublicBody() {
+				PHASES.add("basePublicBody");
+			}
+		}
+	}
+
+	/**
+	 * A hidden class whose own nested class has the name of the inherited one, so
+	 * JUnit runs only its own, whose test is hidden, and no test may run.
+	 */
+	@Hidden
+	@Policy(activated = false)
+	public static class ShadowingSubclass extends ShadowedBase {
+
+		/** Records the shared setup. */
+		@BeforeAll
+		static void beforeAll() {
+			PHASES.add("beforeAll");
+		}
+
+		/** Records the shared teardown. */
+		@AfterAll
+		static void afterAll() {
+			PHASES.add("afterAll");
+		}
+
+		/** The nested class JUnit runs, hidden by this class. */
+		@Nested
+		@Deadline("2999-01-01 00:00 UTC")
+		class Inner {
+
+			/** Records the nested hidden body. */
+			@Test
+			void innerBody() {
+				PHASES.add("innerBody");
+			}
+		}
+	}
+
+	/** A class without a policy whose nested class holds a hidden test. */
+	@Policy(activated = false)
+	public abstract static class HiddenShadowedBase {
+
+		/** A hidden nested class that a subclass replaces with one of the same name. */
+		@Nested
+		@Hidden
+		@Deadline("2999-01-01 00:00 UTC")
+		class Inner {
+
+			/** Records the hidden body, which JUnit never runs in the subclass. */
+			@Test
+			void baseHiddenBody() {
+				PHASES.add("baseHiddenBody");
+			}
+		}
+	}
+
+	/**
+	 * A hidden class whose own nested class, which JUnit runs, holds a public test
+	 * and has the name of an inherited hidden one, so the shared phases run.
+	 */
+	@Hidden
+	@Policy(activated = false)
+	public static class PublicShadowingSubclass extends HiddenShadowedBase {
+
+		/** Records the shared setup. */
+		@BeforeAll
+		static void beforeAll() {
+			PHASES.add("beforeAll");
+		}
+
+		/** Records the shared teardown. */
+		@AfterAll
+		static void afterAll() {
+			PHASES.add("afterAll");
+		}
+
+		/** Records the hidden body. */
+		@Test
+		@Deadline("2999-01-01 00:00 UTC")
+		void hiddenBody() {
+			PHASES.add("hiddenBody");
+		}
+
+		/** The nested class JUnit runs, holding a public test. */
+		@Nested
+		class Inner {
+
+			/** Records the nested public body. */
+			@PublicTest
+			void innerPublicBody() {
+				PHASES.add("innerPublicBody");
+			}
+		}
+	}
+
+	/** A class without a policy whose nested class holds a public test. */
+	@Policy(activated = false)
+	public abstract static class PublicNestedBase {
+
+		/** A nested class that subclasses inherit. */
+		@Nested
+		class PublicInner {
+
+			/** Records the inherited public body. */
+			@PublicTest
+			void inheritedPublicBody() {
+				PHASES.add("inheritedPublicBody");
+			}
+		}
+	}
+
+	/**
+	 * A hidden class with one hidden test before its deadline that inherits a
+	 * nested class with a public test, which JUnit runs, so the shared phases run.
+	 */
+	@Hidden
+	@Policy(activated = false)
+	public static class InheritingHiddenClass extends PublicNestedBase {
+
+		/** Records the shared setup. */
+		@BeforeAll
+		static void beforeAll() {
+			PHASES.add("beforeAll");
+		}
+
+		/** Records the shared teardown. */
+		@AfterAll
+		static void afterAll() {
+			PHASES.add("afterAll");
+		}
+
+		/** Records the hidden body. */
+		@Test
+		@Deadline("2999-01-01 00:00 UTC")
+		void hiddenBody() {
+			PHASES.add("hiddenBody");
+		}
+	}
 }

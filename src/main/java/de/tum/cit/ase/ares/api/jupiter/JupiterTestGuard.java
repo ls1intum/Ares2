@@ -9,6 +9,7 @@ import java.lang.reflect.Method;
 import java.time.ZonedDateTime;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -19,6 +20,8 @@ import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.extension.*;
 import org.junit.platform.commons.support.AnnotationSupport;
+import org.junit.platform.commons.support.ModifierSupport;
+import org.junit.platform.commons.support.ReflectionSupport;
 
 import de.tum.cit.ase.ares.api.Deadline;
 import de.tum.cit.ase.ares.api.context.TestType;
@@ -324,9 +327,10 @@ public final class JupiterTestGuard
 	}
 
 	/**
-	 * The tests of a class: its own, inherited and {@code @Nested} ones at any
-	 * depth, each marked disabled when it or a nested class around it is
-	 * {@code @Disabled}. JUnit's selection and other conditions are not known here.
+	 * The tests of a class: its own, inherited and those of the {@code @Nested}
+	 * classes JUnit runs, at any depth, each marked disabled when it or a nested
+	 * class around it is {@code @Disabled}. JUnit's selection and other conditions
+	 * are not known here.
 	 *
 	 * @param type     the class.
 	 * @param visited  the classes already searched, against cycles.
@@ -339,11 +343,38 @@ public final class JupiterTestGuard
 		}
 		Stream<PlannedTest> own = ConfigurationUtils.testMethodsJUnitRuns(type).map(method -> new PlannedTest(type,
 				method, disabled || AnnotationSupport.isAnnotated(method, Disabled.class)));
-		Stream<PlannedTest> nested = ConfigurationUtils.typeHierarchy(type)
-				.flatMap(current -> Stream.of(current.getDeclaredClasses()))
-				.filter(inner -> AnnotationSupport.isAnnotated(inner, Nested.class)).flatMap(inner -> testsBelow(inner,
-						visited, disabled || AnnotationSupport.isAnnotated(inner, Disabled.class)));
+		Stream<PlannedTest> nested = nestedClassesJUnitRuns(type).stream().flatMap(
+				inner -> testsBelow(inner, visited, disabled || AnnotationSupport.isAnnotated(inner, Disabled.class)));
 		return Stream.concat(own, nested);
+	}
+
+	/**
+	 * The {@code @Nested} classes JUnit runs inside a class, declared or inherited,
+	 * found by JUnit's own search. JUnit never runs a static, private or abstract
+	 * one, and of those left with one simple name it runs only the first found, the
+	 * class's own before an inherited one. A class JUnit does not run must not
+	 * count here, as its public test would let a hidden class's setup run early.
+	 *
+	 * @param type the class.
+	 * @return the nested classes, in the order JUnit finds them
+	 */
+	private static List<Class<?>> nestedClassesJUnitRuns(Class<?> type) {
+		Set<String> simpleNames = new HashSet<>();
+		return ReflectionSupport.findNestedClasses(type, JupiterTestGuard::isNestedClassJUnitRuns).stream()
+				.filter(inner -> simpleNames.add(inner.getSimpleName())).toList();
+	}
+
+	/**
+	 * Whether JUnit runs a class as a {@code @Nested} class: it carries the
+	 * annotation and is an inner class, neither static, private nor abstract.
+	 *
+	 * @param candidate the class.
+	 * @return whether JUnit runs it inside the class around it
+	 */
+	private static boolean isNestedClassJUnitRuns(Class<?> candidate) {
+		return AnnotationSupport.isAnnotated(candidate, Nested.class) && candidate.isMemberClass()
+				&& ModifierSupport.isNotStatic(candidate) && ModifierSupport.isNotPrivate(candidate)
+				&& ModifierSupport.isNotAbstract(candidate);
 	}
 
 	/**
