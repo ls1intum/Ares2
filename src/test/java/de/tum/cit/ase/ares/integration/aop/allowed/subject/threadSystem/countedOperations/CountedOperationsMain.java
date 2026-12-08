@@ -15,6 +15,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -421,6 +422,88 @@ public final class CountedOperationsMain {
 		SubstitutingPool pool = new SubstitutingPool();
 		try {
 			return pool.submit(new CountedCall()).get();
+		} finally {
+			pool.shutdownNow();
+		}
+	}
+
+	/**
+	 * Hands one allowed task to a pool whose thread factory returns a thread that
+	 * runs a task no allowance names instead of the pool's own work.
+	 *
+	 * @return one, the number of tasks handed over
+	 */
+	public static int executeWithASubstitutingThreadFactory() {
+		ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(),
+				ignored -> new Thread(new UnlistedTask()));
+		try {
+			pool.execute(new CountedTask());
+			return 1;
+		} finally {
+			pool.shutdownNow();
+		}
+	}
+
+	/**
+	 * Submits one allowed task to a pool whose thread factory builds each thread
+	 * around the pool's own work, and waits for it.
+	 *
+	 * @return one, the number of tasks that ran
+	 * @throws Exception if the task fails or the wait is interrupted
+	 */
+	public static int submitWithAPassingThreadFactory() throws Exception {
+		ExecutorService pool = Executors.newFixedThreadPool(1, work -> new Thread(work));
+		try {
+			pool.submit(new CountedTask()).get();
+			return 1;
+		} finally {
+			pool.shutdownNow();
+		}
+	}
+
+	/**
+	 * Submits one allowed task to the student's pool whose wrapping passes the task
+	 * on through two wrappings to the JDK's own, and waits for it.
+	 *
+	 * @return the result of the task
+	 * @throws Exception if the task fails or the wait is interrupted
+	 */
+	public static int submitToADoublyDelegatingPool() throws Exception {
+		DelegatingPool pool = new DoublyDelegatingPool();
+		try {
+			return pool.submit(new CountedCall()).get();
+		} finally {
+			pool.shutdownNow();
+		}
+	}
+
+	/**
+	 * Hands one allowed task to the student's pool whose {@code invokeAll} passes
+	 * the batch on to the JDK's own.
+	 *
+	 * @return how many tasks ran
+	 * @throws InterruptedException if the wait is interrupted
+	 */
+	public static int invokeAllWithAForwardingPool() throws InterruptedException {
+		ForwardingPool pool = new ForwardingPool();
+		try {
+			return pool.invokeAll(new ArrayList<>(List.of(new CountedCall()))).size();
+		} finally {
+			pool.shutdownNow();
+		}
+	}
+
+	/**
+	 * Hands one allowed task to the student's pool whose {@code invokeAll} hands
+	 * the batch on to another pool, so both calls check it.
+	 *
+	 * @return how many tasks ran
+	 * @throws InterruptedException if the wait is interrupted
+	 */
+	public static int invokeAllWithARelayingPool() throws InterruptedException {
+		RelayingPool pool = new RelayingPool();
+		try {
+			return pool.invokeAll(new ArrayList<>(List.of(new CountedCall()))).size();
 		} finally {
 			pool.shutdownNow();
 		}

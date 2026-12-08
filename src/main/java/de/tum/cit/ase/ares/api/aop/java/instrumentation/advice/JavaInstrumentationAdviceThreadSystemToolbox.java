@@ -18,6 +18,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ForkJoinTask;
+import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -225,6 +226,18 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	private static final Set<String> TASK_SUBSTITUTING_HOOKS = Set.of("newTaskFor", "decorateTask");
 
 	/**
+	 * The task a {@code ThreadPoolExecutor} gives each thread it asks its thread
+	 * factory for.
+	 */
+	private static final String POOL_WORKER_TASK_CLASS = "java.util.concurrent.ThreadPoolExecutor$Worker";
+
+	/**
+	 * The prefix of the JDK's own {@code CompletableFuture} steps, which it runs on
+	 * a thread of its own when the common pool has too few threads.
+	 */
+	private static final String COMPLETABLE_FUTURE_STEP_PREFIX = "java.util.concurrent.CompletableFuture$";
+
+	/**
 	 * Index, in a counted operation scope, of whether no pool on the way overrides
 	 * a task substituting hook. A scope is an array, not a class of its own, since
 	 * the agent places only this class's own code where the JDK can reach it.
@@ -310,15 +323,17 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	/**
 	 * Tells whether this thread operation is part of a counted operation whose own
 	 * check counted the task, so it is not counted again. It never is under a pool
-	 * that overrides a task substituting hook, and a future handed to
-	 * {@code execute} by a wrapping operation passes only for a validated task,
-	 * which this uses up.
+	 * that overrides a task substituting hook, nor for a thread a pool's thread
+	 * factory may have replaced, and a future handed to {@code execute} by a
+	 * wrapping operation passes only for a validated task, which this uses up.
 	 *
 	 * @param methodName the operation
 	 * @param parameters its arguments, or {@code null}
+	 * @param instance   the receiver, or {@code null}
 	 * @return whether the operation needs no check of its own
 	 */
-	private static boolean takeCountedOperationExemption(@Nonnull String methodName, @Nullable Object[] parameters) {
+	private static boolean takeCountedOperationExemption(@Nonnull String methodName, @Nullable Object[] parameters,
+			@Nullable Object instance) {
 		if (!isInsideCountedThreadOperation()) {
 			return false;
 		}
@@ -326,11 +341,42 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		if (scope == null || !Boolean.TRUE.equals(scope[SCOPE_HOOKS_INTACT])) {
 			return false;
 		}
+		if (instance instanceof Thread thread && !runsOnlyPoolWork(thread)) {
+			return false;
+		}
 		if (Boolean.TRUE.equals(scope[SCOPE_WRAPS_TASKS]) && "execute".equals(methodName)) {
 			return parameters != null && parameters.length > 0
 					&& consumeHandOver(scope, unwrapJdkTaskWrappers(parameters[0]));
 		}
 		return true;
+	}
+
+	/**
+	 * Tells whether a thread a pool starts runs only the pool's own work, since a
+	 * thread factory, which the supervised code may write, can return any thread.
+	 * It must be the JDK's own fork-join worker without a task, or a plain
+	 * {@code Thread} whose task is a JDK class: the {@code ThreadPoolExecutor}
+	 * worker, which runs only tasks handed to its pool, matched exactly, or a
+	 * {@code CompletableFuture} step, matched by its name prefix, which runs once.
+	 *
+	 * @param thread the thread about to start
+	 * @return whether it runs nothing but what the pool was handed
+	 */
+	private static boolean runsOnlyPoolWork(@Nonnull Thread thread) {
+		if (thread.getClass().getClassLoader() != null) {
+			return false;
+		}
+		try {
+			Object task = readThreadTask(thread);
+			if (task == null) {
+				return thread instanceof ForkJoinWorkerThread;
+			}
+			return thread.getClass() == Thread.class && task.getClass().getClassLoader() == null
+					&& (POOL_WORKER_TASK_CLASS.equals(task.getClass().getName())
+							|| task.getClass().getName().startsWith(COMPLETABLE_FUTURE_STEP_PREFIX));
+		} catch (SecurityException unreadable) {
+			return false;
+		}
 	}
 
 	/**
@@ -1294,7 +1340,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 				|| isHttpClientOwnThreadOperation() && !isHttpClientOwnThread(instance) || isJdkImageDisposerSetUp()) {
 			return;
 		}
-		if (takeCountedOperationExemption(methodName, parameters)) {
+		if (takeCountedOperationExemption(methodName, parameters, instance)) {
 			if (outcome != null) {
 				outcome[OUTCOME_EXEMPTED] = Boolean.TRUE;
 			}

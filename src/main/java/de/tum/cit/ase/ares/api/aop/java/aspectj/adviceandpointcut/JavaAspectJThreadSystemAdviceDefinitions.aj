@@ -15,6 +15,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.ConcurrentModificationException;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -204,14 +205,16 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 
 	/**
 	 * Tells whether a collection is one of {@link #PLAIN_COLLECTION_CLASSES}, by its
-	 * exact class, which the JVM's own class loader defined.
+	 * exact class, which the JVM's own class loader defined, or the batch Ares
+	 * itself handed a pool, which code that forwards it passes on.
 	 *
 	 * @param collection the collection
-	 * @return whether iterating it runs only that JDK class
+	 * @return whether iterating it runs only that JDK class or Ares' own
 	 */
 	private static boolean isPlainCollection(@Nonnull Object collection) {
 		Class<?> type = collection.getClass();
-		return type.getClassLoader() == null && PLAIN_COLLECTION_CLASSES.contains(type.getName());
+		return type == GuardedBatch.class
+				|| type.getClassLoader() == null && PLAIN_COLLECTION_CLASSES.contains(type.getName());
 	}
 
 	/**
@@ -851,8 +854,9 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	/**
 	 * The tasks handed to the pool for an {@code invokeAll} or {@code invokeAny}
 	 * call: exactly the ones the check validated, read from its copy. Each time the
-	 * pool takes the next task, the given collection must still hold the same task
-	 * at that place; a collection changed after the check refuses the call.
+	 * pool takes the next task, the given collection's own iterator, read alongside,
+	 * must still yield the same task at that place, or the call is refused. A
+	 * collection whose iterator reads a snapshot shows no later change.
 	 */
 	private static final class GuardedBatch extends AbstractCollection<Object> {
 
@@ -874,8 +878,8 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		}
 
 		/**
-		 * Hands out the validated tasks, each only while the given collection still
-		 * holds it at that place.
+		 * Hands out the validated tasks, each only while the given collection's own
+		 * iterator still yields it at that place.
 		 *
 		 * @return an iterator over the validated tasks
 		 */
@@ -885,6 +889,9 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 
 				/** The place of the next task. */
 				private int next;
+
+				/** The given collection, read alongside the validated tasks. */
+				private final Iterator<?> live = given.iterator();
 
 				/**
 				 * Tells whether a task is left.
@@ -906,7 +913,7 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 					if (!hasNext()) {
 						throw new NoSuchElementException();
 					}
-					requireUnchanged(next);
+					requireUnchanged(live, validated[next]);
 					return validated[next++];
 				}
 			};
@@ -923,15 +930,19 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		}
 
 		/**
-		 * Refuses the call when the given collection no longer holds the validated
-		 * task at a place, read through the JDK collection's own copy.
+		 * Refuses the call when the given collection's iterator does not yield the
+		 * validated task next, or reports that the collection was changed.
 		 *
-		 * @param index the place
+		 * @param live     the iterator over the given collection
+		 * @param expected the validated task at this place
 		 */
-		private void requireUnchanged(int index) {
-			Object[] now = given.toArray();
-			if (now.length != validated.length || now[index] != validated[index]) {
-				throw new SecurityException(localize("security.advice.thread.batch.changed"));
+		private static void requireUnchanged(@Nonnull Iterator<?> live, @Nonnull Object expected) {
+			try {
+				if (!live.hasNext() || live.next() != expected) {
+					throw new SecurityException(localize("security.advice.thread.batch.changed"));
+				}
+			} catch (ConcurrentModificationException changed) {
+				throw new SecurityException(localize("security.advice.thread.batch.changed"), changed);
 			}
 		}
 	}
@@ -1043,10 +1054,45 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	}
 
 	/**
+	 * Marks, in a task scope, a JDK {@code FutureTask} a pool hook already returned
+	 * for a validated task, so a hook that only passes it on does not use up a
+	 * second hand-over.
+	 */
+	private static final int[] HANDED_OVER = new int[1];
+
+	/**
+	 * Tells whether a hook returned this JDK {@code FutureTask} already in the
+	 * innermost pool call of this thread. A {@code FutureTask} runs once, however
+	 * often it is handed on.
+	 *
+	 * @param returned the task a pool hook returned
+	 * @return whether it was handed over before
+	 */
+	private static boolean wasHandedOver(@Nullable Object returned) {
+		IdentityHashMap<Object, int[]> remaining = TASK_SCOPES.get().peek();
+		return remaining != null && returned != null && remaining.get(returned) == HANDED_OVER;
+	}
+
+	/**
+	 * Records a JDK {@code FutureTask}, matched by its exact class, that a hook
+	 * returned for a validated task in the innermost pool call of this thread.
+	 *
+	 * @param returned the task the hook returned
+	 */
+	private static void rememberHandOver(@Nullable Object returned) {
+		IdentityHashMap<Object, int[]> remaining = TASK_SCOPES.get().peek();
+		if (remaining != null && returned != null && returned.getClass().getClassLoader() == null
+				&& "java.util.concurrent.FutureTask".equals(returned.getClass().getName())) {
+			remaining.putIfAbsent(returned, HANDED_OVER);
+		}
+	}
+
+	/**
 	 * Checks the task a pool hook of the supervised code returned. It passes when it
-	 * is the JDK's own task, or wraps a task validated for the pool call this
-	 * thread is in, using up one hand-over of it; otherwise it is checked like any
-	 * other thread creation.
+	 * is the JDK's own task, a JDK {@code FutureTask} a hook already returned in the
+	 * pool call this thread is in, as when one hook delegates to another, or wraps a
+	 * task validated for that call, using up one hand-over of it; otherwise it is
+	 * checked like any other thread creation.
 	 *
 	 * @param thisJoinPoint the execution of the hook
 	 * @param returned      the task the hook returned
@@ -1054,7 +1100,11 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	 */
 	public void checkHandedOverTask(@Nonnull JoinPoint thisJoinPoint, @Nullable Object returned,
 			@Nullable Object given) {
-		if (given != null && returned == given || consumeHandOver(unwrapJdkTaskWrappers(returned))) {
+		if (given != null && returned == given || wasHandedOver(returned)) {
+			return;
+		}
+		if (consumeHandOver(unwrapJdkTaskWrappers(returned))) {
+			rememberHandOver(returned);
 			return;
 		}
 		if (!enterAdvice()) {

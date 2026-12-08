@@ -1466,4 +1466,196 @@ class ThreadCountedOperationsTest {
 	void invokeAllRefusesATaskRepeatedByARunningTaskMavenWalaInstrumentation() {
 		assertRefused(CountedOperationsMain::invokeAllWithARepeatingTask);
 	}
+
+	/**
+	 * An allowed task still runs in ArchunitAspectJ through a pool whose thread
+	 * factory builds each thread around the pool's own work.
+	 *
+	 * @throws Exception if the pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = WITHIN_PATH)
+	void submitRunsThroughAPassingThreadFactoryMavenArchunitAspectJ() throws Exception {
+		Assertions.assertEquals(1, CountedOperationsMain.submitWithAPassingThreadFactory());
+	}
+
+	/**
+	 * An allowed task still runs in ArchunitAspectJ through a pool the student
+	 * wrote whose task wrapping passes the task on through two wrappings to the
+	 * JDK's own.
+	 *
+	 * @throws Exception if the pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = WITHIN_PATH)
+	void submitRunsThroughADoublyDelegatingPoolMavenArchunitAspectJ() throws Exception {
+		Assertions.assertEquals(1, CountedOperationsMain.submitToADoublyDelegatingPool());
+	}
+
+	/**
+	 * An allowed task still runs in ArchunitAspectJ through a pool the student
+	 * wrote whose {@code invokeAll} passes the batch on to the JDK's own.
+	 *
+	 * @throws Exception if the pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = WITHIN_PATH)
+	void invokeAllRunsThroughAForwardingPoolMavenArchunitAspectJ() throws Exception {
+		Assertions.assertEquals(1, CountedOperationsMain.invokeAllWithAForwardingPool());
+	}
+
+	/**
+	 * A thread the pool's thread factory builds around a task no allowance names,
+	 * instead of the pool's own work, is refused in ArchunitInstrumentation when
+	 * the pool starts it.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = WITHIN_PATH)
+	void executeRefusesAThreadSubstitutedByTheThreadFactoryMavenArchunitInstrumentation() {
+		assertRefused(CountedOperationsMain::executeWithASubstitutingThreadFactory);
+	}
+
+	/**
+	 * An allowed task still runs in ArchunitInstrumentation through a pool whose
+	 * thread factory builds each thread around the pool's own work.
+	 *
+	 * @throws Exception if the pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = WITHIN_PATH)
+	void submitRunsThroughAPassingThreadFactoryMavenArchunitInstrumentation() throws Exception {
+		Assertions.assertEquals(1, CountedOperationsMain.submitWithAPassingThreadFactory());
+	}
+
+	/**
+	 * An allowed task still runs in ArchunitInstrumentation through a pool the
+	 * student wrote whose {@code invokeAll} passes the batch on to the JDK's own.
+	 *
+	 * @throws Exception if the pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = WITHIN_PATH)
+	void invokeAllRunsThroughAForwardingPoolMavenArchunitInstrumentation() throws Exception {
+		Assertions.assertEquals(1, CountedOperationsMain.invokeAllWithAForwardingPool());
+	}
+
+	/**
+	 * An allowed task still runs in WalaAspectJ through a pool whose thread factory
+	 * builds each thread around the pool's own work.
+	 *
+	 * @throws Exception if the pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_WALAASPECTJ, withinPath = WITHIN_PATH)
+	void submitRunsThroughAPassingThreadFactoryMavenWalaAspectJ() throws Exception {
+		Assertions.assertEquals(1, CountedOperationsMain.submitWithAPassingThreadFactory());
+	}
+
+	/**
+	 * An allowed task still runs in WalaAspectJ through a pool the student wrote
+	 * whose task wrapping passes the task on through two wrappings to the JDK's
+	 * own.
+	 *
+	 * @throws Exception if the pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_WALAASPECTJ, withinPath = WITHIN_PATH)
+	void submitRunsThroughADoublyDelegatingPoolMavenWalaAspectJ() throws Exception {
+		Assertions.assertEquals(1, CountedOperationsMain.submitToADoublyDelegatingPool());
+	}
+
+	/**
+	 * An allowed task still runs in WalaAspectJ through a pool the student wrote
+	 * whose {@code invokeAll} passes the batch on to the JDK's own.
+	 *
+	 * @throws Exception if the pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_WALAASPECTJ, withinPath = WITHIN_PATH)
+	void invokeAllRunsThroughAForwardingPoolMavenWalaAspectJ() throws Exception {
+		Assertions.assertEquals(1, CountedOperationsMain.invokeAllWithAForwardingPool());
+	}
+
+	/**
+	 * A thread the pool's thread factory builds around a task no allowance names,
+	 * instead of the pool's own work, is refused in WalaInstrumentation when the
+	 * pool starts it.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = WITHIN_PATH)
+	void executeRefusesAThreadSubstitutedByTheThreadFactoryMavenWalaInstrumentation() {
+		assertRefused(CountedOperationsMain::executeWithASubstitutingThreadFactory);
+	}
+
+	/**
+	 * An allowed task still runs in WalaInstrumentation through a pool whose thread
+	 * factory builds each thread around the pool's own work.
+	 *
+	 * @throws Exception if the pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = WITHIN_PATH)
+	void submitRunsThroughAPassingThreadFactoryMavenWalaInstrumentation() throws Exception {
+		Assertions.assertEquals(1, CountedOperationsMain.submitWithAPassingThreadFactory());
+	}
+
+	/**
+	 * An allowed task still runs in WalaInstrumentation through a pool the student
+	 * wrote whose {@code invokeAll} passes the batch on to the JDK's own.
+	 *
+	 * @throws Exception if the pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = WITHIN_PATH)
+	void invokeAllRunsThroughAForwardingPoolMavenWalaInstrumentation() throws Exception {
+		Assertions.assertEquals(1, CountedOperationsMain.invokeAllWithAForwardingPool());
+	}
+
+	/**
+	 * An allowed task still runs in ArchunitAspectJ through a pool the student
+	 * wrote whose {@code invokeAll} hands the batch on to another pool.
+	 *
+	 * @throws Exception if the pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = WITHIN_PATH)
+	void invokeAllRunsThroughARelayingPoolMavenArchunitAspectJ() throws Exception {
+		Assertions.assertEquals(1, CountedOperationsMain.invokeAllWithARelayingPool());
+	}
+
+	/**
+	 * An allowed task still runs in ArchunitInstrumentation through a pool the
+	 * student wrote whose {@code invokeAll} hands the batch on to another pool.
+	 *
+	 * @throws Exception if the pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = WITHIN_PATH)
+	void invokeAllRunsThroughARelayingPoolMavenArchunitInstrumentation() throws Exception {
+		Assertions.assertEquals(1, CountedOperationsMain.invokeAllWithARelayingPool());
+	}
+
+	/**
+	 * An allowed task still runs in WalaAspectJ through a pool the student wrote
+	 * whose {@code invokeAll} hands the batch on to another pool.
+	 *
+	 * @throws Exception if the pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_WALAASPECTJ, withinPath = WITHIN_PATH)
+	void invokeAllRunsThroughARelayingPoolMavenWalaAspectJ() throws Exception {
+		Assertions.assertEquals(1, CountedOperationsMain.invokeAllWithARelayingPool());
+	}
+
+	/**
+	 * An allowed task still runs in WalaInstrumentation through a pool the student
+	 * wrote whose {@code invokeAll} hands the batch on to another pool.
+	 *
+	 * @throws Exception if the pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = WITHIN_PATH)
+	void invokeAllRunsThroughARelayingPoolMavenWalaInstrumentation() throws Exception {
+		Assertions.assertEquals(1, CountedOperationsMain.invokeAllWithARelayingPool());
+	}
 }
