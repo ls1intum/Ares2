@@ -295,15 +295,19 @@ class TestOutStreamTest {
 	}
 
 	/**
-	 * A write far beyond the limit is refused before the stream copies it: the
-	 * refusal allocates far less than the write's own size, names the exact total
-	 * and mirrors nothing.
+	 * A write past the limit is refused before the stream copies it: the refusal
+	 * allocates far less than the write's own size, names the exact total and
+	 * mirrors nothing. That holds far beyond the limit and for a write with fewer
+	 * than four bytes per character over it.
+	 *
+	 * @param limit the stream's limit.
 	 */
-	@Test
-	void aWriteThatCannotFitIsRefusedBeforeItIsCopied() {
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.ValueSource(longs = { 1, 5 * 1024 * 1024 })
+	void aWriteThatCannotFitIsRefusedBeforeItIsCopied(long limit) {
 		ByteArrayOutputStream mirror = new ByteArrayOutputStream();
 		TestOutStream stream = new TestOutStream(output -> {
-		}, mirror, 1);
+		}, mirror, limit);
 		byte[] huge = new byte[16 * 1024 * 1024];
 		Arrays.fill(huge, (byte) 'a');
 		TestOutStream warmUp = new TestOutStream(output -> {
@@ -317,6 +321,26 @@ class TestOutStreamTest {
 		assertEquals(localized("output_tester.output_maxExceeded", (long) huge.length), refused[0].getMessage());
 		assertTrue(allocated < huge.length / 16, "the refusal allocated " + allocated + " bytes");
 		assertEquals(0, mirror.size());
+	}
+
+	/**
+	 * A write with more bytes than the limit has left, whose characters still fit,
+	 * is counted exactly, kept and mirrored, and the count goes on from there.
+	 */
+	@Test
+	void aWriteWithMoreBytesThanTheLimitLeftIsTakenWhenItsCharactersFit() throws IOException {
+		List<String> received = new ArrayList<>();
+		ByteArrayOutputStream mirror = new ByteArrayOutputStream();
+		TestOutStream stream = new TestOutStream(output -> received.add(output.toString()), mirror, 5);
+
+		stream.write("\u65e5\u65e5".getBytes(StandardCharsets.UTF_8));
+		stream.write("abc".getBytes(StandardCharsets.UTF_8));
+		stream.flush();
+
+		assertEquals(List.of("\u65e5\u65e5abc"), received);
+		assertEquals("\u65e5\u65e5abc", mirror.toString(StandardCharsets.UTF_8));
+		SecurityException refused = assertThrows(SecurityException.class, () -> stream.write('x'));
+		assertEquals(localized("output_tester.output_maxExceeded", 6L), refused.getMessage());
 	}
 
 	/**
