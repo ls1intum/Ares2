@@ -709,8 +709,9 @@ public class JavaCreator implements Creator {
 		this.testClassNames = Set.copyOf(usableClassNames(testClasses));
 		this.testExemptedClassNames = ExemptedClassNests.expandFromTestOutput(usableClassNames(testClasses),
 				testOutputRoot(buildMode));
-		this.exemptedClassNames = Stream.concat(ExemptedClassNests
-				.expandThroughLoader(usableClassNames(essentialClasses), JavaCreator.class.getClassLoader()).stream(),
+		this.exemptedClassNames = Stream.concat(
+				ExemptedClassNests.expandThroughLoader(usableClassNames(essentialClasses),
+						JavaCreator.class.getClassLoader(), List.of(productionOutputRoot(buildMode))).stream(),
 				testExemptedClassNames.stream()).distinct().toList();
 		@Nonnull
 		Set<ClassPermission> allowedClasses = exemptedClassNames.stream().map(ClassPermission::new)
