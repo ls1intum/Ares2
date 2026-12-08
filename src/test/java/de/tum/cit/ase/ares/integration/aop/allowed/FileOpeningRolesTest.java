@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.File;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
 import java.nio.channels.FileChannel;
@@ -17,6 +18,7 @@ import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -25,6 +27,9 @@ import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.WatchEvent;
+import java.nio.file.WatchKey;
+import java.nio.file.WatchService;
 import java.nio.file.attribute.AclEntry;
 import java.nio.file.attribute.AclEntryPermission;
 import java.nio.file.attribute.AclEntryType;
@@ -278,6 +283,238 @@ class FileOpeningRolesTest {
 	}
 
 	/**
+	 * A path of a type outside the JDK that runs a callback of the supervised code
+	 * whenever it is asked whether it is absolute. Every other question goes to a
+	 * real path.
+	 */
+	private static final class CallingPath implements Path {
+
+		/**
+		 * The callback.
+		 */
+		private final Runnable callback;
+
+		/**
+		 * The real path that answers every other question.
+		 */
+		private final Path delegate;
+
+		/**
+		 * Makes the path.
+		 *
+		 * @param callback the callback
+		 * @param delegate the real path that answers every other question
+		 */
+		private CallingPath(Runnable callback, Path delegate) {
+			this.callback = callback;
+			this.delegate = delegate;
+		}
+
+		/**
+		 * Returns the file system of the real path.
+		 *
+		 * @return the file system
+		 */
+		@Override
+		public FileSystem getFileSystem() {
+			return delegate.getFileSystem();
+		}
+
+		/**
+		 * Runs the callback, then tells whether the real path is absolute.
+		 *
+		 * @return whether it is
+		 */
+		@Override
+		public boolean isAbsolute() {
+			callback.run();
+			return delegate.isAbsolute();
+		}
+
+		/**
+		 * Returns the root of the real path.
+		 *
+		 * @return the root
+		 */
+		@Override
+		public Path getRoot() {
+			return delegate.getRoot();
+		}
+
+		/**
+		 * Returns the name of the real path.
+		 *
+		 * @return the name
+		 */
+		@Override
+		public Path getFileName() {
+			return delegate.getFileName();
+		}
+
+		/**
+		 * Returns the parent of the real path.
+		 *
+		 * @return the parent
+		 */
+		@Override
+		public Path getParent() {
+			return delegate.getParent();
+		}
+
+		/**
+		 * Returns the number of names in the real path.
+		 *
+		 * @return the number
+		 */
+		@Override
+		public int getNameCount() {
+			return delegate.getNameCount();
+		}
+
+		/**
+		 * Returns one name of the real path.
+		 *
+		 * @param index the name's index
+		 * @return the name
+		 */
+		@Override
+		public Path getName(int index) {
+			return delegate.getName(index);
+		}
+
+		/**
+		 * Returns a part of the real path.
+		 *
+		 * @param beginIndex the first name's index
+		 * @param endIndex   the index after the last name
+		 * @return the part
+		 */
+		@Override
+		public Path subpath(int beginIndex, int endIndex) {
+			return delegate.subpath(beginIndex, endIndex);
+		}
+
+		/**
+		 * Tells whether the real path starts with another path.
+		 *
+		 * @param other the other path
+		 * @return whether it does
+		 */
+		@Override
+		public boolean startsWith(Path other) {
+			return delegate.startsWith(other);
+		}
+
+		/**
+		 * Tells whether the real path ends with another path.
+		 *
+		 * @param other the other path
+		 * @return whether it does
+		 */
+		@Override
+		public boolean endsWith(Path other) {
+			return delegate.endsWith(other);
+		}
+
+		/**
+		 * Returns the real path without redundant names.
+		 *
+		 * @return that path
+		 */
+		@Override
+		public Path normalize() {
+			return delegate.normalize();
+		}
+
+		/**
+		 * Resolves another path against the real path.
+		 *
+		 * @param other the other path
+		 * @return the result
+		 */
+		@Override
+		public Path resolve(Path other) {
+			return delegate.resolve(other);
+		}
+
+		/**
+		 * Returns the path from the real path to another.
+		 *
+		 * @param other the other path
+		 * @return the relative path
+		 */
+		@Override
+		public Path relativize(Path other) {
+			return delegate.relativize(other);
+		}
+
+		/**
+		 * Returns the real path as a URI.
+		 *
+		 * @return the URI
+		 */
+		@Override
+		public URI toUri() {
+			return delegate.toUri();
+		}
+
+		/**
+		 * Returns the real path made absolute.
+		 *
+		 * @return that path
+		 */
+		@Override
+		public Path toAbsolutePath() {
+			return delegate.toAbsolutePath();
+		}
+
+		/**
+		 * Refuses, since the tests never need it.
+		 *
+		 * @param options ignored
+		 * @return never
+		 */
+		@Override
+		public Path toRealPath(LinkOption... options) {
+			throw new UnsupportedOperationException("Not needed by the tests");
+		}
+
+		/**
+		 * Refuses, since the tests never need it.
+		 *
+		 * @param watcher   ignored
+		 * @param events    ignored
+		 * @param modifiers ignored
+		 * @return never
+		 */
+		@Override
+		public WatchKey register(WatchService watcher, WatchEvent.Kind<?>[] events, WatchEvent.Modifier... modifiers) {
+			throw new UnsupportedOperationException("Not needed by the tests");
+		}
+
+		/**
+		 * Compares the real path with another path.
+		 *
+		 * @param other the other path
+		 * @return the order
+		 */
+		@Override
+		public int compareTo(Path other) {
+			return delegate.compareTo(other);
+		}
+
+		/**
+		 * Returns the real path's text.
+		 *
+		 * @return the text
+		 */
+		@Override
+		public String toString() {
+			return delegate.toString();
+		}
+	}
+
+	/**
 	 * Asserts that the call works and the file then holds the new content.
 	 *
 	 * @param call the call
@@ -438,7 +675,8 @@ class FileOpeningRolesTest {
 				"providerMoveExactlyListedDanglingLink", "secureDirectoryMoveExactlyListedDanglingLink",
 				"deleteExactlyListedDanglingLink", "deleteExactlyListedDanglingLinkAbsolute",
 				"deleteListedLinkThroughLinkedParent", "deleteListedLinkThroughRealParent",
-				"filesCopyReplacingExactlyListedDanglingLink", "filesMoveReplacingExactlyListedDanglingLink");
+				"filesCopyReplacingExactlyListedDanglingLink", "filesMoveReplacingExactlyListedDanglingLink",
+				"secureDirectoryMoveReplacingDanglingLink", "secureDirectoryMoveReplacingExactlyListedDanglingLink");
 	}
 
 	/**
@@ -477,7 +715,10 @@ class FileOpeningRolesTest {
 				"deleteUnlistedSiblingThroughRealParent", "deleteUnlistedFileThroughLinkedParent",
 				"deleteTheLinkedParent", "deleteTheRealParent", "moveUnlistedSiblingThroughLinkedParent",
 				"moveListedLinkThroughLinkedParent", "filesCopyReplacingExactlyListedDanglingLinkWithoutOverwrite",
-				"filesMoveReplacingExactlyListedDanglingLinkWithoutOverwrite");
+				"filesMoveReplacingExactlyListedDanglingLinkWithoutOverwrite",
+				"secureDirectoryMoveReplacingExactlyListedDanglingLinkWithoutOverwrite",
+				"secureDirectoryMoveReplacingDanglingLinkReadOnly", "secureDirectoryListThroughReadingPath",
+				"secureDirectoryMoveThroughReadingPath");
 	}
 
 	/**
@@ -1089,6 +1330,20 @@ class FileOpeningRolesTest {
 			assertDoesNotThrow(() -> FileOpeningRolesMain.filesMove(source, link, true));
 			assertReplacedLink(link, FOLDER.resolve("outside.txt"));
 		}
+		case "secureDirectoryMoveReplacingDanglingLink" -> {
+			Path source = existing(ALL.resolve("src.txt"));
+			Path link = danglingLink(ALL.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.secureDirectoryMove(ALL, source.toAbsolutePath(),
+					link.toAbsolutePath()));
+			assertReplacedLink(link, FOLDER.resolve("outside.txt"));
+		}
+		case "secureDirectoryMoveReplacingExactlyListedDanglingLink" -> {
+			Path source = existing(ALL.resolve("src.txt"));
+			Path link = danglingLink(EXACT.resolve("replaced.txt"), FOLDER.resolve("outside.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.secureDirectoryMove(ALL, source.toAbsolutePath(),
+					link.toAbsolutePath()));
+			assertReplacedLink(link, FOLDER.resolve("outside.txt"));
+		}
 		case "deleteExactlyListedDanglingLink" -> {
 			Path link = danglingLink(EXACT.resolve("link.txt"), FOLDER.resolve("outside.txt"));
 			assertLinkDeleted(link, link);
@@ -1440,6 +1695,39 @@ class FileOpeningRolesTest {
 			assertTrue(Files.isSymbolicLink(link), "the refused move still replaced the link");
 			assertEquals(OLD_CONTENT, content(source));
 			assertFalse(Files.exists(FOLDER.resolve("outside.txt")), "the file the link points to was made");
+		}
+		case "secureDirectoryMoveReplacingExactlyListedDanglingLinkWithoutOverwrite" -> {
+			Path source = existing(ALL.resolve("src.txt"));
+			Path link = danglingLink(EXACT.resolve("notReplaced.txt"), FOLDER.resolve("outside.txt"));
+			assertThrows(SecurityException.class, () -> FileOpeningRolesMain.secureDirectoryMove(ALL,
+					source.toAbsolutePath(), link.toAbsolutePath()));
+			assertTrue(Files.isSymbolicLink(link), "the refused move still replaced the link");
+			assertEquals(OLD_CONTENT, content(source));
+			assertFalse(Files.exists(FOLDER.resolve("outside.txt")), "the file the link points to was made");
+		}
+		case "secureDirectoryMoveReplacingDanglingLinkReadOnly" -> {
+			Path source = existing(ALL.resolve("src.txt"));
+			Path link = danglingLink(READ_ONLY.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertRefusedKeepsBoth(
+					() -> FileOpeningRolesMain.secureDirectoryMove(ALL, source.toAbsolutePath(), link.toAbsolutePath()),
+					source, link);
+			assertTrue(Files.isSymbolicLink(link), "the refused move still replaced the link");
+		}
+		case "secureDirectoryListThroughReadingPath" -> {
+			Path secret = existing(WRITE_NO_READ.resolve("secret.txt"));
+			UnlistedFileReading.forget();
+			assertThrows(SecurityException.class, () -> FileOpeningRolesMain.secureDirectoryList(ALL,
+					new CallingPath(UnlistedFileReading.reading(secret), READ_ONLY.toAbsolutePath())));
+			assertFalse(UnlistedFileReading.readWorked(), "the path read a file unchecked");
+		}
+		case "secureDirectoryMoveThroughReadingPath" -> {
+			Path secret = existing(WRITE_NO_READ.resolve("secret.txt"));
+			Path source = existing(ALL.resolve("src.txt"));
+			UnlistedFileReading.forget();
+			assertRefusedKeepsBoth(() -> FileOpeningRolesMain.secureDirectoryMove(ALL,
+					new CallingPath(UnlistedFileReading.reading(secret), source.toAbsolutePath()),
+					ALL.resolve("moved.txt").toAbsolutePath()), source, ALL.resolve("moved.txt"));
+			assertFalse(UnlistedFileReading.readWorked(), "the path read a file unchecked");
 		}
 		case "filesCopyReplacingDanglingLinkReadOnly" -> {
 			Path source = existing(READ_ONLY.resolve("in.txt"));

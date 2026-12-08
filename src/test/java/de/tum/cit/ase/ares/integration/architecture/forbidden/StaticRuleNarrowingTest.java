@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.allowed.StaticAllowedMain;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.classResource.ClassResourceMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.fileInputStream.FileInputStreamWrappedMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.fileReader.FileReaderWrappedMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.provider.ProviderStreamMain;
@@ -20,7 +21,9 @@ import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.thr
  * Checks the static rules under a policy without file and thread allowances:
  * stream wrappers over memory, thread getters and a named logger pass, while a
  * file opened under a wrapper, renaming a thread, a root log handler and a new
- * {@code System.out} are refused with the rule and the call named.
+ * {@code System.out} are refused with the rule and the call named. Reading a
+ * class-path resource through a class is refused even where a read rule names
+ * the resource, since Ares cannot tell which file that read opens.
  */
 class StaticRuleNarrowingTest extends SystemAccessTest {
 
@@ -58,6 +61,29 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 			+ "wala/instrumentation/PolicyStaticRuleNarrowing.yaml";
 
 	/**
+	 * The policy allowing to read data.txt for ArchunitAspectJ.
+	 */
+	private static final String POLICY_RESOURCE_ARCHUNITASPECTJ = POLICY_BASE
+			+ "archunit/aspectj/PolicyResourceRead.yaml";
+
+	/**
+	 * The policy allowing to read data.txt for ArchunitInstrumentation.
+	 */
+	private static final String POLICY_RESOURCE_ARCHUNITINSTRUMENTATION = POLICY_BASE
+			+ "archunit/instrumentation/PolicyResourceRead.yaml";
+
+	/**
+	 * The policy allowing to read data.txt for WalaAspectJ.
+	 */
+	private static final String POLICY_RESOURCE_WALAASPECTJ = POLICY_BASE + "wala/aspectj/PolicyResourceRead.yaml";
+
+	/**
+	 * The policy allowing to read data.txt for WalaInstrumentation.
+	 */
+	private static final String POLICY_RESOURCE_WALAINSTRUMENTATION = POLICY_BASE
+			+ "wala/instrumentation/PolicyResourceRead.yaml";
+
+	/**
 	 * Where the allowed subject's classes are.
 	 */
 	private static final String PATH_ALLOWED = SUBJECTS + "allowed";
@@ -91,6 +117,11 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	 * Where the setOut subject's classes are.
 	 */
 	private static final String PATH_SETOUT = SUBJECTS + "setOut";
+
+	/**
+	 * Where the classResource subject's classes are.
+	 */
+	private static final String PATH_CLASSRESOURCE = SUBJECTS + "classResource";
 
 	// <editor-fold desc="allowed">
 	/**
@@ -698,6 +729,101 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_SETOUT)
 	void test_setOutRefusedMavenWalaInstrumentation() throws Exception {
 		SetOutMain.replaceOut();
+	}
+
+	// </editor-fold>
+
+	// <editor-fold desc="classResource">
+	/**
+	 * The static rules refuse reading a class-path resource through a class in
+	 * ArchunitAspectJ, although a read rule names the resource.
+	 */
+	@Test
+	void test_classResourceRefusedMavenArchunitAspectJ_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_classResourceRefusedMavenArchunitAspectJ", "reflection.uses", "getResourceAsStream");
+	}
+
+	/**
+	 * Runs reading a class-path resource through a class under the policy for
+	 * ArchunitAspectJ.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_RESOURCE_ARCHUNITASPECTJ, withinPath = PATH_CLASSRESOURCE)
+	void test_classResourceRefusedMavenArchunitAspectJ() throws Exception {
+		ClassResourceMain.read();
+	}
+
+	/**
+	 * The static rules refuse reading a class-path resource through a class in
+	 * ArchunitInstrumentation, although a read rule names the resource.
+	 */
+	@Test
+	void test_classResourceRefusedMavenArchunitInstrumentation_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_classResourceRefusedMavenArchunitInstrumentation", "reflection.uses", "getResourceAsStream");
+	}
+
+	/**
+	 * Runs reading a class-path resource through a class under the policy for
+	 * ArchunitInstrumentation.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_RESOURCE_ARCHUNITINSTRUMENTATION, withinPath = PATH_CLASSRESOURCE)
+	void test_classResourceRefusedMavenArchunitInstrumentation() throws Exception {
+		ClassResourceMain.read();
+	}
+
+	/**
+	 * The static rules refuse reading a class-path resource through a class in
+	 * WalaAspectJ, although a read rule names the resource.
+	 */
+	@Test
+	void test_classResourceRefusedMavenWalaAspectJ_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_classResourceRefusedMavenWalaAspectJ", "reflection.uses", "getResourceAsStream");
+	}
+
+	/**
+	 * Runs reading a class-path resource through a class under the policy for
+	 * WalaAspectJ.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_RESOURCE_WALAASPECTJ, withinPath = PATH_CLASSRESOURCE)
+	void test_classResourceRefusedMavenWalaAspectJ() throws Exception {
+		ClassResourceMain.read();
+	}
+
+	/**
+	 * The static rules refuse reading a class-path resource through a class in
+	 * WalaInstrumentation, although a read rule names the resource.
+	 */
+	@Test
+	void test_classResourceRefusedMavenWalaInstrumentation_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_classResourceRefusedMavenWalaInstrumentation", "reflection.uses", "getResourceAsStream");
+	}
+
+	/**
+	 * Runs reading a class-path resource through a class under the policy for
+	 * WalaInstrumentation.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_RESOURCE_WALAINSTRUMENTATION, withinPath = PATH_CLASSRESOURCE)
+	void test_classResourceRefusedMavenWalaInstrumentation() throws Exception {
+		ClassResourceMain.read();
 	}
 
 	// </editor-fold>

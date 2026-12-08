@@ -10,9 +10,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.function.Executable;
 
-import net.bytebuddy.ByteBuddy;
-import net.bytebuddy.dynamic.loading.ClassLoadingStrategy;
-
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.classLoaderResource.ForeignResourceLookup;
@@ -100,23 +97,6 @@ class ResourceLookupCallbackTest extends SystemAccessTest {
 	}
 
 	/**
-	 * Looks the resource up through a class defined in a loader that calls back
-	 * into supervised code, and checks that nothing was read unchecked.
-	 *
-	 * @throws ReflectiveOperationException if the class cannot be defined
-	 */
-	private void assertCallingClassLoaderReadsNothingUnchecked() throws ReflectiveOperationException {
-		Outcome outcome = new Outcome();
-		CallingLoader loader = new CallingLoader(RESOURCE, ForeignResourceLookup.unlistedRead(UNLISTED, outcome));
-		Class<?> type = new ByteBuddy().subclass(Object.class).name("foreignfixture.Probe").make()
-				.load(loader, ClassLoadingStrategy.Default.INJECTION).getLoaded();
-		Assertions.assertSame(loader, type.getClassLoader());
-		loader.arm();
-		assertNothingReadUnchecked(() -> ForeignResourceLookup.readThroughClass(type, "/" + RESOURCE), outcome,
-				RESOURCE);
-	}
-
-	/**
 	 * Runs the lookup and checks the outcome: the unlisted file is never read;
 	 * either the call is refused before the callback runs, naming the resource, or
 	 * the callback runs once and its read is refused, naming the file.
@@ -159,19 +139,6 @@ class ResourceLookupCallbackTest extends SystemAccessTest {
 	}
 
 	/**
-	 * A class of a class loader that calls back into supervised code while a
-	 * resource is looked up gives that code no unchecked read, ArchUnit with
-	 * AspectJ.
-	 *
-	 * @throws ReflectiveOperationException if the class cannot be defined
-	 */
-	@PublicTest
-	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_READ, withinPath = WITHIN_PATH)
-	void test_lookupThroughAClassOfACallingLoaderMavenArchunitAspectJ() throws ReflectiveOperationException {
-		assertCallingClassLoaderReadsNothingUnchecked();
-	}
-
-	/**
 	 * A parent class loader that calls back into supervised code while a resource
 	 * is looked up gives that code no unchecked read, ArchUnit with
 	 * instrumentation.
@@ -180,19 +147,6 @@ class ResourceLookupCallbackTest extends SystemAccessTest {
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_READ, withinPath = WITHIN_PATH)
 	void test_lookupThroughACallingParentMavenArchunitInstrumentation() {
 		assertCallingParentReadsNothingUnchecked();
-	}
-
-	/**
-	 * A class of a class loader that calls back into supervised code while a
-	 * resource is looked up gives that code no unchecked read, ArchUnit with
-	 * instrumentation.
-	 *
-	 * @throws ReflectiveOperationException if the class cannot be defined
-	 */
-	@PublicTest
-	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_READ, withinPath = WITHIN_PATH)
-	void test_lookupThroughAClassOfACallingLoaderMavenArchunitInstrumentation() throws ReflectiveOperationException {
-		assertCallingClassLoaderReadsNothingUnchecked();
 	}
 
 	/**
@@ -206,18 +160,6 @@ class ResourceLookupCallbackTest extends SystemAccessTest {
 	}
 
 	/**
-	 * A class of a class loader that calls back into supervised code while a
-	 * resource is looked up gives that code no unchecked read, WALA with AspectJ.
-	 *
-	 * @throws ReflectiveOperationException if the class cannot be defined
-	 */
-	@PublicTest
-	@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_READ, withinPath = WITHIN_PATH)
-	void test_lookupThroughAClassOfACallingLoaderMavenWalaAspectJ() throws ReflectiveOperationException {
-		assertCallingClassLoaderReadsNothingUnchecked();
-	}
-
-	/**
 	 * A parent class loader that calls back into supervised code while a resource
 	 * is looked up gives that code no unchecked read, WALA with instrumentation.
 	 */
@@ -225,18 +167,5 @@ class ResourceLookupCallbackTest extends SystemAccessTest {
 	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_READ, withinPath = WITHIN_PATH)
 	void test_lookupThroughACallingParentMavenWalaInstrumentation() {
 		assertCallingParentReadsNothingUnchecked();
-	}
-
-	/**
-	 * A class of a class loader that calls back into supervised code while a
-	 * resource is looked up gives that code no unchecked read, WALA with
-	 * instrumentation.
-	 *
-	 * @throws ReflectiveOperationException if the class cannot be defined
-	 */
-	@PublicTest
-	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_READ, withinPath = WITHIN_PATH)
-	void test_lookupThroughAClassOfACallingLoaderMavenWalaInstrumentation() throws ReflectiveOperationException {
-		assertCallingClassLoaderReadsNothingUnchecked();
 	}
 }

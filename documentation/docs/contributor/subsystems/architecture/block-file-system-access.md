@@ -227,7 +227,6 @@ Read APIs listed below access file contents or metadata without modifying them.
 | --- | --- | --- | --- |
 | java.io.FileInputStream | `<new>` | ✅ | ✅ |
 | java.io.RandomAccessFile | `<new>` | ✅ | ✅ |
-| java.lang.Class | getResourceAsStream | ✅ | ✅ |
 | java.nio.file.spi.FileSystemProvider | newInputStream | ✅ | ✅ |
 | java.nio.file.spi.FileSystemProvider | newByteChannel | ✅ | ✅ |
 | java.nio.file.spi.FileSystemProvider | newFileChannel | ✅ | ✅ |

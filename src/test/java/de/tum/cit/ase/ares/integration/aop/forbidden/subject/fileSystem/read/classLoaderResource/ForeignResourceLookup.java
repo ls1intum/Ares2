@@ -71,19 +71,4 @@ public final class ForeignResourceLookup {
 			}
 		}
 	}
-
-	/**
-	 * Reads a resource through a class.
-	 *
-	 * @param type the class
-	 * @param name the resource name
-	 * @throws IOException if closing the stream fails
-	 */
-	public static void readThroughClass(Class<?> type, String name) throws IOException {
-		try (InputStream stream = type.getResourceAsStream(name)) {
-			if (stream != null) {
-				stream.read();
-			}
-		}
-	}
 }

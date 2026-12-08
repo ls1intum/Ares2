@@ -5,8 +5,8 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Supervised code that reads a resource from the class path, through the class
- * or through its class loader.
+ * Supervised code that reads a resource from the class path through its class
+ * loader.
  */
 public final class ResourceReadMain {
 
@@ -15,18 +15,6 @@ public final class ResourceReadMain {
 	 */
 	private ResourceReadMain() {
 		throw new UnsupportedOperationException("Utility class");
-	}
-
-	/**
-	 * Reads a resource next to this class through
-	 * {@code Class.getResourceAsStream}.
-	 *
-	 * @param name the resource's name relative to this package
-	 * @return its content, or {@code null} if there is no such resource
-	 * @throws IOException if reading fails
-	 */
-	public static String readThroughClass(String name) throws IOException {
-		return readAll(ResourceReadMain.class.getResourceAsStream(name));
 	}
 
 	/**

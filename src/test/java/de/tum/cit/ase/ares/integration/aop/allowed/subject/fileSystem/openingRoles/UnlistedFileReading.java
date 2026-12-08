@@ -14,8 +14,9 @@ import java.util.Set;
 
 /**
  * Collections the supervised code wrote itself that read a file each time they
- * are walked through, and record whether such a read ever worked. The policy
- * does not let the code read that file, so a read that worked ran unchecked.
+ * are walked through, and a callback that reads it once. They record whether
+ * such a read ever worked. The policy does not let the code read that file, so
+ * a read that worked ran unchecked.
  */
 public final class UnlistedFileReading {
 
@@ -59,6 +60,16 @@ public final class UnlistedFileReading {
 			throw new UncheckedIOException(e);
 		}
 		readWorked = true;
+	}
+
+	/**
+	 * Returns a callback that reads the file and records whether that worked.
+	 *
+	 * @param file the file
+	 * @return the callback
+	 */
+	public static Runnable reading(Path file) {
+		return () -> read(file);
 	}
 
 	/**

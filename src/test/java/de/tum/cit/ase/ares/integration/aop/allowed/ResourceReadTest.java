@@ -1,7 +1,5 @@
 package de.tum.cit.ase.ares.integration.aop.allowed;
 
-import java.io.IOException;
-
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.function.Executable;
 
@@ -10,12 +8,11 @@ import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.resources.ResourceReadMain;
 
 /**
- * Checks how a class-path resource read is checked: by the resource name taken
- * as a path, as for any other file, since asking a class loader where a
- * resource lies can run unchecked code. A name the policy lists is readable
- * through the class, and a name it does not list is refused through the class
- * and through the class loader. With instrumentation the allowed read is not
- * tested.
+ * Checks how a class-path resource read through a class loader is checked: by
+ * the resource name taken as a path, as for any other file, since asking a
+ * class loader where a resource lies can run unchecked code. A name the policy
+ * does not list is refused. A read through a class is refused by the static
+ * rules, which {@code StaticRuleNarrowingTest} checks.
  */
 class ResourceReadTest {
 
@@ -52,28 +49,6 @@ class ResourceReadTest {
 			+ "wala/instrumentation/PolicyResourceRead.yaml";
 
 	/**
-	 * A resource whose name the policy lists is readable through the class, in
-	 * ArchunitAspectJ.
-	 *
-	 * @throws IOException if reading fails
-	 */
-	@PublicTest
-	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = WITHIN_PATH)
-	void allowedResourceThroughClassMavenArchunitAspectJ() throws IOException {
-		Assertions.assertEquals("resource content", ResourceReadMain.readThroughClass("data.txt"));
-	}
-
-	/**
-	 * A resource whose name the policy does not list is refused through the class,
-	 * in ArchunitAspectJ.
-	 */
-	@PublicTest
-	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = WITHIN_PATH)
-	void otherResourceRefusedThroughClassMavenArchunitAspectJ() {
-		assertRefusesOther(() -> ResourceReadMain.readThroughClass("other.txt"));
-	}
-
-	/**
 	 * Another resource beside it is refused through the class loader in
 	 * ArchunitAspectJ.
 	 */
@@ -81,16 +56,6 @@ class ResourceReadTest {
 	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = WITHIN_PATH)
 	void otherResourceRefusedThroughClassLoaderMavenArchunitAspectJ() {
 		assertRefusesOther(() -> ResourceReadMain.readThroughClassLoader("other.txt"));
-	}
-
-	/**
-	 * Another resource beside it is refused through the class in
-	 * ArchunitInstrumentation.
-	 */
-	@PublicTest
-	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = WITHIN_PATH)
-	void otherResourceRefusedThroughClassMavenArchunitInstrumentation() {
-		assertRefusesOther(() -> ResourceReadMain.readThroughClass("other.txt"));
 	}
 
 	/**
@@ -104,28 +69,6 @@ class ResourceReadTest {
 	}
 
 	/**
-	 * A resource whose name the policy lists is readable through the class, in
-	 * WalaAspectJ.
-	 *
-	 * @throws IOException if reading fails
-	 */
-	@PublicTest
-	@Policy(value = POLICY_WALAASPECTJ, withinPath = WITHIN_PATH)
-	void allowedResourceThroughClassMavenWalaAspectJ() throws IOException {
-		Assertions.assertEquals("resource content", ResourceReadMain.readThroughClass("data.txt"));
-	}
-
-	/**
-	 * A resource whose name the policy does not list is refused through the class,
-	 * in WalaAspectJ.
-	 */
-	@PublicTest
-	@Policy(value = POLICY_WALAASPECTJ, withinPath = WITHIN_PATH)
-	void otherResourceRefusedThroughClassMavenWalaAspectJ() {
-		assertRefusesOther(() -> ResourceReadMain.readThroughClass("other.txt"));
-	}
-
-	/**
 	 * Another resource beside it is refused through the class loader in
 	 * WalaAspectJ.
 	 */
@@ -133,16 +76,6 @@ class ResourceReadTest {
 	@Policy(value = POLICY_WALAASPECTJ, withinPath = WITHIN_PATH)
 	void otherResourceRefusedThroughClassLoaderMavenWalaAspectJ() {
 		assertRefusesOther(() -> ResourceReadMain.readThroughClassLoader("other.txt"));
-	}
-
-	/**
-	 * Another resource beside it is refused through the class in
-	 * WalaInstrumentation.
-	 */
-	@PublicTest
-	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = WITHIN_PATH)
-	void otherResourceRefusedThroughClassMavenWalaInstrumentation() {
-		assertRefusesOther(() -> ResourceReadMain.readThroughClass("other.txt"));
 	}
 
 	/**

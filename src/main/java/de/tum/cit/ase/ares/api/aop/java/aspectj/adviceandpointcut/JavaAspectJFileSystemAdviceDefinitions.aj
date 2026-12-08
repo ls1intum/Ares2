@@ -378,15 +378,19 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static final ThreadLocal<Boolean> LINK_ITSELF_IS_CHECKED = new ThreadLocal<>();
 
 	/**
-	 * Tells whether a copy or move with {@code REPLACE_EXISTING} has a link as its
-	 * destination. The JDK then replaces the link itself and does not follow it.
+	 * Tells whether a copy or move replaces a link at its destination: one with
+	 * {@code REPLACE_EXISTING}, or a move of a secure directory stream, which
+	 * replaces whatever stands at its target without that option. The JDK then
+	 * replaces the link itself and does not follow it.
 	 *
-	 * @param parameters  the call arguments
-	 * @param destination the destination, isolated from them
+	 * @param parameters      the call arguments
+	 * @param destination     the destination, isolated from them
+	 * @param secureDirectory whether a secure directory stream moves
 	 * @return whether the call replaces a link
 	 */
-	private static boolean replacesALink(@Nullable Object[] parameters, @Nonnull Object[] destination) {
-		if (destination.length != 1 || !hasReplaceExisting(parameters)) {
+	private static boolean replacesALink(@Nullable Object[] parameters, @Nonnull Object[] destination,
+			boolean secureDirectory) {
+		if (destination.length != 1 || !secureDirectory && !hasReplaceExisting(parameters)) {
 			return false;
 		}
 		FileTarget target = variableToTarget(destination[0], true);
@@ -1189,7 +1193,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				// destination (index 1): an existing file is overwritten only with
 				// REPLACE_EXISTING; any other destination is created.
 				Object[] destination = isolateParameter(parameters, 1);
-				boolean replacesLink = replacesALink(parameters, destination);
+				boolean replacesLink = replacesALink(parameters, destination, false);
 				boolean overwritesExisting = replacesLink || hasReplaceExisting(parameters)
 						&& "overwrite".equals(resolveWriteAction(destination, IgnoreValues.NONE));
 				String resolvedAction = overwritesExisting ? "overwrite" : "create";
@@ -1239,7 +1243,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				systemMethodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
 		case "overwrite" -> {
 			Object[] target = isolateParameter(parameters, targetIndex);
-			boolean replacesLink = replacesALink(parameters, target);
+			boolean replacesLink = replacesALink(parameters, target, secureDirectory);
 			String targetAction = replacesLink ? "overwrite" : resolveWriteAction(target, IgnoreValues.NONE);
 			String settingKey = "overwrite".equals(targetAction) ? "pathsAllowedToBeOverwritten"
 					: "pathsAllowedToBeCreated";
@@ -1314,7 +1318,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	/**
 	 * Refuses a relative path given to a secure directory stream, unless the
 	 * action is allowed for every path. Such a path names a file inside the
-	 * stream's directory, which Ares cannot see, so it cannot be checked.
+	 * stream's directory, which Ares cannot see, so it cannot be checked. A path
+	 * of a type outside the JDK is refused before it is asked anything, since its
+	 * own code would run unchecked here.
 	 *
 	 * @param action              the action being checked
 	 * @param parameters          the call's arguments
@@ -1333,11 +1339,15 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return;
 		}
 		for (Object parameter : parameters) {
-			if (parameter instanceof Path path && !path.isAbsolute()) {
-				throw new SecurityException(localize("security.advice.illegal.file.execution", systemMethodToCheck,
-						localizeAction(action), path.toString(),
-						describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
-						buildDenialReason("file", action, allowedPaths == null || allowedPaths.length == 0)));
+			if (parameter instanceof Path path) {
+				requireTrustedRuntimeType(path);
+				if (!path.isAbsolute()) {
+					throw new SecurityException(localize("security.advice.illegal.file.execution",
+							systemMethodToCheck, localizeAction(action), path.toString(),
+							describeDeniedCall(thisJoinPoint, fullMethodSignature)
+									+ describeCaller(studentCalledMethod),
+							buildDenialReason("file", action, allowedPaths == null || allowedPaths.length == 0)));
+				}
 			}
 		}
 	}
