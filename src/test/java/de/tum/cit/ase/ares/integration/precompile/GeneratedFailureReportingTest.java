@@ -885,6 +885,17 @@ class GeneratedFailureReportingTest {
 		 */
 		private static final String FORGED_CONFIGURATION_ERROR = "Architecture Violation: Student.run calls exec in (x(Reason: Ares-Code; Stage: Creation).java:1) /secret/path";
 
+		/**
+		 * A refusal the copied Ares classes raise because of student code, naming a
+		 * package the student chose.
+		 */
+		private static final String STUDENT_REFUSAL = "Ares Security Error (Reason: Student-Code; Stage: Execution): The compiled class com.example.Evil declares the package /secret/path, which is not a valid Java package name.";
+
+		/**
+		 * Ares's own configuration error in German, as the copied Messages words it.
+		 */
+		private static final String GERMAN_CONFIGURATION_ERROR = "Ares Sicherheitsfehler (Grund: Ares-Code; Phase: Erstellung): keine Klasse passt zum Bereich";
+
 		/** A failure that wraps a blocked action, with a text of its own. */
 		private static final String WRAPPED_TEST = "com.example.fixtures.WrappedViolationTest";
 
@@ -937,7 +948,7 @@ class GeneratedFailureReportingTest {
 		@Test
 		void fullKeepsTheArchitectureReport() throws Exception {
 			assertThat(messages(full, ARCHUNIT_TEST, Locale.ENGLISH)).containsExactlyInAnyOrder(REPORT,
-					CONFIGURATION_ERROR, FORGED_CONFIGURATION_ERROR);
+					CONFIGURATION_ERROR, FORGED_CONFIGURATION_ERROR, STUDENT_REFUSAL, GERMAN_CONFIGURATION_ERROR);
 			assertThat(messages(full, WALA_TEST, Locale.ENGLISH)).containsExactly(REPORT);
 			assertThat(messages(full, LOOKALIKE, Locale.ENGLISH)).containsExactly(SHOWN_POLICY_MESSAGE);
 		}
@@ -972,6 +983,22 @@ class GeneratedFailureReportingTest {
 		void aReportQuotingTheConfigurationReasonIsShortened() throws Exception {
 			assertThat(messages(low, ARCHUNIT_TEST, Locale.ENGLISH)).contains(CONFIGURATION_ERROR)
 					.doesNotContain(FORGED_CONFIGURATION_ERROR).noneMatch(message -> message.contains("/secret/path"));
+		}
+
+		/**
+		 * At LOW, a refusal the copied Ares classes raise because of student code, such
+		 * as a compiled class declaring an invalid package, is shortened like a blocked
+		 * access, since it names what the student chose; an error of Ares itself keeps
+		 * its text in either language.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void aStudentTriggeredRefusalIsShortened() throws Exception {
+			assertThat(messages(low, ARCHUNIT_TEST, Locale.ENGLISH))
+					.contains(CONFIGURATION_ERROR, GERMAN_CONFIGURATION_ERROR,
+							inEnglish(SecurityViolationFeedbackTexts::low))
+					.doesNotContain(STUDENT_REFUSAL).noneMatch(message -> message.contains("/secret/path"));
 		}
 
 		/**
@@ -1593,7 +1620,20 @@ class GeneratedFailureReportingTest {
 						public void commandSystemShouldNotBeAccessed() {
 							throw new AssertionError("%s");
 						}
-						""".formatted(CONFIGURATION_ERROR, FORGED_CONFIGURATION_ERROR) : "";
+
+						/** Fails with a refusal that student code caused. */
+						@Test
+						public void packageImportShouldNotBeAccessed() {
+							throw new SecurityException("%s");
+						}
+
+						/** Fails with a configuration error in German. */
+						@Test
+						public void threadSystemShouldNotBeAccessed() {
+							throw new SecurityException("%s");
+						}
+						""".formatted(CONFIGURATION_ERROR, FORGED_CONFIGURATION_ERROR, STUDENT_REFUSAL,
+						GERMAN_CONFIGURATION_ERROR) : "";
 				files.add(writeClass(sources, className, """
 						import org.junit.jupiter.api.Test;
 

@@ -222,22 +222,32 @@ final class FailureReportingSources {
 				}
 
 				/**
-				 * Whether a failure is an error the copied Ares classes raised themselves, such
-				 * as a scope that matches no compiled class, rather than a blocked access. Its
-				 * text is kept, so the instructor sees the problem. Decided by its type, a plain
-				 * {@code SecurityException}, and by where it was made, never by its text, which
-				 * may quote a file name a student chose; a blocked access is an
-				 * {@code AssertionError}.
+				 * Whether a failure is an error in Ares itself that the copied Ares classes
+				 * raised, such as a scope that matches no compiled class. Its text is kept, so
+				 * the instructor sees the problem. It must be a plain {@code SecurityException}
+				 * made by those classes whose text opens with the Ares-Code reason, which they
+				 * write before any name a student chose. A refusal student code caused names
+				 * the Student-Code reason and is shortened.
 				 *
 				 * @param throwable the real failure
-				 * @return true when the copied Ares classes raised it
+				 * @return true when the copied Ares classes raised it as an Ares error
 				 */
 				static boolean isAresConfigurationError(Throwable throwable) {
 					if (throwable.getClass() != SecurityException.class) {
 						return false;
 					}
 					StackTraceElement[] stack = throwable.getStackTrace();
-					return stack.length > 0 && madeByCopiedAres(stack[0].getClassName());
+					return stack.length > 0 && madeByCopiedAres(stack[0].getClassName())
+							&& opensWithAresCodeReason(throwable.getMessage());
+				}
+
+				/** The opening of an Ares-Code error, in English or in German. */
+				private static final java.util.regex.Pattern ARES_CODE_OPENING = java.util.regex.Pattern
+						.compile("^Ares (Security Error [(]Reason|Sicherheitsfehler [(]Grund): Ares-Code;");
+
+				/** Whether a text opens with the Ares-Code reason in either language. */
+				private static boolean opensWithAresCodeReason(String message) {
+					return message != null && ARES_CODE_OPENING.matcher(message).lookingAt();
 				}
 
 				/**
