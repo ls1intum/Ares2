@@ -11,8 +11,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.function.Function;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -110,45 +112,75 @@ class IOTesterInstallationTest {
 	}
 
 	/**
-	 * A stream other software set in place of the permanent one, such as a new
-	 * launcher's output capture, becomes the console the permanent stream writes to
-	 * between tests.
+	 * A stream that replaced the permanent one between tests, as a launcher that
+	 * captures the output for its report does, becomes the console at the next
+	 * installation, and the permanent stream is set back.
 	 */
 	@Test
-	void installingMakesAStreamSetInBetweenTheConsole() {
-		ByteArrayOutputStream console = new ByteArrayOutputStream();
-		PrintStream replacement = new PrintStream(console, true, StandardCharsets.UTF_8);
+	void installingTakesAReplacingStreamAsTheConsole() {
 		PrintStream permanentOut = System.out;
-		System.setOut(replacement);
+		ByteArrayOutputStream replacement = new ByteArrayOutputStream();
+		PrintStream replacementStream = new PrintStream(replacement, true, StandardCharsets.UTF_8);
+		System.setOut(replacementStream);
 
 		PermanentConsoleStreams.install();
-		permanentOut.print("between\n");
+		permanentOut.print("reaches the replacement");
 
 		assertSame(permanentOut, System.out);
-		assertSame(replacement, PermanentConsoleStreams.consoleOut());
-		assertEquals("between\n", console.toString(StandardCharsets.UTF_8));
+		assertSame(replacementStream, PermanentConsoleStreams.consoleOut());
+		assertSame(consoleErr, PermanentConsoleStreams.consoleErr());
+		assertEquals("reaches the replacement", replacement.toString(StandardCharsets.UTF_8));
 	}
 
 	/**
-	 * A stream set in between that itself writes into the permanent stream stays in
-	 * place, also after a test, and output through it reaches the console once.
+	 * A replacing stream that writes back into the permanent one and passes its
+	 * flush on gets each text once.
 	 */
 	@Test
-	void aStreamWritingIntoThePermanentOneStaysInPlace() {
+	void aReplacingStreamWritingBackAndPassingFlushOnGetsEachTextOnce() {
+		assertEachTextOnce(permanent -> permanent);
+	}
+
+	/**
+	 * A replacing stream that writes back into the permanent one but never passes
+	 * its flush on gets each text once.
+	 */
+	@Test
+	void aReplacingStreamWritingBackWithoutPassingFlushOnGetsEachTextOnce() {
+		assertEachTextOnce(permanent -> new OutputStream() {
+			@Override
+			public void write(int b) {
+				permanent.write(b);
+			}
+		});
+	}
+
+	/**
+	 * Replaces the standard output with a stream that writes back into the
+	 * permanent one, and checks that it becomes the console without the permanent
+	 * stream writing into itself: the console before it gets each text once, and a
+	 * mirrored test counts each text once against its limit.
+	 *
+	 * @param writingBack builds the stream below the replacement from the permanent
+	 *                    stream
+	 */
+	private void assertEachTextOnce(Function<PrintStream, OutputStream> writingBack) {
 		ByteArrayOutputStream console = new ByteArrayOutputStream();
 		PermanentConsoleStreams.replaceConsole(new PrintStream(console, true, StandardCharsets.UTF_8), consoleErr);
-		PrintStream wrapper = new PrintStream(System.out, true, StandardCharsets.UTF_8);
-		System.setOut(wrapper);
+		PrintStream permanentOut = System.out;
+		PrintStream replacement = new PrintStream(writingBack.apply(permanentOut), true, StandardCharsets.UTF_8);
+		System.setOut(replacement);
 
-		IOTester tester = IOTester.installNew(false, 1_000);
-		System.out.print("inside\n");
-		IOTester.uninstallCurrent();
 		PermanentConsoleStreams.install();
-		System.out.print("outside\n");
+		permanentOut.print("between ");
+		IOTester tester = IOTester.installNew(true, 5);
+		permanentOut.print("abc\n");
+		IOTester.uninstallCurrent();
 
-		assertSame(wrapper, System.out);
-		assertEquals("inside", tester.out().getOutputAsString());
-		assertEquals("outside\n", console.toString(StandardCharsets.UTF_8));
+		assertSame(permanentOut, System.out);
+		assertSame(replacement, PermanentConsoleStreams.consoleOut());
+		assertEquals("abc", tester.out().getOutputAsString());
+		assertEquals("between abc\n", console.toString(StandardCharsets.UTF_8));
 	}
 
 	/** A second checker cannot be installed while one is installed. */

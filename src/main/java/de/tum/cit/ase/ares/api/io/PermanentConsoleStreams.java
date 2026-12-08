@@ -1,7 +1,6 @@
 package de.tum.cit.ase.ares.api.io;
 
 import java.io.PrintStream;
-import java.util.function.Consumer;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
@@ -12,9 +11,9 @@ import de.tum.cit.ase.ares.api.security.SecurityConstants;
  * Holds the two streams Ares sets as {@code System.out} and {@code System.err}
  * at its first call and keeps for good. A test's capture only switches where
  * they write to, so a reference to them kept at any time writes into the
- * capture of the test running when it is used. Other software, such as a new
- * output capture of JUnit, may set {@code System.out} to something else in
- * between; Ares makes that stream the console at its next installation.
+ * capture of the test running when it is used. Other software may set
+ * {@code System.out} to something else in between; Ares takes that as the new
+ * console and sets the permanent stream back at its next installation.
  */
 @API(status = Status.INTERNAL)
 public final class PermanentConsoleStreams {
@@ -34,8 +33,11 @@ public final class PermanentConsoleStreams {
 
 	/**
 	 * Makes the permanent streams {@code System.out} and {@code System.err}. The
-	 * first call takes the streams in place as the console; later calls take a
-	 * stream that replaced a permanent one as its new console.
+	 * first call takes the streams in place as the console. A later call takes a
+	 * stream that replaced a permanent one as its new console, such as a launcher
+	 * capturing the output for its report, and then sets the permanent streams
+	 * back. Text such a console writes back into a permanent stream at once, on the
+	 * same thread, goes to the fallback console of that stream.
 	 */
 	public static void install() {
 		synchronized (LOCK) {
@@ -43,28 +45,41 @@ public final class PermanentConsoleStreams {
 				keepLoggingOnTheConsole();
 				out = new SwitchablePrintStream(System.out);
 				err = new SwitchablePrintStream(System.err);
+			} else {
+				takeAsConsole(out, System.out);
+				takeAsConsole(err, System.err);
 			}
-			takeOver(out, System.out, System::setOut);
-			takeOver(err, System.err, System::setErr);
+			restore();
 		}
 	}
 
 	/**
-	 * Makes a stream that replaced the permanent one its console and sets the
-	 * permanent one back. A stream that writes into the permanent one, such as
-	 * JUnit's output capture started during a test, stays in place instead, since
-	 * its output reaches the permanent stream anyway.
+	 * Sets the permanent streams back as {@code System.out} and {@code System.err}
+	 * if something replaced them, without taking the replacement as the console.
+	 * Used when a test ends, so a stream the test set does not outlive it.
+	 */
+	static void restore() {
+		synchronized (LOCK) {
+			if (System.out != out) {
+				System.setOut(out);
+			}
+			if (System.err != err) {
+				System.setErr(err);
+			}
+		}
+	}
+
+	/**
+	 * Makes the given stream the console of the given permanent stream, unless it
+	 * is missing or is itself a permanent stream.
 	 *
 	 * @param permanent the permanent stream
-	 * @param current   the stream in place now
-	 * @param setter    sets a stream as the system stream
+	 * @param current   the stream now set in its place
 	 */
-	private static void takeOver(SwitchablePrintStream permanent, PrintStream current, Consumer<PrintStream> setter) {
-		if (current == permanent || permanent.isWrittenToBy(current)) {
-			return;
+	private static void takeAsConsole(SwitchablePrintStream permanent, PrintStream current) {
+		if (current != null && !isPermanent(current)) {
+			permanent.adopt(current);
 		}
-		permanent.replaceConsole(current);
-		setter.accept(permanent);
 	}
 
 	/**

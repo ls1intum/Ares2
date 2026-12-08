@@ -48,7 +48,7 @@ public final class LauncherCaptureVerifier {
 	 *
 	 * @return the captured standard output of each test, trimmed
 	 */
-	static List<String> run() {
+	private static List<String> run() {
 		LauncherDiscoveryRequest request = LauncherDiscoveryRequestBuilder.request()
 				.selectors(selectClass(StoredConsoleReferenceTest.CaptureFixture.class))
 				.configurationParameter("junit.platform.output.capture.stdout", "true")

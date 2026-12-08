@@ -11,7 +11,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Formattable;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.AfterAll;
@@ -19,6 +22,13 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.junit.platform.engine.reporting.ReportEntry;
+import org.junit.platform.launcher.LauncherDiscoveryRequest;
+import org.junit.platform.launcher.TestExecutionListener;
+import org.junit.platform.launcher.TestIdentifier;
+import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
+import org.junit.platform.launcher.core.LauncherFactory;
+import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
 import org.junit.platform.testkit.engine.EngineTestKit;
 import org.junit.platform.testkit.engine.Events;
 
@@ -127,6 +137,17 @@ public class StoredConsoleReferenceTest {
 	}
 
 	/**
+	 * What a later test appends to the destination formatting handed an object
+	 * during an earlier test reaches neither its capture nor the console.
+	 */
+	@Test
+	void aFormatterDestinationStoredDuringATestReachesNoStreamLater() {
+		assertPassed("a4_storeAFormatterDestinationDuringATest");
+		assertPassed("a5_aStoredFormatterDestinationReachesNoStream");
+		assertThat(console()).doesNotContain("0123456789");
+	}
+
+	/**
 	 * A reference stored during a mirrored test neither reaches the console from a
 	 * later unmirrored test nor escapes its capture.
 	 */
@@ -145,16 +166,6 @@ public class StoredConsoleReferenceTest {
 		assertPassed("c1_closingAStoredReferenceClosesTheCurrentCapture");
 		assertPassed("c2_theNextTestCapturesAgain");
 		assertThat(console()).doesNotContain("closed");
-	}
-
-	/**
-	 * The destination a value that formats itself kept during one test writes into
-	 * the capture of a later test and counts against its output limit.
-	 */
-	@Test
-	void aKeptFormatterDestinationCountsAgainstTheLimitOfALaterTest() {
-		assertPassed("e1_keepTheFormatterDestination");
-		assertPassed("e2_keptFormatterDestinationCountsAgainstTheCurrentLimit");
 	}
 
 	/** Output printed directly is captured as before. */
@@ -211,15 +222,30 @@ public class StoredConsoleReferenceTest {
 
 	/**
 	 * Two runs of a launcher that captures the output for its report, which puts
-	 * its own stream around the permanent {@code System.out}, still pass, reach the
-	 * console and have the output in their reports.
+	 * its own stream around {@code System.out}, still pass and reach the console,
+	 * and each run's report holds the output of a test without an I/O manager.
 	 */
 	@Test
 	void launchersCapturingTheOutputDoNotDisturbTheCapture() {
+		List<String> reported = new ArrayList<>();
+		TestExecutionListener reports = new TestExecutionListener() {
+			@Override
+			public void reportingEntryPublished(TestIdentifier testIdentifier, ReportEntry entry) {
+				entry.getKeyValuePairs().forEach((key, value) -> reported.add(value.trim()));
+			}
+		};
 		for (int run = 1; run <= 2; run++) {
-			assertThat(LauncherCaptureVerifier.run()).contains("launcher marker");
+			LauncherDiscoveryRequest request = LauncherDiscoveryRequestBuilder.request()
+					.selectors(selectClass(CaptureFixture.class))
+					.configurationParameter("junit.platform.output.capture.stdout", "true")
+					.configurationParameter("junit.platform.output.capture.stderr", "true").build();
+			SummaryGeneratingListener summary = new SummaryGeneratingListener();
+			LauncherFactory.create().execute(request, summary, reports);
+			assertEquals(2, summary.getSummary().getTestsSucceededCount(),
+					() -> String.valueOf(summary.getSummary().getFailures()));
 		}
 		assertEquals(2, console().split("launcher marker", -1).length - 1);
+		assertEquals(2, reported.stream().filter("launcher marker"::equals).count(), reported::toString);
 	}
 
 	/**
@@ -298,14 +324,17 @@ public class StoredConsoleReferenceTest {
 			static final PrintStream ERR = System.err;
 		}
 
+		/** Keeps the destination formatting handed an object during a test. */
+		static final class FormatterHolder {
+			/** The destination, set by the test that keeps it. */
+			static final AtomicReference<Appendable> OUT = new AtomicReference<>();
+		}
+
 		/** Keeps the standard output it saw during a mirrored test. */
 		static final class MirroredHolder {
 			/** The standard output when this class was set up. */
 			static final PrintStream OUT = System.out;
 		}
-
-		/** The destination of a formatter that a value kept while formatting itself. */
-		static Appendable keptDestination;
 
 		/** Sets up the first holder before any test runs. */
 		@BeforeAll
@@ -352,6 +381,32 @@ public class StoredConsoleReferenceTest {
 		@MirrorOutput(value = MirrorOutputPolicy.DISABLED, maxCharCount = 5)
 		void a3_storedReferenceCountsAgainstTheCurrentLimit(IOTester tester) {
 			assertThrows(SecurityException.class, () -> TestHolder.OUT.print("0123456789"));
+		}
+
+		/**
+		 * Keeps the destination formatting hands an object that formats itself.
+		 *
+		 * @param tester the console checker of the test
+		 */
+		@Test
+		void a4_storeAFormatterDestinationDuringATest(IOTester tester) {
+			Formattable keeping = (formatter, flags, width, precision) -> FormatterHolder.OUT.set(formatter.out());
+			System.out.printf("%s", keeping);
+		}
+
+		/**
+		 * Appends more than this test allows to the destination kept before, which
+		 * reaches neither this test's capture nor its limit.
+		 *
+		 * @param tester the console checker of the test
+		 * @throws IOException never, the destination is a text buffer
+		 */
+		@Test
+		@MirrorOutput(value = MirrorOutputPolicy.DISABLED, maxCharCount = 5)
+		void a5_aStoredFormatterDestinationReachesNoStream(IOTester tester) throws IOException {
+			FormatterHolder.OUT.get().append("0123456789");
+			System.out.flush();
+			assertEquals("", tester.out().getOutputAsString());
 		}
 
 		/**
@@ -411,33 +466,6 @@ public class StoredConsoleReferenceTest {
 			System.out.close();
 			System.out.println("closed");
 			assertTrue(System.out.checkError());
-		}
-
-		/**
-		 * Formats a value that keeps the destination of its formatter.
-		 *
-		 * @param tester the console checker of the test
-		 */
-		@Test
-		void e1_keepTheFormatterDestination(IOTester tester) {
-			Formattable keeping = (formatter, flags, width, precision) -> keptDestination = formatter.out();
-			System.out.printf("%s", keeping);
-			assertEquals("", tester.out().getOutputAsString());
-		}
-
-		/**
-		 * Writes within the limit, then more than this test allows, through the kept
-		 * destination.
-		 *
-		 * @param tester the console checker of the test
-		 * @throws IOException never, the destination is a print stream
-		 */
-		@Test
-		@MirrorOutput(value = MirrorOutputPolicy.DISABLED, maxCharCount = 5)
-		void e2_keptFormatterDestinationCountsAgainstTheCurrentLimit(IOTester tester) throws IOException {
-			keptDestination.append("kept\n");
-			assertEquals("kept", tester.out().getOutputAsString());
-			assertThrows(SecurityException.class, () -> keptDestination.append("0123456789"));
 		}
 
 		/**

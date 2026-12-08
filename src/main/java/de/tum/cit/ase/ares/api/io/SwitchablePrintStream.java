@@ -6,14 +6,16 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Formatter;
 import java.util.Locale;
+import java.util.function.Consumer;
 
 /**
  * The stream Ares keeps as {@code System.out} or {@code System.err} for good.
- * Everything written to it goes to its current target: the console between
- * tests, the capture of the running test during one. A reference to it that
- * code kept earlier therefore always writes where {@code System.out} writes
- * now. It encodes text as UTF-8, like the capture. Closing it never closes the
- * console.
+ * It passes everything to its current target: the console between tests, the
+ * capture of the running test during one. A reference to it kept earlier
+ * therefore writes where {@code System.out} writes now. It encodes text as
+ * UTF-8 and formats text itself. Closing it never closes the console. Text that
+ * comes back into it on the same thread while it passes text on goes to the
+ * fallback console.
  */
 final class SwitchablePrintStream extends PrintStream {
 
@@ -24,10 +26,17 @@ final class SwitchablePrintStream extends PrintStream {
 	private volatile PrintStream target;
 
 	/**
-	 * Set on a thread while it checks whether another stream writes into this one;
-	 * a flush of this stream on that thread marks it.
+	 * The console for text that comes back into this stream while it passes text
+	 * on. It is the first console or one a test set, never one taken over from
+	 * other software, since such a stream may write back here.
 	 */
-	private final ThreadLocal<boolean[]> flushSeen = new ThreadLocal<>();
+	private volatile PrintStream fallback;
+
+	/**
+	 * How deep the current thread is in passing text on: 0 not at all, 1 to the
+	 * target, 2 to the fallback console.
+	 */
+	private final ThreadLocal<int[]> depth = ThreadLocal.withInitial(() -> new int[1]);
 
 	/**
 	 * Creates the stream with the console as its target.
@@ -39,6 +48,7 @@ final class SwitchablePrintStream extends PrintStream {
 		((Forwarder) out).owner = this;
 		this.console = console;
 		this.target = console;
+		this.fallback = console;
 	}
 
 	/**
@@ -51,13 +61,25 @@ final class SwitchablePrintStream extends PrintStream {
 	}
 
 	/**
-	 * Replaces the console, when other software set a new {@code System.out} or
-	 * when a test reads what reaches the console. If the old console is the target,
-	 * the new one becomes the target.
+	 * Replaces the console and the fallback console. Only tests use this, to read
+	 * what reaches the console; if the old console is the target, the new one
+	 * becomes the target.
 	 *
 	 * @param newConsole the new console
 	 */
 	void replaceConsole(PrintStream newConsole) {
+		adopt(newConsole);
+		fallback = newConsole;
+	}
+
+	/**
+	 * Takes a stream other software set as {@code System.out} as the console,
+	 * keeping the fallback console, since that stream may write back here. If the
+	 * old console is the target, the new one becomes the target.
+	 *
+	 * @param newConsole the new console
+	 */
+	void adopt(PrintStream newConsole) {
 		if (target == console) {
 			target = newConsole;
 		}
@@ -88,254 +110,266 @@ final class SwitchablePrintStream extends PrintStream {
 	}
 
 	/**
-	 * Tells whether the given stream writes into this one, by flushing it and
-	 * watching for a flush of this stream on the same thread. Such a stream must
-	 * never become the console, as the two would then write into each other.
+	 * Passes text on to the target. Text that comes back while this thread passes
+	 * text on goes to the fallback console, and text that comes back from there is
+	 * dropped. A console writing back at once on the same thread thus never loops
+	 * or counts twice against an output limit; text it keeps and writes back later
+	 * is not recognised.
 	 *
-	 * @param other the stream to check
-	 * @return true if flushing the other stream flushed this one
+	 * @param action what to do with the stream the text goes to
 	 */
-	boolean isWrittenToBy(PrintStream other) {
-		boolean[] seen = new boolean[1];
-		flushSeen.set(seen);
-		try {
-			other.flush();
-		} finally {
-			flushSeen.remove();
+	private void pass(Consumer<PrintStream> action) {
+		int[] level = depth.get();
+		if (level[0] > 1) {
+			return;
 		}
-		return seen[0];
+		PrintStream destination = level[0] == 0 ? target : fallback;
+		level[0]++;
+		try {
+			action.accept(destination);
+		} finally {
+			level[0]--;
+		}
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void write(int b) {
-		target.write(b);
+		pass(destination -> destination.write(b));
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void write(byte[] buf, int off, int len) {
-		target.write(buf, off, len);
+		pass(destination -> destination.write(buf, off, len));
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void write(byte[] buf) throws IOException {
-		target.write(buf);
+		pass(destination -> destination.write(buf, 0, buf.length));
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void writeBytes(byte[] buf) {
-		target.writeBytes(buf);
+		pass(destination -> destination.writeBytes(buf));
 	}
 
-	/**
-	 * Flushes the target, and marks the flush for {@link #isWrittenToBy} if this
-	 * thread is checking another stream.
-	 */
+	/** {@inheritDoc} */
 	@Override
 	public void flush() {
-		boolean[] seen = flushSeen.get();
-		if (seen != null) {
-			seen[0] = true;
-		}
-		target.flush();
+		pass(PrintStream::flush);
 	}
 
 	/**
-	 * Closes the capture of the running test, like a direct call would. When the
-	 * console is the target, it is only flushed, so no code can close the console
-	 * of the whole test run.
+	 * Closes the capture of the running test, like a direct call would. A console
+	 * is only flushed, so no code can close the console of the whole test run.
 	 */
 	@Override
 	public void close() {
-		PrintStream current = target;
-		if (current == console) {
-			current.flush();
+		pass(this::closeUnlessConsole);
+	}
+
+	/**
+	 * Closes the given stream if it is a capture, and only flushes it if it is a
+	 * console.
+	 *
+	 * @param destination the stream to close
+	 */
+	private void closeUnlessConsole(PrintStream destination) {
+		if (destination == console || destination == fallback) {
+			destination.flush();
 		} else {
-			current.close();
+			destination.close();
 		}
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public boolean checkError() {
-		return target.checkError();
+		boolean[] error = new boolean[1];
+		pass(destination -> error[0] = destination.checkError());
+		return error[0];
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void print(boolean b) {
-		target.print(b);
+		pass(destination -> destination.print(b));
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void print(char c) {
-		target.print(c);
+		pass(destination -> destination.print(c));
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void print(int i) {
-		target.print(i);
+		pass(destination -> destination.print(i));
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void print(long l) {
-		target.print(l);
+		pass(destination -> destination.print(l));
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void print(float f) {
-		target.print(f);
+		pass(destination -> destination.print(f));
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void print(double d) {
-		target.print(d);
+		pass(destination -> destination.print(d));
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void print(char[] s) {
-		target.print(s);
+		pass(destination -> destination.print(s));
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void print(String s) {
-		target.print(s);
+		pass(destination -> destination.print(s));
 	}
 
-	/** {@inheritDoc} */
+	/**
+	 * Prints the text of the object. The text is made before it is passed on, so
+	 * output printed while making it is passed on as usual.
+	 */
 	@Override
 	public void print(Object obj) {
-		target.print(obj);
+		String text = String.valueOf(obj);
+		pass(destination -> destination.print(text));
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void println() {
-		target.println();
+		pass(PrintStream::println);
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void println(boolean x) {
-		target.println(x);
+		pass(destination -> destination.println(x));
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void println(char x) {
-		target.println(x);
+		pass(destination -> destination.println(x));
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void println(int x) {
-		target.println(x);
+		pass(destination -> destination.println(x));
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void println(long x) {
-		target.println(x);
+		pass(destination -> destination.println(x));
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void println(float x) {
-		target.println(x);
+		pass(destination -> destination.println(x));
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void println(double x) {
-		target.println(x);
+		pass(destination -> destination.println(x));
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void println(char[] x) {
-		target.println(x);
+		pass(destination -> destination.println(x));
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public void println(String x) {
-		target.println(x);
-	}
-
-	/** {@inheritDoc} */
-	@Override
-	public void println(Object x) {
-		target.println(x);
-	}
-
-	/** Formats like {@link #format(Locale, String, Object...)}. */
-	@Override
-	public PrintStream printf(String format, Object... args) {
-		return format(format, args);
-	}
-
-	/** Formats like {@link #format(Locale, String, Object...)}. */
-	@Override
-	public PrintStream printf(Locale l, String format, Object... args) {
-		return format(l, format, args);
+		pass(destination -> destination.println(x));
 	}
 
 	/**
-	 * Formats with the default format locale, like
-	 * {@link #format(Locale, String, Object...)}.
+	 * Prints the text of the object and ends the line. The text is made before it
+	 * is passed on, so output printed while making it is passed on as usual.
 	 */
+	@Override
+	public void println(Object x) {
+		String text = String.valueOf(x);
+		pass(destination -> destination.println(text));
+	}
+
+	/** {@inheritDoc} */
 	@Override
 	public PrintStream format(String format, Object... args) {
 		return format(Locale.getDefault(Locale.Category.FORMAT), format, args);
 	}
 
 	/**
-	 * Formats into this stream, never into the target, so a value that formats
-	 * itself is only ever given this stream as its destination. Keeping that
-	 * destination therefore always writes where {@code System.out} writes now. No
-	 * lock is held while the values format themselves.
+	 * Formats the whole text into a new buffer first and then passes it on in one
+	 * piece, so it is written as a whole without holding a lock while code that
+	 * formats itself runs. Such code gets only the buffer, never a stream, and
+	 * closing its formatter does not stop later formatting.
 	 */
 	@Override
 	public PrintStream format(Locale l, String format, Object... args) {
-		new Formatter((Appendable) this, l).format(format, args);
+		StringBuilder buffer = new StringBuilder();
+		new Formatter(buffer, l).format(format, args);
+		String text = buffer.toString();
+		pass(destination -> destination.print(text));
 		return this;
 	}
 
-	/** {@inheritDoc} */
+	/**
+	 * Appends the text of the character sequence. The text is made before it is
+	 * passed on, so output printed while making it is passed on as usual.
+	 */
 	@Override
 	public PrintStream append(CharSequence csq) {
-		target.append(csq);
+		String text = String.valueOf(csq);
+		pass(destination -> destination.print(text));
 		return this;
 	}
 
-	/** {@inheritDoc} */
+	/**
+	 * Appends the text of part of the character sequence, made before it is passed
+	 * on, like {@link #append(CharSequence)}.
+	 */
 	@Override
 	public PrintStream append(CharSequence csq, int start, int end) {
-		target.append(csq, start, end);
+		CharSequence chars = csq == null ? "null" : csq;
+		String text = chars.subSequence(start, end).toString();
+		pass(destination -> destination.print(text));
 		return this;
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public PrintStream append(char c) {
-		target.append(c);
+		pass(destination -> destination.print(c));
 		return this;
 	}
 
 	/**
-	 * The byte stream below the print stream. It also writes to the current target,
-	 * so a method of a newer Java version that is not forwarded above still ends up
-	 * there.
+	 * The byte stream below the print stream. It also passes everything to the
+	 * current target, so a method of a newer Java version that is not forwarded
+	 * above still ends up there.
 	 */
 	private static final class Forwarder extends OutputStream {
 
@@ -345,19 +379,19 @@ final class SwitchablePrintStream extends PrintStream {
 		/** {@inheritDoc} */
 		@Override
 		public void write(int b) {
-			owner.target.write(b);
+			owner.pass(destination -> destination.write(b));
 		}
 
 		/** {@inheritDoc} */
 		@Override
 		public void write(byte[] b, int off, int len) {
-			owner.target.write(b, off, len);
+			owner.pass(destination -> destination.write(b, off, len));
 		}
 
 		/** {@inheritDoc} */
 		@Override
 		public void flush() {
-			owner.target.flush();
+			owner.pass(PrintStream::flush);
 		}
 	}
 }

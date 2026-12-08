@@ -131,29 +131,6 @@ class SwitchablePrintStreamTest {
 		assertEquals("", text(console));
 	}
 
-	/**
-	 * A value that formats itself is handed the permanent stream as the destination
-	 * of its formatter, never the target, by all four ways of formatting.
-	 */
-	@Test
-	void aValueFormattingItselfSeesOnlyThePermanentStream() {
-		ByteArrayOutputStream capture = new ByteArrayOutputStream();
-		stream.switchTo(new PrintStream(capture, true, StandardCharsets.UTF_8));
-		List<Appendable> destinations = new ArrayList<>();
-		Formattable value = (formatter, flags, width, precision) -> {
-			destinations.add(formatter.out());
-			formatter.format("v");
-		};
-
-		stream.printf("%s", value);
-		stream.printf(Locale.ROOT, "%s", value);
-		stream.format("%s", value);
-		stream.format(Locale.ROOT, "%s", value);
-
-		assertEquals(List.of(stream, stream, stream, stream), destinations);
-		assertEquals("vvvv", text(capture));
-	}
-
 	/** Closing with the console as the target only flushes the console. */
 	@Test
 	void closingNeverClosesTheConsole() {
@@ -224,5 +201,125 @@ class SwitchablePrintStreamTest {
 		assumeTrue(charset != null, "This Java version does not tell a print stream's charset");
 
 		assertEquals(StandardCharsets.UTF_8, charset.invoke(stream));
+	}
+
+	/**
+	 * Every way of formatting hands an object that formats itself neither this
+	 * stream nor the target as the destination, so what it appends there later
+	 * reaches no capture and no console.
+	 */
+	@Test
+	void aKeptFormatterDestinationReachesNoStream() throws IOException {
+		List<Appendable> destinations = new ArrayList<>();
+		Formattable keeping = (formatter, flags, width, precision) -> destinations.add(formatter.out());
+		ByteArrayOutputStream first = new ByteArrayOutputStream();
+		ByteArrayOutputStream second = new ByteArrayOutputStream();
+		stream.switchTo(new PrintStream(first, true, StandardCharsets.UTF_8));
+
+		stream.printf("%s", keeping);
+		stream.printf(Locale.ROOT, "%s", keeping);
+		stream.format("%s", keeping);
+		stream.format(Locale.ROOT, "%s", keeping);
+		stream.switchTo(new PrintStream(second, true, StandardCharsets.UTF_8));
+		for (Appendable destination : destinations) {
+			assertFalse(destination instanceof OutputStream);
+			destination.append("x");
+		}
+		stream.flush();
+
+		assertEquals(4, destinations.size());
+		assertEquals("", text(first));
+		assertEquals("", text(second));
+		assertEquals("", text(console));
+	}
+
+	/**
+	 * Closing the formatter during one call of each way of formatting leaves later
+	 * formatting working, also after a switch to the next capture.
+	 */
+	@Test
+	void closingAFormatterLeavesLaterFormattingWorking() {
+		Formattable closing = (formatter, flags, width, precision) -> formatter.close();
+		ByteArrayOutputStream next = new ByteArrayOutputStream();
+		stream.switchTo(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+		stream.printf("%s", closing);
+		stream.printf(Locale.ROOT, "%s", closing);
+		stream.format("%s", closing);
+		stream.format(Locale.ROOT, "%s", closing);
+		stream.switchTo(new PrintStream(next, true, StandardCharsets.UTF_8));
+
+		stream.printf("%s", "a");
+		stream.printf(Locale.ROOT, "%s", "b");
+		stream.format("%s", "c");
+		stream.format(Locale.ROOT, "%s", "d");
+
+		assertEquals("abcd", text(next));
+	}
+
+	/**
+	 * A formatted text is written as a whole: what another thread prints or formats
+	 * meanwhile never lands inside it.
+	 */
+	@Test
+	void aFormattedTextIsWrittenAsAWhole() throws InterruptedException {
+		assertWrittenAsAWhole(() -> stream.print("B"));
+		assertWrittenAsAWhole(() -> stream.format("%s", "B"));
+	}
+
+	/**
+	 * Formats a text whose middle part starts another thread that writes "B", and
+	 * checks that "B" comes before or after the whole text, never inside it.
+	 *
+	 * @param other what the other thread writes
+	 * @throws InterruptedException if waiting for the other thread is interrupted
+	 */
+	private void assertWrittenAsAWhole(Runnable other) throws InterruptedException {
+		console.reset();
+		Thread otherThread = new Thread(other);
+		Formattable waiting = (formatter, flags, width, precision) -> {
+			otherThread.start();
+			waitUntilBlockedOrDone(otherThread);
+			formatter.format("1");
+		};
+
+		stream.format("A%s2", waiting);
+		otherThread.join(10_000);
+
+		String written = text(console);
+		assertTrue("BA12".equals(written) || "A12B".equals(written), written);
+	}
+
+	/**
+	 * Waits up to ten seconds until the thread waits for a lock or has finished.
+	 *
+	 * @param thread the thread to wait for
+	 */
+	private static void waitUntilBlockedOrDone(Thread thread) {
+		long deadline = System.nanoTime() + 10_000_000_000L;
+		while (thread.getState() != Thread.State.BLOCKED && thread.getState() != Thread.State.TERMINATED
+				&& System.nanoTime() < deadline) {
+			Thread.onSpinWait();
+		}
+	}
+
+	/**
+	 * A console that writes back into this stream without passing its flush on gets
+	 * each text once, through the console before it, instead of without end.
+	 */
+	@Test
+	void aConsoleWritingBackIntoThisStreamGetsEachTextOnce() {
+		PrintStream writingBack = new PrintStream(new OutputStream() {
+			@Override
+			public void write(int b) {
+				stream.write(b);
+			}
+		}, true, StandardCharsets.UTF_8);
+
+		stream.adopt(writingBack);
+		stream.print("once");
+		stream.flush();
+
+		assertSame(writingBack, stream.console());
+		assertEquals("once", text(console));
 	}
 }
