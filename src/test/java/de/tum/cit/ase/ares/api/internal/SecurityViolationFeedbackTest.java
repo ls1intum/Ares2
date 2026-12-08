@@ -779,7 +779,8 @@ class SecurityViolationFeedbackTest {
 	/**
 	 * A blocked action that fails a JUnit callback keeps the LOW text under
 	 * privileged-only reporting at LOW, and its full report, or the hint at DEBUG,
-	 * without privileged-only reporting.
+	 * without privileged-only reporting. At HIGH the full report is a plain
+	 * {@link SecurityException}, as in a failing test.
 	 *
 	 * @throws ReflectiveOperationException if the violation cannot be created
 	 */
@@ -789,9 +790,36 @@ class SecurityViolationFeedbackTest {
 		assertThat(ReportingUtils.processBlockedAction(realViolation(), contextFor("privilegedOnlyPolicy")))
 				.hasMessage(LOW_TEXT);
 		SecurityException violation = realViolation();
-		assertThat(ReportingUtils.processBlockedAction(violation, contextFor("noPolicy"))).isSameAs(violation);
+		Throwable high = ReportingUtils.processBlockedAction(violation, contextFor("noPolicy"));
+		assertThat(high).isExactlyInstanceOf(SecurityException.class).hasMessage(HIGH);
+		assertThat(high.getStackTrace()).containsExactly(violation.getStackTrace());
 		assertThat(ReportingUtils.processBlockedAction(realViolation(), contextFor("debugPolicy")))
 				.hasMessageStartingWith(HIGH).hasMessageContaining("Allow it by granting the read permission");
+	}
+
+	/**
+	 * At HIGH, a blocked action of any of Ares's checks that fails a JUnit
+	 * callback, such as an architecture finding while Ares prepares the test, is
+	 * reported as a plain {@link SecurityException} with its message, never under
+	 * the name of Ares's own exception class.
+	 *
+	 * @param violationClass the name of the violation class.
+	 * @throws ReflectiveOperationException if the violation cannot be created
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "de.tum.cit.ase.ares.api.architecture.java.AresSecurityViolation",
+			"de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.AresSecurityViolation",
+			"de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.AresSecurityViolation" })
+	void aCallbackViolationAtHighIsAPlainSecurityException(String violationClass) throws ReflectiveOperationException {
+		Locale.setDefault(Locale.ENGLISH);
+		java.lang.reflect.Constructor<?> constructor = Class.forName(violationClass)
+				.getDeclaredConstructor(String.class, String.class, String.class, String.class);
+		constructor.setAccessible(true);
+		SecurityException violation = (SecurityException) constructor.newInstance("architecture", "import",
+				"java.nio.file", HIGH);
+		Throwable reported = ReportingUtils.processBlockedAction(violation, contextFor("noPolicy"));
+		assertThat(reported).isExactlyInstanceOf(SecurityException.class).hasMessage(HIGH);
+		assertThat(reported.getStackTrace()).containsExactly(violation.getStackTrace());
 	}
 
 	/**

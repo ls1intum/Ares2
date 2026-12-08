@@ -269,8 +269,8 @@ public final class ReportingUtils {
 	 * invocation. A failure with no blocked action keeps its report: unchanged at
 	 * {@code HIGH} and {@code DEBUG}, at {@code MEDIUM} and {@code LOW} as the copy
 	 * made after the search, so nothing attached later shows. A blocked action is
-	 * shown at {@link #levelForABlockedAction}; at {@code HIGH}, by itself when the
-	 * search could not read the failure completely.
+	 * shown at {@link #levelForABlockedAction} as {@link #renderedViolation} says,
+	 * so at {@code HIGH} it is sanitised as in a failing test.
 	 */
 	private static Throwable blockedActionReport(Throwable t, Inspection inspection, TestContext context) {
 		if (inspection.violation() == null) {
@@ -280,11 +280,8 @@ public final class ReportingUtils {
 			}
 			return hidesTheTarget(level) ? sanitizedWithin(t, inspection) : t;
 		}
-		SecurityViolationFeedbackLevel shown = levelForABlockedAction(context);
-		if (shown == SecurityViolationFeedbackLevel.HIGH) {
-			return inspection.complete() && !inspection.skipped() ? t : violationByItself(inspection);
-		}
-		return renderedViolation(t, inspection, shown, ConfigurationUtils.findPolicyFileName(context));
+		return renderedViolation(t, inspection, levelForABlockedAction(context),
+				ConfigurationUtils.findPolicyFileName(context));
 	}
 
 	/**

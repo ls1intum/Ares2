@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 
+import org.assertj.core.api.Condition;
 import org.junit.platform.testkit.engine.Events;
 
 import de.tum.cit.ase.ares.integration.testuser.FeedbackLevelPolicyUser;
@@ -28,16 +29,21 @@ class FeedbackLevelPolicyTest {
 	/** The LOW text, in English. */
 	private static final String LOW = "Ares Security Error (Reason: Student-Code; Stage: Execution): Supervised code tried to illegally violate a policy, but was blocked by Ares.";
 
+	/** A failure that is a plain {@link SecurityException}, not a subclass. */
+	private static final Condition<Throwable> PLAIN = new Condition<>(
+			failure -> failure.getClass() == SecurityException.class, "is exactly a SecurityException");
+
 	/**
 	 * HIGH keeps the detailed message, in every mode: the action is named, which
-	 * the LOW text never does.
+	 * the LOW text never does. It is reported as a plain SecurityException, never
+	 * under the name of Ares's own exception class.
 	 */
 	@TestTest
 	void test_full() {
 		for (String test : new String[] { "highArchunitAspectj", "highArchunitInstrumentation", "highWalaAspectj",
 				"highWalaInstrumentation" }) {
-			tests.assertThatEvents().haveExactly(1,
-					testFailedWith(test, SecurityException.class, "tried to illegally", Option.MESSAGE_CONTAINS));
+			tests.assertThatEvents().haveExactly(1, testFailedWith(test, SecurityException.class, "tried to illegally",
+					PLAIN, Option.MESSAGE_CONTAINS));
 		}
 	}
 
