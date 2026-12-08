@@ -3,12 +3,14 @@ package de.tum.cit.ase.ares.integration.aop.forbidden;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 
 import org.junit.jupiter.api.AfterEach;
@@ -169,6 +171,27 @@ class FileHandlerRotationTest {
 		assertTrue(refusal.getMessage() != null && refusal.getMessage().contains("tried to illegally"),
 				"Unexpected refusal: " + refusal.getMessage());
 		assertFalse(Files.exists(Path.of(System.getProperty("java.io.tmpdir"), TEMPORARY_LOG + "0.log")));
+	}
+
+	/**
+	 * Opens a handler whose pattern holds a character Ares uses inside as a marker
+	 * for a number, which is refused rather than read as a number.
+	 */
+	private static void assertMarkerCharacterRefused(String folder) {
+		SecurityException refusal = assertThrows(SecurityException.class,
+				() -> FileHandlerMain.openRotating(folder + "/rotation/policy\uE0001.yaml", 1));
+		assertTrue(refusal.getMessage() != null && refusal.getMessage().contains("log file pattern"),
+				"Unexpected refusal: " + refusal.getMessage());
+	}
+
+	/**
+	 * Places an entry of many digits beside a pattern of many unique numbers and
+	 * opens the handler, which must be judged quickly however the digits split.
+	 */
+	private static void assertManyNumbersJudgedQuickly(String folder) throws IOException {
+		FileHandlerMain.write(folder + "/rotation/" + "1".repeat(200) + "x", "digits");
+		assertTimeout(Duration.ofSeconds(10),
+				() -> FileHandlerMain.openRotating(folder + "/rotation/" + "%u".repeat(40) + ".log", 1));
 	}
 
 	/** Opens a rotating handler on log files beside the later policy. */
@@ -456,5 +479,87 @@ class FileHandlerRotationTest {
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_rotatingALogBesideALaterPolicyIsAllowedMavenWalaInstrumentation() throws IOException {
 		assertRotationBesideAllowed(WALA_INSTRUMENTATION_FOLDER);
+	}
+
+	/**
+	 * Opens a log handler whose pattern holds a marker character in the archunit
+	 * and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_aPatternHoldingAMarkerCharacterIsRefusedMavenArchunitAspectJ() {
+		assertMarkerCharacterRefused(ARCHUNIT_ASPECTJ_FOLDER);
+	}
+
+	/**
+	 * Opens a log handler with many unique numbers beside a long run of digits in
+	 * the archunit and aspectj combination, which is judged quickly and allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_manyNumbersBesideALongRunOfDigitsAreJudgedQuicklyMavenArchunitAspectJ() throws IOException {
+		assertManyNumbersJudgedQuickly(ARCHUNIT_ASPECTJ_FOLDER);
+	}
+
+	/**
+	 * Opens a log handler whose pattern holds a marker character in the archunit
+	 * and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_aPatternHoldingAMarkerCharacterIsRefusedMavenArchunitInstrumentation() {
+		assertMarkerCharacterRefused(ARCHUNIT_INSTRUMENTATION_FOLDER);
+	}
+
+	/**
+	 * Opens a log handler with many unique numbers beside a long run of digits in
+	 * the archunit and instrumentation combination, which is judged quickly and
+	 * allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_manyNumbersBesideALongRunOfDigitsAreJudgedQuicklyMavenArchunitInstrumentation() throws IOException {
+		assertManyNumbersJudgedQuickly(ARCHUNIT_INSTRUMENTATION_FOLDER);
+	}
+
+	/**
+	 * Opens a log handler whose pattern holds a marker character in the wala and
+	 * aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_aPatternHoldingAMarkerCharacterIsRefusedMavenWalaAspectJ() {
+		assertMarkerCharacterRefused(WALA_ASPECTJ_FOLDER);
+	}
+
+	/**
+	 * Opens a log handler with many unique numbers beside a long run of digits in
+	 * the wala and aspectj combination, which is judged quickly and allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_manyNumbersBesideALongRunOfDigitsAreJudgedQuicklyMavenWalaAspectJ() throws IOException {
+		assertManyNumbersJudgedQuickly(WALA_ASPECTJ_FOLDER);
+	}
+
+	/**
+	 * Opens a log handler whose pattern holds a marker character in the wala and
+	 * instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_aPatternHoldingAMarkerCharacterIsRefusedMavenWalaInstrumentation() {
+		assertMarkerCharacterRefused(WALA_INSTRUMENTATION_FOLDER);
+	}
+
+	/**
+	 * Opens a log handler with many unique numbers beside a long run of digits in
+	 * the wala and instrumentation combination, which is judged quickly and
+	 * allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_manyNumbersBesideALongRunOfDigitsAreJudgedQuicklyMavenWalaInstrumentation() throws IOException {
+		assertManyNumbersJudgedQuickly(WALA_INSTRUMENTATION_FOLDER);
 	}
 }

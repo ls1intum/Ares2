@@ -941,6 +941,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if (!(parameters[0] instanceof String pattern) || pattern.isEmpty()) {
 			return null;
 		}
+		refuseLogMarkers(pattern);
 		try {
 			return expandLogFilePattern(Path.of(pattern), logFileCount(parameters));
 		} catch (InvalidPathException invalid) {
@@ -1047,6 +1048,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if (folder == null) {
 			throw new SecurityException(localize("security.advice.file.system.unknown.action", "log file pattern"));
 		}
+		refuseLogMarkers(folder);
 		return Path.of(folder);
 	}
 
@@ -1061,6 +1063,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		Path template = logFileTemplate(parameters);
 		if (template == null) {
 			return null;
+		}
+		if (!template.isAbsolute()) {
+			refuseLogMarkers(Path.of("").toAbsolutePath().toString());
 		}
 		@Nonnull
 		Path absolute = template.toAbsolutePath();
@@ -1111,6 +1116,17 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			folders = next;
 		}
 		return folders;
+	}
+
+	/**
+	 * Refuses a log file pattern, or a folder its names start at, that holds a
+	 * character Ares uses as a marker for a number, so that no such character is
+	 * taken for a number.
+	 */
+	private static void refuseLogMarkers(@Nonnull String text) {
+		if (holdsLogNumber(text)) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", "log file pattern"));
+		}
 	}
 
 	/** Whether a part of a log file name holds a marker for a number. */
@@ -1179,51 +1195,77 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	/** Whether a name fits a log file name, or the lock file named after it. */
 	private static boolean fitsLogFileName(@Nonnull String template, @Nonnull String name, int count) {
 		int stem = name.length() - LOG_LOCK_SUFFIX.length();
-		return fitsLogName(template, 0, name, 0, count) || stem > 0
+		return fitsLogName(template, name, count) || stem > 0
 				&& name.regionMatches(true, stem, LOG_LOCK_SUFFIX, 0, LOG_LOCK_SUFFIX.length())
-				&& fitsLogName(template, 0, name.substring(0, stem), 0, count);
+				&& fitsLogName(template, name.substring(0, stem), count);
 	}
 
 	/**
-	 * Whether the name from {@code at} on fits the template from {@code from} on.
-	 * Letters match regardless of case, as a file system may treat them, and a
-	 * marker takes any number the JDK could write there.
+	 * Whether a name fits the template. It walks the template one character at a
+	 * time, keeping every place in the name it can stand at, so its work grows
+	 * with the two lengths, never with the ways to split a run of digits.
 	 */
-	private static boolean fitsLogName(@Nonnull String template, int from, @Nonnull String name, int at, int count) {
-		if (from == template.length()) {
-			return at == name.length();
+	private static boolean fitsLogName(@Nonnull String template, @Nonnull String name, int count) {
+		@Nonnull
+		boolean[] reached = new boolean[name.length() + 1];
+		reached[0] = true;
+		for (int from = 0; from < template.length(); from++) {
+			@Nonnull
+			boolean[] next = new boolean[name.length() + 1];
+			boolean anyReached = false;
+			for (int at = 0; at <= name.length(); at++) {
+				boolean stepped = reached[at] && stepLogName(template.charAt(from), name, at, count, next);
+				anyReached = anyReached || stepped;
+			}
+			if (!anyReached) {
+				return false;
+			}
+			reached = next;
 		}
-		char expected = template.charAt(from);
+		return reached[name.length()];
+	}
+
+	/**
+	 * Marks in {@code next} each place in the name one template character leads
+	 * to from {@code at}, and says whether it marked one. Letters match regardless
+	 * of case, as a file system may treat them, and a marker takes a number.
+	 */
+	private static boolean stepLogName(char expected, @Nonnull String name, int at, int count,
+			@Nonnull boolean[] next) {
 		if (expected == LOG_GENERATION || expected == LOG_UNIQUE) {
-			return fitsLogNumber(template, from + 1, name, at, expected == LOG_GENERATION ? count : Integer.MAX_VALUE,
-					count);
+			return markLogNumber(name, at, expected == LOG_GENERATION ? count : Integer.MAX_VALUE, next);
 		}
 		if (expected == LOG_UNIQUE_SUFFIX) {
-			return fitsLogName(template, from + 1, name, at, count) || at < name.length() && name.charAt(at) == '.'
-					&& fitsLogNumber(template, from + 1, name, at + 1, Integer.MAX_VALUE, count);
+			next[at] = true;
+			if (at < name.length() && name.charAt(at) == '.') {
+				markLogNumber(name, at + 1, Integer.MAX_VALUE, next);
+			}
+			return true;
 		}
-		return at < name.length() && sameLetter(expected, name.charAt(at))
-				&& fitsLogName(template, from + 1, name, at + 1, count);
+		if (at < name.length() && sameLetter(expected, name.charAt(at))) {
+			next[at + 1] = true;
+			return true;
+		}
+		return false;
 	}
 
 	/**
-	 * Whether a number below the limit, written without leading zeros as the JDK
-	 * writes it, starts the name at {@code at} and the rest fits the template from
-	 * {@code from} on.
+	 * Marks the end of each number below the limit that starts the name at
+	 * {@code at}, written without leading zeros as the JDK writes it, and says
+	 * whether there was one.
 	 */
-	private static boolean fitsLogNumber(@Nonnull String template, int from, @Nonnull String name, int at, long limit,
-			int count) {
+	private static boolean markLogNumber(@Nonnull String name, int at, long limit, @Nonnull boolean[] next) {
+		boolean marked = false;
 		long value = 0;
 		for (int end = at; end < name.length() && name.charAt(end) >= '0' && name.charAt(end) <= '9'; end++) {
 			value = value * 10 + name.charAt(end) - '0';
 			if (value >= limit || end > at && name.charAt(at) == '0') {
-				return false;
+				return marked;
 			}
-			if (fitsLogName(template, from, name, end + 1, count)) {
-				return true;
-			}
+			next[end + 1] = true;
+			marked = true;
 		}
-		return false;
+		return marked;
 	}
 
 	/** Whether two characters are the same letter, regardless of case. */
