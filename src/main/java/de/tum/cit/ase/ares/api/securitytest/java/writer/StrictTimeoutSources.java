@@ -1333,7 +1333,8 @@ final class StrictTimeoutSources {
 
 				/**
 				 * A duration in hours, minutes, seconds and milliseconds, as
-				 * {@code @StrictTimeout} reports it.
+				 * {@code @StrictTimeout} reports it, then microseconds and nanoseconds, so
+				 * that a limit below one millisecond is still named.
 				 *
 				 * @param duration the duration
 				 * @return the formatted duration
@@ -1352,6 +1353,13 @@ final class StrictTimeoutSources {
 					}
 					if (duration.toMillisPart() != 0) {
 						parts.add(duration.toMillisPart() + " ms");
+					}
+					int nanos = duration.toNanosPart() % 1_000_000;
+					if (nanos / 1_000 != 0) {
+						parts.add(nanos / 1_000 + " \\u00b5s");
+					}
+					if (nanos % 1_000 != 0) {
+						parts.add(nanos % 1_000 + " ns");
 					}
 					return String.join(" ", parts);
 				}

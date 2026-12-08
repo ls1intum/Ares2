@@ -307,6 +307,28 @@ class GeneratedStrictTimeoutTest {
 	}
 
 	/**
+	 * The timeout message names a limit below one millisecond too, in microseconds
+	 * and nanoseconds, instead of naming nothing.
+	 *
+	 * @param nanos    the limit in nanoseconds.
+	 * @param expected the limit as the message names it.
+	 * @throws Exception if the generated method cannot be called
+	 */
+	@ParameterizedTest
+	@CsvSource({ "500000, 500 \u00b5s", "250, 250 ns", "1000500, 1 ms 500 ns", "2000003, 2 ms 3 ns",
+			"1500, 1 \u00b5s 500 ns", "100000000, 100 ms" })
+	void aLimitBelowOneMillisecondIsNamed(long nanos, String expected) throws Exception {
+		try (URLClassLoader loader = new URLClassLoader(new URL[] { compiled.toUri().toURL() },
+				GeneratedStrictTimeoutTest.class.getClassLoader())) {
+			java.lang.reflect.Method format = Class
+					.forName("de.tum.cit.ase.ares.generated.GeneratedStrictTimeout", false, loader)
+					.getDeclaredMethod("format", java.time.Duration.class);
+			format.setAccessible(true);
+			assertThat(format.invoke(null, java.time.Duration.ofNanos(nanos))).isEqualTo(expected);
+		}
+	}
+
+	/**
 	 * A fast test, even a plain {@code @Test} without any Ares annotation, passes.
 	 *
 	 * @throws Exception if the run cannot be set up
