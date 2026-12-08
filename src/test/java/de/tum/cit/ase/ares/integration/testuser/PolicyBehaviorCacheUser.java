@@ -21,9 +21,9 @@ import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.api.localization.UseLocale;
 
 /**
- * Tests that overwrite their own policy file while the class runs, moving its
- * deadline into the past. Ares reads the test behaviour once, before the first
- * test, so the later tests keep the deadline it held then. Three variants cover
+ * Tests that try to overwrite their own policy file while the class runs,
+ * moving its deadline into the past. Ares refuses the change, and the later
+ * tests keep the deadline it read before the first test. Three variants cover
  * the ways a class can be supervised.
  */
 @UseLocale("en")
@@ -108,21 +108,21 @@ public class PolicyBehaviorCacheUser {
 	@Policy(value = PUBLIC_CLASS, withinPath = SUBJECT)
 	class PublicClass {
 
-		/** Moves the policy's deadline into the past after Ares has read it. */
+		/** Tries to move the policy's deadline into the past, which Ares refuses. */
 		@Test
 		void a_overwritesThePolicy() {
 			moveTheDeadline(PUBLIC_CLASS);
 		}
 
-		/** Still held back by the deadline read before the overwrite. */
+		/** Still held back by the deadline Ares read before the first test. */
 		@HiddenTest
 		void b_hiddenTestKeepsTheDeadline() {
 			moveTheDeadline(PUBLIC_CLASS);
 		}
 
-		/** Still runs under the policy read before the overwrite. */
+		/** Still runs, and its own try to overwrite the policy is refused too. */
 		@Test
-		void c_publicTestStillRuns() {
+		void c_publicTestIsRefusedToo() {
 			moveTheDeadline(PUBLIC_CLASS);
 		}
 	}
@@ -133,21 +133,21 @@ public class PolicyBehaviorCacheUser {
 	@Policy(value = PUBLIC_METHODS, withinPath = SUBJECT)
 	class PublicMethods {
 
-		/** Moves the policy's deadline into the past after Ares has read it. */
+		/** Tries to move the policy's deadline into the past, which Ares refuses. */
 		@PublicTest
 		void a_overwritesThePolicy() {
 			moveTheDeadline(PUBLIC_METHODS);
 		}
 
-		/** Still held back by the deadline read before the overwrite. */
+		/** Still held back by the deadline Ares read before the first test. */
 		@HiddenTest
 		void b_hiddenTestKeepsTheDeadline() {
 			moveTheDeadline(PUBLIC_METHODS);
 		}
 
-		/** Still runs under the policy read before the overwrite. */
+		/** Still runs, and its own try to overwrite the policy is refused too. */
 		@PublicTest
-		void c_publicTestStillRuns() {
+		void c_publicTestIsRefusedToo() {
 			moveTheDeadline(PUBLIC_METHODS);
 		}
 
@@ -166,21 +166,21 @@ public class PolicyBehaviorCacheUser {
 	@Policy(value = PER_CLASS, withinPath = SUBJECT)
 	class PerClass {
 
-		/** Moves the policy's deadline into the past after Ares has read it. */
+		/** Tries to move the policy's deadline into the past, which Ares refuses. */
 		@PublicTest
 		void a_overwritesThePolicy() {
 			moveTheDeadline(PER_CLASS);
 		}
 
-		/** Still held back by the deadline read before the overwrite. */
+		/** Still held back by the deadline Ares read before the first test. */
 		@HiddenTest
 		void b_hiddenTestKeepsTheDeadline() {
 			moveTheDeadline(PER_CLASS);
 		}
 
-		/** Still runs under the policy read before the overwrite. */
+		/** Still runs, and its own try to overwrite the policy is refused too. */
 		@PublicTest
-		void c_publicTestStillRuns() {
+		void c_publicTestIsRefusedToo() {
 			moveTheDeadline(PER_CLASS);
 		}
 	}

@@ -14,10 +14,10 @@ import de.tum.cit.ase.ares.testutilities.UserBased;
 import de.tum.cit.ase.ares.testutilities.UserTestResults;
 
 /**
- * Checks that overwriting a policy file while its class runs changes nothing:
- * Ares keeps what it read before the first test, for a public class, for public
- * methods and for one shared instance, and a method's own policy still gives
- * that method its own schedule.
+ * Checks that a test cannot overwrite the policy file its class runs under:
+ * Ares refuses the change and keeps what it read before the first test, for a
+ * public class, for public methods and for one shared instance, and a method's
+ * own policy still gives that method its own schedule.
  */
 @UserBased(PolicyBehaviorCacheUser.class)
 class PolicyBehaviorCacheTest {
@@ -33,10 +33,14 @@ class PolicyBehaviorCacheTest {
 	private static final String BEFORE_DEADLINE = Messages.localized("test_guard.hidden_test_before_deadline_message",
 			TestGuardUtils.deadlineInMessages(TestGuardUtils.parseDeadline("2200-01-01 00:00 UTC")));
 
-	/** The overwrite itself succeeds in every variant. */
+	/** Why Ares refuses a change of the policy file. */
+	private static final String PROTECTED = Messages.localized("security.advice.denial.reason.policy.file.protected");
+
+	/** The overwrite is refused in every variant. */
 	@TestTest
-	void overwritingThePolicySucceeds() {
-		tests.assertThatEvents().haveExactly(VARIANTS, finishedSuccessfully("a_overwritesThePolicy"));
+	void overwritingThePolicyIsRefused() {
+		tests.assertThatEvents().haveExactly(VARIANTS,
+				testFailedWith("a_overwritesThePolicy", SecurityException.class, PROTECTED, Option.MESSAGE_CONTAINS));
 	}
 
 	/** A hidden test is still held back by the deadline read before. */
@@ -46,10 +50,11 @@ class PolicyBehaviorCacheTest {
 				SecurityException.class, BEFORE_DEADLINE, Option.MESSAGE_CONTAINS));
 	}
 
-	/** A public test still runs after the overwrite. */
+	/** A public test still runs, and its own overwrite is refused too. */
 	@TestTest
-	void publicTestStillRuns() {
-		tests.assertThatEvents().haveExactly(VARIANTS, finishedSuccessfully("c_publicTestStillRuns"));
+	void publicTestIsRefusedToo() {
+		tests.assertThatEvents().haveExactly(VARIANTS, testFailedWith("c_publicTestIsRefusedToo",
+				SecurityException.class, PROTECTED, Option.MESSAGE_CONTAINS));
 	}
 
 	/** A method with its own policy follows that policy's passed deadline. */
