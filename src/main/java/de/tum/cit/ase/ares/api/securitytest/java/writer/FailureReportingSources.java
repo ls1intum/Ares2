@@ -1,9 +1,12 @@
 package de.tum.cit.ase.ares.api.securitytest.java.writer;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 import javax.annotation.Nonnull;
 
+import de.tum.cit.ase.ares.api.policy.policySubComponents.FailureFeedbackConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfiguration;
 
 /**
@@ -41,8 +44,17 @@ final class FailureReportingSources {
 	/** Placeholder for the switch field of the settings class. */
 	private static final String ENABLED = "@ENABLED@";
 
-	/** Placeholder for the message field of the settings class. */
-	private static final String MESSAGE = "@MESSAGE@";
+	/**
+	 * Placeholder for the policy's message for other failures, a Java expression
+	 * built from string literals.
+	 */
+	private static final String FAILURE_MESSAGE = "@FAILURE_MESSAGE@";
+
+	/**
+	 * The most characters one literal of that message holds: at most three bytes
+	 * each, so well within the 65,535 bytes a class file allows for a constant.
+	 */
+	private static final int MESSAGE_CHUNK_CHARACTERS = 16_000;
 
 	/** Placeholder for the feedback-level field of the settings class. */
 	private static final String LEVEL = "@LEVEL@";
@@ -598,12 +610,20 @@ final class FailureReportingSources {
 				}
 
 				/**
+				 * The policy's message for other failures, written into this hook as literals
+				 * and joined here, never read from the settings class: student code able to
+				 * write the test output could replace that class, and reading a field that is
+				 * not a constant would load and run it.
+				 */
+				private static final String FAILURE_MESSAGE = @FAILURE_MESSAGE@;
+
+				/**
 				 * The policy's message for a failure that is not a blocked action, under
 				 * privileged-only reporting: a plain {@code AssertionError} without the Ares
 				 * prefix, as Ares reports it outside Precompile.
 				 */
 				private static AssertionError nonprivilegedFailure() {
-					return new AssertionError((Object) @SETTINGS@.@MESSAGE@);
+					return new AssertionError((Object) FAILURE_MESSAGE);
 				}
 
 				/**
@@ -1590,20 +1610,43 @@ final class FailureReportingSources {
 	 */
 	@Nonnull
 	static String jupiterHook(@Nonnull String messagesClass) {
-		return jupiterHook(messagesClass, Optional.empty());
+		return jupiterHook(messagesClass, Optional.empty(), FailureFeedbackConfiguration.DEFAULT_FAILURE_MESSAGE);
 	}
 
 	/**
 	 * The JUnit Jupiter hook's source, whose DEBUG hints name the policy file.
 	 *
-	 * @param messagesClass fully qualified name of the copied {@code Messages}.
-	 * @param policyFile    the policy's file name, empty when it is not known.
+	 * @param messagesClass  fully qualified name of the copied {@code Messages}.
+	 * @param policyFile     the policy's file name, empty when it is not known.
+	 * @param failureMessage the policy's message for other failures.
 	 * @return the source text
 	 */
 	@Nonnull
-	static String jupiterHook(@Nonnull String messagesClass, @Nonnull Optional<String> policyFile) {
-		return fill(JUPITER_HOOK_SOURCE, messagesClass).replace(POLICY_FILE,
-				policyFile.map(FailureReportingSources::javaLiteral).orElse("null"));
+	static String jupiterHook(@Nonnull String messagesClass, @Nonnull Optional<String> policyFile,
+			@Nonnull String failureMessage) {
+		return fill(JUPITER_HOOK_SOURCE, messagesClass)
+				.replace(POLICY_FILE, policyFile.map(FailureReportingSources::javaLiteral).orElse("null"))
+				.replace(FAILURE_MESSAGE, messageExpression(failureMessage));
+	}
+
+	/**
+	 * A Java expression for the policy's message: one literal, or literals of at
+	 * most {@link #MESSAGE_CHUNK_CHARACTERS} characters each joined when the hook
+	 * loads, so every literal fits in one class-file constant.
+	 *
+	 * @param message the message.
+	 * @return the expression
+	 */
+	@Nonnull
+	static String messageExpression(@Nonnull String message) {
+		List<String> literals = new ArrayList<>();
+		int start = 0;
+		do {
+			int end = Math.min(message.length(), start + MESSAGE_CHUNK_CHARACTERS);
+			literals.add(javaLiteral(message.substring(start, end)));
+			start = end;
+		} while (start < message.length());
+		return literals.size() == 1 ? literals.get(0) : "String.join(\"\", " + String.join(", ", literals) + ")";
 	}
 
 	/**
@@ -1658,7 +1701,6 @@ final class FailureReportingSources {
 		return ExerciseJUnitVersion.withEngineCheck(source).replace(MESSAGES, messagesClass)
 				.replace(SETTINGS, TestBehaviorConfiguration.GENERATED_CLASS_NAME)
 				.replace(ENABLED, TestBehaviorConfiguration.FAILURE_FEEDBACK_PRIVILEGED_ONLY_FIELD_NAME)
-				.replace(MESSAGE, TestBehaviorConfiguration.FAILURE_FEEDBACK_MESSAGE_FIELD_NAME)
 				.replace(LEVEL, TestBehaviorConfiguration.FAILURE_FEEDBACK_LEVEL_FIELD_NAME)
 				.replace(PACKAGE,
 						messagesClass.substring(0, messagesClass.lastIndexOf(".ares.api.localization.Messages")))

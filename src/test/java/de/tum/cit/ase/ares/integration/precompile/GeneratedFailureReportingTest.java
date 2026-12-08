@@ -280,6 +280,95 @@ class GeneratedFailureReportingTest {
 		}
 	}
 
+	/**
+	 * A message too long for one class-file constant still reaches the student
+	 * unchanged when a replaced settings class loops in its initialiser: the hook
+	 * keeps the message itself and never loads that class. The run has a JVM of its
+	 * own, so a hang fails this test instead of blocking the build.
+	 *
+	 * @throws Exception if generating, compiling or starting the JVM fails
+	 */
+	@Test
+	void aLongMessageNeverLoadsAReplacedSettingsClass() throws Exception {
+		String message = "Ask your tutor. ".repeat(4_200);
+		Path project = Files.createDirectories(tempDir.resolve("long-message/project"));
+		Files.writeString(project.resolve("pom.xml"), "<project/>");
+		Files.createDirectories(project.resolve("src/main/java"));
+		Path testSources = Files.createDirectories(project.resolve("src/test/java"));
+		Files.createDirectories(project.resolve("target/classes"));
+		Path projectResources = Files.createDirectories(project.resolve("src/test/resources"));
+		Path policy = project.resolveSibling("SecurityPolicy.yaml");
+		Files.writeString(policy, policyText().replace("\"Ask your tutor.\"", "\"" + message + "\""));
+		SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(policy).projectFolderPath(project).build()
+				.createTestCases().writeTestCases(testSources);
+		String longInclude = Files.readAllLines(projectResources.resolve("junit-platform.properties")).stream()
+				.filter(line -> line.startsWith("junit.jupiter.extensions.autodetection.include="))
+				.map(line -> line.substring(line.indexOf('=') + 1)).findFirst().orElseThrow();
+		Path generated = testSources.resolve("de/tum/cit/ase/ares/generated");
+		Path fixtureSources = Files.createDirectories(project.resolveSibling("fixture/com/example/fixtures"));
+		Files.writeString(fixtureSources.resolve("LongMessageFixture.java"), """
+				package com.example.fixtures;
+
+				class LongMessageFixture {
+					@org.junit.jupiter.api.Test
+					void fails() {
+						org.junit.jupiter.api.Assertions.fail("own text");
+					}
+				}
+				""");
+		Path probeSources = Files.createDirectories(project.resolveSibling("probe/com/example/probe"));
+		Files.writeString(probeSources.resolve("LongMessageProbe.java"),
+				"""
+						package com.example.probe;
+
+						public final class LongMessageProbe {
+							public static void main(String[] arguments) throws Exception {
+								java.net.URL[] classPath = java.util.Arrays.stream(arguments[0].split(java.io.File.pathSeparator))
+										.map(entry -> { try { return java.nio.file.Path.of(entry).toUri().toURL(); }
+												catch (java.net.MalformedURLException broken) { throw new IllegalStateException(broken); } })
+										.toArray(java.net.URL[]::new);
+								for (String shown : de.tum.cit.ase.ares.testutilities.GeneratedCodeRuns.failureMessages(
+										de.tum.cit.ase.ares.testutilities.GeneratedCodeRuns.runFresh(classPath,
+												"com.example.fixtures.LongMessageFixture", true, arguments[1], java.util.Locale.ENGLISH))) {
+									System.out.println("ares.probe.message=" + shown);
+								}
+								System.exit(0);
+							}
+						}
+						""");
+		Path longCompiled = Files.createDirectories(project.resolveSibling("compiled"));
+		compile(longCompiled,
+				List.of(generated, testSources.resolve("com/example/ares/api/localization"), fixtureSources),
+				testSources.resolve("com/example/ares/api/util/LruCache.java"));
+		Path probe = Files.createDirectories(project.resolveSibling("probe-compiled"));
+		compile(probe, List.of(probeSources));
+		Path loopingSource = Files
+				.createDirectories(project.resolveSibling("looping-source/de/tum/cit/ase/ares/generated"))
+				.resolve("GeneratedTestBehaviorSettings.java");
+		Files.writeString(loopingSource,
+				Files.readString(generated.resolve("GeneratedTestBehaviorSettings.java")).replaceFirst(
+						"(class GeneratedTestBehaviorSettings[^{]*\\{)",
+						"$1 static { while (System.nanoTime() != 0) { Thread.onSpinWait(); } }"));
+		Path looping = Files.createDirectories(project.resolveSibling("looping"));
+		compile(looping, List.of(), loopingSource);
+		String nested = String.join(File.pathSeparator, looping.toString(), longCompiled.toString(),
+				projectResources.toString());
+		String classPath = String.join(File.pathSeparator, probe.toString(),
+				System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")));
+		Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+				"-Duser.language=en", "-Duser.country=US", "-cp", classPath, "com.example.probe.LongMessageProbe",
+				nested, longInclude).redirectErrorStream(true).start();
+		try {
+			java.util.concurrent.CompletableFuture<String> drained = GeneratedCodeRuns.drain(process);
+			assertThat(process.waitFor(60, TimeUnit.SECONDS)).as("the probe finished").isTrue();
+			String output = drained.get(10, TimeUnit.SECONDS);
+			assertThat(output.lines().filter(line -> line.startsWith("ares.probe.message=")))
+					.containsExactly("ares.probe.message=" + message);
+		} finally {
+			process.destroyForcibly();
+		}
+	}
+
 	/** A forged Ares-looking security error gets no pass-through. */
 	@Test
 	void aForgedSecurityErrorShowsThePolicyMessage() throws Exception {

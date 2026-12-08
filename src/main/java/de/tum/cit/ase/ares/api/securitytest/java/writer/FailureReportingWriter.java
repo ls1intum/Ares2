@@ -74,7 +74,9 @@ final class FailureReportingWriter {
 		String messagesClass = packageName + ".ares.api.localization.Messages";
 		List<Path> written = List.of(
 				hookFiles.writeSource(testFolderPath, FailureReportingSources.JUPITER_HOOK,
-						FailureReportingSources.jupiterHook(messagesClass, policyFile)),
+						FailureReportingSources.jupiterHook(messagesClass, policyFile,
+								configuration.regardingTheFailureFeedbackForTheTestCases()
+										.theFailureMessageForOtherExceptionsIs())),
 				hookFiles.writeSource(testFolderPath, FailureReportingSources.JUPITER_SENTINEL,
 						FailureReportingSources.jupiterSentinel(messagesClass)));
 		return new GeneratedHookFiles.Contribution(written, List.of(FailureReportingSources.JUPITER_HOOK));
