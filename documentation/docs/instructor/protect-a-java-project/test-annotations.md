@@ -123,7 +123,10 @@ and the test was not executed, because the deadline is always checked before any
 method runs.
 
 After the deadline, a failing hidden test shows only `Hidden test failed.` and none of the console
-output its own phases print. Ares replaces `System.out` and `System.err` while each of these phases
+output its own phases print. This holds for every failure that passes through Ares. A JUnit
+extension of your own, added with `@ExtendWith`, is not one of them. If it fails before a hidden
+test, its own failure text stays visible, so let it fail without any detail the students must not
+see. Ares replaces `System.out` and `System.err` while each of these phases
 runs. Code that kept the stream from earlier, for example in a static field set during a public
 test, or a thread that keeps running after the phase, can still print to the build log.
 
