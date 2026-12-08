@@ -104,9 +104,19 @@ Ares's own files, such as its messages, need no entry either. Ares reads them it
 
 ### What no entry permits
 
-Ares never lets student code change the policy file its test runs under, even where an entry covers that file, `"*"` included. Ares reads the policy file again before every test, and code that rewrites it chooses the rules of the tests after it, in a later test JVM as well. Ares therefore refuses writing, creating and deleting the policy file, and moving, renaming or deleting any folder above it. Reading the policy file stays allowed, and so does creating its folder again, which already exists. The check follows links and recognises hard links, so Ares refuses writing to the policy file under another name.
+Ares never lets student code change a policy file of the test run, even where an entry covers that file, `"*"` included. A policy file of the test run is any file that a `@Policy` annotation names, not only the file of the running test. The annotation counts on a test method, on a test class and on a class nested in it. Ares reads a policy file before each test that uses it, so code that rewrites one chooses the rules of a later test, in this test JVM or a later one. Ares therefore refuses writing, creating and deleting a policy file, changing its times or permissions through a secure directory stream, and moving, renaming or deleting any folder above it. Reading a policy file stays allowed, and so does creating a folder that already exists. The check follows links and recognises hard links, so Ares refuses writing to a policy file under another name.
+
+Ares protects the way to a policy file as well. Where the path in `@Policy` passes a link, or a folder that a `..` leaves again, Ares refuses moving, renaming or deleting that link or folder. Otherwise a different policy could appear under the same path while the real file stays untouched.
+
+Ares learns the policy files before the first student code runs. It reads the test plan JUnit hands over in this test JVM and the class of every test that starts. It reads the test classes that the policy of the running test lists under `theFollowingClassesAreTestClasses` as well. A policy file named only by a test class found in none of these places is unknown, and so unprotected. List every test class in the policy, or run all tests in one test JVM and one test plan, to protect them all.
 
 The protection covers the file-system calls Ares watches, as every file rule does. Precompile reads no policy file while the tests run, so it has no such protection and needs none.
+
+### Links and opened folders
+
+Ares judges a path where the file system takes it. A link that points to a file that does not exist yet counts as that file, since writing through the link creates it there. Ares refuses a link it cannot follow, such as a loop of links.
+
+A secure directory stream (`SecureDirectoryStream`) can name a file relative to the folder it opened. Ares refuses such a relative name, as it cannot tell which folder the stream holds without opening internals of the JDK (`sun.nio.fs`) to the student code too. Name the file by its absolute path instead, and Ares checks it like any other path. For the same reason Ares refuses `getFileAttributeView` without a file name, which changes the opened folder itself, even where the policy allows changing that folder. `getFileAttributeView` on such a stream counts as overwriting the file it names, since the view can change the file's times and permissions.
 
 ## Notes
 

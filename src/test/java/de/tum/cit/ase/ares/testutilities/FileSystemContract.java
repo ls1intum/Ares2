@@ -1130,7 +1130,8 @@ public abstract class FileSystemContract {
 
 	/**
 	 * A link whose target is missing is refused when only existing files count, and
-	 * is judged by where it lies when missing files count too.
+	 * is judged by where its target lies when missing files count too, as writing
+	 * through it creates the target.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException                  if the folder cannot be resolved
@@ -1150,8 +1151,52 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * A link in an allowed folder whose missing target lies outside it is judged
+	 * where the target lies, by an absolute and by a relative target, also below
+	 * the link, as writing through it would create a file outside.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException                  if the folders cannot be made
+	 * @throws ReflectiveOperationException if the target type is missing
+	 */
+	@Test
+	void aDanglingLinkLeadingOutIsJudgedWhereItLeads(@TempDir Path directory)
+			throws IOException, ReflectiveOperationException {
+		Path folder = directory.toRealPath();
+		Path allowed = Files.createDirectories(folder.resolve("allowed"));
+		Path outside = Files.createDirectories(folder.resolve("outside"));
+		Path absolute = link(allowed.resolve("absolute"), outside.resolve("missing.txt"));
+		Path relative = link(allowed.resolve("relative"), Path.of("..", "outside", "missing.txt"));
+		String[] allowList = new String[] { allowed.toString() };
+		String[] outsideList = new String[] { outside.toString() };
+		for (Path dangling : new Path[] { absolute, relative }) {
+			assertThat(pathForbidden(dangling, allowList, true)).isTrue();
+			assertThat(pathForbidden(dangling.resolve("child"), allowList, true)).isTrue();
+			assertThat(pathForbidden(dangling, outsideList, true)).isFalse();
+		}
+	}
+
+	/**
+	 * A loop of links leads nowhere, so a path through it is refused under every
+	 * list, as where it leads cannot be told.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException                  if the folder cannot be resolved
+	 * @throws ReflectiveOperationException if the target type is missing
+	 */
+	@Test
+	void aLoopOfLinksIsRefused(@TempDir Path directory) throws IOException, ReflectiveOperationException {
+		Path folder = directory.toRealPath();
+		Path first = link(folder.resolve("first"), folder.resolve("second"));
+		link(folder.resolve("second"), first);
+		String[] allowed = new String[] { folder.toString() };
+		assertThat(pathForbidden(first, allowed, true)).isTrue();
+		assertThat(pathForbidden(first.resolve("child"), allowed, true)).isTrue();
+	}
+
+	/**
 	 * A listed link whose target is missing covers nothing when only existing files
-	 * count, and covers what lies below it when missing files count too.
+	 * count, and covers what lies below its target when missing files count too.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException if the folder cannot be resolved
@@ -1160,9 +1205,11 @@ public abstract class FileSystemContract {
 	void aDanglingListedLinkCoversOnlyMissingFiles(@TempDir Path directory) throws IOException {
 		Path folder = directory.toRealPath();
 		Path link = danglingLink(folder);
+		Path target = folder.resolve("missing");
 		Class<?>[] types = new Class<?>[] { Path.class, Path.class, boolean.class };
-		assertThat((Boolean) fileHelper("pathMatches", types, link.resolve("child"), link, false)).isFalse();
-		assertThat((Boolean) fileHelper("pathMatches", types, link.resolve("child"), link, true)).isTrue();
+		assertThat((Boolean) fileHelper("pathMatches", types, target.resolve("child"), link, false)).isFalse();
+		assertThat((Boolean) fileHelper("pathMatches", types, target.resolve("child"), link, true)).isTrue();
+		assertThat((Boolean) fileHelper("pathMatches", types, folder.resolve("other"), link, true)).isFalse();
 	}
 
 	/**

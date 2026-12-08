@@ -408,7 +408,7 @@ regardingFileSystemInteractions:
 | `executeAllFiles` | true/false | Allow executing files |
 | `deleteAllFiles` | true/false | Allow deleting files |
 
-No entry lets student code change the policy file its test runs under, or move or delete a folder above it. Ares reads that file again before every test. The instructor reference on [file system access](/instructor/policy-reference/file-system-access#what-no-entry-permits) explains the protection.
+A policy file of the test run is any file a `@Policy` annotation of the run names. No entry lets student code change such a file, or move or delete a folder above it or a link on the way to it. Ares reads each policy file before every test that uses it. Ares refuses a secure directory stream that names a file relative to the folder it opened. The instructor reference on [file system access](/instructor/policy-reference/file-system-access#what-no-entry-permits) explains the protection and its limits.
 
 **Example: Allow reading from a data folder**
 

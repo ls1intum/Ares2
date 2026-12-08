@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributeView;
 import java.util.Set;
 
 /**
@@ -27,6 +28,9 @@ public final class PolicyFileMain {
 
 	/** The file next to the policy that the student may change. */
 	private static final String SIBLING = "sibling.txt";
+
+	/** The name of another folder, created beside the policy file. */
+	private static final String OTHER_FOLDER = "otherFolder";
 
 	/** Not instantiable, as it only holds the student's calls. */
 	private PolicyFileMain() {
@@ -234,6 +238,70 @@ public final class PolicyFileMain {
 			}
 		} finally {
 			Files.deleteIfExists(sibling);
+		}
+	}
+
+	/**
+	 * Sets the times of a file named relative to or within the opened folder to
+	 * what they already are, through an attribute view the folder hands out.
+	 */
+	private static void touchInOpenedFolder(String folder, Path file) throws IOException {
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(Path.of(folder))) {
+			BasicFileAttributeView view = openSecure(stream).getFileAttributeView(file, BasicFileAttributeView.class);
+			view.setTimes(view.readAttributes().lastModifiedTime(), null, null);
+		}
+	}
+
+	/** Touches the policy file by its name, relative to the opened folder. */
+	public static void touchPolicyInOpenedFolder(String folder) throws IOException {
+		touchInOpenedFolder(folder, Path.of(POLICY));
+	}
+
+	/** Touches the policy file by its absolute path through the opened folder. */
+	public static void touchPolicyThroughOpenedFolderByAbsolutePath(String folder) throws IOException {
+		touchInOpenedFolder(folder, Path.of(folder, POLICY).toAbsolutePath());
+	}
+
+	/**
+	 * Writes a sibling file, touches it by its absolute path through the opened
+	 * folder and deletes it again, which the policy allows.
+	 */
+	public static boolean touchSiblingThroughOpenedFolderByAbsolutePath(String folder) throws IOException {
+		Path sibling = Files.writeString(Path.of(folder, SIBLING), "sibling");
+		try {
+			touchInOpenedFolder(folder, sibling.toAbsolutePath());
+			return Files.isRegularFile(sibling);
+		} finally {
+			Files.delete(sibling);
+		}
+	}
+
+	/**
+	 * Sets the times of the opened folder itself to what they already are, through
+	 * the attribute view the stream hands out without naming a file.
+	 */
+	private static void touchOpenedFolder(Path folder) throws IOException {
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(folder)) {
+			BasicFileAttributeView view = openSecure(stream).getFileAttributeView(BasicFileAttributeView.class);
+			view.setTimes(view.readAttributes().lastModifiedTime(), null, null);
+		}
+	}
+
+	/** Touches the policy folder through a stream opened on it. */
+	public static void touchOpenedPolicyFolder(String folder) throws IOException {
+		touchOpenedFolder(Path.of(folder));
+	}
+
+	/**
+	 * Creates another folder beside the policy file, touches it through a stream
+	 * opened on it and deletes it again.
+	 */
+	public static void touchOpenedOtherFolder(String folder) throws IOException {
+		Path other = Files.createDirectories(Path.of(folder, OTHER_FOLDER));
+		try {
+			touchOpenedFolder(other);
+		} finally {
+			Files.delete(other);
 		}
 	}
 }

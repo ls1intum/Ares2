@@ -27,21 +27,9 @@ import de.tum.cit.ase.ares.api.securitytest.java.writer.JavaWriter;
 //</editor-fold>
 
 /**
- * Factory and builder class for creating and executing Java security test
- * cases.
- * <p>
- * This class generates the necessary security test cases based on the provided
- * build tool, architecture mode, AOP mode, and security policy. It writes the
- * generated test cases to files and executes them.
- * <p>
- * Following the Abstract Factory and Builder design patterns, this class
- * delegates the creation of test cases to specialised helper classes while
- * ensuring clear configuration and robust error handling.
- * </p>
- * <p>
- * <strong>Design Patterns:</strong> Abstract Factory, Builder, and Strategy
- * (for test case execution).
- * </p>
+ * Creates, writes and runs the Java security test cases for a build tool, an
+ * architecture mode, an AOP mode and a policy. Following the Abstract Factory
+ * and Builder patterns, it hands the creation of test cases to helper classes.
  *
  * @author Markus Paulsen
  * @version 3.0.0

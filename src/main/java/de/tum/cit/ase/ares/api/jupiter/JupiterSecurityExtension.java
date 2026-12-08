@@ -186,8 +186,10 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 			Path withinPath = policyOpt.filter(p -> !p.withinPath().isBlank())
 					.map(JupiterSecurityExtension::testAndGetPolicyWithinPath).orElse(Path.of(""));
 			SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(policyPath)
-					.projectFolderPath(Path.of("").toAbsolutePath()).withinPath(withinPath).build().createTestCases()
-					.executeTestCases();
+					.projectFolderPath(Path.of("").toAbsolutePath()).withinPath(withinPath)
+					.otherPolicyFilePaths(
+							testClasses -> PolicyFilesOfTheRun.namedWith(extensionContext.getTestClass(), testClasses))
+					.build().createTestCases().executeTestCases();
 		}
 	}
 

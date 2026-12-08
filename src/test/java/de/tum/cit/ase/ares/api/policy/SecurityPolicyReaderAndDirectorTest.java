@@ -128,7 +128,30 @@ public class SecurityPolicyReaderAndDirectorTest {
 
 				new SecurityPolicyReaderAndDirector(securityPolicyFilePath, projectFolderPath).createTestCases();
 
-				verify(mockFactoryAndBuilder).protectFromChange(List.of(securityPolicyFilePath.toRealPath()));
+				verify(mockFactoryAndBuilder).protectFromChange(PolicyFileWay.pathsOnTheWayTo(securityPolicyFilePath));
+			}
+		}
+
+		/**
+		 * The policy files of the other tests of the run are protected too, after the
+		 * policy file read.
+		 */
+		@Test
+		@DisplayName("Should also protect the policy files of the other tests")
+		void shouldAlsoProtectThePolicyFilesOfTheOtherTests() throws Exception {
+			Path other = Files.writeString(tempDir.resolve("other-policy.yaml"), "other");
+			try (MockedStatic<SecurityPolicyReader> readerMock = mockStatic(SecurityPolicyReader.class);
+					MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+				stubReaderAndDirectorChain(readerMock, directorMock);
+
+				SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(securityPolicyFilePath)
+						.projectFolderPath(projectFolderPath).otherPolicyFilePaths(testClasses -> List.of(other))
+						.build().createTestCases();
+
+				List<Path> expected = new java.util.ArrayList<>(PolicyFileWay.pathsOnTheWayTo(securityPolicyFilePath));
+				PolicyFileWay.pathsOnTheWayTo(other).stream().filter(path -> !expected.contains(path))
+						.forEach(expected::add);
+				verify(mockFactoryAndBuilder).protectFromChange(expected);
 			}
 		}
 

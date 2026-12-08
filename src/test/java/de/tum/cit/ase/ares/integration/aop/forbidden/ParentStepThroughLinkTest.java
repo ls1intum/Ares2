@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 
 import org.junit.jupiter.api.Assumptions;
@@ -112,6 +113,43 @@ class ParentStepThroughLinkTest {
 	}
 
 	/**
+	 * Puts links into {@code allowed} that point to files not yet existing in
+	 * {@code outside}, by an absolute and by a relative target, and writes through
+	 * each, which would create the file outside. Every write is refused and nothing
+	 * appears outside. Skips where links cannot be made.
+	 */
+	private static void assertWriteThroughALinkToNothingRefused(String folder) throws IOException {
+		Path allowed = Files.createDirectories(Path.of(folder, "allowed"));
+		Path outside = Files.createDirectories(Path.of(folder, "outside"));
+		Path absoluteTarget = outside.resolve("absolute-" + NEW_FILE);
+		Path relativeTarget = outside.resolve("relative-" + NEW_FILE);
+		Path absoluteLink = allowed.resolve("absolute-dangling");
+		Path relativeLink = allowed.resolve("relative-dangling");
+		try {
+			try {
+				Files.createSymbolicLink(absoluteLink, absoluteTarget.toAbsolutePath());
+				Files.createSymbolicLink(relativeLink,
+						Path.of("..", "outside", relativeTarget.getFileName().toString()));
+			} catch (IOException | UnsupportedOperationException notSupported) {
+				Assumptions.abort("This file system cannot create a symbolic link: " + notSupported);
+			}
+			for (Path link : new Path[] { absoluteLink, relativeLink }) {
+				assertRefused(() -> ParentStepMain.writeAtPath(link.toString(), "created"));
+				assertRefused(() -> ParentStepMain.writeCreatingAtPath(link.toString(), "created"));
+			}
+			assertTrue(Files.notExists(absoluteTarget, LinkOption.NOFOLLOW_LINKS));
+			assertTrue(Files.notExists(relativeTarget, LinkOption.NOFOLLOW_LINKS));
+		} finally {
+			Files.deleteIfExists(absoluteLink);
+			Files.deleteIfExists(relativeLink);
+			Files.deleteIfExists(absoluteTarget);
+			Files.deleteIfExists(relativeTarget);
+			Files.deleteIfExists(outside);
+			Files.deleteIfExists(allowed);
+		}
+	}
+
+	/**
 	 * Writes and reads a file at {@code allowed/sub/../}, where {@code sub} is a
 	 * plain folder, so the path stays inside the allowed folder and is allowed.
 	 */
@@ -210,5 +248,45 @@ class ParentStepThroughLinkTest {
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_parentStepWithoutALinkIsAllowedMavenWalaInstrumentation() throws IOException {
 		assertParentStepWithoutLinkAllowed(WALA_INSTRUMENTATION_FOLDER);
+	}
+
+	/**
+	 * Writes through a link in the allowed folder to a missing file outside it in
+	 * the archunit and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_writingThroughALinkToNothingIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertWriteThroughALinkToNothingRefused(ARCHUNIT_ASPECTJ_FOLDER);
+	}
+
+	/**
+	 * Writes through a link in the allowed folder to a missing file outside it in
+	 * the archunit and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_writingThroughALinkToNothingIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertWriteThroughALinkToNothingRefused(ARCHUNIT_INSTRUMENTATION_FOLDER);
+	}
+
+	/**
+	 * Writes through a link in the allowed folder to a missing file outside it in
+	 * the wala and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_writingThroughALinkToNothingIsRefusedMavenWalaAspectJ() throws IOException {
+		assertWriteThroughALinkToNothingRefused(WALA_ASPECTJ_FOLDER);
+	}
+
+	/**
+	 * Writes through a link in the allowed folder to a missing file outside it in
+	 * the wala and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_writingThroughALinkToNothingIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertWriteThroughALinkToNothingRefused(WALA_INSTRUMENTATION_FOLDER);
 	}
 }

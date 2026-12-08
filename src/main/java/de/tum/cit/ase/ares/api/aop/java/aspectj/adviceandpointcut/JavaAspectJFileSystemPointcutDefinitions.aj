@@ -250,7 +250,8 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.nio.file.Files+.setAttribute(..)) ||
                     call(* java.nio.file.Files+.setLastModifiedTime(..)) ||
                     call(* java.nio.file.Files+.setOwner(..)) ||
-                    call(* java.nio.file.Files+.setPosixFilePermissions(..)));
+                    call(* java.nio.file.Files+.setPosixFilePermissions(..)) ||
+                    call(* java.nio.file.SecureDirectoryStream+.getFileAttributeView(..)));
 
     // Note: Files.newByteChannel is intentionally NOT included here.
     // It is already in filesReadMethods, and the actual operation is determined

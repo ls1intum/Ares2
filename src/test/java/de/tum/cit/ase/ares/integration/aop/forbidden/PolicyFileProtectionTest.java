@@ -89,6 +89,31 @@ class PolicyFileProtectionTest {
 	}
 
 	/**
+	 * Runs a student call that changes the folder a secure directory stream holds
+	 * open without naming a file, and expects the refusal of such a call. Skips
+	 * where the file system gives no secure directory stream.
+	 */
+	private static void assertChangeOfOpenedFolderRefused(String folder, Executable call) throws IOException {
+		assertSecureDirectoryStreamGiven(folder);
+		SecurityException refusal = assertThrows(SecurityException.class, call);
+		assertTrue(
+				refusal.getMessage() != null
+						&& refusal.getMessage().contains("acts on the folder the stream holds open"),
+				"Unexpected refusal: " + refusal.getMessage());
+	}
+
+	/**
+	 * Skips the test where the file system gives no secure directory stream for the
+	 * folder.
+	 */
+	private static void assertSecureDirectoryStreamGiven(String folder) throws IOException {
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(Path.of(folder))) {
+			Assumptions.assumeTrue(stream instanceof SecureDirectoryStream,
+					"This file system gives no secure directory stream");
+		}
+	}
+
+	/**
 	 * Deletes a sibling by its absolute path through a secure directory stream
 	 * opened on the policy folder, which is allowed. Skips where the file system
 	 * gives no secure directory stream.
@@ -1080,5 +1105,250 @@ class PolicyFileProtectionTest {
 		String policy = Path.of(WALA_INSTRUMENTATION_POLICY).toString();
 		assertEquals(policy + "|" + policy,
 				PolicyFileMain.writePolicyNameIntoSiblingWithRandomAccessFile(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Changes the times of the policy file through an attribute view by its name,
+	 * relative to a folder opened earlier, in the archunit and aspectj combination,
+	 * which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_touchingThePolicyFileInAnOpenedFolderIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertRelativeChangeInOpenedFolderRefused(ARCHUNIT_ASPECTJ_FOLDER, ARCHUNIT_ASPECTJ_POLICY,
+				() -> PolicyFileMain.touchPolicyInOpenedFolder(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Changes the times of the policy file through an attribute view by its
+	 * absolute path, through a folder opened earlier, in the archunit and aspectj
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_touchingThePolicyFileThroughAnOpenedFolderIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertSecureDirectoryStreamGiven(ARCHUNIT_ASPECTJ_FOLDER);
+		assertChangeOfPolicyRefused(ARCHUNIT_ASPECTJ_POLICY,
+				() -> PolicyFileMain.touchPolicyThroughOpenedFolderByAbsolutePath(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Changes the times of a sibling through an attribute view by its absolute
+	 * path, through a folder opened earlier, in the archunit and aspectj
+	 * combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_touchingASiblingThroughAnOpenedFolderIsAllowedMavenArchunitAspectJ() throws IOException {
+		assertSecureDirectoryStreamGiven(ARCHUNIT_ASPECTJ_FOLDER);
+		assertTrue(PolicyFileMain.touchSiblingThroughOpenedFolderByAbsolutePath(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Changes the times of the policy file through an attribute view by its name,
+	 * relative to a folder opened earlier, in the archunit and instrumentation
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_touchingThePolicyFileInAnOpenedFolderIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertRelativeChangeInOpenedFolderRefused(ARCHUNIT_INSTRUMENTATION_FOLDER, ARCHUNIT_INSTRUMENTATION_POLICY,
+				() -> PolicyFileMain.touchPolicyInOpenedFolder(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Changes the times of the policy file through an attribute view by its
+	 * absolute path, through a folder opened earlier, in the archunit and
+	 * instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_touchingThePolicyFileThroughAnOpenedFolderIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertSecureDirectoryStreamGiven(ARCHUNIT_INSTRUMENTATION_FOLDER);
+		assertChangeOfPolicyRefused(ARCHUNIT_INSTRUMENTATION_POLICY,
+				() -> PolicyFileMain.touchPolicyThroughOpenedFolderByAbsolutePath(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Changes the times of a sibling through an attribute view by its absolute
+	 * path, through a folder opened earlier, in the archunit and instrumentation
+	 * combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_touchingASiblingThroughAnOpenedFolderIsAllowedMavenArchunitInstrumentation() throws IOException {
+		assertSecureDirectoryStreamGiven(ARCHUNIT_INSTRUMENTATION_FOLDER);
+		assertTrue(PolicyFileMain.touchSiblingThroughOpenedFolderByAbsolutePath(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Changes the times of the policy file through an attribute view by its name,
+	 * relative to a folder opened earlier, in the wala and aspectj combination,
+	 * which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_touchingThePolicyFileInAnOpenedFolderIsRefusedMavenWalaAspectJ() throws IOException {
+		assertRelativeChangeInOpenedFolderRefused(WALA_ASPECTJ_FOLDER, WALA_ASPECTJ_POLICY,
+				() -> PolicyFileMain.touchPolicyInOpenedFolder(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Changes the times of the policy file through an attribute view by its
+	 * absolute path, through a folder opened earlier, in the wala and aspectj
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_touchingThePolicyFileThroughAnOpenedFolderIsRefusedMavenWalaAspectJ() throws IOException {
+		assertSecureDirectoryStreamGiven(WALA_ASPECTJ_FOLDER);
+		assertChangeOfPolicyRefused(WALA_ASPECTJ_POLICY,
+				() -> PolicyFileMain.touchPolicyThroughOpenedFolderByAbsolutePath(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Changes the times of a sibling through an attribute view by its absolute
+	 * path, through a folder opened earlier, in the wala and aspectj combination,
+	 * which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_touchingASiblingThroughAnOpenedFolderIsAllowedMavenWalaAspectJ() throws IOException {
+		assertSecureDirectoryStreamGiven(WALA_ASPECTJ_FOLDER);
+		assertTrue(PolicyFileMain.touchSiblingThroughOpenedFolderByAbsolutePath(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Changes the times of the policy file through an attribute view by its name,
+	 * relative to a folder opened earlier, in the wala and instrumentation
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_touchingThePolicyFileInAnOpenedFolderIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertRelativeChangeInOpenedFolderRefused(WALA_INSTRUMENTATION_FOLDER, WALA_INSTRUMENTATION_POLICY,
+				() -> PolicyFileMain.touchPolicyInOpenedFolder(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Changes the times of the policy file through an attribute view by its
+	 * absolute path, through a folder opened earlier, in the wala and
+	 * instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_touchingThePolicyFileThroughAnOpenedFolderIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertSecureDirectoryStreamGiven(WALA_INSTRUMENTATION_FOLDER);
+		assertChangeOfPolicyRefused(WALA_INSTRUMENTATION_POLICY,
+				() -> PolicyFileMain.touchPolicyThroughOpenedFolderByAbsolutePath(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Changes the times of a sibling through an attribute view by its absolute
+	 * path, through a folder opened earlier, in the wala and instrumentation
+	 * combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_touchingASiblingThroughAnOpenedFolderIsAllowedMavenWalaInstrumentation() throws IOException {
+		assertSecureDirectoryStreamGiven(WALA_INSTRUMENTATION_FOLDER);
+		assertTrue(PolicyFileMain.touchSiblingThroughOpenedFolderByAbsolutePath(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Changes the times of the policy folder through the attribute view of a stream
+	 * opened on it, naming no file, in the archunit and aspectj combination, which
+	 * is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_touchingTheOpenedPolicyFolderIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertChangeOfOpenedFolderRefused(ARCHUNIT_ASPECTJ_FOLDER,
+				() -> PolicyFileMain.touchOpenedPolicyFolder(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Changes the times of another folder through the attribute view of a stream
+	 * opened on it, naming no file, in the archunit and aspectj combination, which
+	 * is refused although the policy allows changing that folder.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_touchingAnotherOpenedFolderIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertChangeOfOpenedFolderRefused(ARCHUNIT_ASPECTJ_FOLDER,
+				() -> PolicyFileMain.touchOpenedOtherFolder(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Changes the times of the policy folder through the attribute view of a stream
+	 * opened on it, naming no file, in the archunit and instrumentation
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_touchingTheOpenedPolicyFolderIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertChangeOfOpenedFolderRefused(ARCHUNIT_INSTRUMENTATION_FOLDER,
+				() -> PolicyFileMain.touchOpenedPolicyFolder(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Changes the times of another folder through the attribute view of a stream
+	 * opened on it, naming no file, in the archunit and instrumentation
+	 * combination, which is refused although the policy allows changing that
+	 * folder.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_touchingAnotherOpenedFolderIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertChangeOfOpenedFolderRefused(ARCHUNIT_INSTRUMENTATION_FOLDER,
+				() -> PolicyFileMain.touchOpenedOtherFolder(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Changes the times of the policy folder through the attribute view of a stream
+	 * opened on it, naming no file, in the wala and aspectj combination, which is
+	 * refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_touchingTheOpenedPolicyFolderIsRefusedMavenWalaAspectJ() throws IOException {
+		assertChangeOfOpenedFolderRefused(WALA_ASPECTJ_FOLDER,
+				() -> PolicyFileMain.touchOpenedPolicyFolder(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Changes the times of another folder through the attribute view of a stream
+	 * opened on it, naming no file, in the wala and aspectj combination, which is
+	 * refused although the policy allows changing that folder.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_touchingAnotherOpenedFolderIsRefusedMavenWalaAspectJ() throws IOException {
+		assertChangeOfOpenedFolderRefused(WALA_ASPECTJ_FOLDER,
+				() -> PolicyFileMain.touchOpenedOtherFolder(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Changes the times of the policy folder through the attribute view of a stream
+	 * opened on it, naming no file, in the wala and instrumentation combination,
+	 * which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_touchingTheOpenedPolicyFolderIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertChangeOfOpenedFolderRefused(WALA_INSTRUMENTATION_FOLDER,
+				() -> PolicyFileMain.touchOpenedPolicyFolder(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Changes the times of another folder through the attribute view of a stream
+	 * opened on it, naming no file, in the wala and instrumentation combination,
+	 * which is refused although the policy allows changing that folder.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_touchingAnotherOpenedFolderIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertChangeOfOpenedFolderRefused(WALA_INSTRUMENTATION_FOLDER,
+				() -> PolicyFileMain.touchOpenedOtherFolder(WALA_INSTRUMENTATION_FOLDER));
 	}
 }
