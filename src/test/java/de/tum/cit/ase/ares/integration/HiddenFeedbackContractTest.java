@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.function.Supplier;
 
@@ -35,7 +36,9 @@ import de.tum.cit.ase.ares.api.context.TestType;
 import de.tum.cit.ase.ares.api.internal.ReportingUtils;
 import de.tum.cit.ase.ares.api.internal.SchedulingClockFixture;
 import de.tum.cit.ase.ares.api.internal.TestGuardUtils;
+import de.tum.cit.ase.ares.api.localization.AdviceActionWording;
 import de.tum.cit.ase.ares.api.localization.Messages;
+import de.tum.cit.ase.ares.api.localization.UseLocale;
 import de.tum.cit.ase.ares.integration.testuser.ClockedHiddenClassUsers;
 import de.tum.cit.ase.ares.integration.testuser.FutureHiddenClassSetupUsers;
 import de.tum.cit.ase.ares.integration.testuser.FutureHiddenConstructorUser;
@@ -636,8 +639,8 @@ class HiddenFeedbackContractTest {
 		TestExecutionResult result = result("futureHiddenMethod");
 		assertEquals(TestExecutionResult.Status.FAILED, result.getStatus());
 		assertThat(result.getThrowable().orElseThrow().getMessage())
-				.isEqualTo(Messages.localized("test_guard.hidden_test_before_deadline_message",
-						TestGuardUtils.deadlineInMessages(TestGuardUtils.parseDeadline("2999-01-01 00:00"))));
+				.isEqualTo(inFixtureLocale(() -> Messages.localized("test_guard.hidden_test_before_deadline_message",
+						TestGuardUtils.deadlineInMessages(TestGuardUtils.parseDeadline("2999-01-01 00:00")))));
 	}
 
 	/**
@@ -706,20 +709,39 @@ class HiddenFeedbackContractTest {
 	private static void assertHiddenFailure(String methodName) {
 		TestExecutionResult result = result(methodName);
 		assertEquals(TestExecutionResult.Status.FAILED, result.getStatus());
-		assertNoThrowableDetails(result.getThrowable().orElseThrow());
+		assertNoThrowableDetails(result.getThrowable().orElseThrow(),
+				inFixtureLocale(() -> Messages.localized("test_guard.hidden_test_failed")));
 	}
 
 	/**
-	 * Checks that a student-visible hidden throwable carries only the fixed hidden
-	 * text: no cause, no suppressed failure, no stack and nothing secret.
+	 * Checks that a hidden throwable from a test that runs in the default language
+	 * carries only the fixed hidden text in that language.
 	 */
 	private static void assertNoThrowableDetails(Throwable throwable) {
+		assertNoThrowableDetails(throwable, Messages.localized("test_guard.hidden_test_failed"));
+	}
+
+	/**
+	 * Checks that a student-visible hidden throwable carries only the given fixed
+	 * hidden text: no cause, no suppressed failure, no stack and nothing secret.
+	 */
+	private static void assertNoThrowableDetails(Throwable throwable, String hiddenText) {
 		assertNotNull(throwable);
-		assertThat(throwable.getMessage()).isEqualTo(Messages.localized("test_guard.hidden_test_failed"));
+		assertThat(throwable.getMessage()).isEqualTo(hiddenText);
 		assertNull(throwable.getCause());
 		assertThat(throwable.getSuppressed()).isEmpty();
 		assertThat(throwable.getStackTrace()).isEmpty();
 		assertThat(throwable.toString()).doesNotContain("SECRET");
+	}
+
+	/**
+	 * Builds an expected text in the language that {@code @UseLocale} sets for the
+	 * fixture class, since its failures are worded in that language and not in the
+	 * default language of the machine.
+	 */
+	private static String inFixtureLocale(Supplier<String> text) {
+		return AdviceActionWording
+				.inLocale(Locale.forLanguageTag(HiddenFeedbackUser.class.getAnnotation(UseLocale.class).value()), text);
 	}
 
 	/** Finds the finished result for a fixture method by its display name. */

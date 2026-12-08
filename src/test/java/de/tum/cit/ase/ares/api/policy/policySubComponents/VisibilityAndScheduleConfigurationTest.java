@@ -32,20 +32,34 @@ class VisibilityAndScheduleConfigurationTest {
 	/** A valid deadline. */
 	private static final String DEADLINE = "2026-12-24 23:59 Europe/Berlin";
 
+	/** The default locale before the test, restored afterwards. */
+	private Locale defaultLocale;
+
 	/** The display locale before the test, restored afterwards. */
 	private Locale displayLocale;
 
-	/** Shows messages in English, so the English assertions hold on any machine. */
+	/** The format locale before the test, restored afterwards. */
+	private Locale formatLocale;
+
+	/**
+	 * Shows messages in English, so the English assertions hold on any machine. It
+	 * sets the default locale too: English texts have no bundle of their own, so a
+	 * German default would otherwise be found before them.
+	 */
 	@BeforeEach
 	void showMessagesInEnglish() {
+		defaultLocale = Locale.getDefault();
 		displayLocale = Locale.getDefault(Locale.Category.DISPLAY);
-		Locale.setDefault(Locale.Category.DISPLAY, Locale.ENGLISH);
+		formatLocale = Locale.getDefault(Locale.Category.FORMAT);
+		Locale.setDefault(Locale.ENGLISH);
 	}
 
-	/** Restores the display locale the test found. */
+	/** Restores the locales the test found. */
 	@AfterEach
-	void restoreTheDisplayLocale() {
+	void restoreTheLocales() {
+		Locale.setDefault(defaultLocale);
 		Locale.setDefault(Locale.Category.DISPLAY, displayLocale);
+		Locale.setDefault(Locale.Category.FORMAT, formatLocale);
 	}
 
 	/**

@@ -3,10 +3,14 @@ package de.tum.cit.ase.ares.integration;
 import static de.tum.cit.ase.ares.testutilities.CustomConditions.finishedSuccessfully;
 import static de.tum.cit.ase.ares.testutilities.CustomConditions.testFailedWith;
 
+import java.util.Locale;
+
 import org.junit.platform.testkit.engine.Events;
 
 import de.tum.cit.ase.ares.api.internal.TestGuardUtils;
+import de.tum.cit.ase.ares.api.localization.AdviceActionWording;
 import de.tum.cit.ase.ares.api.localization.Messages;
+import de.tum.cit.ase.ares.api.localization.UseLocale;
 import de.tum.cit.ase.ares.integration.testuser.PolicyBehaviorCacheUser;
 import de.tum.cit.ase.ares.testutilities.CustomConditions.Option;
 import de.tum.cit.ase.ares.testutilities.TestTest;
@@ -29,12 +33,21 @@ class PolicyBehaviorCacheTest {
 	/** The three ways the class is supervised. */
 	private static final int VARIANTS = 3;
 
+	/**
+	 * The language {@code @UseLocale} sets for the fixture class, in which its
+	 * failures are worded whatever the default language of the machine.
+	 */
+	private static final Locale FIXTURE_LOCALE = Locale
+			.forLanguageTag(PolicyBehaviorCacheUser.class.getAnnotation(UseLocale.class).value());
+
 	/** What a hidden test reports before the deadline read before the overwrite. */
-	private static final String BEFORE_DEADLINE = Messages.localized("test_guard.hidden_test_before_deadline_message",
-			TestGuardUtils.deadlineInMessages(TestGuardUtils.parseDeadline("2200-01-01 00:00 UTC")));
+	private static final String BEFORE_DEADLINE = AdviceActionWording.inLocale(FIXTURE_LOCALE,
+			() -> Messages.localized("test_guard.hidden_test_before_deadline_message",
+					TestGuardUtils.deadlineInMessages(TestGuardUtils.parseDeadline("2200-01-01 00:00 UTC"))));
 
 	/** Why Ares refuses a change of the policy file. */
-	private static final String PROTECTED = Messages.localized("security.advice.denial.reason.policy.file.protected");
+	private static final String PROTECTED = AdviceActionWording.inLocale(FIXTURE_LOCALE,
+			() -> Messages.localized("security.advice.denial.reason.policy.file.protected"));
 
 	/** The overwrite is refused in every variant. */
 	@TestTest
