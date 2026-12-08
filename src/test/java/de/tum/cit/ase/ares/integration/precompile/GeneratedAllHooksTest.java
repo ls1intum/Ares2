@@ -2474,7 +2474,9 @@ class GeneratedAllHooksTest {
 				"com.example.fixtures.MixedReleasingFixture#secret", "com.example.fixtures.MixedReleasingFixture#each",
 				"com.example.fixtures.MixedReleasingSharedFixture#secret",
 				"com.example.fixtures.MixedReleasingSharedFixture#each",
-				"com.example.fixtures.OuterSetupFixture#secret");
+				"com.example.fixtures.OuterSetupFixture#secret", "com.example.fixtures.DisabledContradictingFixture",
+				"com.example.fixtures.TestableHelperFixture#secret",
+				"com.example.fixtures.RepeatedPublicFixture#secret");
 
 		/** The public entries of the policies that do not hide unlisted tests. */
 		private static final List<String> PUBLIC = List.of("com.example.fixtures.Shown#shown");
@@ -2983,6 +2985,45 @@ class GeneratedAllHooksTest {
 				assertThat(System.getProperty("ares.test.disabled.setup")).isNull();
 			} finally {
 				System.clearProperty("ares.test.disabled.setup");
+			}
+		}
+
+		/**
+		 * After the deadline, a disabled test whose list entry contradicts its own
+		 * annotation is reported as disabled, since JUnit never runs it, while the test
+		 * of the same class whose annotation agrees runs.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void aDisabledTestIsNotRefusedForAContradictingEntry() throws Exception {
+			EngineExecutionResults results = run(past, "DisabledContradictingFixture", Locale.ENGLISH);
+			assertThat(failureMessages(results)).isEmpty();
+			assertThat(skipReasons(results)).containsExactly("never run");
+			assertThat(results.testEvents().succeeded().count()).isEqualTo(1);
+		}
+
+		/**
+		 * Before the deadline, a helper marked only {@code @Testable}, which JUnit
+		 * Jupiter never runs, does not make a class of hidden tests run its shared
+		 * setup, while a public repeated test, a test template, still does.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void onlyTestsJupiterRunsReleaseTheSharedSetup() throws Exception {
+			List<String> properties = List.of("ares.test.testable.setup", "ares.test.repeated.setup");
+			properties.forEach(System::clearProperty);
+			try {
+				EngineExecutionResults helper = run(future, "TestableHelperFixture", Locale.ENGLISH);
+				assertThat(failureMessages(helper)).containsExactly(beforeDeadline(Locale.ENGLISH));
+				assertThat(System.getProperty("ares.test.testable.setup")).isNull();
+				EngineExecutionResults repeated = run(future, "RepeatedPublicFixture", Locale.ENGLISH);
+				assertThat(failureMessages(repeated)).containsExactly(beforeDeadline(Locale.ENGLISH));
+				assertThat(repeated.testEvents().succeeded().count()).isEqualTo(1);
+				assertThat(System.getProperty("ares.test.repeated.setup")).isEqualTo("ran");
+			} finally {
+				properties.forEach(System::clearProperty);
 			}
 		}
 
@@ -3775,6 +3816,13 @@ class GeneratedAllHooksTest {
 			fixture(folder, "AllDisabledFixture",
 					"/** Records that the class setup ran. */\n@BeforeAll static void setUp() { System.setProperty(\"ares.test.alldisabled.setup\", \"ran\"); }",
 					"/** A test, never run. */\n@Disabled(\"not yet\") @Test void first() {}");
+			fixture(folder, "TestableHelperFixture",
+					"/** Records that the class setup ran. */\n@BeforeAll static void setUp() { System.setProperty(\"ares.test.testable.setup\", \"ran\"); }",
+					"/** A hidden test. */\n@Test void secret() {}\n"
+							+ "/** A helper JUnit Jupiter never runs. */\n@org.junit.platform.commons.annotation.Testable void helper() {}");
+			fixture(folder, "RepeatedPublicFixture",
+					"/** Records that the class setup ran. */\n@BeforeAll static void setUp() { System.setProperty(\"ares.test.repeated.setup\", \"ran\"); }",
+					"/** A hidden test. */\n@Test void secret() {}\n/** A public repeated test. */\n@RepeatedTest(1) void open() {}");
 			fixture(folder, "PartlySharedFixture",
 					"/** Records that the class setup ran. */\n@BeforeAll static void setUp() { System.setProperty(\"ares.test.partly.setup\", \"ran\"); }",
 					"/** A public test. */\n@Test void open() {}\n/** A hidden test. */\n@Test void secret() {}");
@@ -3803,6 +3851,9 @@ class GeneratedAllHooksTest {
 			fixture(folder, "ContradictingTemplateFixture", annotations,
 					"@PublicTest @org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.ValueSource(ints = { 1 }) void template(int value) { "
 							+ secret + " }");
+			fixture(folder, "DisabledContradictingFixture", annotations,
+					"/** Public by its annotation, listed hidden, never run. */\n@PublicTest @Disabled(\"never run\") @Test void contradicts() {}\n"
+							+ "/** Hidden by both. */\n@HiddenTest @Test void agrees() {}");
 			fixture(folder, "OverloadFixture", annotations,
 					"@Test void check() { " + secret + " } @PublicTest void check(int value) { }");
 			fixture(folder, "WrongElementFactoryFixture", "",

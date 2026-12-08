@@ -282,7 +282,8 @@ final class HiddenTestsSources {
 				 * to a hidden test, or to a class whose tests are all hidden, and hidden tests are
 				 * held back now. A class decides once, so its setup, its teardown and its tests
 				 * follow the same decision. A list entry contradicting a test's annotation is
-				 * refused first, as for the test itself.
+				 * refused first, as for the test itself, unless the test is {@code @Disabled},
+				 * since JUnit never runs it.
 				 */
 				private static boolean isSharedPhaseHeldBack(ExtensionContext context) {
 					Optional<Class<?>> testClass = nearest(context, ExtensionContext::getTestClass);
@@ -292,7 +293,9 @@ final class HiddenTestsSources {
 					}
 					boolean heldBack = isHeldBack(context);
 					if (method.isPresent()) {
-						requireAgreement(testClass.get(), method.get());
+						if (!AnnotationSupport.isAnnotated(method.get(), org.junit.jupiter.api.Disabled.class)) {
+							requireAgreement(testClass.get(), method.get());
+						}
 						return heldBack && isHidden(testClass.get(), Optional.of(method.get().getName()));
 					}
 					return heldBack && sharedSetupServesHiddenTestsOnly(testClass.get());
@@ -330,16 +333,19 @@ final class HiddenTestsSources {
 				}
 
 				/**
-				 * The test methods JUnit finds in a class and its supertypes: every method
-				 * carrying an annotation JUnit marks as testable, such as {@code @Test}, except
-				 * one marked {@code @Disabled}, which JUnit never runs.
+				 * The test methods JUnit Jupiter runs in a class and its supertypes: every
+				 * method carrying {@code @Test}, {@code @TestFactory} or {@code @TestTemplate},
+				 * directly or through an annotation marked with one, such as
+				 * {@code @ParameterizedTest}, except one marked {@code @Disabled}. A method
+				 * marked only {@code @Testable} is left out, since Jupiter never runs it.
 				 */
 				private static List<Method> testMethods(Class<?> testClass) {
-					return AnnotationSupport
-							.findAnnotatedMethods(testClass, org.junit.platform.commons.annotation.Testable.class,
-									org.junit.platform.commons.support.HierarchyTraversalMode.TOP_DOWN)
-							.stream().filter(test -> !AnnotationSupport.isAnnotated(test, org.junit.jupiter.api.Disabled.class))
-							.toList();
+					return org.junit.platform.commons.support.ReflectionSupport.findMethods(testClass,
+							test -> (AnnotationSupport.isAnnotated(test, org.junit.jupiter.api.Test.class)
+									|| AnnotationSupport.isAnnotated(test, org.junit.jupiter.api.TestFactory.class)
+									|| AnnotationSupport.isAnnotated(test, org.junit.jupiter.api.TestTemplate.class))
+									&& !AnnotationSupport.isAnnotated(test, org.junit.jupiter.api.Disabled.class),
+							org.junit.platform.commons.support.HierarchyTraversalMode.TOP_DOWN);
 				}
 
 				/**
