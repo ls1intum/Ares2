@@ -239,8 +239,9 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
     // is determined by the OpenOptions passed to it. The deriveActionChecks() method handles
     // the semantic classification based on the options. Methods like Files.readString() and
     // Files.readAllLines() internally call newByteChannel() with default READ-only options.
-    // Note: Files.move is included here AND in filesDeleteMethods because it both
-    // writes to the destination and deletes the source. Files.copy does not delete the
+    // Note: Files.move and SecureDirectoryStream.move are included here AND in
+    // filesDeleteMethods because each writes to the destination and deletes the
+    // source. Files.copy does not delete the
     // source, but IS also registered in filesReadMethods above: its source path must be
     // checked as READ, not OVERWRITE (I-114/TD-063) - see checkCopyOrTransferSpecialCase.
     pointcut filesWriteMethods():
@@ -254,7 +255,8 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.nio.file.Files+.setLastModifiedTime(..)) ||
                     call(* java.nio.file.Files+.setOwner(..)) ||
                     call(* java.nio.file.Files+.setPosixFilePermissions(..)) ||
-                    call(* java.nio.file.SecureDirectoryStream+.getFileAttributeView(..)));
+                    call(* java.nio.file.SecureDirectoryStream+.getFileAttributeView(..)) ||
+                    call(* java.nio.file.SecureDirectoryStream+.move(..)));
 
     // Note: Files.newByteChannel is intentionally NOT included here.
     // It is already in filesReadMethods, and the actual operation is determined

@@ -589,7 +589,7 @@ public final class JavaInstrumentationPointcutDefinitions {
 					List.of("copy", "move", "newBufferedWriter", "newOutputStream", "setAttribute",
 							"setLastModifiedTime", "setOwner", "setPosixFilePermissions", "write", "writeString")),
 			Map.entry("java.nio.file.attribute.UserDefinedFileAttributeView", List.of("write")),
-			Map.entry("java.nio.file.SecureDirectoryStream", List.of("getFileAttributeView")),
+			Map.entry("java.nio.file.SecureDirectoryStream", List.of("getFileAttributeView", "move")),
 			// Note: "open" is intentionally NOT included here - it's in
 			// METHODS_WHICH_CAN_READ_FILES.
 			// The actual operation is determined by OpenOptions via deriveActionChecks().
