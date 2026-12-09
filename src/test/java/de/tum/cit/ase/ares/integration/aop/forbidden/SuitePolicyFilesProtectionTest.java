@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -99,14 +101,63 @@ class SuitePolicyFilesProtectionTest {
 	}
 
 	/**
-	 * Restores every later policy and removes written files, also after a failure.
+	 * Restores every later policy whose bytes changed and removes written files,
+	 * also after a failure. Every step is tried, and the failures are reported
+	 * together at the end.
+	 *
+	 * @throws IOException if any step failed, with each failure attached
 	 */
 	@AfterAll
 	static void restoreOriginals() throws IOException {
+		List<IOException> failures = new ArrayList<>();
 		for (Map.Entry<String, byte[]> original : ORIGINALS.entrySet()) {
-			Files.write(Path.of(original.getKey()), original.getValue());
-			Files.deleteIfExists(Path.of(original.getKey()).resolveSibling(SIBLING));
+			attempt(() -> restoreIfChanged(Path.of(original.getKey()), original.getValue()), failures);
+			attempt(() -> Files.deleteIfExists(Path.of(original.getKey()).resolveSibling(SIBLING)), failures);
 		}
+		if (!failures.isEmpty()) {
+			IOException all = new IOException("Could not restore every policy fixture");
+			failures.forEach(all::addSuppressed);
+			throw all;
+		}
+	}
+
+	/**
+	 * Writes the saved bytes back to a policy file, unless it still holds them.
+	 *
+	 * @param policy the policy file
+	 * @param saved  its bytes before the class
+	 * @throws IOException if it cannot be read or written
+	 */
+	private static void restoreIfChanged(Path policy, byte[] saved) throws IOException {
+		if (!Arrays.equals(saved, Files.readAllBytes(policy))) {
+			Files.write(policy, saved);
+		}
+	}
+
+	/**
+	 * Runs one cleanup step and keeps its failure instead of stopping.
+	 *
+	 * @param step     the step
+	 * @param failures where to keep a failure
+	 */
+	private static void attempt(CleanupStep step, List<IOException> failures) {
+		try {
+			step.run();
+		} catch (IOException failed) {
+			failures.add(failed);
+		}
+	}
+
+	/** One cleanup step that may fail with an {@link IOException}. */
+	@FunctionalInterface
+	private interface CleanupStep {
+
+		/**
+		 * Runs the step.
+		 *
+		 * @throws IOException if it fails
+		 */
+		void run() throws IOException;
 	}
 
 	/**
