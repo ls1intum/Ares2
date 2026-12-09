@@ -139,14 +139,39 @@ public final class ReportingUtils {
 	 * abort with the instructor's text and the abort's stack, so neither its own
 	 * message, which the tested code may have written, nor any failure it carries
 	 * is shown. Built within the bound, since reading the stack locks the abort;
-	 * when that cannot finish, the failure could not be read.
+	 * when that cannot finish, the abort has no stack.
 	 *
 	 * @param t    the abort.
 	 * @param text the instructor's text.
 	 * @return the failure to report.
 	 */
 	private static Throwable abortReport(Throwable t, String text) {
-		return withinTheBound(() -> abortWithoutItsOwnText(t, text)).orElseGet(ReportingUtils::uninspectable);
+		return rebuiltOrStackless(withinTheBound(() -> abortWithoutItsOwnText(t, text)), text);
+	}
+
+	/**
+	 * The abort rebuilt within the bound, or, when copying the stack could not
+	 * finish, a new abort with the instructor's text and no stack. Neither shows
+	 * anything of the original abort, so the test stays skipped either way.
+	 *
+	 * @param rebuilt the rebuilt abort; empty when the copy did not finish.
+	 * @param text    the instructor's text.
+	 * @return the abort to report.
+	 */
+	static Throwable rebuiltOrStackless(Optional<Throwable> rebuilt, String text) {
+		return rebuilt.orElseGet(() -> stacklessAbort(text));
+	}
+
+	/**
+	 * A new abort with the instructor's text and no stack.
+	 *
+	 * @param text the instructor's text.
+	 * @return the abort.
+	 */
+	private static Throwable stacklessAbort(String text) {
+		TestAbortedException abort = new TestAbortedException(text);
+		abort.setStackTrace(new StackTraceElement[0]);
+		return abort;
 	}
 
 	/**

@@ -1412,6 +1412,18 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
+	 * An abort whose stack Ares could not copy in time stays an abort, with the
+	 * policy's message and no stack, rather than becoming a failure.
+	 */
+	@Test
+	void anAbortWhoseStackCannotBeCopiedStaysAnAbort() {
+		Throwable reported = ReportingUtils.rebuiltOrStackless(Optional.empty(), "Policy message");
+		assertThat(reported).isExactlyInstanceOf(org.opentest4j.TestAbortedException.class).hasMessage("Policy message")
+				.hasNoCause().hasNoSuppressedExceptions();
+		assertThat(reported.getStackTrace()).isEmpty();
+	}
+
+	/**
 	 * With only privileged failures reported, an abort of a class student code
 	 * wrote gets the policy's message, in the test and in a setup method, so
 	 * neither its text nor the failures it carries show.
