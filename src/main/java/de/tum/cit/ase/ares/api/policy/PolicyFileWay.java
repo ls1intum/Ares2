@@ -19,6 +19,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 import de.tum.cit.ase.ares.api.localization.Messages;
+import de.tum.cit.ase.ares.api.util.FileTools;
 
 /**
  * Finds what supervised code must not change so that a policy file stays the
@@ -43,7 +44,8 @@ final class PolicyFileWay {
 	 * Lists the paths to protect for an existing policy file: its real location
 	 * first, then every link on the way, then every folder passed that lies above
 	 * none of these, as {@code dir/..} passes {@code dir}. Each is named by its
-	 * real folder and its own name.
+	 * real folder and its own name. For an entry inside a JAR file, the reader
+	 * opens the JAR file, so that is the file protected.
 	 *
 	 * @param policyPath the policy file as the test names it
 	 * @return the paths to protect, the real location first
@@ -51,7 +53,9 @@ final class PolicyFileWay {
 	 */
 	@Nonnull
 	static List<Path> pathsOnTheWayTo(@Nonnull Path policyPath) throws IOException {
-		return walk(policyPath.toAbsolutePath(), policyPath.toRealPath());
+		@Nonnull
+		Path opened = FileTools.fileOpenedToRead(policyPath);
+		return walk(opened.toAbsolutePath(), opened.toRealPath());
 	}
 
 	/**
@@ -86,7 +90,7 @@ final class PolicyFileWay {
 	@Nonnull
 	private static List<Path> wayToWhereItWouldBe(@Nonnull Path policyPath) {
 		try {
-			return walk(policyPath.toAbsolutePath(), null);
+			return walk(FileTools.fileOpenedToRead(policyPath).toAbsolutePath(), null);
 		} catch (IOException | SecurityException | InvalidPathException unresolvable) {
 			throw unresolvable(policyPath, unresolvable);
 		}

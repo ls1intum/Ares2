@@ -156,7 +156,22 @@ public final class FileTools {
 	// <editor-fold desc="Read">
 
 	/**
-	 * Opens a file for reading, also when the path points into a JAR file.
+	 * The file reading a path opens first: the JAR file a path points into, or the
+	 * path itself, which the file system resolves, links before {@code ..}.
+	 *
+	 * @param path the file, or a JAR file followed by the entry inside it
+	 * @return the file opened to read the path
+	 */
+	@Nonnull
+	public static Path fileOpenedToRead(@Nonnull Path path) {
+		Matcher jarMatcher = JAR_PATH_PATTERN.matcher(path.normalize().toString());
+		return jarMatcher.matches() ? Path.of(jarMatcher.group(1)) : path;
+	}
+
+	/**
+	 * Opens a file for reading, also when the path points into a JAR file. A plain
+	 * path is opened as the file system resolves it, so the file read is the one
+	 * {@link #fileOpenedToRead(Path)} names.
 	 *
 	 * @param path the file, or a JAR file followed by the entry inside it
 	 * @return a stream that also closes the JAR file
@@ -167,7 +182,7 @@ public final class FileTools {
 	private static InputStream createInputStream(@Nonnull Path path) throws IOException {
 		Matcher jarMatcher = JAR_PATH_PATTERN.matcher(path.normalize().toString());
 		if (!jarMatcher.matches()) {
-			return Files.newInputStream(path.normalize());
+			return Files.newInputStream(path);
 		}
 		JarFile jar = new JarFile(Path.of(jarMatcher.group(1)).toFile());
 		try {

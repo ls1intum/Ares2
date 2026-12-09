@@ -4,15 +4,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemLoopException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
+
 import de.tum.cit.ase.ares.api.localization.Messages;
+import de.tum.cit.ase.ares.api.util.FileTools;
 
 /**
  * Checks what is protected on the way to a policy file: the file itself, every
@@ -120,6 +127,51 @@ class PolicyFileWayTest {
 		assertThatThrownBy(() -> PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(other))
 				.isInstanceOf(SecurityException.class)
 				.hasMessage(Messages.localized("security.policy.reader.path.unresolvable", other));
+	}
+
+	/**
+	 * A policy inside a JAR file is read by opening the JAR file, so the JAR file
+	 * and the way to it are protected, for this test and for another.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the JAR file cannot be made
+	 */
+	@Test
+	void aPolicyInsideAJarFileProtectsTheJarFile(@TempDir Path directory) throws IOException {
+		Path jar = directory.toRealPath().resolve("policies.jar");
+		try (OutputStream file = Files.newOutputStream(jar); JarOutputStream archive = new JarOutputStream(file)) {
+			archive.putNextEntry(new JarEntry("config/policy.yaml"));
+			archive.write("name: inside".getBytes(StandardCharsets.UTF_8));
+			archive.closeEntry();
+		}
+		Path entry = jar.resolve("config").resolve("policy.yaml");
+		assertThat(PolicyFileWay.pathsOnTheWayTo(entry)).containsExactly(jar);
+		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(entry)).containsExactly(jar);
+		assertThat(FileTools.readYamlTree(FileTools.readFile(entry), new YAMLMapper(), directory).get("name").asText())
+				.isEqualTo("inside");
+	}
+
+	/**
+	 * Where a link is followed before {@code ..}, the reader takes the policy where
+	 * the link leads, not the file the path names by its letters, and that is the
+	 * file protected. Skips where {@code ..} is applied first, as on Windows.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the files cannot be made
+	 */
+	@Test
+	void theFileReadIsTheFileProtected(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path base = Files.createDirectories(folder.resolve("base"));
+		Path inner = Files.createDirectories(folder.resolve("else").resolve("inner"));
+		Path linked = Files.writeString(inner.resolveSibling("policy.yaml"), "name: linked");
+		Files.writeString(base.resolve("policy.yaml"), "name: lexical");
+		Path named = link(base.resolve("link"), inner).resolve("..").resolve("policy.yaml");
+		Assumptions.assumeTrue(Files.isSameFile(named, linked), "this file system applies .. before it follows a link");
+		assertThat(FileTools.readYamlTree(FileTools.readFile(named), new YAMLMapper(), folder).get("name").asText())
+				.isEqualTo("linked");
+		assertThat(PolicyFileWay.pathsOnTheWayTo(named).get(0)).isEqualTo(linked);
+		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(named).get(0)).isEqualTo(linked);
 	}
 
 	/**
