@@ -12,6 +12,7 @@ import org.junit.platform.testkit.engine.EngineTestKit;
 import org.junit.platform.testkit.engine.Event;
 import org.junit.platform.testkit.engine.EventType;
 import org.junit.platform.testkit.engine.Events;
+import org.opentest4j.TestAbortedException;
 
 import de.tum.cit.ase.ares.integration.testuser.FeedbackLevelLifecycleUsers;
 import de.tum.cit.ase.ares.testutilities.TestTest;
@@ -76,28 +77,40 @@ class FeedbackLevelLifecycleTest {
 
 	/**
 	 * With only privileged failures reported, a setup stopped by an assumption
-	 * still skips its test rather than failing it.
+	 * still skips its test rather than failing it, and shows the policy's message.
 	 */
 	@TestTest
 	void test_anAbortedSetupStillSkipsTheTest() {
 		Events events = EngineTestKit.engine(JupiterEngineDescriptor.ENGINE_ID)
 				.selectors(DiscoverySelectors.selectClass(FeedbackLevelLifecycleUsers.PrivilegedOnlySetupAborts.class))
 				.execute().testEvents();
-		assertThat(events.aborted().count()).isEqualTo(1);
-		assertThat(events.failed().count()).isZero();
+		assertAbortedWithThePolicyMessage(events);
 	}
 
 	/**
 	 * With only privileged failures reported, a test stopped by an assumption is
-	 * still skipped rather than failed.
+	 * still skipped rather than failed, and shows the policy's message.
 	 */
 	@TestTest
 	void test_anAbortedTestStaysSkipped() {
 		Events events = EngineTestKit.engine(JupiterEngineDescriptor.ENGINE_ID)
 				.selectors(DiscoverySelectors.selectClass(FeedbackLevelLifecycleUsers.PrivilegedOnlyTestAborts.class))
 				.execute().testEvents();
-		assertThat(events.aborted().count()).isEqualTo(1);
+		assertAbortedWithThePolicyMessage(events);
+	}
+
+	/**
+	 * Checks that exactly one test was skipped, none failed, and the skip shows the
+	 * policy's message instead of the assumption's own text.
+	 *
+	 * @param events the test events of one fixture class.
+	 */
+	private static void assertAbortedWithThePolicyMessage(Events events) {
 		assertThat(events.failed().count()).isZero();
+		assertThat(events.aborted().stream().map(Event::getPayload).flatMap(payload -> payload.stream())
+				.map(TestExecutionResult.class::cast).map(result -> result.getThrowable().orElseThrow()))
+						.singleElement().satisfies(abort -> assertThat(abort)
+								.isExactlyInstanceOf(TestAbortedException.class).hasMessage("Policy message"));
 	}
 
 	/**
