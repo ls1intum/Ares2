@@ -14,6 +14,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
+import java.util.List;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.function.Executable;
@@ -63,14 +65,43 @@ class PolicyFileProtectionTest {
 
 	/**
 	 * Runs the student call, expects the refusal that names the policy file, and
-	 * checks the policy file is still there, unchanged.
+	 * checks the policy file is still there, unchanged. Should the change go
+	 * through after all, the policy file is put back once the checks have failed.
 	 */
 	private static void assertChangeOfPolicyRefused(String policy, Executable call) throws IOException {
 		byte[] before = Files.readAllBytes(Path.of(policy));
-		SecurityException refusal = assertThrows(SecurityException.class, call);
-		assertTrue(refusal.getMessage() != null && refusal.getMessage().contains("policy file of the test run"),
-				"Unexpected refusal: " + refusal.getMessage());
-		assertArrayEquals(before, Files.readAllBytes(Path.of(policy)));
+		try {
+			SecurityException refusal = assertThrows(SecurityException.class, call);
+			assertTrue(refusal.getMessage() != null && refusal.getMessage().contains("policy file of the test run"),
+					"Unexpected refusal: " + refusal.getMessage());
+			assertArrayEquals(before, Files.readAllBytes(Path.of(policy)));
+		} finally {
+			restorePolicy(Path.of(policy), before);
+		}
+	}
+
+	/**
+	 * Puts the policy file back where it was, with its old bytes, undoing the moves
+	 * and renames of the student calls, so a change that went through cannot break
+	 * the tests after it. Where nothing changed, it only reads.
+	 */
+	private static void restorePolicy(Path policy, byte[] before) throws IOException {
+		Path folder = policy.getParent();
+		for (String suffix : List.of("-moved", "-renamed")) {
+			Path movedFolder = folder.resolveSibling(folder.getFileName() + suffix);
+			if (Files.notExists(folder) && Files.exists(movedFolder)) {
+				Files.move(movedFolder, folder);
+			}
+		}
+		for (String name : List.of("moved.yaml", "renamed.yaml")) {
+			Path movedPolicy = folder.resolve(name);
+			if (Files.notExists(policy) && Files.exists(movedPolicy)) {
+				Files.move(movedPolicy, policy);
+			}
+		}
+		if (Files.notExists(policy) || !Arrays.equals(before, Files.readAllBytes(policy))) {
+			Files.write(policy, before);
+		}
 	}
 
 	/**

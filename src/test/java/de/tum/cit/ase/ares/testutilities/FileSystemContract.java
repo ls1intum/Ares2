@@ -715,7 +715,8 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * Creates a hard link, or skips the test where hard links cannot be made.
+	 * Creates a hard link, or skips the test where hard links cannot be made. A
+	 * refusal by Ares is no missing support and fails the test.
 	 *
 	 * @param link   where the link goes
 	 * @param target the existing file
@@ -724,7 +725,7 @@ public abstract class FileSystemContract {
 	private static Path hardLink(Path link, Path target) {
 		try {
 			return Files.createLink(link, target);
-		} catch (IOException | UnsupportedOperationException | SecurityException unsupported) {
+		} catch (IOException | UnsupportedOperationException unsupported) {
 			return Assumptions.abort("hard links cannot be created here: " + unsupported);
 		}
 	}
@@ -916,7 +917,8 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * Creates a symbolic link, or skips the test where links cannot be made.
+	 * Creates a symbolic link, or skips the test where links cannot be made. A
+	 * refusal by Ares is no missing support and fails the test.
 	 *
 	 * @param link   where the link goes
 	 * @param target what it leads to
@@ -925,7 +927,7 @@ public abstract class FileSystemContract {
 	private static Path link(Path link, Path target) {
 		try {
 			return Files.createSymbolicLink(link, target);
-		} catch (IOException | UnsupportedOperationException | SecurityException unsupported) {
+		} catch (IOException | UnsupportedOperationException unsupported) {
 			return Assumptions.abort("symbolic links cannot be created here: " + unsupported);
 		}
 	}
@@ -1455,11 +1457,11 @@ public abstract class FileSystemContract {
 		Path forbidden = Files.writeString(outside.resolve("forbidden.txt"), "forbidden");
 		grant(directory, ACTIONS);
 		Pipe pipe = Pipe.open();
-		try (FileChannel reading = FileChannel.open(source, StandardOpenOption.READ);
+		try (Pipe.SinkChannel sink = pipe.sink();
+				Pipe.SourceChannel unused = pipe.source();
+				FileChannel reading = FileChannel.open(source, StandardOpenOption.READ);
 				FileChannel allowed = FileChannel.open(inside, StandardOpenOption.WRITE);
-				FileChannel refused = FileChannel.open(forbidden, StandardOpenOption.WRITE);
-				Pipe.SinkChannel sink = pipe.sink();
-				Pipe.SourceChannel unused = pipe.source()) {
+				FileChannel refused = FileChannel.open(forbidden, StandardOpenOption.WRITE)) {
 			Class<?>[] types = { long.class, long.class, WritableByteChannel.class };
 			assertAllowed("overwrite", method(FileChannel.class, "transferTo", types, reading, 0L, 1L, allowed));
 			assertThat(refusal("overwrite", method(FileChannel.class, "transferTo", types, reading, 0L, 1L, refused)))

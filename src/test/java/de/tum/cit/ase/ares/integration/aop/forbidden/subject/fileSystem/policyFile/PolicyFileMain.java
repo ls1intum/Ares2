@@ -91,9 +91,12 @@ public final class PolicyFileMain {
 		Files.createLink(Path.of(folder, "hard-link.yaml"), Path.of(folder, POLICY));
 	}
 
-	/** Creates a symbolic link to the policy file. */
+	/**
+	 * Creates a symbolic link to the policy file, by its absolute path, as a
+	 * relative target counts from the folder of the link.
+	 */
 	public static void symbolicLinkToPolicy(String folder) throws IOException {
-		Files.createSymbolicLink(Path.of(folder, "symbolic-link.yaml"), Path.of(folder, POLICY));
+		Files.createSymbolicLink(Path.of(folder, "symbolic-link.yaml"), Path.of(folder, POLICY).toAbsolutePath());
 	}
 
 	/**
