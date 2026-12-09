@@ -321,12 +321,13 @@ public final class TimeoutUtils {
 	 * Builds the failure for a test that ran past its strict timeout. It is a
 	 * {@link SecurityException} with the Ares prefix, blaming the student code. The
 	 * English text keeps the words "timed out after" because Artemis looks for
-	 * them. When the policy turns privileged-only reporting on it is thrown
-	 * wrapped, so it keeps its own text rather than the policy's message.
+	 * them. When the nearest {@code @PrivilegedExceptionsOnly} is present it is
+	 * thrown wrapped, so it keeps its own text rather than that annotation's
+	 * message.
 	 *
 	 * @param timeout           the timeout that was exceeded
-	 * @param privilegedTimeout whether the policy turns privileged-only reporting
-	 *                          on
+	 * @param privilegedTimeout whether a {@code @PrivilegedExceptionsOnly} applies
+	 *                          to the test
 	 * @return the failure to throw
 	 */
 	private static SecurityException generateTimeoutFailure(Duration timeout, boolean privilegedTimeout) {
