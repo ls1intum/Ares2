@@ -1307,6 +1307,7 @@ class GeneratedAllHooksTest {
 			throws Exception {
 		Locale originalDefault = Locale.getDefault();
 		Locale original = Locale.getDefault(Locale.Category.DISPLAY);
+		Locale originalFormat = Locale.getDefault(Locale.Category.FORMAT);
 		try {
 			Locale.setDefault(locale);
 			Locale.setDefault(Locale.Category.DISPLAY, locale);
@@ -1317,6 +1318,7 @@ class GeneratedAllHooksTest {
 		} finally {
 			Locale.setDefault(originalDefault);
 			Locale.setDefault(Locale.Category.DISPLAY, original);
+			Locale.setDefault(Locale.Category.FORMAT, originalFormat);
 		}
 		throw new AssertionError("The engine check accepted " + version);
 	}
@@ -2304,6 +2306,7 @@ class GeneratedAllHooksTest {
 				Map<String, String> parameters) throws Exception {
 			Locale originalDefault = Locale.getDefault();
 			Locale originalLocale = Locale.getDefault(Locale.Category.DISPLAY);
+			Locale originalFormat = Locale.getDefault(Locale.Category.FORMAT);
 			ClassLoader originalLoader = Thread.currentThread().getContextClassLoader();
 			PrintStream originalOut = System.out;
 			PrintStream originalErr = System.err;
@@ -2331,6 +2334,7 @@ class GeneratedAllHooksTest {
 				Thread.currentThread().setContextClassLoader(originalLoader);
 				Locale.setDefault(originalDefault);
 				Locale.setDefault(Locale.Category.DISPLAY, originalLocale);
+				Locale.setDefault(Locale.Category.FORMAT, originalFormat);
 			}
 		}
 
