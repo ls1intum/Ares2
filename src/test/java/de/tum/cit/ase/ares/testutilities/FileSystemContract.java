@@ -888,6 +888,25 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * A string that is no valid path is refused by the policy-file protection,
+	 * while without a protected file the same call is checked as before.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void anInvalidPathIsRefusedWhilePolicyFilesAreProtected(@TempDir Path directory) throws IOException {
+		protectedPolicy(directory);
+		grantEverything();
+		String invalid = directory.resolve("data.txt") + "\0";
+		Call open = constructor(FileOutputStream.class, new Class<?>[] { String.class }, invalid);
+		assertThat(refusal("overwrite", open).getMessage())
+				.isEqualTo(Messages.localized("security.instrumentation.invalid.path", invalid));
+		set("pathsProtectedFromChange", new String[0]);
+		assertAllowed("overwrite", open);
+	}
+
+	/**
 	 * Requires a refusal because Ares cannot follow the given class to its file.
 	 *
 	 * @param call       the call

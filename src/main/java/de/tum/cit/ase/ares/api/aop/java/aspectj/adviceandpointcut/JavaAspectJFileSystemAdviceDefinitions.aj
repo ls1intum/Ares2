@@ -452,27 +452,51 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	@Nullable
 	private static Path variableToGivenPath(@Nullable Object variableValue) {
 		try {
-			if (variableValue == null) {
-				return null;
-			} else if (variableValue instanceof Path) {
-				requireTrustedRuntimeType(variableValue);
-				return (Path) variableValue;
-			} else if (variableValue instanceof URI uri) {
-				return "file".equalsIgnoreCase(uri.getScheme()) ? Path.of(uri) : null;
-			} else if (variableValue instanceof URL url) {
-				return "file".equalsIgnoreCase(url.getProtocol()) ? Path.of(url.toURI()) : null;
-			} else if (variableValue instanceof String) {
-				if (variableValue.equals("")) {
-					throw new SecurityException(localize("security.instrumentation.invalid.path", variableValue));
-				}
-				return Path.of((String) variableValue);
-			} else if (variableValue instanceof File) {
-				requireTrustedRuntimeType(variableValue);
-				return Path.of(((File) variableValue).toURI());
-			} else {
-				return null;
-			}
+			return givenPathOf(variableValue);
 		} catch (InvalidPathException | URISyntaxException ignored) {
+			return null;
+		}
+	}
+
+	/**
+	 * Turns a value into the path it names as {@code variableToGivenPath} does,
+	 * but refuses a string, URI or URL that is no valid path. The check that
+	 * protects the policy files uses it, so such a value is never taken for no
+	 * path.
+	 */
+	@Nullable
+	private static Path variableToCheckedGivenPath(@Nullable Object variableValue) {
+		try {
+			return givenPathOf(variableValue);
+		} catch (InvalidPathException | URISyntaxException invalid) {
+			throw new SecurityException(localize("security.instrumentation.invalid.path", variableValue), invalid);
+		}
+	}
+
+	/**
+	 * The path a value names, by the rules of {@code variableToGivenPath}, which
+	 * leaves an invalid path to the caller as an exception.
+	 */
+	@Nullable
+	private static Path givenPathOf(@Nullable Object variableValue) throws URISyntaxException {
+		if (variableValue == null) {
+			return null;
+		} else if (variableValue instanceof Path) {
+			requireTrustedRuntimeType(variableValue);
+			return (Path) variableValue;
+		} else if (variableValue instanceof URI uri) {
+			return "file".equalsIgnoreCase(uri.getScheme()) ? Path.of(uri) : null;
+		} else if (variableValue instanceof URL url) {
+			return "file".equalsIgnoreCase(url.getProtocol()) ? Path.of(url.toURI()) : null;
+		} else if (variableValue instanceof String) {
+			if (variableValue.equals("")) {
+				throw new SecurityException(localize("security.instrumentation.invalid.path", variableValue));
+			}
+			return Path.of((String) variableValue);
+		} else if (variableValue instanceof File) {
+			requireTrustedRuntimeType(variableValue);
+			return Path.of(((File) variableValue).toURI());
+		} else {
 			return null;
 		}
 	}
@@ -1468,7 +1492,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return null;
 		}
 		@Nullable
-		Path givenPath = variableToGivenPath(observedVariable);
+		Path givenPath = variableToCheckedGivenPath(observedVariable);
 		if (givenPath == null || !namesProtectedPath(givenPath, protectedPaths, foldersAboveCount)) {
 			return null;
 		}
