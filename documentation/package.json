@@ -2,7 +2,7 @@
     "name": "ares2-documentation",
     "version": "0.0.0",
     "private": true,
-    "packageManager": "pnpm@12.25.1",
+    "packageManager": "pnpm@12.26.0",
     "scripts": {
         "build": "docusaurus build",
         "clear": "docusaurus clear",
@@ -41,7 +41,7 @@
         "@docusaurus/tsconfig": "3.10.2",
         "@docusaurus/types": "3.10.2",
         "@eslint/js": "10.0.1",
-        "@playwright/test": "1.65.1",
+        "@playwright/test": "1.65.2",
         "@types/react": "19.3.3",
         "@typescript-eslint/eslint-plugin": "8.74.0",
         "@typescript-eslint/parser": "8.74.0",
