@@ -23,10 +23,12 @@ import java.nio.channels.Pipe;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.WritableByteChannel;
 import java.nio.file.CopyOption;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
@@ -1496,6 +1498,34 @@ public abstract class FileSystemContract {
 					.hasMessageContaining("forbidden.txt");
 			assertThat(refusal("read", method(FileChannel.class, "transferTo", types, unknown, 0L, 1L, allowed)))
 					.hasMessageContaining("transfer source");
+		}
+	}
+
+	/**
+	 * A move through a secure directory stream counts as overwriting its target:
+	 * one into the listed folder is allowed, one into a folder outside it is
+	 * refused.
+	 *
+	 * @param directory the test folder
+	 * @param outside   a folder the policy does not list
+	 * @throws IOException if the folder cannot be opened
+	 */
+	@Test
+	void aMoveThroughASecureDirectoryStreamIsCheckedAsOverwrite(@TempDir Path directory, @TempDir Path outside)
+			throws IOException {
+		Path source = existing(directory);
+		grant(directory, ACTIONS);
+		Class<?>[] types = { Path.class, SecureDirectoryStream.class, Path.class };
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory)) {
+			Assumptions.assumeTrue(stream instanceof SecureDirectoryStream,
+					"This file system gives no secure directory stream");
+			assertAllowed("overwrite", method(SecureDirectoryStream.class, "move", types, stream, source, stream,
+					directory.resolve("moved.txt")));
+			assertThat(
+					refusal("overwrite",
+							method(SecureDirectoryStream.class, "move", types, stream, source, stream,
+									outside.resolve("moved.txt"))))
+											.hasMessageContaining(outside.getFileName().toString());
 		}
 	}
 
