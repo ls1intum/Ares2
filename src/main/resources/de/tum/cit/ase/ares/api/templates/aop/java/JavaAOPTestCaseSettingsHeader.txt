@@ -1,5 +1,15 @@
 package %s.ares.api.aop.java;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
 import %1$s.ares.api.localization.Messages;
 
 /** Holds the generated policy settings read by runtime advice. */
@@ -16,6 +26,93 @@ public final class JavaAOPTestCaseSettings {
     /** Returns the same lock used by the packaged advice settings API. */
     public static Object getSettingsLock() {
         return SETTINGS_LOCK;
+    }
+
+    /**
+     * Each file permission path as written, mapped to the real place it named the
+     * first time this run installed it, or to {@link #UNRESOLVABLE}. Never cleared,
+     * so a link made later cannot move a permission, not even for a later test.
+     */
+    private static final Map<String, String> PINNED_PATHS = new ConcurrentHashMap<>();
+
+    /**
+     * Marks a permission path whose real place could not be found when it was
+     * pinned. Such a path is dropped and allows nothing. A path cannot contain the
+     * NUL character, so no real place equals this mark.
+     */
+    private static final String UNRESOLVABLE = "\0unresolvable";
+
+    /**
+     * Pins file permission paths to their real places: each one the first time this
+     * run sees it, then always the same. A path whose real place cannot be found is
+     * dropped, so it allows nothing. {@code *} and an empty entry stay as written,
+     * so the checks still refuse an empty entry.
+     *
+     * @param paths the paths as written, or {@code null}
+     * @return the pinned paths, or {@code null}
+     */
+    public static String[] pinnedPaths(String[] paths) {
+        if (paths == null) {
+            return null;
+        }
+        List<String> pinned = new ArrayList<>(paths.length);
+        for (String path : paths) {
+            String place = path == null || "*".equals(path) || path.isEmpty() ? path
+                : PINNED_PATHS.computeIfAbsent(path, JavaAOPTestCaseSettings::realPlace);
+            if (!UNRESOLVABLE.equals(place)) {
+                pinned.add(place);
+            }
+        }
+        return pinned.toArray(new String[0]);
+    }
+
+    /**
+     * The real place a path names now, walked as the file system walks it: its
+     * nearest existing folder with its links and parent steps followed in order,
+     * then the part still to be made, as written. A path no existing folder of
+     * which can be followed, or with a parent step in the part still to be made, is
+     * {@link #UNRESOLVABLE}.
+     *
+     * @param path the path as written
+     * @return the real place, or {@link #UNRESOLVABLE}
+     */
+    private static String realPlace(String path) {
+        try {
+            Path absolute = Path.of(path).toAbsolutePath();
+            Path ancestor = absolute;
+            while (ancestor != null && !Files.exists(ancestor, LinkOption.NOFOLLOW_LINKS)) {
+                ancestor = ancestor.getParent();
+            }
+            if (ancestor == null) {
+                return UNRESOLVABLE;
+            }
+            Path rest = ancestor.getNameCount() == absolute.getNameCount() ? null
+                    : absolute.subpath(ancestor.getNameCount(), absolute.getNameCount());
+            return hasParentStep(rest) ? UNRESOLVABLE
+                    : rest == null ? ancestor.toRealPath().toString()
+                            : ancestor.toRealPath().resolve(rest.normalize().toString()).toString();
+        } catch (InvalidPathException | IOException | SecurityException unreadable) {
+            return UNRESOLVABLE;
+        }
+    }
+
+    /**
+     * Tells whether a path still to be made steps up with {@code ..}, which the
+     * file system cannot apply to a name that does not exist yet.
+     *
+     * @param rest the part still to be made, or {@code null}
+     * @return whether it has a parent step
+     */
+    private static boolean hasParentStep(Path rest) {
+        if (rest == null) {
+            return false;
+        }
+        for (Path name : rest) {
+            if ("..".equals(name.toString())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

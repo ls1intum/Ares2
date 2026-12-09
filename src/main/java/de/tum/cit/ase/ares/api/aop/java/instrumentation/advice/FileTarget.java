@@ -6,26 +6,27 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 /**
- * Internal value type representing a resolved file system target.
- * <p>
- * Description: Wraps a nullable {@link Path} instance. Used throughout the
- * toolbox as the canonical representation of a file system endpoint, regardless
- * of whether it originated from a {@link Path}, a {@link java.io.File}, a
- * {@link java.net.URI}, a {@link java.net.URL}, or a {@link String}.
- * <p>
- * Design Rationale: Extracted from
- * {@link JavaInstrumentationAdviceFileSystemToolbox} into its own top-level
- * class so that the JVM bootstrap class-loader injection performed by
- * {@link de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent}
- * can load it independently. Inner / nested classes compiled as separate
- * {@code .class} files are not picked up by
- * {@link net.bytebuddy.dynamic.ClassFileLocator.ForClassLoader#read(Class)}
- * when only the enclosing class is specified.
+ * A file the checks look at: a path, and whether only its own entry counts, as
+ * for a delete or the new name of a move, which act on a link itself rather
+ * than on where it points. The agent loads it on its own, so it is a top-level
+ * class.
  *
+ * @param path  the path, or {@code null}
+ * @param entry whether the last name is taken as an entry, its link not
+ *              followed
  * @since 2.0.0
  * @author Markus Paulsen
  */
-public record FileTarget(@Nullable Path path) {
+public record FileTarget(@Nullable Path path, boolean entry) {
+
+	/**
+	 * A target whose links are all followed.
+	 *
+	 * @param path the path, or {@code null}
+	 */
+	public FileTarget(@Nullable Path path) {
+		this(path, false);
+	}
 
 	/**
 	 * Returns a human-readable string representation of this file target.
