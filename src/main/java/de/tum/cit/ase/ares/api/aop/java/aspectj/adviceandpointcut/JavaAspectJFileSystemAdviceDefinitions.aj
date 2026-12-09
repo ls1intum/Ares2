@@ -18,6 +18,7 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -1503,13 +1504,16 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 	/**
 	 * Tells whether an existing path is the protected file under another name, as
-	 * a hard link is, which no resolving of links reveals.
+	 * a hard link is, which no resolving of links reveals. A missing file is no
+	 * other file's name; any other failure to compare counts as the protected file.
 	 */
 	private static boolean isSameExistingFile(@Nonnull Path candidate, @Nonnull Path protectedRealPath) {
 		try {
 			return Files.exists(candidate, LinkOption.NOFOLLOW_LINKS) && Files.isSameFile(candidate, protectedRealPath);
-		} catch (IOException e) {
+		} catch (NoSuchFileException missing) {
 			return false;
+		} catch (IOException uncomparable) {
+			return true;
 		}
 	}
 

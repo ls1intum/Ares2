@@ -41,6 +41,7 @@ import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
@@ -827,6 +828,62 @@ public abstract class FileSystemContract {
 			assertAllowed("overwrite", copyInto(source, other));
 			assertThat(refusal("overwrite", store(OutputStream.class, onPolicy)).getMessage())
 					.contains(protectedFile());
+		}
+	}
+
+	/**
+	 * A protected file that does not exist is no other name of an existing file, so
+	 * writing the existing file stays allowed.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void aMissingProtectedFileLeavesOtherFilesAlone(@TempDir Path directory) throws IOException {
+		Path other = existing(directory);
+		grantEverything();
+		set("pathsProtectedFromChange", new String[] { directory.toRealPath().resolve("missing.yaml").toString() });
+		assertAllowed("overwrite", writeString(other, "rewritten"));
+	}
+
+	/**
+	 * Where Ares cannot tell whether a file is the protected file under another
+	 * name, as the folder holding the protected file may not be searched, the write
+	 * is refused.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void aFileThatCannotBeComparedWithTheProtectedFileIsRefused(@TempDir Path directory) throws IOException {
+		Path locked = Files.createDirectory(directory.resolve("locked"));
+		protectedPolicy(locked);
+		Path other = existing(directory);
+		grantEverything();
+		Set<PosixFilePermission> before = posixPermissions(locked);
+		Files.setPosixFilePermissions(locked, Set.of());
+		try {
+			Assumptions.assumeFalse(Files.exists(locked.resolve("data.txt")),
+					"this user can search a folder without permissions");
+			assertThat(refusal("overwrite", writeString(other, "rewritten")).getMessage()).contains(protectedFile());
+		} finally {
+			Files.setPosixFilePermissions(locked, before);
+		}
+	}
+
+	/**
+	 * Reads a folder's POSIX permissions, or skips the test where the file system
+	 * has none.
+	 *
+	 * @param folder the folder
+	 * @return its permissions
+	 * @throws IOException if they cannot be read
+	 */
+	private static Set<PosixFilePermission> posixPermissions(Path folder) throws IOException {
+		try {
+			return Files.getPosixFilePermissions(folder);
+		} catch (UnsupportedOperationException unsupported) {
+			return Assumptions.abort("this file system has no POSIX permissions: " + unsupported);
 		}
 	}
 
