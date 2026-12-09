@@ -7,6 +7,7 @@ import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Method;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -584,8 +585,8 @@ public final class ConfigurationUtils {
 
 	/**
 	 * Returns the places a level can take its {@code @Policy} from: a method
-	 * itself, a class with its superclasses, leaving out a class whose
-	 * {@code @Policy} only comes from its superclass.
+	 * itself, or a class and its superclasses, each only when it declares a
+	 * {@code @Policy} itself.
 	 *
 	 * @param level the test method or a class.
 	 * @return the places, nearest first.
@@ -595,19 +596,21 @@ public final class ConfigurationUtils {
 			return Stream.of(level);
 		}
 		return Stream.<Class<?>>iterate(type, Objects::nonNull, Class::getSuperclass)
-				.filter(candidate -> !inheritsItsPolicy(candidate)).map(AnnotatedElement.class::cast);
+				.filter(ConfigurationUtils::declaresPolicy).map(AnnotatedElement.class::cast);
 	}
 
 	/**
-	 * Returns whether a class's {@code @Policy} is the one of its superclass.
+	 * Returns whether a class declares a {@code @Policy} itself, directly or
+	 * through one of its own annotations, rather than inheriting one.
 	 *
 	 * @param type the class.
-	 * @return whether its superclass yields the same {@code @Policy}.
+	 * @return whether one of its declared annotations is or carries
+	 *         {@code @Policy}.
 	 */
-	private static boolean inheritsItsPolicy(Class<?> type) {
-		Optional<Policy> own = AnnotationSupport.findAnnotation(type, Policy.class);
-		return own.isPresent() && type.getSuperclass() != null
-				&& own.equals(AnnotationSupport.findAnnotation(type.getSuperclass(), Policy.class));
+	private static boolean declaresPolicy(Class<?> type) {
+		return Arrays.stream(type.getDeclaredAnnotations()).map(Annotation::annotationType)
+				.anyMatch(annotationType -> annotationType == Policy.class
+						|| AnnotationSupport.isAnnotated(annotationType, Policy.class));
 	}
 
 	/**

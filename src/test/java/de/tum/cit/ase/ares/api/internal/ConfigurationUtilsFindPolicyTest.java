@@ -87,6 +87,28 @@ class ConfigurationUtilsFindPolicyTest {
 		}
 	}
 
+	/**
+	 * Names a policy file around two classes that each declare the same blank
+	 * policy.
+	 */
+	@Policy(FILE)
+	static class OuterAroundTwins {
+
+		/** Declares a blank policy. */
+		@Policy(withinPath = CODE)
+		static class TwinBase {
+		}
+
+		/** Declares the same blank policy as its superclass. */
+		@Policy(withinPath = CODE)
+		static class Twin extends TwinBase {
+
+			/** Has no policy of its own. */
+			void own() {
+			}
+		}
+	}
+
 	/** Names a policy file below a class that names none. */
 	@Policy(FILE)
 	static class OuterFile {
@@ -158,6 +180,16 @@ class ConfigurationUtilsFindPolicyTest {
 	void aBlankClassPolicyHidingTheInheritedFileIsRefused() throws Exception {
 		assertRefused(TestContextFixtures.of(InheritingBlank.class, "own"), InheritingBlank.class.getName(),
 				ClassPolicy.class.getName());
+	}
+
+	/**
+	 * A class declaring the same blank policy as its superclass is named itself,
+	 * since its own declaration is the nearer one.
+	 */
+	@Test
+	void aClassDeclaringTheSameBlankPolicyAsItsSuperclassIsNamed() throws Exception {
+		assertRefused(TestContextFixtures.of(OuterAroundTwins.Twin.class, "own"), OuterAroundTwins.Twin.class.getName(),
+				OuterAroundTwins.class.getName());
 	}
 
 	/** Blank policies in between do not stop the search for a hidden file. */
