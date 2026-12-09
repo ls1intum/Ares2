@@ -424,6 +424,8 @@ Errors in Ares itself (`Reason: Ares-Code`) are never shortened and never get a 
 
 Ares spends at most two seconds searching a failure for a blocked action, and at most two more preparing its report. When student code inside the failure takes longer, for example a message that never returns, the student sees only the blocked action Ares found, or else that the failure could not be read. If that code ignores Ares's request to stop, Ares ends the test run with exit code 124. It does the same for a test that ignores its strict timeout. At `MEDIUM` and `LOW`, Ares shows that a failure could not be read when student code changes any method of the failure, such as `getMessage`, `toString` or the reason of a file-system failure. The same holds when a group of AssertJ failures holds a list or a member written by the student. JUnit's and AssertJ's own assertion failures keep their text, JUnit 4's `assertEquals` included.
 
+The block below is an excerpt. Paste it under `regardingTheSupervisedCode`, indented two spaces, beside `theFollowingResourceAccessesArePermitted`, in a policy that declares `thisPolicyFileCompliesToThePolicyVersion: 2`, as the complete structure in 7.2 shows. At the root of the file, Ares refuses it as an unknown key.
+
 ```yaml
 theFollowingTestBehaviorIsConfigured:
   regardingTheFailureFeedbackForTheTestCases:
