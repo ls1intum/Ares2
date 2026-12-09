@@ -1,13 +1,17 @@
 package de.tum.cit.ase.ares.api.internal;
 
+import static de.tum.cit.ase.ares.api.localization.Messages.localized;
+
 import java.lang.annotation.Annotation;
 import java.lang.reflect.AnnotatedElement;
+import java.lang.reflect.Method;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -117,7 +121,7 @@ public final class ConfigurationUtils {
 	 * @return the configuration; empty when no policy is active.
 	 */
 	private static PolicyBehavior policyBehavior(TestContext context) {
-		Optional<Policy> policy = TestContextUtils.findAnnotationIn(context, Policy.class);
+		Optional<Policy> policy = findPolicy(context);
 		ClassLoader loader = loaderOf(context.testClass());
 		if (context instanceof JupiterContext jupiter && policy.isPresent()) {
 			ExtensionContext classContext = classContextOf(jupiter.getExtensionContext());
@@ -495,6 +499,138 @@ public final class ConfigurationUtils {
 			return Optional.empty();
 		}
 		return Optional.of(JupiterSecurityExtension.testAndGetPolicyValue(policy));
+	}
+
+	/**
+	 * Returns the {@code @Policy} that applies to a test, the nearest one. An
+	 * active one naming no file still means the policy-free configuration, unless
+	 * the policy that would apply without it names a file: it is then refused,
+	 * since it would hide that file. Security and test behaviour both use this.
+	 *
+	 * @param context the test context.
+	 * @return the nearest {@code @Policy}; empty when there is none.
+	 * @throws SecurityException if a blank {@code @Policy} hides a policy file.
+	 */
+	public static Optional<Policy> findPolicy(TestContext context) {
+		Optional<Policy> nearest = TestContextUtils.findAnnotationIn(context, Policy.class);
+		if (nearest.filter(ConfigurationUtils::isActiveAndBlank).isPresent()) {
+			refuseIfHidingAPolicyFile(context);
+		}
+		return nearest;
+	}
+
+	/**
+	 * Refuses the nearest {@code @Policy}, active and blank, when it hides a
+	 * farther policy file. Only then are the farther classes looked at, so a test
+	 * whose nearest policy decides alone never loads them.
+	 *
+	 * @param context the test context.
+	 * @throws SecurityException if a farther policy file is hidden.
+	 */
+	private static void refuseIfHidingAPolicyFile(TestContext context) {
+		List<PolicyAt> policies = policiesInnermostFirst(context);
+		hiddenPolicy(policies).ifPresent(hidden -> refuseHiding(policies.get(0), hidden));
+	}
+
+	/**
+	 * Returns the policy that would apply without the nearest one: the next one
+	 * farther out that is not itself active and blank, when it is active.
+	 *
+	 * @param policies the policies, nearest first.
+	 * @return the hidden policy naming a file; empty when nothing is hidden.
+	 */
+	private static Optional<PolicyAt> hiddenPolicy(List<PolicyAt> policies) {
+		return policies.stream().skip(1).filter(farther -> !isActiveAndBlank(farther.policy())).findFirst()
+				.filter(farther -> farther.policy().activated());
+	}
+
+	/**
+	 * Refuses a blank {@code @Policy} that hides a farther policy file, naming both
+	 * places and the file.
+	 *
+	 * @param nearest the blank {@code @Policy} and where it sits.
+	 * @param hidden  the hidden {@code @Policy} and where it sits.
+	 * @throws SecurityException always.
+	 */
+	private static void refuseHiding(PolicyAt nearest, PolicyAt hidden) {
+		throw new SecurityException(localized("security.policy.blank.hides.policy.file", nameOf(nearest.element()), //$NON-NLS-1$
+				hidden.policy().value(), nameOf(hidden.element())));
+	}
+
+	/**
+	 * Returns whether a {@code @Policy} is active and names no file.
+	 *
+	 * @param policy the annotation.
+	 * @return whether it is active and its file is blank.
+	 */
+	private static boolean isActiveAndBlank(Policy policy) {
+		return policy.activated() && policy.value().isBlank();
+	}
+
+	/**
+	 * Lists every {@code @Policy} in the order the nearest-wins search meets them:
+	 * the test method, then each class from the innermost outwards, each before the
+	 * superclasses it inherits from.
+	 *
+	 * @param context the test context.
+	 * @return the policies and where each is declared, nearest first.
+	 */
+	private static List<PolicyAt> policiesInnermostFirst(TestContext context) {
+		return TestContextUtils.getAnnotatedElementsInnermostFirst(context).flatMap(ConfigurationUtils::declaringLevels)
+				.flatMap(level -> AnnotationSupport.findAnnotation(level, Policy.class).stream()
+						.map(policy -> new PolicyAt(level, policy)))
+				.toList();
+	}
+
+	/**
+	 * Returns the places a level can take its {@code @Policy} from: a method
+	 * itself, a class with its superclasses, leaving out a class whose
+	 * {@code @Policy} only comes from its superclass.
+	 *
+	 * @param level the test method or a class.
+	 * @return the places, nearest first.
+	 */
+	private static Stream<AnnotatedElement> declaringLevels(AnnotatedElement level) {
+		if (!(level instanceof Class<?> type)) {
+			return Stream.of(level);
+		}
+		return Stream.<Class<?>>iterate(type, Objects::nonNull, Class::getSuperclass)
+				.filter(candidate -> !inheritsItsPolicy(candidate)).map(AnnotatedElement.class::cast);
+	}
+
+	/**
+	 * Returns whether a class's {@code @Policy} is the one of its superclass.
+	 *
+	 * @param type the class.
+	 * @return whether its superclass yields the same {@code @Policy}.
+	 */
+	private static boolean inheritsItsPolicy(Class<?> type) {
+		Optional<Policy> own = AnnotationSupport.findAnnotation(type, Policy.class);
+		return own.isPresent() && type.getSuperclass() != null
+				&& own.equals(AnnotationSupport.findAnnotation(type.getSuperclass(), Policy.class));
+	}
+
+	/**
+	 * Names where a {@code @Policy} sits: a class by its name, a method as class
+	 * name, {@code #} and method name.
+	 *
+	 * @param element the method or class.
+	 * @return its name.
+	 */
+	private static String nameOf(AnnotatedElement element) {
+		if (element instanceof Method method) {
+			return method.getDeclaringClass().getName() + "#" + method.getName(); //$NON-NLS-1$
+		}
+		return element instanceof Class<?> type ? type.getName() : element.toString();
+	}
+
+	/**
+	 * A {@code @Policy} and the method or class it was found on.
+	 *
+	 * @param element the method or class.
+	 * @param policy  the annotation.
+	 */
+	private record PolicyAt(AnnotatedElement element, Policy policy) {
 	}
 
 	/**

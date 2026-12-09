@@ -405,6 +405,44 @@ class TimeoutUtilsTest {
 		assertThat(refusal).hasMessageContaining("@StrictTimeout").hasMessageContaining("too long"); //$NON-NLS-1$ //$NON-NLS-2$
 	}
 
+	/**
+	 * A test method without a policy of its own keeps its class policy's timeout.
+	 */
+	@Test
+	void aMethodWithoutItsOwnPolicyKeepsTheClassPolicyTimeout() throws Exception {
+		assertThat(TimeoutUtils.findTimeout(contextIn(ClassPolicyMethodAnnotation.class, "classPolicyOnly"))) //$NON-NLS-1$
+				.contains(Duration.ofMillis(20));
+	}
+
+	/**
+	 * An active method policy that names no file is refused before the test body
+	 * runs, rather than hiding the class policy's timeout.
+	 */
+	@Test
+	void aBlankMethodPolicyHidingTheClassPolicyIsRefusedBeforeTheBodyRuns() throws Exception {
+		TestContext context = contextIn(ClassPolicyMethodAnnotation.class, "policyWithoutFile"); //$NON-NLS-1$
+		AtomicBoolean bodyRan = new AtomicBoolean();
+
+		SecurityException refusal = assertThrows(SecurityException.class,
+				() -> TimeoutUtils.performTimeoutExecution(() -> bodyRan.getAndSet(true), context));
+
+		assertThat(refusal).hasMessage(Messages.localized("security.policy.blank.hides.policy.file", //$NON-NLS-1$
+				ClassPolicyMethodAnnotation.class.getName() + "#policyWithoutFile", //$NON-NLS-1$
+				"src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyStrictTimeoutsOnly.yaml", //$NON-NLS-1$
+				ClassPolicyMethodAnnotation.class.getName()));
+		assertThat(bodyRan).isFalse();
+	}
+
+	/**
+	 * An active method policy that names no file and hides nothing runs the body
+	 * policy-free, without a timeout.
+	 */
+	@Test
+	void aBlankPolicyWithoutAFartherOneRunsWithoutATimeout() throws Throwable {
+		assertThat(TimeoutUtils.performTimeoutExecution(() -> "result", contextFor("blankPolicyAlone"))) //$NON-NLS-1$ //$NON-NLS-2$
+				.isEqualTo("result"); //$NON-NLS-1$
+	}
+
 	@Test
 	void policyGraceAppliesWhenAnAnnotationSetsTheTimeout() throws Exception {
 		assertThat(TimeoutUtils.findTerminationGracePeriod(contextFor("annotationAndPolicyWithGrace"))) //$NON-NLS-1$
@@ -638,7 +676,8 @@ class TimeoutUtilsTest {
 	}
 
 	/**
-	 * Has a policy with a 20 ms timeout on the class and an annotation below it.
+	 * Has a policy with a 20 ms timeout on the class and annotations on its
+	 * methods.
 	 */
 	@Policy("src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyStrictTimeoutsOnly.yaml")
 	private static final class ClassPolicyMethodAnnotation {
@@ -653,6 +692,17 @@ class TimeoutUtilsTest {
 		@SuppressWarnings("PMD.UnusedPrivateMethod")
 		@StrictTimeout(value = Long.MAX_VALUE, unit = TimeUnit.DAYS)
 		private static void hugeTest() {
+		}
+
+		/** Runs under the class policy alone. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		private static void classPolicyOnly() {
+		}
+
+		/** Has an active policy that names only the folder of the code, no file. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@Policy(withinPath = "classes/example")
+		private static void policyWithoutFile() {
 		}
 	}
 
@@ -737,6 +787,14 @@ class TimeoutUtilsTest {
 	@SuppressWarnings("PMD.UnusedPrivateMethod")
 	@StrictTimeout(value = Long.MIN_VALUE, unit = TimeUnit.DAYS)
 	private static void hugeNegativeDayTimeout() {
+	}
+
+	/**
+	 * Has an active policy naming only the folder of the code, and nothing farther.
+	 */
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@Policy(withinPath = "classes/example")
+	private static void blankPolicyAlone() {
 	}
 
 	@SuppressWarnings("PMD.UnusedPrivateMethod")

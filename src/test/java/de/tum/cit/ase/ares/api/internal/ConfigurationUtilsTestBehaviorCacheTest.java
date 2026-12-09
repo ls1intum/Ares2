@@ -25,6 +25,7 @@ import org.junit.jupiter.api.extension.ExtensionContext;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.JupiterContext;
+import de.tum.cit.ase.ares.api.localization.Messages;
 
 /**
  * Checks that a policy's test behaviour is read once per file and test class,
@@ -177,6 +178,26 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 	void aDeactivatedPolicyContributesNothing() throws Exception {
 		JupiterContext context = JupiterContext.of(methodContext(classContext(), "deactivatedPolicyTest"));
 		assertThat(ConfigurationUtils.findPolicyStrictTimeout(context)).isEmpty();
+	}
+
+	/**
+	 * An active method policy that names no file is refused for the timeout, the
+	 * output and the I/O manager after reading ahead, not hiding the class policy.
+	 */
+	@Test
+	void aBlankMethodPolicyHidingTheClassPolicyIsRefused() throws Exception {
+		JupiterContext context = JupiterContext.of(methodContext(classContext(), "policyWithoutFileTest"));
+		String blank = Messages.localized("security.policy.blank.hides.policy.file",
+				CacheFixture.class.getName() + "#policyWithoutFileTest", CLASS_POLICY, CacheFixture.class.getName());
+
+		ConfigurationUtils.prepareTestBehavior(context);
+
+		assertThatThrownBy(() -> ConfigurationUtils.findPolicyStrictTimeout(context))
+				.isInstanceOf(SecurityException.class).hasMessage(blank);
+		assertThatThrownBy(() -> ConfigurationUtils.findPolicyCustomIOManager(context))
+				.isInstanceOf(SecurityException.class).hasMessage(blank);
+		assertThatThrownBy(() -> ConfigurationUtils.resolveOutputMirroring(context))
+				.isInstanceOf(SecurityException.class).hasMessage(blank);
 	}
 
 	/**
@@ -344,6 +365,12 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 		/** Uses a deactivated policy. */
 		@Policy(value = CLASS_POLICY, activated = false)
 		void deactivatedPolicyTest() {
+			// Read through the mocked context only.
+		}
+
+		/** Uses an active policy that names only the folder of the code, no file. */
+		@Policy(withinPath = "classes/example")
+		void policyWithoutFileTest() {
 			// Read through the mocked context only.
 		}
 	}
