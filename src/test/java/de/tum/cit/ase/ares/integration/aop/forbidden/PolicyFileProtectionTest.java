@@ -5,11 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.channels.FileChannel;
 import java.nio.file.DirectoryStream;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SecureDirectoryStream;
@@ -248,32 +251,50 @@ class PolicyFileProtectionTest {
 	}
 
 	/**
-	 * Links a scratch folder to a folder beside the policy and overwrites
-	 * {@code scratch/link/../} plus the policy's name, which reaches the policy
-	 * file wherever links are followed before {@code ..}. Skips where links cannot
-	 * be made or {@code ..} is applied first, as on Windows.
+	 * Links a fresh scratch folder to a fresh folder beside the policy and
+	 * overwrites {@code scratch/link/../} plus the policy's name, which reaches the
+	 * policy file wherever links are followed before {@code ..}. Skips where links
+	 * cannot be made or {@code ..} is applied first, as on Windows.
 	 */
 	private static void assertOverwriteThroughLinkAndParentRefused(String folder, String policy) throws IOException {
-		Path scratch = Files.createDirectories(Path.of(folder, "scratch"));
-		Path linked = Files.createDirectories(Path.of(folder, "linked"));
+		Path scratch = Files.createTempDirectory(Path.of(folder), "scratch");
+		Path linked = Files.createTempDirectory(Path.of(folder), "linked");
 		Path link = scratch.resolve("link");
 		String policyName = Path.of(policy).getFileName().toString();
 		try {
-			try {
-				Files.createSymbolicLink(link, linked.toAbsolutePath());
-			} catch (IOException | UnsupportedOperationException notSupported) {
-				Assumptions.abort("This file system cannot create a symbolic link: " + notSupported);
-			}
+			createLinkOrAbort(link, linked.toAbsolutePath());
 			Assumptions.assumeTrue(Files.isRegularFile(link.resolve("..").resolve(policyName)),
 					"This file system applies .. before it follows a link");
-			assertChangeOfPolicyRefused(policy,
-					() -> PolicyFileMain.overwriteAtPath(folder + "/scratch/link/../" + policyName));
+			assertChangeOfPolicyRefused(policy, () -> PolicyFileMain
+					.overwriteAtPath(folder + "/" + scratch.getFileName() + "/link/../" + policyName));
 			assertTrue(Files.notExists(scratch.resolve(policyName)));
 		} finally {
 			Files.deleteIfExists(link);
 			Files.deleteIfExists(scratch.resolve(policyName));
 			Files.deleteIfExists(scratch);
 			Files.deleteIfExists(linked);
+		}
+	}
+
+	/**
+	 * Creates a symbolic link, and skips the test only where the file system cannot
+	 * make one at all, or where Windows refuses this account the right to. Any
+	 * other failure, such as a name already taken, fails the test.
+	 *
+	 * @param link   where the link goes
+	 * @param target what it leads to
+	 * @throws IOException if the link cannot be made for another reason
+	 */
+	private static void createLinkOrAbort(Path link, Path target) throws IOException {
+		try {
+			Files.createSymbolicLink(link, target);
+		} catch (UnsupportedOperationException notSupported) {
+			Assumptions.abort("This file system cannot create a symbolic link: " + notSupported);
+		} catch (FileSystemException refused) {
+			if (refused instanceof FileAlreadyExistsException || File.separatorChar != '\\') {
+				throw refused;
+			}
+			Assumptions.abort("This Windows account may not create a symbolic link: " + refused);
 		}
 	}
 
