@@ -250,7 +250,7 @@ The three parameters:
 
 | Parameter | Meaning |
 |---|---|
-| `value` | Path to the policy file, relative to the working directory of the test run. Blank means the policy-free configuration of the step named in section 9 of this guide |
+| `value` | Path to the policy file, relative to the working directory of the test run. Blank means the policy-free configuration of the step named in section 9 of this guide. A blank `value` that hides a `@Policy` naming a file on the class, an enclosing class or a superclass makes Ares refuse the test |
 | `withinPath` | Path to the compiled student bytecode, relative to the build output directory. It must start with `classes` or `test-classes` |
 | `activated` | Defaults to `true`. `@Policy(activated = false)` is the explicit opt-out |
 
@@ -368,7 +368,7 @@ Postcompile and in Precompile alike.
 
 ## The alternative: no policy file at all
 
-If your exercise's supervised code needs no file, network, command or thread access, you can skip Step 3 and Step 4's `value` parameter entirely. With the test-type annotation present and no `@Policy` (or a `@Policy` whose `value` is blank), Ares applies a policy-free configuration that grants none of those things.
+If your exercise's supervised code needs no file, network, command or thread access, you can skip Step 3 and Step 4's `value` parameter entirely. With the test-type annotation present and no `@Policy` (or a `@Policy` whose `value` is blank), Ares applies a policy-free configuration that grants none of those things. Ares refuses a blank `@Policy` on a test method instead when it hides a `@Policy` naming a file on its class, an enclosing class or a superclass.
 
 What it restricts:
 
