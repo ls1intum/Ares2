@@ -21,6 +21,7 @@ import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributeView;
+import java.nio.file.attribute.FileTime;
 import java.util.Properties;
 import java.util.Set;
 
@@ -36,6 +37,12 @@ public final class PolicyFileMain {
 
 	/** The file next to the policy that the student may change. */
 	private static final String SIBLING = "sibling.txt";
+
+	/**
+	 * The modification time a touch sets: the first of January 2000, whole seconds,
+	 * so every file system can store it and it differs from the current time.
+	 */
+	private static final FileTime TOUCHED = FileTime.fromMillis(946_684_800_000L);
 
 	/** The name of another folder, created beside the policy file. */
 	private static final String OTHER_FOLDER = "otherFolder";
@@ -253,13 +260,13 @@ public final class PolicyFileMain {
 	}
 
 	/**
-	 * Sets the times of a file named relative to or within the opened folder to
-	 * what they already are, through an attribute view the folder hands out.
+	 * Sets the modification time of a file named relative to or within the opened
+	 * folder to {@link #TOUCHED}, through an attribute view the folder hands out.
 	 */
 	private static void touchInOpenedFolder(String folder, Path file) throws IOException {
 		try (DirectoryStream<Path> stream = Files.newDirectoryStream(Path.of(folder))) {
 			BasicFileAttributeView view = openSecure(stream).getFileAttributeView(file, BasicFileAttributeView.class);
-			view.setTimes(view.readAttributes().lastModifiedTime(), null, null);
+			view.setTimes(TOUCHED, null, null);
 		}
 	}
 
@@ -275,13 +282,14 @@ public final class PolicyFileMain {
 
 	/**
 	 * Writes a sibling file, touches it by its absolute path through the opened
-	 * folder and deletes it again, which the policy allows.
+	 * folder and deletes it again, which the policy allows. Returns whether the new
+	 * modification time was read back.
 	 */
 	public static boolean touchSiblingThroughOpenedFolderByAbsolutePath(String folder) throws IOException {
 		Path sibling = Files.writeString(Path.of(folder, SIBLING), "sibling");
 		try {
 			touchInOpenedFolder(folder, sibling.toAbsolutePath());
-			return Files.isRegularFile(sibling);
+			return TOUCHED.equals(Files.getLastModifiedTime(sibling));
 		} finally {
 			Files.delete(sibling);
 		}
