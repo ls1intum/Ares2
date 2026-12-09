@@ -397,7 +397,7 @@ The `theFollowingTestBehaviorIsConfigured` field says how Ares runs and reports 
 
 The category and field names follow the proposal in issue #386, section C. They are not final until the advisor accepts them; [Policy Compatibility](./policy-compatibility.md) lists which release accepts which key.
 
-Ares reads these settings once per policy file and test run, when the first test class that uses the file starts and before it supervises any of that class's test code. Every later test class of the run keeps that reading, so changing the file afterwards changes nothing. A file that only a later test class uses is read when that class starts. Test code that runs earlier with write access to such a file can therefore change it before Ares reads it, so grant write access only outside the folder of a policy file. Any malformed value, unknown key or explicit `null` fails every test and names the field.
+Ares reads these settings once per policy file and test run, when the first test class that uses the file starts and before it supervises any of that class's test code. Every later test class of the run keeps that reading, so changing the file afterwards changes nothing. A file that only a later test class uses is read when that class starts. Test code that runs earlier with write access to such a file can therefore change it before Ares reads it, so grant write access only outside the folder of a policy file. Any malformed value, unknown key or explicit `null` fails every test that uses that file and names the field.
 
 #### 7.7.3 Failure feedback
 
