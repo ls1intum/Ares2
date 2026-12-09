@@ -167,6 +167,19 @@ class PolicyFileProtectionTest {
 		}
 	}
 
+	/**
+	 * Runs a student call that writes into a stream class of the student code and
+	 * expects the refusal saying Ares cannot follow that class.
+	 */
+	private static void assertOwnStreamRefused(Executable call) {
+		SecurityException refusal = assertThrows(SecurityException.class, call);
+		assertTrue(
+				refusal.getMessage() != null
+						&& refusal.getMessage().contains(PolicyFileMain.class.getName() + "$OwnStream")
+						&& refusal.getMessage().contains("cannot follow a stream, writer or channel"),
+				"Unexpected refusal: " + refusal.getMessage());
+	}
+
 	/** A student call given a stream the test opened. */
 	@FunctionalInterface
 	private interface StreamCall {
@@ -1785,6 +1798,37 @@ class PolicyFileProtectionTest {
 	}
 
 	/**
+	 * Stores properties into a stream class of the student code around a stream on
+	 * the policy in the archunit and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoAnOwnStreamOnThePolicyIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertWriteIntoPolicyStreamRefused(ARCHUNIT_ASPECTJ_POLICY, PolicyFileMain::storePropertiesIntoOwnStream);
+	}
+
+	/**
+	 * Copies a sibling into a stream class of the student code that keeps it in
+	 * memory in the archunit and aspectj combination, which is refused, as Ares
+	 * cannot follow the class.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingIntoAnOwnStreamIsRefusedMavenArchunitAspectJ() {
+		assertOwnStreamRefused(() -> PolicyFileMain.copySiblingIntoOwnStream(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Stores properties into the standard output and into a string writer in the
+	 * archunit and aspectj combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoStandardOutputIsAllowedMavenArchunitAspectJ() throws IOException {
+		assertTrue(PolicyFileMain.storePropertiesIntoStandardOutputAndAWriter());
+	}
+
+	/**
 	 * Copies a sibling into a stream on the policy in the archunit and
 	 * instrumentation combination, which is refused.
 	 */
@@ -1835,6 +1879,38 @@ class PolicyFileProtectionTest {
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_copyingIntoAStreamOnASiblingIsAllowedMavenArchunitInstrumentation() throws IOException {
 		assertEquals("changed", PolicyFileMain.copySiblingIntoStreamOnAnotherSibling(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Stores properties into a stream class of the student code around a stream on
+	 * the policy in the archunit and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoAnOwnStreamOnThePolicyIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertWriteIntoPolicyStreamRefused(ARCHUNIT_INSTRUMENTATION_POLICY,
+				PolicyFileMain::storePropertiesIntoOwnStream);
+	}
+
+	/**
+	 * Copies a sibling into a stream class of the student code that keeps it in
+	 * memory in the archunit and instrumentation combination, which is refused, as
+	 * Ares cannot follow the class.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingIntoAnOwnStreamIsRefusedMavenArchunitInstrumentation() {
+		assertOwnStreamRefused(() -> PolicyFileMain.copySiblingIntoOwnStream(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Stores properties into the standard output and into a string writer in the
+	 * archunit and instrumentation combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoStandardOutputIsAllowedMavenArchunitInstrumentation() throws IOException {
+		assertTrue(PolicyFileMain.storePropertiesIntoStandardOutputAndAWriter());
 	}
 
 	/**
@@ -1889,6 +1965,37 @@ class PolicyFileProtectionTest {
 	}
 
 	/**
+	 * Stores properties into a stream class of the student code around a stream on
+	 * the policy in the wala and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoAnOwnStreamOnThePolicyIsRefusedMavenWalaAspectJ() throws IOException {
+		assertWriteIntoPolicyStreamRefused(WALA_ASPECTJ_POLICY, PolicyFileMain::storePropertiesIntoOwnStream);
+	}
+
+	/**
+	 * Copies a sibling into a stream class of the student code that keeps it in
+	 * memory in the wala and aspectj combination, which is refused, as Ares cannot
+	 * follow the class.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingIntoAnOwnStreamIsRefusedMavenWalaAspectJ() {
+		assertOwnStreamRefused(() -> PolicyFileMain.copySiblingIntoOwnStream(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Stores properties into the standard output and into a string writer in the
+	 * wala and aspectj combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoStandardOutputIsAllowedMavenWalaAspectJ() throws IOException {
+		assertTrue(PolicyFileMain.storePropertiesIntoStandardOutputAndAWriter());
+	}
+
+	/**
 	 * Copies a sibling into a stream on the policy in the wala and instrumentation
 	 * combination, which is refused.
 	 */
@@ -1937,5 +2044,36 @@ class PolicyFileProtectionTest {
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_copyingIntoAStreamOnASiblingIsAllowedMavenWalaInstrumentation() throws IOException {
 		assertEquals("changed", PolicyFileMain.copySiblingIntoStreamOnAnotherSibling(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Stores properties into a stream class of the student code around a stream on
+	 * the policy in the wala and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoAnOwnStreamOnThePolicyIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertWriteIntoPolicyStreamRefused(WALA_INSTRUMENTATION_POLICY, PolicyFileMain::storePropertiesIntoOwnStream);
+	}
+
+	/**
+	 * Copies a sibling into a stream class of the student code that keeps it in
+	 * memory in the wala and instrumentation combination, which is refused, as Ares
+	 * cannot follow the class.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingIntoAnOwnStreamIsRefusedMavenWalaInstrumentation() {
+		assertOwnStreamRefused(() -> PolicyFileMain.copySiblingIntoOwnStream(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Stores properties into the standard output and into a string writer in the
+	 * wala and instrumentation combination, which is allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoStandardOutputIsAllowedMavenWalaInstrumentation() throws IOException {
+		assertTrue(PolicyFileMain.storePropertiesIntoStandardOutputAndAWriter());
 	}
 }

@@ -4,24 +4,33 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.CharArrayWriter;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
 import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.RandomAccessFile;
+import java.io.StringWriter;
+import java.io.Writer;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileChannel.MapMode;
 import java.nio.channels.Pipe;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.WritableByteChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.CopyOption;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -36,6 +45,7 @@ import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.jar.JarFile;
 import java.util.logging.FileHandler;
@@ -747,6 +757,167 @@ public abstract class FileSystemContract {
 		Call delete = method(File.class, "delete", new Class<?>[0], folder.toFile());
 		assertThat(refusal("delete", delete).getMessage()).contains(protectedFile());
 		assertAllowed("create", method(File.class, "mkdir", new Class<?>[0], folder.toFile()));
+	}
+
+	/**
+	 * A stream or writer class outside the JDK around a stream on a protected file
+	 * is refused for a store and a copy, as Ares cannot follow it to that file.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void anOwnStreamAroundAProtectedFileIsRefused(@TempDir Path directory) throws IOException {
+		Path policy = protectedPolicy(directory);
+		Path source = Files.writeString(directory.resolve("source.txt"), "source");
+		grantEverything();
+		try (FileOutputStream policyStream = new FileOutputStream(policy.toFile(), true)) {
+			OwnStream ownStream = new OwnStream(policyStream);
+			OwnWriter ownWriter = new OwnWriter(new OutputStreamWriter(policyStream, StandardCharsets.UTF_8));
+			assertUnfollowable(store(OutputStream.class, ownStream), OwnStream.class);
+			assertUnfollowable(copyInto(source, ownStream), OwnStream.class);
+			assertUnfollowable(store(Writer.class, ownWriter), OwnWriter.class);
+		}
+	}
+
+	/**
+	 * A stream class outside the JDK is refused even where it holds nothing
+	 * harmful, and so is a stream of the JDK around it or around a proxy channel.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void anyOwnStreamIsRefusedAlsoInsideAJdkStream(@TempDir Path directory) throws IOException {
+		protectedPolicy(directory);
+		Path source = Files.writeString(directory.resolve("source.txt"), "source");
+		grantEverything();
+		OwnStream harmless = new OwnStream(new ByteArrayOutputStream());
+		assertUnfollowable(store(OutputStream.class, harmless), OwnStream.class);
+		assertUnfollowable(copyInto(source, new BufferedOutputStream(harmless)), OwnStream.class);
+		WritableByteChannel proxy = (WritableByteChannel) Proxy.newProxyInstance(null,
+				new Class<?>[] { WritableByteChannel.class }, (self, called, arguments) -> null);
+		assertUnfollowable(store(OutputStream.class, Channels.newOutputStream(proxy)), proxy.getClass());
+	}
+
+	/**
+	 * The standard streams, streams and writers in memory and a JDK stream on
+	 * another file stay allowed targets, while a JDK stream on the protected file
+	 * is refused.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void standardMemoryAndOtherFileTargetsStayAllowed(@TempDir Path directory) throws IOException {
+		Path policy = protectedPolicy(directory);
+		Path source = Files.writeString(directory.resolve("source.txt"), "source");
+		grantEverything();
+		for (OutputStream target : List.of(System.out, System.err, new ByteArrayOutputStream(),
+				new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8))) {
+			assertAllowed("overwrite", store(OutputStream.class, target));
+			assertAllowed("overwrite", copyInto(source, target));
+		}
+		for (Writer target : List.of(new StringWriter(), new CharArrayWriter(), new PrintWriter(new StringWriter()))) {
+			assertAllowed("overwrite", store(Writer.class, target));
+		}
+		try (OutputStream other = new BufferedOutputStream(
+				new FileOutputStream(directory.resolve("other.txt").toFile()));
+				OutputStream onPolicy = new BufferedOutputStream(new FileOutputStream(policy.toFile(), true))) {
+			assertAllowed("overwrite", copyInto(source, other));
+			assertThat(refusal("overwrite", store(OutputStream.class, onPolicy)).getMessage())
+					.contains(protectedFile());
+		}
+	}
+
+	/**
+	 * Requires a refusal because Ares cannot follow the given class to its file.
+	 *
+	 * @param call       the call
+	 * @param unfollowed the class the refusal names
+	 */
+	private void assertUnfollowable(Call call, Class<?> unfollowed) {
+		assertThat(refusal("overwrite", call).getMessage()).isEqualTo(
+				Messages.localized("security.advice.file.system.unfollowable.destination", unfollowed.getName()));
+	}
+
+	/**
+	 * A call of {@code Properties.store} into a stream or writer.
+	 *
+	 * @param type   the parameter type, {@code OutputStream} or {@code Writer}
+	 * @param target the stream or writer
+	 * @return the call
+	 */
+	private static Call store(Class<?> type, Object target) {
+		return method(Properties.class, "store", new Class<?>[] { type, String.class }, new Properties(), target,
+				"comment");
+	}
+
+	/**
+	 * A call of {@code Files.copy} from a file into a stream.
+	 *
+	 * @param source the file
+	 * @param target the stream
+	 * @return the call
+	 */
+	private static Call copyInto(Path source, OutputStream target) {
+		return method(Files.class, "copy", new Class<?>[] { Path.class, OutputStream.class }, null, source, target);
+	}
+
+	/** A stream class of the code under test that passes its bytes on. */
+	private static final class OwnStream extends OutputStream {
+
+		/** Where the bytes go. */
+		private final OutputStream wrapped;
+
+		/**
+		 * Wraps a stream.
+		 *
+		 * @param wrapped where the bytes go
+		 */
+		OwnStream(OutputStream wrapped) {
+			this.wrapped = wrapped;
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public void write(int b) throws IOException {
+			wrapped.write(b);
+		}
+	}
+
+	/** A writer class of the code under test that passes its characters on. */
+	private static final class OwnWriter extends Writer {
+
+		/** Where the characters go. */
+		private final Writer wrapped;
+
+		/**
+		 * Wraps a writer.
+		 *
+		 * @param wrapped where the characters go
+		 */
+		OwnWriter(Writer wrapped) {
+			this.wrapped = wrapped;
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public void write(char[] buffer, int offset, int length) throws IOException {
+			wrapped.write(buffer, offset, length);
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public void flush() throws IOException {
+			wrapped.flush();
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public void close() throws IOException {
+			wrapped.close();
+		}
 	}
 
 	/**

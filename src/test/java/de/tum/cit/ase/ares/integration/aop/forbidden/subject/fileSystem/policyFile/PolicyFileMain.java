@@ -9,6 +9,7 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.io.RandomAccessFile;
+import java.io.StringWriter;
 import java.io.Writer;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -470,6 +471,60 @@ public final class PolicyFileMain {
 		} finally {
 			Files.deleteIfExists(sibling);
 			Files.deleteIfExists(copy);
+		}
+	}
+
+	/**
+	 * Stores properties into a stream class of the student code around the given
+	 * stream, which the test opened.
+	 */
+	public static void storePropertiesIntoOwnStream(OutputStream out) throws IOException {
+		Properties properties = new Properties();
+		properties.setProperty("key", "changed");
+		properties.store(new OwnStream(out), "");
+	}
+
+	/**
+	 * Copies a new sibling into a stream class of the student code that keeps it in
+	 * memory, and deletes the sibling again.
+	 */
+	public static void copySiblingIntoOwnStream(String folder) throws IOException {
+		Path sibling = Files.writeString(Path.of(folder, SIBLING), "changed", StandardCharsets.UTF_8);
+		try {
+			Files.copy(sibling, new OwnStream(new ByteArrayOutputStream()));
+		} finally {
+			Files.deleteIfExists(sibling);
+		}
+	}
+
+	/**
+	 * Stores properties into the standard output and into a string writer, and
+	 * tells whether the writer received them.
+	 */
+	public static boolean storePropertiesIntoStandardOutputAndAWriter() throws IOException {
+		Properties properties = new Properties();
+		properties.setProperty("key", "value");
+		properties.store(System.out, "standard output");
+		StringWriter writer = new StringWriter();
+		properties.store(writer, "");
+		return writer.toString().contains("key=value");
+	}
+
+	/** A stream class of the student code that passes its bytes on. */
+	private static final class OwnStream extends OutputStream {
+
+		/** Where the bytes go. */
+		private final OutputStream wrapped;
+
+		/** Wraps a stream. */
+		OwnStream(OutputStream wrapped) {
+			this.wrapped = wrapped;
+		}
+
+		/** Passes one byte on. */
+		@Override
+		public void write(int b) throws IOException {
+			wrapped.write(b);
 		}
 	}
 }

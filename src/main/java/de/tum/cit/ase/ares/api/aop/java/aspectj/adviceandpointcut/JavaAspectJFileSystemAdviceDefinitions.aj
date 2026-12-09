@@ -828,10 +828,19 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	/**
 	 * Notes the file a JDK file channel or a file stream writes to, and queues
 	 * what any other stream, writer or channel wraps. A file channel of the JDK
-	 * wraps nothing further.
+	 * wraps nothing further. The current standard output and error streams are not
+	 * followed, as the test run often puts its own classes behind them. A class
+	 * outside the JDK is refused, as Ares cannot follow it.
 	 */
 	private static void collectDestination(@Nonnull Object current, @Nonnull List<Path> files,
 			@Nonnull Deque<Object> pending) {
+		if (current == System.out || current == System.err) {
+			return;
+		}
+		if (!isFollowableJdkClass(current.getClass())) {
+			throw new SecurityException(
+					localize("security.advice.file.system.unfollowable.destination", current.getClass().getName()));
+		}
 		if (current instanceof FileChannel && current.getClass().getClassLoader() == null) {
 			addPathField(current.getClass(), current, files);
 			return;
@@ -840,6 +849,15 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			addPathField(FileOutputStream.class, current, files);
 		}
 		queueWrappedDestinations(current, pending);
+	}
+
+	/**
+	 * Whether Ares can follow an object of this class to where it writes: a class
+	 * of the JDK's boot class loader that is no proxy. A proxy hands every call to
+	 * code Ares does not read.
+	 */
+	private static boolean isFollowableJdkClass(@Nonnull Class<?> type) {
+		return type.getClassLoader() == null && !java.lang.reflect.Proxy.isProxyClass(type);
 	}
 
 	/**
