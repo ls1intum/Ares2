@@ -196,8 +196,9 @@ class PolicyFileProtectionTest {
 	/**
 	 * Runs a student call on a secure directory stream opened on the policy folder
 	 * that names the policy relative to it, expects the refusal of a relative path,
-	 * and checks the policy file is still there, unchanged. Skips where the file
-	 * system gives no secure directory stream.
+	 * and checks the policy file is still there, unchanged. Puts the policy file
+	 * back afterwards, so a call that went through cannot break later tests. Skips
+	 * where the file system gives no secure directory stream.
 	 */
 	private static void assertRelativeChangeInOpenedFolderRefused(String folder, String policy, Executable call)
 			throws IOException {
@@ -206,10 +207,16 @@ class PolicyFileProtectionTest {
 					"This file system gives no secure directory stream");
 		}
 		byte[] before = Files.readAllBytes(Path.of(policy));
-		SecurityException refusal = assertThrows(SecurityException.class, call);
-		assertTrue(refusal.getMessage() != null && refusal.getMessage().contains("relative to a folder opened earlier"),
-				"Unexpected refusal: " + refusal.getMessage());
-		assertArrayEquals(before, Files.readAllBytes(Path.of(policy)));
+		try {
+			SecurityException refusal = assertThrows(SecurityException.class, call);
+			assertTrue(
+					refusal.getMessage() != null
+							&& refusal.getMessage().contains("relative to a folder opened earlier"),
+					"Unexpected refusal: " + refusal.getMessage());
+			assertArrayEquals(before, Files.readAllBytes(Path.of(policy)));
+		} finally {
+			restorePolicy(Path.of(policy), before);
+		}
 	}
 
 	/**
