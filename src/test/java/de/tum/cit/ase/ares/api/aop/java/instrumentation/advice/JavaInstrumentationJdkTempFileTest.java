@@ -60,6 +60,7 @@ class JavaInstrumentationJdkTempFileTest {
 		AOPMode.ASPECTJ.reset();
 		AdviceSettings.set(AOPMode.INSTRUMENTATION, "aopMode", AOPMode.INSTRUMENTATION.name());
 		AdviceSettings.set(AOPMode.INSTRUMENTATION, "restrictedPackage", "example.student");
+		AdviceSettings.set(AOPMode.INSTRUMENTATION, "pathsProtectedFromWriting", new String[0]);
 		AdviceSettings.set(AOPMode.INSTRUMENTATION, "allowedListedClasses", new String[0]);
 		AdviceSettings.set(AOPMode.INSTRUMENTATION, "pathsAllowedToBeOverwritten", new String[0]);
 	}

@@ -6,11 +6,13 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InaccessibleObjectException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.Collection;
 import java.util.IllegalFormatException;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -40,6 +42,14 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.ThreadPermission;
 public class JavaAOPTestCase extends AOPTestCase {
 
 	// <editor-fold desc="Attributes">
+
+	/**
+	 * Real locations of the policy files of this test run, collected once per JVM
+	 * and installed with every policy as {@code pathsProtectedFromWriting}. Never
+	 * shrinks, so a later test cannot lift the protection.
+	 */
+	@Nonnull
+	private static final Set<String> PROTECTED_POLICY_FILES = new ConcurrentSkipListSet<>();
 
 	/**
 	 * The supplier for the resource accesses permitted as defined in the security
@@ -74,6 +84,29 @@ public class JavaAOPTestCase extends AOPTestCase {
 				new JavaThreadSystemExtractor(resourceAccessSupplier));
 		this.resourceAccessSupplier = resourceAccessSupplier;
 		this.allowedClasses = allowedClasses;
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="Protected policy files">
+
+	/**
+	 * Adds policy files that no grant may let the tested code write, for every test
+	 * of this run from now on.
+	 *
+	 * @param realLocations the files' real locations, never {@code null}
+	 */
+	public static void protectPolicyFiles(@Nonnull Collection<String> realLocations) {
+		PROTECTED_POLICY_FILES.addAll(Objects.requireNonNull(realLocations, "realLocations must not be null"));
+	}
+
+	/**
+	 * Returns the policy files no grant may let the tested code write.
+	 *
+	 * @return their real locations, sorted; empty when none is protected
+	 */
+	@Nonnull
+	public static String[] protectedPolicyFiles() {
+		return PROTECTED_POLICY_FILES.toArray(String[]::new);
 	}
 	// </editor-fold>
 
@@ -347,7 +380,9 @@ public class JavaAOPTestCase extends AOPTestCase {
 		Stream.of(
 				Stream.of(new JavaAOPAdviceSettingTriple("String[]", " allowedListedPackages", allowedListedPackages),
 						new JavaAOPAdviceSettingTriple("String[]", " allowedListedClasses", allowedListedClasses)),
-				fileSettings(filePermissions), networkSettings(networkPermissions), commandSettings(commandPermissions),
+				fileSettings(filePermissions),
+				Stream.of(new JavaAOPAdviceSettingTriple("String[]", " pathsProtectedFromWriting", List.of())),
+				networkSettings(networkPermissions), commandSettings(commandPermissions),
 				threadSettings(threadPermissions),
 				Stream.of(new JavaAOPAdviceSettingTriple("String", " aopMode", aopMode),
 						new JavaAOPAdviceSettingTriple("String", " restrictedPackage", restrictedPackage)))

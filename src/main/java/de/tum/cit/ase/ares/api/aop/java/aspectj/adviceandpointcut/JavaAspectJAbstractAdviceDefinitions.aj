@@ -12,6 +12,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.StringJoiner;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -30,6 +31,22 @@ public abstract aspect JavaAspectJAbstractAdviceDefinitions {
 	@Nonnull
 	protected static final List<String> IGNORE_CALLSTACK = List.of("java.lang.ClassLoader", "de.tum.cit.ase.ares.api.",
 			"com.intellij.rt.debugger.", "jdk.internal.loader.", "jdk.internal.reflect.");
+
+	/**
+	 * The JDK collection classes whose iteration runs only JDK code. A wrapper or
+	 * view such as {@code Collections.unmodifiableSet} is left out, since its
+	 * iterator calls the collection it wraps, which may be the tested code's own.
+	 * Classes are compared by identity, which a subclass cannot fake.
+	 */
+	private static final Set<Class<?>> SELF_CONTAINED_COLLECTIONS = Set.copyOf(List.of(java.util.ArrayList.class,
+			java.util.LinkedList.class, java.util.Vector.class, java.util.ArrayDeque.class, java.util.HashSet.class,
+			java.util.LinkedHashSet.class, java.util.TreeSet.class, java.util.concurrent.CopyOnWriteArrayList.class,
+			java.util.concurrent.CopyOnWriteArraySet.class, Arrays.asList().getClass(), List.of().getClass(),
+			List.of(Boolean.TRUE).getClass(), Set.of().getClass(), Set.of(Boolean.TRUE).getClass(),
+			java.util.Collections.emptyList().getClass(), java.util.Collections.emptySet().getClass(),
+			java.util.Collections.singletonList(Boolean.TRUE).getClass(),
+			java.util.Collections.singleton(Boolean.TRUE).getClass(),
+			java.util.EnumSet.noneOf(java.nio.file.StandardOpenOption.class).getClass()));
 
 	/**
 	 * Cached StackWalker shared by the call-stack inspectors below. The default
@@ -723,6 +740,37 @@ public abstract aspect JavaAspectJAbstractAdviceDefinitions {
 	 */
 	protected static void exitAdvice() {
 		ADVICE_IN_PROGRESS.set(Boolean.FALSE);
+	}
+
+
+	/**
+	 * Tells whether iterating {@code value} runs only JDK code: its class is one of
+	 * the self-contained JDK collections. Anything else, the tested code's own
+	 * collection or a JDK view wrapping one, could run that code inside the check,
+	 * where nested checks are skipped.
+	 *
+	 * @param value the collection the check is about to iterate
+	 * @return {@code true} if iterating it cannot run the tested code
+	 */
+	protected static boolean isSelfContainedJdkCollection(@Nonnull Object value) {
+		return SELF_CONTAINED_COLLECTIONS.contains(value.getClass());
+	}
+
+	/**
+	 * Refuses a collection the check cannot iterate without running the tested
+	 * code, see {@link #isSelfContainedJdkCollection}. The refusal names the type,
+	 * the same way {@link #requireTrustedRuntimeType} does.
+	 *
+	 * @param value the collection the check is about to iterate
+	 * @throws SecurityException if iterating it could run the tested code
+	 */
+	protected static void requireSelfContainedJdkCollection(@Nonnull Object value) {
+		if (!isSelfContainedJdkCollection(value)) {
+			throw new SecurityException(
+					"Ares Security Error (Reason: Student-Code; Stage: Execution): The supervised code passed a"
+							+ " collection of the type " + describeTypeName(value.getClass().getName())
+							+ ", which Ares cannot inspect without running its code, so Ares blocked the call.");
+		}
 	}
 
 	/**

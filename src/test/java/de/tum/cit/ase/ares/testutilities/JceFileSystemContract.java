@@ -144,11 +144,11 @@ public abstract class JceFileSystemContract {
 	private void configure(Path allowed) {
 		AOPMode.ASPECTJ.reset();
 		for (String name : new String[] { "aopMode", "restrictedPackage", "allowedListedClasses",
-				"pathsAllowedToBeRead" }) {
+				"pathsAllowedToBeRead", "pathsProtectedFromWriting" }) {
 			Object value = switch (name) {
 			case "aopMode" -> jceMode().name();
 			case "restrictedPackage" -> "example.student";
-			case "allowedListedClasses" -> new String[0];
+			case "allowedListedClasses", "pathsProtectedFromWriting" -> new String[0];
 			default -> allowed == null ? new String[0] : new String[] { allowed.toString() };
 			};
 			JavaAOPTestCase.setJavaAdviceSettingValue(name, value, "ARCHUNIT", jceMode().name());

@@ -13,8 +13,10 @@ import java.nio.channels.NetworkChannel;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
@@ -55,6 +57,12 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	// <editor-fold desc="Constants">
 
+	/**
+	 * The methods that take a set of open options, the only methods whose
+	 * collection arguments are read as options.
+	 */
+	private static final Set<String> OPTION_SET_METHODS = Set.of("newByteChannel", "newFileChannel",
+			"newAsynchronousFileChannel", "open");
 	/**
 	 * Map of methods with attribute index exceptions for file system ignore logic.
 	 * <p>
@@ -130,6 +138,12 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 */
 	@Nonnull
 	private static final String FILE_SYSTEM_VIEW = "javax.swing.filechooser.FileSystemView";
+
+	/**
+	 * The most dangling links Ares follows for one path before it refuses it, as
+	 * the operating system gives up on a loop of links.
+	 */
+	private static final int MAXIMUM_DANGLING_LINK_HOPS = 40;
 
 	/**
 	 * Returns which arguments of a call are checked as paths. The exact rule wins;
@@ -551,9 +565,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 			return false;
 		} else if (observedVariable instanceof List<?>) {
-			// List is an interface; a student impl could run code in iterator(). Only
-			// iterate trusted JDK collections (JDK-origin classes only).
-			requireTrustedRuntimeType(observedVariable);
+			requireSelfContainedJdkCollection(observedVariable);
 			for (Object element : (List<?>) observedVariable) {
 				boolean violation = analyseViolation(element, allowedPaths, allowNonExistingPathsToBeConsidered);
 				if (violation) {
@@ -596,9 +608,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 			return null;
 		} else if (observedVariable instanceof List<?>) {
-			// List is an interface; a student impl could run code in iterator(). Only
-			// iterate trusted JDK collections (JDK-origin classes only).
-			requireTrustedRuntimeType(observedVariable);
+			requireSelfContainedJdkCollection(observedVariable);
 			for (Object element : (List<?>) observedVariable) {
 				String violationPath = extractViolationPath(element, allowedPaths, allowNonExistingPathsToBeConsidered);
 				if (violationPath != null) {
@@ -1080,15 +1090,15 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * naming no action use the pointcut's action; a create pointcut then checks
 	 * nothing.
 	 *
-	 * @param defaultAction     the pointcut's action
-	 * @param declaringTypeName called class
-	 * @param parameters        call arguments
 	 * @return action and allow-missing-path pairs
 	 * @since 2.0.0
 	 */
 	private static List<Map.Entry<String, Boolean>> deriveActionChecks(@Nonnull String defaultAction,
-			@Nonnull String declaringTypeName, @Nullable Object[] parameters) {
-		Set<StandardOpenOption> options = extractStandardOpenOptions(parameters);
+			@Nonnull String declaringTypeName, @Nonnull String methodName, @Nullable Object[] parameters) {
+		Set<StandardOpenOption> options = extractStandardOpenOptions(methodName, parameters);
+		if (options == null) {
+			return everyChannelAction();
+		}
 		Map<String, Boolean> actions = new LinkedHashMap<>();
 
 		// Check for FileChannel.MapMode first - this handles FileChannel.map() calls
@@ -1284,27 +1294,40 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Extracts all {@link StandardOpenOption}s from the provided method arguments.
-	 * <p>
-	 * Description: Traverses arrays, collections, and nested option containers to
-	 * normalise the input into an {@link EnumSet} of distinct
-	 * {@link StandardOpenOption} values.
-	 * </p>
+	 * Extracts the {@link StandardOpenOption}s of a call. Collections are read only
+	 * for a method taking an option set, and only when iterating them runs JDK code
+	 * alone; see {@link #collectStandardOpenOptions}.
 	 *
+	 * @param methodName the called method
 	 * @param parameters intercepted method arguments
-	 * @return set of discovered {@link StandardOpenOption}s (empty if none found)
-	 * @since 2.0.0
+	 * @return the options found, or {@code null} if an option set could not be read
 	 */
-	private static Set<StandardOpenOption> extractStandardOpenOptions(@Nullable Object[] parameters) {
+	@Nullable
+	private static Set<StandardOpenOption> extractStandardOpenOptions(@Nonnull String methodName,
+			@Nullable Object[] parameters) {
 		EnumSet<StandardOpenOption> collectedOptions = EnumSet.noneOf(StandardOpenOption.class);
 		if (parameters == null) {
 			return collectedOptions;
 		}
+		boolean readCollections = OPTION_SET_METHODS.contains(methodName);
 		for (@Nullable
 		Object parameter : parameters) {
-			collectStandardOpenOptions(parameter, collectedOptions);
+			if (!collectStandardOpenOptions(parameter, collectedOptions, readCollections)) {
+				return null;
+			}
 		}
 		return collectedOptions;
+	}
+
+	/**
+	 * What a call is checked for when its option set cannot be read: every action
+	 * an opened channel could take, so the call needs every grant.
+	 *
+	 * @return the read, overwrite, create and delete checks
+	 */
+	private static List<Map.Entry<String, Boolean>> everyChannelAction() {
+		return List.of(Map.entry("read", false), Map.entry("overwrite", true), Map.entry("create", true),
+				Map.entry("delete", false));
 	}
 
 	/**
@@ -1333,21 +1356,17 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Collects {@link StandardOpenOption}s from a single candidate object.
-	 * <p>
-	 * Description: Supports direct {@link StandardOpenOption} instances, the wider
-	 * {@link OpenOption} abstraction, arrays, and {@link Collection} containers,
-	 * recursing into nested structures where required.
-	 * </p>
+	 * Collects the {@link StandardOpenOption}s of one argument: an option, an
+	 * option array, or, for a method taking an option set, a self-contained JDK
+	 * collection. Another collection is never iterated, so the tested code's own
+	 * collection cannot run inside the check.
 	 *
-	 * @param candidate potential holder of {@link StandardOpenOption}s
-	 * @param target    accumulation set for discovered options
-	 * @since 2.0.0
+	 * @return {@code false} if a collection could not be read without running it
 	 */
-	private static void collectStandardOpenOptions(@Nullable Object candidate,
-			@Nonnull EnumSet<StandardOpenOption> target) {
+	private static boolean collectStandardOpenOptions(@Nullable Object candidate,
+			@Nonnull EnumSet<StandardOpenOption> target, boolean readCollections) {
 		if (candidate == null) {
-			return;
+			return true;
 		}
 		if (candidate instanceof StandardOpenOption) {
 			target.add((StandardOpenOption) candidate);
@@ -1356,19 +1375,29 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				target.add((StandardOpenOption) candidate);
 			}
 		} else if (candidate instanceof Collection<?>) {
-			Collection<?> collection = (Collection<?>) candidate;
-			for (Object element : collection) {
-				collectStandardOpenOptions(element, target);
+			if (!readCollections) {
+				return true;
+			}
+			if (!isSelfContainedJdkCollection(candidate)) {
+				return false;
+			}
+			for (Object element : (Collection<?>) candidate) {
+				if (!collectStandardOpenOptions(element, target, true)) {
+					return false;
+				}
 			}
 		} else if (candidate.getClass().isArray()) {
 			Class<?> componentType = candidate.getClass().getComponentType();
 			if (componentType != null && OpenOption.class.isAssignableFrom(componentType)) {
 				int length = Array.getLength(candidate);
 				for (int i = 0; i < length; i++) {
-					collectStandardOpenOptions(Array.get(candidate, i), target);
+					if (!collectStandardOpenOptions(Array.get(candidate, i), target, readCollections)) {
+						return false;
+					}
 				}
 			}
 		}
+		return true;
 	}
 
 	/**
@@ -1818,6 +1847,10 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
 			// </editor-fold>
 
+			List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName,
+					methodName, parameters);
+			checkPolicyFileProtection(action, declaringTypeName, methodName, parameters, instance, actionsToValidate,
+					fileSystemMethodToCheck, fullMethodSignature, studentCalledMethod);
 			if (checkCopyOrTransferSpecialCase(action, declaringTypeName, methodName, parameters, instance,
 					fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature)) {
 				return;
@@ -1826,8 +1859,6 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 					fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature)) {
 				return;
 			}
-			List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName,
-					parameters);
 			for (Map.Entry<String, Boolean> actionCheck : actionsToValidate) {
 				checkFileSystemInteractionForAction(actionCheck.getKey(), Boolean.TRUE.equals(actionCheck.getValue()),
 						declaringTypeName, methodName, methodSignature, attributes, parameters, instance,
@@ -1837,6 +1868,330 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			exitAdvice();
 		}
 	}
+	// </editor-fold>
+
+	// <editor-fold desc="Policy file protection">
+
+	/**
+	 * Refuses a write to a policy file of the test run whatever the grants say, so
+	 * a {@code *} grant cannot let the tested code change its own rules. Runs
+	 * before the grant check. The refusal text is built only on a refusal: looking
+	 * up messages loads classes, and a class load here can re-enter this check.
+	 *
+	 * @throws SecurityException if the call may write a protected policy file, or
+	 *                           writes while the protected files were never set
+	 */
+	private static void checkPolicyFileProtection(@Nonnull String action, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance,
+			@Nonnull List<Map.Entry<String, Boolean>> actionsToValidate, @Nonnull String fileSystemMethodToCheck,
+			@Nonnull String fullMethodSignature, @Nullable String studentCalledMethod) {
+		List<Object> targets = writeTargets(action, declaringTypeName, methodName, parameters, instance,
+				actionsToValidate);
+		if (targets.isEmpty()) {
+			return;
+		}
+		@Nullable
+		final String[] protectedFiles = getValueFromSettings("pathsProtectedFromWriting");
+		if (protectedFiles == null) {
+			throw new SecurityException(
+					localize("security.advice.file.system.unknown.action", "policy file protection not installed"));
+		}
+		if (protectedFiles.length == 0) {
+			return;
+		}
+		boolean moves = isMove(declaringTypeName, methodName);
+		for (Object candidate : targets) {
+			requireTrustedIfPath(candidate);
+			@Nullable
+			String hit = instance instanceof SecureDirectoryStream<?> && candidate instanceof Path name
+					&& !name.isAbsolute() ? protectedFileNamed(name, protectedFiles)
+							: protectedFileReachedBy(candidate, protectedFiles, moves);
+			if (hit != null) {
+				throw new SecurityException(localize("security.advice.policy.file.protected", fileSystemMethodToCheck,
+						localizeAction(action), hit,
+						describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod)));
+			}
+		}
+	}
+
+	/**
+	 * Refuses a path of a type outside the JDK before any of its methods runs,
+	 * since code of the tested program would run while nested checks are skipped.
+	 *
+	 * @param candidate a value the call may write
+	 * @throws SecurityException if it is a path of an untrusted type
+	 */
+	private static void requireTrustedIfPath(@Nullable Object candidate) {
+		if (candidate instanceof Path) {
+			requireTrustedRuntimeType(candidate);
+		}
+	}
+
+	/**
+	 * What a call may write: the destination of a copy, otherwise every path
+	 * argument and the receiver, if there is one. Content is skipped: text given to
+	 * {@code Files} and arguments the method's rule ignores, such as
+	 * {@code writeUTF} text. A constructor has no receiver yet, so a call such as
+	 * {@code new Formatter()} without a path argument writes no file.
+	 *
+	 * @return the values to compare
+	 */
+	@Nonnull
+	private static List<Object> writeTargets(@Nonnull String action, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance,
+			@Nonnull List<Map.Entry<String, Boolean>> actionsToValidate) {
+		List<Object> targets = new ArrayList<>();
+		if (isFilesOrProvider(declaringTypeName) && "copy".equals(methodName)) {
+			if ("overwrite".equals(action) && parameters != null && parameters.length > 1) {
+				targets.add(parameters[1]);
+			}
+			return targets;
+		}
+		if (!writes(actionsToValidate)) {
+			return targets;
+		}
+		if (parameters != null) {
+			for (Object parameter : filterVariables(parameters,
+					parameterIgnoreValues(declaringTypeName + "." + methodName, methodName, instance))) {
+				if (isPathArgument(declaringTypeName, parameter)) {
+					targets.add(parameter);
+				}
+			}
+		}
+		if (instance != null) {
+			targets.add(instance);
+		}
+		return targets;
+	}
+
+	/**
+	 * Returns the protected file a name given to a directory stream may delete. The
+	 * name is read inside the stream's folder, which Ares cannot see, so any
+	 * protected file with the same last name counts as reached.
+	 *
+	 * @param name           a relative name
+	 * @param protectedFiles the real locations of the protected files
+	 * @return the protected file reached, or {@code null}
+	 * @throws SecurityException if the name has no last name to compare
+	 */
+	@Nullable
+	private static String protectedFileNamed(@Nonnull Path name, @Nonnull String[] protectedFiles) {
+		@Nullable
+		Path last = name.normalize().getFileName();
+		if (last == null || last.toString().isEmpty() || "..".equals(last.toString())) {
+			throw unresolvableWriteTarget(null);
+		}
+		for (String protectedFile : protectedFiles) {
+			if (last.toString().equals(String.valueOf(Path.of(protectedFile).getFileName()))) {
+				return protectedFile;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The refusal for a write whose target Ares cannot place, so that the policy
+	 * files stay protected when a path cannot be read.
+	 *
+	 * @param cause why the target cannot be placed, or {@code null}
+	 * @return the refusal
+	 */
+	@Nonnull
+	private static SecurityException unresolvableWriteTarget(@Nullable Exception cause) {
+		return new SecurityException(localize("security.advice.file.system.unknown.action", "unresolvable path"),
+				cause);
+	}
+
+	/**
+	 * Tells whether a class is {@code Files} or a file-system provider, whose text
+	 * arguments are content rather than paths.
+	 *
+	 * @param declaringTypeName the method's class
+	 * @return true for {@code Files} and {@code FileSystemProvider}
+	 */
+	private static boolean isFilesOrProvider(@Nonnull String declaringTypeName) {
+		return "java.nio.file.Files".equals(declaringTypeName)
+				|| "java.nio.file.spi.FileSystemProvider".equals(declaringTypeName);
+	}
+
+	/**
+	 * Tells whether an argument names a file: a path, file, URI or URL, or text
+	 * outside {@code Files}, where text is content.
+	 *
+	 * @param declaringTypeName the method's class
+	 * @param argument          the argument
+	 * @return true if it may name a file
+	 */
+	private static boolean isPathArgument(@Nonnull String declaringTypeName, @Nullable Object argument) {
+		if (argument instanceof String) {
+			return !isFilesOrProvider(declaringTypeName);
+		}
+		return argument instanceof Path || argument instanceof File || argument instanceof URI
+				|| argument instanceof URL || argument instanceof FileChannel;
+	}
+
+	/**
+	 * Tells whether a call moves or renames, so that a folder holding a protected
+	 * file counts as the file.
+	 *
+	 * @param declaringTypeName the method's class
+	 * @param methodName        the called method
+	 * @return true for a move or rename
+	 */
+	private static boolean isMove(@Nonnull String declaringTypeName, @Nonnull String methodName) {
+		return isFilesOrProvider(declaringTypeName) && "move".equals(methodName)
+				|| "java.io.File".equals(declaringTypeName) && "renameTo".equals(methodName);
+	}
+
+	/**
+	 * Tells whether a call overwrites, creates or deletes, judged by the actions
+	 * the grant check derives from its open options.
+	 *
+	 * @param actionsToValidate what the call does, as the grant check reads it
+	 * @return true if it writes
+	 */
+	private static boolean writes(@Nonnull List<Map.Entry<String, Boolean>> actionsToValidate) {
+		for (Map.Entry<String, Boolean> derived : actionsToValidate) {
+			String key = derived.getKey();
+			if ("overwrite".equals(key) || "create".equals(key) || "delete".equals(key)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Returns the protected file a value leads to, its links followed before any
+	 * {@code ..} is applied, or {@code null}. For a move, a folder holding a
+	 * protected file counts as reaching it.
+	 *
+	 * @return the protected file reached, or {@code null}
+	 * @throws SecurityException if Ares cannot tell where the value leads
+	 */
+	@Nullable
+	private static String protectedFileReachedBy(@Nullable Object value, @Nonnull String[] protectedFiles,
+			boolean moves) {
+		@Nullable
+		Path path = asWrittenAbsolute(value);
+		if (path == null) {
+			return null;
+		}
+		Path reached = realLocation(path);
+		for (String protectedFile : protectedFiles) {
+			Path protectedPath = Path.of(protectedFile);
+			if (protectedPath.equals(reached) || moves && protectedPath.startsWith(reached)) {
+				return protectedFile;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Returns a value as an absolute path with its {@code ..} parts kept, so links
+	 * are followed before them as the file system does. A file channel gives its
+	 * file, since trusted code may have opened it; streams give {@code null}.
+	 *
+	 * @param value a path, file, URI, URL, text, stream or channel
+	 * @return the path; {@code null} for a value naming no local file
+	 * @throws SecurityException if a path, file, URI or text cannot be read
+	 */
+	@Nullable
+	private static Path asWrittenAbsolute(@Nullable Object value) {
+		try {
+			if (value instanceof Path path) {
+				requireTrustedRuntimeType(path);
+				return path.toAbsolutePath();
+			} else if (value instanceof File file) {
+				requireTrustedRuntimeType(file);
+				return Path.of(file.getPath()).toAbsolutePath();
+			} else if (value instanceof String text) {
+				return Path.of(text).toAbsolutePath();
+			} else if (value instanceof URI uri) {
+				return "file".equalsIgnoreCase(uri.getScheme()) ? Path.of(uri).toAbsolutePath() : null;
+			} else if (value instanceof URL url) {
+				return "file".equalsIgnoreCase(url.getProtocol()) ? Path.of(url.toURI()).toAbsolutePath() : null;
+			} else if (value instanceof FileChannel channel) {
+				requireTrustedRuntimeType(channel);
+				return fileChannelPath(channel);
+			}
+			return null;
+		} catch (IllegalArgumentException | URISyntaxException unreadable) {
+			throw unresolvableWriteTarget(unreadable);
+		}
+	}
+
+	/**
+	 * Where a path really leads: its nearest existing ancestor, the path itself
+	 * when it exists, with every link followed, plus the rest. Links are resolved
+	 * before {@code ..} is applied.
+	 *
+	 * @param path an absolute path, {@code ..} parts kept
+	 * @return the real location
+	 * @throws SecurityException if an existing part cannot be resolved
+	 */
+	@Nonnull
+	private static Path realLocation(@Nonnull Path path) {
+		return realLocation(path, 0);
+	}
+
+	/**
+	 * Where a path really leads, as {@link #realLocation(Path)}. A dangling link,
+	 * whose target does not exist yet, leads where the operating system would
+	 * create through it.
+	 *
+	 * @param path an absolute path, {@code ..} parts kept
+	 * @param hops the dangling links followed so far
+	 * @return the real location
+	 * @throws SecurityException if an existing part cannot be resolved, or after
+	 *                           {@link #MAXIMUM_DANGLING_LINK_HOPS} links
+	 */
+	@Nonnull
+	private static Path realLocation(@Nonnull Path path, int hops) {
+		Path ancestor = path;
+		while (ancestor != null && !Files.exists(ancestor, LinkOption.NOFOLLOW_LINKS)) {
+			ancestor = ancestor.getParent();
+		}
+		if (ancestor == null) {
+			return path.normalize();
+		}
+		try {
+			return ancestor.toRealPath().resolve(ancestor.relativize(path)).normalize();
+		} catch (NoSuchFileException dangling) {
+			return realLocation(throughDanglingLink(ancestor, hops, dangling).resolve(ancestor.relativize(path)),
+					hops + 1);
+		} catch (IOException | RuntimeException unresolvable) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", "unresolvable path"),
+					unresolvable);
+		}
+	}
+
+	/**
+	 * Where a dangling link points, resolved against its folder as the operating
+	 * system does.
+	 *
+	 * @param link    an existing link whose target does not exist
+	 * @param hops    the dangling links followed so far
+	 * @param failure why the link could not be resolved
+	 * @return the absolute target
+	 * @throws SecurityException if it is no link, cannot be read, or the hop limit
+	 *                           is reached
+	 */
+	@Nonnull
+	private static Path throughDanglingLink(@Nonnull Path link, int hops, @Nonnull IOException failure) {
+		if (hops >= MAXIMUM_DANGLING_LINK_HOPS || !Files.isSymbolicLink(link)) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", "unresolvable path"),
+					failure);
+		}
+		try {
+			Path target = Files.readSymbolicLink(link);
+			Path folder = link.getParent();
+			return (folder == null ? target : folder.resolve(target)).toAbsolutePath();
+		} catch (IOException | RuntimeException unreadable) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", "unresolvable path"),
+					unreadable);
+		}
+	}
+
 	// </editor-fold>
 
 	// <editor-fold desc="Native library loads">

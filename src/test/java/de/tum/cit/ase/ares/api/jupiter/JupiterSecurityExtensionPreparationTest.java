@@ -29,8 +29,11 @@ import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
  */
 class JupiterSecurityExtensionPreparationTest {
 
-	/** A policy file that exists, relative to the project folder. */
-	private static final String EXISTING_POLICY = "pom.xml";
+	/**
+	 * A readable policy file, relative to the project folder: the extension reads
+	 * it itself once per run and hands the reading to the policy reader.
+	 */
+	private static final String EXISTING_POLICY = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyAllPathsAllowedReadOverwrite.yaml";
 
 	/** Holds the test methods the contexts point at. */
 	static class PolicyFixtures {
@@ -169,6 +172,8 @@ class JupiterSecurityExtensionPreparationTest {
 			verify(builder).securityPolicyFilePath(policyPath);
 			verify(builder).projectFolderPath(Path.of("").toAbsolutePath());
 			verify(builder).withinPath(withinPath);
+			verify(builder).alreadyReadPolicy(
+					policyPath == null ? null : JupiterSecurityExtension.keptReading(policyPath, withinPath));
 			verify(director).createTestCases();
 			verify(director).executeTestCases();
 		}

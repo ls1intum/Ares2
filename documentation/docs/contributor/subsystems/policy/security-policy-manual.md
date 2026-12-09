@@ -730,6 +730,17 @@ Every record in the `policySubComponents` package provides a `builder()` method 
 
 ---
 
+#### Protecting the policy files
+
+Ares reads each policy file once per test run, the first time a test needs it, and keeps that reading for the rest of the run. At the first supervised test, Ares reads the class files in the test output folder, or in the JAR file that holds the tests, without loading any class. It reads every policy file their `@Policy` annotations name, class level, method level, inherited and through other annotations, switched-off ones included, and keeps those readings as well. Ares protects a policy file that does not exist yet as well, at the place its name points to, so the tested code cannot create it there. If Ares cannot read that folder or JAR file, it does not run the tests. Changing, moving or replacing one of these policy files while the tests run therefore changes nothing for that run. A policy file named only by a class outside that folder or JAR file is the exception: Ares reads it when a test first uses it, so a change made before then counts.
+
+Two rules keep the tested code from writing a policy file:
+
+- **When Ares reads the policy**, it refuses a rule with `overwriteAllFiles` or `createAllFiles` whose path is the policy file itself or the folder holding it, links followed. Ares accepts a rule on `*` or on a folder further up.
+- **While the tests run**, both runtime checks refuse to overwrite, create, delete or move any of these policy files, whatever the rules allow. The policy file of the running test counts too. Ares follows a symbolic link before it applies a `..` after it, as the file system does. Ares refuses to move a folder that holds one of these files as well. Other files in the same folder follow the rules as usual, and Ares does not take text written into a file for a path.
+
+Three limits remain. A policy file named only by a class outside that folder or JAR file is not protected while the tests run. A hard link to a policy file made before the run is not recognised as that file, though the kept reading still protects the run. Ares keeps its readings, and the list of files it protects, for as long as the Java process runs. Maven and Gradle start a new process for every test run, so a changed policy is read again the next time the tests run. A custom launcher that runs the tests twice in one process keeps the first reading, even after the policy file changed.
+
 ## 11. Troubleshooting
 
 ### Validation Rules and Error Messages
@@ -754,6 +765,14 @@ When a student's code violates a policy at runtime, Ares throws a `SecurityExcep
 ```text
 Ares Security Error (Reason: Student-Code; Stage: Execution): com.student.Main.readSecrets tried to illegally read the file /etc/passwd via java.nio.file.Files.readString(java.nio.file.Path) (called by com.student.MainTest.testMain), but was blocked by Ares, because the policy has no rule for files.
 ```
+
+Ares refuses a write to a policy file of the run with its own message, whatever the rules allow (a single line):
+
+```text
+java.lang.SecurityException: Ares Security Error (Reason: Student-Code; Stage: Execution): com.student.Main.writeOutput tried to overwrite the file /exercise/test/Policy.yaml via java.nio.file.Files.writeString(java.nio.file.Path, java.lang.CharSequence, java.nio.file.OpenOption[]) (called by com.student.MainTest.testMain), but was blocked by Ares, because that file is a security policy of this test run, and no permission lets the tested code change it.
+```
+
+Ares refuses a policy whose `overwriteAllFiles` or `createAllFiles` rule names its own file or folder when it reads the policy, before the test using that policy runs, with a message starting `Ares Security Error (Reason: Ares-Code; Stage: Creation): The policy ... lets the tested code overwrite or create files at ...`. Grant write access outside the folder of the policy file instead, see [Protecting the policy files](#protecting-the-policy-files).
 
 ### Common Mistakes
 

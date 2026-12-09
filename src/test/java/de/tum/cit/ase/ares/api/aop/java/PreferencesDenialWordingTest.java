@@ -63,6 +63,7 @@ class PreferencesDenialWordingTest {
 	private static void configure(AOPMode mode) {
 		JavaAOPTestCase.setJavaAdviceSettingValue("aopMode", mode.name(), "ARCHUNIT", mode.name());
 		JavaAOPTestCase.setJavaAdviceSettingValue("restrictedPackage", "example.student", "ARCHUNIT", mode.name());
+		JavaAOPTestCase.setJavaAdviceSettingValue("pathsProtectedFromWriting", new String[0], "ARCHUNIT", mode.name());
 		JavaAOPTestCase.setJavaAdviceSettingValue("allowedListedClasses", new String[0], "ARCHUNIT", mode.name());
 		for (String setting : ALLOW_LIST_SETTINGS) {
 			JavaAOPTestCase.setJavaAdviceSettingValue(setting, new String[0], "ARCHUNIT", mode.name());
