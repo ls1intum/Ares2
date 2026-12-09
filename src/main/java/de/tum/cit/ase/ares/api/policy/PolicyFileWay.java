@@ -5,6 +5,7 @@ import java.nio.file.FileSystemLoopException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -57,34 +58,51 @@ final class PolicyFileWay {
 	 * Lists the paths to protect for a policy file of another test, like
 	 * {@link #pathsOnTheWayTo(Path)}. Where that file does not exist yet, the place
 	 * it would be created at comes first, past any link on the way, then the links
-	 * and folders met. Where even the way fails, the place the path names is kept.
+	 * and folders met.
 	 *
 	 * @param policyPath the policy file as the other test names it
 	 * @return the paths to protect, never empty
+	 * @throws SecurityException if the way cannot be walked, as for the policy file
+	 *                           of the running test
 	 */
 	@Nonnull
 	static List<Path> pathsOnTheWayToOrWhereItWouldBe(@Nonnull Path policyPath) {
 		try {
 			return pathsOnTheWayTo(policyPath);
-		} catch (IOException | SecurityException | InvalidPathException unresolvable) {
+		} catch (NoSuchFileException missing) {
 			return wayToWhereItWouldBe(policyPath);
+		} catch (IOException | SecurityException | InvalidPathException unresolvable) {
+			throw unresolvable(policyPath, unresolvable);
 		}
 	}
 
 	/**
-	 * Lists the paths to protect for a policy file that does not exist, or, where
-	 * its way cannot be walked either, the place its path names.
+	 * Lists the paths to protect for a policy file that does not exist.
 	 *
 	 * @param policyPath the missing policy file
 	 * @return the paths to protect, never empty
+	 * @throws SecurityException if the way cannot be walked
 	 */
 	@Nonnull
 	private static List<Path> wayToWhereItWouldBe(@Nonnull Path policyPath) {
 		try {
 			return walk(policyPath.toAbsolutePath(), null);
 		} catch (IOException | SecurityException | InvalidPathException unresolvable) {
-			return List.of(whereItWouldBe(policyPath.toAbsolutePath()));
+			throw unresolvable(policyPath, unresolvable);
 		}
+	}
+
+	/**
+	 * The refusal of a policy file whose way cannot be walked, so that it could not
+	 * be protected.
+	 *
+	 * @param policyPath the policy file as the test names it
+	 * @param cause      why the way cannot be walked
+	 * @return the refusal, naming the policy file
+	 */
+	@Nonnull
+	private static SecurityException unresolvable(@Nonnull Path policyPath, @Nonnull Exception cause) {
+		return new SecurityException(Messages.localized("security.policy.reader.path.unresolvable", policyPath), cause);
 	}
 
 	/**
@@ -212,43 +230,6 @@ final class PolicyFileWay {
 		target.forEach(names::add);
 		for (int index = names.size() - 1; index >= 0; index--) {
 			pending.addFirst(names.get(index));
-		}
-	}
-
-	/**
-	 * The place a missing file would be created at: the real location of its
-	 * deepest folder that exists, followed by the rest of the path.
-	 *
-	 * @param absolute the file as an absolute path
-	 * @return the place it would be created at
-	 */
-	@Nonnull
-	private static Path whereItWouldBe(@Nonnull Path absolute) {
-		for (@Nullable
-		Path existing = absolute.getParent(); existing != null; existing = existing.getParent()) {
-			@Nullable
-			Path realExisting = realPathOrNull(existing);
-			if (realExisting != null) {
-				return realExisting.resolve(absolute.subpath(existing.getNameCount(), absolute.getNameCount()))
-						.normalize();
-			}
-		}
-		return absolute.normalize();
-	}
-
-	/**
-	 * The real location of a path, or {@code null} if it does not exist or cannot
-	 * be resolved.
-	 *
-	 * @param path the path
-	 * @return its real location, or {@code null}
-	 */
-	@Nullable
-	private static Path realPathOrNull(@Nonnull Path path) {
-		try {
-			return path.toRealPath();
-		} catch (IOException | SecurityException unresolvable) {
-			return null;
 		}
 	}
 }

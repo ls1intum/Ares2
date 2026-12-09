@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import de.tum.cit.ase.ares.api.localization.Messages;
+
 /**
  * Checks what is protected on the way to a policy file: the file itself, every
  * link passed, and every folder passed that is not above the file.
@@ -86,6 +88,41 @@ class PolicyFileWayTest {
 	}
 
 	/**
+	 * A loop of links on the way to the policy of another test refuses the run, as
+	 * it does for the policy of the running test, rather than protecting less.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the links cannot be made
+	 */
+	@Test
+	void aLoopOfLinksToThePolicyOfAnotherTestIsRefused(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path first = link(folder.resolve("first"), folder.resolve("second"));
+		link(folder.resolve("second"), first);
+		Path other = first.resolve("policy.yaml");
+		assertThatThrownBy(() -> PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(other))
+				.isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("security.policy.reader.path.unresolvable", other))
+				.hasCauseInstanceOf(IOException.class);
+	}
+
+	/**
+	 * A way to the policy of another test that passes a file as if it were a folder
+	 * cannot be walked, and refuses the run too.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the file cannot be made
+	 */
+	@Test
+	void anUnwalkableWayToThePolicyOfAnotherTestIsRefused(@TempDir Path directory) throws IOException {
+		Path file = Files.writeString(directory.toRealPath().resolve("file.txt"), "x");
+		Path other = file.resolve("policy.yaml");
+		assertThatThrownBy(() -> PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(other))
+				.isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("security.policy.reader.path.unresolvable", other));
+	}
+
+	/**
 	 * A policy of another test that does not exist yet is protected where it would
 	 * be created, and so is each missing folder above it, so no code creates the
 	 * file there or a folder or link that leads elsewhere.
@@ -140,7 +177,8 @@ class PolicyFileWayTest {
 	}
 
 	/**
-	 * Creates a symbolic link, or skips the test where links cannot be made.
+	 * Creates a symbolic link, or skips the test where links cannot be made. A
+	 * refusal by Ares is no missing support and fails the test.
 	 *
 	 * @param link   where the link goes
 	 * @param target what it points to
@@ -149,7 +187,7 @@ class PolicyFileWayTest {
 	private static Path link(Path link, Path target) {
 		try {
 			return Files.createSymbolicLink(link, target);
-		} catch (IOException | UnsupportedOperationException | SecurityException unsupported) {
+		} catch (IOException | UnsupportedOperationException unsupported) {
 			return Assumptions.abort("symbolic links cannot be created here: " + unsupported);
 		}
 	}

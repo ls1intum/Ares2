@@ -1,8 +1,12 @@
 package de.tum.cit.ase.ares.api.jupiter;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -19,10 +23,13 @@ import org.junit.platform.launcher.TestPlan;
 import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
 
+import de.tum.cit.ase.ares.api.localization.Messages;
+
 /**
  * Checks that the policy files named anywhere in the test plan are known before
- * the first test runs, and that the class of a running test is searched when no
- * plan was handed over.
+ * the first test runs, that the class of a running test is searched when no
+ * plan was handed over, and that a class or value that cannot be read refuses
+ * the run.
  */
 class PolicyFilesOfTheRunTest {
 
@@ -154,8 +161,115 @@ class PolicyFilesOfTheRunTest {
 	@Test
 	void aTestClassThePolicyListsIsSearched() {
 		assertThat(PolicyFilesOfTheRun.namedWith(Optional.empty(),
-				List.of(PolicyFilesOfTheRunFixtures.ListedFixture.class.getName(), "no.such.TestClass")))
+				List.of(PolicyFilesOfTheRunFixtures.ListedFixture.class.getName())))
 						.contains(Path.of("listed-fixture/ListedPolicy.yaml").toAbsolutePath());
+	}
+
+	/**
+	 * A test class the policy lists that cannot be loaded refuses the run, naming
+	 * the class, as the policy file it names could not be protected.
+	 */
+	@Test
+	void aListedClassThatCannotBeLoadedRefusesTheRun() {
+		assertThatThrownBy(() -> PolicyFilesOfTheRun.namedWith(Optional.empty(), List.of("no.such.TestClass")))
+				.isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("security.policy.run.unreadable", "no.such.TestClass"))
+				.hasCauseInstanceOf(ClassNotFoundException.class);
+	}
+
+	/**
+	 * A policy value that is no valid path refuses the run, naming the value, both
+	 * on a listed class and on a class of a running plan, until that plan ends.
+	 */
+	@Test
+	void aPolicyValueThatIsNoPathRefusesTheRun() {
+		String refusal = Messages.localized("security.policy.run.unreadable",
+				PolicyFilesOfTheRunInvalidValueFixture.INVALID_VALUE);
+		assertThatThrownBy(() -> PolicyFilesOfTheRun.namedWith(Optional.empty(),
+				List.of(PolicyFilesOfTheRunInvalidValueFixture.class.getName()))).isInstanceOf(SecurityException.class)
+						.hasMessage(refusal);
+		TestPlan plan = LauncherFactory.create().discover(LauncherDiscoveryRequestBuilder.request()
+				.selectors(selectClass(PolicyFilesOfTheRunInvalidValueFixture.class)).build());
+		PolicyFilesOfTheRun listener = new PolicyFilesOfTheRun();
+		listener.testPlanExecutionStarted(plan);
+		try {
+			assertThatThrownBy(() -> PolicyFilesOfTheRun.namedWith(Optional.empty(), List.of()))
+					.isInstanceOf(SecurityException.class).hasMessage(refusal);
+		} finally {
+			listener.testPlanExecutionFinished(plan);
+		}
+		assertThatCode(() -> PolicyFilesOfTheRun.namedWith(Optional.empty(), List.of())).doesNotThrowAnyException();
+	}
+
+	/**
+	 * A class whose methods cannot be read, as a type they need is missing, refuses
+	 * the run, naming the class, rather than leaving the rest of it unsearched.
+	 *
+	 * @throws ClassNotFoundException if the fixture cannot be loaded
+	 */
+	@Test
+	void aClassWhoseMethodsCannotBeReadRefusesTheRun() throws ClassNotFoundException {
+		Class<?> fixture = Class.forName(PolicyFilesOfTheRunLinkageFixture.class.getName(), false,
+				new HidingClassLoader());
+		assertThatThrownBy(() -> PolicyFilesOfTheRun.namedWith(Optional.of(fixture), List.of()))
+				.isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("security.policy.run.unreadable", fixture.getName()))
+				.hasCauseInstanceOf(LinkageError.class);
+	}
+
+	/**
+	 * Loads the linkage fixture itself and refuses the type its method needs, so
+	 * reading the fixture's methods fails. Every other class comes from the loader
+	 * of the tests.
+	 */
+	private static final class HidingClassLoader extends ClassLoader {
+
+		/** Creates the loader above the loader of the tests. */
+		HidingClassLoader() {
+			super(PolicyFilesOfTheRunTest.class.getClassLoader());
+		}
+
+		/**
+		 * Defines the fixture from its class file, refuses the hidden type and asks the
+		 * parent for any other class.
+		 *
+		 * @param name    the class
+		 * @param resolve whether to link it
+		 * @return the class
+		 * @throws ClassNotFoundException for the hidden type
+		 */
+		@Override
+		protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+			if ((PolicyFilesOfTheRunLinkageFixture.class.getName() + "$Missing").equals(name)) {
+				throw new ClassNotFoundException(name);
+			}
+			if (!name.equals(PolicyFilesOfTheRunLinkageFixture.class.getName())) {
+				return super.loadClass(name, resolve);
+			}
+			synchronized (getClassLoadingLock(name)) {
+				Class<?> loaded = findLoadedClass(name);
+				return loaded == null ? define(name) : loaded;
+			}
+		}
+
+		/**
+		 * Defines a class from the class file the parent finds.
+		 *
+		 * @param name the class
+		 * @return the class
+		 * @throws ClassNotFoundException if its class file cannot be read
+		 */
+		private Class<?> define(String name) throws ClassNotFoundException {
+			try (InputStream classFile = getParent().getResourceAsStream(name.replace('.', '/') + ".class")) {
+				if (classFile == null) {
+					throw new ClassNotFoundException(name);
+				}
+				byte[] bytes = classFile.readAllBytes();
+				return defineClass(name, bytes, 0, bytes.length);
+			} catch (IOException unreadable) {
+				throw new ClassNotFoundException(name, unreadable);
+			}
+		}
 	}
 
 	/**
