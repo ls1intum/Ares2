@@ -1567,6 +1567,41 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
+	 * A failure whose carried failures all share one cause holds exactly as many
+	 * distinct failures as the search reads, so it keeps its report, though the
+	 * shared cause is still queued many times; one more distinct failure is
+	 * redacted.
+	 *
+	 * @param policy the method carrying the policy.
+	 * @throws NoSuchMethodException if the fixture method is missing
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "noPolicy", "lowPolicy" })
+	void repeatedReferencesToOneReadCauseDoNotCountAsUnread(String policy) throws NoSuchMethodException {
+		Locale.setDefault(Locale.ENGLISH);
+		TestContext context = contextFor(policy);
+		assertThat(ReportingUtils.processThrowable(sharingOneCause(254), context))
+				.hasMessage("failures sharing one cause");
+		assertThat(ReportingUtils.processThrowable(sharingOneCause(255), context)).hasMessage(UNINSPECTABLE_TEXT);
+	}
+
+	/**
+	 * An ordinary failure whose suppressed failures all have the same cause, so it
+	 * holds two more distinct failures than it has suppressed ones.
+	 *
+	 * @param suppressed how many suppressed failures it carries.
+	 * @return the failure.
+	 */
+	private static RuntimeException sharingOneCause(int suppressed) {
+		IllegalStateException shared = new IllegalStateException("shared cause");
+		RuntimeException failure = new RuntimeException("failures sharing one cause");
+		for (int index = 0; index < suppressed; index++) {
+			failure.addSuppressed(new IllegalStateException("harmless " + index, shared));
+		}
+		return failure;
+	}
+
+	/**
 	 * An ordinary failure carrying more harmless failures than the search reads.
 	 *
 	 * @return the failure.

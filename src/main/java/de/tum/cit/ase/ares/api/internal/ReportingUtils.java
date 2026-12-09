@@ -516,7 +516,7 @@ public final class ReportingUtils {
 	 * Finds a blocked action in a failure or in the failures it carries, so
 	 * wrapping, suppressing or collecting a violation does not bring its full text
 	 * back at a lower feedback level. Reads at most {@link #MAX_SCANNED_FAILURES}
-	 * failures, and says so when that was not enough.
+	 * distinct failures, and says so when one is left unread.
 	 */
 	private static Inspection violationIn(Throwable t) {
 		Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -536,7 +536,7 @@ public final class ReportingUtils {
 				pending.addAll(carriedBy(current));
 			}
 		}
-		return pending.isEmpty() ? new Inspection(null, true, skipped, List.of()) : Inspection.INCOMPLETE;
+		return allSeen(pending, seen) ? new Inspection(null, true, skipped, List.of()) : Inspection.INCOMPLETE;
 	}
 
 	/**
