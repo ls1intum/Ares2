@@ -12,6 +12,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -317,5 +318,108 @@ class JavaWalaTestCaseCacheTest {
 		Method cacheKey = JavaWalaTestCase.class.getDeclaredMethod("cacheKey");
 		cacheKey.setAccessible(true);
 		return (String) cacheKey.invoke(testCase);
+	}
+
+	/**
+	 * Runs the given step with the message language set to the given one and puts
+	 * the previous language back afterwards.
+	 *
+	 * @param language the message language to run under
+	 * @param step     the step to run
+	 * @param <T>      the type of the step's result
+	 * @return the step's result
+	 */
+	private static <T> T inLanguage(Locale language, Supplier<T> step) {
+		Locale previous = Locale.getDefault(Locale.Category.DISPLAY);
+		Locale.setDefault(Locale.Category.DISPLAY, language);
+		try {
+			return step.get();
+		} finally {
+			Locale.setDefault(Locale.Category.DISPLAY, previous);
+		}
+	}
+
+	/**
+	 * Returns the cache key of the shared test case under the given message
+	 * language.
+	 *
+	 * @param language the message language
+	 * @return the cache key
+	 */
+	private static String cacheKeyIn(Locale language) {
+		return inLanguage(language, () -> {
+			try {
+				return cacheKeyFor(Set.of("a"), Set.of());
+			} catch (Exception e) {
+				throw new IllegalStateException(e);
+			}
+		});
+	}
+
+	/**
+	 * The message language alone changes the key, since a cached refusal carries
+	 * its text, and one language keeps one key, so the cache still works.
+	 */
+	@Test
+	void theMessageLanguageAloneChangesTheCacheKey() {
+		Assertions.assertNotEquals(cacheKeyIn(Locale.ENGLISH), cacheKeyIn(Locale.GERMAN));
+		Assertions.assertEquals(cacheKeyIn(Locale.GERMAN), cacheKeyIn(Locale.GERMAN));
+	}
+
+	/**
+	 * A cache file written under English serves nothing for the same check under
+	 * German, so a later German run never reads an English refusal from disk.
+	 *
+	 * @throws Exception if the file cannot be written or read
+	 */
+	@Test
+	void aCacheFileWrittenInEnglishIsNotServedInGerman() throws Exception {
+		Path cache = temporaryDirectory.resolve("outcomes.v3");
+		Path lock = temporaryDirectory.resolve("outcomes.v3.lock");
+		byte[] secret = "test-secret-with-sufficient-entropy".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+		WalaOutcomeCacheStore.mergeAndSave(cache, lock, secret,
+				Map.of(cacheKeyIn(Locale.ENGLISH), Optional.of("English refusal")));
+
+		Map<String, Optional<String>> loaded = WalaOutcomeCacheStore.load(cache, secret);
+
+		Assertions.assertTrue(loaded.containsKey(cacheKeyIn(Locale.ENGLISH)));
+		Assertions.assertFalse(loaded.containsKey(cacheKeyIn(Locale.GERMAN)));
+	}
+
+	/** Fixture checked first in English and then in German. */
+	static final class LanguageSharedFixture {
+	}
+
+	/** Fixture checked in German only. */
+	static final class LanguageGermanFixture {
+	}
+
+	/**
+	 * Returns the refusal of the package-import rule over one fixture under the
+	 * given message language.
+	 *
+	 * @param fixture  the only analysed class
+	 * @param language the message language
+	 * @return the refusal's text
+	 */
+	private static String refusalIn(Class<?> fixture, Locale language) {
+		return inLanguage(language, () -> Assertions.assertThrows(SecurityException.class,
+				() -> runPackageImport(fixture, Set.of(OWN_PACKAGE + ",java"), Set.of())).getMessage());
+	}
+
+	/**
+	 * The same refusal checked in English and then in German comes in German the
+	 * second time, worded as for a class first checked in German.
+	 */
+	@Test
+	void aRefusalCheckedInEnglishThenGermanComesInGerman() {
+		String english = refusalIn(LanguageSharedFixture.class, Locale.ENGLISH);
+		String german = refusalIn(LanguageSharedFixture.class, Locale.GERMAN);
+		String germanFirst = refusalIn(LanguageGermanFixture.class, Locale.GERMAN);
+
+		Assertions.assertNotEquals(english, german);
+		Assertions.assertEquals(germanFirst, german.replace(LanguageSharedFixture.class.getSimpleName(),
+				LanguageGermanFixture.class.getSimpleName()));
+		Assertions.assertEquals(german, refusalIn(LanguageSharedFixture.class, Locale.GERMAN));
 	}
 }

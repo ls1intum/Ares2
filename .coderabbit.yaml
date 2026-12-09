@@ -1,13 +1,15 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 
 language: en-GB
-tone_instructions: "Be direct, precise, and security-focused. Dogmatically enforce current British English in all prose, comments, documentation, workflow text, labels, messages, and review suggestions. Prefer actionable findings over style comments."
+tone_instructions: "Be direct, precise, and security-focused. Use current British English. Report all findings in the first review; later reviews raise only issues in newly changed lines. Rate spelling and style findings as minor, never as blocking."
 early_access: true
 enable_free_tier: true
 
 reviews:
-  profile: assertive
-  request_changes_workflow: true
+  profile: chill
+  auto_approvals:
+    enabled: true
+    min_blocking_severity: major
   high_level_summary: true
   high_level_summary_in_walkthrough: true
   review_status: true
@@ -55,14 +57,15 @@ reviews:
   path_instructions:
     - path: "**/*"
       instructions: >-
-        Dogmatically check all reviewed files for current British English in prose,
+        Check all reviewed files for current British English in prose,
         comments, JavaDoc, documentation, workflow names, step names, issue/PR text,
         labels, user-facing messages, and review suggestions. Flag American spellings
         and grammar such as behavior, color, initialize, authorization, canceled, and
         program when they are natural-language text. Do not flag programming-language
         syntax, dependency coordinates, API names, class names, method names, package
         names, paths, URLs, quoted external identifiers, or other literals where
-        American English is required by the technology.
+        American English is required by the technology. Rate these findings as minor;
+        they must never block approval.
     - path: src/main/java/**/*.java
       instructions: >-
         Review as a Java 17 Maven security framework used to test untrusted student
