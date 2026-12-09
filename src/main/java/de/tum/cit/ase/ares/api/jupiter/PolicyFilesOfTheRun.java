@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.api.jupiter;
 
+import java.lang.annotation.AnnotationFormatError;
 import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Method;
 import java.nio.file.InvalidPathException;
@@ -82,8 +83,9 @@ public final class PolicyFilesOfTheRun implements TestExecutionListener {
 							.ifPresent(testClass -> searchNest(testClass, searched, named));
 				}
 			}
-		} catch (SecurityException unreadable) {
-			UNREADABLE_PLANS.put(testPlan, unreadable);
+		} catch (RuntimeException | LinkageError | AnnotationFormatError unreadable) {
+			UNREADABLE_PLANS.put(testPlan, unreadable instanceof SecurityException refusal ? refusal
+					: unreadable(testPlan.getRoots().toString(), unreadable));
 			return;
 		}
 		NAMED_BY_RUNNING_PLANS.put(testPlan, Set.copyOf(named));
@@ -187,13 +189,18 @@ public final class PolicyFilesOfTheRun implements TestExecutionListener {
 	 * @param testClass the test class
 	 * @param searched  the outermost classes searched so far
 	 * @param named     where to note the policy files found
+	 * @throws SecurityException if a class around it cannot be loaded
 	 */
 	private static void searchNest(@Nonnull Class<?> testClass, @Nonnull Set<Class<?>> searched,
 			@Nonnull Set<Path> named) {
 		@Nonnull
 		Class<?> outermost = testClass;
-		while (outermost.getEnclosingClass() != null) {
-			outermost = outermost.getEnclosingClass();
+		try {
+			while (outermost.getEnclosingClass() != null) {
+				outermost = outermost.getEnclosingClass();
+			}
+		} catch (LinkageError | SecurityException unloadable) {
+			throw unreadable(testClass.getName(), unloadable);
 		}
 		if (searched.add(outermost)) {
 			searchClass(outermost, named);
@@ -241,7 +248,7 @@ public final class PolicyFilesOfTheRun implements TestExecutionListener {
 					pending.addAll(Arrays.asList(above.getDeclaredClasses()));
 				}
 			}
-		} catch (LinkageError | SecurityException unloadable) {
+		} catch (LinkageError | AnnotationFormatError | TypeNotPresentException | SecurityException unloadable) {
 			throw unreadable(type.getName(), unloadable);
 		}
 		values.forEach(value -> notePath(value, named));

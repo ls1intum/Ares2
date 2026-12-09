@@ -210,7 +210,8 @@ class PolicyFilesOfTheRunTest {
 	@Test
 	void aClassWhoseMethodsCannotBeReadRefusesTheRun() throws ClassNotFoundException {
 		Class<?> fixture = Class.forName(PolicyFilesOfTheRunLinkageFixture.class.getName(), false,
-				new HidingClassLoader());
+				new HidingClassLoader(PolicyFilesOfTheRunLinkageFixture.class.getName(),
+						PolicyFilesOfTheRunLinkageFixture.class.getName() + "$Missing"));
 		assertThatThrownBy(() -> PolicyFilesOfTheRun.namedWith(Optional.of(fixture), List.of()))
 				.isInstanceOf(SecurityException.class)
 				.hasMessage(Messages.localized("security.policy.run.unreadable", fixture.getName()))
@@ -218,15 +219,44 @@ class PolicyFilesOfTheRunTest {
 	}
 
 	/**
-	 * Loads the linkage fixture itself and refuses the type its method needs, so
-	 * reading the fixture's methods fails. Every other class comes from the loader
-	 * of the tests.
+	 * A nested class whose outer class cannot be loaded refuses the run, naming the
+	 * nested class, rather than leaving its outer class unsearched.
+	 *
+	 * @throws ClassNotFoundException if the fixture cannot be loaded
+	 */
+	@Test
+	void aClassWhoseOuterClassCannotBeLoadedRefusesTheRun() throws ClassNotFoundException {
+		String nested = PolicyFilesOfTheRunLinkageFixture.class.getName() + "$Missing";
+		Class<?> fixture = Class.forName(nested, false,
+				new HidingClassLoader(nested, PolicyFilesOfTheRunLinkageFixture.class.getName()));
+		assertThatThrownBy(() -> PolicyFilesOfTheRun.namedWith(Optional.of(fixture), List.of()))
+				.isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("security.policy.run.unreadable", nested))
+				.hasCauseInstanceOf(LinkageError.class);
+	}
+
+	/**
+	 * Loads one fixture class itself and refuses one type it needs, so reading the
+	 * fixture fails. Every other class comes from the loader of the tests.
 	 */
 	private static final class HidingClassLoader extends ClassLoader {
 
-		/** Creates the loader above the loader of the tests. */
-		HidingClassLoader() {
+		/** The class this loader defines itself. */
+		private final String defined;
+
+		/** The class this loader refuses. */
+		private final String hidden;
+
+		/**
+		 * Creates the loader above the loader of the tests.
+		 *
+		 * @param defined the class to define itself
+		 * @param hidden  the class to refuse
+		 */
+		HidingClassLoader(String defined, String hidden) {
 			super(PolicyFilesOfTheRunTest.class.getClassLoader());
+			this.defined = defined;
+			this.hidden = hidden;
 		}
 
 		/**
@@ -240,10 +270,10 @@ class PolicyFilesOfTheRunTest {
 		 */
 		@Override
 		protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-			if ((PolicyFilesOfTheRunLinkageFixture.class.getName() + "$Missing").equals(name)) {
+			if (hidden.equals(name)) {
 				throw new ClassNotFoundException(name);
 			}
-			if (!name.equals(PolicyFilesOfTheRunLinkageFixture.class.getName())) {
+			if (!defined.equals(name)) {
 				return super.loadClass(name, resolve);
 			}
 			synchronized (getClassLoadingLock(name)) {
