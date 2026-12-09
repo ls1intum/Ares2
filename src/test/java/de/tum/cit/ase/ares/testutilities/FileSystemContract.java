@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.jar.JarFile;
+import java.util.logging.FileHandler;
 import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -1494,6 +1495,78 @@ public abstract class FileSystemContract {
 			assertThat(refusal("read", method(FileChannel.class, "transferTo", types, unknown, 0L, 1L, allowed)))
 					.hasMessageContaining("transfer source");
 		}
+	}
+
+	/**
+	 * A log handler can write under a higher unique number while another handler
+	 * holds the lock, so a rule for its first files alone is not enough; a rule for
+	 * their folder is.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the folder cannot be resolved
+	 */
+	@Test
+	void aLogHandlerNeedsARuleForTheNamesOfHigherUniqueNumbers(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path log = folder.resolve("app.log");
+		Call handler = logHandler(log.toString(), 1);
+		set(settingOf("overwrite"), new String[] { log.toString(), log + ".lck" });
+		assertThat(refusal("overwrite", handler)).hasMessageContaining(folder.toString())
+				.hasMessageContaining(notListed());
+		grant(folder, "overwrite");
+		assertAllowed("overwrite", handler);
+	}
+
+	/**
+	 * The JDK names a log handler's lock after its first generation only, so a
+	 * protected file named like the lock of a later generation does not stop the
+	 * handler, while one named like the first lock does.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the files cannot be written
+	 */
+	@Test
+	void onlyTheFirstGenerationNamesALogHandlersLock(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Call handler = logHandler(folder.resolve("log%g.txt").toString(), 2);
+		grantEverything();
+		Path laterLock = Files.writeString(folder.resolve("log1.txt.lck"), "lock");
+		set("pathsProtectedFromChange", new String[] { laterLock.toString() });
+		assertAllowed("overwrite", handler);
+		Path firstLock = Files.writeString(folder.resolve("log0.txt.lck"), "lock");
+		set("pathsProtectedFromChange", new String[] { firstLock.toString() });
+		assertThat(refusal("overwrite", handler).getMessage()).contains(protectedFile());
+	}
+
+	/**
+	 * A log handler keeping more files than Ares checks is refused for that count
+	 * before any of its folders is looked at, here a loop of links that would be
+	 * refused otherwise.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the files or links cannot be made
+	 */
+	@Test
+	void tooManyLogFilesAreRefusedBeforeTheirFoldersAreRead(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path loop = link(folder.resolve("loop"), folder.resolve("other"));
+		link(folder.resolve("other"), loop);
+		protectedPolicy(folder);
+		grantEverything();
+		assertThat(refusal("overwrite", logHandler(loop.resolve("log%g.txt").toString(), 1001)))
+				.hasMessageContaining("log file count");
+	}
+
+	/**
+	 * A call of the {@code FileHandler} constructor that takes a pattern, a size
+	 * limit and a count.
+	 *
+	 * @param pattern the pattern of the file names
+	 * @param count   how many files it keeps
+	 * @return the call
+	 */
+	private static Call logHandler(String pattern, int count) {
+		return constructor(FileHandler.class, new Class<?>[] { String.class, int.class, int.class }, pattern, 0, count);
 	}
 
 	/**

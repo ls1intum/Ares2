@@ -1104,7 +1104,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		if (name == null) {
 			return absolute.toString();
 		}
-		int count = logFileCount(parameters);
+		int count = checkedLogFileCount(parameters);
 		for (@Nonnull
 		Path folder : logFolders(absolute, count)) {
 			@Nullable
@@ -1222,12 +1222,15 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		return null;
 	}
 
-	/** Whether a name fits a log file name, or the lock file named after it. */
+	/**
+	 * Whether a name fits a log file name, or the lock file the JDK names after the
+	 * first generation only.
+	 */
 	private static boolean fitsLogFileName(@Nonnull String template, @Nonnull String name, int count) {
 		int stem = name.length() - LOG_LOCK_SUFFIX.length();
 		return fitsLogName(template, name, count)
 				|| stem > 0 && name.regionMatches(true, stem, LOG_LOCK_SUFFIX, 0, LOG_LOCK_SUFFIX.length())
-						&& fitsLogName(template, name.substring(0, stem), count);
+						&& fitsLogName(template, name.substring(0, stem), 1);
 	}
 
 	/**
@@ -1306,9 +1309,11 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	/**
 	 * The files a log handler can write, for the allow-list: each numbered file it
-	 * keeps and its lock file, with the unique number zero. Any other call keeps
-	 * its arguments. A handler keeping more than {@link #MAX_LOG_FILES_CHECKED}
-	 * files is refused.
+	 * keeps and its lock file, with the unique number zero, and for each generation
+	 * the folder holding the names a higher unique number gives, as the JDK counts
+	 * that number up while another handler holds the lock. Any other call keeps its
+	 * arguments. A handler keeping more than {@link #MAX_LOG_FILES_CHECKED} files
+	 * is refused.
 	 */
 	@Nullable
 	private static Object[] logFilesToCheck(@Nonnull String declaringTypeName, @Nonnull String methodName,
@@ -1321,19 +1326,52 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		if (template == null) {
 			return parameters;
 		}
+		int count = checkedLogFileCount(parameters);
+		@Nonnull
+		String text = template.toString();
+		@Nonnull
+		Object[] files = new Object[2 * count + 1];
+		for (int generation = 0; generation < count; generation++) {
+			files[generation] = Path.of(logFileName(text, generation));
+			files[count + 1 + generation] = uniqueNumberFolder(text, generation);
+		}
+		files[count] = Path.of(logFileName(text, 0) + LOG_LOCK_SUFFIX);
+		return files;
+	}
+
+	/**
+	 * How many log files the handler keeps, refused above
+	 * {@link #MAX_LOG_FILES_CHECKED} before any file or folder is looked at.
+	 */
+	private static int checkedLogFileCount(@Nullable Object[] parameters) {
 		int count = logFileCount(parameters);
 		if (count > MAX_LOG_FILES_CHECKED) {
 			throw new SecurityException(localize("security.advice.file.system.unknown.action", "log file count"));
 		}
+		return count;
+	}
+
+	/**
+	 * The folder holding every name a log file of this generation takes with a
+	 * unique number above zero: the folder above the first part of its name that
+	 * holds that number. Only a rule covering this folder covers them all.
+	 */
+	@Nonnull
+	private static Path uniqueNumberFolder(@Nonnull String template, int generation) {
 		@Nonnull
-		String text = template.toString();
+		Path named = Path.of(template.replace(String.valueOf(LOG_GENERATION), String.valueOf(generation)));
+		@Nullable
+		Path root = named.getRoot();
 		@Nonnull
-		Object[] files = new Object[count + 1];
-		for (int generation = 0; generation < count; generation++) {
-			files[generation] = Path.of(logFileName(text, generation));
+		Path folder = root == null ? Path.of("") : root;
+		for (@Nonnull
+		Path part : named) {
+			if (holdsLogNumber(part.toString())) {
+				return folder;
+			}
+			folder = folder.resolve(part);
 		}
-		files[count] = Path.of(logFileName(text, 0) + LOG_LOCK_SUFFIX);
-		return files;
+		return folder;
 	}
 
 	/**
