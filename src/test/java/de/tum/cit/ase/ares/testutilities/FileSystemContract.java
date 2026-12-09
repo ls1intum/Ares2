@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.FileWriter;
 import java.io.IOException;
@@ -1464,6 +1465,34 @@ public abstract class FileSystemContract {
 					.hasMessageContaining("forbidden.txt");
 			assertThat(refusal("overwrite", method(FileChannel.class, "transferTo", types, reading, 0L, 1L, sink)))
 					.hasMessageContaining("transfer target");
+		}
+	}
+
+	/**
+	 * The channel {@code transferTo} reads from counts as read: one on a file in
+	 * the listed folder is allowed, one on a file outside it is refused, and so is
+	 * one whose file cannot be told.
+	 *
+	 * @param directory the listed folder
+	 * @param outside   a folder no rule lists
+	 * @throws IOException if the test files cannot be written or opened
+	 */
+	@Test
+	void theSourceOfAChannelTransferIsCheckedAsRead(@TempDir Path directory, @TempDir Path outside) throws IOException {
+		Path inside = existing(directory);
+		Path forbidden = Files.writeString(outside.resolve("forbidden.txt"), "forbidden");
+		grant(directory, ACTIONS);
+		Class<?>[] types = { long.class, long.class, WritableByteChannel.class };
+		try (FileChannel allowed = FileChannel.open(inside, StandardOpenOption.READ);
+				FileChannel refused = FileChannel.open(forbidden, StandardOpenOption.READ);
+				RandomAccessFile file = new RandomAccessFile(inside.toFile(), "r");
+				FileInputStream byDescriptor = new FileInputStream(file.getFD());
+				FileChannel unknown = byDescriptor.getChannel()) {
+			assertAllowed("read", method(FileChannel.class, "transferTo", types, allowed, 0L, 1L, allowed));
+			assertThat(refusal("read", method(FileChannel.class, "transferTo", types, refused, 0L, 1L, allowed)))
+					.hasMessageContaining("forbidden.txt");
+			assertThat(refusal("read", method(FileChannel.class, "transferTo", types, unknown, 0L, 1L, allowed)))
+					.hasMessageContaining("transfer source");
 		}
 	}
 

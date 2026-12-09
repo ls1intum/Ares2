@@ -1681,12 +1681,16 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		if ("java.nio.channels.FileChannel".equals(declaringTypeName) && "transferTo".equals(methodName)) {
 			if ("read".equals(action)) {
-				checkSinglePathRole("read", "pathsAllowedToBeRead",
-						instance == null ? new Object[0] : new Object[] { instance }, false, systemMethodToCheck,
-						studentCalledMethod, fullMethodSignature, thisJoinPoint);
+				@Nullable
+				Path sourcePath = transferChannelPath(instance == null ? new Object[0] : new Object[] { instance });
+				if (sourcePath == null) {
+					throw new SecurityException(localize("security.advice.file.system.unknown.action", "transfer source"));
+				}
+				checkSinglePathRole("read", "pathsAllowedToBeRead", new Object[] { sourcePath }, false,
+						systemMethodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
 			} else if ("overwrite".equals(action)) {
 				@Nullable
-				Path targetPath = transferTargetPath(isolateParameter(parameters, 2));
+				Path targetPath = transferChannelPath(isolateParameter(parameters, 2));
 				if (targetPath == null) {
 					throw new SecurityException(localize("security.advice.file.system.unknown.action", "transfer target"));
 				}
@@ -1776,13 +1780,13 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * The file a channel that {@code transferTo} writes to was opened on, or
-	 * {@code null} when it is no file channel of the JDK or its file cannot be
-	 * told, in which case the transfer is refused.
+	 * The file a channel that {@code transferTo} reads from or writes to was
+	 * opened on, or {@code null} when it is no file channel of the JDK or its file
+	 * cannot be told, in which case the transfer is refused.
 	 */
 	@Nullable
-	private static Path transferTargetPath(@Nonnull Object[] target) {
-		if (target.length == 0 || !(target[0] instanceof FileChannel fileChannel)
+	private static Path transferChannelPath(@Nonnull Object[] channel) {
+		if (channel.length == 0 || !(channel[0] instanceof FileChannel fileChannel)
 				|| fileChannel.getClass().getClassLoader() != null) {
 			return null;
 		}
