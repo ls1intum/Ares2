@@ -917,16 +917,13 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	/**
 	 * Notes the file a JDK file channel or a file stream writes to, and queues what
 	 * any other stream, writer or channel wraps. A file channel of the JDK wraps
-	 * nothing further. The stream Ares captures the console output with is not
-	 * followed, as it keeps the text in memory. Any other class outside the JDK is
-	 * refused, as Ares cannot follow it.
+	 * nothing further. Besides JDK classes, Ares follows only the stream it
+	 * captures the console output with; any other class is refused, as Ares cannot
+	 * follow it.
 	 */
 	private static void collectDestination(@Nonnull Object current, @Nonnull List<Path> files,
 			@Nonnull Deque<Object> pending) {
-		if (isAresOutputCapture(current)) {
-			return;
-		}
-		if (!isFollowableJdkClass(current.getClass())) {
+		if (!isFollowableJdkClass(current.getClass()) && !isAresOutputCapture(current)) {
 			throw new SecurityException(
 					localize("security.advice.file.system.unfollowable.destination", current.getClass().getName()));
 		}
@@ -941,12 +938,15 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Whether the object is the stream Ares puts behind the standard output and
-	 * error while a test runs. It keeps the text in memory and passes it only to
-	 * the stream the run started with, so it leads to no file the code chose.
+	 * Whether the object is of the class of the stream Ares captures the console
+	 * output with, as trusted Ares code handed it over, compared by identity so a
+	 * class of the same name from another loader does not count. Its fields, the
+	 * stream it mirrors to included, are followed like those of a JDK class.
 	 */
 	private static boolean isAresOutputCapture(@Nonnull Object current) {
-		return "de.tum.cit.ase.ares.api.io.TestOutStream".equals(current.getClass().getName());
+		@Nullable
+		Class<?> captureClass = getValueFromSettings("outputCaptureClass");
+		return captureClass != null && current.getClass() == captureClass;
 	}
 
 	/**
@@ -979,13 +979,14 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	/**
 	 * Queues the streams, writers and channels held in the fields that JDK classes
-	 * declare for the object, a writer's lock included. Fields of the student's own
-	 * classes are not read, as reading them could load further classes.
+	 * or Ares's console capture declare for the object, a writer's lock included.
+	 * Fields of other classes are not read, as reading them could load further
+	 * classes.
 	 */
 	private static void queueWrappedDestinations(@Nonnull Object current, @Nonnull Deque<Object> pending) {
 		for (@Nullable
 		Class<?> type = current.getClass(); type != null; type = type.getSuperclass()) {
-			if (type.getClassLoader() == null) {
+			if (type.getClassLoader() == null || type == getValueFromSettings("outputCaptureClass")) {
 				for (@Nonnull
 				Field field : declaredFieldsInNameOrder(type)) {
 					@Nullable

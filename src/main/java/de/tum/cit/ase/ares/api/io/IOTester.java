@@ -228,6 +228,17 @@ public final class IOTester {
 		return getErrTester();
 	}
 
+	/**
+	 * The class of the stream that captures the console output while an
+	 * {@code IOTester} is installed, for Ares to recognise it.
+	 *
+	 * @return the class of the capture stream
+	 */
+	@API(status = Status.INTERNAL)
+	public static Class<? extends OutputStream> captureStreamClass() {
+		return TestOutStream.class;
+	}
+
 	public static boolean isInstalled() {
 		synchronized (INSTALLATION_LOCK) {
 			return instance != null && instance.isInstalled;

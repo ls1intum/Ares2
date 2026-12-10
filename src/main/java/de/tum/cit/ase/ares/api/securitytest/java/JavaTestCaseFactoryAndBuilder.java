@@ -14,6 +14,7 @@ import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.architecture.ArchitectureMode;
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase;
 import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildMode;
+import de.tum.cit.ase.ares.api.io.IOTester;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.phobos.JavaPhobosTestCase;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
@@ -148,6 +149,8 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 		javaCreator.requireWovenSupervisedClasses(aopMode);
 		JavaAOPTestCase.setJavaAdviceSettingValue("pathsProtectedFromChange",
 				pathsProtectedFromChange.stream().map(Path::toString).toArray(String[]::new),
+				architectureMode.toString(), aopMode.toString());
+		JavaAOPTestCase.setJavaAdviceSettingValue("outputCaptureClass", IOTester.captureStreamClass(),
 				architectureMode.toString(), aopMode.toString());
 		executer.executeTestCases(buildMode, architectureMode, aopMode, essentialPackages, essentialClasses,
 				javaCreator.exemptedClassNames(), packageName, mainClassInPackageName,

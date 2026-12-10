@@ -130,6 +130,13 @@ public final class JavaAOPTestCaseSettings {
 	private static volatile String[] pathsProtectedFromChange = null;
 
 	/**
+	 * The class of the stream Ares captures the console output with, as trusted
+	 * Ares code loaded it. The policy-file protection follows a stream of exactly
+	 * this class although it is no JDK class; {@code null} follows none.
+	 */
+	private static volatile Class<?> outputCaptureClass = null;
+
+	/**
 	 * Hosts that are allowed to be connected to.
 	 */
 	private static volatile String[] hostsAllowedToBeConnectedTo = null;
@@ -210,6 +217,7 @@ public final class JavaAOPTestCaseSettings {
 			JavaAOPTestCaseSettings.pathsAllowedToBeExecuted = null;
 			JavaAOPTestCaseSettings.pathsAllowedToBeDeleted = null;
 			JavaAOPTestCaseSettings.pathsProtectedFromChange = null;
+			JavaAOPTestCaseSettings.outputCaptureClass = null;
 			JavaAOPTestCaseSettings.hostsAllowedToBeConnectedTo = null;
 			JavaAOPTestCaseSettings.portsAllowedToBeConnectedTo = null;
 			JavaAOPTestCaseSettings.hostsAllowedToBeSentTo = null;

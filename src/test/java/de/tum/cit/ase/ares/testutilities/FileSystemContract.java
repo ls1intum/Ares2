@@ -849,6 +849,7 @@ public abstract class FileSystemContract {
 	void onlyTheCapturedStandardOutputIsExempt(@TempDir Path directory) throws IOException {
 		protectedPolicy(directory);
 		grantEverything();
+		set("outputCaptureClass", IOTester.captureStreamClass());
 		IOTester.installNew(false, 10_000);
 		try {
 			assertAllowed("overwrite", store(OutputStream.class, System.out));
@@ -862,6 +863,70 @@ public abstract class FileSystemContract {
 			}
 		} finally {
 			IOTester.uninstallCurrent();
+		}
+	}
+
+	/**
+	 * The capture stream counts only as the class trusted Ares code handed over:
+	 * without it, the capture is a class Ares cannot follow and is refused.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void theCaptureStreamIsRecognisedOnlyByTheHandedOverClass(@TempDir Path directory) throws IOException {
+		protectedPolicy(directory);
+		grantEverything();
+		IOTester.installNew(false, 10_000);
+		try {
+			assertUnfollowable(store(OutputStream.class, System.out), IOTester.captureStreamClass());
+		} finally {
+			IOTester.uninstallCurrent();
+		}
+	}
+
+	/**
+	 * The stream the capture mirrors to is followed: a mirror on the protected file
+	 * or of a class Ares cannot follow is refused, while the JVM's own standard
+	 * output as mirror stays allowed.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void theStreamTheCaptureMirrorsToIsFollowed(@TempDir Path directory) throws IOException {
+		Path policy = protectedPolicy(directory);
+		grantEverything();
+		set("outputCaptureClass", IOTester.captureStreamClass());
+		try (FileOutputStream onPolicy = new FileOutputStream(policy.toFile(), true)) {
+			assertThat(refusal("overwrite", storeIntoCaptureMirroring(new PrintStream(onPolicy))).getMessage())
+					.contains(protectedFile());
+		}
+		assertUnfollowable(storeIntoCaptureMirroring(new PrintStream(new OwnStream(new ByteArrayOutputStream()))),
+				OwnStream.class);
+		assertAllowed("overwrite",
+				storeIntoCaptureMirroring(new PrintStream(new FileOutputStream(FileDescriptor.out), true)));
+	}
+
+	/**
+	 * Installs Ares's console capture mirroring to the given stream, takes a store
+	 * into the captured standard output, and uninstalls the capture again.
+	 *
+	 * @param mirror the stream the capture mirrors to
+	 * @return the store
+	 */
+	private static Call storeIntoCaptureMirroring(PrintStream mirror) {
+		PrintStream original = System.out;
+		System.setOut(mirror);
+		try {
+			IOTester.installNew(true, 10_000);
+			try {
+				return store(OutputStream.class, System.out);
+			} finally {
+				IOTester.uninstallCurrent();
+			}
+		} finally {
+			System.setOut(original);
 		}
 	}
 
