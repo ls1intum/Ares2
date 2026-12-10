@@ -2088,6 +2088,33 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * With a unique number in the pattern, a rule for the first files alone is not
+	 * enough either: two handlers open at once take the numbers zero and one, so
+	 * the folder holding both needs a rule.
+	 *
+	 * @param directory the test folder
+	 * @param elsewhere a folder for the JDK's own handlers
+	 * @throws IOException if the folders cannot be resolved or written
+	 */
+	@Test
+	void twoLogHandlersOpenAtOnceNeedARuleForTheirFolder(@TempDir Path directory, @TempDir Path elsewhere)
+			throws IOException {
+		FileHandler first = new FileHandler(elsewhere.resolve("run%u.log").toString(), 0, 1, false);
+		FileHandler second = new FileHandler(elsewhere.resolve("run%u.log").toString(), 0, 1, false);
+		second.close();
+		first.close();
+		assertThat(elsewhere.resolve("run1.log")).exists();
+		Path folder = directory.toRealPath();
+		Path firstLog = folder.resolve("run0.log");
+		Call handler = logHandler(folder.resolve("run%u.log").toString(), 1);
+		set(settingOf("overwrite"), new String[] { firstLog.toString(), firstLog + ".lck" });
+		assertThat(refusal("overwrite", handler)).hasMessageContaining(folder.toString())
+				.hasMessageContaining(notListed());
+		grant(folder, "overwrite");
+		assertAllowed("overwrite", handler);
+	}
+
+	/**
 	 * The JDK names a log handler's lock after its first generation only, so a
 	 * protected file named like the lock of a later generation does not stop the
 	 * handler, while one named like the first lock does.
