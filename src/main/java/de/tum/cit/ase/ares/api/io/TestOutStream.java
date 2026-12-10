@@ -5,8 +5,13 @@ import static de.tum.cit.ase.ares.api.localization.Messages.localized;
 import java.io.*;
 import java.nio.*;
 import java.nio.charset.*;
+import java.util.Arrays;
+import java.util.Objects;
 
 final class TestOutStream extends OutputStream {
+
+	/** How many characters the decoder hands back at a time while counting. */
+	private static final int DECODE_CHUNK = 1024;
 
 	private static final CharsetDecoder DECODER = StandardCharsets.UTF_8.newDecoder();
 	static {
@@ -18,6 +23,19 @@ final class TestOutStream extends OutputStream {
 	private final OutputStream mirror;
 	private final long maxChars;
 	private final java.util.concurrent.atomic.AtomicLong charCount = new java.util.concurrent.atomic.AtomicLong();
+
+	/**
+	 * Turns the written bytes into characters for the output limit, one write at a
+	 * time. Guarded by its own lock, as it remembers the start of a character.
+	 */
+	private final CharsetDecoder counter = StandardCharsets.UTF_8.newDecoder()
+			.onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT);
+
+	/**
+	 * The first bytes of a character whose last byte has not been written yet; at
+	 * most three, as UTF-8 needs at most four bytes for one character.
+	 */
+	private byte[] openCharacter = new byte[0];
 	private volatile boolean closed;
 
 	private final ByteArrayOutputStream currentInput;
@@ -29,27 +47,33 @@ final class TestOutStream extends OutputStream {
 		this.maxChars = maxChars;
 	}
 
+	/**
+	 * Writes one byte, which counts towards the output limit once it completes a
+	 * character.
+	 */
 	@Override
 	public void write(int b) throws IOException {
-		checkCharCount(1);
+		checkCharCount(new byte[] { (byte) b }, 0, 1);
 		currentInput.write(b);
 		if (mirror != null) {
 			mirror.write(b);
 		}
 	}
 
+	/** Writes all bytes, counting the characters they complete. */
 	@Override
 	public void write(byte[] b) throws IOException {
-		checkCharCount(b.length);
+		checkCharCount(b, 0, b.length);
 		currentInput.write(b);
 		if (mirror != null) {
 			mirror.write(b);
 		}
 	}
 
+	/** Writes a slice of the bytes, counting the characters it completes. */
 	@Override
 	public void write(byte[] b, int offset, int length) throws IOException {
-		checkCharCount(length);
+		checkCharCount(b, offset, length);
 		currentInput.write(b, offset, length);
 		if (mirror != null) {
 			mirror.write(b, offset, length);
@@ -80,18 +104,73 @@ final class TestOutStream extends OutputStream {
 		}
 	}
 
+	/**
+	 * Drops what was written but not flushed, the start of an unfinished character
+	 * and the count towards the output limit.
+	 */
 	void resetInternalState() {
-		charCount.set(0);
+		synchronized (counter) {
+			counter.reset();
+			openCharacter = new byte[0];
+			charCount.set(0);
+		}
 		currentInput.reset();
 	}
 
-	private void checkCharCount(int newChars) throws IOException {
+	/**
+	 * Adds the characters a write completes to the count and refuses the write once
+	 * the count passes the limit, before any byte of it is kept or mirrored. A
+	 * write outside its array is refused first, so it neither counts nor allocates.
+	 */
+	private void checkCharCount(byte[] bytes, int offset, int length) throws IOException {
 		if (closed) {
 			throw new IOException(localized("output_tester.output_closed")); //$NON-NLS-1$
 		}
-		long totalChars = charCount.addAndGet(newChars);
+		Objects.checkFromIndexSize(offset, length, bytes.length);
+		long totalChars = addCompletedCharacters(bytes, offset, length);
 		if (totalChars > maxChars) {
 			throw new SecurityException(localized("output_tester.output_maxExceeded", totalChars)); //$NON-NLS-1$
 		}
+	}
+
+	/**
+	 * Adds the characters these bytes complete to the count and returns the new
+	 * total, under the same lock as a reset. Characters count as in
+	 * {@link String#length()}: one beyond the basic range counts two. A byte that
+	 * is not valid UTF-8 counts one. The start of a character waits for the next
+	 * write.
+	 */
+	private long addCompletedCharacters(byte[] bytes, int offset, int length) {
+		synchronized (counter) {
+			ByteBuffer input = withOpenCharacter(bytes, offset, length);
+			CharBuffer output = CharBuffer.allocate(Math.min(DECODE_CHUNK, input.remaining() + 1));
+			long count = 0;
+			CoderResult result;
+			do {
+				result = counter.decode(input, output, false);
+				count += output.position();
+				output.clear();
+				if (result.isError()) {
+					count += result.length();
+					input.position(input.position() + result.length());
+				}
+			} while (!result.isUnderflow());
+			openCharacter = new byte[input.remaining()];
+			input.get(openCharacter);
+			return charCount.addAndGet(count);
+		}
+	}
+
+	/**
+	 * Puts the start of an unfinished character in front of the new bytes, so the
+	 * decoder sees them as one run.
+	 */
+	private ByteBuffer withOpenCharacter(byte[] bytes, int offset, int length) {
+		if (openCharacter.length == 0) {
+			return ByteBuffer.wrap(bytes, offset, length);
+		}
+		byte[] joined = Arrays.copyOf(openCharacter, openCharacter.length + length);
+		System.arraycopy(bytes, offset, joined, openCharacter.length, length);
+		return ByteBuffer.wrap(joined);
 	}
 }
