@@ -10,9 +10,11 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -577,15 +579,40 @@ public final class ConfigurationUtils {
 	 */
 	private static List<PolicyAt> policiesInnermostFirst(TestContext context) {
 		return TestContextUtils.getAnnotatedElementsInnermostFirst(context).flatMap(ConfigurationUtils::declaringLevels)
-				.flatMap(level -> AnnotationSupport.findAnnotation(level, Policy.class).stream()
-						.map(policy -> new PolicyAt(level, policy)))
-				.toList();
+				.flatMap(level -> policiesOn(level).map(policy -> new PolicyAt(level, policy))).toList();
+	}
+
+	/**
+	 * Returns every {@code @Policy} a method or type carries itself, in the order
+	 * JUnit's annotation search meets them: the direct one, then those its own
+	 * annotations carry, each searched in turn the same way.
+	 *
+	 * @param element the method or type.
+	 * @return its policies, nearest first; none for inherited ones.
+	 */
+	private static Stream<Policy> policiesOn(AnnotatedElement element) {
+		return policiesOn(element, new HashSet<>());
+	}
+
+	/**
+	 * Returns every {@code @Policy} an element carries itself, searching each
+	 * annotation type at most once, and none from {@code java.lang.annotation}.
+	 *
+	 * @param element the method, type or annotation type.
+	 * @param visited the annotation types already searched.
+	 * @return its policies, nearest first.
+	 */
+	private static Stream<Policy> policiesOn(AnnotatedElement element, Set<Class<? extends Annotation>> visited) {
+		Stream<Policy> direct = Stream.ofNullable(element.getDeclaredAnnotation(Policy.class));
+		Stream<Policy> carried = Arrays.stream(element.getDeclaredAnnotations()).map(Annotation::annotationType)
+				.filter(type -> type != Policy.class && !type.getName().startsWith("java.lang.annotation.")) //$NON-NLS-1$
+				.filter(visited::add).flatMap(type -> policiesOn(type, visited));
+		return Stream.concat(direct, carried);
 	}
 
 	/**
 	 * Returns the places a level can take its {@code @Policy} from: a method
-	 * itself, or a class and the types it inherits from, each only when it declares
-	 * a {@code @Policy} itself.
+	 * itself, or a class and the types it inherits from.
 	 *
 	 * @param level the test method or a class.
 	 * @return the places, nearest first.
@@ -594,8 +621,7 @@ public final class ConfigurationUtils {
 		if (!(level instanceof Class<?> type)) {
 			return Stream.of(level);
 		}
-		return typesInSearchOrder(type).distinct().filter(ConfigurationUtils::declaresPolicy)
-				.map(AnnotatedElement.class::cast);
+		return typesInSearchOrder(type).distinct().map(AnnotatedElement.class::cast);
 	}
 
 	/**
@@ -612,20 +638,6 @@ public final class ConfigurationUtils {
 		Stream<Class<?>> superclass = Stream.<Class<?>>ofNullable(type.getSuperclass())
 				.filter(candidate -> candidate != Object.class).flatMap(ConfigurationUtils::typesInSearchOrder);
 		return Stream.concat(Stream.of(type), Stream.concat(interfaces, superclass));
-	}
-
-	/**
-	 * Returns whether a class declares a {@code @Policy} itself, directly or
-	 * through one of its own annotations, rather than inheriting one.
-	 *
-	 * @param type the class.
-	 * @return whether one of its declared annotations is or carries
-	 *         {@code @Policy}.
-	 */
-	private static boolean declaresPolicy(Class<?> type) {
-		return Arrays.stream(type.getDeclaredAnnotations()).map(Annotation::annotationType)
-				.anyMatch(annotationType -> annotationType == Policy.class
-						|| AnnotationSupport.isAnnotated(annotationType, Policy.class));
 	}
 
 	/**

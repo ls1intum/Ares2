@@ -3,6 +3,11 @@ package de.tum.cit.ase.ares.api.internal;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
 import org.junit.jupiter.api.Test;
 
 import de.tum.cit.ase.ares.api.Policy;
@@ -106,6 +111,23 @@ class ConfigurationUtilsFindPolicyTest {
 			/** Has no policy of its own. */
 			void own() {
 			}
+		}
+	}
+
+	/** Carries a policy file as a meta-annotation. */
+	@Retention(RetentionPolicy.RUNTIME)
+	@Target(ElementType.TYPE)
+	@Policy(FILE)
+	@interface FilePolicy {
+	}
+
+	/** Carries a blank policy directly and a policy file through an annotation. */
+	@Policy(withinPath = CODE)
+	@FilePolicy
+	static class BlankAndMetaFileOnOneClass {
+
+		/** Has no policy of its own. */
+		void own() {
 		}
 	}
 
@@ -230,6 +252,16 @@ class ConfigurationUtilsFindPolicyTest {
 	void aClassDeclaringTheSameBlankPolicyAsItsSuperclassIsNamed() throws Exception {
 		assertRefused(TestContextFixtures.of(OuterAroundTwins.Twin.class, "own"), OuterAroundTwins.Twin.class.getName(),
 				OuterAroundTwins.class.getName());
+	}
+
+	/**
+	 * A blank policy hiding a policy file that the same class carries through an
+	 * annotation is refused.
+	 */
+	@Test
+	void aBlankPolicyHidingAMetaAnnotatedFileOnTheSameClassIsRefused() throws Exception {
+		assertRefused(TestContextFixtures.of(BlankAndMetaFileOnOneClass.class, "own"),
+				BlankAndMetaFileOnOneClass.class.getName(), BlankAndMetaFileOnOneClass.class.getName());
 	}
 
 	/** A blank class policy hiding its interface's file is refused, naming both. */
