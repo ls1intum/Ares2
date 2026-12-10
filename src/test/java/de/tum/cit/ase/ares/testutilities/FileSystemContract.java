@@ -8,6 +8,7 @@ import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.CharArrayWriter;
 import java.io.File;
+import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.FileWriter;
@@ -71,6 +72,7 @@ import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemAdviceDefinitions;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceFileSystemToolbox;
+import de.tum.cit.ase.ares.api.io.IOTester;
 import de.tum.cit.ase.ares.api.localization.Messages;
 
 import example.student.BaselineAdviceProbe;
@@ -805,9 +807,9 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * The standard streams, streams and writers in memory and a JDK stream on
-	 * another file stay allowed targets, while a JDK stream on the protected file
-	 * is refused.
+	 * The JVM's own standard output, streams and writers in memory and a JDK stream
+	 * on another file stay allowed targets, while a JDK stream on the protected
+	 * file is refused.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException if the test files cannot be written
@@ -817,7 +819,9 @@ public abstract class FileSystemContract {
 		Path policy = protectedPolicy(directory);
 		Path source = Files.writeString(directory.resolve("source.txt"), "source");
 		grantEverything();
-		for (OutputStream target : List.of(System.out, System.err, new ByteArrayOutputStream(),
+		PrintStream standardOutput = new PrintStream(new FileOutputStream(FileDescriptor.out), true,
+				StandardCharsets.UTF_8);
+		for (OutputStream target : List.of(standardOutput, new ByteArrayOutputStream(),
 				new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8))) {
 			assertAllowed("overwrite", store(OutputStream.class, target));
 			assertAllowed("overwrite", copyInto(source, target));
@@ -831,6 +835,33 @@ public abstract class FileSystemContract {
 			assertAllowed("overwrite", copyInto(source, other));
 			assertThat(refusal("overwrite", store(OutputStream.class, onPolicy)).getMessage())
 					.contains(protectedFile());
+		}
+	}
+
+	/**
+	 * The standard output Ares captures while a test runs stays an allowed target,
+	 * but a standard output the code replaced with its own stream class is refused.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void onlyTheCapturedStandardOutputIsExempt(@TempDir Path directory) throws IOException {
+		protectedPolicy(directory);
+		grantEverything();
+		IOTester.installNew(false, 10_000);
+		try {
+			assertAllowed("overwrite", store(OutputStream.class, System.out));
+			assertAllowed("overwrite", store(OutputStream.class, System.err));
+			PrintStream captured = System.out;
+			System.setOut(new PrintStream(new OwnStream(new ByteArrayOutputStream()), true, StandardCharsets.UTF_8));
+			try {
+				assertUnfollowable(store(OutputStream.class, System.out), OwnStream.class);
+			} finally {
+				System.setOut(captured);
+			}
+		} finally {
+			IOTester.uninstallCurrent();
 		}
 	}
 

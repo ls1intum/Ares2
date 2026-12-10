@@ -902,13 +902,13 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	/**
 	 * Notes the file a JDK file channel or a file stream writes to, and queues what
 	 * any other stream, writer or channel wraps. A file channel of the JDK wraps
-	 * nothing further. The current standard output and error streams are not
-	 * followed, as the test run often puts its own classes behind them. A class
-	 * outside the JDK is refused, as Ares cannot follow it.
+	 * nothing further. The stream Ares captures the console output with is not
+	 * followed, as it keeps the text in memory. Any other class outside the JDK is
+	 * refused, as Ares cannot follow it.
 	 */
 	private static void collectDestination(@Nonnull Object current, @Nonnull List<Path> files,
 			@Nonnull Deque<Object> pending) {
-		if (current == System.out || current == System.err) {
+		if (isAresOutputCapture(current)) {
 			return;
 		}
 		if (!isFollowableJdkClass(current.getClass())) {
@@ -923,6 +923,15 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			addPathField(FileOutputStream.class, current, files);
 		}
 		queueWrappedDestinations(current, pending);
+	}
+
+	/**
+	 * Whether the object is the stream Ares puts behind the standard output and
+	 * error while a test runs. It keeps the text in memory and passes it only to
+	 * the stream the run started with, so it leads to no file the code chose.
+	 */
+	private static boolean isAresOutputCapture(@Nonnull Object current) {
+		return "de.tum.cit.ase.ares.api.io.TestOutStream".equals(current.getClass().getName());
 	}
 
 	/**
