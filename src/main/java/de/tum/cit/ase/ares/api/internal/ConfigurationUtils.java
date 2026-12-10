@@ -12,7 +12,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -570,8 +569,8 @@ public final class ConfigurationUtils {
 
 	/**
 	 * Lists every {@code @Policy} in the order the nearest-wins search meets them:
-	 * the test method, then each class from the innermost outwards, each before the
-	 * superclasses it inherits from.
+	 * the test method, then each class from the innermost outwards, each with its
+	 * interfaces and superclasses in the order JUnit searches them.
 	 *
 	 * @param context the test context.
 	 * @return the policies and where each is declared, nearest first.
@@ -585,8 +584,8 @@ public final class ConfigurationUtils {
 
 	/**
 	 * Returns the places a level can take its {@code @Policy} from: a method
-	 * itself, or a class and its superclasses, each only when it declares a
-	 * {@code @Policy} itself.
+	 * itself, or a class and the types it inherits from, each only when it declares
+	 * a {@code @Policy} itself.
 	 *
 	 * @param level the test method or a class.
 	 * @return the places, nearest first.
@@ -595,8 +594,24 @@ public final class ConfigurationUtils {
 		if (!(level instanceof Class<?> type)) {
 			return Stream.of(level);
 		}
-		return Stream.<Class<?>>iterate(type, Objects::nonNull, Class::getSuperclass)
-				.filter(ConfigurationUtils::declaresPolicy).map(AnnotatedElement.class::cast);
+		return typesInSearchOrder(type).distinct().filter(ConfigurationUtils::declaresPolicy)
+				.map(AnnotatedElement.class::cast);
+	}
+
+	/**
+	 * Returns a type and the types it inherits from in the order JUnit's annotation
+	 * search meets them: the type, then each interface with its own, then the
+	 * superclass with its own, never {@code Object}.
+	 *
+	 * @param type the class or interface.
+	 * @return the types, nearest first; an interface reached twice appears twice.
+	 */
+	private static Stream<Class<?>> typesInSearchOrder(Class<?> type) {
+		Stream<Class<?>> interfaces = Arrays.stream(type.getInterfaces())
+				.filter(candidate -> candidate != Annotation.class).flatMap(ConfigurationUtils::typesInSearchOrder);
+		Stream<Class<?>> superclass = Stream.<Class<?>>ofNullable(type.getSuperclass())
+				.filter(candidate -> candidate != Object.class).flatMap(ConfigurationUtils::typesInSearchOrder);
+		return Stream.concat(Stream.of(type), Stream.concat(interfaces, superclass));
 	}
 
 	/**

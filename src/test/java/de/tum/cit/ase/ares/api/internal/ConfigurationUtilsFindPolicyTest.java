@@ -109,6 +109,46 @@ class ConfigurationUtilsFindPolicyTest {
 		}
 	}
 
+	/** Names a policy file on an interface. */
+	@Policy(FILE)
+	interface FilePolicyInterface {
+	}
+
+	/** Switches Ares off on an interface. */
+	@Policy(activated = false)
+	interface DeactivatedInterface {
+	}
+
+	/** Declares a blank policy and takes a policy file from its interface. */
+	@Policy(withinPath = CODE)
+	static class BlankClassWithFileInterface implements FilePolicyInterface {
+
+		/** Has no policy of its own. */
+		void own() {
+		}
+	}
+
+	/** Takes a policy file from its interface alone. */
+	static class FileInterfaceOnly implements FilePolicyInterface {
+
+		/** Has an active policy naming only the folder of the code. */
+		@Policy(withinPath = CODE)
+		void blank() {
+		}
+	}
+
+	/**
+	 * Takes a policy file from its superclass, but its interface, searched first,
+	 * switches Ares off.
+	 */
+	static class DeactivatedInterfaceBeforeSuperclassFile extends ClassPolicy implements DeactivatedInterface {
+
+		/** Has an active policy naming only the folder of the code. */
+		@Policy(withinPath = CODE)
+		void blankHere() {
+		}
+	}
+
 	/** Names a policy file below a class that names none. */
 	@Policy(FILE)
 	static class OuterFile {
@@ -190,6 +230,33 @@ class ConfigurationUtilsFindPolicyTest {
 	void aClassDeclaringTheSameBlankPolicyAsItsSuperclassIsNamed() throws Exception {
 		assertRefused(TestContextFixtures.of(OuterAroundTwins.Twin.class, "own"), OuterAroundTwins.Twin.class.getName(),
 				OuterAroundTwins.class.getName());
+	}
+
+	/** A blank class policy hiding its interface's file is refused, naming both. */
+	@Test
+	void aBlankClassPolicyHidingAnInterfaceFileIsRefused() throws Exception {
+		assertRefused(TestContextFixtures.of(BlankClassWithFileInterface.class, "own"),
+				BlankClassWithFileInterface.class.getName(), FilePolicyInterface.class.getName());
+	}
+
+	/**
+	 * A blank method policy hiding the file of its class's interface is refused.
+	 */
+	@Test
+	void aBlankMethodPolicyHidingAnInterfaceFileIsRefused() throws Exception {
+		assertRefused(TestContextFixtures.of(FileInterfaceOnly.class, "blank"),
+				FileInterfaceOnly.class.getName() + "#blank", FilePolicyInterface.class.getName());
+	}
+
+	/**
+	 * A deactivated interface policy is met before the superclass's file, as the
+	 * nearest-wins search meets them, so the blank method policy hides no file.
+	 */
+	@Test
+	void aDeactivatedInterfacePolicyBeforeASuperclassFileIsNotRefused() throws Exception {
+		assertThat(ConfigurationUtils
+				.findPolicy(TestContextFixtures.of(DeactivatedInterfaceBeforeSuperclassFile.class, "blankHere")))
+						.hasValueSatisfying(policy -> assertThat(policy.withinPath()).isEqualTo(CODE));
 	}
 
 	/** Blank policies in between do not stop the search for a hidden file. */
