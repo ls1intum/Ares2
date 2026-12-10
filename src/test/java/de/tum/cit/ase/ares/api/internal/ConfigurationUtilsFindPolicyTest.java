@@ -131,6 +131,26 @@ class ConfigurationUtilsFindPolicyTest {
 		}
 	}
 
+	/** The top of a diamond of interfaces. */
+	interface Top {
+	}
+
+	/** The left side of the diamond. */
+	interface Left extends Top {
+	}
+
+	/** The right side of the diamond. */
+	interface Right extends Top {
+	}
+
+	/** A superclass that reaches the top of the diamond once more. */
+	static class DiamondBase implements Top {
+	}
+
+	/** Reaches the top of the diamond on three paths. */
+	static class Diamond extends DiamondBase implements Left, Right {
+	}
+
 	/** Names a policy file on an interface. */
 	@Policy(FILE)
 	interface FilePolicyInterface {
@@ -262,6 +282,16 @@ class ConfigurationUtilsFindPolicyTest {
 	void aBlankPolicyHidingAMetaAnnotatedFileOnTheSameClassIsRefused() throws Exception {
 		assertRefused(TestContextFixtures.of(BlankAndMetaFileOnOneClass.class, "own"),
 				BlankAndMetaFileOnOneClass.class.getName(), BlankAndMetaFileOnOneClass.class.getName());
+	}
+
+	/**
+	 * Types are searched in JUnit's order, interfaces before the superclass, and a
+	 * type reached on several paths is met once, at its first place.
+	 */
+	@Test
+	void aDiamondIsSearchedInJUnitsOrderVisitingEachTypeOnce() {
+		assertThat(ConfigurationUtils.typesInSearchOrder(Diamond.class)).containsExactly(Diamond.class, Left.class,
+				Top.class, Right.class, DiamondBase.class);
 	}
 
 	/** A blank class policy hiding its interface's file is refused, naming both. */

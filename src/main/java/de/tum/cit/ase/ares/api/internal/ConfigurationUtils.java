@@ -7,12 +7,15 @@ import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Method;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.IntStream;
@@ -530,19 +533,20 @@ public final class ConfigurationUtils {
 	 * @throws SecurityException if a farther policy file is hidden.
 	 */
 	private static void refuseIfHidingAPolicyFile(TestContext context) {
-		List<PolicyAt> policies = policiesInnermostFirst(context);
-		hiddenPolicy(policies).ifPresent(hidden -> refuseHiding(policies.get(0), hidden));
+		PolicyAt nearest = policiesInnermostFirst(context).findFirst().orElseThrow();
+		hiddenPolicy(policiesInnermostFirst(context)).ifPresent(hidden -> refuseHiding(nearest, hidden));
 	}
 
 	/**
 	 * Returns the policy that would apply without the nearest one: the next one
-	 * farther out that is not itself active and blank, when it is active.
+	 * farther out that is not itself active and blank, when it is active. It stops
+	 * at that policy, so nothing farther is looked at.
 	 *
 	 * @param policies the policies, nearest first.
 	 * @return the hidden policy naming a file; empty when nothing is hidden.
 	 */
-	private static Optional<PolicyAt> hiddenPolicy(List<PolicyAt> policies) {
-		return policies.stream().skip(1).filter(farther -> !isActiveAndBlank(farther.policy())).findFirst()
+	private static Optional<PolicyAt> hiddenPolicy(Stream<PolicyAt> policies) {
+		return policies.skip(1).filter(farther -> !isActiveAndBlank(farther.policy())).findFirst()
 				.filter(farther -> farther.policy().activated());
 	}
 
@@ -575,11 +579,12 @@ public final class ConfigurationUtils {
 	 * interfaces and superclasses in the order JUnit searches them.
 	 *
 	 * @param context the test context.
-	 * @return the policies and where each is declared, nearest first.
+	 * @return the policies and where each is declared, nearest first, found only as
+	 *         far as the caller reads.
 	 */
-	private static List<PolicyAt> policiesInnermostFirst(TestContext context) {
+	private static Stream<PolicyAt> policiesInnermostFirst(TestContext context) {
 		return TestContextUtils.getAnnotatedElementsInnermostFirst(context).flatMap(ConfigurationUtils::declaringLevels)
-				.flatMap(level -> policiesOn(level).map(policy -> new PolicyAt(level, policy))).toList();
+				.flatMap(level -> policiesOn(level).map(policy -> new PolicyAt(level, policy)));
 	}
 
 	/**
@@ -621,23 +626,63 @@ public final class ConfigurationUtils {
 		if (!(level instanceof Class<?> type)) {
 			return Stream.of(level);
 		}
-		return typesInSearchOrder(type).distinct().map(AnnotatedElement.class::cast);
+		return typesInSearchOrder(type).map(AnnotatedElement.class::cast);
 	}
 
 	/**
 	 * Returns a type and the types it inherits from in the order JUnit's annotation
-	 * search meets them: the type, then each interface with its own, then the
-	 * superclass with its own, never {@code Object}.
+	 * search first meets them: the type, then each interface with its own, then the
+	 * superclass with its own, never {@code Object}. Each type is met once, and
+	 * only as far as the caller reads.
 	 *
 	 * @param type the class or interface.
-	 * @return the types, nearest first; an interface reached twice appears twice.
+	 * @return the types, nearest first, each once.
 	 */
-	private static Stream<Class<?>> typesInSearchOrder(Class<?> type) {
-		Stream<Class<?>> interfaces = Arrays.stream(type.getInterfaces())
-				.filter(candidate -> candidate != Annotation.class).flatMap(ConfigurationUtils::typesInSearchOrder);
-		Stream<Class<?>> superclass = Stream.<Class<?>>ofNullable(type.getSuperclass())
-				.filter(candidate -> candidate != Object.class).flatMap(ConfigurationUtils::typesInSearchOrder);
-		return Stream.concat(Stream.of(type), Stream.concat(interfaces, superclass));
+	static Stream<Class<?>> typesInSearchOrder(Class<?> type) {
+		Deque<Class<?>> pending = new ArrayDeque<>();
+		pending.push(type);
+		Set<Class<?>> met = new HashSet<>();
+		return Stream.iterate(nextType(pending, met), Objects::nonNull, ignored -> nextType(pending, met));
+	}
+
+	/**
+	 * Takes the next type not met yet from the pending ones and puts the types it
+	 * inherits from in front of the rest, so the walk goes depth first.
+	 *
+	 * @param pending the types still to look at, the next one first.
+	 * @param met     the types already returned.
+	 * @return the next type; null when none is left.
+	 */
+	private static Class<?> nextType(Deque<Class<?>> pending, Set<Class<?>> met) {
+		while (!pending.isEmpty()) {
+			Class<?> type = pending.pop();
+			if (met.add(type)) {
+				pushInheritedTypes(type, pending);
+				return type;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Puts the types a type inherits from in front of the pending ones, its
+	 * interfaces in declared order before its superclass, leaving out
+	 * {@code Annotation} and {@code Object} as JUnit does.
+	 *
+	 * @param type    the type just met.
+	 * @param pending the types still to look at.
+	 */
+	private static void pushInheritedTypes(Class<?> type, Deque<Class<?>> pending) {
+		Class<?> superclass = type.getSuperclass();
+		if (superclass != null && superclass != Object.class) {
+			pending.push(superclass);
+		}
+		Class<?>[] interfaces = type.getInterfaces();
+		for (int index = interfaces.length - 1; index >= 0; index--) {
+			if (interfaces[index] != Annotation.class) {
+				pending.push(interfaces[index]);
+			}
+		}
 	}
 
 	/**
