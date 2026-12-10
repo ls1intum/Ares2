@@ -1593,7 +1593,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 */
 	private static boolean isSameExistingFile(@Nonnull Path candidate, @Nonnull Path protectedRealPath) {
 		try {
-			return Files.exists(candidate, LinkOption.NOFOLLOW_LINKS) && Files.isSameFile(candidate, protectedRealPath);
+			return Files.isSameFile(candidate, protectedRealPath);
 		} catch (NoSuchFileException missing) {
 			return false;
 		} catch (IOException uncomparable) {
