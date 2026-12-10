@@ -965,6 +965,23 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * Only the JDK's own attribute calls have their attribute arguments skipped: a
+	 * look-alike {@code write} of other code that takes a path still has that path
+	 * checked, and one leading to the protected file is refused.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void aLookAlikeAttributeWriteStillHasItsPathChecked(@TempDir Path directory) throws IOException {
+		Path policy = protectedPolicy(directory);
+		grantEverything();
+		Call write = method(OwnAttributeView.class, "write", new Class<?>[] { Path.class, ByteBuffer.class },
+				new OwnAttributeView(), policy, ByteBuffer.allocate(0));
+		assertThat(refusal("overwrite", write).getMessage()).contains(protectedFile());
+	}
+
+	/**
 	 * A formatter made without arguments, as every formatted message makes one,
 	 * names no file and stays allowed while policy files are protected.
 	 *
@@ -1031,6 +1048,60 @@ public abstract class FileSystemContract {
 		@Override
 		public void write(int b) throws IOException {
 			wrapped.write(b);
+		}
+	}
+
+	/**
+	 * A user-defined attribute view of the code under test with a {@code write}
+	 * that takes a path, which only resembles the JDK's.
+	 */
+	private static final class OwnAttributeView implements UserDefinedFileAttributeView {
+
+		/** {@inheritDoc} */
+		@Override
+		public String name() {
+			return "user";
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public List<String> list() {
+			return List.of();
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public int size(String name) {
+			return 0;
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public int read(String name, ByteBuffer buffer) {
+			return 0;
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public int write(String name, ByteBuffer buffer) {
+			return 0;
+		}
+
+		/**
+		 * Would write the bytes into the given file.
+		 *
+		 * @param target the file
+		 * @param buffer the bytes
+		 * @return the number of bytes
+		 */
+		public int write(Path target, ByteBuffer buffer) {
+			return buffer.remaining();
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public void delete(String name) {
+			throw new UnsupportedOperationException(name);
 		}
 	}
 

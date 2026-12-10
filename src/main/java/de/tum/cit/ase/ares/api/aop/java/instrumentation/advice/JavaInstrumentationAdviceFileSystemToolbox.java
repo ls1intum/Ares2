@@ -755,7 +755,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		} else {
 			touchedPath = parameters == null ? null
 					: findProtectedPath(parameters,
-							protectedPathIgnoreValues(declaringTypeName, methodName, instance,
+							protectedPathIgnoreValues(declaringTypeName, methodName, parameters, instance,
 									parameterIgnoreValues(declaringTypeName + "." + methodName, methodName, instance)),
 							protectedPaths, foldersAboveCount);
 		}
@@ -777,22 +777,37 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	/**
 	 * Which arguments the policy-file check reads as paths. It refuses an invalid
-	 * path, so it skips the arguments of an attribute call that never are one: the
-	 * attribute name and value of {@code setAttribute} and the attribute name a
-	 * user-defined attribute view writes. Every other call keeps the rule the
+	 * path, so it skips the attribute name and value of {@code setAttribute} on
+	 * {@code Files} or a JDK file system, and the attribute name a JDK user-defined
+	 * attribute view writes, each only for the JDK's own parameter types. Every
+	 * other call, a look-alike of other code included, keeps the rule the
 	 * allow-list uses, given as {@code allowListRule}.
 	 */
 	@Nonnull
 	private static IgnoreValues protectedPathIgnoreValues(@Nonnull String declaringTypeName, @Nonnull String methodName,
-			@Nullable Object instance, @Nonnull IgnoreValues allowListRule) {
-		if ("setAttribute".equals(methodName) && ("java.nio.file.Files".equals(declaringTypeName)
-				|| instance instanceof java.nio.file.spi.FileSystemProvider)) {
+			@Nonnull Object[] parameters, @Nullable Object instance, @Nonnull IgnoreValues allowListRule) {
+		if (isJdkAttributeSetting(declaringTypeName, methodName, parameters, instance)) {
 			return IgnoreValues.allExcept(0);
 		}
-		if ("write".equals(methodName) && instance instanceof java.nio.file.attribute.UserDefinedFileAttributeView) {
+		if ("write".equals(methodName) && instance instanceof java.nio.file.attribute.UserDefinedFileAttributeView
+				&& instance.getClass().getClassLoader() == null && parameters.length == 2
+				&& parameters[0] instanceof String && parameters[1] instanceof java.nio.ByteBuffer) {
 			return IgnoreValues.ALL;
 		}
 		return allowListRule;
+	}
+
+	/**
+	 * Whether the call is {@code setAttribute(Path, String, Object, LinkOption...)}
+	 * of {@code Files} or of a file system provider of the JDK.
+	 */
+	private static boolean isJdkAttributeSetting(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nonnull Object[] parameters, @Nullable Object instance) {
+		boolean jdkOwner = "java.nio.file.Files".equals(declaringTypeName)
+				|| instance instanceof java.nio.file.spi.FileSystemProvider
+						&& instance.getClass().getClassLoader() == null;
+		return "setAttribute".equals(methodName) && jdkOwner && parameters.length == 4 && parameters[0] instanceof Path
+				&& parameters[1] instanceof String && parameters[3] instanceof LinkOption[];
 	}
 
 	/**
