@@ -8,7 +8,6 @@ import java.lang.reflect.Method;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
@@ -18,8 +17,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.Spliterator;
+import java.util.Spliterators;
+import java.util.function.Consumer;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
@@ -590,29 +593,119 @@ public final class ConfigurationUtils {
 	/**
 	 * Returns every {@code @Policy} a method or type carries itself, in the order
 	 * JUnit's annotation search meets them: the direct one, then those its own
-	 * annotations carry, each searched in turn the same way.
+	 * annotations carry, each searched in turn the same way. It reads only as far
+	 * as the caller does.
 	 *
 	 * @param element the method or type.
 	 * @return its policies, nearest first; none for inherited ones.
 	 */
-	private static Stream<Policy> policiesOn(AnnotatedElement element) {
-		return policiesOn(element, new HashSet<>());
+	static Stream<Policy> policiesOn(AnnotatedElement element) {
+		return StreamSupport.stream(new CarriedPolicies(element), false);
 	}
 
 	/**
-	 * Returns every {@code @Policy} an element carries itself, searching each
-	 * annotation type at most once, and none from {@code java.lang.annotation}.
-	 *
-	 * @param element the method, type or annotation type.
-	 * @param visited the annotation types already searched.
-	 * @return its policies, nearest first.
+	 * Walks the policies an element carries, depth first and only as far as it is
+	 * asked to. Like JUnit, it searches each annotation use once, compared by
+	 * value, and leaves out the {@code java.lang.annotation} types.
 	 */
-	private static Stream<Policy> policiesOn(AnnotatedElement element, Set<Class<? extends Annotation>> visited) {
-		Stream<Policy> direct = Stream.ofNullable(element.getDeclaredAnnotation(Policy.class));
-		Stream<Policy> carried = Arrays.stream(element.getDeclaredAnnotations()).map(Annotation::annotationType)
-				.filter(type -> type != Policy.class && !type.getName().startsWith("java.lang.annotation.")) //$NON-NLS-1$
-				.filter(visited::add).flatMap(type -> policiesOn(type, visited));
-		return Stream.concat(direct, carried);
+	private static final class CarriedPolicies extends Spliterators.AbstractSpliterator<Policy> {
+
+		/** The element whose direct policy comes first; null once read. */
+		private AnnotatedElement root;
+
+		/** The element whose own annotations are still to be queued; null when none. */
+		private AnnotatedElement toExpand;
+
+		/** The annotation uses still to search, the next one first. */
+		private final Deque<Annotation> pending = new ArrayDeque<>();
+
+		/** The annotation uses already searched. */
+		private final Set<Annotation> searched = new HashSet<>();
+
+		/**
+		 * Starts the walk at an element.
+		 *
+		 * @param element the method or type.
+		 */
+		CarriedPolicies(AnnotatedElement element) {
+			super(Long.MAX_VALUE, Spliterator.ORDERED | Spliterator.NONNULL);
+			this.root = element;
+		}
+
+		/**
+		 * Hands the next policy to the action, if there is one.
+		 *
+		 * @param action what receives the policy.
+		 * @return whether there was one.
+		 */
+		@Override
+		public boolean tryAdvance(Consumer<? super Policy> action) {
+			Optional<Policy> next = nextPolicy();
+			next.ifPresent(action);
+			return next.isPresent();
+		}
+
+		/**
+		 * Finds the next policy: first the element's direct one, then those its
+		 * annotations carry.
+		 *
+		 * @return the next policy; empty when the walk is over.
+		 */
+		private Optional<Policy> nextPolicy() {
+			Optional<Policy> next = rootPolicy();
+			while (next.isEmpty() && queueAndCheckPending()) {
+				next = searchNextUse();
+			}
+			return next;
+		}
+
+		/**
+		 * Returns the element's direct policy once, leaving its annotations to be
+		 * queued only if the walk goes on.
+		 *
+		 * @return the direct policy; empty when there is none or it was returned.
+		 */
+		private Optional<Policy> rootPolicy() {
+			if (root == null) {
+				return Optional.empty();
+			}
+			toExpand = root;
+			root = null;
+			return Optional.ofNullable(toExpand.getDeclaredAnnotation(Policy.class));
+		}
+
+		/**
+		 * Queues the annotations of the element last searched in front of the rest, in
+		 * declared order, and says whether any use is left to search.
+		 *
+		 * @return whether a use is pending.
+		 */
+		private boolean queueAndCheckPending() {
+			if (toExpand != null) {
+				Annotation[] annotations = toExpand.getDeclaredAnnotations();
+				toExpand = null;
+				for (int index = annotations.length - 1; index >= 0; index--) {
+					pending.push(annotations[index]);
+				}
+			}
+			return !pending.isEmpty();
+		}
+
+		/**
+		 * Searches the next pending annotation use, unless it was searched already or
+		 * its type is left out, and returns the policy its type declares directly.
+		 *
+		 * @return that policy; empty when the use was skipped or has none.
+		 */
+		private Optional<Policy> searchNextUse() {
+			Annotation use = pending.pop();
+			Class<? extends Annotation> type = use.annotationType();
+			if (type == Policy.class || type.getName().startsWith("java.lang.annotation.") || !searched.add(use)) { //$NON-NLS-1$
+				return Optional.empty();
+			}
+			toExpand = type;
+			return Optional.ofNullable(type.getDeclaredAnnotation(Policy.class));
+		}
 	}
 
 	/**

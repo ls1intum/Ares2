@@ -2,11 +2,19 @@ package de.tum.cit.ase.ares.api.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+import java.lang.annotation.Annotation;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
+import java.lang.reflect.AnnotatedElement;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 
@@ -129,6 +137,54 @@ class ConfigurationUtilsFindPolicyTest {
 		/** Has no policy of its own. */
 		void own() {
 		}
+	}
+
+	/** Carries a deactivated policy. */
+	@Retention(RetentionPolicy.RUNTIME)
+	@Target(ElementType.ANNOTATION_TYPE)
+	@Policy(activated = false)
+	@interface Off {
+	}
+
+	/** Carries a deactivated policy through {@link Off}. */
+	@Retention(RetentionPolicy.RUNTIME)
+	@Target(ElementType.ANNOTATION_TYPE)
+	@Off
+	@interface Branch {
+	}
+
+	/** Carries a blank policy, whatever its value. */
+	@Retention(RetentionPolicy.RUNTIME)
+	@Target(ElementType.ANNOTATION_TYPE)
+	@Policy(withinPath = CODE)
+	@interface Shared {
+
+		/**
+		 * Tells one use apart from another.
+		 *
+		 * @return the number of this use.
+		 */
+		int value();
+	}
+
+	/** Carries {@link Shared} with the value 1. */
+	@Retention(RetentionPolicy.RUNTIME)
+	@Target(ElementType.TYPE)
+	@Shared(1)
+	@interface LeftShared {
+	}
+
+	/** Carries {@link Shared} with the value 2. */
+	@Retention(RetentionPolicy.RUNTIME)
+	@Target(ElementType.TYPE)
+	@Shared(2)
+	@interface RightShared {
+	}
+
+	/** Reaches {@link Shared} through two different uses of it. */
+	@LeftShared
+	@RightShared
+	static class SharedTwice {
 	}
 
 	/** The top of a diamond of interfaces. */
@@ -282,6 +338,42 @@ class ConfigurationUtilsFindPolicyTest {
 	void aBlankPolicyHidingAMetaAnnotatedFileOnTheSameClassIsRefused() throws Exception {
 		assertRefused(TestContextFixtures.of(BlankAndMetaFileOnOneClass.class, "own"),
 				BlankAndMetaFileOnOneClass.class.getName(), BlankAndMetaFileOnOneClass.class.getName());
+	}
+
+	/**
+	 * An element's own annotations are not read while its direct policy decides.
+	 */
+	@Test
+	void anElementsAnnotationsAreNotReadWhileItsDirectPolicyDecides() throws Exception {
+		Policy blank = WithoutFartherPolicy.class.getDeclaredMethod("blank").getAnnotation(Policy.class);
+		AnnotatedElement element = mock(AnnotatedElement.class);
+		when(element.getDeclaredAnnotation(Policy.class)).thenReturn(blank);
+		when(element.getDeclaredAnnotations()).thenThrow(new AssertionError("the annotations were read"));
+
+		assertThat(ConfigurationUtils.policiesOn(element).findFirst()).containsSame(blank);
+	}
+
+	/** A later annotation is not looked at once an earlier one carries a policy. */
+	@Test
+	void aLaterAnnotationIsNotLookedAtOnceAnEarlierOneCarriesAPolicy() {
+		Annotation branch = mock(Annotation.class);
+		doReturn(Branch.class).when(branch).annotationType();
+		Annotation later = mock(Annotation.class);
+		AnnotatedElement element = mock(AnnotatedElement.class);
+		when(element.getDeclaredAnnotations()).thenReturn(new Annotation[] { branch, later });
+
+		assertThat(Stream.of(element).flatMap(ConfigurationUtils::policiesOn).findFirst())
+				.hasValueSatisfying(policy -> assertThat(policy.activated()).isFalse());
+		verify(later, never()).annotationType();
+	}
+
+	/**
+	 * Two uses of one annotation with different values are each searched, as JUnit
+	 * tracks the uses it has searched rather than their types.
+	 */
+	@Test
+	void twoUsesOfOneAnnotationAreEachSearched() {
+		assertThat(ConfigurationUtils.policiesOn(SharedTwice.class)).hasSize(2);
 	}
 
 	/**
