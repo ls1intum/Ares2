@@ -433,6 +433,16 @@ public final class PolicyFileMain {
 	}
 
 	/**
+	 * Stores properties into a new stream on the file descriptor of the given
+	 * stream, which the test opened on a file.
+	 */
+	public static void storePropertiesIntoDescriptorAlias(OutputStream out) throws IOException {
+		Properties properties = new Properties();
+		properties.setProperty("key", "changed");
+		properties.store(new FileOutputStream(((FileOutputStream) out).getFD()), "");
+	}
+
+	/**
 	 * Stores properties through a writer around the given stream, which the test
 	 * opened.
 	 */

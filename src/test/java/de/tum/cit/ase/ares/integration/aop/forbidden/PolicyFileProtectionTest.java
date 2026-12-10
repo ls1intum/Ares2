@@ -1769,6 +1769,16 @@ class PolicyFileProtectionTest {
 	}
 
 	/**
+	 * Stores properties into a new stream on the file descriptor of a stream on the
+	 * policy in the archunit and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoADescriptorAliasOfThePolicyIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertWriteIntoPolicyStreamRefused(ARCHUNIT_ASPECTJ_POLICY, PolicyFileMain::storePropertiesIntoDescriptorAlias);
+	}
+
+	/**
 	 * Stores properties through a writer around a stream on the policy in the
 	 * archunit and aspectj combination, which is refused.
 	 */
@@ -1860,6 +1870,18 @@ class PolicyFileProtectionTest {
 	void test_storingPropertiesIntoAWrappedStreamOnThePolicyIsRefusedMavenArchunitInstrumentation() throws IOException {
 		assertWriteIntoPolicyStreamRefused(ARCHUNIT_INSTRUMENTATION_POLICY,
 				PolicyFileMain::storePropertiesIntoBuffered);
+	}
+
+	/**
+	 * Stores properties into a new stream on the file descriptor of a stream on the
+	 * policy in the archunit and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoADescriptorAliasOfThePolicyIsRefusedMavenArchunitInstrumentation()
+			throws IOException {
+		assertWriteIntoPolicyStreamRefused(ARCHUNIT_INSTRUMENTATION_POLICY,
+				PolicyFileMain::storePropertiesIntoDescriptorAlias);
 	}
 
 	/**
@@ -1959,6 +1981,16 @@ class PolicyFileProtectionTest {
 	}
 
 	/**
+	 * Stores properties into a new stream on the file descriptor of a stream on the
+	 * policy in the wala and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoADescriptorAliasOfThePolicyIsRefusedMavenWalaAspectJ() throws IOException {
+		assertWriteIntoPolicyStreamRefused(WALA_ASPECTJ_POLICY, PolicyFileMain::storePropertiesIntoDescriptorAlias);
+	}
+
+	/**
 	 * Stores properties through a writer around a stream on the policy in the wala
 	 * and aspectj combination, which is refused.
 	 */
@@ -2049,6 +2081,17 @@ class PolicyFileProtectionTest {
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_storingPropertiesIntoAWrappedStreamOnThePolicyIsRefusedMavenWalaInstrumentation() throws IOException {
 		assertWriteIntoPolicyStreamRefused(WALA_INSTRUMENTATION_POLICY, PolicyFileMain::storePropertiesIntoBuffered);
+	}
+
+	/**
+	 * Stores properties into a new stream on the file descriptor of a stream on the
+	 * policy in the wala and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoADescriptorAliasOfThePolicyIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertWriteIntoPolicyStreamRefused(WALA_INSTRUMENTATION_POLICY,
+				PolicyFileMain::storePropertiesIntoDescriptorAlias);
 	}
 
 	/**

@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.aop.java.instrumentation.advice;
 
 import java.io.File;
+import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -960,22 +961,66 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Adds the file named in the {@code path} field the given JDK class declares,
-	 * if the object holds one. A field Ares cannot read refuses the call.
+	 * Adds the file named in the {@code path} field the given JDK class declares.
+	 * Without a path the object writes to a file descriptor, whose file Ares cannot
+	 * tell, so the call is refused unless that is the standard output or error. A
+	 * field Ares cannot read refuses the call too.
 	 */
 	private static void addPathField(@Nonnull Class<?> owner, @Nonnull Object holder, @Nonnull List<Path> files) {
+		boolean standardOutput;
 		try {
 			@Nonnull
 			Field pathField = owner.getDeclaredField("path");
 			pathField.setAccessible(true);
 			if (pathField.get(holder) instanceof String path) {
 				files.add(Path.of(path));
+				return;
 			}
+			standardOutput = writesToStandardOutput(owner, holder);
 		} catch (NoSuchFieldException | IllegalAccessException | InaccessibleObjectException | SecurityException
 				| InvalidPathException unreadable) {
 			throw new SecurityException(localize("security.advice.file.system.unknown.action", "stream target"),
 					unreadable);
 		}
+		if (!standardOutput) {
+			throw new SecurityException(
+					localize("security.advice.file.system.unnamed.descriptor", holder.getClass().getName()));
+		}
+	}
+
+	/**
+	 * Whether the file descriptor in the {@code fd} field the given JDK class
+	 * declares is the JVM's standard output or error: the very descriptor the JDK
+	 * keeps for it, or one with its number while that one is open.
+	 */
+	private static boolean writesToStandardOutput(@Nonnull Class<?> owner, @Nonnull Object holder)
+			throws NoSuchFieldException, IllegalAccessException {
+		@Nonnull
+		Field descriptorField = owner.getDeclaredField("fd");
+		descriptorField.setAccessible(true);
+		@Nullable
+		Object descriptor = descriptorField.get(holder);
+		return descriptor == FileDescriptor.out || descriptor == FileDescriptor.err
+				|| descriptor instanceof FileDescriptor given && (sameDescriptorNumber(given, FileDescriptor.out)
+						|| sameDescriptorNumber(given, FileDescriptor.err));
+	}
+
+	/**
+	 * Whether two file descriptors hold the same open number, or on Windows the
+	 * same open handle. A closed or unused one holds -1 and matches nothing.
+	 */
+	private static boolean sameDescriptorNumber(@Nonnull FileDescriptor given, @Nonnull FileDescriptor standard)
+			throws NoSuchFieldException, IllegalAccessException {
+		@Nonnull
+		Field number = FileDescriptor.class.getDeclaredField("fd");
+		number.setAccessible(true);
+		@Nonnull
+		Field handle = FileDescriptor.class.getDeclaredField("handle");
+		handle.setAccessible(true);
+		int givenNumber = number.getInt(given);
+		long givenHandle = handle.getLong(given);
+		return givenNumber != -1 && givenNumber == number.getInt(standard)
+				|| givenHandle != -1 && givenHandle == handle.getLong(standard);
 	}
 
 	/**

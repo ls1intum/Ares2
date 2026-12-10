@@ -839,6 +839,50 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * A file stream or channel of the JDK made on a file descriptor rather than a
+	 * path is refused, as Ares cannot tell its file: here one on the descriptor of
+	 * a stream on the protected file. The standard output and error stay allowed.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void aStreamOnAFileDescriptorIsRefusedExceptTheStandardOutputs(@TempDir Path directory) throws IOException {
+		Path policy = protectedPolicy(directory);
+		Path source = Files.writeString(directory.resolve("source.txt"), "source");
+		grantEverything();
+		byte[] before = Files.readAllBytes(policy);
+		try (FileOutputStream onPolicy = new FileOutputStream(policy.toFile(), true);
+				FileOutputStream alias = new FileOutputStream(onPolicy.getFD());
+				FileChannel reading = FileChannel.open(source, StandardOpenOption.READ)) {
+			assertUnnamedDescriptor(store(OutputStream.class, alias), FileOutputStream.class);
+			assertUnnamedDescriptor(copyInto(source, new BufferedOutputStream(alias)), FileOutputStream.class);
+			FileChannel aliasChannel = alias.getChannel();
+			assertUnnamedDescriptor(method(FileChannel.class, "transferTo",
+					new Class<?>[] { long.class, long.class, WritableByteChannel.class }, reading, 0L, 1L,
+					aliasChannel), aliasChannel.getClass());
+		}
+		assertThat(Files.readAllBytes(policy)).isEqualTo(before);
+		for (FileDescriptor standard : List.of(FileDescriptor.out, FileDescriptor.err)) {
+			OutputStream target = new PrintStream(new FileOutputStream(standard), true, StandardCharsets.UTF_8);
+			assertAllowed("overwrite", store(OutputStream.class, target));
+			assertAllowed("overwrite", copyInto(source, target));
+		}
+	}
+
+	/**
+	 * Asserts the call is refused as writing, through an object of the given class,
+	 * to a file descriptor whose file Ares cannot tell.
+	 *
+	 * @param call the call
+	 * @param type the class of the object writing to the descriptor
+	 */
+	private void assertUnnamedDescriptor(Call call, Class<?> type) {
+		assertThat(refusal("overwrite", call).getMessage())
+				.isEqualTo(Messages.localized("security.advice.file.system.unnamed.descriptor", type.getName()));
+	}
+
+	/**
 	 * The standard output Ares captures while a test runs stays an allowed target,
 	 * but a standard output the code replaced with its own stream class is refused.
 	 *
