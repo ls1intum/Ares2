@@ -47,13 +47,18 @@ class MessagesBundleLoadingTest {
 
 	/**
 	 * Reads the text the key gives with the arguments the tests use, straight from
-	 * the text file of a language.
+	 * the text file of a language, or from the default file when that language has
+	 * no file of its own.
 	 *
 	 * @param locale the language
 	 * @return the expected text
 	 */
 	private static String textIn(Locale locale) {
-		return String.format(ResourceBundle.getBundle(BUNDLE, locale).getString(KEY), "a", "b");
+		ResourceBundle bundle = ResourceBundle.getBundle(BUNDLE, locale);
+		if (!bundle.getLocale().getLanguage().equals(locale.getLanguage())) {
+			bundle = ResourceBundle.getBundle(BUNDLE, Locale.ROOT);
+		}
+		return String.format(bundle.getString(KEY), "a", "b");
 	}
 
 	/**
