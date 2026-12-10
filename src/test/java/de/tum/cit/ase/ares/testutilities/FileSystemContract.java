@@ -24,6 +24,7 @@ import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileChannel.MapMode;
@@ -42,8 +43,10 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.UserDefinedFileAttributeView;
 import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.Formatter;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -904,6 +907,44 @@ public abstract class FileSystemContract {
 				.isEqualTo(Messages.localized("security.instrumentation.invalid.path", invalid));
 		set("pathsProtectedFromChange", new String[0]);
 		assertAllowed("overwrite", open);
+	}
+
+	/**
+	 * An attribute name is no path, so the policy-file check does not refuse one
+	 * that would be an invalid path, while the file the attribute is set on is
+	 * still checked.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void anAttributeNameIsNoPathForThePolicyFileCheck(@TempDir Path directory) throws IOException {
+		Path policy = protectedPolicy(directory);
+		Path other = Files.writeString(directory.resolve("other.txt"), "other");
+		grantEverything();
+		Class<?>[] types = { Path.class, String.class, Object.class, LinkOption[].class };
+		assertAllowed("overwrite", method(Files.class, "setAttribute", types, null, other, "basic:\0name", Boolean.TRUE,
+				new LinkOption[0]));
+		assertThat(refusal("overwrite", method(Files.class, "setAttribute", types, null, policy, "basic:\0name",
+				Boolean.TRUE, new LinkOption[0])).getMessage()).contains(protectedFile());
+		UserDefinedFileAttributeView view = Files.getFileAttributeView(other, UserDefinedFileAttributeView.class);
+		Assumptions.assumeTrue(view != null, "this file system has no user-defined attributes");
+		assertAllowed("overwrite", method(UserDefinedFileAttributeView.class, "write",
+				new Class<?>[] { String.class, ByteBuffer.class }, view, "user\0name", ByteBuffer.allocate(0)));
+	}
+
+	/**
+	 * A formatter made without arguments, as every formatted message makes one,
+	 * names no file and stays allowed while policy files are protected.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void aFormatterWithoutArgumentsStaysAllowed(@TempDir Path directory) throws IOException {
+		protectedPolicy(directory);
+		grantEverything();
+		assertAllowed("overwrite", constructor(Formatter.class, new Class<?>[0]));
 	}
 
 	/**

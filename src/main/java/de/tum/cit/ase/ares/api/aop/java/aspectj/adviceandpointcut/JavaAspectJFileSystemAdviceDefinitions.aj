@@ -728,7 +728,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 					foldersAboveCount);
 		} else {
 			touchedPath = parameters == null ? null
-					: findProtectedPath(parameters, parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature), methodName, instance),
+					: findProtectedPath(parameters,
+							protectedPathIgnoreValues(declaringTypeName, methodName, instance,
+									parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature), methodName, instance)),
 							protectedPaths, foldersAboveCount);
 		}
 		if (touchedPath == null && changeTargets == null && instance != null) {
@@ -745,6 +747,26 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 					localizeAction(action), touchedPath, describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
 					localize("security.advice.denial.reason.policy.file.protected")));
 		}
+	}
+
+	/**
+	 * Which arguments the policy-file check reads as paths. It refuses an invalid
+	 * path, so it skips the arguments of an attribute call that never are one:
+	 * the attribute name and value of {@code setAttribute} and the attribute name
+	 * a user-defined attribute view writes. Every other call keeps the rule the
+	 * allow-list uses, given as {@code allowListRule}.
+	 */
+	@Nonnull
+	private static IgnoreValues protectedPathIgnoreValues(@Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nullable Object instance, @Nonnull IgnoreValues allowListRule) {
+		if ("setAttribute".equals(methodName) && ("java.nio.file.Files".equals(declaringTypeName)
+				|| instance instanceof java.nio.file.spi.FileSystemProvider)) {
+			return IgnoreValues.allExcept(0);
+		}
+		if ("write".equals(methodName) && instance instanceof java.nio.file.attribute.UserDefinedFileAttributeView) {
+			return IgnoreValues.ALL;
+		}
+		return allowListRule;
 	}
 
 	/**
