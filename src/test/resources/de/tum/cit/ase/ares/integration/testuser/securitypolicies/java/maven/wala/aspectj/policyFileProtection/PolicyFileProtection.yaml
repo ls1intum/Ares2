@@ -1,0 +1,31 @@
+thisPolicyFileCompliesToThePolicyVersion: 1
+regardingTheSupervisedCode:
+  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_WALA_AND_ASPECTJ
+  theSupervisedCodeUsesTheFollowingPackage: "de.tum.cit.ase.ares"
+  theMainClassInsideThisPackageIs: "Main"
+  theFollowingClassesAreTestClasses:
+    - "de.tum.cit.ase.ares.integration.aop.forbidden.PolicyFileProtectionTest"
+  theFollowingResourceAccessesArePermitted:
+    regardingFileSystemInteractions:
+      # Everything in this folder may be read, changed, created and deleted, the
+      # policy file included as far as this rule goes. Ares must still refuse every
+      # change to the policy file and every move or deletion of this folder.
+      - readAllFiles: true
+        overwriteAllFiles: true
+        createAllFiles: true
+        executeAllFiles: false
+        deleteAllFiles: true
+        onThisPathAndAllPathsBelow: "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/policyFileProtection"
+    regardingNetworkConnections: [ ]
+    regardingCommandExecutions: [ ]
+    regardingThreadCreations: [ ]
+    regardingPackageImports:
+      - importTheFollowingPackage: "java.io"
+      - importTheFollowingPackage: "java.nio"
+      - importTheFollowingPackage: "java.nio.channels"
+      - importTheFollowingPackage: "java.nio.charset"
+      - importTheFollowingPackage: "java.nio.file"
+      - importTheFollowingPackage: "java.nio.file.attribute"
+      - importTheFollowingPackage: "java.util"
+    regardingTimeouts:
+      - timeout: 3000

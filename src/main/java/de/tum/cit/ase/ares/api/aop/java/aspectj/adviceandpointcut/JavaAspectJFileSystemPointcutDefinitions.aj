@@ -143,7 +143,9 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
     // Instrumentation rewrites application archive calls to JavaInstrumentationArchiveCallSite,
     // which checks them itself; that check is inactive under an AspectJ policy. Exclude the
     // wrapper here: the agent loads it on the boot class loader, which sees AspectJ only when it
-    // is on the boot class path, so a woven copy stops the agent from starting.
+    // is on the boot class path, so a woven copy stops the agent from starting. The file system
+    // toolbox of instrumentation is loaded there too and lists folders itself, so it is excluded
+    // for the same reason.
     pointcut filesReadMethods():
             (call(* java.awt.Toolkit+.createImage(..)) ||
                     call(* java.awt.Toolkit+.getImage(..)) ||
@@ -179,6 +181,8 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.nio.file.Files+.lines(..)) ||
                     call(* java.nio.file.Files+.newBufferedReader(..)) ||
                     call(* java.nio.file.Files+.newByteChannel(..)) ||
+                    call(* java.nio.file.SecureDirectoryStream+.newByteChannel(..)) ||
+                    call(* java.nio.file.SecureDirectoryStream+.newDirectoryStream(..)) ||
                     call(* java.nio.file.Files+.newDirectoryStream(..)) ||
                     call(* java.nio.file.Files+.newInputStream(..)) ||
                     call(* java.nio.file.Files+.readAllBytes(..)) ||
@@ -227,15 +231,17 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.util.prefs.Preferences+.exportSubtree(..)) ||
                     call(* java.util.prefs.Preferences+.userRoot(..)) ||
                     call(* java.util.prefs.Preferences+.systemRoot(..)))
-            && !within(de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationArchiveCallSite);
+            && !within(de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationArchiveCallSite)
+            && !within(de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceFileSystemToolbox);
 
     // Note: Files.newByteChannel is intentionally NOT included here.
     // It is already in filesReadMethods, and the actual operation (read/write/create)
     // is determined by the OpenOptions passed to it. The deriveActionChecks() method handles
     // the semantic classification based on the options. Methods like Files.readString() and
     // Files.readAllLines() internally call newByteChannel() with default READ-only options.
-    // Note: Files.move is included here AND in filesDeleteMethods because it both
-    // writes to the destination and deletes the source. Files.copy does not delete the
+    // Note: Files.move and SecureDirectoryStream.move are included here AND in
+    // filesDeleteMethods because each writes to the destination and deletes the
+    // source. Files.copy does not delete the
     // source, but IS also registered in filesReadMethods above: its source path must be
     // checked as READ, not OVERWRITE (I-114/TD-063) - see checkCopyOrTransferSpecialCase.
     pointcut filesWriteMethods():
@@ -248,7 +254,9 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.nio.file.Files+.setAttribute(..)) ||
                     call(* java.nio.file.Files+.setLastModifiedTime(..)) ||
                     call(* java.nio.file.Files+.setOwner(..)) ||
-                    call(* java.nio.file.Files+.setPosixFilePermissions(..)));
+                    call(* java.nio.file.Files+.setPosixFilePermissions(..)) ||
+                    call(* java.nio.file.SecureDirectoryStream+.getFileAttributeView(..)) ||
+                    call(* java.nio.file.SecureDirectoryStream+.move(..)));
 
     // Note: Files.newByteChannel is intentionally NOT included here.
     // It is already in filesReadMethods, and the actual operation is determined
@@ -276,6 +284,7 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.nio.file.Files+.deleteIfExists(..)) ||
                     call(* java.nio.file.Files+.move(..)) ||
                     call(* java.nio.file.SecureDirectoryStream+.deleteFile(..)) ||
+                    call(* java.nio.file.SecureDirectoryStream+.move(..)) ||
                     call(* java.nio.file.SecureDirectoryStream+.deleteDirectory(..)));
 
     pointcut fileSystemReadMethods(): if(false);

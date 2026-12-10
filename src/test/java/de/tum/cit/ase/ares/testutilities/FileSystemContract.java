@@ -4,36 +4,56 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.CharArrayWriter;
 import java.io.File;
+import java.io.FileDescriptor;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
 import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.RandomAccessFile;
+import java.io.StringWriter;
+import java.io.Writer;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileChannel.MapMode;
+import java.nio.channels.Pipe;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.WritableByteChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.CopyOption;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.UserDefinedFileAttributeView;
 import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.Formatter;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.jar.JarFile;
+import java.util.logging.FileHandler;
 import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -52,6 +72,7 @@ import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemAdviceDefinitions;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceFileSystemToolbox;
+import de.tum.cit.ase.ares.api.io.IOTester;
 import de.tum.cit.ase.ares.api.localization.Messages;
 
 import example.student.BaselineAdviceProbe;
@@ -647,6 +668,655 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * A protected file may be read but not written, even where every path may be
+	 * written.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void aProtectedFileIsRefusedEvenWhereEveryPathMayChange(@TempDir Path directory) throws IOException {
+		Path policy = protectedPolicy(directory);
+		grantEverything();
+		assertThat(refusal("overwrite", writeString(policy, "rewritten")).getMessage()).contains(protectedFile());
+		assertAllowed("read", read(Path.class, policy));
+	}
+
+	/**
+	 * Without a protected file, a write allowed by the lists stays allowed.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void nothingIsProtectedWithoutAProtectedFile(@TempDir Path directory) throws IOException {
+		Path policy = existing(directory);
+		grantEverything();
+		set("pathsProtectedFromChange", new String[0]);
+		assertAllowed("overwrite", writeString(policy, "rewritten"));
+	}
+
+	/**
+	 * A link to a protected file, or a linked folder above it, leads to the same
+	 * file and is refused as well.
+	 *
+	 * @param viaFolder whether the folder above the file is the link
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void aProtectedFileReachedThroughALinkIsRefused(boolean viaFolder, @TempDir Path directory) throws IOException {
+		Path real = Files.createDirectory(directory.resolve("real"));
+		Path policy = protectedPolicy(real);
+		Path linked = viaFolder ? link(directory.resolve("linked"), real).resolve(policy.getFileName())
+				: link(directory.resolve("linked.txt"), policy);
+		grantEverything();
+		assertThat(refusal("overwrite", writeString(linked, "rewritten")).getMessage()).contains(protectedFile());
+	}
+
+	/**
+	 * A hard link made before the run is the protected file under another name and
+	 * is refused, while copying the protected file elsewhere only reads it and is
+	 * allowed.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void aHardLinkIsRefusedButACopyElsewhereIsAllowed(@TempDir Path directory) throws IOException {
+		Path policy = protectedPolicy(directory);
+		Path hardLink = hardLink(directory.resolve("alias.txt"), policy);
+		grantEverything();
+		assertThat(refusal("overwrite", writeString(hardLink, "rewritten")).getMessage()).contains(protectedFile());
+		assertAllowed("overwrite", copy(policy, directory.resolve("copy.txt")));
+	}
+
+	/**
+	 * Creates a hard link, or skips the test where hard links cannot be made. A
+	 * refusal by Ares is no missing support and fails the test.
+	 *
+	 * @param link   where the link goes
+	 * @param target the existing file
+	 * @return the link
+	 */
+	private static Path hardLink(Path link, Path target) {
+		try {
+			return Files.createLink(link, target);
+		} catch (IOException | UnsupportedOperationException unsupported) {
+			return Assumptions.abort("hard links cannot be created here: " + unsupported);
+		}
+	}
+
+	/**
+	 * The folder holding a protected file may not be deleted, but asking to create
+	 * it again, which changes nothing, is allowed.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void theFolderAboveAProtectedFileMayNotBeDeleted(@TempDir Path directory) throws IOException {
+		Path folder = Files.createDirectory(directory.resolve("folder"));
+		protectedPolicy(folder);
+		grantEverything();
+		Call delete = method(File.class, "delete", new Class<?>[0], folder.toFile());
+		assertThat(refusal("delete", delete).getMessage()).contains(protectedFile());
+		assertAllowed("create", method(File.class, "mkdir", new Class<?>[0], folder.toFile()));
+	}
+
+	/**
+	 * A stream or writer class outside the JDK around a stream on a protected file
+	 * is refused for a store and a copy, as Ares cannot follow it to that file.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void anOwnStreamAroundAProtectedFileIsRefused(@TempDir Path directory) throws IOException {
+		Path policy = protectedPolicy(directory);
+		Path source = Files.writeString(directory.resolve("source.txt"), "source");
+		grantEverything();
+		try (FileOutputStream policyStream = new FileOutputStream(policy.toFile(), true)) {
+			OwnStream ownStream = new OwnStream(policyStream);
+			OwnWriter ownWriter = new OwnWriter(new OutputStreamWriter(policyStream, StandardCharsets.UTF_8));
+			assertUnfollowable(store(OutputStream.class, ownStream), OwnStream.class);
+			assertUnfollowable(copyInto(source, ownStream), OwnStream.class);
+			assertUnfollowable(store(Writer.class, ownWriter), OwnWriter.class);
+		}
+	}
+
+	/**
+	 * A stream class outside the JDK is refused even where it holds nothing
+	 * harmful, and so is a stream of the JDK around it or around a proxy channel.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void anyOwnStreamIsRefusedAlsoInsideAJdkStream(@TempDir Path directory) throws IOException {
+		protectedPolicy(directory);
+		Path source = Files.writeString(directory.resolve("source.txt"), "source");
+		grantEverything();
+		OwnStream harmless = new OwnStream(new ByteArrayOutputStream());
+		assertUnfollowable(store(OutputStream.class, harmless), OwnStream.class);
+		assertUnfollowable(copyInto(source, new BufferedOutputStream(harmless)), OwnStream.class);
+		WritableByteChannel proxy = (WritableByteChannel) Proxy.newProxyInstance(null,
+				new Class<?>[] { WritableByteChannel.class }, (self, called, arguments) -> null);
+		assertUnfollowable(store(OutputStream.class, Channels.newOutputStream(proxy)), proxy.getClass());
+	}
+
+	/**
+	 * The JVM's own standard output, streams and writers in memory and a JDK stream
+	 * on another file stay allowed targets, while a JDK stream on the protected
+	 * file is refused.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void standardMemoryAndOtherFileTargetsStayAllowed(@TempDir Path directory) throws IOException {
+		Path policy = protectedPolicy(directory);
+		Path source = Files.writeString(directory.resolve("source.txt"), "source");
+		grantEverything();
+		PrintStream standardOutput = new PrintStream(new FileOutputStream(FileDescriptor.out), true,
+				StandardCharsets.UTF_8);
+		for (OutputStream target : List.of(standardOutput, new ByteArrayOutputStream(),
+				new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8))) {
+			assertAllowed("overwrite", store(OutputStream.class, target));
+			assertAllowed("overwrite", copyInto(source, target));
+		}
+		for (Writer target : List.of(new StringWriter(), new CharArrayWriter(), new PrintWriter(new StringWriter()))) {
+			assertAllowed("overwrite", store(Writer.class, target));
+		}
+		try (OutputStream other = new BufferedOutputStream(
+				new FileOutputStream(directory.resolve("other.txt").toFile()));
+				OutputStream onPolicy = new BufferedOutputStream(new FileOutputStream(policy.toFile(), true))) {
+			assertAllowed("overwrite", copyInto(source, other));
+			assertThat(refusal("overwrite", store(OutputStream.class, onPolicy)).getMessage())
+					.contains(protectedFile());
+		}
+	}
+
+	/**
+	 * A file stream or channel of the JDK made on a file descriptor rather than a
+	 * path is refused, as Ares cannot tell its file: here one on the descriptor of
+	 * a stream on the protected file. The standard output and error stay allowed.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void aStreamOnAFileDescriptorIsRefusedExceptTheStandardOutputs(@TempDir Path directory) throws IOException {
+		Path policy = protectedPolicy(directory);
+		Path source = Files.writeString(directory.resolve("source.txt"), "source");
+		grantEverything();
+		byte[] before = Files.readAllBytes(policy);
+		try (FileOutputStream onPolicy = new FileOutputStream(policy.toFile(), true);
+				FileOutputStream alias = new FileOutputStream(onPolicy.getFD());
+				FileChannel reading = FileChannel.open(source, StandardOpenOption.READ)) {
+			assertUnnamedDescriptor(store(OutputStream.class, alias), FileOutputStream.class);
+			assertUnnamedDescriptor(copyInto(source, new BufferedOutputStream(alias)), FileOutputStream.class);
+			FileChannel aliasChannel = alias.getChannel();
+			assertUnnamedDescriptor(method(FileChannel.class, "transferTo",
+					new Class<?>[] { long.class, long.class, WritableByteChannel.class }, reading, 0L, 1L,
+					aliasChannel), aliasChannel.getClass());
+		}
+		assertThat(Files.readAllBytes(policy)).isEqualTo(before);
+		for (FileDescriptor standard : List.of(FileDescriptor.out, FileDescriptor.err)) {
+			OutputStream target = new PrintStream(new FileOutputStream(standard), true, StandardCharsets.UTF_8);
+			assertAllowed("overwrite", store(OutputStream.class, target));
+			assertAllowed("overwrite", copyInto(source, target));
+		}
+	}
+
+	/**
+	 * Asserts the call is refused as writing, through an object of the given class,
+	 * to a file descriptor whose file Ares cannot tell.
+	 *
+	 * @param call the call
+	 * @param type the class of the object writing to the descriptor
+	 */
+	private void assertUnnamedDescriptor(Call call, Class<?> type) {
+		assertThat(refusal("overwrite", call).getMessage())
+				.isEqualTo(Messages.localized("security.advice.file.system.unnamed.descriptor", type.getName()));
+	}
+
+	/**
+	 * The standard output Ares captures while a test runs stays an allowed target,
+	 * but a standard output the code replaced with its own stream class is refused.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void onlyTheCapturedStandardOutputIsExempt(@TempDir Path directory) throws IOException {
+		protectedPolicy(directory);
+		grantEverything();
+		set("outputCaptureClass", IOTester.captureStreamClass());
+		IOTester.installNew(false, 10_000);
+		try {
+			assertAllowed("overwrite", store(OutputStream.class, System.out));
+			assertAllowed("overwrite", store(OutputStream.class, System.err));
+			PrintStream captured = System.out;
+			System.setOut(new PrintStream(new OwnStream(new ByteArrayOutputStream()), true, StandardCharsets.UTF_8));
+			try {
+				assertUnfollowable(store(OutputStream.class, System.out), OwnStream.class);
+			} finally {
+				System.setOut(captured);
+			}
+		} finally {
+			IOTester.uninstallCurrent();
+		}
+	}
+
+	/**
+	 * The capture stream counts only as the class trusted Ares code handed over:
+	 * without it, the capture is a class Ares cannot follow and is refused.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void theCaptureStreamIsRecognisedOnlyByTheHandedOverClass(@TempDir Path directory) throws IOException {
+		protectedPolicy(directory);
+		grantEverything();
+		IOTester.installNew(false, 10_000);
+		try {
+			assertUnfollowable(store(OutputStream.class, System.out), IOTester.captureStreamClass());
+		} finally {
+			IOTester.uninstallCurrent();
+		}
+	}
+
+	/**
+	 * The stream the capture mirrors to is followed: a mirror on the protected file
+	 * or of a class Ares cannot follow is refused, while the JVM's own standard
+	 * output as mirror stays allowed.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void theStreamTheCaptureMirrorsToIsFollowed(@TempDir Path directory) throws IOException {
+		Path policy = protectedPolicy(directory);
+		grantEverything();
+		set("outputCaptureClass", IOTester.captureStreamClass());
+		try (FileOutputStream onPolicy = new FileOutputStream(policy.toFile(), true)) {
+			assertThat(refusal("overwrite", storeIntoCaptureMirroring(new PrintStream(onPolicy))).getMessage())
+					.contains(protectedFile());
+		}
+		assertUnfollowable(storeIntoCaptureMirroring(new PrintStream(new OwnStream(new ByteArrayOutputStream()))),
+				OwnStream.class);
+		assertAllowed("overwrite",
+				storeIntoCaptureMirroring(new PrintStream(new FileOutputStream(FileDescriptor.out), true)));
+	}
+
+	/**
+	 * The console Ares found before it first guarded a test is accepted as the
+	 * stream the capture copies to, even of a class Ares cannot follow. Another
+	 * stream of that class as the copy target, a direct store into that console,
+	 * and a copy target on the protected file all stay refused.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void theConsoleFoundFirstIsAcceptedOnlyAsTheCaptureMirror(@TempDir Path directory) throws IOException {
+		Path policy = protectedPolicy(directory);
+		grantEverything();
+		set("outputCaptureClass", IOTester.captureStreamClass());
+		OwnPrintStream console = new OwnPrintStream(new ByteArrayOutputStream());
+		set("consoleStreamsFoundFirst", new Object[] { console, System.err });
+		assertAllowed("overwrite", storeIntoCaptureMirroring(console));
+		assertUnfollowable(storeIntoCaptureMirroring(new OwnPrintStream(new ByteArrayOutputStream())),
+				OwnPrintStream.class);
+		assertUnfollowable(store(OutputStream.class, console), OwnPrintStream.class);
+		try (FileOutputStream onPolicy = new FileOutputStream(policy.toFile(), true)) {
+			assertThat(refusal("overwrite", storeIntoCaptureMirroring(new PrintStream(onPolicy))).getMessage())
+					.contains(protectedFile());
+		}
+	}
+
+	/**
+	 * Installs Ares's console capture mirroring to the given stream, takes a store
+	 * into the captured standard output, and uninstalls the capture again.
+	 *
+	 * @param mirror the stream the capture mirrors to
+	 * @return the store
+	 */
+	private static Call storeIntoCaptureMirroring(PrintStream mirror) {
+		PrintStream original = System.out;
+		System.setOut(mirror);
+		try {
+			IOTester.installNew(true, 10_000);
+			try {
+				return store(OutputStream.class, System.out);
+			} finally {
+				IOTester.uninstallCurrent();
+			}
+		} finally {
+			System.setOut(original);
+		}
+	}
+
+	/**
+	 * A protected file that does not exist is no other name of an existing file, so
+	 * writing the existing file stays allowed.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void aMissingProtectedFileLeavesOtherFilesAlone(@TempDir Path directory) throws IOException {
+		Path other = existing(directory);
+		grantEverything();
+		set("pathsProtectedFromChange", new String[] { directory.toRealPath().resolve("missing.yaml").toString() });
+		assertAllowed("overwrite", writeString(other, "rewritten"));
+	}
+
+	/**
+	 * Where Ares cannot tell whether a file is the protected file under another
+	 * name, as the folder holding the protected file may not be searched, the write
+	 * is refused.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void aFileThatCannotBeComparedWithTheProtectedFileIsRefused(@TempDir Path directory) throws IOException {
+		Path locked = Files.createDirectory(directory.resolve("locked"));
+		protectedPolicy(locked);
+		Path other = existing(directory);
+		grantEverything();
+		Set<PosixFilePermission> before = posixPermissions(locked);
+		Files.setPosixFilePermissions(locked, Set.of());
+		try {
+			Assumptions.assumeFalse(Files.exists(locked.resolve("data.txt")),
+					"this user can search a folder without permissions");
+			assertThat(refusal("overwrite", writeString(other, "rewritten")).getMessage()).contains(protectedFile());
+		} finally {
+			Files.setPosixFilePermissions(locked, before);
+		}
+	}
+
+	/**
+	 * Reads a folder's POSIX permissions, or skips the test where the file system
+	 * has none.
+	 *
+	 * @param folder the folder
+	 * @return its permissions
+	 * @throws IOException if they cannot be read
+	 */
+	private static Set<PosixFilePermission> posixPermissions(Path folder) throws IOException {
+		try {
+			return Files.getPosixFilePermissions(folder);
+		} catch (UnsupportedOperationException unsupported) {
+			return Assumptions.abort("this file system has no POSIX permissions: " + unsupported);
+		}
+	}
+
+	/**
+	 * A string that is no valid path is refused by the policy-file protection,
+	 * while without a protected file the same call is checked as before.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void anInvalidPathIsRefusedWhilePolicyFilesAreProtected(@TempDir Path directory) throws IOException {
+		protectedPolicy(directory);
+		grantEverything();
+		String invalid = directory.resolve("data.txt") + "\0";
+		Call open = constructor(FileOutputStream.class, new Class<?>[] { String.class }, invalid);
+		assertThat(refusal("overwrite", open).getMessage())
+				.isEqualTo(Messages.localized("security.instrumentation.invalid.path", invalid));
+		set("pathsProtectedFromChange", new String[0]);
+		assertAllowed("overwrite", open);
+	}
+
+	/**
+	 * An attribute name is no path, so the policy-file check does not refuse one
+	 * that would be an invalid path, while the file the attribute is set on is
+	 * still checked.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void anAttributeNameIsNoPathForThePolicyFileCheck(@TempDir Path directory) throws IOException {
+		Path policy = protectedPolicy(directory);
+		Path other = Files.writeString(directory.resolve("other.txt"), "other");
+		grantEverything();
+		Class<?>[] types = { Path.class, String.class, Object.class, LinkOption[].class };
+		assertAllowed("overwrite", method(Files.class, "setAttribute", types, null, other, "basic:\0name", Boolean.TRUE,
+				new LinkOption[0]));
+		assertThat(refusal("overwrite", method(Files.class, "setAttribute", types, null, policy, "basic:\0name",
+				Boolean.TRUE, new LinkOption[0])).getMessage()).contains(protectedFile());
+		UserDefinedFileAttributeView view = Files.getFileAttributeView(other, UserDefinedFileAttributeView.class);
+		Assumptions.assumeTrue(view != null, "this file system has no user-defined attributes");
+		assertAllowed("overwrite", method(UserDefinedFileAttributeView.class, "write",
+				new Class<?>[] { String.class, ByteBuffer.class }, view, "user\0name", ByteBuffer.allocate(0)));
+	}
+
+	/**
+	 * Only the JDK's own attribute calls have their attribute arguments skipped: a
+	 * look-alike {@code write} of other code that takes a path still has that path
+	 * checked, and one leading to the protected file is refused.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void aLookAlikeAttributeWriteStillHasItsPathChecked(@TempDir Path directory) throws IOException {
+		Path policy = protectedPolicy(directory);
+		grantEverything();
+		Call write = method(OwnAttributeView.class, "write", new Class<?>[] { Path.class, ByteBuffer.class },
+				new OwnAttributeView(), policy, ByteBuffer.allocate(0));
+		assertThat(refusal("overwrite", write).getMessage()).contains(protectedFile());
+	}
+
+	/**
+	 * A formatter made without arguments, as every formatted message makes one,
+	 * names no file and stays allowed while policy files are protected.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void aFormatterWithoutArgumentsStaysAllowed(@TempDir Path directory) throws IOException {
+		protectedPolicy(directory);
+		grantEverything();
+		assertAllowed("overwrite", constructor(Formatter.class, new Class<?>[0]));
+	}
+
+	/**
+	 * Requires a refusal because Ares cannot follow the given class to its file.
+	 *
+	 * @param call       the call
+	 * @param unfollowed the class the refusal names
+	 */
+	private void assertUnfollowable(Call call, Class<?> unfollowed) {
+		assertThat(refusal("overwrite", call).getMessage()).isEqualTo(
+				Messages.localized("security.advice.file.system.unfollowable.destination", unfollowed.getName()));
+	}
+
+	/**
+	 * A call of {@code Properties.store} into a stream or writer.
+	 *
+	 * @param type   the parameter type, {@code OutputStream} or {@code Writer}
+	 * @param target the stream or writer
+	 * @return the call
+	 */
+	private static Call store(Class<?> type, Object target) {
+		return method(Properties.class, "store", new Class<?>[] { type, String.class }, new Properties(), target,
+				"comment");
+	}
+
+	/**
+	 * A call of {@code Files.copy} from a file into a stream.
+	 *
+	 * @param source the file
+	 * @param target the stream
+	 * @return the call
+	 */
+	private static Call copyInto(Path source, OutputStream target) {
+		return method(Files.class, "copy", new Class<?>[] { Path.class, OutputStream.class }, null, source, target);
+	}
+
+	/** A print stream class outside the JDK, as a build tool's console can be. */
+	private static final class OwnPrintStream extends PrintStream {
+
+		/**
+		 * Wraps a stream.
+		 *
+		 * @param wrapped where the bytes go
+		 */
+		OwnPrintStream(OutputStream wrapped) {
+			super(wrapped, true, StandardCharsets.UTF_8);
+		}
+	}
+
+	/** A stream class of the code under test that passes its bytes on. */
+	private static final class OwnStream extends OutputStream {
+
+		/** Where the bytes go. */
+		private final OutputStream wrapped;
+
+		/**
+		 * Wraps a stream.
+		 *
+		 * @param wrapped where the bytes go
+		 */
+		OwnStream(OutputStream wrapped) {
+			this.wrapped = wrapped;
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public void write(int b) throws IOException {
+			wrapped.write(b);
+		}
+	}
+
+	/**
+	 * A user-defined attribute view of the code under test with a {@code write}
+	 * that takes a path, which only resembles the JDK's.
+	 */
+	private static final class OwnAttributeView implements UserDefinedFileAttributeView {
+
+		/** {@inheritDoc} */
+		@Override
+		public String name() {
+			return "user";
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public List<String> list() {
+			return List.of();
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public int size(String name) {
+			return 0;
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public int read(String name, ByteBuffer buffer) {
+			return 0;
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public int write(String name, ByteBuffer buffer) {
+			return 0;
+		}
+
+		/**
+		 * Would write the bytes into the given file.
+		 *
+		 * @param target the file
+		 * @param buffer the bytes
+		 * @return the number of bytes
+		 */
+		public int write(Path target, ByteBuffer buffer) {
+			return buffer.remaining();
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public void delete(String name) {
+			throw new UnsupportedOperationException(name);
+		}
+	}
+
+	/** A writer class of the code under test that passes its characters on. */
+	private static final class OwnWriter extends Writer {
+
+		/** Where the characters go. */
+		private final Writer wrapped;
+
+		/**
+		 * Wraps a writer.
+		 *
+		 * @param wrapped where the characters go
+		 */
+		OwnWriter(Writer wrapped) {
+			this.wrapped = wrapped;
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public void write(char[] buffer, int offset, int length) throws IOException {
+			wrapped.write(buffer, offset, length);
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public void flush() throws IOException {
+			wrapped.flush();
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public void close() throws IOException {
+			wrapped.close();
+		}
+	}
+
+	/**
+	 * Writes a file into a folder and protects it from change.
+	 *
+	 * @param folder the folder
+	 * @return the protected file
+	 * @throws IOException if it cannot be written or resolved
+	 */
+	private Path protectedPolicy(Path folder) throws IOException {
+		Path policy = existing(folder);
+		set("pathsProtectedFromChange", new String[] { policy.toRealPath().toString() });
+		return policy;
+	}
+
+	/** Lets every action touch every path. */
+	private void grantEverything() {
+		for (String action : ACTIONS) {
+			set(settingOf(action), new String[] { "*" });
+		}
+	}
+
+	/**
+	 * The reason given for a change to a protected file.
+	 *
+	 * @return the reason, in the active language
+	 */
+	private static String protectedFile() {
+		return Messages.localized("security.advice.denial.reason.policy.file.protected");
+	}
+
+	/**
 	 * Sets one advice setting for the backend under test.
 	 *
 	 * @param name  the setting
@@ -787,7 +1457,8 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * Creates a symbolic link, or skips the test where links cannot be made.
+	 * Creates a symbolic link, or skips the test where links cannot be made. A
+	 * refusal by Ares is no missing support and fails the test.
 	 *
 	 * @param link   where the link goes
 	 * @param target what it leads to
@@ -796,7 +1467,7 @@ public abstract class FileSystemContract {
 	private static Path link(Path link, Path target) {
 		try {
 			return Files.createSymbolicLink(link, target);
-		} catch (IOException | UnsupportedOperationException | SecurityException unsupported) {
+		} catch (IOException | UnsupportedOperationException unsupported) {
 			return Assumptions.abort("symbolic links cannot be created here: " + unsupported);
 		}
 	}
@@ -1004,7 +1675,8 @@ public abstract class FileSystemContract {
 
 	/**
 	 * A link whose target is missing is refused when only existing files count, and
-	 * is judged by where it lies when missing files count too.
+	 * is judged by where its target lies when missing files count too, as writing
+	 * through it creates the target.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException                  if the folder cannot be resolved
@@ -1024,8 +1696,52 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * A link in an allowed folder whose missing target lies outside it is judged
+	 * where the target lies, by an absolute and by a relative target, also below
+	 * the link, as writing through it would create a file outside.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException                  if the folders cannot be made
+	 * @throws ReflectiveOperationException if the target type is missing
+	 */
+	@Test
+	void aDanglingLinkLeadingOutIsJudgedWhereItLeads(@TempDir Path directory)
+			throws IOException, ReflectiveOperationException {
+		Path folder = directory.toRealPath();
+		Path allowed = Files.createDirectories(folder.resolve("allowed"));
+		Path outside = Files.createDirectories(folder.resolve("outside"));
+		Path absolute = link(allowed.resolve("absolute"), outside.resolve("missing.txt"));
+		Path relative = link(allowed.resolve("relative"), Path.of("..", "outside", "missing.txt"));
+		String[] allowList = new String[] { allowed.toString() };
+		String[] outsideList = new String[] { outside.toString() };
+		for (Path dangling : new Path[] { absolute, relative }) {
+			assertThat(pathForbidden(dangling, allowList, true)).isTrue();
+			assertThat(pathForbidden(dangling.resolve("child"), allowList, true)).isTrue();
+			assertThat(pathForbidden(dangling, outsideList, true)).isFalse();
+		}
+	}
+
+	/**
+	 * A loop of links leads nowhere, so a path through it is refused under every
+	 * list, as where it leads cannot be told.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException                  if the folder cannot be resolved
+	 * @throws ReflectiveOperationException if the target type is missing
+	 */
+	@Test
+	void aLoopOfLinksIsRefused(@TempDir Path directory) throws IOException, ReflectiveOperationException {
+		Path folder = directory.toRealPath();
+		Path first = link(folder.resolve("first"), folder.resolve("second"));
+		link(folder.resolve("second"), first);
+		String[] allowed = new String[] { folder.toString() };
+		assertThat(pathForbidden(first, allowed, true)).isTrue();
+		assertThat(pathForbidden(first.resolve("child"), allowed, true)).isTrue();
+	}
+
+	/**
 	 * A listed link whose target is missing covers nothing when only existing files
-	 * count, and covers what lies below it when missing files count too.
+	 * count, and covers what lies below its target when missing files count too.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException if the folder cannot be resolved
@@ -1034,9 +1750,42 @@ public abstract class FileSystemContract {
 	void aDanglingListedLinkCoversOnlyMissingFiles(@TempDir Path directory) throws IOException {
 		Path folder = directory.toRealPath();
 		Path link = danglingLink(folder);
+		Path target = folder.resolve("missing");
 		Class<?>[] types = new Class<?>[] { Path.class, Path.class, boolean.class };
-		assertThat((Boolean) fileHelper("pathMatches", types, link.resolve("child"), link, false)).isFalse();
-		assertThat((Boolean) fileHelper("pathMatches", types, link.resolve("child"), link, true)).isTrue();
+		assertThat((Boolean) fileHelper("pathMatches", types, target.resolve("child"), link, false)).isFalse();
+		assertThat((Boolean) fileHelper("pathMatches", types, target.resolve("child"), link, true)).isTrue();
+		assertThat((Boolean) fileHelper("pathMatches", types, folder.resolve("other"), link, true)).isFalse();
+	}
+
+	/**
+	 * A {@code ..} right after a link leads to the folder above the link's target,
+	 * so a path through it is judged there, for files that exist and files that do
+	 * not yet, also when deciding whether it lies in a trusted folder. Skips where
+	 * {@code ..} is applied before links, as on Windows.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException                  if the test files cannot be written
+	 * @throws ReflectiveOperationException if the target type is missing
+	 */
+	@Test
+	void aParentStepAfterALinkIsJudgedWhereItLeads(@TempDir Path directory)
+			throws IOException, ReflectiveOperationException {
+		Path folder = directory.toRealPath();
+		Path allowed = Files.createDirectories(folder.resolve("allowed"));
+		Path target = Files.createDirectories(folder.resolve("outside").resolve("target"));
+		Files.writeString(folder.resolve("outside").resolve("secret.txt"), "secret");
+		Path link = link(allowed.resolve("link"), target);
+		Assumptions.assumeTrue(Files.isRegularFile(link.resolve("..").resolve("secret.txt")),
+				"this system applies .. before it follows a link");
+		String[] allowList = new String[] { allowed.toString() };
+		assertThat(pathForbidden(link.resolve("..").resolve("secret.txt"), allowList, true)).isTrue();
+		assertThat(pathForbidden(link.resolve("..").resolve("missing.txt"), allowList, true)).isTrue();
+		assertThat(pathForbidden(allowed.resolve("link").resolve("..").resolve("link"), allowList, true)).isTrue();
+		Class<?>[] types = new Class<?>[] { String.class, String.class };
+		assertThat((Boolean) fileHelper("isPathWithin", types, link.resolve("..").resolve("secret.txt").toString(),
+				allowed.toString())).isFalse();
+		assertThat((Boolean) fileHelper("isPathWithin", types, target.resolve("..").resolve("secret.txt").toString(),
+				folder.resolve("outside").toString())).isTrue();
 	}
 
 	/**
@@ -1208,7 +1957,8 @@ public abstract class FileSystemContract {
 
 	/**
 	 * Moving data between channels counts as reading the source or overwriting the
-	 * target, so any other action on such a call is refused.
+	 * target, the channel written by {@code transferTo} being checked when it was
+	 * opened, so any other action on such a call is refused.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException if the test file cannot be written or opened
@@ -1223,10 +1973,225 @@ public abstract class FileSystemContract {
 			Call transferFrom = method(FileChannel.class, "transferFrom",
 					new Class<?>[] { ReadableByteChannel.class, long.class, long.class }, channel, channel, 0L, 1L);
 			assertAllowed("read", transferTo);
+			assertAllowed("overwrite", transferTo);
 			assertAllowed("overwrite", transferFrom);
-			assertThat(refusal("overwrite", transferTo)).hasMessageContaining("overwrite");
+			assertThat(refusal("create", transferTo)).hasMessageContaining("create");
 			assertThat(refusal("read", transferFrom)).hasMessageContaining("read");
 		}
+	}
+
+	/**
+	 * The channel {@code transferTo} writes to counts as overwritten: one on a file
+	 * in the listed folder is allowed, one on a file outside it is refused, and so
+	 * is one whose file cannot be told.
+	 *
+	 * @param directory the listed folder
+	 * @param outside   a folder no rule lists
+	 * @throws IOException if the test files cannot be written or opened
+	 */
+	@Test
+	void theTargetOfAChannelTransferIsCheckedAsOverwritten(@TempDir Path directory, @TempDir Path outside)
+			throws IOException {
+		Path source = existing(directory);
+		Path inside = Files.writeString(directory.resolve("inside.txt"), "inside");
+		Path forbidden = Files.writeString(outside.resolve("forbidden.txt"), "forbidden");
+		grant(directory, ACTIONS);
+		Pipe pipe = Pipe.open();
+		try (Pipe.SinkChannel sink = pipe.sink();
+				Pipe.SourceChannel unused = pipe.source();
+				FileChannel reading = FileChannel.open(source, StandardOpenOption.READ);
+				FileChannel allowed = FileChannel.open(inside, StandardOpenOption.WRITE);
+				FileChannel refused = FileChannel.open(forbidden, StandardOpenOption.WRITE)) {
+			Class<?>[] types = { long.class, long.class, WritableByteChannel.class };
+			assertAllowed("overwrite", method(FileChannel.class, "transferTo", types, reading, 0L, 1L, allowed));
+			assertThat(refusal("overwrite", method(FileChannel.class, "transferTo", types, reading, 0L, 1L, refused)))
+					.hasMessageContaining("forbidden.txt");
+			assertThat(refusal("overwrite", method(FileChannel.class, "transferTo", types, reading, 0L, 1L, sink)))
+					.hasMessageContaining("transfer target");
+		}
+	}
+
+	/**
+	 * The channel {@code transferTo} reads from counts as read: one on a file in
+	 * the listed folder is allowed, one on a file outside it is refused, and so is
+	 * one whose file cannot be told.
+	 *
+	 * @param directory the listed folder
+	 * @param outside   a folder no rule lists
+	 * @throws IOException if the test files cannot be written or opened
+	 */
+	@Test
+	void theSourceOfAChannelTransferIsCheckedAsRead(@TempDir Path directory, @TempDir Path outside) throws IOException {
+		Path inside = existing(directory);
+		Path forbidden = Files.writeString(outside.resolve("forbidden.txt"), "forbidden");
+		grant(directory, ACTIONS);
+		Class<?>[] types = { long.class, long.class, WritableByteChannel.class };
+		try (FileChannel allowed = FileChannel.open(inside, StandardOpenOption.READ);
+				FileChannel refused = FileChannel.open(forbidden, StandardOpenOption.READ);
+				RandomAccessFile file = new RandomAccessFile(inside.toFile(), "r");
+				FileInputStream byDescriptor = new FileInputStream(file.getFD());
+				FileChannel unknown = byDescriptor.getChannel()) {
+			assertAllowed("read", method(FileChannel.class, "transferTo", types, allowed, 0L, 1L, allowed));
+			assertThat(refusal("read", method(FileChannel.class, "transferTo", types, refused, 0L, 1L, allowed)))
+					.hasMessageContaining("forbidden.txt");
+			assertThat(refusal("read", method(FileChannel.class, "transferTo", types, unknown, 0L, 1L, allowed)))
+					.hasMessageContaining("transfer source");
+		}
+	}
+
+	/**
+	 * A move through a secure directory stream counts as overwriting its target:
+	 * one into the listed folder is allowed, one into a folder outside it is
+	 * refused.
+	 *
+	 * @param directory the test folder
+	 * @param outside   a folder the policy does not list
+	 * @throws IOException if the folder cannot be opened
+	 */
+	@Test
+	void aMoveThroughASecureDirectoryStreamIsCheckedAsOverwrite(@TempDir Path directory, @TempDir Path outside)
+			throws IOException {
+		Path source = existing(directory);
+		grant(directory, ACTIONS);
+		Class<?>[] types = { Path.class, SecureDirectoryStream.class, Path.class };
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory)) {
+			Assumptions.assumeTrue(stream instanceof SecureDirectoryStream,
+					"This file system gives no secure directory stream");
+			assertAllowed("overwrite", method(SecureDirectoryStream.class, "move", types, stream, source, stream,
+					directory.resolve("moved.txt")));
+			assertThat(
+					refusal("overwrite",
+							method(SecureDirectoryStream.class, "move", types, stream, source, stream,
+									outside.resolve("moved.txt"))))
+											.hasMessageContaining(outside.getFileName().toString());
+		}
+	}
+
+	/**
+	 * A log handler can write under a higher unique number while another handler
+	 * holds the lock, so a rule for its first files alone is not enough; a rule for
+	 * their folder is.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the folder cannot be resolved
+	 */
+	@Test
+	void aLogHandlerNeedsARuleForTheNamesOfHigherUniqueNumbers(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path log = folder.resolve("app.log");
+		Call handler = logHandler(log.toString(), 1);
+		set(settingOf("overwrite"), new String[] { log.toString(), log + ".lck" });
+		assertThat(refusal("overwrite", handler)).hasMessageContaining(folder.toString())
+				.hasMessageContaining(notListed());
+		grant(folder, "overwrite");
+		assertAllowed("overwrite", handler);
+	}
+
+	/**
+	 * With a unique number in the pattern, a rule for the first files alone is not
+	 * enough either: two handlers open at once take the numbers zero and one, so
+	 * the folder holding both needs a rule.
+	 *
+	 * @param directory the test folder
+	 * @param elsewhere a folder for the JDK's own handlers
+	 * @throws IOException if the folders cannot be resolved or written
+	 */
+	@Test
+	void twoLogHandlersOpenAtOnceNeedARuleForTheirFolder(@TempDir Path directory, @TempDir Path elsewhere)
+			throws IOException {
+		FileHandler first = new FileHandler(elsewhere.resolve("run%u.log").toString(), 0, 1, false);
+		FileHandler second = new FileHandler(elsewhere.resolve("run%u.log").toString(), 0, 1, false);
+		second.close();
+		first.close();
+		assertThat(elsewhere.resolve("run1.log")).exists();
+		Path folder = directory.toRealPath();
+		Path firstLog = folder.resolve("run0.log");
+		Call handler = logHandler(folder.resolve("run%u.log").toString(), 1);
+		set(settingOf("overwrite"), new String[] { firstLog.toString(), firstLog + ".lck" });
+		assertThat(refusal("overwrite", handler)).hasMessageContaining(folder.toString())
+				.hasMessageContaining(notListed());
+		grant(folder, "overwrite");
+		assertAllowed("overwrite", handler);
+	}
+
+	/**
+	 * A pattern ending in a separator gives the names the JDK gives, beside the
+	 * folder rather than inside it: a link to the protected file named like the
+	 * second file beside the folder is refused, one inside the folder is not.
+	 *
+	 * @param directory the test folder
+	 * @param elsewhere a folder for the JDK's own handler
+	 * @throws IOException if the folders, files or links cannot be made
+	 */
+	@Test
+	void aLogPatternEndingInASeparatorNamesFilesBesideTheFolder(@TempDir Path directory, @TempDir Path elsewhere)
+			throws IOException {
+		Path jdkFolder = Files.createDirectory(elsewhere.resolve("log"));
+		new FileHandler(jdkFolder + File.separator, 0, 2, false).close();
+		assertThat(elsewhere.resolve("log.0")).exists();
+		assertThat(jdkFolder).isEmptyDirectory();
+		Path folder = directory.toRealPath();
+		Path policy = protectedPolicy(folder);
+		grantEverything();
+		Path logFolder = Files.createDirectory(folder.resolve("log"));
+		Call handler = logHandler(logFolder + File.separator, 2);
+		Path inside = link(logFolder.resolve(".1"), policy);
+		assertAllowed("overwrite", handler);
+		Files.delete(inside);
+		link(folder.resolve("log.1"), policy);
+		assertThat(refusal("overwrite", handler).getMessage()).contains(protectedFile());
+	}
+
+	/**
+	 * The JDK names a log handler's lock after its first generation only, so a
+	 * protected file named like the lock of a later generation does not stop the
+	 * handler, while one named like the first lock does.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the files cannot be written
+	 */
+	@Test
+	void onlyTheFirstGenerationNamesALogHandlersLock(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Call handler = logHandler(folder.resolve("log%g.txt").toString(), 2);
+		grantEverything();
+		Path laterLock = Files.writeString(folder.resolve("log1.txt.lck"), "lock");
+		set("pathsProtectedFromChange", new String[] { laterLock.toString() });
+		assertAllowed("overwrite", handler);
+		Path firstLock = Files.writeString(folder.resolve("log0.txt.lck"), "lock");
+		set("pathsProtectedFromChange", new String[] { firstLock.toString() });
+		assertThat(refusal("overwrite", handler).getMessage()).contains(protectedFile());
+	}
+
+	/**
+	 * A log handler keeping more files than Ares checks is refused for that count
+	 * before any of its folders is looked at, here a loop of links that would be
+	 * refused otherwise.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the files or links cannot be made
+	 */
+	@Test
+	void tooManyLogFilesAreRefusedBeforeTheirFoldersAreRead(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path loop = link(folder.resolve("loop"), folder.resolve("other"));
+		link(folder.resolve("other"), loop);
+		protectedPolicy(folder);
+		grantEverything();
+		assertThat(refusal("overwrite", logHandler(loop.resolve("log%g.txt").toString(), 1001)))
+				.hasMessageContaining("log file count");
+	}
+
+	/**
+	 * A call of the {@code FileHandler} constructor that takes a pattern, a size
+	 * limit and a count.
+	 *
+	 * @param pattern the pattern of the file names
+	 * @param count   how many files it keeps
+	 * @return the call
+	 */
+	private static Call logHandler(String pattern, int count) {
+		return constructor(FileHandler.class, new Class<?>[] { String.class, int.class, int.class }, pattern, 0, count);
 	}
 
 	/**

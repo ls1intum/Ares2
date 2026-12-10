@@ -1,36 +1,34 @@
 package de.tum.cit.ase.ares.api.policy;
 
+import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.director.SecurityPolicyDirector;
 import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicyReader;
 import de.tum.cit.ase.ares.api.securitytest.TestCaseAbstractFactoryAndBuilder;
 
 /**
- * Security policy file reader and test case director.
- * <p>
- * Description: Handles the reading of a security policy from a security policy
- * file and manages the respective creation, the writing, and the execution of
- * security test cases. Acts as a client of the Abstract Factory Design Pattern,
- * and a director in the Builder Design Pattern.
- * <p>
- * Design Rationale: By separating the responsibilities of file reading and test
- * case management, this class adheres to the Single Responsibility Principle,
- * ensuring that each component handles its specific functionality.
+ * Reads a security policy file and directs the creation, writing and running of
+ * the security test cases it implies. It is a client of the Abstract Factory
+ * pattern and the director of the Builder pattern.
  *
  * @since 2.0.0
  * @author Markus Paulsen
  * @version 2.0.0
  * @see <a href=
  *      "https://refactoring.guru/design-patterns/abstract-factory">Abstract
- *      Factory Design Pattern</a>
- * @see <a href="https://refactoring.guru/design-patterns/builder">Builder
- *      Design Pattern</a>
+ *      Factory</a>
+ * @see <a href="https://refactoring.guru/design-patterns/builder">Builder</a>
  */
 @SuppressWarnings("unused")
 public class SecurityPolicyReaderAndDirector {
@@ -63,6 +61,14 @@ public class SecurityPolicyReaderAndDirector {
 
 	@Nonnull
 	private final Path withinPath;
+
+	/**
+	 * Finds the policy files the other tests of this run name, as written, given
+	 * the test classes the policy lists. They and the way to them are protected
+	 * from change too, so no test can choose the rules of a later one.
+	 */
+	@Nonnull
+	private final Function<List<String>, Collection<Path>> otherPolicyFilePaths;
 
 	/**
 	 * The manager for creating and handling security test cases.
@@ -99,11 +105,37 @@ public class SecurityPolicyReaderAndDirector {
 		this(securityPolicyFilePath, projectFolderPath, Path.of(""));
 	}
 
+	/**
+	 * Constructs an instance that protects no policy file of another test.
+	 *
+	 * @param securityPolicyFilePath the policy file of this test, or null
+	 * @param projectFolderPath      the project folder, or null for the working
+	 *                               directory
+	 * @param withinPath             the folder of the compiled code
+	 */
 	public SecurityPolicyReaderAndDirector(@Nullable Path securityPolicyFilePath, @Nullable Path projectFolderPath,
 			@Nonnull Path withinPath) {
+		this(securityPolicyFilePath, projectFolderPath, withinPath, testClasses -> List.of());
+	}
+
+	/**
+	 * Constructs an instance that also protects the policy files of the other tests
+	 * of this run.
+	 *
+	 * @param securityPolicyFilePath the policy file of this test, or null
+	 * @param projectFolderPath      the project folder, or null for the working
+	 *                               directory
+	 * @param withinPath             the folder of the compiled code
+	 * @param otherPolicyFilePaths   finds the other policy files, given the test
+	 *                               classes the policy lists
+	 */
+	private SecurityPolicyReaderAndDirector(@Nullable Path securityPolicyFilePath, @Nullable Path projectFolderPath,
+			@Nonnull Path withinPath, @Nonnull Function<List<String>, Collection<Path>> otherPolicyFilePaths) {
 		this.securityPolicyFilePath = securityPolicyFilePath;
 		this.projectFolderPath = projectFolderPath;
 		this.withinPath = Objects.requireNonNull(withinPath, "withinPath must not be null");
+		this.otherPolicyFilePaths = Objects.requireNonNull(otherPolicyFilePaths,
+				"otherPolicyFilePaths must not be null");
 	}
 	// </editor-fold>
 
@@ -125,16 +157,54 @@ public class SecurityPolicyReaderAndDirector {
 		Path projectRoot = projectFolderPath == null ? Path.of("").toAbsolutePath() : projectFolderPath;
 		@Nullable
 		SecurityPolicy securityPolicy = null;
+		@Nonnull
+		Set<Path> pathsProtectedFromChange = new LinkedHashSet<>();
 		if (securityPolicyFilePath != null && !securityPolicyFilePath.toString().isEmpty()) {
 			@Nonnull
 			Path nonNullPolicyPath = securityPolicyFilePath;
+			pathsProtectedFromChange.addAll(pathsOnTheWayTo(nonNullPolicyPath));
 			securityPolicyReader = SecurityPolicyReader.selectSecurityPolicyReader(nonNullPolicyPath, projectRoot);
 			securityPolicy = securityPolicyReader.readSecurityPolicyFrom(nonNullPolicyPath);
 		}
 		securityPolicyDirector = SecurityPolicyDirector.selectSecurityPolicyDirector(securityPolicy);
 		this.securityTestCaseFactoryAndBuilder = securityPolicyDirector.createTestCases(securityPolicy, projectRoot,
 				withinPath);
+		otherPolicyFilePaths.apply(listedTestClasses(securityPolicy)).forEach(
+				other -> pathsProtectedFromChange.addAll(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(other)));
+		this.securityTestCaseFactoryAndBuilder.protectFromChange(List.copyOf(pathsProtectedFromChange));
 		return this;
+	}
+
+	/**
+	 * The test classes a policy lists, or none without a policy.
+	 *
+	 * @param securityPolicy the policy read, or null
+	 * @return the names of its test classes
+	 */
+	@Nonnull
+	private static List<String> listedTestClasses(@Nullable SecurityPolicy securityPolicy) {
+		if (securityPolicy == null || securityPolicy.regardingTheSupervisedCode() == null) {
+			return List.of();
+		}
+		return securityPolicy.regardingTheSupervisedCode().theFollowingClassesAreTestClasses();
+	}
+
+	/**
+	 * Resolves the policy file to its real location, links included, so that the
+	 * file-system checks recognise it under any name, and finds the links and
+	 * folders on the way to it. A file that cannot be resolved stops the run, as it
+	 * could then not be protected.
+	 *
+	 * @param policyPath the policy file named by the test
+	 * @return the real path of the policy file first, then the way to it
+	 */
+	@Nonnull
+	private static List<Path> pathsOnTheWayTo(@Nonnull Path policyPath) {
+		try {
+			return PolicyFileWay.pathsOnTheWayTo(policyPath);
+		} catch (IOException | SecurityException e) {
+			throw new SecurityException(Messages.localized("security.policy.reader.path.unresolvable", policyPath), e);
+		}
 	}
 	// </editor-fold>
 
@@ -234,6 +304,12 @@ public class SecurityPolicyReaderAndDirector {
 		private Path projectFolderPath;
 		@Nonnull
 		private Path withinPath = Path.of("");
+		/**
+		 * Finds the policy files the other tests of this run name, given the test
+		 * classes the policy lists.
+		 */
+		@Nonnull
+		private Function<List<String>, Collection<Path>> otherPolicyFilePaths = testClasses -> List.of();
 
 		@Nonnull
 		public Builder securityPolicyFilePath(@Nullable Path securityPolicyFilePath) {
@@ -253,9 +329,30 @@ public class SecurityPolicyReaderAndDirector {
 			return this;
 		}
 
+		/**
+		 * Sets how to find the policy files the other tests of this run use, so that
+		 * they are protected from change as well. It is given the test classes the
+		 * policy lists, after the policy was read.
+		 *
+		 * @param otherPolicyFilePaths finds the policy files, as their tests name them
+		 * @return this builder
+		 */
+		@Nonnull
+		public Builder otherPolicyFilePaths(@Nonnull Function<List<String>, Collection<Path>> otherPolicyFilePaths) {
+			this.otherPolicyFilePaths = Objects.requireNonNull(otherPolicyFilePaths,
+					"otherPolicyFilePaths must not be null");
+			return this;
+		}
+
+		/**
+		 * Builds the reader and director from the values set.
+		 *
+		 * @return the new instance
+		 */
 		@Nonnull
 		public SecurityPolicyReaderAndDirector build() {
-			return new SecurityPolicyReaderAndDirector(securityPolicyFilePath, projectFolderPath, withinPath);
+			return new SecurityPolicyReaderAndDirector(securityPolicyFilePath, projectFolderPath, withinPath,
+					otherPolicyFilePaths);
 		}
 	}
 	// </editor-fold>

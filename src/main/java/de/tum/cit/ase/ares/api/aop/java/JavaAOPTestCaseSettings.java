@@ -121,6 +121,30 @@ public final class JavaAOPTestCaseSettings {
 	private static volatile String[] pathsAllowedToBeDeleted = null;
 
 	/**
+	 * Paths that no rule may let supervised code overwrite, create or delete,
+	 * whatever the policy allows: every policy file of the test run, and the links
+	 * and folders on the way to each. For overwrite and delete the folders above
+	 * them count too, so no folder can be moved away. {@code null} or empty
+	 * protects nothing.
+	 */
+	private static volatile String[] pathsProtectedFromChange = null;
+
+	/**
+	 * The class of the stream Ares captures the console output with, as trusted
+	 * Ares code loaded it. The policy-file protection follows a stream of exactly
+	 * this class although it is no JDK class; {@code null} follows none.
+	 */
+	private static volatile Class<?> outputCaptureClass = null;
+
+	/**
+	 * The standard output and error as Ares found them before it first guarded a
+	 * test in this JVM. Where the console capture copies to one of these very
+	 * objects, the policy-file protection accepts it without following it;
+	 * {@code null} accepts none.
+	 */
+	private static volatile Object[] consoleStreamsFoundFirst = null;
+
+	/**
 	 * Hosts that are allowed to be connected to.
 	 */
 	private static volatile String[] hostsAllowedToBeConnectedTo = null;
@@ -179,32 +203,12 @@ public final class JavaAOPTestCaseSettings {
 	private static volatile String frozenDefaultTempDirectory = null;
 
 	/**
-	 * Resets the configuration settings to their default values.
-	 * <p>
-	 * This method is called via reflection from
-	 * {@link de.tum.cit.ase.ares.api.jupiter.JupiterSecurityExtension} when a test
-	 * does not have a {@link de.tum.cit.ase.ares.api.Policy} annotation or when the
-	 * policy is explicitly deactivated with {@code @Policy(activated = false)}.
-	 * This ensures that AOP advices from previous tests do not affect subsequent
-	 * tests running in the same JVM instance.
-	 * </p>
-	 * <p>
-	 * Design Rationale (I-032, scoped): synchronises on {@link #SETTINGS_LOCK} so
-	 * this whole-set reset cannot interleave, field by field, with a concurrent
-	 * {@link de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase#setJavaAdviceSettingValue}
-	 * call (which synchronises on the same lock — see that class). This closes the
-	 * race between concurrent <em>writers</em> (two security-test-case setup/reset
-	 * sequences interleaving on the same JVM). It deliberately does
-	 * <strong>not</strong> attempt the full fix the audit describes (a single
-	 * immutable policy object behind one atomically-swapped reference): that would
-	 * also require every <em>reader</em> — the settings-reading prelude of all
-	 * eight {@code check*InteractionImpl} methods across both AOP backends — to
-	 * synchronise on the same lock for its whole multi-field read sequence, a much
-	 * larger change this session cannot safely verify without running the full
-	 * test/architecture matrix. See the audit write-up for the full reasoning; this
-	 * is the "scope the first commit to the swap mechanism" fallback it explicitly
-	 * permits.
-	 * </p>
+	 * Resets every setting to its default, so the advice of an earlier test cannot
+	 * affect a later one in the same JVM. The security extension calls it by
+	 * reflection for a test without a policy or with
+	 * {@code @Policy(activated = false)}. It holds {@link #SETTINGS_LOCK}, as
+	 * setting a value does, so two resets or set-ups cannot interleave field by
+	 * field; code that only reads the settings does not take the lock.
 	 */
 	public static void reset() {
 		synchronized (SETTINGS_LOCK) {
@@ -220,6 +224,9 @@ public final class JavaAOPTestCaseSettings {
 			JavaAOPTestCaseSettings.pathsAllowedToBeCreated = null;
 			JavaAOPTestCaseSettings.pathsAllowedToBeExecuted = null;
 			JavaAOPTestCaseSettings.pathsAllowedToBeDeleted = null;
+			JavaAOPTestCaseSettings.pathsProtectedFromChange = null;
+			JavaAOPTestCaseSettings.outputCaptureClass = null;
+			JavaAOPTestCaseSettings.consoleStreamsFoundFirst = null;
 			JavaAOPTestCaseSettings.hostsAllowedToBeConnectedTo = null;
 			JavaAOPTestCaseSettings.portsAllowedToBeConnectedTo = null;
 			JavaAOPTestCaseSettings.hostsAllowedToBeSentTo = null;

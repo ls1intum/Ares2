@@ -115,6 +115,59 @@ public class SecurityPolicyReaderAndDirectorTest {
 	@DisplayName("CreateTestCases Tests")
 	class CreateTestCasesTests {
 
+		/**
+		 * The policy file read is protected from change under its real path, with its
+		 * links resolved.
+		 */
+		@Test
+		@DisplayName("Should protect the real path of the policy file it read")
+		void shouldProtectTheRealPathOfThePolicyFile() throws Exception {
+			try (MockedStatic<SecurityPolicyReader> readerMock = mockStatic(SecurityPolicyReader.class);
+					MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+				stubReaderAndDirectorChain(readerMock, directorMock);
+
+				new SecurityPolicyReaderAndDirector(securityPolicyFilePath, projectFolderPath).createTestCases();
+
+				verify(mockFactoryAndBuilder).protectFromChange(PolicyFileWay.pathsOnTheWayTo(securityPolicyFilePath));
+			}
+		}
+
+		/**
+		 * The policy files of the other tests of the run are protected too, after the
+		 * policy file read.
+		 */
+		@Test
+		@DisplayName("Should also protect the policy files of the other tests")
+		void shouldAlsoProtectThePolicyFilesOfTheOtherTests() throws Exception {
+			Path other = Files.writeString(tempDir.resolve("other-policy.yaml"), "other");
+			try (MockedStatic<SecurityPolicyReader> readerMock = mockStatic(SecurityPolicyReader.class);
+					MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+				stubReaderAndDirectorChain(readerMock, directorMock);
+
+				SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(securityPolicyFilePath)
+						.projectFolderPath(projectFolderPath).otherPolicyFilePaths(testClasses -> List.of(other))
+						.build().createTestCases();
+
+				List<Path> expected = new java.util.ArrayList<>(PolicyFileWay.pathsOnTheWayTo(securityPolicyFilePath));
+				PolicyFileWay.pathsOnTheWayTo(other).stream().filter(path -> !expected.contains(path))
+						.forEach(expected::add);
+				verify(mockFactoryAndBuilder).protectFromChange(expected);
+			}
+		}
+
+		/** A policy file whose real location cannot be found stops the run. */
+		@Test
+		@DisplayName("Should refuse a policy file it cannot resolve")
+		void shouldRefuseAPolicyFileItCannotResolve() {
+			Path missing = tempDir.resolve("missing.yaml");
+			SecurityPolicyReaderAndDirector instance = new SecurityPolicyReaderAndDirector(missing, projectFolderPath);
+
+			SecurityException refusal = assertThrows(SecurityException.class, instance::createTestCases);
+
+			assertEquals(de.tum.cit.ase.ares.api.localization.Messages
+					.localized("security.policy.reader.path.unresolvable", missing), refusal.getMessage());
+		}
+
 		@Test
 		@DisplayName("Should create test cases when security policy file exists")
 		void shouldCreateTestCasesWhenSecurityPolicyFileExists() {
@@ -156,6 +209,7 @@ public class SecurityPolicyReaderAndDirectorTest {
 				assertNotNull(result);
 				assertSame(instance, result);
 				verify(mockSecurityPolicyDirector).createTestCases(null, projectFolderPath, Path.of(""));
+				verify(mockFactoryAndBuilder).protectFromChange(List.of());
 			}
 		}
 
