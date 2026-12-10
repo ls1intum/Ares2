@@ -7,6 +7,7 @@ import java.util.Locale;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -14,12 +15,16 @@ import de.tum.cit.ase.ares.api.internal.TestGuardUtils;
 
 /**
  * Checks that the policy's hidden-test category refuses an early-run date that
- * does not come before the deadline, and accepts one that does.
+ * does not come before the deadline, and accepts one that does, and that it
+ * refuses dates the generated settings cannot store.
  */
 class VisibilityAndScheduleConfigurationTest {
 
 	/** A valid deadline. */
 	private static final String DEADLINE = "2026-12-24 23:59 Europe/Berlin";
+
+	/** The last whole minute the generated settings can store as milliseconds. */
+	private static final String LATEST_STORABLE_DEADLINE = "+292278994-08-17 07:12 UTC";
 
 	/** The display locale before the test, restored afterwards. */
 	private Locale displayLocale;
@@ -71,6 +76,50 @@ class VisibilityAndScheduleConfigurationTest {
 				.theHiddenTestsAreRunBefore(value).build();
 
 		assertThat(configuration.alwaysRunBefore()).contains(TestGuardUtils.parseDeadline(value));
+	}
+
+	/**
+	 * A deadline or early-run date beyond what the generated settings store as
+	 * milliseconds is refused, naming the field, before anything is generated.
+	 *
+	 * @param value the date.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "+999999999-12-31 23:59 UTC", "+292278994-08-17 07:13 UTC" })
+	void aDeadlineTheSettingsCannotStoreIsRefused(String value) {
+		assertThatThrownBy(() -> VisibilityAndScheduleConfiguration.builder().theDeadlineIs(value)
+				.testsNotListedHereAreHidden(false).build()).isInstanceOf(IllegalArgumentException.class)
+						.hasMessageContaining("theDeadlineIs").hasMessageContaining(value);
+	}
+
+	/**
+	 * An early-run date before the earliest storable moment is refused, naming its
+	 * field.
+	 */
+	@Test
+	void anEarlyRunDateTheSettingsCannotStoreIsRefused() {
+		assertThatThrownBy(() -> base().theHiddenTestsAreRunBefore("-292275055-05-16 16:47 UTC").build())
+				.isInstanceOf(IllegalArgumentException.class).hasMessageContaining("theHiddenTestsAreRunBefore");
+	}
+
+	/**
+	 * An extension that carries the deadline past the latest storable moment is
+	 * refused.
+	 */
+	@Test
+	void anExtensionBeyondTheStorableRangeIsRefused() {
+		assertThatThrownBy(() -> VisibilityAndScheduleConfiguration.builder().theDeadlineIs(LATEST_STORABLE_DEADLINE)
+				.theDeadlineIsExtendedBy("1 DAYS").testsNotListedHereAreHidden(false).build())
+						.isInstanceOf(IllegalArgumentException.class).hasMessageContaining("theDeadlineIsExtendedBy");
+	}
+
+	/** The latest storable deadline is still accepted and stored. */
+	@Test
+	void theLatestStorableDeadlineIsAccepted() {
+		VisibilityAndScheduleConfiguration configuration = VisibilityAndScheduleConfiguration.builder()
+				.theDeadlineIs(LATEST_STORABLE_DEADLINE).testsNotListedHereAreHidden(false).build();
+
+		assertThat(configuration.effectiveDeadline().toInstant().toEpochMilli()).isPositive();
 	}
 
 	/**

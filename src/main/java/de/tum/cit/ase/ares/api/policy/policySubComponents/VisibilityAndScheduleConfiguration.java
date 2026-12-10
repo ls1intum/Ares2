@@ -2,6 +2,7 @@ package de.tum.cit.ase.ares.api.policy.policySubComponents;
 
 import java.time.DateTimeException;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayDeque;
@@ -51,6 +52,14 @@ public record VisibilityAndScheduleConfiguration(@Nullable String theDeadlineIs,
 			.compile(IDENTIFIER + "(?:\\." + IDENTIFIER + ")*(?:#" + IDENTIFIER + ")?");
 
 	/**
+	 * The earliest moment the generated settings can store as epoch milliseconds.
+	 */
+	private static final Instant EARLIEST_STORABLE = Instant.ofEpochMilli(Long.MIN_VALUE);
+
+	/** The latest moment the generated settings can store as epoch milliseconds. */
+	private static final Instant LATEST_STORABLE = Instant.ofEpochMilli(Long.MAX_VALUE);
+
+	/**
 	 * Constructs a VisibilityAndScheduleConfiguration, rejecting a missing deadline
 	 * or visibility switch, a date without a time zone, a malformed value, an
 	 * early-run date not before the deadline, a malformed list entry and an entry
@@ -83,8 +92,9 @@ public record VisibilityAndScheduleConfiguration(@Nullable String theDeadlineIs,
 	}
 
 	/**
-	 * Fails unless the deadline plus its extension is a date after the deadline, so
-	 * a policy that passes validation cannot fail later while a test is scheduled.
+	 * Fails unless the deadline plus its extension is a date after the deadline
+	 * that the generated settings can store, so a policy that passes validation
+	 * cannot fail later while a test is scheduled or its settings are generated.
 	 *
 	 * @param deadline  the parsed deadline.
 	 * @param extension the extension text.
@@ -93,7 +103,8 @@ public record VisibilityAndScheduleConfiguration(@Nullable String theDeadlineIs,
 	private static void requireReachable(@Nonnull ZonedDateTime deadline, @Nonnull String extension) {
 		boolean later;
 		try {
-			later = deadline.plus(parseExtension(extension)).isAfter(deadline);
+			ZonedDateTime extended = deadline.plus(parseExtension(extension));
+			later = extended.isAfter(deadline) && isStorable(extended);
 		} catch (DateTimeException | ArithmeticException unreachable) {
 			throw new IllegalArgumentException(Messages.localized("policy.behavior.hidden.tests.value.invalid",
 					"theDeadlineIsExtendedBy", extension), unreachable);
@@ -242,7 +253,8 @@ public record VisibilityAndScheduleConfiguration(@Nullable String theDeadlineIs,
 	}
 
 	/**
-	 * Parses a date in the {@code @Deadline} format, requiring a time zone.
+	 * Parses a date in the {@code @Deadline} format, requiring a time zone and a
+	 * date the generated settings can store.
 	 *
 	 * @param field the field the value comes from.
 	 * @param value the value.
@@ -255,12 +267,30 @@ public record VisibilityAndScheduleConfiguration(@Nullable String theDeadlineIs,
 			throw new IllegalArgumentException(
 					Messages.localized("policy.behavior.hidden.tests.zone.missing", field, value));
 		}
+		ZonedDateTime date;
 		try {
-			return TestGuardUtils.parseDeadline(value.strip());
+			date = TestGuardUtils.parseDeadline(value.strip());
 		} catch (SecurityException | DateTimeException malformed) {
 			throw new IllegalArgumentException(
 					Messages.localized("policy.behavior.hidden.tests.value.invalid", field, value), malformed);
 		}
+		if (!isStorable(date)) {
+			throw new IllegalArgumentException(
+					Messages.localized("policy.behavior.hidden.tests.value.invalid", field, value));
+		}
+		return date;
+	}
+
+	/**
+	 * Returns whether the generated settings can store a date, which they hold as
+	 * milliseconds since 1970.
+	 *
+	 * @param date the date.
+	 * @return whether it lies within the range of those milliseconds
+	 */
+	private static boolean isStorable(@Nonnull ZonedDateTime date) {
+		Instant instant = date.toInstant();
+		return !instant.isBefore(EARLIEST_STORABLE) && !instant.isAfter(LATEST_STORABLE);
 	}
 
 	/**
