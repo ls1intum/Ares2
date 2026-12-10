@@ -909,6 +909,32 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * The console Ares found before it first guarded a test is accepted as the
+	 * stream the capture copies to, even of a class Ares cannot follow. Another
+	 * stream of that class as the copy target, a direct store into that console,
+	 * and a copy target on the protected file all stay refused.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void theConsoleFoundFirstIsAcceptedOnlyAsTheCaptureMirror(@TempDir Path directory) throws IOException {
+		Path policy = protectedPolicy(directory);
+		grantEverything();
+		set("outputCaptureClass", IOTester.captureStreamClass());
+		OwnPrintStream console = new OwnPrintStream(new ByteArrayOutputStream());
+		set("consoleStreamsFoundFirst", new Object[] { console, System.err });
+		assertAllowed("overwrite", storeIntoCaptureMirroring(console));
+		assertUnfollowable(storeIntoCaptureMirroring(new OwnPrintStream(new ByteArrayOutputStream())),
+				OwnPrintStream.class);
+		assertUnfollowable(store(OutputStream.class, console), OwnPrintStream.class);
+		try (FileOutputStream onPolicy = new FileOutputStream(policy.toFile(), true)) {
+			assertThat(refusal("overwrite", storeIntoCaptureMirroring(new PrintStream(onPolicy))).getMessage())
+					.contains(protectedFile());
+		}
+	}
+
+	/**
 	 * Installs Ares's console capture mirroring to the given stream, takes a store
 	 * into the captured standard output, and uninstalls the capture again.
 	 *
@@ -1092,6 +1118,19 @@ public abstract class FileSystemContract {
 	 */
 	private static Call copyInto(Path source, OutputStream target) {
 		return method(Files.class, "copy", new Class<?>[] { Path.class, OutputStream.class }, null, source, target);
+	}
+
+	/** A print stream class outside the JDK, as a build tool's console can be. */
+	private static final class OwnPrintStream extends PrintStream {
+
+		/**
+		 * Wraps a stream.
+		 *
+		 * @param wrapped where the bytes go
+		 */
+		OwnPrintStream(OutputStream wrapped) {
+			super(wrapped, true, StandardCharsets.UTF_8);
+		}
 	}
 
 	/** A stream class of the code under test that passes its bytes on. */

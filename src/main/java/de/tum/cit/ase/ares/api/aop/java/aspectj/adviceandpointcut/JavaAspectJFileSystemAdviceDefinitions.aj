@@ -916,7 +916,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * Whether the object is of the class of the stream Ares captures the console
 	 * output with, as trusted Ares code handed it over, compared by identity so a
 	 * class of the same name from another loader does not count. Its fields, the
-	 * stream it mirrors to included, are followed like those of a JDK class.
+	 * stream it mirrors to included, are followed like those of a JDK class, except
+	 * a console Ares found before it first guarded a test.
 	 */
 	private static boolean isAresOutputCapture(@Nonnull Object current) {
 		@Nullable
@@ -956,7 +957,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * Queues the streams, writers and channels held in the fields that JDK classes
 	 * or Ares's console capture declare for the object, a writer's lock included.
 	 * Fields of other classes are not read, as reading them could load further
-	 * classes.
+	 * classes. The console the capture copies to is left out when it is one Ares
+	 * found before it first guarded a test.
 	 */
 	private static void queueWrappedDestinations(@Nonnull Object current, @Nonnull Deque<Object> pending) {
 		for (@Nullable
@@ -966,12 +968,34 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				java.lang.reflect.Field field : declaredFieldsInNameOrder(type)) {
 					@Nullable
 					Object value = leadsToDestination(field) ? readDestinationField(field, current) : null;
-					if (value instanceof OutputStream || value instanceof Writer || value instanceof Channel) {
+					if ((value instanceof OutputStream || value instanceof Writer || value instanceof Channel)
+							&& !isConsoleFoundFirstMirroredByCapture(type, value)) {
 						pending.add(value);
 					}
 				}
 			}
 		}
+	}
+
+	/**
+	 * Whether the value sits in a field of Ares's console capture and is the very
+	 * standard output or error Ares found before it first guarded a test. That is
+	 * the console of the build tool, so it is not followed. Any other stream the
+	 * capture copies to is followed as usual.
+	 */
+	private static boolean isConsoleFoundFirstMirroredByCapture(@Nonnull Class<?> owner, @Nonnull Object value) {
+		@Nullable
+		Object[] consoles = getValueFromSettings("consoleStreamsFoundFirst");
+		if (consoles == null || owner != getValueFromSettings("outputCaptureClass")) {
+			return false;
+		}
+		for (@Nullable
+		Object console : consoles) {
+			if (console == value) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

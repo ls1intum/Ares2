@@ -152,6 +152,8 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 				architectureMode.toString(), aopMode.toString());
 		JavaAOPTestCase.setJavaAdviceSettingValue("outputCaptureClass", IOTester.captureStreamClass(),
 				architectureMode.toString(), aopMode.toString());
+		JavaAOPTestCase.setJavaAdviceSettingValue("consoleStreamsFoundFirst", IOTester.consoleStreamsFoundFirst(),
+				architectureMode.toString(), aopMode.toString());
 		executer.executeTestCases(buildMode, architectureMode, aopMode, essentialPackages, essentialClasses,
 				javaCreator.exemptedClassNames(), packageName, mainClassInPackageName,
 				this.architectureTestCases.stream()

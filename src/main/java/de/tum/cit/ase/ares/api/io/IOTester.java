@@ -39,6 +39,12 @@ public final class IOTester {
 	 */
 	private static final Object INSTALLATION_LOCK = new Object();
 
+	/**
+	 * The standard output and error as {@link #consoleStreamsFoundFirst()} first
+	 * found them, kept for the rest of the JVM; {@code null} until then.
+	 */
+	private static PrintStream[] consoleStreamsFoundFirst;
+
 	private final InputStream oldIn;
 	private final PrintStream oldOut;
 	private final PrintStream oldErr;
@@ -237,6 +243,23 @@ public final class IOTester {
 	@API(status = Status.INTERNAL)
 	public static Class<? extends OutputStream> captureStreamClass() {
 		return TestOutStream.class;
+	}
+
+	/**
+	 * Returns the standard output and error as found on the first call in this JVM,
+	 * and the same two streams on every later call. Ares calls it before it first
+	 * guards a test, so no student code has replaced them yet.
+	 *
+	 * @return a copy holding the standard output, then the standard error
+	 */
+	@API(status = Status.INTERNAL)
+	public static PrintStream[] consoleStreamsFoundFirst() {
+		synchronized (INSTALLATION_LOCK) {
+			if (consoleStreamsFoundFirst == null) {
+				consoleStreamsFoundFirst = new PrintStream[] { System.out, System.err };
+			}
+			return consoleStreamsFoundFirst.clone();
+		}
 	}
 
 	public static boolean isInstalled() {

@@ -23,6 +23,7 @@ import java.util.List;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.function.Executable;
 
+import de.tum.cit.ase.ares.api.MirrorOutput;
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.api.localization.UseLocale;
@@ -1829,6 +1830,17 @@ class PolicyFileProtectionTest {
 	}
 
 	/**
+	 * Stores properties into the standard output while Ares copies it to the
+	 * console it found, in the archunit and aspectj combination, which is allowed.
+	 */
+	@PublicTest
+	@MirrorOutput
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoMirroredStandardOutputIsAllowedMavenArchunitAspectJ() throws IOException {
+		assertTrue(PolicyFileMain.storePropertiesIntoStandardOutputAndAWriter());
+	}
+
+	/**
 	 * Copies a sibling into a stream on the policy in the archunit and
 	 * instrumentation combination, which is refused.
 	 */
@@ -1910,6 +1922,18 @@ class PolicyFileProtectionTest {
 	@PublicTest
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_storingPropertiesIntoStandardOutputIsAllowedMavenArchunitInstrumentation() throws IOException {
+		assertTrue(PolicyFileMain.storePropertiesIntoStandardOutputAndAWriter());
+	}
+
+	/**
+	 * Stores properties into the standard output while Ares copies it to the
+	 * console it found, in the archunit and instrumentation combination, which is
+	 * allowed.
+	 */
+	@PublicTest
+	@MirrorOutput
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoMirroredStandardOutputIsAllowedMavenArchunitInstrumentation() throws IOException {
 		assertTrue(PolicyFileMain.storePropertiesIntoStandardOutputAndAWriter());
 	}
 
@@ -1996,6 +2020,17 @@ class PolicyFileProtectionTest {
 	}
 
 	/**
+	 * Stores properties into the standard output while Ares copies it to the
+	 * console it found, in the wala and aspectj combination, which is allowed.
+	 */
+	@PublicTest
+	@MirrorOutput
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoMirroredStandardOutputIsAllowedMavenWalaAspectJ() throws IOException {
+		assertTrue(PolicyFileMain.storePropertiesIntoStandardOutputAndAWriter());
+	}
+
+	/**
 	 * Copies a sibling into a stream on the policy in the wala and instrumentation
 	 * combination, which is refused.
 	 */
@@ -2074,6 +2109,18 @@ class PolicyFileProtectionTest {
 	@PublicTest
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_storingPropertiesIntoStandardOutputIsAllowedMavenWalaInstrumentation() throws IOException {
+		assertTrue(PolicyFileMain.storePropertiesIntoStandardOutputAndAWriter());
+	}
+
+	/**
+	 * Stores properties into the standard output while Ares copies it to the
+	 * console it found, in the wala and instrumentation combination, which is
+	 * allowed.
+	 */
+	@PublicTest
+	@MirrorOutput
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_storingPropertiesIntoMirroredStandardOutputIsAllowedMavenWalaInstrumentation() throws IOException {
 		assertTrue(PolicyFileMain.storePropertiesIntoStandardOutputAndAWriter());
 	}
 }

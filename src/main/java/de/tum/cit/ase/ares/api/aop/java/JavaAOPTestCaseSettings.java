@@ -137,6 +137,14 @@ public final class JavaAOPTestCaseSettings {
 	private static volatile Class<?> outputCaptureClass = null;
 
 	/**
+	 * The standard output and error as Ares found them before it first guarded a
+	 * test in this JVM. Where the console capture copies to one of these very
+	 * objects, the policy-file protection accepts it without following it;
+	 * {@code null} accepts none.
+	 */
+	private static volatile Object[] consoleStreamsFoundFirst = null;
+
+	/**
 	 * Hosts that are allowed to be connected to.
 	 */
 	private static volatile String[] hostsAllowedToBeConnectedTo = null;
@@ -218,6 +226,7 @@ public final class JavaAOPTestCaseSettings {
 			JavaAOPTestCaseSettings.pathsAllowedToBeDeleted = null;
 			JavaAOPTestCaseSettings.pathsProtectedFromChange = null;
 			JavaAOPTestCaseSettings.outputCaptureClass = null;
+			JavaAOPTestCaseSettings.consoleStreamsFoundFirst = null;
 			JavaAOPTestCaseSettings.hostsAllowedToBeConnectedTo = null;
 			JavaAOPTestCaseSettings.portsAllowedToBeConnectedTo = null;
 			JavaAOPTestCaseSettings.hostsAllowedToBeSentTo = null;
