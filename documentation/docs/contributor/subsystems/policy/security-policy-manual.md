@@ -456,7 +456,7 @@ For the strict timeout, output mirroring, the output limit and the I/O manager, 
 | I/O manager | The nearer of the nearest `@WithIOManager` and the policy. At the same level, the annotation. Without either, `IO_TESTER`. |
 | Policy deactivated, or no policy | No test behaviour from the policy; annotations still apply. |
 
-A policy read on a method-level `@Policy` gives that method its own file's settings. An active `@Policy` that names no file brings no settings. Ares refuses it when it hides a farther `@Policy` that names a file, so it never silently drops that file's timeout, output or I/O settings.
+A policy read on a method-level `@Policy` gives that method its own file's settings. An active `@Policy` that names no file brings no settings. From Ares 2.3.0, Ares refuses it when it hides a farther active `@Policy` that names a file, so it never silently drops that file's timeout, output or I/O settings. A farther `@Policy` with `activated = false` causes no refusal.
 
 ---
 

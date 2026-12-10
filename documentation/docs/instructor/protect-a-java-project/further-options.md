@@ -128,7 +128,7 @@ Enforcement depends on **two** independent things: whether the Ares JUnit extens
 |---|---|
 | A plain JUnit `@Test`, with or without `@Policy` | **None.** No Ares security code runs at all |
 | An Ares test annotation (`@Public`, `@Hidden`, `@PublicTest`, `@HiddenTest`), no `@Policy`, or a `@Policy` whose `value` is blank | The policy-free configuration described below |
-| An Ares test annotation and a `@Policy` whose `value` is blank, while its class, an enclosing class or a superclass carries a `@Policy` naming a file | **Refused.** The test fails, because the blank `@Policy` hides that file |
+| An Ares test annotation and a `@Policy` whose `value` is blank, hiding an active `@Policy` that names a file on its class, an enclosing class, a superclass or an interface | **Refused from Ares 2.3.0.** The test fails because the blank `@Policy` hides that file. Ares 2.2.2 applies the policy-free configuration |
 | An Ares test annotation and a `@Policy` naming a policy file | That policy governs the five resource domains |
 | An Ares test annotation and `@Policy(activated = false)` | **None.** This is the explicit opt-out |
 
