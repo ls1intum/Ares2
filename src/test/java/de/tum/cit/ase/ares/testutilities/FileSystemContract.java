@@ -2115,6 +2115,34 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * A pattern ending in a separator gives the names the JDK gives, beside the
+	 * folder rather than inside it: a link to the protected file named like the
+	 * second file beside the folder is refused, one inside the folder is not.
+	 *
+	 * @param directory the test folder
+	 * @param elsewhere a folder for the JDK's own handler
+	 * @throws IOException if the folders, files or links cannot be made
+	 */
+	@Test
+	void aLogPatternEndingInASeparatorNamesFilesBesideTheFolder(@TempDir Path directory, @TempDir Path elsewhere)
+			throws IOException {
+		Path jdkFolder = Files.createDirectory(elsewhere.resolve("log"));
+		new FileHandler(jdkFolder + File.separator, 0, 2, false).close();
+		assertThat(elsewhere.resolve("log.0")).exists();
+		assertThat(jdkFolder).isEmptyDirectory();
+		Path folder = directory.toRealPath();
+		Path policy = protectedPolicy(folder);
+		grantEverything();
+		Path logFolder = Files.createDirectory(folder.resolve("log"));
+		Call handler = logHandler(logFolder + File.separator, 2);
+		Path inside = link(logFolder.resolve(".1"), policy);
+		assertAllowed("overwrite", handler);
+		Files.delete(inside);
+		link(folder.resolve("log.1"), policy);
+		assertThat(refusal("overwrite", handler).getMessage()).contains(protectedFile());
+	}
+
+	/**
 	 * The JDK names a log handler's lock after its first generation only, so a
 	 * protected file named like the lock of a later generation does not stop the
 	 * handler, while one named like the first lock does.
