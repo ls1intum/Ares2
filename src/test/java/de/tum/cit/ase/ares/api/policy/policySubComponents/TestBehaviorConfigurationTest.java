@@ -99,8 +99,17 @@ class TestBehaviorConfigurationTest {
 
 	/** Each category this branch reads, alone in a configuration. */
 	static Stream<Arguments> categories() {
-		return Stream.of(Arguments.of(TestBehaviorFieldNames.FAILURE_FEEDBACK, TestBehaviorConfiguration.builder()
-				.regardingTheFailureFeedbackForTheTestCases(FailureFeedbackConfiguration.builder().build()).build()));
+		return Stream.of(
+				Arguments.of(TestBehaviorFieldNames.STRICT_TIMEOUT, TestBehaviorConfiguration.builder()
+						.regardingTheStrictTimeoutForTheTestCases(
+								StrictTimeoutConfiguration.builder().theStrictTimeoutIs("2 SECONDS").build())
+						.build()),
+				Arguments.of(TestBehaviorFieldNames.OUTPUT,
+						TestBehaviorConfiguration.builder()
+								.regardingTheOutputOfTheTestCases(OutputConfiguration.builder().build()).build()),
+				Arguments.of(TestBehaviorFieldNames.FAILURE_FEEDBACK, TestBehaviorConfiguration.builder()
+						.regardingTheFailureFeedbackForTheTestCases(FailureFeedbackConfiguration.builder().build())
+						.build()));
 	}
 
 	/**

@@ -15,7 +15,6 @@ import org.junit.platform.commons.function.Try;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent;
-import de.tum.cit.ase.ares.api.context.TestContextUtils;
 import de.tum.cit.ase.ares.api.internal.ConfigurationUtils;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
 
@@ -181,9 +180,17 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 		}
 	}
 
+	/**
+	 * Reads and arms the {@code @Policy} that applies, or the restrictive default
+	 * when it names no file or a test method has none. A blank one that hides a
+	 * farther policy file is refused before anything is read.
+	 *
+	 * @param extensionContext the context of the class or test.
+	 * @throws SecurityException if the policy file or the code folder is unusable.
+	 */
 	void prepareSecurity(ExtensionContext extensionContext) {
 		JupiterContext testContext = JupiterContext.of(extensionContext);
-		Optional<Policy> policyOpt = TestContextUtils.findAnnotationIn(testContext, Policy.class);
+		Optional<Policy> policyOpt = ConfigurationUtils.findPolicy(testContext);
 		boolean hasPolicyAnnotation = policyOpt.isPresent();
 		boolean isAresActivated = policyOpt.map(Policy::activated).orElse(true);
 		boolean isTestMethodPresent = testContext.testMethod().isPresent();

@@ -115,9 +115,9 @@ regardingTheSupervisedCode:
 
 This policy forbids all file, network, command and thread operations.
 
-> **`thisPolicyFileCompliesToThePolicyVersion` is required.** Ares 2.2.1 accepts only `1`; Ares 2.3.0 accepts `1` and `2`, and needs `2` as soon as the policy sets a category under `theFollowingTestBehaviorIsConfigured` (7.7). Ares refuses a policy file that omits it or declares another value when it loads the file.
+> **`thisPolicyFileCompliesToThePolicyVersion` is required.** Ares 2.2.2 accepts only `1`; Ares 2.3.0 accepts `1` and `2`, and needs `2` as soon as the policy sets a category under `theFollowingTestBehaviorIsConfigured` (7.7). Ares refuses a policy file that omits it or declares another value when it loads the file.
 
-> **On timeouts:** `regardingTimeouts` is parsed and validated into the policy model, but timeouts belong to the Phobos test-case family, whose in-process execution has not been migrated across yet, so a value there does not bound test execution in Ares 2.2.2. Use [`@StrictTimeout`](#12-glossary) where a test needs a deadline. The list must still be present, because all six lists are structurally required. See [Section 8.6](#86-timeout-permissions).
+> **On timeouts:** `regardingTimeouts` is parsed and validated into the policy model, but timeouts belong to the Phobos test-case family, whose in-process execution has not been migrated across yet, so a value there does not bound test execution in Ares 2.2.2. Use [`regardingTheStrictTimeoutForTheTestCases`](#77-test-behaviour-configuration) or [`@StrictTimeout`](#12-glossary) where a test needs a deadline. The policy setting needs Ares 2.3.0; on Ares 2.2.2, use `@StrictTimeout`. The list must still be present, because all six lists are structurally required. See [Section 8.6](#86-timeout-permissions).
 
 ### 5.2 Step 2: Apply the Policy to Your Test
 
@@ -296,6 +296,15 @@ regardingTheSupervisedCode:
 
   # OPTIONAL: Behaviour of the tests, see 7.7. Every category inside is optional.
   theFollowingTestBehaviorIsConfigured:
+    regardingTheStrictTimeoutForTheTestCases:
+      theStrictTimeoutIs: "2 SECONDS"                # REQUIRED within this category
+      theGracePeriodIs: "200 MILLISECONDS"           # OPTIONAL
+
+    regardingTheOutputOfTheTestCases:
+      theOutputIsMirrored: false                     # OPTIONAL, defaults as shown
+      theMaximumNumberOfOutputCharactersIs: 100000000  # OPTIONAL, defaults as shown
+      theInputAndOutputAreManagedBy: IO_TESTER       # OPTIONAL: IO_TESTER, NONE or CUSTOM
+
     regardingTheFailureFeedbackForTheTestCases:
       onlyPrivilegedExceptionsAreReported: false     # OPTIONAL, defaults as shown
       theFailureMessageForOtherExceptionsIs: "Test failed."  # OPTIONAL, defaults as shown
@@ -397,7 +406,47 @@ The `theFollowingTestBehaviorIsConfigured` field says how Ares runs and reports 
 
 The category and field names follow the proposal in issue #386, section C. They are not final until the advisor accepts them; [Policy Compatibility](./policy-compatibility.md) lists which release accepts which key.
 
-Ares reads these settings once per policy file and test run, when the first test class that uses the file starts and before it supervises any of that class's test code. Every later test class of the run keeps that reading, so changing the file afterwards does not change these settings. A file that only a later test class uses is read when that class starts. Test code that runs earlier with write access to such a file can therefore change it before Ares reads it. Never grant write access to a policy file, or to any folder that contains it, at any point of the run. Any malformed value, unknown key or explicit `null` fails every test that uses that file and names the field.
+Ares reads these settings once per policy file and test run, when the first test class that uses the file starts and before it supervises any of that class's test code. Every later test class of the run keeps that reading, so changing the file afterwards does not change these settings. A file that only a later test class uses is read when that class starts. Test code that runs earlier with write access to such a file can therefore change it before Ares reads it. A grant covers every file below its path, so a grant on a folder above a policy file, or on `*`, covers that file too. Never grant write access to a policy file, or to any folder that contains it, at any point of the run; Ares does not check this. Any malformed value, unknown key or explicit `null` fails every test that uses that file and names the field.
+
+These categories apply to postcompile exercises. Generating a precompile exercise from a policy that sets any of them stops with an error that names the category, so the generated exercise never drops it silently.
+
+**Durations** such as `theStrictTimeoutIs`, `theGracePeriodIs` and `theDeadlineIsExtendedBy` are one text each. The text is a whole number, one space and the name of a Java `TimeUnit` in capitals: `NANOSECONDS`, `MICROSECONDS`, `MILLISECONDS`, `SECONDS`, `MINUTES`, `HOURS` or `DAYS`. `"2 SECONDS"`, `"500 MILLISECONDS"` and `"36 HOURS"` are durations; `"2s"`, `"2 seconds"`, `"2 SECOND"`, `"1 DAYS 12 HOURS"` and `"2"` are not. Ares refuses a YAML number such as `2` too, and its message names the field and lists the seven units.
+
+#### 7.7.1 Strict timeout
+
+`regardingTheStrictTimeoutForTheTestCases` gives every supervised test a time limit, as `@StrictTimeout` does per test. Ares stops a test that runs longer.
+
+- `theStrictTimeoutIs` (duration, **required** once the category is present): the time limit, above zero.
+- `theGracePeriodIs` (duration, optional): the time a stopped test gets to finish before Ares halts the test process with exit code 124. At most one day; zero means at once. Without it, a test gets 50 ms. The halted test has no result of its own, so Gradle's report lists it as skipped while the build fails.
+
+```yaml
+theFollowingTestBehaviorIsConfigured:
+  regardingTheStrictTimeoutForTheTestCases:
+    theStrictTimeoutIs: "2 SECONDS"
+    theGracePeriodIs: "200 MILLISECONDS"
+```
+
+A public test reports "execution timed out after …", even when privileged-only reporting is on.
+
+**Not `regardingTimeouts`:** the resource-access list `regardingTimeouts` (8.6) is a separate Phobos limit. This category is the one that bounds tests.
+
+#### 7.7.2 Output and I/O manager
+
+`regardingTheOutputOfTheTestCases` chooses the I/O manager, as `@WithIOManager` does, and the output settings that apply to it, as `@MirrorOutput` does. Every field is optional.
+
+- `theOutputIsMirrored` (boolean): `true` echoes what a test writes to `System.out` and `System.err` to the real console as well. A custom manager receives this setting but has to echo the output itself. Defaults to `false`.
+- `theMaximumNumberOfOutputCharactersIs` (whole number): the limit on what a test writes to each stream. Ares counts it in characters, as Java counts the length of a text. An umlaut such as `ä` counts one, and so does a byte that is not valid UTF-8. A character beyond the basic range, as many emoji are, counts two. With `IO_TESTER`, a test that writes more fails with `too much standard output`. A custom manager receives the limit but has to enforce it itself. Above zero; defaults to 100000000.
+- `theInputAndOutputAreManagedBy` (`IO_TESTER`, `NONE` or `CUSTOM`): the manager. `IO_TESTER`, the default, records output and enforces the limit. `NONE` leaves output unrecorded, so the two output settings above do nothing, and Ares refuses them beside it. `CUSTOM` uses your own manager.
+- `theCustomInputAndOutputManagerIs` (class name): the custom manager, required with `CUSTOM` and refused otherwise.
+
+A custom manager must be one of your test classes, listed in `theFollowingClassesAreTestClasses` or nested in a listed class. Ares must load it from somewhere other than the student code, and it must be a concrete class implementing `IOManager` with a public constructor without parameters. Ares checks this when it reads the policy and fails every test otherwise, naming the reason.
+
+```yaml
+theFollowingTestBehaviorIsConfigured:
+  regardingTheOutputOfTheTestCases:
+    theOutputIsMirrored: true
+    theMaximumNumberOfOutputCharactersIs: 10000
+```
 
 #### 7.7.3 Failure feedback
 
@@ -436,12 +485,19 @@ theFollowingTestBehaviorIsConfigured:
 
 #### 7.7.5 Precedence
 
-| Setting | Decided by, first match wins |
+For the strict timeout, output mirroring, the output limit and the I/O manager, the nearer setting wins, whether it comes from an annotation or from the policy. A setting on the test method beats one on its class, and one on a class beats one on an enclosing class. The policy counts at the level of the `@Policy` that applies. A policy that does not write a field leaves that field to the annotation.
+
+| Setting | Decided by |
 |---|---|
+| Strict timeout | The nearer of the nearest `@StrictTimeout` and the policy. At the same level, the annotation. Without either, no timeout. |
+| Termination grace | The policy, then the default of 50 ms; `@StrictTimeout` has no grace setting. |
+| Output mirroring | The nearer of the nearest `@MirrorOutput` and the policy. At the same level, the annotation. Without either, off. |
+| Output limit | The nearer of the nearest `@MirrorOutput`'s limit and the policy's. At the same level, the lower of the two. Without either, the default. A nearer `@MirrorOutput` brings its own limit, even its default of 100000000, over a lower one in the policy. |
+| I/O manager | The nearer of the nearest `@WithIOManager` and the policy. At the same level, the annotation. Without either, `IO_TESTER`. |
 | Failure feedback | The policy only. |
 | Policy deactivated, or no policy | No test behaviour from the policy; annotations still apply. |
 
-A policy read on a method-level `@Policy` gives that method its own file's settings.
+A policy read on a method-level `@Policy` gives that method its own file's settings. An active `@Policy` that names no file brings no settings. From Ares 2.3.0, Ares refuses it when it hides a farther active `@Policy` that names a file, so it never silently drops that file's timeout, output or I/O settings. A farther `@Policy` with `activated = false` causes no refusal.
 
 ---
 
@@ -680,7 +736,7 @@ regardingTimeouts:
   - timeout: 60000
 ```
 
-> **Not in effect yet.** `regardingTimeouts` is parsed and validated into the policy model, but the resulting limit becomes a **Phobos** test case. Phobos is the test-case family covering the file-system, network and timeout domains, and in Ares 2.2.2 it is a generation-only stage: Ares writes those cases out, but the in-process execution path used by the JUnit extension does not dispatch them yet. That migration is still in progress. A timeout expressed here therefore does not bound test execution today, whether the list is populated or empty. Use `@StrictTimeout` on the test class or method wherever a deadline is required. The list must still be present in the file, because all six resource-access lists are structurally required; `regardingTimeouts: []` is the clearest form unless you want to record an intended value for a later release.
+> **Not in effect yet.** `regardingTimeouts` is parsed and validated into the policy model, but the resulting limit becomes a **Phobos** test case. Phobos is the test-case family covering the file-system, network and timeout domains, and in Ares 2.2.2 it is a generation-only stage: Ares writes those cases out, but the in-process execution path used by the JUnit extension does not dispatch them yet. That migration is still in progress. A timeout expressed here therefore does not bound test execution today, whether the list is populated or empty. Use [`regardingTheStrictTimeoutForTheTestCases`](#77-test-behaviour-configuration) in the policy, or `@StrictTimeout` on the test class or method, wherever a deadline is required. The policy setting needs Ares 2.3.0; on Ares 2.2.2, use `@StrictTimeout`. The list must still be present in the file, because all six resource-access lists are structurally required; `regardingTimeouts: []` is the clearest form unless you want to record an intended value for a later release.
 
 ### 8.7 Internal Record: `ClassPermission`
 

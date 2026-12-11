@@ -21,7 +21,9 @@ import de.tum.cit.ase.ares.api.AresConstants;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.PolicyValueValidator;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.InputOutputManagerKind;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.LanguageNameRules;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.PolicyDuration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ProgrammingLanguageConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorFieldNames;
@@ -162,7 +164,50 @@ public final class SecurityPolicySchemaValidator {
 				}
 			}
 		}
+		validateStrictTimeout(testBehavior.get(TestBehaviorFieldNames.STRICT_TIMEOUT));
+		validateOutput(testBehavior.get(TestBehaviorFieldNames.OUTPUT));
 		validateFailureFeedback(testBehavior.get(TestBehaviorFieldNames.FAILURE_FEEDBACK));
+	}
+
+	/**
+	 * Checks the strict-timeout category's values: both are durations.
+	 *
+	 * @param node the category's node, or null when absent.
+	 * @throws MismatchedInputException naming the offending field.
+	 */
+	private static void validateStrictTimeout(JsonNode node) throws MismatchedInputException {
+		if (node == null) {
+			return;
+		}
+		String path = TestBehaviorFieldNames.STRICT_TIMEOUT;
+		requireDuration(node, TestBehaviorFieldNames.THE_STRICT_TIMEOUT_IS, path);
+		if (node.has(TestBehaviorFieldNames.THE_GRACE_PERIOD_IS)) {
+			requireDuration(node, TestBehaviorFieldNames.THE_GRACE_PERIOD_IS, path);
+		}
+	}
+
+	/**
+	 * Checks the output category's values: a boolean, a whole number, a manager
+	 * name and a class name.
+	 *
+	 * @param node the category's node, or null when absent.
+	 * @throws MismatchedInputException naming the offending field.
+	 */
+	private static void validateOutput(JsonNode node) throws MismatchedInputException {
+		if (node == null) {
+			return;
+		}
+		String path = TestBehaviorFieldNames.OUTPUT;
+		requireOptionalBoolean(node, TestBehaviorFieldNames.THE_OUTPUT_IS_MIRRORED, path);
+		if (node.has(TestBehaviorFieldNames.THE_MAXIMUM_NUMBER_OF_OUTPUT_CHARACTERS_IS)) {
+			requireWholeNumberWithin(node, TestBehaviorFieldNames.THE_MAXIMUM_NUMBER_OF_OUTPUT_CHARACTERS_IS, path,
+					Long.MIN_VALUE, Long.MAX_VALUE, "policy.schema.long");
+		}
+		requireOptionalChoice(node, TestBehaviorFieldNames.THE_INPUT_AND_OUTPUT_ARE_MANAGED_BY, path,
+				InputOutputManagerKind.values());
+		if (node.has(TestBehaviorFieldNames.THE_CUSTOM_INPUT_AND_OUTPUT_MANAGER_IS)) {
+			requireText(node, TestBehaviorFieldNames.THE_CUSTOM_INPUT_AND_OUTPUT_MANAGER_IS, path);
+		}
 	}
 
 	/**
@@ -185,6 +230,21 @@ public final class SecurityPolicySchemaValidator {
 		}
 		requireOptionalChoice(node, TestBehaviorFieldNames.THE_SECURITY_VIOLATION_FEEDBACK_LEVEL_IS, path,
 				SecurityViolationFeedbackLevel.values());
+	}
+
+	/**
+	 * Requires a field to be a duration such as {@code "2 SECONDS"}.
+	 *
+	 * @param parent the object holding the field.
+	 * @param field  the field name.
+	 * @param path   the short path of the object.
+	 * @throws MismatchedInputException if it is not a duration.
+	 */
+	private static void requireDuration(JsonNode parent, String field, String path) throws MismatchedInputException {
+		requireText(parent, field, path);
+		if (PolicyDuration.tryParse(parent.get(field).textValue()).isEmpty()) {
+			fail("policy.schema.duration", child(path, field), quote(parent.get(field)));
+		}
 	}
 
 	/**

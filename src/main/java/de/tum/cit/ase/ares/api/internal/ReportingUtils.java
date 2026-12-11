@@ -464,8 +464,8 @@ public final class ReportingUtils {
 	 * ignores the interruption, as {@link TimeoutUtils} does for a strict timeout.
 	 */
 	private static void stop(Future<?> running, ExecutorService worker) {
-		TimeoutUtils.terminateTimedOutExecution(running, worker, TimeoutUtils.DEFAULT_TERMINATION_GRACE_PERIOD,
-				TimeoutUtils::terminateTheFork);
+		TimeoutUtils.terminateTimedOutExecution(running, worker,
+				TimeoutUtils.DEFAULT_TERMINATION_GRACE_PERIOD.toNanos(), TimeoutUtils::terminateTheFork);
 	}
 
 	/**

@@ -362,12 +362,11 @@ public class JavaWriter implements Writer {
 
 	/**
 	 * Writes security test cases to files, then adds the generated test-behaviour
-	 * settings class. Reads the settings first, so a setting Precompile refuses
-	 * stops the run before any file is written. Calls the released overload
-	 * virtually, so a subclass overriding only that one still has its customisation
-	 * applied even though this is the overload
-	 * {@code JavaTestCaseFactoryAndBuilder} actually calls, before adding
-	 * behaviour-specific outputs on top.
+	 * settings class. Every setting Precompile cannot apply yet is refused before
+	 * anything is written, since no generated code applies it here. Calls the
+	 * released overload virtually first, so a subclass overriding only that one
+	 * keeps its customisation, although {@code JavaTestCaseFactoryAndBuilder} calls
+	 * this one.
 	 *
 	 * @since 2.2.0
 	 * @author Luka Petrovic
@@ -392,12 +391,34 @@ public class JavaWriter implements Writer {
 			@Nonnull List<JavaArchitectureTestCase> javaArchitectureTestCases,
 			@Nonnull List<JavaAOPTestCase> javaAOPTestCases, @Nonnull List<JavaPhobosTestCase> javaPhobosTestCases,
 			@Nonnull TestBehaviorConfiguration testBehaviorConfiguration, @Nonnull Path testFolderPath) {
+		refuseUnappliedCategories(testBehaviorConfiguration);
 		List<String> fieldAssignments = testBehaviorConfiguration.literalFieldAssignments();
 		List<Path> written = new ArrayList<>(writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,
 				essentialClasses, testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases,
 				javaAOPTestCases, javaPhobosTestCases, testFolderPath));
 		written.addAll(createTestBehaviorSettingsFiles(fieldAssignments, confineToProject(testFolderPath)));
 		return written;
+	}
+
+	/**
+	 * Refuses the test-behaviour categories a precompile exercise cannot apply yet,
+	 * naming them, so a generated exercise never silently drops them.
+	 *
+	 * @param testBehaviorConfiguration the policy's behaviour configuration.
+	 * @throws SecurityException when a strict timeout or output category is set
+	 */
+	private static void refuseUnappliedCategories(@Nonnull TestBehaviorConfiguration testBehaviorConfiguration) {
+		List<String> unapplied = new ArrayList<>();
+		if (testBehaviorConfiguration.regardingTheStrictTimeoutForTheTestCases() != null) {
+			unapplied.add("regardingTheStrictTimeoutForTheTestCases"); //$NON-NLS-1$
+		}
+		if (testBehaviorConfiguration.regardingTheOutputOfTheTestCases() != null) {
+			unapplied.add("regardingTheOutputOfTheTestCases"); //$NON-NLS-1$
+		}
+		if (!unapplied.isEmpty()) {
+			throw new SecurityException(Messages.localized("security.writer.test.behavior.precompile.unsupported", //$NON-NLS-1$
+					String.join(", ", unapplied))); //$NON-NLS-1$
+		}
 	}
 	// </editor-fold>
 }

@@ -23,6 +23,8 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 
 import de.tum.cit.ase.ares.api.Policy;
@@ -88,7 +90,7 @@ class TimeoutUtilsTest {
 		ExecutorService executorService = mock(ExecutorService.class);
 		when(executorService.isTerminated()).thenReturn(true);
 
-		TimeoutUtils.terminateTimedOutExecution(future, executorService, Duration.ofSeconds(1),
+		TimeoutUtils.terminateTimedOutExecution(future, executorService, Duration.ofSeconds(1).toNanos(),
 				exitCode -> fail("Interruption-aware execution must not request fatal termination")); //$NON-NLS-1$
 
 		InOrder cancellationOrder = inOrder(executorService, future);
@@ -240,6 +242,312 @@ class TimeoutUtilsTest {
 		assertThat(failure.getMessage()).contains("execution timed out after");
 	}
 
+	/**
+	 * A worker that stops after its interruption gets the grace period for its own
+	 * cleanup. The timeout is long enough that the worker has started before it
+	 * expires, even on a loaded machine.
+	 *
+	 * @throws Exception if the context cannot be built
+	 */
+	@Test
+	void interruptionAwareExecutionHasTimeForBoundedFrameworkCleanup() throws Exception {
+		AtomicBoolean workerFinished = new AtomicBoolean();
+		AtomicInteger requestedExitCode = new AtomicInteger(-1);
+		TestContext context = contextFor("cleanupTarget"); //$NON-NLS-1$
+
+		assertThrows(SecurityException.class, () -> TimeoutUtils.performTimeoutExecution(() -> {
+			try {
+				while (!Thread.currentThread().isInterrupted()) {
+					Thread.onSpinWait();
+				}
+			} finally {
+				long cleanupDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(200);
+				while (System.nanoTime() < cleanupDeadline) {
+					Thread.onSpinWait();
+				}
+				workerFinished.set(true);
+			}
+			return null;
+		}, context, Duration.ofSeconds(1), requestedExitCode::set));
+
+		assertThat(workerFinished).isTrue();
+		assertThat(requestedExitCode).hasValue(-1);
+	}
+
+	@Test
+	void anUnusableCallerDefaultIsRefusedBeforeTheWorkerStarts() throws Exception {
+		AtomicBoolean executionStarted = new AtomicBoolean();
+		TestContext context = contextFor("strictTimeoutTarget"); //$NON-NLS-1$
+
+		assertThrows(IllegalArgumentException.class, () -> TimeoutUtils.performTimeoutExecution(() -> {
+			executionStarted.set(true);
+			return null;
+		}, context, Duration.ofSeconds(Long.MAX_VALUE), exitCode -> fail("must not terminate the fork"))); //$NON-NLS-1$
+
+		assertThat(executionStarted).isFalse();
+	}
+
+	/**
+	 * A sub-millisecond timeout is waited for in full rather than rounded down to
+	 * the zero that would fail the test at once.
+	 */
+	@Test
+	void aSubMillisecondTimeoutIsWaitedForInFull() throws Exception {
+		TestContext context = contextFor("subMillisecondTimeout"); //$NON-NLS-1$
+		long startedAt = System.nanoTime();
+
+		assertThrows(SecurityException.class, () -> TimeoutUtils.performTimeoutExecution(() -> {
+			while (!Thread.currentThread().isInterrupted()) {
+				Thread.onSpinWait();
+			}
+			return null;
+		}, context, Duration.ofSeconds(5), exitCode -> fail("must not terminate the fork"))); //$NON-NLS-1$
+
+		assertThat(Duration.ofNanos(System.nanoTime() - startedAt)).isGreaterThanOrEqualTo(Duration.ofNanos(500_000));
+		assertThat(TimeoutUtils.timeoutNanos(Duration.ofNanos(500_000))).isEqualTo(500_000);
+	}
+
+	/**
+	 * A timeout below one millisecond is named in the failure message rather than
+	 * left empty, and whole milliseconds keep their short form.
+	 */
+	@Test
+	void aSubMillisecondTimeoutIsNamedInTheMessage() {
+		assertThat(TimeoutUtils.formatDuration(Duration.ofNanos(500_000))).isEqualTo("500 \u00b5s"); //$NON-NLS-1$
+		assertThat(TimeoutUtils.formatDuration(Duration.ofNanos(1_000_250))).isEqualTo("1 ms 250 ns"); //$NON-NLS-1$
+		assertThat(TimeoutUtils.formatDuration(Duration.ofMillis(200))).isEqualTo("200 ms"); //$NON-NLS-1$
+		assertThat(TimeoutUtils.formatDuration(Duration.ZERO)).isEqualTo("0 ms"); //$NON-NLS-1$
+	}
+
+	/**
+	 * The wait hands the future exactly the nanosecond count, not a value rounded
+	 * to milliseconds.
+	 *
+	 * @throws Exception if the stubbed wait fails
+	 */
+	@Test
+	void theWaitReceivesTheTimeoutInNanoseconds() throws Exception {
+		@SuppressWarnings("unchecked")
+		Future<String> future = mock(Future.class);
+		when(future.get(anyLong(), any(TimeUnit.class))).thenReturn("done"); //$NON-NLS-1$
+
+		assertThat(TimeoutUtils.awaitResult(future, 500_000)).isEqualTo("done"); //$NON-NLS-1$
+		verify(future).get(500_000L, TimeUnit.NANOSECONDS);
+	}
+
+	/**
+	 * An annotation timeout too long for a nanosecond count, or even for a
+	 * duration, is refused before the test runs instead of meaning no limit.
+	 *
+	 * @param methodName the fixture naming the huge timeout.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "hugeMillisecondTimeout", "unrepresentableTimeout", "hugeDayTimeout" })
+	void aHugeAnnotationTimeoutIsRefused(String methodName) throws NoSuchMethodException {
+		TestContext context = contextFor(methodName);
+
+		IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class,
+				() -> TimeoutUtils.performTimeoutExecution(() -> fail("must not run the test"), context, //$NON-NLS-1$
+						Duration.ofSeconds(5), exitCode -> fail("must not terminate the fork"))); //$NON-NLS-1$
+		assertThat(refusal).hasMessageContaining("@StrictTimeout").hasMessageContaining("too long"); //$NON-NLS-1$ //$NON-NLS-2$
+	}
+
+	/**
+	 * An annotation timeout too negative for a nanosecond count, or even for a
+	 * duration, still times out at once, as any negative timeout does, instead of
+	 * turning into no limit.
+	 *
+	 * @param methodName the fixture naming the negative timeout.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "hugeNegativeSecondTimeout", "hugeNegativeDayTimeout" })
+	void aHugeNegativeAnnotationTimeoutStillTimesOutAtOnce(String methodName) throws Throwable {
+		TestContext context = contextFor(methodName);
+
+		assertThat(TimeoutUtils.timeoutNanos(TimeoutUtils.findTimeout(context).orElseThrow()))
+				.isEqualTo(Long.MIN_VALUE);
+		assertThrows(SecurityException.class,
+				() -> TimeoutUtils.performTimeoutExecution(TimeoutUtilsTest::spinUntilInterrupted, context,
+						Duration.ofSeconds(5), exitCode -> fail("must not terminate the fork"))); //$NON-NLS-1$
+	}
+
+	@Test
+	void jupiterKeepsItsFiftyMillisecondDefault() throws Exception {
+		java.lang.reflect.Field field = TimeoutUtils.class.getDeclaredField("DEFAULT_TERMINATION_GRACE_PERIOD"); //$NON-NLS-1$
+		field.setAccessible(true);
+
+		assertThat((Duration) field.get(null)).isEqualTo(Duration.ofMillis(50));
+	}
+
+	@Test
+	void policyTimeoutAppliesWithoutAnAnnotation() throws Exception {
+		assertThat(TimeoutUtils.findTimeout(contextFor("policyOnly"))).contains(Duration.ofMillis(20)); //$NON-NLS-1$
+	}
+
+	@Test
+	void annotationTimeoutWinsOverThePolicy() throws Exception {
+		assertThat(TimeoutUtils.findTimeout(contextFor("annotationAndPolicyWithGrace"))) //$NON-NLS-1$
+				.contains(Duration.ofMillis(300));
+	}
+
+	/**
+	 * A policy on the test method beats a {@code @StrictTimeout} on its class,
+	 * since the nearer setting wins.
+	 */
+	@Test
+	void aMethodPolicyBeatsAClassAnnotation() throws Exception {
+		assertThat(TimeoutUtils.findTimeout(contextIn(ClassAnnotationMethodPolicy.class, "test"))) //$NON-NLS-1$
+				.contains(Duration.ofMillis(20));
+	}
+
+	/** A {@code @StrictTimeout} on the test method beats a policy on its class. */
+	@Test
+	void aMethodAnnotationBeatsAClassPolicy() throws Exception {
+		assertThat(TimeoutUtils.findTimeout(contextIn(ClassPolicyMethodAnnotation.class, "test"))) //$NON-NLS-1$
+				.contains(Duration.ofMillis(300));
+	}
+
+	/**
+	 * A nearer policy that sets no timeout leaves the class's
+	 * {@code @StrictTimeout} in force.
+	 */
+	@Test
+	void aNearerPolicyWithoutATimeoutKeepsTheClassAnnotation() throws Exception {
+		assertThat(TimeoutUtils.findTimeout(contextIn(ClassAnnotationMethodPolicy.class, "policyWithoutTimeout"))) //$NON-NLS-1$
+				.contains(Duration.ofSeconds(10));
+	}
+
+	/**
+	 * A policy on the test method beats a {@code @StrictTimeout} on its class even
+	 * when that annotation is too long, since only the timeout that applies is
+	 * converted.
+	 */
+	@Test
+	void aMethodPolicyBeatsAHugeClassAnnotation() throws Exception {
+		assertThat(TimeoutUtils.findTimeout(contextIn(HugeClassAnnotationMethodPolicy.class, "test"))) //$NON-NLS-1$
+				.contains(Duration.ofMillis(20));
+	}
+
+	/**
+	 * A huge {@code @StrictTimeout} on the class is still refused when it is the
+	 * timeout that applies, because the nearer policy sets none.
+	 */
+	@Test
+	void aHugeClassAnnotationThatAppliesIsStillRefused() throws Exception {
+		TestContext context = contextIn(HugeClassAnnotationMethodPolicy.class, "policyWithoutTimeout"); //$NON-NLS-1$
+
+		IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class,
+				() -> TimeoutUtils.findTimeout(context));
+		assertThat(refusal).hasMessageContaining("@StrictTimeout").hasMessageContaining("too long"); //$NON-NLS-1$ //$NON-NLS-2$
+	}
+
+	/**
+	 * A huge {@code @StrictTimeout} on the test method beats a policy on its class
+	 * and is refused, since it is the timeout that applies.
+	 */
+	@Test
+	void aHugeMethodAnnotationBeatsAClassPolicyAndIsRefused() throws Exception {
+		TestContext context = contextIn(ClassPolicyMethodAnnotation.class, "hugeTest"); //$NON-NLS-1$
+
+		IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class,
+				() -> TimeoutUtils.findTimeout(context));
+		assertThat(refusal).hasMessageContaining("@StrictTimeout").hasMessageContaining("too long"); //$NON-NLS-1$ //$NON-NLS-2$
+	}
+
+	/**
+	 * A test method without a policy of its own keeps its class policy's timeout.
+	 */
+	@Test
+	void aMethodWithoutItsOwnPolicyKeepsTheClassPolicyTimeout() throws Exception {
+		assertThat(TimeoutUtils.findTimeout(contextIn(ClassPolicyMethodAnnotation.class, "classPolicyOnly"))) //$NON-NLS-1$
+				.contains(Duration.ofMillis(20));
+	}
+
+	/**
+	 * An active method policy that names no file is refused before the test body
+	 * runs, rather than hiding the class policy's timeout.
+	 */
+	@Test
+	void aBlankMethodPolicyHidingTheClassPolicyIsRefusedBeforeTheBodyRuns() throws Exception {
+		TestContext context = contextIn(ClassPolicyMethodAnnotation.class, "policyWithoutFile"); //$NON-NLS-1$
+		AtomicBoolean bodyRan = new AtomicBoolean();
+
+		SecurityException refusal = assertThrows(SecurityException.class,
+				() -> TimeoutUtils.performTimeoutExecution(() -> bodyRan.getAndSet(true), context));
+
+		assertThat(refusal).hasMessage(Messages.localized("security.policy.blank.hides.policy.file", //$NON-NLS-1$
+				ClassPolicyMethodAnnotation.class.getName() + "#policyWithoutFile", //$NON-NLS-1$
+				"src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyStrictTimeoutsOnly.yaml", //$NON-NLS-1$
+				ClassPolicyMethodAnnotation.class.getName()));
+		assertThat(bodyRan).isFalse();
+	}
+
+	/**
+	 * An active method policy that names no file and hides nothing runs the body
+	 * policy-free, without a timeout.
+	 */
+	@Test
+	void aBlankPolicyWithoutAFartherOneRunsWithoutATimeout() throws Throwable {
+		assertThat(TimeoutUtils.performTimeoutExecution(() -> "result", contextFor("blankPolicyAlone"))) //$NON-NLS-1$ //$NON-NLS-2$
+				.isEqualTo("result"); //$NON-NLS-1$
+	}
+
+	@Test
+	void policyGraceAppliesWhenAnAnnotationSetsTheTimeout() throws Exception {
+		assertThat(TimeoutUtils.findTerminationGracePeriod(contextFor("annotationAndPolicyWithGrace"))) //$NON-NLS-1$
+				.contains(Duration.ofMillis(10));
+	}
+
+	@Test
+	void noPolicyMeansAnnotationOnly() throws Exception {
+		assertThat(TimeoutUtils.findTimeout(contextFor("strictTimeoutTarget"))).contains(Duration.ofMillis(20)); //$NON-NLS-1$
+		assertThat(TimeoutUtils.findTerminationGracePeriod(contextFor("strictTimeoutTarget"))).isEmpty(); //$NON-NLS-1$
+		assertThat(TimeoutUtils.findTimeout(contextFor("unbounded"))).isEmpty(); //$NON-NLS-1$
+	}
+
+	@Test
+	void deactivatedPolicyMeansAnnotationOnly() throws Exception {
+		assertThat(TimeoutUtils.findTimeout(contextFor("deactivatedPolicy"))).isEmpty(); //$NON-NLS-1$
+	}
+
+	@Test
+	void aPolicyWithoutTheCategoryBoundsNothing() throws Exception {
+		assertThat(TimeoutUtils.findTimeout(contextFor("policyWithoutTestBehavior"))).isEmpty(); //$NON-NLS-1$
+	}
+
+	@Test
+	void zeroPolicyGraceIsConfiguredRatherThanAbsent() throws Exception {
+		assertThat(TimeoutUtils.findTerminationGracePeriod(contextFor("policyWithZeroGrace"))) //$NON-NLS-1$
+				.contains(Duration.ZERO);
+	}
+
+	@Test
+	void policyGraceOverridesTheCallersDefault() throws Exception {
+		AtomicBoolean workerStarted = new AtomicBoolean();
+		AtomicBoolean releaseWorker = new AtomicBoolean();
+		AtomicInteger requestedExitCode = new AtomicInteger(-1);
+		TestContext context = contextFor("policyWithGrace"); //$NON-NLS-1$
+		long startedAt = System.nanoTime();
+		try {
+			assertThrows(FatalTermination.class, () -> TimeoutUtils.performTimeoutExecution(() -> {
+				workerStarted.set(true);
+				while (!releaseWorker.get()) {
+					Thread.onSpinWait();
+				}
+				return null;
+			}, context, Duration.ofSeconds(30), exitCode -> {
+				requestedExitCode.set(exitCode);
+				throw new FatalTermination();
+			}));
+		} finally {
+			releaseWorker.set(true);
+		}
+
+		assertThat(workerStarted).isTrue();
+		assertThat(requestedExitCode).hasValue(124);
+		assertThat(Duration.ofNanos(System.nanoTime() - startedAt)).isLessThan(Duration.ofSeconds(10));
+	}
+
 	/** Without a strict timeout the result of the test body comes back directly. */
 	@Test
 	void withoutStrictTimeoutTheResultIsReturnedDirectly() throws Throwable {
@@ -271,7 +579,7 @@ class TimeoutUtilsTest {
 		AtomicInteger requestedExitCode = new AtomicInteger(-1);
 
 		assertThrows(AssertionError.class, () -> TimeoutUtils.terminateTimedOutExecution(mock(Future.class),
-				executorService, Duration.ZERO, requestedExitCode::set));
+				executorService, 0L, requestedExitCode::set));
 
 		assertThat(requestedExitCode).hasValue(124);
 	}
@@ -286,7 +594,7 @@ class TimeoutUtilsTest {
 		when(executorService.isTerminated()).thenReturn(false, true);
 		when(executorService.awaitTermination(anyLong(), any())).thenThrow(new InterruptedException());
 		try {
-			TimeoutUtils.terminateTimedOutExecution(mock(Future.class), executorService, GRACE_PERIOD,
+			TimeoutUtils.terminateTimedOutExecution(mock(Future.class), executorService, GRACE_PERIOD.toNanos(),
 					REFUSE_FATAL_TERMINATION);
 
 			verify(executorService).awaitTermination(anyLong(), any());
@@ -370,12 +678,101 @@ class TimeoutUtilsTest {
 		return null;
 	}
 
+	/**
+	 * A context for a fixture method declared in this test class.
+	 *
+	 * @param methodName the fixture's name.
+	 * @return the context.
+	 * @throws NoSuchMethodException if the fixture does not exist.
+	 */
 	private static TestContext contextFor(String methodName) throws NoSuchMethodException {
-		Method method = TimeoutUtilsTest.class.getDeclaredMethod(methodName);
+		return contextIn(TimeoutUtilsTest.class, methodName);
+	}
+
+	/**
+	 * A context for a fixture method declared in the given class.
+	 *
+	 * @param testClass  the class declaring the fixture.
+	 * @param methodName the fixture's name.
+	 * @return the context.
+	 * @throws NoSuchMethodException if the fixture does not exist.
+	 */
+	private static TestContext contextIn(Class<?> testClass, String methodName) throws NoSuchMethodException {
+		Method method = testClass.getDeclaredMethod(methodName);
 		TestContext context = mock(TestContext.class);
 		when(context.testMethod()).thenReturn(Optional.of(method));
-		when(context.testClass()).thenReturn(Optional.of(TimeoutUtilsTest.class));
+		when(context.testClass()).thenReturn(Optional.of(testClass));
 		return context;
+	}
+
+	/**
+	 * Has a 10 s {@code @StrictTimeout} on the class and policies on its methods.
+	 */
+	@StrictTimeout(value = 10, unit = TimeUnit.SECONDS)
+	private static final class ClassAnnotationMethodPolicy {
+
+		/** Runs under a policy with a 20 ms timeout. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@Policy("src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyStrictTimeoutsOnly.yaml")
+		private static void test() {
+		}
+
+		/** Runs under a policy that sets no timeout. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@Policy("src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyWithoutTestBehavior.yaml")
+		private static void policyWithoutTimeout() {
+		}
+	}
+
+	/**
+	 * Has a policy with a 20 ms timeout on the class and annotations on its
+	 * methods.
+	 */
+	@Policy("src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyStrictTimeoutsOnly.yaml")
+	private static final class ClassPolicyMethodAnnotation {
+
+		/** Runs under a 300 ms {@code @StrictTimeout}. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@StrictTimeout(value = 300, unit = TimeUnit.MILLISECONDS)
+		private static void test() {
+		}
+
+		/** Has a {@code @StrictTimeout} in days too large even for a duration. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@StrictTimeout(value = Long.MAX_VALUE, unit = TimeUnit.DAYS)
+		private static void hugeTest() {
+		}
+
+		/** Runs under the class policy alone. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		private static void classPolicyOnly() {
+		}
+
+		/** Has an active policy that names only the folder of the code, no file. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@Policy(withinPath = "classes/example")
+		private static void policyWithoutFile() {
+		}
+	}
+
+	/**
+	 * Has a {@code @StrictTimeout} on the class too large even for a duration, and
+	 * policies on its methods.
+	 */
+	@StrictTimeout(value = Long.MAX_VALUE, unit = TimeUnit.DAYS)
+	private static final class HugeClassAnnotationMethodPolicy {
+
+		/** Runs under a policy with a 20 ms timeout. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@Policy("src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyStrictTimeoutsOnly.yaml")
+		private static void test() {
+		}
+
+		/** Runs under a policy that sets no timeout. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@Policy("src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyWithoutTestBehavior.yaml")
+		private static void policyWithoutTimeout() {
+		}
 	}
 
 	/** Has no strict timeout, read through the mocked test context. */
@@ -397,6 +794,98 @@ class TimeoutUtilsTest {
 	@StrictTimeout(value = 20, unit = TimeUnit.MILLISECONDS)
 	private static void strictTimeoutTarget() {
 		// Provides the annotation consumed through the mocked test context.
+	}
+
+	/** Has a timeout long enough for the worker to start before it expires. */
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@StrictTimeout(value = 500, unit = TimeUnit.MILLISECONDS)
+	private static void cleanupTarget() {
+	}
+
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@StrictTimeout(value = 500, unit = TimeUnit.MICROSECONDS)
+	private static void subMillisecondTimeout() {
+		// Provides a timeout below one millisecond.
+	}
+
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@StrictTimeout(value = Long.MAX_VALUE, unit = TimeUnit.SECONDS)
+	private static void unrepresentableTimeout() {
+		// Provides a timeout no nanosecond count holds.
+	}
+
+	/** Has the largest timeout in milliseconds, too long for a nanosecond count. */
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@StrictTimeout(value = Long.MAX_VALUE, unit = TimeUnit.MILLISECONDS)
+	private static void hugeMillisecondTimeout() {
+	}
+
+	/** Has a timeout in days too large even for a duration. */
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@StrictTimeout(value = Long.MAX_VALUE, unit = TimeUnit.DAYS)
+	private static void hugeDayTimeout() {
+	}
+
+	/** Has a negative timeout in seconds too large for a nanosecond count. */
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@StrictTimeout(value = -10_000_000_000L, unit = TimeUnit.SECONDS)
+	private static void hugeNegativeSecondTimeout() {
+	}
+
+	/** Has a negative timeout in days too large even for a duration. */
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@StrictTimeout(value = Long.MIN_VALUE, unit = TimeUnit.DAYS)
+	private static void hugeNegativeDayTimeout() {
+	}
+
+	/**
+	 * Has an active policy naming only the folder of the code, and nothing farther.
+	 */
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@Policy(withinPath = "classes/example")
+	private static void blankPolicyAlone() {
+	}
+
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@Policy("src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyStrictTimeoutsOnly.yaml")
+	private static void policyOnly() {
+		// Provides a policy with a timeout and no annotation.
+	}
+
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@StrictTimeout(value = 300, unit = TimeUnit.MILLISECONDS)
+	@Policy("src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyStrictTimeoutsWithGrace.yaml")
+	private static void annotationAndPolicyWithGrace() {
+		// Provides an annotation timeout beside a policy with a grace period.
+	}
+
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@Policy("src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyStrictTimeoutsWithGrace.yaml")
+	private static void policyWithGrace() {
+		// Provides a policy timeout of 500 ms with a 10 ms grace period.
+	}
+
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@Policy("src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyStrictTimeoutsZeroGrace.yaml")
+	private static void policyWithZeroGrace() {
+		// Provides a policy grace period of zero.
+	}
+
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyStrictTimeoutsOnly.yaml", activated = false)
+	private static void deactivatedPolicy() {
+		// Provides a deactivated policy with a timeout.
+	}
+
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@Policy("src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyWithoutTestBehavior.yaml")
+	private static void policyWithoutTestBehavior() {
+		// Provides an active policy without the category.
+	}
+
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	private static void unbounded() {
+		// Provides neither annotation nor policy.
 	}
 
 	/**

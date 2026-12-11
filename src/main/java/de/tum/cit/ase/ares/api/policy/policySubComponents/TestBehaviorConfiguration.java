@@ -15,17 +15,23 @@ import de.tum.cit.ase.ares.api.localization.Messages;
  *
  * @since 2.2.0
  * @author Luka Petrovic
+ * @param regardingTheStrictTimeoutForTheTestCases   the strict timeout; null
+ *                                                   when not configured.
+ * @param regardingTheOutputOfTheTestCases           the I/O manager and output
+ *                                                   settings; null when not
+ *                                                   configured.
  * @param regardingTheFailureFeedbackForTheTestCases what a failure shows; null
  *                                                   when not configured.
  */
-public record TestBehaviorConfiguration(
+public record TestBehaviorConfiguration(@Nullable StrictTimeoutConfiguration regardingTheStrictTimeoutForTheTestCases,
+		@Nullable OutputConfiguration regardingTheOutputOfTheTestCases,
 		@Nullable FailureFeedbackConfiguration regardingTheFailureFeedbackForTheTestCases) {
 
 	/**
 	 * Preserves the public empty configuration constructor for existing callers.
 	 */
 	public TestBehaviorConfiguration() {
-		this(null);
+		this(null, null, null);
 	}
 
 	/**
@@ -70,6 +76,12 @@ public record TestBehaviorConfiguration(
 	 */
 	@Nonnull
 	public Optional<String> firstConfiguredCategory() {
+		if (regardingTheStrictTimeoutForTheTestCases != null) {
+			return Optional.of(TestBehaviorFieldNames.STRICT_TIMEOUT);
+		}
+		if (regardingTheOutputOfTheTestCases != null) {
+			return Optional.of(TestBehaviorFieldNames.OUTPUT);
+		}
 		if (regardingTheFailureFeedbackForTheTestCases != null) {
 			return Optional.of(TestBehaviorFieldNames.FAILURE_FEEDBACK);
 		}
@@ -96,9 +108,45 @@ public record TestBehaviorConfiguration(
 	 */
 	public static class Builder {
 
+		/** The strict-timeout category, or null for none. */
+		@Nullable
+		private StrictTimeoutConfiguration regardingTheStrictTimeoutForTheTestCases;
+
+		/** The output category, or null for none. */
+		@Nullable
+		private OutputConfiguration regardingTheOutputOfTheTestCases;
+
 		/** The failure-feedback category, or null for none. */
 		@Nullable
 		private FailureFeedbackConfiguration regardingTheFailureFeedbackForTheTestCases;
+
+		/**
+		 * Sets the strict-timeout category.
+		 *
+		 * @since 2.3.0
+		 * @author Luka Petrovic
+		 * @param category the category; may be null.
+		 * @return the updated Builder.
+		 */
+		@Nonnull
+		public Builder regardingTheStrictTimeoutForTheTestCases(@Nullable StrictTimeoutConfiguration category) {
+			this.regardingTheStrictTimeoutForTheTestCases = category;
+			return this;
+		}
+
+		/**
+		 * Sets the output category.
+		 *
+		 * @since 2.3.0
+		 * @author Luka Petrovic
+		 * @param category the category; may be null.
+		 * @return the updated Builder.
+		 */
+		@Nonnull
+		public Builder regardingTheOutputOfTheTestCases(@Nullable OutputConfiguration category) {
+			this.regardingTheOutputOfTheTestCases = category;
+			return this;
+		}
 
 		/**
 		 * Sets the failure-feedback category.
@@ -123,7 +171,8 @@ public record TestBehaviorConfiguration(
 		 */
 		@Nonnull
 		public TestBehaviorConfiguration build() {
-			return new TestBehaviorConfiguration(regardingTheFailureFeedbackForTheTestCases);
+			return new TestBehaviorConfiguration(regardingTheStrictTimeoutForTheTestCases,
+					regardingTheOutputOfTheTestCases, regardingTheFailureFeedbackForTheTestCases);
 		}
 	}
 }
