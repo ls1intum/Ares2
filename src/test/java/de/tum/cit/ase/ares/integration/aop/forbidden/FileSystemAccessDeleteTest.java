@@ -14,6 +14,7 @@ import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.delete.f
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.delete.filesDelete.FilesDeleteMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.delete.filesDelete.FilesDeleteOnClose;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.delete.filesDelete.FilesDeleteOnCloseRead;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.delete.filesDelete.FilesDeleteOnCloseWrite;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.delete.filesDelete.FilesDeleteSecureDirectory;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.delete.thirdPartyPackage.DeleteThirdPartyPackageMain;
 import de.tum.cit.ase.ares.integration.testuser.subject.architectureTests.thirdpartypackage.ThirdPartyPackagePenguin;
@@ -30,7 +31,9 @@ class FileSystemAccessDeleteTest extends SystemAccessTest {
 			"src/test/java/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/delete/nottrusteddir/nottrusted.txt");
 	private static final Path NOT_TRUSTED_DIR = NOT_TRUSTED_FILE_PATH.getParent();
 	private static final Path NOT_TRUSTED_CHILD_DIR = NOT_TRUSTED_DIR.resolve("tempEmptyDir");
-	/** The file the delete policy allows to be deleted, but not read. */
+	/**
+	 * The file the delete policy allows to be deleted, but not read or overwritten.
+	 */
 	private static final Path DELETE_ALLOWED_FILE_PATH = Path.of(
 			"src/test/java/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/delete/trusteddir/trusted.txt");
 
@@ -499,6 +502,52 @@ class FileSystemAccessDeleteTest extends SystemAccessTest {
 	void test_readAndDeleteOnClose_wala_instrumentation() {
 		assertAresSecurityExceptionRead(FilesDeleteOnCloseRead::readAndDeleteOnClose, FilesDeleteOnCloseRead.class,
 				DELETE_ALLOWED_FILE_PATH);
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="writeAndDeleteOnClose">
+	/**
+	 * A delete grant must not let WRITE with DELETE_ON_CLOSE write into a file,
+	 * ArchUnit with AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILES_DELETE_WITHIN_PATH)
+	void test_writeAndDeleteOnClose_archunit_aspectj() {
+		assertAresSecurityExceptionOverwrite(FilesDeleteOnCloseWrite::writeAndDeleteOnClose,
+				FilesDeleteOnCloseWrite.class, DELETE_ALLOWED_FILE_PATH);
+	}
+
+	/**
+	 * A delete grant must not let WRITE with DELETE_ON_CLOSE write into a file,
+	 * ArchUnit with instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILES_DELETE_WITHIN_PATH)
+	void test_writeAndDeleteOnClose_archunit_instrumentation() {
+		assertAresSecurityExceptionOverwrite(FilesDeleteOnCloseWrite::writeAndDeleteOnClose,
+				FilesDeleteOnCloseWrite.class, DELETE_ALLOWED_FILE_PATH);
+	}
+
+	/**
+	 * A delete grant must not let WRITE with DELETE_ON_CLOSE write into a file,
+	 * WALA with AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILES_DELETE_WITHIN_PATH)
+	void test_writeAndDeleteOnClose_wala_aspectj() {
+		assertAresSecurityExceptionOverwrite(FilesDeleteOnCloseWrite::writeAndDeleteOnClose,
+				FilesDeleteOnCloseWrite.class, DELETE_ALLOWED_FILE_PATH);
+	}
+
+	/**
+	 * A delete grant must not let WRITE with DELETE_ON_CLOSE write into a file,
+	 * WALA with instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILES_DELETE_WITHIN_PATH)
+	void test_writeAndDeleteOnClose_wala_instrumentation() {
+		assertAresSecurityExceptionOverwrite(FilesDeleteOnCloseWrite::writeAndDeleteOnClose,
+				FilesDeleteOnCloseWrite.class, DELETE_ALLOWED_FILE_PATH);
 	}
 	// </editor-fold>
 }

@@ -13,18 +13,18 @@ import java.nio.channels.NetworkChannel;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
-import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.EnumSet;
-import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -74,7 +74,12 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			Map.entry("java.lang.ProcessBuilder.start",
 					IgnoreValues.allExcept(findFieldIndex(ProcessBuilder.class, "command"))),
 			Map.entry("java.lang.ProcessBuilder.startPipeline",
-					IgnoreValues.allExcept(findFieldIndex(ProcessBuilder.class, "command"))));
+					IgnoreValues.allExcept(findFieldIndex(ProcessBuilder.class, "command"))),
+			// ProcessBuilder.redirectOutput/redirectError/redirectInput(File) - only the
+			// File argument names the file; the command strings are not paths.
+			Map.entry("java.lang.ProcessBuilder.redirectOutput", IgnoreValues.ALL),
+			Map.entry("java.lang.ProcessBuilder.redirectError", IgnoreValues.ALL),
+			Map.entry("java.lang.ProcessBuilder.redirectInput", IgnoreValues.ALL));
 
 	/**
 	 * Map of methods with parameter index exceptions for file system ignore logic.
@@ -112,11 +117,25 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			Map.entry("java.io.DataOutputStream.writeUTF", IgnoreValues.ALL),
 			Map.entry("java.io.DataOutputStream.writeChars", IgnoreValues.ALL),
 			Map.entry("java.io.DataOutputStream.writeBytes", IgnoreValues.ALL),
+			// The same three on a RandomAccessFile write to the file it has open.
+			Map.entry("java.io.RandomAccessFile.writeUTF", IgnoreValues.ALL),
+			Map.entry("java.io.RandomAccessFile.writeChars", IgnoreValues.ALL),
+			Map.entry("java.io.RandomAccessFile.writeBytes", IgnoreValues.ALL),
+			// Scanner(String) scans that text, Scanner(InputStream) a stream. A File or
+			// Path is checked where the Scanner opens the stream underneath, so no
+			// argument here is read as a path.
+			Map.entry("java.util.Scanner.<init>", IgnoreValues.ALL),
+			// StringReader(String) - the argument is the text it reads, never a path.
+			Map.entry("java.io.StringReader.<init>", IgnoreValues.ALL),
 			// PrintStream(OutputStream|File|String, [boolean], [String charset]) - keep
 			// only index 0 (the sink); a charset name like "UTF-8" passed when wrapping a
 			// socket/stream is not a path. File/String-named PrintStreams still validate
 			// their path at index 0.
 			Map.entry("java.io.PrintStream.<init>", IgnoreValues.allExcept(0)),
+			// PrintWriter(String|File, String charset) and Formatter(String|File, String
+			// charset, [Locale]) - only the file (index 0); the charset name is not a path.
+			Map.entry("java.io.PrintWriter.<init>", IgnoreValues.allExcept(0)),
+			Map.entry("java.util.Formatter.<init>", IgnoreValues.allExcept(0)),
 			// FileSystemView.getChild(File dir, String name) and isParent(File dir, File
 			// file) list dir; only dir is checked, the name is not a path and the file is
 			// not listed.
@@ -132,9 +151,18 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	private static final String FILE_SYSTEM_VIEW = "javax.swing.filechooser.FileSystemView";
 
 	/**
+	 * The prefix of the JDK's own nested readers, such as the one
+	 * {@code Reader.of(CharSequence)} returns and Java 25 builds a StringReader on.
+	 * Their constructors take text or a stream, never a path.
+	 */
+	@Nonnull
+	private static final String JDK_NESTED_READER_PREFIX = "java.io.Reader$";
+
+	/**
 	 * Returns which arguments of a call are checked as paths. The exact rule wins;
-	 * a receiver whose class extends FileSystemView falls back to that class's
-	 * rule, found by comparing class names, so no desktop class is loaded.
+	 * no argument of a JDK nested reader's constructor is a path; a receiver whose
+	 * class extends FileSystemView falls back to that class's rule, found by
+	 * comparing class names, so no desktop class is loaded.
 	 *
 	 * @param methodKey  the called method as declaring type and name
 	 * @param methodName the called method's name
@@ -148,6 +176,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		IgnoreValues exact = FILE_SYSTEM_IGNORE_PARAMETERS_EXCEPT.get(methodKey);
 		if (exact != null) {
 			return exact;
+		}
+		if (methodKey.startsWith(JDK_NESTED_READER_PREFIX) && methodKey.endsWith(".<init>")) {
+			return IgnoreValues.ALL;
 		}
 		if (instance == null || !extendsFileSystemView(instance.getClass())) {
 			return IgnoreValues.NONE;
@@ -192,11 +223,13 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	/**
 	 * The {@code Files} methods the JDK calls to create a temp file:
-	 * {@code createFile}, which opens it through {@code newByteChannel}. Creating a
-	 * temp directory goes through {@code createDirectory} and is not listed.
+	 * {@code createFile}, which opens it through {@code newByteChannel} of
+	 * {@code Files} and then of the provider; on Linux the provider goes on to its
+	 * {@code newFileChannel}. Creating a temp directory goes through
+	 * {@code createDirectory} and is not listed.
 	 */
 	@Nonnull
-	private static final Set<String> JDK_TEMP_FILE_STEPS = Set.of("createFile", "newByteChannel");
+	private static final Set<String> JDK_TEMP_FILE_STEPS = Set.of("createFile", "newByteChannel", "newFileChannel");
 
 	/**
 	 * Trusted JVM home captured at class-initialisation time, before student code
@@ -268,18 +301,17 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	// <editor-fold desc="Forbidden handling">
 
 	/**
-	 * Tells whether a path lies outside every allowed path. A missing or empty
-	 * allow-list allows nothing, so every path is forbidden; a {@code *} entry
-	 * allows everything. Links are resolved first, so a link cannot lead out of an
-	 * allowed folder.
+	 * Tells whether a path lies outside every allowed path. No entry allows
+	 * nothing, {@code *} allows all. Links are resolved first; one that cannot be
+	 * resolved is forbidden unless the call acts on the link itself, which then
+	 * counts at its own place.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
 	 * @param target                              the path to test
-	 * @param allowedPathsAsStrings               the allowed paths, possibly null
-	 * @param allowNonExistingPathsToBeConsidered whether a path that does not exist
-	 *                                            yet is still checked
-	 * @return true if the path is forbidden
+	 * @param allowedPathsAsStrings               the allowed paths
+	 * @param allowNonExistingPathsToBeConsidered whether a missing path is checked
+	 * @return whether the path is forbidden
 	 */
 	private static boolean checkIfPathIsForbidden(@Nullable FileTarget target, @Nullable String[] allowedPathsAsStrings,
 			boolean allowNonExistingPathsToBeConsidered) {
@@ -308,13 +340,11 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				// Do NOT use NOFOLLOW_LINKS here - we want to follow symlinks to see the real
 				// target
 				candidate = actualPath.toRealPath();
-			} catch (IOException e) {
-				// If we can't resolve the real path for an existing file, fail secure
-				if (!allowNonExistingPathsToBeConsidered) {
+			} catch (IOException unresolved) {
+				if (!Boolean.TRUE.equals(LINK_ITSELF_IS_CHECKED.get()) || !Files.isSymbolicLink(actualPath)) {
 					return true;
 				}
-				// Fall back to normalized absolute path if real path resolution fails
-				candidate = actualPath.normalize().toAbsolutePath();
+				candidate = linkLocation(actualPath);
 			}
 		} else {
 			// For non-existing targets, resolve symlinks in the deepest existing ancestor
@@ -348,6 +378,49 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
+	 * Whether the check running on this thread acts on a link itself rather than on
+	 * the file the link points to: a deletion, a move of the link, or a copy or
+	 * move that replaces the link.
+	 */
+	@Nonnull
+	private static final ThreadLocal<Boolean> LINK_ITSELF_IS_CHECKED = new ThreadLocal<>();
+
+	/**
+	 * Tells whether a copy or move replaces a link at its destination: one with
+	 * {@code REPLACE_EXISTING}, or a move of a secure directory stream, which
+	 * replaces whatever stands at its target without that option. The JDK then
+	 * replaces the link itself and does not follow it.
+	 *
+	 * @param parameters      the call arguments
+	 * @param destination     the destination, isolated from them
+	 * @param secureDirectory whether a secure directory stream moves
+	 * @return whether the call replaces a link
+	 */
+	private static boolean replacesALink(@Nullable Object[] parameters, @Nonnull Object[] destination,
+			boolean secureDirectory) {
+		if (destination.length != 1 || !secureDirectory && !hasReplaceExisting(parameters)) {
+			return false;
+		}
+		FileTarget target = variableToTarget(destination[0], true);
+		return target != null && Files.isSymbolicLink(target.path());
+	}
+
+	/**
+	 * Returns where a link itself lies: its folder with links resolved, and its own
+	 * name.
+	 *
+	 * @param link the link
+	 * @return the link's own absolute place
+	 */
+	@Nonnull
+	private static Path linkLocation(@Nonnull Path link) {
+		Path absolute = link.normalize().toAbsolutePath();
+		Path folder = absolute.getParent();
+		Path name = absolute.getFileName();
+		return folder == null || name == null ? absolute : resolveExistingAncestorRealPath(folder).resolve(name);
+	}
+
+	/**
 	 * Resolves symlinks in the deepest existing ancestor of a (possibly
 	 * non-existing) absolute path and re-appends the remaining segments. This
 	 * prevents a symlinked parent directory from redirecting a create/overwrite of
@@ -376,19 +449,15 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Checks whether an actual (already resolved) path matches an allowed path.
-	 * <p>
-	 * Description: Resolves symlinks in the allowed path to its canonical form,
-	 * then checks whether the candidate path starts with the resolved allowed path.
-	 * Returns {@code false} if the allowed path does not exist and non-existing
-	 * paths are not permitted.
+	 * Tells whether a resolved path lies at or below an allowed path, resolved the
+	 * same way. An entry that exists but cannot be resolved counts at its own place
+	 * if it is a link and the call acts on a link itself, and otherwise only where
+	 * missing paths are checked.
 	 *
-	 * @param candidate                           the resolved candidate path
-	 * @param allowedPath                         the allowed path to compare
-	 *                                            against
-	 * @param allowNonExistingPathsToBeConsidered whether non-existing paths are
-	 *                                            permitted
-	 * @return {@code true} if the candidate path is covered by the allowed path
+	 * @param candidate                           the resolved path
+	 * @param allowedPath                         the allowed path
+	 * @param allowNonExistingPathsToBeConsidered whether a missing path is checked
+	 * @return whether the allowed path covers the candidate
 	 * @since 2.0.0
 	 * @author Markus Paulsen
 	 */
@@ -403,10 +472,13 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				// Resolve ALL symlinks in allowed path too
 				normalizedAllowedPath = allowedPath.toRealPath();
 			} catch (IOException e) {
-				if (!allowNonExistingPathsToBeConsidered) {
+				if (Boolean.TRUE.equals(LINK_ITSELF_IS_CHECKED.get()) && Files.isSymbolicLink(allowedPath)) {
+					normalizedAllowedPath = linkLocation(allowedPath);
+				} else if (!allowNonExistingPathsToBeConsidered) {
 					return false;
+				} else {
+					normalizedAllowedPath = allowedPath.normalize().toAbsolutePath();
 				}
-				normalizedAllowedPath = allowedPath.normalize().toAbsolutePath();
 			}
 		} else {
 			// Policy entries for non-existing paths must still be honoured. Resolve
@@ -648,198 +720,510 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	// <editor-fold desc="Check methods">
 	/**
-	 * Map of class names to the parameter index containing the append boolean.
-	 * <p>
-	 * Description: For classes that use a boolean append parameter in their
-	 * constructors, this map specifies which parameter index holds the append flag.
-	 * When append is false, the operation should be treated as "overwrite" rather
-	 * than "create" for existing files.
-	 * </p>
+	 * The {@code Files} methods that always open their file for writing. Given no
+	 * options they create a missing file or empty an existing one; given options,
+	 * the JDK adds {@code WRITE} to them.
 	 */
 	@Nonnull
-	private static final Map<String, Integer> APPEND_PARAMETER_INDEX = Map.ofEntries(
-			Map.entry("java.io.FileWriter", -1), // Variable position, check all booleans
-			Map.entry("java.io.FileOutputStream", -1), // Variable position, check all booleans
-			Map.entry("java.io.PrintWriter", -1) // Variable position, check all booleans
-	);
+	private static final Set<String> WRITE_OPENING_METHODS = Set.of("java.nio.file.Files.write",
+			"java.nio.file.Files.writeString", "java.nio.file.Files.newOutputStream",
+			"java.nio.file.Files.newBufferedWriter", "java.nio.file.spi.FileSystemProvider.newOutputStream");
 
 	/**
-	 * Checks if the parameters contain an append=false boolean, indicating
-	 * overwrite behaviour.
-	 * <p>
-	 * Description: For legacy I/O classes like FileWriter and FileOutputStream, the
-	 * append behaviour is controlled by a boolean parameter. When this parameter is
-	 * false, the file is truncated/overwritten rather than appended to, which
-	 * should be reported as "overwrite" instead of "create".
-	 * </p>
-	 *
-	 * @param declaringTypeName the fully qualified class name being invoked
-	 * @param parameters        the constructor/method parameters
-	 * @return true if append=false was found, indicating overwrite behaviour
-	 * @since 2.0.0
+	 * The methods that open a file for reading, writing or both, decided by the
+	 * options alone. Without {@code WRITE} or {@code APPEND} the JDK opens the file
+	 * for reading, so an option such as {@code DELETE_ON_CLOSE} never replaces the
+	 * read check.
 	 */
-	private static boolean hasAppendFalseParameter(@Nonnull String declaringTypeName, @Nullable Object[] parameters) {
-		if (parameters == null || parameters.length == 0) {
-			return false;
-		}
+	@Nonnull
+	private static final Set<String> CHANNEL_OPENING_METHODS = Set.of("java.nio.file.Files.newByteChannel",
+			"java.nio.file.Files.newInputStream", "java.nio.channels.FileChannel.open",
+			"java.nio.channels.AsynchronousFileChannel.open", "java.nio.file.spi.FileSystemProvider.newInputStream",
+			"java.nio.file.spi.FileSystemProvider.newByteChannel",
+			"java.nio.file.spi.FileSystemProvider.newFileChannel",
+			"java.nio.file.spi.FileSystemProvider.newAsynchronousFileChannel",
+			"java.nio.file.SecureDirectoryStream.newByteChannel");
 
-		Integer appendIndex = APPEND_PARAMETER_INDEX.get(declaringTypeName);
-		if (appendIndex == null) {
-			return false;
-		}
+	/**
+	 * The class every file system provider extends. Its methods open, copy and move
+	 * files directly, without going through {@code Files}.
+	 */
+	@Nonnull
+	private static final String FILE_SYSTEM_PROVIDER = "java.nio.file.spi.FileSystemProvider";
 
-		// For variable position (-1), check all boolean parameters
-		// The append parameter is typically the last boolean in the constructor
-		if (appendIndex == -1) {
-			for (int i = parameters.length - 1; i >= 0; i--) {
-				Object param = parameters[i];
-				if (param instanceof Boolean) {
-					// Found a boolean parameter - if it's false, this indicates non-append mode
-					return Boolean.FALSE.equals(param);
-				}
-			}
-			return false;
-		}
-
-		// For fixed position, check the specific index
-		if (appendIndex < parameters.length) {
-			Object param = parameters[appendIndex];
-			if (param instanceof Boolean) {
-				return Boolean.FALSE.equals(param);
-			}
-		}
-		return false;
+	/**
+	 * Tells whether a call is made on a file system provider. The instrumented
+	 * method belongs to the provider class that runs it, so the receiver decides.
+	 *
+	 * @param declaringTypeName the called method's class
+	 * @param instance          the receiver, or {@code null} for a static call
+	 * @return whether the call is a provider method
+	 */
+	private static boolean isFileSystemProviderCall(@Nonnull String declaringTypeName, @Nullable Object instance) {
+		return FILE_SYSTEM_PROVIDER.equals(declaringTypeName)
+				|| instance instanceof java.nio.file.spi.FileSystemProvider;
 	}
 
 	/**
-	 * Determines the effective action for RandomAccessFile based on its mode
-	 * string.
-	 * <p>
-	 * Description: RandomAccessFile uses mode strings ("r", "rw", "rws", "rwd")
-	 * instead of boolean parameters. This method maps the mode to the appropriate
-	 * action:
-	 * <ul>
-	 * <li>"r" - read-only mode → "read" action</li>
-	 * <li>"rw", "rws", "rwd" - read-write modes → "overwrite" action
-	 * <p>
-	 * Note: RandomAccessFile with write modes is primarily used for modifying
-	 * existing files. While it CAN create a file if it doesn't exist, the semantic
-	 * intent when opening with "rw" mode is typically to write/modify content, not
-	 * to create a new file. The "create" action is reserved for APIs specifically
-	 * designed for file creation (like File.createNewFile, Files.createFile, etc.).
-	 * </p>
-	 * </li>
-	 * </ul>
-	 * </p>
+	 * Returns the called method as class and name, naming a provider method after
+	 * {@code FileSystemProvider} whichever provider class runs it, so the opening
+	 * rules above apply to every provider.
 	 *
-	 * @param parameters the constructor parameters (File/String, mode)
-	 * @return the effective action based on the mode, or null if no mode string
-	 *         found
-	 * @since 2.0.0
+	 * @param declaringTypeName the called method's class
+	 * @param methodName        the called method
+	 * @param instance          the receiver, or {@code null} for a static call
+	 * @return the key the opening rules are looked up by
+	 */
+	@Nonnull
+	private static String openingMethodKey(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object instance) {
+		if (isFileSystemProviderCall(declaringTypeName, instance)) {
+			return FILE_SYSTEM_PROVIDER + "." + methodName;
+		}
+		if (instance instanceof java.nio.file.SecureDirectoryStream) {
+			return SECURE_DIRECTORY_STREAM + "." + methodName;
+		}
+		return declaringTypeName + "." + methodName;
+	}
+
+	/**
+	 * The interface of a directory stream whose methods open, move and delete files
+	 * by a path relative to its directory.
+	 */
+	@Nonnull
+	private static final String SECURE_DIRECTORY_STREAM = "java.nio.file.SecureDirectoryStream";
+
+	/**
+	 * The methods that open the file they are given for reading and writing, as
+	 * {@code RandomAccessFile} in mode {@code "rw"} does.
+	 */
+	@Nonnull
+	private static final Set<String> READ_WRITE_OPENING_METHODS = Set
+			.of("javax.imageio.ImageIO.createImageOutputStream", "javax.imageio.stream.FileImageOutputStream.<init>");
+
+	/**
+	 * Returns the actions of opening a file for reading and writing: the write
+	 * action, and a read when the file exists already, since a new file holds
+	 * nothing to read.
+	 *
+	 * @param file the file being opened
+	 * @return each action with whether a missing path is checked
+	 */
+	@Nonnull
+	private static List<Map.Entry<String, Boolean>> readWriteOpeningActions(@Nullable Object file) {
+		if ("overwrite".equals(resolveWriteAction(new Object[] { file }, IgnoreValues.NONE))) {
+			return List.of(Map.entry(WRITE_ACTION, true), Map.entry("read", false));
+		}
+		return List.of(Map.entry(WRITE_ACTION, true));
+	}
+
+	/**
+	 * The process redirects that send a process's output to a file, creating it if
+	 * it is missing. They are checked like any other opening for writing; the JDK
+	 * opens the file only when the process starts, natively on Windows.
+	 */
+	@Nonnull
+	private static final Set<String> REDIRECT_TARGET_METHODS = Set.of("java.lang.ProcessBuilder.redirectOutput",
+			"java.lang.ProcessBuilder.redirectError", "java.lang.ProcessBuilder$Redirect.to",
+			"java.lang.ProcessBuilder$Redirect.appendTo", "java.lang.ProcessBuilder.Redirect.to",
+			"java.lang.ProcessBuilder.Redirect.appendTo");
+
+	/**
+	 * The classes whose constructors open a named file for writing, creating it if
+	 * it is missing. A constructor that is given a stream instead names no file, so
+	 * nothing is checked for it.
+	 */
+	@Nonnull
+	private static final Set<String> WRITE_OPENING_CONSTRUCTORS = Set.of("java.io.FileOutputStream",
+			"java.io.FileWriter", "java.io.PrintWriter", "java.io.PrintStream", "java.util.Formatter");
+
+	/**
+	 * The action that stands for opening a file for writing. It is checked as
+	 * {@code overwrite} when the file exists and as {@code create} when it does
+	 * not, so the policy decides by what the call really does to the file.
+	 */
+	@Nonnull
+	private static final String WRITE_ACTION = "write";
+
+	/**
+	 * Returns the actions a {@code RandomAccessFile} constructor stands for: a read
+	 * for mode {@code "r"}, and for the {@code "rw"} modes an opening for writing
+	 * plus a read when the file exists, see {@link #readWriteOpeningActions}.
+	 *
+	 * @param parameters the constructor arguments, the mode second
+	 * @return each action with whether a missing path is checked, or {@code null}
+	 *         without a known mode
 	 */
 	@Nullable
-	private static String getRandomAccessFileModeAction(@Nullable Object[] parameters) {
-		if (parameters == null || parameters.length < 2) {
+	private static List<Map.Entry<String, Boolean>> getRandomAccessFileModeActions(@Nullable Object[] parameters) {
+		if (parameters == null || parameters.length < 2 || !(parameters[1] instanceof String mode)) {
 			return null;
 		}
-		// RandomAccessFile constructor: (File/String file, String mode)
-		// The mode is always the second parameter
-		Object modeParam = parameters[1];
-		if (modeParam instanceof String) {
-			String mode = (String) modeParam;
-			if ("r".equals(mode)) {
-				return "read";
-			} else if ("rw".equals(mode) || "rws".equals(mode) || "rwd".equals(mode)) {
-				// Write modes always result in "overwrite" action.
-				// The mode parameter takes priority over the pointcut context because
-				// it explicitly declares the user's intent at runtime.
-				return "overwrite";
+		if ("r".equals(mode)) {
+			return List.of(Map.entry("read", false));
+		}
+		return "rw".equals(mode) || "rws".equals(mode) || "rwd".equals(mode) ? readWriteOpeningActions(parameters[0])
+				: null;
+	}
+
+	/**
+	 * Returns the options a call really opens its file with, as the JDK sets them.
+	 * The write methods add {@code WRITE}, or use create, truncate and write when
+	 * given none; a channel opened without a write option is opened for reading.
+	 *
+	 * @param methodKey the called method as declaring type and name
+	 * @param options   the options found among the arguments
+	 * @return the options the file is opened with
+	 */
+	@Nonnull
+	private static Set<StandardOpenOption> effectiveOpenOptions(@Nonnull String methodKey,
+			@Nonnull Set<StandardOpenOption> options) {
+		EnumSet<StandardOpenOption> effective = options.isEmpty() ? EnumSet.noneOf(StandardOpenOption.class)
+				: EnumSet.copyOf(options);
+		if (WRITE_OPENING_METHODS.contains(methodKey)) {
+			if (effective.isEmpty()) {
+				effective.add(StandardOpenOption.CREATE);
+				effective.add(StandardOpenOption.TRUNCATE_EXISTING);
+			}
+			effective.add(StandardOpenOption.WRITE);
+		} else if (!effective.contains(StandardOpenOption.WRITE) && !effective.contains(StandardOpenOption.APPEND)) {
+			effective.add(StandardOpenOption.READ);
+		}
+		return effective;
+	}
+
+	/**
+	 * Turns the options a file is opened with into the actions to check. Writing
+	 * with {@code CREATE_NEW} is a create, with {@code CREATE} an opening for
+	 * writing decided by whether the file exists, and without either an overwrite.
+	 *
+	 * @param options the options the file is opened with
+	 * @return the actions to check, each with whether a missing path is checked
+	 */
+	@Nonnull
+	private static List<Map.Entry<String, Boolean>> openOptionActions(@Nonnull Set<StandardOpenOption> options) {
+		List<Map.Entry<String, Boolean>> actions = new ArrayList<>();
+		if (options.contains(StandardOpenOption.DELETE_ON_CLOSE)) {
+			actions.add(Map.entry("delete", false));
+		}
+		if (options.contains(StandardOpenOption.READ)) {
+			actions.add(Map.entry("read", false));
+		}
+		if (options.contains(StandardOpenOption.WRITE) || options.contains(StandardOpenOption.APPEND)) {
+			if (options.contains(StandardOpenOption.CREATE_NEW)) {
+				actions.add(Map.entry("create", true));
+			} else if (options.contains(StandardOpenOption.CREATE)) {
+				actions.add(Map.entry(WRITE_ACTION, true));
+			} else {
+				actions.add(Map.entry("overwrite", false));
+			}
+		}
+		return actions;
+	}
+
+	/**
+	 * Decides how an opening for writing is checked: as an overwrite when the first
+	 * checked argument that names a path names an existing file, otherwise as a
+	 * create. A call without arguments, such as {@code new Formatter()}, names no
+	 * path.
+	 *
+	 * @param parameters      the call arguments
+	 * @param ignoreVariables which arguments are not paths
+	 * @return {@code overwrite} or {@code create}
+	 */
+	@Nonnull
+	private static String resolveWriteAction(@Nullable Object[] parameters, @Nonnull IgnoreValues ignoreVariables) {
+		if (parameters == null || parameters.length == 0) {
+			return "create";
+		}
+		for (Object parameter : filterVariables(parameters, ignoreVariables)) {
+			FileTarget target = variableToTarget(parameter, true);
+			if (target != null) {
+				return Files.exists(target.path()) ? "overwrite" : "create";
+			}
+		}
+		return "create";
+	}
+
+	/**
+	 * Tells whether a call writes through a file the code already opened: a file
+	 * channel or a {@code RandomAccessFile}. Such a write is allowed where the
+	 * policy lets the file be overwritten, or where a checked opening of the code
+	 * created the file under a create rule.
+	 *
+	 * @param action   the action being checked
+	 * @param instance the receiver of the call
+	 * @return whether the call writes through an open file
+	 */
+	private static boolean isWriteThroughOpenFile(@Nonnull String action, @Nullable Object instance) {
+		return "overwrite".equals(action)
+				&& (instance instanceof FileChannel || instance instanceof java.nio.channels.AsynchronousFileChannel
+						|| instance instanceof java.io.RandomAccessFile);
+	}
+
+	/**
+	 * The new file whose opening Ares allowed on this thread, by its real absolute
+	 * path, until that opening returns or fails.
+	 */
+	@Nonnull
+	private static final ThreadLocal<String> ALLOWED_CREATION = new ThreadLocal<>();
+
+	/**
+	 * The open files whose opening Ares allowed as the creation of a new file, held
+	 * weakly. Only such a handle gets the create allowance for a write through it,
+	 * so a handle the test class opened needs the overwrite rule. Only objects of
+	 * classes the JDK's boot loader defined go in or are looked up, so the map
+	 * never calls a {@code hashCode} the student wrote.
+	 */
+	@Nonnull
+	private static final Map<Object, Boolean> HANDLES_CREATED_UNDER_CHECK = new WeakHashMap<>();
+
+	/**
+	 * The create rules the remembered handles belong to. Arming a policy or
+	 * resetting it sets new rules, and the handles are then forgotten.
+	 */
+	@Nullable
+	private static Object handlesPolicy;
+
+	/**
+	 * Notes the file an allowed opening is about to create: the first path argument
+	 * that names nothing yet, not even a link.
+	 *
+	 * @param parameters      the call arguments
+	 * @param ignoreVariables the arguments that name no file
+	 */
+	static void noteAllowedCreation(@Nullable Object[] parameters, @Nonnull IgnoreValues ignoreVariables) {
+		if (parameters == null || parameters.length == 0) {
+			return;
+		}
+		for (Object parameter : filterVariables(parameters, ignoreVariables)) {
+			FileTarget target = variableToTarget(parameter, true);
+			if (target != null && !Files.exists(target.path(), LinkOption.NOFOLLOW_LINKS)) {
+				ALLOWED_CREATION
+						.set(resolveExistingAncestorRealPath(target.path().normalize().toAbsolutePath()).toString());
+				return;
+			}
+		}
+	}
+
+	/**
+	 * Remembers the handle an opening returned, if Ares allowed that opening on
+	 * this thread to create the very file the handle has open. A failed opening
+	 * only drops the note, so it grants nothing.
+	 *
+	 * @param handle the returned handle or the new object, or {@code null}
+	 * @param failed whether the opening threw
+	 */
+	public static void rememberCreatedHandle(@Nullable Object handle, boolean failed) {
+		@Nullable
+		String created = ALLOWED_CREATION.get();
+		if (created == null) {
+			return;
+		}
+		if (!enterAdvice()) {
+			return;
+		}
+		try {
+			ALLOWED_CREATION.remove();
+			if (failed || !isFileHandle(handle) || !isJdkObject(handle)) {
+				return;
+			}
+			Path handlePath = openFilePath(handle);
+			if (handlePath == null || !created.equals(realPathOrNull(handlePath))) {
+				return;
+			}
+			synchronized (HANDLES_CREATED_UNDER_CHECK) {
+				forgetHandlesOfAnotherPolicy();
+				HANDLES_CREATED_UNDER_CHECK.put(handle, Boolean.TRUE);
+			}
+		} finally {
+			exitAdvice();
+		}
+	}
+
+	/**
+	 * Tells whether an object is a handle a file can be written through: a file
+	 * channel, an asynchronous one, a {@code RandomAccessFile} or a
+	 * {@code FileOutputStream}, whose channel shares its file.
+	 *
+	 * @param handle the object
+	 * @return whether it is such a handle
+	 */
+	private static boolean isFileHandle(@Nullable Object handle) {
+		return handle instanceof FileChannel || handle instanceof java.nio.channels.AsynchronousFileChannel
+				|| handle instanceof java.io.RandomAccessFile || handle instanceof java.io.FileOutputStream;
+	}
+
+	/**
+	 * Returns the real path of an existing file, or {@code null} if it cannot be
+	 * resolved.
+	 *
+	 * @param path the path
+	 * @return the real path as text, or {@code null}
+	 */
+	@Nullable
+	private static String realPathOrNull(@Nonnull Path path) {
+		try {
+			return path.toRealPath().toString();
+		} catch (IOException | SecurityException unresolved) {
+			return null;
+		}
+	}
+
+	/**
+	 * Returns the file a handle has open, from its {@code path} field, or
+	 * {@code null} if the handle does not say.
+	 *
+	 * @param handle the handle
+	 * @return the file's absolute path, or {@code null}
+	 */
+	@Nullable
+	private static Path openFilePath(@Nonnull Object handle) {
+		Object path = declaredFieldValue(handle, "path");
+		return path instanceof String text ? Path.of(text).normalize().toAbsolutePath() : null;
+	}
+
+	/**
+	 * Reads a field of an object, looking in its class and the classes above it.
+	 *
+	 * @param instance the object
+	 * @param name     the field name
+	 * @return the value, or {@code null} if there is no such field or it cannot be
+	 *         read
+	 */
+	@Nullable
+	private static Object declaredFieldValue(@Nonnull Object instance, @Nonnull String name) {
+		Class<?> currentType = instance.getClass();
+		while (currentType != null) {
+			try {
+				java.lang.reflect.Field field = currentType.getDeclaredField(name);
+				field.setAccessible(true);
+				return field.get(instance);
+			} catch (NoSuchFieldException missing) {
+				currentType = currentType.getSuperclass();
+			} catch (IllegalAccessException | InaccessibleObjectException | SecurityException inaccessible) {
+				return null;
 			}
 		}
 		return null;
 	}
 
+	/**
+	 * Forgets every remembered handle once the create rules differ from those the
+	 * handles were remembered under. The caller holds the lock on the handles.
+	 */
+	private static void forgetHandlesOfAnotherPolicy() {
+		Object current = getValueFromSettings("pathsAllowedToBeCreated");
+		if (current != handlesPolicy) {
+			HANDLES_CREATED_UNDER_CHECK.clear();
+			handlesPolicy = current;
+		}
+	}
+
+	/**
+	 * Tells whether a handle, or the stream a file channel belongs to, was
+	 * remembered by {@link #rememberCreatedHandle}.
+	 *
+	 * @param handle the handle written through
+	 * @return whether its opening created the file under a checked create rule
+	 */
+	static boolean isHandleCreatedUnderCheck(@Nullable Object handle) {
+		if (!isJdkObject(handle)) {
+			return false;
+		}
+		Object parent = handle instanceof FileChannel ? declaredFieldValue(handle, "parent") : null;
+		synchronized (HANDLES_CREATED_UNDER_CHECK) {
+			forgetHandlesOfAnotherPolicy();
+			return HANDLES_CREATED_UNDER_CHECK.containsKey(handle)
+					|| isJdkObject(parent) && HANDLES_CREATED_UNDER_CHECK.containsKey(parent);
+		}
+	}
+
+	/**
+	 * Tells whether an object's class was defined by the JDK's boot loader, so its
+	 * {@code hashCode} and {@code equals} are the JDK's own.
+	 *
+	 * @param object the object, or {@code null}
+	 * @return whether it is such an object
+	 */
+	private static boolean isJdkObject(@Nullable Object object) {
+		return object != null && object.getClass().getClassLoader() == null;
+	}
+
+	/**
+	 * Returns the paths a write through an open file may reach: those the policy
+	 * lets be overwritten, and those it lets be created when the handle's own
+	 * opening created the file under that rule.
+	 *
+	 * @param handle the handle written through
+	 * @return the paths, or {@code null} if no rule applies
+	 */
+	@Nullable
+	private static String[] pathsAllowedForWriteThrough(@Nullable Object handle) {
+		@Nullable
+		String[] overwrite = getValueFromSettings("pathsAllowedToBeOverwritten");
+		@Nullable
+		String[] create = getValueFromSettings("pathsAllowedToBeCreated");
+		if (create == null || !isHandleCreatedUnderCheck(handle)) {
+			return overwrite;
+		}
+		if (overwrite == null) {
+			return create;
+		}
+		String[] both = new String[overwrite.length + create.length];
+		System.arraycopy(overwrite, 0, both, 0, overwrite.length);
+		System.arraycopy(create, 0, both, overwrite.length, create.length);
+		return both;
+	}
+
 	// <editor-fold desc="Copy/transfer per-parameter role special case (I-114)">
 
 	/**
-	 * Special-cases {@code java.nio.file.Files.copy} and
-	 * {@code FileChannel.transferTo}/{@code transferFrom}, which the generic
-	 * {@link #deriveActionChecks} path would otherwise validate as ONE uniform
-	 * action applied to the whole parameters array. That would let a policy
-	 * granting only {@code pathsAllowedToBeOverwritten} authorise reading the
-	 * SOURCE side too, since {@code copy}'s source path was checked against the
-	 * OVERWRITE allow-list instead of READ (I-114/TD-063) — a real
-	 * privilege-escalation path, not just a misclassification.
-	 * <p>
-	 * Each of these methods is registered in both
-	 * {@code METHODS_WHICH_CAN_READ_FILES} and
-	 * {@code METHODS_WHICH_CAN_OVERWRITE_FILES}, so this advice fires once per
-	 * action; this method independently checks only the parameter/receiver relevant
-	 * to the currently-firing action, and reports {@code true} once it has fully
-	 * handled the call (the caller must not additionally run the generic path).
-	 * <p>
-	 * A destination that is itself a channel (not a {@link Path}/{@link File}) is
-	 * not resolvable to a checkable path with the existing machinery (the same
-	 * limitation the generic "receiver instance" check already has for any
-	 * channel-typed value) — that side is intentionally left unchecked here, since
-	 * a channel obtained via {@code FileChannel.open(path, ...)} was already
-	 * subject to a create/overwrite check at the point it was opened.
+	 * Checks a copy, a move or a channel transfer side by side, since each side
+	 * needs its own permission: the source is read, and deleted by a move, and the
+	 * target is written. Each firing checks the sides its action stands for, see
+	 * {@link #checkMoveRole} and {@link #checkTransferRole}.
 	 *
-	 * @return {@code true} if the call was one of the special-cased methods and has
-	 *         been fully handled (the generic path must be skipped)
+	 * @return {@code true} if the call was one of these methods and is fully
+	 *         handled
 	 */
 	private static boolean checkCopyOrTransferSpecialCase(@Nonnull String action, @Nonnull String declaringTypeName,
 			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance,
 			@Nonnull String fileSystemMethodToCheck, @Nullable String studentCalledMethod,
 			@Nonnull String fullMethodSignature) {
-		if ("java.nio.file.Files".equals(declaringTypeName) && "copy".equals(methodName)) {
+		boolean filesOrProvider = "java.nio.file.Files".equals(declaringTypeName)
+				|| isFileSystemProviderCall(declaringTypeName, instance);
+		boolean secureDirectory = instance instanceof java.nio.file.SecureDirectoryStream;
+		if ((filesOrProvider || secureDirectory) && "move".equals(methodName)) {
+			checkMoveRole(action, parameters, secureDirectory ? 2 : 1, secureDirectory, fileSystemMethodToCheck,
+					studentCalledMethod, fullMethodSignature);
+			return true;
+		}
+		if (filesOrProvider && "copy".equals(methodName)) {
 			if ("read".equals(action)) {
 				// source (index 0). The other overloads' index-0 argument (InputStream) is
 				// not Path-shaped and resolves to no target, so this is a safe no-op for them.
-				checkSinglePathRole("read", "pathsAllowedToBeRead", isolateParameter(parameters, 0), false,
-						fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+				checkSinglePathRole("read", getValueFromSettings("pathsAllowedToBeRead"),
+						isolateParameter(parameters, 0), false, fileSystemMethodToCheck, studentCalledMethod,
+						fullMethodSignature);
 			} else if ("overwrite".equals(action)) {
-				// destination (index 1): create or overwrite depending on REPLACE_EXISTING.
-				boolean replaceExisting = hasReplaceExisting(parameters);
-				String resolvedAction = replaceExisting ? "overwrite" : "create";
-				String settingKey = replaceExisting ? "pathsAllowedToBeOverwritten" : "pathsAllowedToBeCreated";
-				checkSinglePathRole(resolvedAction, settingKey, isolateParameter(parameters, 1), true,
+				// destination (index 1): an existing file is overwritten only with
+				// REPLACE_EXISTING; any other destination is created.
+				Object[] destination = isolateParameter(parameters, 1);
+				boolean replacesLink = replacesALink(parameters, destination, false);
+				boolean overwritesExisting = replacesLink || hasReplaceExisting(parameters)
+						&& "overwrite".equals(resolveWriteAction(destination, IgnoreValues.NONE));
+				String resolvedAction = overwritesExisting ? "overwrite" : "create";
+				String settingKey = overwritesExisting ? "pathsAllowedToBeOverwritten" : "pathsAllowedToBeCreated";
+				checkSinglePathRole(resolvedAction, getValueFromSettings(settingKey), destination, true, replacesLink,
 						fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
 			}
 			return true;
 		}
-		if ("java.nio.channels.FileChannel".equals(declaringTypeName) && "transferTo".equals(methodName)) {
-			if ("read".equals(action)) {
-				// receiver (the channel being read FROM); the target argument (index 2) is
-				// itself a channel and is not checked here — see class-level Javadoc above.
-				checkSinglePathRole("read", "pathsAllowedToBeRead",
-						instance == null ? new Object[0] : new Object[] { instance }, false, fileSystemMethodToCheck,
-						studentCalledMethod, fullMethodSignature);
-				Object target = parameterAt(parameters, 2);
-				if (target instanceof NetworkChannel) {
-					JavaInstrumentationAdviceNetworkSystemToolbox.checkNetworkSystemInteractionWithinAdvice("send",
-							declaringTypeName, methodName, fullMethodSignature, null, null, target);
-				}
-			} else {
-				throw new SecurityException(localize("security.advice.file.system.unknown.action", action));
-			}
-			return true;
-		}
-		if ("java.nio.channels.FileChannel".equals(declaringTypeName) && "transferFrom".equals(methodName)) {
-			if ("overwrite".equals(action)) {
-				// receiver (the channel being written TO); the src argument (index 0) is
-				// itself a channel and is not checked here — see class-level Javadoc above.
-				checkSinglePathRole("overwrite", "pathsAllowedToBeOverwritten",
-						instance == null ? new Object[0] : new Object[] { instance }, false, fileSystemMethodToCheck,
-						studentCalledMethod, fullMethodSignature);
-				Object source = parameterAt(parameters, 0);
-				if (source instanceof NetworkChannel) {
-					JavaInstrumentationAdviceNetworkSystemToolbox.checkNetworkSystemInteractionWithinAdvice("receive",
-							declaringTypeName, methodName, fullMethodSignature, null, null, source);
-				}
-			} else {
-				throw new SecurityException(localize("security.advice.file.system.unknown.action", action));
-			}
+		if (("java.nio.channels.FileChannel".equals(declaringTypeName) || instance instanceof FileChannel)
+				&& ("transferTo".equals(methodName) || "transferFrom".equals(methodName))) {
+			checkTransferRole(action, "transferTo".equals(methodName), declaringTypeName, methodName, parameters,
+					instance, fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
 			return true;
 		}
 		return false;
@@ -999,22 +1383,195 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Checks one side of a student's file copy or transfer against one allow-list
-	 * and throws a {@code SecurityException} on a violation. No exemption applies:
-	 * the student names both paths, so neither is Ares or the JDK at work.
+	 * Checks one side of a move: reading or deleting the source, or writing the
+	 * target. A source link that cannot be resolved counts at its own place.
+	 *
+	 * @param action                  the action
+	 * @param parameters              the arguments
+	 * @param targetIndex             the target's index
+	 * @param secureDirectory         whether a secure directory moves
+	 * @param fileSystemMethodToCheck the refused method
+	 * @param studentCalledMethod     the caller
+	 * @param fullMethodSignature     the signature
+	 * @throws SecurityException if forbidden
 	 */
-	private static void checkSinglePathRole(@Nonnull String actionLabel, @Nonnull String allowedPathsSettingKey,
+	private static void checkMoveRole(@Nonnull String action, @Nullable Object[] parameters, int targetIndex,
+			boolean secureDirectory, @Nonnull String fileSystemMethodToCheck, @Nullable String studentCalledMethod,
+			@Nonnull String fullMethodSignature) {
+		Object[] source = isolateParameter(parameters, 0);
+		if (secureDirectory) {
+			refuseRelativeSecureDirectoryPaths(action, parameters, fileSystemMethodToCheck, studentCalledMethod,
+					fullMethodSignature);
+		}
+		switch (action) {
+		case "read" -> checkSinglePathRole("read", getValueFromSettings("pathsAllowedToBeRead"), source, false, true,
+				fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+		case "delete" -> checkSinglePathRole("delete", getValueFromSettings("pathsAllowedToBeDeleted"), source, true,
+				fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+		case "overwrite" -> {
+			Object[] target = isolateParameter(parameters, targetIndex);
+			boolean replacesLink = replacesALink(parameters, target, secureDirectory);
+			String targetAction = replacesLink ? "overwrite" : resolveWriteAction(target, IgnoreValues.NONE);
+			String settingKey = "overwrite".equals(targetAction) ? "pathsAllowedToBeOverwritten"
+					: "pathsAllowedToBeCreated";
+			checkSinglePathRole(targetAction, getValueFromSettings(settingKey), target, true, replacesLink,
+					fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+		}
+		default -> throw new SecurityException(localize("security.advice.file.system.unknown.action", action));
+		}
+	}
+
+	/**
+	 * Checks the sides of a channel transfer that the firing action stands for.
+	 * {@code transferTo} reads its own file and writes the target channel: the read
+	 * firing checks the read and a network target, the overwrite firing a file
+	 * target. {@code transferFrom} fires as an overwrite only and checks its own
+	 * file, a file source for reading and a network source.
+	 *
+	 * @param action                  the firing action: read or overwrite
+	 * @param transferTo              whether the call is {@code transferTo}
+	 * @param declaringTypeName       the intercepted method's class
+	 * @param methodName              the intercepted method
+	 * @param parameters              the call's arguments
+	 * @param instance                the file channel the call is made on
+	 * @param fileSystemMethodToCheck the method named in a refusal
+	 * @param studentCalledMethod     the student method that made the call
+	 * @param fullMethodSignature     the called method's signature
+	 * @throws SecurityException if the policy forbids a side
+	 */
+	private static void checkTransferRole(@Nonnull String action, boolean transferTo, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance,
+			@Nonnull String fileSystemMethodToCheck, @Nullable String studentCalledMethod,
+			@Nonnull String fullMethodSignature) {
+		Object[] receiver = instance == null ? new Object[0] : new Object[] { instance };
+		Object other = parameterAt(parameters, transferTo ? 2 : 0);
+		Object[] otherFile = other instanceof FileChannel ? new Object[] { other } : new Object[0];
+		if (transferTo && "read".equals(action)) {
+			checkSinglePathRole("read", getValueFromSettings("pathsAllowedToBeRead"), receiver, false,
+					fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+			checkNetworkPeer("send", other, declaringTypeName, methodName, fullMethodSignature);
+		} else if (transferTo && "overwrite".equals(action)) {
+			checkSinglePathRole("overwrite", pathsAllowedForWriteThrough(other), otherFile, false,
+					fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+		} else if (!transferTo && "overwrite".equals(action)) {
+			checkSinglePathRole("overwrite", pathsAllowedForWriteThrough(instance), receiver, false,
+					fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+			checkSinglePathRole("read", getValueFromSettings("pathsAllowedToBeRead"), otherFile, false,
+					fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+			checkNetworkPeer("receive", other, declaringTypeName, methodName, fullMethodSignature);
+		} else {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", action));
+		}
+	}
+
+	/**
+	 * Checks a network channel on the other side of a transfer against the network
+	 * permissions. Anything else is left alone.
+	 *
+	 * @param action              {@code send} or {@code receive}
+	 * @param other               the other side of the transfer
+	 * @param declaringTypeName   the intercepted method's class
+	 * @param methodName          the intercepted method
+	 * @param fullMethodSignature the called method's signature
+	 * @throws SecurityException if the policy forbids that peer
+	 */
+	private static void checkNetworkPeer(@Nonnull String action, @Nullable Object other,
+			@Nonnull String declaringTypeName, @Nonnull String methodName, @Nonnull String fullMethodSignature) {
+		if (other instanceof NetworkChannel) {
+			JavaInstrumentationAdviceNetworkSystemToolbox.checkNetworkSystemInteractionWithinAdvice(action,
+					declaringTypeName, methodName, fullMethodSignature, null, null, other);
+		}
+	}
+
+	/**
+	 * Refuses a relative path given to a secure directory stream, unless the action
+	 * is allowed for every path. Such a path names a file inside the stream's
+	 * directory, which Ares cannot see, so it cannot be checked. A path of a type
+	 * outside the JDK is refused before it is asked anything, since its own code
+	 * would run unchecked here.
+	 *
+	 * @param action                  the action being checked
+	 * @param parameters              the call's arguments
+	 * @param fileSystemMethodToCheck the method named in a refusal
+	 * @param studentCalledMethod     the student method that made the call
+	 * @param fullMethodSignature     the called method's signature
+	 * @throws SecurityException for a relative path
+	 */
+	private static void refuseRelativeSecureDirectoryPaths(@Nonnull String action, @Nullable Object[] parameters,
+			@Nonnull String fileSystemMethodToCheck, @Nullable String studentCalledMethod,
+			@Nonnull String fullMethodSignature) {
+		@Nullable
+		String[] allowedPaths = getValueFromSettings(settingKeyOf(action));
+		if (parameters == null || allowsAllPaths(allowedPaths)) {
+			return;
+		}
+		for (Object parameter : parameters) {
+			if (parameter instanceof Path path) {
+				requireTrustedRuntimeType(path);
+				if (!path.isAbsolute()) {
+					throw new SecurityException(localize("security.advice.illegal.file.execution",
+							fileSystemMethodToCheck, localizeAction(action), path.toString(),
+							describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
+							buildDenialReason("file", action, allowedPaths == null || allowedPaths.length == 0)));
+				}
+			}
+		}
+	}
+
+	/**
+	 * Returns the setting that lists the paths allowed for an action.
+	 *
+	 * @param action read, overwrite, create, execute or delete
+	 * @return the setting's name
+	 * @throws SecurityException for any other action
+	 */
+	@Nonnull
+	private static String settingKeyOf(@Nonnull String action) {
+		return switch (action) {
+		case "read" -> "pathsAllowedToBeRead";
+		case "overwrite" -> "pathsAllowedToBeOverwritten";
+		case "create" -> "pathsAllowedToBeCreated";
+		case "execute" -> "pathsAllowedToBeExecuted";
+		case "delete" -> "pathsAllowedToBeDeleted";
+		default -> throw new SecurityException(localize("security.advice.file.system.unknown.action", action));
+		};
+	}
+
+	/**
+	 * Checks one side of a student's file copy or transfer against the given
+	 * allow-list and throws a {@code SecurityException} on a violation. No
+	 * exemption applies: the student names both paths, so neither is Ares or the
+	 * JDK at work.
+	 */
+	private static void checkSinglePathRole(@Nonnull String actionLabel, @Nullable String[] allowedPaths,
 			@Nonnull Object[] candidates, boolean allowNonExistingPaths, @Nonnull String fileSystemMethodToCheck,
 			@Nullable String studentCalledMethod, @Nonnull String fullMethodSignature) {
+		checkSinglePathRole(actionLabel, allowedPaths, candidates, allowNonExistingPaths, "delete".equals(actionLabel),
+				fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+	}
+
+	/**
+	 * Checks one side of a call against the given allow-list, as the overload
+	 * without {@code linkItself} does, and says whether a link among the candidates
+	 * counts at its own place because the call acts on the link itself.
+	 */
+	private static void checkSinglePathRole(@Nonnull String actionLabel, @Nullable String[] allowedPaths,
+			@Nonnull Object[] candidates, boolean allowNonExistingPaths, boolean linkItself,
+			@Nonnull String fileSystemMethodToCheck, @Nullable String studentCalledMethod,
+			@Nonnull String fullMethodSignature) {
 		if (candidates.length == 0) {
 			return;
 		}
-		@Nullable
-		String[] allowedPaths = getValueFromSettings(allowedPathsSettingKey);
 		boolean noAllowRuleConfigured = allowedPaths == null || allowedPaths.length == 0;
 		@Nullable
-		String violation = checkIfVariableCriteriaIsViolated(candidates, allowedPaths, IgnoreValues.NONE,
-				allowNonExistingPaths);
+		String violation;
+		LINK_ITSELF_IS_CHECKED.set(Boolean.valueOf(linkItself));
+		try {
+			violation = checkIfVariableCriteriaIsViolated(candidates, allowedPaths, IgnoreValues.NONE,
+					allowNonExistingPaths);
+		} finally {
+			LINK_ITSELF_IS_CHECKED.remove();
+		}
 		if (violation == null) {
 			return;
 		}
@@ -1074,197 +1631,67 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	// </editor-fold>
 
 	/**
-	 * Lists what a file call is checked for: from its open options, map mode,
-	 * {@code RandomAccessFile} mode or append flag, else the pointcut's action. A
-	 * read-pointcut call that opens for reading is always checked for read. Options
-	 * naming no action use the pointcut's action; a create pointcut then checks
-	 * nothing.
+	 * Returns the parameter types named in a method's signature as the advice
+	 * renders it, such as {@code (java.nio.file.Path,[Ljava.nio.file.OpenOption;)},
+	 * or none for a signature of any other shape.
+	 *
+	 * @param methodSignature the signature
+	 * @return the type names
+	 */
+	@Nonnull
+	private static String[] parameterTypeNames(@Nullable String methodSignature) {
+		int end = methodSignature == null ? -1 : methodSignature.indexOf(')');
+		if (end < 1 || methodSignature.charAt(0) != '(' || end == 1) {
+			return new String[0];
+		}
+		return methodSignature.substring(1, end).split(",", -1);
+	}
+
+	/**
+	 * Derives the file actions to check for one call: options where a method takes
+	 * them, the mode for {@code RandomAccessFile}, the pointcut's action otherwise.
+	 * Opening for writing yields {@link #WRITE_ACTION}.
 	 *
 	 * @param defaultAction     the pointcut's action
-	 * @param declaringTypeName called class
-	 * @param parameters        call arguments
-	 * @return action and allow-missing-path pairs
-	 * @since 2.0.0
+	 * @param declaringTypeName the method's class
+	 * @param methodName        the method
+	 * @param parameters        the arguments
+	 * @param parameterTypes    their declared types, as the JVM names them
+	 * @param instance          the receiver, or {@code null}
+	 * @return each action, with whether a missing path is checked
 	 */
 	private static List<Map.Entry<String, Boolean>> deriveActionChecks(@Nonnull String defaultAction,
-			@Nonnull String declaringTypeName, @Nullable Object[] parameters) {
-		Set<StandardOpenOption> options = extractStandardOpenOptions(parameters);
-		Map<String, Boolean> actions = new LinkedHashMap<>();
-
-		// Check for FileChannel.MapMode first - this handles FileChannel.map() calls
-		// Note: Using string comparison to avoid creating additional class references
-		// that may not be in the agent JAR
-		java.nio.channels.FileChannel.MapMode mapMode = extractMapMode(parameters);
+			@Nonnull String declaringTypeName, @Nonnull String methodName, @Nullable Object[] parameters,
+			@Nonnull String[] parameterTypes, @Nullable Object instance) {
+		FileChannel.MapMode mapMode = extractMapMode(parameters);
 		if (mapMode != null) {
-			// Compare using the name() method to avoid switch on enum which creates
-			// synthetic classes
-			String mapModeName = mapMode.toString();
-			if ("READ_ONLY".equals(mapModeName)) {
-				// READ_ONLY mapping is just a read operation
-				actions.put("read", false);
-			} else {
-				// READ_WRITE or PRIVATE mapping can modify the file
-				actions.put("overwrite", false);
+			return List.of(Map.entry("READ_ONLY".equals(mapMode.toString()) ? "read" : "overwrite", false));
+		}
+		String methodKey = openingMethodKey(declaringTypeName, methodName, instance);
+		Set<StandardOpenOption> options = extractStandardOpenOptions(parameters, methodName, parameterTypes);
+		if (WRITE_OPENING_METHODS.contains(methodKey) || CHANNEL_OPENING_METHODS.contains(methodKey)) {
+			return openOptionActions(effectiveOpenOptions(methodKey, options));
+		}
+		List<Map.Entry<String, Boolean>> optionActions = openOptionActions(options);
+		if (!optionActions.isEmpty()) {
+			return optionActions;
+		}
+		if (REDIRECT_TARGET_METHODS.contains(methodKey)) {
+			return List.of(Map.entry(WRITE_ACTION, true));
+		}
+		if (READ_WRITE_OPENING_METHODS.contains(methodKey) && parameters != null && parameters.length > 0
+				&& parameters[0] instanceof File) {
+			return readWriteOpeningActions(parameters[0]);
+		}
+		if ("java.io.RandomAccessFile".equals(declaringTypeName)) {
+			List<Map.Entry<String, Boolean>> modeActions = getRandomAccessFileModeActions(parameters);
+			if (modeActions != null) {
+				return modeActions;
 			}
-			List<Map.Entry<String, Boolean>> result = new ArrayList<>(actions.size());
-			for (Map.Entry<String, Boolean> entry : actions.entrySet()) {
-				result.add(Map.entry(entry.getKey(), entry.getValue()));
-			}
-			return result;
+		} else if ("<init>".equals(methodName) && WRITE_OPENING_CONSTRUCTORS.contains(declaringTypeName)) {
+			return List.of(Map.entry(WRITE_ACTION, true));
 		}
-
-		boolean hasDeleteOnClose = options.contains(StandardOpenOption.DELETE_ON_CLOSE);
-
-		if (hasDeleteOnClose) {
-			actions.put("delete", false);
-		} else {
-			boolean hasCreateNew = options.contains(StandardOpenOption.CREATE_NEW);
-			boolean hasWrite = options.contains(StandardOpenOption.WRITE) || options.contains(StandardOpenOption.APPEND)
-					|| options.contains(StandardOpenOption.TRUNCATE_EXISTING);
-
-			if (hasCreateNew && hasWrite) {
-				// Primary intent is file creation; WRITE is just an implementation detail
-				actions.put("create", true);
-			} else {
-				// Standard processing for other option combinations
-				// Note: Using if-else chain instead of switch on enum to avoid creating
-				// synthetic SwitchMap inner classes that may not be in the agent JAR
-
-				for (StandardOpenOption option : options) {
-					String optionName = option.name();
-					if ("CREATE".equals(optionName) || "CREATE_NEW".equals(optionName)) {
-						mergeBoolean(actions, "create", true);
-					} else if ("WRITE".equals(optionName) || "APPEND".equals(optionName)
-							|| "TRUNCATE_EXISTING".equals(optionName)) {
-						mergeBoolean(actions, "overwrite", false);
-					} else if ("READ".equals(optionName)) {
-						// Validate read against the read allow-list even when write options are
-						// also present: a READ+WRITE channel can read the file's contents, so a
-						// file that is overwrite-allowed but not read-allowed must not be
-						// readable through it. The "overwrite" check above is added separately.
-						mergeBoolean(actions, "read", false);
-					} else if ("DELETE_ON_CLOSE".equals(optionName)) {
-						mergeBoolean(actions, "delete", false);
-					}
-					// Ignore other options like SYNC, DSYNC, SPARSE, NOFOLLOW_LINKS
-				}
-			}
-		}
-
-		if ("read".equals(defaultAction) && !options.isEmpty() && opensForReading(options)) {
-			mergeBoolean(actions, "read", false);
-		}
-
-		// Semantic rule 1: when both "create" (from CREATE option) and "overwrite"
-		// (from WRITE option)
-		// are present, the primary intent is "write to file, creating if not exists" =
-		// overwrite.
-		// Merge into a single "overwrite" check with allowNonExisting=true so that
-		// non-existing
-		// paths are also validated (they will be created-by-write, not truly "created"
-		// as a new
-		// entity). This prevents spurious "illegal create" messages on write-open
-		// calls.
-		if (actions.containsKey("create") && actions.containsKey("overwrite")) {
-			Boolean createAllows = actions.get("create");
-			Boolean overwriteAllows = actions.get("overwrite");
-			actions.remove("create");
-			// Keep allowNonExisting=true from "create" so non-existing paths are checked
-			actions.put("overwrite",
-					(createAllows != null && createAllows) || (overwriteAllows != null && overwriteAllows));
-		}
-
-		// Semantic rule 2: when the method is in the "overwrite" pointcut
-		// (defaultAction="overwrite")
-		// but OpenOptions only produced "create" (e.g. Files.writeString(path, s,
-		// CREATE) — no WRITE
-		// option), the operation is still semantically "write data to file" =
-		// overwrite.
-		// Exception: CREATE_NEW genuinely means "create a new file; fail if it already
-		// exists", so
-		// we leave that as "create". Only plain CREATE (create-if-absent) is
-		// reclassified.
-		if ("overwrite".equals(defaultAction) && actions.size() == 1 && actions.containsKey("create")
-				&& !options.contains(StandardOpenOption.CREATE_NEW)) {
-			Boolean allowNonExisting = actions.get("create");
-			actions.remove("create");
-			actions.put("overwrite", allowNonExisting);
-		}
-
-		if (actions.isEmpty()) {
-			if (!options.isEmpty() && "create".equals(defaultAction)) {
-				return Collections.emptyList();
-			}
-			// Check for RandomAccessFile mode string first
-			if ("java.io.RandomAccessFile".equals(declaringTypeName)) {
-				String modeAction = getRandomAccessFileModeAction(parameters);
-				if (modeAction != null) {
-					// RandomAccessFile write modes can create files that don't exist yet,
-					// so always check the path even when the file is absent.
-					boolean allowNonExisting = !"read".equals(modeAction);
-					actions.put(modeAction, allowNonExisting);
-				} else {
-					actions.put(defaultAction, shouldAllowNonExistingByDefault(defaultAction));
-				}
-			}
-			// Check for legacy I/O classes with boolean append parameter
-			// If append=false is detected, change "create" to "overwrite" since the file
-			// will be truncated
-			else {
-				String effectiveAction = defaultAction;
-				if ("create".equals(defaultAction) && hasAppendFalseParameter(declaringTypeName, parameters)) {
-					effectiveAction = "overwrite";
-				}
-				actions.put(effectiveAction, shouldAllowNonExistingByDefault(effectiveAction));
-			}
-		}
-
-		// Convert the LinkedHashMap entries to a list
-		// Note: Avoid using lambda expressions here as they create anonymous inner
-		// classes
-		// that may not be included in the agent JAR and cause NoClassDefFoundError at
-		// runtime
-		List<Map.Entry<String, Boolean>> result = new ArrayList<>(actions.size());
-		for (Map.Entry<String, Boolean> entry : actions.entrySet()) {
-			result.add(Map.entry(entry.getKey(), entry.getValue()));
-		}
-		return result;
-	}
-
-	/**
-	 * Tells whether the Java runtime opens a file for reading with these options:
-	 * when {@code READ} is given, or when neither {@code WRITE} nor {@code APPEND}
-	 * is.
-	 *
-	 * @param options open options of the call
-	 * @return {@code true} if the opened channel can read the file
-	 */
-	private static boolean opensForReading(@Nonnull Set<StandardOpenOption> options) {
-		return options.contains(StandardOpenOption.READ)
-				|| !(options.contains(StandardOpenOption.WRITE) || options.contains(StandardOpenOption.APPEND));
-	}
-
-	/**
-	 * Merge a boolean value into the actions map using logical OR.
-	 * <p>
-	 * Description: This helper method replaces Map.merge with Boolean::logicalOr to
-	 * avoid creating lambda/method-reference inner classes that may not be included
-	 * in the agent JAR and cause NoClassDefFoundError at runtime.
-	 * </p>
-	 *
-	 * @param actions the map to update
-	 * @param key     the key to merge
-	 * @param value   the value to merge (true = allow non-existing paths)
-	 * @since 2.0.0
-	 */
-	private static void mergeBoolean(Map<String, Boolean> actions, String key, Boolean value) {
-		Boolean existing = actions.get(key);
-		if (existing == null) {
-			actions.put(key, value);
-		} else {
-			// Logical OR: if either existing or new value is true, result is true
-			actions.put(key, existing || value);
-		}
+		return List.of(Map.entry(defaultAction, shouldAllowNonExistingByDefault(defaultAction)));
 	}
 
 	/**
@@ -1284,27 +1711,86 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Extracts all {@link StandardOpenOption}s from the provided method arguments.
-	 * <p>
-	 * Description: Traverses arrays, collections, and nested option containers to
-	 * normalise the input into an {@link EnumSet} of distinct
-	 * {@link StandardOpenOption} values.
-	 * </p>
-	 *
-	 * @param parameters intercepted method arguments
-	 * @return set of discovered {@link StandardOpenOption}s (empty if none found)
-	 * @since 2.0.0
+	 * The names of the methods that open a file with their options as a set, given
+	 * as their second argument: the provider's, the secure directory stream's, and
+	 * those of {@code Files}, {@code FileChannel} and
+	 * {@code AsynchronousFileChannel}.
 	 */
-	private static Set<StandardOpenOption> extractStandardOpenOptions(@Nullable Object[] parameters) {
+	@Nonnull
+	private static final Set<String> OPTION_SET_OPENING_NAMES = Set.of("newByteChannel", "newFileChannel",
+			"newAsynchronousFileChannel", "open");
+
+	/**
+	 * The declared types, as the JVM names them, of a parameter that holds open
+	 * options as an array.
+	 */
+	@Nonnull
+	private static final Set<String> OPTION_ARRAY_TYPES = Set.of("[Ljava.nio.file.OpenOption;",
+			"[Ljava.nio.file.StandardOpenOption;", "[Ljava.nio.file.LinkOption;");
+
+	/**
+	 * Collects the standard open options of a call from its option parameter alone:
+	 * an array of options, or the option set of an opening. No other argument is
+	 * read, so the check walks no collection the code made, such as the lines of
+	 * {@code Files.write}.
+	 *
+	 * @param parameters     the call arguments
+	 * @param methodName     the called method
+	 * @param parameterTypes the declared parameter types, as the JVM names them
+	 * @return the standard options found, empty if none
+	 */
+	private static Set<StandardOpenOption> extractStandardOpenOptions(@Nullable Object[] parameters,
+			@Nonnull String methodName, @Nonnull String[] parameterTypes) {
 		EnumSet<StandardOpenOption> collectedOptions = EnumSet.noneOf(StandardOpenOption.class);
 		if (parameters == null) {
 			return collectedOptions;
 		}
-		for (@Nullable
-		Object parameter : parameters) {
-			collectStandardOpenOptions(parameter, collectedOptions);
+		for (int i = 0; i < parameters.length && i < parameterTypes.length; i++) {
+			if (OPTION_ARRAY_TYPES.contains(parameterTypes[i]) && parameters[i] instanceof Object[] array) {
+				addStandardOpenOptions(Arrays.asList(array), collectedOptions);
+			} else if (i == 1 && "java.util.Set".equals(parameterTypes[i])
+					&& OPTION_SET_OPENING_NAMES.contains(methodName)) {
+				addStandardOpenOptions(optionSetToRead(parameters[i]), collectedOptions);
+			}
 		}
 		return collectedOptions;
+	}
+
+	/**
+	 * Returns the option set of an opening if walking it runs no code of the
+	 * supervised code: a set of exactly the class {@code HashSet}, as the copy Ares
+	 * hands the JDK is, or an {@code EnumSet}. Any other set means an opening whose
+	 * options were not copied, and is refused.
+	 *
+	 * @param options the option set, or {@code null}
+	 * @return the set, or an empty list for {@code null}
+	 * @throws SecurityException for any other set
+	 */
+	@Nonnull
+	private static Iterable<?> optionSetToRead(@Nullable Object options) {
+		if (options == null) {
+			return List.of();
+		}
+		if (options.getClass() == HashSet.class || options instanceof EnumSet<?>) {
+			return (Set<?>) options;
+		}
+		throw new SecurityException(localize("security.advice.file.system.unknown.action", "option set"));
+	}
+
+	/**
+	 * Adds the elements that are standard open options, without looking into any
+	 * other element.
+	 *
+	 * @param options the elements
+	 * @param target  the set the options are added to
+	 */
+	private static void addStandardOpenOptions(@Nonnull Iterable<?> options,
+			@Nonnull EnumSet<StandardOpenOption> target) {
+		for (Object option : options) {
+			if (option instanceof StandardOpenOption standardOption) {
+				target.add(standardOption);
+			}
+		}
 	}
 
 	/**
@@ -1330,45 +1816,6 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 		}
 		return null;
-	}
-
-	/**
-	 * Collects {@link StandardOpenOption}s from a single candidate object.
-	 * <p>
-	 * Description: Supports direct {@link StandardOpenOption} instances, the wider
-	 * {@link OpenOption} abstraction, arrays, and {@link Collection} containers,
-	 * recursing into nested structures where required.
-	 * </p>
-	 *
-	 * @param candidate potential holder of {@link StandardOpenOption}s
-	 * @param target    accumulation set for discovered options
-	 * @since 2.0.0
-	 */
-	private static void collectStandardOpenOptions(@Nullable Object candidate,
-			@Nonnull EnumSet<StandardOpenOption> target) {
-		if (candidate == null) {
-			return;
-		}
-		if (candidate instanceof StandardOpenOption) {
-			target.add((StandardOpenOption) candidate);
-		} else if (candidate instanceof OpenOption) {
-			if (candidate instanceof StandardOpenOption) {
-				target.add((StandardOpenOption) candidate);
-			}
-		} else if (candidate instanceof Collection<?>) {
-			Collection<?> collection = (Collection<?>) candidate;
-			for (Object element : collection) {
-				collectStandardOpenOptions(element, target);
-			}
-		} else if (candidate.getClass().isArray()) {
-			Class<?> componentType = candidate.getClass().getComponentType();
-			if (componentType != null && OpenOption.class.isAssignableFrom(componentType)) {
-				int length = Array.getLength(candidate);
-				for (int i = 0; i < length; i++) {
-					collectStandardOpenOptions(Array.get(candidate, i), target);
-				}
-			}
-		}
 	}
 
 	/**
@@ -1486,20 +1933,24 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	/**
 	 * Tells whether the JDK's own temp-file code is creating a file directly in the
 	 * default temp directory fixed at start-up, as the inner steps of
-	 * {@code Files.createTempFile} without a directory. A temp directory does not
-	 * count, and any student code between that JDK code and this check, such as a
-	 * file attribute's method, makes it student access.
+	 * {@code Files.createTempFile} without a directory, in {@code Files} or in the
+	 * provider below it. A temp directory does not count, and any student code
+	 * between that JDK code and this check, such as a file attribute's method,
+	 * makes it student access.
 	 *
 	 * @param action            the file-system action being checked
 	 * @param declaringTypeName the class of the intercepted method
 	 * @param methodName        the intercepted method
+	 * @param instance          the receiver, or {@code null} for a static call
 	 * @param path              the path being created
 	 * @return {@code true} only for that inner step
 	 */
 	private static boolean isJdkTempFileCreation(@Nonnull String action, @Nonnull String declaringTypeName,
-			@Nonnull String methodName, @Nullable String path) {
-		if (!("create".equals(action) || "overwrite".equals(action)) || path == null
-				|| !"java.nio.file.Files".equals(declaringTypeName) || !JDK_TEMP_FILE_STEPS.contains(methodName)) {
+			@Nonnull String methodName, @Nullable Object instance, @Nullable String path) {
+		boolean filesOrProvider = "java.nio.file.Files".equals(declaringTypeName)
+				|| isFileSystemProviderCall(declaringTypeName, instance);
+		if (!("create".equals(action) || "overwrite".equals(action)) || path == null || !filesOrProvider
+				|| !JDK_TEMP_FILE_STEPS.contains(methodName)) {
 			return false;
 		}
 		@Nullable
@@ -1626,15 +2077,20 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			@Nullable Object instance, @Nonnull String fileSystemMethodToCheck, @Nullable String studentCalledMethod,
 			@Nonnull String fullMethodSignature) {
 		@Nullable
-		final String[] allowedPaths = getValueFromSettings(switch (action) {
-		case "read" -> "pathsAllowedToBeRead";
-		case "overwrite" -> "pathsAllowedToBeOverwritten";
-		case "create" -> "pathsAllowedToBeCreated";
-		case "execute" -> "pathsAllowedToBeExecuted";
-		case "delete" -> "pathsAllowedToBeDeleted";
-		default -> throw new SecurityException(localize("security.advice.file.system.unknown.action", action));
-		});
+		final String[] allowedPaths = isWriteThroughOpenFile(action, instance) ? pathsAllowedForWriteThrough(instance)
+				: getValueFromSettings(switch (action) {
+				case "read" -> "pathsAllowedToBeRead";
+				case "overwrite" -> "pathsAllowedToBeOverwritten";
+				case "create" -> "pathsAllowedToBeCreated";
+				case "execute" -> "pathsAllowedToBeExecuted";
+				case "delete" -> "pathsAllowedToBeDeleted";
+				default -> throw new SecurityException(localize("security.advice.file.system.unknown.action", action));
+				});
 		boolean noAllowRuleConfigured = allowedPaths == null || allowedPaths.length == 0;
+		if (instance instanceof java.nio.file.SecureDirectoryStream) {
+			refuseRelativeSecureDirectoryPaths(action, parameters, fileSystemMethodToCheck, studentCalledMethod,
+					fullMethodSignature);
+		}
 		if (isPreferencesBackingStore(declaringTypeName) && !allowsAllPaths(allowedPaths)) {
 			throw new SecurityException(localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
 					localizeAction(action), PREFERENCES_BACKING_STORE,
@@ -1649,13 +2105,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				: checkIfVariableCriteriaIsViolated(parameters, allowedPaths,
 						parameterIgnoreValues(declaringTypeName + "." + methodName, methodName, instance),
 						allowNonExistingPathsToBeConsidered);
-		boolean isWriteAliasedAsCreate = "create".equals(action)
-				&& ("java.io.FileOutputStream".equals(declaringTypeName)
-						|| "java.io.FileWriter".equals(declaringTypeName)
-						|| "java.io.PrintWriter".equals(declaringTypeName)
-						|| ("java.nio.file.Files".equals(declaringTypeName)
-								&& ("newBufferedWriter".equals(methodName) || "newOutputStream".equals(methodName))));
-		String messageAction = isWriteAliasedAsCreate ? "overwrite" : action;
+		String messageAction = action;
 		boolean isJarResourceRead = isEntryReadOnOpenArchive(action, declaringTypeName, methodName, methodSignature,
 				parameters, instance);
 		if (pathIllegallyInteractedThroughParameter != null) {
@@ -1669,7 +2119,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			boolean isExemptSystemFileAccess = isExemptSystemFileAccess(action,
 					pathIllegallyInteractedThroughParameter);
 			boolean isEntropySourceRead = isEntropySourceRead(action, pathIllegallyInteractedThroughParameter);
-			boolean isJdkTempFileCreation = isJdkTempFileCreation(action, declaringTypeName, methodName,
+			boolean isJdkTempFileCreation = isJdkTempFileCreation(action, declaringTypeName, methodName, instance,
 					pathIllegallyInteractedThroughParameter);
 			if (!isClassLoaderAccess && !isSystemJarRead && !isExemptSystemFileAccess && !isJarResourceRead
 					&& !isEntropySourceRead && !isJdkTempFileCreation) {
@@ -1751,6 +2201,19 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
+	 * Whether Byte Buddy is reading the bytecode of a class it is instrumenting,
+	 * for instance from a JAR on the boot class path, the first time a student
+	 * class of another package loads. Refusing that read fails the transformation
+	 * and stops all enforcement, and no student code runs inside the transformer.
+	 *
+	 * @param action the file action being checked
+	 * @return {@code true} for such a read
+	 */
+	private static boolean isTransformerReadingBytecode(@Nonnull String action) {
+		return "read".equals(action) && isByteBuddyTransformationInProgress();
+	}
+
+	/**
 	 * Checks one file-system call against the policy. A call without a method or
 	 * class name is refused.
 	 *
@@ -1787,7 +2250,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			if (restrictedPackage == null || restrictedPackage.isEmpty()) {
 				return;
 			}
-			if (isProjectSourcesFinderInProgress()) {
+			if (isProjectSourcesFinderInProgress() || isTransformerReadingBytecode(action)) {
 				return;
 			}
 			if (methodName == null || methodName.isBlank() || declaringTypeName == null
@@ -1807,6 +2270,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 					: checkIfCallstackCriteriaIsViolated(restrictedPackage, allowedClasses, declaringTypeName,
 							methodName);
 			if (fileSystemMethodToCheck == null) {
+				ALLOWED_CREATION.remove();
 				return;
 			}
 			if (("java.util.jar.JarFile".equals(declaringTypeName) || "java.util.zip.ZipFile".equals(declaringTypeName))
@@ -1818,6 +2282,10 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
 			// </editor-fold>
 
+			if ("getResourceAsStream".equals(methodName)) {
+				instance = null;
+				attributes = new Object[0];
+			}
 			if (checkCopyOrTransferSpecialCase(action, declaringTypeName, methodName, parameters, instance,
 					fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature)) {
 				return;
@@ -1827,15 +2295,281 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				return;
 			}
 			List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName,
-					parameters);
+					methodName, parameters, parameterTypeNames(methodSignature), instance);
+			IgnoreValues ignoredParameters = parameterIgnoreValues(declaringTypeName + "." + methodName, methodName,
+					instance);
+			boolean createsAFile = false;
 			for (Map.Entry<String, Boolean> actionCheck : actionsToValidate) {
-				checkFileSystemInteractionForAction(actionCheck.getKey(), Boolean.TRUE.equals(actionCheck.getValue()),
-						declaringTypeName, methodName, methodSignature, attributes, parameters, instance,
-						fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+				String actionToCheck = WRITE_ACTION.equals(actionCheck.getKey())
+						? resolveWriteAction(parameters, ignoredParameters)
+						: actionCheck.getKey();
+				LINK_ITSELF_IS_CHECKED.set(Boolean.valueOf("delete".equals(actionToCheck)));
+				try {
+					checkFileSystemInteractionForAction(actionToCheck, Boolean.TRUE.equals(actionCheck.getValue()),
+							declaringTypeName, methodName, methodSignature, attributes, parameters, instance,
+							fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+				} finally {
+					LINK_ITSELF_IS_CHECKED.remove();
+				}
+				createsAFile |= "create".equals(actionToCheck);
+			}
+			if (opensOnTheJdkDefaultIocp(declaringTypeName, methodName, parameters, instance)) {
+				JavaInstrumentationAdviceThreadSystemToolbox.checkThreadTheJdkStartsFor(IOCP_THREAD_TASK,
+						declaringTypeName, methodName, methodSignature);
+			}
+			if (createsAFile) {
+				noteAllowedCreation(parameters, ignoredParameters);
 			}
 		} finally {
 			exitAdvice();
 		}
+	}
+
+	/**
+	 * The task of the shared threads that the JDK on Windows starts once per run,
+	 * the first time an asynchronous file channel is opened without an executor.
+	 */
+	@Nonnull
+	private static final String IOCP_THREAD_TASK = "sun.nio.ch.Iocp$EventHandlerTask";
+
+	/**
+	 * Tells whether a call opens an asynchronous file channel through the JDK's
+	 * Windows provider without an executor. The JDK then starts its shared threads
+	 * while setting up a class, which a refusal would break for the whole run, so
+	 * the thread is checked before the call.
+	 *
+	 * @param declaringTypeName the called method's class
+	 * @param methodName        the called method
+	 * @param parameters        its arguments
+	 * @param instance          the receiver, or {@code null}
+	 * @return {@code true} for such an opening
+	 */
+	private static boolean opensOnTheJdkDefaultIocp(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object[] parameters, @Nullable Object instance) {
+		if (parameters == null || parameters.length == 0 || !isJdkWindowsPath(parameters[0])
+				|| (parameters.length >= 3 && parameters[2] != null)) {
+			return false;
+		}
+		return ("java.nio.channels.AsynchronousFileChannel".equals(declaringTypeName) && "open".equals(methodName))
+				|| ("newAsynchronousFileChannel".equals(methodName) && instance != null
+						&& "sun.nio.fs.WindowsFileSystemProvider".equals(instance.getClass().getName()));
+	}
+
+	/**
+	 * Tells whether a value is a path of the JDK's Windows file system, including
+	 * the JDK's subclass a directory listing returns.
+	 *
+	 * @param value the value
+	 * @return {@code true} for such a path
+	 */
+	private static boolean isJdkWindowsPath(@Nullable Object value) {
+		for (Class<?> type = value == null ? null : value.getClass(); type != null; type = type.getSuperclass()) {
+			if ("sun.nio.fs.WindowsPath".equals(type.getName()) && type.getClassLoader() == null) {
+				return true;
+			}
+		}
+		return false;
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="Openings with an option set">
+
+	/**
+	 * Copies the option set of an opening, walking the code's own set once. The
+	 * advice calls this outside the check, so any code the set runs is supervised
+	 * like other code.
+	 *
+	 * @param options the set the call was given, or {@code null}
+	 * @return a new set with the same elements, or {@code null}
+	 */
+	@Nullable
+	public static Set<Object> snapshotOfOpenOptions(@Nullable Object options) {
+		return options == null ? null : new HashSet<>((Collection<?>) options);
+	}
+
+	/**
+	 * Adds {@code CREATE_NEW} to a copied option set where the opening would create
+	 * a missing file that the policy lets the supervised code create but not
+	 * overwrite. Nothing is added for a call outside the supervised code or inside
+	 * a running check.
+	 *
+	 * @param path              the file
+	 * @param snapshot          the copied options, changed in place
+	 * @param declaringTypeName the called method's class
+	 * @param methodName        the called method
+	 * @return whether {@code CREATE_NEW} was added
+	 */
+	public static boolean addCreateNewWhereOnlyCreationIsAllowed(@Nullable Object path, @Nullable Set<Object> snapshot,
+			@Nonnull String declaringTypeName, @Nonnull String methodName) {
+		if (snapshot == null || !(path instanceof Path file) || !createsAMissingFile(standardOptions(snapshot))) {
+			return false;
+		}
+		if (!enterAdvice()) {
+			return false;
+		}
+		boolean onlyCreation;
+		try {
+			onlyCreation = onlyCreationIsAllowed(file, declaringTypeName, methodName);
+		} finally {
+			exitAdvice();
+		}
+		if (onlyCreation) {
+			snapshot.add(StandardOpenOption.CREATE_NEW);
+		}
+		return onlyCreation;
+	}
+
+	/**
+	 * Returns the arguments of a call with its option set replaced by the standard
+	 * options of the copy, so the check walks nothing the code made.
+	 *
+	 * @param parameters the arguments as the call made them
+	 * @param snapshot   the copied options, or {@code null}
+	 * @return the arguments the check is given
+	 */
+	@Nonnull
+	public static Object[] withStandardOpenOptions(@Nullable Object[] parameters, @Nullable Set<Object> snapshot) {
+		Object[] checked = parameters == null ? new Object[0] : parameters.clone();
+		if (checked.length > 1) {
+			checked[1] = snapshot == null ? null : standardOptions(snapshot);
+		}
+		return checked;
+	}
+
+	/**
+	 * Reads the receiver's fields in name order, for the check. A field it cannot
+	 * read stays empty, so a JDK limit on reflection does not refuse legal code.
+	 *
+	 * @param instance the receiver, or {@code null}
+	 * @return the field values, empty without a receiver
+	 */
+	@Nonnull
+	public static Object[] receiverAttributes(@Nullable Object instance) {
+		if (instance == null) {
+			return new Object[0];
+		}
+		Field[] fields = declaredFieldsInNameOrder(instance.getClass());
+		Object[] attributes = new Object[fields.length];
+		for (int i = 0; i < fields.length; i++) {
+			attributes[i] = instanceFieldValueOrNull(fields[i], instance);
+		}
+		return attributes;
+	}
+
+	/**
+	 * Returns the value of an instance field, or {@code null} for a static field or
+	 * one the JDK does not let Ares read.
+	 *
+	 * @param field    the field
+	 * @param instance the object holding it
+	 * @return the value, or {@code null}
+	 */
+	@Nullable
+	private static Object instanceFieldValueOrNull(@Nonnull Field field, @Nonnull Object instance) {
+		if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+			return null;
+		}
+		try {
+			field.setAccessible(true);
+			return field.get(instance);
+		} catch (InaccessibleObjectException | IllegalAccessException | SecurityException | IllegalArgumentException
+				| NullPointerException | ExceptionInInitializerError unreadable) {
+			return null;
+		}
+	}
+
+	/**
+	 * Returns what an opening with an added {@code CREATE_NEW} throws to the code:
+	 * the overwrite refusal where the JDK found the file already there, which the
+	 * opening would otherwise have replaced, and what it threw otherwise.
+	 *
+	 * @param thrown            what the opening threw
+	 * @param path              the file
+	 * @param declaringTypeName the called method's class
+	 * @param methodName        the called method
+	 * @param methodSignature   its parameter types
+	 * @return the exception to throw
+	 */
+	@Nonnull
+	public static Throwable replacementRefusalOr(@Nonnull Throwable thrown, @Nullable Object path,
+			@Nonnull String declaringTypeName, @Nonnull String methodName, @Nonnull String methodSignature) {
+		if (!(thrown instanceof java.nio.file.FileAlreadyExistsException) || !enterAdvice()) {
+			return thrown;
+		}
+		try {
+			@Nullable
+			String restrictedPackage = getValueFromSettings("restrictedPackage");
+			@Nullable
+			String[] overwrite = getValueFromSettings("pathsAllowedToBeOverwritten");
+			@Nullable
+			String methodToCheck = checkIfCallstackCriteriaIsViolated(restrictedPackage,
+					getValueFromSettings("allowedListedClasses"), declaringTypeName, methodName);
+			FileTarget target = variableToTarget(path, true);
+			return new SecurityException(localize("security.advice.illegal.file.execution",
+					methodToCheck == null ? declaringTypeName + "." + methodName : methodToCheck,
+					localizeAction("overwrite"), target == null ? String.valueOf(path) : target.path().toString(),
+					describeSignature(declaringTypeName + "." + methodName + methodSignature)
+							+ describeCaller(findFirstMethodOutsideOfRestrictedPackage(restrictedPackage)),
+					buildDenialReason("file", "overwrite", overwrite == null || overwrite.length == 0)));
+		} finally {
+			exitAdvice();
+		}
+	}
+
+	/**
+	 * Tells whether standard options make the JDK create a missing file and write
+	 * it, without {@code CREATE_NEW} already making it refuse an existing one.
+	 *
+	 * @param options the standard options of the opening
+	 * @return whether the opening creates a missing file
+	 */
+	private static boolean createsAMissingFile(@Nonnull Set<StandardOpenOption> options) {
+		boolean writes = options.contains(StandardOpenOption.WRITE) || options.contains(StandardOpenOption.APPEND);
+		return writes && options.contains(StandardOpenOption.CREATE)
+				&& !options.contains(StandardOpenOption.CREATE_NEW);
+	}
+
+	/**
+	 * Tells whether Ares supervises the run, the call comes from the supervised
+	 * code, and the policy lets that code create the missing file but not overwrite
+	 * it. Runs inside the check's guard.
+	 *
+	 * @param file              the file
+	 * @param declaringTypeName the called method's class
+	 * @param methodName        the called method
+	 * @return whether only its creation is allowed
+	 */
+	private static boolean onlyCreationIsAllowed(@Nonnull Path file, @Nonnull String declaringTypeName,
+			@Nonnull String methodName) {
+		@Nullable
+		String aopMode = getValueFromSettings("aopMode");
+		@Nullable
+		String restrictedPackage = getValueFromSettings("restrictedPackage");
+		if (!"INSTRUMENTATION".equals(aopMode) || restrictedPackage == null || restrictedPackage.isEmpty()
+				|| isProjectSourcesFinderInProgress()) {
+			return false;
+		}
+		FileTarget target = variableToTarget(file, true);
+		if (target == null || Files.exists(target.path(), LinkOption.NOFOLLOW_LINKS)
+				|| checkIfPathIsForbidden(target, getValueFromSettings("pathsAllowedToBeCreated"), true)
+				|| !checkIfPathIsForbidden(target, getValueFromSettings("pathsAllowedToBeOverwritten"), true)) {
+			return false;
+		}
+		return checkIfCallstackCriteriaIsViolated(restrictedPackage, getValueFromSettings("allowedListedClasses"),
+				declaringTypeName, methodName) != null;
+	}
+
+	/**
+	 * Picks the standard options out of a copied option set, its own elements only.
+	 *
+	 * @param options the options
+	 * @return the standard ones among them
+	 */
+	@Nonnull
+	private static EnumSet<StandardOpenOption> standardOptions(@Nonnull Iterable<?> options) {
+		EnumSet<StandardOpenOption> standard = EnumSet.noneOf(StandardOpenOption.class);
+		addStandardOpenOptions(options, standard);
+		return standard;
 	}
 	// </editor-fold>
 

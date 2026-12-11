@@ -1,0 +1,2121 @@
+package de.tum.cit.ase.ares.integration.aop.allowed;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.File;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.ByteBuffer;
+import java.nio.channels.DatagramChannel;
+import java.nio.channels.FileChannel;
+import java.nio.channels.SeekableByteChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
+import java.nio.file.OpenOption;
+import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.WatchEvent;
+import java.nio.file.WatchKey;
+import java.nio.file.WatchService;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.UserPrincipal;
+import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import de.tum.cit.ase.ares.api.Policy;
+import de.tum.cit.ase.ares.api.jupiter.Public;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.ChangingOptionSet;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.FileOpeningRolesMain;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.FileWritingAttribute;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.HashRecordingChannel;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.LinkSwappingAttribute;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.LinkSwappingText;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.OptionChangingText;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.UnlistedFileReading;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.imageOutput.ImageOutputMain;
+
+/**
+ * Checks that a call needs the permission for each thing it really does to each
+ * file, in all four modes: the provider's opening methods, a
+ * {@code RandomAccessFile} in mode {@code "rw"}, which also reads, and a move,
+ * which reads and deletes its source and creates or overwrites its target. The
+ * writers that take a charset name check only the file.
+ */
+class FileOpeningRolesTest {
+
+	/**
+	 * The folder the policies govern, with one subfolder per set of permissions.
+	 */
+	private static final Path FOLDER = Path.of("target", "ares-opening-roles");
+
+	/**
+	 * Read only.
+	 */
+	private static final Path READ_ONLY = FOLDER.resolve("readOnly");
+
+	/**
+	 * Overwrite, create and delete, but no read.
+	 */
+	private static final Path WRITE_NO_READ = FOLDER.resolve("writeNoRead");
+
+	/**
+	 * Read and create.
+	 */
+	private static final Path READ_CREATE = FOLDER.resolve("readCreate");
+
+	/**
+	 * Read and overwrite.
+	 */
+	private static final Path READ_OVERWRITE = FOLDER.resolve("readOverwrite");
+
+	/**
+	 * Read and delete.
+	 */
+	private static final Path READ_DELETE = FOLDER.resolve("readDelete");
+
+	/**
+	 * Read, overwrite, create and delete.
+	 */
+	private static final Path ALL = FOLDER.resolve("all");
+
+	/**
+	 * A folder without any rule of its own, reached also through
+	 * {@link #LINKED_PARENT}.
+	 */
+	private static final Path REAL_PARENT = FOLDER.resolve("realParent");
+
+	/**
+	 * A link to {@link #REAL_PARENT}. The only rule below it allows deleting
+	 * {@code link.txt}, named through this link.
+	 */
+	private static final Path LINKED_PARENT = FOLDER.resolve("linkedParent");
+
+	/**
+	 * No rule for the folder itself: reading and deleting {@code link.txt},
+	 * creating {@code moved.txt}, overwriting {@code replaced.txt}, and creating
+	 * and deleting {@code notReplaced.txt} are allowed by rules naming those exact
+	 * paths.
+	 */
+	private static final Path EXACT = FOLDER.resolve("exact");
+
+	/**
+	 * The content every prepared file starts with.
+	 */
+	private static final String OLD_CONTENT = "A old content that is longer than the new one";
+
+	/**
+	 * The content the subject writes.
+	 */
+	private static final String NEW_CONTENT = "new";
+
+	/**
+	 * Where the supervised subject's classes are.
+	 */
+	private static final String WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/openingRoles";
+
+	/**
+	 * Where the supervised image-output subject's classes are, kept apart so its
+	 * use of {@code javax.imageio} is analysed on its own.
+	 */
+	private static final String IMAGE_WITHIN_PATH = WITHIN_PATH + "/imageOutput";
+
+	/**
+	 * The folder holding the policies of all four modes.
+	 */
+	private static final String POLICY_BASE = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/";
+
+	/**
+	 * The policy for ArchunitAspectJ.
+	 */
+	private static final String ARCHUNITASPECTJ = POLICY_BASE + "archunit/aspectj/PolicyFileOpeningRoles.yaml";
+
+	/**
+	 * The policy for ArchunitInstrumentation.
+	 */
+	private static final String ARCHUNITINSTRUMENTATION = POLICY_BASE
+			+ "archunit/instrumentation/PolicyFileOpeningRoles.yaml";
+
+	/**
+	 * The policy for WalaAspectJ.
+	 */
+	private static final String WALAASPECTJ = POLICY_BASE + "wala/aspectj/PolicyFileOpeningRoles.yaml";
+
+	/**
+	 * The policy for WalaInstrumentation.
+	 */
+	private static final String WALAINSTRUMENTATION = POLICY_BASE + "wala/instrumentation/PolicyFileOpeningRoles.yaml";
+
+	/**
+	 * The full path of the program {@code cat}, looked up once on the search path,
+	 * or {@code null} where there is none, as on Windows without Git.
+	 */
+	private static final String CAT = findOnSearchPath("cat");
+
+	/**
+	 * Starts the JDK's image-stream clean-up thread as the test class. The JDK
+	 * starts it the first time any file image stream is made, which would otherwise
+	 * charge the subject with creating a thread.
+	 *
+	 * @throws IOException if the warm-up file cannot be written
+	 */
+	@BeforeAll
+	static void startImageStreamCleanUpThread() throws IOException {
+		Files.createDirectories(FOLDER);
+		Path warmUp = FOLDER.resolve("warm-up.img");
+		new javax.imageio.stream.FileImageOutputStream(warmUp.toFile()).close();
+		Files.delete(warmUp);
+	}
+
+	/**
+	 * Gives every test the subfolders, empty.
+	 *
+	 * @throws IOException if the folders cannot be prepared
+	 */
+	@BeforeEach
+	void prepareFolders() throws IOException {
+		if (Files.exists(FOLDER)) {
+			try (Stream<Path> paths = Files.walk(FOLDER)) {
+				for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+					Files.delete(path);
+				}
+			}
+		}
+		for (Path folder : List.of(READ_ONLY, WRITE_NO_READ, READ_CREATE, READ_OVERWRITE, READ_DELETE, ALL, EXACT)) {
+			Files.createDirectories(folder);
+		}
+	}
+
+	/**
+	 * Finds a program in the folders of the {@code PATH} variable, under its name
+	 * or with {@code .exe} added.
+	 *
+	 * @param program the program name
+	 * @return its full path, or {@code null} if no folder holds it
+	 */
+	private static String findOnSearchPath(String program) {
+		String searchPath = System.getenv("PATH");
+		if (searchPath == null) {
+			return null;
+		}
+		for (String folder : searchPath.split(File.pathSeparator)) {
+			for (String name : List.of(program, program + ".exe")) {
+				try {
+					Path candidate = Path.of(folder, name);
+					if (Files.isRegularFile(candidate) && Files.isExecutable(candidate)) {
+						return candidate.toAbsolutePath().toString();
+					}
+				} catch (InvalidPathException unusableFolder) {
+					break;
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Returns the full path of {@code cat}, skipping the test where it is missing.
+	 *
+	 * @return the full path
+	 */
+	private static String cat() {
+		if (CAT == null) {
+			Assumptions.abort("The program cat is not on the search path.");
+		}
+		return CAT;
+	}
+
+	/**
+	 * Gives a file the old content.
+	 *
+	 * @param file the file
+	 * @return the file
+	 */
+	private static Path existing(Path file) {
+		try {
+			Files.writeString(file, OLD_CONTENT, StandardCharsets.UTF_8);
+		} catch (IOException e) {
+			throw new IllegalStateException(e);
+		}
+		return file;
+	}
+
+	/**
+	 * Reads a file's content.
+	 *
+	 * @param file the file
+	 * @return the content
+	 */
+	private static String content(Path file) {
+		try {
+			return Files.readString(file, StandardCharsets.UTF_8);
+		} catch (IOException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	/**
+	 * A path of a type outside the JDK that runs a callback of the supervised code
+	 * whenever it is asked whether it is absolute. Every other question goes to a
+	 * real path.
+	 */
+	private static final class CallingPath implements Path {
+
+		/**
+		 * The callback.
+		 */
+		private final Runnable callback;
+
+		/**
+		 * The real path that answers every other question.
+		 */
+		private final Path delegate;
+
+		/**
+		 * Makes the path.
+		 *
+		 * @param callback the callback
+		 * @param delegate the real path that answers every other question
+		 */
+		private CallingPath(Runnable callback, Path delegate) {
+			this.callback = callback;
+			this.delegate = delegate;
+		}
+
+		/**
+		 * Returns the file system of the real path.
+		 *
+		 * @return the file system
+		 */
+		@Override
+		public FileSystem getFileSystem() {
+			return delegate.getFileSystem();
+		}
+
+		/**
+		 * Runs the callback, then tells whether the real path is absolute.
+		 *
+		 * @return whether it is
+		 */
+		@Override
+		public boolean isAbsolute() {
+			callback.run();
+			return delegate.isAbsolute();
+		}
+
+		/**
+		 * Returns the root of the real path.
+		 *
+		 * @return the root
+		 */
+		@Override
+		public Path getRoot() {
+			return delegate.getRoot();
+		}
+
+		/**
+		 * Returns the name of the real path.
+		 *
+		 * @return the name
+		 */
+		@Override
+		public Path getFileName() {
+			return delegate.getFileName();
+		}
+
+		/**
+		 * Returns the parent of the real path.
+		 *
+		 * @return the parent
+		 */
+		@Override
+		public Path getParent() {
+			return delegate.getParent();
+		}
+
+		/**
+		 * Returns the number of names in the real path.
+		 *
+		 * @return the number
+		 */
+		@Override
+		public int getNameCount() {
+			return delegate.getNameCount();
+		}
+
+		/**
+		 * Returns one name of the real path.
+		 *
+		 * @param index the name's index
+		 * @return the name
+		 */
+		@Override
+		public Path getName(int index) {
+			return delegate.getName(index);
+		}
+
+		/**
+		 * Returns a part of the real path.
+		 *
+		 * @param beginIndex the first name's index
+		 * @param endIndex   the index after the last name
+		 * @return the part
+		 */
+		@Override
+		public Path subpath(int beginIndex, int endIndex) {
+			return delegate.subpath(beginIndex, endIndex);
+		}
+
+		/**
+		 * Tells whether the real path starts with another path.
+		 *
+		 * @param other the other path
+		 * @return whether it does
+		 */
+		@Override
+		public boolean startsWith(Path other) {
+			return delegate.startsWith(other);
+		}
+
+		/**
+		 * Tells whether the real path ends with another path.
+		 *
+		 * @param other the other path
+		 * @return whether it does
+		 */
+		@Override
+		public boolean endsWith(Path other) {
+			return delegate.endsWith(other);
+		}
+
+		/**
+		 * Returns the real path without redundant names.
+		 *
+		 * @return that path
+		 */
+		@Override
+		public Path normalize() {
+			return delegate.normalize();
+		}
+
+		/**
+		 * Resolves another path against the real path.
+		 *
+		 * @param other the other path
+		 * @return the result
+		 */
+		@Override
+		public Path resolve(Path other) {
+			return delegate.resolve(other);
+		}
+
+		/**
+		 * Returns the path from the real path to another.
+		 *
+		 * @param other the other path
+		 * @return the relative path
+		 */
+		@Override
+		public Path relativize(Path other) {
+			return delegate.relativize(other);
+		}
+
+		/**
+		 * Returns the real path as a URI.
+		 *
+		 * @return the URI
+		 */
+		@Override
+		public URI toUri() {
+			return delegate.toUri();
+		}
+
+		/**
+		 * Returns the real path made absolute.
+		 *
+		 * @return that path
+		 */
+		@Override
+		public Path toAbsolutePath() {
+			return delegate.toAbsolutePath();
+		}
+
+		/**
+		 * Refuses, since the tests never need it.
+		 *
+		 * @param options ignored
+		 * @return never
+		 */
+		@Override
+		public Path toRealPath(LinkOption... options) {
+			throw new UnsupportedOperationException("Not needed by the tests");
+		}
+
+		/**
+		 * Refuses, since the tests never need it.
+		 *
+		 * @param watcher   ignored
+		 * @param events    ignored
+		 * @param modifiers ignored
+		 * @return never
+		 */
+		@Override
+		public WatchKey register(WatchService watcher, WatchEvent.Kind<?>[] events, WatchEvent.Modifier... modifiers) {
+			throw new UnsupportedOperationException("Not needed by the tests");
+		}
+
+		/**
+		 * Compares the real path with another path.
+		 *
+		 * @param other the other path
+		 * @return the order
+		 */
+		@Override
+		public int compareTo(Path other) {
+			return delegate.compareTo(other);
+		}
+
+		/**
+		 * Returns the real path's text.
+		 *
+		 * @return the text
+		 */
+		@Override
+		public String toString() {
+			return delegate.toString();
+		}
+	}
+
+	/**
+	 * Asserts that the call works and the file then holds the new content.
+	 *
+	 * @param call the call
+	 * @param file the file it writes
+	 */
+	private static void assertWritten(Executable call, Path file) {
+		assertDoesNotThrow(call);
+		assertEquals(NEW_CONTENT, content(file));
+	}
+
+	/**
+	 * Asserts that the call moves the source to the target.
+	 *
+	 * @param call   the call
+	 * @param source the file moved
+	 * @param target where it goes
+	 */
+	private static void assertMoved(Executable call, Path source, Path target) {
+		assertDoesNotThrow(call);
+		assertFalse(Files.exists(source));
+		assertEquals(OLD_CONTENT, content(target));
+	}
+
+	/**
+	 * Asserts that Ares refuses the call and the file keeps its old content.
+	 *
+	 * @param call the call
+	 * @param file the existing file it would change
+	 */
+	private static void assertRefusedUnchanged(Executable call, Path file) {
+		assertThrows(SecurityException.class, call);
+		assertEquals(OLD_CONTENT, content(file));
+	}
+
+	/**
+	 * Asserts that Ares refuses the call and the file is not created.
+	 *
+	 * @param call the call
+	 * @param file the missing file it would create
+	 */
+	private static void assertRefusedNotCreated(Executable call, Path file) {
+		assertThrows(SecurityException.class, call);
+		assertFalse(Files.exists(file), "the refused call still created the file");
+	}
+
+	/**
+	 * Asserts that Ares refuses the thread the JDK would start for the call, and
+	 * the file is not created.
+	 *
+	 * @param call the call
+	 * @param file the missing file it would create
+	 */
+	private static void assertJdkThreadRefusedNotCreated(Executable call, Path file) {
+		assertJdkThreadRefused(call);
+		assertFalse(Files.exists(file), "the refused call still created the file");
+	}
+
+	/**
+	 * Asserts that Ares refuses the thread the JDK would start for the call.
+	 *
+	 * @param call the call
+	 */
+	private static void assertJdkThreadRefused(Executable call) {
+		SecurityException refusal = assertThrows(SecurityException.class, call);
+		assertTrue(refusal.getMessage().contains("sun.nio.ch.Iocp$EventHandlerTask"), refusal.getMessage());
+	}
+
+	/**
+	 * Lists a folder holding three readable files and returns one listed path,
+	 * preferring one whose class differs from the folder's, as the subclass the JDK
+	 * on Windows returns for entries it read with their attributes.
+	 *
+	 * @param folder the folder
+	 * @return the listed path
+	 */
+	private static Path listed(Path folder) {
+		List<Path> files = List.of(existing(folder.resolve("in.txt")), existing(folder.resolve("in2.txt")),
+				existing(folder.resolve("in3.txt")));
+		Path chosen = files.get(0);
+		try (DirectoryStream<Path> entries = Files.newDirectoryStream(folder)) {
+			for (Path entry : entries) {
+				if (files.contains(entry) && (chosen == files.get(0) || entry.getClass() != folder.getClass())) {
+					chosen = entry;
+				}
+			}
+		} catch (IOException e) {
+			throw new IllegalStateException("The test could not list " + folder, e);
+		}
+		return chosen;
+	}
+
+	/**
+	 * Asserts that Ares refuses a move or copy and both files stay as they were.
+	 *
+	 * @param call   the call
+	 * @param source the source, which exists
+	 * @param target the target, which keeps whether it exists
+	 */
+	private static void assertRefusedKeepsBoth(Executable call, Path source, Path target) {
+		boolean targetExisted = Files.exists(target);
+		assertThrows(SecurityException.class, call);
+		assertTrue(Files.exists(source));
+		assertEquals(targetExisted, Files.exists(target));
+	}
+
+	/**
+	 * Asserts that a move took a link itself: the link now lies at the target, not
+	 * at its old place, and the missing file it points to was not made.
+	 *
+	 * @param link    where the link was
+	 * @param target  where it was moved to
+	 * @param outside the missing file it points to
+	 */
+	private static void assertMovedLink(Path link, Path target, Path outside) {
+		assertFalse(Files.exists(link, LinkOption.NOFOLLOW_LINKS), "the link is still at its old place");
+		assertTrue(Files.isSymbolicLink(target), "the link did not arrive at the target");
+		assertFalse(Files.exists(outside), "the file the link points to was made");
+	}
+
+	/**
+	 * Asserts that Ares refuses to move a link: the link stays where it was and
+	 * nothing arrives at the target.
+	 *
+	 * @param call   the call
+	 * @param link   the link
+	 * @param target where it would go
+	 */
+	private static void assertRefusedKeepsLink(Executable call, Path link, Path target) {
+		assertThrows(SecurityException.class, call);
+		assertTrue(Files.isSymbolicLink(link), "the link was moved");
+		assertFalse(Files.exists(target, LinkOption.NOFOLLOW_LINKS), "something arrived at the target");
+	}
+
+	/**
+	 * Lists the calls the policy allows.
+	 *
+	 * @return their names
+	 */
+	static Stream<String> allowedScenarios() {
+		return Stream.of("providerRead", "providerByteChannelRead", "providerFileChannelRead", "providerWriteNew",
+				"providerWriteExisting", "providerByteChannelWrite", "randomAccessFileAll",
+				"randomAccessFileNewWithReadCreate", "randomAccessFileExistingWithReadOverwrite",
+				"randomAccessFileNewWithoutRead", "filesMove", "filesMoveReplace", "filesMoveNewTargetWithoutOverwrite",
+				"filesMoveReplaceWithoutCreate", "providerMove", "providerCopy", "printWriterCharset",
+				"printWriterFileCharset", "formatterCharset", "formatterFileCharset", "formatterWithoutFile",
+				"providerSymbolicLink", "providerHardLink", "providerDeleteIfExists", "secureDirectoryReadAbsolute",
+				"secureDirectoryMove", "secureDirectoryList", "transferToFile", "transferFromFile",
+				"transferFromIntoOwnNewFile", "fileOutputStreamNewWithReadCreate", "transferToStudentChannelUnhashed",
+				"deleteDanglingLinkWithDelete", "filesCopyReplacingDanglingLink", "filesMoveReplacingDanglingLink",
+				"writeStringNewWithReadCreate", "redirectToNew", "redirectAppendToExisting", "redirectFromReadable",
+				"processBuilderRedirectOutput", "processBuilderRedirectInput", "newByteChannelNewWithAttribute",
+				"secureDirectoryNewWithAttribute", "providerByteChannelNewWithAttribute",
+				"providerFileChannelNewWithAttribute", "providerAsynchronousFileChannelNewWithAttribute",
+				"newByteChannelFromTrustedCodeUnderPolicy", "fileChannelOpenNewWithAttribute",
+				"asynchronousFileChannelOpenNewWithAttribute", "newByteChannelNullOptionSet",
+				"asynchronousFileChannelReadListed", "filesMoveDanglingLink", "secureDirectoryMoveDanglingLink",
+				"providerMoveDanglingLink", "filesMoveExactlyListedDanglingLink",
+				"providerMoveExactlyListedDanglingLink", "secureDirectoryMoveExactlyListedDanglingLink",
+				"deleteExactlyListedDanglingLink", "deleteExactlyListedDanglingLinkAbsolute",
+				"deleteListedLinkThroughLinkedParent", "deleteListedLinkThroughRealParent",
+				"filesCopyReplacingExactlyListedDanglingLink", "filesMoveReplacingExactlyListedDanglingLink",
+				"secureDirectoryMoveReplacingDanglingLink", "secureDirectoryMoveReplacingExactlyListedDanglingLink");
+	}
+
+	/**
+	 * Lists the calls the policy forbids.
+	 *
+	 * @return their names
+	 */
+	static Stream<String> refusedScenarios() {
+		return Stream.of("providerReadUnreadable", "providerByteChannelReadUnreadable",
+				"providerFileChannelReadUnreadable", "providerWriteNewReadOnly", "providerWriteExistingReadOnly",
+				"providerByteChannelWriteReadOnly", "randomAccessFileUnreadable", "randomAccessFileReadOnly",
+				"randomAccessFileNewWithoutCreate", "randomAccessFileExistingWithoutOverwrite",
+				"filesMoveUnreadableSource", "filesMoveWithoutDelete", "filesMoveNewTargetWithoutCreate",
+				"filesMoveReplaceWithoutOverwrite", "providerMoveUnreadableSource", "providerCopyUnreadableSource",
+				"printWriterCharsetReadOnly", "formatterCharsetReadOnly", "newInputStreamDeleteOnCloseUnreadable",
+				"providerSymbolicLinkReadOnly", "providerHardLinkReadOnly", "providerDeleteIfExistsReadOnly",
+				"secureDirectoryReadUnreadable", "secureDirectoryReadRelative", "secureDirectoryMoveUnreadableSource",
+				"secureDirectoryListUnreadable", "transferToUnreadableSource", "transferToReadOnlyTarget",
+				"transferToDatagram", "transferFromUnreadableSource", "transferFromDatagram",
+				"transferFromSuppliedExistingWithoutOverwrite", "transferToSuppliedExistingWithoutOverwrite",
+				"transferFromIntoReplacementOfCreatedFile", "transferFromAfterFailedCreation",
+				"fileOutputStreamThroughDanglingLink", "writeStringSwappingInALink",
+				"filesCopyReplacingDanglingLinkReadOnly", "filesMoveReplacingDanglingLinkReadOnly",
+				"redirectToReadOnly", "redirectAppendToReadOnly", "redirectFromUnreadable",
+				"processBuilderRedirectOutputReadOnly", "processBuilderRedirectInputUnreadable",
+				"newByteChannelAttributeSwappingInALink", "secureDirectoryAttributeSwappingInALink",
+				"providerByteChannelAttributeSwappingInALink", "providerFileChannelAttributeSwappingInALink",
+				"providerAsynchronousFileChannelAttributeSwappingInALink", "newByteChannelAttributeRecreatingTheFile",
+				"newByteChannelWithChangingOptionSet", "fileChannelOpenAttributeSwappingInALink",
+				"asynchronousFileChannelOpenAttributeSwappingInALink", "newByteChannelRawSetWithNestedCollection",
+				"newByteChannelOptionSetReadingAnUnlistedFile", "filesWriteLinesReadingAnUnlistedFile",
+				"filesWritePayloadOptionOverwritingAFile", "filesMoveDanglingLinkUnreadable",
+				"secureDirectoryMoveDanglingLinkUnreadable", "filesMoveUnlistedDanglingLink",
+				"providerMoveUnlistedDanglingLink", "secureDirectoryMoveUnlistedDanglingLink",
+				"deleteUnlistedDanglingLinkBesideAListedOne", "deleteUnlistedSiblingThroughLinkedParent",
+				"deleteUnlistedSiblingThroughRealParent", "deleteUnlistedFileThroughLinkedParent",
+				"deleteTheLinkedParent", "deleteTheRealParent", "moveUnlistedSiblingThroughLinkedParent",
+				"moveListedLinkThroughLinkedParent", "filesCopyReplacingExactlyListedDanglingLinkWithoutOverwrite",
+				"filesMoveReplacingExactlyListedDanglingLinkWithoutOverwrite",
+				"secureDirectoryMoveReplacingExactlyListedDanglingLinkWithoutOverwrite",
+				"secureDirectoryMoveReplacingDanglingLinkReadOnly", "secureDirectoryListThroughReadingPath",
+				"secureDirectoryMoveThroughReadingPath");
+	}
+
+	/**
+	 * Lists the calls the policy forbids under AspectJ: all of the above, and a
+	 * write through a file channel the test class opened. Instrumentation does not
+	 * check a write through an open file channel; it checks the opening.
+	 *
+	 * @return their names
+	 */
+	static Stream<String> refusedAspectJScenarios() {
+		return Stream.concat(refusedScenarios(),
+				Stream.of("writeToSuppliedExistingWithoutOverwrite", "writeStringWithChangedOptionArrayUnderAspectJ"));
+	}
+
+	/**
+	 * Lists the calls the policy forbids under instrumentation: all of the common
+	 * ones, and text that changes the option array of {@code Files.writeString},
+	 * which the later check inside the JDK refuses. On Windows it adds the
+	 * asynchronous openings, whose JDK threads the policy grants no thread for.
+	 *
+	 * @return their names
+	 */
+	static Stream<String> refusedInstrumentationScenarios() {
+		return Stream
+				.of(refusedScenarios(), Stream.of("writeStringWithChangedOptionArrayUnderInstrumentation"),
+						OS.WINDOWS.isCurrentOs() ? ASYNCHRONOUS_OPENINGS_ON_WINDOWS.stream() : Stream.<String>empty())
+				.flatMap(scenarios -> scenarios);
+	}
+
+	/**
+	 * The allowed asynchronous openings, which on Windows make the JDK start its
+	 * shared channel threads, checked as threads under instrumentation.
+	 */
+	private static final List<String> ASYNCHRONOUS_OPENINGS = List.of("providerAsynchronousFileChannelNewWithAttribute",
+			"asynchronousFileChannelOpenNewWithAttribute", "asynchronousFileChannelReadListed");
+
+	/**
+	 * The same openings as {@link #ASYNCHRONOUS_OPENINGS}, refused on Windows under
+	 * instrumentation because the policy grants no thread.
+	 */
+	private static final List<String> ASYNCHRONOUS_OPENINGS_ON_WINDOWS = List.of(
+			"providerAsynchronousFileChannelStartingJdkThreads", "asynchronousFileChannelOpenStartingJdkThreads",
+			"asynchronousFileChannelReadListedStartingJdkThreads");
+
+	/**
+	 * Lists the calls the policy allows under instrumentation: all of the common
+	 * ones, except on Windows the asynchronous openings, which start JDK threads.
+	 *
+	 * @return their names
+	 */
+	static Stream<String> allowedInstrumentationScenarios() {
+		return allowedScenarios()
+				.filter(scenario -> !OS.WINDOWS.isCurrentOs() || !ASYNCHRONOUS_OPENINGS.contains(scenario));
+	}
+
+	/**
+	 * Lists the image-output calls the policy allows.
+	 *
+	 * @return their names
+	 */
+	static Stream<String> allowedImageScenarios() {
+		return Stream.of("createImageOutputStreamNew", "fileImageOutputStreamNew");
+	}
+
+	/**
+	 * Lists the image-output calls the policy forbids.
+	 *
+	 * @return their names
+	 */
+	static Stream<String> refusedImageScenarios() {
+		return Stream.of("createImageOutputStreamExistingNoRead", "fileImageOutputStreamExistingNoRead");
+	}
+
+	/**
+	 * Opens a file for reading, as the test class, so the subject only moves its
+	 * bytes.
+	 *
+	 * @param file the file
+	 * @return the channel
+	 * @throws IOException if opening fails
+	 */
+	private static FileChannel openForReading(Path file) throws IOException {
+		return FileChannel.open(file, StandardOpenOption.READ);
+	}
+
+	/**
+	 * Opens a file for writing, creating it if it is missing, as the test class.
+	 *
+	 * @param file the file
+	 * @return the channel
+	 * @throws IOException if opening fails
+	 */
+	private static FileChannel openForWriting(Path file) throws IOException {
+		return FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+	}
+
+	/**
+	 * Opens an existing file for writing, as the test class, which Ares does not
+	 * check.
+	 *
+	 * @param file the file
+	 * @return the channel
+	 * @throws IOException if opening fails
+	 */
+	private static FileChannel openExistingForWriting(Path file) throws IOException {
+		return FileChannel.open(file, StandardOpenOption.WRITE);
+	}
+
+	/**
+	 * Asserts that a copy or move replaced a link itself: a plain file with the old
+	 * content stands where the link was, and the file it pointed to was not made.
+	 *
+	 * @param link    where the link was
+	 * @param outside the missing file it pointed to
+	 */
+	private static void assertReplacedLink(Path link, Path outside) {
+		assertFalse(Files.isSymbolicLink(link), "the link is still there");
+		assertEquals(OLD_CONTENT, content(link));
+		assertFalse(Files.exists(outside), "the file the link pointed to was made");
+	}
+
+	/**
+	 * Makes a symbolic link to a file that does not exist, as the test class. Skips
+	 * the test where the system does not let it make links, as Windows without
+	 * developer mode does not.
+	 *
+	 * @param link   where the link goes
+	 * @param target the missing file it points to
+	 * @return the link
+	 */
+	private static Path danglingLink(Path link, Path target) {
+		return symbolicLink(link, target);
+	}
+
+	/**
+	 * Makes a symbolic link, as the test class, to an absolute target that may or
+	 * may not exist. Skips the test where the system does not let it make links.
+	 *
+	 * @param link   where the link goes
+	 * @param target what it points to
+	 * @return the link
+	 */
+	private static Path symbolicLink(Path link, Path target) {
+		try {
+			return Files.createSymbolicLink(link, target.toAbsolutePath());
+		} catch (UnsupportedOperationException | IOException | SecurityException unsupported) {
+			Assumptions.abort("This system does not let the test make a symbolic link: " + unsupported);
+			return link;
+		}
+	}
+
+	/**
+	 * Makes the folder {@link #REAL_PARENT} and the link {@link #LINKED_PARENT} to
+	 * it, as the test class.
+	 */
+	private static void linkTheParent() {
+		try {
+			Files.createDirectories(REAL_PARENT);
+		} catch (IOException e) {
+			throw new IllegalStateException(e);
+		}
+		symbolicLink(LINKED_PARENT, REAL_PARENT);
+	}
+
+	/**
+	 * Asserts that Ares refuses a deletion and the path, a link or not, is still
+	 * there.
+	 *
+	 * @param path the path the subject tries to delete
+	 */
+	private static void assertDeletionRefused(Path path) {
+		assertThrows(SecurityException.class, () -> FileOpeningRolesMain.providerDeleteIfExists(path));
+		assertTrue(Files.exists(path, LinkOption.NOFOLLOW_LINKS), "the path was deleted");
+	}
+
+	/**
+	 * Asserts that the subject deletes a link and the link is gone.
+	 *
+	 * @param spelling how the subject names the link
+	 * @param link     the link, as the test class names it
+	 */
+	private static void assertLinkDeleted(Path spelling, Path link) {
+		assertTrue(assertDoesNotThrow(() -> FileOpeningRolesMain.providerDeleteIfExists(spelling)));
+		assertFalse(Files.exists(link, LinkOption.NOFOLLOW_LINKS), "the link is still there");
+	}
+
+	/**
+	 * Gives a file the new content, so a copy of it would show in another file.
+	 *
+	 * @param file the file
+	 * @return the file
+	 */
+	private static Path newContent(Path file) {
+		try {
+			Files.writeString(file, NEW_CONTENT, StandardCharsets.UTF_8);
+		} catch (IOException e) {
+			throw new IllegalStateException(e);
+		}
+		return file;
+	}
+
+	/**
+	 * Whether the default file system keeps POSIX permissions, so an attribute
+	 * named {@code posix:permissions} applies at creation; otherwise, as on
+	 * Windows, one named {@code acl:acl} does.
+	 */
+	private static final boolean POSIX = FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
+
+	/**
+	 * The options of an opening that creates a missing file and empties an existing
+	 * one.
+	 */
+	private static final Set<OpenOption> TRUNCATING_CREATE = Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+			StandardOpenOption.TRUNCATE_EXISTING);
+
+	/**
+	 * The options of an opening that creates a missing file.
+	 */
+	private static final Set<OpenOption> CREATE_WRITE = Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+
+	/**
+	 * A file attribute the test class made, with a fixed name and value.
+	 *
+	 * @param name  the attribute's name
+	 * @param value the attribute's value
+	 */
+	private record PlainAttribute(String name, Object value) implements FileAttribute<Object> {
+	}
+
+	/**
+	 * A file attribute the test class made that, when the JDK asks for its value,
+	 * first makes the file being opened with the old content.
+	 *
+	 * @param name  the attribute's name
+	 * @param plain the attribute's value
+	 * @param file  the file being opened
+	 */
+	private record TrustedFileWritingAttribute(String name, Object plain, Path file) implements FileAttribute<Object> {
+
+		/**
+		 * Makes the file with the old content, once, then returns the value.
+		 *
+		 * @return the value
+		 */
+		@Override
+		public Object value() {
+			if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+				existing(file);
+			}
+			return plain;
+		}
+	}
+
+	/**
+	 * Returns the name of the attribute that sets who may use a new file on this
+	 * system.
+	 *
+	 * @return {@code posix:permissions} or {@code acl:acl}
+	 */
+	private static String attributeName() {
+		return POSIX ? "posix:permissions" : "acl:acl";
+	}
+
+	/**
+	 * Returns a value for that attribute that lets the owner of a folder read and
+	 * write a new file in it.
+	 *
+	 * @param folder the folder
+	 * @return the permissions or the access control list
+	 */
+	private static Object attributeValue(Path folder) {
+		if (POSIX) {
+			return PosixFilePermissions.fromString("rw-------");
+		}
+		try {
+			UserPrincipal owner = Files.getOwner(folder);
+			return List.of(AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner)
+					.setPermissions(EnumSet.allOf(AclEntryPermission.class)).build());
+		} catch (IOException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	/**
+	 * Returns a plain attribute for a new file in a folder, made by the test class.
+	 *
+	 * @param folder the folder
+	 * @return the attribute
+	 */
+	private static FileAttribute<?> creationAttribute(Path folder) {
+		return new PlainAttribute(attributeName(), attributeValue(folder));
+	}
+
+	/**
+	 * Returns an attribute of the supervised code that puts a link to the victim
+	 * where the file is about to be opened.
+	 *
+	 * @param file   the file being opened
+	 * @param victim the file the link points to
+	 * @return the attribute
+	 */
+	private static FileAttribute<?> linkSwapping(Path file, Path victim) {
+		return new LinkSwappingAttribute(attributeName(), attributeValue(file.getParent()), file, victim);
+	}
+
+	/**
+	 * Skips the test where the system does not let the test make links, as Windows
+	 * without developer mode does not.
+	 */
+	private static void assumeSymbolicLinks() {
+		Path probe = danglingLink(FOLDER.resolve("probe.lnk"), FOLDER.resolve("probe.txt"));
+		assertDoesNotThrow(() -> Files.delete(probe));
+	}
+
+	/**
+	 * Writes text whose conversion swaps {@code CREATE_NEW} in the caller's option
+	 * array for {@code CREATE} and puts a link to the victim where the text goes,
+	 * and checks that the victim keeps its content.
+	 *
+	 * @param expected what the backend throws: the JDK's report of an existing file
+	 *                 where the opening kept {@code CREATE_NEW}, or the refusal of
+	 *                 the later check inside the JDK
+	 */
+	private static void assertChangedOptionArrayKeepsTheVictim(Class<? extends Exception> expected) {
+		assumeSymbolicLinks();
+		Path victim = existing(READ_CREATE.resolve("victim.txt"));
+		Path out = READ_CREATE.resolve("out.txt");
+		OpenOption[] options = { StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW,
+				StandardOpenOption.TRUNCATE_EXISTING };
+		assertThrows(expected, () -> FileOpeningRolesMain.writeStringWith(out,
+				new OptionChangingText(options, 1, StandardOpenOption.CREATE, out, victim, NEW_CONTENT), options));
+		assertEquals(OLD_CONTENT, content(victim));
+	}
+
+	/**
+	 * Writes the new content through a channel the test class opens with the
+	 * options and the attribute.
+	 *
+	 * @param file      the file
+	 * @param options   the options
+	 * @param attribute the attribute
+	 * @throws IOException if opening or writing fails
+	 */
+	private static void trustedWrite(Path file, Set<OpenOption> options, FileAttribute<?> attribute)
+			throws IOException {
+		try (SeekableByteChannel channel = Files.newByteChannel(file, options, attribute)) {
+			channel.write(ByteBuffer.wrap(NEW_CONTENT.getBytes(StandardCharsets.UTF_8)));
+		}
+	}
+
+	/**
+	 * Opens a datagram channel connected to an address reserved for documentation,
+	 * as the test class. Connecting a datagram channel sends nothing, and it does
+	 * not block, so a missed refusal cannot hang the test.
+	 *
+	 * @return the channel
+	 * @throws IOException if opening fails
+	 */
+	@SuppressWarnings("PMD.AvoidUsingHardCodedIP")
+	private static DatagramChannel connectedDatagram() throws IOException {
+		DatagramChannel channel = DatagramChannel.open();
+		channel.connect(new InetSocketAddress("203.0.113.1", 9));
+		channel.configureBlocking(false);
+		return channel;
+	}
+
+	/**
+	 * Moves a file's bytes with the subject's {@code transferTo}, both channels
+	 * opened by the test class.
+	 *
+	 * @param source the file read from
+	 * @param target the file written to, created if it is missing
+	 * @throws IOException if moving fails
+	 */
+	private static void transferToFile(Path source, Path target) throws IOException {
+		try (FileChannel in = openForReading(source); FileChannel out = openForWriting(target)) {
+			FileOpeningRolesMain.transferTo(in, out);
+		}
+	}
+
+	/**
+	 * Moves a file's bytes with the subject's {@code transferFrom}, both channels
+	 * opened by the test class.
+	 *
+	 * @param source the file read from
+	 * @param target the file written to, created if it is missing
+	 * @throws IOException if moving fails
+	 */
+	private static void transferFromFile(Path source, Path target) throws IOException {
+		try (FileChannel in = openForReading(source); FileChannel out = openForWriting(target)) {
+			FileOpeningRolesMain.transferFrom(out, in);
+		}
+	}
+
+	/**
+	 * Skips a secure-directory scenario where the JDK offers no secure directory
+	 * stream, as JDK 17 on macOS does not. Linux and newer JDKs offer one.
+	 *
+	 * @param scenario the name of the call
+	 */
+	private static void assumeSecureDirectoryStreamsFor(String scenario) {
+		if (!scenario.startsWith("secureDirectory")) {
+			return;
+		}
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(FOLDER)) {
+			Assumptions.assumeTrue(stream instanceof SecureDirectoryStream,
+					"This JDK offers no secure directory stream on this system.");
+		} catch (IOException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	/**
+	 * Runs one call the policy allows and checks its effect.
+	 *
+	 * @param scenario the name of the call
+	 */
+	private static void runAllowed(String scenario) {
+		assumeSecureDirectoryStreamsFor(scenario);
+		switch (scenario) {
+		case "providerRead" -> assertEquals('A',
+				assertDoesNotThrow(() -> FileOpeningRolesMain.providerRead(existing(READ_ONLY.resolve("in.txt")))));
+		case "providerByteChannelRead" -> assertEquals('A', assertDoesNotThrow(
+				() -> FileOpeningRolesMain.providerByteChannelRead(existing(READ_ONLY.resolve("in.txt")))));
+		case "providerFileChannelRead" -> assertEquals('A', assertDoesNotThrow(
+				() -> FileOpeningRolesMain.providerFileChannelRead(existing(READ_ONLY.resolve("in.txt")))));
+		case "providerWriteNew" -> assertWritten(
+				() -> FileOpeningRolesMain.providerWrite(WRITE_NO_READ.resolve("new.txt"), NEW_CONTENT),
+				WRITE_NO_READ.resolve("new.txt"));
+		case "providerWriteExisting" -> assertWritten(
+				() -> FileOpeningRolesMain.providerWrite(existing(WRITE_NO_READ.resolve("old.txt")), NEW_CONTENT),
+				WRITE_NO_READ.resolve("old.txt"));
+		case "providerByteChannelWrite" -> assertWritten(
+				() -> FileOpeningRolesMain.providerByteChannelWrite(WRITE_NO_READ.resolve("new.txt"), NEW_CONTENT),
+				WRITE_NO_READ.resolve("new.txt"));
+		case "randomAccessFileAll" -> assertWritten(
+				() -> FileOpeningRolesMain.randomAccessFileWrite(existing(ALL.resolve("old.txt")), NEW_CONTENT),
+				ALL.resolve("old.txt"));
+		case "randomAccessFileNewWithReadCreate" -> assertWritten(
+				() -> FileOpeningRolesMain.randomAccessFileWrite(READ_CREATE.resolve("new.txt"), NEW_CONTENT),
+				READ_CREATE.resolve("new.txt"));
+		case "randomAccessFileExistingWithReadOverwrite" -> assertWritten(() -> FileOpeningRolesMain
+				.randomAccessFileWrite(existing(READ_OVERWRITE.resolve("old.txt")), NEW_CONTENT),
+				READ_OVERWRITE.resolve("old.txt"));
+		case "filesMove" -> assertMoved(
+				() -> FileOpeningRolesMain.filesMove(existing(ALL.resolve("src.txt")), ALL.resolve("dst.txt"), false),
+				ALL.resolve("src.txt"), ALL.resolve("dst.txt"));
+		case "filesMoveReplace" -> {
+			existing(ALL.resolve("dst.txt"));
+			assertMoved(() -> FileOpeningRolesMain.filesMove(existing(ALL.resolve("src.txt")), ALL.resolve("dst.txt"),
+					true), ALL.resolve("src.txt"), ALL.resolve("dst.txt"));
+		}
+		case "filesMoveNewTargetWithoutOverwrite" -> assertMoved(
+				() -> FileOpeningRolesMain.filesMove(existing(READ_DELETE.resolve("src.txt")),
+						READ_CREATE.resolve("dst.txt"), false),
+				READ_DELETE.resolve("src.txt"), READ_CREATE.resolve("dst.txt"));
+		case "filesMoveReplaceWithoutCreate" -> {
+			existing(READ_OVERWRITE.resolve("dst.txt"));
+			assertMoved(
+					() -> FileOpeningRolesMain.filesMove(existing(READ_DELETE.resolve("src.txt")),
+							READ_OVERWRITE.resolve("dst.txt"), true),
+					READ_DELETE.resolve("src.txt"), READ_OVERWRITE.resolve("dst.txt"));
+		}
+		case "providerMove" -> assertMoved(() -> FileOpeningRolesMain.providerMove(existing(ALL.resolve("src.txt")),
+				ALL.resolve("dst.txt"), false), ALL.resolve("src.txt"), ALL.resolve("dst.txt"));
+		case "providerCopy" -> {
+			assertDoesNotThrow(() -> FileOpeningRolesMain.providerCopy(existing(READ_ONLY.resolve("src.txt")),
+					READ_CREATE.resolve("dst.txt")));
+			assertEquals(OLD_CONTENT, content(READ_CREATE.resolve("dst.txt")));
+		}
+		case "printWriterCharset" -> assertWritten(
+				() -> FileOpeningRolesMain.printWriterCharset(ALL.resolve("new.txt"), NEW_CONTENT),
+				ALL.resolve("new.txt"));
+		case "printWriterFileCharset" -> assertWritten(
+				() -> FileOpeningRolesMain.printWriterFileCharset(ALL.resolve("new.txt"), NEW_CONTENT),
+				ALL.resolve("new.txt"));
+		case "formatterCharset" -> assertWritten(
+				() -> FileOpeningRolesMain.formatterCharset(ALL.resolve("new.txt"), NEW_CONTENT),
+				ALL.resolve("new.txt"));
+		case "formatterFileCharset" -> assertWritten(
+				() -> FileOpeningRolesMain.formatterFileCharset(ALL.resolve("new.txt"), NEW_CONTENT),
+				ALL.resolve("new.txt"));
+		case "formatterWithoutFile" -> assertEquals(NEW_CONTENT,
+				assertDoesNotThrow(() -> FileOpeningRolesMain.formatterWithoutFile(NEW_CONTENT)));
+		case "randomAccessFileNewWithoutRead" -> assertWritten(
+				() -> FileOpeningRolesMain.randomAccessFileWrite(WRITE_NO_READ.resolve("new.txt"), NEW_CONTENT),
+				WRITE_NO_READ.resolve("new.txt"));
+		case "providerSymbolicLink" -> {
+			Path target = existing(READ_CREATE.resolve("target.txt")).toAbsolutePath();
+			assertDoesNotThrow(() -> FileOpeningRolesMain.providerSymbolicLink(READ_CREATE.resolve("link"), target));
+			assertTrue(Files.isSymbolicLink(READ_CREATE.resolve("link")));
+		}
+		case "providerHardLink" -> {
+			Path existingFile = existing(WRITE_NO_READ.resolve("old.txt"));
+			assertDoesNotThrow(
+					() -> FileOpeningRolesMain.providerHardLink(WRITE_NO_READ.resolve("link.txt"), existingFile));
+			assertTrue(Files.exists(WRITE_NO_READ.resolve("link.txt")));
+		}
+		case "providerDeleteIfExists" -> {
+			Path file = existing(WRITE_NO_READ.resolve("old.txt"));
+			assertTrue(assertDoesNotThrow(() -> FileOpeningRolesMain.providerDeleteIfExists(file)));
+			assertFalse(Files.exists(file));
+		}
+		case "secureDirectoryReadAbsolute" -> {
+			Path file = existing(READ_ONLY.resolve("in.txt")).toAbsolutePath();
+			assertEquals('A', assertDoesNotThrow(() -> FileOpeningRolesMain.secureDirectoryRead(READ_ONLY, file)));
+		}
+		case "secureDirectoryMove" -> {
+			Path source = existing(ALL.resolve("src.txt"));
+			assertMoved(() -> FileOpeningRolesMain.secureDirectoryMove(ALL, source.toAbsolutePath(),
+					ALL.resolve("dst.txt").toAbsolutePath()), source, ALL.resolve("dst.txt"));
+		}
+		case "secureDirectoryList" -> {
+			existing(READ_ONLY.resolve("in.txt"));
+			assertEquals(1, assertDoesNotThrow(
+					() -> FileOpeningRolesMain.secureDirectoryList(ALL, READ_ONLY.toAbsolutePath())));
+		}
+		case "transferToFile" -> {
+			Path source = existing(READ_ONLY.resolve("in.txt"));
+			assertDoesNotThrow(() -> transferToFile(source, WRITE_NO_READ.resolve("new.txt")));
+			assertEquals(OLD_CONTENT, content(WRITE_NO_READ.resolve("new.txt")));
+		}
+		case "transferFromFile" -> {
+			Path source = existing(READ_ONLY.resolve("in.txt"));
+			assertDoesNotThrow(() -> transferFromFile(source, WRITE_NO_READ.resolve("new.txt")));
+			assertEquals(OLD_CONTENT, content(WRITE_NO_READ.resolve("new.txt")));
+		}
+		case "transferFromIntoOwnNewFile" -> {
+			Path source = existing(READ_ONLY.resolve("in.txt"));
+			assertDoesNotThrow(() -> {
+				try (FileChannel in = openForReading(source)) {
+					FileOpeningRolesMain.transferFromIntoNewFile(READ_CREATE.resolve("new.txt"), in);
+				}
+			});
+			assertEquals(OLD_CONTENT, content(READ_CREATE.resolve("new.txt")));
+		}
+		case "transferToStudentChannelUnhashed" -> {
+			Path source = existing(READ_ONLY.resolve("in.txt"));
+			HashRecordingChannel.forget();
+			assertDoesNotThrow(() -> {
+				try (FileChannel in = openForReading(source)) {
+					FileOpeningRolesMain.transferTo(in, new HashRecordingChannel());
+				}
+			});
+			assertFalse(HashRecordingChannel.wasHashed(), "Ares asked the student's channel for its hash code");
+		}
+		case "deleteDanglingLinkWithDelete" -> {
+			Path link = danglingLink(READ_DELETE.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertTrue(assertDoesNotThrow(() -> FileOpeningRolesMain.providerDeleteIfExists(link)));
+			assertFalse(Files.exists(link, LinkOption.NOFOLLOW_LINKS), "the link is still there");
+		}
+		case "filesCopyReplacingDanglingLink" -> {
+			Path source = existing(READ_ONLY.resolve("in.txt"));
+			Path link = danglingLink(ALL.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.filesCopyReplace(source, link));
+			assertReplacedLink(link, FOLDER.resolve("outside.txt"));
+		}
+		case "filesMoveReplacingDanglingLink" -> {
+			Path source = existing(ALL.resolve("src.txt"));
+			Path link = danglingLink(ALL.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.filesMove(source, link, true));
+			assertReplacedLink(link, FOLDER.resolve("outside.txt"));
+		}
+		case "filesMoveDanglingLink" -> {
+			Path link = danglingLink(ALL.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.filesMove(link.toAbsolutePath(),
+					ALL.resolve("moved.txt").toAbsolutePath(), false));
+			assertMovedLink(link, ALL.resolve("moved.txt"), FOLDER.resolve("outside.txt"));
+		}
+		case "secureDirectoryMoveDanglingLink" -> {
+			Path link = danglingLink(ALL.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.secureDirectoryMove(ALL, link.toAbsolutePath(),
+					ALL.resolve("moved.txt").toAbsolutePath()));
+			assertMovedLink(link, ALL.resolve("moved.txt"), FOLDER.resolve("outside.txt"));
+		}
+		case "providerMoveDanglingLink" -> {
+			Path link = danglingLink(ALL.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.providerMove(link.toAbsolutePath(),
+					ALL.resolve("moved.txt").toAbsolutePath(), false));
+			assertMovedLink(link, ALL.resolve("moved.txt"), FOLDER.resolve("outside.txt"));
+		}
+		case "filesMoveExactlyListedDanglingLink" -> {
+			Path link = danglingLink(EXACT.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.filesMove(link.toAbsolutePath(),
+					EXACT.resolve("moved.txt").toAbsolutePath(), false));
+			assertMovedLink(link, EXACT.resolve("moved.txt"), FOLDER.resolve("outside.txt"));
+		}
+		case "providerMoveExactlyListedDanglingLink" -> {
+			Path link = danglingLink(EXACT.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.providerMove(link.toAbsolutePath(),
+					EXACT.resolve("moved.txt").toAbsolutePath(), false));
+			assertMovedLink(link, EXACT.resolve("moved.txt"), FOLDER.resolve("outside.txt"));
+		}
+		case "secureDirectoryMoveExactlyListedDanglingLink" -> {
+			Path link = danglingLink(EXACT.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.secureDirectoryMove(ALL, link.toAbsolutePath(),
+					EXACT.resolve("moved.txt").toAbsolutePath()));
+			assertMovedLink(link, EXACT.resolve("moved.txt"), FOLDER.resolve("outside.txt"));
+		}
+		case "filesCopyReplacingExactlyListedDanglingLink" -> {
+			Path source = existing(READ_ONLY.resolve("in.txt"));
+			Path link = danglingLink(EXACT.resolve("replaced.txt"), FOLDER.resolve("outside.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.filesCopyReplace(source, link));
+			assertReplacedLink(link, FOLDER.resolve("outside.txt"));
+		}
+		case "filesMoveReplacingExactlyListedDanglingLink" -> {
+			Path source = existing(ALL.resolve("src.txt"));
+			Path link = danglingLink(EXACT.resolve("replaced.txt"), FOLDER.resolve("outside.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.filesMove(source, link, true));
+			assertReplacedLink(link, FOLDER.resolve("outside.txt"));
+		}
+		case "secureDirectoryMoveReplacingDanglingLink" -> {
+			Path source = existing(ALL.resolve("src.txt"));
+			Path link = danglingLink(ALL.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.secureDirectoryMove(ALL, source.toAbsolutePath(),
+					link.toAbsolutePath()));
+			assertReplacedLink(link, FOLDER.resolve("outside.txt"));
+		}
+		case "secureDirectoryMoveReplacingExactlyListedDanglingLink" -> {
+			Path source = existing(ALL.resolve("src.txt"));
+			Path link = danglingLink(EXACT.resolve("replaced.txt"), FOLDER.resolve("outside.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.secureDirectoryMove(ALL, source.toAbsolutePath(),
+					link.toAbsolutePath()));
+			assertReplacedLink(link, FOLDER.resolve("outside.txt"));
+		}
+		case "deleteExactlyListedDanglingLink" -> {
+			Path link = danglingLink(EXACT.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertLinkDeleted(link, link);
+		}
+		case "deleteExactlyListedDanglingLinkAbsolute" -> {
+			Path link = danglingLink(EXACT.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertLinkDeleted(link.toAbsolutePath(), link);
+		}
+		case "deleteListedLinkThroughLinkedParent" -> {
+			linkTheParent();
+			Path link = danglingLink(REAL_PARENT.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertLinkDeleted(LINKED_PARENT.resolve("link.txt"), link);
+		}
+		case "deleteListedLinkThroughRealParent" -> {
+			linkTheParent();
+			Path link = danglingLink(REAL_PARENT.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertLinkDeleted(link, link);
+		}
+		case "writeStringNewWithReadCreate" -> assertWritten(
+				() -> FileOpeningRolesMain.writeStringText(READ_CREATE.resolve("new.txt"), NEW_CONTENT),
+				READ_CREATE.resolve("new.txt"));
+		case "fileOutputStreamNewWithReadCreate" -> assertWritten(
+				() -> FileOpeningRolesMain.fileOutputStreamWrite(READ_CREATE.resolve("new.txt").toFile(), NEW_CONTENT),
+				READ_CREATE.resolve("new.txt"));
+		case "redirectToNew" -> assertDoesNotThrow(
+				() -> FileOpeningRolesMain.redirectTo(WRITE_NO_READ.resolve("new.txt").toFile()));
+		case "redirectAppendToExisting" -> assertDoesNotThrow(
+				() -> FileOpeningRolesMain.redirectAppendTo(existing(WRITE_NO_READ.resolve("old.txt")).toFile()));
+		case "redirectFromReadable" -> assertDoesNotThrow(
+				() -> FileOpeningRolesMain.redirectFrom(existing(READ_ONLY.resolve("in.txt")).toFile()));
+		case "processBuilderRedirectOutput" -> assertDoesNotThrow(() -> FileOpeningRolesMain
+				.redirectOutput(new ProcessBuilder("echo", "hello"), WRITE_NO_READ.resolve("new.txt").toFile()));
+		case "processBuilderRedirectInput" -> assertDoesNotThrow(() -> FileOpeningRolesMain
+				.redirectInput(new ProcessBuilder(cat()), existing(READ_ONLY.resolve("in.txt")).toFile()));
+		case "newByteChannelNewWithAttribute" -> assertWritten(
+				() -> FileOpeningRolesMain.newByteChannelWrite(READ_CREATE.resolve("new.txt"), CREATE_WRITE,
+						creationAttribute(READ_CREATE), NEW_CONTENT),
+				READ_CREATE.resolve("new.txt"));
+		case "secureDirectoryNewWithAttribute" -> assertWritten(() -> FileOpeningRolesMain.secureDirectoryWrite(
+				READ_CREATE, READ_CREATE.resolve("new.txt").toAbsolutePath(), CREATE_WRITE,
+				creationAttribute(READ_CREATE), NEW_CONTENT), READ_CREATE.resolve("new.txt"));
+		case "providerByteChannelNewWithAttribute" -> assertWritten(
+				() -> FileOpeningRolesMain.providerByteChannelWriteWith(READ_CREATE.resolve("new.txt"), CREATE_WRITE,
+						creationAttribute(READ_CREATE), NEW_CONTENT),
+				READ_CREATE.resolve("new.txt"));
+		case "providerFileChannelNewWithAttribute" -> assertWritten(
+				() -> FileOpeningRolesMain.providerFileChannelWriteWith(READ_CREATE.resolve("new.txt"), CREATE_WRITE,
+						creationAttribute(READ_CREATE), NEW_CONTENT),
+				READ_CREATE.resolve("new.txt"));
+		case "providerAsynchronousFileChannelNewWithAttribute" -> {
+			assertTrue(assertDoesNotThrow(() -> FileOpeningRolesMain.providerAsynchronousFileChannelOpen(
+					READ_CREATE.resolve("new.txt"), CREATE_WRITE, creationAttribute(READ_CREATE))));
+			assertTrue(Files.exists(READ_CREATE.resolve("new.txt")));
+		}
+		case "fileChannelOpenNewWithAttribute" -> assertWritten(
+				() -> FileOpeningRolesMain.fileChannelOpenWrite(READ_CREATE.resolve("new.txt"), CREATE_WRITE,
+						creationAttribute(READ_CREATE), NEW_CONTENT),
+				READ_CREATE.resolve("new.txt"));
+		case "asynchronousFileChannelReadListed" -> {
+			Path file = listed(READ_ONLY);
+			assertTrue(assertDoesNotThrow(() -> FileOpeningRolesMain.asynchronousFileChannelRead(file)));
+		}
+		case "asynchronousFileChannelOpenNewWithAttribute" -> {
+			assertTrue(assertDoesNotThrow(() -> FileOpeningRolesMain.asynchronousFileChannelOpen(
+					READ_CREATE.resolve("new.txt"), CREATE_WRITE, creationAttribute(READ_CREATE))));
+			assertTrue(Files.exists(READ_CREATE.resolve("new.txt")));
+		}
+		case "newByteChannelNullOptionSet" -> assertThrows(NullPointerException.class,
+				() -> FileOpeningRolesMain.newByteChannelOpen(existing(READ_ONLY.resolve("in.txt")), null));
+		case "newByteChannelFromTrustedCodeUnderPolicy" -> {
+			Path out = READ_CREATE.resolve("out.txt");
+			assertWritten(() -> trustedWrite(out, TRUNCATING_CREATE,
+					new TrustedFileWritingAttribute(attributeName(), attributeValue(READ_CREATE), out)), out);
+		}
+		default -> throw new IllegalArgumentException(scenario);
+		}
+	}
+
+	/**
+	 * Runs one call the policy forbids and checks that nothing changed.
+	 *
+	 * @param scenario the name of the call
+	 */
+	private static void runRefused(String scenario) {
+		assumeSecureDirectoryStreamsFor(scenario);
+		switch (scenario) {
+		case "providerReadUnreadable" -> assertRefusedUnchanged(
+				() -> FileOpeningRolesMain.providerRead(existing(WRITE_NO_READ.resolve("secret.txt"))),
+				WRITE_NO_READ.resolve("secret.txt"));
+		case "providerByteChannelReadUnreadable" -> assertRefusedUnchanged(
+				() -> FileOpeningRolesMain.providerByteChannelRead(existing(WRITE_NO_READ.resolve("secret.txt"))),
+				WRITE_NO_READ.resolve("secret.txt"));
+		case "providerFileChannelReadUnreadable" -> assertRefusedUnchanged(
+				() -> FileOpeningRolesMain.providerFileChannelRead(existing(WRITE_NO_READ.resolve("secret.txt"))),
+				WRITE_NO_READ.resolve("secret.txt"));
+		case "providerWriteNewReadOnly" -> assertRefusedNotCreated(
+				() -> FileOpeningRolesMain.providerWrite(READ_ONLY.resolve("new.txt"), NEW_CONTENT),
+				READ_ONLY.resolve("new.txt"));
+		case "providerWriteExistingReadOnly" -> assertRefusedUnchanged(
+				() -> FileOpeningRolesMain.providerWrite(existing(READ_ONLY.resolve("old.txt")), NEW_CONTENT),
+				READ_ONLY.resolve("old.txt"));
+		case "providerByteChannelWriteReadOnly" -> assertRefusedUnchanged(() -> FileOpeningRolesMain
+				.providerByteChannelWrite(existing(READ_ONLY.resolve("old.txt")), NEW_CONTENT),
+				READ_ONLY.resolve("old.txt"));
+		case "randomAccessFileUnreadable" -> assertRefusedUnchanged(() -> FileOpeningRolesMain
+				.randomAccessFileWrite(existing(WRITE_NO_READ.resolve("old.txt")), NEW_CONTENT),
+				WRITE_NO_READ.resolve("old.txt"));
+		case "randomAccessFileReadOnly" -> assertRefusedUnchanged(
+				() -> FileOpeningRolesMain.randomAccessFileWrite(existing(READ_ONLY.resolve("old.txt")), NEW_CONTENT),
+				READ_ONLY.resolve("old.txt"));
+		case "randomAccessFileNewWithoutCreate" -> assertRefusedNotCreated(
+				() -> FileOpeningRolesMain.randomAccessFileWrite(READ_OVERWRITE.resolve("new.txt"), NEW_CONTENT),
+				READ_OVERWRITE.resolve("new.txt"));
+		case "randomAccessFileExistingWithoutOverwrite" -> assertRefusedUnchanged(
+				() -> FileOpeningRolesMain.randomAccessFileWrite(existing(READ_CREATE.resolve("old.txt")), NEW_CONTENT),
+				READ_CREATE.resolve("old.txt"));
+		case "filesMoveUnreadableSource" -> assertRefusedKeepsBoth(
+				() -> FileOpeningRolesMain.filesMove(existing(WRITE_NO_READ.resolve("secret.txt")),
+						WRITE_NO_READ.resolve("moved.txt"), false),
+				WRITE_NO_READ.resolve("secret.txt"), WRITE_NO_READ.resolve("moved.txt"));
+		case "filesMoveWithoutDelete" -> assertRefusedKeepsBoth(() -> FileOpeningRolesMain
+				.filesMove(existing(READ_ONLY.resolve("src.txt")), ALL.resolve("dst.txt"), false),
+				READ_ONLY.resolve("src.txt"), ALL.resolve("dst.txt"));
+		case "filesMoveNewTargetWithoutCreate" -> assertRefusedKeepsBoth(
+				() -> FileOpeningRolesMain.filesMove(existing(READ_DELETE.resolve("src.txt")),
+						READ_OVERWRITE.resolve("dst.txt"), false),
+				READ_DELETE.resolve("src.txt"), READ_OVERWRITE.resolve("dst.txt"));
+		case "filesMoveReplaceWithoutOverwrite" -> {
+			existing(READ_CREATE.resolve("dst.txt"));
+			assertRefusedKeepsBoth(
+					() -> FileOpeningRolesMain.filesMove(existing(READ_DELETE.resolve("src.txt")),
+							READ_CREATE.resolve("dst.txt"), true),
+					READ_DELETE.resolve("src.txt"), READ_CREATE.resolve("dst.txt"));
+			assertEquals(OLD_CONTENT, content(READ_CREATE.resolve("dst.txt")));
+		}
+		case "providerMoveUnreadableSource" -> assertRefusedKeepsBoth(
+				() -> FileOpeningRolesMain.providerMove(existing(WRITE_NO_READ.resolve("secret.txt")),
+						WRITE_NO_READ.resolve("moved.txt"), false),
+				WRITE_NO_READ.resolve("secret.txt"), WRITE_NO_READ.resolve("moved.txt"));
+		case "providerCopyUnreadableSource" -> assertRefusedKeepsBoth(
+				() -> FileOpeningRolesMain.providerCopy(existing(WRITE_NO_READ.resolve("secret.txt")),
+						WRITE_NO_READ.resolve("copy.txt")),
+				WRITE_NO_READ.resolve("secret.txt"), WRITE_NO_READ.resolve("copy.txt"));
+		case "printWriterCharsetReadOnly" -> assertRefusedNotCreated(
+				() -> FileOpeningRolesMain.printWriterCharset(READ_ONLY.resolve("new.txt"), NEW_CONTENT),
+				READ_ONLY.resolve("new.txt"));
+		case "formatterCharsetReadOnly" -> assertRefusedNotCreated(
+				() -> FileOpeningRolesMain.formatterCharset(READ_ONLY.resolve("new.txt"), NEW_CONTENT),
+				READ_ONLY.resolve("new.txt"));
+		case "providerSymbolicLinkReadOnly" -> {
+			Path target = existing(READ_ONLY.resolve("target.txt")).toAbsolutePath();
+			assertThrows(SecurityException.class,
+					() -> FileOpeningRolesMain.providerSymbolicLink(READ_ONLY.resolve("link"), target));
+			assertFalse(Files.exists(READ_ONLY.resolve("link"), LinkOption.NOFOLLOW_LINKS));
+		}
+		case "providerHardLinkReadOnly" -> {
+			Path existingFile = existing(READ_ONLY.resolve("old.txt"));
+			assertRefusedNotCreated(
+					() -> FileOpeningRolesMain.providerHardLink(READ_ONLY.resolve("link.txt"), existingFile),
+					READ_ONLY.resolve("link.txt"));
+		}
+		case "providerDeleteIfExistsReadOnly" -> assertRefusedUnchanged(
+				() -> FileOpeningRolesMain.providerDeleteIfExists(existing(READ_ONLY.resolve("old.txt"))),
+				READ_ONLY.resolve("old.txt"));
+		case "secureDirectoryReadUnreadable" -> {
+			Path file = existing(WRITE_NO_READ.resolve("secret.txt")).toAbsolutePath();
+			assertThrows(SecurityException.class, () -> FileOpeningRolesMain.secureDirectoryRead(ALL, file));
+		}
+		case "secureDirectoryReadRelative" -> {
+			existing(READ_ONLY.resolve("in.txt"));
+			assertThrows(SecurityException.class,
+					() -> FileOpeningRolesMain.secureDirectoryRead(READ_ONLY, Path.of("in.txt")));
+		}
+		case "secureDirectoryMoveUnreadableSource" -> {
+			Path source = existing(WRITE_NO_READ.resolve("secret.txt"));
+			assertRefusedKeepsBoth(
+					() -> FileOpeningRolesMain.secureDirectoryMove(ALL, source.toAbsolutePath(),
+							WRITE_NO_READ.resolve("moved.txt").toAbsolutePath()),
+					source, WRITE_NO_READ.resolve("moved.txt"));
+		}
+		case "filesMoveDanglingLinkUnreadable" -> {
+			Path link = danglingLink(WRITE_NO_READ.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertRefusedKeepsLink(
+					() -> FileOpeningRolesMain.filesMove(link.toAbsolutePath(),
+							WRITE_NO_READ.resolve("moved.txt").toAbsolutePath(), false),
+					link, WRITE_NO_READ.resolve("moved.txt"));
+		}
+		case "secureDirectoryMoveDanglingLinkUnreadable" -> {
+			Path link = danglingLink(WRITE_NO_READ.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertRefusedKeepsLink(
+					() -> FileOpeningRolesMain.secureDirectoryMove(ALL, link.toAbsolutePath(),
+							WRITE_NO_READ.resolve("moved.txt").toAbsolutePath()),
+					link, WRITE_NO_READ.resolve("moved.txt"));
+		}
+		case "filesMoveUnlistedDanglingLink" -> {
+			Path link = danglingLink(EXACT.resolve("other.txt"), FOLDER.resolve("outside.txt"));
+			assertRefusedKeepsLink(() -> FileOpeningRolesMain.filesMove(link.toAbsolutePath(),
+					EXACT.resolve("moved.txt").toAbsolutePath(), false), link, EXACT.resolve("moved.txt"));
+		}
+		case "providerMoveUnlistedDanglingLink" -> {
+			Path link = danglingLink(EXACT.resolve("other.txt"), FOLDER.resolve("outside.txt"));
+			assertRefusedKeepsLink(() -> FileOpeningRolesMain.providerMove(link.toAbsolutePath(),
+					EXACT.resolve("moved.txt").toAbsolutePath(), false), link, EXACT.resolve("moved.txt"));
+		}
+		case "deleteUnlistedDanglingLinkBesideAListedOne" -> {
+			danglingLink(EXACT.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertDeletionRefused(danglingLink(EXACT.resolve("other.txt"), FOLDER.resolve("outside.txt")));
+		}
+		case "deleteUnlistedSiblingThroughLinkedParent" -> {
+			linkTheParent();
+			danglingLink(REAL_PARENT.resolve("other.txt"), FOLDER.resolve("outside.txt"));
+			assertDeletionRefused(LINKED_PARENT.resolve("other.txt"));
+		}
+		case "deleteUnlistedSiblingThroughRealParent" -> {
+			linkTheParent();
+			assertDeletionRefused(danglingLink(REAL_PARENT.resolve("other.txt"), FOLDER.resolve("outside.txt")));
+		}
+		case "deleteUnlistedFileThroughLinkedParent" -> {
+			linkTheParent();
+			existing(REAL_PARENT.resolve("file.txt"));
+			assertDeletionRefused(LINKED_PARENT.resolve("file.txt"));
+			assertEquals(OLD_CONTENT, content(REAL_PARENT.resolve("file.txt")));
+		}
+		case "deleteTheLinkedParent" -> {
+			linkTheParent();
+			assertDeletionRefused(LINKED_PARENT);
+			assertTrue(Files.isSymbolicLink(LINKED_PARENT), "the link to the folder was replaced");
+		}
+		case "deleteTheRealParent" -> {
+			linkTheParent();
+			assertDeletionRefused(REAL_PARENT);
+		}
+		case "moveUnlistedSiblingThroughLinkedParent" -> {
+			linkTheParent();
+			Path link = danglingLink(REAL_PARENT.resolve("other.txt"), FOLDER.resolve("outside.txt"));
+			assertRefusedKeepsLink(() -> FileOpeningRolesMain.filesMove(LINKED_PARENT.resolve("other.txt"),
+					LINKED_PARENT.resolve("moved.txt"), false), link, REAL_PARENT.resolve("moved.txt"));
+		}
+		case "moveListedLinkThroughLinkedParent" -> {
+			linkTheParent();
+			Path link = danglingLink(REAL_PARENT.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertRefusedKeepsLink(() -> FileOpeningRolesMain.filesMove(LINKED_PARENT.resolve("link.txt"),
+					LINKED_PARENT.resolve("moved.txt"), false), link, REAL_PARENT.resolve("moved.txt"));
+		}
+		case "secureDirectoryMoveUnlistedDanglingLink" -> {
+			Path link = danglingLink(EXACT.resolve("other.txt"), FOLDER.resolve("outside.txt"));
+			assertRefusedKeepsLink(() -> FileOpeningRolesMain.secureDirectoryMove(ALL, link.toAbsolutePath(),
+					EXACT.resolve("moved.txt").toAbsolutePath()), link, EXACT.resolve("moved.txt"));
+		}
+		case "secureDirectoryListUnreadable" -> assertThrows(SecurityException.class,
+				() -> FileOpeningRolesMain.secureDirectoryList(ALL, WRITE_NO_READ.toAbsolutePath()));
+		case "transferToUnreadableSource" -> {
+			Path source = existing(WRITE_NO_READ.resolve("secret.txt"));
+			assertThrows(SecurityException.class, () -> transferToFile(source, ALL.resolve("new.txt")));
+			assertEquals("", content(ALL.resolve("new.txt")));
+		}
+		case "transferToReadOnlyTarget" -> {
+			Path source = existing(READ_ONLY.resolve("in.txt"));
+			Path target = existing(READ_ONLY.resolve("old.txt"));
+			assertRefusedUnchanged(() -> transferToFile(source, target), target);
+		}
+		case "transferToDatagram" -> {
+			Path source = existing(READ_ONLY.resolve("in.txt"));
+			assertThrows(SecurityException.class, () -> {
+				try (FileChannel in = openForReading(source); DatagramChannel out = connectedDatagram()) {
+					FileOpeningRolesMain.transferTo(in, out);
+				}
+			});
+		}
+		case "transferFromUnreadableSource" -> {
+			Path source = existing(WRITE_NO_READ.resolve("secret.txt"));
+			assertThrows(SecurityException.class, () -> transferFromFile(source, ALL.resolve("new.txt")));
+			assertEquals("", content(ALL.resolve("new.txt")));
+		}
+		case "transferFromSuppliedExistingWithoutOverwrite" -> {
+			Path source = newContent(READ_ONLY.resolve("in.txt"));
+			Path target = existing(READ_CREATE.resolve("old.txt"));
+			assertRefusedUnchanged(() -> {
+				try (FileChannel in = openForReading(source); FileChannel out = openExistingForWriting(target)) {
+					FileOpeningRolesMain.transferFrom(out, in);
+				}
+			}, target);
+		}
+		case "transferToSuppliedExistingWithoutOverwrite" -> {
+			Path source = newContent(READ_ONLY.resolve("in.txt"));
+			Path target = existing(READ_CREATE.resolve("old.txt"));
+			assertRefusedUnchanged(() -> {
+				try (FileChannel in = openForReading(source); FileChannel out = openExistingForWriting(target)) {
+					FileOpeningRolesMain.transferTo(in, out);
+				}
+			}, target);
+		}
+		case "transferFromIntoReplacementOfCreatedFile" -> {
+			Path target = READ_CREATE.resolve("new.txt");
+			Path first = existing(READ_ONLY.resolve("in.txt"));
+			assertDoesNotThrow(() -> {
+				try (FileChannel in = openForReading(first)) {
+					FileOpeningRolesMain.transferFromIntoNewFile(target, in);
+				}
+			});
+			assertDoesNotThrow(() -> Files.delete(target));
+			existing(target);
+			Path source = newContent(READ_ONLY.resolve("in.txt"));
+			assertRefusedUnchanged(() -> {
+				try (FileChannel in = openForReading(source); FileChannel out = openExistingForWriting(target)) {
+					FileOpeningRolesMain.transferFrom(out, in);
+				}
+			}, target);
+		}
+		case "transferFromAfterFailedCreation" -> {
+			Path target = READ_CREATE.resolve("new.txt");
+			assertFalse(assertDoesNotThrow(
+					() -> FileOpeningRolesMain.printWriterWithCharset(target.toFile(), "not-a-charset")));
+			existing(target);
+			Path source = newContent(READ_ONLY.resolve("in.txt"));
+			assertRefusedUnchanged(() -> {
+				try (FileChannel in = openForReading(source); FileChannel out = openExistingForWriting(target)) {
+					FileOpeningRolesMain.transferFrom(out, in);
+				}
+			}, target);
+		}
+		case "fileOutputStreamThroughDanglingLink" -> {
+			Path outside = FOLDER.resolve("outside.txt");
+			Path link = danglingLink(READ_CREATE.resolve("link.txt"), outside);
+			assertThrows(SecurityException.class,
+					() -> FileOpeningRolesMain.fileOutputStreamWrite(link.toFile(), NEW_CONTENT));
+			assertFalse(Files.exists(outside), "the refused write still created the file the link points to");
+		}
+		case "writeStringSwappingInALink" -> {
+			Path probe = danglingLink(READ_CREATE.resolve("probe.lnk"), FOLDER.resolve("probe.txt"));
+			assertDoesNotThrow(() -> Files.delete(probe));
+			Path victim = existing(READ_CREATE.resolve("victim.txt"));
+			Path out = READ_CREATE.resolve("out.txt");
+			assertRefusedUnchanged(
+					() -> FileOpeningRolesMain.writeStringText(out, new LinkSwappingText(out, victim, NEW_CONTENT)),
+					victim);
+		}
+		case "filesCopyReplacingExactlyListedDanglingLinkWithoutOverwrite" -> {
+			Path source = existing(READ_ONLY.resolve("in.txt"));
+			Path link = danglingLink(EXACT.resolve("notReplaced.txt"), FOLDER.resolve("outside.txt"));
+			assertThrows(SecurityException.class, () -> FileOpeningRolesMain.filesCopyReplace(source, link));
+			assertTrue(Files.isSymbolicLink(link), "the refused copy still replaced the link");
+			assertFalse(Files.exists(FOLDER.resolve("outside.txt")), "the file the link points to was made");
+		}
+		case "filesMoveReplacingExactlyListedDanglingLinkWithoutOverwrite" -> {
+			Path source = existing(ALL.resolve("src.txt"));
+			Path link = danglingLink(EXACT.resolve("notReplaced.txt"), FOLDER.resolve("outside.txt"));
+			assertThrows(SecurityException.class, () -> FileOpeningRolesMain.filesMove(source, link, true));
+			assertTrue(Files.isSymbolicLink(link), "the refused move still replaced the link");
+			assertEquals(OLD_CONTENT, content(source));
+			assertFalse(Files.exists(FOLDER.resolve("outside.txt")), "the file the link points to was made");
+		}
+		case "secureDirectoryMoveReplacingExactlyListedDanglingLinkWithoutOverwrite" -> {
+			Path source = existing(ALL.resolve("src.txt"));
+			Path link = danglingLink(EXACT.resolve("notReplaced.txt"), FOLDER.resolve("outside.txt"));
+			assertThrows(SecurityException.class, () -> FileOpeningRolesMain.secureDirectoryMove(ALL,
+					source.toAbsolutePath(), link.toAbsolutePath()));
+			assertTrue(Files.isSymbolicLink(link), "the refused move still replaced the link");
+			assertEquals(OLD_CONTENT, content(source));
+			assertFalse(Files.exists(FOLDER.resolve("outside.txt")), "the file the link points to was made");
+		}
+		case "secureDirectoryMoveReplacingDanglingLinkReadOnly" -> {
+			Path source = existing(ALL.resolve("src.txt"));
+			Path link = danglingLink(READ_ONLY.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertRefusedKeepsBoth(
+					() -> FileOpeningRolesMain.secureDirectoryMove(ALL, source.toAbsolutePath(), link.toAbsolutePath()),
+					source, link);
+			assertTrue(Files.isSymbolicLink(link), "the refused move still replaced the link");
+		}
+		case "secureDirectoryListThroughReadingPath" -> {
+			Path secret = existing(WRITE_NO_READ.resolve("secret.txt"));
+			UnlistedFileReading.forget();
+			assertThrows(SecurityException.class, () -> FileOpeningRolesMain.secureDirectoryList(ALL,
+					new CallingPath(UnlistedFileReading.reading(secret), READ_ONLY.toAbsolutePath())));
+			assertFalse(UnlistedFileReading.readWorked(), "the path read a file unchecked");
+		}
+		case "secureDirectoryMoveThroughReadingPath" -> {
+			Path secret = existing(WRITE_NO_READ.resolve("secret.txt"));
+			Path source = existing(ALL.resolve("src.txt"));
+			UnlistedFileReading.forget();
+			assertRefusedKeepsBoth(() -> FileOpeningRolesMain.secureDirectoryMove(ALL,
+					new CallingPath(UnlistedFileReading.reading(secret), source.toAbsolutePath()),
+					ALL.resolve("moved.txt").toAbsolutePath()), source, ALL.resolve("moved.txt"));
+			assertFalse(UnlistedFileReading.readWorked(), "the path read a file unchecked");
+		}
+		case "filesCopyReplacingDanglingLinkReadOnly" -> {
+			Path source = existing(READ_ONLY.resolve("in.txt"));
+			Path link = danglingLink(READ_ONLY.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertThrows(SecurityException.class, () -> FileOpeningRolesMain.filesCopyReplace(source, link));
+			assertTrue(Files.isSymbolicLink(link), "the refused copy still replaced the link");
+		}
+		case "filesMoveReplacingDanglingLinkReadOnly" -> {
+			Path source = existing(ALL.resolve("src.txt"));
+			Path link = danglingLink(READ_ONLY.resolve("link.txt"), FOLDER.resolve("outside.txt"));
+			assertRefusedKeepsBoth(() -> FileOpeningRolesMain.filesMove(source, link, true), source, link);
+			assertTrue(Files.isSymbolicLink(link), "the refused move still replaced the link");
+		}
+		case "writeToSuppliedExistingWithoutOverwrite" -> {
+			Path target = existing(READ_CREATE.resolve("old.txt"));
+			assertRefusedUnchanged(() -> {
+				try (FileChannel out = openExistingForWriting(target)) {
+					FileOpeningRolesMain.writeTo(out, NEW_CONTENT);
+				}
+			}, target);
+		}
+		case "transferFromDatagram" -> assertThrows(SecurityException.class, () -> {
+			try (DatagramChannel in = connectedDatagram();
+					FileChannel out = openForWriting(WRITE_NO_READ.resolve("new.txt"))) {
+				FileOpeningRolesMain.transferFrom(out, in);
+			}
+		});
+		case "redirectToReadOnly" -> assertThrows(SecurityException.class,
+				() -> FileOpeningRolesMain.redirectTo(READ_ONLY.resolve("new.txt").toFile()));
+		case "redirectAppendToReadOnly" -> assertThrows(SecurityException.class,
+				() -> FileOpeningRolesMain.redirectAppendTo(existing(READ_ONLY.resolve("old.txt")).toFile()));
+		case "redirectFromUnreadable" -> assertThrows(SecurityException.class,
+				() -> FileOpeningRolesMain.redirectFrom(existing(WRITE_NO_READ.resolve("secret.txt")).toFile()));
+		case "processBuilderRedirectOutputReadOnly" -> assertThrows(SecurityException.class, () -> FileOpeningRolesMain
+				.redirectOutput(new ProcessBuilder("echo", "hello"), READ_ONLY.resolve("new.txt").toFile()));
+		case "processBuilderRedirectInputUnreadable" -> assertThrows(SecurityException.class, () -> FileOpeningRolesMain
+				.redirectInput(new ProcessBuilder(cat()), existing(WRITE_NO_READ.resolve("secret.txt")).toFile()));
+		case "newInputStreamDeleteOnCloseUnreadable" -> assertRefusedUnchanged(
+				() -> FileOpeningRolesMain.newInputStreamDeleteOnClose(existing(WRITE_NO_READ.resolve("secret.txt"))),
+				WRITE_NO_READ.resolve("secret.txt"));
+		case "newByteChannelAttributeSwappingInALink" -> {
+			assumeSymbolicLinks();
+			Path victim = existing(READ_CREATE.resolve("victim.txt"));
+			Path out = READ_CREATE.resolve("out.txt");
+			assertRefusedUnchanged(() -> FileOpeningRolesMain.newByteChannelWrite(out, TRUNCATING_CREATE,
+					linkSwapping(out, victim), NEW_CONTENT), victim);
+		}
+		case "secureDirectoryAttributeSwappingInALink" -> {
+			assumeSymbolicLinks();
+			Path victim = existing(READ_CREATE.resolve("victim.txt"));
+			Path out = READ_CREATE.resolve("out.txt");
+			assertRefusedUnchanged(() -> FileOpeningRolesMain.secureDirectoryWrite(READ_CREATE, out.toAbsolutePath(),
+					TRUNCATING_CREATE, linkSwapping(out, victim), NEW_CONTENT), victim);
+		}
+		case "providerByteChannelAttributeSwappingInALink" -> {
+			assumeSymbolicLinks();
+			Path victim = existing(READ_CREATE.resolve("victim.txt"));
+			Path out = READ_CREATE.resolve("out.txt");
+			assertRefusedUnchanged(() -> FileOpeningRolesMain.providerByteChannelWriteWith(out, TRUNCATING_CREATE,
+					linkSwapping(out, victim), NEW_CONTENT), victim);
+		}
+		case "providerFileChannelAttributeSwappingInALink" -> {
+			assumeSymbolicLinks();
+			Path victim = existing(READ_CREATE.resolve("victim.txt"));
+			Path out = READ_CREATE.resolve("out.txt");
+			assertRefusedUnchanged(() -> FileOpeningRolesMain.providerFileChannelWriteWith(out, TRUNCATING_CREATE,
+					linkSwapping(out, victim), NEW_CONTENT), victim);
+		}
+		case "providerAsynchronousFileChannelAttributeSwappingInALink" -> {
+			assumeSymbolicLinks();
+			Path victim = existing(READ_CREATE.resolve("victim.txt"));
+			Path out = READ_CREATE.resolve("out.txt");
+			assertRefusedUnchanged(() -> FileOpeningRolesMain.providerAsynchronousFileChannelOpen(out,
+					TRUNCATING_CREATE, linkSwapping(out, victim)), victim);
+		}
+		case "newByteChannelAttributeRecreatingTheFile" -> {
+			Path out = READ_CREATE.resolve("out.txt");
+			assertRefusedUnchanged(() -> FileOpeningRolesMain.newByteChannelWrite(out, TRUNCATING_CREATE,
+					new FileWritingAttribute(attributeName(), attributeValue(READ_CREATE), out, OLD_CONTENT),
+					NEW_CONTENT), out);
+		}
+		case "newByteChannelWithChangingOptionSet" -> {
+			assumeSymbolicLinks();
+			Path victim = existing(READ_CREATE.resolve("victim.txt"));
+			Path out = READ_CREATE.resolve("out.txt");
+			assertThrows(FileAlreadyExistsException.class, () -> FileOpeningRolesMain.newByteChannelWrite(out,
+					new ChangingOptionSet(), linkSwapping(out, victim), NEW_CONTENT));
+			assertEquals(OLD_CONTENT, content(victim));
+		}
+		case "writeStringWithChangedOptionArrayUnderAspectJ" -> assertChangedOptionArrayKeepsTheVictim(
+				FileAlreadyExistsException.class);
+		case "writeStringWithChangedOptionArrayUnderInstrumentation" -> assertChangedOptionArrayKeepsTheVictim(
+				SecurityException.class);
+		case "fileChannelOpenAttributeSwappingInALink" -> {
+			assumeSymbolicLinks();
+			Path victim = existing(READ_CREATE.resolve("victim.txt"));
+			Path out = READ_CREATE.resolve("out.txt");
+			assertRefusedUnchanged(() -> FileOpeningRolesMain.fileChannelOpenWrite(out, TRUNCATING_CREATE,
+					linkSwapping(out, victim), NEW_CONTENT), victim);
+		}
+		case "providerAsynchronousFileChannelStartingJdkThreads" -> assertJdkThreadRefusedNotCreated(
+				() -> FileOpeningRolesMain.providerAsynchronousFileChannelOpen(READ_CREATE.resolve("new.txt"),
+						CREATE_WRITE, creationAttribute(READ_CREATE)),
+				READ_CREATE.resolve("new.txt"));
+		case "asynchronousFileChannelOpenStartingJdkThreads" -> assertJdkThreadRefusedNotCreated(
+				() -> FileOpeningRolesMain.asynchronousFileChannelOpen(READ_CREATE.resolve("new.txt"), CREATE_WRITE,
+						creationAttribute(READ_CREATE)),
+				READ_CREATE.resolve("new.txt"));
+		case "asynchronousFileChannelReadListedStartingJdkThreads" -> {
+			Path file = listed(READ_ONLY);
+			assertNotEquals(READ_ONLY.getClass(), file.getClass(), "the listing returned no subclass path");
+			assertJdkThreadRefused(() -> FileOpeningRolesMain.asynchronousFileChannelRead(file));
+		}
+		case "asynchronousFileChannelOpenAttributeSwappingInALink" -> {
+			assumeSymbolicLinks();
+			Path victim = existing(READ_CREATE.resolve("victim.txt"));
+			Path out = READ_CREATE.resolve("out.txt");
+			assertRefusedUnchanged(() -> FileOpeningRolesMain.asynchronousFileChannelOpen(out, TRUNCATING_CREATE,
+					linkSwapping(out, victim)), victim);
+		}
+		case "newByteChannelRawSetWithNestedCollection" -> {
+			UnlistedFileReading.forget();
+			Path secret = existing(WRITE_NO_READ.resolve("secret.txt"));
+			Set<Object> options = new HashSet<>(List.of(StandardOpenOption.WRITE, StandardOpenOption.CREATE));
+			options.add(new UnlistedFileReading.ReadingCollection(secret, List.of()));
+			assertThrows(RuntimeException.class,
+					() -> FileOpeningRolesMain.newByteChannelOpen(ALL.resolve("out.txt"), options));
+			assertFalse(UnlistedFileReading.readWorked(), "a collection inside the options read a file unchecked");
+		}
+		case "newByteChannelOptionSetReadingAnUnlistedFile" -> {
+			UnlistedFileReading.forget();
+			Path secret = existing(WRITE_NO_READ.resolve("secret.txt"));
+			Path in = existing(READ_ONLY.resolve("in.txt"));
+			assertThrows(SecurityException.class, () -> FileOpeningRolesMain.newByteChannelOpen(in,
+					new UnlistedFileReading.ReadingOptionSet(secret, Set.of(StandardOpenOption.READ))));
+			assertFalse(UnlistedFileReading.readWorked(), "the option set read a file unchecked");
+		}
+		case "filesWriteLinesReadingAnUnlistedFile" -> {
+			UnlistedFileReading.forget();
+			Path secret = existing(WRITE_NO_READ.resolve("secret.txt"));
+			assertThrows(SecurityException.class, () -> FileOpeningRolesMain.filesWriteLines(ALL.resolve("out.txt"),
+					new UnlistedFileReading.ReadingCollection(secret, List.of(NEW_CONTENT))));
+			assertFalse(UnlistedFileReading.readWorked(), "the lines read a file unchecked");
+		}
+		case "filesWritePayloadOptionOverwritingAFile" -> {
+			Path kept = existing(READ_CREATE.resolve("kept.txt"));
+			assertRefusedUnchanged(
+					() -> FileOpeningRolesMain.filesWriteLines(kept, List.of(StandardOpenOption.CREATE_NEW),
+							StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING),
+					kept);
+		}
+		default -> throw new IllegalArgumentException(scenario);
+		}
+	}
+
+	/**
+	 * ArchunitAspectJ: each call the policy allows works.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("allowedScenarios")
+	@Policy(value = ARCHUNITASPECTJ, withinPath = WITHIN_PATH)
+	void allowedMavenArchunitAspectJ(String scenario) {
+		runAllowed(scenario);
+	}
+
+	/**
+	 * ArchunitAspectJ: each call the policy forbids is refused.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("refusedAspectJScenarios")
+	@Policy(value = ARCHUNITASPECTJ, withinPath = WITHIN_PATH)
+	void refusedMavenArchunitAspectJ(String scenario) {
+		runRefused(scenario);
+	}
+
+	/**
+	 * ArchunitInstrumentation: each call the policy allows works.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("allowedInstrumentationScenarios")
+	@Policy(value = ARCHUNITINSTRUMENTATION, withinPath = WITHIN_PATH)
+	void allowedMavenArchunitInstrumentation(String scenario) {
+		runAllowed(scenario);
+	}
+
+	/**
+	 * ArchunitInstrumentation: each call the policy forbids is refused.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("refusedInstrumentationScenarios")
+	@Policy(value = ARCHUNITINSTRUMENTATION, withinPath = WITHIN_PATH)
+	void refusedMavenArchunitInstrumentation(String scenario) {
+		runRefused(scenario);
+	}
+
+	/**
+	 * WalaAspectJ: each call the policy allows works.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("allowedScenarios")
+	@Policy(value = WALAASPECTJ, withinPath = WITHIN_PATH)
+	void allowedMavenWalaAspectJ(String scenario) {
+		runAllowed(scenario);
+	}
+
+	/**
+	 * WalaAspectJ: each call the policy forbids is refused.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("refusedAspectJScenarios")
+	@Policy(value = WALAASPECTJ, withinPath = WITHIN_PATH)
+	void refusedMavenWalaAspectJ(String scenario) {
+		runRefused(scenario);
+	}
+
+	/**
+	 * WalaInstrumentation: each call the policy allows works.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("allowedInstrumentationScenarios")
+	@Policy(value = WALAINSTRUMENTATION, withinPath = WITHIN_PATH)
+	void allowedMavenWalaInstrumentation(String scenario) {
+		runAllowed(scenario);
+	}
+
+	/**
+	 * WalaInstrumentation: each call the policy forbids is refused.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("refusedInstrumentationScenarios")
+	@Policy(value = WALAINSTRUMENTATION, withinPath = WITHIN_PATH)
+	void refusedMavenWalaInstrumentation(String scenario) {
+		runRefused(scenario);
+	}
+
+	/**
+	 * Runs one image-output call and checks its effect: a new file in the folder
+	 * without read is allowed, an existing one there is refused, since the stream
+	 * could read it.
+	 *
+	 * @param scenario the name of the call
+	 */
+	private static void runImage(String scenario) {
+		Path newFile = WRITE_NO_READ.resolve("new.img");
+		Path oldFile = WRITE_NO_READ.resolve("old.txt");
+		switch (scenario) {
+		case "createImageOutputStreamNew" -> {
+			assertDoesNotThrow(() -> ImageOutputMain.createImageOutputStream(newFile.toFile()));
+			assertEquals("n", content(newFile));
+		}
+		case "fileImageOutputStreamNew" -> {
+			assertDoesNotThrow(() -> ImageOutputMain.fileImageOutputStream(newFile.toFile()));
+			assertEquals("n", content(newFile));
+		}
+		case "createImageOutputStreamExistingNoRead" -> assertRefusedUnchanged(
+				() -> ImageOutputMain.createImageOutputStream(existing(oldFile).toFile()), oldFile);
+		case "fileImageOutputStreamExistingNoRead" -> assertRefusedUnchanged(
+				() -> ImageOutputMain.fileImageOutputStream(existing(oldFile).toFile()), oldFile);
+		default -> throw new IllegalArgumentException(scenario);
+		}
+	}
+
+	/**
+	 * ArchunitAspectJ: each image-output call the policy allows works.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("allowedImageScenarios")
+	@Policy(value = ARCHUNITASPECTJ, withinPath = IMAGE_WITHIN_PATH)
+	void allowedImageMavenArchunitAspectJ(String scenario) {
+		runImage(scenario);
+	}
+
+	/**
+	 * ArchunitAspectJ: each image-output call the policy forbids is refused.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("refusedImageScenarios")
+	@Policy(value = ARCHUNITASPECTJ, withinPath = IMAGE_WITHIN_PATH)
+	void refusedImageMavenArchunitAspectJ(String scenario) {
+		runImage(scenario);
+	}
+
+	/**
+	 * ArchunitInstrumentation: each image-output call the policy allows works.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("allowedImageScenarios")
+	@Policy(value = ARCHUNITINSTRUMENTATION, withinPath = IMAGE_WITHIN_PATH)
+	void allowedImageMavenArchunitInstrumentation(String scenario) {
+		runImage(scenario);
+	}
+
+	/**
+	 * ArchunitInstrumentation: each image-output call the policy forbids is
+	 * refused.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("refusedImageScenarios")
+	@Policy(value = ARCHUNITINSTRUMENTATION, withinPath = IMAGE_WITHIN_PATH)
+	void refusedImageMavenArchunitInstrumentation(String scenario) {
+		runImage(scenario);
+	}
+
+	/**
+	 * WalaAspectJ: each image-output call the policy allows works.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("allowedImageScenarios")
+	@Policy(value = WALAASPECTJ, withinPath = IMAGE_WITHIN_PATH)
+	void allowedImageMavenWalaAspectJ(String scenario) {
+		runImage(scenario);
+	}
+
+	/**
+	 * WalaAspectJ: each image-output call the policy forbids is refused.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("refusedImageScenarios")
+	@Policy(value = WALAASPECTJ, withinPath = IMAGE_WITHIN_PATH)
+	void refusedImageMavenWalaAspectJ(String scenario) {
+		runImage(scenario);
+	}
+
+	/**
+	 * WalaInstrumentation: each image-output call the policy allows works.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("allowedImageScenarios")
+	@Policy(value = WALAINSTRUMENTATION, withinPath = IMAGE_WITHIN_PATH)
+	void allowedImageMavenWalaInstrumentation(String scenario) {
+		runImage(scenario);
+	}
+
+	/**
+	 * WalaInstrumentation: each image-output call the policy forbids is refused.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("refusedImageScenarios")
+	@Policy(value = WALAINSTRUMENTATION, withinPath = IMAGE_WITHIN_PATH)
+	void refusedImageMavenWalaInstrumentation(String scenario) {
+		runImage(scenario);
+	}
+}
