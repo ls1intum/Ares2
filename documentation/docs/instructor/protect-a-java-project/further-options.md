@@ -96,6 +96,11 @@ methods. This lets you register a custom parameter to control IO testing conveni
 inside the test method. Have a look at the test class linked above, or read the documentation
 of
 [`IOManager`](https://github.com/ls1intum/Ares2/blob/main/src/main/java/de/tum/cit/ase/ares/api/io/IOManager.java).
+
+Ares keeps one permanent stream as `System.out` and only the default `IOTester` switches where
+it writes. A custom manager that sets its own `System.out` captures what student code prints
+directly. A reference to `System.out` that student code kept before the test still goes to the
+console, not to the custom manager.
 :::
 
 ## Networking
