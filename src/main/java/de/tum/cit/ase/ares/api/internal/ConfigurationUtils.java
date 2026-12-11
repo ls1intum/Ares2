@@ -1,42 +1,278 @@
 package de.tum.cit.ase.ares.api.internal;
 
+import static de.tum.cit.ase.ares.api.localization.Messages.localized;
+
+import java.lang.annotation.Annotation;
+import java.lang.reflect.AnnotatedElement;
+import java.lang.reflect.Method;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.Spliterator;
+import java.util.Spliterators;
+import java.util.function.Consumer;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
+import org.junit.jupiter.api.extension.ExtensionContext;
+import org.junit.platform.commons.support.AnnotationSupport;
+import org.junit.platform.commons.support.HierarchyTraversalMode;
+import org.junit.platform.commons.support.ReflectionSupport;
 
 import de.tum.cit.ase.ares.api.MirrorOutput;
-import de.tum.cit.ase.ares.api.MirrorOutput.MirrorOutputPolicy;
+import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.PrivilegedExceptionsOnly;
 import de.tum.cit.ase.ares.api.context.TestContext;
 import de.tum.cit.ase.ares.api.context.TestContextUtils;
+import de.tum.cit.ase.ares.api.io.IOManager;
+import de.tum.cit.ase.ares.api.jupiter.JupiterContext;
+import de.tum.cit.ase.ares.api.jupiter.JupiterSecurityExtension;
+import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.OutputConfiguration;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.StrictTimeoutConfiguration;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SupervisedCode;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfiguration;
+import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicyReader;
 
-/** Resolvers for the non-policy test annotations retained by Ares. */
+/**
+ * Answers what a test's behavioural settings are. For the strict timeout and
+ * the output settings the nearer of the annotation and the active policy wins:
+ * the test method before its class. The policy is read once per file and kept
+ * for the test class, before Ares supervises any test code, so a file changed
+ * while tests run changes nothing.
+ */
 @API(status = Status.INTERNAL)
 public final class ConfigurationUtils {
+
+	/** The store namespace holding the read test-behaviour configurations. */
+	private static final ExtensionContext.Namespace NAMESPACE = ExtensionContext.Namespace
+			.create(ConfigurationUtils.class);
+
+	/** Not instantiable. */
 	private ConfigurationUtils() {
 	}
 
 	/**
-	 * Resolves whether standard output should be mirrored for a test.
+	 * Reads every policy file a test class can use (its own {@code @Policy} and
+	 * every method-level one) into the run's store, unless already there. Ares
+	 * calls this from its earliest callback, before any test code runs.
 	 *
-	 * @param context the current test context
-	 * @return whether mirroring is enabled
+	 * @param context the context of the class or of one of its tests.
 	 */
-	public static boolean shouldMirrorOutput(TestContext context) {
-		return TestContextUtils.findAnnotationIn(context, MirrorOutput.class).map(MirrorOutput::value)
-				.map(MirrorOutputPolicy::isEnabled).orElse(false);
+	public static void prepareTestBehavior(TestContext context) {
+		if (!(context instanceof JupiterContext jupiter)) {
+			return;
+		}
+		ExtensionContext classContext = classContextOf(jupiter.getExtensionContext());
+		Optional<Class<?>> testClass = classContext.getTestClass();
+		Stream.concat(testClass.stream().flatMap(type -> annotationsOf(type).stream()), testClass.stream()
+				.flatMap(type -> ReflectionSupport.findMethods(type, method -> true, HierarchyTraversalMode.TOP_DOWN)
+						.stream())
+				.flatMap(method -> AnnotationSupport.findAnnotation(method, Policy.class).stream()))
+				.map(ConfigurationUtils::activePolicyPathOrNone).flatMap(Optional::stream)
+				.forEach(path -> reading(classContext, path));
 	}
 
 	/**
-	 * Resolves the maximum number of standard-output characters for a test.
+	 * Returns the file of an active policy annotation, or nothing when it is
+	 * deactivated, names no file or names one that does not exist. Used only for
+	 * reading ahead: the test that uses the annotation reports the problem itself.
 	 *
-	 * @param context the current test context
-	 * @return the configured limit
+	 * @param policy the annotation.
+	 * @return the file.
+	 */
+	private static Optional<Path> activePolicyPathOrNone(Policy policy) {
+		try {
+			return activePolicyPath(policy);
+		} catch (RuntimeException unusable) {
+			return Optional.empty();
+		}
+	}
+
+	/**
+	 * Returns the test behaviour of the active policy, empty when no policy is
+	 * active. Read once per file and test run.
+	 *
+	 * @param context the test context.
+	 * @return the test behaviour; never null.
+	 */
+	public static TestBehaviorConfiguration testBehavior(TestContext context) {
+		return policyBehavior(context).behavior();
+	}
+
+	/**
+	 * Returns the custom I/O manager the active policy names, already checked.
+	 *
+	 * @param context the test context.
+	 * @return the manager class; empty unless the policy names a custom one.
+	 */
+	public static Optional<Class<? extends IOManager<?>>> findPolicyCustomIOManager(TestContext context) {
+		return policyBehavior(context).customIOManager();
+	}
+
+	/**
+	 * Returns what the active policy configures, read once per file and run.
+	 *
+	 * @param context the test context.
+	 * @return the configuration; empty when no policy is active.
+	 */
+	private static PolicyBehavior policyBehavior(TestContext context) {
+		Optional<Policy> policy = findPolicy(context);
+		ClassLoader loader = loaderOf(context.testClass());
+		if (context instanceof JupiterContext jupiter && policy.isPresent()) {
+			ExtensionContext classContext = classContextOf(jupiter.getExtensionContext());
+			Optional<Reading> earlier = earlierReading(classContext, policy.get());
+			if (earlier.isPresent()) {
+				return behaviorOf(earlier.get(), loader);
+			}
+			return policy.flatMap(ConfigurationUtils::activePolicyPath).map(path -> cached(classContext, path, loader))
+					.orElse(PolicyBehavior.NONE);
+		}
+		return policy.flatMap(ConfigurationUtils::activePolicyPath).map(path -> behaviorOf(readingOf(path), loader))
+				.orElse(PolicyBehavior.NONE);
+	}
+
+	/**
+	 * Returns an active policy's earlier reading in this run, failed ones included,
+	 * without checking that the file still exists, so a test that moves or deletes
+	 * its policy afterwards keeps the reading, or the error, it started with.
+	 *
+	 * @param classContext the class context, whose run's store holds the cache.
+	 * @param policy       the annotation.
+	 * @return the earlier reading; empty when there is none.
+	 */
+	private static Optional<Reading> earlierReading(ExtensionContext classContext, Policy policy) {
+		if (!policy.activated() || policy.value().isBlank()) {
+			return Optional.empty();
+		}
+		try {
+			return Optional.ofNullable(runStore(classContext).get(key(Path.of(policy.value())), Reading.class));
+		} catch (InvalidPathException invalid) {
+			return Optional.empty();
+		}
+	}
+
+	/**
+	 * Returns the active policy's strict timeout.
+	 *
+	 * @param context the test context.
+	 * @return the strict timeout; empty when not configured.
+	 */
+	public static Optional<StrictTimeoutConfiguration> findPolicyStrictTimeout(TestContext context) {
+		return Optional.ofNullable(testBehavior(context).regardingTheStrictTimeoutForTheTestCases());
+	}
+
+	/**
+	 * Returns the active policy's output settings.
+	 *
+	 * @param context the test context.
+	 * @return the output settings; empty when not configured.
+	 */
+	public static Optional<OutputConfiguration> findPolicyOutput(TestContext context) {
+		return Optional.ofNullable(testBehavior(context).regardingTheOutputOfTheTestCases());
+	}
+
+	/**
+	 * Returns whether a test's output is echoed.
+	 *
+	 * @param context the test context.
+	 * @return whether output is echoed.
+	 */
+	public static boolean shouldMirrorOutput(TestContext context) {
+		return resolveOutputMirroring(context).mirrored();
+	}
+
+	/**
+	 * Returns how much output a test may write per stream.
+	 *
+	 * @param context the test context.
+	 * @return the output limit.
 	 */
 	public static long getMaxStandardOutput(TestContext context) {
-		return TestContextUtils.findAnnotationIn(context, MirrorOutput.class).map(MirrorOutput::maxCharCount)
-				.orElse(MirrorOutput.DEFAULT_MAX_STD_OUT);
+		return resolveOutputMirroring(context).maximumCharacterCount();
+	}
+
+	/**
+	 * Resolves mirroring and the limit, each on its own: the nearer of the nearest
+	 * {@code @MirrorOutput} and the policy field wins. At the same level the
+	 * annotation decides mirroring and the lower limit applies. Without either, no
+	 * echo and the default limit.
+	 *
+	 * @param context the test context.
+	 * @return the resolved settings.
+	 */
+	public static ResolvedOutputMirroring resolveOutputMirroring(TestContext context) {
+		Optional<MirrorOutput> annotation = TestContextUtils.findAnnotationIn(context, MirrorOutput.class);
+		Optional<OutputConfiguration> policy = findPolicyOutput(context);
+		Optional<Boolean> policyMirrored = policy.map(OutputConfiguration::theOutputIsMirrored);
+		Optional<Long> policyLimit = policy.map(OutputConfiguration::theMaximumNumberOfOutputCharactersIs);
+		if (annotation.isEmpty()) {
+			return new ResolvedOutputMirroring(policyMirrored.orElse(false),
+					policyLimit.orElse(MirrorOutput.DEFAULT_MAX_STD_OUT));
+		}
+		int policyLevel = policyLevelComparedTo(context, MirrorOutput.class);
+		boolean mirrored = policyLevel < 0 && policyMirrored.isPresent() ? policyMirrored.get()
+				: annotation.get().value().isEnabled();
+		return new ResolvedOutputMirroring(mirrored,
+				outputLimit(annotation.get().maxCharCount(), policyLimit, policyLevel));
+	}
+
+	/**
+	 * The output limit when an annotation sets one: the policy's when it is nearer,
+	 * the lower of the two at the same level, else the annotation's.
+	 *
+	 * @param annotationLimit the nearest {@code @MirrorOutput}'s limit.
+	 * @param policyLimit     the limit the policy writes, if any.
+	 * @param policyLevel     the policy's level compared to the annotation's, as
+	 *                        {@link #policyLevelComparedTo} returns it.
+	 * @return the limit that applies.
+	 */
+	private static long outputLimit(long annotationLimit, Optional<Long> policyLimit, int policyLevel) {
+		if (policyLimit.isEmpty() || policyLevel > 0) {
+			return annotationLimit;
+		}
+		return policyLevel < 0 ? policyLimit.get() : Math.min(annotationLimit, policyLimit.get());
+	}
+
+	/**
+	 * Compares how near the active policy and an annotation sit to the test. The
+	 * levels, nearest first, are the test method, its class, then each enclosing
+	 * class; a missing one counts as farthest.
+	 *
+	 * @param context    the test context.
+	 * @param annotation the annotation that can make the same setting.
+	 * @return below zero when the policy is nearer, zero at the same level, above
+	 *         zero when the annotation is nearer.
+	 */
+	static int policyLevelComparedTo(TestContext context, Class<? extends Annotation> annotation) {
+		List<AnnotatedElement> levels = TestContextUtils.getAnnotatedElementsInnermostFirst(context).toList();
+		return Integer.compare(levelOf(levels, Policy.class), levelOf(levels, annotation));
+	}
+
+	/**
+	 * The first level carrying the annotation, found as
+	 * {@link TestContextUtils#findAnnotationIn} finds it.
+	 *
+	 * @param levels     the test method and its classes, nearest first.
+	 * @param annotation the annotation.
+	 * @return its level; the number of levels when none carries it.
+	 */
+	private static int levelOf(List<AnnotatedElement> levels, Class<? extends Annotation> annotation) {
+		return IntStream.range(0, levels.size())
+				.filter(level -> AnnotationSupport.findAnnotation(levels.get(level), annotation).isPresent())
+				.findFirst().orElse(levels.size());
 	}
 
 	/**
@@ -48,5 +284,542 @@ public final class ConfigurationUtils {
 	public static Optional<String> getNonprivilegedFailureMessage(TestContext context) {
 		return TestContextUtils.findAnnotationIn(context, PrivilegedExceptionsOnly.class)
 				.map(PrivilegedExceptionsOnly::value);
+	}
+
+	/**
+	 * Mirroring and the output limit, resolved together.
+	 *
+	 * @param mirrored              whether output is echoed.
+	 * @param maximumCharacterCount the output limit per stream.
+	 */
+	public record ResolvedOutputMirroring(boolean mirrored, long maximumCharacterCount) {
+	}
+
+	/**
+	 * Returns the cached configuration of a policy file, reading it on first use.
+	 *
+	 * @param classContext the class context, whose run's store holds the cache.
+	 * @param policyPath   the policy file.
+	 * @param loader       the loader of the test classes.
+	 * @return the configuration.
+	 */
+	private static PolicyBehavior cached(ExtensionContext classContext, Path policyPath, ClassLoader loader) {
+		return behaviorOf(reading(classContext, policyPath), loader);
+	}
+
+	/**
+	 * What a reading configures for the given loader, or its stored error thrown
+	 * again, so every test using a broken policy fails with the same error. The
+	 * custom I/O manager is checked per loader, since each loader can find a
+	 * different class under the same name.
+	 *
+	 * @param reading the reading.
+	 * @param loader  the loader of the test classes.
+	 * @return the configuration.
+	 * @throws RuntimeException the error the reading failed with
+	 */
+	private static PolicyBehavior behaviorOf(Reading reading, ClassLoader loader) {
+		if (reading.failure() != null) {
+			throw reading.failure();
+		}
+		return reading.managers().computeIfAbsent(loader, ignored -> checkedBehavior(reading, loader)).orElseThrow();
+	}
+
+	/**
+	 * Checks the custom I/O manager a reading names against one loader, keeping a
+	 * refusal as the result so the loader's later tests fail with the same error.
+	 *
+	 * @param reading the reading, read without failure.
+	 * @param loader  the loader of the test classes.
+	 * @return the configuration, or the refusal.
+	 */
+	private static Checked checkedBehavior(Reading reading, ClassLoader loader) {
+		try {
+			Optional<Class<? extends IOManager<?>>> customIOManager = Optional
+					.ofNullable(reading.behavior().regardingTheOutputOfTheTestCases())
+					.flatMap(OutputConfiguration::customManagerClassName)
+					.map(name -> IOManagerReference.resolve(name, reading.supervisedCode(), loader));
+			return new Checked(new PolicyBehavior(reading.behavior(), customIOManager), null);
+		} catch (RuntimeException refused) {
+			return new Checked(null, refused);
+		}
+	}
+
+	/**
+	 * Returns the cached reading of a policy file, reading it on first use. A
+	 * failure is kept, so each test using that file fails with the same error.
+	 *
+	 * @param classContext the class context, whose run's store holds the cache.
+	 * @param policyPath   the policy file.
+	 * @return the reading.
+	 */
+	private static Reading reading(ExtensionContext classContext, Path policyPath) {
+		return runStore(classContext).getOrComputeIfAbsent(key(policyPath), ignored -> readingOf(policyPath),
+				Reading.class);
+	}
+
+	/**
+	 * Reads a policy file's test behaviour through the reader, never the director,
+	 * keeping a failure as the result.
+	 *
+	 * @param policyPath the policy file.
+	 * @return the reading.
+	 */
+	private static Reading readingOf(Path policyPath) {
+		try {
+			SupervisedCode supervisedCode = supervisedCodeOf(policyPath);
+			return new Reading(supervisedCode, supervisedCode.theFollowingTestBehaviorIsConfiguredOrEmpty(), null,
+					Collections.synchronizedMap(new HashMap<>()));
+		} catch (RuntimeException unreadable) {
+			return new Reading(null, null, unreadable, Collections.synchronizedMap(new HashMap<>()));
+		}
+	}
+
+	/**
+	 * The cache key of a policy file, its absolute name with {@code .} and
+	 * {@code ..} removed, as the policy reader opens it.
+	 *
+	 * @param policyPath the policy file.
+	 * @return the key.
+	 */
+	private static String key(Path policyPath) {
+		return policyPath.toAbsolutePath().normalize().toString();
+	}
+
+	/**
+	 * One policy file's reading as kept in the cache: what it configures, or why it
+	 * could not be read, and its custom I/O manager as checked per loader.
+	 *
+	 * @param supervisedCode the supervised-code part; null when unreadable.
+	 * @param behavior       what the file configures; null when unreadable.
+	 * @param failure        why it could not be read; null when it was read.
+	 * @param managers       the configuration as checked for each loader.
+	 */
+	private record Reading(SupervisedCode supervisedCode, TestBehaviorConfiguration behavior, RuntimeException failure,
+			Map<ClassLoader, Checked> managers) {
+	}
+
+	/**
+	 * A reading's configuration as checked for one loader, or why its custom I/O
+	 * manager was refused there.
+	 *
+	 * @param behavior the configuration; null when refused.
+	 * @param refusal  why the manager was refused; null when accepted.
+	 */
+	private record Checked(PolicyBehavior behavior, RuntimeException refusal) {
+
+		/**
+		 * Returns the configuration, or throws the kept refusal.
+		 *
+		 * @return the configuration.
+		 * @throws RuntimeException the refusal
+		 */
+		private PolicyBehavior orElseThrow() {
+			if (refusal != null) {
+				throw refusal;
+			}
+			return behavior;
+		}
+	}
+
+	/**
+	 * Reads a policy file's supervised-code part through the reader, never the
+	 * director.
+	 *
+	 * @param policyPath the policy file.
+	 * @return the supervised-code part.
+	 */
+	private static SupervisedCode supervisedCodeOf(Path policyPath) {
+		SecurityPolicy securityPolicy = SecurityPolicyReader.selectSecurityPolicyReader(policyPath)
+				.readSecurityPolicyFrom(policyPath);
+		return securityPolicy.regardingTheSupervisedCode();
+	}
+
+	/**
+	 * Returns the loader of the test classes.
+	 *
+	 * @param testClass the test class, if known.
+	 * @return its loader, else the thread's.
+	 */
+	private static ClassLoader loaderOf(Optional<Class<?>> testClass) {
+		return testClass.map(Class::getClassLoader).orElseGet(() -> Thread.currentThread().getContextClassLoader());
+	}
+
+	/**
+	 * What one policy file configures for tests, as kept in the cache.
+	 *
+	 * @param behavior        the test behaviour.
+	 * @param customIOManager the checked custom I/O manager, if one is named.
+	 */
+	private record PolicyBehavior(TestBehaviorConfiguration behavior,
+			Optional<Class<? extends IOManager<?>>> customIOManager) {
+
+		/** What no active policy configures. */
+		private static final PolicyBehavior NONE = new PolicyBehavior(new TestBehaviorConfiguration(),
+				Optional.empty());
+	}
+
+	/**
+	 * Returns the store of the whole test run, where policy readings are kept: a
+	 * later test class gets the reading the run started with, even when test code
+	 * has since changed the file.
+	 *
+	 * @param context any context of the run.
+	 * @return the run's store.
+	 */
+	private static ExtensionContext.Store runStore(ExtensionContext context) {
+		return context.getRoot().getStore(NAMESPACE);
+	}
+
+	/**
+	 * Returns the class context a context belongs to, itself when it is one.
+	 *
+	 * @param context a class or method context.
+	 * @return the nearest context with a test class and no test method.
+	 */
+	private static ExtensionContext classContextOf(ExtensionContext context) {
+		ExtensionContext current = context;
+		while (current.getTestMethod().isPresent() && current.getParent().isPresent()) {
+			current = current.getParent().get();
+		}
+		return current;
+	}
+
+	/**
+	 * Returns the {@code @Policy} of a class, if any.
+	 *
+	 * @param type the class.
+	 * @return the annotation, at most one.
+	 */
+	private static List<Policy> annotationsOf(Class<?> type) {
+		return AnnotationSupport.findAnnotation(type, Policy.class).stream().toList();
+	}
+
+	/**
+	 * Returns the file of an active policy annotation, empty when it is deactivated
+	 * or names no file.
+	 *
+	 * @param policy the annotation.
+	 * @return the file.
+	 */
+	private static Optional<Path> activePolicyPath(Policy policy) {
+		if (!policy.activated() || policy.value().isBlank()) {
+			return Optional.empty();
+		}
+		return Optional.of(JupiterSecurityExtension.testAndGetPolicyValue(policy));
+	}
+
+	/**
+	 * Returns the {@code @Policy} that applies to a test, the nearest one. An
+	 * active one naming no file still means the policy-free configuration, unless
+	 * the policy that would apply without it names a file: it is then refused,
+	 * since it would hide that file. Security and test behaviour both use this.
+	 *
+	 * @param context the test context.
+	 * @return the nearest {@code @Policy}; empty when there is none.
+	 * @throws SecurityException if a blank {@code @Policy} hides a policy file.
+	 */
+	public static Optional<Policy> findPolicy(TestContext context) {
+		Optional<Policy> nearest = TestContextUtils.findAnnotationIn(context, Policy.class);
+		if (nearest.filter(ConfigurationUtils::isActiveAndBlank).isPresent()) {
+			refuseIfHidingAPolicyFile(context);
+		}
+		return nearest;
+	}
+
+	/**
+	 * Refuses the nearest {@code @Policy}, active and blank, when it hides a
+	 * farther policy file. Only then are the farther classes looked at, so a test
+	 * whose nearest policy decides alone never loads them.
+	 *
+	 * @param context the test context.
+	 * @throws SecurityException if a farther policy file is hidden.
+	 */
+	private static void refuseIfHidingAPolicyFile(TestContext context) {
+		PolicyAt nearest = policiesInnermostFirst(context).findFirst().orElseThrow();
+		hiddenPolicy(policiesInnermostFirst(context)).ifPresent(hidden -> refuseHiding(nearest, hidden));
+	}
+
+	/**
+	 * Returns the policy that would apply without the nearest one: the next one
+	 * farther out that is not itself active and blank, when it is active. It stops
+	 * at that policy, so nothing farther is looked at.
+	 *
+	 * @param policies the policies, nearest first.
+	 * @return the hidden policy naming a file; empty when nothing is hidden.
+	 */
+	private static Optional<PolicyAt> hiddenPolicy(Stream<PolicyAt> policies) {
+		return policies.skip(1).filter(farther -> !isActiveAndBlank(farther.policy())).findFirst()
+				.filter(farther -> farther.policy().activated());
+	}
+
+	/**
+	 * Refuses a blank {@code @Policy} that hides a farther policy file, naming both
+	 * places and the file.
+	 *
+	 * @param nearest the blank {@code @Policy} and where it sits.
+	 * @param hidden  the hidden {@code @Policy} and where it sits.
+	 * @throws SecurityException always.
+	 */
+	private static void refuseHiding(PolicyAt nearest, PolicyAt hidden) {
+		throw new SecurityException(localized("security.policy.blank.hides.policy.file", nameOf(nearest.element()), //$NON-NLS-1$
+				hidden.policy().value(), nameOf(hidden.element())));
+	}
+
+	/**
+	 * Returns whether a {@code @Policy} is active and names no file.
+	 *
+	 * @param policy the annotation.
+	 * @return whether it is active and its file is blank.
+	 */
+	private static boolean isActiveAndBlank(Policy policy) {
+		return policy.activated() && policy.value().isBlank();
+	}
+
+	/**
+	 * Lists every {@code @Policy} in the order the nearest-wins search meets them:
+	 * the test method, then each class from the innermost outwards, each with its
+	 * interfaces and superclasses in the order JUnit searches them.
+	 *
+	 * @param context the test context.
+	 * @return the policies and where each is declared, nearest first, found only as
+	 *         far as the caller reads.
+	 */
+	private static Stream<PolicyAt> policiesInnermostFirst(TestContext context) {
+		return TestContextUtils.getAnnotatedElementsInnermostFirst(context).flatMap(ConfigurationUtils::declaringLevels)
+				.flatMap(level -> policiesOn(level).map(policy -> new PolicyAt(level, policy)));
+	}
+
+	/**
+	 * Returns every {@code @Policy} a method or type carries itself, in the order
+	 * JUnit's annotation search meets them: the direct one, then those its own
+	 * annotations carry, each searched in turn the same way. It reads only as far
+	 * as the caller does.
+	 *
+	 * @param element the method or type.
+	 * @return its policies, nearest first; none for inherited ones.
+	 */
+	static Stream<Policy> policiesOn(AnnotatedElement element) {
+		return StreamSupport.stream(new CarriedPolicies(element), false);
+	}
+
+	/**
+	 * Walks the policies an element carries, depth first and only as far as it is
+	 * asked to. Like JUnit, it searches each annotation use once, compared by
+	 * value, and leaves out the {@code java.lang.annotation} types.
+	 */
+	private static final class CarriedPolicies extends Spliterators.AbstractSpliterator<Policy> {
+
+		/** The element whose direct policy comes first; null once read. */
+		private AnnotatedElement root;
+
+		/** The element whose own annotations are still to be queued; null when none. */
+		private AnnotatedElement toExpand;
+
+		/** The annotation uses still to search, the next one first. */
+		private final Deque<Annotation> pending = new ArrayDeque<>();
+
+		/** The annotation uses already searched. */
+		private final Set<Annotation> searched = new HashSet<>();
+
+		/**
+		 * Starts the walk at an element.
+		 *
+		 * @param element the method or type.
+		 */
+		CarriedPolicies(AnnotatedElement element) {
+			super(Long.MAX_VALUE, Spliterator.ORDERED | Spliterator.NONNULL);
+			this.root = element;
+		}
+
+		/**
+		 * Hands the next policy to the action, if there is one.
+		 *
+		 * @param action what receives the policy.
+		 * @return whether there was one.
+		 */
+		@Override
+		public boolean tryAdvance(Consumer<? super Policy> action) {
+			Optional<Policy> next = nextPolicy();
+			next.ifPresent(action);
+			return next.isPresent();
+		}
+
+		/**
+		 * Finds the next policy: first the element's direct one, then those its
+		 * annotations carry.
+		 *
+		 * @return the next policy; empty when the walk is over.
+		 */
+		private Optional<Policy> nextPolicy() {
+			Optional<Policy> next = rootPolicy();
+			while (next.isEmpty() && queueAndCheckPending()) {
+				next = searchNextUse();
+			}
+			return next;
+		}
+
+		/**
+		 * Returns the element's direct policy once, leaving its annotations to be
+		 * queued only if the walk goes on.
+		 *
+		 * @return the direct policy; empty when there is none or it was returned.
+		 */
+		private Optional<Policy> rootPolicy() {
+			if (root == null) {
+				return Optional.empty();
+			}
+			toExpand = root;
+			root = null;
+			return Optional.ofNullable(toExpand.getDeclaredAnnotation(Policy.class));
+		}
+
+		/**
+		 * Queues the annotations of the element last searched in front of the rest, in
+		 * declared order, and says whether any use is left to search.
+		 *
+		 * @return whether a use is pending.
+		 */
+		private boolean queueAndCheckPending() {
+			if (toExpand != null) {
+				Annotation[] annotations = toExpand.getDeclaredAnnotations();
+				toExpand = null;
+				for (int index = annotations.length - 1; index >= 0; index--) {
+					pending.push(annotations[index]);
+				}
+			}
+			return !pending.isEmpty();
+		}
+
+		/**
+		 * Searches the next pending annotation use, unless it was searched already or
+		 * its type is left out, and returns the policy its type declares directly.
+		 *
+		 * @return that policy; empty when the use was skipped or has none.
+		 */
+		private Optional<Policy> searchNextUse() {
+			Annotation use = pending.pop();
+			Class<? extends Annotation> type = use.annotationType();
+			if (type == Policy.class || type.getName().startsWith("java.lang.annotation.") || !searched.add(use)) { //$NON-NLS-1$
+				return Optional.empty();
+			}
+			toExpand = type;
+			return Optional.ofNullable(type.getDeclaredAnnotation(Policy.class));
+		}
+	}
+
+	/**
+	 * Returns the places a level can take its {@code @Policy} from: a method
+	 * itself, or a class and the types it inherits from.
+	 *
+	 * @param level the test method or a class.
+	 * @return the places, nearest first.
+	 */
+	private static Stream<AnnotatedElement> declaringLevels(AnnotatedElement level) {
+		if (!(level instanceof Class<?> type)) {
+			return Stream.of(level);
+		}
+		return typesInSearchOrder(type).map(AnnotatedElement.class::cast);
+	}
+
+	/**
+	 * Returns a type and the types it inherits from in the order JUnit's annotation
+	 * search first meets them: the type, then each interface with its own, then the
+	 * superclass with its own, never {@code Object}. Each type is met once, and
+	 * only as far as the caller reads.
+	 *
+	 * @param type the class or interface.
+	 * @return the types, nearest first, each once.
+	 */
+	static Stream<Class<?>> typesInSearchOrder(Class<?> type) {
+		Deque<Class<?>> pending = new ArrayDeque<>();
+		pending.push(type);
+		Set<Class<?>> met = new HashSet<>();
+		return Stream.iterate(nextType(pending, met), Objects::nonNull, ignored -> nextType(pending, met));
+	}
+
+	/**
+	 * Takes the next type not met yet from the pending ones and puts the types it
+	 * inherits from in front of the rest, so the walk goes depth first.
+	 *
+	 * @param pending the types still to look at, the next one first.
+	 * @param met     the types already returned.
+	 * @return the next type; null when none is left.
+	 */
+	private static Class<?> nextType(Deque<Class<?>> pending, Set<Class<?>> met) {
+		while (!pending.isEmpty()) {
+			Class<?> type = pending.pop();
+			if (met.add(type)) {
+				pushInheritedTypes(type, pending);
+				return type;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Puts the types a type inherits from in front of the pending ones, its
+	 * interfaces in declared order before its superclass, leaving out
+	 * {@code Annotation} and {@code Object} as JUnit does.
+	 *
+	 * @param type    the type just met.
+	 * @param pending the types still to look at.
+	 */
+	private static void pushInheritedTypes(Class<?> type, Deque<Class<?>> pending) {
+		Class<?> superclass = type.getSuperclass();
+		if (superclass != null && superclass != Object.class) {
+			pending.push(superclass);
+		}
+		Class<?>[] interfaces = type.getInterfaces();
+		for (int index = interfaces.length - 1; index >= 0; index--) {
+			if (interfaces[index] != Annotation.class) {
+				pending.push(interfaces[index]);
+			}
+		}
+	}
+
+	/**
+	 * Names where a {@code @Policy} sits: a class by its name, a method as class
+	 * name, {@code #} and method name.
+	 *
+	 * @param element the method or class.
+	 * @return its name.
+	 */
+	private static String nameOf(AnnotatedElement element) {
+		if (element instanceof Method method) {
+			return method.getDeclaringClass().getName() + "#" + method.getName(); //$NON-NLS-1$
+		}
+		return element instanceof Class<?> type ? type.getName() : element.toString();
+	}
+
+	/**
+	 * A {@code @Policy} and the method or class it was found on.
+	 *
+	 * @param element the method or class.
+	 * @param policy  the annotation.
+	 */
+	private record PolicyAt(AnnotatedElement element, Policy policy) {
+	}
+
+	/**
+	 * Loads a class by its canonical name, trying each nesting reading.
+	 *
+	 * @param canonicalName the canonical name.
+	 * @param loader        the loader.
+	 * @return the class; empty when none matches.
+	 */
+	static Optional<Class<?>> loadByCanonicalName(String canonicalName, ClassLoader loader) {
+		String binaryName = canonicalName;
+		while (true) {
+			try {
+				return Optional.of(Class.forName(binaryName, false, loader));
+			} catch (ClassNotFoundException | LinkageError notThisReading) {
+				int lastDot = binaryName.lastIndexOf('.');
+				if (lastDot < 0) {
+					return Optional.empty();
+				}
+				binaryName = binaryName.substring(0, lastDot) + '$' + binaryName.substring(lastDot + 1);
+			}
+		}
 	}
 }

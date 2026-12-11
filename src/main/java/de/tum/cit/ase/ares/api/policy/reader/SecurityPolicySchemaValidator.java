@@ -3,6 +3,8 @@ package de.tum.cit.ase.ares.api.policy.reader;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
@@ -19,8 +21,11 @@ import de.tum.cit.ase.ares.api.AresConstants;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.PolicyValueValidator;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.InputOutputManagerKind;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.LanguageNameRules;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.PolicyDuration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ProgrammingLanguageConfiguration;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorFieldNames;
 
 /**
  * Validates the parsed policy tree before Jackson binds it to records.
@@ -69,8 +74,6 @@ public final class SecurityPolicySchemaValidator {
 	private static final Set<String> PACKAGE_FIELDS = Set.of("importTheFollowingPackage");
 	/** The fields of one timeout permission. */
 	private static final Set<String> TIMEOUT_FIELDS = Set.of("timeout");
-	/** The fields allowed under theFollowingTestBehaviorIsConfigured; none yet. */
-	private static final Set<String> TEST_BEHAVIOR_FIELDS = Set.of();
 	/** The required fields that hold a list, so a null there gets the [] hint. */
 	private static final Set<String> LIST_FIELDS = Set.of("theFollowingClassesAreTestClasses",
 			"regardingFileSystemInteractions", "regardingNetworkConnections", "regardingCommandExecutions",
@@ -130,9 +133,127 @@ public final class SecurityPolicySchemaValidator {
 			requireWholeNumberWithin(permission, "timeout", entry("regardingTimeouts", index++), 1L, Long.MAX_VALUE,
 					"policy.schema.timeout");
 		}
-		JsonNode testBehavior = supervisedCode.get("theFollowingTestBehaviorIsConfigured");
+		JsonNode testBehavior = supervisedCode.get(TestBehaviorFieldNames.WRAPPER);
 		if (testBehavior != null) {
-			requireObject(testBehavior, "theFollowingTestBehaviorIsConfigured", TOP, TEST_BEHAVIOR_FIELDS, Set.of());
+			validateTestBehavior(testBehavior);
+		}
+	}
+
+	/**
+	 * Checks the test-behaviour wrapper and each category in it: only known keys,
+	 * every required key present, no explicit null anywhere, and each value of the
+	 * right kind. Ranges and combinations are checked when the records are built.
+	 *
+	 * @param testBehavior the wrapper's node.
+	 * @throws MismatchedInputException naming the offending field.
+	 */
+	private static void validateTestBehavior(JsonNode testBehavior) throws MismatchedInputException {
+		Map<String, List<String>> fieldsByCategory = TestBehaviorFieldNames.FIELDS_BY_CATEGORY;
+		requireObject(testBehavior, TestBehaviorFieldNames.WRAPPER, TOP, fieldsByCategory.keySet(), Set.of());
+		for (Map.Entry<String, List<String>> category : fieldsByCategory.entrySet()) {
+			JsonNode node = testBehavior.get(category.getKey());
+			if (node == null) {
+				continue;
+			}
+			requireObject(node, category.getKey(), category.getKey(), Set.copyOf(category.getValue()),
+					TestBehaviorFieldNames.REQUIRED_BY_CATEGORY.get(category.getKey()));
+			for (String field : category.getValue()) {
+				if (node.has(field) && node.get(field).isNull()) {
+					fail("policy.schema.null", child(category.getKey(), field));
+				}
+			}
+		}
+		validateStrictTimeout(testBehavior.get(TestBehaviorFieldNames.STRICT_TIMEOUT));
+		validateOutput(testBehavior.get(TestBehaviorFieldNames.OUTPUT));
+	}
+
+	/**
+	 * Checks the strict-timeout category's values: both are durations.
+	 *
+	 * @param node the category's node, or null when absent.
+	 * @throws MismatchedInputException naming the offending field.
+	 */
+	private static void validateStrictTimeout(JsonNode node) throws MismatchedInputException {
+		if (node == null) {
+			return;
+		}
+		String path = TestBehaviorFieldNames.STRICT_TIMEOUT;
+		requireDuration(node, TestBehaviorFieldNames.THE_STRICT_TIMEOUT_IS, path);
+		if (node.has(TestBehaviorFieldNames.THE_GRACE_PERIOD_IS)) {
+			requireDuration(node, TestBehaviorFieldNames.THE_GRACE_PERIOD_IS, path);
+		}
+	}
+
+	/**
+	 * Checks the output category's values: a boolean, a whole number, a manager
+	 * name and a class name.
+	 *
+	 * @param node the category's node, or null when absent.
+	 * @throws MismatchedInputException naming the offending field.
+	 */
+	private static void validateOutput(JsonNode node) throws MismatchedInputException {
+		if (node == null) {
+			return;
+		}
+		String path = TestBehaviorFieldNames.OUTPUT;
+		requireOptionalBoolean(node, TestBehaviorFieldNames.THE_OUTPUT_IS_MIRRORED, path);
+		if (node.has(TestBehaviorFieldNames.THE_MAXIMUM_NUMBER_OF_OUTPUT_CHARACTERS_IS)) {
+			requireWholeNumberWithin(node, TestBehaviorFieldNames.THE_MAXIMUM_NUMBER_OF_OUTPUT_CHARACTERS_IS, path,
+					Long.MIN_VALUE, Long.MAX_VALUE, "policy.schema.long");
+		}
+		requireOptionalChoice(node, TestBehaviorFieldNames.THE_INPUT_AND_OUTPUT_ARE_MANAGED_BY, path,
+				InputOutputManagerKind.values());
+		if (node.has(TestBehaviorFieldNames.THE_CUSTOM_INPUT_AND_OUTPUT_MANAGER_IS)) {
+			requireText(node, TestBehaviorFieldNames.THE_CUSTOM_INPUT_AND_OUTPUT_MANAGER_IS, path);
+		}
+	}
+
+	/**
+	 * Requires a field to be a duration such as {@code "2 SECONDS"}.
+	 *
+	 * @param parent the object holding the field.
+	 * @param field  the field name.
+	 * @param path   the short path of the object.
+	 * @throws MismatchedInputException if it is not a duration.
+	 */
+	private static void requireDuration(JsonNode parent, String field, String path) throws MismatchedInputException {
+		requireText(parent, field, path);
+		if (PolicyDuration.tryParse(parent.get(field).textValue()).isEmpty()) {
+			fail("policy.schema.duration", child(path, field), quote(parent.get(field)));
+		}
+	}
+
+	/**
+	 * Accepts a field that is absent or names one of the given constants.
+	 *
+	 * @param parent    the object holding the field.
+	 * @param field     the field name.
+	 * @param path      the short path of the object.
+	 * @param constants the allowed constants.
+	 * @throws MismatchedInputException if the field names none of them.
+	 */
+	private static void requireOptionalChoice(JsonNode parent, String field, String path, Enum<?>[] constants)
+			throws MismatchedInputException {
+		JsonNode node = parent.get(field);
+		Set<String> names = new TreeSet<>(Arrays.stream(constants).map(Enum::name).toList());
+		if (node != null && (!node.isTextual() || !names.contains(node.textValue()))) {
+			fail("policy.schema.choice", child(path, field), quote(node), String.join(", ", names));
+		}
+	}
+
+	/**
+	 * Accepts a field that is absent, true or false.
+	 *
+	 * @param parent the object holding the field.
+	 * @param field  the field name.
+	 * @param path   the short path of the object.
+	 * @throws MismatchedInputException if the field holds anything else.
+	 */
+	private static void requireOptionalBoolean(JsonNode parent, String field, String path)
+			throws MismatchedInputException {
+		JsonNode node = parent.get(field);
+		if (node != null && !node.isBoolean()) {
+			fail("policy.schema.boolean.optional", child(path, field), quote(node));
 		}
 	}
 

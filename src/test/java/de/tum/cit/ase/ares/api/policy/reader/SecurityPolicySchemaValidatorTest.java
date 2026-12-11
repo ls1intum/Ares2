@@ -13,6 +13,7 @@ import java.math.BigInteger;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -34,6 +35,7 @@ import de.tum.cit.ase.ares.api.AresConstants;
 import de.tum.cit.ase.ares.api.localization.AdviceActionWording;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ProgrammingLanguageConfiguration;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorFieldNames;
 
 /**
  * Checks each rule of the policy schema validator on its own. Every rejection
@@ -259,7 +261,7 @@ class SecurityPolicySchemaValidatorTest {
 
 	/**
 	 * Checks that an unknown field in the test behaviour object is refused with the
-	 * hint that the object takes no fields yet.
+	 * list of the categories it takes.
 	 */
 	@Test
 	void rejectsAnUnknownFieldInTheTestBehavior() {
@@ -267,7 +269,30 @@ class SecurityPolicySchemaValidatorTest {
 		ObjectNode behavior = NODES.objectNode();
 		behavior.set("extra", NODES.textNode("x"));
 		((ObjectNode) tree.at(SUPERVISED)).set("theFollowingTestBehaviorIsConfigured", behavior);
-		assertRejected(tree, "", "policy.schema.unknown.field.none", "theFollowingTestBehaviorIsConfigured", "extra");
+		assertRejected(tree, "", "policy.schema.unknown.field", "theFollowingTestBehaviorIsConfigured", "extra",
+				String.join(", ", new TreeSet<>(TestBehaviorFieldNames.FIELDS_BY_CATEGORY.keySet())));
+	}
+
+	/**
+	 * Checks that the strict timeout's former field names are refused as unknown,
+	 * with the current names listed, so an old policy does not lose its timeout
+	 * silently.
+	 */
+	@Test
+	void rejectsTheFormerStrictTimeoutFieldNames() {
+		for (String former : List.of("theTimeoutIs", "theTerminationGraceIs")) {
+			ObjectNode tree = validTree();
+			ObjectNode timeout = NODES.objectNode();
+			timeout.set(TestBehaviorFieldNames.THE_STRICT_TIMEOUT_IS, NODES.textNode("2 SECONDS"));
+			timeout.set(former, NODES.textNode("2 SECONDS"));
+			ObjectNode behavior = NODES.objectNode();
+			behavior.set(TestBehaviorFieldNames.STRICT_TIMEOUT, timeout);
+			((ObjectNode) tree.at(SUPERVISED)).set("theFollowingTestBehaviorIsConfigured", behavior);
+			String message = AdviceActionWording.inLocale(Locale.ENGLISH, () -> rejection(tree));
+			assertTrue(message.contains("unknown field " + former), message);
+			assertTrue(message.contains(TestBehaviorFieldNames.THE_STRICT_TIMEOUT_IS), message);
+			assertTrue(message.contains(TestBehaviorFieldNames.THE_GRACE_PERIOD_IS), message);
+		}
 	}
 
 	/** Checks that two unknown fields are named together, in order. */
