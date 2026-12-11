@@ -26,6 +26,7 @@ import org.junit.platform.commons.support.ReflectionSupport;
 import de.tum.cit.ase.ares.api.Deadline;
 import de.tum.cit.ase.ares.api.context.TestType;
 import de.tum.cit.ase.ares.api.internal.ConfigurationUtils;
+import de.tum.cit.ase.ares.api.internal.ReportingUtils;
 import de.tum.cit.ase.ares.api.internal.TestGuardUtils;
 
 /**
@@ -464,20 +465,31 @@ public final class JupiterTestGuard
 	}
 
 	/**
-	 * Redacts a failure of a hidden test's constructor or lifecycle method before
-	 * Jupiter receives it; any other failure is returned unchanged.
+	 * Reports a failure of a test's constructor or lifecycle method before Jupiter
+	 * receives it: a hidden test's as its fixed text, otherwise as the policy's
+	 * failure feedback allows, a blocked action at the feedback level, and, when
+	 * only privileged failures are reported, any other failure except JUnit's own
+	 * abort as the policy's message.
 	 *
 	 * @param context the invocation's context.
 	 * @param failure the failure.
 	 * @return the failure to throw instead.
 	 */
 	static Throwable invocationFailure(ExtensionContext context, Throwable failure) {
-		return isHidden(context) ? redactHiddenLifecycleFailure(failure) : failure;
+		return ReportingUtils.processLifecycleFailure(failure, JupiterContext.of(context));
 	}
 
-	/** Redacts a hidden callback failure before Jupiter receives it. */
+	/**
+	 * Redacts a hidden callback failure, or applies the policy's feedback level to
+	 * a blocked action that fails a JUnit callback, before Jupiter receives it.
+	 *
+	 * @param context the callback's context.
+	 * @param failure the failure.
+	 * @return the failure to throw instead.
+	 */
 	static RuntimeException callbackFailure(ExtensionContext context, Throwable failure) {
-		Throwable safe = isHidden(context) ? redactHiddenLifecycleFailure(failure) : failure;
+		Throwable safe = isHidden(context) ? redactHiddenLifecycleFailure(failure)
+				: ReportingUtils.processBlockedAction(failure, JupiterContext.of(context));
 		if (safe instanceof Error error) {
 			throw error;
 		}

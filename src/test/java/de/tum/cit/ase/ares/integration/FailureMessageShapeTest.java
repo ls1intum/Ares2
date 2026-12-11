@@ -150,8 +150,9 @@ class FailureMessageShapeTest {
 
 	/**
 	 * Builds the checks every Ares failure shares: exactly a
-	 * {@link SecurityException}, opening with the given prefix, carrying one prefix
-	 * only, and a first line that passes the given check.
+	 * {@link SecurityException} or Ares's blocked-action subclass of it, opening
+	 * with the given prefix, carrying one prefix only, and a first line that passes
+	 * the given check.
 	 *
 	 * @param prefix         the prefix with the expected reason and stage
 	 * @param firstLineCheck asserts on the first line of the message
@@ -161,7 +162,10 @@ class FailureMessageShapeTest {
 		return new Condition<>(failure -> {
 			String message = String.valueOf(failure.getMessage());
 			String firstLine = message.lines().findFirst().orElse("");
-			assertThat(failure.getClass()).isEqualTo(SecurityException.class);
+			assertThat(failure.getClass().getName()).isIn(SecurityException.class.getName(),
+					"de.tum.cit.ase.ares.api.architecture.java.AresSecurityViolation",
+					"de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.AresSecurityViolation",
+					"de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.AresSecurityViolation");
 			assertThat(message).startsWith(prefix);
 			assertThat(ANY_PREFIX.matcher(message).results().count()).as(message).isEqualTo(1);
 			firstLineCheck.accept(firstLine);

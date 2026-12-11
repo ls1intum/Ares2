@@ -6,6 +6,8 @@ import java.util.Optional;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
+import de.tum.cit.ase.ares.api.localization.Messages;
+
 /**
  * Wraps the behavioural test-lifecycle settings a policy configures, parallel
  * to {@link ResourceAccesses} on {@link SupervisedCode}. Every category is
@@ -13,18 +15,29 @@ import javax.annotation.Nullable;
  *
  * @since 2.2.0
  * @author Luka Petrovic
+ * @param regardingTheStrictTimeoutForTheTestCases        the strict timeout;
+ *                                                        null when not
+ *                                                        configured.
+ * @param regardingTheOutputOfTheTestCases                the I/O manager and
+ *                                                        output settings; null
+ *                                                        when not configured.
+ * @param regardingTheFailureFeedbackForTheTestCases      what a failure shows;
+ *                                                        null when not
+ *                                                        configured.
  * @param regardingTheVisibilityAndScheduleOfTheTestCases hidden tests and their
  *                                                        deadline; null when
  *                                                        not configured.
  */
-public record TestBehaviorConfiguration(
+public record TestBehaviorConfiguration(@Nullable StrictTimeoutConfiguration regardingTheStrictTimeoutForTheTestCases,
+		@Nullable OutputConfiguration regardingTheOutputOfTheTestCases,
+		@Nullable FailureFeedbackConfiguration regardingTheFailureFeedbackForTheTestCases,
 		@Nullable VisibilityAndScheduleConfiguration regardingTheVisibilityAndScheduleOfTheTestCases) {
 
 	/**
 	 * Preserves the public empty configuration constructor for existing callers.
 	 */
 	public TestBehaviorConfiguration() {
-		this(null);
+		this(null, null, null, null);
 	}
 
 	/**
@@ -38,18 +51,22 @@ public record TestBehaviorConfiguration(
 	public static final String GENERATED_CLASS_NAME = "de.tum.cit.ase.ares.api.policy.policySubComponents.GeneratedTestBehaviorSettings";
 
 	/**
-	 * Literal field assignments every configured category contributes, one entry
-	 * per field, each already formatted by {@code JavaAOPTestCaseToolbox}'s
-	 * public-static-final assignment helpers. Empty here, since no category
-	 * contributes generated fields yet.
+	 * Literal field assignments for the generated settings class, read only when
+	 * precompile writes the security tests. No category can be generated yet, so
+	 * failure feedback is refused here rather than silently left out of the
+	 * generated exercise.
 	 *
 	 * @since 2.2.0
 	 * @author Luka Petrovic
-	 * @return the literal field assignments to write into the generated settings
-	 *         class; empty when nothing is configured.
+	 * @return an empty list when no category is configured.
+	 * @throws SecurityException when failure feedback is configured.
 	 */
 	@Nonnull
 	public List<String> literalFieldAssignments() {
+		if (regardingTheFailureFeedbackForTheTestCases != null) {
+			throw new SecurityException(Messages.localized("security.creation.test.behavior.unsupported",
+					TestBehaviorFieldNames.FAILURE_FEEDBACK));
+		}
 		return List.of();
 	}
 
@@ -65,6 +82,15 @@ public record TestBehaviorConfiguration(
 	 */
 	@Nonnull
 	public Optional<String> firstConfiguredCategory() {
+		if (regardingTheStrictTimeoutForTheTestCases != null) {
+			return Optional.of(TestBehaviorFieldNames.STRICT_TIMEOUT);
+		}
+		if (regardingTheOutputOfTheTestCases != null) {
+			return Optional.of(TestBehaviorFieldNames.OUTPUT);
+		}
+		if (regardingTheFailureFeedbackForTheTestCases != null) {
+			return Optional.of(TestBehaviorFieldNames.FAILURE_FEEDBACK);
+		}
 		if (regardingTheVisibilityAndScheduleOfTheTestCases != null) {
 			return Optional.of(TestBehaviorFieldNames.VISIBILITY_AND_SCHEDULE);
 		}
@@ -91,9 +117,63 @@ public record TestBehaviorConfiguration(
 	 */
 	public static class Builder {
 
+		/** The strict-timeout category, or null for none. */
+		@Nullable
+		private StrictTimeoutConfiguration regardingTheStrictTimeoutForTheTestCases;
+
+		/** The output category, or null for none. */
+		@Nullable
+		private OutputConfiguration regardingTheOutputOfTheTestCases;
+
+		/** The failure-feedback category, or null for none. */
+		@Nullable
+		private FailureFeedbackConfiguration regardingTheFailureFeedbackForTheTestCases;
+
 		/** The visibility-and-schedule category, or null for none. */
 		@Nullable
 		private VisibilityAndScheduleConfiguration regardingTheVisibilityAndScheduleOfTheTestCases;
+
+		/**
+		 * Sets the strict-timeout category.
+		 *
+		 * @since 2.3.0
+		 * @author Luka Petrovic
+		 * @param category the category; may be null.
+		 * @return the updated Builder.
+		 */
+		@Nonnull
+		public Builder regardingTheStrictTimeoutForTheTestCases(@Nullable StrictTimeoutConfiguration category) {
+			this.regardingTheStrictTimeoutForTheTestCases = category;
+			return this;
+		}
+
+		/**
+		 * Sets the output category.
+		 *
+		 * @since 2.3.0
+		 * @author Luka Petrovic
+		 * @param category the category; may be null.
+		 * @return the updated Builder.
+		 */
+		@Nonnull
+		public Builder regardingTheOutputOfTheTestCases(@Nullable OutputConfiguration category) {
+			this.regardingTheOutputOfTheTestCases = category;
+			return this;
+		}
+
+		/**
+		 * Sets the failure-feedback category.
+		 *
+		 * @since 2.3.0
+		 * @author Luka Petrovic
+		 * @param category the category; may be null.
+		 * @return the updated Builder.
+		 */
+		@Nonnull
+		public Builder regardingTheFailureFeedbackForTheTestCases(@Nullable FailureFeedbackConfiguration category) {
+			this.regardingTheFailureFeedbackForTheTestCases = category;
+			return this;
+		}
 
 		/**
 		 * Sets the visibility-and-schedule category.
@@ -119,7 +199,9 @@ public record TestBehaviorConfiguration(
 		 */
 		@Nonnull
 		public TestBehaviorConfiguration build() {
-			return new TestBehaviorConfiguration(regardingTheVisibilityAndScheduleOfTheTestCases);
+			return new TestBehaviorConfiguration(regardingTheStrictTimeoutForTheTestCases,
+					regardingTheOutputOfTheTestCases, regardingTheFailureFeedbackForTheTestCases,
+					regardingTheVisibilityAndScheduleOfTheTestCases);
 		}
 	}
 }

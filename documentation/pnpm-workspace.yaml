@@ -9,7 +9,7 @@ autoInstallPeers: true
 # documentation site on the identical Docusaurus 3.10.2 stack.
 overrides:
   # GHSA-5c6j-r48x-rmvq (RCE via RegExp.flags) and GHSA-qj8w-gfj5-8c6v (CPU exhaustion).
-  serialize-javascript: '7.1.4'
+  serialize-javascript: '7.1.5'
   # GHSA-w5hq-g745-h8pq
   uuid: '14.0.3'
   # GHSA-5gmw-xhrv-c9v3 and GHSA-85c8-ppgw-ccpr (prototype pollution can lead to code
@@ -21,7 +21,7 @@ overrides:
   # Rspack 2 bundles 2.2.0, but @docusaurus/faster 3.10.2 asks for ^1.7.10.
   tinypool: '2.2.0'
   # GHSA-g3hv-75wg-m249
-  'minimatch@10': '11.0.10'
+  'minimatch@10': '11.0.11'
   # GHSA-gcqx-w48m-w2h4 has no fixed release. @svgr/plugin-svgo 8.1.0 declares deepmerge but
   # never loads it, so it is removed rather than replaced.
   '@svgr/plugin-svgo>deepmerge': '-'

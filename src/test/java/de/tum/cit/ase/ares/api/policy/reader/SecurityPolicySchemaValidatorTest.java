@@ -273,6 +273,28 @@ class SecurityPolicySchemaValidatorTest {
 				String.join(", ", new TreeSet<>(TestBehaviorFieldNames.FIELDS_BY_CATEGORY.keySet())));
 	}
 
+	/**
+	 * Checks that the strict timeout's former field names are refused as unknown,
+	 * with the current names listed, so an old policy does not lose its timeout
+	 * silently.
+	 */
+	@Test
+	void rejectsTheFormerStrictTimeoutFieldNames() {
+		for (String former : List.of("theTimeoutIs", "theTerminationGraceIs")) {
+			ObjectNode tree = validTree();
+			ObjectNode timeout = NODES.objectNode();
+			timeout.set(TestBehaviorFieldNames.THE_STRICT_TIMEOUT_IS, NODES.textNode("2 SECONDS"));
+			timeout.set(former, NODES.textNode("2 SECONDS"));
+			ObjectNode behavior = NODES.objectNode();
+			behavior.set(TestBehaviorFieldNames.STRICT_TIMEOUT, timeout);
+			((ObjectNode) tree.at(SUPERVISED)).set("theFollowingTestBehaviorIsConfigured", behavior);
+			String message = AdviceActionWording.inLocale(Locale.ENGLISH, () -> rejection(tree));
+			assertTrue(message.contains("unknown field " + former), message);
+			assertTrue(message.contains(TestBehaviorFieldNames.THE_STRICT_TIMEOUT_IS), message);
+			assertTrue(message.contains(TestBehaviorFieldNames.THE_GRACE_PERIOD_IS), message);
+		}
+	}
+
 	/** Checks that two unknown fields are named together, in order. */
 	@Test
 	void rejectsSeveralUnknownFieldsTogether() {

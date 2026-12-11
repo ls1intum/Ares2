@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.opentest4j.TestAbortedException;
 
 import de.tum.cit.ase.ares.api.Deadline;
-import de.tum.cit.ase.ares.api.PrivilegedExceptionsOnly;
+import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.context.TestContext;
 import de.tum.cit.ase.ares.api.context.TestType;
 import de.tum.cit.ase.ares.api.localization.AdviceActionWording;
@@ -35,7 +35,7 @@ class ReportingUtilsMessageShapeTest {
 	private static final String STUDENT_SECRET = "STUDENT_SECRET"; //$NON-NLS-1$
 
 	/** The instructor text shown under privileged-only reporting. */
-	private static final String INSTRUCTOR_TEXT = "INSTRUCTOR_TEXT"; //$NON-NLS-1$
+	private static final String INSTRUCTOR_TEXT = "Policy message"; //$NON-NLS-1$
 
 	/** A message as Ares writes it when its own settings class cannot be found. */
 	private static final String INTERNAL_FAULT = "Ares Security Error (Reason: Ares-Code; Stage: Execution): Could not find 'JavaAOPTestCaseSettings' class to access field 'x'"; //$NON-NLS-1$
@@ -54,8 +54,8 @@ class ReportingUtilsMessageShapeTest {
 		void hiddenBeforeDeadline() {
 		}
 
-		/** A test that shows only privileged failures. */
-		@PrivilegedExceptionsOnly(INSTRUCTOR_TEXT)
+		/** A test whose policy shows only privileged failures. */
+		@Policy("src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyFeedbackLevelPrivilegedLowRuntime.yaml")
 		void privilegedOnly() {
 		}
 	}
@@ -201,7 +201,8 @@ class ReportingUtilsMessageShapeTest {
 
 	/**
 	 * Under privileged-only reporting a prefixed Ares denial is replaced by the
-	 * instructor text, as before this change.
+	 * instructor text, as a plain {@link AssertionError} without the Ares prefix,
+	 * so an ordinary wrong answer is not labelled a security violation.
 	 */
 	@Test
 	void privilegedOnlyReplacesAPrefixedAresDenialWithTheInstructorText() throws Exception {
@@ -210,6 +211,23 @@ class ReportingUtilsMessageShapeTest {
 		Throwable reported = ReportingUtils.processThrowable(new SecurityException(DENIAL), privileged);
 
 		assertThat(reported).isExactlyInstanceOf(AssertionError.class).hasMessage(INSTRUCTOR_TEXT);
+	}
+
+	/**
+	 * Under privileged-only reporting a failing constructor or lifecycle method is
+	 * replaced by the same instructor text as a failing test, and a hidden one by
+	 * the fixed hidden text.
+	 */
+	@Test
+	void lifecycleFailuresGetTheInstructorAndHiddenTexts() throws Exception {
+		TestContext privileged = TestContextFixtures.of(Fixtures.class, "privilegedOnly", TestType.PUBLIC); //$NON-NLS-1$
+		TestContext hidden = TestContextFixtures.of(Fixtures.class, "privilegedOnly", TestType.HIDDEN); //$NON-NLS-1$
+
+		assertThat(ReportingUtils.processLifecycleFailure(new IllegalStateException(STUDENT_SECRET), privileged))
+				.isExactlyInstanceOf(AssertionError.class).hasMessage(INSTRUCTOR_TEXT);
+		assertThat(ReportingUtils.processLifecycleFailure(new IllegalStateException(STUDENT_SECRET), hidden))
+				.isExactlyInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("test_guard.hidden_test_failed"));
 	}
 
 	/**

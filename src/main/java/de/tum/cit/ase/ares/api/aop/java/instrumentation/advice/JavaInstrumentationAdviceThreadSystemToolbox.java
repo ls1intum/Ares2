@@ -828,11 +828,12 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		for (String threadClassName : threadClassNames) {
 			if (checkIfThreadIsForbidden(new ThreadTarget(threadClassName), threadClassAllowedToBeCreated,
 					threadNumberAllowedToBeCreated, decrementQuota)) {
-				throw new SecurityException(localize("security.advice.illegal.thread.execution",
-						threadSystemMethodToCheck, localizeAction(action),
-						describeThreadTarget(threadClassName, threadSystemMethodToCheck),
-						describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
-						buildDenialReason("thread", action, noAllowRuleConfigured)));
+				throw AresSecurityViolation.create("thread", action, threadClassName,
+						localize("security.advice.illegal.thread.execution", threadSystemMethodToCheck,
+								localizeAction(action),
+								describeThreadTarget(threadClassName, threadSystemMethodToCheck),
+								describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
+								buildDenialReason("thread", action, noAllowRuleConfigured)));
 			}
 		}
 		if (decrementQuota && instance instanceof Thread) {
