@@ -216,7 +216,7 @@ The three parameters:
 
 | Parameter | Meaning |
 |---|---|
-| `value` | Path to the policy file, relative to the working directory of the test run. Blank means the policy-free configuration of the step named in section 9 of this guide |
+| `value` | Path to the policy file, relative to the working directory of the test run. Blank means the policy-free configuration of the step named in section 9 of this guide. From Ares 2.3.0, Ares refuses the test when a blank `value` hides an active `@Policy` naming a file on the class, an enclosing class, a superclass or an interface. Ares 2.2.2 does not check this |
 | `withinPath` | Path to the compiled student bytecode, relative to the build output directory. It must start with `classes` or `test-classes` |
 | `activated` | Defaults to `true`. `@Policy(activated = false)` is the explicit opt-out |
 
@@ -252,6 +252,8 @@ Two versions are pinned, and your exercise and its continuous integration (CI) m
 
 Prefix version 3 widened the list to the Ares 1 breadth. A version 1 or 2 snippet now reserves too little rather than too much: it omits the test harness (JUnit, AssertJ) and Ares' other dependencies. A submission that places a class in one of those shadows the code that grades it. Upgrading the Ares dependency does not rewrite a build guard you copied earlier, so refresh any snippet below prefix version 3 from the shipped files. Prefix version 4, which boundary version 3 carries, adds `de.tum.cit.ase.ares.generated`, the package of the test hooks Ares generates in Precompile, so refresh a boundary version 2 snippet as well. Regenerate any previously generated helper sources too, since the upgrade does not replace their embedded reserved-package list either. This is a breaking change for an affected exercise: the build now rejects a submission that compiled before if it takes a reserved package.
 
+Boundary version 3 rejects more than reserved packages. It rejects every `META-INF/services` file in student output. It rejects `junit-platform.properties` and `archunit.properties` at the root of that output. JUnit and ArchUnit read these files by themselves, so a student file there can plug code into the test run or reconfigure the static analysis. Ares matches these names in any letter case, because a file system that ignores letter case finds them under any spelling. Prefix version 4 reserves `de/tum/cit/ase/ares/generated` as well, because Precompile writes its generated code there. Migrate every exercise that still carries an older snippet.
+
 ### Gradle
 
 Delete the Ares 1 `forbiddenPackageFolders` list and its `test { doFirst { ... } }` assertion. Create `gradle/AresReservedPackages.gradle` with the shipped content, reproduced here in full:
@@ -259,14 +261,21 @@ Delete the Ares 1 `forbiddenPackageFolders` list and its `test { doFirst { ... }
 ```gradle
 // Ares reserved-package build boundary, version 3. Apply from the exercise build.
 //
-// Boundary version 3 also reserves de/tum/cit/ase/ares/generated, the package
-// of the test hooks Ares generates in Precompile, which a version 2 snippet
-// leaves open. Version 2 superseded version 1, which attached the validation
-// to `check` alone. Gradle's Java plugin defines `check.dependsOn test`, not
-// the reverse, so `gradlew test` never ran it and a student class under a
-// reserved package survived a grading run that only invoked `test`. Every Test
-// task is gated as well now. An exercise still carrying an older snippet is
+// Boundary version 2 superseded version 1, which attached the validation to
+// `check` alone. Gradle's Java plugin defines `check.dependsOn test`, not the
+// reverse, so `gradlew test` never ran it and a student class under a reserved
+// package survived a grading run that only invoked `test`. Every Test task is
+// gated as well now. An exercise still carrying a version 1 snippet is
 // bypassable and must be migrated.
+//
+// Boundary version 3 scans the whole student output, resources included, and
+// also rejects every META-INF/services file (JUnit and the JUnit Platform load
+// the classes named there by themselves) and junit-platform.properties and
+// archunit.properties at the root, which would reconfigure JUnit or the static
+// analysis. It also reserves de/tum/cit/ase/ares/generated, where precompile
+// writes its own code. Matching ignores letter case: on a case-insensitive file
+// system, such as Windows or a default macOS volume, a lookup of
+// META-INF/services/... also finds meta-inf/services/...
 //
 // The build descriptor and the command used to invoke it are trusted instructor
 // configuration. This validates student *code*; it is not a defence against
@@ -276,12 +285,13 @@ Delete the Ares 1 `forbiddenPackageFolders` list and its `test { doFirst { ... }
 // code: `tasks.withType(Test)` covers only the project it is applied to.
 import org.gradle.api.tasks.testing.Test
 
+import java.util.Locale
+
 def aresReservedPackageBoundaryVersion = '3'
 def aresReservedPackagePatterns = [
         'java/**', 'javax/**', 'sun/**', 'jdk/**', 'com/sun/**',
-        'de/tum/cit/ase/ares/api/**', 'de/tum/cit/ase/ares/generated/**',
-        'net/bytebuddy/**', 'org/aspectj/**',
-        'com/ibm/wala/**', 'com/tngtech/archunit/**', 'junit/**', 'org/junit/**',
+        'de/tum/cit/ase/ares/api/**', 'de/tum/cit/ase/ares/generated/**', 'net/bytebuddy/**',
+        'org/aspectj/**', 'com/ibm/wala/**', 'com/tngtech/archunit/**', 'junit/**', 'org/junit/**',
         'org/opentest4j/**', 'org/assertj/**', 'org/mockito/**', 'ch/qos/logback/**',
         'org/slf4j/**', 'com/github/javaparser/**', 'com/fasterxml/jackson/**',
         'org/yaml/**', 'org/json/**', 'com/opencsv/**', 'org/jgrapht/**',
@@ -289,18 +299,23 @@ def aresReservedPackagePatterns = [
         'org/jacoco/**', 'com/intellij/**', 'worker/org/gradle/**',
         'de/tum/in/test/api/**'
 ]
+def aresReservedFilePrefixes = ['META-INF/services/']
+def aresReservedRootFiles = ['junit-platform.properties', 'archunit.properties']
 
 tasks.register('verifyAresReservedPackagesV3') {
     dependsOn tasks.named('classes')
     // Resolved at configuration time and declared as an input, so the task body
     // touches no Project API and the build stays configuration-cache compatible.
-    def studentClassesDirs = sourceSets.main.output.classesDirs
-    def reservedPrefixes = aresReservedPackagePatterns.collect { it.substring(0, it.length() - 2) }
+    // The whole main output: compiled classes and processed resources alike.
+    def studentOutputDirs = sourceSets.main.output
+    def reservedPrefixes = (aresReservedPackagePatterns.collect { it.substring(0, it.length() - 2) } + aresReservedFilePrefixes)
+            .collect { it.toLowerCase(Locale.ROOT) }
+    def reservedRootFiles = aresReservedRootFiles.collect { it.toLowerCase(Locale.ROOT) }
     def boundaryVersion = aresReservedPackageBoundaryVersion
-    inputs.files(studentClassesDirs).withPropertyName('studentClasses')
+    inputs.files(studentOutputDirs).withPropertyName('studentOutput')
     doLast {
         def forbidden = []
-        studentClassesDirs.files.each { root ->
+        studentOutputDirs.files.each { root ->
             if (!root.isDirectory()) {
                 return
             }
@@ -309,10 +324,11 @@ tasks.register('verifyAresReservedPackagesV3') {
                 if (!candidate.isFile()) {
                     return
                 }
-                // Compared as a '/'-separated relative path, so the same prefixes
-                // apply on Windows as on Linux and macOS.
+                // Compared as a lower-case, '/'-separated relative path, so the same
+                // prefixes apply on Windows as on Linux and macOS, in any letter case.
                 def relative = rootPath.relativize(candidate.toPath()).toString().replace(File.separator, '/')
-                if (reservedPrefixes.any { relative.startsWith(it) }) {
+                def comparable = relative.toLowerCase(Locale.ROOT)
+                if (reservedPrefixes.any { comparable.startsWith(it) } || reservedRootFiles.contains(comparable)) {
                     forbidden << relative
                 }
             }
@@ -338,7 +354,7 @@ Then apply it from your `build.gradle`:
 apply from: 'gradle/AresReservedPackages.gradle'
 ```
 
-It registers `verifyAresReservedPackagesV3` over `sourceSets.main.output.classesDirs` and attaches it in **two** places, on the last two lines above:
+It registers `verifyAresReservedPackagesV3` over the whole `sourceSets.main.output`, classes and resources alike, and attaches it in **two** places, on the last two lines above:
 
 ```gradle
 tasks.named('check') { dependsOn tasks.named('verifyAresReservedPackagesV3') }
@@ -360,7 +376,7 @@ Postcompile and in Precompile alike.
 
 ## The alternative: no policy file at all
 
-If your exercise's supervised code needs no file, network, command or thread access, you can skip Step 3 and Step 4's `value` parameter entirely. With the test-type annotation present and no `@Policy` (or a `@Policy` whose `value` is blank), Ares applies a policy-free configuration that grants none of those things.
+If your exercise's supervised code needs no file, network, command or thread access, you can skip Step 3 and Step 4's `value` parameter entirely. With the test-type annotation present and no `@Policy` (or a `@Policy` whose `value` is blank), Ares applies a policy-free configuration that grants none of those things. From Ares 2.3.0, Ares refuses a blank `@Policy` on a test method or a class instead when it hides an active `@Policy` that names a file. That `@Policy` can sit on its class, an enclosing class, a superclass or an interface.
 
 What it restricts:
 

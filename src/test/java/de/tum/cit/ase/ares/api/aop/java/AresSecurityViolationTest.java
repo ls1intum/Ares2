@@ -17,10 +17,10 @@ import de.tum.cit.ase.ares.api.util.UnexpectedExceptionError;
 import de.tum.cit.ase.ares.testutilities.LookalikeViolation;
 
 /**
- * Checks both runtime-check copies of Ares's blocked-action exception: their
- * factory, called directly or reflectively, gives code outside the copy's own
- * checking package only a plain exception, and no constructor is public.
- * Forcing a private constructor open with {@code setAccessible} is not covered.
+ * Checks every copy of Ares's blocked-action exception: its factory, called
+ * directly or reflectively, gives code outside the copy's own checking package
+ * only a plain exception, and no constructor is public. Forcing a private
+ * constructor open with {@code setAccessible} is not covered.
  */
 class AresSecurityViolationTest {
 
@@ -36,7 +36,8 @@ class AresSecurityViolationTest {
 	 */
 	@ParameterizedTest
 	@ValueSource(classes = { de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.AresSecurityViolation.class,
-			de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.AresSecurityViolation.class })
+			de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.AresSecurityViolation.class,
+			de.tum.cit.ase.ares.api.architecture.java.AresSecurityViolation.class })
 	void aForeignCallerReceivesAPlainException(Class<?> type) throws ReflectiveOperationException {
 		Throwable created = (Throwable) factory(type).invoke(null, "file", "read", "/etc/passwd", MESSAGE);
 		assertThat(created).isExactlyInstanceOf(SecurityException.class).hasMessage(MESSAGE);
@@ -49,7 +50,8 @@ class AresSecurityViolationTest {
 	 */
 	@ParameterizedTest
 	@ValueSource(classes = { de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.AresSecurityViolation.class,
-			de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.AresSecurityViolation.class })
+			de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.AresSecurityViolation.class,
+			de.tum.cit.ase.ares.api.architecture.java.AresSecurityViolation.class })
 	void noCopyHasAnOpenConstructor(Class<?> type) {
 		assertThat(Arrays.stream(type.getDeclaredConstructors()).map(c -> c.getModifiers()))
 				.allMatch(Modifier::isPrivate);

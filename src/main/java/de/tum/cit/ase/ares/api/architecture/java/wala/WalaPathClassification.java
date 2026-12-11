@@ -46,11 +46,11 @@ public final class WalaPathClassification {
 	/**
 	 * Package prefixes supervised code may not declare, so a student cannot land a
 	 * class in a namespace the grader trusts or relies on: the platform, the
-	 * supervision libraries (Byte Buddy, AspectJ, WALA, ArchUnit, Ares), the test
+	 * supervision libraries (Byte Buddy, AspectJ, WALA, ArchUnit, Ares), the code
+	 * precompile generates ({@code de.tum.cit.ase.ares.generated.}), the test
 	 * harness (JUnit, opentest4j, AssertJ, Mockito) and Ares' other non-shaded
-	 * dependencies. Shadowing any of them subverts the examination. Broader than
-	 * {@link #INFRA_PREFIXES}, where a real library in such a namespace is
-	 * analysed, not trusted.
+	 * dependencies. Broader than {@link #INFRA_PREFIXES}, where a real library in
+	 * such a namespace is analysed, not trusted.
 	 */
 	public static final List<String> RESERVED_PACKAGE_PREFIXES = List.of("java.", "javax.", "sun.", "jdk.", "com.sun.",
 			"de.tum.cit.ase.ares.api.", "de.tum.cit.ase.ares.generated.", "net.bytebuddy.", "org.aspectj.",
@@ -60,20 +60,20 @@ public final class WalaPathClassification {
 			"org.gradle.", "org.jacoco.", "com.intellij.", "worker.org.gradle.", "de.tum.in.test.api.");
 
 	/**
-	 * Version of the prefix data above; version 4 adds the package of the hooks
-	 * Ares generates in Precompile. An older snippet reserves too little and is
-	 * bypassable, so a copied snippet must be refreshed: upgrading Ares does not
-	 * update it. One version must never denote two lists.
+	 * Version of the prefix data above. Version 3 restored the test harness and
+	 * Ares' other non-shaded dependencies; version 4 adds
+	 * {@code de.tum.cit.ase.ares.generated.}. An older snippet under-reserves and
+	 * must be refreshed, since upgrading Ares alone does not update it. One version
+	 * must not denote two different lists.
 	 */
 	public static final String RESERVED_PACKAGE_PREFIX_VERSION = "4";
 
 	/**
-	 * Version of the build snippets that enforce
-	 * {@link #RESERVED_PACKAGE_PREFIXES}. Version 2 gates every Gradle {@code Test}
-	 * task, not only {@code check}, which {@code gradlew test} skips. Version 3
-	 * carries prefix version 4. The snippets name only this version, so it moves
-	 * with every prefix change, or an exercise with an outdated list would look
-	 * current.
+	 * Version of the build-side contract that enforces the prefixes, versioned
+	 * separately because it changes for other reasons. Version 2 gated every Gradle
+	 * {@code Test} task, not only {@code check}. Version 3 scans the whole student
+	 * output, resources included, and also rejects service files and framework
+	 * configuration files that would plug student code into the run.
 	 */
 	public static final String RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION = "3";
 

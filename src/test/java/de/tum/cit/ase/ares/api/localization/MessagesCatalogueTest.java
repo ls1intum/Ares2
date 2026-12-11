@@ -101,8 +101,9 @@ class MessagesCatalogueTest {
 	 * Pieces of the security-violation feedback, which the reporting joins into a
 	 * message that already carries the prefix.
 	 */
-	private static final List<String> FEEDBACK_FRAGMENT_KEYS = List.of("reporting.security.violation.hint",
-			"reporting.security.violation.hint.category", "reporting.security.violation.policy.named",
+	private static final List<String> FEEDBACK_FRAGMENT_KEYS = List.of("reporting.failure.uninspectable",
+			"reporting.security.violation.hint", "reporting.security.violation.hint.category",
+			"reporting.security.violation.hint.subdomains", "reporting.security.violation.policy.named",
 			"reporting.security.violation.policy.unnamed", "reporting.security.violation.permission.read",
 			"reporting.security.violation.permission.overwrite", "reporting.security.violation.permission.create",
 			"reporting.security.violation.permission.execute", "reporting.security.violation.permission.delete",

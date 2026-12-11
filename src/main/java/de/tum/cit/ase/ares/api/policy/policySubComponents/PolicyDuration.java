@@ -52,10 +52,7 @@ public final class PolicyDuration {
 		try {
 			long amount = Long.parseLong(matcher.group(1));
 			TimeUnit unit = TimeUnit.valueOf(matcher.group(2));
-			if (unit.toNanos(amount) == Long.MAX_VALUE) {
-				return Optional.empty();
-			}
-			return Optional.of(Duration.of(amount, unit.toChronoUnit()));
+			return Optional.of(Duration.ofNanos(Math.multiplyExact(amount, unit.toNanos(1))));
 		} catch (IllegalArgumentException | ArithmeticException notADuration) {
 			return Optional.empty();
 		}

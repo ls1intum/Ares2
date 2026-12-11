@@ -9,9 +9,10 @@ import de.tum.cit.ase.ares.api.MirrorOutput;
 import de.tum.cit.ase.ares.api.localization.Messages;
 
 /**
- * The policy-wide default of {@code @MirrorOutput} and {@code @WithIOManager}:
- * which I/O manager a test uses, whether its console output is also echoed, and
- * how much output it may write before it fails. Every field is optional.
+ * The policy's console settings, weighed against {@code @MirrorOutput} and
+ * {@code @WithIOManager} so that the nearer level wins: which I/O manager a
+ * test uses, whether its console output is also echoed, and how much output it
+ * may write before it fails. Every field is optional.
  *
  * @since 2.3.0
  * @author Luka Petrovic

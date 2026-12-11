@@ -72,19 +72,22 @@ Version 3 restored the Ares 1 breadth. Besides the platform, Ares' own
 `de.tum.cit.ase.ares.api` and the analysis and weaving libraries, the list now
 reserves the test harness (JUnit, opentest4j, AssertJ, Mockito) and Ares' other
 non-shaded dependencies. A submission therefore cannot shadow a class that runs
-or judges it. Version 4 adds `de.tum.cit.ase.ares.generated`, the package of the
-test hooks Ares generates in Precompile. The snippets name only the boundary
-version, so boundary version 3 carries this list and a version 2 snippet, which
-leaves that package open, no longer looks current. The authoritative list is
-`WalaPathClassification.RESERVED_PACKAGE_PREFIXES`.
+or judges it. The authoritative list is `WalaPathClassification.RESERVED_PACKAGE_PREFIXES`.
+Version 4 adds `de.tum.cit.ase.ares.generated`, where Precompile writes its
+generated code.
 
 Canonical Maven configuration uses a `maven-antrun-plugin` task bound to
 `process-classes` that scans `${project.build.outputDirectory}` and fails for
-every pattern in `ReservedPackagePrefixes.txt`. `process-classes` precedes
-`test`, so `mvn test` runs it.
+every pattern in `ReservedPackagePrefixes.txt`. It fails for every `META-INF/services/**` file as
+well, and for `junit-platform.properties` and `archunit.properties` at the
+root of the output, in any letter case. JUnit and ArchUnit read these files by
+themselves, and a case-insensitive file system finds them under any spelling.
+A student file there can plug code into the test run or reconfigure the static
+analysis. `process-classes` precedes `test`, so `mvn test` runs it.
 
 Canonical Gradle configuration registers a `verifyAresReservedPackagesV3` task
-over `sourceSets.main.output.classesDirs` with the same paths, and **both**
+over the whole `sourceSets.main.output`, classes and resources alike, with the
+same paths and files, and **both**
 makes `check` depend on it and gates every `Test` task with
 `tasks.withType(Test).configureEach`. Both hooks are required. Boundary
 version 1 hung the validation off `check` alone, and Gradle's Java plugin

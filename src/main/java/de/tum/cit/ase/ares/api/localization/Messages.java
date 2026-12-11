@@ -70,8 +70,21 @@ public final class Messages {
 		}
 	}
 
+	/**
+	 * Loads the message catalogue for a display language. A language without a
+	 * catalogue of its own, English included, gets the base catalogue rather than
+	 * the computer's default language, so the display language alone decides. It
+	 * avoids a custom lookup control, which Java refuses inside a named module.
+	 *
+	 * @param locale the display language
+	 * @return the catalogue for that language
+	 */
 	private static ResourceBundle loadBundleForLocale(Locale locale) {
-		return ResourceBundle.getBundle(BUNDLE_NAME, locale);
+		ResourceBundle bundle = ResourceBundle.getBundle(BUNDLE_NAME, locale);
+		if (bundle.getLocale().getLanguage().equals(locale.getLanguage())) {
+			return bundle;
+		}
+		return ResourceBundle.getBundle(BUNDLE_NAME, Locale.ROOT);
 	}
 
 	public static void init() {

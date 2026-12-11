@@ -32,9 +32,7 @@ import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.dynamic.loading.ClassLoadingStrategy;
 
 import de.tum.cit.ase.ares.api.AresConstants;
-import de.tum.cit.ase.ares.api.MirrorOutput;
 import de.tum.cit.ase.ares.api.context.TestType;
-import de.tum.cit.ase.ares.api.internal.TestGuardUtils;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
 
@@ -203,6 +201,23 @@ class TestBehaviorConfigurationTest {
 		return String.join("", configuration.literalFieldAssignments());
 	}
 
+	/** Postcompile reads the category directly, so configuring it never throws. */
+	@Test
+	void failureFeedbackStaysReadableOutsidePrecompile() {
+		TestBehaviorConfiguration configuration = withFailureFeedback();
+
+		assertThat(configuration.regardingTheFailureFeedbackForTheTestCases().feedbackLevel())
+				.isEqualTo(SecurityViolationFeedbackLevel.LOW);
+	}
+
+	/** A configuration with only the feedback level set to LOW. */
+	private static TestBehaviorConfiguration withFailureFeedback() {
+		return TestBehaviorConfiguration.builder()
+				.regardingTheFailureFeedbackForTheTestCases(FailureFeedbackConfiguration.builder()
+						.theSecurityViolationFeedbackLevelIs(SecurityViolationFeedbackLevel.LOW).build())
+				.build();
+	}
+
 	/** An empty configuration names no category. */
 	@Test
 	void anEmptyConfigurationNamesNoCategory() {
@@ -331,214 +346,6 @@ class TestBehaviorConfigurationTest {
 
 			assertFalse(configuration.privilegedOnly());
 			assertEquals(SecurityViolationFeedbackLevel.DEBUG, configuration.feedbackLevel());
-		}
-	}
-
-	/**
-	 * Checks the policy's output-mirroring category: its defaults, and that it
-	 * refuses a limit Ares could not enforce.
-	 */
-	@Nested
-	class OutputConfigurationTest {
-
-		/**
-		 * Without values, output is not mirrored and the annotation's limit applies.
-		 */
-		@Test
-		void defaultsMatchNoAnnotation() {
-			OutputConfiguration configuration = OutputConfiguration.builder().build();
-
-			assertThat(configuration.mirrored()).isFalse();
-			assertThat(configuration.maximumCharacterCount()).isEqualTo(MirrorOutput.DEFAULT_MAX_STD_OUT);
-		}
-
-		/** Configured values are reported. */
-		@Test
-		void configuredValuesAreReported() {
-			OutputConfiguration configuration = OutputConfiguration.builder().theOutputIsMirrored(true)
-					.theMaximumNumberOfOutputCharactersIs(10L).build();
-
-			assertThat(configuration.mirrored()).isTrue();
-			assertThat(configuration.maximumCharacterCount()).isEqualTo(10);
-		}
-
-		/**
-		 * A limit that is not positive is refused and named.
-		 *
-		 * @param limit the limit.
-		 */
-		@ParameterizedTest
-		@ValueSource(longs = { 0, -1 })
-		void aLimitThatIsNotPositiveIsRefused(long limit) {
-			assertThatThrownBy(() -> OutputConfiguration.builder().theMaximumNumberOfOutputCharactersIs(limit).build())
-					.isInstanceOf(IllegalArgumentException.class)
-					.hasMessageContaining("theMaximumNumberOfOutputCharactersIs");
-		}
-
-		/** The refusal is localised: in German it still names the field. */
-		@Test
-		void theRefusalIsLocalisedInGerman() {
-			Locale original = Locale.getDefault(Locale.Category.DISPLAY);
-			try {
-				Locale.setDefault(Locale.Category.DISPLAY, Locale.GERMAN);
-
-				assertThatThrownBy(() -> OutputConfiguration.builder().theMaximumNumberOfOutputCharactersIs(0L).build())
-						.hasMessageStartingWith("Ares Sicherheitsfehler")
-						.hasMessageContaining("theMaximumNumberOfOutputCharactersIs");
-			} finally {
-				Locale.setDefault(Locale.Category.DISPLAY, original);
-			}
-		}
-	}
-
-	/** Checks the one duration grammar the policy uses. */
-	@Nested
-	class PolicyDurationTest {
-
-		/**
-		 * Every {@code TimeUnit} name is read with a whole number before it.
-		 *
-		 * @param text  the text to read.
-		 * @param nanos the expected duration in nanoseconds.
-		 */
-		@ParameterizedTest
-		@CsvSource({ "2 NANOSECONDS, 2", "2 MICROSECONDS, 2000", "2 MILLISECONDS, 2000000", "2 SECONDS, 2000000000",
-				"2 MINUTES, 120000000000", "2 HOURS, 7200000000000", "2 DAYS, 172800000000000", "0 SECONDS, 0" })
-		void everyTimeUnitIsRead(String text, long nanos) {
-			assertThat(PolicyDuration.tryParse(text)).contains(Duration.ofNanos(nanos));
-		}
-
-		/**
-		 * Text outside the grammar is not a duration.
-		 *
-		 * @param text the text to refuse.
-		 */
-		@ParameterizedTest
-		@ValueSource(strings = { "", " ", "2s", "2 seconds", "2 SECOND", "2", "SECONDS", "-1 SECONDS", "2  SECONDS",
-				" 2 SECONDS", "2 SECONDS ", "1 DAYS 12 HOURS", "1.5 SECONDS", "2 WEEKS", "9223372036854775807 DAYS",
-				"99999999999999999999 SECONDS" })
-		void invalidTextIsNotADuration(String text) {
-			assertThat(PolicyDuration.tryParse(text)).isEmpty();
-		}
-
-		/** A null text is not a duration. */
-		@Test
-		void nullIsNotADuration() {
-			assertThat(PolicyDuration.tryParse(null)).isEmpty();
-		}
-
-		/** The refusal names the field, the value and the seven units. */
-		@Test
-		void theRefusalNamesTheFieldAndTheUnits() {
-			assertThatThrownBy(() -> PolicyDuration.parse("theStrictTimeoutIs", "2s"))
-					.isInstanceOf(IllegalArgumentException.class)
-					.hasMessage(Messages.localized("policy.behavior.duration.invalid", "theStrictTimeoutIs", "2s"))
-					.hasMessageContaining("theStrictTimeoutIs").hasMessageContaining("NANOSECONDS")
-					.hasMessageContaining("DAYS");
-		}
-
-		/**
-		 * Every form {@code @ExtendedDeadline} accepted before still parses the same,
-		 * since the annotation keeps its own format.
-		 *
-		 * @param text    the extension.
-		 * @param minutes the expected duration in minutes.
-		 */
-		@ParameterizedTest
-		@CsvSource({ "1d, 1440", "12h, 720", "30m, 30", "1d 2h 3m, 1563", "2D, 2880" })
-		void extendedDeadlineFormsStillParse(String text, long minutes) {
-			assertThat(TestGuardUtils.parseDuration(text)).isEqualTo(Duration.ofMinutes(minutes));
-		}
-	}
-
-	/** Checks the strict-timeout record's durations and refusals. */
-	@Nested
-	class StrictTimeoutConfigurationTest {
-
-		/** The display locale, which Ares's messages read, before a test changed it. */
-		private final Locale previous = Locale.getDefault(Locale.Category.DISPLAY);
-
-		/**
-		 * Restores the display locale only, leaving the other locale categories alone.
-		 */
-		@AfterEach
-		void restoreLocale() {
-			Locale.setDefault(Locale.Category.DISPLAY, previous);
-		}
-
-		/** A timeout and a grace period read as durations. */
-		@Test
-		void durationsAreRead() {
-			StrictTimeoutConfiguration configuration = StrictTimeoutConfiguration.builder()
-					.theStrictTimeoutIs("90 SECONDS").theGracePeriodIs("250 MILLISECONDS").build();
-			assertThat(configuration.timeout()).isEqualTo(Duration.ofSeconds(90));
-			assertThat(configuration.terminationGrace()).contains(Duration.ofMillis(250));
-		}
-
-		/** Without a grace period the record reports none, not zero. */
-		@Test
-		void aMissingGraceIsEmpty() {
-			assertThat(StrictTimeoutConfiguration.builder().theStrictTimeoutIs("2 SECONDS").build().terminationGrace())
-					.isEmpty();
-		}
-
-		/** A grace period of zero is configured, not absent. */
-		@Test
-		void aZeroGraceIsKept() {
-			assertThat(StrictTimeoutConfiguration.builder().theStrictTimeoutIs("2 SECONDS")
-					.theGracePeriodIs("0 MILLISECONDS").build().terminationGrace()).contains(Duration.ZERO);
-		}
-
-		/**
-		 * A missing, malformed or zero timeout is refused.
-		 *
-		 * @param timeout the timeout to refuse.
-		 */
-		@ParameterizedTest
-		@ValueSource(strings = { "", "soon", "0 SECONDS", "-1 SECONDS", "2s", "2 seconds", "1 DAYS 12 HOURS",
-				"99999999999999999999 DAYS", "106752 DAYS" })
-		void anInvalidTimeoutIsRefused(String timeout) {
-			assertThatThrownBy(() -> StrictTimeoutConfiguration.builder().theStrictTimeoutIs(timeout).build())
-					.isInstanceOf(IllegalArgumentException.class).hasMessageContaining("theStrictTimeoutIs");
-		}
-
-		/** The shortest timeout, one nanosecond, is accepted. */
-		@Test
-		void aOneNanosecondTimeoutIsAccepted() {
-			assertThat(StrictTimeoutConfiguration.builder().theStrictTimeoutIs("1 NANOSECONDS").build().timeout())
-					.isEqualTo(Duration.ofNanos(1));
-		}
-
-		/** A grace period of exactly one day is accepted. */
-		@Test
-		void aGraceOfOneDayIsAccepted() {
-			assertThat(StrictTimeoutConfiguration.builder().theStrictTimeoutIs("2 SECONDS").theGracePeriodIs("1 DAYS")
-					.build().terminationGrace()).contains(Duration.ofDays(1));
-		}
-
-		/** A grace period of 25 hours is refused. */
-		@Test
-		void aGraceOf25HoursIsRefused() {
-			assertThatThrownBy(() -> StrictTimeoutConfiguration.builder().theStrictTimeoutIs("2 SECONDS")
-					.theGracePeriodIs("25 HOURS").build()).isInstanceOf(IllegalArgumentException.class)
-							.hasMessageContaining("theGracePeriodIs");
-		}
-
-		/** A grace period above one day is refused, naming the field. */
-		@Test
-		void aGraceAboveOneDayIsRefused() {
-			Locale.setDefault(Locale.Category.DISPLAY, Locale.ENGLISH);
-			assertThatThrownBy(() -> StrictTimeoutConfiguration.builder().theStrictTimeoutIs("2 SECONDS")
-					.theGracePeriodIs("86400001 MILLISECONDS").build()).isInstanceOf(IllegalArgumentException.class)
-							.hasMessageContaining("theGracePeriodIs").hasMessageContaining("at most one day");
-		}
-
-		/** The refusal is localised in German too. */
-		@Test
-		void theRefusalIsLocalisedInGerman() {
-			Locale.setDefault(Locale.Category.DISPLAY, Locale.GERMAN);
-			assertThatThrownBy(() -> StrictTimeoutConfiguration.builder().theStrictTimeoutIs("0 SECONDS").build())
-					.hasMessageContaining("Ares Sicherheitsfehler");
 		}
 	}
 

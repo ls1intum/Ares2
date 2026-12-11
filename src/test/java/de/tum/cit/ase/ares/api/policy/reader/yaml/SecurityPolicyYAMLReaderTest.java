@@ -463,6 +463,13 @@ public class SecurityPolicyYAMLReaderTest {
 	@DisplayName("theFollowingTestBehaviorIsConfigured Tests")
 	class TestBehaviorConfigurationTests {
 
+		/**
+		 * A policy without {@code theFollowingTestBehaviorIsConfigured} has no
+		 * behaviour configuration.
+		 *
+		 * @param tempDir the folder for the policy file.
+		 * @throws IOException if the policy file cannot be written
+		 */
 		@Test
 		@DisplayName("Should parse a policy without the behavioural wrapper exactly as before")
 		void wrapperAbsentParsesAsBefore(@TempDir Path tempDir) throws IOException {
@@ -470,6 +477,12 @@ public class SecurityPolicyYAMLReaderTest {
 					read(tempDir, minimalPolicy()).regardingTheSupervisedCode().theFollowingTestBehaviorIsConfigured());
 		}
 
+		/**
+		 * An empty wrapper, as 2.2.1 accepted it, sets neither category.
+		 *
+		 * @param tempDir the folder for the policy file.
+		 * @throws IOException if the policy file cannot be written
+		 */
 		@Test
 		@DisplayName("Should parse the wrapper with no category, as released in 2.2.1")
 		void emptyWrapperParses(@TempDir Path tempDir) throws IOException {
@@ -482,6 +495,12 @@ public class SecurityPolicyYAMLReaderTest {
 			assertNull(behavior.regardingTheVisibilityAndScheduleOfTheTestCases());
 		}
 
+		/**
+		 * Both categories are read with every field.
+		 *
+		 * @param tempDir the folder for the policy file.
+		 * @throws IOException if the policy file cannot be written
+		 */
 		@Test
 		@DisplayName("Should parse all four categories with every field")
 		void allFourCategoriesParse(@TempDir Path tempDir) throws IOException {
@@ -521,6 +540,14 @@ public class SecurityPolicyYAMLReaderTest {
 					behavior.regardingTheVisibilityAndScheduleOfTheTestCases().theFollowingTestsAreHidden());
 		}
 
+		/**
+		 * An empty output category and a failure-feedback category with a blank message
+		 * give the defaults: no mirroring, the IO tester's limit, the IO tester, no
+		 * privileged-only reporting, the default message and HIGH.
+		 *
+		 * @param tempDir the folder for the policy file.
+		 * @throws IOException if the policy file cannot be written
+		 */
 		@Test
 		@DisplayName("Should default every optional field to today's behaviour")
 		void emptyOptionalCategoriesDefault(@TempDir Path tempDir) throws IOException {
@@ -541,18 +568,31 @@ public class SecurityPolicyYAMLReaderTest {
 					behavior.regardingTheFailureFeedbackForTheTestCases().feedbackLevel());
 		}
 
+		/**
+		 * Every malformed section is refused when the policy is read.
+		 *
+		 * @param description what is wrong with the section.
+		 * @param section     the section's YAML.
+		 * @param tempDir     the folder for the policy file.
+		 * @throws IOException if the policy file cannot be written
+		 */
 		@ParameterizedTest(name = "[{index}] {0}")
 		@DisplayName("Should reject every malformed test-behaviour section")
 		@CsvSource(delimiter = '|', value = { "wrapper not an object | []", "wrapper explicit null | null",
 				"unknown category | { regardingSomethingElse: {} }",
 				"category explicit null | { regardingTheOutputOfTheTestCases: null }",
 				"field explicit null | { regardingTheOutputOfTheTestCases: { theOutputIsMirrored: null } }",
+				"strict timeout explicit null | { regardingTheStrictTimeoutForTheTestCases: null }",
+				"strict timeout field explicit null | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1 SECONDS', theGracePeriodIs: null } }",
 				"strict timeout missing timeout | { regardingTheStrictTimeoutForTheTestCases: { theGracePeriodIs: '1 SECONDS' } }",
 				"strict timeout not a duration | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: 'soon' } }",
 				"strict timeout a number | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: 2 } }",
 				"strict timeout zero | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '0 SECONDS' } }",
 				"strict timeout units out of order | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1s 1m' } }",
 				"strict timeout repeated unit | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1s 2s' } }",
+				"strict timeout old format | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '2s' } }",
+				"strict timeout lower-case unit | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '2 seconds' } }",
+				"strict timeout two amounts | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1 DAYS 12 HOURS' } }",
 				"grace above one day | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1 SECONDS', theGracePeriodIs: '2 DAYS' } }",
 				"mirroring not a boolean | { regardingTheOutputOfTheTestCases: { theOutputIsMirrored: 'yes' } }",
 				"limit not a number | { regardingTheOutputOfTheTestCases: { theMaximumNumberOfOutputCharactersIs: 'many' } }",
@@ -561,6 +601,8 @@ public class SecurityPolicyYAMLReaderTest {
 				"custom without class | { regardingTheOutputOfTheTestCases: { theInputAndOutputAreManagedBy: CUSTOM } }",
 				"class without custom | { regardingTheOutputOfTheTestCases: { theCustomInputAndOutputManagerIs: 'org.example.M' } }",
 				"none with mirroring | { regardingTheOutputOfTheTestCases: { theInputAndOutputAreManagedBy: NONE, theOutputIsMirrored: false } }",
+				"failure feedback explicit null | { regardingTheFailureFeedbackForTheTestCases: null }",
+				"failure feedback field explicit null | { regardingTheFailureFeedbackForTheTestCases: { onlyPrivilegedExceptionsAreReported: null } }",
 				"privileged not a boolean | { regardingTheFailureFeedbackForTheTestCases: { onlyPrivilegedExceptionsAreReported: 1 } }",
 				"message not text | { regardingTheFailureFeedbackForTheTestCases: { theFailureMessageForOtherExceptionsIs: 1 } }",
 				"unknown level | { regardingTheFailureFeedbackForTheTestCases: { theSecurityViolationFeedbackLevelIs: LOUD } }",
@@ -576,6 +618,14 @@ public class SecurityPolicyYAMLReaderTest {
 			assertThrows(SecurityException.class, () -> reader.readSecurityPolicyFrom(policyFile), description);
 		}
 
+		/**
+		 * Category names that were never released are refused.
+		 *
+		 * @param category the old category name.
+		 * @param body     the category's YAML.
+		 * @param tempDir  the folder for the policy file.
+		 * @throws IOException if the policy file cannot be written
+		 */
 		@ParameterizedTest(name = "[{index}] {0}")
 		@DisplayName("Should reject the unreleased keys the separate pull requests used")
 		@CsvSource(delimiter = '|', value = { "regardingStrictTimeouts | { theStrictTimeoutIs: '1 SECONDS' }",
@@ -589,6 +639,14 @@ public class SecurityPolicyYAMLReaderTest {
 			assertThrows(SecurityException.class, () -> reader.readSecurityPolicyFrom(policyFile), category);
 		}
 
+		/**
+		 * Field names that were never released are refused inside the new categories.
+		 *
+		 * @param field   the old field name.
+		 * @param section the section's YAML.
+		 * @param tempDir the folder for the policy file.
+		 * @throws IOException if the policy file cannot be written
+		 */
 		@ParameterizedTest(name = "[{index}] {0}")
 		@DisplayName("Should reject the unreleased field names inside the new categories")
 		@CsvSource(delimiter = '|', value = {

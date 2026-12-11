@@ -59,6 +59,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # The examples pin the version a tutor downloads, which is the last release.
       # The version built here is the development version, which runs ahead of it
@@ -69,7 +70,8 @@ jobs:
       #
       # The help plugin is pinned to a version rather than invoked by prefix, so that
       # the reading does not depend on whichever plugin release is current on the day
-      # of the run.
+      # of the run. The Build jobs of maven.yml put this version into the Maven cache,
+      # so a change here belongs there too.
       #
       # The value is validated before it is exported, because it is interpolated into
       # GITHUB_ENV, into the generated Groovy below and into a path that is removed
@@ -234,27 +236,35 @@ jobs:
             ./gradlew --no-daemon --init-script "${RUNNER_TEMP}/local-repo.init.gradle" test
           fi
 
-      - name: Confirm the reserved-package boundary rejects impostors
+      # Student output may hold none of these. A class in a reserved package
+      # inherits Ares's trust by name, and JUnit and ArchUnit read the service
+      # and configuration files by themselves, in any letter case on a
+      # case-insensitive file system, so a student file there could
+      # plug code into the test run or reconfigure the static analysis. Each script
+      # collects every offending file before it fails, so one build checks them all,
+      # and each must be named on its own: a pattern that stopped matching would
+      # otherwise hide behind the others still failing the build. The lower-case
+      # service folder gets a build of its own, since on Windows both spellings
+      # name one file, and Windows prints the paths with backslashes.
+      - name: Confirm the reserved-package boundary rejects every reserved file
         env:
           TOOL: ${{ matrix.tool }}
         run: |
           set -u
-          # Each reserved namespace is planted on its own, in a fresh copy of the
-          # example, so a pass proves that that namespace in particular is rejected
-          # rather than that at least one of them is. The original Ares-api namespace
-          # is covered alongside two restored in prefix version 3: the test harness
-          # (org.junit), which a submission could otherwise shadow to pass every test,
-          # and the Gradle worker (worker.org.gradle).
-          reject_impostor() {
-            pkg_path="$1"
-            pkg_decl="$2"
-            work="${RUNNER_TEMP}/impostor-$(printf '%s' "${pkg_path}" | tr '/' '-')"
-            rm -rf "${work}"
-            # Run in a copy, so the canonical example tree is never edited.
-            cp -R "examples/ares-exercise-${TOOL}" "${work}"
-            mkdir -p "${work}/src/main/java/${pkg_path}"
-            printf 'package %s;\n\npublic class Impostor {\n    public static String hello() {\n        return "trusted";\n    }\n}\n' \
-              "${pkg_decl}" > "${work}/src/main/java/${pkg_path}/Impostor.java"
+          plant_class() {
+            mkdir -p "$1/src/main/java/$2"
+            printf 'package %s;\n\npublic class Impostor {\n}\n' "$(echo "$2" | tr / .)" \
+              > "$1/src/main/java/$2/Impostor.java"
+          }
+          plant_resource() {
+            mkdir -p "$(dirname "$1/src/main/resources/$2")"
+            printf '%s\n' "$3" > "$1/src/main/resources/$2"
+          }
+          # Builds a copy and requires the boundary's diagnostic to name every
+          # file given after the copy's folder.
+          expect_rejection() {
+            work="$1"
+            shift
             (
               cd "${work}" || exit 1
               if [ "${TOOL}" = "maven" ]; then
@@ -263,23 +273,56 @@ jobs:
                 ./gradlew --no-daemon --init-script "${RUNNER_TEMP}/local-repo.init.gradle" test > output.log 2>&1 && status=0 || status=$?
               fi
               if [ "${status}" -eq 0 ]; then
-                echo "::error::A class in ${pkg_decl} survived the build. The reserved-package boundary is not active."
+                echo "::error::Reserved files in student output survived the build. The reserved-package boundary is not active."
                 tail -50 output.log
                 exit 1
               fi
               # A non-zero status alone is not enough: any compile error would produce
-              # one. Require the boundary's own diagnostic.
-              if ! grep -q 'Ares reserved-package validation 3 rejected student output' output.log; then
-                echo "::error::The ${pkg_decl} build failed, but not with the reserved-package diagnostic, so something else broke."
+              # one. Require the boundary's own diagnostic, naming each planted file.
+              diagnostic="$(grep 'Ares reserved-package validation 3 rejected student output' output.log | tr '\134' '/')"
+              if [ -z "${diagnostic}" ]; then
+                echo "::error::The build failed, but not with the reserved-package diagnostic, so something else broke."
                 tail -50 output.log
                 exit 1
               fi
-              echo "Reserved-package boundary rejected the impostor in ${pkg_decl}, as required."
+              missing=0
+              for planted in "$@"; do
+                if ! printf '%s\n' "${diagnostic}" | grep -qF "${planted}"; then
+                  echo "::error::The reserved-package diagnostic does not name ${planted}."
+                  missing=1
+                fi
+              done
+              if [ "${missing}" -ne 0 ]; then
+                tail -50 output.log
+                exit 1
+              fi
             )
           }
-          reject_impostor "de/tum/cit/ase/ares/api" "de.tum.cit.ase.ares.api" || exit 1
-          reject_impostor "org/junit/jupiter/api" "org.junit.jupiter.api" || exit 1
-          reject_impostor "worker/org/gradle" "worker.org.gradle" || exit 1
+          # Run in copies, so the canonical example tree is never edited.
+          work="${RUNNER_TEMP}/impostor"
+          cp -R "examples/ares-exercise-${TOOL}" "${work}"
+          plant_class "${work}" de/tum/cit/ase/ares/api
+          plant_class "${work}" de/tum/cit/ase/ares/generated
+          plant_class "${work}" org/junit/jupiter/api
+          plant_class "${work}" worker/org/gradle
+          plant_resource "${work}" META-INF/services/org.junit.jupiter.api.extension.Extension org.example.Spy
+          plant_resource "${work}" META-INF/services/org.junit.platform.engine.TestEngine org.example.Spy
+          plant_resource "${work}" junit-platform.properties junit.jupiter.extensions.autodetection.enabled=false
+          plant_resource "${work}" archunit.properties archRule.failOnEmptyShould=false
+          expect_rejection "${work}" \
+            de/tum/cit/ase/ares/api/Impostor.class \
+            de/tum/cit/ase/ares/generated/Impostor.class \
+            org/junit/jupiter/api/Impostor.class \
+            worker/org/gradle/Impostor.class \
+            META-INF/services/org.junit.jupiter.api.extension.Extension \
+            META-INF/services/org.junit.platform.engine.TestEngine \
+            junit-platform.properties \
+            archunit.properties || exit 1
+          lower="${RUNNER_TEMP}/impostor-lower-case"
+          cp -R "examples/ares-exercise-${TOOL}" "${lower}"
+          plant_resource "${lower}" meta-inf/services/org.junit.jupiter.api.extension.Extension org.example.Spy
+          expect_rejection "${lower}" meta-inf/services/org.junit.jupiter.api.extension.Extension || exit 1
+          echo "Reserved-package boundary rejected every planted file, as required."
 
       - name: Confirm the Gradle setup is configuration-cache compatible
         if: matrix.tool == 'gradle'

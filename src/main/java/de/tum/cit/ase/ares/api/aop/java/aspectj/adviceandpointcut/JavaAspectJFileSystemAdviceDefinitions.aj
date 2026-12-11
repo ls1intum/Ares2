@@ -1717,7 +1717,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			default -> throw new SecurityException(localize("security.advice.file.system.unknown.action", action));
 			});
 			if (!allowsAllPaths(allowedPreferencePaths)) {
-				throw new SecurityException(localize("security.advice.illegal.file.execution", systemMethodToCheck,
+				throw AresSecurityViolation.create("file", action, PREFERENCES_BACKING_STORE, localize("security.advice.illegal.file.execution", systemMethodToCheck,
 						localizeAction(action), PREFERENCES_BACKING_STORE,
 						describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
 						buildDenialReason("file", action, allowedPreferencePaths == null || allowedPreferencePaths.length == 0)));
