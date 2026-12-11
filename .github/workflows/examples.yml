@@ -59,6 +59,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # The examples pin the version a tutor downloads, which is the last release.
       # The version built here is the development version, which runs ahead of it
@@ -69,7 +70,8 @@ jobs:
       #
       # The help plugin is pinned to a version rather than invoked by prefix, so that
       # the reading does not depend on whichever plugin release is current on the day
-      # of the run.
+      # of the run. The Build jobs of maven.yml put this version into the Maven cache,
+      # so a change here belongs there too.
       #
       # The value is validated before it is exported, because it is interpolated into
       # GITHUB_ENV, into the generated Groovy below and into a path that is removed

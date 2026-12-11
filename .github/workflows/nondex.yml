@@ -115,6 +115,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # As in maven.yml: JceConsumerBuildTest runs real builds through the Gradle wrapper.
       - name: Restore the Gradle wrapper distribution

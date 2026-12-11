@@ -22,7 +22,8 @@ jobs:
   # The mandatory gate, and it answers one question only: does the project build. Whether
   # the code is written the way this repository writes code is the static analysis job's
   # question. Everything else waits on this one, so a broken build costs one job rather
-  # than four.
+  # than four. When no saved Maven cache matches, it also runs one test, the PMD and CPD
+  # reports and Spotless to fill the cache, and a failure there stops the later jobs too.
   build:
     name: Build
     runs-on: ubuntu-26.04
@@ -35,7 +36,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # This job and Windows Build are the only ones that save the Maven cache. A key is
+      # saved once and never added to, so a job that needs less than the others must not
+      # save it first, or every later run fetches the rest from Maven Central.
       - name: Set up JDK 25
+        id: setup-java
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '25.0.5+100000002.0.LTS'
@@ -47,6 +52,33 @@ jobs:
       # that gate off for this one command; it stays on for a local build.
       - name: Build
         run: mvn clean package -DskipTests -Pwithout-quality-gates
+
+      # The next steps run only when no saved cache matched, so the cache saved at the end
+      # of this job holds what the later jobs need. Resolving the plugins is not enough:
+      # Surefire's test provider, JaCoCo's agent, PMD's report skin and Spotless's formatters
+      # are fetched only when they run.
+      - name: Fill the Maven cache with the plugins of every CI profile
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: mvn -B -ntp -Pcoverage,coverage-aggregate,mutation,mutation-descartes org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve-plugins
+
+      - name: Fill the Maven cache with what a test run with coverage fetches
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: mvn -B -ntp test -Punit-core-tests,coverage -Dtest=MessagesCatalogueTest
+
+      - name: Fill the Maven cache with what the PMD and CPD reports fetch
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: mvn -B -ntp pmd:pmd pmd:cpd
+
+      # apply rather than check, so that a formatting mistake fails the static analysis job
+      # and not this one. The files it rewrites are thrown away with this job's checkout.
+      - name: Fill the Maven cache with what Spotless fetches
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: mvn -B -ntp spotless:apply
+
+      # The Examples workflow reads the version with this plugin; keep the two versions equal.
+      - name: Fill the Maven cache with the plugin the Examples workflow reads the version with
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: mvn -B -ntp -q org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate -Dexpression=project.version -DforceStdout
 
   static-analysis:
     name: Static Code Analysis
@@ -67,6 +99,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # SpotBugs reads class files, and PMD needs them on its auxiliary classpath to tell a
       # used wildcard import from an unused one, so the sources have to be compiled first.
@@ -130,6 +163,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       - name: Unit tests
         run: mvn test -Punit-core-tests,coverage -f pom.xml
@@ -211,6 +245,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # Method-level selection starts only the classes belonging to this mode. All
       # mode combinations reuse one fork; WALA state remains policy-scoped.
@@ -291,6 +326,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # JceConsumerBuildTest runs real builds through the Gradle wrapper, which would otherwise
       # fetch the distribution from services.gradle.org in a single attempt, so that an outage
@@ -364,6 +400,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # Every artefact contains a file called jacoco.exec, so they must land in
       # subdirectories of their own rather than being flattened onto each other. Left
@@ -465,7 +502,9 @@ jobs:
         with:
           persist-credentials: false
 
+      # Saves the Windows Maven cache, as Build does on Linux; see there.
       - name: Set up JDK 25
+        id: setup-java
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '25.0.5+100000002.0.LTS'
@@ -474,6 +513,20 @@ jobs:
 
       - name: Build
         run: mvn clean package -DskipTests -Pwithout-quality-gates
+
+      # No PMD or Spotless step here, since no Windows job runs them.
+      - name: Fill the Maven cache with the plugins of every CI profile
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: mvn -B -ntp '-Pcoverage,coverage-aggregate,mutation,mutation-descartes' org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve-plugins
+
+      - name: Fill the Maven cache with what a test run fetches
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: mvn -B -ntp test '-Punit-core-tests' '-Dtest=MessagesCatalogueTest'
+
+      # The Examples workflow reads the version with this plugin; keep the two versions equal.
+      - name: Fill the Maven cache with the plugin the Examples workflow reads the version with
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: mvn -B -ntp -q org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate '-Dexpression=project.version' -DforceStdout
 
   # The `unit-tests` job on Windows, without the coverage profile, so the coverage report
   # stays a Linux figure.
@@ -499,6 +552,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       - name: Unit tests
         run: mvn test -Punit-core-tests -f pom.xml
@@ -555,6 +609,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # As in the `core-integration-tests` job: JceConsumerBuildTest runs real builds through
       # the Gradle wrapper, which would otherwise fetch its distribution in a single attempt.
@@ -638,6 +693,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # The suffixes and the class patterns are those of the matching entries of the
       # `enforcement-integration-tests` job, the patterns divided between rows as described
