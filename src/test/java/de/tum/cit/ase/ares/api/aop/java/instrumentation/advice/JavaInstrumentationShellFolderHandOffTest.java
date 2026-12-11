@@ -6,16 +6,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 
+import de.tum.cit.ase.ares.api.aop.java.instrumentation.pointcut.JavaInstrumentationPointcutDefinitions;
 import de.tum.cit.ase.ares.testutilities.AdviceSettings;
 
 /**
  * Checks which call stacks count as the JDK handing its own Windows
- * shell-folder task to its COM thread. The stacks are built by hand, newest
- * frame first, so these tests run on every system; a frame "of the JVM" claims
- * a class the JVM loaded itself, any other frame claims this test class.
+ * shell-folder task to its COM thread, or asking about a file for a checked
+ * {@code FileSystemView} method. The stacks are built by hand, newest frame
+ * first, so these tests run on every system; a frame "of the JVM" claims a
+ * class the JVM loaded itself, any other frame claims this test class.
  */
 class JavaInstrumentationShellFolderHandOffTest {
 
@@ -24,6 +28,12 @@ class JavaInstrumentationShellFolderHandOffTest {
 
 	/** The student class at the bottom of every stack. */
 	private static final String STUDENT = "de.tum.cit.ase.ares.integration.student.Student";
+
+	/** The JDK class whose checked methods the exemptions rely on. */
+	private static final String FILE_SYSTEM_VIEW = "javax.swing.filechooser.FileSystemView";
+
+	/** The JDK's Windows subclass of that class. */
+	private static final String WINDOWS_FILE_SYSTEM_VIEW = "javax.swing.filechooser.WindowsFileSystemView";
 
 	/**
 	 * A hand-made stack frame.
@@ -261,26 +271,24 @@ class JavaInstrumentationShellFolderHandOffTest {
 
 	/**
 	 * A student override between the shell folder and the checked entry gets no
-	 * pass, as when a student's {@code isHiddenFile} asks for a link.
+	 * pass, as when a student's {@code isHiddenFile} makes a file object.
 	 */
 	@Test
 	void studentCodeBetweenProducerAndEntryIsRefused() {
-		assertFalse(isHandOff(stack(handOff(),
-				List.of(jvm("sun.awt.shell.Win32ShellFolder2", "parseDisplayName"),
-						jvm("sun.awt.shell.Win32ShellFolderManager2", "createShellFolder"),
-						jvm("sun.awt.shell.ShellFolder", "getShellFolder"),
-						jvm("javax.swing.filechooser.FileSystemView", "isLink"), other(STUDENT, "isHiddenFile")),
+		assertFalse(isHandOff(stack(handOff(), List.of(jvm("sun.awt.shell.Win32ShellFolder2", "parseDisplayName"),
+				jvm("sun.awt.shell.Win32ShellFolderManager2", "createShellFolder"),
+				jvm("sun.awt.shell.ShellFolder", "getShellFolder"),
+				jvm("javax.swing.filechooser.FileSystemView", "createFileObject"), other(STUDENT, "isHiddenFile")),
 				checkedEntry())));
 	}
 
 	/** An unchecked {@code FileSystemView} method gets no pass. */
 	@Test
 	void anUncheckedEntryIsRefused() {
-		assertFalse(isHandOff(stack(handOff(),
-				List.of(jvm("sun.awt.shell.Win32ShellFolder2", "parseDisplayName"),
-						jvm("sun.awt.shell.Win32ShellFolderManager2", "createShellFolder"),
-						jvm("sun.awt.shell.ShellFolder", "getShellFolder"),
-						jvm("javax.swing.filechooser.FileSystemView", "isLink"), other(STUDENT, "isLink")))));
+		assertFalse(isHandOff(stack(handOff(), List.of(jvm("sun.awt.shell.Win32ShellFolder2", "parseDisplayName"),
+				jvm("sun.awt.shell.Win32ShellFolderManager2", "createShellFolder"),
+				jvm("sun.awt.shell.ShellFolder", "getShellFolder"),
+				jvm("javax.swing.filechooser.FileSystemView", "createFileObject"), other(STUDENT, "fileObject")))));
 	}
 
 	/** {@code createNewFolder} is not counted as a checked entry. */
@@ -323,8 +331,8 @@ class JavaInstrumentationShellFolderHandOffTest {
 	/** An unlisted {@code Win32ShellFolder2} method gets no pass. */
 	@Test
 	void anUnlistedProducerIsRefused() {
-		assertFalse(isHandOff(
-				stack(handOff(), List.of(jvm("sun.awt.shell.Win32ShellFolder2", "getDisplayName")), checkedEntry())));
+		assertFalse(isHandOff(stack(handOff(), List.of(jvm("sun.awt.shell.Win32ShellFolder2", "getExecutableType")),
+				checkedEntry())));
 	}
 
 	/** Each section with the right name but another class loader gets no pass. */
@@ -390,5 +398,134 @@ class JavaInstrumentationShellFolderHandOffTest {
 		assertTrue(isHandOff(frames, 25));
 		assertFalse(isHandOff(frames, 22));
 		assertFalse(isHandOff(frames, 26));
+	}
+
+	/**
+	 * Every {@code FileSystemView} method Ares checks as a read or a question is an
+	 * entry for the hand-off, so the two lists cannot drift apart.
+	 */
+	@Test
+	void everyCheckedFileSystemViewMethodIsAnEntry() {
+		List<String> checked = Stream
+				.of(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_READ_FILES,
+						JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_INSPECT_FILES)
+				.map((Map<String, List<String>> methods) -> methods.get(FILE_SYSTEM_VIEW)).flatMap(List::stream)
+				.toList();
+		assertFalse(checked.isEmpty());
+		for (String method : checked) {
+			assertTrue(isHandOff(stack(handOff(), List.of(jvm("sun.awt.shell.Win32ShellFolder2", "parseDisplayName"),
+					jvm(FILE_SYSTEM_VIEW, method), other(STUDENT, method)))), method);
+		}
+	}
+
+	/**
+	 * The Ares advice frames on top of a question about a file.
+	 *
+	 * @return those frames
+	 */
+	private static List<Frame> inspectionAdvice() {
+		return List.of(
+				jvm("de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceAbstractToolbox",
+						"isCheckedFileSystemViewAskingWithoutStudentCode"),
+				jvm("de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceFileSystemToolbox",
+						"checkInspection"));
+	}
+
+	/**
+	 * Asks the toolbox whether a stack is the JDK asking about a file for a checked
+	 * {@code FileSystemView} method.
+	 *
+	 * @param frames the stack, newest first
+	 * @return its answer
+	 */
+	private static boolean isAsking(List<Frame> frames) {
+		return AdviceSettings.<Boolean>call(JavaInstrumentationAdviceAbstractToolbox.class,
+				"isCheckedFileSystemViewAsking", new Class<?>[] { Iterator.class },
+				new ArrayList<StackWalker.StackFrame>(frames).iterator());
+	}
+
+	/**
+	 * The desktop question the Windows CI refused while a permitted folder was
+	 * listed passes.
+	 */
+	@Test
+	void theJdkDesktopQuestionPasses() {
+		assertTrue(isAsking(stack(inspectionAdvice(),
+				List.of(jvm("sun.awt.shell.Win32ShellFolder2", "isDirectory"),
+						jvm("sun.awt.shell.Win32ShellFolderManager2", "createShellFolderFromRelativePIDL")),
+				checkedEntry())));
+	}
+
+	/** A checked method's own question gets no pass. */
+	@Test
+	void aCheckedMethodDoesNotExemptItself() {
+		assertFalse(
+				isAsking(stack(inspectionAdvice(), List.of(jvm(FILE_SYSTEM_VIEW, "isLink"), other(STUDENT, "link")))));
+	}
+
+	/**
+	 * A question inside a checked override of the JDK's Windows view passes, since
+	 * the override already checked the file.
+	 */
+	@Test
+	void aQuestionInsideACheckedWindowsOverridePasses() {
+		assertTrue(isAsking(stack(inspectionAdvice(), List.of(jvm(FILE_SYSTEM_VIEW, "isComputerNode"),
+				jvm(WINDOWS_FILE_SYSTEM_VIEW, "isTraversable"), other(STUDENT, "traversable")))));
+	}
+
+	/** A question inside a student's own override gets no pass. */
+	@Test
+	void aQuestionInsideAStudentOverrideIsRefused() {
+		assertFalse(isAsking(stack(inspectionAdvice(), List.of(jvm(FILE_SYSTEM_VIEW, "isComputerNode"),
+				other(STUDENT + "View", "isTraversable"), other(STUDENT, "traversable")))));
+	}
+
+	/**
+	 * The routes of the display name, the type description and the icon, as the JDK
+	 * takes them on Windows, pass.
+	 */
+	@Test
+	void theDisplayTypeAndIconRoutesPass() {
+		assertTrue(isHandOff(stack(handOff(), List.of(jvm("sun.awt.shell.Win32ShellFolder2", "getDisplayName"),
+				jvm(FILE_SYSTEM_VIEW, "getSystemDisplayName"), other(STUDENT, "name")))));
+		assertTrue(isHandOff(stack(handOff(), List.of(jvm("sun.awt.shell.Win32ShellFolder2", "getFolderType"),
+				jvm(WINDOWS_FILE_SYSTEM_VIEW, "getSystemTypeDescription"), other(STUDENT, "type")))));
+		assertTrue(isHandOff(stack(handOff(), List.of(jvm("sun.awt.shell.Win32ShellFolder2", "getIcon"),
+				jvm(FILE_SYSTEM_VIEW, "getSystemIcon"), other(STUDENT, "icon")))));
+	}
+
+	/** A method of the Windows view outside the checked list gets no pass. */
+	@Test
+	void anUncheckedWindowsViewMethodIsRefused() {
+		assertFalse(isHandOff(stack(handOff(), List.of(jvm("sun.awt.shell.Win32ShellFolder2", "getFileSystemPath"),
+				jvm(WINDOWS_FILE_SYSTEM_VIEW, "getHomeDirectory"), other(STUDENT, "home")))));
+	}
+
+	/** Student code between the question and the checked method gets no pass. */
+	@Test
+	void studentCodeBelowTheQuestionIsRefused() {
+		assertFalse(isAsking(stack(inspectionAdvice(), List.of(jvm("java.io.File", "isDirectory"),
+				other(STUDENT, "isDirectory"), jvm(FILE_SYSTEM_VIEW, "getFiles"), other(STUDENT, "list")))));
+	}
+
+	/** Frames with the right names but another class loader get no pass. */
+	@Test
+	void questionFramesOfAnotherLoaderAreRefused() {
+		List<List<Frame>> forged = List.of(stack(List.of(other(
+				"de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceFileSystemToolbox",
+				"checkInspection")), List.of(jvm("sun.awt.shell.Win32ShellFolder2", "isDirectory")), checkedEntry()),
+				stack(inspectionAdvice(), List.of(jvm("sun.awt.shell.Win32ShellFolder2", "isDirectory"),
+						other(FILE_SYSTEM_VIEW, "getFiles"), other(STUDENT, "list"))));
+		for (List<Frame> frames : forged) {
+			assertFalse(isAsking(frames), frames.toString());
+		}
+	}
+
+	/** A question with no checked method below it gets no pass. */
+	@Test
+	void aQuestionWithoutEntryIsRefused() {
+		assertFalse(isAsking(stack(inspectionAdvice(), List.of(jvm("sun.awt.shell.Win32ShellFolder2", "isDirectory"),
+				jvm(FILE_SYSTEM_VIEW, "createFileObject"), other(STUDENT, "fileObject")))));
+		assertFalse(isAsking(inspectionAdvice()));
 	}
 }
