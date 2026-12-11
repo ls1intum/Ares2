@@ -39,6 +39,7 @@ jobs:
           java-version: "17.0.21+100000002"
           distribution: "temurin"
           cache: "maven"
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # security-extended on top of the default suite, because Ares is itself the security
       # boundary and the default suite is tuned to keep a general project quiet rather than
