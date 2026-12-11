@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.jupiter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -116,19 +117,23 @@ class JupiterSecurityExtensionLifecycleTest {
 
 	/**
 	 * Every invocation of an ordinary, a repeated and a parameterised test prepares
-	 * once for its constructor and once for its test.
+	 * once for its constructor and once for its test, and the container of each of
+	 * the two template tests once before its arguments are built and again each
+	 * time the constructor or the test of one of its invocations has ended.
 	 */
 	@Test
 	void engineTestKitPreparesOrdinaryRepeatedAndParameterisedInvocationsExactlyOnce() {
 		ENGINE_PREPARATIONS.set(0);
 		EngineTestKit.engine("junit-jupiter").selectors(selectClass(EngineFixture.class)).execute().testEvents()
 				.assertStatistics(statistics -> statistics.started(7).succeeded(7).failed(0));
-		assertEquals(14, ENGINE_PREPARATIONS.get(),
-				"each of the 7 invocations prepares once for its constructor and once for its test");
+		assertEquals(28, ENGINE_PREPARATIONS.get(),
+				"each of the 7 invocations prepares once for its constructor and once for its test, each of the"
+						+ " 2 template containers once for its arguments, and again after each of the 12 closes of"
+						+ " its 6 invocations");
 	}
 
 	@Test
-	void failedPreparationResetsPartiallyPublishedSecuritySettings() throws ReflectiveOperationException {
+	void failedPreparationLeavesPartiallyPublishedSecuritySettingsUnarmed() throws ReflectiveOperationException {
 		JupiterSecurityExtension extension = new JupiterSecurityExtension() {
 			@Override
 			void prepareSecurity(ExtensionContext context) {
@@ -138,7 +143,7 @@ class JupiterSecurityExtensionLifecycleTest {
 		};
 
 		assertThrows(IllegalStateException.class, () -> extension.beforeTestExecution(contextWithStore()));
-		assertNull(restrictedPackageField().get(null));
+		assertFalse(isGuardArmed());
 	}
 
 	/** JUnit setting that lets tests run in several threads at once. */
@@ -146,6 +151,12 @@ class JupiterSecurityExtensionLifecycleTest {
 
 	/** Marker standing for the policy another test left armed. */
 	private static final String OTHER_TEST_POLICY = "armed by another test";
+
+	/** The setting that holds the paths a test may read. */
+	private static final String ALLOWED_READS = "pathsAllowedToBeRead";
+
+	/** The setting that holds the thread which ended the last test. */
+	private static final String ENDED_ON_THREAD = "supervisionEndedOnThread";
 
 	/** Whether the guard was armed, recorded by each phase of a fixture. */
 	private static final List<String> OBSERVATIONS = new CopyOnWriteArrayList<>();
@@ -164,7 +175,7 @@ class JupiterSecurityExtensionLifecycleTest {
 	/** Records whether the guard is armed during the named phase. */
 	private static void observe(String phase) {
 		try {
-			OBSERVATIONS.add(phase + "=" + (restrictedPackageField().get(null) != null));
+			OBSERVATIONS.add(phase + "=" + isGuardArmed());
 		} catch (ReflectiveOperationException exception) {
 			throw new AssertionError(exception);
 		}
@@ -446,7 +457,7 @@ class JupiterSecurityExtensionLifecycleTest {
 
 		assertEquals(List.of("beforeAll=true", "constructor=true", "beforeEach=true", "test=true", "afterEach=true",
 				"afterAll=true"), OBSERVATIONS);
-		assertNull(restrictedPackageField().get(null), "the guard must be closed once the class has finished");
+		assertFalse(isGuardArmed(), "the guard must be closed once the class has finished");
 	}
 
 	/** A shared instance must not leave later tests unguarded. */
@@ -459,7 +470,7 @@ class JupiterSecurityExtensionLifecycleTest {
 		assertEquals(2, OBSERVATIONS.stream().filter("beforeEach=true"::equals).count(), OBSERVATIONS.toString());
 		assertTrue(OBSERVATIONS.contains("first=true"), OBSERVATIONS.toString());
 		assertTrue(OBSERVATIONS.contains("second=true"), OBSERVATIONS.toString());
-		assertNull(restrictedPackageField().get(null));
+		assertFalse(isGuardArmed());
 	}
 
 	/** A failing setup method must close the guard. */
@@ -469,7 +480,7 @@ class JupiterSecurityExtensionLifecycleTest {
 				.assertStatistics(statistics -> statistics.started(1).failed(1));
 
 		assertEquals(List.of("beforeEach=true"), OBSERVATIONS);
-		assertNull(restrictedPackageField().get(null), "a failed setup method must still close the guard");
+		assertFalse(isGuardArmed(), "a failed setup method must still close the guard");
 	}
 
 	/** An aborted setup method must close the guard. */
@@ -480,7 +491,7 @@ class JupiterSecurityExtensionLifecycleTest {
 
 		assertEquals(List.of(), OBSERVATIONS);
 		assertEquals(2, ENGINE_PREPARATIONS.get(), "the constructor and the setup method must both have been armed");
-		assertNull(restrictedPackageField().get(null), "an aborted setup method must still close the guard");
+		assertFalse(isGuardArmed(), "an aborted setup method must still close the guard");
 	}
 
 	/** The test method reuses the preparation done for its setup method. */
@@ -501,7 +512,7 @@ class JupiterSecurityExtensionLifecycleTest {
 				.assertStatistics(statistics -> statistics.skipped(0).failed(1));
 
 		assertEquals(List.of(), OBSERVATIONS);
-		assertNull(restrictedPackageField().get(null));
+		assertFalse(isGuardArmed());
 	}
 
 	/**
@@ -514,7 +525,7 @@ class JupiterSecurityExtensionLifecycleTest {
 				.assertStatistics(statistics -> statistics.started(1).failed(1));
 
 		assertEquals(List.of(), OBSERVATIONS);
-		assertNull(restrictedPackageField().get(null));
+		assertFalse(isGuardArmed());
 	}
 
 	/**
@@ -527,7 +538,7 @@ class JupiterSecurityExtensionLifecycleTest {
 				.assertStatistics(statistics -> statistics.started(1).failed(1));
 
 		assertEquals(List.of("beforeEach=true"), OBSERVATIONS);
-		assertNull(restrictedPackageField().get(null), "the guard must be closed after the test has failed");
+		assertFalse(isGuardArmed(), "the guard must be closed after the test has failed");
 	}
 
 	/**
@@ -541,7 +552,7 @@ class JupiterSecurityExtensionLifecycleTest {
 		assertEquals(List.of("inheritedSetup=true", "ownSetup=true", "test=true"), OBSERVATIONS);
 		assertEquals(2, ENGINE_PREPARATIONS.get(),
 				"one for the constructor, one shared by the setup methods and the test");
-		assertNull(restrictedPackageField().get(null));
+		assertFalse(isGuardArmed());
 	}
 
 	/**
@@ -552,7 +563,7 @@ class JupiterSecurityExtensionLifecycleTest {
 		runFixture(NestedFixture.class).testEvents().assertStatistics(statistics -> statistics.succeeded(1));
 
 		assertEquals(List.of("innerBeforeEach=true", "innerTest=true"), OBSERVATIONS);
-		assertNull(restrictedPackageField().get(null));
+		assertFalse(isGuardArmed());
 	}
 
 	/**
@@ -628,7 +639,7 @@ class JupiterSecurityExtensionLifecycleTest {
 
 		assertEquals(List.of("beforeAll=true", "constructor=true", "beforeEach=true", "test=true", "afterEach=true",
 				"afterAll=true"), OBSERVATIONS);
-		assertNull(restrictedPackageField().get(null));
+		assertFalse(isGuardArmed());
 	}
 
 	/**
@@ -788,17 +799,33 @@ class JupiterSecurityExtensionLifecycleTest {
 		return (AtomicReference<Object>) field.get(null);
 	}
 
+	/** Arms the marker setting as a prepared test would, ending no test. */
 	private static void setRestrictedPackage(String value) {
 		try {
 			restrictedPackageField().set(null, value);
+			settingsField("supervisionEndedOnThread").set(null, null);
 		} catch (ReflectiveOperationException exception) {
 			throw new AssertionError(exception);
 		}
 	}
 
+	/**
+	 * Whether the guard is armed: a package is set, no test has ended since, and
+	 * the checks are not suspended.
+	 */
+	private static boolean isGuardArmed() throws ReflectiveOperationException {
+		return restrictedPackageField().get(null) != null && settingsField("supervisionEndedOnThread").get(null) == null
+				&& !Boolean.TRUE.equals(settingsField("supervisionSuspended").get(null));
+	}
+
 	private static Field restrictedPackageField() throws ReflectiveOperationException {
+		return settingsField("restrictedPackage");
+	}
+
+	/** One field of the settings that the guard arms, made accessible. */
+	private static Field settingsField(String name) throws ReflectiveOperationException {
 		Class<?> settings = Class.forName("de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings");
-		Field field = settings.getDeclaredField("restrictedPackage");
+		Field field = settings.getDeclaredField(name);
 		field.setAccessible(true);
 		return field;
 	}
@@ -876,82 +903,89 @@ class JupiterSecurityExtensionLifecycleTest {
 	}
 
 	/**
-	 * Arming first resets a setting another test left behind, in both copies of the
+	 * Arming first ends the test another test left behind, in both copies of the
 	 * settings class: the one of the usual class loader and the one of the JVM's
-	 * own class loader.
+	 * own class loader. Its allowances are gone, and this thread goes unchecked.
 	 *
 	 * @throws Exception if the settings cannot be read or written
 	 */
 	@Test
-	void preparationResetsBothSettingsCopiesBeforeArming() throws Exception {
+	void preparationEndsTheEarlierTestInBothSettingsCopiesBeforeArming() throws Exception {
 		List<Object> seen = new ArrayList<>();
 		JupiterSecurityExtension extension = new JupiterSecurityExtension() {
-			/** Records both copies of the setting when the policy would be applied. */
+			/** Records both copies of the settings when the policy would be applied. */
 			@Override
 			void prepareSecurity(ExtensionContext context) {
-				seen.add(readSetting(appRestrictedPackageField()));
-				seen.add(readSetting(bootRestrictedPackageField()));
+				seen.add(readSetting(appSettingsField(ALLOWED_READS)));
+				seen.add(readSetting(bootSettingsField(ALLOWED_READS)));
+				seen.add(readSetting(appSettingsField(ENDED_ON_THREAD)));
+				seen.add(readSetting(bootSettingsField(ENDED_ON_THREAD)));
 			}
 		};
+		List<Object> before = bothCopies();
 		try {
-			writeSetting(appRestrictedPackageField(), OTHER_TEST_POLICY);
-			writeSetting(bootRestrictedPackageField(), OTHER_TEST_POLICY);
+			writeSetting(appSettingsField(ALLOWED_READS), new String[] { OTHER_TEST_POLICY });
+			writeSetting(bootSettingsField(ALLOWED_READS), new String[] { OTHER_TEST_POLICY });
 
 			extension.beforeTestExecution(contextWithStore());
 
-			assertEquals(Arrays.asList(null, null), seen);
+			assertEquals(Arrays.asList(null, null, Thread.currentThread(), Thread.currentThread()), seen);
 		} finally {
-			writeSetting(appRestrictedPackageField(), null);
-			writeSetting(bootRestrictedPackageField(), null);
+			restoreBothCopies(before);
 		}
 	}
 
 	/**
-	 * A failed preparation also resets what it had already written into the copy of
-	 * the JVM's own class loader.
-	 *
-	 * @throws Exception if the setting cannot be read or written
-	 */
-	@Test
-	void failedPreparationResetsTheCopyOfTheJvmsOwnClassLoader() throws Exception {
-		JupiterSecurityExtension extension = new JupiterSecurityExtension() {
-			/** Writes a setting into the JVM's own copy, then fails. */
-			@Override
-			void prepareSecurity(ExtensionContext context) {
-				writeSetting(bootRestrictedPackageField(), "stale.package");
-				throw new IllegalStateException("deliberate preparation failure");
-			}
-		};
-		try {
-			assertThrows(IllegalStateException.class, () -> extension.beforeTestExecution(contextWithStore()));
-
-			assertNull(readSetting(bootRestrictedPackageField()));
-		} finally {
-			writeSetting(bootRestrictedPackageField(), null);
-		}
-	}
-
-	/**
-	 * Closing the guard after the test resets both copies of the settings class.
+	 * A failed preparation also ends what it had already armed in the copy of the
+	 * JVM's own class loader: its allowances are gone.
 	 *
 	 * @throws Exception if the settings cannot be read or written
 	 */
 	@Test
-	void closingResetsBothSettingsCopies() throws Exception {
+	void failedPreparationEndsTheTestInTheCopyOfTheJvmsOwnClassLoader() throws Exception {
+		JupiterSecurityExtension extension = new JupiterSecurityExtension() {
+			/** Writes an allowance into the JVM's own copy, then fails. */
+			@Override
+			void prepareSecurity(ExtensionContext context) {
+				writeSetting(bootSettingsField(ALLOWED_READS), new String[] { "stale" });
+				throw new IllegalStateException("deliberate preparation failure");
+			}
+		};
+		List<Object> before = bothCopies();
+		try {
+			assertThrows(IllegalStateException.class, () -> extension.beforeTestExecution(contextWithStore()));
+
+			assertNull(readSetting(bootSettingsField(ALLOWED_READS)));
+			assertSame(Thread.currentThread(), readSetting(bootSettingsField(ENDED_ON_THREAD)));
+		} finally {
+			restoreBothCopies(before);
+		}
+	}
+
+	/**
+	 * Closing the guard after the test ends it in both copies of the settings
+	 * class: the allowances are gone, and this thread goes unchecked.
+	 *
+	 * @throws Exception if the settings cannot be read or written
+	 */
+	@Test
+	void closingEndsTheTestInBothSettingsCopies() throws Exception {
 		JupiterSecurityExtension extension = nonArmingExtension();
 		ExtensionContext context = contextWithStore();
 		extension.beforeTestExecution(context);
+		List<Object> before = bothCopies();
 		try {
-			writeSetting(appRestrictedPackageField(), "armed");
-			writeSetting(bootRestrictedPackageField(), "armed");
+			writeSetting(appSettingsField(ALLOWED_READS), new String[] { "armed" });
+			writeSetting(bootSettingsField(ALLOWED_READS), new String[] { "armed" });
 
 			extension.afterTestExecution(context);
 
-			assertNull(readSetting(appRestrictedPackageField()));
-			assertNull(readSetting(bootRestrictedPackageField()));
+			assertNull(readSetting(appSettingsField(ALLOWED_READS)));
+			assertNull(readSetting(bootSettingsField(ALLOWED_READS)));
+			assertSame(Thread.currentThread(), readSetting(appSettingsField(ENDED_ON_THREAD)));
+			assertSame(Thread.currentThread(), readSetting(bootSettingsField(ENDED_ON_THREAD)));
 		} finally {
-			writeSetting(appRestrictedPackageField(), null);
-			writeSetting(bootRestrictedPackageField(), null);
+			restoreBothCopies(before);
 		}
 	}
 
@@ -984,8 +1018,8 @@ class JupiterSecurityExtensionLifecycleTest {
 	}
 
 	/**
-	 * When the reset after a failed preparation fails as well, the preparation's
-	 * failure is reported with the reset failure attached to it.
+	 * When ending the test after a failed preparation fails as well, the
+	 * preparation's failure is reported with that failure attached to it.
 	 */
 	@Test
 	void aResetFailingAfterAFailedPreparationIsAttachedToTheFailure() {
@@ -1021,7 +1055,7 @@ class JupiterSecurityExtensionLifecycleTest {
 
 	/**
 	 * A request to close the guard that arrives while it is closing does nothing,
-	 * so the settings are reset once.
+	 * so the test is ended once.
 	 *
 	 * @throws Exception if a step fails
 	 */
@@ -1053,16 +1087,17 @@ class JupiterSecurityExtensionLifecycleTest {
 	}
 
 	/**
-	 * Builds a class loader whose settings class is a stand-in: its reset method
-	 * runs the given step instead of resetting anything.
+	 * Builds a class loader whose settings class is a stand-in: its method that
+	 * ends a test runs the given step instead of ending anything.
 	 *
-	 * @param reset the step the reset method runs
+	 * @param endSupervision the step the method runs
 	 * @return the class loader that holds the stand-in
 	 */
-	private static ClassLoader loaderWithStandInSettings(Runnable reset) {
+	private static ClassLoader loaderWithStandInSettings(Runnable endSupervision) {
 		return new ByteBuddy().subclass(Object.class).name(SETTINGS)
-				.defineMethod("reset", void.class, Visibility.PUBLIC, Ownership.STATIC).intercept(MethodCall.run(reset))
-				.make().load(JupiterSecurityExtensionLifecycleTest.class.getClassLoader(),
+				.defineMethod("endSupervision", void.class, Visibility.PUBLIC, Ownership.STATIC)
+				.intercept(MethodCall.run(endSupervision)).make()
+				.load(JupiterSecurityExtensionLifecycleTest.class.getClassLoader(),
 						ClassLoadingStrategy.Default.CHILD_FIRST)
 				.getLoaded().getClassLoader();
 	}
@@ -1096,15 +1131,16 @@ class JupiterSecurityExtensionLifecycleTest {
 	}
 
 	/**
-	 * Gives the restricted package of the settings copy in the JVM's own class
-	 * loader, where the attached Ares agent placed it. Without the agent there is
-	 * no such copy, and the test is skipped.
+	 * Gives a setting of the settings copy in the JVM's own class loader, where the
+	 * attached Ares agent placed it. Without the agent there is no such copy, and
+	 * the test is skipped.
 	 *
+	 * @param name the setting
 	 * @return the field
 	 */
-	private static Field bootRestrictedPackageField() {
+	private static Field bootSettingsField(String name) {
 		try {
-			Field field = Class.forName(SETTINGS, false, null).getDeclaredField("restrictedPackage");
+			Field field = Class.forName(SETTINGS, false, null).getDeclaredField(name);
 			field.setAccessible(true);
 			return field;
 		} catch (ClassNotFoundException absent) {
@@ -1116,15 +1152,40 @@ class JupiterSecurityExtensionLifecycleTest {
 	}
 
 	/**
-	 * Gives the restricted package of the settings copy of the usual class loader.
+	 * Gives a setting of the settings copy of the usual class loader.
 	 *
+	 * @param name the setting
 	 * @return the field
 	 */
-	private static Field appRestrictedPackageField() {
+	private static Field appSettingsField(String name) {
 		try {
-			return restrictedPackageField();
+			return settingsField(name);
 		} catch (ReflectiveOperationException exception) {
 			throw new AssertionError(exception);
 		}
+	}
+
+	/**
+	 * Reads the read allowances and the thread that ended the last test, in both
+	 * copies of the settings class.
+	 *
+	 * @return the four values, the usual copy first
+	 */
+	private static List<Object> bothCopies() {
+		return Arrays.asList(readSetting(appSettingsField(ALLOWED_READS)),
+				readSetting(bootSettingsField(ALLOWED_READS)), readSetting(appSettingsField(ENDED_ON_THREAD)),
+				readSetting(bootSettingsField(ENDED_ON_THREAD)));
+	}
+
+	/**
+	 * Writes back the values {@link #bothCopies()} read.
+	 *
+	 * @param values the four values, the usual copy first
+	 */
+	private static void restoreBothCopies(List<Object> values) {
+		writeSetting(appSettingsField(ALLOWED_READS), values.get(0));
+		writeSetting(bootSettingsField(ALLOWED_READS), values.get(1));
+		writeSetting(appSettingsField(ENDED_ON_THREAD), values.get(2));
+		writeSetting(bootSettingsField(ENDED_ON_THREAD), values.get(3));
 	}
 }
