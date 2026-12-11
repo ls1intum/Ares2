@@ -2,12 +2,18 @@ package de.tum.cit.ase.ares.api.policy.policySubComponents;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -18,6 +24,15 @@ import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
 
 class TestBehaviorConfigurationTest {
+
+	/** The locale before each test, restored afterwards. */
+	private final Locale previous = Locale.getDefault();
+
+	/** Puts the default locale back. */
+	@AfterEach
+	void restoreLocale() {
+		Locale.setDefault(previous);
+	}
 
 	@Test
 	void builderBuildsAnEmptyConfiguration() {
@@ -33,6 +48,49 @@ class TestBehaviorConfigurationTest {
 		assertTrue(configuration.literalFieldAssignments().isEmpty());
 	}
 
+	/** Postcompile reads the category directly, so configuring it never throws. */
+	@Test
+	void failureFeedbackStaysReadableOutsidePrecompile() {
+		TestBehaviorConfiguration configuration = withFailureFeedback();
+
+		assertThat(configuration.regardingTheFailureFeedbackForTheTestCases().feedbackLevel())
+				.isEqualTo(SecurityViolationFeedbackLevel.LOW);
+	}
+
+	/** Precompile cannot carry failure feedback yet, so it refuses it by name. */
+	@Test
+	void failureFeedbackIsRefusedWhenPrecompileWritesTheSettings() {
+		Locale.setDefault(Locale.ENGLISH);
+
+		SecurityException refusal = assertThrows(SecurityException.class,
+				() -> withFailureFeedback().literalFieldAssignments());
+
+		assertThat(refusal.getMessage()).isEqualTo(Messages.localized("security.creation.test.behavior.unsupported",
+				TestBehaviorFieldNames.FAILURE_FEEDBACK)).contains(TestBehaviorFieldNames.FAILURE_FEEDBACK);
+	}
+
+	/** The refusal is localised in German. */
+	@Test
+	void failureFeedbackRefusalIsLocalisedInGerman() {
+		Locale.setDefault(Locale.GERMAN);
+
+		SecurityException refusal = assertThrows(SecurityException.class,
+				() -> withFailureFeedback().literalFieldAssignments());
+
+		assertThat(refusal.getMessage())
+				.isEqualTo(Messages.localized("security.creation.test.behavior.unsupported",
+						TestBehaviorFieldNames.FAILURE_FEEDBACK))
+				.startsWith("Ares Sicherheitsfehler").contains(TestBehaviorFieldNames.FAILURE_FEEDBACK);
+	}
+
+	/** A configuration with only the feedback level set to LOW. */
+	private static TestBehaviorConfiguration withFailureFeedback() {
+		return TestBehaviorConfiguration.builder()
+				.regardingTheFailureFeedbackForTheTestCases(FailureFeedbackConfiguration.builder()
+						.theSecurityViolationFeedbackLevelIs(SecurityViolationFeedbackLevel.LOW).build())
+				.build();
+	}
+
 	/** An empty configuration names no category. */
 	@Test
 	void anEmptyConfigurationNamesNoCategory() {
@@ -46,8 +104,12 @@ class TestBehaviorConfigurationTest {
 						.regardingTheStrictTimeoutForTheTestCases(
 								StrictTimeoutConfiguration.builder().theStrictTimeoutIs("2 SECONDS").build())
 						.build()),
-				Arguments.of(TestBehaviorFieldNames.OUTPUT, TestBehaviorConfiguration.builder()
-						.regardingTheOutputOfTheTestCases(OutputConfiguration.builder().build()).build()));
+				Arguments.of(TestBehaviorFieldNames.OUTPUT,
+						TestBehaviorConfiguration.builder()
+								.regardingTheOutputOfTheTestCases(OutputConfiguration.builder().build()).build()),
+				Arguments.of(TestBehaviorFieldNames.FAILURE_FEEDBACK, TestBehaviorConfiguration.builder()
+						.regardingTheFailureFeedbackForTheTestCases(FailureFeedbackConfiguration.builder().build())
+						.build()));
 	}
 
 	/**
@@ -107,5 +169,50 @@ class TestBehaviorConfigurationTest {
 						.theFollowingClassesAreTestClasses(List.of())
 						.theFollowingResourceAccessesArePermitted(ResourceAccesses.createRestrictive())
 						.theFollowingTestBehaviorIsConfigured(behavior).build());
+	}
+
+	/** Checks the failure-feedback category, whose every field is optional. */
+	@Nested
+	class FailureFeedbackConfigurationChecks {
+
+		/** An empty category means today's behaviour. */
+		@Test
+		void anEmptyCategoryMeansTodaysBehaviour() {
+			FailureFeedbackConfiguration configuration = FailureFeedbackConfiguration.builder().build();
+
+			assertFalse(configuration.privilegedOnly());
+			assertEquals(FailureFeedbackConfiguration.DEFAULT_FAILURE_MESSAGE,
+					configuration.theFailureMessageForOtherExceptionsIs());
+			assertEquals(SecurityViolationFeedbackLevel.HIGH, configuration.feedbackLevel());
+		}
+
+		/** A blank message falls back to the default. */
+		@Test
+		void aBlankMessageDefaults() {
+			assertEquals(FailureFeedbackConfiguration.DEFAULT_FAILURE_MESSAGE,
+					new FailureFeedbackConfiguration(true, "  ", null).theFailureMessageForOtherExceptionsIs());
+		}
+
+		/** Given values are kept as they are. */
+		@Test
+		void givenValuesAreKept() {
+			FailureFeedbackConfiguration configuration = FailureFeedbackConfiguration.builder()
+					.onlyPrivilegedExceptionsAreReported(true).theFailureMessageForOtherExceptionsIs("Custom message")
+					.theSecurityViolationFeedbackLevelIs(SecurityViolationFeedbackLevel.LOW).build();
+
+			assertTrue(configuration.privilegedOnly());
+			assertEquals("Custom message", configuration.theFailureMessageForOtherExceptionsIs());
+			assertEquals(SecurityViolationFeedbackLevel.LOW, configuration.feedbackLevel());
+		}
+
+		/** Only the level set, privileged-only reporting stays off. */
+		@Test
+		void theLevelAloneLeavesPrivilegedOnlyOff() {
+			FailureFeedbackConfiguration configuration = FailureFeedbackConfiguration.builder()
+					.theSecurityViolationFeedbackLevelIs(SecurityViolationFeedbackLevel.DEBUG).build();
+
+			assertFalse(configuration.privilegedOnly());
+			assertEquals(SecurityViolationFeedbackLevel.DEBUG, configuration.feedbackLevel());
+		}
 	}
 }

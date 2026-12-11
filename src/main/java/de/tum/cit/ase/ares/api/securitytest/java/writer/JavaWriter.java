@@ -234,15 +234,16 @@ public class JavaWriter implements Writer {
 	 *
 	 * @since 2.2.0
 	 * @author Luka Petrovic
-	 * @param testBehaviorConfiguration the configuration whose fields to write
-	 * @param testFolderPath            the project's source root
+	 * @param fieldAssignments the literal field assignments to write, read from the
+	 *                         configuration before anything was written; must not
+	 *                         be null
+	 * @param testFolderPath   the project's source root; must not be null
 	 * @return the written file's path, or an empty list if nothing was configured
 	 * @throws SecurityException if the class cannot be written
 	 */
 	@Nonnull
-	private List<Path> createTestBehaviorSettingsFiles(@Nonnull TestBehaviorConfiguration testBehaviorConfiguration,
+	private List<Path> createTestBehaviorSettingsFiles(@Nonnull List<String> fieldAssignments,
 			@Nonnull Path testFolderPath) {
-		List<String> fieldAssignments = testBehaviorConfiguration.literalFieldAssignments();
 		if (fieldAssignments.isEmpty()) {
 			return List.of();
 		}
@@ -361,7 +362,7 @@ public class JavaWriter implements Writer {
 
 	/**
 	 * Writes security test cases to files, then adds the generated test-behaviour
-	 * settings class. A strict timeout or output category is refused before
+	 * settings class. Every setting Precompile cannot apply yet is refused before
 	 * anything is written, since no generated code applies it here. Calls the
 	 * released overload virtually first, so a subclass overriding only that one
 	 * keeps its customisation, although {@code JavaTestCaseFactoryAndBuilder} calls
@@ -391,10 +392,11 @@ public class JavaWriter implements Writer {
 			@Nonnull List<JavaAOPTestCase> javaAOPTestCases, @Nonnull List<JavaPhobosTestCase> javaPhobosTestCases,
 			@Nonnull TestBehaviorConfiguration testBehaviorConfiguration, @Nonnull Path testFolderPath) {
 		refuseUnappliedCategories(testBehaviorConfiguration);
+		List<String> fieldAssignments = testBehaviorConfiguration.literalFieldAssignments();
 		List<Path> written = new ArrayList<>(writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,
 				essentialClasses, testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases,
 				javaAOPTestCases, javaPhobosTestCases, testFolderPath));
-		written.addAll(createTestBehaviorSettingsFiles(testBehaviorConfiguration, confineToProject(testFolderPath)));
+		written.addAll(createTestBehaviorSettingsFiles(fieldAssignments, confineToProject(testFolderPath)));
 		return written;
 	}
 

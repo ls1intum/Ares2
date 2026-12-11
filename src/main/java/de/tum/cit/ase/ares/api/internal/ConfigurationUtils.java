@@ -33,14 +33,15 @@ import org.junit.platform.commons.support.ReflectionSupport;
 
 import de.tum.cit.ase.ares.api.MirrorOutput;
 import de.tum.cit.ase.ares.api.Policy;
-import de.tum.cit.ase.ares.api.PrivilegedExceptionsOnly;
 import de.tum.cit.ase.ares.api.context.TestContext;
 import de.tum.cit.ase.ares.api.context.TestContextUtils;
 import de.tum.cit.ase.ares.api.io.IOManager;
 import de.tum.cit.ase.ares.api.jupiter.JupiterContext;
 import de.tum.cit.ase.ares.api.jupiter.JupiterSecurityExtension;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.FailureFeedbackConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.OutputConfiguration;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.StrictTimeoutConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SupervisedCode;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfiguration;
@@ -49,9 +50,10 @@ import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicyReader;
 /**
  * Answers what a test's behavioural settings are. For the strict timeout and
  * the output settings the nearer of the annotation and the active policy wins:
- * the test method before its class. The policy is read once per file and kept
- * for the test class, before Ares supervises any test code, so a file changed
- * while tests run changes nothing.
+ * the test method before its class. Failure feedback comes from the policy
+ * alone. The policy is read once per file and kept for the test class, before
+ * Ares supervises any test code, so a file changed while tests run changes
+ * nothing.
  */
 @API(status = Status.INTERNAL)
 public final class ConfigurationUtils {
@@ -175,6 +177,16 @@ public final class ConfigurationUtils {
 	}
 
 	/**
+	 * Returns the active policy's failure feedback.
+	 *
+	 * @param context the test context.
+	 * @return the failure feedback; empty when not configured.
+	 */
+	public static Optional<FailureFeedbackConfiguration> findPolicyFailureFeedback(TestContext context) {
+		return Optional.ofNullable(testBehavior(context).regardingTheFailureFeedbackForTheTestCases());
+	}
+
+	/**
 	 * Returns the active policy's output settings.
 	 *
 	 * @param context the test context.
@@ -276,14 +288,46 @@ public final class ConfigurationUtils {
 	}
 
 	/**
-	 * Resolves the optional failure message for non-privileged exceptions.
+	 * Returns the message a non-privileged public failure shows, when the policy
+	 * turns privileged-only reporting on. Only the policy decides this.
 	 *
-	 * @param context the current test context
-	 * @return the configured message, if present
+	 * @param context the test context.
+	 * @return the message; empty when privileged-only reporting is off.
 	 */
 	public static Optional<String> getNonprivilegedFailureMessage(TestContext context) {
-		return TestContextUtils.findAnnotationIn(context, PrivilegedExceptionsOnly.class)
-				.map(PrivilegedExceptionsOnly::value);
+		return findPolicyFailureFeedback(context).filter(FailureFeedbackConfiguration::privilegedOnly)
+				.map(FailureFeedbackConfiguration::theFailureMessageForOtherExceptionsIs);
+	}
+
+	/**
+	 * Returns how much a blocked action reveals, {@code HIGH} without a policy
+	 * setting.
+	 *
+	 * @param context the test context.
+	 * @return the feedback level.
+	 */
+	public static SecurityViolationFeedbackLevel getSecurityViolationFeedbackLevel(TestContext context) {
+		return findPolicyFailureFeedback(context).map(FailureFeedbackConfiguration::feedbackLevel)
+				.orElse(SecurityViolationFeedbackLevel.HIGH);
+	}
+
+	/**
+	 * Returns the file name of the active policy, such as
+	 * {@code SecurityPolicy.yaml}, for the DEBUG hint to name.
+	 *
+	 * @param context the test context.
+	 * @return the last part of the policy's path; empty when no policy file is
+	 *         active.
+	 */
+	public static Optional<String> findPolicyFileName(TestContext context) {
+		return TestContextUtils.findAnnotationIn(context, Policy.class)
+				.filter(policy -> policy.activated() && !policy.value().isBlank()).flatMap(policy -> {
+					try {
+						return Optional.ofNullable(Path.of(policy.value()).getFileName()).map(Path::toString);
+					} catch (InvalidPathException invalid) {
+						return Optional.empty();
+					}
+				});
 	}
 
 	/**

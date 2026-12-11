@@ -56,6 +56,7 @@ import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.InputOutputManagerKind;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ProgrammingLanguageConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ResourceAccesses;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ThreadPermission;
 
@@ -490,6 +491,7 @@ public class SecurityPolicyYAMLReaderTest {
 							.regardingTheSupervisedCode().theFollowingTestBehaviorIsConfigured();
 			assertNull(behavior.regardingTheStrictTimeoutForTheTestCases());
 			assertNull(behavior.regardingTheOutputOfTheTestCases());
+			assertNull(behavior.regardingTheFailureFeedbackForTheTestCases());
 		}
 
 		/**
@@ -510,6 +512,10 @@ public class SecurityPolicyYAMLReaderTest {
 					      theOutputIsMirrored: true
 					      theMaximumNumberOfOutputCharactersIs: 1000
 					      theInputAndOutputAreManagedBy: IO_TESTER
+					    regardingTheFailureFeedbackForTheTestCases:
+					      onlyPrivilegedExceptionsAreReported: true
+					      theFailureMessageForOtherExceptionsIs: "Nope."
+					      theSecurityViolationFeedbackLevelIs: DEBUG
 					""");
 			assertEquals(Duration.ofSeconds(2), behavior.regardingTheStrictTimeoutForTheTestCases().timeout());
 			assertEquals(Optional.of(Duration.ofMillis(500)),
@@ -517,11 +523,17 @@ public class SecurityPolicyYAMLReaderTest {
 			assertTrue(behavior.regardingTheOutputOfTheTestCases().mirrored());
 			assertEquals(1000, behavior.regardingTheOutputOfTheTestCases().maximumCharacterCount());
 			assertEquals(InputOutputManagerKind.IO_TESTER, behavior.regardingTheOutputOfTheTestCases().managerKind());
+			assertTrue(behavior.regardingTheFailureFeedbackForTheTestCases().privilegedOnly());
+			assertEquals("Nope.",
+					behavior.regardingTheFailureFeedbackForTheTestCases().theFailureMessageForOtherExceptionsIs());
+			assertEquals(SecurityViolationFeedbackLevel.DEBUG,
+					behavior.regardingTheFailureFeedbackForTheTestCases().feedbackLevel());
 		}
 
 		/**
-		 * An empty output category gives the defaults: no mirroring, the IO tester's
-		 * limit and the IO tester.
+		 * An empty output category and a failure-feedback category with a blank message
+		 * give the defaults: no mirroring, the IO tester's limit, the IO tester, no
+		 * privileged-only reporting, the default message and HIGH.
 		 *
 		 * @param tempDir the folder for the policy file.
 		 * @throws IOException if the policy file cannot be written
@@ -532,11 +544,18 @@ public class SecurityPolicyYAMLReaderTest {
 			TestBehaviorConfiguration behavior = behavior(tempDir, """
 
 					    regardingTheOutputOfTheTestCases: {}
+					    regardingTheFailureFeedbackForTheTestCases:
+					      theFailureMessageForOtherExceptionsIs: "  "
 					""");
 			assertFalse(behavior.regardingTheOutputOfTheTestCases().mirrored());
 			assertEquals(MirrorOutput.DEFAULT_MAX_STD_OUT,
 					behavior.regardingTheOutputOfTheTestCases().maximumCharacterCount());
 			assertEquals(InputOutputManagerKind.IO_TESTER, behavior.regardingTheOutputOfTheTestCases().managerKind());
+			assertFalse(behavior.regardingTheFailureFeedbackForTheTestCases().privilegedOnly());
+			assertEquals("Test failed.",
+					behavior.regardingTheFailureFeedbackForTheTestCases().theFailureMessageForOtherExceptionsIs());
+			assertEquals(SecurityViolationFeedbackLevel.HIGH,
+					behavior.regardingTheFailureFeedbackForTheTestCases().feedbackLevel());
 		}
 
 		/**
@@ -569,7 +588,11 @@ public class SecurityPolicyYAMLReaderTest {
 				"custom without class | { regardingTheOutputOfTheTestCases: { theInputAndOutputAreManagedBy: CUSTOM } }",
 				"class without custom | { regardingTheOutputOfTheTestCases: { theCustomInputAndOutputManagerIs: 'org.example.M' } }",
 				"none with mirroring | { regardingTheOutputOfTheTestCases: { theInputAndOutputAreManagedBy: NONE, theOutputIsMirrored: false } }",
-				"failure feedback not handled here | { regardingTheFailureFeedbackForTheTestCases: { onlyPrivilegedExceptionsAreReported: true } }",
+				"failure feedback explicit null | { regardingTheFailureFeedbackForTheTestCases: null }",
+				"failure feedback field explicit null | { regardingTheFailureFeedbackForTheTestCases: { onlyPrivilegedExceptionsAreReported: null } }",
+				"privileged not a boolean | { regardingTheFailureFeedbackForTheTestCases: { onlyPrivilegedExceptionsAreReported: 1 } }",
+				"message not text | { regardingTheFailureFeedbackForTheTestCases: { theFailureMessageForOtherExceptionsIs: 1 } }",
+				"unknown level | { regardingTheFailureFeedbackForTheTestCases: { theSecurityViolationFeedbackLevelIs: LOUD } }",
 				"visibility and schedule not handled here | { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: false } }" })
 		void malformedSectionsAreRejected(String description, String section, @TempDir Path tempDir)
 				throws IOException {
@@ -590,7 +613,8 @@ public class SecurityPolicyYAMLReaderTest {
 		@ParameterizedTest(name = "[{index}] {0}")
 		@DisplayName("Should reject the unreleased keys the separate pull requests used")
 		@CsvSource(delimiter = '|', value = { "regardingStrictTimeouts | { theStrictTimeoutIs: '1 SECONDS' }",
-				"regardingOutputMirroring | { theOutputIsMirrored: true }" })
+				"regardingOutputMirroring | { theOutputIsMirrored: true }",
+				"regardingPrivilegedExceptions | { onlyPrivilegedExceptionsAreReported: true }" })
 		void oldCategoryKeysAreRejected(String category, String body, @TempDir Path tempDir) throws IOException {
 			Path policyFile = tempDir.resolve("old.yaml");
 			Files.writeString(policyFile, minimalPolicy(2).stripTrailing()
@@ -611,7 +635,8 @@ public class SecurityPolicyYAMLReaderTest {
 		@CsvSource(delimiter = '|', value = {
 				"theTimeUnitIs | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1 SECONDS', theTimeUnitIs: SECONDS } }",
 				"theTerminationGraceUnitIs | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1 SECONDS', theTerminationGraceUnitIs: SECONDS } }",
-				"theMaximumCharacterCountIs | { regardingTheOutputOfTheTestCases: { theMaximumCharacterCountIs: 5 } }" })
+				"theMaximumCharacterCountIs | { regardingTheOutputOfTheTestCases: { theMaximumCharacterCountIs: 5 } }",
+				"theFailureMessageIs | { regardingTheFailureFeedbackForTheTestCases: { theFailureMessageIs: 'x' } }" })
 		void oldFieldNamesAreRejected(String field, String section, @TempDir Path tempDir) throws IOException {
 			Path policyFile = tempDir.resolve("old-field.yaml");
 			Files.writeString(policyFile,
@@ -632,7 +657,7 @@ public class SecurityPolicyYAMLReaderTest {
 		@DisplayName("Should refuse a test-behaviour category in a version 1 policy")
 		@CsvSource(delimiter = '|', value = {
 				"regardingTheStrictTimeoutForTheTestCases | { theStrictTimeoutIs: '2 SECONDS' }",
-				"regardingTheOutputOfTheTestCases | {}" })
+				"regardingTheOutputOfTheTestCases | {}", "regardingTheFailureFeedbackForTheTestCases | {}" })
 		void aVersionOneFileRefusesTheCategory(String category, String body, @TempDir Path tempDir) throws IOException {
 			Path policyFile = tempDir.resolve("version-one.yaml");
 			Files.writeString(policyFile, minimalPolicy().stripTrailing()

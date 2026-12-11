@@ -23,6 +23,9 @@ public final class TestBehaviorFieldNames {
 	/** The output category. */
 	public static final String OUTPUT = "regardingTheOutputOfTheTestCases";
 
+	/** The failure-feedback category. */
+	public static final String FAILURE_FEEDBACK = "regardingTheFailureFeedbackForTheTestCases";
+
 	/** The timeout, a duration. */
 	public static final String THE_STRICT_TIMEOUT_IS = "theStrictTimeoutIs";
 
@@ -41,15 +44,26 @@ public final class TestBehaviorFieldNames {
 	/** The custom I/O manager's class name. */
 	public static final String THE_CUSTOM_INPUT_AND_OUTPUT_MANAGER_IS = "theCustomInputAndOutputManagerIs";
 
+	/** Whether other failures show a fixed message. */
+	public static final String ONLY_PRIVILEGED_EXCEPTIONS_ARE_REPORTED = "onlyPrivilegedExceptionsAreReported";
+
+	/** The fixed message for other failures. */
+	public static final String THE_FAILURE_MESSAGE_FOR_OTHER_EXCEPTIONS_IS = "theFailureMessageForOtherExceptionsIs";
+
+	/** How much a blocked action reveals. */
+	public static final String THE_SECURITY_VIOLATION_FEEDBACK_LEVEL_IS = "theSecurityViolationFeedbackLevelIs";
+
 	/** The fields of each category, in the order the policy lists them. */
 	public static final Map<String, List<String>> FIELDS_BY_CATEGORY = Map.of(STRICT_TIMEOUT,
 			List.of(THE_STRICT_TIMEOUT_IS, THE_GRACE_PERIOD_IS), OUTPUT,
 			List.of(THE_OUTPUT_IS_MIRRORED, THE_MAXIMUM_NUMBER_OF_OUTPUT_CHARACTERS_IS,
-					THE_INPUT_AND_OUTPUT_ARE_MANAGED_BY, THE_CUSTOM_INPUT_AND_OUTPUT_MANAGER_IS));
+					THE_INPUT_AND_OUTPUT_ARE_MANAGED_BY, THE_CUSTOM_INPUT_AND_OUTPUT_MANAGER_IS),
+			FAILURE_FEEDBACK, List.of(ONLY_PRIVILEGED_EXCEPTIONS_ARE_REPORTED,
+					THE_FAILURE_MESSAGE_FOR_OTHER_EXCEPTIONS_IS, THE_SECURITY_VIOLATION_FEEDBACK_LEVEL_IS));
 
 	/** The fields each category requires whenever it is present. */
 	public static final Map<String, Set<String>> REQUIRED_BY_CATEGORY = Map.of(STRICT_TIMEOUT,
-			Set.of(THE_STRICT_TIMEOUT_IS), OUTPUT, Set.of());
+			Set.of(THE_STRICT_TIMEOUT_IS), OUTPUT, Set.of(), FAILURE_FEEDBACK, Set.of());
 
 	/** Not instantiable. */
 	private TestBehaviorFieldNames() {

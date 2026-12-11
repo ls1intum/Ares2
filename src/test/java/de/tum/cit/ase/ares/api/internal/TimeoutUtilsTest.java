@@ -20,13 +20,14 @@ import java.util.function.IntConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 
 import de.tum.cit.ase.ares.api.Policy;
-import de.tum.cit.ase.ares.api.PrivilegedExceptionsOnly;
 import de.tum.cit.ase.ares.api.StrictTimeout;
 import de.tum.cit.ase.ares.api.context.TestContext;
 import de.tum.cit.ase.ares.api.localization.AdviceActionWording;
@@ -34,6 +35,26 @@ import de.tum.cit.ase.ares.api.localization.Messages;
 
 class TimeoutUtilsTest {
 
+	/** The display locale before each test, restored afterwards. */
+	private Locale previous;
+
+	/** Reads the timeout texts in English, whatever the JVM's locale. */
+	@BeforeEach
+	void useEnglish() {
+		previous = Locale.getDefault();
+		Locale.setDefault(Locale.ENGLISH);
+	}
+
+	/** Restores the display locale. */
+	@AfterEach
+	void restoreLocale() {
+		Locale.setDefault(previous);
+	}
+
+	/** A policy enabling privileged-exceptions-only reporting. */
+	private static final String POLICY_ENABLED = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyFeedbackLevelPrivilegedLowRuntime.yaml";
+	/** A policy explicitly disabling privileged-exceptions-only reporting. */
+	private static final String POLICY_DISABLED = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyFeedbackLevelLowRuntime.yaml";
 	/**
 	 * The pattern Artemis uses to replace a timeout feedback with its own
 	 * explanation, copied from {@code ProgrammingExerciseFeedbackCreationService}.
@@ -163,13 +184,13 @@ class TimeoutUtilsTest {
 	}
 
 	/**
-	 * Under privileged-only reporting the timeout is still thrown wrapped as a
-	 * privileged exception, as before, so the report shows it instead of the
-	 * instructor text. Only the wrapped failure's type and text changed.
+	 * Under the policy's privileged-only reporting the timeout is still thrown
+	 * wrapped as a privileged exception, as before, so the report shows it instead
+	 * of the instructor text. Only the wrapped failure's type and text changed.
 	 */
 	@Test
 	void privilegedOnlyTimeoutIsStillWrappedAsPrivileged() throws Exception {
-		TestContext context = contextFor("privilegedStrictTimeoutTarget"); //$NON-NLS-1$
+		TestContext context = contextFor("policyEnabledTimeoutTarget"); //$NON-NLS-1$
 
 		PrivilegedException privileged = assertThrows(PrivilegedException.class,
 				() -> TimeoutUtils.performTimeoutExecution(TimeoutUtilsTest::spinUntilInterrupted, context,
@@ -191,6 +212,34 @@ class TimeoutUtilsTest {
 		} finally {
 			process.destroyForcibly();
 		}
+	}
+
+	/** With an enabling policy, a timeout is still reported as a timeout. */
+	@Test
+	void policyEnabledTimeoutStaysPrivileged() throws Exception {
+		TestContext context = contextFor("policyEnabledTimeoutTarget"); //$NON-NLS-1$
+
+		PrivilegedException failure = assertThrows(PrivilegedException.class,
+				() -> TimeoutUtils.performTimeoutExecution(() -> {
+					Thread.sleep(1000);
+					return null;
+				}, context, GRACE_PERIOD, REFUSE_FATAL_TERMINATION));
+
+		assertThat(failure.getPriviledgedThrowable().getMessage()).contains("execution timed out after");
+	}
+
+	/** With a disabling policy, a timeout is reported as an ordinary failure. */
+	@Test
+	void policyDisabledTimeoutStaysNormal() throws Exception {
+		TestContext context = contextFor("policyDisabledTimeoutTarget"); //$NON-NLS-1$
+
+		SecurityException failure = assertThrows(SecurityException.class,
+				() -> TimeoutUtils.performTimeoutExecution(() -> {
+					Thread.sleep(1000);
+					return null;
+				}, context, GRACE_PERIOD, REFUSE_FATAL_TERMINATION));
+
+		assertThat(failure.getMessage()).contains("execution timed out after");
 	}
 
 	/**
@@ -840,13 +889,22 @@ class TimeoutUtilsTest {
 	}
 
 	/**
-	 * Names a strict timeout and privileged-only reporting, read through the mocked
-	 * test context.
+	 * Carries an enabling policy and a timeout; used only through the mocked test
+	 * context.
 	 */
 	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@Policy(value = POLICY_ENABLED)
 	@StrictTimeout(value = 20, unit = TimeUnit.MILLISECONDS)
-	@PrivilegedExceptionsOnly("instructor text")
-	private static void privilegedStrictTimeoutTarget() {
-		// Provides the annotations consumed through the mocked test context.
+	private static void policyEnabledTimeoutTarget() {
+	}
+
+	/**
+	 * Carries a disabling policy and a timeout; used only through the mocked test
+	 * context.
+	 */
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	@Policy(value = POLICY_DISABLED)
+	@StrictTimeout(value = 20, unit = TimeUnit.MILLISECONDS)
+	private static void policyDisabledTimeoutTarget() {
 	}
 }

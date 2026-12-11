@@ -19,7 +19,8 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.StrictTimeoutConfigura
 
 @API(status = Status.INTERNAL)
 public final class TimeoutUtils {
-	private static final Duration DEFAULT_TERMINATION_GRACE_PERIOD = Duration.ofMillis(50);
+	/** How long a timed-out worker may take to stop after its interruption. */
+	static final Duration DEFAULT_TERMINATION_GRACE_PERIOD = Duration.ofMillis(50);
 	/**
 	 * The largest termination grace period the policy may set. A longer period
 	 * would overflow the wait's nanosecond deadline, so it is refused before the
@@ -142,7 +143,7 @@ public final class TimeoutUtils {
 	public static <T> T performTimeoutExecution(ThrowingSupplier<T> execution, TestContext context,
 			Duration defaultTerminationGracePeriod) throws Throwable {
 		return performTimeoutExecution(execution, context, defaultTerminationGracePeriod,
-				exitCode -> Runtime.getRuntime().halt(exitCode));
+				TimeoutUtils::terminateTheFork);
 	}
 
 	/**
@@ -247,6 +248,16 @@ public final class TimeoutUtils {
 	}
 
 	/**
+	 * Ends the test JVM at once with the given exit code, since a worker that
+	 * ignored its interruption leaves it in a state no later test may run in.
+	 *
+	 * @param exitCode the exit code of the ended run.
+	 */
+	static void terminateTheFork(int exitCode) {
+		Runtime.getRuntime().halt(exitCode);
+	}
+
+	/**
 	 * Waits for the execution's result at most the timeout, in nanoseconds, so a
 	 * timeout below a millisecond is not rounded down to an immediate failure.
 	 *
@@ -321,13 +332,12 @@ public final class TimeoutUtils {
 	 * Builds the failure for a test that ran past its strict timeout. It is a
 	 * {@link SecurityException} with the Ares prefix, blaming the student code. The
 	 * English text keeps the words "timed out after" because Artemis looks for
-	 * them. When the nearest {@code @PrivilegedExceptionsOnly} is present it is
-	 * thrown wrapped, so it keeps its own text rather than that annotation's
-	 * message.
+	 * them. When the policy turns privileged-only reporting on it is thrown
+	 * wrapped, so it keeps its own text rather than the policy's message.
 	 *
 	 * @param timeout           the timeout that was exceeded
-	 * @param privilegedTimeout whether a {@code @PrivilegedExceptionsOnly} applies
-	 *                          to the test
+	 * @param privilegedTimeout whether the policy turns privileged-only reporting
+	 *                          on for the test
 	 * @return the failure to throw
 	 */
 	private static SecurityException generateTimeoutFailure(Duration timeout, boolean privilegedTimeout) {

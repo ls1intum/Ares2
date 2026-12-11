@@ -298,14 +298,18 @@ class FailureMessageShapeDenialTest extends SystemAccessTest {
 	}
 
 	/**
-	 * Checks what every denial shares: exactly a {@link SecurityException}, one
-	 * prefix naming the student code while it runs, and no raw advice key.
+	 * Checks what every denial shares: a {@link SecurityException}, or the blocked
+	 * action Ares's own checks create in its place, one prefix naming the student
+	 * code while it runs, and no raw advice key.
 	 *
 	 * @param failure what the probe failed with
 	 * @return the first line of the message
 	 */
 	private static String assertCommonShape(Throwable failure) {
-		assertThat(failure.getClass()).as(String.valueOf(failure)).isEqualTo(SecurityException.class);
+		assertThat(failure.getClass().getName()).as(String.valueOf(failure)).isIn(SecurityException.class.getName(),
+				"de.tum.cit.ase.ares.api.architecture.java.AresSecurityViolation",
+				"de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.AresSecurityViolation",
+				"de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.AresSecurityViolation");
 		String message = String.valueOf(failure.getMessage());
 		String prefix = Messages.localized("security.archunit.illegal.execution", "");
 		assertThat(message).startsWith(prefix);

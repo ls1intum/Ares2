@@ -25,6 +25,7 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.InputOutputManagerKind
 import de.tum.cit.ase.ares.api.policy.policySubComponents.LanguageNameRules;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.PolicyDuration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ProgrammingLanguageConfiguration;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorFieldNames;
 
 /**
@@ -165,6 +166,7 @@ public final class SecurityPolicySchemaValidator {
 		}
 		validateStrictTimeout(testBehavior.get(TestBehaviorFieldNames.STRICT_TIMEOUT));
 		validateOutput(testBehavior.get(TestBehaviorFieldNames.OUTPUT));
+		validateFailureFeedback(testBehavior.get(TestBehaviorFieldNames.FAILURE_FEEDBACK));
 	}
 
 	/**
@@ -206,6 +208,28 @@ public final class SecurityPolicySchemaValidator {
 		if (node.has(TestBehaviorFieldNames.THE_CUSTOM_INPUT_AND_OUTPUT_MANAGER_IS)) {
 			requireText(node, TestBehaviorFieldNames.THE_CUSTOM_INPUT_AND_OUTPUT_MANAGER_IS, path);
 		}
+	}
+
+	/**
+	 * Checks the failure-feedback category's values: a boolean, a text that may be
+	 * empty and a feedback level.
+	 *
+	 * @param node the category's node, or null when absent.
+	 * @throws MismatchedInputException naming the offending field.
+	 */
+	private static void validateFailureFeedback(JsonNode node) throws MismatchedInputException {
+		if (node == null) {
+			return;
+		}
+		String path = TestBehaviorFieldNames.FAILURE_FEEDBACK;
+		requireOptionalBoolean(node, TestBehaviorFieldNames.ONLY_PRIVILEGED_EXCEPTIONS_ARE_REPORTED, path);
+		JsonNode message = node.get(TestBehaviorFieldNames.THE_FAILURE_MESSAGE_FOR_OTHER_EXCEPTIONS_IS);
+		if (message != null && !message.isTextual()) {
+			fail("policy.schema.text.message",
+					child(path, TestBehaviorFieldNames.THE_FAILURE_MESSAGE_FOR_OTHER_EXCEPTIONS_IS), quote(message));
+		}
+		requireOptionalChoice(node, TestBehaviorFieldNames.THE_SECURITY_VIOLATION_FEEDBACK_LEVEL_IS, path,
+				SecurityViolationFeedbackLevel.values());
 	}
 
 	/**
