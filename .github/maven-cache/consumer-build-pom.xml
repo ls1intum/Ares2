@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Run by the two Build jobs of maven.yml when no saved Maven cache matched, so that cache also holds
+  the plugins of the Maven builds JceConsumerBuildTest starts on its own. Those builds use their own
+  plugin versions and Maven's default resources plugin, which the main build never fetches. Keep the
+  three versions below equal to the ones in JceConsumerBuildTest.mavenBuild. The file is not named
+  pom.xml, so that neither Renovate nor the cache key's pom.xml hash picks it up. For the same
+  reason, changing a version here does not start a new cache: delete the Maven cache entries of
+  main once after such a change, then run the whole workflow so both Build jobs fill new ones.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+	<modelVersion>4.0.0</modelVersion>
+	<groupId>fixture</groupId>
+	<artifactId>consumer-build-cache-fill</artifactId>
+	<version>1</version>
+	<build>
+		<plugins>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-compiler-plugin</artifactId>
+				<version>3.16.0</version>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-antrun-plugin</artifactId>
+				<version>3.2.0</version>
+				<executions>
+					<execution>
+						<phase>test-compile</phase>
+						<goals>
+							<goal>run</goal>
+						</goals>
+						<configuration>
+							<target />
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-surefire-plugin</artifactId>
+				<version>3.6.0</version>
+				<dependencies>
+					<dependency>
+						<groupId>org.apache.maven.surefire</groupId>
+						<artifactId>surefire-junit-platform</artifactId>
+						<version>3.6.0</version>
+					</dependency>
+				</dependencies>
+			</plugin>
+		</plugins>
+	</build>
+</project>
