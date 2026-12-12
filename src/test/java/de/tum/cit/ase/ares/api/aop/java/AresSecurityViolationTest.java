@@ -14,12 +14,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import de.tum.cit.ase.ares.api.internal.sanitization.ThrowableSanitizer;
 import de.tum.cit.ase.ares.api.util.UnexpectedExceptionError;
-import de.tum.cit.ase.ares.integration.testuser.FeedbackLevelPolicyUser;
+import de.tum.cit.ase.ares.testutilities.LookalikeViolation;
 
 /**
- * Checks every copy of Ares's blocked-action exception: code outside the copy's
- * own checking package cannot create a real one, directly or through
- * reflection, so a student cannot forge the short or hinted report.
+ * Checks every copy of Ares's blocked-action exception: its factory, called
+ * directly or reflectively, gives code outside the copy's own checking package
+ * only a plain exception, and no constructor is public. Forcing a private
+ * constructor open with {@code setAccessible} is not covered.
  */
 class AresSecurityViolationTest {
 
@@ -73,7 +74,7 @@ class AresSecurityViolationTest {
 	 * name does not.
 	 */
 	@Nested
-	class Sanitizer {
+	class AresSecurityViolationSanitizerTest {
 
 		/** The message of the blocked action. */
 		private static final String MESSAGE = "Ares Security Error (Reason: Student-Code; Stage: Execution): blocked";
@@ -102,8 +103,7 @@ class AresSecurityViolationTest {
 		 */
 		@Test
 		void aLookalikeIsNotTreatedAsAViolation() {
-			Throwable reported = ThrowableSanitizer
-					.sanitize(new FeedbackLevelPolicyUser.AresSecurityViolation(MESSAGE));
+			Throwable reported = ThrowableSanitizer.sanitize(new LookalikeViolation.AresSecurityViolation(MESSAGE));
 			assertThat(reported).isExactlyInstanceOf(UnexpectedExceptionError.class);
 		}
 

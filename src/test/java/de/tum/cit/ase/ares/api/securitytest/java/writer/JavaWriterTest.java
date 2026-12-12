@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.*;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -21,6 +22,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.MockedStatic;
 
 import de.tum.cit.ase.ares.api.aop.AOPMode;
@@ -38,9 +41,11 @@ import de.tum.cit.ase.ares.api.phobos.java.JavaPhobosTestCaseSupported;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FailureFeedbackConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FilePermission;
-import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.InputOutputManagerKind;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.OutputConfiguration;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.StrictTimeoutConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfiguration;
-import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorFieldNames;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.VisibilityAndScheduleConfiguration;
 import de.tum.cit.ase.ares.api.util.FileTools;
 
 @DisplayName("JavaWriter Tests")
@@ -58,6 +63,7 @@ public class JavaWriterTest {
 	private List<JavaArchitectureTestCase> javaArchitectureTestCases;
 	private List<JavaAOPTestCase> javaAOPTestCases;
 	private List<JavaPhobosTestCase> javaPhobosTestCases;
+	/** A behaviour configuration with nothing configured. */
 	private TestBehaviorConfiguration emptyTestBehaviorConfiguration;
 
 	@TempDir
@@ -362,7 +368,7 @@ public class JavaWriterTest {
 				// Act
 				List<Path> result = javaWriter.writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,
 						essentialClasses, testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases,
-						javaAOPTestCases, javaPhobosTestCases, emptyTestBehaviorConfiguration, tempDir);
+						javaAOPTestCases, javaPhobosTestCases, emptyTestBehaviorConfiguration, sourceRoot());
 
 				// Assert
 				assertNotNull(result);
@@ -419,7 +425,7 @@ public class JavaWriterTest {
 				// Act
 				List<Path> result = javaWriter.writeTestCases(buildMode, architectureMode, aopMode, emptyPackages,
 						emptyClasses, emptyTestClasses, packageName, mainClassInPackageName, emptyArchTestCases,
-						emptyAOPTestCases, javaPhobosTestCases, emptyTestBehaviorConfiguration, tempDir);
+						emptyAOPTestCases, javaPhobosTestCases, emptyTestBehaviorConfiguration, sourceRoot());
 
 				// Assert
 				assertNotNull(result);
@@ -442,7 +448,7 @@ public class JavaWriterTest {
 				// Act
 				javaWriter.writeTestCases(buildMode, architectureMode, aopMode, essentialPackages, essentialClasses,
 						testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases, javaAOPTestCases,
-						javaPhobosTestCases, emptyTestBehaviorConfiguration, tempDir);
+						javaPhobosTestCases, emptyTestBehaviorConfiguration, sourceRoot());
 
 				verify(aopMode).threePartedFileBody(eq("INSTRUMENTATION"), eq(packageName), eq(essentialPackages),
 						argThat(list -> {
@@ -470,11 +476,12 @@ public class JavaWriterTest {
 					javaWriter.writeTestCases(BuildMode.GRADLE, architectureMode, aopMode, essentialPackages,
 							essentialClasses, testClasses, packageName, mainClassInPackageName,
 							javaArchitectureTestCases, javaAOPTestCases, javaPhobosTestCases,
-							emptyTestBehaviorConfiguration, tempDir);
+							emptyTestBehaviorConfiguration, sourceRoot());
 				});
 			}
 		}
 
+		/** With nothing configured, no settings class is written. */
 		@Test
 		@DisplayName("Should write nothing extra when no behavioural category is configured")
 		void shouldWriteNothingExtraWhenTestBehaviorEmpty() {
@@ -487,11 +494,278 @@ public class JavaWriterTest {
 
 				List<Path> result = javaWriter.writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,
 						essentialClasses, testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases,
-						javaAOPTestCases, javaPhobosTestCases, emptyTestBehaviorConfiguration, tempDir);
+						javaAOPTestCases, javaPhobosTestCases, emptyTestBehaviorConfiguration, sourceRoot());
 
 				assertEquals(3, result.size());
 				assertFalse(Files.exists(generatedSettingsClassPath()));
 			}
+		}
+
+		/** The released signature still writes its outputs and no settings class. */
+		@Test
+		@DisplayName("Should write the settings class and the hidden-test hook when the category is configured")
+		void shouldWriteTheHiddenTestsHookWhenConfigured() throws IOException {
+			try (MockedStatic<FileTools> mockedFileTools = mockStatic(FileTools.class);
+					MockedStatic<Phobos> mockedPhobos = mockStatic(Phobos.class)) {
+				stubArchitectureModeDefaults();
+				stubAopModeDefaults();
+				stubFileToolsDefaults(mockedFileTools);
+				stubPhobosDefaults(mockedPhobos);
+
+				List<Path> result = writeWith(hiddenTestsConfigured());
+
+				assertEquals(8, result.size(), "3 released outputs, the settings class, 2 sources, 2 registrations");
+				assertTrue(Files.readString(generatedSettingsClassPath())
+						.contains("REGARDING_THE_VISIBILITY_AND_SCHEDULE_THE_DEADLINE = 946684800000L;"));
+				assertTrue(Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedHiddenTests.java")));
+			}
+		}
+
+		@Test
+		@DisplayName("Should remove the hidden-test hook when regenerated without the category")
+		void shouldRemoveTheHiddenTestsHookWhenRegeneratedWithout() {
+			try (MockedStatic<FileTools> mockedFileTools = mockStatic(FileTools.class);
+					MockedStatic<Phobos> mockedPhobos = mockStatic(Phobos.class)) {
+				stubArchitectureModeDefaults();
+				stubAopModeDefaults();
+				stubFileToolsDefaults(mockedFileTools);
+				stubPhobosDefaults(mockedPhobos);
+				writeWith(hiddenTestsConfigured());
+
+				List<Path> result = writeWith(emptyTestBehaviorConfiguration);
+
+				assertEquals(3, result.size());
+				assertFalse(Files.exists(generatedSettingsClassPath()));
+				assertFalse(Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedHiddenTests.java")));
+			}
+		}
+
+		/**
+		 * A refused setting stops the generator before it changes any earlier output,
+		 * so a refused run leaves the previous hooks and their settings as they were.
+		 *
+		 * @param refused the configuration the generator refuses.
+		 * @throws IOException if the settings class cannot be read
+		 */
+		@ParameterizedTest
+		@MethodSource("refusedConfigurations")
+		@DisplayName("Should change nothing when the generator refuses a setting")
+		void shouldChangeNothingWhenASettingIsRefused(TestBehaviorConfiguration refused) throws IOException {
+			try (MockedStatic<FileTools> mockedFileTools = mockStatic(FileTools.class);
+					MockedStatic<Phobos> mockedPhobos = mockStatic(Phobos.class)) {
+				stubArchitectureModeDefaults();
+				stubAopModeDefaults();
+				stubFileToolsDefaults(mockedFileTools);
+				stubPhobosDefaults(mockedPhobos);
+				writeWith(hiddenTestsConfigured());
+				String before = Files.readString(generatedSettingsClassPath());
+				clearInvocations(architectureMode, aopMode);
+
+				assertThrows(SecurityException.class, () -> writeWith(refused));
+
+				assertEquals(before, Files.readString(generatedSettingsClassPath()));
+				assertTrue(Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedHiddenTests.java")));
+				verifyNoInteractions(architectureMode, aopMode);
+			}
+		}
+
+		/**
+		 * A build naming JUnit older than 5.12, which ignores the include filter of the
+		 * generated registration, stops the generator before it changes anything.
+		 *
+		 * @throws IOException if a file cannot be read or written
+		 */
+		@Test
+		@DisplayName("Should change nothing when the build names JUnit older than 5.12")
+		void shouldChangeNothingWhenTheBuildNamesAnOldJUnit() throws IOException {
+			try (MockedStatic<FileTools> mockedFileTools = mockStatic(FileTools.class);
+					MockedStatic<Phobos> mockedPhobos = mockStatic(Phobos.class)) {
+				stubArchitectureModeDefaults();
+				stubAopModeDefaults();
+				stubFileToolsDefaults(mockedFileTools);
+				stubPhobosDefaults(mockedPhobos);
+				writeWith(hiddenTestsConfigured());
+				String before = Files.readString(generatedSettingsClassPath());
+				clearInvocations(architectureMode, aopMode);
+				Files.writeString(tempDir.resolve("pom.xml"),
+						"<project><dependencies><dependency><artifactId>junit-jupiter</artifactId><version>5.11.4</version></dependency></dependencies></project>");
+
+				SecurityException refused = assertThrows(SecurityException.class,
+						() -> writeWith(hiddenTestsConfigured()));
+
+				assertTrue(refused.getMessage().contains("5.11.4"));
+				assertEquals(before, Files.readString(generatedSettingsClassPath()));
+				verifyNoInteractions(architectureMode, aopMode);
+			}
+		}
+
+		/**
+		 * JUnit settings of the instructor's that contradict the registration stop the
+		 * generator before it writes a new hook or settings class.
+		 *
+		 * @throws IOException if a file cannot be read or written
+		 */
+		@Test
+		@DisplayName("Should change nothing when the instructor's JUnit settings conflict")
+		void shouldChangeNothingWhenJUnitSettingsConflict() throws IOException {
+			try (MockedStatic<FileTools> mockedFileTools = mockStatic(FileTools.class);
+					MockedStatic<Phobos> mockedPhobos = mockStatic(Phobos.class)) {
+				stubArchitectureModeDefaults();
+				stubAopModeDefaults();
+				stubFileToolsDefaults(mockedFileTools);
+				stubPhobosDefaults(mockedPhobos);
+				Path properties = writeWith(hiddenTestsConfigured()).stream()
+						.filter(path -> path.endsWith("junit-platform.properties")).findFirst().orElseThrow();
+				Files.writeString(properties, "junit.jupiter.extensions.autodetection.exclude=com.example.Other"
+						+ System.lineSeparator() + Files.readString(properties));
+				String before = Files.readString(generatedSettingsClassPath());
+
+				assertThrows(SecurityException.class, () -> writeWith(strictTimeoutConfigured()));
+
+				assertEquals(before, Files.readString(generatedSettingsClassPath()));
+				assertFalse(Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedStrictTimeout.java")));
+			}
+		}
+
+		/**
+		 * Settings the generator refuses: a hidden entry naming no test, and a custom
+		 * I/O manager.
+		 *
+		 * @return the configurations.
+		 */
+		static Stream<TestBehaviorConfiguration> refusedConfigurations() {
+			return Stream.of(
+					TestBehaviorConfiguration.builder()
+							.regardingTheVisibilityAndScheduleOfTheTestCases(VisibilityAndScheduleConfiguration
+									.builder().theDeadlineIs("2000-01-01 00:00 UTC").testsNotListedHereAreHidden(false)
+									.hiddenTests("com.example.Nothing#missing").build())
+							.build(),
+					TestBehaviorConfiguration.builder()
+							.regardingTheOutputOfTheTestCases(OutputConfiguration.builder()
+									.theInputAndOutputAreManagedBy(InputOutputManagerKind.CUSTOM)
+									.theCustomInputAndOutputManagerIs("com.example.Manager").build())
+							.build());
+		}
+
+		/**
+		 * Runs the configuration-aware {@code writeTestCases} into
+		 * {@link #sourceRoot()} with this class's fixed inputs.
+		 *
+		 * @param testBehaviorConfiguration the behaviour configuration to write.
+		 * @return the written files.
+		 */
+		private List<Path> writeWith(TestBehaviorConfiguration testBehaviorConfiguration) {
+			return javaWriter.writeTestCases(buildMode, architectureMode, aopMode, essentialPackages, essentialClasses,
+					testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases, javaAOPTestCases,
+					javaPhobosTestCases, testBehaviorConfiguration, sourceRoot());
+		}
+
+		/**
+		 * A configuration with a deadline at the start of 2000 and no hidden tests.
+		 *
+		 * @return the configuration.
+		 */
+		private TestBehaviorConfiguration hiddenTestsConfigured() {
+			return TestBehaviorConfiguration
+					.builder().regardingTheVisibilityAndScheduleOfTheTestCases(VisibilityAndScheduleConfiguration
+							.builder().theDeadlineIs("2000-01-01 00:00 UTC").testsNotListedHereAreHidden(false).build())
+					.build();
+		}
+
+		@Test
+		@DisplayName("Should write the settings class and the strict-timeout hooks when a strict timeout is configured")
+		void shouldWriteTheStrictTimeoutHooksWhenConfigured() throws IOException {
+			try (MockedStatic<FileTools> mockedFileTools = mockStatic(FileTools.class);
+					MockedStatic<Phobos> mockedPhobos = mockStatic(Phobos.class)) {
+				stubArchitectureModeDefaults();
+				stubAopModeDefaults();
+				stubFileToolsDefaults(mockedFileTools);
+				stubPhobosDefaults(mockedPhobos);
+
+				List<Path> result = writeWith(strictTimeoutConfigured());
+
+				assertEquals(8, result.size(), "3 released outputs, the settings class, 2 sources, 2 registrations");
+				assertTrue(Files.readString(generatedSettingsClassPath())
+						.contains("REGARDING_THE_STRICT_TIMEOUT_THE_STRICT_TIMEOUT_NANOS = 2000000000L;"));
+				assertTrue(Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedStrictTimeout.java")));
+			}
+		}
+
+		@Test
+		@DisplayName("Should remove the strict-timeout hooks when regenerated without the setting")
+		void shouldRemoveTheStrictTimeoutHooksWhenRegeneratedWithout() {
+			try (MockedStatic<FileTools> mockedFileTools = mockStatic(FileTools.class);
+					MockedStatic<Phobos> mockedPhobos = mockStatic(Phobos.class)) {
+				stubArchitectureModeDefaults();
+				stubAopModeDefaults();
+				stubFileToolsDefaults(mockedFileTools);
+				stubPhobosDefaults(mockedPhobos);
+				writeWith(strictTimeoutConfigured());
+
+				List<Path> result = writeWith(emptyTestBehaviorConfiguration);
+
+				assertEquals(3, result.size());
+				assertFalse(Files.exists(generatedSettingsClassPath()));
+				assertFalse(Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedStrictTimeout.java")));
+			}
+		}
+
+		/**
+		 * A configuration with a two-second strict timeout.
+		 *
+		 * @return the configuration.
+		 */
+		private TestBehaviorConfiguration strictTimeoutConfigured() {
+			return TestBehaviorConfiguration.builder().regardingTheStrictTimeoutForTheTestCases(
+					StrictTimeoutConfiguration.builder().theStrictTimeoutIs("2 SECONDS").build()).build();
+		}
+
+		@Test
+		@DisplayName("Should write the settings class and the output-mirroring hook when the category is configured")
+		void shouldWriteTheOutputMirroringHookWhenConfigured() throws IOException {
+			try (MockedStatic<FileTools> mockedFileTools = mockStatic(FileTools.class);
+					MockedStatic<Phobos> mockedPhobos = mockStatic(Phobos.class)) {
+				stubArchitectureModeDefaults();
+				stubAopModeDefaults();
+				stubFileToolsDefaults(mockedFileTools);
+				stubPhobosDefaults(mockedPhobos);
+
+				List<Path> result = writeWith(outputMirroringConfigured());
+
+				assertEquals(8, result.size(), "3 released outputs, the settings class, 2 sources, 2 registrations");
+				assertTrue(Files.readString(generatedSettingsClassPath())
+						.contains("REGARDING_THE_OUTPUT_THE_MAXIMUM_NUMBER_OF_OUTPUT_CHARACTERS = 10L;"));
+				assertTrue(Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedOutputMirroring.java")));
+			}
+		}
+
+		@Test
+		@DisplayName("Should remove the output-mirroring hook when regenerated without the category")
+		void shouldRemoveTheOutputMirroringHookWhenRegeneratedWithout() {
+			try (MockedStatic<FileTools> mockedFileTools = mockStatic(FileTools.class);
+					MockedStatic<Phobos> mockedPhobos = mockStatic(Phobos.class)) {
+				stubArchitectureModeDefaults();
+				stubAopModeDefaults();
+				stubFileToolsDefaults(mockedFileTools);
+				stubPhobosDefaults(mockedPhobos);
+				writeWith(outputMirroringConfigured());
+
+				List<Path> result = writeWith(emptyTestBehaviorConfiguration);
+
+				assertEquals(3, result.size());
+				assertFalse(Files.exists(generatedSettingsClassPath()));
+				assertFalse(Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedOutputMirroring.java")));
+			}
+		}
+
+		/**
+		 * A configuration limiting output to 10 per stream.
+		 *
+		 * @return the configuration.
+		 */
+		private TestBehaviorConfiguration outputMirroringConfigured() {
+			return TestBehaviorConfiguration.builder().regardingTheOutputOfTheTestCases(
+					OutputConfiguration.builder().theMaximumNumberOfOutputCharactersIs(10L).build()).build();
 		}
 
 		/**
@@ -547,7 +821,7 @@ public class JavaWriterTest {
 				stubPhobosDefaults(mockedPhobos);
 				return javaWriter.writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,
 						essentialClasses, testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases,
-						javaAOPTestCases, javaPhobosTestCases, configured, tempDir);
+						javaAOPTestCases, javaPhobosTestCases, configured, sourceRoot());
 			}
 		}
 
@@ -563,61 +837,44 @@ public class JavaWriterTest {
 
 				List<Path> result = javaWriter.writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,
 						essentialClasses, testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases,
-						javaAOPTestCases, javaPhobosTestCases, tempDir);
+						javaAOPTestCases, javaPhobosTestCases, sourceRoot());
 
 				assertEquals(3, result.size());
 				assertFalse(Files.exists(generatedSettingsClassPath()));
 			}
 		}
 
-		@Test
-		@DisplayName("Should refuse failure feedback in precompile before writing any file")
-		void failureFeedbackIsRefusedInsteadOfDropped() throws IOException {
-			TestBehaviorConfiguration withFailureFeedback = TestBehaviorConfiguration.builder()
-					.regardingTheFailureFeedbackForTheTestCases(
-							FailureFeedbackConfiguration.builder().onlyPrivilegedExceptionsAreReported(true)
-									.theSecurityViolationFeedbackLevelIs(SecurityViolationFeedbackLevel.LOW).build())
-					.build();
-			List<Path> before = filesBelow(tempDir);
-			try (MockedStatic<FileTools> mockedFileTools = mockStatic(FileTools.class);
-					MockedStatic<Phobos> mockedPhobos = mockStatic(Phobos.class)) {
-				SecurityException refusal = assertThrows(SecurityException.class,
-						() -> javaWriter.writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,
-								essentialClasses, testClasses, packageName, mainClassInPackageName,
-								javaArchitectureTestCases, javaAOPTestCases, javaPhobosTestCases, withFailureFeedback,
-								tempDir));
-
-				assertEquals(Messages.localized("security.creation.test.behavior.unsupported",
-						TestBehaviorFieldNames.FAILURE_FEEDBACK), refusal.getMessage());
-				verifyNoInteractions(architectureMode, aopMode);
-				mockedFileTools.verifyNoInteractions();
-				mockedPhobos.verifyNoInteractions();
-				assertEquals(before, filesBelow(tempDir));
-			}
-		}
-
 		/**
-		 * Lists every path below a folder, so a test can show a refused run wrote
-		 * nothing.
+		 * Where the generated settings class lands below {@link #sourceRoot()}.
 		 *
-		 * @param folder the folder to list.
-		 * @return the paths below it, sorted.
-		 * @throws IOException if the folder cannot be read.
+		 * @return the path of the generated settings class.
 		 */
-		private List<Path> filesBelow(Path folder) throws IOException {
-			try (Stream<Path> paths = Files.walk(folder)) {
-				return paths.sorted().toList();
-			}
-		}
-
 		private Path generatedSettingsClassPath() {
 			String fullyQualifiedName = TestBehaviorConfiguration.GENERATED_CLASS_NAME;
 			int lastDot = fullyQualifiedName.lastIndexOf('.');
 			String settingsPackagePath = fullyQualifiedName.substring(0, lastDot).replace('.', '/');
 			String simpleClassName = fullyQualifiedName.substring(lastDot + 1);
-			return tempDir.resolve(settingsPackagePath).resolve(simpleClassName + ".java");
+			return sourceRoot().resolve(settingsPackagePath).resolve(simpleClassName + ".java");
 		}
 
+		/**
+		 * The test source root the writes go to, {@code src/test/java} inside the
+		 * project, so the test resources beside it stay inside the project too.
+		 *
+		 * @return the created test source root.
+		 */
+		private Path sourceRoot() {
+			try {
+				return Files.createDirectories(tempDir.resolve("src/test/java"));
+			} catch (IOException exception) {
+				throw new UncheckedIOException(exception);
+			}
+		}
+
+		/**
+		 * A subclass overriding only the released overload is still called through the
+		 * configuration-aware one.
+		 */
 		@Test
 		@DisplayName("Should invoke a subclass override of the released overload before adding behaviour outputs")
 		void configurationAwareOverloadInvokesASubclassOverrideOfTheReleasedOneFirst() {
@@ -646,10 +903,111 @@ public class JavaWriterTest {
 			List<Path> result = legacySubclassWriter.writeTestCases(buildMode, architectureMode, aopMode,
 					essentialPackages, essentialClasses, testClasses, packageName, mainClassInPackageName,
 					javaArchitectureTestCases, javaAOPTestCases, javaPhobosTestCases, emptyTestBehaviorConfiguration,
-					tempDir);
+					sourceRoot());
 
 			assertTrue(legacySubclassWriter.releasedOverloadInvoked);
 			assertEquals(List.of(), result);
+		}
+
+		/**
+		 * A configured category is written as literal constants into the generated
+		 * settings class.
+		 */
+		@Test
+		@DisplayName("Should write the generated test-behaviour settings class when configured")
+		void shouldWriteGeneratedSettingsClassWhenPrivilegedExceptionsConfigured() throws IOException {
+			try (MockedStatic<FileTools> mockedFileTools = mockStatic(FileTools.class);
+					MockedStatic<Phobos> mockedPhobos = mockStatic(Phobos.class)) {
+				stubArchitectureModeDefaults();
+				stubAopModeDefaults();
+				stubFileToolsDefaults(mockedFileTools);
+				stubPhobosDefaults(mockedPhobos);
+
+				List<Path> result = writeWith(privilegedExceptionsConfigured());
+
+				assertEquals(8, result.size(), "3 released outputs, the settings class and 4 failure-reporting files");
+				assertTrue(result.stream().anyMatch(path -> path.endsWith("GeneratedFailureReporting.java")));
+				Path written = generatedSettingsClassPath();
+				assertTrue(Files.exists(written));
+				String content = Files.readString(written);
+				assertTrue(content.contains("public static final boolean "
+						+ TestBehaviorConfiguration.FAILURE_FEEDBACK_PRIVILEGED_ONLY_FIELD_NAME + " = true;"));
+				assertTrue(content.contains("public static final String "
+						+ TestBehaviorConfiguration.FAILURE_FEEDBACK_MESSAGE_FIELD_NAME + " = \"Custom message\";"));
+			}
+		}
+
+		/**
+		 * Regenerating after the setting was removed deletes the class the earlier run
+		 * wrote, so the removed setting does not stay in force.
+		 */
+		@Test
+		@DisplayName("Should delete an earlier generated settings class when regenerated without configuration")
+		void regeneratingWithoutConfigurationDeletesTheEarlierSettingsClass() {
+			try (MockedStatic<FileTools> mockedFileTools = mockStatic(FileTools.class);
+					MockedStatic<Phobos> mockedPhobos = mockStatic(Phobos.class)) {
+				stubArchitectureModeDefaults();
+				stubAopModeDefaults();
+				stubFileToolsDefaults(mockedFileTools);
+				stubPhobosDefaults(mockedPhobos);
+				writeWith(privilegedExceptionsConfigured());
+				assertTrue(Files.exists(generatedSettingsClassPath()));
+
+				List<Path> result = writeWith(emptyTestBehaviorConfiguration);
+
+				assertEquals(3, result.size());
+				assertFalse(Files.exists(generatedSettingsClassPath()));
+				assertFalse(
+						Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedFailureReporting.java")));
+			}
+		}
+
+		/**
+		 * With a known build layout, regenerating without configuration also deletes
+		 * the compiled settings class an earlier build left in the test output.
+		 */
+		@Test
+		@DisplayName("Should delete a stale compiled settings class from the test output when regenerated without configuration")
+		void regeneratingWithoutConfigurationDeletesTheStaleCompiledSettingsClass() throws IOException {
+			for (String directory : List.of("src/main/java", "src/test/java", "target/classes",
+					"target/test-classes")) {
+				Files.createDirectories(tempDir.resolve(directory));
+			}
+			BuildToolConfiguration mavenLayout = new BuildToolConfiguration(BuildMode.MAVEN, tempDir,
+					List.of(tempDir.resolve("src/main/java")), List.of(tempDir.resolve("src/test/java")),
+					tempDir.resolve("target/classes"), tempDir.resolve("target/test-classes"));
+			Path staleClass = tempDir.resolve("target/test-classes")
+					.resolve(TestBehaviorConfiguration.GENERATED_CLASS_NAME.replace('.', '/') + ".class");
+			Files.createDirectories(staleClass.getParent());
+			Files.write(staleClass, new byte[] { (byte) 0xCA, (byte) 0xFE });
+			try (MockedStatic<FileTools> mockedFileTools = mockStatic(FileTools.class);
+					MockedStatic<Phobos> mockedPhobos = mockStatic(Phobos.class)) {
+				stubArchitectureModeDefaults();
+				stubAopModeDefaults();
+				stubFileToolsDefaults(mockedFileTools);
+				stubPhobosDefaults(mockedPhobos);
+
+				new JavaWriter(mavenLayout).writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,
+						essentialClasses, testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases,
+						javaAOPTestCases, javaPhobosTestCases, emptyTestBehaviorConfiguration,
+						tempDir.resolve("src/test/java"));
+
+				assertFalse(Files.exists(staleClass));
+			}
+		}
+
+		/**
+		 * A configuration enabling privileged-exceptions-only reporting with the
+		 * message {@code Custom message}.
+		 *
+		 * @return the configuration.
+		 */
+		private TestBehaviorConfiguration privilegedExceptionsConfigured() {
+			return TestBehaviorConfiguration.builder()
+					.regardingTheFailureFeedbackForTheTestCases(
+							FailureFeedbackConfiguration.builder().onlyPrivilegedExceptionsAreReported(true)
+									.theFailureMessageForOtherExceptionsIs("Custom message").build())
+					.build();
 		}
 	}
 

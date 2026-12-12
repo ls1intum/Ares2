@@ -25,12 +25,16 @@ import de.tum.cit.ase.ares.api.localization.Messages;
 /**
  * Checks the policy's hidden-test category: its required deadline and
  * visibility switch, the time zone it insists on, which visibility it gives a
- * test, and that it refuses values and entries it could not apply.
+ * test, and that it refuses values and entries it could not apply, including
+ * dates the generated settings cannot store.
  */
 class VisibilityAndScheduleConfigurationTest {
 
 	/** A valid deadline. */
 	private static final String DEADLINE = "2026-12-24 23:59 Europe/Berlin";
+
+	/** The last whole minute the generated settings can store as milliseconds. */
+	private static final String LATEST_STORABLE_DEADLINE = "+292278994-08-17 07:12 UTC";
 
 	/** The default locale before the test, restored afterwards. */
 	private Locale defaultLocale;
@@ -140,20 +144,6 @@ class VisibilityAndScheduleConfigurationTest {
 				.theHiddenTestsAreRunBefore(value).build();
 
 		assertThat(configuration.alwaysRunBefore()).contains(TestGuardUtils.parseDeadline(value));
-	}
-
-	/**
-	 * A valid extension that would carry the deadline past the last representable
-	 * date is refused when the policy is read, naming the field, not later while a
-	 * test is scheduled.
-	 */
-	@Test
-	void anExtensionPastTheLastDateIsRefused() {
-		assertThatThrownBy(
-				() -> VisibilityAndScheduleConfiguration.builder().theDeadlineIs("+999999999-12-31 23:59:59 UTC")
-						.testsNotListedHereAreHidden(false).theDeadlineIsExtendedBy("1 SECONDS").build())
-								.isInstanceOf(IllegalArgumentException.class)
-								.hasMessageContaining("theDeadlineIsExtendedBy");
 	}
 
 	/**
@@ -406,6 +396,50 @@ class VisibilityAndScheduleConfigurationTest {
 				Optional.of("check"))).contains(TestType.HIDDEN);
 		assertThat(configuration.visibilityOf(classNamed("org.example.SomeSentinelTest"), Optional.of("check")))
 				.contains(TestType.HIDDEN);
+	}
+
+	/**
+	 * A deadline or early-run date beyond what the generated settings store as
+	 * milliseconds is refused, naming the field, before anything is generated.
+	 *
+	 * @param value the date.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "+999999999-12-31 23:59 UTC", "+292278994-08-17 07:13 UTC" })
+	void aDeadlineTheSettingsCannotStoreIsRefused(String value) {
+		assertThatThrownBy(() -> VisibilityAndScheduleConfiguration.builder().theDeadlineIs(value)
+				.testsNotListedHereAreHidden(false).build()).isInstanceOf(IllegalArgumentException.class)
+						.hasMessageContaining("theDeadlineIs").hasMessageContaining(value);
+	}
+
+	/**
+	 * An early-run date before the earliest storable moment is refused, naming its
+	 * field.
+	 */
+	@Test
+	void anEarlyRunDateTheSettingsCannotStoreIsRefused() {
+		assertThatThrownBy(() -> base().theHiddenTestsAreRunBefore("-292275055-05-16 16:47 UTC").build())
+				.isInstanceOf(IllegalArgumentException.class).hasMessageContaining("theHiddenTestsAreRunBefore");
+	}
+
+	/**
+	 * An extension that carries the deadline past the latest storable moment is
+	 * refused.
+	 */
+	@Test
+	void anExtensionBeyondTheStorableRangeIsRefused() {
+		assertThatThrownBy(() -> VisibilityAndScheduleConfiguration.builder().theDeadlineIs(LATEST_STORABLE_DEADLINE)
+				.theDeadlineIsExtendedBy("1 DAYS").testsNotListedHereAreHidden(false).build())
+						.isInstanceOf(IllegalArgumentException.class).hasMessageContaining("theDeadlineIsExtendedBy");
+	}
+
+	/** The latest storable deadline is still accepted and stored. */
+	@Test
+	void theLatestStorableDeadlineIsAccepted() {
+		VisibilityAndScheduleConfiguration configuration = VisibilityAndScheduleConfiguration.builder()
+				.theDeadlineIs(LATEST_STORABLE_DEADLINE).testsNotListedHereAreHidden(false).build();
+
+		assertThat(configuration.effectiveDeadline().toInstant().toEpochMilli()).isPositive();
 	}
 
 	/**

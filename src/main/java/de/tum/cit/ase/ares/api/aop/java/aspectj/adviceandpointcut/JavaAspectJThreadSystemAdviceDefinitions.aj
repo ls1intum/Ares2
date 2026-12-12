@@ -46,6 +46,37 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	private static final String UNRESOLVED_THREAD_CLASS = "<unresolved-thread-class>";
 
 	/**
+	 * The generated precompile timeout, whose worker thread is exempt like
+	 * {@code TimeoutUtils}'s. Split so precompile copying, which rewrites every
+	 * "de.tum.cit.ase" in this file to the exercise package, leaves it intact.
+	 */
+	@Nonnull
+	private static final String GENERATED_STRICT_TIMEOUT = "de.tum.cit." + "ase.ares.generated.GeneratedStrictTimeout";
+
+	/**
+	 * The generated precompile failure reporting, whose bounded copying worker is
+	 * exempt like the generated timeout's. Split for the same reason.
+	 */
+	@Nonnull
+	private static final String GENERATED_FAILURE_REPORTING = "de.tum.cit." + "ase.ares.generated.GeneratedFailureReporting";
+
+	/**
+	 * The loader the first generated hook registered, from its static initialiser
+	 * before any test runs. Checks on the boot class path use it to find the hooks
+	 * when the exercise's tests come from a child loader, as under Gradle.
+	 */
+	@Nonnull
+	private static final java.util.concurrent.atomic.AtomicReference<ClassLoader> GENERATED_HOOK_LOADER = new java.util.concurrent.atomic.AtomicReference<>();
+
+	/**
+	 * Whether two different loaders registered a generated hook. Only one loader
+	 * can hold the real hooks, so a second one means one of them is forged, and
+	 * from then on no generated hook is trusted.
+	 */
+	@Nonnull
+	private static final java.util.concurrent.atomic.AtomicBoolean CONFLICTING_HOOK_REGISTRATION = new java.util.concurrent.atomic.AtomicBoolean();
+
+	/**
 	 * Weak identity map from admitted Thread receivers to their effective task class.
 	 * The recorded class survives Thread.exit() clearing the task field and is
 	 * revalidated against every active policy rather than preserving stale permission.
@@ -128,58 +159,50 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	}
 
 	/**
-	 * Answers one question: who created this thread, Ares itself or student code?
-	 * <p>
-	 * {@code @StrictTimeout} runs each timed test on a worker thread of its own.
-	 * Under a policy forbidding thread creation that worker must not be attributed
-	 * to the student, so the timeout machinery needs an exemption, granted to Ares
-	 * and to nothing else.
-	 * <p>
-	 * The stack is walked from the most recent call downwards, and the first frame
-	 * that matches decides:
-	 * <ol>
-	 * <li>exactly {@code TimeoutUtils}: the method name settles it.
-	 * {@code executeWithTimeout} submits the timed invocation to the executor, so
-	 * the machinery owns the thread and the exemption is granted; every other
-	 * method of that class refuses it. {@code rethrowThrowableSafe} is the one that
-	 * makes refusing necessary, being where the student's test body runs on the
-	 * worker, while the rest are Ares-internal and have no worker to claim;</li>
-	 * <li>any other Ares class ({@code de.tum.cit.ase.ares.api.}): skipped, because
-	 * Ares' own frames are never student code even when {@code restrictedPackage}
-	 * is broad enough to cover them, as {@code de.tum.cit.ase} is for Ares' own
-	 * self-tests;</li>
-	 * <li>a class in {@code restrictedPackage}: the student created it,
-	 * refused;</li>
-	 * <li>none of the above by the bottom of the stack: refused.</li>
-	 * </ol>
-	 * The order of the first two is load-bearing, because {@code TimeoutUtils} lies
-	 * inside the Ares prefix: testing the prefix first would skip the very frame
-	 * the exemption depends on, so it could never be granted.
-	 * <p>
-	 * {@code true} lets the creation through unchecked; {@code false} leaves it to
-	 * the ordinary policy check.
-	 * <p>
-	 * <b>Why the method name rather than the class.</b> Accepting any
-	 * {@code TimeoutUtils} frame held only while the student frame was always found
-	 * first. It is not: the student's body runs inside
-	 * {@code TimeoutUtils.rethrowThrowableSafe}, so that class sits below the
-	 * student's own frames rather than being absent. Once {@code restrictedPackage}
-	 * stopped matching, which is what a mis-scoped supervised package produces, the
-	 * walk fell past the student frames, reached {@code rethrowThrowableSafe} and
-	 * exempted every thread operation under a {@code @StrictTimeout}, silently.
+	 * Whether Ares's own timeout or failure reporting created this thread. The
+	 * newest matching frame decides: {@code TimeoutUtils} (checked before other
+	 * Ares frames are skipped) and the exact generated timeout grant it only in
+	 * {@code executeWithTimeout}, the exact generated failure reporting only in
+	 * {@code bounded}; a student frame or the end of the stack refuses it.
 	 *
-	 * @param restrictedPackage the configured restricted (student) package prefix
+	 * @param restrictedPackage the restricted (student) package prefix
+	 * @return {@code true} if Ares's timeout created the thread
+	 */
+	private static boolean isThreadCreationFromAresTimeout(@Nullable String restrictedPackage) {
+		return isThreadCreationFromAresTimeout(restrictedPackage, copiedChecksPrefix(), trustedLoader());
+	}
+
+	/**
+	 * The same check, with the package prefix the copied checks live below given
+	 * explicitly, so a generated hook counts only when it was loaded from
+	 * where those copies are.
+	 *
+	 * @param restrictedPackage  the configured restricted (student) package prefix
+	 * @param copiedChecksPrefix the prefix of this class's package, up to
+	 *                           {@code ares.api.}
+	 * @param trustedLoader      the loader the copied checks were loaded by
 	 * @return {@code true} if the thread creation belongs to Ares' timeout
 	 *         machinery, {@code false} otherwise
 	 */
-	private static boolean isThreadCreationFromAresTimeout(@Nullable String restrictedPackage) {
-		return java.lang.StackWalker.getInstance().walk(frames -> {
+	private static boolean isThreadCreationFromAresTimeout(@Nullable String restrictedPackage,
+			@Nonnull String copiedChecksPrefix, @Nonnull ClassLoader trustedLoader) {
+		return java.lang.StackWalker.getInstance(java.lang.StackWalker.Option.RETAIN_CLASS_REFERENCE).walk(frames -> {
 			java.util.Iterator<java.lang.StackWalker.StackFrame> iterator = frames.iterator();
 			while (iterator.hasNext()) {
 				java.lang.StackWalker.StackFrame frame = iterator.next();
 				String className = frame.getClassName();
 				if ("de.tum.cit.ase.ares.api.internal.TimeoutUtils".equals(className)) {
 					return Boolean.valueOf("executeWithTimeout".equals(frame.getMethodName()));
+				}
+				String hook = generatedHookOf(className);
+				if (hook != null) {
+					if (!isTheGeneratedHook(frame.getDeclaringClass(), hook, copiedChecksPrefix, trustedLoader)) {
+						return Boolean.FALSE;
+					}
+					if (hook.equals(className)) {
+						return Boolean.valueOf(workerMethodOf(hook).equals(frame.getMethodName()));
+					}
+					continue;
 				}
 				// Ares's own infrastructure frames (this advice, internals) are never student
 				// code, even when restrictedPackage is a broad prefix that nominally covers
@@ -196,6 +219,233 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 			}
 			return Boolean.FALSE;
 		});
+	}
+
+	/**
+	 * The package prefix this class lives below, up to {@code ares.api.}: Ares's
+	 * own in Ares itself, the exercise's in a copy a precompile run made.
+	 *
+	 * @return the prefix, ending in a dot
+	 */
+	@Nonnull
+	private static String copiedChecksPrefix() {
+		return copiedChecksPrefix(JavaAspectJThreadSystemAdviceDefinitions.class.getName());
+	}
+
+	/**
+	 * The package prefix of a copied check's class name: everything before the
+	 * checks' own fixed {@code ares.api.aop.java.} part, so an exercise package
+	 * that itself contains {@code ares.api.} keeps its whole name.
+	 *
+	 * @param className the check's fully qualified class name.
+	 * @return the prefix, ending in a dot
+	 */
+	@Nonnull
+	static String copiedChecksPrefix(@Nonnull String className) {
+		return className.substring(0, className.lastIndexOf("ares.api.aop.java."));
+	}
+
+	/**
+	 * Records the loader of a generated hook, so the identity and location checks
+	 * can find the hooks from the boot class path. Only the hook itself may
+	 * register, from its own code, and only when it is the very hook its loader
+	 * finds beside the copied checks. The first registration wins; one from
+	 * another loader makes no generated hook trusted any more.
+	 *
+	 * @param hook the generated hook registering itself.
+	 */
+	public static void registerGeneratedHookLoader(@Nullable Class<?> hook) {
+		acceptRegistration(hook,
+				java.lang.StackWalker.getInstance(java.lang.StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass(),
+				copiedChecksPrefix());
+	}
+
+	/**
+	 * The same registration, with the package prefix the copied checks live below
+	 * given explicitly, so a test can stand in for a copy a precompile run made.
+	 *
+	 * @param hook               the generated hook registering itself.
+	 * @param copiedChecksPrefix the prefix of the copied checks' package, up to
+	 *                           {@code ares.api.}
+	 */
+	static void registerGeneratedHookLoader(@Nullable Class<?> hook, @Nonnull String copiedChecksPrefix) {
+		acceptRegistration(hook,
+				java.lang.StackWalker.getInstance(java.lang.StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass(),
+				copiedChecksPrefix);
+	}
+
+	/**
+	 * Keeps a hook's loader when the hook registers itself, is a generated hook by
+	 * name and is the very class its own loader finds beside the copied checks, so
+	 * code that merely holds a class of that name gets nothing. A hook from a
+	 * second, different loader ends all trust in generated hooks.
+	 *
+	 * @param hook               the class to register.
+	 * @param caller             the class that called the registration.
+	 * @param copiedChecksPrefix the copied checks' package prefix.
+	 */
+	private static void acceptRegistration(@Nullable Class<?> hook, @Nonnull Class<?> caller,
+			@Nonnull String copiedChecksPrefix) {
+		if (hook != null && hook == caller && hook.getClassLoader() != null
+				&& hook.getName().equals(generatedHookOf(hook.getName()))
+				&& isTheGeneratedHook(hook, hook.getName(), copiedChecksPrefix, hook.getClassLoader())
+				&& !GENERATED_HOOK_LOADER.compareAndSet(null, hook.getClassLoader())
+				&& GENERATED_HOOK_LOADER.get() != hook.getClassLoader()) {
+			CONFLICTING_HOOK_REGISTRATION.set(true);
+		}
+	}
+
+	/**
+	 * The loader these checks were loaded by. On the boot class path, where a
+	 * precompile exercise's own classes are not, it is the loader the first
+	 * generated hook registered, else the application loader.
+	 *
+	 * @return the loader the copied checks and the generated hooks share
+	 */
+	@Nonnull
+	private static ClassLoader trustedLoader() {
+		return trustedLoader(JavaAspectJThreadSystemAdviceDefinitions.class.getClassLoader());
+	}
+
+	/**
+	 * The same choice for a given own loader: that loader, or, for the boot class
+	 * path, the registered hook loader, else the application loader.
+	 *
+	 * @param own the checks' own loader; null on the boot class path.
+	 * @return the loader the copied checks and the generated hooks share
+	 */
+	@Nonnull
+	private static ClassLoader trustedLoader(@Nullable ClassLoader own) {
+		if (own != null) {
+			return own;
+		}
+		ClassLoader registered = GENERATED_HOOK_LOADER.get();
+		return registered != null ? registered : ClassLoader.getSystemClassLoader();
+	}
+
+	/**
+	 * The generated hook a class is, or is nested in, by name: the timeout or the
+	 * failure reporting, the only two whose worker threads are exempt.
+	 *
+	 * @param className the class on the stack.
+	 * @return the hook's name, or null for any other class
+	 */
+	@Nullable
+	private static String generatedHookOf(@Nonnull String className) {
+		for (String hook : new String[] { GENERATED_STRICT_TIMEOUT, GENERATED_FAILURE_REPORTING }) {
+			if (hook.equals(className) || className.startsWith(hook + "$")) {
+				return hook;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The one method of a generated hook that starts its worker thread.
+	 *
+	 * @param hook the hook's name.
+	 * @return the method's name
+	 */
+	@Nonnull
+	private static String workerMethodOf(@Nonnull String hook) {
+		return GENERATED_STRICT_TIMEOUT.equals(hook) ? "executeWithTimeout" : "bounded";
+	}
+
+	/**
+	 * Whether a frame's class is, or is nested in, the very class the trusted
+	 * loader finds under the hook's name, loaded beside the copied checks. A
+	 * same-named class elsewhere, a failed lookup, or any class once two loaders
+	 * registered a hook, before or during this check, gets nothing.
+	 *
+	 * @param type               the class on the stack.
+	 * @param hook               the generated hook's name.
+	 * @param copiedChecksPrefix the copied checks' package prefix.
+	 * @param trustedLoader      the copied checks' loader.
+	 * @return true only for that generated hook
+	 */
+	private static boolean isTheGeneratedHook(@Nonnull Class<?> type, @Nonnull String hook,
+			@Nonnull String copiedChecksPrefix, @Nonnull ClassLoader trustedLoader) {
+		if (CONFLICTING_HOOK_REGISTRATION.get()) {
+			return false;
+		}
+		try {
+			return outermostOf(type) == Class.forName(hook, false, trustedLoader)
+					&& isBesideTheCopiedChecks(type, copiedChecksPrefix, trustedLoader)
+					&& !CONFLICTING_HOOK_REGISTRATION.get();
+		} catch (ClassNotFoundException | LinkageError | RuntimeException unknown) {
+			return false;
+		}
+	}
+
+	/**
+	 * The top-level class a class is nested in, or the class itself.
+	 *
+	 * @param type the class.
+	 * @return its outermost enclosing class
+	 */
+	@Nonnull
+	private static Class<?> outermostOf(@Nonnull Class<?> type) {
+		Class<?> outermost = type;
+		while (outermost.getEnclosingClass() != null) {
+			outermost = outermost.getEnclosingClass();
+		}
+		return outermost;
+	}
+
+	/**
+	 * Whether a class sits beside the copied checks, found through the trusted
+	 * loader, never the candidate's: same loader and code source location as the
+	 * copied {@code Messages}, or, when that copy is on the boot class path as in
+	 * the Gradle recipe, the trusted loader and a location holding the
+	 * test-output copy of {@code Messages.class}.
+	 *
+	 * @param type               the class on the stack.
+	 * @param copiedChecksPrefix the copied checks' package prefix.
+	 * @param trustedLoader      the copied checks' loader.
+	 * @return true when the class sits beside the copied checks
+	 */
+	private static boolean isBesideTheCopiedChecks(@Nonnull Class<?> type, @Nonnull String copiedChecksPrefix,
+			@Nonnull ClassLoader trustedLoader) {
+		try {
+			String messagesName = copiedChecksPrefix + "ares.api.localization.Messages";
+			Class<?> messages = Class.forName(messagesName, false, trustedLoader);
+			java.security.CodeSource source = type.getProtectionDomain().getCodeSource();
+			if (source == null || source.getLocation() == null) {
+				return false;
+			}
+			if (messages.getClassLoader() == null) {
+				String resource = messagesName.replace('.', '/') + ".class";
+				return type.getClassLoader() == trustedLoader
+						&& holdsTheCopiedChecks(trustedLoader.getResources(resource), source.getLocation(), resource);
+			}
+			java.security.CodeSource copied = messages.getProtectionDomain().getCodeSource();
+			return type.getClassLoader() == messages.getClassLoader() && copied != null
+					&& copied.getLocation() != null
+					&& source.getLocation().toExternalForm().equals(copied.getLocation().toExternalForm());
+		} catch (ClassNotFoundException | java.io.IOException | LinkageError | RuntimeException unknown) {
+			return false;
+		}
+	}
+
+	/**
+	 * Whether one of the copies a loader lists of a class file lies exactly in the
+	 * given folder or JAR, so a class from there sits beside that copy.
+	 *
+	 * @param copies   every URL the loader lists for the class file.
+	 * @param location the folder or JAR of the class on the stack.
+	 * @param resource the class file's path, such as {@code a/b/C.class}.
+	 * @return true when a copy lies directly in that location
+	 */
+	static boolean holdsTheCopiedChecks(@Nonnull java.util.Enumeration<java.net.URL> copies,
+			@Nonnull java.net.URL location, @Nonnull String resource) {
+		String base = location.toExternalForm();
+		String expected = base.endsWith("/") ? base + resource : "jar:" + base + "!/" + resource;
+		while (copies.hasMoreElements()) {
+			if (copies.nextElement().toExternalForm().equals(expected)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

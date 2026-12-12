@@ -26,6 +26,9 @@ public final class TestBehaviorFieldNames {
 	/** The failure-feedback category. */
 	public static final String FAILURE_FEEDBACK = "regardingTheFailureFeedbackForTheTestCases";
 
+	/** The visibility-and-schedule category. */
+	public static final String VISIBILITY_AND_SCHEDULE = "regardingTheVisibilityAndScheduleOfTheTestCases";
+
 	/** The timeout, a duration. */
 	public static final String THE_STRICT_TIMEOUT_IS = "theStrictTimeoutIs";
 
@@ -52,9 +55,6 @@ public final class TestBehaviorFieldNames {
 
 	/** How much a blocked action reveals. */
 	public static final String THE_SECURITY_VIOLATION_FEEDBACK_LEVEL_IS = "theSecurityViolationFeedbackLevelIs";
-
-	/** The visibility-and-schedule category. */
-	public static final String VISIBILITY_AND_SCHEDULE = "regardingTheVisibilityAndScheduleOfTheTestCases";
 
 	/** The deadline of hidden tests. */
 	public static final String THE_DEADLINE_IS = "theDeadlineIs";

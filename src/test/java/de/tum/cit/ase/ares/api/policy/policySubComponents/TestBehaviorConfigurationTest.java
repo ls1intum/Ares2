@@ -4,17 +4,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.ZonedDateTime;
 import java.util.List;
-import java.util.Locale;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -23,29 +26,170 @@ import de.tum.cit.ase.ares.api.AresConstants;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
 
+/**
+ * Checks the behavioural wrapper and the literal constants a precompile run
+ * generates from each of its four categories.
+ */
 class TestBehaviorConfigurationTest {
 
-	/** The locale before each test, restored afterwards. */
-	private final Locale previous = Locale.getDefault();
-
-	/** Puts the default locale back. */
-	@AfterEach
-	void restoreLocale() {
-		Locale.setDefault(previous);
+	/** The released no-argument constructor still creates an empty setting. */
+	@Test
+	void noArgumentConstructorPreservesCompatibility() {
+		TestBehaviorConfiguration configuration = new TestBehaviorConfiguration();
+		assertThat(configuration.regardingTheStrictTimeoutForTheTestCases()).isNull();
+		assertThat(configuration.regardingTheOutputOfTheTestCases()).isNull();
+		assertThat(configuration.regardingTheFailureFeedbackForTheTestCases()).isNull();
+		assertThat(configuration.regardingTheVisibilityAndScheduleOfTheTestCases()).isNull();
+		assertThat(configuration.literalFieldAssignments()).isEmpty();
 	}
 
+	/** Without a category, the builder holds none and contributes no constant. */
 	@Test
-	void builderBuildsAnEmptyConfiguration() {
-		TestBehaviorConfiguration configuration = TestBehaviorConfiguration.builder().build();
-
-		assertNotNull(configuration);
+	void anEmptyConfigurationContributesNothing() {
+		assertThat(TestBehaviorConfiguration.builder().build().literalFieldAssignments()).isEmpty();
 	}
 
+	/** The carrier lives outside the sealed Ares packages, in the reserved one. */
 	@Test
-	void literalFieldAssignmentsIsEmptyWhenNoCategoryIsConfigured() {
-		TestBehaviorConfiguration configuration = TestBehaviorConfiguration.builder().build();
+	void theCarrierLivesInTheGeneratedPackage() {
+		assertThat(TestBehaviorConfiguration.GENERATED_CLASS_NAME)
+				.isEqualTo("de.tum.cit.ase.ares.generated.GeneratedTestBehaviorSettings");
+	}
 
-		assertTrue(configuration.literalFieldAssignments().isEmpty());
+	/** Durations are written in nanoseconds; a missing grace is written as -1. */
+	@Test
+	void theStrictTimeoutIsWrittenInNanoseconds() {
+		String withGrace = assignments(TestBehaviorConfiguration.builder()
+				.regardingTheStrictTimeoutForTheTestCases(StrictTimeoutConfiguration.builder()
+						.theStrictTimeoutIs("2 SECONDS").theGracePeriodIs("500 MILLISECONDS").build())
+				.build());
+		assertThat(withGrace)
+				.contains("REGARDING_THE_STRICT_TIMEOUT_THE_STRICT_TIMEOUT_NANOS = " + Duration.ofSeconds(2).toNanos()
+						+ "L;")
+				.contains("REGARDING_THE_STRICT_TIMEOUT_THE_GRACE_PERIOD_NANOS = " + Duration.ofMillis(500).toNanos()
+						+ "L;");
+		String withoutGrace = assignments(TestBehaviorConfiguration.builder().regardingTheStrictTimeoutForTheTestCases(
+				StrictTimeoutConfiguration.builder().theStrictTimeoutIs("1 MINUTES").build()).build());
+		assertThat(withoutGrace).contains("REGARDING_THE_STRICT_TIMEOUT_THE_GRACE_PERIOD_NANOS = -1L;");
+	}
+
+	/** An empty output category writes today's defaults. */
+	@Test
+	void theOutputCategoryWritesItsDefaults() {
+		String written = assignments(TestBehaviorConfiguration.builder()
+				.regardingTheOutputOfTheTestCases(OutputConfiguration.builder().build()).build());
+		assertThat(written).contains("REGARDING_THE_OUTPUT_THE_OUTPUT_IS_MIRRORED = false;")
+				.contains("REGARDING_THE_OUTPUT_THE_MAXIMUM_NUMBER_OF_OUTPUT_CHARACTERS = "
+						+ de.tum.cit.ase.ares.api.MirrorOutput.DEFAULT_MAX_STD_OUT + "L;");
+	}
+
+	/** An empty failure-feedback category writes off, the default text and HIGH. */
+	@Test
+	void theFailureFeedbackCategoryWritesItsDefaults() {
+		String written = assignments(TestBehaviorConfiguration.builder()
+				.regardingTheFailureFeedbackForTheTestCases(FailureFeedbackConfiguration.builder().build()).build());
+		assertThat(written).contains("REGARDING_THE_FAILURE_FEEDBACK_ONLY_PRIVILEGED_EXCEPTIONS_ARE_REPORTED = false;")
+				.contains("REGARDING_THE_FAILURE_FEEDBACK_THE_FAILURE_MESSAGE_FOR_OTHER_EXCEPTIONS = \"Test failed.\";")
+				.contains("REGARDING_THE_FAILURE_FEEDBACK_THE_SECURITY_VIOLATION_FEEDBACK_LEVEL = \"HIGH\";");
+	}
+
+	/** A configured failure-feedback category writes its values. */
+	@Test
+	void theFailureFeedbackCategoryWritesItsValues() {
+		String written = assignments(TestBehaviorConfiguration.builder()
+				.regardingTheFailureFeedbackForTheTestCases(FailureFeedbackConfiguration.builder()
+						.onlyPrivilegedExceptionsAreReported(true).theFailureMessageForOtherExceptionsIs("Nope.")
+						.theSecurityViolationFeedbackLevelIs(SecurityViolationFeedbackLevel.LOW).build())
+				.build());
+		assertThat(written).contains("ONLY_PRIVILEGED_EXCEPTIONS_ARE_REPORTED = true;")
+				.contains("THE_FAILURE_MESSAGE_FOR_OTHER_EXCEPTIONS = \"Nope.\";")
+				.contains("THE_SECURITY_VIOLATION_FEEDBACK_LEVEL = \"LOW\";");
+	}
+
+	/**
+	 * The extension is folded into the deadline, also in its text for messages, and
+	 * the switch is written as given; the test-name lists stay out of the settings
+	 * class, whose fields any test can read.
+	 */
+	@Test
+	void theVisibilityCategoryWritesItsValues() {
+		String written = assignments(TestBehaviorConfiguration.builder()
+				.regardingTheVisibilityAndScheduleOfTheTestCases(VisibilityAndScheduleConfiguration.builder()
+						.theDeadlineIs("2000-01-01 00:00 UTC").theDeadlineIsExtendedBy("1 DAYS")
+						.theHiddenTestsAreRunBefore("1990-01-01 00:00 UTC").testsNotListedHereAreHidden(true)
+						.hiddenTests("org.example.A", "org.example.B#m").publicTests("org.example.C").build())
+				.build());
+		assertThat(written)
+				.contains("REGARDING_THE_VISIBILITY_AND_SCHEDULE_THE_DEADLINE = "
+						+ ZonedDateTime.parse("2000-01-02T00:00Z").toInstant().toEpochMilli() + "L;")
+				.contains(
+						"REGARDING_THE_VISIBILITY_AND_SCHEDULE_THE_DEADLINE_TEXT = \"2000-01-02 00:00:00 UTC (UTC+00:00)\";")
+				.contains("REGARDING_THE_VISIBILITY_AND_SCHEDULE_THE_HIDDEN_TESTS_ARE_RUN_BEFORE = "
+						+ ZonedDateTime.parse("1990-01-01T00:00Z").toInstant().toEpochMilli() + "L;")
+				.contains("TESTS_NOT_LISTED_HERE_ARE_HIDDEN = true;").doesNotContain("THE_FOLLOWING_TESTS_ARE")
+				.doesNotContain("org.example.A").doesNotContain("org.example.C");
+	}
+
+	/**
+	 * A hidden list too long for one Java string literal still compiles, and the
+	 * expression holds every entry in order.
+	 *
+	 * @param folder where the generated class is written and compiled.
+	 * @throws Exception if writing, compiling or loading fails
+	 */
+	@Test
+	void aLongHiddenListStillCompiles(@TempDir Path folder) throws Exception {
+		List<String> hidden = IntStream.range(0, 4000)
+				.mapToObj(i -> "org.example.longlist.SomeRatherLongTestClassName" + i + "#method").toList();
+		String literal = TestBehaviorConfiguration.listLiteral(hidden);
+		assertThat(literal).startsWith("String.join(");
+		assertThat(String.join("\n", hidden)).hasSizeGreaterThan(65_535);
+		Object field = compileAndRead(folder, "public static final String LIST = " + literal + ";", "LIST");
+		assertThat(List.of(((String) field).split("\n"))).containsExactlyElementsOf(hidden);
+	}
+
+	/**
+	 * Compiles the assignments into a class and reads one of its fields.
+	 *
+	 * @param folder      where the class is written and compiled.
+	 * @param assignments the field assignments.
+	 * @param fieldName   the field to read.
+	 * @return the field's value
+	 * @throws Exception if writing, compiling or loading fails
+	 */
+	private static Object compileAndRead(Path folder, String assignments, String fieldName) throws Exception {
+		Path source = Files.writeString(folder.resolve("LongSettings.java"),
+				"public final class LongSettings {" + System.lineSeparator() + assignments + "}");
+		Path output = Files.createDirectories(folder.resolve("classes"));
+		de.tum.cit.ase.ares.testutilities.GeneratedCodeRuns.compile(output, List.of(), source);
+		try (URLClassLoader loader = new URLClassLoader(
+				de.tum.cit.ase.ares.testutilities.GeneratedCodeRuns.classPath(List.of(output)), null)) {
+			return loader.loadClass("LongSettings").getField(fieldName).get(null);
+		}
+	}
+
+	/** All four categories together write every field once. */
+	@Test
+	void allFourCategoriesWriteEveryField() {
+		TestBehaviorConfiguration configuration = TestBehaviorConfiguration.builder()
+				.regardingTheStrictTimeoutForTheTestCases(
+						StrictTimeoutConfiguration.builder().theStrictTimeoutIs("2 SECONDS").build())
+				.regardingTheOutputOfTheTestCases(OutputConfiguration.builder().build())
+				.regardingTheFailureFeedbackForTheTestCases(FailureFeedbackConfiguration.builder().build())
+				.regardingTheVisibilityAndScheduleOfTheTestCases(VisibilityAndScheduleConfiguration.builder()
+						.theDeadlineIs("2000-01-01 00:00 UTC").testsNotListedHereAreHidden(false).build())
+				.build();
+		assertThat(configuration.literalFieldAssignments()).hasSize(2 + 2 + 3 + 4);
+	}
+
+	/**
+	 * Joins the configuration's assignments.
+	 *
+	 * @param configuration the configuration.
+	 * @return the assignments as one text.
+	 */
+	private static String assignments(TestBehaviorConfiguration configuration) {
+		return String.join("", configuration.literalFieldAssignments());
 	}
 
 	/** Postcompile reads the category directly, so configuring it never throws. */
@@ -55,32 +199,6 @@ class TestBehaviorConfigurationTest {
 
 		assertThat(configuration.regardingTheFailureFeedbackForTheTestCases().feedbackLevel())
 				.isEqualTo(SecurityViolationFeedbackLevel.LOW);
-	}
-
-	/** Precompile cannot carry failure feedback yet, so it refuses it by name. */
-	@Test
-	void failureFeedbackIsRefusedWhenPrecompileWritesTheSettings() {
-		Locale.setDefault(Locale.ENGLISH);
-
-		SecurityException refusal = assertThrows(SecurityException.class,
-				() -> withFailureFeedback().literalFieldAssignments());
-
-		assertThat(refusal.getMessage()).isEqualTo(Messages.localized("security.creation.test.behavior.unsupported",
-				TestBehaviorFieldNames.FAILURE_FEEDBACK)).contains(TestBehaviorFieldNames.FAILURE_FEEDBACK);
-	}
-
-	/** The refusal is localised in German. */
-	@Test
-	void failureFeedbackRefusalIsLocalisedInGerman() {
-		Locale.setDefault(Locale.GERMAN);
-
-		SecurityException refusal = assertThrows(SecurityException.class,
-				() -> withFailureFeedback().literalFieldAssignments());
-
-		assertThat(refusal.getMessage())
-				.isEqualTo(Messages.localized("security.creation.test.behavior.unsupported",
-						TestBehaviorFieldNames.FAILURE_FEEDBACK))
-				.startsWith("Ares Sicherheitsfehler").contains(TestBehaviorFieldNames.FAILURE_FEEDBACK);
 	}
 
 	/** A configuration with only the feedback level set to LOW. */
@@ -179,7 +297,7 @@ class TestBehaviorConfigurationTest {
 
 	/** Checks the failure-feedback category, whose every field is optional. */
 	@Nested
-	class FailureFeedbackConfigurationChecks {
+	class FailureFeedbackConfigurationTest {
 
 		/** An empty category means today's behaviour. */
 		@Test

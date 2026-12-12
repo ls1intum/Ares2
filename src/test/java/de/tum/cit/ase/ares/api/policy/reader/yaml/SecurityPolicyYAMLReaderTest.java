@@ -504,8 +504,8 @@ public class SecurityPolicyYAMLReaderTest {
 		 * @throws IOException if the policy file cannot be written
 		 */
 		@Test
-		@DisplayName("Should parse its categories with every field")
-		void ownCategoriesParse(@TempDir Path tempDir) throws IOException {
+		@DisplayName("Should parse all four categories with every field")
+		void allFourCategoriesParse(@TempDir Path tempDir) throws IOException {
 			TestBehaviorConfiguration behavior = behavior(tempDir, """
 
 					    regardingTheStrictTimeoutForTheTestCases:
@@ -519,6 +519,13 @@ public class SecurityPolicyYAMLReaderTest {
 					      onlyPrivilegedExceptionsAreReported: true
 					      theFailureMessageForOtherExceptionsIs: "Nope."
 					      theSecurityViolationFeedbackLevelIs: DEBUG
+					    regardingTheVisibilityAndScheduleOfTheTestCases:
+					      theDeadlineIs: "2000-01-01 00:00 UTC"
+					      theDeadlineIsExtendedBy: "36 HOURS"
+					      theHiddenTestsAreRunBefore: "1990-01-01 00:00 UTC"
+					      testsNotListedHereAreHidden: false
+					      theFollowingTestsAreHidden: ["org.example.A#m"]
+					      theFollowingTestsArePublic: ["org.example.B"]
 					""");
 			assertEquals(Duration.ofSeconds(2), behavior.regardingTheStrictTimeoutForTheTestCases().timeout());
 			assertEquals(Optional.of(Duration.ofMillis(500)),
@@ -531,6 +538,8 @@ public class SecurityPolicyYAMLReaderTest {
 					behavior.regardingTheFailureFeedbackForTheTestCases().theFailureMessageForOtherExceptionsIs());
 			assertEquals(SecurityViolationFeedbackLevel.DEBUG,
 					behavior.regardingTheFailureFeedbackForTheTestCases().feedbackLevel());
+			assertEquals(List.of("org.example.A#m"),
+					behavior.regardingTheVisibilityAndScheduleOfTheTestCases().theFollowingTestsAreHidden());
 		}
 
 		/**
@@ -562,8 +571,7 @@ public class SecurityPolicyYAMLReaderTest {
 		}
 
 		/**
-		 * Every malformed section is refused when the policy is read, including the
-		 * categories this branch does not handle.
+		 * Every malformed section is refused when the policy is read.
 		 *
 		 * @param description what is wrong with the section.
 		 * @param section     the section's YAML.
@@ -574,12 +582,16 @@ public class SecurityPolicyYAMLReaderTest {
 		@DisplayName("Should reject every malformed test-behaviour section")
 		@CsvSource(delimiter = '|', value = { "wrapper not an object | []", "wrapper explicit null | null",
 				"unknown category | { regardingSomethingElse: {} }",
-				"category explicit null | { regardingTheStrictTimeoutForTheTestCases: null }",
-				"field explicit null | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1 SECONDS', theGracePeriodIs: null } }",
+				"category explicit null | { regardingTheOutputOfTheTestCases: null }",
+				"field explicit null | { regardingTheOutputOfTheTestCases: { theOutputIsMirrored: null } }",
+				"strict timeout explicit null | { regardingTheStrictTimeoutForTheTestCases: null }",
+				"strict timeout field explicit null | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1 SECONDS', theGracePeriodIs: null } }",
 				"strict timeout missing timeout | { regardingTheStrictTimeoutForTheTestCases: { theGracePeriodIs: '1 SECONDS' } }",
 				"strict timeout not a duration | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: 'soon' } }",
 				"strict timeout a number | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: 2 } }",
 				"strict timeout zero | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '0 SECONDS' } }",
+				"strict timeout units out of order | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1s 1m' } }",
+				"strict timeout repeated unit | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1s 2s' } }",
 				"strict timeout old format | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '2s' } }",
 				"strict timeout lower-case unit | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '2 seconds' } }",
 				"strict timeout two amounts | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1 DAYS 12 HOURS' } }",
@@ -595,7 +607,11 @@ public class SecurityPolicyYAMLReaderTest {
 				"failure feedback field explicit null | { regardingTheFailureFeedbackForTheTestCases: { onlyPrivilegedExceptionsAreReported: null } }",
 				"privileged not a boolean | { regardingTheFailureFeedbackForTheTestCases: { onlyPrivilegedExceptionsAreReported: 1 } }",
 				"message not text | { regardingTheFailureFeedbackForTheTestCases: { theFailureMessageForOtherExceptionsIs: 1 } }",
-				"unknown level | { regardingTheFailureFeedbackForTheTestCases: { theSecurityViolationFeedbackLevelIs: LOUD } }" })
+				"unknown level | { regardingTheFailureFeedbackForTheTestCases: { theSecurityViolationFeedbackLevelIs: LOUD } }",
+				"visibility without deadline | { regardingTheVisibilityAndScheduleOfTheTestCases: { testsNotListedHereAreHidden: false } }",
+				"visibility without switch | { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC' } }",
+				"extension not a duration | { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: false, theDeadlineIsExtendedBy: 'later' } }",
+				"hidden list not a list | { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: false, theFollowingTestsAreHidden: 'org.example.A' } }" })
 		void malformedSectionsAreRejected(String description, String section, @TempDir Path tempDir)
 				throws IOException {
 			Path policyFile = tempDir.resolve("malformed.yaml");

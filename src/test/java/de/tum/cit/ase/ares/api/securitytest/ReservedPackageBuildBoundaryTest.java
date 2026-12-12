@@ -53,6 +53,34 @@ class ReservedPackageBuildBoundaryTest {
 	/** One quoted entry of that list, capturing its pattern. */
 	private static final Pattern GRADLE_PATTERN = Pattern.compile("'([^']*)'");
 
+	/** The prefix version whose list {@link #PINNED_PREFIXES} records. */
+	private static final String PINNED_PREFIX_VERSION = "4";
+
+	/** The boundary version, which the snippets name, carrying that list. */
+	private static final String PINNED_BOUNDARY_VERSION = "3";
+
+	/** The reserved prefixes as of {@link #PINNED_PREFIX_VERSION}. */
+	private static final List<String> PINNED_PREFIXES = List.of("java.", "javax.", "sun.", "jdk.", "com.sun.",
+			"de.tum.cit.ase.ares.api.", "de.tum.cit.ase.ares.generated.", "net.bytebuddy.", "org.aspectj.",
+			"com.ibm.wala.", "com.tngtech.archunit.", "junit.", "org.junit.", "org.opentest4j.", "org.assertj.",
+			"org.mockito.", "ch.qos.logback.", "org.slf4j.", "com.github.javaparser.", "com.fasterxml.jackson.",
+			"org.yaml.", "org.json.", "com.opencsv.", "org.jgrapht.", "org.apiguardian.", "org.apache.", "org.eclipse.",
+			"org.gradle.", "org.jacoco.", "com.intellij.", "worker.org.gradle.", "de.tum.in.test.api.");
+
+	/**
+	 * A changed prefix list moves both versions. The snippets name only the
+	 * boundary version, so a list changed without it lets an exercise with an
+	 * outdated snippet look current. Changing the list means repinning it here with
+	 * both new versions.
+	 */
+	@Test
+	void aChangedPrefixListMovesBothVersions() {
+		assertEquals(PINNED_PREFIXES, WalaPathClassification.RESERVED_PACKAGE_PREFIXES,
+				"The prefix list changed: raise both versions, then pin the new list here");
+		assertEquals(PINNED_PREFIX_VERSION, WalaPathClassification.RESERVED_PACKAGE_PREFIX_VERSION);
+		assertEquals(PINNED_BOUNDARY_VERSION, WalaPathClassification.RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION);
+	}
+
 	/**
 	 * The prefix list, its versions and both build snippets agree with the code.
 	 * The snippets must list exactly the reserved patterns, in order, since an

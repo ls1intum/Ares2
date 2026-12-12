@@ -769,7 +769,8 @@ class JavaWalaTestCaseExecutionTest {
 				() -> unscoped.writeArchitectureTestCase("WALA", ""));
 
 		assertTrue(written.contains(
-				"new CustomCallgraphBuilder(System.getProperty(\"java.class.path\")).buildCallGraph(System.getProperty(\"java.class.path\"))"),
+				"new CustomCallgraphBuilder(System.getProperty(\"java.class.path\")).buildCallGraph(System.getProperty(\"java.class.path\"), \""
+						+ SCOPE + "\")"),
 				written);
 		assertEquals(Messages.localized("security.architecture.scope.missing"), refused.getMessage());
 	}

@@ -1,16 +1,18 @@
 package de.tum.cit.ase.ares.api.policy.policySubComponents;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
-import de.tum.cit.ase.ares.api.localization.Messages;
+import de.tum.cit.ase.ares.api.aop.java.javaAOPTestCaseToolbox.JavaAOPTestCaseToolbox;
+import de.tum.cit.ase.ares.api.internal.TestGuardUtils;
 
 /**
- * Wraps the behavioural test-lifecycle settings a policy configures, parallel
- * to {@link ResourceAccesses} on {@link SupervisedCode}. Every category is
+ * Wraps the behavioural settings a policy configures for its tests, parallel to
+ * {@link ResourceAccesses} on {@link SupervisedCode}. Every category is
  * optional, and omitting one means that feature was never configured.
  *
  * @since 2.2.0
@@ -41,33 +43,161 @@ public record TestBehaviorConfiguration(@Nullable StrictTimeoutConfiguration reg
 	}
 
 	/**
-	 * Fully-qualified name of the generated, compiled class that carries this
-	 * configuration forward for a precompile deployment, as literal
-	 * {@code public static final} fields - the same way file/network/command/thread
-	 * permissions already reach enforcement code, so nothing re-reads or re-parses
-	 * a policy artefact at test-run time. A class under this exact name only exists
-	 * on the classpath once a category actually contributes a field to it.
+	 * Fully-qualified name of the class a precompile run generates to carry this
+	 * configuration as literal constants. Its package is deliberately not one of
+	 * the packages inside the Ares JAR: those are sealed, so a class compiled into
+	 * the exercise could not be loaded there next to the JAR.
 	 */
-	public static final String GENERATED_CLASS_NAME = "de.tum.cit.ase.ares.api.policy.policySubComponents.GeneratedTestBehaviorSettings";
+	public static final String GENERATED_CLASS_NAME = "de.tum.cit.ase.ares.generated.GeneratedTestBehaviorSettings";
+
+	/** Name of the generated field holding the timeout in nanoseconds. */
+	public static final String STRICT_TIMEOUT_TIMEOUT_FIELD_NAME = "REGARDING_THE_STRICT_TIMEOUT_THE_STRICT_TIMEOUT_NANOS";
 
 	/**
-	 * Literal field assignments for the generated settings class, read only when
-	 * precompile writes the security tests. No category can be generated yet, so
-	 * failure feedback is refused here rather than silently left out of the
-	 * generated exercise.
+	 * Name of the generated field holding the grace period in nanoseconds,
+	 * {@value #NOT_CONFIGURED} when not configured.
+	 */
+	public static final String STRICT_TIMEOUT_GRACE_FIELD_NAME = "REGARDING_THE_STRICT_TIMEOUT_THE_GRACE_PERIOD_NANOS";
+
+	/** The generated value of a duration that is not configured. */
+	public static final long NOT_CONFIGURED = -1;
+
+	/** Name of the generated field saying whether output is mirrored. */
+	public static final String OUTPUT_MIRRORED_FIELD_NAME = "REGARDING_THE_OUTPUT_THE_OUTPUT_IS_MIRRORED";
+
+	/** Name of the generated field holding the output limit. */
+	public static final String OUTPUT_LIMIT_FIELD_NAME = "REGARDING_THE_OUTPUT_THE_MAXIMUM_NUMBER_OF_OUTPUT_CHARACTERS";
+
+	/**
+	 * Name of the generated field saying whether privileged-only reporting is on.
+	 */
+	public static final String FAILURE_FEEDBACK_PRIVILEGED_ONLY_FIELD_NAME = "REGARDING_THE_FAILURE_FEEDBACK_ONLY_PRIVILEGED_EXCEPTIONS_ARE_REPORTED";
+
+	/** Name of the generated field holding the message for other failures. */
+	public static final String FAILURE_FEEDBACK_MESSAGE_FIELD_NAME = "REGARDING_THE_FAILURE_FEEDBACK_THE_FAILURE_MESSAGE_FOR_OTHER_EXCEPTIONS";
+
+	/** Name of the generated field holding the feedback level's name. */
+	public static final String FAILURE_FEEDBACK_LEVEL_FIELD_NAME = "REGARDING_THE_FAILURE_FEEDBACK_THE_SECURITY_VIOLATION_FEEDBACK_LEVEL";
+
+	/**
+	 * Name of the generated field holding the effective deadline, extension
+	 * included, in epoch milliseconds.
+	 */
+	public static final String VISIBILITY_DEADLINE_FIELD_NAME = "REGARDING_THE_VISIBILITY_AND_SCHEDULE_THE_DEADLINE";
+
+	/**
+	 * Name of the generated field holding the effective deadline as messages show
+	 * it, such as {@code 2026-12-24 23:59 Europe/Berlin}.
+	 */
+	public static final String VISIBILITY_DEADLINE_TEXT_FIELD_NAME = "REGARDING_THE_VISIBILITY_AND_SCHEDULE_THE_DEADLINE_TEXT";
+
+	/**
+	 * Name of the generated field holding the early-run date in epoch milliseconds,
+	 * {@link Long#MIN_VALUE} when not configured.
+	 */
+	public static final String VISIBILITY_RUN_BEFORE_FIELD_NAME = "REGARDING_THE_VISIBILITY_AND_SCHEDULE_THE_HIDDEN_TESTS_ARE_RUN_BEFORE";
+
+	/** Name of the generated field saying whether unlisted tests are hidden. */
+	public static final String VISIBILITY_UNLISTED_HIDDEN_FIELD_NAME = "REGARDING_THE_VISIBILITY_AND_SCHEDULE_TESTS_NOT_LISTED_HERE_ARE_HIDDEN";
+
+	/**
+	 * Literal field assignments every configured category contributes, one entry
+	 * per field, each already formatted by {@code JavaAOPTestCaseToolbox}'s
+	 * public-static-final assignment helpers, defaults applied and durations in
+	 * nanoseconds. Empty when nothing is configured.
 	 *
 	 * @since 2.2.0
 	 * @author Luka Petrovic
-	 * @return an empty list when no category is configured.
-	 * @throws SecurityException when failure feedback is configured.
+	 * @return the literal field assignments to write into the generated settings
+	 *         class; empty when nothing is configured.
 	 */
 	@Nonnull
 	public List<String> literalFieldAssignments() {
-		if (regardingTheFailureFeedbackForTheTestCases != null) {
-			throw new SecurityException(Messages.localized("security.creation.test.behavior.unsupported",
-					TestBehaviorFieldNames.FAILURE_FEEDBACK));
+		List<String> assignments = new ArrayList<>();
+		if (regardingTheStrictTimeoutForTheTestCases != null) {
+			assignments.add(JavaAOPTestCaseToolbox.getPublicStaticFinalLongAssignment(STRICT_TIMEOUT_TIMEOUT_FIELD_NAME,
+					regardingTheStrictTimeoutForTheTestCases.timeout().toNanos()));
+			assignments.add(JavaAOPTestCaseToolbox.getPublicStaticFinalLongAssignment(STRICT_TIMEOUT_GRACE_FIELD_NAME,
+					regardingTheStrictTimeoutForTheTestCases.terminationGrace().map(grace -> grace.toNanos())
+							.orElse(NOT_CONFIGURED)));
 		}
-		return List.of();
+		if (regardingTheOutputOfTheTestCases != null) {
+			assignments.add(JavaAOPTestCaseToolbox.getPublicStaticFinalBooleanAssignment(OUTPUT_MIRRORED_FIELD_NAME,
+					regardingTheOutputOfTheTestCases.mirrored()));
+			assignments.add(JavaAOPTestCaseToolbox.getPublicStaticFinalLongAssignment(OUTPUT_LIMIT_FIELD_NAME,
+					regardingTheOutputOfTheTestCases.maximumCharacterCount()));
+		}
+		if (regardingTheFailureFeedbackForTheTestCases != null) {
+			assignments.add(JavaAOPTestCaseToolbox.getPublicStaticFinalBooleanAssignment(
+					FAILURE_FEEDBACK_PRIVILEGED_ONLY_FIELD_NAME,
+					regardingTheFailureFeedbackForTheTestCases.privilegedOnly()));
+			assignments.add(
+					JavaAOPTestCaseToolbox.getPublicStaticFinalStringAssignment(FAILURE_FEEDBACK_MESSAGE_FIELD_NAME,
+							regardingTheFailureFeedbackForTheTestCases.theFailureMessageForOtherExceptionsIs()));
+			assignments
+					.add(JavaAOPTestCaseToolbox.getPublicStaticFinalStringAssignment(FAILURE_FEEDBACK_LEVEL_FIELD_NAME,
+							regardingTheFailureFeedbackForTheTestCases.feedbackLevel().name()));
+		}
+		VisibilityAndScheduleConfiguration visibility = regardingTheVisibilityAndScheduleOfTheTestCases;
+		if (visibility != null) {
+			assignments.add(JavaAOPTestCaseToolbox.getPublicStaticFinalLongAssignment(VISIBILITY_DEADLINE_FIELD_NAME,
+					visibility.effectiveDeadline().toInstant().toEpochMilli()));
+			assignments.add(
+					JavaAOPTestCaseToolbox.getPublicStaticFinalStringAssignment(VISIBILITY_DEADLINE_TEXT_FIELD_NAME,
+							TestGuardUtils.deadlineInMessages(visibility.effectiveDeadline())));
+			assignments.add(JavaAOPTestCaseToolbox.getPublicStaticFinalLongAssignment(VISIBILITY_RUN_BEFORE_FIELD_NAME,
+					visibility.alwaysRunBefore().map(date -> date.toInstant().toEpochMilli()).orElse(Long.MIN_VALUE)));
+			assignments.add(JavaAOPTestCaseToolbox.getPublicStaticFinalBooleanAssignment(
+					VISIBILITY_UNLISTED_HIDDEN_FIELD_NAME, visibility.testsNotListedHereAreHidden()));
+		}
+		return List.copyOf(assignments);
+	}
+
+	/**
+	 * The most characters one generated string literal holds. A Java class stores a
+	 * literal in at most 65,535 bytes and a character takes up to three, so this
+	 * leaves room to spare.
+	 */
+	private static final int LITERAL_CHARACTER_LIMIT = 20_000;
+
+	/**
+	 * The Java expression the hidden-test hook keeps a list of test entries in, one
+	 * entry per line. A list too long for one literal is joined from several, each
+	 * within the limit. The list lives only inside that hook, never in a public
+	 * field student code could read.
+	 *
+	 * @param entries the entries, in order.
+	 * @return the expression
+	 */
+	@Nonnull
+	public static String listLiteral(@Nonnull List<String> entries) {
+		List<String> literals = new ArrayList<>();
+		for (String chunk : chunks(entries)) {
+			literals.add(JavaAOPTestCaseToolbox.getStringLiteral(chunk));
+		}
+		return literals.size() == 1 ? literals.get(0) : "String.join(\"\\n\", " + String.join(", ", literals) + ")";
+	}
+
+	/**
+	 * Splits a list's entries, joined with line breaks, into texts within the
+	 * literal limit; never splits an entry.
+	 *
+	 * @param entries the entries, in order.
+	 * @return at least one text
+	 */
+	@Nonnull
+	private static List<String> chunks(@Nonnull List<String> entries) {
+		List<String> chunks = new ArrayList<>();
+		StringBuilder chunk = new StringBuilder();
+		for (String entry : entries) {
+			if (chunk.length() > 0 && chunk.length() + 1 + entry.length() > LITERAL_CHARACTER_LIMIT) {
+				chunks.add(chunk.toString());
+				chunk.setLength(0);
+			}
+			chunk.append(chunk.length() > 0 ? "\n" : "").append(entry);
+		}
+		chunks.add(chunk.toString());
+		return chunks;
 	}
 
 	/**
