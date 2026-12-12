@@ -318,7 +318,9 @@ class JceConsumerBuildTest {
 
 	/**
 	 * Compiles copied or packaged advice in Maven using the corresponding source
-	 * roots.
+	 * roots. Keep its plugin versions equal to
+	 * .github/maven-cache/consumer-build-pom.xml, which fills the CI's Maven cache
+	 * with them.
 	 */
 	private static String mavenBuild(Path project, boolean generated, boolean agent) {
 		StringBuilder dependencies = new StringBuilder();

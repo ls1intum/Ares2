@@ -23,7 +23,8 @@ jobs:
   # the code is written the way this repository writes code is the static analysis job's
   # question. Everything else waits on this one, so a broken build costs one job rather
   # than four. When no saved Maven cache matches, it also runs one test, the PMD and CPD
-  # reports and Spotless to fill the cache, and a failure there stops the later jobs too.
+  # reports, Spotless and an empty build with a test's plugins to fill the cache, and a
+  # failure there stops the later jobs too.
   build:
     name: Build
     runs-on: ubuntu-26.04
@@ -79,6 +80,11 @@ jobs:
       - name: Fill the Maven cache with the plugin the Examples workflow reads the version with
         if: steps.setup-java.outputs.cache-hit != 'true'
         run: mvn -B -ntp -q org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate -Dexpression=project.version -DforceStdout
+
+      # JceConsumerBuildTest starts Maven builds of its own, with their own plugin versions.
+      - name: Fill the Maven cache with the plugins of the builds a test starts
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: mvn -B -ntp -f .github/maven-cache/consumer-build-pom.xml test
 
   static-analysis:
     name: Static Code Analysis
@@ -527,6 +533,11 @@ jobs:
       - name: Fill the Maven cache with the plugin the Examples workflow reads the version with
         if: steps.setup-java.outputs.cache-hit != 'true'
         run: mvn -B -ntp -q org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate '-Dexpression=project.version' -DforceStdout
+
+      # JceConsumerBuildTest starts Maven builds of its own, with their own plugin versions.
+      - name: Fill the Maven cache with the plugins of the builds a test starts
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: mvn -B -ntp -f .github/maven-cache/consumer-build-pom.xml test
 
   # The `unit-tests` job on Windows, without the coverage profile, so the coverage report
   # stays a Linux figure.
