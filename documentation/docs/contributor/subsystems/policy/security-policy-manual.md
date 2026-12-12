@@ -309,6 +309,14 @@ regardingTheSupervisedCode:
       onlyPrivilegedExceptionsAreReported: false     # OPTIONAL, defaults as shown
       theFailureMessageForOtherExceptionsIs: "Test failed."  # OPTIONAL, defaults as shown
       theSecurityViolationFeedbackLevelIs: HIGH      # OPTIONAL: DEBUG, HIGH, MEDIUM or LOW
+
+    regardingTheVisibilityAndScheduleOfTheTestCases:
+      theDeadlineIs: "2026-12-24 23:59 Europe/Berlin"               # REQUIRED in this category
+      theDeadlineIsExtendedBy: "36 HOURS"                           # OPTIONAL
+      theHiddenTestsAreRunBefore: "2026-11-01 00:00 Europe/Berlin"  # OPTIONAL
+      testsNotListedHereAreHidden: false                            # REQUIRED in this category
+      theFollowingTestsAreHidden: [ "org.example.PenguinTest#name" ] # OPTIONAL
+      theFollowingTestsArePublic: [ "org.example.ParrotTest" ]       # OPTIONAL
 ```
 
 ### 7.3 Configuration Options
@@ -406,7 +414,7 @@ The `theFollowingTestBehaviorIsConfigured` field says how Ares runs and reports 
 
 The category and field names follow the proposal in issue #386, section C. They are not final until the advisor accepts them; [Policy Compatibility](./policy-compatibility.md) lists which release accepts which key.
 
-Ares reads these settings once per policy file and test run, when the first test class that uses the file starts and before it supervises any of that class's test code. Every later test class of the run keeps that reading, so changing the file afterwards does not change these settings. A file that only a later test class uses is read when that class starts. Test code that runs earlier with write access to such a file can therefore change it before Ares reads it. A grant covers every file below its path, so a grant on a folder above a policy file, or on `*`, covers that file too. Never grant write access to a policy file, or to any folder that contains it, at any point of the run; Ares does not check this. Any malformed value, unknown key or explicit `null` fails every test that uses that file and names the field.
+Ares reads these settings once per policy file and test run, when the first test class that uses the file starts and before it supervises any of that class's test code. Every later test class of the run keeps that reading, so changing the file afterwards changes none of these settings. A build that starts a new Java Virtual Machine for each test class starts a new run each time, and each run reads the file again. Ares refuses every change the supervised code makes to the policy file its test runs under, whatever the policy grants, see [What no entry permits](/instructor/policy-reference/file-system-access#what-no-entry-permits). A file that only a later test class uses is read when that class starts, and that protection covers it only while a test runs under it. Test code with write access to such a file can therefore change it before Ares reads it, so grant write access only outside the folder of a policy file. Any malformed value, unknown key or explicit `null` fails every test. A public test names the field in its failure. A test that `@Hidden` or `@HiddenTest` marks as hidden shows only `Hidden test failed.` To see which field it is, run a public test under the same policy file.
 
 These categories apply to postcompile exercises. Generating a precompile exercise from a policy that sets any of them stops with an error that names the category, so the generated exercise never drops it silently.
 
@@ -483,6 +491,36 @@ theFollowingTestBehaviorIsConfigured:
     theSecurityViolationFeedbackLevelIs: LOW
 ```
 
+#### 7.7.4 Visibility and schedule
+
+`regardingTheVisibilityAndScheduleOfTheTestCases` sets, for the whole exercise, what `@Deadline`, `@ExtendedDeadline` and `@ActivateHiddenBefore` set per class or method, and what `@Hidden` and `@Public` say about a test.
+
+- `theDeadlineIs` (text, **required**): the deadline, in the `@Deadline` format, ending in a time zone such as `Europe/Berlin` or `UTC`. Hidden tests run once it has passed.
+- `theDeadlineIsExtendedBy` (duration, optional): added to the deadline, such as `"36 HOURS"`. It must be more than zero; leave the field out when the deadline needs no extension. The `@ExtendedDeadline` annotation keeps its own format, such as `1d 12h`; only this policy field uses the `TimeUnit` form.
+- `theHiddenTestsAreRunBefore` (text, optional): a date in the same format, before which hidden tests run, as `@ActivateHiddenBefore` does. It must come before `theDeadlineIs` itself, without the extension. Ares refuses the policy when it is equal to or later than that date, because hidden tests then run at nearly every moment.
+- `testsNotListedHereAreHidden` (boolean, **required**): whether a test no entry names is hidden (`true`) or left to its annotations (`false`). It reaches only tests under Ares. A plain JUnit `@Test` in a class without `@PublicTest`, `@HiddenTest`, `@Public` or `@Hidden` still runs before the deadline and shows its result. So give every test class one of these annotations.
+- `theFollowingTestsAreHidden` (list of text, optional): the hidden tests. A fully qualified class name (`org.example.PenguinTest`) covers every test in that class and in its nested classes. A class name followed by `#` and a method name (`org.example.PenguinTest#name`) covers every method of that name the class declares or inherits, but not one of a nested class. Write a nested class with dots (`org.example.PenguinTest.Inner`).
+- `theFollowingTestsArePublic` (list of text, optional): the public tests, written the same way.
+
+The nearest entry wins: the test's own class with its method, then its class, then each class it is nested in. Only when no entry names a test does `testsNotListedHereAreHidden` decide. An entry that matches no test class or method, that is on both lists, or that contradicts a test's own annotation fails every test with a `SecurityException` naming it. After the deadline, a hidden test shows only `Hidden test failed.` in its place. In a class marked `@Public` or `@Hidden`, Ares reports it once, for the class, before any of its tests runs. A class whose tests carry the annotations themselves reports it for every test.
+
+```yaml
+theFollowingTestBehaviorIsConfigured:
+  regardingTheVisibilityAndScheduleOfTheTestCases:
+    theDeadlineIs: "2026-12-24 23:59 Europe/Berlin"
+    theDeadlineIsExtendedBy: "1 DAYS"
+    testsNotListedHereAreHidden: true
+    theFollowingTestsAreHidden:
+      - "org.example.PenguinTest#secret"
+    theFollowingTestsArePublic:
+      - "org.example.PenguinTest#name"
+      - "org.example.PenguinTest#swim"
+```
+
+These lists make hidden the default for every test, and make the `name` and `swim` tests of `PenguinTest` public. A test's own annotation decides first (7.7.5): `@PublicTest` and `@Public` keep a test public, and `@HiddenTest` and `@Hidden` keep it hidden. Ares accepts an entry that repeats what an annotation says and refuses one that contradicts it, so the example needs `secret` to carry `@HiddenTest` and `name` and `swim` `@PublicTest`. A class entry `org.example.PenguinTest` on the public list covers `secret` too and contradicts its annotation, so the example lists the public tests one by one. Ares supervises a test only when the test, its class or a class it is nested in carries one of these annotations, and `@Public` and `@Hidden` on a class count for its subclasses as well. A plain JUnit test with none of them is not under Ares and always shows its result. In postcompile, every test under Ares carries one of these annotations. For now, Ares checks the lists, but they change no test's type.
+
+Before the deadline a hidden test does not run, unless its early-run date has not passed yet. That date is the method's `@ActivateHiddenBefore`, else the class's, else `theHiddenTestsAreRunBefore` (7.7.5), so a method date that has passed holds the test back even while a later policy date has not. Otherwise it fails with a message naming the deadline, such as `Hidden tests will be executed after 2026-12-25 23:59:00 Europe/Berlin (UTC+01:00).` After the deadline, or before its early-run date, it runs. Until then its own constructor, `@BeforeEach` and `@AfterEach` do not run either and fail with the same message. A shared `@BeforeAll`, `@AfterAll` or constructor runs as soon as one test of its class, `@Nested` classes included, can run: a public test, or a hidden test whose own schedule allows it. Ares does not count a test or `@Nested` class marked `@Disabled`. A hidden class whose tests are all disabled is therefore held back before its deadline too, and under `@TestInstance(PER_CLASS)` it fails with the scheduling message. It cannot see which tests JUnit selected or switches off by another condition, so such a public test still lets the shared phases run. While none can, Ares skips the class's `@BeforeAll` and `@AfterAll` methods, so each test fails with its own message, and a shared constructor under `@TestInstance(PER_CLASS)` fails the whole class with that message. Ares reads the time once per top-level test class, at the first step of it that Ares sees, and decides everything in that class and its `@Nested` classes by that time. A class let in during its early-run window therefore runs to its end, `@AfterAll` included, and a class held back before its deadline stays held back even if the deadline passes while it runs. A class that mixes public and hidden tests therefore runs its shared setup and teardown before the deadline too, for its public tests, so keep what only the hidden tests need out of them. Ares holds back only these methods: the class's static initialiser and the callbacks of an instructor's own JUnit extension still run. A failed hidden test then shows only `Ares Security Error (Reason: Student-Code; Stage: Execution): Hidden test failed.`, with no cause, stack or console output, at any feedback level and whatever the output settings say. Ares withholds the console output by replacing `System.out` and `System.err` with a stream that discards everything while each hidden phase runs. Code can keep a stream from earlier, such as in a `static PrintStream` field set during a public test or a static initialiser. Output through such a stream, or from a thread that outlives the phase, bypasses that replacement and still reaches the build log. This holds for every failure that reaches Ares: a failure in a callback of an instructor's own JUnit extension goes to JUnit directly and keeps its text, in the console and in the reports. An aborted hidden test, such as one whose assumption fails, shows the same fixed failure, because student code could otherwise abort a failing hidden test to have it skipped. A shared `@BeforeAll`, `@AfterAll` or constructor counts as hidden when any test below it, `@Nested` classes included, is hidden. Ares sees these class-level phases only when the class itself carries `@Public` or `@Hidden`. JUnit applies an extension declared on a method to that method alone. Ares refuses to run while JUnit's parallel execution is on, because two hidden classes running at once could restore each other's console.
+
 #### 7.7.5 Precedence
 
 For the strict timeout, output mirroring, the output limit and the I/O manager, the nearer setting wins, whether it comes from an annotation or from the policy. A setting on the test method beats one on its class, and one on a class beats one on an enclosing class. The policy counts at the level of the `@Policy` that applies. A policy that does not write a field leaves that field to the annotation.
@@ -495,6 +533,8 @@ For the strict timeout, output mirroring, the output limit and the I/O manager, 
 | Output limit | The nearer of the nearest `@MirrorOutput`'s limit and the policy's. At the same level, the lower of the two. Without either, the default. A nearer `@MirrorOutput` brings its own limit, even its default of 100000000, over a lower one in the policy. |
 | I/O manager | The nearer of the nearest `@WithIOManager` and the policy. At the same level, the annotation. Without either, `IO_TESTER`. |
 | Failure feedback | The policy only. |
+| Deadline, extension, early run | The nearest `@Deadline` decides: the method's, else the class's, else the policy's own, its extension included. A method `@ExtendedDeadline` always adds to it; a class `@ExtendedDeadline` adds only when the method has no `@Deadline`. The early-run date follows the same order. |
+| Hidden or public | `@HiddenTest`, `@Hidden`, `@PublicTest` and `@Public`, then the policy's lists, then `testsNotListedHereAreHidden`. In postcompile those same annotations put a test under Ares, so the lists do not change a supervised test's type yet; they are still checked, and Ares refuses an entry contradicting an annotation. |
 | Policy deactivated, or no policy | No test behaviour from the policy; annotations still apply. |
 
 A policy read on a method-level `@Policy` gives that method its own file's settings. An active `@Policy` that names no file brings no settings. From Ares 2.3.0, Ares refuses it when it hides a farther active `@Policy` that names a file, so it never silently drops that file's timeout, output or I/O settings. A farther `@Policy` with `activated = false` causes no refusal.
@@ -525,6 +565,8 @@ regardingFileSystemInteractions:
 | `createAllFiles` | true/false | Allow creating new files |
 | `executeAllFiles` | true/false | Allow executing files |
 | `deleteAllFiles` | true/false | Allow deleting files |
+
+No entry lets student code change the policy file its test runs under, or move or delete a folder above it. Ares reads that file again before every test. The instructor reference on [file system access](/instructor/policy-reference/file-system-access#what-no-entry-permits) explains the protection.
 
 **Example: Allow reading from a data folder**
 

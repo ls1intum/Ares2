@@ -34,7 +34,14 @@
         "theFollowingTestBehaviorIsConfigured.regardingTheOutputOfTheTestCases.theCustomInputAndOutputManagerIs",
         "theFollowingTestBehaviorIsConfigured.regardingTheFailureFeedbackForTheTestCases.onlyPrivilegedExceptionsAreReported",
         "theFollowingTestBehaviorIsConfigured.regardingTheFailureFeedbackForTheTestCases.theFailureMessageForOtherExceptionsIs",
-        "theFollowingTestBehaviorIsConfigured.regardingTheFailureFeedbackForTheTestCases.theSecurityViolationFeedbackLevelIs"
+        "theFollowingTestBehaviorIsConfigured.regardingTheFailureFeedbackForTheTestCases.theSecurityViolationFeedbackLevelIs",
+        "theFollowingTestBehaviorIsConfigured.regardingTheVisibilityAndScheduleOfTheTestCases",
+        "theFollowingTestBehaviorIsConfigured.regardingTheVisibilityAndScheduleOfTheTestCases.theDeadlineIs",
+        "theFollowingTestBehaviorIsConfigured.regardingTheVisibilityAndScheduleOfTheTestCases.theDeadlineIsExtendedBy",
+        "theFollowingTestBehaviorIsConfigured.regardingTheVisibilityAndScheduleOfTheTestCases.theHiddenTestsAreRunBefore",
+        "theFollowingTestBehaviorIsConfigured.regardingTheVisibilityAndScheduleOfTheTestCases.testsNotListedHereAreHidden",
+        "theFollowingTestBehaviorIsConfigured.regardingTheVisibilityAndScheduleOfTheTestCases.theFollowingTestsAreHidden",
+        "theFollowingTestBehaviorIsConfigured.regardingTheVisibilityAndScheduleOfTheTestCases.theFollowingTestsArePublic"
       ]
     }
   ]

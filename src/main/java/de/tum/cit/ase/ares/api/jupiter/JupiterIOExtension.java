@@ -81,26 +81,35 @@ public class JupiterIOExtension
 	}
 
 	/**
-	 * Sets up the I/O manager of the test.
+	 * Sets up the I/O manager of the test; a failure in a hidden test is redacted.
 	 *
 	 * @param context the context of the test
 	 */
 	@Override
 	public void beforeEach(ExtensionContext context) {
 		lastRefusal = null;
-		ioTesterManager = new IOExtensionUtils(JupiterContext.of(context));
-		ioTesterManager.beforeTestExecution();
+		try {
+			ioTesterManager = new IOExtensionUtils(JupiterContext.of(context));
+			ioTesterManager.beforeTestExecution();
+		} catch (RuntimeException | Error failure) {
+			throw JupiterTestGuard.callbackFailure(context, failure);
+		}
 	}
 
 	/**
-	 * Tears down the I/O manager, unless setting it up already failed.
+	 * Tears down the I/O manager, unless setting it up already failed; a failure in
+	 * a hidden test is redacted.
 	 *
 	 * @param context the context of the test
 	 */
 	@Override
 	public void afterEach(ExtensionContext context) {
 		if (ioTesterManager != null) {
-			ioTesterManager.afterTestExecution();
+			try {
+				ioTesterManager.afterTestExecution();
+			} catch (RuntimeException | Error failure) {
+				throw JupiterTestGuard.callbackFailure(context, failure);
+			}
 		}
 	}
 }

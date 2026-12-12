@@ -409,6 +409,16 @@ The build descriptor and the command that invokes it are **trusted instructor co
 
 The threat this addresses is student **code** that declares a reserved package, not student control over the build. Your exercise template and its CI must own the build files and the invocation, and must fail visibly if either is altered.
 
+## Keep hidden report details out of build output
+
+A hidden test that fails after its deadline through Ares reports only the fixed text `Hidden test failed.`, so its reports need no rewriting. A failure in a callback of an instructor's own JUnit extension does not reach Ares and keeps its text in the reports, and Gradle's console log can print its details. Copy `examples/ares-exercise-gradle/gradle/AresHiddenReports.gradle` from this Ares repository into the exercise's `gradle/` folder and add this line to `build.gradle`:
+
+```groovy
+apply from: 'gradle/AresHiddenReports.gradle'
+```
+
+The script stops the `test` task from printing exceptions, their causes and their stacks in Gradle's console log. It configures the `test` task only. Another test task, such as `integrationTest`, is not covered. It does not rewrite the XML and HTML reports. They keep every test's result: a hidden test that failed through Ares shows its fixed text, a public test its own failure, and a failure that escaped Ares its own text.
+
 ## Verify your setup
 
 ### The two controls that matter

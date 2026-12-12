@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.time.Duration;
+import java.time.ZonedDateTime;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
@@ -59,6 +60,7 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.ResourceAccesses;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ThreadPermission;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.VisibilityAndScheduleConfiguration;
 
 @DisplayName("SecurityPolicyYAMLReader Tests")
 public class SecurityPolicyYAMLReaderTest {
@@ -492,6 +494,7 @@ public class SecurityPolicyYAMLReaderTest {
 			assertNull(behavior.regardingTheStrictTimeoutForTheTestCases());
 			assertNull(behavior.regardingTheOutputOfTheTestCases());
 			assertNull(behavior.regardingTheFailureFeedbackForTheTestCases());
+			assertNull(behavior.regardingTheVisibilityAndScheduleOfTheTestCases());
 		}
 
 		/**
@@ -592,14 +595,132 @@ public class SecurityPolicyYAMLReaderTest {
 				"failure feedback field explicit null | { regardingTheFailureFeedbackForTheTestCases: { onlyPrivilegedExceptionsAreReported: null } }",
 				"privileged not a boolean | { regardingTheFailureFeedbackForTheTestCases: { onlyPrivilegedExceptionsAreReported: 1 } }",
 				"message not text | { regardingTheFailureFeedbackForTheTestCases: { theFailureMessageForOtherExceptionsIs: 1 } }",
-				"unknown level | { regardingTheFailureFeedbackForTheTestCases: { theSecurityViolationFeedbackLevelIs: LOUD } }",
-				"visibility and schedule not handled here | { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: false } }" })
+				"unknown level | { regardingTheFailureFeedbackForTheTestCases: { theSecurityViolationFeedbackLevelIs: LOUD } }" })
 		void malformedSectionsAreRejected(String description, String section, @TempDir Path tempDir)
 				throws IOException {
 			Path policyFile = tempDir.resolve("malformed.yaml");
 			Files.writeString(policyFile,
 					minimalPolicy(2).stripTrailing() + "\n  theFollowingTestBehaviorIsConfigured: " + section + "\n");
 			assertThrows(SecurityException.class, () -> reader.readSecurityPolicyFrom(policyFile), description);
+		}
+
+		/**
+		 * Every field of the category is read into the record.
+		 *
+		 * @param tempDir where the policy is written.
+		 * @throws IOException if the policy cannot be written.
+		 */
+		@Test
+		@DisplayName("Should parse the visibility category with every field")
+		void theVisibilityCategoryParses(@TempDir Path tempDir) throws IOException {
+			TestBehaviorConfiguration behavior = behavior(tempDir, """
+
+					    regardingTheVisibilityAndScheduleOfTheTestCases:
+					      theDeadlineIs: "2000-01-01 00:00 UTC"
+					      theDeadlineIsExtendedBy: "36 HOURS"
+					      theHiddenTestsAreRunBefore: "1990-01-01 00:00 UTC"
+					      testsNotListedHereAreHidden: false
+					      theFollowingTestsAreHidden: ["org.example.A#m"]
+					      theFollowingTestsArePublic: ["org.example.B"]
+					""");
+			VisibilityAndScheduleConfiguration visibility = behavior.regardingTheVisibilityAndScheduleOfTheTestCases();
+			assertEquals(ZonedDateTime.parse("2000-01-02T12:00Z[UTC]"), visibility.effectiveDeadline());
+			assertEquals(Optional.of(Duration.ofHours(36)), visibility.extension());
+			assertEquals(Optional.of(ZonedDateTime.parse("1990-01-01T00:00Z[UTC]")), visibility.alwaysRunBefore());
+			assertEquals(Boolean.FALSE, visibility.testsNotListedHereAreHidden());
+			assertEquals(List.of("org.example.A#m"), visibility.theFollowingTestsAreHidden());
+			assertEquals(List.of("org.example.B"), visibility.theFollowingTestsArePublic());
+		}
+
+		/**
+		 * Every malformed section is refused when the policy is read, naming the
+		 * offending field or key.
+		 *
+		 * @param description the case.
+		 * @param section     the section text.
+		 * @param named       the field or key the refusal names.
+		 * @param tempDir     where the policy is written.
+		 * @throws IOException if the policy cannot be written.
+		 */
+		@ParameterizedTest(name = "[{index}] {0}")
+		@DisplayName("Should reject every malformed visibility section, naming the offender")
+		@CsvSource(delimiter = '|', value = { "wrapper not an object | [] | theFollowingTestBehaviorIsConfigured",
+				"wrapper explicit null | null | theFollowingTestBehaviorIsConfigured",
+				"unknown category | { regardingSomethingElse: {} } | regardingSomethingElse",
+				"category explicit null | { regardingTheVisibilityAndScheduleOfTheTestCases: null } | regardingTheVisibilityAndScheduleOfTheTestCases",
+				"field explicit null | { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: null } } | testsNotListedHereAreHidden",
+				"visibility without deadline | { regardingTheVisibilityAndScheduleOfTheTestCases: { testsNotListedHereAreHidden: false } } | theDeadlineIs",
+				"visibility without switch | { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC' } } | testsNotListedHereAreHidden",
+				"extension not a duration | { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: false, theDeadlineIsExtendedBy: 'later' } } | theDeadlineIsExtendedBy",
+				"hidden list not a list | { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: false, theFollowingTestsAreHidden: 'org.example.A' } } | theFollowingTestsAreHidden" })
+		void malformedVisibilitySectionsAreRejected(String description, String section, String named,
+				@TempDir Path tempDir) throws IOException {
+			Path policyFile = tempDir.resolve("malformed.yaml");
+			Files.writeString(policyFile,
+					minimalPolicy(2).stripTrailing() + "\n  theFollowingTestBehaviorIsConfigured: " + section + "\n");
+			assertRefusalNames(policyFile, named);
+		}
+
+		/**
+		 * A quoted visibility switch is refused as a required true or false, without
+		 * suggesting to leave out a field the category requires.
+		 *
+		 * @param tempDir where the policy is written.
+		 * @throws IOException if the policy cannot be written.
+		 */
+		@Test
+		@DisplayName("Should refuse a quoted visibility switch as required")
+		void aQuotedVisibilitySwitchIsRefusedAsRequired(@TempDir Path tempDir) throws IOException {
+			Path policyFile = tempDir.resolve("switch.yaml");
+			Files.writeString(policyFile, minimalPolicy(2).stripTrailing()
+					+ "\n  theFollowingTestBehaviorIsConfigured: { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: 'true' } }\n");
+			Locale displayLocale = Locale.getDefault(Locale.Category.DISPLAY);
+			try {
+				Locale.setDefault(Locale.Category.DISPLAY, Locale.ENGLISH);
+				String refusal = assertThrows(SecurityException.class, () -> reader.readSecurityPolicyFrom(policyFile))
+						.getMessage();
+				assertTrue(refusal.contains("testsNotListedHereAreHidden")
+						&& refusal.contains("written without quotes.") && !refusal.contains("left out"), refusal);
+			} finally {
+				Locale.setDefault(Locale.Category.DISPLAY, displayLocale);
+			}
+		}
+
+		/**
+		 * A date the policy cannot use is refused with a first line naming its field,
+		 * not only the inner parser's text: one that is not a date, and one the clocks
+		 * skip or repeat in its time zone.
+		 *
+		 * @param field   the date's field.
+		 * @param value   the date.
+		 * @param tempDir where the policy is written.
+		 * @throws IOException if the policy cannot be written.
+		 */
+		@ParameterizedTest(name = "[{index}] {0} = {1}")
+		@DisplayName("Should name the field of a date it cannot use")
+		@CsvSource(delimiter = '|', value = { "theDeadlineIs | 2000-13-01 00:00 UTC",
+				"theHiddenTestsAreRunBefore | 2000-13-01 00:00 UTC", "theDeadlineIs | 2026-03-29 02:30 Europe/Berlin",
+				"theHiddenTestsAreRunBefore | 2026-10-25 02:30 Europe/Berlin" })
+		void anUnusableDateNamesItsField(String field, String value, @TempDir Path tempDir) throws IOException {
+			String deadline = "theDeadlineIs".equals(field) ? value : "2000-01-01 00:00 UTC";
+			String before = "theHiddenTestsAreRunBefore".equals(field) ? ", theHiddenTestsAreRunBefore: '" + value + "'"
+					: "";
+			Path policyFile = tempDir.resolve("date.yaml");
+			Files.writeString(policyFile, minimalPolicy(2).stripTrailing()
+					+ "\n  theFollowingTestBehaviorIsConfigured: { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '"
+					+ deadline + "', testsNotListedHereAreHidden: false" + before + " } }\n");
+			Locale displayLocale = Locale.getDefault(Locale.Category.DISPLAY);
+			try {
+				Locale.setDefault(Locale.Category.DISPLAY, Locale.ENGLISH);
+				SecurityException refused = assertThrows(SecurityException.class,
+						() -> reader.readSecurityPolicyFrom(policyFile));
+				assertTrue(
+						refused.getMessage().lines().findFirst().orElseThrow()
+								.contains("regardingTheVisibilityAndScheduleOfTheTestCases." + field + " is"),
+						refused::getMessage);
+			} finally {
+				Locale.setDefault(Locale.Category.DISPLAY, displayLocale);
+			}
 		}
 
 		/**
@@ -614,21 +735,22 @@ public class SecurityPolicyYAMLReaderTest {
 		@DisplayName("Should reject the unreleased keys the separate pull requests used")
 		@CsvSource(delimiter = '|', value = { "regardingStrictTimeouts | { theStrictTimeoutIs: '1 SECONDS' }",
 				"regardingOutputMirroring | { theOutputIsMirrored: true }",
-				"regardingPrivilegedExceptions | { onlyPrivilegedExceptionsAreReported: true }" })
+				"regardingPrivilegedExceptions | { onlyPrivilegedExceptionsAreReported: true }",
+				"regardingHiddenTests | { theDeadlineIs: '2000-01-01 00:00 UTC', unlistedTestsAreHidden: false }" })
 		void oldCategoryKeysAreRejected(String category, String body, @TempDir Path tempDir) throws IOException {
 			Path policyFile = tempDir.resolve("old.yaml");
 			Files.writeString(policyFile, minimalPolicy(2).stripTrailing()
 					+ "\n  theFollowingTestBehaviorIsConfigured: { " + category + ": " + body + " }\n");
-			assertThrows(SecurityException.class, () -> reader.readSecurityPolicyFrom(policyFile), category);
+			assertRefusalNames(policyFile, category);
 		}
 
 		/**
-		 * Field names that were never released are refused inside the new categories.
+		 * A field name from an earlier draft of the format is refused, naming it.
 		 *
 		 * @param field   the old field name.
-		 * @param section the section's YAML.
-		 * @param tempDir the folder for the policy file.
-		 * @throws IOException if the policy file cannot be written
+		 * @param section the section using it.
+		 * @param tempDir where the policy is written.
+		 * @throws IOException if the policy cannot be written.
 		 */
 		@ParameterizedTest(name = "[{index}] {0}")
 		@DisplayName("Should reject the unreleased field names inside the new categories")
@@ -636,12 +758,30 @@ public class SecurityPolicyYAMLReaderTest {
 				"theTimeUnitIs | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1 SECONDS', theTimeUnitIs: SECONDS } }",
 				"theTerminationGraceUnitIs | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1 SECONDS', theTerminationGraceUnitIs: SECONDS } }",
 				"theMaximumCharacterCountIs | { regardingTheOutputOfTheTestCases: { theMaximumCharacterCountIs: 5 } }",
-				"theFailureMessageIs | { regardingTheFailureFeedbackForTheTestCases: { theFailureMessageIs: 'x' } }" })
+				"theFailureMessageIs | { regardingTheFailureFeedbackForTheTestCases: { theFailureMessageIs: 'x' } }",
+				"unlistedTestsAreHidden | { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: false, unlistedTestsAreHidden: false } }",
+				"hiddenTestsAlwaysRunBefore | { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: false, hiddenTestsAlwaysRunBefore: '1990-01-01 00:00 UTC' } }" })
 		void oldFieldNamesAreRejected(String field, String section, @TempDir Path tempDir) throws IOException {
 			Path policyFile = tempDir.resolve("old-field.yaml");
 			Files.writeString(policyFile,
 					minimalPolicy(2).stripTrailing() + "\n  theFollowingTestBehaviorIsConfigured: " + section + "\n");
-			assertThrows(SecurityException.class, () -> reader.readSecurityPolicyFrom(policyFile), field);
+			assertRefusalNames(policyFile, field);
+		}
+
+		/**
+		 * Asserts that reading a policy is refused as a policy error and that the
+		 * refusal, or one of its causes, names the field or key.
+		 *
+		 * @param policyFile the policy.
+		 * @param named      the field or key.
+		 */
+		private void assertRefusalNames(Path policyFile, String named) {
+			SecurityException refused = assertThrows(SecurityException.class,
+					() -> reader.readSecurityPolicyFrom(policyFile));
+			assertTrue(
+					Stream.iterate((Throwable) refused, java.util.Objects::nonNull, Throwable::getCause)
+							.map(Throwable::getMessage).anyMatch(text -> text != null && text.contains(named)),
+					() -> "no cause names " + named + ": " + refused);
 		}
 
 		/**
@@ -657,7 +797,8 @@ public class SecurityPolicyYAMLReaderTest {
 		@DisplayName("Should refuse a test-behaviour category in a version 1 policy")
 		@CsvSource(delimiter = '|', value = {
 				"regardingTheStrictTimeoutForTheTestCases | { theStrictTimeoutIs: '2 SECONDS' }",
-				"regardingTheOutputOfTheTestCases | {}", "regardingTheFailureFeedbackForTheTestCases | {}" })
+				"regardingTheOutputOfTheTestCases | {}", "regardingTheFailureFeedbackForTheTestCases | {}",
+				"regardingTheVisibilityAndScheduleOfTheTestCases | { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: false }" })
 		void aVersionOneFileRefusesTheCategory(String category, String body, @TempDir Path tempDir) throws IOException {
 			Path policyFile = tempDir.resolve("version-one.yaml");
 			Files.writeString(policyFile, minimalPolicy().stripTrailing()

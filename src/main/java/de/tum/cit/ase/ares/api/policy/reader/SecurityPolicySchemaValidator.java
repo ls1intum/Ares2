@@ -167,6 +167,7 @@ public final class SecurityPolicySchemaValidator {
 		validateStrictTimeout(testBehavior.get(TestBehaviorFieldNames.STRICT_TIMEOUT));
 		validateOutput(testBehavior.get(TestBehaviorFieldNames.OUTPUT));
 		validateFailureFeedback(testBehavior.get(TestBehaviorFieldNames.FAILURE_FEEDBACK));
+		validateVisibilityAndSchedule(testBehavior.get(TestBehaviorFieldNames.VISIBILITY_AND_SCHEDULE));
 	}
 
 	/**
@@ -233,6 +234,34 @@ public final class SecurityPolicySchemaValidator {
 	}
 
 	/**
+	 * Checks the visibility-and-schedule category's values: texts for the dates, a
+	 * duration for the extension, a boolean and two lists of test names.
+	 *
+	 * @param node the category's node, or null when absent.
+	 * @throws MismatchedInputException naming the offending field.
+	 */
+	private static void validateVisibilityAndSchedule(JsonNode node) throws MismatchedInputException {
+		if (node == null) {
+			return;
+		}
+		String path = TestBehaviorFieldNames.VISIBILITY_AND_SCHEDULE;
+		requireText(node, TestBehaviorFieldNames.THE_DEADLINE_IS, path);
+		if (node.has(TestBehaviorFieldNames.THE_DEADLINE_IS_EXTENDED_BY)) {
+			requireDuration(node, TestBehaviorFieldNames.THE_DEADLINE_IS_EXTENDED_BY, path);
+		}
+		if (node.has(TestBehaviorFieldNames.THE_HIDDEN_TESTS_ARE_RUN_BEFORE)) {
+			requireText(node, TestBehaviorFieldNames.THE_HIDDEN_TESTS_ARE_RUN_BEFORE, path);
+		}
+		requireBooleanWhenPresent(node, TestBehaviorFieldNames.TESTS_NOT_LISTED_HERE_ARE_HIDDEN, path);
+		for (String list : List.of(TestBehaviorFieldNames.THE_FOLLOWING_TESTS_ARE_HIDDEN,
+				TestBehaviorFieldNames.THE_FOLLOWING_TESTS_ARE_PUBLIC)) {
+			if (node.has(list)) {
+				requireTextList(node, list, path);
+			}
+		}
+	}
+
+	/**
 	 * Requires a field to be a duration such as {@code "2 SECONDS"}.
 	 *
 	 * @param parent the object holding the field.
@@ -278,6 +307,46 @@ public final class SecurityPolicySchemaValidator {
 		JsonNode node = parent.get(field);
 		if (node != null && !node.isBoolean()) {
 			fail("policy.schema.boolean.optional", child(path, field), quote(node));
+		}
+	}
+
+	/**
+	 * Requires a field to be true or false when it is there. Its absence is left to
+	 * the category, which names the field as required.
+	 *
+	 * @param parent the object holding the field.
+	 * @param field  the field name.
+	 * @param path   the short path of the object.
+	 * @throws MismatchedInputException if the field holds anything else.
+	 */
+	private static void requireBooleanWhenPresent(JsonNode parent, String field, String path)
+			throws MismatchedInputException {
+		JsonNode node = parent.get(field);
+		if (node != null && !node.isBoolean()) {
+			fail("policy.schema.boolean", child(path, field), quote(node));
+		}
+	}
+
+	/**
+	 * Requires a field to be a list of non-blank texts.
+	 *
+	 * @param parent the object holding the field.
+	 * @param field  the field name.
+	 * @param path   the short path of the object.
+	 * @throws MismatchedInputException if it is not such a list.
+	 */
+	private static void requireTextList(JsonNode parent, String field, String path) throws MismatchedInputException {
+		String listPath = child(path, field);
+		JsonNode list = parent.get(field);
+		if (!list.isArray()) {
+			fail("policy.schema.text.list", listPath, quote(list), "com.example.MainTest#testSum");
+		}
+		int index = 0;
+		for (JsonNode item : list) {
+			if (!item.isTextual() || item.textValue().isBlank()) {
+				fail("policy.schema.text", entry(listPath, index), quote(item));
+			}
+			index++;
 		}
 	}
 

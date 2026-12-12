@@ -391,6 +391,9 @@ public class JavaWriter implements Writer {
 			@Nonnull List<JavaArchitectureTestCase> javaArchitectureTestCases,
 			@Nonnull List<JavaAOPTestCase> javaAOPTestCases, @Nonnull List<JavaPhobosTestCase> javaPhobosTestCases,
 			@Nonnull TestBehaviorConfiguration testBehaviorConfiguration, @Nonnull Path testFolderPath) {
+		if (testBehaviorConfiguration.regardingTheVisibilityAndScheduleOfTheTestCases() != null) {
+			throw new SecurityException(Messages.localized("security.writer.hidden.tests.precompile.unsupported"));
+		}
 		refuseUnappliedCategories(testBehaviorConfiguration);
 		List<String> fieldAssignments = testBehaviorConfiguration.literalFieldAssignments();
 		List<Path> written = new ArrayList<>(writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,

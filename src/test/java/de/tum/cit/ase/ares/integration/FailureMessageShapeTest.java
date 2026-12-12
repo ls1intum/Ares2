@@ -15,6 +15,7 @@ import org.assertj.core.api.Condition;
 import org.junit.platform.testkit.engine.Events;
 
 import de.tum.cit.ase.ares.api.WithIOManager;
+import de.tum.cit.ase.ares.api.internal.TestGuardUtils;
 import de.tum.cit.ase.ares.api.io.IOTester;
 import de.tum.cit.ase.ares.api.io.IOTesterManager;
 import de.tum.cit.ase.ares.api.localization.AdviceActionWording;
@@ -75,7 +76,8 @@ class FailureMessageShapeTest {
 	/** A hidden test before its deadline is refused by Ares while it runs. */
 	@TestTest
 	void hiddenTestBeforeDeadline() {
-		String expected = english(() -> Messages.localized("test_guard.hidden_test_before_deadline_message"));
+		String deadline = TestGuardUtils.deadlineInMessages(TestGuardUtils.parseDeadline("2200-01-01 16:00"));
+		String expected = english(() -> Messages.localized("test_guard.hidden_test_before_deadline_message", deadline));
 		tests.assertThatEvents().haveExactly(1, testFailedWith("hiddenTestBeforeDeadline", SecurityException.class,
 				expected, shape(ARES_EXECUTION, message -> {
 				})));

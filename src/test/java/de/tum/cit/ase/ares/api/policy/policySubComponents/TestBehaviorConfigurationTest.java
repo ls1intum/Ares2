@@ -107,8 +107,14 @@ class TestBehaviorConfigurationTest {
 				Arguments.of(TestBehaviorFieldNames.OUTPUT,
 						TestBehaviorConfiguration.builder()
 								.regardingTheOutputOfTheTestCases(OutputConfiguration.builder().build()).build()),
-				Arguments.of(TestBehaviorFieldNames.FAILURE_FEEDBACK, TestBehaviorConfiguration.builder()
-						.regardingTheFailureFeedbackForTheTestCases(FailureFeedbackConfiguration.builder().build())
+				Arguments.of(TestBehaviorFieldNames.FAILURE_FEEDBACK,
+						TestBehaviorConfiguration.builder()
+								.regardingTheFailureFeedbackForTheTestCases(
+										FailureFeedbackConfiguration.builder().build())
+								.build()),
+				Arguments.of(TestBehaviorFieldNames.VISIBILITY_AND_SCHEDULE, TestBehaviorConfiguration.builder()
+						.regardingTheVisibilityAndScheduleOfTheTestCases(VisibilityAndScheduleConfiguration.builder()
+								.theDeadlineIs("2000-01-01 00:00 UTC").testsNotListedHereAreHidden(false).build())
 						.build()));
 	}
 

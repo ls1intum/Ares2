@@ -1,0 +1,12 @@
+import org.gradle.api.tasks.testing.Test
+
+// A hidden test reports only a fixed failure text, so its report needs no
+// rewriting. This keeps the console log from printing exception details and
+// stacks of the test task, where a failure that escaped Ares could show them.
+tasks.named('test', Test).configure {
+    testLogging {
+        showExceptions = false
+        showCauses = false
+        showStackTraces = false
+    }
+}

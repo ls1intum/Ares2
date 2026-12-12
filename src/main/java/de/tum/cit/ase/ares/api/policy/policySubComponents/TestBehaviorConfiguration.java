@@ -15,23 +15,29 @@ import de.tum.cit.ase.ares.api.localization.Messages;
  *
  * @since 2.2.0
  * @author Luka Petrovic
- * @param regardingTheStrictTimeoutForTheTestCases   the strict timeout; null
- *                                                   when not configured.
- * @param regardingTheOutputOfTheTestCases           the I/O manager and output
- *                                                   settings; null when not
- *                                                   configured.
- * @param regardingTheFailureFeedbackForTheTestCases what a failure shows; null
- *                                                   when not configured.
+ * @param regardingTheStrictTimeoutForTheTestCases        the strict timeout;
+ *                                                        null when not
+ *                                                        configured.
+ * @param regardingTheOutputOfTheTestCases                the I/O manager and
+ *                                                        output settings; null
+ *                                                        when not configured.
+ * @param regardingTheFailureFeedbackForTheTestCases      what a failure shows;
+ *                                                        null when not
+ *                                                        configured.
+ * @param regardingTheVisibilityAndScheduleOfTheTestCases hidden tests and their
+ *                                                        deadline; null when
+ *                                                        not configured.
  */
 public record TestBehaviorConfiguration(@Nullable StrictTimeoutConfiguration regardingTheStrictTimeoutForTheTestCases,
 		@Nullable OutputConfiguration regardingTheOutputOfTheTestCases,
-		@Nullable FailureFeedbackConfiguration regardingTheFailureFeedbackForTheTestCases) {
+		@Nullable FailureFeedbackConfiguration regardingTheFailureFeedbackForTheTestCases,
+		@Nullable VisibilityAndScheduleConfiguration regardingTheVisibilityAndScheduleOfTheTestCases) {
 
 	/**
 	 * Preserves the public empty configuration constructor for existing callers.
 	 */
 	public TestBehaviorConfiguration() {
-		this(null, null, null);
+		this(null, null, null, null);
 	}
 
 	/**
@@ -85,6 +91,9 @@ public record TestBehaviorConfiguration(@Nullable StrictTimeoutConfiguration reg
 		if (regardingTheFailureFeedbackForTheTestCases != null) {
 			return Optional.of(TestBehaviorFieldNames.FAILURE_FEEDBACK);
 		}
+		if (regardingTheVisibilityAndScheduleOfTheTestCases != null) {
+			return Optional.of(TestBehaviorFieldNames.VISIBILITY_AND_SCHEDULE);
+		}
 		return Optional.empty();
 	}
 
@@ -119,6 +128,10 @@ public record TestBehaviorConfiguration(@Nullable StrictTimeoutConfiguration reg
 		/** The failure-feedback category, or null for none. */
 		@Nullable
 		private FailureFeedbackConfiguration regardingTheFailureFeedbackForTheTestCases;
+
+		/** The visibility-and-schedule category, or null for none. */
+		@Nullable
+		private VisibilityAndScheduleConfiguration regardingTheVisibilityAndScheduleOfTheTestCases;
 
 		/**
 		 * Sets the strict-timeout category.
@@ -163,6 +176,21 @@ public record TestBehaviorConfiguration(@Nullable StrictTimeoutConfiguration reg
 		}
 
 		/**
+		 * Sets the visibility-and-schedule category.
+		 *
+		 * @since 2.3.0
+		 * @author Luka Petrovic
+		 * @param category the category; may be null.
+		 * @return the updated Builder.
+		 */
+		@Nonnull
+		public Builder regardingTheVisibilityAndScheduleOfTheTestCases(
+				@Nullable VisibilityAndScheduleConfiguration category) {
+			this.regardingTheVisibilityAndScheduleOfTheTestCases = category;
+			return this;
+		}
+
+		/**
 		 * Builds a new TestBehaviorConfiguration instance.
 		 *
 		 * @since 2.2.0
@@ -172,7 +200,8 @@ public record TestBehaviorConfiguration(@Nullable StrictTimeoutConfiguration reg
 		@Nonnull
 		public TestBehaviorConfiguration build() {
 			return new TestBehaviorConfiguration(regardingTheStrictTimeoutForTheTestCases,
-					regardingTheOutputOfTheTestCases, regardingTheFailureFeedbackForTheTestCases);
+					regardingTheOutputOfTheTestCases, regardingTheFailureFeedbackForTheTestCases,
+					regardingTheVisibilityAndScheduleOfTheTestCases);
 		}
 	}
 }

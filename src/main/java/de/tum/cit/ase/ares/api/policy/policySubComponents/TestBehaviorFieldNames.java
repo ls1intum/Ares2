@@ -53,17 +53,43 @@ public final class TestBehaviorFieldNames {
 	/** How much a blocked action reveals. */
 	public static final String THE_SECURITY_VIOLATION_FEEDBACK_LEVEL_IS = "theSecurityViolationFeedbackLevelIs";
 
+	/** The visibility-and-schedule category. */
+	public static final String VISIBILITY_AND_SCHEDULE = "regardingTheVisibilityAndScheduleOfTheTestCases";
+
+	/** The deadline of hidden tests. */
+	public static final String THE_DEADLINE_IS = "theDeadlineIs";
+
+	/** The deadline's extension, a duration. */
+	public static final String THE_DEADLINE_IS_EXTENDED_BY = "theDeadlineIsExtendedBy";
+
+	/** The date before which hidden tests run early. */
+	public static final String THE_HIDDEN_TESTS_ARE_RUN_BEFORE = "theHiddenTestsAreRunBefore";
+
+	/** Whether a test no entry names is hidden. */
+	public static final String TESTS_NOT_LISTED_HERE_ARE_HIDDEN = "testsNotListedHereAreHidden";
+
+	/** The hidden tests. */
+	public static final String THE_FOLLOWING_TESTS_ARE_HIDDEN = "theFollowingTestsAreHidden";
+
+	/** The public tests. */
+	public static final String THE_FOLLOWING_TESTS_ARE_PUBLIC = "theFollowingTestsArePublic";
+
 	/** The fields of each category, in the order the policy lists them. */
 	public static final Map<String, List<String>> FIELDS_BY_CATEGORY = Map.of(STRICT_TIMEOUT,
 			List.of(THE_STRICT_TIMEOUT_IS, THE_GRACE_PERIOD_IS), OUTPUT,
 			List.of(THE_OUTPUT_IS_MIRRORED, THE_MAXIMUM_NUMBER_OF_OUTPUT_CHARACTERS_IS,
 					THE_INPUT_AND_OUTPUT_ARE_MANAGED_BY, THE_CUSTOM_INPUT_AND_OUTPUT_MANAGER_IS),
-			FAILURE_FEEDBACK, List.of(ONLY_PRIVILEGED_EXCEPTIONS_ARE_REPORTED,
-					THE_FAILURE_MESSAGE_FOR_OTHER_EXCEPTIONS_IS, THE_SECURITY_VIOLATION_FEEDBACK_LEVEL_IS));
+			FAILURE_FEEDBACK,
+			List.of(ONLY_PRIVILEGED_EXCEPTIONS_ARE_REPORTED, THE_FAILURE_MESSAGE_FOR_OTHER_EXCEPTIONS_IS,
+					THE_SECURITY_VIOLATION_FEEDBACK_LEVEL_IS),
+			VISIBILITY_AND_SCHEDULE,
+			List.of(THE_DEADLINE_IS, THE_DEADLINE_IS_EXTENDED_BY, THE_HIDDEN_TESTS_ARE_RUN_BEFORE,
+					TESTS_NOT_LISTED_HERE_ARE_HIDDEN, THE_FOLLOWING_TESTS_ARE_HIDDEN, THE_FOLLOWING_TESTS_ARE_PUBLIC));
 
 	/** The fields each category requires whenever it is present. */
 	public static final Map<String, Set<String>> REQUIRED_BY_CATEGORY = Map.of(STRICT_TIMEOUT,
-			Set.of(THE_STRICT_TIMEOUT_IS), OUTPUT, Set.of(), FAILURE_FEEDBACK, Set.of());
+			Set.of(THE_STRICT_TIMEOUT_IS), OUTPUT, Set.of(), FAILURE_FEEDBACK, Set.of(), VISIBILITY_AND_SCHEDULE,
+			Set.of(THE_DEADLINE_IS, TESTS_NOT_LISTED_HERE_ARE_HIDDEN));
 
 	/** Not instantiable. */
 	private TestBehaviorFieldNames() {
