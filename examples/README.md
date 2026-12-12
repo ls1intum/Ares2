@@ -39,7 +39,7 @@ For Gradle, the task list must also show `verifyAresReservedPackagesV3` running 
 > Task :test
 ```
 
-If that task is missing from a `gradlew test` run, the reserved-package boundary is not active and the exercise is carrying a superseded boundary version 1 snippet.
+If that task is missing from a `gradlew test` run, the reserved-package boundary is not active and the exercise is carrying a superseded snippet of an older boundary version.
 
 ## Prerequisites
 

@@ -1304,6 +1304,93 @@ public class CustomCallgraphBuilderTest {
 	}
 
 	/**
+	 * Compiles a plain class in package {@code p} and, beside it in the same class
+	 * folder, a library class in package {@code lib} that loads a class by name, as
+	 * a whole class path holds a student class beside its libraries.
+	 *
+	 * @param name the name of the class folder
+	 * @return the class folder
+	 * @throws IOException if the classes cannot be compiled
+	 */
+	private Path compilePlainClassBesideALibraryLoader(String name) throws IOException {
+		return compileInto(temporaryDirectory.resolve(name), testClassesPath(), java.util.Map.of("Plain.java",
+				"package p; public class Plain { public static int twice(int value) { return 2 * value; } }",
+				"Loader.java",
+				"package lib; public class Loader { public static Class<?> load(String name) throws Exception { return Class.forName(name); } }"));
+	}
+
+	/**
+	 * The class-loading rule this test class checks the narrowed entry points with.
+	 *
+	 * @return the rule
+	 */
+	private static WalaRule classLoadingRule() {
+		return new WalaRule("Manipulates the loading of classes",
+				Set.of("java.lang.Class.forName(Ljava/lang/String;)"));
+	}
+
+	/**
+	 * With the supervised package named, a library's own class loading on the same
+	 * class path is not blamed on the plain student class, while the same call is
+	 * refused when its class lies inside the named package. Without a package the
+	 * folder names none, so every class is an entry point and the call is refused.
+	 *
+	 * @throws IOException if the classes cannot be compiled
+	 */
+	@Test
+	void narrowsEntryPointsToTheNamedPackage() throws IOException {
+		Path classes = compilePlainClassBesideALibraryLoader("narrowed");
+		String classPath = classes.toString();
+
+		Assertions.assertDoesNotThrow(
+				() -> classLoadingRule().check(new CustomCallgraphBuilder(classPath).buildCallGraph(classPath, "p")));
+		Assertions.assertThrows(AssertionError.class,
+				() -> classLoadingRule().check(new CustomCallgraphBuilder(classPath).buildCallGraph(classPath, "lib")));
+		Assertions.assertThrows(AssertionError.class,
+				() -> classLoadingRule().check(new CustomCallgraphBuilder(classPath).buildCallGraph(classPath)));
+	}
+
+	/**
+	 * A missing or blank supervised package is refused rather than read as no
+	 * narrowing at all.
+	 *
+	 * @throws IOException if the classes cannot be compiled
+	 */
+	@Test
+	void refusesAMissingOrBlankPackage() throws IOException {
+		String classPath = compilePlainClassBesideALibraryLoader("blank").toString();
+		CustomCallgraphBuilder builder = new CustomCallgraphBuilder(classPath);
+
+		SecurityException missing = Assertions.assertThrows(SecurityException.class,
+				() -> builder.buildCallGraph(classPath, null));
+		SecurityException blank = Assertions.assertThrows(SecurityException.class,
+				() -> builder.buildCallGraph(classPath, " "));
+
+		Assertions.assertEquals(Messages.localized("security.architecture.scope.missing"), missing.getMessage());
+		Assertions.assertEquals(Messages.localized("security.architecture.scope.missing"), blank.getMessage());
+	}
+
+	/**
+	 * A graph built for one package is handed out again for that package, and
+	 * refused for another, whose entry points it does not have.
+	 *
+	 * @throws IOException if the classes cannot be compiled
+	 */
+	@Test
+	void refusesTheCachedGraphForOtherEntryPoints() throws IOException {
+		String classPath = compilePlainClassBesideALibraryLoader("cached").toString();
+		CustomCallgraphBuilder builder = new CustomCallgraphBuilder(classPath);
+		com.ibm.wala.ipa.callgraph.CallGraph graph = builder.buildCallGraph(classPath, "p");
+
+		SecurityException refused = Assertions.assertThrows(SecurityException.class,
+				() -> builder.buildCallGraph(classPath, "lib"));
+
+		Assertions.assertSame(graph, builder.buildCallGraph(classPath, "p"));
+		Assertions.assertEquals(Messages.localized("security.architecture.build.call.graph.error"),
+				refused.getMessage());
+	}
+
+	/**
 	 * A class path that disappeared after the builder was made is refused before
 	 * any analysis starts.
 	 *

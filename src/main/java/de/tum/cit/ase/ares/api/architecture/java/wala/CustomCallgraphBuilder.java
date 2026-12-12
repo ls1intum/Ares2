@@ -19,6 +19,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -128,6 +129,13 @@ public class CustomCallgraphBuilder {
 	private final AnalysisScope scope;
 	private final ClassHierarchy classHierarchy;
 	private CallGraph callGraph;
+
+	/**
+	 * The start of the WALA class name every entry point of {@link #callGraph} has,
+	 * such as {@code Lde/tum/exercise/}, or {@code null} when the entry points were
+	 * not narrowed. The cached graph is handed out again only for the same start.
+	 */
+	private String callGraphEntryPrefix;
 
 	/**
 	 * Creates a call-graph builder for an application classpath.
@@ -732,26 +740,63 @@ public class CustomCallgraphBuilder {
 	 * for a different analysis target. Entry points are the methods of the
 	 * application classes in the widened hierarchy that lie inside the package
 	 * being analysed. The widening is what lets a class whose supertype sits
-	 * elsewhere into the hierarchy at all.
+	 * elsewhere into the hierarchy at all. The package is read from the first
+	 * classpath entry; when it names none, every application class is an entry
+	 * point.
 	 *
 	 * @param classPathToAnalyze the classpath to analyse
 	 * @return the constructed or cached call graph
 	 */
 	public synchronized CallGraph buildCallGraph(String classPathToAnalyze) {
+		return buildNarrowedCallGraph(classPathToAnalyze, derivePackagePrefix(classPathToAnalyze));
+	}
+
+	/**
+	 * Builds the call graph for the given classpath with entry points only in the
+	 * named package and its subpackages. A generated test needs this: it analyses
+	 * its whole class path, where every library class would otherwise be an entry
+	 * point and a library's own call would be blamed on the student.
+	 *
+	 * @param classPathToAnalyze the classpath to analyse
+	 * @param supervisedPackage  the package of the student code, such as
+	 *                           {@code de.tum.exercise}
+	 * @return the constructed or cached call graph
+	 * @throws SecurityException if the package is missing or blank
+	 */
+	public synchronized CallGraph buildCallGraph(String classPathToAnalyze, String supervisedPackage) {
+		if (supervisedPackage == null || supervisedPackage.isBlank()) {
+			throw new SecurityException(Messages.localized("security.architecture.scope.missing"));
+		}
+		return buildNarrowedCallGraph(classPathToAnalyze, "L" + supervisedPackage.replace('.', '/') + "/");
+	}
+
+	/**
+	 * Builds the call graph, or hands out the cached one if it was built for the
+	 * same entry points, which are the application methods whose class's WALA name
+	 * starts with the given prefix, or all of them for {@code null}. Another
+	 * classpath than the constructor's is refused even on the first call, since the
+	 * hierarchy and trust boundary are fixed then. JDK methods stay opaque: the
+	 * call into them is recorded, their bodies are not analysed.
+	 *
+	 * @param classPathToAnalyze  the classpath to analyse
+	 * @param narrowPackagePrefix the start of the WALA class name, or {@code null}
+	 * @return the constructed or cached call graph
+	 * @throws SecurityException if the classpath or the prefix differs from what
+	 *                           this builder was made or used for
+	 */
+	private CallGraph buildNarrowedCallGraph(String classPathToAnalyze, String narrowPackagePrefix) {
 		String filteredClassPathToAnalyse = filterClassPath(classPathToAnalyze, trustedFrameworkCodeSources);
 		validateClassPath(filteredClassPathToAnalyse);
-		// The class hierarchy and the effective trust boundary are both fixed at
-		// construction time from the constructor's classpath. Analysing a different
-		// target would silently reuse them, so reject it on the first call too and
-		// not only once a graph has been cached.
 		if (!constructionClassPath.equals(filteredClassPathToAnalyse)) {
 			throw new SecurityException(Messages.localized("security.architecture.build.call.graph.error"));
 		}
 		if (callGraph != null) {
+			if (!Objects.equals(narrowPackagePrefix, callGraphEntryPrefix)) {
+				throw new SecurityException(Messages.localized("security.architecture.build.call.graph.error"));
+			}
 			return callGraph;
 		}
 		try {
-			String narrowPackagePrefix = derivePackagePrefix(classPathToAnalyze);
 			List<DefaultEntrypoint> customEntryPoints = ReachabilityChecker
 					.getEntryPointsFromStudentSubmission(filteredClassPathToAnalyse, classHierarchy).stream()
 					.filter(ep -> narrowPackagePrefix == null
@@ -760,28 +805,11 @@ public class CustomCallgraphBuilder {
 			AnalysisOptions options = new AnalysisOptions(scope, customEntryPoints);
 			CallGraphBuilder<?> builder = Util.makeZeroOneCFABuilder(Language.JAVA, options, new AnalysisCacheImpl(),
 					classHierarchy);
-			// Util.makeZeroOneCFABuilder installs the default + bypass selectors on
-			// options. Wrap
-			// them with a primordial-blackbox selector so WALA stops descending into JDK
-			// methods:
-			// the call edge from student code to a JDK method is still recorded (so policy
-			// checks
-			// for "calls java.io.FileInputStream.<init>" continue to work), but WALA does
-			// not load
-			// or analyse the JDK method's bytecode. The class hierarchy still contains all
-			// JDK
-			// types, so Ares' lookup-based policy decisions are unaffected.
-			// SSAPropagationCallGraphBuilder
-			// reads options.getMethodTargetSelector() dynamically (see
-			// SSAPropagationCallGraphBuilder.java
-			// around line 1577 in WALA 1.6.12), so wrapping after makeZeroOneCFABuilder
-			// takes effect.
 			options.setSelector(new JdkOpaqueMethodTargetSelector(options.getMethodTargetSelector(), classHierarchy));
 			callGraph = builder.makeCallGraph(options, null);
+			callGraphEntryPrefix = narrowPackagePrefix;
 			return callGraph;
 		} catch (Exception e) {
-			// Chain the cause so a genuine analysis failure is diagnosable and never
-			// silently mistaken for a clean result.
 			throw new SecurityException(Messages.localized("security.architecture.build.call.graph.error"), e);
 		}
 	}

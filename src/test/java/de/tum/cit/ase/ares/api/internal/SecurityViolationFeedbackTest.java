@@ -45,7 +45,6 @@ import de.tum.cit.ase.ares.api.TestUtils;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.AresSecurityViolation;
 import de.tum.cit.ase.ares.api.context.TestContext;
 import de.tum.cit.ase.ares.api.context.TestType;
-import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FilePermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
 import de.tum.cit.ase.ares.api.policy.reader.yaml.SecurityPolicyYAMLReader;
@@ -137,7 +136,7 @@ class SecurityViolationFeedbackTest {
 	void lowSaysOnlyThatAPolicyWasViolated() {
 		Locale.setDefault(Locale.ENGLISH);
 		assertThat(SecurityViolationFeedback.render(fileRead(), SecurityViolationFeedbackLevel.LOW)).isEqualTo(LOW_TEXT)
-				.isEqualTo(Texts.low());
+				.isEqualTo(SecurityViolationFeedbackTexts.low());
 	}
 
 	/** LOW is localised in German. */
@@ -146,7 +145,7 @@ class SecurityViolationFeedbackTest {
 		Locale.setDefault(Locale.GERMAN);
 		assertThat(SecurityViolationFeedback.render(fileRead(), SecurityViolationFeedbackLevel.LOW))
 				.startsWith("Ares Sicherheitsfehler (Grund: Student-Code; Phase: Ausf\u00fchrung)")
-				.isEqualTo(Texts.low());
+				.isEqualTo(SecurityViolationFeedbackTexts.low());
 	}
 
 	/**
@@ -159,7 +158,8 @@ class SecurityViolationFeedbackTest {
 				fileCase("delete", "deleteAllFiles"), networkCase("connect", "open", "openConnections"),
 				networkCase("send", "send", "sendData"), networkCase("receive", "receive", "receiveData"),
 				org.junit.jupiter.params.provider.Arguments.of("command", "execute", "ls", "command.execute", "execute",
-						Texts.lines("- executeTheCommand: \"ls\"", "  withTheseArguments: []")));
+						SecurityViolationFeedbackTexts.lines("- executeTheCommand: \"ls\"",
+								"  withTheseArguments: []")));
 	}
 
 	/** A file case granting one flag. */
@@ -170,7 +170,7 @@ class SecurityViolationFeedbackTest {
 			lines.add("  " + flag + ": " + flag.equals(granted));
 		}
 		return org.junit.jupiter.params.provider.Arguments.of("file", action, "/etc/passwd", "file." + action, action,
-				Texts.lines(lines.toArray(String[]::new)));
+				SecurityViolationFeedbackTexts.lines(lines.toArray(String[]::new)));
 	}
 
 	/** A network case granting one flag. */
@@ -181,7 +181,7 @@ class SecurityViolationFeedbackTest {
 			lines.add("  " + flag + ": " + flag.equals(granted));
 		}
 		return org.junit.jupiter.params.provider.Arguments.of("network", action, "example.org:443",
-				"network." + operation, operation, Texts.lines(lines.toArray(String[]::new)));
+				"network." + operation, operation, SecurityViolationFeedbackTexts.lines(lines.toArray(String[]::new)));
 	}
 
 	/**
@@ -206,13 +206,13 @@ class SecurityViolationFeedbackTest {
 			assertThat(SecurityViolationFeedback.render(violation, SecurityViolationFeedbackLevel.HIGH))
 					.isEqualTo(HIGH);
 			assertThat(SecurityViolationFeedback.render(violation, SecurityViolationFeedbackLevel.MEDIUM))
-					.isEqualTo(Texts.medium(phrase));
+					.isEqualTo(SecurityViolationFeedbackTexts.medium(phrase));
 			assertThat(SecurityViolationFeedback.render(violation, SecurityViolationFeedbackLevel.LOW))
-					.isEqualTo(Texts.low());
-			assertThat(SecurityViolationFeedback.render(violation, SecurityViolationFeedbackLevel.DEBUG,
-					Optional.of("SecurityPolicy1.yml")))
-							.isEqualTo(Texts.debug(HIGH, permission, target, Optional.of("SecurityPolicy1.yml"), entry)
-									+ ("network".equals(kind) ? Texts.subdomains("example.org") : ""));
+					.isEqualTo(SecurityViolationFeedbackTexts.low());
+			assertThat(SecurityViolationFeedback.render(violation, SecurityViolationFeedbackLevel.DEBUG, Optional
+					.of("SecurityPolicy1.yml"))).isEqualTo(SecurityViolationFeedbackTexts.debug(HIGH, permission,
+							target, Optional.of("SecurityPolicy1.yml"), entry)
+							+ ("network".equals(kind) ? SecurityViolationFeedbackTexts.subdomains("example.org") : ""));
 		}
 	}
 
@@ -225,8 +225,8 @@ class SecurityViolationFeedbackTest {
 						.isEqualTo(HIGH + System.lineSeparator()
 								+ "Allow it by granting the read permission on /etc/passwd in the security policy "
 								+ "SecurityPolicy1.yml as:" + System.lineSeparator()
-								+ Texts.lines("- onThisPathAndAllPathsBelow: \"/etc/passwd\"", "  readAllFiles: true",
-										"  overwriteAllFiles: false", "  createAllFiles: false",
+								+ SecurityViolationFeedbackTexts.lines("- onThisPathAndAllPathsBelow: \"/etc/passwd\"",
+										"  readAllFiles: true", "  overwriteAllFiles: false", "  createAllFiles: false",
 										"  executeAllFiles: false", "  deleteAllFiles: false"));
 	}
 
@@ -249,10 +249,11 @@ class SecurityViolationFeedbackTest {
 		for (Locale locale : List.of(Locale.ENGLISH, Locale.GERMAN)) {
 			Locale.setDefault(locale);
 			assertThat(SecurityViolationFeedback.render(finding, SecurityViolationFeedbackLevel.MEDIUM))
-					.isEqualTo(Texts.low());
+					.isEqualTo(SecurityViolationFeedbackTexts.low());
 			assertThat(SecurityViolationFeedback.render(finding, SecurityViolationFeedbackLevel.DEBUG,
-					Optional.of("Policy.yaml"))).isEqualTo(
-							Texts.debugCategory(HIGH, "regardingFileSystemInteractions", Optional.of("Policy.yaml")));
+					Optional.of("Policy.yaml")))
+							.isEqualTo(SecurityViolationFeedbackTexts.debugCategory(HIGH,
+									"regardingFileSystemInteractions", Optional.of("Policy.yaml")));
 		}
 	}
 
@@ -263,10 +264,10 @@ class SecurityViolationFeedbackTest {
 		SecurityViolationFeedback.Violation finding = new SecurityViolationFeedback.Violation("architecture", "import",
 				"java.net", HIGH);
 		assertThat(SecurityViolationFeedback.render(finding, SecurityViolationFeedbackLevel.DEBUG))
-				.isEqualTo(Texts.debug(HIGH, "import", "java.net", Optional.empty(),
-						Texts.lines("- importTheFollowingPackage: \"java.net\"")));
+				.isEqualTo(SecurityViolationFeedbackTexts.debug(HIGH, "import", "java.net", Optional.empty(),
+						SecurityViolationFeedbackTexts.lines("- importTheFollowingPackage: \"java.net\"")));
 		assertThat(SecurityViolationFeedback.render(finding, SecurityViolationFeedbackLevel.MEDIUM))
-				.isEqualTo(Texts.low());
+				.isEqualTo(SecurityViolationFeedbackTexts.low());
 	}
 
 	/**
@@ -303,7 +304,7 @@ class SecurityViolationFeedbackTest {
 				HIGH);
 		assertThat(SecurityViolationFeedback.entryOf(violation)).isEmpty();
 		assertThat(SecurityViolationFeedback.render(violation, SecurityViolationFeedbackLevel.DEBUG))
-				.isEqualTo(Texts.debugCategory(HIGH, category, Optional.empty()));
+				.isEqualTo(SecurityViolationFeedbackTexts.debugCategory(HIGH, category, Optional.empty()));
 	}
 
 	/**
@@ -386,10 +387,10 @@ class SecurityViolationFeedbackTest {
 		Locale.setDefault(Locale.ENGLISH);
 		SecurityViolationFeedback.Violation manipulation = new SecurityViolationFeedback.Violation("thread",
 				"manipulate", "java.lang.Thread", HIGH);
-		assertThat(SecurityViolationFeedback.render(manipulation, SecurityViolationFeedbackLevel.DEBUG))
-				.isEqualTo(Texts.debugCategory(HIGH, "regardingThreadCreations", Optional.empty()));
+		assertThat(SecurityViolationFeedback.render(manipulation, SecurityViolationFeedbackLevel.DEBUG)).isEqualTo(
+				SecurityViolationFeedbackTexts.debugCategory(HIGH, "regardingThreadCreations", Optional.empty()));
 		assertThat(SecurityViolationFeedback.render(manipulation, SecurityViolationFeedbackLevel.MEDIUM))
-				.isEqualTo(Texts.low());
+				.isEqualTo(SecurityViolationFeedbackTexts.low());
 	}
 
 	/**
@@ -853,7 +854,8 @@ class SecurityViolationFeedbackTest {
 		SecurityViolationFeedback.Violation shallow = new SecurityViolationFeedback.Violation("file", "read", "/tmp/a",
 				HIGH);
 		assertThat(onASmallStack(() -> SecurityViolationFeedback.render(deep, SecurityViolationFeedbackLevel.DEBUG)))
-				.isEqualTo(Texts.debugCategory(HIGH, "regardingFileSystemInteractions", Optional.empty()));
+				.isEqualTo(SecurityViolationFeedbackTexts.debugCategory(HIGH, "regardingFileSystemInteractions",
+						Optional.empty()));
 		assertThat(onASmallStack(() -> SecurityViolationFeedback.entryOf(shallow).isPresent())).isEqualTo(true);
 	}
 
@@ -2195,98 +2197,6 @@ class SecurityViolationFeedbackTest {
 	@Policy(activated = false)
 	private static void noPolicy() {
 		// No policy, so no test behaviour.
-	}
-
-	/**
-	 * The texts a student sees for a blocked action at each feedback level, built
-	 * from the message files, so the runtime report and the generated report are
-	 * checked against the same strings in any language.
-	 */
-	static final class Texts {
-
-		/** Not instantiable. */
-		private Texts() {
-		}
-
-		/**
-		 * The {@code MEDIUM} text.
-		 *
-		 * @param phrase the phrase key's last part, such as {@code file.read}.
-		 * @return the text.
-		 */
-		public static String medium(String phrase) {
-			return Messages.localized("reporting.security.violation.medium",
-					Messages.localized("reporting.security.violation.phrase." + phrase));
-		}
-
-		/**
-		 * The {@code LOW} text.
-		 *
-		 * @return the text.
-		 */
-		public static String low() {
-			return Messages.localized("reporting.security.violation.low");
-		}
-
-		/**
-		 * The policy as the hint names it.
-		 *
-		 * @param file the policy file's name, if known.
-		 * @return the words naming the policy.
-		 */
-		public static String policy(Optional<String> file) {
-			return file.map(name -> Messages.localized("reporting.security.violation.policy.named", name))
-					.orElseGet(() -> Messages.localized("reporting.security.violation.policy.unnamed"));
-		}
-
-		/**
-		 * The {@code DEBUG} text with an entry to paste.
-		 *
-		 * @param high       the {@code HIGH} text.
-		 * @param permission the permission key's last part, such as {@code read}.
-		 * @param target     what the action targeted.
-		 * @param file       the policy file's name, if known.
-		 * @param entry      the entry, lines joined with the line separator.
-		 * @return the text.
-		 */
-		public static String debug(String high, String permission, String target, Optional<String> file, String entry) {
-			return high + System.lineSeparator() + Messages.localized("reporting.security.violation.hint",
-					Messages.localized("reporting.security.violation.permission." + permission), target, policy(file))
-					+ System.lineSeparator() + entry;
-		}
-
-		/**
-		 * The note under a network entry for a host name.
-		 *
-		 * @param host the host.
-		 * @return the note on its own line.
-		 */
-		public static String subdomains(String host) {
-			return System.lineSeparator() + Messages.localized("reporting.security.violation.hint.subdomains", host);
-		}
-
-		/**
-		 * The {@code DEBUG} text that names only the category.
-		 *
-		 * @param high     the {@code HIGH} text.
-		 * @param category the category's key.
-		 * @param file     the policy file's name, if known.
-		 * @return the text.
-		 */
-		public static String debugCategory(String high, String category, Optional<String> file) {
-			return high + System.lineSeparator()
-					+ Messages.localized("reporting.security.violation.hint.category", category, policy(file));
-		}
-
-		/**
-		 * Joins entry lines with the line separator, as the report writes them.
-		 *
-		 * @param lines the lines.
-		 * @return the entry.
-		 */
-		public static String lines(String... lines) {
-			return String.join(System.lineSeparator(), lines);
-		}
 	}
 
 	/**

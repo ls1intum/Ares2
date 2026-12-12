@@ -180,11 +180,16 @@ example_project/
 │   │           └── Penguin.java
 │   ├── resources/
 │   ├── test/
-│   │   └── java/
-│   │       └── org/example/
-│   │           ├── PenguinTest.java
-│   │           ├── ares/api/
-│   │           └── META-INF/
+│   │   ├── java/
+│   │   │   ├── de/tum/cit/ase/ares/generated/
+│   │   │   └── org/example/
+│   │   │       ├── PenguinTest.java
+│   │   │       ├── ares/api/
+│   │   │       └── META-INF/
+│   │   └── resources/
+│   │       ├── META-INF/services/
+│   │       ├── junit-platform.properties
+│   │       └── org/example/ares/api/localization/
 ├── build.gradle
 ├── pom.xml
 ├── secret.txt
@@ -193,7 +198,24 @@ example_project/
 ```
 
 The generated directory contains Ares 2 specific helper code, instrumentation logic and
-metadata required during test execution.
+metadata required during test execution, and the message bundles below
+`src/test/resources/org/example`. When the policy sets test behaviour under
+`theFollowingTestBehaviorIsConfigured`, the generator writes `de/tum/cit/ase/ares/generated`:
+the settings, one JUnit extension per setting, and a sentinel test for each. The extension for
+`regardingTheStrictTimeoutForTheTestCases` times every test. The one for
+`regardingTheOutputOfTheTestCases` limits and, if asked, echoes each test's console output. With `theInputAndOutputAreManagedBy: NONE` the generator writes none. `CUSTOM` stops the generator, because a
+precompile exercise has no Ares dependency to run a custom manager with. The one for
+`regardingTheFailureFeedbackForTheTestCases` replaces failure text and shortens blocked actions, and the generator writes it only when privileged-only reporting is on or the feedback level is not `HIGH`. The one
+for `regardingTheVisibilityAndScheduleOfTheTestCases` holds back the tests the policy makes hidden
+until the deadline, except before the date `theHiddenTestsAreRunBefore` sets, when they run, and hides why they failed. Three extensions need an exercise that compiles its tests for Java 16 or newer: those for the strict timeout, the failure feedback and the visibility and schedule. For an older exercise, the generator stops before it writes anything. JUnit loads the extensions through the file under
+`META-INF/services`, and `junit-platform.properties` switches JUnit's automatic loading on for
+these hooks and for the extensions the instructor's own service file already registers. If the
+instructor's `junit-platform.properties` already switched automatic loading on, the generator adds
+no such limit, so every extension on the test class path loads, as it did before. An existing
+`junit-platform.properties` or service file keeps its own lines;
+the generator adds one marked block for all hooks. A setting there that contradicts the block
+stops the generator, which then names the file. So does any
+`junit.jupiter.extensions.autodetection` setting in `build.gradle`, since it overrides the block.
 
 :::danger[Do not edit the generated files]
 They are produced automatically by the precompile phase and must not be modified by hand.
@@ -314,6 +336,8 @@ tasks.register('javaagentJar', Jar) {
     from(sourceSets.test.output) {
         include 'org/example/ares/api/aop/java/instrumentation/**'
         include '**/*$*.class'
+        // Keep the generated hooks and their nested classes together in the test output
+        exclude 'de/tum/cit/ase/ares/generated/**'
     }
     manifest {
         from(file('src/test/java/org/example/META-INF/MANIFEST.MF'))
@@ -343,6 +367,8 @@ tasks.register('xbootclasspathJar', Jar) {
         include "org/example/ares/api/architecture/**"
         // Include synthetic inner classes for any of the above
         include '**/*$*.class'
+        // Keep the generated hooks and their nested classes together in the test output
+        exclude 'de/tum/cit/ase/ares/generated/**'
     }
 }
 
@@ -377,7 +403,7 @@ tasks.named('check') { dependsOn tasks.named('verifyAresReservedPackagesV3') }
 tasks.withType(Test).configureEach { dependsOn tasks.named('verifyAresReservedPackagesV3') }
 ```
 
-Both are required, and the second is the one that is easy to get wrong. Gradle's Java plugin defines `check.dependsOn test`, **not** the reverse. A snippet that hangs the validation off `check` alone is therefore never executed by `gradlew test`, which is the command this manual gives you and the command a grading run invokes. That was the defect in boundary version 1: an exercise carrying it accepted student classes in reserved packages. If your exercise still contains a `verifyAresReservedPackagesV1` task, migrate it.
+Both are required, and the second is the one that is easy to get wrong. Gradle's Java plugin defines `check.dependsOn test`, **not** the reverse. A snippet that hangs the validation off `check` alone is therefore never executed by `gradlew test`, which is the command this manual gives you and the command a grading run invokes. That was the defect in boundary version 1: an exercise carrying it accepted student classes in reserved packages. If your exercise still contains a `verifyAresReservedPackagesV1` task, migrate it. A `verifyAresReservedPackagesV2` task gates every `Test` task but carries prefix version 3, which leaves out `de.tum.cit.ase.ares.generated`, so replace it as well.
 
 In a multi-project build, apply the snippet to **every** project that compiles student code: `tasks.withType(Test)` covers only the project it is applied to.
 

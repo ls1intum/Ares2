@@ -7,6 +7,7 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
@@ -210,7 +211,8 @@ public class JavaWriter implements Writer {
 
 	/**
 	 * Copies the localisation files into the resources directory sibling to
-	 * {@code testFolderPath}.
+	 * {@code testFolderPath}, below the exercise package, which is where the copied
+	 * {@code Messages} looks for them.
 	 *
 	 * @param packageName    the namespace used by generated Messages, whose path
 	 *                       below the resources directory is where the bundles go;
@@ -218,6 +220,7 @@ public class JavaWriter implements Writer {
 	 *                       Java package name, so it cannot supply an absolute path
 	 *                       or a traversal segment.
 	 * @param testFolderPath the source root; must not be null.
+	 * @param packageName    the exercise package the copied classes live in.
 	 * @return the copied files' paths.
 	 */
 	@Nonnull
@@ -228,31 +231,31 @@ public class JavaWriter implements Writer {
 	}
 
 	/**
-	 * Writes the settings class named by
-	 * {@code TestBehaviorConfiguration.GENERATED_CLASS_NAME}, one literal field per
-	 * contributed category. Writes nothing while no category contributes a field.
+	 * Writes the generated settings class, one literal field per configured
+	 * setting. With nothing configured it writes nothing and deletes a class left
+	 * by an earlier run, so a removed setting cannot stay in force.
 	 *
 	 * @since 2.2.0
 	 * @author Luka Petrovic
-	 * @param fieldAssignments the literal field assignments to write, read from the
-	 *                         configuration before anything was written; must not
-	 *                         be null
-	 * @param testFolderPath   the project's source root; must not be null
+	 * @param testBehaviorConfiguration the configuration to write; must not be null
+	 * @param testFolderPath            the project's source root; must not be null
 	 * @return the written file's path, or an empty list if nothing was configured
 	 * @throws SecurityException if the class cannot be written
 	 */
 	@Nonnull
-	private List<Path> createTestBehaviorSettingsFiles(@Nonnull List<String> fieldAssignments,
+	private List<Path> createTestBehaviorSettingsFiles(@Nonnull TestBehaviorConfiguration testBehaviorConfiguration,
 			@Nonnull Path testFolderPath) {
+		Path target = resolveTestBehaviorSettingsTarget(testFolderPath);
+		List<String> fieldAssignments = testBehaviorConfiguration.literalFieldAssignments();
 		if (fieldAssignments.isEmpty()) {
+			deleteStaleTestBehaviorSettings(target);
+			deleteStaleCompiledTestBehaviorSettings();
 			return List.of();
 		}
 		String fullyQualifiedName = TestBehaviorConfiguration.GENERATED_CLASS_NAME;
 		int lastDot = fullyQualifiedName.lastIndexOf('.');
 		String settingsPackageName = fullyQualifiedName.substring(0, lastDot);
 		String simpleClassName = fullyQualifiedName.substring(lastDot + 1);
-		Path target = confineToProject(
-				testFolderPath.resolve(settingsPackageName.replace('.', '/')).resolve(simpleClassName + ".java"));
 		String content = "package " + settingsPackageName + ";" + System.lineSeparator() + System.lineSeparator()
 				+ "public final class " + simpleClassName + " {" + System.lineSeparator() + System.lineSeparator()
 				+ "\tprivate " + simpleClassName + "() {" + System.lineSeparator()
@@ -271,6 +274,49 @@ public class JavaWriter implements Writer {
 					failure);
 		}
 		return List.of(target);
+	}
+
+	/**
+	 * The fixed path of the generated settings class inside the project's source
+	 * root, confined to the project.
+	 *
+	 * @param testFolderPath the project's source root; must not be null.
+	 * @return the path of {@code GeneratedTestBehaviorSettings.java}
+	 */
+	@Nonnull
+	private Path resolveTestBehaviorSettingsTarget(@Nonnull Path testFolderPath) {
+		String fullyQualifiedName = TestBehaviorConfiguration.GENERATED_CLASS_NAME;
+		return confineToProject(testFolderPath.resolve(fullyQualifiedName.replace('.', '/') + ".java"));
+	}
+
+	/**
+	 * Deletes the compiled settings class an earlier build left in the test output,
+	 * when the build layout is known. A build tool can keep it after its source is
+	 * gone, and Ares would then still read it.
+	 */
+	private void deleteStaleCompiledTestBehaviorSettings() {
+		if (buildConfiguration == null) {
+			return;
+		}
+		deleteStaleTestBehaviorSettings(confineToProject(buildConfiguration.testOutputRoot()
+				.resolve(TestBehaviorConfiguration.GENERATED_CLASS_NAME.replace('.', '/') + ".class")));
+	}
+
+	/**
+	 * Deletes a settings file an earlier run left behind, source or compiled, if
+	 * there is one. Failing to delete it stops generation, since the old settings
+	 * would otherwise still apply.
+	 *
+	 * @param target the path of the stale file; must not be null.
+	 * @throws SecurityException if an existing file cannot be deleted
+	 */
+	private static void deleteStaleTestBehaviorSettings(@Nonnull Path target) {
+		try {
+			Files.deleteIfExists(target);
+		} catch (IOException failure) {
+			throw new SecurityException("Unable to delete stale generated test-behaviour settings class: " + target,
+					failure);
+		}
 	}
 
 	/**
@@ -362,11 +408,12 @@ public class JavaWriter implements Writer {
 
 	/**
 	 * Writes security test cases to files, then adds the generated test-behaviour
-	 * settings class. Every setting Precompile cannot apply yet is refused before
-	 * anything is written, since no generated code applies it here. Calls the
-	 * released overload virtually first, so a subclass overriding only that one
-	 * keeps its customisation, although {@code JavaTestCaseFactoryAndBuilder} calls
-	 * this one.
+	 * settings class and the generated precompile hooks. A custom I/O manager, a
+	 * hidden or public entry naming no test, JUnit settings that contradict the
+	 * registration, or a build naming JUnit older than 5.12 are refused before
+	 * anything is written. Calls the released overload virtually first, so a
+	 * subclass overriding only that one keeps its customisation, although
+	 * {@code JavaTestCaseFactoryAndBuilder} calls this one.
 	 *
 	 * @since 2.2.0
 	 * @author Luka Petrovic
@@ -391,37 +438,63 @@ public class JavaWriter implements Writer {
 			@Nonnull List<JavaArchitectureTestCase> javaArchitectureTestCases,
 			@Nonnull List<JavaAOPTestCase> javaAOPTestCases, @Nonnull List<JavaPhobosTestCase> javaPhobosTestCases,
 			@Nonnull TestBehaviorConfiguration testBehaviorConfiguration, @Nonnull Path testFolderPath) {
-		if (testBehaviorConfiguration.regardingTheVisibilityAndScheduleOfTheTestCases() != null) {
-			throw new SecurityException(Messages.localized("security.writer.hidden.tests.precompile.unsupported"));
-		}
-		refuseUnappliedCategories(testBehaviorConfiguration);
-		List<String> fieldAssignments = testBehaviorConfiguration.literalFieldAssignments();
-		List<Path> written = new ArrayList<>(writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,
-				essentialClasses, testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases,
-				javaAOPTestCases, javaPhobosTestCases, testFolderPath));
-		written.addAll(createTestBehaviorSettingsFiles(fieldAssignments, confineToProject(testFolderPath)));
-		return written;
+		return writeTestCases(buildMode, architectureMode, aopMode, essentialPackages, essentialClasses, testClasses,
+				packageName, mainClassInPackageName, javaArchitectureTestCases, javaAOPTestCases, javaPhobosTestCases,
+				testBehaviorConfiguration, Optional.empty(), testFolderPath);
 	}
 
 	/**
-	 * Refuses the test-behaviour categories a precompile exercise cannot apply yet,
-	 * naming them, so a generated exercise never silently drops them.
+	 * Writes security test cases and the precompile hooks like the overload without
+	 * a policy file, and lets the DEBUG hints of the failure reporting name the
+	 * policy's file.
 	 *
-	 * @param testBehaviorConfiguration the policy's behaviour configuration.
-	 * @throws SecurityException when a strict timeout or output category is set
+	 * @since 2.3.0
+	 * @author Luka Petrovic
+	 * @param policyFile the policy's file name; empty when it is not known.
+	 * @return a list of paths to the created files
+	 * @see #writeTestCases(BuildMode, ArchitectureMode, AOPMode, List, List, List,
+	 *      String, String, List, List, List, TestBehaviorConfiguration, Path)
 	 */
-	private static void refuseUnappliedCategories(@Nonnull TestBehaviorConfiguration testBehaviorConfiguration) {
-		List<String> unapplied = new ArrayList<>();
-		if (testBehaviorConfiguration.regardingTheStrictTimeoutForTheTestCases() != null) {
-			unapplied.add("regardingTheStrictTimeoutForTheTestCases"); //$NON-NLS-1$
+	@Nonnull
+	public List<Path> writeTestCases(@Nonnull BuildMode buildMode, @Nonnull ArchitectureMode architectureMode,
+			@Nonnull AOPMode aopMode, @Nonnull List<String> essentialPackages, @Nonnull List<String> essentialClasses,
+			@Nonnull List<String> testClasses, @Nonnull String packageName, @Nonnull String mainClassInPackageName,
+			@Nonnull List<JavaArchitectureTestCase> javaArchitectureTestCases,
+			@Nonnull List<JavaAOPTestCase> javaAOPTestCases, @Nonnull List<JavaPhobosTestCase> javaPhobosTestCases,
+			@Nonnull TestBehaviorConfiguration testBehaviorConfiguration, @Nonnull Optional<String> policyFile,
+			@Nonnull Path testFolderPath) {
+		Objects.requireNonNull(testFolderPath, "testFolderPath must not be null");
+		Objects.requireNonNull(policyFile, "policyFile must not be null");
+		Path validatedTestFolderPath = confineToProject(testFolderPath);
+		GeneratedHookFiles hookFiles = new GeneratedHookFiles(projectRoot, buildConfiguration, this::confineToProject);
+		HiddenTestsWriter hiddenTestsWriter = new HiddenTestsWriter(hookFiles,
+				() -> ExerciseLanguageLevel.of(projectRoot));
+		FailureReportingWriter failureReportingWriter = new FailureReportingWriter(hookFiles);
+		StrictTimeoutWriter strictTimeoutWriter = new StrictTimeoutWriter(hookFiles);
+		OutputMirroringWriter.requireSupported(testBehaviorConfiguration);
+		failureReportingWriter.requireSupported(testBehaviorConfiguration);
+		strictTimeoutWriter.requireSupported(testBehaviorConfiguration);
+		hiddenTestsWriter.requireMatches(testBehaviorConfiguration, validatedTestFolderPath);
+		if (FailureReportingWriter.contributes(testBehaviorConfiguration)
+				|| StrictTimeoutWriter.contributes(testBehaviorConfiguration)
+				|| OutputMirroringWriter.contributes(testBehaviorConfiguration)
+				|| HiddenTestsWriter.contributes(testBehaviorConfiguration)) {
+			hookFiles.requireRegistrable(resolveResourcesFolderPath(validatedTestFolderPath));
+			ExerciseJUnitVersion.requireIncludeFilterSupport(projectRoot);
 		}
-		if (testBehaviorConfiguration.regardingTheOutputOfTheTestCases() != null) {
-			unapplied.add("regardingTheOutputOfTheTestCases"); //$NON-NLS-1$
-		}
-		if (!unapplied.isEmpty()) {
-			throw new SecurityException(Messages.localized("security.writer.test.behavior.precompile.unsupported", //$NON-NLS-1$
-					String.join(", ", unapplied))); //$NON-NLS-1$
-		}
+		List<Path> written = new ArrayList<>(writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,
+				essentialClasses, testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases,
+				javaAOPTestCases, javaPhobosTestCases, testFolderPath));
+		written.addAll(createTestBehaviorSettingsFiles(testBehaviorConfiguration, validatedTestFolderPath));
+		GeneratedHookFiles.Contribution generated = failureReportingWriter
+				.write(testBehaviorConfiguration, packageName, validatedTestFolderPath, policyFile)
+				.and(strictTimeoutWriter.write(testBehaviorConfiguration, packageName, validatedTestFolderPath))
+				.and(new OutputMirroringWriter(hookFiles).write(testBehaviorConfiguration, packageName,
+						validatedTestFolderPath))
+				.and(hiddenTestsWriter.write(testBehaviorConfiguration, packageName, validatedTestFolderPath));
+		written.addAll(generated.written());
+		written.addAll(hookFiles.register(resolveResourcesFolderPath(validatedTestFolderPath), generated));
+		return written;
 	}
 	// </editor-fold>
 }

@@ -19,6 +19,8 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import de.tum.cit.ase.ares.testutilities.ThreadAllocations;
+
 /**
  * Checks the stream that records what a test prints: its output limit, its
  * mirror, and how it hands the text on to the recorder.
@@ -315,8 +317,8 @@ class TestOutStreamTest {
 		assertThrows(SecurityException.class, () -> warmUp.write(huge, 0, 8));
 		SecurityException[] refused = new SecurityException[1];
 
-		long allocated = allocatedWhile(
-				() -> refused[0] = assertThrows(SecurityException.class, () -> stream.write(huge)));
+		long allocated = ThreadAllocations
+				.allocatedWhile(() -> refused[0] = assertThrows(SecurityException.class, () -> stream.write(huge)));
 
 		assertEquals(localized("output_tester.output_maxExceeded", (long) huge.length), refused[0].getMessage());
 		assertTrue(allocated < huge.length / 16, "the refusal allocated " + allocated + " bytes");
@@ -375,36 +377,6 @@ class TestOutStreamTest {
 
 		SecurityException refused = assertThrows(SecurityException.class, () -> stream.write('x'));
 		assertEquals(localized("output_tester.output_maxExceeded", 4L), refused.getMessage());
-	}
-
-	/**
-	 * How many bytes the current thread allocates while an action runs. Switches
-	 * the measurement on for that time when it is off, then restores the setting.
-	 * Skips the test only when this Java runtime cannot measure it at all, and
-	 * fails when a reading is negative, so an unmeasured run never passes.
-	 *
-	 * @param action the action to measure.
-	 * @return the bytes it allocated
-	 */
-	private static long allocatedWhile(Runnable action) {
-		java.lang.management.ThreadMXBean bean = java.lang.management.ManagementFactory.getThreadMXBean();
-		org.junit.jupiter.api.Assumptions.assumeTrue(
-				bean instanceof com.sun.management.ThreadMXBean measuring
-						&& measuring.isThreadAllocatedMemorySupported(),
-				"this Java runtime cannot measure what a thread allocates");
-		com.sun.management.ThreadMXBean threads = (com.sun.management.ThreadMXBean) bean;
-		boolean wasEnabled = threads.isThreadAllocatedMemoryEnabled();
-		threads.setThreadAllocatedMemoryEnabled(true);
-		try {
-			long before = threads.getCurrentThreadAllocatedBytes();
-			action.run();
-			long after = threads.getCurrentThreadAllocatedBytes();
-			org.junit.jupiter.api.Assertions.assertTrue(before >= 0 && after >= 0,
-					"the allocation readings were " + before + " and " + after);
-			return after - before;
-		} finally {
-			threads.setThreadAllocatedMemoryEnabled(wasEnabled);
-		}
 	}
 
 	/** An in-memory mirror that remembers whether it was closed. */
