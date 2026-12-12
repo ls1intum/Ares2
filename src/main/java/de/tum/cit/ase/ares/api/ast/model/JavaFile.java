@@ -5,7 +5,6 @@ import static de.tum.cit.ase.ares.api.localization.Messages.localized;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
-import java.util.stream.*;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
@@ -65,14 +64,17 @@ public class JavaFile {
 	 * @param excludeMainMethod whether the main method is left out of the analysis
 	 * @return The information of the Java-file packed into a JavaFile object (null
 	 *         if the file is not a Java-file)
-	 * @throws SecurityException if the file cannot be read
+	 * @throws SecurityException           if the file cannot be read
+	 * @throws SourceFileRejectedException if the check cannot read the file the way
+	 *                                     the compiler does
 	 */
 	public static JavaFile convertFromFile(Path pathOfFile, boolean excludeMainMethod) {
 		if (!JAVAFILEMATCHER.matches(pathOfFile.getFileName())) {
 			return null;
 		}
 		try {
-			return new JavaFile(pathOfFile, StaticJavaParser.parse(pathOfFile), excludeMainMethod);
+			return new JavaFile(pathOfFile,
+					JavaSourceReader.parse(pathOfFile, StaticJavaParser.getParserConfiguration()), excludeMainMethod);
 		} catch (IOException e) {
 			LOG.error("Error reading Java file '{}'", pathOfFile.toAbsolutePath(), e); //$NON-NLS-1$
 			throw new SecurityException(localized("ast.method.convert_from_file", pathOfFile.toAbsolutePath()));
@@ -80,7 +82,7 @@ public class JavaFile {
 	}
 
 	/**
-	 * Turns all Java-file below a certain path into ASTs
+	 * Turns the Java-files {@link JavaSourceFiles#below(Path)} finds into ASTs
 	 *
 	 * @param pathOfDirectory   Path to the highest analysis level
 	 * @param excludeMainMethod whether the main method is left out of the analysis
@@ -90,9 +92,9 @@ public class JavaFile {
 	 * @throws SecurityException if the folder or a file in it cannot be read
 	 */
 	public static List<JavaFile> readFromDirectory(Path pathOfDirectory, boolean excludeMainMethod) {
-		try (Stream<Path> directoryContentStream = Files.walk(pathOfDirectory)) {
-			return directoryContentStream.map(path -> convertFromFile(path, excludeMainMethod)).filter(Objects::nonNull)
-					.toList();
+		try {
+			return JavaSourceFiles.below(pathOfDirectory).stream().map(path -> convertFromFile(path, excludeMainMethod))
+					.filter(Objects::nonNull).toList();
 		} catch (IOException e) {
 			LOG.error("Error reading Java files in '{}'", pathOfDirectory.toAbsolutePath(), e); //$NON-NLS-1$
 			throw new SecurityException(localized("ast.method.read_from_directory", pathOfDirectory.toAbsolutePath()));

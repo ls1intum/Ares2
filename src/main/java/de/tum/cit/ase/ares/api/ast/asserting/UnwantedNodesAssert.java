@@ -15,6 +15,7 @@ import com.github.javaparser.ParserConfiguration.LanguageLevel;
 import com.github.javaparser.StaticJavaParser;
 
 import de.tum.cit.ase.ares.api.AresConfiguration;
+import de.tum.cit.ase.ares.api.ast.model.SourceFileRejectedException;
 import de.tum.cit.ase.ares.api.ast.model.UnwantedNode;
 import de.tum.cit.ase.ares.api.ast.type.*;
 import de.tum.cit.ase.ares.api.util.ProjectSourcesFinder;
@@ -132,8 +133,14 @@ public final class UnwantedNodesAssert extends AbstractAssert<UnwantedNodesAsser
 			failWithMessage("The 'level' is not set. Please use UnwantedNodesAssert.withLanguageLevel(LanguageLevel)."); //$NON-NLS-1$
 		}
 		StaticJavaParser.getParserConfiguration().setLanguageLevel(level);
-		Optional<String> errorMessage = UnwantedNode.getMessageForUnwantedNodesForAllFilesBelow(actual,
-				type.getNodeNameNodeMap(), excludeMainMethod);
+		Optional<String> errorMessage;
+		try {
+			errorMessage = UnwantedNode.getMessageForUnwantedNodesForAllFilesBelow(actual, type.getNodeNameNodeMap(),
+					excludeMainMethod);
+		} catch (SourceFileRejectedException rejection) {
+			errorMessage = Optional.empty();
+			failWithMessage("%s", localized("ast.source.rejected") + System.lineSeparator() + rejection.getMessage()); //$NON-NLS-1$
+		}
 		errorMessage.ifPresent(unwantedNodeMessageForAllJavaFiles -> failWithMessage(
 				localized("ast.method.has_no") + System.lineSeparator() + unwantedNodeMessageForAllJavaFiles)); //$NON-NLS-1$
 		return this;
