@@ -1172,9 +1172,9 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
-	 * A hidden test's setup failure shows only the uniform hidden text, as a
-	 * failure of the test itself does, while an aborted hidden test keeps its own
-	 * report.
+	 * A hidden test's setup failure or abort shows only the uniform hidden text, as
+	 * a failure of the test itself does, so student code cannot turn a hidden
+	 * failure into a skip; a public test keeps its abort.
 	 *
 	 * @throws NoSuchMethodException if the fixture method is missing
 	 */
@@ -1187,6 +1187,10 @@ class SecurityViolationFeedbackTest {
 				.isExactlyInstanceOf(SecurityException.class)
 				.hasMessage("Ares Security Error (Reason: Student-Code; Stage: Execution): Hidden test failed.");
 		org.opentest4j.TestAbortedException aborted = new org.opentest4j.TestAbortedException("not yet");
+		assertThat(ReportingUtils.processLifecycleFailure(aborted, context))
+				.isExactlyInstanceOf(SecurityException.class)
+				.hasMessage("Ares Security Error (Reason: Student-Code; Stage: Execution): Hidden test failed.");
+		when(context.findTestType()).thenReturn(Optional.of(TestType.PUBLIC));
 		assertThat(ReportingUtils.processLifecycleFailure(aborted, context)).isSameAs(aborted);
 	}
 

@@ -3673,7 +3673,7 @@ class GeneratedAllHooksTest {
 		 */
 		private static String beforeDeadline(Locale locale) {
 			return String.format(bundle(locale).getString("test_guard.hidden_test_before_deadline_message"),
-					"2200-01-01 00:00 UTC");
+					"2200-01-01 00:00:00 UTC (UTC+00:00)");
 		}
 
 		/** The fixed text of a failed hidden test in a generated result. */

@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.api.policy;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
@@ -7,6 +8,7 @@ import java.util.Objects;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.director.SecurityPolicyDirector;
 import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicyReader;
 import de.tum.cit.ase.ares.api.securitytest.TestCaseAbstractFactoryAndBuilder;
@@ -127,9 +129,12 @@ public class SecurityPolicyReaderAndDirector {
 		SecurityPolicy securityPolicy = null;
 		@Nullable
 		Path policyFileName = null;
+		@Nonnull
+		List<Path> pathsProtectedFromChange = List.of();
 		if (securityPolicyFilePath != null && !securityPolicyFilePath.toString().isEmpty()) {
 			@Nonnull
 			Path nonNullPolicyPath = securityPolicyFilePath;
+			pathsProtectedFromChange = List.of(realPolicyPath(nonNullPolicyPath));
 			securityPolicyReader = SecurityPolicyReader.selectSecurityPolicyReader(nonNullPolicyPath, projectRoot);
 			securityPolicy = securityPolicyReader.readSecurityPolicyFrom(nonNullPolicyPath);
 			policyFileName = nonNullPolicyPath.getFileName();
@@ -140,7 +145,25 @@ public class SecurityPolicyReaderAndDirector {
 		if (policyFileName != null) {
 			this.securityTestCaseFactoryAndBuilder.namePolicyFile(policyFileName.toString());
 		}
+		this.securityTestCaseFactoryAndBuilder.protectFromChange(pathsProtectedFromChange);
 		return this;
+	}
+
+	/**
+	 * Resolves the policy file to its real location, links included, so that the
+	 * file-system checks recognise it under any name. A file that cannot be
+	 * resolved stops the run, as it could then not be protected.
+	 *
+	 * @param policyPath the policy file named by the test
+	 * @return the real path of the policy file
+	 */
+	@Nonnull
+	private static Path realPolicyPath(@Nonnull Path policyPath) {
+		try {
+			return policyPath.toRealPath();
+		} catch (IOException | SecurityException e) {
+			throw new SecurityException(Messages.localized("security.policy.reader.path.unresolvable", policyPath), e);
+		}
 	}
 	// </editor-fold>
 

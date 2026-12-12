@@ -166,6 +166,9 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 		}
 		javaCreator.requireNoProductionClassNamedLikeAnExemptedOne(buildMode);
 		javaCreator.requireWovenSupervisedClasses(aopMode);
+		JavaAOPTestCase.setJavaAdviceSettingValue("pathsProtectedFromChange",
+				pathsProtectedFromChange.stream().map(Path::toString).toArray(String[]::new),
+				architectureMode.toString(), aopMode.toString());
 		executer.executeTestCases(buildMode, architectureMode, aopMode, essentialPackages, essentialClasses,
 				javaCreator.exemptedClassNames(), packageName, mainClassInPackageName,
 				this.architectureTestCases.stream()

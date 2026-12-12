@@ -29,6 +29,13 @@ class therefore loses all enforcement without an error, which is the failure mod
 exists to prevent.
 :::
 
+The security policy can list tests as hidden or public, under
+[`regardingTheVisibilityAndScheduleOfTheTestCases`](/contributor/subsystems/policy/security-policy-manual#774-visibility-and-schedule).
+Every test a list names still needs one of these annotations, on the method or on its class.
+That annotation always wins over the list, and an entry naming a test without one fails every
+test. A precompile exercise cannot use this category yet: generating one from a policy that
+sets it stops with an error.
+
 ## Combined annotations
 
 Besides using `@Public` and `@Hidden` together with JUnit's `@Test`, Ares 2 provides two
@@ -62,20 +69,36 @@ public class PenguinTest {
 The combined annotations are functionally equivalent, and can be used where a more concise
 syntax is preferred.
 
+:::warning[Shared setup needs an annotation on the class]
+JUnit applies an extension that a method annotation brings to that method alone. In a class whose
+tests carry only `@PublicTest` or `@HiddenTest`, Ares therefore never sees the class's `@BeforeAll`,
+`@AfterAll` or a constructor shared under `@TestInstance(PER_CLASS)`. They run before the deadline,
+their console output and failure text are shown, and Ares checks the policy's lists for each test
+rather than once for the class. Put `@Public` or `@Hidden` on every class that has hidden tests and
+such shared phases.
+:::
+
 ## Deadlines
 
-Hidden tests require a deadline. If a test method is marked `@Hidden` (or `@HiddenTest`) and
-no deadline is given on the class or on the method itself, JUnit reports:
+Hidden tests require a deadline. If a test method is marked `@Hidden` (or `@HiddenTest`), no
+`@Deadline` on the method or on its class gives one, and the policy has no
+`regardingTheVisibilityAndScheduleOfTheTestCases` section, JUnit reports:
 
 ```text
 java.lang.SecurityException: Ares Security Error (Reason: Ares-Code; Stage: Creation): Cannot find a deadline for the hidden test testPenguinHidden().
 ```
 
+A policy that has that section must set `theDeadlineIs` to a date Ares can read. If the section
+leaves it out or gives a date Ares cannot read, Ares refuses the policy itself, and the message above
+does not appear. A public test then reports an error naming `theDeadlineIs`. A hidden test reports
+only `Hidden test failed.`, because Ares never shows why a hidden test failed when the failure comes
+from Ares. Run a public test that uses the same policy to see which field is wrong.
+
 Tell Ares 2 the deadline with another annotation:
 
 ```java
 // Format must be ISO_LOCAL_DATE(T| )ISO_LOCAL_TIME( ZONE_ID)?
-@Deadline("2020-06-09 03:14 Europe/Berlin")
+@Deadline("2099-06-09 03:14 Europe/Berlin")
 public class PenguinTest {
     // ...
 }
@@ -84,17 +107,28 @@ public class PenguinTest {
 Like most Ares 2 annotations, `@Deadline` can be placed on the test method too (and on
 nested classes). When several are present, the one closest to the test method wins.
 
+The security policy can set one deadline for the whole exercise instead, under
+[`regardingTheVisibilityAndScheduleOfTheTestCases`](/contributor/subsystems/policy/security-policy-manual#774-visibility-and-schedule). A `@Deadline` on a class or method still wins over it.
+
 That is enough to make the example work. Try varying the deadline: if the given
 `LocalDateTime` lies in the past, the test method is executed and, together with the student
-code shown in [Setup](setup.md), passes. If the deadline has not passed, the test does not
+code shown in [Setup](setup.md), passes. If the deadline has not passed, as in the example above, the test does not
 pass either. It fails with
 
 ```text
-java.lang.SecurityException: Ares Security Error (Reason: Ares-Code; Stage: Execution): Hidden tests will be executed after the deadline.
+java.lang.SecurityException: Ares Security Error (Reason: Ares-Code; Stage: Execution): Hidden tests will be executed after 2099-06-09 03:14:00 Europe/Berlin (UTC+02:00).
 ```
 
 and the test was not executed, because the deadline is always checked before any hidden test
 method runs.
+
+After the deadline, a failing hidden test shows only `Hidden test failed.` and none of the console
+output its own phases print. This holds for every failure that passes through Ares. A JUnit
+extension of your own, added with `@ExtendWith`, is not one of them. If it fails before a hidden
+test, its own failure text stays visible, so let it fail without any detail the students must not
+see. Ares replaces `System.out` and `System.err` while each of these phases
+runs. Code that kept the stream from earlier, for example in a static field set during a public
+test, or a thread that keeps running after the phase, can still print to the build log.
 
 :::warning[Always specify the time zone]
 The annotation parser permits leaving the time zone unspecified, but doing so risks running

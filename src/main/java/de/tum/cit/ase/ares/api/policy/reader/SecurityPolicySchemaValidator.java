@@ -252,7 +252,7 @@ public final class SecurityPolicySchemaValidator {
 		if (node.has(TestBehaviorFieldNames.THE_HIDDEN_TESTS_ARE_RUN_BEFORE)) {
 			requireText(node, TestBehaviorFieldNames.THE_HIDDEN_TESTS_ARE_RUN_BEFORE, path);
 		}
-		requireOptionalBoolean(node, TestBehaviorFieldNames.TESTS_NOT_LISTED_HERE_ARE_HIDDEN, path);
+		requireBooleanWhenPresent(node, TestBehaviorFieldNames.TESTS_NOT_LISTED_HERE_ARE_HIDDEN, path);
 		for (String list : List.of(TestBehaviorFieldNames.THE_FOLLOWING_TESTS_ARE_HIDDEN,
 				TestBehaviorFieldNames.THE_FOLLOWING_TESTS_ARE_PUBLIC)) {
 			if (node.has(list)) {
@@ -307,6 +307,23 @@ public final class SecurityPolicySchemaValidator {
 		JsonNode node = parent.get(field);
 		if (node != null && !node.isBoolean()) {
 			fail("policy.schema.boolean.optional", child(path, field), quote(node));
+		}
+	}
+
+	/**
+	 * Requires a field to be true or false when it is there. Its absence is left to
+	 * the category, which names the field as required.
+	 *
+	 * @param parent the object holding the field.
+	 * @param field  the field name.
+	 * @param path   the short path of the object.
+	 * @throws MismatchedInputException if the field holds anything else.
+	 */
+	private static void requireBooleanWhenPresent(JsonNode parent, String field, String path)
+			throws MismatchedInputException {
+		JsonNode node = parent.get(field);
+		if (node != null && !node.isBoolean()) {
+			fail("policy.schema.boolean", child(path, field), quote(node));
 		}
 	}
 

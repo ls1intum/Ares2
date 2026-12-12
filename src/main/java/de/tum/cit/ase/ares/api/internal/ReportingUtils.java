@@ -16,7 +16,6 @@ import org.assertj.core.error.AssertJMultipleFailuresError;
 import org.assertj.core.error.MultipleAssertionsError;
 import org.junit.jupiter.api.extension.InvocationInterceptor.Invocation;
 import org.opentest4j.AssertionFailedError;
-import org.opentest4j.IncompleteExecutionException;
 import org.opentest4j.MultipleFailuresError;
 import org.opentest4j.TestAbortedException;
 import org.slf4j.*;
@@ -80,23 +79,24 @@ public final class ReportingUtils {
 	}
 
 	/**
-	 * The report of a failure. A hidden test shows only a fixed text, also for an
-	 * internal Ares fault, which is always logged. Otherwise an internal fault
-	 * shows a fixed text asking to contact the instructor; both are a new prefixed
-	 * {@link SecurityException}. Any other failure is cleaned, or reported as
-	 * {@link #privilegedOnlyReport} says under privileged-only reporting.
+	 * Turns a failure into what the report shows. A hidden test shows only a fixed
+	 * failure without cause or stack, aborts and Ares faults included. Otherwise an
+	 * Ares fault shows a fixed text asking to contact the instructor, and any other
+	 * failure is cleaned, or reported as {@link #privilegedOnlyReport} says under
+	 * privileged-only reporting.
 	 *
 	 * @param t       the failure the test threw
 	 * @param context the context of the test
 	 * @return the failure to report
 	 */
 	public static Throwable processThrowable(Throwable t, TestContext context) {
+		if (context.findTestType().orElse(null) == TestType.HIDDEN) {
+			logHiddenInternalError(t);
+			return hiddenFailure();
+		}
 		boolean aresInternalError = isAresInternalError(t);
 		if (aresInternalError) {
 			LOG.error("Ares internal error during test execution", t); //$NON-NLS-1$
-		}
-		if (context.findTestType().orElse(null) == TestType.HIDDEN) {
-			return new SecurityException(localized("test_guard.hidden_test_failed")); //$NON-NLS-1$
 		}
 		if (aresInternalError) {
 			return new SecurityException(localized("reporting.ares_internal_error")); //$NON-NLS-1$
@@ -108,6 +108,18 @@ public final class ReportingUtils {
 		}
 		return inspectedReport(t, inspection, ConfigurationUtils.getSecurityViolationFeedbackLevel(context),
 				ConfigurationUtils.findPolicyFileName(context));
+	}
+
+	/**
+	 * Notes in the build log that Ares itself failed during a hidden test. The line
+	 * is fixed and carries neither the fault's text nor its stack, because a
+	 * student can read the build log and a hidden test must not reveal why it
+	 * failed.
+	 */
+	private static void logHiddenInternalError(Throwable t) {
+		if (isAresInternalError(t)) {
+			LOG.error("Ares internal error during a hidden test; details are withheld because the test is hidden"); //$NON-NLS-1$
+		}
 	}
 
 	/**
@@ -242,8 +254,8 @@ public final class ReportingUtils {
 	 * @return the failure to report.
 	 */
 	public static Throwable processLifecycleFailure(Throwable t, TestContext context) {
-		if (!(t instanceof IncompleteExecutionException) && context.findTestType().orElse(null) == TestType.HIDDEN) {
-			return new SecurityException(localized("test_guard.hidden_test_failed")); //$NON-NLS-1$
+		if (context.findTestType().orElse(null) == TestType.HIDDEN) {
+			return redactHiddenLifecycleFailure(t);
 		}
 		try {
 			ConfigurationUtils.findPolicyFailureFeedback(context);
@@ -341,6 +353,31 @@ public final class ReportingUtils {
 		boolean mayHideAViolation(SecurityViolationFeedbackLevel level) {
 			return !complete || skipped && hidesTheTarget(level);
 		}
+	}
+
+	/**
+	 * The fixed failure of a hidden test, for every throwable, aborts included,
+	 * since student code can abort a test itself and so turn a failure into a skip.
+	 * Its reason is Student-Code whatever the cause, so the reason says nothing
+	 * about why the hidden test failed.
+	 */
+	private static SecurityException hiddenFailure() {
+		SecurityException failure = new SecurityException(localized("test_guard.hidden_test_failed")); //$NON-NLS-1$
+		failure.setStackTrace(new StackTraceElement[0]);
+		return failure;
+	}
+
+	/**
+	 * Redacts a failure of a hidden test's setup, teardown or Ares callback, or of
+	 * class setup shared with one, logging an Ares fault as the same fixed line a
+	 * hidden test body logs.
+	 *
+	 * @param original the failure.
+	 * @return the fixed hidden result
+	 */
+	public static Throwable redactHiddenLifecycleFailure(Throwable original) {
+		logHiddenInternalError(original);
+		return hiddenFailure();
 	}
 
 	/**
