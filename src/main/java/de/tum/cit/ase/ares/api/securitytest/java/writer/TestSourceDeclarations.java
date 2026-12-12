@@ -3,9 +3,7 @@ package de.tum.cit.ase.ares.api.securitytest.java.writer;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -139,7 +137,8 @@ final class TestSourceDeclarations {
 	 * Whether a class declares a test method of that name or inherits one from a
 	 * superclass or interface declared in the test sources. A test method carries a
 	 * JUnit or Ares test annotation, or an annotation of the test sources marked
-	 * with one. Methods of an enclosing class do not count.
+	 * with one. Methods of an enclosing class do not count, and neither does a test
+	 * a closer declaration of the same name overrides without being a test.
 	 *
 	 * @param testClass  the class.
 	 * @param methodName the method's name.
@@ -150,19 +149,38 @@ final class TestSourceDeclarations {
 	}
 
 	/**
-	 * Whether a class, or a class nested in it at any depth, declares or inherits a
-	 * test method, so a class entry covers at least one test the hook can see.
+	 * Whether a class, or a {@code @Nested} class inside it at any depth, declares
+	 * or inherits a test method, so a class entry covers at least one test JUnit
+	 * runs.
 	 *
 	 * @param testClass the class an entry names.
 	 * @return true when some test falls within the entry
 	 */
 	boolean hasAnyTest(@Nonnull TypeDeclaration<?> testClass) {
-		return hasTest(testClass, method -> true) || memberClasses(testClass).anyMatch(member -> hasAnyTest(member));
+		return hasTest(testClass, method -> true)
+				|| memberClasses(testClass).filter(this::isNested).anyMatch(member -> hasAnyTest(member));
+	}
+
+	/** The canonical name of the annotation that makes JUnit run an inner class. */
+	private static final String NESTED = "org.junit.jupiter.api.Nested";
+
+	/**
+	 * Whether a member class carries JUnit's {@code @Nested}, directly or through
+	 * an annotation of the test sources, which JUnit needs to run its tests as part
+	 * of the enclosing class.
+	 *
+	 * @param member the member class.
+	 * @return true when it does
+	 */
+	private boolean isNested(@Nonnull TypeDeclaration<?> member) {
+		return member.getAnnotations().stream()
+				.anyMatch(annotation -> marks(annotation, member, NESTED, new HashSet<>()));
 	}
 
 	/**
 	 * Whether a class declares a test method a filter accepts, or inherits one from
-	 * a superclass or interface declared in the test sources.
+	 * a superclass or interface declared in the test sources that no declaration of
+	 * a class between them overrides.
 	 *
 	 * @param testClass the class.
 	 * @param wanted    which methods count.
@@ -170,21 +188,118 @@ final class TestSourceDeclarations {
 	 */
 	private boolean hasTest(@Nonnull TypeDeclaration<?> testClass,
 			@Nonnull java.util.function.Predicate<MethodDeclaration> wanted) {
-		Deque<TypeDeclaration<?>> pending = new ArrayDeque<>(List.of(testClass));
-		Set<TypeDeclaration<?>> visited = new HashSet<>();
-		while (!pending.isEmpty()) {
-			TypeDeclaration<?> current = pending.pop();
-			if (!visited.add(current)) {
-				continue;
-			}
-			TypeDeclaration<?> declaring = current;
-			if (current.getMethods().stream().filter(wanted).anyMatch(method -> isTest(method, declaring))) {
-				return true;
-			}
-			supertypes(current).stream().map(supertype -> resolve(supertype, current)).flatMap(Optional::stream)
-					.forEach(pending::push);
+		Map<TypeDeclaration<?>, Set<TypeDeclaration<?>>> supertypesOf = new HashMap<>();
+		supertypesOf(testClass, supertypesOf);
+		return supertypesOf.keySet().stream().anyMatch(type -> type.getMethods().stream().filter(wanted)
+				.anyMatch(method -> isTest(method, type) && !isOverridden(method, type, supertypesOf)));
+	}
+
+	/**
+	 * Every supertype of a class declared in the test sources, at any depth, added
+	 * for the class and each of those supertypes.
+	 *
+	 * @param type         the class.
+	 * @param supertypesOf the supertypes found so far, by class, filled in.
+	 * @return the class's supertypes
+	 */
+	@Nonnull
+	private Set<TypeDeclaration<?>> supertypesOf(@Nonnull TypeDeclaration<?> type,
+			@Nonnull Map<TypeDeclaration<?>, Set<TypeDeclaration<?>>> supertypesOf) {
+		Set<TypeDeclaration<?>> known = supertypesOf.get(type);
+		if (known != null) {
+			return known;
 		}
-		return false;
+		Set<TypeDeclaration<?>> all = new HashSet<>();
+		supertypesOf.put(type, all);
+		supertypes(type).stream().map(supertype -> resolve(supertype, type)).flatMap(Optional::stream)
+				.forEach(supertype -> {
+					all.add(supertype);
+					all.addAll(supertypesOf(supertype, supertypesOf));
+				});
+		return all;
+	}
+
+	/**
+	 * Whether a class below the one declaring a method, on the way to the test
+	 * class, declares a method overriding it, which then runs in its place.
+	 *
+	 * @param method       the method.
+	 * @param declaring    the class declaring it.
+	 * @param supertypesOf every class of the hierarchy with its supertypes.
+	 * @return true when it is overridden
+	 */
+	private static boolean isOverridden(@Nonnull MethodDeclaration method, @Nonnull TypeDeclaration<?> declaring,
+			@Nonnull Map<TypeDeclaration<?>, Set<TypeDeclaration<?>>> supertypesOf) {
+		return supertypesOf.entrySet().stream().filter(entry -> entry.getValue().contains(declaring))
+				.anyMatch(entry -> entry.getKey().getMethods().stream()
+						.anyMatch(other -> overrides(other, entry.getKey(), method, declaring)));
+	}
+
+	/**
+	 * Whether a method overrides another: same name and parameter types, neither
+	 * private nor static, and a package-private one only from its own package.
+	 *
+	 * @param other     the method that may override.
+	 * @param below     the class declaring it.
+	 * @param method    the method that may be overridden.
+	 * @param declaring the class declaring that one.
+	 * @return true when it does
+	 */
+	private static boolean overrides(@Nonnull MethodDeclaration other, @Nonnull TypeDeclaration<?> below,
+			@Nonnull MethodDeclaration method, @Nonnull TypeDeclaration<?> declaring) {
+		return other.getNameAsString().equals(method.getNameAsString()) && isOverridable(other) && isOverridable(method)
+				&& parameterTypes(other).equals(parameterTypes(method))
+				&& (!isPackagePrivate(method, declaring) || packageOf(below).equals(packageOf(declaring)));
+	}
+
+	/**
+	 * Whether a method takes part in overriding, so is neither private nor static.
+	 *
+	 * @param method the method.
+	 * @return true when it does
+	 */
+	private static boolean isOverridable(@Nonnull MethodDeclaration method) {
+		return !method.isPrivate() && !method.isStatic();
+	}
+
+	/**
+	 * The parameter types of a method by simple name, without type arguments, so
+	 * {@code java.util.List<String>} and {@code List} compare equal.
+	 *
+	 * @param method the method.
+	 * @return the types in order
+	 */
+	@Nonnull
+	private static List<String> parameterTypes(@Nonnull MethodDeclaration method) {
+		return method.getParameters().stream()
+				.map(parameter -> parameter.getType().asString().replaceAll("<.*>", "").replaceAll(".*\\.", "")
+						+ (parameter.isVarArgs() ? "[]" : ""))
+				.toList();
+	}
+
+	/**
+	 * Whether a method is package-private: declared in a class, not an interface,
+	 * without an access modifier.
+	 *
+	 * @param method    the method.
+	 * @param declaring the class declaring it.
+	 * @return true when it is
+	 */
+	private static boolean isPackagePrivate(@Nonnull MethodDeclaration method, @Nonnull TypeDeclaration<?> declaring) {
+		boolean inInterface = declaring instanceof ClassOrInterfaceDeclaration declaration && declaration.isInterface();
+		return !inInterface && !method.isPublic() && !method.isProtected() && !method.isPrivate();
+	}
+
+	/**
+	 * The package a class is declared in.
+	 *
+	 * @param type the class.
+	 * @return the package name, empty for the unnamed package
+	 */
+	@Nonnull
+	private static String packageOf(@Nonnull TypeDeclaration<?> type) {
+		return type.findCompilationUnit().flatMap(CompilationUnit::getPackageDeclaration)
+				.map(declaration -> declaration.getNameAsString()).orElse("");
 	}
 
 	/**
@@ -196,30 +311,32 @@ final class TestSourceDeclarations {
 	 * @return true when JUnit runs it as a test
 	 */
 	private boolean isTest(@Nonnull MethodDeclaration method, @Nonnull TypeDeclaration<?> declaring) {
-		return method.getAnnotations().stream()
-				.anyMatch(annotation -> marksATest(annotation, declaring, new HashSet<>()));
+		return method.getAnnotations().stream().anyMatch(annotation -> TEST_ANNOTATIONS.stream()
+				.anyMatch(target -> marks(annotation, declaring, target, new HashSet<>())));
 	}
 
 	/**
-	 * Whether an annotation is a test annotation, or one declared in the test
-	 * sources that is itself marked with a test annotation, at any depth. The name
-	 * is looked up like a supertype's, so a declaration of the test sources wins
-	 * over a JUnit annotation of the same simple name it shadows.
+	 * Whether an annotation is a given JUnit or Ares annotation, or one declared in
+	 * the test sources that is itself marked with it, at any depth. The name is
+	 * looked up like a supertype's, so a declaration of the test sources wins over
+	 * a JUnit annotation of the same simple name it shadows.
 	 *
 	 * @param annotation the annotation as written.
 	 * @param context    the declaration it is written on.
+	 * @param target     the canonical name of the annotation looked for.
 	 * @param seen       the annotation declarations already followed.
-	 * @return true when it makes a method a test
+	 * @return true when it stands for the target
 	 */
-	private boolean marksATest(@Nonnull AnnotationExpr annotation, @Nonnull TypeDeclaration<?> context,
-			@Nonnull Set<TypeDeclaration<?>> seen) {
+	private boolean marks(@Nonnull AnnotationExpr annotation, @Nonnull TypeDeclaration<?> context,
+			@Nonnull String target, @Nonnull Set<TypeDeclaration<?>> seen) {
 		for (String candidate : candidateNames(annotation.getNameAsString(), context)) {
 			Optional<TypeDeclaration<?>> declared = findClass(candidate);
 			if (declared.isPresent()) {
 				return declared.get() instanceof AnnotationDeclaration declaration && seen.add(declaration)
-						&& declaration.getAnnotations().stream().anyMatch(meta -> marksATest(meta, declaration, seen));
+						&& declaration.getAnnotations().stream()
+								.anyMatch(meta -> marks(meta, declaration, target, seen));
 			}
-			if (TEST_ANNOTATIONS.contains(candidate)) {
+			if (target.equals(candidate)) {
 				return true;
 			}
 		}

@@ -2612,7 +2612,7 @@ class GeneratedAllHooksTest {
 
 		/** The public entries of the policies that hide unlisted tests. */
 		private static final List<String> VISIBILITY_PUBLIC = List.of("com.example.fixtures.Shown",
-				"com.example.fixtures.Layered.Inner");
+				"com.example.fixtures.Layered.Inner", "com.example.fixtures.OverriddenBase#check");
 
 		/**
 		 * The generated ArchUnit security test class of the {@code com.example}
@@ -3511,6 +3511,28 @@ class GeneratedAllHooksTest {
 		}
 
 		/**
+		 * A public entry on a method that a test class overrides does not name the
+		 * overriding test, so under a policy that hides unlisted tests that test is
+		 * held back before the deadline, its output included.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void aPublicEntryOnAnOverriddenMethodDoesNotRevealTheOverride() throws Exception {
+			PrintStream previousOut = System.out;
+			ByteArrayOutputStream output = new ByteArrayOutputStream();
+			List<String> before;
+			try (PrintStream sink = new PrintStream(output, true, StandardCharsets.UTF_8)) {
+				System.setOut(sink);
+				before = failureMessages(run(visibility, "Overrides", Locale.ENGLISH));
+			} finally {
+				System.setOut(previousOut);
+			}
+			assertThat(before).containsExactly(beforeDeadline(Locale.ENGLISH));
+			assertThat(output.toString(StandardCharsets.UTF_8)).doesNotContain("SECRET_OVERRIDE_OUTPUT");
+		}
+
+		/**
 		 * The sentinel passes under a policy that hides unlisted tests, since a
 		 * generated class is never hidden.
 		 *
@@ -4059,6 +4081,31 @@ class GeneratedAllHooksTest {
 					package com.example.fixtures;
 
 					class Dives extends DivingBase {
+					}
+					""");
+			Files.writeString(folder.resolve("OverriddenBase.java"), """
+					package com.example.fixtures;
+
+					import org.junit.jupiter.api.Test;
+
+					abstract class OverriddenBase {
+						@Test
+						void check() {
+						}
+					}
+					""");
+			Files.writeString(folder.resolve("Overrides.java"), """
+					package com.example.fixtures;
+
+					import org.junit.jupiter.api.Test;
+
+					class Overrides extends OverriddenBase {
+						@Test
+						@Override
+						void check() {
+							System.out.print("SECRET_OVERRIDE_OUTPUT");
+							throw new IllegalStateException("secret override");
+						}
 					}
 					""");
 		}

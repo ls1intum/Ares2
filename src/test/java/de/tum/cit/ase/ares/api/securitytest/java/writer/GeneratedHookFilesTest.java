@@ -1744,6 +1744,127 @@ class GeneratedHookFilesTest {
 		}
 
 		/**
+		 * An entry naming no test JUnit runs stops the generator, naming the entry: a
+		 * test a subclass overrides with a method that is not a test, also through
+		 * either side of a diamond of interfaces, and a class whose only tests sit in
+		 * an inner class without {@code @Nested}.
+		 *
+		 * @param entry the entry.
+		 * @throws IOException if the sources cannot be written
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = { "com.example.SealTest#dives", "com.example.OtterTest",
+				"com.example.BlockFirstTest#check", "com.example.PassFirstTest#check" })
+		void anEntryNamingNoTestJUnitRunsStopsTheGenerator(String entry) throws IOException {
+			writeOverridesAndInnerClasses();
+
+			assertThatThrownBy(() -> writer(null).write(configured(entry), PACKAGE, testFolder))
+					.isInstanceOf(SecurityException.class).hasMessageContaining(entry);
+			assertThat(source(HiddenTestsSources.JUPITER_HOOK)).doesNotExist();
+		}
+
+		/**
+		 * A test the subclass inherits without overriding it, also beside an overload
+		 * or a same-named method in another package that cannot override it, and a
+		 * class whose tests sit in a {@code @Nested} class, directly or through an
+		 * annotation of the test sources, are accepted.
+		 *
+		 * @param entry the entry.
+		 * @throws IOException if the sources cannot be written
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = { "com.example.SealTest#swims", "com.example.BeaverTest", "com.example.SealTest#rests",
+				"com.example.other.FarSealTest#hides", "com.example.MoleTest" })
+		void anInheritedTestAndANestedClassAreAccepted(String entry) throws IOException {
+			writeOverridesAndInnerClasses();
+
+			assertThat(writer(null).write(configured(entry), PACKAGE, testFolder).jupiterHooks()).isNotEmpty();
+		}
+
+		/**
+		 * Writes test classes overriding inherited tests or declaring overloads and
+		 * same-named methods beside them, a diamond of interfaces in both orders, and
+		 * classes whose tests sit in plain, {@code @Nested} and composed nested inner
+		 * classes.
+		 *
+		 * @throws IOException if a source cannot be written
+		 */
+		private void writeOverridesAndInnerClasses() throws IOException {
+			Files.writeString(testFolder.resolve("com/example/SealTest.java"), """
+					package com.example;
+					import org.junit.jupiter.api.Test;
+					public abstract class DivingTest {
+						@Test void dives() {}
+						@Test void swims() {}
+						@Test void rests() {}
+						@Test void hides() {}
+					}
+					class SealTest extends DivingTest {
+						@Override void dives() {}
+						void rests(int minutes) {}
+					}
+					""");
+			Path other = Files.createDirectories(testFolder.resolve("com/example/other"));
+			Files.writeString(other.resolve("FarSealTest.java"), """
+					package com.example.other;
+					class FarSealTest extends com.example.DivingTest {
+						void hides() {}
+					}
+					""");
+			Files.writeString(testFolder.resolve("com/example/BlockFirstTest.java"), """
+					package com.example;
+					import org.junit.jupiter.api.Test;
+					interface Root {
+						@Test default void check() {}
+					}
+					interface Block extends Root {
+						@Override default void check() {}
+					}
+					interface Pass extends Root {
+					}
+					class BlockFirstTest implements Block, Pass {
+					}
+					class PassFirstTest implements Pass, Block {
+					}
+					""");
+			Files.writeString(testFolder.resolve("com/example/MoleTest.java"), """
+					package com.example;
+					import java.lang.annotation.Retention;
+					import java.lang.annotation.RetentionPolicy;
+					import org.junit.jupiter.api.Nested;
+					import org.junit.jupiter.api.Test;
+					@Retention(RetentionPolicy.RUNTIME)
+					@Nested
+					@interface Burrow {
+					}
+					class MoleTest {
+						@Burrow class Tunnel {
+							@Test void digs() {}
+						}
+					}
+					""");
+			Files.writeString(testFolder.resolve("com/example/OtterTest.java"), """
+					package com.example;
+					import org.junit.jupiter.api.Test;
+					class OtterTest {
+						class Plain {
+							@Test void floats() {}
+						}
+					}
+					""");
+			Files.writeString(testFolder.resolve("com/example/BeaverTest.java"), """
+					package com.example;
+					import org.junit.jupiter.api.Nested;
+					import org.junit.jupiter.api.Test;
+					class BeaverTest {
+						@Nested class Deep {
+							@Test void builds() {}
+						}
+					}
+					""");
+		}
+
+		/**
 		 * A source whose folder says one package but which declares another stops the
 		 * generator under either name, so the hook can never see a different class than
 		 * the one the entry was checked against.

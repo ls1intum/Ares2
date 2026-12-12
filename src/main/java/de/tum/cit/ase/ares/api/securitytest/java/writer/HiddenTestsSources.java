@@ -1051,14 +1051,15 @@ final class HiddenTestsSources {
 				/**
 				 * The nearest method entry for a test: its own class first, then its
 				 * supertypes, so an entry naming the class that declares an inherited test
-				 * covers it too.
+				 * covers it too. The search ends at the first class declaring the method,
+				 * since that declaration is the one that runs.
 				 *
 				 * @param testClass the test's class
 				 * @param method the test's method name
 				 * @return true for hidden, false for public, empty when no method entry names it
 				 */
 				private static Optional<Boolean> byMethodEntry(Class<?> testClass, String method) {
-					for (Class<?> type : typeHierarchy(testClass)) {
+					for (Class<?> type : methodEntryOwners(testClass, method)) {
 						Optional<Boolean> listed = Optional.ofNullable(type.getCanonicalName())
 								.flatMap(name -> listedAsHidden(name + "#" + method));
 						if (listed.isPresent()) {
@@ -1089,6 +1090,49 @@ final class HiddenTestsSources {
 						}
 					}
 					return ordered;
+				}
+
+				/**
+				 * The classes a method entry for a test may name, in the order the policy
+				 * model looks them up: the test's class, then its supertypes, ending at the
+				 * first class declaring the method, since an entry on a method that
+				 * declaration overrides does not name the test that runs.
+				 *
+				 * @param testClass the test's class
+				 * @param method the test's method name
+				 * @return the classes, nearest first
+				 */
+				private static List<Class<?>> methodEntryOwners(Class<?> testClass, String method) {
+					List<Class<?>> owners = new ArrayList<>();
+					java.util.Deque<Class<?>> pending = new java.util.ArrayDeque<>(List.of(testClass));
+					while (!pending.isEmpty()) {
+						Class<?> current = pending.poll();
+						if (!owners.contains(current)) {
+							owners.add(current);
+							if (declaresOverridable(current, method)) {
+								return owners;
+							}
+							if (current.getSuperclass() != null) {
+								pending.add(current.getSuperclass());
+							}
+							pending.addAll(List.of(current.getInterfaces()));
+						}
+					}
+					return owners;
+				}
+
+				/**
+				 * Whether a class declares a method of that name that a subclass could
+				 * override, so not a private or static one.
+				 *
+				 * @param type the class
+				 * @param method the method's name
+				 * @return whether such a method is declared
+				 */
+				private static boolean declaresOverridable(Class<?> type, String method) {
+					return Stream.of(type.getDeclaredMethods()).filter(declared -> declared.getName().equals(method))
+							.anyMatch(declared -> !java.lang.reflect.Modifier.isPrivate(declared.getModifiers())
+									&& !java.lang.reflect.Modifier.isStatic(declared.getModifiers()));
 				}
 
 				/**
@@ -1164,7 +1208,7 @@ final class HiddenTestsSources {
 				 * @return the entry, empty when no entry names the test
 				 */
 				private static Optional<Listed> listedEntry(Class<?> testClass, String methodName) {
-					for (Class<?> type : typeHierarchy(testClass)) {
+					for (Class<?> type : methodEntryOwners(testClass, methodName)) {
 						String entry = type.getCanonicalName() + "#" + methodName;
 						Optional<Boolean> hidden = type.getCanonicalName() == null ? Optional.empty() : listedAsHidden(entry);
 						if (hidden.isPresent()) {
