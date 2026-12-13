@@ -185,7 +185,7 @@ overrides:
   serialize-javascript: 7.1.5
   uuid: 14.0.3
   tinypool: 2.2.0
-  minimatch@10: 11.0.11
+  minimatch@10: 11.0.12
   '@svgr/plugin-svgo>deepmerge': '-'
 
 importers:
