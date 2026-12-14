@@ -1237,7 +1237,7 @@ final class StrictTimeoutSources {
 					/**
 					 * What was reached for.
 					 *
-					 * @return file, network, command, thread or architecture
+					 * @return file, network, command, thread, architecture, uninspectable or protected
 					 */
 					public String kind() {
 						return kind;

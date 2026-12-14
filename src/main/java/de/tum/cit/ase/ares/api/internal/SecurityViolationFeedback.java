@@ -555,7 +555,8 @@ public final class SecurityViolationFeedback {
 	/**
 	 * A blocked action, read from its violation.
 	 *
-	 * @param kind    file, network, command, thread or architecture.
+	 * @param kind    file, network, command, thread, architecture, uninspectable or
+	 *                protected.
 	 * @param action  what was attempted; for an architecture finding, its rule key.
 	 * @param target  what the action targeted.
 	 * @param message the full message.

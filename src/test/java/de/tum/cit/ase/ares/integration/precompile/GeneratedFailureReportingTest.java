@@ -1175,6 +1175,21 @@ class GeneratedFailureReportingTest {
 		}
 
 		/**
+		 * A change to a policy file of the test run, which no entry can allow, gets no
+		 * allow hint at DEBUG, while privileged-only reporting at HIGH names only the
+		 * file action, as for any blocked file action.
+		 *
+		 * @throws Exception if the generated hook cannot be loaded
+		 */
+		@Test
+		void aPolicyFileChangeGetsNoHint() throws Exception {
+			assertThat(renderedAtDebug(new Blocked("protected", "overwrite", "/x/policy.yaml")))
+					.isEqualTo("Main.run tried to illegally overwrite /x/policy.yaml but was blocked by Ares.");
+			assertThat(inEnglish(() -> renderedBy(full, new Blocked("protected", "delete", "/x/policy.yaml"))))
+					.isEqualTo(inEnglish(() -> SecurityViolationFeedbackTexts.medium("file.delete")));
+		}
+
+		/**
 		 * With privileged-only reporting at HIGH, a blocked thread manipulation shows
 		 * its own kind, as a blocked thread creation does, while LOW still shows only
 		 * that a policy was violated.

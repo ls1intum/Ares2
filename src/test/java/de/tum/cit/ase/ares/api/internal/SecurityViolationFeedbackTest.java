@@ -418,8 +418,7 @@ class SecurityViolationFeedbackTest {
 	 * @param phrase the MEDIUM phrase key's last part
 	 */
 	@ParameterizedTest
-	@org.junit.jupiter.params.provider.CsvSource({ "overwrite,file.overwrite", "create,file.create",
-			"delete,file.delete" })
+	@CsvSource({ "overwrite,file.overwrite", "create,file.create", "delete,file.delete" })
 	void aPolicyFileChangeGetsNoHint(String action, String phrase) {
 		SecurityViolationFeedback.Violation protectedFile = new SecurityViolationFeedback.Violation("protected", action,
 				"/exercise/policy.yaml", HIGH);
