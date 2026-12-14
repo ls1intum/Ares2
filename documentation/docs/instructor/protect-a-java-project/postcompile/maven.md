@@ -132,6 +132,8 @@ The alternative some guides use, pointing `-javaagent` at `${settings.localRepos
     <artifactId>maven-surefire-plugin</artifactId>
     <version>3.6.0</version>
     <configuration>
+        <printSummary>false</printSummary>
+        <useFile>true</useFile>
         <argLine>
             @{argLine}
             "-javaagent:${project.build.directory}/ares/ares-agent.jar"
@@ -298,11 +300,11 @@ and live in the repository at
 - `MavenReservedPackages.xml`
 - `ReservedPackagePrefixes.txt` (the machine-readable prefix list)
 
-Two versions are pinned. `RESERVED_PACKAGE_PREFIX_VERSION = 3` is the prefix data. `RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION = 3` is the build-side contract that enforces it. Your exercise and its continuous integration (CI) must pin both.
+Two versions are pinned. `RESERVED_PACKAGE_PREFIX_VERSION = 4` is the prefix data. `RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION = 3` is the build-side contract that enforces it. Your exercise and its continuous integration (CI) must pin both.
 
 ### Maven
 
-Apply the shipped `MavenReservedPackages.xml`, a `maven-antrun-plugin` check that scans `${project.build.outputDirectory}`. It runs at `process-resources`, after Maven copies the resources and before the compiler runs, and again at `process-classes`, after compilation. The first run stops a service file that makes the compiler run an annotation processor from the submission. Both phases precede `test`, so `mvn test` runs it. Version 2 changed nothing for Maven. Version 3 adds the framework files described below and the run before compilation.
+Apply the shipped `MavenReservedPackages.xml`, a `maven-antrun-plugin` check that scans `${project.build.outputDirectory}`. It runs at `process-resources`, after Maven copies the resources and before the compiler runs, and again at `process-classes`, after compilation. The first run stops a service file that makes the compiler run an annotation processor from the submission. Both phases precede `test`, so `mvn test` runs it. Version 2 changed nothing for Maven. Version 3 adds the framework files described below, the generated package and the run before compilation.
 
 ### About the forbidden package list
 
@@ -314,7 +316,7 @@ root of the student's output, such as `junit-platform.properties`, `archunit.pro
 `logback.xml`. It rejects a `module-info.class` in any folder too, because its `provides`
 clauses make Java run a student class. It compares names ignoring case. Those frameworks read such a
 file from the test class path before Ares is active, so it could run a student class
-unsupervised or hide ArchUnit findings. Keep your own files of this kind in `src/test/resources`, which the check does not scan.
+unsupervised or hide ArchUnit findings. Keep your own files of this kind in `src/test/resources`, which the check does not scan. It reserves `de/tum/cit/ase/ares/generated` as well, where Precompile writes its generated code. Migrate every exercise that still carries an older snippet.
 
 Keep it aligned with `WalaPathClassification.RESERVED_PACKAGE_PREFIX_VERSION` (the prefix data)
 and `RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION` (the build-side contract), and do not disable it.
@@ -335,9 +337,13 @@ and complete working exercises are in
 
 ### What this boundary does not defend against
 
-The build descriptor and the command that invokes it are **trusted instructor configuration**. The failure message says "No bypass flag is supported", and that is a statement about the shipped snippets: they offer no opt-out of their own. It is not a claim that the check survives an adversary who controls the build. Anyone who can edit `build.gradle` or `pom.xml`, or pass `-x verifyAresReservedPackagesV3`, can remove the boundary outright.
+The build descriptor and the command that invokes it are **trusted instructor configuration**. The failure message says "No bypass flag is supported", and that is a statement about the shipped snippets: they offer no opt-out of their own. It is not a claim that the check survives an adversary who controls the build. Anyone who can edit `build.gradle` or `pom.xml`, or pass `-Dmaven.antrun.skip`, can remove the boundary outright.
 
 The threat this addresses is student **code** that declares a reserved package, not student control over the build. Your exercise template and its CI must own the build files and the invocation, and must fail visibly if either is altered.
+
+## Keep hidden report details out of build output
+
+After its deadline, Ares replaces a hidden test's own failure message with `Hidden test failed.`, so the build log shows that text and its stack trace, never the student's message. In the `maven-surefire-plugin` configuration, `printSummary` set to `false` keeps the per-class summary lines out of the log, and `useFile` set to `true` writes the reports to `target/surefire-reports`. Neither setting hides the failure itself, and the report files still contain the details of public failures.
 
 ## Verify your setup
 
@@ -504,6 +510,8 @@ The working version of this file is [`examples/ares-exercise-maven`](https://git
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.6.0</version>
                 <configuration>
+                    <printSummary>false</printSummary>
+                    <useFile>true</useFile>
                     <argLine>
                         @{argLine}
                         "-javaagent:${project.build.directory}/ares/ares-agent.jar"

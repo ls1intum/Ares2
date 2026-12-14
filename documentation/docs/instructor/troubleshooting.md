@@ -60,6 +60,7 @@ lists every part and the rules for writing a new message.
 | `IllegalStateException: Ambiguous project: both Maven and Gradle descriptors are active` | The project has both a `pom.xml` and a `build.gradle`, and the no-policy path has no explicitly selected build tool, so it cannot tell which is authoritative. Discovery fails before any enforcement is configured | Remove the descriptor you do not use, or supply a policy that names the configuration explicitly |
 | `IllegalStateException: Unsupported project: no pom.xml, build.gradle or build.gradle.kts` | The directory the tests run from carries no supported build descriptor | Run from the project root that holds the build descriptor |
 | `Ares refuses to run tests while JUnit parallel execution is enabled` on every test | `junit.jupiter.execution.parallel.enabled=true` is set in `junit-platform.properties`, the build file or a system property. Ares keeps one policy for the whole JVM, so a test that ends in parallel could lift it while another test still runs student code | Remove the setting or set it to `false`. Setting the execution mode to `same_thread` is not enough, because Ares refuses whenever this setting reads `true` |
+| `cannot find symbol: class PrivilegedExceptionsOnly` when compiling the tests | Ares 2.3.0 removed the `@PrivilegedExceptionsOnly` annotation; the setting lives in the security policy only | Remove the annotation and its import, and set `onlyPrivilegedExceptionsAreReported` and `theFailureMessageForOtherExceptionsIs` under `theFollowingTestBehaviorIsConfigured.regardingTheFailureFeedbackForTheTestCases` (see the security policy manual, section 7.7.3) |
 | `logback.xml occurs multiple times on the classpath` | The agent JAR and the ordinary Ares JAR each carry one | A warning only; enforcement is unaffected |
 | `[Xlint:adviceDidNotMatch]` warnings during compilation | An `_ASPECTJ` build reports each Ares advice that found no matching join point in the woven code | Expected and non-fatal when the exercise performs none of those operations. Their presence shows the weaver processed the Ares aspects, so do not suppress the category |
 | The reserved-package check never runs under `gradlew test` | A boundary version 1 snippet hooked `check` alone | Migrate to boundary version 3, which gates every `Test` task too (the Gradle step above) |
@@ -136,11 +137,9 @@ a service file, which JUnit creates even earlier, and for an annotation processo
 compiler runs. Only version 3 of the build boundary stops these: under Maven it rejects the files
 before the compiler starts, and under both build tools before the first test.
 
-The build boundary reports differently under each tool. Under Gradle the build stops with
-`Ares reserved-package validation 3 rejected student output: [...]`, which lists the files. The Maven
-build stops with `Ares reserved-package validation 3 rejected student output.`, which names no file.
-Look in `target/classes` for the names listed above, in any letter case, and for a
-`module-info.class` in any folder. The boundary further refuses any file in the folder of a package
+Under both build tools the build stops with
+`Ares reserved-package validation 3 rejected student output: [...]`, which lists the files. Gradle
+names them relative to the output folder, Maven with their full path. The boundary further refuses any file in the folder of a package
 Ares reserves for itself. When an older boundary lets the build pass, Ares refuses the run at its
 start with a message that names the file and its folder. That check looks only in the default
 output folders `target/classes`, `build/classes/java/main` and `build/resources/main`, below the

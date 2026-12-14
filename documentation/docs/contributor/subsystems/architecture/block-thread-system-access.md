@@ -476,15 +476,14 @@ At runtime, Ares imports the classes via `ArchitectureMode.getJavaClasses(classP
 
 ```java
 JavaClasses javaClasses = new ClassFileImporter()
-    .withImportOption(location ->
-        !location.toString().replace("\\", "/").contains("/de/tum/cit/ase/ares/api/"))
-    .importPath(classPath);
+    .importPath(classPath)
+    .that(JavaClass.Predicates.resideOutsideOfPackage("de.tum.cit.ase.ares.api.."));
 ```
 
 **What happens:**
 1. `ClassFileImporter` scans the given path for `.class` files
 2. Loads class metadata (methods, fields, dependencies)
-3. Excludes Ares' own framework classes (`/de/tum/cit/ase/ares/api/`), so the rules never flag Ares' trusted advice code
+3. Leaves out Ares' own framework classes, judged by the package written in each class (`de.tum.cit.ase.ares.api` and below), never by the file path, so Ares' trusted advice code is not among the classes the rules check
 4. Creates a `JavaClasses` object containing all analysed classes
 
 Note: the **generated-template** variant (see [6.1](#61-writing-architecture-test-cases)) differs slightly. It uses `ImportOption.Predefined.DO_NOT_INCLUDE_TESTS` and imports by package (`importPackages(...)`) instead of by path.
@@ -690,6 +689,8 @@ List<DefaultEntrypoint> customEntryPoints = ReachabilityChecker
     .collect(Collectors.toCollection(ArrayList::new));
 ```
 
+A Precompile test analyses the whole run-time class path, and its first entry names no package. The generated call therefore passes the supervised package as well, as in `buildCallGraph(classPath, "org.example")`. That narrows the entry points to `Lorg/example/` and its subpackages. Without the package, every method of every library on the class path is an entry point, and a library's own forbidden call fails plain student code.
+
 Entry-point lists are cached per (class hierarchy, classpath) in a bounded LRU.
 
 **Entry Point Representation:**
@@ -890,7 +891,7 @@ String testCode = testCase.writeArchitectureTestCase("WALA", "");
 public void threadSystemShouldNotBeAccessed() {
     callGraph = new de.tum.cit.ase.ares.api.architecture.java.wala.CustomCallgraphBuilder(
             System.getProperty("java.class.path"))
-        .buildCallGraph(System.getProperty("java.class.path"));
+        .buildCallGraph(System.getProperty("java.class.path"), "org.example");
     JavaWalaTestCaseCollection.NO_CLASS_MUST_CREATE_THREADS.check(callGraph);
 }
 ```

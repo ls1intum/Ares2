@@ -41,23 +41,18 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	// <editor-fold desc="Constants">
 
 	/**
-	 * Resolves the index of a named field within the given class.
-	 * <p>
-	 * Description: Returns the positional index of the first field whose name
-	 * matches {@code fieldName}. Used to avoid hard-coding field indices that can
-	 * shift across JDK versions (e.g. JDK 21 added a LOGGER field to
-	 * {@link ProcessBuilder}).
+	 * Gives the place of a named field among the declared fields sorted by name,
+	 * the order the advice reads them in. Looking the place up by name avoids
+	 * fixed numbers that shift across JDK versions. A missing field is refused
+	 * rather than read as place 0, which would check the wrong field.
 	 */
 	private static int findFieldIndex(Class<?> clazz, String fieldName) {
-		java.lang.reflect.Field[] fields = clazz.getDeclaredFields();
+		java.lang.reflect.Field[] fields = declaredFieldsInNameOrder(clazz);
 		for (int i = 0; i < fields.length; i++) {
 			if (fieldName.equals(fields[i].getName())) {
 				return i;
 			}
 		}
-		// Fail closed (mirrors the instrumentation backend): a not-found field must not
-		// silently default to index 0, which would make the attribute ignore-filter keep
-		// the wrong field and skip the command/path that actually needs checking.
 		throw new SecurityException(localize("security.instrumentation.field.not.found", fieldName, clazz.getName()));
 	}
 
@@ -626,6 +621,182 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	// </editor-fold>
 	// </editor-fold>
 
+
+	// <editor-fold desc="Protected path handling">
+	/**
+	 * Refuses a change to the policy file of the running test, whatever the policy
+	 * allows. Ares reads that file again before every test, so code that changed it
+	 * would choose the rules of the tests after it. For overwrite and delete, a
+	 * folder above the file counts too, so the folder cannot be moved away. Reads
+	 * and executions change nothing and pass.
+	 */
+	private static void refuseChangeOfProtectedPath(@Nonnull String action, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nonnull String fullMethodSignature, @Nullable Object[] attributes,
+			@Nullable Object[] parameters, @Nullable Object instance, @Nonnull String fileSystemMethodToCheck,
+			@Nullable String studentCalledMethod,
+			@Nonnull JoinPoint thisJoinPoint) {
+		if (!"overwrite".equals(action) && !"create".equals(action) && !"delete".equals(action)) {
+			return;
+		}
+		@Nullable
+		final String[] protectedPaths = getValueFromSettings("pathsProtectedFromChange");
+		if (protectedPaths == null || protectedPaths.length == 0) {
+			return;
+		}
+		boolean foldersAboveCount = !"create".equals(action);
+		@Nullable
+		String touchedPath;
+		if (isCopyOfAFile(declaringTypeName, methodName, instance)) {
+			touchedPath = findProtectedPath(isolateParameter(parameters, 1), IgnoreValues.NONE, protectedPaths,
+					foldersAboveCount);
+		} else {
+			touchedPath = parameters == null ? null
+					: findProtectedPath(parameters, parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature), methodName, instance),
+							protectedPaths, foldersAboveCount);
+		}
+		if (touchedPath == null && instance != null) {
+			touchedPath = findProtectedPath(new Object[] { instance }, IgnoreValues.NONE, protectedPaths,
+					foldersAboveCount);
+		}
+		if (touchedPath == null && attributes != null) {
+			touchedPath = findProtectedPath(attributes,
+					FILE_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT.getOrDefault(extractMethodNameWithoutModifiers(fullMethodSignature), IgnoreValues.NONE),
+					protectedPaths, false);
+		}
+		if (touchedPath != null) {
+			throw new SecurityException(localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
+					localizeAction(action), touchedPath, describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
+					localize("security.advice.denial.reason.policy.file.protected")));
+		}
+	}
+
+	/**
+	 * Tells whether the call is {@code Files.copy} or the copy of a file system the
+	 * JDK provides, which only read their first argument and change only their
+	 * second, so copying the policy file elsewhere stays allowed. A provider of
+	 * other code does not count, as its copy may do anything.
+	 */
+	private static boolean isCopyOfAFile(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object instance) {
+		if (!"copy".equals(methodName)) {
+			return false;
+		}
+		return "java.nio.file.Files".equals(declaringTypeName)
+				|| instance instanceof java.nio.file.spi.FileSystemProvider && instance.getClass().getClassLoader() == null;
+	}
+
+	/**
+	 * Returns the first value, skipping the ignored ones, that names a protected
+	 * path, as the refusal shows it, or {@code null} if none does.
+	 */
+	@Nullable
+	private static String findProtectedPath(@Nonnull Object[] observedVariables, @Nonnull IgnoreValues ignoreVariables,
+			@Nonnull String[] protectedPaths, boolean foldersAboveCount) {
+		for (@Nullable
+		Object observedVariable : filterVariables(observedVariables, ignoreVariables)) {
+			@Nullable
+			String touchedPath = findProtectedPathIn(observedVariable, protectedPaths, foldersAboveCount);
+			if (touchedPath != null) {
+				return touchedPath;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Looks for a protected path in one value, entering arrays and trusted lists the
+	 * same way the allow-list check does.
+	 */
+	@Nullable
+	private static String findProtectedPathIn(@Nullable Object observedVariable, @Nonnull String[] protectedPaths,
+			boolean foldersAboveCount) {
+		if (observedVariable == null || observedVariable instanceof byte[] || observedVariable instanceof Byte[]) {
+			return null;
+		}
+		if (observedVariable.getClass().isArray()) {
+			for (int i = 0; i < Array.getLength(observedVariable); i++) {
+				@Nullable
+				String touchedPath = findProtectedPathIn(Array.get(observedVariable, i), protectedPaths,
+						foldersAboveCount);
+				if (touchedPath != null) {
+					return touchedPath;
+				}
+			}
+			return null;
+		}
+		if (observedVariable instanceof List<?> observedList) {
+			requireTrustedRuntimeType(observedVariable);
+			for (Object element : observedList) {
+				@Nullable
+				String touchedPath = findProtectedPathIn(element, protectedPaths, foldersAboveCount);
+				if (touchedPath != null) {
+					return touchedPath;
+				}
+			}
+			return null;
+		}
+		@Nullable
+		FileTarget target = variableToTarget(observedVariable, true);
+		if (target == null || !namesProtectedPath(target.path(), protectedPaths, foldersAboveCount)) {
+			return null;
+		}
+		return target.toDisplayString();
+	}
+
+	/**
+	 * Tells whether a path, with its links resolved as the allow-list check resolves
+	 * them, is a protected path or, when folders above count, a folder above one.
+	 */
+	private static boolean namesProtectedPath(@Nullable Path path, @Nonnull String[] protectedPaths,
+			boolean foldersAboveCount) {
+		if (path == null) {
+			return false;
+		}
+		@Nonnull
+		Path candidate = realPathForComparison(path);
+		for (@Nonnull
+		String protectedPath : protectedPaths) {
+			@Nonnull
+			Path protectedRealPath = Path.of(protectedPath);
+			if (protectedRealPath.equals(candidate) || foldersAboveCount && protectedRealPath.startsWith(candidate)
+					|| isSameExistingFile(candidate, protectedRealPath)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Tells whether an existing path is the protected file under another name, as
+	 * a hard link is, which no resolving of links reveals.
+	 */
+	private static boolean isSameExistingFile(@Nonnull Path candidate, @Nonnull Path protectedRealPath) {
+		try {
+			return Files.exists(candidate, LinkOption.NOFOLLOW_LINKS) && Files.isSameFile(candidate, protectedRealPath);
+		} catch (IOException e) {
+			return false;
+		}
+	}
+
+	/**
+	 * Resolves a path to its real location: an existing path with every link
+	 * followed, a missing one through its deepest existing folder.
+	 */
+	@Nonnull
+	private static Path realPathForComparison(@Nonnull Path path) {
+		@Nonnull
+		Path absolute = path.toAbsolutePath().normalize();
+		if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+			try {
+				return path.toRealPath();
+			} catch (IOException e) {
+				return absolute;
+			}
+		}
+		return resolveExistingAncestorRealPath(absolute);
+	}
+	// </editor-fold>
+
 	// <editor-fold desc="Check methods">
 	/**
 	 * Map of class names to the parameter index containing the append boolean.
@@ -840,7 +1011,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if (violation == null) {
 			return;
 		}
-		throw new SecurityException(localize("security.advice.illegal.file.execution", systemMethodToCheck,
+		throw AresSecurityViolation.create("file", actionLabel, violation, localize("security.advice.illegal.file.execution", systemMethodToCheck,
 				localizeAction(actionLabel), violation, describeDeniedCall(thisJoinPoint, fullMethodSignature)
 						+ describeCaller(studentCalledMethod),
 						buildDenialReason("file", actionLabel, noAllowRuleConfigured)));
@@ -960,8 +1131,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if (!isFilesMethod && count == 3 && (parameters[2] == null || parameters[2] instanceof File)) {
 			return parameters[2];
 		}
-		throw new SecurityException(localize("security.advice.file.system.malformed.temp.file.creation",
-				systemMethodToCheck, fullMethodSignature));
+		throw AresSecurityViolation.create(UNINSPECTABLE, "create", fullMethodSignature,
+				localize("security.advice.file.system.malformed.temp.file.creation", systemMethodToCheck,
+						fullMethodSignature));
 	}
 
 	/**
@@ -1081,7 +1253,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return;
 		}
 		boolean noAllowRuleConfigured = allowedPaths == null || allowedPaths.length == 0;
-		throw new SecurityException(localize("security.advice.illegal.file.execution", systemMethodToCheck,
+		throw AresSecurityViolation.create("file", "create", violation, localize("security.advice.illegal.file.execution", systemMethodToCheck,
 				localizeAction("create"), violation, describeDeniedCall(thisJoinPoint, fullMethodSignature)
 						+ describeCaller(studentCalledMethod),
 						buildDenialReason("file", "create", noAllowRuleConfigured)));
@@ -1114,37 +1286,16 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	// </editor-fold>
 
 	/**
-	 * Derives the list of file-system actions that need to be validated for a given
-	 * invocation.
-	 * <p>
-	 * Description: Inspects the intercepted method arguments for
-	 * {@link StandardOpenOption} instances and maps them onto the corresponding
-	 * security actions (read, overwrite, create, delete). Also handles legacy I/O
-	 * classes that use boolean append parameters. When append=false is detected for
-	 * classes like FileWriter or FileOutputStream, the action is changed from
-	 * "create" to "overwrite" since the file will be truncated rather than created
-	 * anew.
-	 * <p>
-	 * <b>Semantic Prioritization:</b> When {@code CREATE_NEW} is combined with
-	 * {@code WRITE}, the method returns only "create" as the action. This reflects
-	 * the user's primary intent: creating a new file. The {@code WRITE} option is
-	 * technically required to write content to the newly created file, but it is an
-	 * implementation detail rather than a separate security-relevant operation.
-	 * Without this prioritization, Ares would generate both "create" and
-	 * "overwrite" actions, requiring the policy to allow both operations even
-	 * though the user only intends to create a file. This design allows policy
-	 * files to express intent clearly: {@code pathsAllowedToBeCreated} grants
-	 * permission to create new files (which implicitly includes initial writes),
-	 * while {@code pathsAllowedToBeOverwritten} controls modifications to existing
-	 * files.
-	 * </p>
+	 * Lists what a file call is checked for: from its open options, map mode,
+	 * {@code RandomAccessFile} mode or append flag, else the pointcut's action. A
+	 * read-pointcut call that opens for reading is always checked for read. Options
+	 * naming no action use the pointcut's action; a create pointcut then checks
+	 * nothing.
 	 *
-	 * @param defaultAction     action associated with the pointcut configuration
-	 *                          (e.g., {@code overwrite})
-	 * @param declaringTypeName the fully qualified class name being invoked
-	 * @param parameters        intercepted method arguments that may contain
-	 *                          {@link StandardOpenOption}s
-	 * @return ordered list of action/allow-non-existing pairs to validate
+	 * @param defaultAction     the pointcut's action
+	 * @param declaringTypeName called class
+	 * @param parameters        call arguments
+	 * @return action and allow-missing-path pairs
 	 */
 	private static List<Map.Entry<String, Boolean>> deriveActionChecks(@Nonnull String defaultAction,
 			@Nonnull String declaringTypeName, @Nullable Object[] parameters) {
@@ -1166,24 +1317,11 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return result;
 		}
 
-		// Check for DELETE_ON_CLOSE first - this takes highest priority.
-		// The user's primary intent is to delete the file when using DELETE_ON_CLOSE,
-		// and WRITE is just required to open the channel before deletion.
 		boolean hasDeleteOnClose = options.contains(StandardOpenOption.DELETE_ON_CLOSE);
 
-		// Semantic prioritization for DELETE_ON_CLOSE:
-		// When DELETE_ON_CLOSE is present, we ALWAYS treat this as a "delete" operation
-		// regardless of other options or the default action from the pointcut.
-		// This is because DELETE_ON_CLOSE expresses clear intent: delete the file when done.
 		if (hasDeleteOnClose) {
 			actions.put("delete", false);
-		}
-		// Semantic prioritization: CREATE_NEW indicates the primary intent is file creation.
-		// When CREATE_NEW is present with WRITE, we treat this as a pure "create" operation.
-		// The WRITE option is technically required to write content to the new file, but it
-		// does not represent a separate "overwrite" intent - the file doesn't exist yet.
-		// This allows policies to grant "create" permission without also requiring "overwrite".
-		else {
+		} else {
 			boolean hasCreateNew = options.contains(StandardOpenOption.CREATE_NEW);
 			boolean hasWrite = options.contains(StandardOpenOption.WRITE)
 					|| options.contains(StandardOpenOption.APPEND)
@@ -1222,6 +1360,10 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			}
 		}
 
+		if ("read".equals(defaultAction) && !options.isEmpty() && opensForReading(options)) {
+			actions.merge("read", false, Boolean::logicalOr);
+		}
+
 		// Semantic rule 1: when both "create" (from CREATE option) and "overwrite" (from WRITE option)
 		// are present, the primary intent is "write to file, creating if not exists" = overwrite.
 		// Merge into a single "overwrite" check with allowNonExisting=true so that non-existing
@@ -1246,10 +1388,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 
 		if (actions.isEmpty()) {
-			// If OpenOptions were found but none matched the expected actions for this pointcut,
-			// this pointcut is not responsible for this call - return empty list to skip validation.
-			// This prevents multiple pointcuts from all trying to validate the same call.
-			if (!options.isEmpty()) {
+			if (!options.isEmpty() && "create".equals(defaultAction)) {
 				return Collections.emptyList();
 			}
 			// Check for RandomAccessFile mode string first
@@ -1279,6 +1418,19 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		List<Map.Entry<String, Boolean>> result = new ArrayList<>(actions.size());
 		actions.forEach((act, allowNonExistingPathsToBeConsidered) -> result.add(Map.entry(act, allowNonExistingPathsToBeConsidered)));
 		return result;
+	}
+
+	/**
+	 * Tells whether the Java runtime opens a file for reading with these options:
+	 * when {@code READ} is given, or when neither {@code WRITE} nor {@code APPEND}
+	 * is.
+	 *
+	 * @param options open options of the call
+	 * @return {@code true} if the opened channel can read the file
+	 */
+	private static boolean opensForReading(@Nonnull Set<StandardOpenOption> options) {
+		return options.contains(StandardOpenOption.READ)
+				|| !(options.contains(StandardOpenOption.WRITE) || options.contains(StandardOpenOption.APPEND));
 	}
 
 	/**
@@ -1691,7 +1843,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if (instance != null) {
 			try {
 				@Nonnull
-				java.lang.reflect.Field[] fields = instance.getClass().getDeclaredFields();
+				java.lang.reflect.Field[] fields = declaredFieldsInNameOrder(instance.getClass());
 				attributes = new Object[fields.length];
 				for (int i = 0; i < fields.length; i++) {
 					if (java.lang.reflect.Modifier.isStatic(fields[i].getModifiers())) {
@@ -1722,6 +1874,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		@Nullable
 		String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
+		refuseChangeOfProtectedPath(action, declaringTypeName, methodName, fullMethodSignature, attributes, parameters,
+				instance, systemMethodToCheck, studentCalledMethod, thisJoinPoint);
 		if (checkCopyOrTransferSpecialCase(action, declaringTypeName, methodName, parameters, instance,
 				systemMethodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint)) {
 			return;
@@ -1741,7 +1895,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			default -> throw new SecurityException(localize("security.advice.file.system.unknown.action", action));
 			});
 			if (!allowsAllPaths(allowedPreferencePaths)) {
-				throw new SecurityException(localize("security.advice.illegal.file.execution", systemMethodToCheck,
+				throw AresSecurityViolation.create("file", action, PREFERENCES_BACKING_STORE, localize("security.advice.illegal.file.execution", systemMethodToCheck,
 						localizeAction(action), PREFERENCES_BACKING_STORE,
 						describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
 						buildDenialReason("file", action, allowedPreferencePaths == null || allowedPreferencePaths.length == 0)));
@@ -1791,7 +1945,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				boolean isExemptSystemFileAccess = !isClassLoaderAccess && !isSystemJarRead
 						&& isExemptSystemFileAccess(actionToCheck, illegallyInteractedThroughParameter);
 				if (!isClassLoaderAccess && !isSystemJarRead && !isExemptSystemFileAccess) {
-					throw new SecurityException(localize(
+					throw AresSecurityViolation.create("file", actionToCheck, illegallyInteractedThroughParameter, localize(
 							"security.advice.illegal.file.execution", systemMethodToCheck, localizeAction(messageAction),
 							illegallyInteractedThroughParameter,
 							describeDeniedCall(thisJoinPoint, fullMethodSignature)
@@ -1816,7 +1970,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				}
 
 				if (!isInternalAllowed) {
-					throw new SecurityException(localize(
+					throw AresSecurityViolation.create("file", actionToCheck, illegallyInteractedThroughReceiver, localize(
 							"security.advice.illegal.file.execution", systemMethodToCheck, localizeAction(messageAction),
 							illegallyInteractedThroughReceiver,
 							describeDeniedCall(thisJoinPoint, fullMethodSignature)
@@ -1850,7 +2004,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				}
 
 				if (!isInternalAllowed) {
-					throw new SecurityException(localize(
+					throw AresSecurityViolation.create("file", actionToCheck, illegallyInteractedThroughAttribute, localize(
 							"security.advice.illegal.file.execution", systemMethodToCheck, localizeAction(messageAction),
 							illegallyInteractedThroughAttribute,
 							describeDeniedCall(thisJoinPoint, fullMethodSignature)

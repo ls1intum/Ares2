@@ -230,9 +230,9 @@ public class JavaArchunitTestCase extends JavaArchitectureTestCase {
 
 	/**
 	 * Runs the rule once per configuration and replays its outcome afterwards. The
-	 * key holds the rule, the exempt classes, the checked classes and, for package
-	 * imports, the permitted packages and the test classes, so runs that differ in
-	 * any of them never share an outcome.
+	 * key holds the rule, the exempt classes, the checked classes, the message
+	 * language and, for package imports, the permitted packages and the test
+	 * classes, so runs that differ in any of them never share an outcome.
 	 *
 	 * @param architectureMode the architecture mode
 	 * @param aopMode          the AOP mode
@@ -249,11 +249,12 @@ public class JavaArchunitTestCase extends JavaArchitectureTestCase {
 					allowedPackages.stream().map(PackagePermission::importTheFollowingPackage));
 			String testClassesSignature = unambiguousSignature(getTestClassNames().stream());
 			String pkgKey = allowedSignature + "#" + allowedClassesSignature + "#" + testClassesSignature + "@"
-					+ javaClassesToken(javaClasses);
+					+ javaClassesToken(javaClasses) + "#" + messageLanguage();
 			task = PACKAGE_OUTCOME_CACHE.computeIfAbsent(pkgKey,
 					unusedKey -> new java.util.concurrent.FutureTask<>(() -> runRuleAndCapture(supported)));
 		} else {
-			String key = supported.name() + "#" + allowedClassesSignature + "@" + javaClassesToken(javaClasses);
+			String key = supported.name() + "#" + allowedClassesSignature + "@" + javaClassesToken(javaClasses) + "#"
+					+ messageLanguage();
 			task = RULE_OUTCOME_CACHE.computeIfAbsent(key,
 					unusedKey -> new java.util.concurrent.FutureTask<>(() -> runRuleAndCapture(supported)));
 		}
@@ -262,6 +263,18 @@ public class JavaArchunitTestCase extends JavaArchitectureTestCase {
 		if (cached.isPresent()) {
 			throw cached.get();
 		}
+	}
+
+	/**
+	 * The language Ares writes its messages in right now, the one
+	 * {@link de.tum.cit.ase.ares.api.localization.Messages} reads. A cached refusal
+	 * carries its message, so the language belongs to the key.
+	 *
+	 * @return the language tag
+	 */
+	@Nonnull
+	private static String messageLanguage() {
+		return java.util.Locale.getDefault(java.util.Locale.Category.DISPLAY).toLanguageTag();
 	}
 
 	/**

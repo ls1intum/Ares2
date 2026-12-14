@@ -646,6 +646,183 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	// </editor-fold>
 	// </editor-fold>
 
+	// <editor-fold desc="Protected path handling">
+	/**
+	 * Refuses a change to the policy file of the running test, whatever the policy
+	 * allows. Ares reads that file again before every test, so code that changed it
+	 * would choose the rules of the tests after it. For overwrite and delete, a
+	 * folder above the file counts too, so the folder cannot be moved away. Reads
+	 * and executions change nothing and pass.
+	 */
+	private static void refuseChangeOfProtectedPath(@Nonnull String action, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nonnull String fullMethodSignature, @Nullable Object[] attributes,
+			@Nullable Object[] parameters, @Nullable Object instance, @Nonnull String fileSystemMethodToCheck,
+			@Nullable String studentCalledMethod) {
+		if (!"overwrite".equals(action) && !"create".equals(action) && !"delete".equals(action)) {
+			return;
+		}
+		@Nullable
+		final String[] protectedPaths = getValueFromSettings("pathsProtectedFromChange");
+		if (protectedPaths == null || protectedPaths.length == 0) {
+			return;
+		}
+		boolean foldersAboveCount = !"create".equals(action);
+		@Nullable
+		String touchedPath;
+		if (isCopyOfAFile(declaringTypeName, methodName, instance)) {
+			touchedPath = findProtectedPath(isolateParameter(parameters, 1), IgnoreValues.NONE, protectedPaths,
+					foldersAboveCount);
+		} else {
+			touchedPath = parameters == null ? null
+					: findProtectedPath(parameters,
+							parameterIgnoreValues(declaringTypeName + "." + methodName, methodName, instance),
+							protectedPaths, foldersAboveCount);
+		}
+		if (touchedPath == null && instance != null) {
+			touchedPath = findProtectedPath(new Object[] { instance }, IgnoreValues.NONE, protectedPaths,
+					foldersAboveCount);
+		}
+		if (touchedPath == null && attributes != null) {
+			touchedPath = findProtectedPath(attributes, FILE_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT
+					.getOrDefault(declaringTypeName + "." + methodName, IgnoreValues.NONE), protectedPaths, false);
+		}
+		if (touchedPath != null) {
+			throw new SecurityException(
+					localize("security.advice.illegal.file.execution", fileSystemMethodToCheck, localizeAction(action),
+							touchedPath, describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
+							localize("security.advice.denial.reason.policy.file.protected")));
+		}
+	}
+
+	/**
+	 * Tells whether the call is {@code Files.copy} or the copy of a file system the
+	 * JDK provides, which only read their first argument and change only their
+	 * second, so copying the policy file elsewhere stays allowed. A provider of
+	 * other code does not count, as its copy may do anything.
+	 */
+	private static boolean isCopyOfAFile(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object instance) {
+		if (!"copy".equals(methodName)) {
+			return false;
+		}
+		return "java.nio.file.Files".equals(declaringTypeName)
+				|| instance instanceof java.nio.file.spi.FileSystemProvider
+						&& instance.getClass().getClassLoader() == null;
+	}
+
+	/**
+	 * Returns the first value, skipping the ignored ones, that names a protected
+	 * path, as the refusal shows it, or {@code null} if none does.
+	 */
+	@Nullable
+	private static String findProtectedPath(@Nonnull Object[] observedVariables, @Nonnull IgnoreValues ignoreVariables,
+			@Nonnull String[] protectedPaths, boolean foldersAboveCount) {
+		for (@Nullable
+		Object observedVariable : filterVariables(observedVariables, ignoreVariables)) {
+			@Nullable
+			String touchedPath = findProtectedPathIn(observedVariable, protectedPaths, foldersAboveCount);
+			if (touchedPath != null) {
+				return touchedPath;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Looks for a protected path in one value, entering arrays and trusted lists
+	 * the same way the allow-list check does.
+	 */
+	@Nullable
+	private static String findProtectedPathIn(@Nullable Object observedVariable, @Nonnull String[] protectedPaths,
+			boolean foldersAboveCount) {
+		if (observedVariable == null || observedVariable instanceof byte[] || observedVariable instanceof Byte[]) {
+			return null;
+		}
+		if (observedVariable.getClass().isArray()) {
+			for (int i = 0; i < Array.getLength(observedVariable); i++) {
+				@Nullable
+				String touchedPath = findProtectedPathIn(Array.get(observedVariable, i), protectedPaths,
+						foldersAboveCount);
+				if (touchedPath != null) {
+					return touchedPath;
+				}
+			}
+			return null;
+		}
+		if (observedVariable instanceof List<?> observedList) {
+			requireTrustedRuntimeType(observedVariable);
+			for (Object element : observedList) {
+				@Nullable
+				String touchedPath = findProtectedPathIn(element, protectedPaths, foldersAboveCount);
+				if (touchedPath != null) {
+					return touchedPath;
+				}
+			}
+			return null;
+		}
+		@Nullable
+		FileTarget target = variableToTarget(observedVariable, true);
+		if (target == null || !namesProtectedPath(target.path(), protectedPaths, foldersAboveCount)) {
+			return null;
+		}
+		return target.toDisplayString();
+	}
+
+	/**
+	 * Tells whether a path, with its links resolved as the allow-list check
+	 * resolves them, is a protected path or, when folders above count, a folder
+	 * above one.
+	 */
+	private static boolean namesProtectedPath(@Nullable Path path, @Nonnull String[] protectedPaths,
+			boolean foldersAboveCount) {
+		if (path == null) {
+			return false;
+		}
+		@Nonnull
+		Path candidate = realPathForComparison(path);
+		for (@Nonnull
+		String protectedPath : protectedPaths) {
+			@Nonnull
+			Path protectedRealPath = Path.of(protectedPath);
+			if (protectedRealPath.equals(candidate) || foldersAboveCount && protectedRealPath.startsWith(candidate)
+					|| isSameExistingFile(candidate, protectedRealPath)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Tells whether an existing path is the protected file under another name, as a
+	 * hard link is, which no resolving of links reveals.
+	 */
+	private static boolean isSameExistingFile(@Nonnull Path candidate, @Nonnull Path protectedRealPath) {
+		try {
+			return Files.exists(candidate, LinkOption.NOFOLLOW_LINKS) && Files.isSameFile(candidate, protectedRealPath);
+		} catch (IOException e) {
+			return false;
+		}
+	}
+
+	/**
+	 * Resolves a path to its real location: an existing path with every link
+	 * followed, a missing one through its deepest existing folder.
+	 */
+	@Nonnull
+	private static Path realPathForComparison(@Nonnull Path path) {
+		@Nonnull
+		Path absolute = path.toAbsolutePath().normalize();
+		if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+			try {
+				return path.toRealPath();
+			} catch (IOException e) {
+				return absolute;
+			}
+		}
+		return resolveExistingAncestorRealPath(absolute);
+	}
+	// </editor-fold>
+
 	// <editor-fold desc="Check methods">
 	/**
 	 * Map of class names to the parameter index containing the append boolean.
@@ -917,8 +1094,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		if (!isFilesMethod && count == 3 && (parameters[2] == null || parameters[2] instanceof File)) {
 			return parameters[2];
 		}
-		throw new SecurityException(localize("security.advice.file.system.malformed.temp.file.creation",
-				fileSystemMethodToCheck, fullMethodSignature));
+		throw AresSecurityViolation.create(UNINSPECTABLE, "create", fullMethodSignature,
+				localize("security.advice.file.system.malformed.temp.file.creation", fileSystemMethodToCheck,
+						fullMethodSignature));
 	}
 
 	/**
@@ -955,7 +1133,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			return;
 		}
 		boolean noAllowRuleConfigured = allowedPaths == null || allowedPaths.length == 0;
-		throw new SecurityException(
+		throw AresSecurityViolation.create("file", "create", violation,
 				localize("security.advice.illegal.file.execution", fileSystemMethodToCheck, localizeAction("create"),
 						violation, describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
 						buildDenialReason("file", "create", noAllowRuleConfigured)));
@@ -1018,7 +1196,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		if (violation == null) {
 			return;
 		}
-		throw new SecurityException(
+		throw AresSecurityViolation.create("file", actionLabel, violation,
 				localize("security.advice.illegal.file.execution", fileSystemMethodToCheck, localizeAction(actionLabel),
 						violation, describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
 						buildDenialReason("file", actionLabel, noAllowRuleConfigured)));
@@ -1074,40 +1252,16 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	// </editor-fold>
 
 	/**
-	 * Derives the list of file-system actions that need to be validated for a given
-	 * invocation.
-	 * <p>
-	 * Description: Inspects the intercepted method arguments for
-	 * {@link StandardOpenOption} instances and maps them onto the corresponding
-	 * security actions (read, overwrite, create, delete). Also handles legacy I/O
-	 * classes that use boolean append parameters. When append=false is detected for
-	 * classes like FileWriter or FileOutputStream, the action is changed from
-	 * "create" to "overwrite" since the file will be truncated rather than created
-	 * anew. The returned list preserves insertion order and collapses duplicate
-	 * actions while tracking whether non-existing paths should be allowed for each
-	 * action.
-	 * </p>
-	 * <p>
-	 * <b>Semantic Prioritization:</b> When {@code CREATE_NEW} is combined with
-	 * {@code WRITE}, the method returns only "create" as the action. This reflects
-	 * the user's primary intent: creating a new file. The {@code WRITE} option is
-	 * technically required to write content to the newly created file, but it is an
-	 * implementation detail rather than a separate security-relevant operation.
-	 * Without this prioritization, Ares would generate both "create" and
-	 * "overwrite" actions, requiring the policy to allow both operations even
-	 * though the user only intends to create a file. This design allows policy
-	 * files to express intent clearly: {@code pathsAllowedToBeCreated} grants
-	 * permission to create new files (which implicitly includes initial writes),
-	 * while {@code pathsAllowedToBeOverwritten} controls modifications to existing
-	 * files.
-	 * </p>
+	 * Lists what a file call is checked for: from its open options, map mode,
+	 * {@code RandomAccessFile} mode or append flag, else the pointcut's action. A
+	 * read-pointcut call that opens for reading is always checked for read. Options
+	 * naming no action use the pointcut's action; a create pointcut then checks
+	 * nothing.
 	 *
-	 * @param defaultAction     action associated with the pointcut configuration
-	 *                          (e.g., {@code overwrite})
-	 * @param declaringTypeName the fully qualified class name being invoked
-	 * @param parameters        intercepted method arguments that may contain
-	 *                          {@link StandardOpenOption}s
-	 * @return ordered list of action/allow-non-existing pairs to validate
+	 * @param defaultAction     the pointcut's action
+	 * @param declaringTypeName called class
+	 * @param parameters        call arguments
+	 * @return action and allow-missing-path pairs
 	 * @since 2.0.0
 	 */
 	private static List<Map.Entry<String, Boolean>> deriveActionChecks(@Nonnull String defaultAction,
@@ -1137,31 +1291,11 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			return result;
 		}
 
-		// Check for DELETE_ON_CLOSE first - this takes highest priority regardless of
-		// the pointcut's defaultAction. The user's primary intent is to delete the
-		// file.
-		// Note: DELETE_ON_CLOSE is often used with WRITE to open the channel, but the
-		// semantic intent is deletion, not writing.
 		boolean hasDeleteOnClose = options.contains(StandardOpenOption.DELETE_ON_CLOSE);
 
-		// Semantic prioritization for DELETE_ON_CLOSE:
-		// When DELETE_ON_CLOSE is present, we ALWAYS treat this as a "delete"
-		// operation,
-		// regardless of what pointcut caught it (create, overwrite, etc.)
 		if (hasDeleteOnClose) {
 			actions.put("delete", false);
-		}
-		// Semantic prioritization: CREATE_NEW indicates the primary intent is file
-		// creation.
-		// When CREATE_NEW is present with WRITE, we treat this as a pure "create"
-		// operation.
-		// The WRITE option is technically required to write content to the new file,
-		// but it
-		// does not represent a separate "overwrite" intent - the file doesn't exist
-		// yet.
-		// This allows policies to grant "create" permission without also requiring
-		// "overwrite".
-		else {
+		} else {
 			boolean hasCreateNew = options.contains(StandardOpenOption.CREATE_NEW);
 			boolean hasWrite = options.contains(StandardOpenOption.WRITE) || options.contains(StandardOpenOption.APPEND)
 					|| options.contains(StandardOpenOption.TRUNCATE_EXISTING);
@@ -1193,6 +1327,10 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 					// Ignore other options like SYNC, DSYNC, SPARSE, NOFOLLOW_LINKS
 				}
 			}
+		}
+
+		if ("read".equals(defaultAction) && !options.isEmpty() && opensForReading(options)) {
+			mergeBoolean(actions, "read", false);
 		}
 
 		// Semantic rule 1: when both "create" (from CREATE option) and "overwrite"
@@ -1232,12 +1370,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 
 		if (actions.isEmpty()) {
-			// If OpenOptions were found but none matched the expected actions for this
-			// pointcut,
-			// this pointcut is not responsible for this call - return empty list to skip
-			// validation.
-			// This prevents multiple pointcuts from all trying to validate the same call.
-			if (!options.isEmpty()) {
+			if (!options.isEmpty() && "create".equals(defaultAction)) {
 				return Collections.emptyList();
 			}
 			// Check for RandomAccessFile mode string first
@@ -1274,6 +1407,19 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			result.add(Map.entry(entry.getKey(), entry.getValue()));
 		}
 		return result;
+	}
+
+	/**
+	 * Tells whether the Java runtime opens a file for reading with these options:
+	 * when {@code READ} is given, or when neither {@code WRITE} nor {@code APPEND}
+	 * is.
+	 *
+	 * @param options open options of the call
+	 * @return {@code true} if the opened channel can read the file
+	 */
+	private static boolean opensForReading(@Nonnull Set<StandardOpenOption> options) {
+		return options.contains(StandardOpenOption.READ)
+				|| !(options.contains(StandardOpenOption.WRITE) || options.contains(StandardOpenOption.APPEND));
 	}
 
 	/**
@@ -1668,10 +1814,11 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		});
 		boolean noAllowRuleConfigured = allowedPaths == null || allowedPaths.length == 0;
 		if (isPreferencesBackingStore(declaringTypeName) && !allowsAllPaths(allowedPaths)) {
-			throw new SecurityException(localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
-					localizeAction(action), PREFERENCES_BACKING_STORE,
-					describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
-					buildDenialReason("file", action, noAllowRuleConfigured)));
+			throw AresSecurityViolation.create("file", action, PREFERENCES_BACKING_STORE,
+					localize("security.advice.illegal.file.execution", fileSystemMethodToCheck, localizeAction(action),
+							PREFERENCES_BACKING_STORE,
+							describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
+							buildDenialReason("file", action, noAllowRuleConfigured)));
 		}
 		if (isPreferencesBackingStore(declaringTypeName)) {
 			return;
@@ -1705,10 +1852,11 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 					pathIllegallyInteractedThroughParameter);
 			if (!isClassLoaderAccess && !isSystemJarRead && !isExemptSystemFileAccess && !isJarResourceRead
 					&& !isEntropySourceRead && !isJdkTempFileCreation) {
-				throw new SecurityException(localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
-						localizeAction(messageAction), pathIllegallyInteractedThroughParameter,
-						describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
-						buildDenialReason("file", action, noAllowRuleConfigured)));
+				throw AresSecurityViolation.create("file", action, pathIllegallyInteractedThroughParameter,
+						localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
+								localizeAction(messageAction), pathIllegallyInteractedThroughParameter,
+								describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
+								buildDenialReason("file", action, noAllowRuleConfigured)));
 			}
 		}
 		@Nullable
@@ -1735,10 +1883,11 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 
 			if (!isInternalAllowed) {
-				throw new SecurityException(localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
-						localizeAction(messageAction), pathIllegallyInteractedThroughReceiver,
-						describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
-						buildDenialReason("file", action, noAllowRuleConfigured)));
+				throw AresSecurityViolation.create("file", action, pathIllegallyInteractedThroughReceiver,
+						localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
+								localizeAction(messageAction), pathIllegallyInteractedThroughReceiver,
+								describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
+								buildDenialReason("file", action, noAllowRuleConfigured)));
 			}
 		}
 		@Nullable
@@ -1774,10 +1923,11 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 
 			if (!isInternalAllowed) {
-				throw new SecurityException(localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
-						localizeAction(messageAction), pathIllegallyInteractedThroughAttribute,
-						describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
-						buildDenialReason("file", action, noAllowRuleConfigured)));
+				throw AresSecurityViolation.create("file", action, pathIllegallyInteractedThroughAttribute,
+						localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
+								localizeAction(messageAction), pathIllegallyInteractedThroughAttribute,
+								describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
+								buildDenialReason("file", action, noAllowRuleConfigured)));
 			}
 		}
 	}
@@ -1850,6 +2000,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
 			// </editor-fold>
 
+			refuseChangeOfProtectedPath(action, declaringTypeName, methodName, fullMethodSignature, attributes,
+					parameters, instance, fileSystemMethodToCheck, studentCalledMethod);
 			if (checkCopyOrTransferSpecialCase(action, declaringTypeName, methodName, parameters, instance,
 					fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature)) {
 				return;

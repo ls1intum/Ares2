@@ -208,19 +208,16 @@ public class TransitivelyAccessesMethodsCondition extends ArchCondition<JavaClas
 	 * @author Sarp Sahinalp
 	 * @version 2.0.0
 	 */
-	private class TransitiveAccessPath {
+	private final class TransitiveAccessPath {
 		/**
-		 * Filters accesses from a class to find those matching a specific method name.
-		 * <p>
-		 * Description: Used to identify method calls from a class that target a
-		 * specific method identified by its name.
+		 * Returns the accesses made inside one method, after recording the accesses of
+		 * its class if that has not happened yet.
 		 *
 		 * @since 2.0.0
 		 * @author Sarp Sahinalp
-		 * @param javaClass          The class whose outgoing accesses are being
-		 *                           examined
-		 * @param specificMethodName The name of the target method to filter for
-		 * @return matching method accesses from the class
+		 * @param javaClass          the class that declares the method
+		 * @param specificMethodName the full name of the method the accesses start in
+		 * @return the accesses that method makes, or an empty list if none is recorded
 		 */
 		private List<JavaAccess<?>> getAccessesFromClassCalledBySpecificMethod(JavaClass javaClass,
 				String specificMethodName) {
@@ -228,6 +225,12 @@ public class TransitivelyAccessesMethodsCondition extends ArchCondition<JavaClas
 			return outgoingAccessesByMethod.getOrDefault(specificMethodName, List.of());
 		}
 
+		/**
+		 * Records the outgoing accesses of every method of a class, grouped by the
+		 * method they start in. A class already recorded is skipped.
+		 *
+		 * @param javaClass the class whose accesses to record
+		 */
 		private void indexClass(JavaClass javaClass) {
 			if (!indexedClasses.add(javaClass)) {
 				return;
@@ -262,6 +265,16 @@ public class TransitivelyAccessesMethodsCondition extends ArchCondition<JavaClas
 			return STANDARD_ALLOWED_CALLS.contains(access.getTarget().getFullName());
 		}
 
+		/**
+		 * Searches breadth first from a method for a chain of calls that ends in a
+		 * forbidden access. Calls the secure baseline allows are not followed. Found
+		 * chains are remembered, and so are the methods from which none was found.
+		 *
+		 * @param startingMethod the full name of the method to start from
+		 * @param startingClass  the class that declares it
+		 * @return the accesses from the method to the forbidden one, or empty if none
+		 *         is reachable
+		 */
 		private Optional<List<JavaAccess<?>>> findPathFromMethod(String startingMethod, JavaClass startingClass) {
 			if (methodsWithoutViolation.contains(startingMethod)) {
 				return Optional.empty();
@@ -318,6 +331,17 @@ public class TransitivelyAccessesMethodsCondition extends ArchCondition<JavaClas
 			return Optional.empty();
 		}
 
+		/**
+		 * Rebuilds the chain of calls that led from the starting method to a method the
+		 * search reached, by following the recorded calls backwards.
+		 *
+		 * @param targetMethod         the full name of the method the search reached
+		 * @param startingMethod       the full name of the method the search started
+		 *                             from
+		 * @param parentAccessByMethod for each reached method, the call that reached it
+		 * @return the calls in order from the starting method, as a list the caller may
+		 *         extend
+		 */
 		private List<JavaAccess<?>> pathTo(String targetMethod, String startingMethod,
 				Map<String, JavaAccess<?>> parentAccessByMethod) {
 			List<JavaAccess<?>> reversedPath = new ArrayList<>();
@@ -334,6 +358,14 @@ public class TransitivelyAccessesMethodsCondition extends ArchCondition<JavaClas
 			return reversedPath;
 		}
 
+		/**
+		 * Remembers a found chain for the starting method, and the remaining part of it
+		 * for every method along the chain that has no chain remembered yet, so a later
+		 * search through any of them can stop there.
+		 *
+		 * @param startingMethod the full name of the method the chain starts in
+		 * @param path           the calls from that method to the forbidden access
+		 */
 		private void cacheViolationPath(String startingMethod, List<JavaAccess<?>> path) {
 			violationPathsByMethod.put(startingMethod, List.copyOf(path));
 			for (int index = 0; index < path.size(); index++) {

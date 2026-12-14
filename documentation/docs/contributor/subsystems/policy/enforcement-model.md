@@ -64,7 +64,7 @@ student classes beneath every prefix in
 deployment prerequisite, not an optional Ares runtime feature.
 
 Two versions are pinned, because the data and the contract that enforces it
-change for different reasons. `RESERVED_PACKAGE_PREFIX_VERSION = 3` is the
+change for different reasons. `RESERVED_PACKAGE_PREFIX_VERSION = 4` is the
 prefix list. `RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION = 3` is the build-side
 contract. Templates and continuous integration (CI) must pin both.
 
@@ -73,6 +73,8 @@ Version 3 restored the Ares 1 breadth. Besides the platform, Ares' own
 reserves the test harness (JUnit, opentest4j, AssertJ, Mockito) and Ares' other
 non-shaded dependencies. A submission therefore cannot shadow a class that runs
 or judges it. The authoritative list is `WalaPathClassification.RESERVED_PACKAGE_PREFIXES`.
+Version 4 adds `de.tum.cit.ase.ares.generated`, where Precompile writes its
+generated code.
 
 Canonical Maven configuration uses a `maven-antrun-plugin` task that scans
 `${project.build.outputDirectory}` and fails for every pattern in

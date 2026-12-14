@@ -1,0 +1,6 @@
+# Tests the NonDex workflow leaves out, one Surefire pattern per line; the normal CI still runs them.
+#
+# NonDex replaces parts of java.base with its own copies (--patch-module), so java.io.File is then
+# loaded from nondex-instr.jar instead of the JDK image. This test asserts exactly which jars a class
+# reaches, and the production code rightly counts that jar as one, so it fails on every seed.
+de/tum/cit/ase/ares/api/architecture/java/wala/CustomCallgraphBuilderTest.java#fingerprintsTheReachableJarExactly

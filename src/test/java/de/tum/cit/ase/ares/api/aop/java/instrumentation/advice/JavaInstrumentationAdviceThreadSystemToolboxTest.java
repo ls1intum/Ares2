@@ -9,17 +9,20 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Method;
+import java.nio.file.Path;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import de.tum.cit.ase.ares.api.StrictTimeout;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
 import de.tum.cit.ase.ares.api.context.TestContext;
 import de.tum.cit.ase.ares.api.internal.TimeoutUtils;
+import de.tum.cit.ase.ares.testutilities.GeneratedStackFrames;
 
 import example.student.InstrumentationSecurityProbe;
 
@@ -190,6 +193,76 @@ class JavaInstrumentationAdviceThreadSystemToolboxTest {
 	}
 
 	/**
+	 * The generated precompile timeout's worker is exempt only when it was loaded
+	 * beside the copied checks, never in Ares itself and never as a copy planted in
+	 * the student's output, and nothing else gains the exemption.
+	 *
+	 * @param tempDir where the stand-in classes are compiled.
+	 * @throws Exception if a call fails
+	 */
+	@Test
+	void theGeneratedTimeoutsExemptionIsExact(@TempDir Path tempDir) throws Exception {
+		GeneratedStackFrames.compile(tempDir)
+				.verifyTimeoutExemption(JavaInstrumentationAdviceThreadSystemToolbox.class);
+	}
+
+	/**
+	 * The generated failure reporting's copying worker is exempt only when it was
+	 * loaded beside the copied checks, also under a student package covering the
+	 * generated one, and nothing else gains the exemption.
+	 *
+	 * @param tempDir where the stand-in classes are compiled.
+	 * @throws Exception if a call fails
+	 */
+	@Test
+	void theGeneratedReportingsExemptionIsExact(@TempDir Path tempDir) throws Exception {
+		GeneratedStackFrames.compile(tempDir)
+				.verifyReportingExemption(JavaInstrumentationAdviceThreadSystemToolbox.class);
+	}
+
+	/**
+	 * Checks on the boot class path use the loader the first generated hook
+	 * registered, so a hook from a child loader, as under Gradle, keeps its
+	 * exemption and a later lookalike changes nothing.
+	 *
+	 * @param tempDir where the stand-in classes are compiled.
+	 * @throws Exception if a call fails
+	 */
+	@Test
+	void theFirstRegisteredHookLoaderIsTrustedFromTheBootPath(@TempDir Path tempDir) throws Exception {
+		GeneratedStackFrames.compile(tempDir)
+				.verifyRegisteredHookLoader(JavaInstrumentationAdviceThreadSystemToolbox.class);
+	}
+
+	/**
+	 * A hook registered from a second, different loader, before or after the real
+	 * one, leaves no generated hook exempt, since one of the two must be a forged
+	 * copy.
+	 *
+	 * @param tempDir where the stand-ins are compiled.
+	 * @throws Exception if a call fails
+	 */
+	@Test
+	void aSecondLoaderRegisteringAHookEndsTheTrust(@TempDir Path tempDir) throws Exception {
+		GeneratedStackFrames.compile(tempDir)
+				.verifyConflictingRegistrationIsRefused(JavaInstrumentationAdviceThreadSystemToolbox.class);
+	}
+
+	/**
+	 * With the copied {@code Messages} on the boot class path, as in the Gradle
+	 * recipe, a hook counts as beside the copied checks only when its folder or JAR
+	 * holds the test-output copy of {@code Messages.class}.
+	 *
+	 * @param tempDir where the stand-in classes are compiled.
+	 * @throws Exception if a call fails
+	 */
+	@Test
+	void theCopiedChecksAreFoundBesideAHookWhenMessagesIsBootLoaded(@TempDir Path tempDir) throws Exception {
+		GeneratedStackFrames.compile(tempDir)
+				.verifyCopiedChecksOnTheBootPath(JavaInstrumentationAdviceThreadSystemToolbox.class);
+	}
+
+	/**
 	 * Requires the denial to be the one denial sentence ending with the given
 	 * reason, with no raw message key and no old reason splice left in it, which
 	 * would show that instrumentation could not translate the message.
@@ -204,5 +277,19 @@ class JavaInstrumentationAdviceThreadSystemToolboxTest {
 		assertFalse(message.contains(" | "), () -> "Did not expect the old reason splice, but was:\n" + message);
 		assertFalse(message.contains("security.advice."),
 				() -> "Did not expect a raw message key, but was:\n" + message);
+	}
+
+	/**
+	 * The copied checks find the exercise's package from their own fixed suffix, so
+	 * an exercise package that itself contains {@code ares.api.} keeps its whole
+	 * name, and Ares's own package is found as before.
+	 */
+	@Test
+	void theCopiedPackageKeepsAnExercisePackageNamedLikeAres() {
+		org.junit.jupiter.api.Assertions.assertEquals("org.ares.api.exercise.",
+				JavaInstrumentationAdviceThreadSystemToolbox.copiedChecksPrefix(
+						"org.ares.api.exercise.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceThreadSystemToolbox"));
+		org.junit.jupiter.api.Assertions.assertEquals("de.tum.cit.ase.", JavaInstrumentationAdviceThreadSystemToolbox
+				.copiedChecksPrefix(JavaInstrumentationAdviceThreadSystemToolbox.class.getName()));
 	}
 }

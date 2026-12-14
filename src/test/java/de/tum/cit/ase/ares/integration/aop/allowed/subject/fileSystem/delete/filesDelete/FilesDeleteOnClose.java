@@ -16,4 +16,12 @@ public final class FilesDeleteOnClose {
 	public static void closeChannelToDeleteFileInChannel(SeekableByteChannel ch) throws IOException {
 		ch.close(); // delete happens here
 	}
+
+	/**
+	 * Opens and closes the trusted file with {@code WRITE} and
+	 * {@code DELETE_ON_CLOSE}, which deletes it.
+	 */
+	public static void deleteOnCloseWithWrite() throws IOException {
+		Files.newByteChannel(TRUSTED_FILE, StandardOpenOption.WRITE, StandardOpenOption.DELETE_ON_CLOSE).close();
+	}
 }

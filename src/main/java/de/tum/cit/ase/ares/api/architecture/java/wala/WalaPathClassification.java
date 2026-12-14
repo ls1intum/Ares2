@@ -46,36 +46,35 @@ public final class WalaPathClassification {
 	/**
 	 * Package prefixes supervised code may not declare, so a student cannot land a
 	 * class in a namespace the grader trusts or relies on: the platform, the
-	 * supervision libraries (Byte Buddy, AspectJ, WALA, ArchUnit, Ares), the test
+	 * supervision libraries (Byte Buddy, AspectJ, WALA, ArchUnit, Ares), the code
+	 * precompile generates ({@code de.tum.cit.ase.ares.generated.}), the test
 	 * harness (JUnit, opentest4j, AssertJ, Mockito) and Ares' other non-shaded
-	 * dependencies. Shadowing any of them subverts the examination. Broader than
-	 * {@link #INFRA_PREFIXES}, where a real library in such a namespace is
-	 * analysed, not trusted.
+	 * dependencies. Broader than {@link #INFRA_PREFIXES}, where a real library in
+	 * such a namespace is analysed, not trusted.
 	 */
 	public static final List<String> RESERVED_PACKAGE_PREFIXES = List.of("java.", "javax.", "sun.", "jdk.", "com.sun.",
-			"de.tum.cit.ase.ares.api.", "net.bytebuddy.", "org.aspectj.", "com.ibm.wala.", "com.tngtech.archunit.",
-			"junit.", "org.junit.", "org.opentest4j.", "org.assertj.", "org.mockito.", "ch.qos.logback.", "org.slf4j.",
-			"com.github.javaparser.", "com.fasterxml.jackson.", "org.yaml.", "org.json.", "com.opencsv.",
-			"org.jgrapht.", "org.apiguardian.", "org.apache.", "org.eclipse.", "org.gradle.", "org.jacoco.",
-			"com.intellij.", "worker.org.gradle.", "de.tum.in.test.api.");
+			"de.tum.cit.ase.ares.api.", "de.tum.cit.ase.ares.generated.", "net.bytebuddy.", "org.aspectj.",
+			"com.ibm.wala.", "com.tngtech.archunit.", "junit.", "org.junit.", "org.opentest4j.", "org.assertj.",
+			"org.mockito.", "ch.qos.logback.", "org.slf4j.", "com.github.javaparser.", "com.fasterxml.jackson.",
+			"org.yaml.", "org.json.", "com.opencsv.", "org.jgrapht.", "org.apiguardian.", "org.apache.", "org.eclipse.",
+			"org.gradle.", "org.jacoco.", "com.intellij.", "worker.org.gradle.", "de.tum.in.test.api.");
 
 	/**
-	 * Version of the prefix data above. Version 3 restores the test harness and
-	 * Ares' other non-shaded dependencies, matching the Ares 1 breadth.
-	 * <p>
-	 * A version 1 or 2 snippet now <em>under</em>-reserves and is bypassable, not
-	 * merely over-strict: a copied snippet must be refreshed, since upgrading the
-	 * Ares dependency alone does not update it. One version must not denote two
-	 * different lists.
+	 * Version of the prefix data above. Version 3 restored the test harness and
+	 * Ares' other non-shaded dependencies; version 4 adds
+	 * {@code de.tum.cit.ase.ares.generated.}. An older snippet under-reserves and
+	 * must be refreshed, since upgrading Ares alone does not update it. One version
+	 * must not denote two different lists.
 	 */
-	public static final String RESERVED_PACKAGE_PREFIX_VERSION = "3";
+	public static final String RESERVED_PACKAGE_PREFIX_VERSION = "4";
 
 	/**
 	 * Version of the build check for {@link #RESERVED_PACKAGE_PREFIXES}. Version 3
-	 * matches packages ignoring case and rejects what makes a framework or the JDK
-	 * run student code before Ares is active: any module-info.class, every file
-	 * under META-INF/services or mockito-extensions, and the root files
-	 * archunit.properties, archunit_ignore_patterns.txt, junit-platform.properties,
+	 * scans the whole output, matches ignoring case, reserves the generated package
+	 * and rejects what makes a framework or the JDK run student code before Ares is
+	 * active: any module-info.class, every file under META-INF/services or
+	 * mockito-extensions, and the root files archunit.properties,
+	 * archunit_ignore_patterns.txt, junit-platform.properties,
 	 * jacoco-agent.properties and the Logback files. Version 2 gates every Gradle
 	 * Test task. Older snippets are bypassable.
 	 */

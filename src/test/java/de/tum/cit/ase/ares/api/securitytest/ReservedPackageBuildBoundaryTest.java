@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -31,24 +32,17 @@ class ReservedPackageBuildBoundaryTest {
 			"jacoco-agent.properties", "**/module-info.class");
 
 	/**
-	 * The package fileset of the Maven snippet, whose includes are the rejected
-	 * package patterns. Like the resource fileset, it ignores case, as a
-	 * case-insensitive file system would, and switches off Ant's default excludes,
-	 * which would skip package folders such as {@code CVS}.
+	 * The fileset of the Maven snippet, whose filename selectors are the rejected
+	 * package patterns followed by the reserved resources.
 	 */
-	private static final Pattern MAVEN_FILESET = Pattern.compile(
-			"<resourcecount property=\"ares\\.reserved\\.package\\.count\">\\s*"
-					+ "<fileset dir=\"\\$\\{project\\.build\\.outputDirectory\\}\" defaultexcludes=\"no\" casesensitive=\"false\">(.*?)</fileset>",
-			Pattern.DOTALL);
+	private static final Pattern MAVEN_FILESET = Pattern.compile("<fileset[^>]*>(.*?)</fileset>", Pattern.DOTALL);
 
-	/** The resource fileset of the Maven snippet. */
-	private static final Pattern MAVEN_RESOURCE_FILESET = Pattern.compile(
-			"<resourcecount property=\"ares\\.reserved\\.resource\\.count\">\\s*"
-					+ "<fileset dir=\"\\$\\{project\\.build\\.outputDirectory\\}\" defaultexcludes=\"no\" casesensitive=\"false\">(.*?)</fileset>",
-			Pattern.DOTALL);
-
-	/** One include of that fileset, capturing its pattern. */
-	private static final Pattern MAVEN_INCLUDE = Pattern.compile("<include\\s+name\\s*=\\s*\"([^\"]*)\"\\s*/>");
+	/**
+	 * One case-insensitive filename selector of that fileset, capturing its
+	 * pattern.
+	 */
+	private static final Pattern MAVEN_FILENAME = Pattern
+			.compile("<filename\\s+name\\s*=\\s*\"([^\"]*)\"\\s+casesensitive\\s*=\\s*\"false\"\\s*/>");
 
 	/**
 	 * An XML comment, which Maven ignores, so a pattern inside one rejects nothing.
@@ -71,7 +65,7 @@ class ReservedPackageBuildBoundaryTest {
 	 * a missing folder fails the build.
 	 */
 	private static final Pattern MAVEN_OUTPUT_CREATED = Pattern
-			.compile("<target>\\s*<mkdir dir=\"\\$\\{project\\.build\\.outputDirectory\\}\"/>\\s*<resourcecount ");
+			.compile("<target>\\s*<mkdir dir=\"\\$\\{project\\.build\\.outputDirectory\\}\"/>\\s*<fileset ");
 
 	/** The executions element of the Maven snippet. */
 	private static final Pattern MAVEN_EXECUTIONS = Pattern.compile("<executions>(.*?)</executions>", Pattern.DOTALL);
@@ -98,13 +92,13 @@ class ReservedPackageBuildBoundaryTest {
 			"Module-Info.CLASS", "META-INF/versions/9/module-info.class", "org/example/module-info.class");
 
 	/**
-	 * The failure condition of the Maven snippet, which fails on a reserved package
-	 * or on a reserved resource.
+	 * The count and the failure condition of the Maven snippet, which fails on any
+	 * file the one fileset selects, a reserved package or a reserved resource.
 	 */
-	private static final Pattern MAVEN_CONDITION = Pattern.compile("<condition>\\s*<or>\\s*"
-			+ "<not><equals arg1=\"\\$\\{ares\\.reserved\\.package\\.count\\}\" arg2=\"0\"/></not>\\s*"
-			+ "<not><equals arg1=\"\\$\\{ares\\.reserved\\.resource\\.count\\}\" arg2=\"0\"/></not>\\s*"
-			+ "</or>\\s*</condition>");
+	private static final Pattern MAVEN_CONDITION = Pattern.compile(
+			"<resourcecount property=\"ares\\.reserved\\.package\\.count\" refid=\"ares\\.reserved\\.files\"/>.*?"
+					+ "<condition><not><equals arg1=\"\\$\\{ares\\.reserved\\.package\\.count\\}\" arg2=\"0\"/></not></condition>",
+			Pattern.DOTALL);
 
 	/**
 	 * The decision of the Gradle snippet, which compares the case-folded path with
@@ -143,6 +137,34 @@ class ReservedPackageBuildBoundaryTest {
 			"data/mockito-extensions/x.Y", "module-info.txt", "module-info.java", "my-module-info.class",
 			"META-INF/versions/9/org/example/Penguin.class");
 
+	/** The prefix version whose list {@link #PINNED_PREFIXES} records. */
+	private static final String PINNED_PREFIX_VERSION = "4";
+
+	/** The boundary version, which the snippets name, carrying that list. */
+	private static final String PINNED_BOUNDARY_VERSION = "3";
+
+	/** The reserved prefixes as of {@link #PINNED_PREFIX_VERSION}. */
+	private static final List<String> PINNED_PREFIXES = List.of("java.", "javax.", "sun.", "jdk.", "com.sun.",
+			"de.tum.cit.ase.ares.api.", "de.tum.cit.ase.ares.generated.", "net.bytebuddy.", "org.aspectj.",
+			"com.ibm.wala.", "com.tngtech.archunit.", "junit.", "org.junit.", "org.opentest4j.", "org.assertj.",
+			"org.mockito.", "ch.qos.logback.", "org.slf4j.", "com.github.javaparser.", "com.fasterxml.jackson.",
+			"org.yaml.", "org.json.", "com.opencsv.", "org.jgrapht.", "org.apiguardian.", "org.apache.", "org.eclipse.",
+			"org.gradle.", "org.jacoco.", "com.intellij.", "worker.org.gradle.", "de.tum.in.test.api.");
+
+	/**
+	 * A changed prefix list moves both versions. The snippets name only the
+	 * boundary version, so a list changed without it lets an exercise with an
+	 * outdated snippet look current. Changing the list means repinning it here with
+	 * both new versions.
+	 */
+	@Test
+	void aChangedPrefixListMovesBothVersions() {
+		assertEquals(PINNED_PREFIXES, WalaPathClassification.RESERVED_PACKAGE_PREFIXES,
+				"The prefix list changed: raise both versions, then pin the new list here");
+		assertEquals(PINNED_PREFIX_VERSION, WalaPathClassification.RESERVED_PACKAGE_PREFIX_VERSION);
+		assertEquals(PINNED_BOUNDARY_VERSION, WalaPathClassification.RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION);
+	}
+
 	/**
 	 * The prefix list, its versions and both build snippets agree with the code.
 	 * The snippets must list exactly the reserved patterns, in order, since an
@@ -162,8 +184,11 @@ class ReservedPackageBuildBoundaryTest {
 
 		String maven = Files.readString(ROOT.resolve("MavenReservedPackages.xml"));
 		String gradle = Files.readString(ROOT.resolve("GradleReservedPackages.gradle"));
-		assertEquals(patterns,
-				valuesIn(XML_COMMENT.matcher(onlyMatch(MAVEN_FILESET, maven)).replaceAll(""), MAVEN_INCLUDE),
+		List<String> mavenExpected = new ArrayList<>(patterns);
+		mavenExpected.addAll(RESERVED_RESOURCE_PATTERNS);
+		assertEquals(mavenExpected,
+				valuesIn(XML_COMMENT.matcher(onlyMatch(MAVEN_FILESET, maven)).replaceAll("").replace("<or>", "")
+						.replace("</or>", ""), MAVEN_FILENAME),
 				"Maven fixture must reject exactly the reserved prefixes");
 		assertEquals(patterns, valuesIn(onlyMatch(GRADLE_LIST, gradle), GRADLE_PATTERN),
 				"Gradle fixture must reject exactly the reserved prefixes");
@@ -200,8 +225,11 @@ class ReservedPackageBuildBoundaryTest {
 	void bothFixturesRejectExactlyTheReservedResources() throws Exception {
 		String maven = Files.readString(ROOT.resolve("MavenReservedPackages.xml"));
 		String gradle = Files.readString(ROOT.resolve("GradleReservedPackages.gradle"));
-		assertEquals(RESERVED_RESOURCE_PATTERNS,
-				valuesIn(XML_COMMENT.matcher(onlyMatch(MAVEN_RESOURCE_FILESET, maven)).replaceAll(""), MAVEN_INCLUDE),
+		List<String> mavenSelectors = valuesIn(XML_COMMENT.matcher(onlyMatch(MAVEN_FILESET, maven)).replaceAll("")
+				.replace("<or>", "").replace("</or>", ""), MAVEN_FILENAME);
+		assertEquals(
+				RESERVED_RESOURCE_PATTERNS, mavenSelectors
+						.subList(mavenSelectors.size() - RESERVED_RESOURCE_PATTERNS.size(), mavenSelectors.size()),
 				"Maven fixture must reject exactly the reserved resources");
 		assertTrue(MAVEN_CONDITION.matcher(maven).find(),
 				"the Maven failure condition must fail on a reserved package or a reserved resource");
@@ -279,6 +307,63 @@ class ReservedPackageBuildBoundaryTest {
 		assertTrue(maven.contains("verify-ares-reserved-packages-v" + version));
 		assertTrue(maven.contains("Ares reserved-package validation " + version + " rejected"));
 		assertTrue(gradle.contains("def aresReservedPackageBoundaryVersion = '" + version + "'"));
+	}
+
+	/**
+	 * Both scripts reject the files that would plug student code into the test run:
+	 * every service file, and JUnit's and ArchUnit's settings at the root.
+	 *
+	 * @throws Exception if a script cannot be read
+	 */
+	@Test
+	void bothFixturesRejectServiceAndFrameworkConfigurationFiles() throws Exception {
+		String maven = Files.readString(ROOT.resolve("MavenReservedPackages.xml"));
+		String gradle = Files.readString(ROOT.resolve("GradleReservedPackages.gradle"));
+		for (String file : List.of("META-INF/services/**", "junit-platform.properties", "archunit.properties")) {
+			assertTrue(maven.contains("<filename name=\"" + file + "\" casesensitive=\"false\"/>"),
+					() -> "Maven fixture misses " + file);
+			assertTrue(gradle.contains("'" + file + "'"), () -> "Gradle fixture misses " + file);
+		}
+		assertTrue(maven.contains("${ares.reserved.package.files}"), "Maven fixture must name the rejected files");
+	}
+
+	/**
+	 * Both fixtures match reserved files in any letter case. Maven needs filename
+	 * selectors for that: an include follows its fixed leading folders in one
+	 * spelling only, so {@code meta-inf/} beside {@code META-INF/} went unchecked.
+	 *
+	 * @throws Exception if a script cannot be read
+	 */
+	@Test
+	void bothFixturesMatchReservedFilesInAnyLetterCase() throws Exception {
+		String maven = Files.readString(ROOT.resolve("MavenReservedPackages.xml"));
+		String gradle = Files.readString(ROOT.resolve("GradleReservedPackages.gradle")).replace("\r\n", "\n");
+		assertTrue(maven.contains("dir=\"${project.build.outputDirectory}\" defaultexcludes=\"no\">"),
+				"Maven fixture must not skip folders such as CVS or .git");
+		assertFalse(maven.contains("<include "), "an include misses differently cased sibling folders");
+		assertEquals(maven.split("<filename ", -1).length - 1, maven.split("casesensitive=\"false\"/>", -1).length - 1,
+				"every Maven filename selector must ignore letter case");
+		assertTrue(gradle.contains(".toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT) }"),
+				"Gradle fixture must case-fold the reserved prefixes and resources");
+		assertTrue(gradle.contains("def lowered = relative.toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT)"),
+				"Gradle fixture must case-fold the path it compares");
+	}
+
+	/**
+	 * The Gradle script scans the whole student output, resources included, since
+	 * service and configuration files are resources rather than classes.
+	 *
+	 * @throws Exception if the script cannot be read
+	 */
+	@Test
+	void gradleFixtureScansTheWholeMainOutput() throws Exception {
+		String gradle = Files.readString(ROOT.resolve("GradleReservedPackages.gradle"));
+		assertTrue(
+				gradle.contains("def studentOutput = sourceSets.main.output\n")
+						|| gradle.contains("def studentOutput = sourceSets.main.output\r\n"),
+				"Gradle fixture must scan sourceSets.main.output, not only its class directories");
+		assertTrue(!gradle.contains("sourceSets.main.output.classesDirs"),
+				"scanning only the class directories misses student resources");
 	}
 
 	/**

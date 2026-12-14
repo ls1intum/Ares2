@@ -8,8 +8,9 @@
 // anywhere in the output is rejected too: it puts the student code on the module
 // path, where its `provides` clauses make the JDK run a student class. Version 3 scans
 // the whole main output, the processed resources included, not only the
-// compiled classes. Names are compared ignoring case, as a case-insensitive
-// file system would find them.
+// compiled classes. It also reserves de/tum/cit/ase/ares/generated, where
+// precompile writes its own code. Names are compared ignoring case, as a
+// case-insensitive file system would find them.
 //
 // Boundary version 2 superseded version 1, which attached the validation to
 // `check` alone. Gradle's Java plugin defines `check.dependsOn test`, not the
@@ -26,11 +27,13 @@
 // code: `tasks.withType(Test)` covers only the project it is applied to.
 import org.gradle.api.tasks.testing.Test
 
+import java.util.Locale
+
 def aresReservedPackageBoundaryVersion = '3'
 def aresReservedPackagePatterns = [
         'java/**', 'javax/**', 'sun/**', 'jdk/**', 'com/sun/**',
-        'de/tum/cit/ase/ares/api/**', 'net/bytebuddy/**', 'org/aspectj/**',
-        'com/ibm/wala/**', 'com/tngtech/archunit/**', 'junit/**', 'org/junit/**',
+        'de/tum/cit/ase/ares/api/**', 'de/tum/cit/ase/ares/generated/**', 'net/bytebuddy/**',
+        'org/aspectj/**', 'com/ibm/wala/**', 'com/tngtech/archunit/**', 'junit/**', 'org/junit/**',
         'org/opentest4j/**', 'org/assertj/**', 'org/mockito/**', 'ch/qos/logback/**',
         'org/slf4j/**', 'com/github/javaparser/**', 'com/fasterxml/jackson/**',
         'org/yaml/**', 'org/json/**', 'com/opencsv/**', 'org/jgrapht/**',

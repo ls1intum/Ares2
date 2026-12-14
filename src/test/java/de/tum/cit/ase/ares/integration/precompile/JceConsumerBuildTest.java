@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -20,7 +21,12 @@ import de.tum.cit.ase.ares.integration.ConventionalGradleReport;
 /**
  * Builds actual emitted exercises with Maven and Gradle and executes Jupiter
  * tests.
+ * <p>
+ * Tagged so that the core integration test jobs in maven.yml run it in the part
+ * this tag selects, on another runner than the untagged classes. A method
+ * tagged with a lower number runs in that earlier part instead.
  */
+@Tag("core-shard-3")
 class JceConsumerBuildTest {
 
 	/**
@@ -99,6 +105,7 @@ class JceConsumerBuildTest {
 	 * any check is armed. The Gradle test JVM gets the report of a conventional
 	 * layout, which its hand-written build cannot produce itself.
 	 */
+	@Tag("core-shard-1")
 	@ParameterizedTest
 	@CsvSource({ "MAVEN,PLAIN", "MAVEN,NESTED", "MAVEN,GROUPED", "MAVEN,DECOY", "GRADLE,PLAIN", "GRADLE,NESTED",
 			"GRADLE,GROUPED", "GRADLE,DECOY" })

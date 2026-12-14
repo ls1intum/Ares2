@@ -4,9 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+
+import de.tum.cit.ase.ares.testutilities.AdviceSettings;
 
 /**
  * Checks which call stacks count as the JDK handing its own Windows
@@ -156,15 +159,17 @@ class JavaInstrumentationShellFolderHandOffTest {
 	}
 
 	/**
-	 * Asks the toolbox about a stack.
+	 * Asks the toolbox about a stack, by reflection, so the question also reaches a
+	 * toolbox the JVM's own class loader holds.
 	 *
 	 * @param frames         the stack, newest first
 	 * @param featureRelease the JDK release to claim
 	 * @return its answer
 	 */
 	private static boolean isHandOff(List<Frame> frames, int featureRelease) {
-		return JavaInstrumentationAdviceAbstractToolbox
-				.isJdkShellFolderHandOff(new ArrayList<StackWalker.StackFrame>(frames).iterator(), featureRelease);
+		return AdviceSettings.<Boolean>call(JavaInstrumentationAdviceAbstractToolbox.class, "isJdkShellFolderHandOff",
+				new Class<?>[] { Iterator.class, int.class }, new ArrayList<StackWalker.StackFrame>(frames).iterator(),
+				featureRelease);
 	}
 
 	/** The stack the Windows CI refused passes. */

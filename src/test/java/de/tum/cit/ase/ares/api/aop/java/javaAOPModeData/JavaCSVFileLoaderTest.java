@@ -4,7 +4,9 @@ import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Assertions;
@@ -15,6 +17,7 @@ import com.opencsv.exceptions.CsvException;
 
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.architecture.ArchitectureMode;
+import de.tum.cit.ase.ares.api.util.FileTools;
 
 public class JavaCSVFileLoaderTest {
 
@@ -135,5 +138,42 @@ public class JavaCSVFileLoaderTest {
 
 		Assertions.assertThrows(com.opencsv.exceptions.CsvMalformedLineException.class,
 				() -> loader.loadEditData(AOPMode.ASPECTJ), "Expected CsvException for malformed content");
+	}
+
+	/**
+	 * Without a template file, the analysis that builds its own call graph also
+	 * gets the shared copy list: the shared entries come first, and an entry of the
+	 * selected list for a target the shared list already names is left out. With a
+	 * template file, only the selected list is used.
+	 *
+	 * @throws IOException  if a list cannot be written or read
+	 * @throws CsvException if a list cannot be parsed
+	 */
+	@Test
+	public void theCallGraphAnalysisAlsoGetsTheSharedList() throws IOException, CsvException {
+		List<List<String>> shared = FileTools.readCSVFile(FileTools.readFile(
+				FileTools.resolveFileOnSourceDirectory("configuration", "copyFiles", "java", "WalaCopyFiles.csv")));
+		Assertions.assertFalse(shared.isEmpty());
+		Path csvPath = Files.writeString(tempDir.resolve("specific.csv"), "Source,Value,Target\nown/Shadowed.java,1,"
+				+ shared.get(0).get(2) + "\nown/Extra.java,1,ares/api/Extra.java\n");
+		JavaCSVFileLoader loader = new JavaCSVFileLoader() {
+
+			/**
+			 * Gives the test's own list, whatever is asked for.
+			 *
+			 * @param mode                      the architecture mode, not used
+			 * @param formatStringFileRequested whether the template list is wanted, not
+			 *                                  used
+			 * @return the test's list
+			 */
+			@Override
+			public File getCopyPaths(ArchitectureMode mode, boolean formatStringFileRequested) {
+				return csvPath.toFile();
+			}
+		};
+		List<List<String>> expected = new ArrayList<>(shared);
+		expected.add(List.of("own/Extra.java", "1", "ares/api/Extra.java"));
+		Assertions.assertEquals(expected, loader.loadCopyData(ArchitectureMode.WALA, false));
+		Assertions.assertEquals(2, loader.loadCopyData(ArchitectureMode.WALA, true).size());
 	}
 }

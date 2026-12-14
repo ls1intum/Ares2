@@ -7,6 +7,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -745,12 +746,19 @@ public abstract aspect JavaAspectJAbstractAdviceDefinitions {
 	protected static void requireTrustedRuntimeType(@Nonnull Object value) {
 		ClassLoader loader = value.getClass().getClassLoader();
 		if (loader != null && loader != ClassLoader.getPlatformClassLoader()) {
-			throw new SecurityException(
+			String typeName = value.getClass().getName();
+			throw AresSecurityViolation.create(UNINSPECTABLE, "inspect", typeName,
 					"Ares Security Error (Reason: Student-Code; Stage: Execution): The supervised code passed an"
 							+ " argument of the type " + describeTypeName(value.getClass().getName())
 							+ ", which is not a JDK type, so Ares cannot inspect it safely and blocked the call.");
 		}
 	}
+
+	/**
+	 * The kind of a blocked action whose argument Ares refused to inspect, which no
+	 * policy entry can allow.
+	 */
+	protected static final String UNINSPECTABLE = "uninspectable";
 
 	/**
 	 * Finds the caller directly above the first method on the current call stack
@@ -977,6 +985,30 @@ public abstract aspect JavaAspectJAbstractAdviceDefinitions {
 		// If no space found, return the whole declaration (shouldn't happen in normal
 		// cases)
 		return methodDeclaration;
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="Fields in name order">
+
+	/** Orders fields by name, the order the file and command aspects read a receiver's fields in. */
+	@Nonnull
+	private static final Comparator<Field> FIELD_NAME_ORDER = Comparator.comparing(Field::getName);
+
+	/**
+	 * Lists the fields a class declares, sorted by name.
+	 * <p>
+	 * Java lists declared fields in no fixed order, but a field kept by its place
+	 * (the aspects' {@code findFieldIndex}) must be at the same place on every
+	 * call. The file and command aspects read a receiver's fields through this.
+	 *
+	 * @param type the class whose own fields are listed
+	 * @return its declared fields, sorted by name
+	 */
+	@Nonnull
+	static Field[] declaredFieldsInNameOrder(@Nonnull Class<?> type) {
+		Field[] fields = type.getDeclaredFields();
+		Arrays.sort(fields, FIELD_NAME_ORDER);
+		return fields;
 	}
 	// </editor-fold>
 
