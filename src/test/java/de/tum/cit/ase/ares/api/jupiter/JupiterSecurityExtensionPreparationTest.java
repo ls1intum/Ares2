@@ -47,6 +47,11 @@ class JupiterSecurityExtensionPreparationTest {
 		@Policy(value = EXISTING_POLICY, withinPath = "classes/example")
 		void full() {
 		}
+
+		/** Is active and names the folder of the compiled code, but no file. */
+		@Policy(withinPath = "classes/example")
+		void withoutFile() {
+		}
 	}
 
 	/** A class without policy, for a context without a test method. */
@@ -56,6 +61,16 @@ class JupiterSecurityExtensionPreparationTest {
 	/** A class with a policy, for a context without a test method. */
 	@Policy(EXISTING_POLICY)
 	static class PolicyClass {
+	}
+
+	/** A class with a policy file and a method whose policy names none. */
+	@Policy(EXISTING_POLICY)
+	static class PolicyClassWithBlankMethod {
+
+		/** Is active and names the folder of the compiled code, but no file. */
+		@Policy(withinPath = "classes/example")
+		void withoutFile() {
+		}
 	}
 
 	/** A switched-off policy reads nothing. */
@@ -90,6 +105,34 @@ class JupiterSecurityExtensionPreparationTest {
 	@Test
 	void classPolicyIsReadWithoutTestMethod() {
 		assertPolicyIsRead(context(PolicyClass.class, null), Path.of(EXISTING_POLICY), Path.of(""));
+	}
+
+	/**
+	 * An active policy that names no file and hides no farther one is read as the
+	 * default, with the folder it names.
+	 */
+	@Test
+	void activePolicyWithoutFileAndNothingFartherReadsTheDefault() throws Exception {
+		assertPolicyIsRead(context(PolicyFixtures.class, method("withoutFile")), null, Path.of("classes/example"));
+	}
+
+	/**
+	 * An active method policy that names no file but hides the class's policy file
+	 * is refused before any policy is read.
+	 */
+	@Test
+	void activePolicyWithoutFileHidingTheClassFileIsRefusedBeforeReading() throws Exception {
+		ExtensionContext context = context(PolicyClassWithBlankMethod.class,
+				PolicyClassWithBlankMethod.class.getDeclaredMethod("withoutFile"));
+		try (MockedStatic<SecurityPolicyReaderAndDirector> reader = Mockito
+				.mockStatic(SecurityPolicyReaderAndDirector.class)) {
+			assertRefusal(() -> new JupiterSecurityExtension().prepareSecurity(context),
+					JavaInstrumentationAdviceAbstractToolbox.localize("security.policy.blank.hides.policy.file",
+							PolicyClassWithBlankMethod.class.getName() + "#withoutFile", EXISTING_POLICY,
+							PolicyClassWithBlankMethod.class.getName()));
+
+			reader.verify(SecurityPolicyReaderAndDirector::builder, never());
+		}
 	}
 
 	/** A blank policy path is refused with its own message. */

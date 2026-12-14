@@ -157,6 +157,8 @@ public class SecurityPolicyReaderAndDirector {
 		Path projectRoot = projectFolderPath == null ? Path.of("").toAbsolutePath() : projectFolderPath;
 		@Nullable
 		SecurityPolicy securityPolicy = null;
+		@Nullable
+		Path policyFileName = null;
 		@Nonnull
 		Set<Path> pathsProtectedFromChange = new LinkedHashSet<>();
 		if (securityPolicyFilePath != null && !securityPolicyFilePath.toString().isEmpty()) {
@@ -165,12 +167,16 @@ public class SecurityPolicyReaderAndDirector {
 			pathsProtectedFromChange.addAll(pathsOnTheWayTo(nonNullPolicyPath));
 			securityPolicyReader = SecurityPolicyReader.selectSecurityPolicyReader(nonNullPolicyPath, projectRoot);
 			securityPolicy = securityPolicyReader.readSecurityPolicyFrom(nonNullPolicyPath);
+			policyFileName = nonNullPolicyPath.getFileName();
 		}
 		securityPolicyDirector = SecurityPolicyDirector.selectSecurityPolicyDirector(securityPolicy);
 		this.securityTestCaseFactoryAndBuilder = securityPolicyDirector.createTestCases(securityPolicy, projectRoot,
 				withinPath);
 		otherPolicyFilePaths.apply(listedTestClasses(securityPolicy)).forEach(
 				other -> pathsProtectedFromChange.addAll(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(other)));
+		if (policyFileName != null) {
+			this.securityTestCaseFactoryAndBuilder.namePolicyFile(policyFileName.toString());
+		}
 		this.securityTestCaseFactoryAndBuilder.protectFromChange(List.copyOf(pathsProtectedFromChange));
 		return this;
 	}

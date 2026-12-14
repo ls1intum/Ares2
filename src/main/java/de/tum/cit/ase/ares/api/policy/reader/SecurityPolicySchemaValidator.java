@@ -3,6 +3,8 @@ package de.tum.cit.ase.ares.api.policy.reader;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
@@ -19,8 +21,12 @@ import de.tum.cit.ase.ares.api.AresConstants;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.PolicyValueValidator;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.InputOutputManagerKind;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.LanguageNameRules;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.PolicyDuration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ProgrammingLanguageConfiguration;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorFieldNames;
 
 /**
  * Validates the parsed policy tree before Jackson binds it to records.
@@ -69,8 +75,6 @@ public final class SecurityPolicySchemaValidator {
 	private static final Set<String> PACKAGE_FIELDS = Set.of("importTheFollowingPackage");
 	/** The fields of one timeout permission. */
 	private static final Set<String> TIMEOUT_FIELDS = Set.of("timeout");
-	/** The fields allowed under theFollowingTestBehaviorIsConfigured; none yet. */
-	private static final Set<String> TEST_BEHAVIOR_FIELDS = Set.of();
 	/** The required fields that hold a list, so a null there gets the [] hint. */
 	private static final Set<String> LIST_FIELDS = Set.of("theFollowingClassesAreTestClasses",
 			"regardingFileSystemInteractions", "regardingNetworkConnections", "regardingCommandExecutions",
@@ -130,9 +134,219 @@ public final class SecurityPolicySchemaValidator {
 			requireWholeNumberWithin(permission, "timeout", entry("regardingTimeouts", index++), 1L, Long.MAX_VALUE,
 					"policy.schema.timeout");
 		}
-		JsonNode testBehavior = supervisedCode.get("theFollowingTestBehaviorIsConfigured");
+		JsonNode testBehavior = supervisedCode.get(TestBehaviorFieldNames.WRAPPER);
 		if (testBehavior != null) {
-			requireObject(testBehavior, "theFollowingTestBehaviorIsConfigured", TOP, TEST_BEHAVIOR_FIELDS, Set.of());
+			validateTestBehavior(testBehavior);
+		}
+	}
+
+	/**
+	 * Checks the test-behaviour wrapper and each category in it: only known keys,
+	 * every required key present, no explicit null anywhere, and each value of the
+	 * right kind. Ranges and combinations are checked when the records are built.
+	 *
+	 * @param testBehavior the wrapper's node.
+	 * @throws MismatchedInputException naming the offending field.
+	 */
+	private static void validateTestBehavior(JsonNode testBehavior) throws MismatchedInputException {
+		Map<String, List<String>> fieldsByCategory = TestBehaviorFieldNames.FIELDS_BY_CATEGORY;
+		requireObject(testBehavior, TestBehaviorFieldNames.WRAPPER, TOP, fieldsByCategory.keySet(), Set.of());
+		for (Map.Entry<String, List<String>> category : fieldsByCategory.entrySet()) {
+			JsonNode node = testBehavior.get(category.getKey());
+			if (node == null) {
+				continue;
+			}
+			requireObject(node, category.getKey(), category.getKey(), Set.copyOf(category.getValue()),
+					TestBehaviorFieldNames.REQUIRED_BY_CATEGORY.get(category.getKey()));
+			for (String field : category.getValue()) {
+				if (node.has(field) && node.get(field).isNull()) {
+					fail("policy.schema.null", child(category.getKey(), field));
+				}
+			}
+		}
+		validateStrictTimeout(testBehavior.get(TestBehaviorFieldNames.STRICT_TIMEOUT));
+		validateOutput(testBehavior.get(TestBehaviorFieldNames.OUTPUT));
+		validateFailureFeedback(testBehavior.get(TestBehaviorFieldNames.FAILURE_FEEDBACK));
+		validateVisibilityAndSchedule(testBehavior.get(TestBehaviorFieldNames.VISIBILITY_AND_SCHEDULE));
+	}
+
+	/**
+	 * Checks the strict-timeout category's values: both are durations.
+	 *
+	 * @param node the category's node, or null when absent.
+	 * @throws MismatchedInputException naming the offending field.
+	 */
+	private static void validateStrictTimeout(JsonNode node) throws MismatchedInputException {
+		if (node == null) {
+			return;
+		}
+		String path = TestBehaviorFieldNames.STRICT_TIMEOUT;
+		requireDuration(node, TestBehaviorFieldNames.THE_STRICT_TIMEOUT_IS, path);
+		if (node.has(TestBehaviorFieldNames.THE_GRACE_PERIOD_IS)) {
+			requireDuration(node, TestBehaviorFieldNames.THE_GRACE_PERIOD_IS, path);
+		}
+	}
+
+	/**
+	 * Checks the output category's values: a boolean, a whole number, a manager
+	 * name and a class name.
+	 *
+	 * @param node the category's node, or null when absent.
+	 * @throws MismatchedInputException naming the offending field.
+	 */
+	private static void validateOutput(JsonNode node) throws MismatchedInputException {
+		if (node == null) {
+			return;
+		}
+		String path = TestBehaviorFieldNames.OUTPUT;
+		requireOptionalBoolean(node, TestBehaviorFieldNames.THE_OUTPUT_IS_MIRRORED, path);
+		if (node.has(TestBehaviorFieldNames.THE_MAXIMUM_NUMBER_OF_OUTPUT_CHARACTERS_IS)) {
+			requireWholeNumberWithin(node, TestBehaviorFieldNames.THE_MAXIMUM_NUMBER_OF_OUTPUT_CHARACTERS_IS, path,
+					Long.MIN_VALUE, Long.MAX_VALUE, "policy.schema.long");
+		}
+		requireOptionalChoice(node, TestBehaviorFieldNames.THE_INPUT_AND_OUTPUT_ARE_MANAGED_BY, path,
+				InputOutputManagerKind.values());
+		if (node.has(TestBehaviorFieldNames.THE_CUSTOM_INPUT_AND_OUTPUT_MANAGER_IS)) {
+			requireText(node, TestBehaviorFieldNames.THE_CUSTOM_INPUT_AND_OUTPUT_MANAGER_IS, path);
+		}
+	}
+
+	/**
+	 * Checks the failure-feedback category's values: a boolean, a text that may be
+	 * empty and a feedback level.
+	 *
+	 * @param node the category's node, or null when absent.
+	 * @throws MismatchedInputException naming the offending field.
+	 */
+	private static void validateFailureFeedback(JsonNode node) throws MismatchedInputException {
+		if (node == null) {
+			return;
+		}
+		String path = TestBehaviorFieldNames.FAILURE_FEEDBACK;
+		requireOptionalBoolean(node, TestBehaviorFieldNames.ONLY_PRIVILEGED_EXCEPTIONS_ARE_REPORTED, path);
+		JsonNode message = node.get(TestBehaviorFieldNames.THE_FAILURE_MESSAGE_FOR_OTHER_EXCEPTIONS_IS);
+		if (message != null && !message.isTextual()) {
+			fail("policy.schema.text.message",
+					child(path, TestBehaviorFieldNames.THE_FAILURE_MESSAGE_FOR_OTHER_EXCEPTIONS_IS), quote(message));
+		}
+		requireOptionalChoice(node, TestBehaviorFieldNames.THE_SECURITY_VIOLATION_FEEDBACK_LEVEL_IS, path,
+				SecurityViolationFeedbackLevel.values());
+	}
+
+	/**
+	 * Checks the visibility-and-schedule category's values: texts for the dates, a
+	 * duration for the extension, a boolean and two lists of test names.
+	 *
+	 * @param node the category's node, or null when absent.
+	 * @throws MismatchedInputException naming the offending field.
+	 */
+	private static void validateVisibilityAndSchedule(JsonNode node) throws MismatchedInputException {
+		if (node == null) {
+			return;
+		}
+		String path = TestBehaviorFieldNames.VISIBILITY_AND_SCHEDULE;
+		requireText(node, TestBehaviorFieldNames.THE_DEADLINE_IS, path);
+		if (node.has(TestBehaviorFieldNames.THE_DEADLINE_IS_EXTENDED_BY)) {
+			requireDuration(node, TestBehaviorFieldNames.THE_DEADLINE_IS_EXTENDED_BY, path);
+		}
+		if (node.has(TestBehaviorFieldNames.THE_HIDDEN_TESTS_ARE_RUN_BEFORE)) {
+			requireText(node, TestBehaviorFieldNames.THE_HIDDEN_TESTS_ARE_RUN_BEFORE, path);
+		}
+		requireBooleanWhenPresent(node, TestBehaviorFieldNames.TESTS_NOT_LISTED_HERE_ARE_HIDDEN, path);
+		for (String list : List.of(TestBehaviorFieldNames.THE_FOLLOWING_TESTS_ARE_HIDDEN,
+				TestBehaviorFieldNames.THE_FOLLOWING_TESTS_ARE_PUBLIC)) {
+			if (node.has(list)) {
+				requireTextList(node, list, path);
+			}
+		}
+	}
+
+	/**
+	 * Requires a field to be a duration such as {@code "2 SECONDS"}.
+	 *
+	 * @param parent the object holding the field.
+	 * @param field  the field name.
+	 * @param path   the short path of the object.
+	 * @throws MismatchedInputException if it is not a duration.
+	 */
+	private static void requireDuration(JsonNode parent, String field, String path) throws MismatchedInputException {
+		requireText(parent, field, path);
+		if (PolicyDuration.tryParse(parent.get(field).textValue()).isEmpty()) {
+			fail("policy.schema.duration", child(path, field), quote(parent.get(field)));
+		}
+	}
+
+	/**
+	 * Accepts a field that is absent or names one of the given constants.
+	 *
+	 * @param parent    the object holding the field.
+	 * @param field     the field name.
+	 * @param path      the short path of the object.
+	 * @param constants the allowed constants.
+	 * @throws MismatchedInputException if the field names none of them.
+	 */
+	private static void requireOptionalChoice(JsonNode parent, String field, String path, Enum<?>[] constants)
+			throws MismatchedInputException {
+		JsonNode node = parent.get(field);
+		Set<String> names = new TreeSet<>(Arrays.stream(constants).map(Enum::name).toList());
+		if (node != null && (!node.isTextual() || !names.contains(node.textValue()))) {
+			fail("policy.schema.choice", child(path, field), quote(node), String.join(", ", names));
+		}
+	}
+
+	/**
+	 * Accepts a field that is absent, true or false.
+	 *
+	 * @param parent the object holding the field.
+	 * @param field  the field name.
+	 * @param path   the short path of the object.
+	 * @throws MismatchedInputException if the field holds anything else.
+	 */
+	private static void requireOptionalBoolean(JsonNode parent, String field, String path)
+			throws MismatchedInputException {
+		JsonNode node = parent.get(field);
+		if (node != null && !node.isBoolean()) {
+			fail("policy.schema.boolean.optional", child(path, field), quote(node));
+		}
+	}
+
+	/**
+	 * Requires a field to be true or false when it is there. Its absence is left to
+	 * the category, which names the field as required.
+	 *
+	 * @param parent the object holding the field.
+	 * @param field  the field name.
+	 * @param path   the short path of the object.
+	 * @throws MismatchedInputException if the field holds anything else.
+	 */
+	private static void requireBooleanWhenPresent(JsonNode parent, String field, String path)
+			throws MismatchedInputException {
+		JsonNode node = parent.get(field);
+		if (node != null && !node.isBoolean()) {
+			fail("policy.schema.boolean", child(path, field), quote(node));
+		}
+	}
+
+	/**
+	 * Requires a field to be a list of non-blank texts.
+	 *
+	 * @param parent the object holding the field.
+	 * @param field  the field name.
+	 * @param path   the short path of the object.
+	 * @throws MismatchedInputException if it is not such a list.
+	 */
+	private static void requireTextList(JsonNode parent, String field, String path) throws MismatchedInputException {
+		String listPath = child(path, field);
+		JsonNode list = parent.get(field);
+		if (!list.isArray()) {
+			fail("policy.schema.text.list", listPath, quote(list), "com.example.MainTest#testSum");
+		}
+		int index = 0;
+		for (JsonNode item : list) {
+			if (!item.isTextual() || item.textValue().isBlank()) {
+				fail("policy.schema.text", entry(listPath, index), quote(item));
+			}
+			index++;
 		}
 	}
 

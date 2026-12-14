@@ -3,6 +3,7 @@ package de.tum.cit.ase.ares.api.architecture.java;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.ResourceBundle;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -336,6 +337,67 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 	}
 
 	/**
+	 * Tells whether a caller is one of Ares's own architecture checks, a class in
+	 * an Ares architecture package loaded by Ares's own loader, which student code
+	 * cannot be. Only then may a blocked-action exception be built from text.
+	 *
+	 * @param caller the calling class.
+	 * @return whether the caller is an Ares architecture check.
+	 */
+	private static boolean calledByArchitectureCheck(@Nonnull Class<?> caller) {
+		return caller.getPackageName().startsWith("de.tum.cit.ase.ares.api.architecture.")
+				&& caller.getClassLoader() == JavaArchitectureTestCase.class.getClassLoader();
+	}
+
+	/** Separates the action, the target and the message of a cached violation. */
+	private static final char CACHED_FIELD_SEPARATOR = '\u0000';
+
+	/**
+	 * The form in which an architecture outcome cache keeps a blocked action, so
+	 * {@link #violationFromMessage} can rebuild it with its action and target, or
+	 * nothing when the failure is not one of this package's violations.
+	 *
+	 * @param failure the failure a check raised.
+	 * @return the action, target and message, or nothing.
+	 */
+	public static Optional<String> cachedFormOf(@Nonnull Throwable failure) {
+		if (!(failure instanceof AresSecurityViolation violation)) {
+			return Optional.empty();
+		}
+		return Optional.of(violation.action() + CACHED_FIELD_SEPARATOR + violation.target() + CACHED_FIELD_SEPARATOR
+				+ violation.getMessage());
+	}
+
+	/**
+	 * Rebuilds a blocked-action exception from what an architecture check gave
+	 * earlier, such as one WALA kept in its outcome cache, so the feedback level
+	 * still applies to it: the form {@link #cachedFormOf} wrote, or a bare message.
+	 *
+	 * @param message the message the check gave.
+	 * @return the exception to throw.
+	 */
+	public static SecurityException violationFromMessage(@Nonnull String message) {
+		if (!calledByArchitectureCheck(
+				StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass())) {
+			return new SecurityException(message);
+		}
+		int first = message.indexOf(CACHED_FIELD_SEPARATOR);
+		int second = first < 0 ? -1 : message.indexOf(CACHED_FIELD_SEPARATOR, first + 1);
+		if (second > first) {
+			return AresSecurityViolation.create("architecture", message.substring(0, first),
+					message.substring(first + 1, second), message.substring(second + 1));
+		}
+		@Nonnull
+		String action = "reach";
+		int start = message.indexOf(" tried to illegally ");
+		int end = start < 0 ? -1 : message.indexOf(" via ", start);
+		if (start >= 0 && end > start) {
+			action = message.substring(start + " tried to illegally ".length(), end);
+		}
+		return AresSecurityViolation.create("architecture", action, "unknown", message);
+	}
+
+	/**
 	 * Turns the report of a broken architecture rule into the Ares refusal. A
 	 * forbidden import names the importing class and its forbidden packages; any
 	 * other rule names the caller and the target, with method parameters written as
@@ -348,6 +410,10 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 	 *                           security violation
 	 */
 	public static void parseErrorMessage(@Nonnull AssertionError e) {
+		if (!calledByArchitectureCheck(
+				StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass())) {
+			throw new SecurityException(Messages.localized("security.archunit.illegal.execution", e.getMessage()));
+		}
 		Objects.requireNonNull(e, "error must not be null");
 		@Nullable
 		String message = e.getMessage();
@@ -357,7 +423,8 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 		String[] messageParts = e.getMessage().split("\n");
 		Objects.requireNonNull(messageParts, "messageParts must not be null");
 		if (messageParts.length < 2) {
-			throw new SecurityException(Messages.localized("security.archunit.illegal.execution", e.getMessage()));
+			throw AresSecurityViolation.create("architecture", "reach", "unknown",
+					Messages.localized("security.archunit.illegal.execution", e.getMessage()));
 		}
 
 		// Extract the rule name (e.g., "Accesses file system") from first line
@@ -430,8 +497,8 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 		@Nonnull
 		String action = mapRuleNameToAction(ruleName);
 
-		throw new SecurityException(Messages.localized("security.archunit.violation.error", callerResolved, action,
-				targetResolved, parentCaller));
+		throw AresSecurityViolation.create("architecture", ruleKeyOrName(ruleName), targetResolved, Messages
+				.localized("security.archunit.violation.error", callerResolved, action, targetResolved, parentCaller));
 	}
 
 	/**
@@ -453,7 +520,8 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 	 * Builds the refusal for a forbidden import from the rule's report. It names
 	 * the class of the first reported line and every forbidden package that class
 	 * imports. A line naming no class gives the text without a class. A report
-	 * naming no package is passed on whole.
+	 * naming no package is passed on whole. The refusal carries the first package
+	 * as its target, so the feedback level applies to it.
 	 *
 	 * @param messageParts the report, split into lines
 	 * @param message      the whole report
@@ -478,9 +546,11 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 			}
 		}
 		if (forbiddenPackages.isEmpty()) {
-			return new SecurityException(Messages.localized("security.archunit.illegal.execution", message));
+			return AresSecurityViolation.create("architecture", "import", "unknown package",
+					Messages.localized("security.archunit.illegal.execution", message));
 		}
-		return new SecurityException(importMessage(Objects.requireNonNullElse(importingClass, ""), forbiddenPackages));
+		return AresSecurityViolation.create("architecture", "import", forbiddenPackages.iterator().next(),
+				importMessage(Objects.requireNonNullElse(importingClass, ""), forbiddenPackages));
 	}
 
 	/**
@@ -608,6 +678,21 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 		@Nullable
 		String ruleKey = findRuleKey(ruleName);
 		return ruleKey == null ? ruleName : Messages.localized("security.archunit.action." + ruleKey); //$NON-NLS-1$
+	}
+
+	/**
+	 * Returns the rule's key, such as {@code file.system.access}, or its name when
+	 * it is no known rule. The feedback report reads the kind of the finding from
+	 * it, so the kind does not depend on the language of the message.
+	 *
+	 * @param ruleName The name of the violated rule
+	 * @return the rule key, or the name itself
+	 */
+	@Nonnull
+	private static String ruleKeyOrName(@Nonnull String ruleName) {
+		@Nullable
+		String ruleKey = findRuleKey(ruleName);
+		return ruleKey == null ? ruleName : ruleKey;
 	}
 
 	/**
