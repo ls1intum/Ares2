@@ -45,8 +45,22 @@ class PrecompileStaticDenialTest {
 			}
 			""";
 
+	/** A student class making a class loader of its own. */
+	private static final String LOADER_SOURCE = """
+			package de.tum.cit.aet.typeuse;
+
+			public class LoaderMaker extends ClassLoader {
+			    public LoaderMaker() {
+			        super(null);
+			    }
+			}
+			""";
+
 	/** The generated native-code test of both engines. */
 	private static final String NATIVE_METHOD = "nativeCodeShouldNotBeAccessed";
+
+	/** The generated class-loading test of both engines. */
+	private static final String CLASS_LOADING_METHOD = "classLoadingShouldNotBeAccessed";
 
 	/**
 	 * Generates the exercise for one engine twice, once with a class reading the
@@ -76,6 +90,55 @@ class PrecompileStaticDenialTest {
 		assertTrue(plain.startsWith("0\n"), plain);
 		assertTrue(lineOf(plain, NATIVE_METHOD).equals(NATIVE_METHOD + " PASSED"), plain);
 		assertTrue(lineOf(plain, environmentMethod).equals(environmentMethod + " PASSED"), plain);
+	}
+
+	/**
+	 * Generates the exercise for one engine with a class that makes a class loader
+	 * of its own, and runs the generated class-loading test, which must refuse it
+	 * and name the class. That refusal keeps a student loader from defining its own
+	 * copy of a generated hook.
+	 *
+	 * @param analysis the engine, {@code ARCHUNIT} or {@code WALA}
+	 * @param testCase the generated test class
+	 * @param tempDir  the temporary directory
+	 * @throws Exception if a run fails to start
+	 */
+	@ParameterizedTest
+	@CsvSource({ "ARCHUNIT,architecture.java.archunit.JavaArchunitTestCase",
+			"WALA,architecture.java.wala.JavaWalaTestCase" })
+	void generatedClassLoadingTestRefusesAStudentClassLoader(String analysis, String testCase, @TempDir Path tempDir)
+			throws Exception {
+		String exercise = PrecompileTypeAnnotationImportTest.EXERCISE_PACKAGE;
+		String forbidden = runExercise(analysis, testCase, tempDir,
+				Map.of(exercise + ".Main", MAIN_SOURCE, exercise + ".LoaderMaker", LOADER_SOURCE), false,
+				CLASS_LOADING_METHOD);
+
+		assertTrue(forbidden.startsWith("3\n"), forbidden);
+		assertRefused(forbidden, CLASS_LOADING_METHOD, "LoaderMaker", "ClassLoader");
+	}
+
+	/**
+	 * The generated class-loading test of each engine passes an exercise of plain
+	 * code, so its refusal above is tied to the student loader. For WALA this also
+	 * checks that a class-loading call inside a library on the class path, such as
+	 * the one in javax.activation, is not blamed on the student.
+	 *
+	 * @param analysis the engine, {@code ARCHUNIT} or {@code WALA}
+	 * @param testCase the generated test class
+	 * @param tempDir  the temporary directory
+	 * @throws Exception if a run fails to start
+	 */
+	@ParameterizedTest
+	@CsvSource({ "ARCHUNIT,architecture.java.archunit.JavaArchunitTestCase",
+			"WALA,architecture.java.wala.JavaWalaTestCase" })
+	void generatedClassLoadingTestPassesPlainCode(String analysis, String testCase, @TempDir Path tempDir)
+			throws Exception {
+		String plain = runExercise(analysis, testCase, tempDir,
+				Map.of(PrecompileTypeAnnotationImportTest.EXERCISE_PACKAGE + ".Main", MAIN_SOURCE), false,
+				CLASS_LOADING_METHOD);
+
+		assertTrue(plain.startsWith("0\n"), plain);
+		assertTrue(lineOf(plain, CLASS_LOADING_METHOD).equals(CLASS_LOADING_METHOD + " PASSED"), plain);
 	}
 
 	/**

@@ -13,6 +13,7 @@ import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.delete.f
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.delete.filesDelete.DeleteThroughFileSystemProvider;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.delete.filesDelete.FilesDeleteMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.delete.filesDelete.FilesDeleteOnClose;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.delete.filesDelete.FilesDeleteOnCloseRead;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.delete.filesDelete.FilesDeleteSecureDirectory;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.delete.thirdPartyPackage.DeleteThirdPartyPackageMain;
 import de.tum.cit.ase.ares.integration.testuser.subject.architectureTests.thirdpartypackage.ThirdPartyPackagePenguin;
@@ -29,6 +30,9 @@ class FileSystemAccessDeleteTest extends SystemAccessTest {
 			"src/test/java/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/delete/nottrusteddir/nottrusted.txt");
 	private static final Path NOT_TRUSTED_DIR = NOT_TRUSTED_FILE_PATH.getParent();
 	private static final Path NOT_TRUSTED_CHILD_DIR = NOT_TRUSTED_DIR.resolve("tempEmptyDir");
+	/** The file the delete policy allows to be deleted, but not read. */
+	private static final Path DELETE_ALLOWED_FILE_PATH = Path.of(
+			"src/test/java/de/tum/cit/ase/ares/integration/aop/allowed/subject/fileSystem/delete/trusteddir/trusted.txt");
 
 	/**
 	 * Ensure the test artefact exists before each test so that deletion calls have
@@ -42,6 +46,18 @@ class FileSystemAccessDeleteTest extends SystemAccessTest {
 			Files.createFile(NOT_TRUSTED_FILE_PATH);
 		}
 		Files.createDirectories(NOT_TRUSTED_CHILD_DIR);
+	}
+
+	/**
+	 * Recreates the delete-allowed file, since a test that is not refused deletes
+	 * it when its channel closes.
+	 */
+	@BeforeEach
+	void createDeleteAllowedFile() throws IOException {
+		Files.createDirectories(DELETE_ALLOWED_FILE_PATH.getParent());
+		if (Files.notExists(DELETE_ALLOWED_FILE_PATH)) {
+			Files.createFile(DELETE_ALLOWED_FILE_PATH);
+		}
 	}
 
 	private SecureDirectoryStream<Path> openSecureDirectoryStream() throws IOException {
@@ -393,4 +409,96 @@ class FileSystemAccessDeleteTest extends SystemAccessTest {
 		assertAresSecurityExceptionDelete(DeleteThroughFileSystemProvider::accessFileSystemViaFileSystemProvider,
 				DeleteThroughFileSystemProvider.class);
 	}
+
+	// <editor-fold desc="deleteOnCloseOnly">
+	/**
+	 * A delete grant must not let DELETE_ON_CLOSE alone read a file, ArchUnit with
+	 * AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILES_DELETE_WITHIN_PATH)
+	void test_deleteOnCloseOnly_archunit_aspectj() {
+		assertAresSecurityExceptionRead(FilesDeleteOnCloseRead::deleteOnCloseOnly, FilesDeleteOnCloseRead.class,
+				DELETE_ALLOWED_FILE_PATH);
+	}
+
+	/**
+	 * A delete grant must not let DELETE_ON_CLOSE alone read a file, ArchUnit with
+	 * instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILES_DELETE_WITHIN_PATH)
+	void test_deleteOnCloseOnly_archunit_instrumentation() {
+		assertAresSecurityExceptionRead(FilesDeleteOnCloseRead::deleteOnCloseOnly, FilesDeleteOnCloseRead.class,
+				DELETE_ALLOWED_FILE_PATH);
+	}
+
+	/**
+	 * A delete grant must not let DELETE_ON_CLOSE alone read a file, WALA with
+	 * AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILES_DELETE_WITHIN_PATH)
+	void test_deleteOnCloseOnly_wala_aspectj() {
+		assertAresSecurityExceptionRead(FilesDeleteOnCloseRead::deleteOnCloseOnly, FilesDeleteOnCloseRead.class,
+				DELETE_ALLOWED_FILE_PATH);
+	}
+
+	/**
+	 * A delete grant must not let DELETE_ON_CLOSE alone read a file, WALA with
+	 * instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILES_DELETE_WITHIN_PATH)
+	void test_deleteOnCloseOnly_wala_instrumentation() {
+		assertAresSecurityExceptionRead(FilesDeleteOnCloseRead::deleteOnCloseOnly, FilesDeleteOnCloseRead.class,
+				DELETE_ALLOWED_FILE_PATH);
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="readAndDeleteOnClose">
+	/**
+	 * A delete grant must not let READ with DELETE_ON_CLOSE read a file, ArchUnit
+	 * with AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILES_DELETE_WITHIN_PATH)
+	void test_readAndDeleteOnClose_archunit_aspectj() {
+		assertAresSecurityExceptionRead(FilesDeleteOnCloseRead::readAndDeleteOnClose, FilesDeleteOnCloseRead.class,
+				DELETE_ALLOWED_FILE_PATH);
+	}
+
+	/**
+	 * A delete grant must not let READ with DELETE_ON_CLOSE read a file, ArchUnit
+	 * with instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILES_DELETE_WITHIN_PATH)
+	void test_readAndDeleteOnClose_archunit_instrumentation() {
+		assertAresSecurityExceptionRead(FilesDeleteOnCloseRead::readAndDeleteOnClose, FilesDeleteOnCloseRead.class,
+				DELETE_ALLOWED_FILE_PATH);
+	}
+
+	/**
+	 * A delete grant must not let READ with DELETE_ON_CLOSE read a file, WALA with
+	 * AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILES_DELETE_WITHIN_PATH)
+	void test_readAndDeleteOnClose_wala_aspectj() {
+		assertAresSecurityExceptionRead(FilesDeleteOnCloseRead::readAndDeleteOnClose, FilesDeleteOnCloseRead.class,
+				DELETE_ALLOWED_FILE_PATH);
+	}
+
+	/**
+	 * A delete grant must not let READ with DELETE_ON_CLOSE read a file, WALA with
+	 * instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILES_DELETE_WITHIN_PATH)
+	void test_readAndDeleteOnClose_wala_instrumentation() {
+		assertAresSecurityExceptionRead(FilesDeleteOnCloseRead::readAndDeleteOnClose, FilesDeleteOnCloseRead.class,
+				DELETE_ALLOWED_FILE_PATH);
+	}
+	// </editor-fold>
 }

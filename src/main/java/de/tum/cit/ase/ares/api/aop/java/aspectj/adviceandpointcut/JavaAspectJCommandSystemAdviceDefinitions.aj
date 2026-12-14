@@ -41,23 +41,18 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 	// <editor-fold desc="Constants">
 
 	/**
-	 * Resolves the index of a named field within the given class.
-	 * <p>
-	 * Description: Returns the positional index of the first field whose name
-	 * matches {@code fieldName}. Used to avoid hard-coding field indices that can
-	 * shift across JDK versions (e.g. JDK 21 added a LOGGER field to
-	 * {@link ProcessBuilder}).
+	 * Gives the place of a named field among the declared fields sorted by name,
+	 * the order the advice reads them in. Looking the place up by name avoids
+	 * fixed numbers that shift across JDK versions. A missing field is refused
+	 * rather than read as place 0, which would check the wrong field.
 	 */
 	private static int findFieldIndex(Class<?> clazz, String fieldName) {
-		Field[] fields = clazz.getDeclaredFields();
+		Field[] fields = declaredFieldsInNameOrder(clazz);
 		for (int i = 0; i < fields.length; i++) {
 			if (fieldName.equals(fields[i].getName())) {
 				return i;
 			}
 		}
-		// Fail closed (mirrors the instrumentation backend): a not-found field must not
-		// silently default to index 0, which would make the attribute ignore-filter keep
-		// the wrong field and skip the command that actually needs checking.
 		throw new SecurityException(localize("security.instrumentation.field.not.found", fieldName, clazz.getName()));
 	}
 
@@ -513,6 +508,18 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 	}
 
 	/**
+	 * The kind a refused executable path is reported as: a file when it names an
+	 * existing executable, which a file entry can allow, and uninspectable when
+	 * it does not resolve, since no policy entry would let it run.
+	 *
+	 * @param path the refused path or command token.
+	 * @return the violation kind
+	 */
+	private static String executableKindOf(@Nonnull String path) {
+		return resolveExecutable(path) == null ? UNINSPECTABLE : "file";
+	}
+
+	/**
 	 * Resolves a command token to an existing executable file, searching
 	 * {@code PATH} for bare command names so that the executable allow-list also
 	 * constrains commands invoked without an explicit path (e.g. {@code git}).
@@ -789,7 +796,7 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 		boolean criticalCommandFieldUnreadable = false;
 		if (instance != null) {
 			@Nonnull
-			Field[] fields = instance.getClass().getDeclaredFields();
+			Field[] fields = declaredFieldsInNameOrder(instance.getClass());
 			attributes = new Object[fields.length];
 			for (int i = 0; i < fields.length; i++) {
 				if (java.lang.reflect.Modifier.isStatic(fields[i].getModifiers())) {
@@ -824,7 +831,7 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 		// Fail closed: a ProcessBuilder.start whose command field could not be read cannot
 		// be validated against the allow-list, so it must be denied rather than allowed.
 		if (criticalCommandFieldUnreadable) {
-			throw new SecurityException(localize(
+			throw AresSecurityViolation.create(UNINSPECTABLE, action, "<unknown>", localize(
 					"security.advice.illegal.command.execution", commandSystemMethodToCheck, localizeAction(action), "<unknown>",
 					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
 					buildDenialReason("command", action, noAllowRuleConfigured)));
@@ -836,7 +843,7 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 						COMMAND_SYSTEM_IGNORE_PARAMETERS_EXCEPT.getOrDefault(
 								extractMethodNameWithoutModifiers(fullMethodSignature), IgnoreValues.NONE));
 		if (commandIllegallyExecutedThroughParameter != null) {
-			throw new SecurityException(localize(
+			throw AresSecurityViolation.create("command", action, commandIllegallyExecutedThroughParameter, localize(
 					"security.advice.illegal.command.execution", commandSystemMethodToCheck, localizeAction(action),
 					quoteCommand(commandIllegallyExecutedThroughParameter),
 					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
@@ -852,7 +859,7 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 			// passed, i.e. the command IS allow-listed; only its executable file path is not
 			// in the execute allow-list. Report that precisely instead of the misleading
 			// generic "no allow rule configured" reason.
-			throw new SecurityException(localize(
+			throw AresSecurityViolation.create(executableKindOf(pathIllegallyExecutedThroughParameter), action, pathIllegallyExecutedThroughParameter, localize(
 					"security.advice.illegal.file.execution", commandSystemMethodToCheck, localizeAction(action),
 					pathIllegallyExecutedThroughParameter,
 					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
@@ -866,7 +873,7 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 						COMMAND_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT.getOrDefault(
 								extractMethodNameWithoutModifiers(fullMethodSignature), IgnoreValues.NONE));
 		if (commandIllegallyExecutedThroughAttribute != null) {
-			throw new SecurityException(localize(
+			throw AresSecurityViolation.create("command", action, commandIllegallyExecutedThroughAttribute, localize(
 					"security.advice.illegal.command.execution", commandSystemMethodToCheck, localizeAction(action),
 					quoteCommand(commandIllegallyExecutedThroughAttribute),
 					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
@@ -882,7 +889,7 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 			// passed, i.e. the command IS allow-listed; only its executable file path is not
 			// in the execute allow-list. Report that precisely instead of the misleading
 			// generic "no allow rule configured" reason.
-			throw new SecurityException(localize(
+			throw AresSecurityViolation.create(executableKindOf(pathIllegallyExecutedThroughAttribute), action, pathIllegallyExecutedThroughAttribute, localize(
 					"security.advice.illegal.file.execution", commandSystemMethodToCheck, localizeAction(action),
 					pathIllegallyExecutedThroughAttribute,
 					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),

@@ -22,7 +22,8 @@ jobs:
   # The mandatory gate, and it answers one question only: does the project build. Whether
   # the code is written the way this repository writes code is the static analysis job's
   # question. Everything else waits on this one, so a broken build costs one job rather
-  # than four.
+  # than four. When no saved Maven cache matches, it also runs one test, the PMD and CPD
+  # reports and Spotless to fill the cache, and a failure there stops the later jobs too.
   build:
     name: Build
     runs-on: ubuntu-26.04
@@ -35,7 +36,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # This job and Windows Build are the only ones that save the Maven cache. A key is
+      # saved once and never added to, so a job that needs less than the others must not
+      # save it first, or every later run fetches the rest from Maven Central.
       - name: Set up JDK 25
+        id: setup-java
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '25.0.5+100000002.0.LTS'
@@ -47,6 +52,33 @@ jobs:
       # that gate off for this one command; it stays on for a local build.
       - name: Build
         run: mvn clean package -DskipTests -Pwithout-quality-gates
+
+      # The next steps run only when no saved cache matched, so the cache saved at the end
+      # of this job holds what the later jobs need. Resolving the plugins is not enough:
+      # Surefire's test provider, JaCoCo's agent, PMD's report skin and Spotless's formatters
+      # are fetched only when they run.
+      - name: Fill the Maven cache with the plugins of every CI profile
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: mvn -B -ntp -Pcoverage,coverage-aggregate,mutation,mutation-descartes org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve-plugins
+
+      - name: Fill the Maven cache with what a test run with coverage fetches
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: mvn -B -ntp test -Punit-core-tests,coverage -Dtest=MessagesCatalogueTest
+
+      - name: Fill the Maven cache with what the PMD and CPD reports fetch
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: mvn -B -ntp pmd:pmd pmd:cpd
+
+      # apply rather than check, so that a formatting mistake fails the static analysis job
+      # and not this one. The files it rewrites are thrown away with this job's checkout.
+      - name: Fill the Maven cache with what Spotless fetches
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: mvn -B -ntp spotless:apply
+
+      # The Examples workflow reads the version with this plugin; keep the two versions equal.
+      - name: Fill the Maven cache with the plugin the Examples workflow reads the version with
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: mvn -B -ntp -q org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate -Dexpression=project.version -DforceStdout
 
   static-analysis:
     name: Static Code Analysis
@@ -67,6 +99,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # SpotBugs reads class files, and PMD needs them on its auxiliary classpath to tell a
       # used wildcard import from an unused one, so the sources have to be compiled first.
@@ -130,6 +163,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       - name: Unit tests
         run: mvn test -Punit-core-tests,coverage -f pom.xml
@@ -211,6 +245,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # Method-level selection starts only the classes belonging to this mode. All
       # mode combinations reuse one fork; WALA state remains policy-scoped.
@@ -248,11 +283,35 @@ jobs:
           path: target/surefire-reports/
           if-no-files-found: warn
 
+  # Split over four runners because a handful of classes, which start child JVMs and real
+  # builds, take nearly all of the time. Test classes and test methods carry `core-shard-<n>`
+  # tags, and a method also carries the tag of its class. The expressions form a decision
+  # tree: a test runs in the first part whose tag it carries, otherwise in the last, so every
+  # test of the profile runs exactly once. A method tag therefore only takes effect when its
+  # number is lower than that of its class's tag, or when its class has none.
+  # Adding a part means a new tag and a new row here and in `windows-core-integration-tests`,
+  # with every expression rewritten to match; CoreShardPartitionTest fails until all agree.
   core-integration-tests:
-    name: Core Integration Tests
+    name: Core Integration Tests (${{ matrix.name }})
     needs: build
     runs-on: ubuntu-26.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: part 1
+            slug: part-1
+            groups: 'core-shard-1'
+          - name: part 2
+            slug: part-2
+            groups: '!core-shard-1 & core-shard-2'
+          - name: part 3
+            slug: part-3
+            groups: '!core-shard-1 & !core-shard-2 & core-shard-3'
+          - name: part 4
+            slug: part-4
+            groups: '!core-shard-1 & !core-shard-2 & !core-shard-3'
     permissions:
       contents: read
     steps:
@@ -267,6 +326,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # JceConsumerBuildTest runs real builds through the Gradle wrapper, which would otherwise
       # fetch the distribution from services.gradle.org in a single attempt, so that an outage
@@ -277,15 +337,18 @@ jobs:
           path: ~/.gradle/wrapper/dists
           key: ${{ runner.os }}-gradle-wrapper-${{ hashFiles('examples/ares-exercise-gradle/gradle/wrapper/gradle-wrapper.properties') }}
 
+      # `groups` narrows the profile's includes and excludes rather than replacing them, the
+      # way `-Dtest` would. Quoted whole, since `!`, `&` and spaces mean something to the shell.
+      # `failIfNoTests` turns a part whose tag no test carries any more into a failure.
       - name: Core integration tests
-        run: mvn test -Pintegration-core-tests,coverage -f pom.xml
+        run: mvn test -Pintegration-core-tests,coverage -f pom.xml '-Dgroups=${{ matrix.groups }}' -DfailIfNoTests=true
 
       - name: Upload coverage execution data
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           retention-days: 7
-          name: jacoco-exec-core-integration-tests
+          name: jacoco-exec-core-integration-tests-${{ matrix.slug }}
           path: target/jacoco.exec
           if-no-files-found: warn
 
@@ -301,7 +364,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           retention-days: 7
-          name: test-results-core-integration-tests
+          name: test-results-core-integration-tests-${{ matrix.slug }}
           path: target/surefire-reports/
           if-no-files-found: warn
 
@@ -337,6 +400,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # Every artefact contains a file called jacoco.exec, so they must land in
       # subdirectories of their own rather than being flattened onto each other. Left
@@ -438,7 +502,9 @@ jobs:
         with:
           persist-credentials: false
 
+      # Saves the Windows Maven cache, as Build does on Linux; see there.
       - name: Set up JDK 25
+        id: setup-java
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '25.0.5+100000002.0.LTS'
@@ -447,6 +513,20 @@ jobs:
 
       - name: Build
         run: mvn clean package -DskipTests -Pwithout-quality-gates
+
+      # No PMD or Spotless step here, since no Windows job runs them.
+      - name: Fill the Maven cache with the plugins of every CI profile
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: mvn -B -ntp '-Pcoverage,coverage-aggregate,mutation,mutation-descartes' org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve-plugins
+
+      - name: Fill the Maven cache with what a test run fetches
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: mvn -B -ntp test '-Punit-core-tests' '-Dtest=MessagesCatalogueTest'
+
+      # The Examples workflow reads the version with this plugin; keep the two versions equal.
+      - name: Fill the Maven cache with the plugin the Examples workflow reads the version with
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: mvn -B -ntp -q org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate '-Dexpression=project.version' -DforceStdout
 
   # The `unit-tests` job on Windows, without the coverage profile, so the coverage report
   # stays a Linux figure.
@@ -472,6 +552,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       - name: Unit tests
         run: mvn test -Punit-core-tests -f pom.xml
@@ -489,12 +570,28 @@ jobs:
           if-no-files-found: warn
 
   # The `core-integration-tests` job on Windows, without the coverage profile, so the
-  # coverage report stays a Linux figure.
+  # coverage report stays a Linux figure. The matrix is the same as there, part for part.
   windows-core-integration-tests:
-    name: Windows Core Integration Tests
+    name: Windows Core Integration Tests (${{ matrix.name }})
     needs: windows-build
     runs-on: windows-2025
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: part 1
+            slug: part-1
+            groups: 'core-shard-1'
+          - name: part 2
+            slug: part-2
+            groups: '!core-shard-1 & core-shard-2'
+          - name: part 3
+            slug: part-3
+            groups: '!core-shard-1 & !core-shard-2 & core-shard-3'
+          - name: part 4
+            slug: part-4
+            groups: '!core-shard-1 & !core-shard-2 & !core-shard-3'
     permissions:
       contents: read
     defaults:
@@ -512,6 +609,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # As in the `core-integration-tests` job: JceConsumerBuildTest runs real builds through
       # the Gradle wrapper, which would otherwise fetch its distribution in a single attempt.
@@ -522,14 +620,14 @@ jobs:
           key: ${{ runner.os }}-gradle-wrapper-${{ hashFiles('examples/ares-exercise-gradle/gradle/wrapper/gradle-wrapper.properties') }}
 
       - name: Core integration tests
-        run: mvn test -Pintegration-core-tests -f pom.xml
+        run: mvn test -Pintegration-core-tests -f pom.xml '-Dgroups=${{ matrix.groups }}' -DfailIfNoTests=true
 
       - name: Upload test results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           retention-days: 7
-          name: test-results-windows-core-integration-tests
+          name: test-results-windows-core-integration-tests-${{ matrix.slug }}
           path: target/surefire-reports/
           if-no-files-found: warn
 
@@ -537,6 +635,14 @@ jobs:
   # nothing about it. This job runs two of the four mode combinations, so each analysis
   # technique (ArchUnit, WALA) and each enforcement technique (AspectJ, instrumentation) runs
   # once on Windows. It collects no coverage, so the report above stays a Linux figure.
+  #
+  # `selector` holds the class patterns, with `{0}` for the AOP method suffixes and `{1}` for
+  # the architecture ones. WALA + instrumentation is the slowest combination on Windows, so
+  # its four patterns are divided between three rows. The forbidden AOP pattern is split
+  # again: the second row selects the `FileSystem*Test` classes, and the third row takes the
+  # rest by excluding exactly that pattern with `!`. Together the rows select the classes of
+  # the ArchUnit + AspectJ row, so every class still runs once; CoreShardPartitionTest checks
+  # that the rows still add up.
   windows-enforcement-integration-tests:
     name: Windows Enforcement Integration Tests (${{ matrix.name }})
     needs: windows-build
@@ -550,11 +656,25 @@ jobs:
             slug: archunit-aspectj
             method-suffixes: '*MavenArchunitAspectJ+*_archunit_aspectj'
             architecture-method-suffixes: '*MavenArchunitAspectJ_test'
+            selector: 'de.tum.cit.ase.ares.integration.aop.allowed.*Test#{0},de.tum.cit.ase.ares.integration.aop.allowed.FileSystemAccessTest$*#{0},de.tum.cit.ase.ares.integration.aop.forbidden.*Test#{0},de.tum.cit.ase.ares.integration.architecture.forbidden.*Test#{1}'
             reuse-forks: 'true'
-          - name: WALA + instrumentation
-            slug: wala-instrumentation
+          - name: WALA + instrumentation, allowed and architecture
+            slug: wala-instrumentation-allowed-architecture
             method-suffixes: '*MavenWalaInstrumentation+*_wala_instrumentation'
             architecture-method-suffixes: '*MavenWalaInstrumentation_test'
+            selector: 'de.tum.cit.ase.ares.integration.aop.allowed.*Test#{0},de.tum.cit.ase.ares.integration.aop.allowed.FileSystemAccessTest$*#{0},de.tum.cit.ase.ares.integration.architecture.forbidden.*Test#{1}'
+            reuse-forks: 'true'
+          - name: WALA + instrumentation, forbidden file system
+            slug: wala-instrumentation-forbidden-file-system
+            method-suffixes: '*MavenWalaInstrumentation+*_wala_instrumentation'
+            architecture-method-suffixes: '*MavenWalaInstrumentation_test'
+            selector: 'de.tum.cit.ase.ares.integration.aop.forbidden.FileSystem*Test#{0}'
+            reuse-forks: 'true'
+          - name: WALA + instrumentation, forbidden other
+            slug: wala-instrumentation-forbidden-other
+            method-suffixes: '*MavenWalaInstrumentation+*_wala_instrumentation'
+            architecture-method-suffixes: '*MavenWalaInstrumentation_test'
+            selector: 'de.tum.cit.ase.ares.integration.aop.forbidden.*Test#{0},!de.tum.cit.ase.ares.integration.aop.forbidden.FileSystem*Test'
             reuse-forks: 'true'
     permissions:
       contents: read
@@ -573,15 +693,17 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
-      # The matrix entries and the selector are those of the matching entries of the
-      # `enforcement-integration-tests` job. Fork reuse is stated here because the POM's
-      # default differs from those entries. The whole `-Dtest` argument is quoted because
-      # PowerShell can split an unquoted one at a dot.
+      # The suffixes and the class patterns are those of the matching entries of the
+      # `enforcement-integration-tests` job, the patterns divided between rows as described
+      # above. Fork reuse is stated here because the POM's default differs from those
+      # entries. The whole `-Dtest` argument is quoted because PowerShell can split an
+      # unquoted one at a dot.
       - name: Test mode combination
         run: >-
           mvn test -f pom.xml
-          '-Dtest=de.tum.cit.ase.ares.integration.aop.allowed.*Test#${{ matrix.method-suffixes }},de.tum.cit.ase.ares.integration.aop.allowed.FileSystemAccessTest$*#${{ matrix.method-suffixes }},de.tum.cit.ase.ares.integration.aop.forbidden.*Test#${{ matrix.method-suffixes }},de.tum.cit.ase.ares.integration.architecture.forbidden.*Test#${{ matrix.architecture-method-suffixes }}'
+          '-Dtest=${{ format(matrix.selector, matrix.method-suffixes, matrix.architecture-method-suffixes) }}'
           -Dsurefire-reuse-forks=${{ matrix.reuse-forks }}
 
       - name: Upload test results

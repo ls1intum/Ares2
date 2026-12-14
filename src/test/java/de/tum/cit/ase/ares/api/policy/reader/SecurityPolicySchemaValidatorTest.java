@@ -13,6 +13,7 @@ import java.math.BigInteger;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -34,6 +35,7 @@ import de.tum.cit.ase.ares.api.AresConstants;
 import de.tum.cit.ase.ares.api.localization.AdviceActionWording;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ProgrammingLanguageConfiguration;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorFieldNames;
 
 /**
  * Checks each rule of the policy schema validator on its own. Every rejection
@@ -259,7 +261,7 @@ class SecurityPolicySchemaValidatorTest {
 
 	/**
 	 * Checks that an unknown field in the test behaviour object is refused with the
-	 * hint that the object takes no fields yet.
+	 * list of the categories it takes.
 	 */
 	@Test
 	void rejectsAnUnknownFieldInTheTestBehavior() {
@@ -267,7 +269,30 @@ class SecurityPolicySchemaValidatorTest {
 		ObjectNode behavior = NODES.objectNode();
 		behavior.set("extra", NODES.textNode("x"));
 		((ObjectNode) tree.at(SUPERVISED)).set("theFollowingTestBehaviorIsConfigured", behavior);
-		assertRejected(tree, "", "policy.schema.unknown.field.none", "theFollowingTestBehaviorIsConfigured", "extra");
+		assertRejected(tree, "", "policy.schema.unknown.field", "theFollowingTestBehaviorIsConfigured", "extra",
+				String.join(", ", new TreeSet<>(TestBehaviorFieldNames.FIELDS_BY_CATEGORY.keySet())));
+	}
+
+	/**
+	 * Checks that the strict timeout's former field names are refused as unknown,
+	 * with the current names listed, so an old policy does not lose its timeout
+	 * silently.
+	 */
+	@Test
+	void rejectsTheFormerStrictTimeoutFieldNames() {
+		for (String former : List.of("theTimeoutIs", "theTerminationGraceIs")) {
+			ObjectNode tree = validTree();
+			ObjectNode timeout = NODES.objectNode();
+			timeout.set(TestBehaviorFieldNames.THE_STRICT_TIMEOUT_IS, NODES.textNode("2 SECONDS"));
+			timeout.set(former, NODES.textNode("2 SECONDS"));
+			ObjectNode behavior = NODES.objectNode();
+			behavior.set(TestBehaviorFieldNames.STRICT_TIMEOUT, timeout);
+			((ObjectNode) tree.at(SUPERVISED)).set("theFollowingTestBehaviorIsConfigured", behavior);
+			String message = AdviceActionWording.inLocale(Locale.ENGLISH, () -> rejection(tree));
+			assertTrue(message.contains("unknown field " + former), message);
+			assertTrue(message.contains(TestBehaviorFieldNames.THE_STRICT_TIMEOUT_IS), message);
+			assertTrue(message.contains(TestBehaviorFieldNames.THE_GRACE_PERIOD_IS), message);
+		}
 	}
 
 	/** Checks that two unknown fields are named together, in order. */
@@ -593,6 +618,10 @@ class SecurityPolicySchemaValidatorTest {
 						"\"30\"", "policy.schema.integer", "regardingTimeouts[0].timeout", VALUE),
 				broken("commands not an array", ACCESSES, "regardingCommandExecutions", NODES.textNode("java"),
 						"\"java\"", "policy.schema.list", "regardingCommandExecutions", VALUE),
+				broken("thread list not an array", ACCESSES, "regardingThreadCreations", text, "\"x\"",
+						"policy.schema.list", "regardingThreadCreations", VALUE),
+				broken("timeout list not an array", ACCESSES, "regardingTimeouts", text, "\"x\"", "policy.schema.list",
+						"regardingTimeouts", VALUE),
 				broken("bare command invalid", ACCESSES, "regardingCommandExecutions", array(invalidCommand),
 						"\"echo \"", "policy.schema.command", command0, VALUE),
 				broken("command entry neither text nor object", ACCESSES, "regardingCommandExecutions", array(five),
@@ -608,7 +637,7 @@ class SecurityPolicySchemaValidatorTest {
 				broken("argument with control character", command, "withTheseArguments",
 						array(NODES.textNode("\u0001")), NODES.textNode("\u0001").toString(),
 						"policy.schema.command.argument", arguments + "[0]", VALUE)),
-				Stream.concat(brokenRanges(), brokenNullLists()));
+				Stream.concat(brokenRanges(), Stream.concat(brokenNullLists(), brokenSecondEntries())));
 	}
 
 	/**
@@ -684,5 +713,66 @@ class SecurityPolicySchemaValidatorTest {
 						broken("file flag null", ACCESSES + "/regardingFileSystemInteractions/0", "readAllFiles",
 								NODES.nullNode(), "", "policy.schema.null",
 								"regardingFileSystemInteractions[0].readAllFiles")));
+	}
+
+	/**
+	 * Builds one case: a valid policy whose list gets a second entry.
+	 *
+	 * @param caseName    what is broken.
+	 * @param listPointer the list, as a JSON pointer.
+	 * @param field       the field changed in a copy of the first entry, or null.
+	 * @param replacement the changed value, or the whole entry if field is null.
+	 * @param value       the rejected value, for {@link #VALUE}.
+	 * @param keyAndArgs  the expected key and arguments.
+	 * @return the case.
+	 */
+	private static Arguments brokenSecond(String caseName, String listPointer, @Nullable String field,
+			JsonNode replacement, String value, Object... keyAndArgs) {
+		ObjectNode tree = validTree();
+		ArrayNode list = (ArrayNode) tree.at(listPointer);
+		if (field == null) {
+			list.add(replacement);
+		} else {
+			ObjectNode copy = ((ObjectNode) list.get(0)).deepCopy();
+			copy.set(field, replacement);
+			list.add(copy);
+		}
+		return Arguments.of(caseName, tree, value, keyAndArgs[0], Arrays.copyOfRange(keyAndArgs, 1, keyAndArgs.length));
+	}
+
+	/**
+	 * Lists defects in the second entry of each list, so a message that names the
+	 * wrong entry is caught, as only the first entry is broken elsewhere.
+	 *
+	 * @return the cases for the parameterised test.
+	 */
+	static Stream<Arguments> brokenSecondEntries() {
+		JsonNode invalidName = NODES.textNode("1bad");
+		String files = ACCESSES + "/regardingFileSystemInteractions";
+		String commands = ACCESSES + "/regardingCommandExecutions";
+		return Stream.of(
+				brokenSecond("second test class invalid", SUPERVISED + "/theFollowingClassesAreTestClasses", null,
+						invalidName, "\"1bad\"", "policy.schema.test.class", "theFollowingClassesAreTestClasses[1]",
+						VALUE),
+				brokenSecond("second file entry not an object", files, null, NODES.textNode("x"), "\"x\"",
+						"policy.schema.object", "regardingFileSystemInteractions[1]", VALUE),
+				brokenSecond("second file path walks up", files, "onThisPathAndAllPathsBelow", NODES.textNode("../x"),
+						"\"../x\"", "policy.schema.file.path",
+						"regardingFileSystemInteractions[1].onThisPathAndAllPathsBelow", VALUE),
+				brokenSecond("second port negative", ACCESSES + "/regardingNetworkConnections", "onThePort",
+						NODES.numberNode(-1), "-1", "policy.schema.port", "regardingNetworkConnections[1].onThePort",
+						VALUE),
+				brokenSecond("second thread count negative", ACCESSES + "/regardingThreadCreations",
+						"createTheFollowingNumberOfThreads", NODES.numberNode(-1), "-1", "policy.schema.thread.count",
+						"regardingThreadCreations[1].createTheFollowingNumberOfThreads", VALUE),
+				brokenSecond("second import invalid", ACCESSES + "/regardingPackageImports",
+						"importTheFollowingPackage", invalidName, "\"1bad\"", "policy.schema.package.import",
+						"regardingPackageImports[1].importTheFollowingPackage", VALUE),
+				brokenSecond("second timeout zero", ACCESSES + "/regardingTimeouts", "timeout", NODES.numberNode(0),
+						"0", "policy.schema.timeout", "regardingTimeouts[1].timeout", VALUE),
+				brokenSecond("second bare command invalid", commands, null, NODES.textNode("echo "), "\"echo \"",
+						"policy.schema.command", "regardingCommandExecutions[1]", VALUE),
+				brokenSecond("second argument not text", commands + "/0/withTheseArguments", null, NODES.numberNode(5),
+						"5", "policy.schema.text.any", "regardingCommandExecutions[0].withTheseArguments[1]", VALUE));
 	}
 }

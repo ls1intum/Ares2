@@ -24,3 +24,9 @@ public final class JavaAOPTestCaseSettings {
      * temp file without a named directory is then refused.
      */
     private static volatile String frozenDefaultTempDirectory = null;
+
+    /**
+     * Paths no rule may let supervised code change. Precompile reads no policy file
+     * while the tests run, so nothing needs this protection here.
+     */
+    private static volatile String[] pathsProtectedFromChange = null;
