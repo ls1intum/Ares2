@@ -760,5 +760,11 @@ public class AstAssertionTest {
 			String testDetectLambdaRecursion = "testDetectLambdaRecursion";
 			tests.assertThatEvents().haveExactly(1, finishedSuccessfully(testDetectLambdaRecursion));
 		}
+
+		@TestTest
+		void test_testDetectConstructorRecursion() {
+			String testDetectConstructorRecursion = "testDetectConstructorRecursion";
+			tests.assertThatEvents().haveExactly(1, finishedSuccessfully(testDetectConstructorRecursion));
+		}
 	}
 }

@@ -30,7 +30,7 @@ recursion*, rather than *may this code open that file*.
 | Sub-package | Responsibility |
 | --- | --- |
 | `asserting/` | The fluent, AssertJ-style assertions: `UnwantedNodesAssert`, `UnwantedRecursionAssert` |
-| `model/` | The representation: `JavaFile`, `RecursionCheck`, `MethodCallGraph` |
+| `model/` | The representation: `JavaFile`, `RecursionCheck`, `MethodCallGraph`, and the reading of the student's files: `JavaSourceFiles` finds them, `JavaSourceReader` parses one only if the parser reads it as the compiler does. In the call graph, `CallTargets` names what a call reaches and falls back to `SourceMethods` by name. `CheckedSourcesTypeSolver` finds types only in the checked files |
 | `type/` | The categories a rule can name: `LoopType`, `ConditionalType`, `ExceptionHandlingType`, `ClassType` |
 
 The assertions read as a specification of what should be **absent** from a submission, which

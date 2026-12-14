@@ -19,6 +19,7 @@ import com.github.javaparser.ParserConfiguration.LanguageLevel;
 
 import de.tum.cit.ase.ares.api.AresConfiguration;
 import de.tum.cit.ase.ares.api.ast.model.RecursionCheck;
+import de.tum.cit.ase.ares.api.ast.model.SourceFileRejectedException;
 import de.tum.cit.ase.ares.api.util.ProjectSourcesFinder;
 
 /**
@@ -173,13 +174,19 @@ public final class UnwantedRecursionAssert extends AbstractAssert<UnwantedRecurs
 			failWithMessage("The 'level' is not set. Please use UnwantedNodesAssert.withLanguageLevel(LanguageLevel)."); //$NON-NLS-1$
 		}
 
+		Optional<String> cycle;
+		try {
+			cycle = RecursionCheck.hasNoCycle(actual, level, startingMethod, excludedMethods);
+		} catch (SourceFileRejectedException rejection) {
+			failWithMessage("%s", localized("ast.source.rejected") + System.lineSeparator() + rejection.getMessage()); //$NON-NLS-1$
+			return;
+		}
 		Optional<String> errorMessage;
 		if (shouldHaveRecursion) {
-			errorMessage = RecursionCheck.hasNoCycle(actual, level, startingMethod, excludedMethods).isEmpty()
-					? Optional.of(localized("ast.recursion.no.recursion.found"))
+			errorMessage = cycle.isEmpty() ? Optional.of(localized("ast.recursion.no.recursion.found"))
 					: Optional.empty();
 		} else {
-			errorMessage = RecursionCheck.hasNoCycle(actual, level, startingMethod, excludedMethods);
+			errorMessage = cycle;
 		}
 
 		String messageKey = shouldHaveRecursion ? "ast.recursion.has.recursion" : "ast.method.has_no";

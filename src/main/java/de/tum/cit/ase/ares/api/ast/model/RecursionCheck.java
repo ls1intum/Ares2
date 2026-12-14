@@ -5,6 +5,7 @@ import static de.tum.cit.ase.ares.api.localization.Messages.localized;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -19,22 +20,23 @@ import org.jgrapht.graph.DefaultEdge;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.github.javaparser.ParseResult;
 import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ClassLoaderTypeSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver;
-import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
-import com.github.javaparser.utils.SourceRoot;
 
 @API(status = API.Status.INTERNAL)
 public final class RecursionCheck {
 
 	private static final String JAVA_FILE_EXTENSION = ".java";
 
-	private static final String CLASS_PATTERN = "\\.(\\w+)\\.[a-z]\\w*\\(";
+	/**
+	 * Finds a class name followed by a method or constructor name and an opening
+	 * bracket in a qualified signature; the last match names the class.
+	 */
+	private static final String CLASS_PATTERN = "\\.(\\w+)\\.\\w+\\(";
 
 	private static final Logger LOG = LoggerFactory.getLogger(RecursionCheck.class);
 
@@ -84,18 +86,18 @@ public final class RecursionCheck {
 	/**
 	 * Create a method call graph from the source root
 	 *
-	 * @param pathToSrcRoot Path to the source root
-	 * @param level         JavaParser Language Level
+	 * @param pathToSrcRoot   Path to the source root
+	 * @param level           JavaParser Language Level
+	 * @param excludedMethods the methods whose calls are left out of the graph
 	 * @return String call graph
+	 * @throws SecurityException           if the source root cannot be read
+	 * @throws SourceFileRejectedException if a file cannot be read the way the
+	 *                                     compiler does
 	 */
 	public static MethodCallGraph createMethodCallGraph(Path pathToSrcRoot, ParserConfiguration.LanguageLevel level,
 			Set<String> excludedMethods) {
 		MethodCallGraph methodCallGraph = new MethodCallGraph(excludedMethods);
-		List<Optional<CompilationUnit>> asts = parseFromSourceRoot(pathToSrcRoot, level);
-		for (Optional<CompilationUnit> ast : asts) {
-			ast.ifPresent(methodCallGraph::createGraph);
-		}
-
+		methodCallGraph.createGraph(parseFromSourceRoot(pathToSrcRoot, level));
 		return methodCallGraph;
 	}
 
@@ -109,75 +111,60 @@ public final class RecursionCheck {
 	 * @throws SecurityException if the graph knows no position for the vertex
 	 */
 	public static String formatVertexInfoWithinCycle(String vertexName, MethodCallGraph graph, Path pathOfSourceRoot) {
-		// Retrieve the position of the vertex from the graph's position map
 		NodePosition nodePosition = graph.getPositionMap().get(vertexName);
-
-		// Check if the position is null
 		if (nodePosition == null) {
-			// Log an error message
 			LOG.error("Error in MethodCallGraph: Vertex position not found for vertex: {}", vertexName);
 
 			throw new SecurityException(localized("ast.node.position.not.determined"));
 		}
 
+		String className = Objects.requireNonNullElse(extractClassName(vertexName), vertexName);
 		return localized("ast.method.get_formatted_file_string_prefix",
-				pathOfSourceRoot.toString() + File.separator + Objects.requireNonNull(extractClassName(vertexName)))
-				+ System.lineSeparator()
+				pathOfSourceRoot.toString() + File.separator + className) + System.lineSeparator()
 				+ localized("ast.method.get_formatted_unwanted_node_string_prefix", "Unwanted Recursion")
 				+ System.lineSeparator() + localized("ast.check.begin_end_prefix", nodePosition.toString(), vertexName)
 				+ System.lineSeparator();
 	}
 
 	/**
-	 * Parse all Java files in the source root
+	 * Parse the Java files {@link JavaSourceFiles#below(Path)} finds. All are
+	 * checked before any type is looked up, and types are looked up only in them
+	 * and in compiled classes.
 	 *
 	 * @param pathToSourceRoot Path to the source root
 	 * @param level            JavaParser Language Level
-	 * @return List of CompilationUnit
-	 * @throws SecurityException if the source root cannot be read
+	 * @return the abstract syntax trees, one per file
+	 * @throws SecurityException           if the source root cannot be read
+	 * @throws SourceFileRejectedException if a file cannot be read like the
+	 *                                     compiler, or two declare one type
 	 */
-	public static List<Optional<CompilationUnit>> parseFromSourceRoot(Path pathToSourceRoot,
+	public static List<CompilationUnit> parseFromSourceRoot(Path pathToSourceRoot,
 			ParserConfiguration.LanguageLevel level) {
-		// A container for type solvers. All solving is done by the contained type
-		// solvers. This helps you when an API asks for a single type solver, but you
-		// need several.
-		// https://www.javadoc.io/doc/com.github.javaparser/javaparser-symbol-solver-core/3.6.24/com/github/javaparser/symbolsolver/resolution/typesolvers/CombinedTypeSolver.html
-		CombinedTypeSolver combinedTypeSolver = new CombinedTypeSolver();
-		// Uses reflection to resolve types. Classes on the classpath used to run your
-		// application will be found. No source code is available for the resolved
-		// types.
-		// https://www.javadoc.io/doc/com.github.javaparser/javaparser-symbol-solver-core/3.6.10/com/github/javaparser/symbolsolver/resolution/typesolvers/ReflectionTypeSolver.html
-		combinedTypeSolver.add(new ReflectionTypeSolver());
-		// Defines a directory containing source code that should be used for solving
-		// symbols. The directory must correspond to the root package of the files
-		// within.
-		// https://www.javadoc.io/doc/com.github.javaparser/javaparser-symbol-solver-core/3.6.10/com/github/javaparser/symbolsolver/resolution/typesolvers/JavaParserTypeSolver.html
-		combinedTypeSolver.add(new JavaParserTypeSolver(new File(pathToSourceRoot.toString())));
-		// This TypeSolver wraps a ClassLoader. It can solve all types that the given
-		// ClassLoader can load. This is intended to be used with custom classloaders
-		// https://www.javadoc.io/doc/com.github.javaparser/javaparser-symbol-solver-core/3.6.24/com/github/javaparser/symbolsolver/resolution/typesolvers/ClassLoaderTypeSolver.html
-		combinedTypeSolver.add(new ClassLoaderTypeSolver(MethodCallGraph.class.getClassLoader()));
-
-		// An instance of JavaSymbolSolver should be created once and then injected in
-		// all the CompilationUnit for which we want to enable symbol resolution. To do
-		// so the method inject can be used, or you can use
-		// ParserConfiguration.setSymbolResolver(SymbolResolver) and the parser will do
-		// the injection for you.
-		JavaSymbolSolver symbolSolver = new JavaSymbolSolver(combinedTypeSolver);
-
-		SourceRoot sourceRoot = new SourceRoot(pathToSourceRoot,
-				new ParserConfiguration().setSymbolResolver(symbolSolver).setLanguageLevel(level));
-
-		List<ParseResult<CompilationUnit>> parseResults;
+		CheckedSourcesTypeSolver checkedSources = new CheckedSourcesTypeSolver();
+		CombinedTypeSolver combinedTypeSolver = new CombinedTypeSolver(checkedSources, new ReflectionTypeSolver(),
+				new ClassLoaderTypeSolver(MethodCallGraph.class.getClassLoader()));
+		ParserConfiguration settings = new ParserConfiguration()
+				.setSymbolResolver(new JavaSymbolSolver(combinedTypeSolver)).setLanguageLevel(level);
+		List<CompilationUnit> units = new ArrayList<>();
 		try {
-			parseResults = sourceRoot.tryToParse();
+			for (Path file : JavaSourceFiles.below(pathToSourceRoot)) {
+				units.add(JavaSourceReader.parse(file, settings));
+			}
 		} catch (IOException e) {
 			throw new SecurityException(localized("security.ast.source.root.unreadable", pathToSourceRoot), e);
 		}
-
-		return parseResults.stream().map(ParseResult::getResult).toList();
+		checkedSources.addAll(units);
+		return units;
 	}
 
+	/**
+	 * The name of the file a class is declared in, taken from a method's qualified
+	 * signature, or the signature itself if no class name can be found in it.
+	 *
+	 * @param fullyQualifiedMethod the qualified signature of a method or
+	 *                             constructor
+	 * @return the file name
+	 */
 	public static String extractClassName(String fullyQualifiedMethod) {
 		Pattern pattern = Pattern.compile(CLASS_PATTERN);
 		Matcher matcher = pattern.matcher(fullyQualifiedMethod);

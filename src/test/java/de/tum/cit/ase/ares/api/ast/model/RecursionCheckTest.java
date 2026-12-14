@@ -138,9 +138,9 @@ class RecursionCheckTest {
 		AstSourceFiles.write(directory, "p/A.java", "package p;\nclass A { }\n");
 		AstSourceFiles.write(directory, "p/B.java", "package p;\nclass B { }\n");
 
-		List<Optional<CompilationUnit>> units = RecursionCheck.parseFromSourceRoot(directory, LEVEL);
+		List<CompilationUnit> units = RecursionCheck.parseFromSourceRoot(directory, LEVEL);
 
-		assertThat(units).hasSize(2).allMatch(Optional::isPresent);
+		assertThat(units).hasSize(2);
 	}
 
 	/**
