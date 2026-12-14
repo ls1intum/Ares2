@@ -121,6 +121,14 @@ public final class JavaAOPTestCaseSettings {
 	private static volatile String[] pathsAllowedToBeDeleted = null;
 
 	/**
+	 * Paths that no rule may let supervised code overwrite, create or delete,
+	 * whatever the policy allows: the policy file of the running test. For
+	 * overwrite and delete the folders above it count too, so the folder cannot be
+	 * moved away. {@code null} or empty protects nothing.
+	 */
+	private static volatile String[] pathsProtectedFromChange = null;
+
+	/**
 	 * Hosts that are allowed to be connected to.
 	 */
 	private static volatile String[] hostsAllowedToBeConnectedTo = null;
@@ -220,6 +228,7 @@ public final class JavaAOPTestCaseSettings {
 			JavaAOPTestCaseSettings.pathsAllowedToBeCreated = null;
 			JavaAOPTestCaseSettings.pathsAllowedToBeExecuted = null;
 			JavaAOPTestCaseSettings.pathsAllowedToBeDeleted = null;
+			JavaAOPTestCaseSettings.pathsProtectedFromChange = null;
 			JavaAOPTestCaseSettings.hostsAllowedToBeConnectedTo = null;
 			JavaAOPTestCaseSettings.portsAllowedToBeConnectedTo = null;
 			JavaAOPTestCaseSettings.hostsAllowedToBeSentTo = null;

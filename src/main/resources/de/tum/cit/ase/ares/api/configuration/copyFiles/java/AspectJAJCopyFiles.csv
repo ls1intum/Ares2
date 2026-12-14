@@ -16,3 +16,4 @@ aop/java/aspectj/adviceandpointcut/JavaAspectJNetworkSystemPointcutDefinitions.a
 aop/java/aspectj/adviceandpointcut/JavaAspectJWoven.java,1,ares/api/aop/java/aspectj/adviceandpointcut/JavaAspectJWoven.java
 aop/java/aspectj/adviceandpointcut/JavaAspectJWovenMarkerDefinitions.aj,2,ares/api/aop/java/aspectj/adviceandpointcut/JavaAspectJWovenMarkerDefinitions.aj
 aop/java/aspectj/JavaAspectJWeavingCheck.java,3,ares/api/aop/java/aspectj/JavaAspectJWeavingCheck.java
+aop/java/aspectj/adviceandpointcut/AresSecurityViolation.java,1,ares/api/aop/java/aspectj/adviceandpointcut/AresSecurityViolation.java

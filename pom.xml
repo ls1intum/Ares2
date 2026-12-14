@@ -95,6 +95,10 @@
 		<jacoco-method-coverage-minimum>0.65</jacoco-method-coverage-minimum>
 		<pitest-version>1.30.2</pitest-version>
 		<pitest-junit5-plugin-version>1.2.3</pitest-junit5-plugin-version>
+		<!-- The engine the `mutation-descartes` profile swaps in for PIT's own. -->
+		<descartes-version>1.3.4</descartes-version>
+		<!-- The order-dependence checker the NonDex workflow calls by goal alone. -->
+		<nondex-version>2.2.5</nondex-version>
 		<!-- full certificate fingerprint: 23E62BB282A473EE4DDA2F8763EFD39363D21A8D -->
 		<gpg.key.id>23E62BB282A473EE4DDA2F8763EFD39363D21A8D</gpg.key.id>
 	</properties>
@@ -409,6 +413,17 @@
 				<filtering>false</filtering>
 			</resource>
 		</resources>
+		<!-- Only a version: nothing binds NonDex to a phase. The NonDex workflow calls its goal
+			by name, so the version lives here, where Renovate keeps it current. -->
+		<pluginManagement>
+			<plugins>
+				<plugin>
+					<groupId>edu.illinois</groupId>
+					<artifactId>nondex-maven-plugin</artifactId>
+					<version>${nondex-version}</version>
+				</plugin>
+			</plugins>
+		</pluginManagement>
 		<plugins>
 			<!-- 1. Clean -->
 			<plugin>
@@ -825,7 +840,7 @@
 			<plugin>
 				<groupId>org.codehaus.mojo</groupId>
 				<artifactId>versions-maven-plugin</artifactId>
-				<version>2.25.3</version>
+				<version>2.26.0</version>
 			</plugin>
 			<plugin>
 				<groupId>com.diffplug.spotless</groupId>
@@ -1386,7 +1401,9 @@
 			<properties>
 				<!-- What the first PIT run changes and which tests look for it. Both can be
 					narrowed on the command line with -D, as a run over everything takes a very
-					long time. The second PIT run has fixed lists and ignores these. -->
+					long time. The second PIT run has fixed lists and ignores these. The tests are
+					one comma-separated list, so several patterns can be passed at once; PIT's `*`
+					also crosses package boundaries. -->
 				<pitest-target-classes>de.tum.cit.ase.ares.api.*</pitest-target-classes>
 				<pitest-target-tests>de.tum.cit.ase.ares.api.*Test</pitest-target-tests>
 			</properties>
@@ -1494,9 +1511,7 @@
 							<targetClasses>
 								<param>${pitest-target-classes}</param>
 							</targetClasses>
-							<targetTests>
-								<param>${pitest-target-tests}</param>
-							</targetTests>
+							<targetTests>${pitest-target-tests}</targetTests>
 							<!-- The target pattern also matches classes nested in test classes. PIT
 								adds its own fields to those, so a test that compares every field of
 								such a class fails and PIT stops before it changes anything. -->
@@ -1510,6 +1525,40 @@
 								<param>aspectOf</param>
 								<param>hasAspect</param>
 							</excludedMethods>
+						</configuration>
+					</plugin>
+				</plugins>
+			</build>
+		</profile>
+		<!-- Swaps PIT's own mutations for Descartes, which empties whole method bodies, so a
+			method whose body can vanish without any test noticing shows up. Only ever used
+			together with `mutation` (-Pmutation,mutation-descartes), whose two runs it changes.
+			A profile of its own because Descartes also brings filters of its own that are on by
+			default and would change what `mutation` alone measures. -->
+		<profile>
+			<id>mutation-descartes</id>
+			<build>
+				<plugins>
+					<plugin>
+						<groupId>org.pitest</groupId>
+						<artifactId>pitest-maven</artifactId>
+						<version>${pitest-version}</version>
+						<dependencies>
+							<dependency>
+								<groupId>eu.stamp-project</groupId>
+								<artifactId>descartes</artifactId>
+								<version>${descartes-version}</version>
+							</dependency>
+						</dependencies>
+						<configuration>
+							<mutationEngine>descartes</mutationEngine>
+							<!-- METHODS is Descartes' own report: which methods are tested,
+								partly tested, or pseudo-tested (run by tests that notice nothing). -->
+							<outputFormats>
+								<param>XML</param>
+								<param>HTML</param>
+								<param>METHODS</param>
+							</outputFormats>
 						</configuration>
 					</plugin>
 				</plugins>

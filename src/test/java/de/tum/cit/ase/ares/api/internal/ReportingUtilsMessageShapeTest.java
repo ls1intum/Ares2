@@ -3,13 +3,17 @@ package de.tum.cit.ase.ares.api.internal;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.Locale;
 import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
+import org.opentest4j.TestAbortedException;
 
 import de.tum.cit.ase.ares.api.Deadline;
-import de.tum.cit.ase.ares.api.PrivilegedExceptionsOnly;
+import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.context.TestContext;
 import de.tum.cit.ase.ares.api.context.TestType;
 import de.tum.cit.ase.ares.api.localization.AdviceActionWording;
@@ -31,7 +35,7 @@ class ReportingUtilsMessageShapeTest {
 	private static final String STUDENT_SECRET = "STUDENT_SECRET"; //$NON-NLS-1$
 
 	/** The instructor text shown under privileged-only reporting. */
-	private static final String INSTRUCTOR_TEXT = "INSTRUCTOR_TEXT"; //$NON-NLS-1$
+	private static final String INSTRUCTOR_TEXT = "Policy message"; //$NON-NLS-1$
 
 	/** A message as Ares writes it when its own settings class cannot be found. */
 	private static final String INTERNAL_FAULT = "Ares Security Error (Reason: Ares-Code; Stage: Execution): Could not find 'JavaAOPTestCaseSettings' class to access field 'x'"; //$NON-NLS-1$
@@ -50,46 +54,58 @@ class ReportingUtilsMessageShapeTest {
 		void hiddenBeforeDeadline() {
 		}
 
-		/** A test that shows only privileged failures. */
-		@PrivilegedExceptionsOnly(INSTRUCTOR_TEXT)
+		/** A test whose policy shows only privileged failures. */
+		@Policy("src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyFeedbackLevelPrivilegedLowRuntime.yaml")
 		void privilegedOnly() {
 		}
 	}
 
 	/**
-	 * A failed hidden test shows only its fixed text as a prefixed
-	 * {@link SecurityException} that blames the student code, and keeps nothing of
-	 * the original failure: no cause, no suppressed failure, no student text.
+	 * A failed hidden test shows only the fixed hidden failure and nothing of the
+	 * original failure: no text, no cause, no suppressed failure and no stack.
 	 */
 	@Test
-	void hiddenFailureIsAPrefixedSecurityExceptionWithoutStudentDetail() throws Exception {
+	void hiddenFailureKeepsOnlyItsStatusWithoutStudentDetail() throws Exception {
 		IllegalStateException studentFailure = new IllegalStateException(STUDENT_SECRET,
 				new RuntimeException(STUDENT_SECRET));
 		studentFailure.addSuppressed(new IllegalArgumentException(STUDENT_SECRET));
 		TestContext hidden = TestContextFixtures.of(Fixtures.class, "plain", TestType.HIDDEN); //$NON-NLS-1$
 
-		Throwable english = inLocale(Locale.ENGLISH, () -> ReportingUtils.processThrowable(studentFailure, hidden));
-		Throwable german = inLocale(Locale.GERMAN, () -> ReportingUtils.processThrowable(studentFailure, hidden));
-
-		assertRedacted(english);
-		assertThat(english.getMessage())
-				.isEqualTo("Ares Security Error (Reason: Student-Code; Stage: Execution): Hidden test failed."); //$NON-NLS-1$
-		assertRedacted(german);
-		assertThat(german.getMessage()).startsWith("Ares Sicherheitsfehler (Grund: Student-Code; Phase: Ausführung): "); //$NON-NLS-1$
+		assertHiddenFailure(ReportingUtils.processThrowable(studentFailure, hidden));
 	}
 
 	/**
-	 * A hidden test that meets an internal Ares fault still shows only the hidden
-	 * text, so the fault does not reveal why it failed.
+	 * A hidden test that meets an internal Ares fault shows the same fixed hidden
+	 * failure, reason Student-Code included, so the reason does not reveal why it
+	 * failed.
 	 */
 	@Test
-	void hiddenInternalFaultShowsOnlyTheHiddenText() throws Exception {
+	void hiddenInternalFaultShowsTheSameHiddenFailure() throws Exception {
 		TestContext hidden = TestContextFixtures.of(Fixtures.class, "plain", TestType.HIDDEN); //$NON-NLS-1$
 
-		Throwable reported = ReportingUtils.processThrowable(new SecurityException(INTERNAL_FAULT), hidden);
+		assertHiddenFailure(ReportingUtils.processThrowable(new SecurityException(INTERNAL_FAULT), hidden));
+	}
 
-		assertRedacted(reported);
-		assertThat(reported.getMessage()).isEqualTo(Messages.localized("test_guard.hidden_test_failed")); //$NON-NLS-1$
+	/**
+	 * An abort in a hidden test, which student code can raise with a failed
+	 * assumption, shows the fixed hidden failure, so student code cannot turn a
+	 * failing hidden test into a skipped one.
+	 */
+	@Test
+	void hiddenAbortBecomesTheHiddenFailure() throws Exception {
+		TestContext hidden = TestContextFixtures.of(Fixtures.class, "plain", TestType.HIDDEN); //$NON-NLS-1$
+
+		assertHiddenFailure(ReportingUtils.processThrowable(new TestAbortedException(STUDENT_SECRET), hidden));
+	}
+
+	/** An abort in a public test stays an abort and keeps its reason. */
+	@Test
+	void publicAbortStaysAborted() throws Exception {
+		TestContext visible = TestContextFixtures.of(Fixtures.class, "plain", TestType.PUBLIC); //$NON-NLS-1$
+
+		Throwable reported = ReportingUtils.processThrowable(new TestAbortedException(STUDENT_SECRET), visible);
+
+		assertThat(reported).isInstanceOf(TestAbortedException.class).hasMessageContaining(STUDENT_SECRET);
 	}
 
 	/**
@@ -114,6 +130,22 @@ class ReportingUtilsMessageShapeTest {
 	}
 
 	/**
+	 * A deadline is shown to the second the guard compares, with any fraction and
+	 * the offset it has, so the two readings of a time the clocks repeat differ.
+	 */
+	@Test
+	void aDeadlineIsShownWithSecondsFractionAndOffset() {
+		assertThat(
+				TestGuardUtils.deadlineInMessages(TestGuardUtils.parseDeadline("2026-12-24 23:59:30.5 Europe/Berlin"))) //$NON-NLS-1$
+						.isEqualTo("2026-12-24 23:59:30.5 Europe/Berlin (UTC+01:00)"); //$NON-NLS-1$
+		ZonedDateTime repeated = ZonedDateTime.of(LocalDateTime.of(2026, 10, 25, 2, 30), ZoneId.of("Europe/Berlin")); //$NON-NLS-1$
+		assertThat(TestGuardUtils.deadlineInMessages(repeated.withEarlierOffsetAtOverlap()))
+				.isEqualTo("2026-10-25 02:30:00 Europe/Berlin (UTC+02:00)"); //$NON-NLS-1$
+		assertThat(TestGuardUtils.deadlineInMessages(repeated.withLaterOffsetAtOverlap()))
+				.isEqualTo("2026-10-25 02:30:00 Europe/Berlin (UTC+01:00)"); //$NON-NLS-1$
+	}
+
+	/**
 	 * A hidden test run before its deadline is refused with a prefixed
 	 * {@link SecurityException} that blames Ares while the test runs.
 	 */
@@ -128,9 +160,10 @@ class ReportingUtilsMessageShapeTest {
 
 		assertRedacted(english);
 		assertThat(english.getMessage()).isEqualTo(
-				"Ares Security Error (Reason: Ares-Code; Stage: Execution): Hidden tests will be executed after the deadline."); //$NON-NLS-1$
+				"Ares Security Error (Reason: Ares-Code; Stage: Execution): Hidden tests will be executed after 2999-01-01 00:00:00 UTC (UTC+00:00)."); //$NON-NLS-1$
 		assertRedacted(german);
-		assertThat(german.getMessage()).startsWith("Ares Sicherheitsfehler (Grund: Ares-Code; Phase: Ausführung): "); //$NON-NLS-1$
+		assertThat(german.getMessage()).startsWith("Ares Sicherheitsfehler (Grund: Ares-Code; Phase: Ausführung): ") //$NON-NLS-1$
+				.contains("2999-01-01 00:00:00 UTC (UTC+00:00)"); //$NON-NLS-1$
 	}
 
 	/**
@@ -168,7 +201,8 @@ class ReportingUtilsMessageShapeTest {
 
 	/**
 	 * Under privileged-only reporting a prefixed Ares denial is replaced by the
-	 * instructor text, as before this change.
+	 * instructor text, as a plain {@link AssertionError} without the Ares prefix,
+	 * so an ordinary wrong answer is not labelled a security violation.
 	 */
 	@Test
 	void privilegedOnlyReplacesAPrefixedAresDenialWithTheInstructorText() throws Exception {
@@ -177,6 +211,23 @@ class ReportingUtilsMessageShapeTest {
 		Throwable reported = ReportingUtils.processThrowable(new SecurityException(DENIAL), privileged);
 
 		assertThat(reported).isExactlyInstanceOf(AssertionError.class).hasMessage(INSTRUCTOR_TEXT);
+	}
+
+	/**
+	 * Under privileged-only reporting a failing constructor or lifecycle method is
+	 * replaced by the same instructor text as a failing test, and a hidden one by
+	 * the fixed hidden text.
+	 */
+	@Test
+	void lifecycleFailuresGetTheInstructorAndHiddenTexts() throws Exception {
+		TestContext privileged = TestContextFixtures.of(Fixtures.class, "privilegedOnly", TestType.PUBLIC); //$NON-NLS-1$
+		TestContext hidden = TestContextFixtures.of(Fixtures.class, "privilegedOnly", TestType.HIDDEN); //$NON-NLS-1$
+
+		assertThat(ReportingUtils.processLifecycleFailure(new IllegalStateException(STUDENT_SECRET), privileged))
+				.isExactlyInstanceOf(AssertionError.class).hasMessage(INSTRUCTOR_TEXT);
+		assertThat(ReportingUtils.processLifecycleFailure(new IllegalStateException(STUDENT_SECRET), hidden))
+				.isExactlyInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("test_guard.hidden_test_failed"));
 	}
 
 	/**
@@ -229,7 +280,7 @@ class ReportingUtilsMessageShapeTest {
 					throw new IllegalStateException(STUDENT_SECRET);
 				}, hidden));
 
-		assertRedacted(reported);
+		assertHiddenFailure(reported);
 	}
 
 	/**
@@ -278,6 +329,20 @@ class ReportingUtilsMessageShapeTest {
 		assertThat(reported).isExactlyInstanceOf(SecurityException.class).hasNoCause();
 		assertThat(reported.getSuppressed()).isEmpty();
 		assertThat(reported.getMessage()).doesNotContain(STUDENT_SECRET);
+	}
+
+	/**
+	 * Checks that a hidden result is the fixed hidden failure: a
+	 * {@link SecurityException} with the hidden-failure text and no cause,
+	 * suppressed failure or stack.
+	 *
+	 * @param reported the failure to check
+	 */
+	private static void assertHiddenFailure(Throwable reported) {
+		assertThat(reported).isExactlyInstanceOf(SecurityException.class).hasNoCause()
+				.hasMessage(Messages.localized("test_guard.hidden_test_failed"));
+		assertThat(reported.getSuppressed()).isEmpty();
+		assertThat(reported.getStackTrace()).isEmpty();
 	}
 
 	/**
