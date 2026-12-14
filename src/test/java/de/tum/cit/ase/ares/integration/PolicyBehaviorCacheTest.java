@@ -70,7 +70,10 @@ class PolicyBehaviorCacheTest {
 				SecurityException.class, PROTECTED, Option.MESSAGE_CONTAINS));
 	}
 
-	/** A method with its own policy follows that policy's passed deadline. */
+	/**
+	 * A method with its own policy follows that policy's passed deadline, and the
+	 * class's policy file stays protected from it.
+	 */
 	@TestTest
 	void methodPolicyHasItsOwnDeadline() {
 		tests.assertThatEvents().haveExactly(1, finishedSuccessfully("d_methodPolicyHasItsOwnDeadline"));
