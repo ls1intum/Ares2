@@ -744,7 +744,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 					protectedPaths, false);
 		}
 		if (touchedPath != null) {
-			throw new SecurityException(localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
+			throw AresSecurityViolation.create("protected", action, touchedPath, localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
 					localizeAction(action), touchedPath, describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
 					localize("security.advice.denial.reason.policy.file.protected")));
 		}

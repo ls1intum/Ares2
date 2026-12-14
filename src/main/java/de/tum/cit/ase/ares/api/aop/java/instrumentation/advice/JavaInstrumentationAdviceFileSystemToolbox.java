@@ -769,7 +769,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 					.getOrDefault(declaringTypeName + "." + methodName, IgnoreValues.NONE), protectedPaths, false);
 		}
 		if (touchedPath != null) {
-			throw new SecurityException(
+			throw AresSecurityViolation.create("protected", action, touchedPath,
 					localize("security.advice.illegal.file.execution", fileSystemMethodToCheck, localizeAction(action),
 							touchedPath, describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
 							localize("security.advice.denial.reason.policy.file.protected")));
