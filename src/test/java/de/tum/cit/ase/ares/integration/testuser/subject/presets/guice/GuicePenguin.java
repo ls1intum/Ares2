@@ -19,6 +19,7 @@ public final class GuicePenguin {
 	 */
 	public static String use() throws Exception {
 		Injector injector = Guice.createInjector(new AbstractModule() {
+			/** Binds {@code Greeter} to a fixed greeting. */
 			@Override
 			protected void configure() {
 				bind(Greeter.class).toInstance(() -> "injected");

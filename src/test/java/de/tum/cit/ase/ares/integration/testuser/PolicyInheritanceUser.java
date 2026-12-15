@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.integration.testuser;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 import org.junit.jupiter.api.MethodOrderer.MethodName;
@@ -28,10 +29,16 @@ public class PolicyInheritanceUser {
 	/** Where every policy of this class lives, below its mode folder. */
 	private static final String POLICIES = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/";
 
+	/** The parent file every policy of this class extends. */
+	private static final Path PARENT = Path.of(POLICIES + "inheritance/PolicyInheritanceParent.yaml");
+
 	/** Where the student code of this class lives. */
 	private static final String SUBJECTS = "test-classes/de/tum/cit/ase/ares/integration/testuser/subject/";
 
-	/** The parent file grants java.util, archunit and aspectj. */
+	/**
+	 * The parent file grants java.util; the child file selects archunit and
+	 * aspectj.
+	 */
 	@PublicTest
 	@Policy(value = POLICIES + "inheritance/PolicyInheritanceUserArchunitAspectj.yaml", withinPath = SUBJECTS
 			+ "inheritance/allowed")
@@ -47,10 +54,13 @@ public class PolicyInheritanceUser {
 	@Policy(value = POLICIES + "inheritance/PolicyInheritanceUserArchunitAspectj.yaml", withinPath = SUBJECTS
 			+ "inheritance/tamper")
 	void rewritingTheParentIsDeniedArchunitAspectj() throws Exception {
-		ParentRewriterPenguin.rewrite(Path.of(POLICIES + "inheritance/PolicyInheritanceParent.yaml"));
+		ParentRewriterPenguin.rewrite(PARENT, Files.readAllBytes(PARENT));
 	}
 
-	/** The parent file grants java.util, archunit and instrumentation. */
+	/**
+	 * The parent file grants java.util; the child file selects archunit and
+	 * instrumentation.
+	 */
 	@PublicTest
 	@Policy(value = POLICIES + "inheritance/PolicyInheritanceUserArchunitInstrumentation.yaml", withinPath = SUBJECTS
 			+ "inheritance/allowed")
@@ -66,10 +76,12 @@ public class PolicyInheritanceUser {
 	@Policy(value = POLICIES + "inheritance/PolicyInheritanceUserArchunitInstrumentation.yaml", withinPath = SUBJECTS
 			+ "inheritance/tamper")
 	void rewritingTheParentIsDeniedArchunitInstrumentation() throws Exception {
-		ParentRewriterPenguin.rewrite(Path.of(POLICIES + "inheritance/PolicyInheritanceParent.yaml"));
+		ParentRewriterPenguin.rewrite(PARENT, Files.readAllBytes(PARENT));
 	}
 
-	/** The parent file grants java.util, wala and aspectj. */
+	/**
+	 * The parent file grants java.util; the child file selects wala and aspectj.
+	 */
 	@PublicTest
 	@Policy(value = POLICIES + "inheritance/PolicyInheritanceUserWalaAspectj.yaml", withinPath = SUBJECTS
 			+ "inheritance/allowed")
@@ -85,10 +97,13 @@ public class PolicyInheritanceUser {
 	@Policy(value = POLICIES + "inheritance/PolicyInheritanceUserWalaAspectj.yaml", withinPath = SUBJECTS
 			+ "inheritance/tamper")
 	void rewritingTheParentIsDeniedWalaAspectj() throws Exception {
-		ParentRewriterPenguin.rewrite(Path.of(POLICIES + "inheritance/PolicyInheritanceParent.yaml"));
+		ParentRewriterPenguin.rewrite(PARENT, Files.readAllBytes(PARENT));
 	}
 
-	/** The parent file grants java.util, wala and instrumentation. */
+	/**
+	 * The parent file grants java.util; the child file selects wala and
+	 * instrumentation.
+	 */
 	@PublicTest
 	@Policy(value = POLICIES + "inheritance/PolicyInheritanceUserWalaInstrumentation.yaml", withinPath = SUBJECTS
 			+ "inheritance/allowed")
@@ -104,6 +119,6 @@ public class PolicyInheritanceUser {
 	@Policy(value = POLICIES + "inheritance/PolicyInheritanceUserWalaInstrumentation.yaml", withinPath = SUBJECTS
 			+ "inheritance/tamper")
 	void rewritingTheParentIsDeniedWalaInstrumentation() throws Exception {
-		ParentRewriterPenguin.rewrite(Path.of(POLICIES + "inheritance/PolicyInheritanceParent.yaml"));
+		ParentRewriterPenguin.rewrite(PARENT, Files.readAllBytes(PARENT));
 	}
 }

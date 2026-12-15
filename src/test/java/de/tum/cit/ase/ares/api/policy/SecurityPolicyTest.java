@@ -16,10 +16,16 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.SupervisedCode;
 
 class SecurityPolicyTest {
 
+	/**
+	 * Supervised code that grants nothing, for the policies these tests build.
+	 *
+	 * @return the supervised code.
+	 */
 	private static SupervisedCode restrictiveSupervisedCode() {
 		return SupervisedCode.createRestrictive(ProgrammingLanguageConfiguration.JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ);
 	}
 
+	/** Rejects a wrong policy version. */
 	@Test
 	void rejectsAWrongPolicyVersion() {
 		SupervisedCode supervisedCode = restrictiveSupervisedCode();
@@ -27,6 +33,7 @@ class SecurityPolicyTest {
 				() -> new SecurityPolicy(AresConstants.MAXIMUM_POLICY_VERSION + 1, supervisedCode, List.of(), null));
 	}
 
+	/** Two argument constructor names no preset and no parent. */
 	@Test
 	void twoArgumentConstructorNamesNoPresetAndNoParent() {
 		SupervisedCode supervisedCode = restrictiveSupervisedCode();
@@ -36,6 +43,7 @@ class SecurityPolicyTest {
 		assertThat(policy.regardingTheSupervisedCode()).isSameAs(supervisedCode);
 	}
 
+	/** A null preset list becomes empty. */
 	@Test
 	void aNullPresetListBecomesEmpty() {
 		SecurityPolicy policy = new SecurityPolicy(AresConstants.MAXIMUM_POLICY_VERSION, restrictiveSupervisedCode(),
@@ -43,6 +51,7 @@ class SecurityPolicyTest {
 		assertThat(policy.basedOnTheFollowingPresets()).isNotNull().isEmpty();
 	}
 
+	/** The preset list is copied and cannot be changed later. */
 	@Test
 	void thePresetListIsCopiedAndCannotBeChangedLater() {
 		List<SecurityPolicyPreset> presets = new ArrayList<>(List.of(SecurityPolicyPreset.MOCKITO));
@@ -54,6 +63,7 @@ class SecurityPolicyTest {
 				() -> policy.basedOnTheFollowingPresets().add(SecurityPolicyPreset.SWING));
 	}
 
+	/** A null entry in the preset list is rejected. */
 	@Test
 	void aNullEntryInThePresetListIsRejected() {
 		List<SecurityPolicyPreset> presets = Arrays.asList(SecurityPolicyPreset.MOCKITO, null);
@@ -62,6 +72,7 @@ class SecurityPolicyTest {
 				() -> new SecurityPolicy(AresConstants.MAXIMUM_POLICY_VERSION, supervisedCode, presets, null));
 	}
 
+	/** Builder sets the presets and the parent. */
 	@Test
 	void builderSetsThePresetsAndTheParent() {
 		SecurityPolicy policy = SecurityPolicy.builder().regardingTheSupervisedCode(restrictiveSupervisedCode())
@@ -72,6 +83,7 @@ class SecurityPolicyTest {
 		assertThat(policy.extendsThePolicyFile()).isEqualTo("course-base-policy.yaml");
 	}
 
+	/** Builder defaults to no preset and no parent. */
 	@Test
 	void builderDefaultsToNoPresetAndNoParent() {
 		SecurityPolicy policy = SecurityPolicy.builder().regardingTheSupervisedCode(restrictiveSupervisedCode())
@@ -80,6 +92,7 @@ class SecurityPolicyTest {
 		assertThat(policy.extendsThePolicyFile()).isNull();
 	}
 
+	/** Builder rejects a null preset list. */
 	@Test
 	void builderRejectsANullPresetList() {
 		SecurityPolicy.Builder builder = SecurityPolicy.builder();

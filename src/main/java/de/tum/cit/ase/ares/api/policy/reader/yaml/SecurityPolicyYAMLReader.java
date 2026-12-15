@@ -144,9 +144,29 @@ public class SecurityPolicyYAMLReader extends SecurityPolicyReader {
 			effectiveProjectRoot = Objects.requireNonNullElse(absolutePolicyPath.getParent(), absolutePolicyPath);
 		}
 		Path projectRoot = effectiveProjectRoot;
-		SecurityPolicy policy = readOneFile(path, projectRoot);
-		return SecurityPolicyComposer.compose(path, policy, annotationPresets,
+		Path leaf = leafPath(path);
+		SecurityPolicy policy = readOneFile(leaf, projectRoot);
+		return SecurityPolicyComposer.compose(leaf, policy, annotationPresets,
 				parent -> readOneFile(parent, projectRoot), objectMapper);
+	}
+
+	/**
+	 * The path to read a policy file from: its real path, resolved once, so the
+	 * file read, the folder its parent is looked up in and the file protected are
+	 * the same file even if a link changes meanwhile. A path without a real path,
+	 * such as a JAR entry or a missing file, is used as given, and a parent it
+	 * names is refused.
+	 *
+	 * @param path the policy file as named.
+	 * @return the path to read it from.
+	 */
+	@Nonnull
+	private static Path leafPath(@Nonnull Path path) {
+		try {
+			return path.toRealPath();
+		} catch (IOException | SecurityException unresolvable) {
+			return path;
+		}
 	}
 
 	/**

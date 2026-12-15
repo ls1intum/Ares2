@@ -3,10 +3,12 @@ package de.tum.cit.ase.ares.api.policy.reader.yaml;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
+import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 
 import de.tum.cit.ase.ares.api.AresConstants;
+import de.tum.cit.ase.ares.api.context.TestType;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FailureFeedbackConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FilePermission;
@@ -25,40 +27,83 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.ThreadPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.VisibilityAndScheduleConfiguration;
 
 /**
- * One test per merge rule: lists combine, limits take the most generous layer,
- * secrecy the most protective, other values the nearest layer.
+ * Checks the merge rules on chosen layers: lists combine, limits take the most
+ * generous layer, secrecy the most protective, other values the nearest layer.
  */
 class SecurityPolicyMergerTest {
 
+	/** The language every layer in these tests names. */
 	private static final ProgrammingLanguageConfiguration LANGUAGE = ProgrammingLanguageConfiguration.JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ;
 
+	/**
+	 * Permissions with the given entries and nothing else.
+	 *
+	 * @param files    the file entries.
+	 * @param threads  the thread entries.
+	 * @param packages the package entries.
+	 * @param timeouts the timeout entries.
+	 * @return the permissions.
+	 */
 	private static ResourceAccesses accesses(List<FilePermission> files, List<ThreadPermission> threads,
 			List<PackagePermission> packages, List<ResourceLimitsPermission> timeouts) {
 		return new ResourceAccesses(files, List.of(), List.of(), threads, packages, timeouts);
 	}
 
+	/**
+	 * Permissions that grant nothing.
+	 *
+	 * @return the permissions.
+	 */
 	private static ResourceAccesses none() {
 		return accesses(List.of(), List.of(), List.of(), List.of());
 	}
 
+	/**
+	 * One layer with the given supervised code, permissions and test behaviour.
+	 *
+	 * @param packageName the supervised package, or null for a preset-like layer.
+	 * @param testClasses the test classes.
+	 * @param accesses    the permissions.
+	 * @param behavior    the test behaviour, or null.
+	 * @return the layer.
+	 */
 	private static SecurityPolicy layer(String packageName, List<String> testClasses, ResourceAccesses accesses,
 			TestBehaviorConfiguration behavior) {
 		return new SecurityPolicy(AresConstants.MAXIMUM_POLICY_VERSION, new SupervisedCode(LANGUAGE, packageName,
 				packageName == null ? null : "Main", testClasses, accesses, behavior), List.of(), null);
 	}
 
+	/**
+	 * A layer that sets only test behaviour.
+	 *
+	 * @param behavior the test behaviour.
+	 * @return the layer.
+	 */
 	private static SecurityPolicy behaviorLayer(TestBehaviorConfiguration behavior) {
 		return layer(null, List.of(), none(), behavior);
 	}
 
+	/**
+	 * The test behaviour of a merged policy.
+	 *
+	 * @param merged the merged policy.
+	 * @return its test behaviour, empty when unset.
+	 */
 	private static TestBehaviorConfiguration behaviorOf(SecurityPolicy merged) {
 		return merged.regardingTheSupervisedCode().theFollowingTestBehaviorIsConfiguredOrEmpty();
 	}
 
+	/**
+	 * Merges the layers, bottom first, as if they came from the MOCKITO preset.
+	 *
+	 * @param layers the layers.
+	 * @return the merged policy.
+	 */
 	private static SecurityPolicy merge(SecurityPolicy... layers) {
 		return SecurityPolicyMerger.merge(List.of(layers), List.of(SecurityPolicyPreset.MOCKITO));
 	}
 
+	/** Lists combine without repeats. */
 	@Test
 	void listsCombineWithoutRepeats() {
 		FilePermission read = new FilePermission("data.txt", true, false, false, false, false);
@@ -77,6 +122,10 @@ class SecurityPolicyMergerTest {
 				new PackagePermission("java.util"));
 	}
 
+	/**
+	 * Thread entries for the same class across layers become one entry with the
+	 * larger count.
+	 */
 	@Test
 	void threadEntriesForTheSameClassAcrossLayersBecomeOneEntryWithTheLargerCount() {
 		SecurityPolicy preset = layer(null, List.of(),
@@ -90,6 +139,7 @@ class SecurityPolicyMergerTest {
 						new ThreadPermission(1, "org.example.Worker"));
 	}
 
+	/** A smaller thread count in a later layer does not lower an earlier one. */
 	@Test
 	void aSmallerThreadCountInALaterLayerDoesNotLowerAnEarlierOne() {
 		SecurityPolicy preset = layer(null, List.of(),
@@ -101,6 +151,7 @@ class SecurityPolicyMergerTest {
 				.regardingThreadCreations()).containsExactly(new ThreadPermission(4, "*"));
 	}
 
+	/** Within one layer the first matching thread entry still decides. */
 	@Test
 	void withinOneLayerTheFirstMatchingThreadEntryStillDecides() {
 		List<ThreadPermission> sameLayer = List.of(new ThreadPermission(1, "org.example.Worker"),
@@ -113,6 +164,21 @@ class SecurityPolicyMergerTest {
 				.regardingThreadCreations()).isEqualTo(sameLayer);
 	}
 
+	/** A later layer offers only its first entry for a thread class. */
+	@Test
+	void aLaterLayerOffersOnlyItsFirstEntryForAThreadClass() {
+		SecurityPolicy preset = layer(null, List.of(),
+				accesses(List.of(), List.of(new ThreadPermission(2, "org.example.Worker")), List.of(), List.of()),
+				null);
+		SecurityPolicy file = layer("org.example", List.of(), accesses(List.of(),
+				List.of(new ThreadPermission(3, "org.example.Worker"), new ThreadPermission(9, "org.example.Worker")),
+				List.of(), List.of()), null);
+
+		assertThat(merge(preset, file).regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
+				.regardingThreadCreations()).containsExactly(new ThreadPermission(3, "org.example.Worker"));
+	}
+
+	/** Each layer keeps its smallest timeout then the largest layer wins. */
 	@Test
 	void eachLayerKeepsItsSmallestTimeoutThenTheLargestLayerWins() {
 		SecurityPolicy preset = layer(null, List.of(), accesses(List.of(), List.of(), List.of(),
@@ -124,6 +190,7 @@ class SecurityPolicyMergerTest {
 				.regardingTimeouts()).containsExactly(new ResourceLimitsPermission(8_000));
 	}
 
+	/** The longest strict timeout and grace and the largest output limit win. */
 	@Test
 	void theLongestStrictTimeoutAndGraceAndTheLargestOutputLimitWin() {
 		SecurityPolicy preset = behaviorLayer(
@@ -140,6 +207,9 @@ class SecurityPolicyMergerTest {
 		assertThat(merged.regardingTheOutputOfTheTestCases().theMaximumNumberOfOutputCharactersIs()).isEqualTo(50_000L);
 	}
 
+	/**
+	 * A test hidden in any layer stays hidden despite a public listing elsewhere.
+	 */
 	@Test
 	void aTestHiddenInAnyLayerStaysHiddenDespiteAPublicListingElsewhere() {
 		SecurityPolicy parent = behaviorLayer(
@@ -156,6 +226,91 @@ class SecurityPolicyMergerTest {
 		assertThat(merged.theFollowingTestsArePublic()).containsExactly("org.example.MainTest#open");
 	}
 
+	/**
+	 * A class hidden in one layer keeps its test hidden that another layer makes
+	 * public.
+	 */
+	@Test
+	void aClassHiddenInOneLayerKeepsItsTestHiddenThatAnotherLayerMakesPublic() {
+		String testClass = SecurityPolicyMergerTest.class.getCanonicalName();
+		SecurityPolicy parent = behaviorLayer(
+				new TestBehaviorConfiguration(null, null, null, new VisibilityAndScheduleConfiguration(
+						"2030-01-01 00:00 UTC", null, null, false, List.of(testClass), List.of())));
+		SecurityPolicy file = behaviorLayer(new TestBehaviorConfiguration(null, null, null,
+				new VisibilityAndScheduleConfiguration("2030-01-01 00:00 UTC", null, null, false, List.of(),
+						List.of(testClass + "#listsCombineWithoutRepeats"))));
+
+		VisibilityAndScheduleConfiguration merged = behaviorOf(merge(parent, file))
+				.regardingTheVisibilityAndScheduleOfTheTestCases();
+
+		assertThat(merged.theFollowingTestsArePublic()).isEmpty();
+		assertThat(merged.visibilityOf(SecurityPolicyMergerTest.class, Optional.of("listsCombineWithoutRepeats")))
+				.contains(TestType.HIDDEN);
+	}
+
+	/** Within one layer a test made public still beats its hidden class. */
+	@Test
+	void withinOneLayerATestMadePublicStillBeatsItsHiddenClass() {
+		String testClass = SecurityPolicyMergerTest.class.getCanonicalName();
+		SecurityPolicy parent = behaviorLayer(
+				new TestBehaviorConfiguration(null, null, null, new VisibilityAndScheduleConfiguration(
+						"2030-01-01 00:00 UTC", null, null, false, List.of(), List.of())));
+		SecurityPolicy file = behaviorLayer(new TestBehaviorConfiguration(null, null, null,
+				new VisibilityAndScheduleConfiguration("2030-01-01 00:00 UTC", null, null, false, List.of(testClass),
+						List.of(testClass + "#listsCombineWithoutRepeats"))));
+
+		VisibilityAndScheduleConfiguration merged = behaviorOf(merge(parent, file))
+				.regardingTheVisibilityAndScheduleOfTheTestCases();
+
+		assertThat(merged.visibilityOf(SecurityPolicyMergerTest.class, Optional.of("listsCombineWithoutRepeats")))
+				.contains(TestType.PUBLIC);
+		assertThat(merged.visibilityOf(SecurityPolicyMergerTest.class, Optional.of("merge"))).contains(TestType.HIDDEN);
+	}
+
+	/**
+	 * An enclosing class hidden in one layer keeps a nested class hidden that
+	 * another makes public.
+	 */
+	@Test
+	void anEnclosingClassHiddenInOneLayerKeepsANestedClassHiddenThatAnotherMakesPublic() {
+		String enclosing = SecurityPolicyMergerTest.class.getCanonicalName();
+		SecurityPolicy parent = behaviorLayer(
+				new TestBehaviorConfiguration(null, null, null, new VisibilityAndScheduleConfiguration(
+						"2030-01-01 00:00 UTC", null, null, false, List.of(enclosing), List.of())));
+		SecurityPolicy file = behaviorLayer(new TestBehaviorConfiguration(null, null, null,
+				new VisibilityAndScheduleConfiguration("2030-01-01 00:00 UTC", null, null, false, List.of(),
+						List.of(NestedTests.class.getCanonicalName()))));
+
+		VisibilityAndScheduleConfiguration merged = behaviorOf(merge(parent, file))
+				.regardingTheVisibilityAndScheduleOfTheTestCases();
+
+		assertThat(merged.visibilityOf(NestedTests.class, Optional.empty())).contains(TestType.HIDDEN);
+	}
+
+	/**
+	 * A deadline and extension that cannot be stored together fall back to the
+	 * latest layer.
+	 */
+	@Test
+	void aDeadlineAndExtensionThatCannotBeStoredTogetherFallBackToTheLatestLayer() {
+		SecurityPolicy parent = behaviorLayer(
+				new TestBehaviorConfiguration(null, null, null, new VisibilityAndScheduleConfiguration(
+						"+292278994-08-17 07:12 UTC", null, null, false, List.of(), List.of())));
+		SecurityPolicy file = behaviorLayer(
+				new TestBehaviorConfiguration(null, null, null, new VisibilityAndScheduleConfiguration(
+						"+292278994-08-15 07:12 UTC", "24 HOURS", null, false, List.of(), List.of())));
+
+		VisibilityAndScheduleConfiguration merged = behaviorOf(merge(parent, file))
+				.regardingTheVisibilityAndScheduleOfTheTestCases();
+
+		assertThat(merged.theDeadlineIs()).isEqualTo("+292278994-08-17 07:12 UTC");
+		assertThat(merged.theDeadlineIsExtendedBy()).isNull();
+	}
+
+	/**
+	 * The latest deadline the longest extension and the earliest early run date
+	 * win.
+	 */
 	@Test
 	void theLatestDeadlineTheLongestExtensionAndTheEarliestEarlyRunDateWin() {
 		SecurityPolicy parent = behaviorLayer(
@@ -173,6 +328,7 @@ class SecurityPolicyMergerTest {
 		assertThat(merged.theHiddenTestsAreRunBefore()).isEqualTo("2029-12-01 00:00 UTC");
 	}
 
+	/** Hiding unlisted tests and privileged only hold when any layer sets them. */
 	@Test
 	void hidingUnlistedTestsAndPrivilegedOnlyHoldWhenAnyLayerSetsThem() {
 		SecurityPolicy parent = behaviorLayer(new TestBehaviorConfiguration(null, null,
@@ -188,6 +344,7 @@ class SecurityPolicyMergerTest {
 		assertThat(merged.regardingTheFailureFeedbackForTheTestCases().onlyPrivilegedExceptionsAreReported()).isTrue();
 	}
 
+	/** The most hidden feedback level wins. */
 	@Test
 	void theMostHiddenFeedbackLevelWins() {
 		SecurityPolicy parent = behaviorLayer(new TestBehaviorConfiguration(null, null,
@@ -199,6 +356,7 @@ class SecurityPolicyMergerTest {
 				.theSecurityViolationFeedbackLevelIs()).isEqualTo(SecurityViolationFeedbackLevel.LOW);
 	}
 
+	/** The failure message and mirroring come from the nearest layer. */
 	@Test
 	void theFailureMessageAndMirroringComeFromTheNearestLayer() {
 		SecurityPolicy parent = behaviorLayer(
@@ -215,6 +373,7 @@ class SecurityPolicyMergerTest {
 		assertThat(merged.regardingTheOutputOfTheTestCases().theOutputIsMirrored()).isFalse();
 	}
 
+	/** A layer without a failure message does not hide the parents message. */
 	@Test
 	void aLayerWithoutAFailureMessageDoesNotHideTheParentsMessage() {
 		SecurityPolicy parent = behaviorLayer(new TestBehaviorConfiguration(null, null,
@@ -226,6 +385,7 @@ class SecurityPolicyMergerTest {
 				.theFailureMessageForOtherExceptionsIs()).isEqualTo("parent");
 	}
 
+	/** The two I/O manager fields come together from one layer. */
 	@Test
 	void theTwoIOManagerFieldsComeTogetherFromOneLayer() {
 		SecurityPolicy parent = behaviorLayer(new TestBehaviorConfiguration(null,
@@ -239,6 +399,7 @@ class SecurityPolicyMergerTest {
 		assertThat(merged.theCustomInputAndOutputManagerIs()).isNull();
 	}
 
+	/** Without an I/O manager no output limit from another layer is kept. */
 	@Test
 	void withoutAnIOManagerNoOutputLimitFromAnotherLayerIsKept() {
 		SecurityPolicy preset = behaviorLayer(
@@ -250,6 +411,7 @@ class SecurityPolicyMergerTest {
 				.isEqualTo(new OutputConfiguration(null, null, InputOutputManagerKind.NONE, null));
 	}
 
+	/** The supervised code comes from the file with the parent filling gaps. */
 	@Test
 	void theSupervisedCodeComesFromTheFileWithTheParentFillingGaps() {
 		SecurityPolicy parent = layer("org.parent", List.of("org.parent.ParentTest"), none(), null);
@@ -266,11 +428,20 @@ class SecurityPolicyMergerTest {
 				.isEqualTo("org.example");
 	}
 
+	/** No test behaviour in any layer leaves the section unset. */
 	@Test
 	void noTestBehaviourInAnyLayerLeavesTheSectionUnset() {
 		SecurityPolicy merged = merge(layer(null, List.of(), none(), null),
 				layer("org.example", List.of(), none(), null));
 
 		assertThat(merged.regardingTheSupervisedCode().theFollowingTestBehaviorIsConfigured()).isNull();
+	}
+
+	/** A nested class, so a test can name a class inside an enclosing one. */
+	static final class NestedTests {
+
+		/** Not instantiated: only its name is used. */
+		private NestedTests() {
+		}
 	}
 }

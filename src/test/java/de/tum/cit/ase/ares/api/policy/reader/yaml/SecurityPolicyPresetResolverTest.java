@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Set;
 
@@ -47,8 +48,10 @@ class SecurityPolicyPresetResolverTest {
 			    regardingTimeouts: []
 			""";
 
+	/** Reads the preset files and fixtures. */
 	private final YAMLMapper yamlMapper = new YAMLMapper();
 
+	/** Every shipped preset loads from Ares itself. */
 	@ParameterizedTest
 	@EnumSource(SecurityPolicyPreset.class)
 	void everyShippedPresetLoadsFromAresItself(SecurityPolicyPreset preset) {
@@ -63,6 +66,7 @@ class SecurityPolicyPresetResolverTest {
 		assertThat(code.theFollowingTestBehaviorIsConfiguredOrEmpty().firstConfiguredCategory()).isEmpty();
 	}
 
+	/** Every shipped preset lists exactly the categories it opens. */
 	@ParameterizedTest
 	@EnumSource(SecurityPolicyPreset.class)
 	void everyShippedPresetListsExactlyTheCategoriesItOpens(SecurityPolicyPreset preset) {
@@ -85,6 +89,7 @@ class SecurityPolicyPresetResolverTest {
 		assertThat(preset.openedCategories()).isEqualTo(opened);
 	}
 
+	/** No shipped preset names an exercise-specific path, host or port. */
 	@ParameterizedTest
 	@EnumSource(SecurityPolicyPreset.class)
 	void noShippedPresetNamesAnExerciseSpecificPathHostOrPort(SecurityPolicyPreset preset) {
@@ -96,6 +101,10 @@ class SecurityPolicyPresetResolverTest {
 		assertThat(granted.regardingCommandExecutions()).isEmpty();
 	}
 
+	/**
+	 * The behaviour filter, given a parsed tree, accepts the limits a preset may
+	 * set.
+	 */
 	@Test
 	void limitsAreTheOnlyTestBehaviourAPresetMaySet() throws IOException {
 		JsonNode limits = yamlMapper.readTree(HEAD + """
@@ -110,6 +119,9 @@ class SecurityPolicyPresetResolverTest {
 		assertDoesNotThrow(() -> SecurityPolicyPresetResolver.rejectTestBehaviorOtherThanLimits(limits, FIXTURE));
 	}
 
+	/**
+	 * The behaviour filter, given a parsed tree, refuses any other test behaviour.
+	 */
 	@ParameterizedTest
 	@ValueSource(strings = { """
 			    regardingTheVisibilityAndScheduleOfTheTestCases:
@@ -134,16 +146,25 @@ class SecurityPolicyPresetResolverTest {
 				.isEqualTo(Messages.localized("security.policy.preset.resource.invalid", FIXTURE));
 	}
 
+	/** A preset copy shadowed on the test classpath is ignored. */
 	@Test
 	void aPresetCopyShadowedOnTheTestClasspathIsIgnored() {
+		assertThat(SecurityPolicyPresetResolverTest.class
+				.getResource("/de/tum/cit/ase/ares/api/policy/presets/shadowed.yaml"))
+						.as("the shadowing fixture is on the test classpath").isNotNull();
 		SecurityException refusal = assertThrows(SecurityException.class,
 				() -> SecurityPolicyPresetResolver.readPresetResource("shadowed.yaml", yamlMapper));
 		assertThat(refusal.getMessage()).isEqualTo(Messages.localized("security.policy.preset.resource.missing",
 				"/de/tum/cit/ase/ares/api/policy/presets/shadowed.yaml"));
 	}
 
+	/** A shipped preset is read from Ares even when the exercise ships a copy. */
 	@Test
-	void aShippedPresetIsReadFromAresEvenWhenTheExerciseShipsACopy() {
+	void aShippedPresetIsReadFromAresEvenWhenTheExerciseShipsACopy() throws IOException {
+		assertThat(Collections.list(SecurityPolicyPresetResolverTest.class.getClassLoader()
+				.getResources("de/tum/cit/ase/ares/api/policy/presets/mockito.yaml")))
+						.as("both the shipped preset and the exercise's copy are on the classpath")
+						.hasSizeGreaterThan(1);
 		SecurityPolicy policy = SecurityPolicyPresetResolver.readPreset(SecurityPolicyPreset.MOCKITO, yamlMapper);
 
 		assertThat(policy.regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
@@ -152,6 +173,7 @@ class SecurityPolicyPresetResolverTest {
 				.doesNotContain("shadow.ShadowTest");
 	}
 
+	/** A missing preset resource fails closed. */
 	@Test
 	void aMissingPresetResourceFailsClosed() {
 		SecurityException refusal = assertThrows(SecurityException.class,

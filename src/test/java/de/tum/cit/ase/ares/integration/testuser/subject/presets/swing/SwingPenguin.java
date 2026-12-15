@@ -20,14 +20,17 @@ public final class SwingPenguin {
 	public static int use() throws Exception {
 		DefaultListModel<String> model = new DefaultListModel<>();
 		model.addListDataListener(new ListDataListener() {
+			/** Does nothing on purpose: only registering the listener matters. */
 			@Override
 			public void intervalAdded(ListDataEvent event) {
 			}
 
+			/** Does nothing on purpose: only registering the listener matters. */
 			@Override
 			public void intervalRemoved(ListDataEvent event) {
 			}
 
+			/** Does nothing on purpose: only registering the listener matters. */
 			@Override
 			public void contentsChanged(ListDataEvent event) {
 			}

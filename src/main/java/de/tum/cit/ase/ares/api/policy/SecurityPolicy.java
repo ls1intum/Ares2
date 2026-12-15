@@ -14,27 +14,19 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.SupervisedCode;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfiguration;
 
 /**
- * Immutable security policy for supervised code execution.
- * <p>
- * Description: Validation happens in the canonical constructor, so an instance
- * created directly, through the builder or from a policy file meets the same
- * invariants.
+ * Immutable security policy for supervised code. The canonical constructor
+ * validates, so every way of creating one meets the same rules.
  *
  * @since 2.0.0
  * @version 2.1.0
  * @author Markus Paulsen
- * @param thisPolicyFileCompliesToThePolicyVersion the declared policy-format
- *                                                 version; must lie in the
- *                                                 range set in
- *                                                 {@link AresConstants}.
- * @param regardingTheSupervisedCode               the supervised code; must not
- *                                                 be null.
- * @param basedOnTheFollowingPresets               the presets this policy is
- *                                                 built on; null becomes the
- *                                                 empty list.
- * @param extendsThePolicyFile                     the parent policy file,
- *                                                 relative to this file's
- *                                                 folder; null for none.
+ * @param thisPolicyFileCompliesToThePolicyVersion the format version, within
+ *                                                 the supported range.
+ * @param regardingTheSupervisedCode               the supervised code; not
+ *                                                 null.
+ * @param basedOnTheFollowingPresets               the presets; null is empty.
+ * @param extendsThePolicyFile                     the parent file, relative to
+ *                                                 this one; null for none.
  */
 @SuppressWarnings("unused")
 public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
@@ -56,21 +48,15 @@ public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
 	public static final int CURRENT_POLICY_VERSION = AresConstants.MAXIMUM_POLICY_VERSION;
 
 	/**
-	 * Constructs a SecurityPolicy instance with a validated policy-format version
-	 * and validated supervised code.
-	 * <p>
-	 * The range check is shared with the builder's version setter through
-	 * {@link #requireSupportedPolicyVersion(int)}, so the two cannot drift apart. A
-	 * policy that configures test behaviour must declare at least
-	 * {@value AresConstants#TEST_BEHAVIOR_POLICY_VERSION}.
+	 * Validates the version and the supervised code and copies the presets. A
+	 * policy configuring test behaviour needs version
+	 * {@value AresConstants#TEST_BEHAVIOR_POLICY_VERSION} or later.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
-	 * @throws IllegalArgumentException if the declared policy-format version lies
-	 *                                  outside the supported range, or is too old
-	 *                                  for the test behaviour it configures.
-	 * @throws NullPointerException     if the supervised code or a listed preset is
-	 *                                  null.
+	 * @throws IllegalArgumentException if the version is unsupported or too old for
+	 *                                  the configured test behaviour.
+	 * @throws NullPointerException     if the code or a preset is null.
 	 */
 	public SecurityPolicy {
 		requireSupportedPolicyVersion(thisPolicyFileCompliesToThePolicyVersion);

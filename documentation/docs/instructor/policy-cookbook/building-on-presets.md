@@ -102,8 +102,10 @@ From the bottom: the presets, then the parent files (the farthest first), then y
 - A preset cannot set visibility, deadlines, feedback or the I/O manager, and cannot name the
   supervised code.
 - A parent file must lie in your file's folder or below it, after following links, and must not
-  be a hard link. Keep it in the tests repository, as you do the policy file. Ares refuses
-  changes to every file in the chain while the tests run, as it does for the policy file.
+  be a hard link. Keep it in the tests repository, as you do the policy file. In postcompile,
+  Ares refuses changes to every file in the chain while the tests run, as it does for the
+  policy file. Precompile reads the chain only when it generates the tests, so a file changed
+  later does not change their rules.
 - Ares refuses a chain that returns to a file it already read.
 - Your file must declare at least the highest policy version of anything it builds on.
 - Ares refuses `@Policy(presets)` without a policy file in `value`.

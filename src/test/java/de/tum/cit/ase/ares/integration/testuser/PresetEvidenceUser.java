@@ -30,12 +30,12 @@ import de.tum.cit.ase.ares.integration.testuser.subject.presets.threadBasedConcu
 import de.tum.cit.ase.ares.integration.testuser.subject.presets.unirest.UnirestPenguin;
 
 /**
- * Runs each preset's evidence: its student code with only that preset, and one
- * step past it, in every mode combination. The presets come from the
- * annotation, so this also proves annotation presets reach enforcement. WALA
- * follows calls into ActiveMQ, Apache Commons, EasyMock, Guice and Spring and
- * refuses what it meets there, so those five run their positive case under
- * ArchUnit only.
+ * Runs each preset's evidence in every mode: its student code with that one
+ * annotation preset on a shared policy file, and one step past it. The file
+ * adds java.nio.file and a read of data.txt; the Swing comparison shows that
+ * dropping the annotation preset changes the outcome. WALA follows calls into
+ * ActiveMQ, Apache Commons, EasyMock, Guice and Spring and refuses what it
+ * meets there, so those five run their positive case under ArchUnit only.
  */
 @UseLocale("en")
 @MirrorOutput(MirrorOutputPolicy.DISABLED)

@@ -18,8 +18,8 @@ import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
  * @since 2.3.0
  * @author Luka Petrovic
  * @param securityPolicy the merged policy; must not be null.
- * @param policyFiles    the real paths of the policy file and its parents, the
- *                       policy file first; must not be null.
+ * @param policyFiles    the real paths of the policy file, first, and its
+ *                       parents; a JAR entry keeps its given path.
  */
 public record ComposedSecurityPolicy(@Nonnull SecurityPolicy securityPolicy, @Nonnull List<Path> policyFiles) {
 

@@ -107,6 +107,13 @@ public class SecurityPolicyReaderAndDirector {
 		this(securityPolicyFilePath, projectFolderPath, Path.of(""));
 	}
 
+	/**
+	 * Constructs a SecurityPolicyReaderAndDirector without annotation presets.
+	 *
+	 * @param securityPolicyFilePath the path to the security policy file.
+	 * @param projectFolderPath      the path to the project folder.
+	 * @param withinPath             the folder of the supervised code.
+	 */
 	public SecurityPolicyReaderAndDirector(@Nullable Path securityPolicyFilePath, @Nullable Path projectFolderPath,
 			@Nonnull Path withinPath) {
 		this(securityPolicyFilePath, projectFolderPath, withinPath, List.of());
@@ -297,6 +304,7 @@ public class SecurityPolicyReaderAndDirector {
 		private Path projectFolderPath;
 		@Nonnull
 		private Path withinPath = Path.of("");
+		/** The presets the test's annotation adds; empty for none. */
 		@Nonnull
 		private List<SecurityPolicyPreset> annotationPresets = List.of();
 
@@ -333,6 +341,12 @@ public class SecurityPolicyReaderAndDirector {
 			return this;
 		}
 
+		/**
+		 * Builds the reader and director from the values set.
+		 *
+		 * @return the new SecurityPolicyReaderAndDirector.
+		 * @throws SecurityException if presets are set without a policy file.
+		 */
 		@Nonnull
 		public SecurityPolicyReaderAndDirector build() {
 			return new SecurityPolicyReaderAndDirector(securityPolicyFilePath, projectFolderPath, withinPath,

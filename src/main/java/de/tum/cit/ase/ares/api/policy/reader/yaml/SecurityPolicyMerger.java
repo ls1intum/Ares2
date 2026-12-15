@@ -112,7 +112,7 @@ final class SecurityPolicyMerger {
 	 * Merges thread entries. Ares uses only the first entry whose class matches, so
 	 * within a layer the entries stay as written. Across layers, entries for the
 	 * same class, {@code *} or token become one entry, where the first stood, with
-	 * the largest count.
+	 * the largest count; a later layer offers only its first entry for that class.
 	 *
 	 * @param layers the thread entries, bottom first.
 	 * @return the merged entries.
@@ -123,12 +123,14 @@ final class SecurityPolicyMerger {
 		Map<String, Integer> firstIndexByClass = new HashMap<>();
 		for (List<ThreadPermission> layer : layers) {
 			Map<String, Integer> knownBeforeThisLayer = Map.copyOf(firstIndexByClass);
+			Set<String> seenInThisLayer = new HashSet<>();
 			for (ThreadPermission entry : layer) {
+				boolean firstInThisLayer = seenInThisLayer.add(entry.ofThisClass());
 				Integer earlier = knownBeforeThisLayer.get(entry.ofThisClass());
 				if (earlier == null) {
 					firstIndexByClass.putIfAbsent(entry.ofThisClass(), merged.size());
 					merged.add(entry);
-				} else if (entry.createTheFollowingNumberOfThreads() > merged.get(earlier)
+				} else if (firstInThisLayer && entry.createTheFollowingNumberOfThreads() > merged.get(earlier)
 						.createTheFollowingNumberOfThreads()) {
 					merged.set(earlier, entry);
 				}
@@ -260,8 +262,8 @@ final class SecurityPolicyMerger {
 
 	/**
 	 * Merges visibility and schedule: the latest deadline, the longest extension
-	 * and the earliest early-run date win; a test hidden in any layer stays hidden,
-	 * even where another layer lists it as public.
+	 * and the earliest early-run date win; a public entry is dropped when any
+	 * layer's own lists hide it, so a test one layer hides stays hidden.
 	 *
 	 * @param layers the layers that set the category, bottom first.
 	 * @return the merged category; null when no layer sets it.
@@ -272,23 +274,90 @@ final class SecurityPolicyMerger {
 		if (layers.isEmpty()) {
 			return null;
 		}
-		String deadline = layers.stream().map(VisibilityAndScheduleConfiguration::theDeadlineIs)
-				.max(Comparator.comparing(SecurityPolicyMerger::deadlineOf)).orElseThrow();
-		String extension = layers.stream().filter(layer -> layer.extension().isPresent())
-				.max(Comparator.comparing(layer -> layer.extension().orElseThrow()))
-				.map(VisibilityAndScheduleConfiguration::theDeadlineIsExtendedBy).orElse(null);
 		String runBefore = layers.stream().filter(layer -> layer.alwaysRunBefore().isPresent())
 				.min(Comparator.comparing(layer -> layer.alwaysRunBefore().orElseThrow()))
 				.map(VisibilityAndScheduleConfiguration::theHiddenTestsAreRunBefore).orElse(null);
 		List<String> hidden = union(
 				layers.stream().map(VisibilityAndScheduleConfiguration::theFollowingTestsAreHidden).toList());
-		Set<String> hiddenSet = new HashSet<>(hidden);
 		List<String> visible = union(
 				layers.stream().map(VisibilityAndScheduleConfiguration::theFollowingTestsArePublic).toList()).stream()
-						.filter(entry -> !hiddenSet.contains(entry)).toList();
-		return new VisibilityAndScheduleConfiguration(deadline, extension, runBefore,
-				anyTrue(layers.stream().map(VisibilityAndScheduleConfiguration::testsNotListedHereAreHidden)), hidden,
-				visible);
+						.filter(entry -> layers.stream().noneMatch(layer -> hidesEntry(layer, entry))).toList();
+		Boolean unlistedHidden = anyTrue(
+				layers.stream().map(VisibilityAndScheduleConfiguration::testsNotListedHereAreHidden));
+		return mergeSchedule(layers, runBefore, unlistedHidden, hidden, visible);
+	}
+
+	/**
+	 * Picks the latest deadline and the longest extension. If that pair ends past
+	 * what the settings can store, the layer ending latest gives both.
+	 *
+	 * @param layers         the layers that set the category, bottom first.
+	 * @param runBefore      the merged early-run date, or null.
+	 * @param unlistedHidden the merged switch for unlisted tests.
+	 * @param hidden         the merged hidden entries.
+	 * @param visible        the merged public entries.
+	 * @return the merged category.
+	 */
+	@Nonnull
+	private static VisibilityAndScheduleConfiguration mergeSchedule(
+			@Nonnull List<VisibilityAndScheduleConfiguration> layers, @Nullable String runBefore,
+			@Nullable Boolean unlistedHidden, @Nonnull List<String> hidden, @Nonnull List<String> visible) {
+		String deadline = layers.stream().map(VisibilityAndScheduleConfiguration::theDeadlineIs)
+				.max(Comparator.comparing(SecurityPolicyMerger::deadlineOf)).orElseThrow();
+		String extension = layers.stream().filter(layer -> layer.extension().isPresent())
+				.max(Comparator.comparing(layer -> layer.extension().orElseThrow()))
+				.map(VisibilityAndScheduleConfiguration::theDeadlineIsExtendedBy).orElse(null);
+		try {
+			return new VisibilityAndScheduleConfiguration(deadline, extension, runBefore, unlistedHidden, hidden,
+					visible);
+		} catch (IllegalArgumentException unreachable) {
+			VisibilityAndScheduleConfiguration latest = layers.stream()
+					.max(Comparator.comparing(VisibilityAndScheduleConfiguration::effectiveDeadline)).orElseThrow();
+			return new VisibilityAndScheduleConfiguration(latest.theDeadlineIs(), latest.theDeadlineIsExtendedBy(),
+					runBefore, unlistedHidden, hidden, visible);
+		}
+	}
+
+	/**
+	 * Whether a layer's own lists hide what an entry names: the nearest of the
+	 * entry itself, its class and each enclosing class that the layer lists
+	 * decides, as within one layer a method entry beats its class.
+	 *
+	 * @param layer the layer.
+	 * @param entry a public entry, a class name with an optional {@code #method}.
+	 * @return true when that nearest listing is hidden.
+	 */
+	static boolean hidesEntry(@Nonnull VisibilityAndScheduleConfiguration layer, @Nonnull String entry) {
+		for (String candidate : coveringEntries(entry)) {
+			if (layer.theFollowingTestsAreHidden().contains(candidate)) {
+				return true;
+			}
+			if (layer.theFollowingTestsArePublic().contains(candidate)) {
+				return false;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * The entries that can decide a test an entry names, nearest first: the entry,
+	 * then its class, then each enclosing class by dropping one name at a time.
+	 *
+	 * @param entry a class name with an optional {@code #method}.
+	 * @return the entries, nearest first.
+	 */
+	@Nonnull
+	private static List<String> coveringEntries(@Nonnull String entry) {
+		List<String> covering = new ArrayList<>(List.of(entry));
+		String current = entry.contains("#") ? entry.substring(0, entry.indexOf('#')) : entry;
+		if (!current.equals(entry)) {
+			covering.add(current);
+		}
+		for (int dot = current.lastIndexOf('.'); dot > 0; dot = current.lastIndexOf('.')) {
+			current = current.substring(0, dot);
+			covering.add(current);
+		}
+		return covering;
 	}
 
 	/**

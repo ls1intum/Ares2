@@ -27,7 +27,7 @@ import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicySchemaValidator;
  * Loads the presets shipped inside Ares, each a policy YAML file under
  * {@code policy/presets/}.
  * <p>
- * A preset is read only from Ares's own artifact, so a file the exercise ships
+ * A preset is read only from Ares's own artefact, so a file the exercise ships
  * at the same path is ignored. It may grant permissions and raise limits, but
  * never name the supervised code, test classes, presets, a parent file, or test
  * behaviour other than the limits.
@@ -39,7 +39,7 @@ final class SecurityPolicyPresetResolver {
 
 	/**
 	 * Where the bundled preset files live, relative to the root of the Ares
-	 * artifact.
+	 * artefact.
 	 */
 	@Nonnull
 	private static final String PRESET_RESOURCE_BASE_PATH = "de/tum/cit/ase/ares/api/policy/presets/";
@@ -54,6 +54,7 @@ final class SecurityPolicyPresetResolver {
 			Set.of(TestBehaviorFieldNames.THE_STRICT_TIMEOUT_IS, TestBehaviorFieldNames.THE_GRACE_PERIOD_IS),
 			TestBehaviorFieldNames.OUTPUT, Set.of(TestBehaviorFieldNames.THE_MAXIMUM_NUMBER_OF_OUTPUT_CHARACTERS_IS));
 
+	/** Prevents instances: every method is static. */
 	private SecurityPolicyPresetResolver() {
 		throw new UnsupportedOperationException("SecurityPolicyPresetResolver is a utility class");
 	}
@@ -74,19 +75,15 @@ final class SecurityPolicyPresetResolver {
 	}
 
 	/**
-	 * Reads and validates a preset resource by file name directly, without going
-	 * through a {@link SecurityPolicyPreset} constant — package-visible so a test
-	 * can exercise the missing/unreadable-resource fail-closed path with a
-	 * deliberately absent file name, which no real, shipped enum constant can
-	 * exhibit by construction.
+	 * Reads and checks a preset file by name. Package-visible so a test can show
+	 * that a missing file fails closed, which no shipped preset can show.
 	 *
 	 * @since 2.1.5
 	 * @author Luka Petrovic
-	 * @param resourceFileName the resource file name under {@code policy/presets/};
-	 *                         must not be null.
-	 * @param objectMapper     the mapper to read the resource with; must not be
-	 *                         null.
-	 * @return the bound {@link SecurityPolicy} the resource resolves to.
+	 * @param resourceFileName the file name under {@code policy/presets/}.
+	 * @param objectMapper     the mapper to read it with.
+	 * @return the preset as a policy.
+	 * @throws SecurityException if the file is missing or not a valid preset.
 	 */
 	@Nonnull
 	static SecurityPolicy readPresetResource(@Nonnull String resourceFileName, @Nonnull ObjectMapper objectMapper) {
@@ -150,16 +147,14 @@ final class SecurityPolicyPresetResolver {
 	}
 
 	/**
-	 * Opens a resource inside the Ares artifact itself, ignoring every copy with
-	 * the same path elsewhere on the classpath. Exercise classes come before the
-	 * Ares JAR on a normal test classpath, so a plain lookup would let a student
-	 * file replace a bundled preset.
+	 * Opens a resource inside the Ares artefact only, ignoring copies elsewhere on
+	 * the classpath: exercise classes come first there, so a plain lookup would let
+	 * a student file replace a preset.
 	 *
-	 * @param relativePath the resource path from the artifact root, without a
-	 *                     leading slash; must not be null.
-	 * @return a stream over the copy inside the Ares artifact.
-	 * @throws IOException       if the classpath cannot be searched or read.
-	 * @throws SecurityException if the Ares artifact holds no such resource.
+	 * @param relativePath the path from the artefact root, no leading slash.
+	 * @return a stream over the copy inside Ares.
+	 * @throws IOException       if the classpath cannot be read.
+	 * @throws SecurityException if Ares holds no such resource.
 	 */
 	@Nonnull
 	private static InputStream openFromOwnCodeSource(@Nonnull String relativePath) throws IOException {
@@ -178,7 +173,7 @@ final class SecurityPolicyPresetResolver {
 	}
 
 	/**
-	 * Returns the URL prefix every resource inside the Ares artifact starts with:
+	 * Returns the URL prefix every resource inside the Ares artefact starts with:
 	 * the directory itself, or {@code jar:<file>!/} for a JAR.
 	 *
 	 * @return the prefix, or null when the location of Ares is unknown.

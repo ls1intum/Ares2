@@ -687,7 +687,7 @@ public final class ConfigurationUtils {
 	private static void refusePresetsWithoutFile(Policy policy) {
 		if (policy.presets().length > 0) {
 			throw new SecurityException(
-					localized("security.policy.annotation.presets.without.file", annotationPresetsOf(policy))); //$NON-NLS-1$
+					localized("security.policy.annotation.presets.without.file", annotationPresetsOf(policy)));
 		}
 	}
 

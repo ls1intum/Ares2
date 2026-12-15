@@ -23,13 +23,17 @@ import de.tum.cit.ase.ares.api.policy.reader.ComposedSecurityPolicy;
 
 /**
  * Proves how a policy file is composed with its parent files and presets, and
- * that every unusable parent stops the run.
+ * that a cycle, a parent outside the folder, a link or hard link leading out,
+ * an absolute, missing, invalid or folder parent, and a too-low version each
+ * stop the run.
  */
 class SecurityPolicyComposerTest {
 
+	/** A fresh folder for each test's policy files. */
 	@TempDir
 	Path folder;
 
+	/** The reader under test, which composes as it reads. */
 	private final SecurityPolicyYAMLReader reader = new SecurityPolicyYAMLReader(new YAMLMapper());
 
 	/**
@@ -59,14 +63,27 @@ class SecurityPolicyComposerTest {
 		return file;
 	}
 
+	/**
+	 * The package imports a policy grants.
+	 *
+	 * @param policy the policy.
+	 * @return its package imports.
+	 */
 	private static List<PackagePermission> imports(SecurityPolicy policy) {
 		return policy.regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted().regardingPackageImports();
 	}
 
+	/**
+	 * The message of the refusal that reading a policy file throws.
+	 *
+	 * @param file the policy file.
+	 * @return the message.
+	 */
 	private String refusal(Path file) {
 		return assertThrows(SecurityException.class, () -> reader.readSecurityPolicyFrom(file)).getMessage();
 	}
 
+	/** A file without presets or parent is read as before. */
 	@Test
 	void aFileWithoutPresetsOrParentIsReadAsBefore() throws IOException {
 		Path file = policy(folder.resolve("policy.yaml"), 1, "", "java.util");
@@ -77,6 +94,7 @@ class SecurityPolicyComposerTest {
 		assertThat(composed.policyFiles()).containsExactly(file.toRealPath());
 	}
 
+	/** A three file chain merges farthest first and lists every file. */
 	@Test
 	void aThreeFileChainMergesFarthestFirstAndListsEveryFile() throws IOException {
 		Path grandparent = policy(folder.resolve("base/shared/grandparent.yaml"), 1, "", "java.time");
@@ -93,6 +111,7 @@ class SecurityPolicyComposerTest {
 				grandparent.toRealPath());
 	}
 
+	/** Presets come first then the parent then the file. */
 	@Test
 	void presetsComeFirstThenTheParentThenTheFile() throws IOException {
 		policy(folder.resolve("parent.yaml"), 1, "basedOnTheFollowingPresets: [JUNIT]\n", "java.text");
@@ -110,6 +129,7 @@ class SecurityPolicyComposerTest {
 				new PackagePermission("java.util"));
 	}
 
+	/** A preset named twice is merged once. */
 	@Test
 	void aPresetNamedTwiceIsMergedOnce() throws IOException {
 		Path file = policy(folder.resolve("policy.yaml"), 1, "basedOnTheFollowingPresets: [MOCKITO]\n", "java.util");
@@ -120,6 +140,7 @@ class SecurityPolicyComposerTest {
 		assertThat(composed.basedOnTheFollowingPresets()).containsExactly(SecurityPolicyPreset.MOCKITO);
 	}
 
+	/** A two file cycle is refused rather than followed forever. */
 	@Test
 	void aTwoFileCycleIsRefusedRatherThanFollowedForever() throws IOException {
 		Path other = policy(folder.resolve("other.yaml"), 1, "extendsThePolicyFile: \"policy.yaml\"\n", "java.time");
@@ -129,6 +150,7 @@ class SecurityPolicyComposerTest {
 		assertThat(other).exists();
 	}
 
+	/** A file naming itself is a cycle. */
 	@Test
 	void aFileNamingItselfIsACycle() throws IOException {
 		Path file = policy(folder.resolve("policy.yaml"), 1, "extendsThePolicyFile: \"policy.yaml\"\n", "java.util");
@@ -136,6 +158,7 @@ class SecurityPolicyComposerTest {
 		assertThat(refusal(file)).isEqualTo(Messages.localized("security.policy.parent.cycle", file.toRealPath()));
 	}
 
+	/** A parent above the folder is refused. */
 	@Test
 	void aParentAboveTheFolderIsRefused() throws IOException {
 		policy(folder.resolve("outside.yaml"), 1, "", "java.time");
@@ -146,6 +169,7 @@ class SecurityPolicyComposerTest {
 				.isEqualTo(Messages.localized("security.policy.parent.outside", "../outside.yaml", file.toRealPath()));
 	}
 
+	/** A link leading out of the folder is refused. */
 	@Test
 	void aLinkLeadingOutOfTheFolderIsRefused() throws IOException {
 		Path outside = policy(folder.resolve("outside.yaml"), 1, "", "java.time");
@@ -161,18 +185,25 @@ class SecurityPolicyComposerTest {
 				.isEqualTo(Messages.localized("security.policy.parent.outside", "parent.yaml", file.toRealPath()));
 	}
 
+	/** A hard linked parent is refused. */
 	@Test
 	void aHardLinkedParentIsRefused() throws IOException {
 		Assumptions.assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("unix"),
 				"Only a Unix file system says how many names a file has");
 		Path outside = policy(folder.resolve("outside.yaml"), 1, "", "java.time");
 		Path exercise = Files.createDirectories(folder.resolve("exercise"));
-		Path link = Files.createLink(exercise.resolve("parent.yaml"), outside);
+		Path link = exercise.resolve("parent.yaml");
+		try {
+			Files.createLink(link, outside);
+		} catch (UnsupportedOperationException | IOException noLinks) {
+			Assumptions.abort("The file system cannot create hard links here");
+		}
 		Path file = policy(exercise.resolve("policy.yaml"), 1, "extendsThePolicyFile: \"parent.yaml\"\n", "java.util");
 
 		assertThat(refusal(file)).isEqualTo(Messages.localized("security.policy.parent.hard.link", link.toRealPath()));
 	}
 
+	/** An absolute parent is refused by the schema. */
 	@Test
 	void anAbsoluteParentIsRefusedByTheSchema() throws IOException {
 		Path outside = policy(folder.resolve("outside.yaml"), 1, "", "java.time");
@@ -183,6 +214,7 @@ class SecurityPolicyComposerTest {
 		assertThat(refusal(file)).contains("extendsThePolicyFile");
 	}
 
+	/** A missing parent fails naming it. */
 	@Test
 	void aMissingParentFailsNamingIt() throws IOException {
 		Path file = policy(folder.resolve("policy.yaml"), 1, "extendsThePolicyFile: \"missing.yaml\"\n", "java.util");
@@ -191,6 +223,7 @@ class SecurityPolicyComposerTest {
 				.isEqualTo(Messages.localized("security.policy.parent.missing", "missing.yaml", file.toRealPath()));
 	}
 
+	/** A schema invalid parent fails naming it. */
 	@Test
 	void aSchemaInvalidParentFailsNamingIt() throws IOException {
 		Path parent = folder.resolve("parent.yaml");
@@ -200,6 +233,7 @@ class SecurityPolicyComposerTest {
 		assertThat(refusal(file)).contains(parent.toRealPath().toString());
 	}
 
+	/** A parent that is a folder is refused. */
 	@Test
 	void aParentThatIsAFolderIsRefused() throws IOException {
 		Files.createDirectories(folder.resolve("base"));
@@ -209,6 +243,7 @@ class SecurityPolicyComposerTest {
 				.isEqualTo(Messages.localized("security.policy.parent.outside", "base", file.toRealPath()));
 	}
 
+	/** A file declaring a version below its parent is refused. */
 	@Test
 	void aFileDeclaringAVersionBelowItsParentIsRefused() throws IOException {
 		Path parent = policy(folder.resolve("parent.yaml"), 2, "", "java.time");
@@ -218,6 +253,7 @@ class SecurityPolicyComposerTest {
 				Messages.localized("security.policy.version.below.chain", file, 1, parent.toRealPath().toString(), 2));
 	}
 
+	/** A file declaring the parents version is accepted. */
 	@Test
 	void aFileDeclaringTheParentsVersionIsAccepted() throws IOException {
 		policy(folder.resolve("parent.yaml"), 2, "", "java.time");

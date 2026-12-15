@@ -6,6 +6,8 @@ regardingTheSupervisedCode:
   theFollowingClassesAreTestClasses:
     - "de.tum.cit.ase.ares.integration.testuser.PresetEvidenceUser"
     - "de.tum.cit.ase.ares.integration.PresetEvidenceTest"
+    - "de.tum.cit.ase.ares.integration.testuser.PresetMergeUser"
+    - "de.tum.cit.ase.ares.integration.PresetMergeTest"
   theFollowingResourceAccessesArePermitted:
     regardingFileSystemInteractions:
       - onThisPathAndAllPathsBelow: "src/test/java/de/tum/cit/ase/ares/integration/testuser/subject/presets/specificFileReads/data.txt"
@@ -17,6 +19,7 @@ regardingTheSupervisedCode:
     regardingNetworkConnections: []
     regardingCommandExecutions: []
     regardingThreadCreations: []
-    regardingPackageImports: []
+    regardingPackageImports:
+      - importTheFollowingPackage: "java.nio.file"
     regardingTimeouts:
       - timeout: 3000

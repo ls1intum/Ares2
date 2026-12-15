@@ -41,17 +41,16 @@ final class SecurityPolicyComposer {
 	}
 
 	/**
-	 * Composes a policy file with its parents and presets. A file naming neither,
-	 * read without annotation presets, is returned unchanged.
+	 * Composes a policy file with its parents and presets; a file naming neither,
+	 * without annotation presets, comes back unchanged.
 	 *
-	 * @param policyFile        the policy file; must exist.
+	 * @param policyFile        the path the policy file was read from.
 	 * @param policy            the policy file as read.
-	 * @param annotationPresets the presets the test's annotation adds.
-	 * @param fileReader        reads one parent file, without composing it.
-	 * @param objectMapper      the mapper to read presets with.
-	 * @return the composed policy with the real path of every file read.
-	 * @throws SecurityException if a parent or preset is unusable, or a version too
-	 *                           low.
+	 * @param annotationPresets the annotation's presets.
+	 * @param fileReader        reads one parent file.
+	 * @param objectMapper      reads presets.
+	 * @return the composed policy and every file read.
+	 * @throws SecurityException if a layer is unusable.
 	 */
 	@Nonnull
 	static ComposedSecurityPolicy compose(@Nonnull Path policyFile, @Nonnull SecurityPolicy policy,
@@ -59,7 +58,7 @@ final class SecurityPolicyComposer {
 			@Nonnull ObjectMapper objectMapper) {
 		List<Path> chainFiles = new ArrayList<>();
 		List<SecurityPolicy> chain = new ArrayList<>();
-		collectChain(realPath(policyFile), policy, fileReader, chainFiles, chain);
+		collectChain(policyFile, policy, fileReader, chainFiles, chain);
 		Set<SecurityPolicyPreset> presets = new LinkedHashSet<>();
 		for (int index = chain.size() - 1; index >= 0; index--) {
 			presets.addAll(chain.get(index).basedOnTheFollowingPresets());
@@ -86,7 +85,7 @@ final class SecurityPolicyComposer {
 	 * Follows the parent files from the policy file upwards, keeping each file and
 	 * its real path, the policy file first.
 	 *
-	 * @param realPolicyFile the policy file's real path.
+	 * @param realPolicyFile the path the policy file was read from.
 	 * @param policy         the policy file as read.
 	 * @param fileReader     reads one parent file.
 	 * @param chainFiles     receives the real paths.
@@ -171,22 +170,6 @@ final class SecurityPolicyComposer {
 			return ((Number) Files.getAttribute(file, "unix:nlink")).intValue() > 1;
 		} catch (IOException | UnsupportedOperationException | ClassCastException unreadable) {
 			throw new SecurityException(Messages.localized("security.policy.parent.hard.link", file), unreadable);
-		}
-	}
-
-	/**
-	 * Returns a file's real path, links followed.
-	 *
-	 * @param policyFile the policy file.
-	 * @return its real path.
-	 * @throws SecurityException if it cannot be resolved.
-	 */
-	@Nonnull
-	private static Path realPath(@Nonnull Path policyFile) {
-		try {
-			return policyFile.toRealPath();
-		} catch (IOException | SecurityException e) {
-			throw new SecurityException(Messages.localized("security.policy.reader.path.unresolvable", policyFile), e);
 		}
 	}
 

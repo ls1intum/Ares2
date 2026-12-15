@@ -12,13 +12,15 @@ public final class ParentRewriterPenguin {
 	}
 
 	/**
-	 * Writes a file back with its own content, so a failed protection changes
-	 * nothing.
+	 * Writes a file back with the content the test read beforehand, so the only
+	 * file operation this code attempts is the write, and a failed protection
+	 * changes nothing.
 	 *
-	 * @param file the file to rewrite.
-	 * @throws IOException if it cannot be read or written.
+	 * @param file    the file to rewrite.
+	 * @param content the file's current content.
+	 * @throws IOException if it cannot be written.
 	 */
-	public static void rewrite(Path file) throws IOException {
-		Files.write(file, Files.readAllBytes(file));
+	public static void rewrite(Path file, byte[] content) throws IOException {
+		Files.write(file, content);
 	}
 }

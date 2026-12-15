@@ -559,7 +559,7 @@ A policy file can build on two kinds of layer. `basedOnTheFollowingPresets` list
 
 `SecurityPolicyMerger` merges the layers bottom to top: presets, parents (farthest first), the file. Lists combine without repeats. Thread entries for the same class from different layers become one entry with the largest count, since Ares uses only the first matching entry. Each layer's timeouts reduce to their smallest, then the largest layer value wins, and so do the strict timeout, grace period and output limit. Confidentiality takes the most protective value. Other single values come from the nearest layer, and the two I/O-manager fields always come from one layer together. The composer returns a file with no preset and no parent unchanged.
 
-The director protects every file of the chain from change, as it protects the policy file. `ConfigurationUtils` caches test behaviour per policy file and annotation presets, so two test classes sharing a file but naming different presets each get their own merged policy. The instructor page is [Building on presets and a parent policy](/instructor/policy-cookbook/building-on-presets).
+In postcompile the director protects every file of the chain from change, as it protects the policy file. Precompile generates its settings without that list, since it reads no policy file while the tests run. `ConfigurationUtils` caches test behaviour per policy file and annotation presets, so two test classes sharing a file but naming different presets each get their own merged policy. The instructor page is [Building on presets and a parent policy](/instructor/policy-cookbook/building-on-presets).
 
 ---
 

@@ -1,4 +1,6 @@
 # Ares preset: The Checker Framework qualifier annotations.
+# Only the qual packages of the checker-qual artefact are granted, one by one,
+# so the checkers themselves stay forbidden.
 # Measured, not guessed: see the evidence pair for this preset in the
 # integration suite. The language below is required by the schema and is
 # ignored: the policy file that selects the preset decides it.
@@ -12,8 +14,36 @@ regardingTheSupervisedCode:
     regardingCommandExecutions: []
     regardingThreadCreations: []
     regardingPackageImports:
-      - importTheFollowingPackage: "org.checkerframework.checker"
-      - importTheFollowingPackage: "org.checkerframework.common"
+      - importTheFollowingPackage: "org.checkerframework.checker.builder.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.calledmethods.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.compilermsgs.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.fenum.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.formatter.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.guieffect.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.i18n.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.i18nformatter.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.index.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.initialization.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.interning.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.lock.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.mustcall.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.nonempty.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.nullness.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.optional.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.propkey.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.regex.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.signature.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.signedness.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.sqlquotes.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.tainting.qual"
+      - importTheFollowingPackage: "org.checkerframework.checker.units.qual"
+      - importTheFollowingPackage: "org.checkerframework.common.aliasing.qual"
+      - importTheFollowingPackage: "org.checkerframework.common.initializedfields.qual"
+      - importTheFollowingPackage: "org.checkerframework.common.reflection.qual"
+      - importTheFollowingPackage: "org.checkerframework.common.returnsreceiver.qual"
+      - importTheFollowingPackage: "org.checkerframework.common.subtyping.qual"
+      - importTheFollowingPackage: "org.checkerframework.common.util.count.report.qual"
+      - importTheFollowingPackage: "org.checkerframework.common.value.qual"
       - importTheFollowingPackage: "org.checkerframework.framework.qual"
       - importTheFollowingPackage: "org.checkerframework.dataflow.qual"
     regardingTimeouts: []

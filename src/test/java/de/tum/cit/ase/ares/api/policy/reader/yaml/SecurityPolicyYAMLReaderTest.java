@@ -9,6 +9,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.spy;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
@@ -21,11 +22,14 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -65,6 +69,7 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedb
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ThreadPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.VisibilityAndScheduleConfiguration;
+import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicyReader;
 import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicySchemaValidator;
 
 @DisplayName("SecurityPolicyYAMLReader Tests")
@@ -1471,6 +1476,7 @@ public class SecurityPolicyYAMLReaderTest {
 	@DisplayName("Preset and parent file keys")
 	class PresetTests {
 
+		/** Everything of a minimal policy below its version line. */
 		private static final String BODY = """
 				regardingTheSupervisedCode:
 				  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
@@ -1484,16 +1490,32 @@ public class SecurityPolicyYAMLReaderTest {
 				    regardingTimeouts: []
 				""";
 
+		/**
+		 * Writes a minimal policy with extra top-level lines and reads it.
+		 *
+		 * @param tempDir  the folder to write it in.
+		 * @param topLevel the extra top-level lines.
+		 * @return the policy as read.
+		 * @throws IOException if the file cannot be written.
+		 */
 		private SecurityPolicy read(Path tempDir, String topLevel) throws IOException {
 			Path policyFile = tempDir.resolve("policy.yaml");
 			Files.writeString(policyFile, "thisPolicyFileCompliesToThePolicyVersion: 1\n" + topLevel + BODY);
 			return reader.readSecurityPolicyFrom(policyFile);
 		}
 
+		/**
+		 * The message of the refusal that reading such a policy throws.
+		 *
+		 * @param tempDir  the folder to write it in.
+		 * @param topLevel the extra top-level lines.
+		 * @return the message.
+		 */
 		private String rejection(Path tempDir, String topLevel) {
 			return assertThrows(SecurityException.class, () -> read(tempDir, topLevel)).getMessage();
 		}
 
+		/** Should accept an empty preset list and leave the policy unchanged. */
 		@Test
 		@DisplayName("Should accept an empty preset list and leave the policy unchanged")
 		void shouldAcceptAnEmptyPresetList(@TempDir Path tempDir) throws IOException {
@@ -1504,6 +1526,7 @@ public class SecurityPolicyYAMLReaderTest {
 					.regardingPackageImports().isEmpty());
 		}
 
+		/** Should merge every listed preset into the read policy. */
 		@Test
 		@DisplayName("Should merge every listed preset into the read policy")
 		void shouldMergeEveryListedPreset(@TempDir Path tempDir) throws IOException {
@@ -1516,6 +1539,7 @@ public class SecurityPolicyYAMLReaderTest {
 							.regardingPackageImports());
 		}
 
+		/** Should default to no preset and no parent when the keys are absent. */
 		@Test
 		@DisplayName("Should default to no preset and no parent when the keys are absent")
 		void shouldNotRequireEitherKey(@TempDir Path tempDir) throws IOException {
@@ -1528,6 +1552,7 @@ public class SecurityPolicyYAMLReaderTest {
 			assertNull(policy.extendsThePolicyFile());
 		}
 
+		/** Should reject an unknown preset name, naming the entry. */
 		@Test
 		@DisplayName("Should reject an unknown preset name, naming the entry")
 		void shouldRejectAnUnknownPresetName(@TempDir Path tempDir) {
@@ -1535,6 +1560,7 @@ public class SecurityPolicyYAMLReaderTest {
 					.contains("basedOnTheFollowingPresets[1]").contains("DOES_NOT_EXIST");
 		}
 
+		/** Should reject an explicit null preset list. */
 		@Test
 		@DisplayName("Should reject an explicit null preset list")
 		void shouldRejectANullPresetList(@TempDir Path tempDir) {
@@ -1542,6 +1568,7 @@ public class SecurityPolicyYAMLReaderTest {
 					.contains(Messages.localized("policy.schema.null.list", "basedOnTheFollowingPresets"));
 		}
 
+		/** Should reject a single preset name written without a list. */
 		@Test
 		@DisplayName("Should reject a single preset name written without a list")
 		void shouldRejectAPresetNameThatIsNoList(@TempDir Path tempDir) {
@@ -1549,6 +1576,7 @@ public class SecurityPolicyYAMLReaderTest {
 					.contains("basedOnTheFollowingPresets").contains("MOCKITO");
 		}
 
+		/** Should reject the unreleased singular key as unknown. */
 		@Test
 		@DisplayName("Should reject the unreleased singular key as unknown")
 		void shouldRejectTheSingularKey(@TempDir Path tempDir) {
@@ -1559,12 +1587,14 @@ public class SecurityPolicyYAMLReaderTest {
 									+ "thisPolicyFileCompliesToThePolicyVersion"));
 		}
 
+		/** Should reject a blank parent file. */
 		@Test
 		@DisplayName("Should reject a blank parent file")
 		void shouldRejectABlankParentFile(@TempDir Path tempDir) {
 			assertThat(rejection(tempDir, "extendsThePolicyFile: \"  \"\n")).contains("extendsThePolicyFile");
 		}
 
+		/** Should reject an absolute parent file. */
 		@Test
 		@DisplayName("Should reject an absolute parent file")
 		void shouldRejectAnAbsoluteParentFile(@TempDir Path tempDir) {
@@ -1572,6 +1602,67 @@ public class SecurityPolicyYAMLReaderTest {
 					.localized("policy.schema.parent.absolute", "extendsThePolicyFile", "\"/etc/policy.yaml\""));
 		}
 
+		/**
+		 * Reads a standalone policy stored as an entry of a JAR, which has no real
+		 * path, and checks that the composed result names the path as given.
+		 */
+		@Test
+		@DisplayName("Should still read a standalone policy from a JAR entry")
+		void shouldReadAStandalonePolicyFromAJarEntry(@TempDir Path tempDir) throws IOException {
+			Path jar = tempDir.resolve("fixture.jar");
+			try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+				out.putNextEntry(new JarEntry("policy.yaml"));
+				out.write(minimalPolicy().getBytes(StandardCharsets.UTF_8));
+				out.closeEntry();
+			}
+			Path entry = jar.resolve("policy.yaml");
+
+			assertNotNull(reader.readSecurityPolicyFrom(entry));
+			assertEquals(List.of(entry), reader.readComposedSecurityPolicyFrom(entry, List.of()).policyFiles());
+		}
+
+		/**
+		 * Reads a policy through a link and checks that the file listed for protection
+		 * is the file the link pointed at when it was read.
+		 */
+		@Test
+		@DisplayName("Should list the real file it read when the policy is named through a link")
+		void shouldListTheRealFileReadThroughALink(@TempDir Path tempDir) throws IOException {
+			Path target = tempDir.resolve("target.yaml");
+			Files.writeString(target, minimalPolicy());
+			Path link = tempDir.resolve("link.yaml");
+			try {
+				Files.createSymbolicLink(link, target);
+			} catch (UnsupportedOperationException | IOException unsupported) {
+				Assumptions.abort("symbolic links are not supported here");
+			}
+
+			assertEquals(List.of(target.toRealPath()),
+					reader.readComposedSecurityPolicyFrom(link, List.of()).policyFiles());
+		}
+
+		/**
+		 * Checks that the default composed read, for a format without composition,
+		 * reads the policy and lists its real path rather than the name it was given.
+		 */
+		@Test
+		@DisplayName("Should list the real path from the default composed read")
+		void shouldListTheRealPathFromTheDefaultComposedRead(@TempDir Path tempDir) throws IOException {
+			Files.createDirectories(tempDir.resolve("sub"));
+			Path policyFile = tempDir.resolve("policy.yaml");
+			Files.writeString(policyFile, minimalPolicy());
+			SecurityPolicyReader plain = new SecurityPolicyReader(yamlMapper) {
+				@Override
+				public SecurityPolicy readSecurityPolicyFrom(Path securityPolicyPath) {
+					return reader.readSecurityPolicyFrom(securityPolicyPath);
+				}
+			};
+
+			assertEquals(List.of(policyFile.toRealPath()), plain
+					.readComposedSecurityPolicyFrom(tempDir.resolve("sub/../policy.yaml"), List.of()).policyFiles());
+		}
+
+		/** Should reject both keys inside a preset file. */
 		@Test
 		@DisplayName("Should reject both keys inside a preset file")
 		void shouldRejectBothKeysInsideAPreset() throws IOException {

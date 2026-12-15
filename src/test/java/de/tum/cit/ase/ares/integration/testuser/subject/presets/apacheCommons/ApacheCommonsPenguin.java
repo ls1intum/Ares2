@@ -11,7 +11,8 @@ public final class ApacheCommonsPenguin {
 	}
 
 	/**
-	 * Uses the library the way an exercise does.
+	 * Reverses a string and formats an integer array with Commons Lang, and returns
+	 * both joined.
 	 *
 	 * @return a value derived from it.
 	 * @throws Exception if the library fails.

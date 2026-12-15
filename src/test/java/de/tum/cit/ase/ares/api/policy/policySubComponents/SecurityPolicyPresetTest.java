@@ -18,6 +18,7 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset.O
  */
 class SecurityPolicyPresetTest {
 
+	/** The base name of the message bundles holding the preset descriptions. */
 	private static final String BUNDLE = "de.tum.cit.ase.ares.api.localization.messages";
 
 	/**
@@ -29,6 +30,7 @@ class SecurityPolicyPresetTest {
 				ResourceBundle.Control.getNoFallbackControl(ResourceBundle.Control.FORMAT_PROPERTIES));
 	}
 
+	/** Every preset has a description in English and German. */
 	@ParameterizedTest
 	@EnumSource(SecurityPolicyPreset.class)
 	void everyPresetHasADescriptionInEnglishAndGerman(SecurityPolicyPreset preset) {
@@ -39,6 +41,7 @@ class SecurityPolicyPresetTest {
 		}
 	}
 
+	/** The English and German descriptions differ. */
 	@Test
 	void theEnglishAndGermanDescriptionsDiffer() {
 		ResourceBundle english = bundle(Locale.ENGLISH);
@@ -49,6 +52,7 @@ class SecurityPolicyPresetTest {
 		}
 	}
 
+	/** Every preset names its own file. */
 	@Test
 	void everyPresetNamesItsOwnFile() {
 		assertThat(SecurityPolicyPreset.MOCKITO.resourceFileName()).isEqualTo("mockito.yaml");
@@ -56,6 +60,7 @@ class SecurityPolicyPresetTest {
 				.hasSize(SecurityPolicyPreset.values().length);
 	}
 
+	/** Only the concurrency preset opens a category. */
 	@Test
 	void onlyTheConcurrencyPresetOpensACategory() {
 		assertThat(SecurityPolicyPreset.THREAD_BASED_CONCURRENCY.openedCategories())
@@ -65,6 +70,7 @@ class SecurityPolicyPresetTest {
 						.allMatch(preset -> preset.openedCategories().isEmpty());
 	}
 
+	/** The description key follows the constant name. */
 	@Test
 	void theDescriptionKeyFollowsTheConstantName() {
 		assertThat(SecurityPolicyPreset.APACHE_COMMONS.descriptionKey())

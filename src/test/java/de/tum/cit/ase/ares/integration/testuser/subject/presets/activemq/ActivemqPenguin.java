@@ -13,7 +13,8 @@ public final class ActivemqPenguin {
 	}
 
 	/**
-	 * Uses the library the way an exercise does.
+	 * Configures a connection factory and puts its broker address into a JMS text
+	 * message. It never opens a connection, so no broker has to run.
 	 *
 	 * @return a value derived from it.
 	 * @throws Exception if the library fails.

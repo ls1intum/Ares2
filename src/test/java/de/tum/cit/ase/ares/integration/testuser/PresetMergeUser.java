@@ -9,12 +9,17 @@ import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.StrictTimeout;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.api.localization.UseLocale;
-import de.tum.cit.ase.ares.integration.testuser.subject.presetMerge.both.FiveThreadsPenguin;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
 import de.tum.cit.ase.ares.integration.testuser.subject.presetMerge.both.TwoPresetsPenguin;
+import de.tum.cit.ase.ares.integration.testuser.subject.presetMerge.threads.ThreadQuotaPenguin;
 import de.tum.cit.ase.ares.integration.testuser.subject.presets.outside.BuildFilePenguin;
 
 /**
  * Combines two presets, and a preset with the file, in every mode combination.
+ * The merge policy names NO_EXTERNAL_ACCESS and SWING, so each grants a package
+ * the other does not; the shared evidence policy with one annotation preset
+ * shows each package denied without its preset. The thread cases add
+ * THREAD_BASED_CONCURRENCY through the annotation.
  */
 @UseLocale("en")
 @MirrorOutput(MirrorOutputPolicy.DISABLED)
@@ -37,7 +42,26 @@ public class PresetMergeUser {
 		TwoPresetsPenguin.useBoth();
 	}
 
-	/** Reading the build file stays denied, archunit and aspectj. */
+	/** Without NO_EXTERNAL_ACCESS, java.util is denied, archunit and aspectj. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
+			+ "presetMerge/both", presets = { SecurityPolicyPreset.SWING })
+	void withoutNoExternalAccessItsPackageIsDeniedArchunitAspectj() throws Exception {
+		TwoPresetsPenguin.useBoth();
+	}
+
+	/** Without SWING, javax.swing is denied, archunit and aspectj. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
+			+ "presetMerge/both", presets = { SecurityPolicyPreset.NO_EXTERNAL_ACCESS })
+	void withoutSwingItsPackageIsDeniedArchunitAspectj() throws Exception {
+		TwoPresetsPenguin.useBoth();
+	}
+
+	/**
+	 * Reading the build file stays denied although java.nio.file is granted,
+	 * archunit and aspectj.
+	 */
 	@PublicTest
 	@Policy(value = POLICIES + "archunit/aspectj/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS + "presets/outside")
 	void whatNeitherPresetGrantsIsDeniedArchunitAspectj() throws Exception {
@@ -45,14 +69,25 @@ public class PresetMergeUser {
 	}
 
 	/**
-	 * The file allows six lambda threads where the preset allows four, so five
-	 * start, archunit and aspectj.
+	 * The file allows six lambda threads where the annotation preset allows four,
+	 * so six start, archunit and aspectj.
 	 */
 	@PublicTest
 	@Policy(value = POLICIES + "archunit/aspectj/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS
-			+ "presetMerge/both")
+			+ "presetMerge/threads", presets = { SecurityPolicyPreset.THREAD_BASED_CONCURRENCY })
 	void theLargerThreadCountWinsArchunitAspectj() throws Exception {
-		FiveThreadsPenguin.startFive();
+		ThreadQuotaPenguin.start(6);
+	}
+
+	/**
+	 * The seventh lambda thread is past the merged limit of six, archunit and
+	 * aspectj.
+	 */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS
+			+ "presetMerge/threads", presets = { SecurityPolicyPreset.THREAD_BASED_CONCURRENCY })
+	void theSeventhThreadIsDeniedArchunitAspectj() throws Exception {
+		ThreadQuotaPenguin.start(7);
 	}
 
 	/**
@@ -65,7 +100,29 @@ public class PresetMergeUser {
 		TwoPresetsPenguin.useBoth();
 	}
 
-	/** Reading the build file stays denied, archunit and instrumentation. */
+	/**
+	 * Without NO_EXTERNAL_ACCESS, java.util is denied, archunit and
+	 * instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/instrumentation/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
+			+ "presetMerge/both", presets = { SecurityPolicyPreset.SWING })
+	void withoutNoExternalAccessItsPackageIsDeniedArchunitInstrumentation() throws Exception {
+		TwoPresetsPenguin.useBoth();
+	}
+
+	/** Without SWING, javax.swing is denied, archunit and instrumentation. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/instrumentation/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
+			+ "presetMerge/both", presets = { SecurityPolicyPreset.NO_EXTERNAL_ACCESS })
+	void withoutSwingItsPackageIsDeniedArchunitInstrumentation() throws Exception {
+		TwoPresetsPenguin.useBoth();
+	}
+
+	/**
+	 * Reading the build file stays denied although java.nio.file is granted,
+	 * archunit and instrumentation.
+	 */
 	@PublicTest
 	@Policy(value = POLICIES + "archunit/instrumentation/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS
 			+ "presets/outside")
@@ -74,14 +131,25 @@ public class PresetMergeUser {
 	}
 
 	/**
-	 * The file allows six lambda threads where the preset allows four, so five
-	 * start, archunit and instrumentation.
+	 * The file allows six lambda threads where the annotation preset allows four,
+	 * so six start, archunit and instrumentation.
 	 */
 	@PublicTest
 	@Policy(value = POLICIES + "archunit/instrumentation/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS
-			+ "presetMerge/both")
+			+ "presetMerge/threads", presets = { SecurityPolicyPreset.THREAD_BASED_CONCURRENCY })
 	void theLargerThreadCountWinsArchunitInstrumentation() throws Exception {
-		FiveThreadsPenguin.startFive();
+		ThreadQuotaPenguin.start(6);
+	}
+
+	/**
+	 * The seventh lambda thread is past the merged limit of six, archunit and
+	 * instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/instrumentation/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS
+			+ "presetMerge/threads", presets = { SecurityPolicyPreset.THREAD_BASED_CONCURRENCY })
+	void theSeventhThreadIsDeniedArchunitInstrumentation() throws Exception {
+		ThreadQuotaPenguin.start(7);
 	}
 
 	/** A package from each of two presets is usable, wala and aspectj. */
@@ -91,7 +159,26 @@ public class PresetMergeUser {
 		TwoPresetsPenguin.useBoth();
 	}
 
-	/** Reading the build file stays denied, wala and aspectj. */
+	/** Without NO_EXTERNAL_ACCESS, java.util is denied, wala and aspectj. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
+			+ "presetMerge/both", presets = { SecurityPolicyPreset.SWING })
+	void withoutNoExternalAccessItsPackageIsDeniedWalaAspectj() throws Exception {
+		TwoPresetsPenguin.useBoth();
+	}
+
+	/** Without SWING, javax.swing is denied, wala and aspectj. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
+			+ "presetMerge/both", presets = { SecurityPolicyPreset.NO_EXTERNAL_ACCESS })
+	void withoutSwingItsPackageIsDeniedWalaAspectj() throws Exception {
+		TwoPresetsPenguin.useBoth();
+	}
+
+	/**
+	 * Reading the build file stays denied although java.nio.file is granted, wala
+	 * and aspectj.
+	 */
 	@PublicTest
 	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS + "presets/outside")
 	void whatNeitherPresetGrantsIsDeniedWalaAspectj() throws Exception {
@@ -99,13 +186,24 @@ public class PresetMergeUser {
 	}
 
 	/**
-	 * The file allows six lambda threads where the preset allows four, so five
-	 * start, wala and aspectj.
+	 * The file allows six lambda threads where the annotation preset allows four,
+	 * so six start, wala and aspectj.
 	 */
 	@PublicTest
-	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS + "presetMerge/both")
+	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS
+			+ "presetMerge/threads", presets = { SecurityPolicyPreset.THREAD_BASED_CONCURRENCY })
 	void theLargerThreadCountWinsWalaAspectj() throws Exception {
-		FiveThreadsPenguin.startFive();
+		ThreadQuotaPenguin.start(6);
+	}
+
+	/**
+	 * The seventh lambda thread is past the merged limit of six, wala and aspectj.
+	 */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS
+			+ "presetMerge/threads", presets = { SecurityPolicyPreset.THREAD_BASED_CONCURRENCY })
+	void theSeventhThreadIsDeniedWalaAspectj() throws Exception {
+		ThreadQuotaPenguin.start(7);
 	}
 
 	/** A package from each of two presets is usable, wala and instrumentation. */
@@ -116,7 +214,28 @@ public class PresetMergeUser {
 		TwoPresetsPenguin.useBoth();
 	}
 
-	/** Reading the build file stays denied, wala and instrumentation. */
+	/**
+	 * Without NO_EXTERNAL_ACCESS, java.util is denied, wala and instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/instrumentation/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
+			+ "presetMerge/both", presets = { SecurityPolicyPreset.SWING })
+	void withoutNoExternalAccessItsPackageIsDeniedWalaInstrumentation() throws Exception {
+		TwoPresetsPenguin.useBoth();
+	}
+
+	/** Without SWING, javax.swing is denied, wala and instrumentation. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/instrumentation/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
+			+ "presetMerge/both", presets = { SecurityPolicyPreset.NO_EXTERNAL_ACCESS })
+	void withoutSwingItsPackageIsDeniedWalaInstrumentation() throws Exception {
+		TwoPresetsPenguin.useBoth();
+	}
+
+	/**
+	 * Reading the build file stays denied although java.nio.file is granted, wala
+	 * and instrumentation.
+	 */
 	@PublicTest
 	@Policy(value = POLICIES + "wala/instrumentation/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS
 			+ "presets/outside")
@@ -125,13 +244,24 @@ public class PresetMergeUser {
 	}
 
 	/**
-	 * The file allows six lambda threads where the preset allows four, so five
-	 * start, wala and instrumentation.
+	 * The file allows six lambda threads where the annotation preset allows four,
+	 * so six start, wala and instrumentation.
 	 */
 	@PublicTest
 	@Policy(value = POLICIES + "wala/instrumentation/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS
-			+ "presetMerge/both")
+			+ "presetMerge/threads", presets = { SecurityPolicyPreset.THREAD_BASED_CONCURRENCY })
 	void theLargerThreadCountWinsWalaInstrumentation() throws Exception {
-		FiveThreadsPenguin.startFive();
+		ThreadQuotaPenguin.start(6);
+	}
+
+	/**
+	 * The seventh lambda thread is past the merged limit of six, wala and
+	 * instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/instrumentation/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS
+			+ "presetMerge/threads", presets = { SecurityPolicyPreset.THREAD_BASED_CONCURRENCY })
+	void theSeventhThreadIsDeniedWalaInstrumentation() throws Exception {
+		ThreadQuotaPenguin.start(7);
 	}
 }

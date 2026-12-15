@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.api.policy.reader;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
@@ -68,17 +69,16 @@ public abstract class SecurityPolicyReader {
 	public abstract SecurityPolicy readSecurityPolicyFrom(@Nonnull Path securityPolicyPath);
 
 	/**
-	 * Reads a policy file and composes it with its parent files and presets, the
-	 * annotation's presets added. A format without composition refuses any
-	 * annotation preset rather than ignoring it.
+	 * Reads a policy file with its parents and presets. This default, for a format
+	 * without composition, refuses annotation presets and returns the file's real
+	 * path.
 	 *
 	 * @since 2.3.0
 	 * @author Luka Petrovic
-	 * @param securityPolicyPath the non-null path to the policy file.
-	 * @param annotationPresets  the presets the test's annotation adds; must not be
-	 *                           null.
-	 * @return the composed policy with every policy file it was read from.
-	 * @throws SecurityException if reading fails or presets cannot be applied.
+	 * @param securityPolicyPath the policy file.
+	 * @param annotationPresets  the annotation's presets.
+	 * @return the policy and every file read.
+	 * @throws SecurityException if reading fails or presets are given.
 	 */
 	@Nonnull
 	public ComposedSecurityPolicy readComposedSecurityPolicyFrom(@Nonnull Path securityPolicyPath,
@@ -87,7 +87,14 @@ public abstract class SecurityPolicyReader {
 			throw new SecurityException(
 					Messages.localized("security.policy.annotation.presets.unsupported", securityPolicyPath));
 		}
-		return new ComposedSecurityPolicy(readSecurityPolicyFrom(securityPolicyPath), List.of(securityPolicyPath));
+		Path realPath;
+		try {
+			realPath = securityPolicyPath.toRealPath();
+		} catch (IOException | SecurityException unresolvable) {
+			throw new SecurityException(
+					Messages.localized("security.policy.reader.path.unresolvable", securityPolicyPath), unresolvable);
+		}
+		return new ComposedSecurityPolicy(readSecurityPolicyFrom(realPath), List.of(realPath));
 	}
 	// </editor-fold>
 
