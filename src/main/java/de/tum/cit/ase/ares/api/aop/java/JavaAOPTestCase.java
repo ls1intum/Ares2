@@ -154,18 +154,39 @@ public class JavaAOPTestCase extends AOPTestCase {
 	}
 
 	/**
-	 * Sets the value for a given Java advice setting using reflection.
-	 * <p>
-	 * This method accesses the field of the {@code JavaAOPTestCaseSettings} class
-	 * using reflection and assigns the specified value to it. This allows
-	 * dynamically setting advice configurations based on the security test case
-	 * being executed.
-	 * </p>
+	 * The settings that list file permission paths. Every value written to one of
+	 * them is pinned to its real place, so no caller can install a path the checks
+	 * would compare in another spelling.
+	 */
+	private static final Set<String> PATH_LIST_SETTINGS = Set.of("pathsAllowedToBeRead", "pathsAllowedToBeOverwritten",
+			"pathsAllowedToBeCreated", "pathsAllowedToBeExecuted", "pathsAllowedToBeDeleted");
+
+	/**
+	 * Pins a file permission list to the real places its paths name, once per run,
+	 * so a link made later cannot move a permission and a short or linked spelling
+	 * of a folder still matches. Any other setting is returned unchanged.
 	 *
-	 * @param adviceSetting the name of the advice setting field, must not be null.
-	 * @param value         the value to assign to the advice setting, can be null.
-	 * @throws SecurityException if there is any error during field access or value
-	 *                           assignment.
+	 * @param adviceSetting the setting name
+	 * @param value         the value to store
+	 * @return the value to store, pinned if it is a file permission list
+	 */
+	@Nullable
+	private static Object pinnedIfAPathList(@Nonnull String adviceSetting, @Nullable Object value) {
+		return PATH_LIST_SETTINGS.contains(adviceSetting) && value instanceof String[] paths
+				? JavaAOPTestCaseSettings.pinnedPaths(paths)
+				: value;
+	}
+
+	/**
+	 * Stores one advice setting in the boot copy of the settings and in the copy of
+	 * the current thread's class loader. A file permission list is pinned to its
+	 * real places first.
+	 *
+	 * @param adviceSetting    the setting name
+	 * @param value            the value, possibly null
+	 * @param architectureMode the architecture mode
+	 * @param aopMode          the AOP mode
+	 * @throws SecurityException if the setting cannot be stored
 	 */
 	public static void setJavaAdviceSettingValue(@Nonnull String adviceSetting, @Nullable Object value,
 			@Nonnull String architectureMode, @Nonnull String aopMode) {
@@ -185,8 +206,9 @@ public class JavaAOPTestCase extends AOPTestCase {
 			// loader has no JavaAOPTestCaseSettings if Byte Buddy didn't inject the class),
 			// and
 			// missing copies are silently skipped.
-			setSettingFieldOnLoader(adviceSetting, value, null);
-			setSettingFieldOnLoader(adviceSetting, value, Thread.currentThread().getContextClassLoader());
+			Object stored = pinnedIfAPathList(adviceSetting, value);
+			setSettingFieldOnLoader(adviceSetting, stored, null);
+			setSettingFieldOnLoader(adviceSetting, stored, Thread.currentThread().getContextClassLoader());
 			return;
 		} catch (LinkageError e) {
 			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
