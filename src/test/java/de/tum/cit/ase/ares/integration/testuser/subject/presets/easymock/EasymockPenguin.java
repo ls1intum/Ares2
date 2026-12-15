@@ -23,4 +23,15 @@ public final class EasymockPenguin {
 		EasyMock.verify(greeter);
 		return greeting;
 	}
+
+	/** A small service for the library to mock or inject. */
+	public interface Greeter {
+
+		/**
+		 * Returns a greeting.
+		 *
+		 * @return the greeting.
+		 */
+		String greet();
+	}
 }

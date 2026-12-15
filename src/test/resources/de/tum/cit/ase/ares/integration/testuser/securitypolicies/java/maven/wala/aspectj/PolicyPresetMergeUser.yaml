@@ -1,5 +1,5 @@
 thisPolicyFileCompliesToThePolicyVersion: 1
-basedOnTheFollowingPresets: [NO_EXTERNAL_ACCESS, SWING]
+basedOnTheFollowingPresets: [NO_EXTERNAL_ACCESS, SWING, THREAD_BASED_CONCURRENCY]
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_WALA_AND_ASPECTJ
   theSupervisedCodeUsesTheFollowingPackage: "de.tum.cit.ase.ares"
@@ -11,7 +11,9 @@ regardingTheSupervisedCode:
     regardingFileSystemInteractions: []
     regardingNetworkConnections: []
     regardingCommandExecutions: []
-    regardingThreadCreations: []
+    regardingThreadCreations:
+      - createTheFollowingNumberOfThreads: 6
+        ofThisClass: "Lambda-Expression"
     regardingPackageImports: []
     regardingTimeouts:
       - timeout: 3000

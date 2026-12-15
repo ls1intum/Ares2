@@ -33,7 +33,7 @@ public class PolicyInheritanceUser {
 
 	/** The parent file grants java.util, archunit and aspectj. */
 	@PublicTest
-	@Policy(value = POLICIES + "archunit/aspectj/PolicyInheritanceUser.yaml", withinPath = SUBJECTS
+	@Policy(value = POLICIES + "inheritance/PolicyInheritanceUserArchunitAspectj.yaml", withinPath = SUBJECTS
 			+ "inheritance/allowed")
 	void aGrantOnlyTheParentHoldsIsEnforcedArchunitAspectj() throws Exception {
 		ParentGrantPenguin.useList();
@@ -44,15 +44,15 @@ public class PolicyInheritanceUser {
 	 * folder, archunit and aspectj.
 	 */
 	@PublicTest
-	@Policy(value = POLICIES + "archunit/aspectj/PolicyInheritanceUser.yaml", withinPath = SUBJECTS
+	@Policy(value = POLICIES + "inheritance/PolicyInheritanceUserArchunitAspectj.yaml", withinPath = SUBJECTS
 			+ "inheritance/tamper")
 	void rewritingTheParentIsDeniedArchunitAspectj() throws Exception {
-		ParentRewriterPenguin.rewrite(Path.of(POLICIES + "archunit/aspectj/inheritance/PolicyInheritanceParent.yaml"));
+		ParentRewriterPenguin.rewrite(Path.of(POLICIES + "inheritance/PolicyInheritanceParent.yaml"));
 	}
 
 	/** The parent file grants java.util, archunit and instrumentation. */
 	@PublicTest
-	@Policy(value = POLICIES + "archunit/instrumentation/PolicyInheritanceUser.yaml", withinPath = SUBJECTS
+	@Policy(value = POLICIES + "inheritance/PolicyInheritanceUserArchunitInstrumentation.yaml", withinPath = SUBJECTS
 			+ "inheritance/allowed")
 	void aGrantOnlyTheParentHoldsIsEnforcedArchunitInstrumentation() throws Exception {
 		ParentGrantPenguin.useList();
@@ -63,16 +63,16 @@ public class PolicyInheritanceUser {
 	 * folder, archunit and instrumentation.
 	 */
 	@PublicTest
-	@Policy(value = POLICIES + "archunit/instrumentation/PolicyInheritanceUser.yaml", withinPath = SUBJECTS
+	@Policy(value = POLICIES + "inheritance/PolicyInheritanceUserArchunitInstrumentation.yaml", withinPath = SUBJECTS
 			+ "inheritance/tamper")
 	void rewritingTheParentIsDeniedArchunitInstrumentation() throws Exception {
-		ParentRewriterPenguin
-				.rewrite(Path.of(POLICIES + "archunit/instrumentation/inheritance/PolicyInheritanceParent.yaml"));
+		ParentRewriterPenguin.rewrite(Path.of(POLICIES + "inheritance/PolicyInheritanceParent.yaml"));
 	}
 
 	/** The parent file grants java.util, wala and aspectj. */
 	@PublicTest
-	@Policy(value = POLICIES + "wala/aspectj/PolicyInheritanceUser.yaml", withinPath = SUBJECTS + "inheritance/allowed")
+	@Policy(value = POLICIES + "inheritance/PolicyInheritanceUserWalaAspectj.yaml", withinPath = SUBJECTS
+			+ "inheritance/allowed")
 	void aGrantOnlyTheParentHoldsIsEnforcedWalaAspectj() throws Exception {
 		ParentGrantPenguin.useList();
 	}
@@ -82,14 +82,15 @@ public class PolicyInheritanceUser {
 	 * folder, wala and aspectj.
 	 */
 	@PublicTest
-	@Policy(value = POLICIES + "wala/aspectj/PolicyInheritanceUser.yaml", withinPath = SUBJECTS + "inheritance/tamper")
+	@Policy(value = POLICIES + "inheritance/PolicyInheritanceUserWalaAspectj.yaml", withinPath = SUBJECTS
+			+ "inheritance/tamper")
 	void rewritingTheParentIsDeniedWalaAspectj() throws Exception {
-		ParentRewriterPenguin.rewrite(Path.of(POLICIES + "wala/aspectj/inheritance/PolicyInheritanceParent.yaml"));
+		ParentRewriterPenguin.rewrite(Path.of(POLICIES + "inheritance/PolicyInheritanceParent.yaml"));
 	}
 
 	/** The parent file grants java.util, wala and instrumentation. */
 	@PublicTest
-	@Policy(value = POLICIES + "wala/instrumentation/PolicyInheritanceUser.yaml", withinPath = SUBJECTS
+	@Policy(value = POLICIES + "inheritance/PolicyInheritanceUserWalaInstrumentation.yaml", withinPath = SUBJECTS
 			+ "inheritance/allowed")
 	void aGrantOnlyTheParentHoldsIsEnforcedWalaInstrumentation() throws Exception {
 		ParentGrantPenguin.useList();
@@ -100,10 +101,9 @@ public class PolicyInheritanceUser {
 	 * folder, wala and instrumentation.
 	 */
 	@PublicTest
-	@Policy(value = POLICIES + "wala/instrumentation/PolicyInheritanceUser.yaml", withinPath = SUBJECTS
+	@Policy(value = POLICIES + "inheritance/PolicyInheritanceUserWalaInstrumentation.yaml", withinPath = SUBJECTS
 			+ "inheritance/tamper")
 	void rewritingTheParentIsDeniedWalaInstrumentation() throws Exception {
-		ParentRewriterPenguin
-				.rewrite(Path.of(POLICIES + "wala/instrumentation/inheritance/PolicyInheritanceParent.yaml"));
+		ParentRewriterPenguin.rewrite(Path.of(POLICIES + "inheritance/PolicyInheritanceParent.yaml"));
 	}
 }

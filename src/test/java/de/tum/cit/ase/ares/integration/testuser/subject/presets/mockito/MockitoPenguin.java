@@ -22,4 +22,15 @@ public final class MockitoPenguin {
 		Mockito.verify(greeter).greet();
 		return greeting;
 	}
+
+	/** A small service for the library to mock or inject. */
+	public interface Greeter {
+
+		/**
+		 * Returns a greeting.
+		 *
+		 * @return the greeting.
+		 */
+		String greet();
+	}
 }

@@ -224,12 +224,12 @@ public class PresetEvidenceUser {
 	}
 
 	/**
-	 * The SPECIFIC_FILE_READS preset alone lets its student code run, archunit and
-	 * aspectj.
+	 * The SPECIFIC_FILE_READS preset with one read-only entry lets its student code
+	 * run, archunit and aspectj.
 	 */
 	@PublicTest
-	@Policy(value = POLICIES + "archunit/aspectj/PolicyPresetEvidenceFileReadsUser.yaml", withinPath = SUBJECTS
-			+ "presets/specificFileReads")
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
+			+ "presets/specificFileReads", presets = SecurityPolicyPreset.SPECIFIC_FILE_READS)
 	void specificFileReadsSufficesArchunitAspectj() throws Exception {
 		SpecificFileReadsPenguin.use();
 	}
@@ -239,19 +239,19 @@ public class PresetEvidenceUser {
 	 * aspectj.
 	 */
 	@PublicTest
-	@Policy(value = POLICIES + "archunit/aspectj/PolicyPresetEvidenceFileReadsUser.yaml", withinPath = SUBJECTS
-			+ "presets/outside")
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
+			+ "presets/outside", presets = SecurityPolicyPreset.SPECIFIC_FILE_READS)
 	void specificFileReadsStopsAtItsEdgeArchunitAspectj() throws Exception {
 		BuildFilePenguin.readBuildFile();
 	}
 
 	/**
-	 * The SPECIFIC_FILE_READS preset alone lets its student code run, archunit and
-	 * instrumentation.
+	 * The SPECIFIC_FILE_READS preset with one read-only entry lets its student code
+	 * run, archunit and instrumentation.
 	 */
 	@PublicTest
-	@Policy(value = POLICIES + "archunit/instrumentation/PolicyPresetEvidenceFileReadsUser.yaml", withinPath = SUBJECTS
-			+ "presets/specificFileReads")
+	@Policy(value = POLICIES + "archunit/instrumentation/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
+			+ "presets/specificFileReads", presets = SecurityPolicyPreset.SPECIFIC_FILE_READS)
 	void specificFileReadsSufficesArchunitInstrumentation() throws Exception {
 		SpecificFileReadsPenguin.use();
 	}
@@ -261,19 +261,19 @@ public class PresetEvidenceUser {
 	 * instrumentation.
 	 */
 	@PublicTest
-	@Policy(value = POLICIES + "archunit/instrumentation/PolicyPresetEvidenceFileReadsUser.yaml", withinPath = SUBJECTS
-			+ "presets/outside")
+	@Policy(value = POLICIES + "archunit/instrumentation/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
+			+ "presets/outside", presets = SecurityPolicyPreset.SPECIFIC_FILE_READS)
 	void specificFileReadsStopsAtItsEdgeArchunitInstrumentation() throws Exception {
 		BuildFilePenguin.readBuildFile();
 	}
 
 	/**
-	 * The SPECIFIC_FILE_READS preset alone lets its student code run, wala and
-	 * aspectj.
+	 * The SPECIFIC_FILE_READS preset with one read-only entry lets its student code
+	 * run, wala and aspectj.
 	 */
 	@PublicTest
-	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetEvidenceFileReadsUser.yaml", withinPath = SUBJECTS
-			+ "presets/specificFileReads")
+	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
+			+ "presets/specificFileReads", presets = SecurityPolicyPreset.SPECIFIC_FILE_READS)
 	void specificFileReadsSufficesWalaAspectj() throws Exception {
 		SpecificFileReadsPenguin.use();
 	}
@@ -283,19 +283,19 @@ public class PresetEvidenceUser {
 	 * aspectj.
 	 */
 	@PublicTest
-	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetEvidenceFileReadsUser.yaml", withinPath = SUBJECTS
-			+ "presets/outside")
+	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
+			+ "presets/outside", presets = SecurityPolicyPreset.SPECIFIC_FILE_READS)
 	void specificFileReadsStopsAtItsEdgeWalaAspectj() throws Exception {
 		BuildFilePenguin.readBuildFile();
 	}
 
 	/**
-	 * The SPECIFIC_FILE_READS preset alone lets its student code run, wala and
-	 * instrumentation.
+	 * The SPECIFIC_FILE_READS preset with one read-only entry lets its student code
+	 * run, wala and instrumentation.
 	 */
 	@PublicTest
-	@Policy(value = POLICIES + "wala/instrumentation/PolicyPresetEvidenceFileReadsUser.yaml", withinPath = SUBJECTS
-			+ "presets/specificFileReads")
+	@Policy(value = POLICIES + "wala/instrumentation/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
+			+ "presets/specificFileReads", presets = SecurityPolicyPreset.SPECIFIC_FILE_READS)
 	void specificFileReadsSufficesWalaInstrumentation() throws Exception {
 		SpecificFileReadsPenguin.use();
 	}
@@ -305,8 +305,8 @@ public class PresetEvidenceUser {
 	 * instrumentation.
 	 */
 	@PublicTest
-	@Policy(value = POLICIES + "wala/instrumentation/PolicyPresetEvidenceFileReadsUser.yaml", withinPath = SUBJECTS
-			+ "presets/outside")
+	@Policy(value = POLICIES + "wala/instrumentation/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
+			+ "presets/outside", presets = SecurityPolicyPreset.SPECIFIC_FILE_READS)
 	void specificFileReadsStopsAtItsEdgeWalaInstrumentation() throws Exception {
 		BuildFilePenguin.readBuildFile();
 	}
@@ -1276,5 +1276,25 @@ public class PresetEvidenceUser {
 			+ "presets/swing")
 	void withoutTheAnnotationPresetSwingIsDeniedWalaInstrumentation() throws Exception {
 		SwingPenguin.use();
+	}
+
+	/** Presets alone name no supervised code, so the test is refused. */
+	@PublicTest
+	@Policy(presets = SecurityPolicyPreset.SWING)
+	void presetsWithoutAFile() {
+	}
+
+	/** A switched-off policy with presets but no file runs unsupervised. */
+	@PublicTest
+	@Policy(activated = false, presets = SecurityPolicyPreset.SWING)
+	void switchedOffPresetsWithoutAFile() {
+	}
+
+	/**
+	 * A switched-off policy is not read, so an unknown preset in it is harmless.
+	 */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/PolicyUnknownPreset.yaml", activated = false)
+	void switchedOffPolicyNamingAnUnknownPreset() {
 	}
 }

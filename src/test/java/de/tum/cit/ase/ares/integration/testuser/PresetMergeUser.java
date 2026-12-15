@@ -9,8 +9,8 @@ import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.StrictTimeout;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.api.localization.UseLocale;
+import de.tum.cit.ase.ares.integration.testuser.subject.presetMerge.both.FiveThreadsPenguin;
 import de.tum.cit.ase.ares.integration.testuser.subject.presetMerge.both.TwoPresetsPenguin;
-import de.tum.cit.ase.ares.integration.testuser.subject.presetMerge.threads.FiveThreadsPenguin;
 import de.tum.cit.ase.ares.integration.testuser.subject.presets.outside.BuildFilePenguin;
 
 /**
@@ -49,8 +49,8 @@ public class PresetMergeUser {
 	 * start, archunit and aspectj.
 	 */
 	@PublicTest
-	@Policy(value = POLICIES + "archunit/aspectj/PolicyPresetThreadMergeUser.yaml", withinPath = SUBJECTS
-			+ "presetMerge/threads")
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS
+			+ "presetMerge/both")
 	void theLargerThreadCountWinsArchunitAspectj() throws Exception {
 		FiveThreadsPenguin.startFive();
 	}
@@ -78,8 +78,8 @@ public class PresetMergeUser {
 	 * start, archunit and instrumentation.
 	 */
 	@PublicTest
-	@Policy(value = POLICIES + "archunit/instrumentation/PolicyPresetThreadMergeUser.yaml", withinPath = SUBJECTS
-			+ "presetMerge/threads")
+	@Policy(value = POLICIES + "archunit/instrumentation/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS
+			+ "presetMerge/both")
 	void theLargerThreadCountWinsArchunitInstrumentation() throws Exception {
 		FiveThreadsPenguin.startFive();
 	}
@@ -103,8 +103,7 @@ public class PresetMergeUser {
 	 * start, wala and aspectj.
 	 */
 	@PublicTest
-	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetThreadMergeUser.yaml", withinPath = SUBJECTS
-			+ "presetMerge/threads")
+	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS + "presetMerge/both")
 	void theLargerThreadCountWinsWalaAspectj() throws Exception {
 		FiveThreadsPenguin.startFive();
 	}
@@ -130,8 +129,8 @@ public class PresetMergeUser {
 	 * start, wala and instrumentation.
 	 */
 	@PublicTest
-	@Policy(value = POLICIES + "wala/instrumentation/PolicyPresetThreadMergeUser.yaml", withinPath = SUBJECTS
-			+ "presetMerge/threads")
+	@Policy(value = POLICIES + "wala/instrumentation/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS
+			+ "presetMerge/both")
 	void theLargerThreadCountWinsWalaInstrumentation() throws Exception {
 		FiveThreadsPenguin.startFive();
 	}

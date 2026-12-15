@@ -1,4 +1,4 @@
-package de.tum.cit.ase.ares.integration.testuser.subject.presetMerge.threads;
+package de.tum.cit.ase.ares.integration.testuser.subject.presetMerge.both;
 
 /**
  * Starts more lambda threads than the concurrency preset allows, fewer than the

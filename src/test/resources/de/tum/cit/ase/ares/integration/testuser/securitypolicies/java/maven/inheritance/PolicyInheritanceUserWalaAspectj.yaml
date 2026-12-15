@@ -1,7 +1,7 @@
 thisPolicyFileCompliesToThePolicyVersion: 1
-extendsThePolicyFile: "inheritance/PolicyInheritanceParent.yaml"
+extendsThePolicyFile: "PolicyInheritanceParent.yaml"
 regardingTheSupervisedCode:
-  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
+  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_WALA_AND_ASPECTJ
   theSupervisedCodeUsesTheFollowingPackage: "de.tum.cit.ase.ares"
   theMainClassInsideThisPackageIs: "Main"
   theFollowingClassesAreTestClasses:
@@ -9,7 +9,7 @@ regardingTheSupervisedCode:
     - "de.tum.cit.ase.ares.integration.PolicyInheritanceTest"
   theFollowingResourceAccessesArePermitted:
     regardingFileSystemInteractions:
-      - onThisPathAndAllPathsBelow: "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/inheritance"
+      - onThisPathAndAllPathsBelow: "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/inheritance"
         readAllFiles: true
         overwriteAllFiles: true
         createAllFiles: false
