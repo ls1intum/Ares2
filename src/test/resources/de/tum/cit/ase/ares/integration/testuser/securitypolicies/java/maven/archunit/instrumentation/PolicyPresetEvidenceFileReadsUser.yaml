@@ -1,0 +1,23 @@
+thisPolicyFileCompliesToThePolicyVersion: 1
+basedOnTheFollowingPresets: [SPECIFIC_FILE_READS]
+regardingTheSupervisedCode:
+  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_INSTRUMENTATION
+  theSupervisedCodeUsesTheFollowingPackage: "de.tum.cit.ase.ares"
+  theMainClassInsideThisPackageIs: "Main"
+  theFollowingClassesAreTestClasses:
+    - "de.tum.cit.ase.ares.integration.testuser.PresetEvidenceUser"
+    - "de.tum.cit.ase.ares.integration.PresetEvidenceTest"
+  theFollowingResourceAccessesArePermitted:
+    regardingFileSystemInteractions:
+      - onThisPathAndAllPathsBelow: "src/test/java/de/tum/cit/ase/ares/integration/testuser/subject/presets/specificFileReads/data.txt"
+        readAllFiles: true
+        overwriteAllFiles: false
+        createAllFiles: false
+        executeAllFiles: false
+        deleteAllFiles: false
+    regardingNetworkConnections: []
+    regardingCommandExecutions: []
+    regardingThreadCreations: []
+    regardingPackageImports: []
+    regardingTimeouts:
+      - timeout: 3000

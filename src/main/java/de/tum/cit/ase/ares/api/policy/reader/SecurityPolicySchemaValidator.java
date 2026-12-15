@@ -49,9 +49,16 @@ public final class SecurityPolicySchemaValidator {
 	/** The fields every policy must state at the top level. */
 	private static final Set<String> ROOT_FIELDS = Set.of("thisPolicyFileCompliesToThePolicyVersion",
 			"regardingTheSupervisedCode");
-	/** The top-level fields of an instructor policy, which may name a preset. */
+	/** The field listing the presets a policy builds on. */
+	public static final String PRESETS_FIELD = "basedOnTheFollowingPresets";
+	/** The field naming the parent policy file a policy builds on. */
+	public static final String PARENT_FIELD = "extendsThePolicyFile";
+	/**
+	 * The top-level fields of an instructor policy, which may name presets and a
+	 * parent file.
+	 */
 	private static final Set<String> ROOT_FIELDS_WITH_PRESET = Set.of("thisPolicyFileCompliesToThePolicyVersion",
-			"regardingTheSupervisedCode", "basedOnTheFollowingPreset");
+			"regardingTheSupervisedCode", PRESETS_FIELD, PARENT_FIELD);
 	/** The fields allowed under regardingTheSupervisedCode. */
 	private static final Set<String> SUPERVISED_CODE_FIELDS = Set.of(
 			"theFollowingProgrammingLanguageConfigurationIsUsed", "theSupervisedCodeUsesTheFollowingPackage",
@@ -125,10 +132,10 @@ public final class SecurityPolicySchemaValidator {
 	 * Validates a parsed policy tree, with or without a preset reference.
 	 * <p>
 	 * A preset's own file is validated with {@code presetFieldAllowed} false, so a
-	 * preset naming another preset is refused as an unknown field.
+	 * preset naming presets or a parent file is refused for an unknown field.
 	 *
 	 * @param root               the root of the parsed policy tree.
-	 * @param presetFieldAllowed whether {@code basedOnTheFollowingPreset} may
+	 * @param presetFieldAllowed whether the preset list and the parent file may
 	 *                           appear.
 	 * @throws MismatchedInputException if the tree breaks the schema; it is a
 	 *                                  {@link PolicySchemaViolation}.
@@ -137,8 +144,9 @@ public final class SecurityPolicySchemaValidator {
 		requireObject(root, Messages.localized("policy.schema.root"), TOP,
 				presetFieldAllowed ? ROOT_FIELDS_WITH_PRESET : ROOT_FIELDS, ROOT_FIELDS);
 		validateVersion(root.get("thisPolicyFileCompliesToThePolicyVersion"));
-		if (presetFieldAllowed && !root.path("basedOnTheFollowingPreset").isNull()) {
-			requireOptionalChoice(root, "basedOnTheFollowingPreset", TOP, SecurityPolicyPreset.values());
+		if (presetFieldAllowed) {
+			validatePresetList(root);
+			validateParentFile(root);
 		}
 		JsonNode supervisedCode = root.get("regardingTheSupervisedCode");
 		requireObject(supervisedCode, "regardingTheSupervisedCode", TOP, SUPERVISED_CODE_FIELDS,
@@ -297,6 +305,54 @@ public final class SecurityPolicySchemaValidator {
 		requireText(parent, field, path);
 		if (PolicyDuration.tryParse(parent.get(field).textValue()).isEmpty()) {
 			fail("policy.schema.duration", child(path, field), quote(parent.get(field)));
+		}
+	}
+
+	/**
+	 * Accepts an absent preset list, or a list whose every entry names a preset. An
+	 * explicit null is refused, as for every other list.
+	 *
+	 * @param root the root of the policy tree.
+	 * @throws MismatchedInputException if the list or an entry is invalid.
+	 */
+	private static void validatePresetList(JsonNode root) throws MismatchedInputException {
+		JsonNode presets = root.get(PRESETS_FIELD);
+		if (presets == null) {
+			return;
+		}
+		if (presets.isNull()) {
+			fail("policy.schema.null.list", PRESETS_FIELD);
+		}
+		Set<String> names = new TreeSet<>(Arrays.stream(SecurityPolicyPreset.values()).map(Enum::name).toList());
+		if (!presets.isArray()) {
+			fail("policy.schema.choice.list", PRESETS_FIELD, quote(presets), String.join(", ", names));
+		}
+		int index = 0;
+		for (JsonNode preset : presets) {
+			if (!preset.isTextual() || !names.contains(preset.textValue())) {
+				fail("policy.schema.choice.entry", entry(PRESETS_FIELD, index), quote(preset),
+						String.join(", ", names));
+			}
+			index++;
+		}
+	}
+
+	/**
+	 * Accepts an absent parent file, or a non-blank relative path. Where the path
+	 * leads is checked when the parent is read.
+	 *
+	 * @param root the root of the policy tree.
+	 * @throws MismatchedInputException if the path is null, blank or absolute.
+	 */
+	private static void validateParentFile(JsonNode root) throws MismatchedInputException {
+		JsonNode parent = root.get(PARENT_FIELD);
+		if (parent == null) {
+			return;
+		}
+		requireText(root, PARENT_FIELD, TOP);
+		String text = parent.textValue();
+		if (text.startsWith("/") || text.startsWith("\\") || text.matches("^[A-Za-z]:.*")) {
+			fail("policy.schema.parent.absolute", PARENT_FIELD, quote(parent));
 		}
 	}
 

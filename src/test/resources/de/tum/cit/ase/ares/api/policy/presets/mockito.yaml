@@ -1,4 +1,4 @@
-# Shadows the bundled smoke-test preset at the same classpath path, the way a
+# Shadows the bundled MOCKITO preset at the same classpath path, the way a
 # student resource could. The test classpath lists this directory before the
 # Ares classes, so the resolver must ignore this copy and use its own.
 thisPolicyFileCompliesToThePolicyVersion: 1

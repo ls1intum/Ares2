@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.api.policy.reader.yaml;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -56,8 +57,10 @@ import de.tum.cit.ase.ares.api.localization.AdviceActionWording;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.InputOutputManagerKind;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.PackagePermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ProgrammingLanguageConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ResourceAccesses;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ThreadPermission;
@@ -1465,90 +1468,120 @@ public class SecurityPolicyYAMLReaderTest {
 	}
 
 	@Nested
-	@DisplayName("Preset Tests")
+	@DisplayName("Preset and parent file keys")
 	class PresetTests {
 
-		@Test
-		@DisplayName("Should reject an unrecognised preset literal")
-		void shouldRejectAnUnrecognisedPresetLiteral(@TempDir Path tempDir) throws IOException {
-			Path policyFile = tempDir.resolve("unknown-preset.yaml");
-			String yamlContent = """
-					thisPolicyFileCompliesToThePolicyVersion: 1
-					basedOnTheFollowingPreset: DOES_NOT_EXIST
-					regardingTheSupervisedCode:
-					  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
-					  theFollowingClassesAreTestClasses: []
-					  theFollowingResourceAccessesArePermitted:
-					    regardingFileSystemInteractions: []
-					    regardingNetworkConnections: []
-					    regardingCommandExecutions: []
-					    regardingThreadCreations: []
-					    regardingPackageImports: []
-					    regardingTimeouts: []
-					""";
-			Files.writeString(policyFile, yamlContent);
+		private static final String BODY = """
+				regardingTheSupervisedCode:
+				  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
+				  theFollowingClassesAreTestClasses: []
+				  theFollowingResourceAccessesArePermitted:
+				    regardingFileSystemInteractions: []
+				    regardingNetworkConnections: []
+				    regardingCommandExecutions: []
+				    regardingThreadCreations: []
+				    regardingPackageImports: []
+				    regardingTimeouts: []
+				""";
 
-			assertThrows(SecurityException.class, () -> reader.readSecurityPolicyFrom(policyFile));
+		private SecurityPolicy read(Path tempDir, String topLevel) throws IOException {
+			Path policyFile = tempDir.resolve("policy.yaml");
+			Files.writeString(policyFile, "thisPolicyFileCompliesToThePolicyVersion: 1\n" + topLevel + BODY);
+			return reader.readSecurityPolicyFrom(policyFile);
+		}
+
+		private String rejection(Path tempDir, String topLevel) {
+			return assertThrows(SecurityException.class, () -> read(tempDir, topLevel)).getMessage();
 		}
 
 		@Test
-		@DisplayName("Should reject a preset resource that itself references another preset")
-		void shouldRejectAPresetResourceReferencingAnotherPreset() throws IOException {
-			JsonNode presetRoot = yamlMapper.readTree("""
-					thisPolicyFileCompliesToThePolicyVersion: 1
-					basedOnTheFollowingPreset: SMOKE_TEST
-					regardingTheSupervisedCode:
-					  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
-					  theFollowingClassesAreTestClasses: []
-					  theFollowingResourceAccessesArePermitted:
-					    regardingFileSystemInteractions: []
-					    regardingNetworkConnections: []
-					    regardingCommandExecutions: []
-					    regardingThreadCreations: []
-					    regardingPackageImports: []
-					    regardingTimeouts: []
-					""");
+		@DisplayName("Should accept an empty preset list and leave the policy unchanged")
+		void shouldAcceptAnEmptyPresetList(@TempDir Path tempDir) throws IOException {
+			SecurityPolicy policy = read(tempDir, "basedOnTheFollowingPresets: []\n");
 
-			assertThrows(MismatchedInputException.class,
-					() -> SecurityPolicySchemaValidator.validate(presetRoot, false));
+			assertTrue(policy.basedOnTheFollowingPresets().isEmpty());
+			assertTrue(policy.regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
+					.regardingPackageImports().isEmpty());
 		}
 
 		@Test
-		@DisplayName("Should merge a referenced preset into the read policy")
-		void shouldMergeAReferencedPresetIntoTheReadPolicy(@TempDir Path tempDir) throws IOException {
-			Path policyFile = tempDir.resolve("preset-policy.yaml");
-			String yamlContent = """
-					thisPolicyFileCompliesToThePolicyVersion: 1
-					basedOnTheFollowingPreset: SMOKE_TEST
-					regardingTheSupervisedCode:
-					  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
-					  theFollowingClassesAreTestClasses: []
-					  theFollowingResourceAccessesArePermitted:
-					    regardingFileSystemInteractions: []
-					    regardingNetworkConnections: []
-					    regardingCommandExecutions: []
-					    regardingThreadCreations: []
-					    regardingPackageImports: []
-					    regardingTimeouts: []
-					""";
-			Files.writeString(policyFile, yamlContent);
+		@DisplayName("Should merge every listed preset into the read policy")
+		void shouldMergeEveryListedPreset(@TempDir Path tempDir) throws IOException {
+			SecurityPolicy policy = read(tempDir, "basedOnTheFollowingPresets: [MOCKITO, JUNIT]\n");
 
-			SecurityPolicy policy = reader.readSecurityPolicyFrom(policyFile);
-
-			assertNull(policy.regardingTheSupervisedCode().theSupervisedCodeUsesTheFollowingPackage());
-			assertEquals(1, policy.regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
-					.regardingFileSystemInteractions().size());
+			assertEquals(List.of(SecurityPolicyPreset.MOCKITO, SecurityPolicyPreset.JUNIT),
+					policy.basedOnTheFollowingPresets());
+			assertEquals(List.of(new PackagePermission("org.mockito"), new PackagePermission("org.junit.jupiter.api")),
+					policy.regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
+							.regardingPackageImports());
 		}
 
 		@Test
-		@DisplayName("Should not require a preset field at all")
-		void shouldNotRequireAPresetField(@TempDir Path tempDir) throws IOException {
+		@DisplayName("Should default to no preset and no parent when the keys are absent")
+		void shouldNotRequireEitherKey(@TempDir Path tempDir) throws IOException {
 			Path policyFile = tempDir.resolve("no-preset.yaml");
 			Files.writeString(policyFile, minimalPolicy());
 
 			SecurityPolicy policy = reader.readSecurityPolicyFrom(policyFile);
 
-			assertNull(policy.basedOnTheFollowingPreset());
+			assertTrue(policy.basedOnTheFollowingPresets().isEmpty());
+			assertNull(policy.extendsThePolicyFile());
+		}
+
+		@Test
+		@DisplayName("Should reject an unknown preset name, naming the entry")
+		void shouldRejectAnUnknownPresetName(@TempDir Path tempDir) {
+			assertThat(rejection(tempDir, "basedOnTheFollowingPresets: [MOCKITO, DOES_NOT_EXIST]\n"))
+					.contains("basedOnTheFollowingPresets[1]").contains("DOES_NOT_EXIST");
+		}
+
+		@Test
+		@DisplayName("Should reject an explicit null preset list")
+		void shouldRejectANullPresetList(@TempDir Path tempDir) {
+			assertThat(rejection(tempDir, "basedOnTheFollowingPresets: null\n"))
+					.contains(Messages.localized("policy.schema.null.list", "basedOnTheFollowingPresets"));
+		}
+
+		@Test
+		@DisplayName("Should reject a single preset name written without a list")
+		void shouldRejectAPresetNameThatIsNoList(@TempDir Path tempDir) {
+			assertThat(rejection(tempDir, "basedOnTheFollowingPresets: MOCKITO\n"))
+					.contains("basedOnTheFollowingPresets").contains("MOCKITO");
+		}
+
+		@Test
+		@DisplayName("Should reject the unreleased singular key as unknown")
+		void shouldRejectTheSingularKey(@TempDir Path tempDir) {
+			assertThat(rejection(tempDir, "basedOnTheFollowingPreset: MOCKITO\n"))
+					.contains(Messages.localized("policy.schema.unknown.field",
+							Messages.localized("policy.schema.root"), "basedOnTheFollowingPreset",
+							"basedOnTheFollowingPresets, extendsThePolicyFile, regardingTheSupervisedCode, "
+									+ "thisPolicyFileCompliesToThePolicyVersion"));
+		}
+
+		@Test
+		@DisplayName("Should reject a blank parent file")
+		void shouldRejectABlankParentFile(@TempDir Path tempDir) {
+			assertThat(rejection(tempDir, "extendsThePolicyFile: \"  \"\n")).contains("extendsThePolicyFile");
+		}
+
+		@Test
+		@DisplayName("Should reject an absolute parent file")
+		void shouldRejectAnAbsoluteParentFile(@TempDir Path tempDir) {
+			assertThat(rejection(tempDir, "extendsThePolicyFile: \"/etc/policy.yaml\"\n")).contains(Messages
+					.localized("policy.schema.parent.absolute", "extendsThePolicyFile", "\"/etc/policy.yaml\""));
+		}
+
+		@Test
+		@DisplayName("Should reject both keys inside a preset file")
+		void shouldRejectBothKeysInsideAPreset() throws IOException {
+			for (String key : List.of("basedOnTheFollowingPresets: [JUNIT]", "extendsThePolicyFile: \"base.yaml\"")) {
+				JsonNode presetRoot = yamlMapper
+						.readTree("thisPolicyFileCompliesToThePolicyVersion: 1\n" + key + "\n" + BODY);
+
+				assertThrows(MismatchedInputException.class,
+						() -> SecurityPolicySchemaValidator.validate(presetRoot, false), key);
+			}
 		}
 	}
 

@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.api.policy;
 
+import java.util.List;
 import java.util.Objects;
 
 import javax.annotation.Nonnull;
@@ -28,13 +29,17 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfigurat
  *                                                 {@link AresConstants}.
  * @param regardingTheSupervisedCode               the supervised code; must not
  *                                                 be null.
- * @param basedOnTheFollowingPreset                the named preset this policy
- *                                                 is merged on top of; null
- *                                                 when no preset is used.
+ * @param basedOnTheFollowingPresets               the presets this policy is
+ *                                                 built on; null becomes the
+ *                                                 empty list.
+ * @param extendsThePolicyFile                     the parent policy file,
+ *                                                 relative to this file's
+ *                                                 folder; null for none.
  */
 @SuppressWarnings("unused")
 public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
-		@Nonnull SupervisedCode regardingTheSupervisedCode, @Nullable SecurityPolicyPreset basedOnTheFollowingPreset) {
+		@Nonnull SupervisedCode regardingTheSupervisedCode,
+		@Nonnull List<SecurityPolicyPreset> basedOnTheFollowingPresets, @Nullable String extendsThePolicyFile) {
 
 	/**
 	 * The policy-format version supported by this Ares release.
@@ -64,11 +69,14 @@ public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
 	 * @throws IllegalArgumentException if the declared policy-format version lies
 	 *                                  outside the supported range, or is too old
 	 *                                  for the test behaviour it configures.
-	 * @throws NullPointerException     if the supervised code is null.
+	 * @throws NullPointerException     if the supervised code or a listed preset is
+	 *                                  null.
 	 */
 	public SecurityPolicy {
 		requireSupportedPolicyVersion(thisPolicyFileCompliesToThePolicyVersion);
 		Objects.requireNonNull(regardingTheSupervisedCode, "regardingTheSupervisedCode must not be null");
+		basedOnTheFollowingPresets = basedOnTheFollowingPresets == null ? List.of()
+				: List.copyOf(basedOnTheFollowingPresets);
 		requireVersionForTestBehavior(thisPolicyFileCompliesToThePolicyVersion,
 				regardingTheSupervisedCode.theFollowingTestBehaviorIsConfiguredOrEmpty());
 	}
@@ -118,9 +126,9 @@ public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
 	}
 
 	/**
-	 * Constructs a SecurityPolicy instance with no preset, for source and binary
-	 * compatibility with code built against the two-argument constructor released
-	 * before {@link #basedOnTheFollowingPreset} existed.
+	 * Constructs a SecurityPolicy instance with no preset and no parent file, for
+	 * source and binary compatibility with code built against the two-argument
+	 * constructor released before either existed.
 	 *
 	 * @since 2.1.5
 	 * @author Luka Petrovic
@@ -133,7 +141,7 @@ public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
 	 */
 	public SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
 			@Nonnull SupervisedCode regardingTheSupervisedCode) {
-		this(thisPolicyFileCompliesToThePolicyVersion, regardingTheSupervisedCode, null);
+		this(thisPolicyFileCompliesToThePolicyVersion, regardingTheSupervisedCode, List.of(), null);
 	}
 
 	/**
@@ -202,11 +210,13 @@ public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
 		@Nullable
 		private SupervisedCode regardingTheSupervisedCode;
 
-		/**
-		 * The named preset this policy is merged on top of, or null when none is used.
-		 */
+		/** The presets this policy is built on; empty when none is used. */
+		@Nonnull
+		private List<SecurityPolicyPreset> basedOnTheFollowingPresets = List.of();
+
+		/** The parent policy file, relative to this file's folder; null for none. */
 		@Nullable
-		private SecurityPolicyPreset basedOnTheFollowingPreset;
+		private String extendsThePolicyFile;
 
 		/**
 		 * Sets the policy-format version declared by the policy file.
@@ -248,16 +258,33 @@ public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
 		}
 
 		/**
-		 * Sets the named preset this policy is merged on top of.
+		 * Sets the presets this policy is built on.
 		 *
-		 * @since 2.1.5
+		 * @since 2.3.0
 		 * @author Luka Petrovic
-		 * @param basedOnTheFollowingPreset the preset to use; null for none.
+		 * @param basedOnTheFollowingPresets the presets; must not be null or hold null.
+		 * @return the updated Builder.
+		 * @throws NullPointerException if the list or one of its entries is null.
+		 */
+		@Nonnull
+		public Builder basedOnTheFollowingPresets(@Nonnull List<SecurityPolicyPreset> basedOnTheFollowingPresets) {
+			this.basedOnTheFollowingPresets = List.copyOf(
+					Objects.requireNonNull(basedOnTheFollowingPresets, "basedOnTheFollowingPresets must not be null"));
+			return this;
+		}
+
+		/**
+		 * Sets the parent policy file this policy builds on.
+		 *
+		 * @since 2.3.0
+		 * @author Luka Petrovic
+		 * @param extendsThePolicyFile the path relative to this file's folder; null for
+		 *                             none.
 		 * @return the updated Builder.
 		 */
 		@Nonnull
-		public Builder basedOnTheFollowingPreset(@Nullable SecurityPolicyPreset basedOnTheFollowingPreset) {
-			this.basedOnTheFollowingPreset = basedOnTheFollowingPreset;
+		public Builder extendsThePolicyFile(@Nullable String extendsThePolicyFile) {
+			this.extendsThePolicyFile = extendsThePolicyFile;
 			return this;
 		}
 
@@ -273,7 +300,7 @@ public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
 		public SecurityPolicy build() {
 			return new SecurityPolicy(thisPolicyFileCompliesToThePolicyVersion,
 					Objects.requireNonNull(regardingTheSupervisedCode, "regardingTheSupervisedCode must not be null"),
-					basedOnTheFollowingPreset);
+					basedOnTheFollowingPresets, extendsThePolicyFile);
 		}
 	}
 }

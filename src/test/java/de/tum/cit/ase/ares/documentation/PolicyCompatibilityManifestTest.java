@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
@@ -19,7 +20,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import de.tum.cit.ase.ares.api.AresConstants;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorFieldNames;
+import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicySchemaValidator;
 
 /**
  * Keeps the published compatibility table honest: its newest release accepts
@@ -57,6 +60,22 @@ class PolicyCompatibilityManifestTest {
 		assertEquals(new TreeSet<>(validatorKeys()), new TreeSet<>(listed));
 		assertEquals(AresConstants.MAXIMUM_POLICY_VERSION, newest.get("maximumPolicyFormat").intValue());
 		assertEquals(AresConstants.MINIMUM_POLICY_VERSION, newest.get("minimumPolicyFormat").intValue());
+	}
+
+	/**
+	 * The newest release lists exactly the bundled presets and the two keys a
+	 * policy builds on them with.
+	 */
+	@Test
+	void theNewestReleaseListsExactlyThePresetsAndCompositionKeys() throws IOException {
+		JsonNode newest = newestRelease();
+		List<String> presets = new ArrayList<>();
+		newest.get("presets").forEach(preset -> presets.add(preset.textValue()));
+		List<String> keys = new ArrayList<>();
+		newest.get("compositionKeys").forEach(key -> keys.add(key.textValue()));
+		assertEquals(Arrays.stream(SecurityPolicyPreset.values()).map(Enum::name).toList(), presets);
+		assertEquals(List.of(SecurityPolicySchemaValidator.PRESETS_FIELD, SecurityPolicySchemaValidator.PARENT_FIELD),
+				keys);
 	}
 
 	/**

@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.policy.reader;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Objects;
 
 import javax.annotation.Nonnull;
@@ -8,7 +9,9 @@ import javax.annotation.Nonnull;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
 import de.tum.cit.ase.ares.api.policy.reader.yaml.SecurityPolicyYAMLReader;
 
 /**
@@ -63,6 +66,29 @@ public abstract class SecurityPolicyReader {
 	 */
 	@Nonnull
 	public abstract SecurityPolicy readSecurityPolicyFrom(@Nonnull Path securityPolicyPath);
+
+	/**
+	 * Reads a policy file and composes it with its parent files and presets, the
+	 * annotation's presets added. A format without composition refuses any
+	 * annotation preset rather than ignoring it.
+	 *
+	 * @since 2.3.0
+	 * @author Luka Petrovic
+	 * @param securityPolicyPath the non-null path to the policy file.
+	 * @param annotationPresets  the presets the test's annotation adds; must not be
+	 *                           null.
+	 * @return the composed policy with every policy file it was read from.
+	 * @throws SecurityException if reading fails or presets cannot be applied.
+	 */
+	@Nonnull
+	public ComposedSecurityPolicy readComposedSecurityPolicyFrom(@Nonnull Path securityPolicyPath,
+			@Nonnull List<SecurityPolicyPreset> annotationPresets) {
+		if (!annotationPresets.isEmpty()) {
+			throw new SecurityException(
+					Messages.localized("security.policy.annotation.presets.unsupported", securityPolicyPath));
+		}
+		return new ComposedSecurityPolicy(readSecurityPolicyFrom(securityPolicyPath), List.of(securityPolicyPath));
+	}
 	// </editor-fold>
 
 	// <editor-fold desc="Static methods">

@@ -551,9 +551,15 @@ A precompile exercise has no Ares dependency at run time. For every category the
 
 ---
 
-### 7.8 Presets and Test Behaviour
+### 7.8 Presets and Parent Policy Files
 
-The optional top-level `basedOnTheFollowingPreset` field names a preset bundled with Ares, such as `SMOKE_TEST`. Ares merges resource permissions from the preset and the exercise policy. Test behaviour stays local to the exercise policy: Ares rejects a bundled preset containing `theFollowingTestBehaviorIsConfigured` by name when it loads, even if that object is empty. Instructors set any test behaviour directly in their exercise's `SecurityPolicy.yaml`.
+A policy file can build on two kinds of layer. `basedOnTheFollowingPresets` lists presets bundled with Ares, each a constant of `SecurityPolicyPreset` with a YAML file under `policy/presets/`. `extendsThePolicyFile` names one parent policy file, relative to the folder of the file naming it. `@Policy(presets = ...)` adds presets in postcompile. Precompile and plugin runs without `@Policy` use only what the file names.
+
+`SecurityPolicyYAMLReader` reads the file, and `SecurityPolicyComposer` follows the parent chain. A parent must resolve, links followed, to a regular file in the naming file's folder or below. It must not be a hard link, and a file reached twice is a cycle. Every failure stops the run. The composer then reads each preset through `SecurityPolicyPresetResolver`, which opens only the copy inside the Ares artefact. It rejects a preset that names the supervised code, test classes, presets or a parent, or that sets test behaviour other than the strict timeout, its grace period or the output character limit. The policy file must declare at least the highest version of any layer.
+
+`SecurityPolicyMerger` merges the layers bottom to top: presets, parents (farthest first), the file. Lists combine without repeats. Thread entries for the same class from different layers become one entry with the largest count, since Ares uses only the first matching entry. Each layer's timeouts reduce to their smallest, then the largest layer value wins, and so do the strict timeout, grace period and output limit. Confidentiality takes the most protective value. Other single values come from the nearest layer, and the two I/O-manager fields always come from one layer together. The composer returns a file with no preset and no parent unchanged.
+
+The director protects every file of the chain from change, as it protects the policy file. `ConfigurationUtils` caches test behaviour per policy file and annotation presets, so two test classes sharing a file but naming different presets each get their own merged policy. The instructor page is [Building on presets and a parent policy](/instructor/policy-cookbook/building-on-presets).
 
 ---
 

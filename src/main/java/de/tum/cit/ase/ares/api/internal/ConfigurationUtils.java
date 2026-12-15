@@ -21,6 +21,7 @@ import java.util.Set;
 import java.util.Spliterator;
 import java.util.Spliterators;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
@@ -46,6 +47,7 @@ import de.tum.cit.ase.ares.api.jupiter.JupiterSecurityExtension;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FailureFeedbackConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.OutputConfiguration;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.StrictTimeoutConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SupervisedCode;
@@ -89,8 +91,8 @@ public final class ConfigurationUtils {
 				.flatMap(type -> ReflectionSupport.findMethods(type, method -> true, HierarchyTraversalMode.TOP_DOWN)
 						.stream())
 				.flatMap(method -> AnnotationSupport.findAnnotation(method, Policy.class).stream()))
-				.map(ConfigurationUtils::activePolicyPathOrNone).flatMap(Optional::stream)
-				.forEach(path -> reading(classContext, path));
+				.forEach(policy -> activePolicyPathOrNone(policy)
+						.ifPresent(path -> reading(classContext, path, annotationPresetsOf(policy))));
 	}
 
 	/**
@@ -145,10 +147,12 @@ public final class ConfigurationUtils {
 			if (earlier.isPresent()) {
 				return behaviorOf(earlier.get(), loader);
 			}
-			return policy.flatMap(ConfigurationUtils::activePolicyPath).map(path -> cached(classContext, path, loader))
-					.orElse(PolicyBehavior.NONE);
+			List<SecurityPolicyPreset> presets = annotationPresetsOf(policy.get());
+			return policy.flatMap(ConfigurationUtils::activePolicyPath)
+					.map(path -> cached(classContext, path, presets, loader)).orElse(PolicyBehavior.NONE);
 		}
-		return policy.flatMap(ConfigurationUtils::activePolicyPath).map(path -> behaviorOf(readingOf(path), loader))
+		return policy.flatMap(ConfigurationUtils::activePolicyPath)
+				.map(path -> behaviorOf(readingOf(path, annotationPresetsOf(policy.get())), loader))
 				.orElse(PolicyBehavior.NONE);
 	}
 
@@ -166,7 +170,8 @@ public final class ConfigurationUtils {
 			return Optional.empty();
 		}
 		try {
-			return Optional.ofNullable(runStore(classContext).get(key(Path.of(policy.value())), Reading.class));
+			return Optional.ofNullable(runStore(classContext)
+					.get(key(Path.of(policy.value()), annotationPresetsOf(policy)), Reading.class));
 		} catch (InvalidPathException invalid) {
 			return Optional.empty();
 		}
@@ -419,15 +424,18 @@ public final class ConfigurationUtils {
 	}
 
 	/**
-	 * Returns the cached configuration of a policy file, reading it on first use.
+	 * Returns the cached configuration of a policy file with the annotation's
+	 * presets, reading it on first use.
 	 *
 	 * @param classContext the class context, whose run's store holds the cache.
 	 * @param policyPath   the policy file.
+	 * @param presets      the presets the annotation adds.
 	 * @param loader       the loader of the test classes.
 	 * @return the configuration.
 	 */
-	private static PolicyBehavior cached(ExtensionContext classContext, Path policyPath, ClassLoader loader) {
-		return behaviorOf(reading(classContext, policyPath), loader);
+	private static PolicyBehavior cached(ExtensionContext classContext, Path policyPath,
+			List<SecurityPolicyPreset> presets, ClassLoader loader) {
+		return behaviorOf(reading(classContext, policyPath, presets), loader);
 	}
 
 	/**
@@ -469,28 +477,31 @@ public final class ConfigurationUtils {
 	}
 
 	/**
-	 * Returns the cached reading of a policy file, reading it on first use. A
-	 * failure is kept, so each test using that file fails with the same error.
+	 * Returns the cached reading of a policy file with the annotation's presets,
+	 * reading it on first use. A failure is kept, so each test using them fails
+	 * with the same error.
 	 *
 	 * @param classContext the class context, whose run's store holds the cache.
 	 * @param policyPath   the policy file.
+	 * @param presets      the presets the annotation adds.
 	 * @return the reading.
 	 */
-	private static Reading reading(ExtensionContext classContext, Path policyPath) {
-		return runStore(classContext).getOrComputeIfAbsent(key(policyPath), ignored -> readingOf(policyPath),
-				Reading.class);
+	private static Reading reading(ExtensionContext classContext, Path policyPath, List<SecurityPolicyPreset> presets) {
+		return runStore(classContext).getOrComputeIfAbsent(key(policyPath, presets),
+				ignored -> readingOf(policyPath, presets), Reading.class);
 	}
 
 	/**
-	 * Reads a policy file's test behaviour through the reader, never the director,
-	 * keeping a failure as the result.
+	 * Reads a policy file's test behaviour, with the annotation's presets, through
+	 * the reader, never the director, keeping a failure as the result.
 	 *
 	 * @param policyPath the policy file.
+	 * @param presets    the presets the annotation adds.
 	 * @return the reading.
 	 */
-	private static Reading readingOf(Path policyPath) {
+	private static Reading readingOf(Path policyPath, List<SecurityPolicyPreset> presets) {
 		try {
-			SupervisedCode supervisedCode = supervisedCodeOf(policyPath);
+			SupervisedCode supervisedCode = supervisedCodeOf(policyPath, presets);
 			return new Reading(supervisedCode, supervisedCode.theFollowingTestBehaviorIsConfiguredOrEmpty(), null,
 					Collections.synchronizedMap(new HashMap<>()));
 		} catch (RuntimeException unreadable) {
@@ -499,14 +510,18 @@ public final class ConfigurationUtils {
 	}
 
 	/**
-	 * The cache key of a policy file, its absolute name with {@code .} and
-	 * {@code ..} removed, as the policy reader opens it.
+	 * The cache key of a policy file with the annotation's presets: its absolute
+	 * name with {@code .} and {@code ..} removed, as the policy reader opens it,
+	 * and the presets sorted, so two test classes sharing a file but naming
+	 * different presets each get their own reading.
 	 *
 	 * @param policyPath the policy file.
+	 * @param presets    the presets the annotation adds.
 	 * @return the key.
 	 */
-	private static String key(Path policyPath) {
-		return policyPath.toAbsolutePath().normalize().toString();
+	private static String key(Path policyPath, List<SecurityPolicyPreset> presets) {
+		return policyPath.toAbsolutePath().normalize() + "|"
+				+ presets.stream().map(Enum::name).distinct().sorted().collect(Collectors.joining(","));
 	}
 
 	/**
@@ -546,15 +561,16 @@ public final class ConfigurationUtils {
 	}
 
 	/**
-	 * Reads a policy file's supervised-code part through the reader, never the
-	 * director.
+	 * Reads a policy file's supervised-code part, composed with its parents and
+	 * presets, through the reader, never the director.
 	 *
 	 * @param policyPath the policy file.
+	 * @param presets    the presets the annotation adds.
 	 * @return the supervised-code part.
 	 */
-	private static SupervisedCode supervisedCodeOf(Path policyPath) {
+	private static SupervisedCode supervisedCodeOf(Path policyPath, List<SecurityPolicyPreset> presets) {
 		SecurityPolicy securityPolicy = SecurityPolicyReader.selectSecurityPolicyReader(policyPath)
-				.readSecurityPolicyFrom(policyPath);
+				.readComposedSecurityPolicyFrom(policyPath, presets).securityPolicy();
 		return securityPolicy.regardingTheSupervisedCode();
 	}
 
@@ -645,9 +661,34 @@ public final class ConfigurationUtils {
 	public static Optional<Policy> findPolicy(TestContext context) {
 		Optional<Policy> nearest = TestContextUtils.findAnnotationIn(context, Policy.class);
 		if (nearest.filter(ConfigurationUtils::isActiveAndBlank).isPresent()) {
+			refusePresetsWithoutFile(nearest.get());
 			refuseIfHidingAPolicyFile(context);
 		}
 		return nearest;
+	}
+
+	/**
+	 * Returns the presets a {@code @Policy} adds to its policy file.
+	 *
+	 * @param policy the annotation.
+	 * @return the presets, in the order written; empty when it names none.
+	 */
+	public static List<SecurityPolicyPreset> annotationPresetsOf(Policy policy) {
+		return List.of(policy.presets());
+	}
+
+	/**
+	 * Refuses an active {@code @Policy} that names presets but no policy file: a
+	 * preset cannot say which code is supervised, so it never stands alone.
+	 *
+	 * @param policy the active, blank annotation.
+	 * @throws SecurityException if it names presets.
+	 */
+	private static void refusePresetsWithoutFile(Policy policy) {
+		if (policy.presets().length > 0) {
+			throw new SecurityException(
+					localized("security.policy.annotation.presets.without.file", annotationPresetsOf(policy))); //$NON-NLS-1$
+		}
 	}
 
 	/**

@@ -1,5 +1,8 @@
+# Ares preset: The Mockito package.
+# Measured, not guessed: see the evidence pair for this preset in the
+# integration suite. The language below is required by the schema and is
+# ignored: the policy file that selects the preset decides it.
 thisPolicyFileCompliesToThePolicyVersion: 1
-basedOnTheFollowingPreset: SMOKE_TEST
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
   theFollowingClassesAreTestClasses: []
@@ -8,5 +11,6 @@ regardingTheSupervisedCode:
     regardingNetworkConnections: []
     regardingCommandExecutions: []
     regardingThreadCreations: []
-    regardingPackageImports: []
+    regardingPackageImports:
+      - importTheFollowingPackage: "org.mockito"
     regardingTimeouts: []
