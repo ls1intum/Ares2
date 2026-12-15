@@ -276,7 +276,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	/**
 	 * Tells whether a path lies outside every allowed path, pinned already. No list
 	 * or an empty one allows nothing, {@code *} everything. Links are followed
-	 * first; a path whose real place cannot be found is forbidden.
+	 * first; a path whose real place cannot be found is forbidden. A path of a type
+	 * outside the JDK is refused before it is touched.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
@@ -290,6 +291,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			return false;
 		}
 		Path actualPath = target.path();
+		requireTrustedRuntimeType(actualPath);
 		if (allowedPathsAsStrings == null || allowedPathsAsStrings.length == 0) {
 			return true;
 		}
@@ -432,16 +434,26 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * The values a check of an action reads: a delete removes the entry, a link
-	 * included, so its values are entries; other actions follow every link.
+	 * Checks the values an action reads. A delete removes the entry, a link
+	 * included, so its values become entries, but only after the ignored values are
+	 * dropped, since an ignored value such as written text names no file. Other
+	 * actions follow every link.
 	 *
-	 * @param action the action
-	 * @param values the values, or {@code null}
-	 * @return the values to check
+	 * @param action                the action
+	 * @param values                the values
+	 * @param allowedPaths          the allowed paths; null or empty allows nothing
+	 * @param ignore                the values to skip
+	 * @param allowNonExistingPaths whether missing paths are checked too
+	 * @return the first path that is not allowed, or null if none is
 	 */
 	@Nullable
-	private static Object[] valuesFor(@Nonnull String action, @Nullable Object[] values) {
-		return "delete".equals(action) ? asEntries(values) : values;
+	private static String checkValuesOfAction(@Nonnull String action, @Nonnull Object[] values,
+			@Nullable String[] allowedPaths, @Nonnull IgnoreValues ignore, boolean allowNonExistingPaths) {
+		if ("delete".equals(action)) {
+			return checkIfVariableCriteriaIsViolated(asEntries(filterVariables(values, ignore)), allowedPaths,
+					IgnoreValues.NONE, allowNonExistingPaths);
+		}
+		return checkIfVariableCriteriaIsViolated(values, allowedPaths, ignore, allowNonExistingPaths);
 	}
 
 	/**
@@ -1521,7 +1533,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	/**
 	 * Refuses moving a folder onto a place where a permission names something
 	 * inside it, unless the file that lands there may already be read or run at its
-	 * old place. Only that file can tell whether the move adds access.
+	 * old place. Only that file can tell whether the move adds access, so a file
+	 * the folder does not hold adds none and is not checked.
 	 *
 	 * @param newName             the new name
 	 * @param original            the folder
@@ -1544,9 +1557,11 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		for (String[] access : new String[][] { { "read", "pathsAllowedToBeRead" },
 				{ "execute", "pathsAllowedToBeExecuted" } }) {
 			for (Path inside : grantsInside(place, getValueFromSettings(access[1]))) {
-				checkSinglePathRole(access[0], access[1],
-						new Object[] { folder.resolve(place.relativize(inside).toString()) }, false, methodToCheck,
-						studentCalledMethod, fullMethodSignature);
+				Path source = folder.resolve(place.relativize(inside).toString());
+				if (Files.exists(source, LinkOption.NOFOLLOW_LINKS)) {
+					checkSinglePathRole(access[0], access[1], new Object[] { source }, false, methodToCheck,
+							studentCalledMethod, fullMethodSignature);
+				}
 			}
 		}
 	}
@@ -2161,7 +2176,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		@Nullable
 		String pathIllegallyInteractedThroughParameter = (parameters == null || parameters.length == 0) ? null
-				: checkIfVariableCriteriaIsViolated(valuesFor(action, parameters), allowedPaths,
+				: checkValuesOfAction(action, parameters, allowedPaths,
 						parameterIgnoreValues(declaringTypeName + "." + methodName, methodName, instance),
 						allowNonExistingPathsToBeConsidered);
 		boolean isWriteAliasedAsCreate = "create".equals(action)
@@ -2197,8 +2212,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		@Nullable
 		String pathIllegallyInteractedThroughReceiver = instance == null ? null
-				: checkIfVariableCriteriaIsViolated(valuesFor(action, new Object[] { instance }), allowedPaths,
-						IgnoreValues.NONE, allowNonExistingPathsToBeConsidered);
+				: checkValuesOfAction(action, new Object[] { instance }, allowedPaths, IgnoreValues.NONE,
+						allowNonExistingPathsToBeConsidered);
 		if (pathIllegallyInteractedThroughReceiver != null) {
 			boolean isInternalAllowed = pathIllegallyInteractedThroughReceiver.endsWith(".class")
 					&& isClassLoadingInProgress();
@@ -2228,8 +2243,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		@Nullable
 		String pathIllegallyInteractedThroughAttribute = (attributes == null || attributes.length == 0) ? null
-				: checkIfVariableCriteriaIsViolated(
-						valuesFor(action, attributes), allowedPaths, FILE_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT
+				: checkValuesOfAction(
+						action, attributes, allowedPaths, FILE_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT
 								.getOrDefault(declaringTypeName + "." + methodName, IgnoreValues.NONE),
 						allowNonExistingPathsToBeConsidered);
 		if (pathIllegallyInteractedThroughAttribute != null) {

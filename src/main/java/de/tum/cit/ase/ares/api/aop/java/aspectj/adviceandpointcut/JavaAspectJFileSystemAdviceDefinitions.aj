@@ -276,6 +276,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * Tells whether a path lies outside every allowed path, pinned already. No list
 	 * or an empty one allows nothing, {@code *} everything. Links are followed
 	 * first; a path whose real place cannot be found is forbidden.
+	 * A path of a type outside the JDK is refused before it is touched.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
@@ -289,6 +290,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return false;
 		}
 		Path actualPath = target.path();
+		requireTrustedRuntimeType(actualPath);
 		if (allowedPathsAsStrings == null || allowedPathsAsStrings.length == 0) {
 			return true;
 		}
@@ -431,16 +433,27 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * The values a check of an action reads: a delete removes the entry, a link
-	 * included, so its values are entries; other actions follow every link.
+	 * Checks the values an action reads. A delete removes the entry, a link
+	 * included, so its values become entries, but only after the ignored values
+	 * are dropped, since an ignored value such as written text names no file.
+	 * Other actions follow every link.
 	 *
-	 * @param action the action
-	 * @param values the values, or {@code null}
-	 * @return the values to check
+	 * @param action                    the action
+	 * @param values                    the values
+	 * @param allowedPaths              the allowed paths; null or empty allows
+	 *                                  nothing
+	 * @param ignore                    the values to skip
+	 * @param allowNonExistingPaths     whether missing paths are checked too
+	 * @return the first path that is not allowed, or null if none is
 	 */
 	@Nullable
-	private static Object[] valuesFor(@Nonnull String action, @Nullable Object[] values) {
-		return "delete".equals(action) ? asEntries(values) : values;
+	private static String checkValuesOfAction(@Nonnull String action, @Nonnull Object[] values,
+			@Nullable String[] allowedPaths, @Nonnull IgnoreValues ignore, boolean allowNonExistingPaths) {
+		if ("delete".equals(action)) {
+			return checkIfVariableCriteriaIsViolated(asEntries(filterVariables(values, ignore)), allowedPaths,
+					IgnoreValues.NONE, allowNonExistingPaths);
+		}
+		return checkIfVariableCriteriaIsViolated(values, allowedPaths, ignore, allowNonExistingPaths);
 	}
 
 	/**
@@ -1344,7 +1357,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	/**
 	 * Refuses moving a folder onto a place where a permission names something
 	 * inside it, unless the file that lands there may already be read or run at
-	 * its old place. Only that file can tell whether the move adds access.
+	 * its old place. Only that file can tell whether the move adds access, so a file the
+	 * folder does not hold adds none and is not checked.
 	 *
 	 * @param newName             the new name
 	 * @param original            the folder
@@ -1369,9 +1383,11 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		for (String[] access : new String[][] { { "read", "pathsAllowedToBeRead" },
 				{ "execute", "pathsAllowedToBeExecuted" } }) {
 			for (Path inside : grantsInside(place, getValueFromSettings(access[1]))) {
-				checkSinglePathRole(access[0], access[1],
-						new Object[] { folder.resolve(place.relativize(inside).toString()) }, false, methodToCheck,
-						studentCalledMethod, fullMethodSignature, thisJoinPoint);
+				Path source = folder.resolve(place.relativize(inside).toString());
+				if (Files.exists(source, LinkOption.NOFOLLOW_LINKS)) {
+					checkSinglePathRole(access[0], access[1], new Object[] { source }, false, methodToCheck,
+							studentCalledMethod, fullMethodSignature, thisJoinPoint);
+				}
 			}
 		}
 	}
@@ -2293,7 +2309,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			boolean noAllowRuleConfigured = allowedPaths == null || allowedPaths.length == 0;
 			@Nullable
 			String illegallyInteractedThroughParameter = (parameters == null || parameters.length == 0) ? null
-					: checkIfVariableCriteriaIsViolated(valuesFor(actionToCheck, parameters), allowedPaths,
+					: checkValuesOfAction(actionToCheck, parameters, allowedPaths,
 							parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature), methodName,
 									instance),
 							allowNonExistingPaths);
@@ -2319,7 +2335,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			}
 			@Nullable
 			String illegallyInteractedThroughReceiver = instance == null ? null
-					: checkIfVariableCriteriaIsViolated(valuesFor(actionToCheck, new Object[] { instance }), allowedPaths,
+					: checkValuesOfAction(actionToCheck, new Object[] { instance }, allowedPaths,
 							IgnoreValues.NONE, allowNonExistingPaths);
 			if (illegallyInteractedThroughReceiver != null) {
 				boolean isInternalAllowed = illegallyInteractedThroughReceiver.endsWith(".class")
@@ -2344,7 +2360,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			}
 			@Nullable
 			String illegallyInteractedThroughAttribute = (attributes == null || attributes.length == 0) ? null
-					: checkIfVariableCriteriaIsViolated(valuesFor(actionToCheck, attributes), allowedPaths,
+					: checkValuesOfAction(actionToCheck, attributes, allowedPaths,
 							FILE_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT.getOrDefault(
 									extractMethodNameWithoutModifiers(fullMethodSignature), IgnoreValues.NONE),
 							allowNonExistingPaths);

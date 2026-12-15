@@ -1,15 +1,21 @@
 package de.tum.cit.ase.ares.testutilities;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.Proxy;
 import java.nio.file.CopyOption;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.OpenOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
@@ -41,6 +47,15 @@ public abstract class LinkCreationContract {
 	 * @return the backend
 	 */
 	protected abstract AOPMode mode();
+
+	/**
+	 * Wraps a path in the backend's own file target, the form a value takes once
+	 * Ares has read it.
+	 *
+	 * @param path the path
+	 * @return the file target
+	 */
+	protected abstract Object fileTarget(Path path);
 
 	/** Starts every test without a policy. */
 	@BeforeEach
@@ -394,6 +409,64 @@ public abstract class LinkCreationContract {
 	}
 
 	/**
+	 * Moving a folder onto a place a read permission names something inside of is
+	 * allowed when the folder does not hold that file, since nothing lands there
+	 * and the move adds no access.
+	 *
+	 * @throws IOException if a folder cannot be made
+	 */
+	@Test
+	void aFolderMoveIgnoresAGrantForAFileTheFolderDoesNotHold() throws IOException {
+		Path folder = Files.createDirectories(root.resolve("hidden/folder"));
+		Path scratch = Files.createDirectories(root.resolve("scratch"));
+		Path moved = scratch.resolve("moved");
+		String[] both = new String[] { scratch.toString(), root.resolve("hidden").toString() };
+		install(new String[] { moved.resolve("report.txt").toString() }, both, both);
+
+		assertThatCode(() -> check("overwrite", move(folder, moved))).doesNotThrowAnyException();
+	}
+
+	/**
+	 * A write that deletes its file on close checks the file for deleting, and not
+	 * the written text, so an allowed file passes and a file without a delete
+	 * permission is still refused.
+	 *
+	 * @throws IOException if the file cannot be written
+	 */
+	@Test
+	void aDeleteOnCloseWriteChecksOnlyItsFile() throws IOException {
+		Path file = Files.writeString(Files.createDirectories(root.resolve("out")).resolve("file.txt"), "text");
+		String[] out = new String[] { root.resolve("out").toString() };
+		install(out, out);
+		AdviceSettings.set(mode(), "pathsAllowedToBeDeleted", JavaAOPTestCaseSettings.pinnedPaths(out));
+
+		assertThatCode(() -> check("overwrite", deleteOnCloseWrite(file))).doesNotThrowAnyException();
+		AdviceSettings.set(mode(), "pathsAllowedToBeDeleted", new String[0]);
+		assertThatThrownBy(() -> check("overwrite", deleteOnCloseWrite(file))).isInstanceOf(SecurityException.class)
+				.hasMessageContaining("file.txt");
+	}
+
+	/**
+	 * A file target handed in as a value, holding a path type of its own, is
+	 * refused before Ares touches that path, so none of its code runs, even where
+	 * every place may be written.
+	 */
+	@Test
+	void aFileTargetValueWithAForeignPathIsRefusedUntouched() {
+		AtomicBoolean touched = new AtomicBoolean();
+		Path foreign = (Path) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] { Path.class },
+				(proxy, method, arguments) -> {
+					touched.set(true);
+					throw new IllegalStateException("touched");
+				});
+		install(new String[] { "*" }, new String[] { "*" }, new String[] { "*" });
+
+		assertThatThrownBy(() -> check("overwrite", setAttribute(root.resolve("file"), fileTarget(foreign))))
+				.isInstanceOf(SecurityException.class).hasMessageContaining("not a JDK type");
+		assertThat(touched).isFalse();
+	}
+
+	/**
 	 * A target that cannot be told is refused: a loop of links, and a {@code ..}
 	 * after a name that does not exist yet, which a link made there later could
 	 * redirect.
@@ -513,6 +586,33 @@ public abstract class LinkCreationContract {
 		return new Call(Files.class, "write", "(Ljava/nio/file/Path;[B)",
 				new Class<?>[] { Path.class, byte[].class, java.nio.file.OpenOption[].class },
 				new Object[] { file, new byte[0], new java.nio.file.OpenOption[0] }, null);
+	}
+
+	/**
+	 * A {@code Files.writeString} call that deletes the file on close.
+	 *
+	 * @param file the file
+	 * @return the call
+	 */
+	private static Call deleteOnCloseWrite(Path file) {
+		return new Call(Files.class, "writeString",
+				"(Ljava/nio/file/Path;Ljava/lang/CharSequence;[Ljava/nio/file/OpenOption;)",
+				new Class<?>[] { Path.class, CharSequence.class, OpenOption[].class },
+				new Object[] { file, "", new OpenOption[] { StandardOpenOption.DELETE_ON_CLOSE } }, null);
+	}
+
+	/**
+	 * A {@code Files.setAttribute} call.
+	 *
+	 * @param file  the file
+	 * @param value the attribute value
+	 * @return the call
+	 */
+	private static Call setAttribute(Path file, Object value) {
+		return new Call(Files.class, "setAttribute",
+				"(Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/Object;[Ljava/nio/file/LinkOption;)",
+				new Class<?>[] { Path.class, String.class, Object.class, LinkOption[].class },
+				new Object[] { file, "basic:lastModifiedTime", value, new LinkOption[0] }, null);
 	}
 
 	/**
