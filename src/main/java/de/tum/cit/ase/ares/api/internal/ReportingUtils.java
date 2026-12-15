@@ -498,10 +498,11 @@ public final class ReportingUtils {
 
 	/**
 	 * Stops a worker that did not finish in time, ending the test run when it
-	 * ignores the interruption, as {@link TimeoutUtils} does for a strict timeout.
+	 * ignores the interruption. Unlike a strict timeout in {@link TimeoutUtils}, it
+	 * is never stopped with {@code Thread.stop} first.
 	 */
 	private static void stop(Future<?> running, ExecutorService worker) {
-		TimeoutUtils.terminateTimedOutExecution(running, worker,
+		TimeoutUtils.terminateTimedOutExecution(running, worker, null,
 				TimeoutUtils.DEFAULT_TERMINATION_GRACE_PERIOD.toNanos(), TimeoutUtils::terminateTheFork);
 	}
 
