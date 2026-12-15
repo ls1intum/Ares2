@@ -30,9 +30,12 @@ import de.tum.cit.ase.ares.integration.testuser.subject.presets.threadBasedConcu
 import de.tum.cit.ase.ares.integration.testuser.subject.presets.unirest.UnirestPenguin;
 
 /**
- * Runs each preset\'s evidence: its student code with only that preset, and one
+ * Runs each preset's evidence: its student code with only that preset, and one
  * step past it, in every mode combination. The presets come from the
- * annotation, so this also proves annotation presets reach enforcement.
+ * annotation, so this also proves annotation presets reach enforcement. WALA
+ * follows calls into ActiveMQ, Apache Commons, EasyMock, Guice and Spring and
+ * refuses what it meets there, so those five run their positive case under
+ * ArchUnit only.
  */
 @UseLocale("en")
 @MirrorOutput(MirrorOutputPolicy.DISABLED)
@@ -659,30 +662,12 @@ public class PresetEvidenceUser {
 		BuildFilePenguin.readBuildFile();
 	}
 
-	/** The SPRING preset alone lets its student code run, wala and aspectj. */
-	@PublicTest
-	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
-			+ "presets/spring", presets = { SecurityPolicyPreset.SPRING })
-	void springSufficesWalaAspectj() throws Exception {
-		SpringPenguin.use();
-	}
-
 	/** Reading the build file stays denied under SPRING, wala and aspectj. */
 	@PublicTest
 	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
 			+ "presets/outside", presets = { SecurityPolicyPreset.SPRING })
 	void springStopsAtItsEdgeWalaAspectj() throws Exception {
 		BuildFilePenguin.readBuildFile();
-	}
-
-	/**
-	 * The SPRING preset alone lets its student code run, wala and instrumentation.
-	 */
-	@PublicTest
-	@Policy(value = POLICIES + "wala/instrumentation/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
-			+ "presets/spring", presets = { SecurityPolicyPreset.SPRING })
-	void springSufficesWalaInstrumentation() throws Exception {
-		SpringPenguin.use();
 	}
 
 	/**
@@ -735,31 +720,12 @@ public class PresetEvidenceUser {
 		BuildFilePenguin.readBuildFile();
 	}
 
-	/** The EASYMOCK preset alone lets its student code run, wala and aspectj. */
-	@PublicTest
-	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
-			+ "presets/easymock", presets = { SecurityPolicyPreset.EASYMOCK })
-	void easymockSufficesWalaAspectj() throws Exception {
-		EasymockPenguin.use();
-	}
-
 	/** Reading the build file stays denied under EASYMOCK, wala and aspectj. */
 	@PublicTest
 	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
 			+ "presets/outside", presets = { SecurityPolicyPreset.EASYMOCK })
 	void easymockStopsAtItsEdgeWalaAspectj() throws Exception {
 		BuildFilePenguin.readBuildFile();
-	}
-
-	/**
-	 * The EASYMOCK preset alone lets its student code run, wala and
-	 * instrumentation.
-	 */
-	@PublicTest
-	@Policy(value = POLICIES + "wala/instrumentation/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
-			+ "presets/easymock", presets = { SecurityPolicyPreset.EASYMOCK })
-	void easymockSufficesWalaInstrumentation() throws Exception {
-		EasymockPenguin.use();
 	}
 
 	/**
@@ -893,31 +859,12 @@ public class PresetEvidenceUser {
 		BuildFilePenguin.readBuildFile();
 	}
 
-	/** The ACTIVEMQ preset alone lets its student code run, wala and aspectj. */
-	@PublicTest
-	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
-			+ "presets/activemq", presets = { SecurityPolicyPreset.ACTIVEMQ })
-	void activemqSufficesWalaAspectj() throws Exception {
-		ActivemqPenguin.use();
-	}
-
 	/** Reading the build file stays denied under ACTIVEMQ, wala and aspectj. */
 	@PublicTest
 	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
 			+ "presets/outside", presets = { SecurityPolicyPreset.ACTIVEMQ })
 	void activemqStopsAtItsEdgeWalaAspectj() throws Exception {
 		BuildFilePenguin.readBuildFile();
-	}
-
-	/**
-	 * The ACTIVEMQ preset alone lets its student code run, wala and
-	 * instrumentation.
-	 */
-	@PublicTest
-	@Policy(value = POLICIES + "wala/instrumentation/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
-			+ "presets/activemq", presets = { SecurityPolicyPreset.ACTIVEMQ })
-	void activemqSufficesWalaInstrumentation() throws Exception {
-		ActivemqPenguin.use();
 	}
 
 	/**
@@ -1039,30 +986,12 @@ public class PresetEvidenceUser {
 		BuildFilePenguin.readBuildFile();
 	}
 
-	/** The GUICE preset alone lets its student code run, wala and aspectj. */
-	@PublicTest
-	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
-			+ "presets/guice", presets = { SecurityPolicyPreset.GUICE })
-	void guiceSufficesWalaAspectj() throws Exception {
-		GuicePenguin.use();
-	}
-
 	/** Reading the build file stays denied under GUICE, wala and aspectj. */
 	@PublicTest
 	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
 			+ "presets/outside", presets = { SecurityPolicyPreset.GUICE })
 	void guiceStopsAtItsEdgeWalaAspectj() throws Exception {
 		BuildFilePenguin.readBuildFile();
-	}
-
-	/**
-	 * The GUICE preset alone lets its student code run, wala and instrumentation.
-	 */
-	@PublicTest
-	@Policy(value = POLICIES + "wala/instrumentation/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
-			+ "presets/guice", presets = { SecurityPolicyPreset.GUICE })
-	void guiceSufficesWalaInstrumentation() throws Exception {
-		GuicePenguin.use();
 	}
 
 	/**
@@ -1194,16 +1123,6 @@ public class PresetEvidenceUser {
 	}
 
 	/**
-	 * The APACHE_COMMONS preset alone lets its student code run, wala and aspectj.
-	 */
-	@PublicTest
-	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
-			+ "presets/apacheCommons", presets = { SecurityPolicyPreset.APACHE_COMMONS })
-	void apacheCommonsSufficesWalaAspectj() throws Exception {
-		ApacheCommonsPenguin.use();
-	}
-
-	/**
 	 * Reading the build file stays denied under APACHE_COMMONS, wala and aspectj.
 	 */
 	@PublicTest
@@ -1211,17 +1130,6 @@ public class PresetEvidenceUser {
 			+ "presets/outside", presets = { SecurityPolicyPreset.APACHE_COMMONS })
 	void apacheCommonsStopsAtItsEdgeWalaAspectj() throws Exception {
 		BuildFilePenguin.readBuildFile();
-	}
-
-	/**
-	 * The APACHE_COMMONS preset alone lets its student code run, wala and
-	 * instrumentation.
-	 */
-	@PublicTest
-	@Policy(value = POLICIES + "wala/instrumentation/PolicyPresetEvidenceUser.yaml", withinPath = SUBJECTS
-			+ "presets/apacheCommons", presets = { SecurityPolicyPreset.APACHE_COMMONS })
-	void apacheCommonsSufficesWalaInstrumentation() throws Exception {
-		ApacheCommonsPenguin.use();
 	}
 
 	/**

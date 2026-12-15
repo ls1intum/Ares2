@@ -1,6 +1,6 @@
 ---
 title: "Building on presets and a parent policy"
-sidebar_position: 7
+sidebar_position: 8
 description: "Start a policy from ready-made presets or from a shared parent policy file, and what each layer can and cannot change."
 ---
 
@@ -120,3 +120,6 @@ the entries you need.
   runs where a build plugin supplies the policy file without `@Policy`, use only the presets and
   the parent written in the file.
 - A file without presets or a parent behaves exactly as before.
+- With the T. J. Watson Libraries for Analysis (WALA), `ACTIVEMQ`, `APACHE_COMMONS`, `EASYMOCK`, `GUICE` and `SPRING` are not enough yet. WALA
+  follows calls into those libraries and refuses what it finds there, such as reflection or a
+  `ThreadLocal`. With ArchUnit they work as described.

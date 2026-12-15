@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,6 +25,8 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
 
 /**
  * Checks that the English and German message catalogues agree with each other
@@ -127,7 +130,7 @@ class MessagesCatalogueTest {
 			"text.optional", "text.any", "text.list", "list", "integer", "boolean", "version.single", "version.range",
 			"configuration", "package", "main.class", "test.class", "file.path", "host", "command", "command.argument",
 			"thread.class", "package.import", "port", "thread.count", "timeout", "null.list", "duration", "choice",
-			"boolean.optional", "long", "text.message");
+			"boolean.optional", "long", "text.message", "choice.list", "choice.entry", "parent.absolute");
 
 	/**
 	 * Ares 1 texts that no source references any more; kept until a later pull
@@ -240,7 +243,8 @@ class MessagesCatalogueTest {
 	}
 
 	/**
-	 * Lists every key exempt from the required prefix, by name.
+	 * Lists every key exempt from the required prefix, by name. A preset's
+	 * description describes the preset and is no failure, so it is exempt too.
 	 *
 	 * @return the exempt keys
 	 */
@@ -255,6 +259,7 @@ class MessagesCatalogueTest {
 		exempt.addAll(denialReasonKeys());
 		SCHEMA_KEYS.forEach(key -> exempt.add("policy.schema." + key));
 		exempt.addAll(UNUSED_ARES_1_KEYS);
+		Arrays.stream(SecurityPolicyPreset.values()).map(SecurityPolicyPreset::descriptionKey).forEach(exempt::add);
 		return exempt;
 	}
 

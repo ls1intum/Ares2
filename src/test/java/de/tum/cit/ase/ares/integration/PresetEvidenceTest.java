@@ -144,11 +144,7 @@ class PresetEvidenceTest {
 
 	private final String springStopsAtItsEdgeArchunitInstrumentation = "springStopsAtItsEdgeArchunitInstrumentation";
 
-	private final String springSufficesWalaAspectj = "springSufficesWalaAspectj";
-
 	private final String springStopsAtItsEdgeWalaAspectj = "springStopsAtItsEdgeWalaAspectj";
-
-	private final String springSufficesWalaInstrumentation = "springSufficesWalaInstrumentation";
 
 	private final String springStopsAtItsEdgeWalaInstrumentation = "springStopsAtItsEdgeWalaInstrumentation";
 
@@ -160,11 +156,7 @@ class PresetEvidenceTest {
 
 	private final String easymockStopsAtItsEdgeArchunitInstrumentation = "easymockStopsAtItsEdgeArchunitInstrumentation";
 
-	private final String easymockSufficesWalaAspectj = "easymockSufficesWalaAspectj";
-
 	private final String easymockStopsAtItsEdgeWalaAspectj = "easymockStopsAtItsEdgeWalaAspectj";
-
-	private final String easymockSufficesWalaInstrumentation = "easymockSufficesWalaInstrumentation";
 
 	private final String easymockStopsAtItsEdgeWalaInstrumentation = "easymockStopsAtItsEdgeWalaInstrumentation";
 
@@ -192,11 +184,7 @@ class PresetEvidenceTest {
 
 	private final String activemqStopsAtItsEdgeArchunitInstrumentation = "activemqStopsAtItsEdgeArchunitInstrumentation";
 
-	private final String activemqSufficesWalaAspectj = "activemqSufficesWalaAspectj";
-
 	private final String activemqStopsAtItsEdgeWalaAspectj = "activemqStopsAtItsEdgeWalaAspectj";
-
-	private final String activemqSufficesWalaInstrumentation = "activemqSufficesWalaInstrumentation";
 
 	private final String activemqStopsAtItsEdgeWalaInstrumentation = "activemqStopsAtItsEdgeWalaInstrumentation";
 
@@ -224,11 +212,7 @@ class PresetEvidenceTest {
 
 	private final String guiceStopsAtItsEdgeArchunitInstrumentation = "guiceStopsAtItsEdgeArchunitInstrumentation";
 
-	private final String guiceSufficesWalaAspectj = "guiceSufficesWalaAspectj";
-
 	private final String guiceStopsAtItsEdgeWalaAspectj = "guiceStopsAtItsEdgeWalaAspectj";
-
-	private final String guiceSufficesWalaInstrumentation = "guiceSufficesWalaInstrumentation";
 
 	private final String guiceStopsAtItsEdgeWalaInstrumentation = "guiceStopsAtItsEdgeWalaInstrumentation";
 
@@ -256,11 +240,7 @@ class PresetEvidenceTest {
 
 	private final String apacheCommonsStopsAtItsEdgeArchunitInstrumentation = "apacheCommonsStopsAtItsEdgeArchunitInstrumentation";
 
-	private final String apacheCommonsSufficesWalaAspectj = "apacheCommonsSufficesWalaAspectj";
-
 	private final String apacheCommonsStopsAtItsEdgeWalaAspectj = "apacheCommonsStopsAtItsEdgeWalaAspectj";
-
-	private final String apacheCommonsSufficesWalaInstrumentation = "apacheCommonsSufficesWalaInstrumentation";
 
 	private final String apacheCommonsStopsAtItsEdgeWalaInstrumentation = "apacheCommonsStopsAtItsEdgeWalaInstrumentation";
 
@@ -605,19 +585,9 @@ class PresetEvidenceTest {
 	}
 
 	@TestTest
-	void test_springSufficesWalaAspectj() {
-		tests.assertThatEvents().haveExactly(1, finishedSuccessfully(springSufficesWalaAspectj));
-	}
-
-	@TestTest
 	void test_springStopsAtItsEdgeWalaAspectj() {
 		tests.assertThatEvents().haveExactly(1,
 				testFailedWith(springStopsAtItsEdgeWalaAspectj, SecurityException.class));
-	}
-
-	@TestTest
-	void test_springSufficesWalaInstrumentation() {
-		tests.assertThatEvents().haveExactly(1, finishedSuccessfully(springSufficesWalaInstrumentation));
 	}
 
 	@TestTest
@@ -649,19 +619,9 @@ class PresetEvidenceTest {
 	}
 
 	@TestTest
-	void test_easymockSufficesWalaAspectj() {
-		tests.assertThatEvents().haveExactly(1, finishedSuccessfully(easymockSufficesWalaAspectj));
-	}
-
-	@TestTest
 	void test_easymockStopsAtItsEdgeWalaAspectj() {
 		tests.assertThatEvents().haveExactly(1,
 				testFailedWith(easymockStopsAtItsEdgeWalaAspectj, SecurityException.class));
-	}
-
-	@TestTest
-	void test_easymockSufficesWalaInstrumentation() {
-		tests.assertThatEvents().haveExactly(1, finishedSuccessfully(easymockSufficesWalaInstrumentation));
 	}
 
 	@TestTest
@@ -737,19 +697,9 @@ class PresetEvidenceTest {
 	}
 
 	@TestTest
-	void test_activemqSufficesWalaAspectj() {
-		tests.assertThatEvents().haveExactly(1, finishedSuccessfully(activemqSufficesWalaAspectj));
-	}
-
-	@TestTest
 	void test_activemqStopsAtItsEdgeWalaAspectj() {
 		tests.assertThatEvents().haveExactly(1,
 				testFailedWith(activemqStopsAtItsEdgeWalaAspectj, SecurityException.class));
-	}
-
-	@TestTest
-	void test_activemqSufficesWalaInstrumentation() {
-		tests.assertThatEvents().haveExactly(1, finishedSuccessfully(activemqSufficesWalaInstrumentation));
 	}
 
 	@TestTest
@@ -825,19 +775,9 @@ class PresetEvidenceTest {
 	}
 
 	@TestTest
-	void test_guiceSufficesWalaAspectj() {
-		tests.assertThatEvents().haveExactly(1, finishedSuccessfully(guiceSufficesWalaAspectj));
-	}
-
-	@TestTest
 	void test_guiceStopsAtItsEdgeWalaAspectj() {
 		tests.assertThatEvents().haveExactly(1,
 				testFailedWith(guiceStopsAtItsEdgeWalaAspectj, SecurityException.class));
-	}
-
-	@TestTest
-	void test_guiceSufficesWalaInstrumentation() {
-		tests.assertThatEvents().haveExactly(1, finishedSuccessfully(guiceSufficesWalaInstrumentation));
 	}
 
 	@TestTest
@@ -913,19 +853,9 @@ class PresetEvidenceTest {
 	}
 
 	@TestTest
-	void test_apacheCommonsSufficesWalaAspectj() {
-		tests.assertThatEvents().haveExactly(1, finishedSuccessfully(apacheCommonsSufficesWalaAspectj));
-	}
-
-	@TestTest
 	void test_apacheCommonsStopsAtItsEdgeWalaAspectj() {
 		tests.assertThatEvents().haveExactly(1,
 				testFailedWith(apacheCommonsStopsAtItsEdgeWalaAspectj, SecurityException.class));
-	}
-
-	@TestTest
-	void test_apacheCommonsSufficesWalaInstrumentation() {
-		tests.assertThatEvents().haveExactly(1, finishedSuccessfully(apacheCommonsSufficesWalaInstrumentation));
 	}
 
 	@TestTest

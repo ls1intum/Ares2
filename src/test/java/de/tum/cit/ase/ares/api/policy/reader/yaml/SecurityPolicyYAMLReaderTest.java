@@ -159,7 +159,7 @@ public class SecurityPolicyYAMLReaderTest {
 		 * refusal Ares gives for them.
 		 */
 		private static final Set<String> DELIBERATELY_BROKEN_POLICIES = Set
-				.of("PolicyFailureMessageShapeMisspelledField.yaml");
+				.of("PolicyFailureMessageShapeMisspelledField.yaml", "PolicyUnknownPreset.yaml");
 
 		@Test
 		void shouldReadEveryCheckedInSecurityPolicy() throws IOException {
