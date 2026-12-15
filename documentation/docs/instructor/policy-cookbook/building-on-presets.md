@@ -63,7 +63,7 @@ before the run no longer looks at that kind.
 | Preset | What it permits | Kinds it opens |
 | --- | --- | --- |
 | `NO_EXTERNAL_ACCESS` | Imports of `java.util`, `java.time`, `java.text`, `java.math`, `java.nio.charset` | None |
-| `THREAD_BASED_CONCURRENCY` | The same, plus `java.util.concurrent`, four lambda threads, four parallel-stream operations and four `Thread.sleep` calls | Threads |
+| `THREAD_BASED_CONCURRENCY` | The same, plus `java.util.concurrent`, four lambda threads, four parallel-stream operations, four `Thread.sleep` calls and four common-pool worker threads | Threads |
 | `SPECIFIC_FILE_READS` | The same as `NO_EXTERNAL_ACCESS`, plus `java.nio.file`. It names no path: add a read-only entry per file in your own policy | None |
 | `CHECKER_FRAMEWORK` | The Checker Framework qualifier packages | None |
 | `JAVAFX` | `javafx`, without a screen | None |
@@ -94,6 +94,8 @@ From the bottom: the presets, then the parent files (the farthest first), then y
   sets them.
 - **Other single values**, such as the failure message, output mirroring and the I/O manager,
   come from the nearest layer that sets them. The two I/O-manager fields always come together.
+  Writing the default failure message `Test failed.` counts as not setting it, so it does not
+  replace a parent's message. Write your own text to show a different one.
 - **The supervised code** comes from your file. A parent fills in the package and the main
   class only when your file leaves them out. Test classes combine.
 
@@ -102,9 +104,10 @@ From the bottom: the presets, then the parent files (the farthest first), then y
 - A preset cannot set visibility, deadlines, feedback or the I/O manager, and cannot name the
   supervised code.
 - A parent file must lie in your file's folder or below it, after following links, and must not
-  be a hard link. Keep it in the tests repository, as you do the policy file. In postcompile,
-  Ares refuses changes to every file in the chain while the tests run, as it does for the
-  policy file. Precompile reads the chain only when it generates the tests, so a file changed
+  be a hard link. Ares can only spot a hard link on Linux and macOS: Windows does not report
+  how many names a file has. Keep the parent in the tests repository, as you do the policy file.
+  In postcompile, Ares refuses the overwrite, create and delete calls it watches on every file in
+  the chain while the tests run, as it does for the policy file. Precompile reads the chain only when it generates the tests, so a file changed
   later does not change their rules.
 - Ares refuses a chain that returns to a file it already read.
 - Your file must declare at least the highest policy version of anything it builds on.

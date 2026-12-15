@@ -4,10 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
+import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -203,6 +205,20 @@ class SecurityPolicyComposerTest {
 		assertThat(refusal(file)).isEqualTo(Messages.localized("security.policy.parent.hard.link", link.toRealPath()));
 	}
 
+	/**
+	 * A file system without link counts reports one name, the accepted limit on
+	 * Windows. A ZIP file system stands in for one, since it has no Unix view.
+	 */
+	@Test
+	void aFileSystemWithoutLinkCountsReportsOneName() throws IOException {
+		Path archive = folder.resolve("policies.zip");
+		try (FileSystem zip = FileSystems.newFileSystem(archive, Map.of("create", "true"))) {
+			Path parent = Files.writeString(zip.getPath("parent.yaml"), "x");
+			assertThat(zip.supportedFileAttributeViews()).doesNotContain("unix");
+			assertThat(SecurityPolicyComposer.hasSeveralNames(parent)).isFalse();
+		}
+	}
+
 	/** An absolute parent is refused by the schema. */
 	@Test
 	void anAbsoluteParentIsRefusedByTheSchema() throws IOException {
@@ -249,8 +265,8 @@ class SecurityPolicyComposerTest {
 		Path parent = policy(folder.resolve("parent.yaml"), 2, "", "java.time");
 		Path file = policy(folder.resolve("policy.yaml"), 1, "extendsThePolicyFile: \"parent.yaml\"\n", "java.util");
 
-		assertThat(refusal(file)).isEqualTo(
-				Messages.localized("security.policy.version.below.chain", file, 1, parent.toRealPath().toString(), 2));
+		assertThat(refusal(file)).isEqualTo(Messages.localized("security.policy.version.below.chain", file.toRealPath(),
+				1, parent.toRealPath().toString(), 2));
 	}
 
 	/** A file declaring the parents version is accepted. */

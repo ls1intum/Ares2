@@ -2,6 +2,7 @@ package de.tum.cit.ase.ares.api.policy.reader.yaml;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 
@@ -178,6 +179,37 @@ class SecurityPolicyMergerTest {
 				.regardingThreadCreations()).containsExactly(new ThreadPermission(3, "org.example.Worker"));
 	}
 
+	/**
+	 * Within a layer Ares uses the last {@code *} entry, so a later layer's last
+	 * wildcard competes, and a lower one before it does not.
+	 */
+	@Test
+	void aLayersLastWildcardIsTheOneThatCompetes() {
+		SecurityPolicy preset = layer(null, List.of(),
+				accesses(List.of(), List.of(new ThreadPermission(2, "*")), List.of(), List.of()), null);
+		SecurityPolicy file = layer(
+				"org.example", List.of(), accesses(List.of(),
+						List.of(new ThreadPermission(3, "*"), new ThreadPermission(9, "*")), List.of(), List.of()),
+				null);
+
+		assertThat(merge(preset, file).regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
+				.regardingThreadCreations()).containsExactly(new ThreadPermission(9, "*"));
+	}
+
+	/** A layer's earlier wildcard does not beat a smaller last one. */
+	@Test
+	void anEarlierWildcardInALayerDoesNotBeatItsLastOne() {
+		SecurityPolicy preset = layer(
+				null, List.of(), accesses(List.of(),
+						List.of(new ThreadPermission(9, "*"), new ThreadPermission(2, "*")), List.of(), List.of()),
+				null);
+		SecurityPolicy file = layer("org.example", List.of(),
+				accesses(List.of(), List.of(new ThreadPermission(3, "*")), List.of(), List.of()), null);
+
+		assertThat(merge(preset, file).regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
+				.regardingThreadCreations()).containsExactly(new ThreadPermission(3, "*"));
+	}
+
 	/** Each layer keeps its smallest timeout then the largest layer wins. */
 	@Test
 	void eachLayerKeepsItsSmallestTimeoutThenTheLargestLayerWins() {
@@ -305,6 +337,36 @@ class SecurityPolicyMergerTest {
 
 		assertThat(merged.theDeadlineIs()).isEqualTo("+292278994-08-17 07:12 UTC");
 		assertThat(merged.theDeadlineIsExtendedBy()).isNull();
+	}
+
+	/**
+	 * When the pair cannot be stored, the latest deadline stays and the extension
+	 * shrinks to the latest end, so an early-run date before that deadline holds.
+	 */
+	@Test
+	void theFallbackKeepsTheDeadlineSoTheEarlyRunDateStillComesBeforeIt() {
+		SecurityPolicy parent = behaviorLayer(
+				new TestBehaviorConfiguration(null, null, null, new VisibilityAndScheduleConfiguration(
+						"+292278994-08-10 00:00 UTC", "6 DAYS", null, false, List.of(), List.of())));
+		SecurityPolicy file = behaviorLayer(new TestBehaviorConfiguration(null, null, null,
+				new VisibilityAndScheduleConfiguration("+292278994-08-12 00:00 UTC", null, "+292278994-08-11 00:00 UTC",
+						false, List.of(), List.of())));
+
+		VisibilityAndScheduleConfiguration merged = behaviorOf(merge(parent, file))
+				.regardingTheVisibilityAndScheduleOfTheTestCases();
+
+		assertThat(merged.theDeadlineIs()).isEqualTo("+292278994-08-12 00:00 UTC");
+		assertThat(merged.theDeadlineIsExtendedBy()).isEqualTo("345600 SECONDS");
+		assertThat(merged.theHiddenTestsAreRunBefore()).isEqualTo("+292278994-08-11 00:00 UTC");
+	}
+
+	/** An extension is written in seconds when whole, else in nanoseconds. */
+	@Test
+	void anExtensionIsWrittenInSecondsWhenWholeElseInNanoseconds() {
+		assertThat(SecurityPolicyMerger.extensionText(Duration.ZERO)).isNull();
+		assertThat(SecurityPolicyMerger.extensionText(Duration.ofSeconds(-5))).isNull();
+		assertThat(SecurityPolicyMerger.extensionText(Duration.ofHours(1))).isEqualTo("3600 SECONDS");
+		assertThat(SecurityPolicyMerger.extensionText(Duration.ofMillis(1500))).isEqualTo("1500000000 NANOSECONDS");
 	}
 
 	/**

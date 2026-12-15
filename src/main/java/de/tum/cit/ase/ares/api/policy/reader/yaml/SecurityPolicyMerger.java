@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.api.policy.reader.yaml;
 
+import java.time.Duration;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -44,6 +45,9 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.VisibilityAndScheduleC
  * @author Luka Petrovic
  */
 final class SecurityPolicyMerger {
+
+	/** The thread entry that covers every class not named in another entry. */
+	private static final String WILDCARD = "*";
 
 	/** Prevents instances of this utility. */
 	private SecurityPolicyMerger() {
@@ -109,10 +113,11 @@ final class SecurityPolicyMerger {
 	}
 
 	/**
-	 * Merges thread entries. Ares uses only the first entry whose class matches, so
-	 * within a layer the entries stay as written. Across layers, entries for the
-	 * same class, {@code *} or token become one entry, where the first stood, with
-	 * the largest count; a later layer offers only its first entry for that class.
+	 * Merges thread entries. Ares uses only the first entry whose class matches,
+	 * but the last {@code *}, so within a layer the entries stay as written apart
+	 * from earlier {@code *} entries. Across layers, entries for the same class,
+	 * {@code *} or token become one entry, where the first stood, with the largest
+	 * count; a later layer offers only its first entry for that class.
 	 *
 	 * @param layers the thread entries, bottom first.
 	 * @return the merged entries.
@@ -121,7 +126,7 @@ final class SecurityPolicyMerger {
 	static List<ThreadPermission> mergeThreads(@Nonnull List<List<ThreadPermission>> layers) {
 		List<ThreadPermission> merged = new ArrayList<>();
 		Map<String, Integer> firstIndexByClass = new HashMap<>();
-		for (List<ThreadPermission> layer : layers) {
+		for (List<ThreadPermission> layer : layers.stream().map(SecurityPolicyMerger::lastWildcardOnly).toList()) {
 			Map<String, Integer> knownBeforeThisLayer = Map.copyOf(firstIndexByClass);
 			Set<String> seenInThisLayer = new HashSet<>();
 			for (ThreadPermission entry : layer) {
@@ -137,6 +142,29 @@ final class SecurityPolicyMerger {
 			}
 		}
 		return List.copyOf(merged);
+	}
+
+	/**
+	 * Drops every {@code *} entry of one layer but the last, the one Ares uses.
+	 *
+	 * @param layer one layer's thread entries.
+	 * @return the entries Ares would use for this layer.
+	 */
+	@Nonnull
+	private static List<ThreadPermission> lastWildcardOnly(@Nonnull List<ThreadPermission> layer) {
+		int lastWildcard = -1;
+		for (int i = 0; i < layer.size(); i++) {
+			if (WILDCARD.equals(layer.get(i).ofThisClass())) {
+				lastWildcard = i;
+			}
+		}
+		List<ThreadPermission> kept = new ArrayList<>();
+		for (int i = 0; i < layer.size(); i++) {
+			if (!WILDCARD.equals(layer.get(i).ofThisClass()) || i == lastWildcard) {
+				kept.add(layer.get(i));
+			}
+		}
+		return kept;
 	}
 
 	/**
@@ -289,7 +317,9 @@ final class SecurityPolicyMerger {
 
 	/**
 	 * Picks the latest deadline and the longest extension. If that pair ends past
-	 * what the settings can store, the layer ending latest gives both.
+	 * what the settings can store, the deadline stays and the extension shrinks to
+	 * end where the layer ending latest ends, so the early-run date still comes
+	 * before the deadline.
 	 *
 	 * @param layers         the layers that set the category, bottom first.
 	 * @param runBefore      the merged early-run date, or null.
@@ -311,11 +341,30 @@ final class SecurityPolicyMerger {
 			return new VisibilityAndScheduleConfiguration(deadline, extension, runBefore, unlistedHidden, hidden,
 					visible);
 		} catch (IllegalArgumentException unreachable) {
-			VisibilityAndScheduleConfiguration latest = layers.stream()
-					.max(Comparator.comparing(VisibilityAndScheduleConfiguration::effectiveDeadline)).orElseThrow();
-			return new VisibilityAndScheduleConfiguration(latest.theDeadlineIs(), latest.theDeadlineIsExtendedBy(),
-					runBefore, unlistedHidden, hidden, visible);
+			ZonedDateTime latestEnd = layers.stream().map(VisibilityAndScheduleConfiguration::effectiveDeadline)
+					.max(Comparator.naturalOrder()).orElseThrow();
+			return new VisibilityAndScheduleConfiguration(deadline,
+					extensionText(Duration.between(deadlineOf(deadline), latestEnd)), runBefore, unlistedHidden, hidden,
+					visible);
 		}
+	}
+
+	/**
+	 * Writes an extension the way a policy does: in seconds when whole or too long
+	 * for nanoseconds, where the part below a second is dropped, else in
+	 * nanoseconds.
+	 *
+	 * @param extension the extension, zero or longer.
+	 * @return its policy text, or null for no extension.
+	 */
+	@Nullable
+	static String extensionText(@Nonnull Duration extension) {
+		if (extension.getSeconds() <= 0 && (extension.isNegative() || extension.toNanosPart() == 0)) {
+			return null;
+		}
+		boolean fitsInNanoseconds = extension.getSeconds() < Long.MAX_VALUE / 1_000_000_000L;
+		return extension.toNanosPart() == 0 || !fitsInNanoseconds ? extension.getSeconds() + " SECONDS"
+				: extension.toNanos() + " NANOSECONDS";
 	}
 
 	/**

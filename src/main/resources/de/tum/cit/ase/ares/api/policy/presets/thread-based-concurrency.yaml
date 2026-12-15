@@ -17,6 +17,8 @@ regardingTheSupervisedCode:
         ofThisClass: "<implicit-thread-op:parallelStream>"
       - createTheFollowingNumberOfThreads: 4
         ofThisClass: "<implicit-thread-op:Thread.sleep>"
+      - createTheFollowingNumberOfThreads: 4
+        ofThisClass: "java.util.concurrent.ForkJoinWorkerThread"
     regardingPackageImports:
       - importTheFollowingPackage: "java.util"
       - importTheFollowingPackage: "java.time"

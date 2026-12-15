@@ -316,7 +316,7 @@ public class SecurityPolicyYAMLReaderTest {
 			Files.writeString(nullPolicy, "null\n");
 			SecurityException failure = assertThrows(SecurityException.class,
 					() -> reader.readSecurityPolicyFrom(nullPolicy));
-			assertTrue(failure.getMessage().contains(nullPolicy.toString()));
+			assertTrue(failure.getMessage().contains(nullPolicy.toRealPath().toString()));
 			assertNotNull(failure.getCause());
 		}
 
@@ -927,15 +927,16 @@ public class SecurityPolicyYAMLReaderTest {
 		}
 
 		/**
-		 * Writes a policy file.
+		 * Writes a policy file and returns its real path, the one the reader names in
+		 * its messages (on Windows a temporary folder may be given in short form).
 		 *
 		 * @param folder  where to write it.
 		 * @param content the YAML text.
-		 * @return the file.
+		 * @return the file's real path.
 		 * @throws IOException if it cannot be written.
 		 */
 		private Path policy(Path folder, String content) throws IOException {
-			return Files.writeString(folder.resolve("policy.yaml"), content);
+			return Files.writeString(folder.resolve("policy.yaml"), content).toRealPath();
 		}
 
 		@Test
@@ -1652,6 +1653,12 @@ public class SecurityPolicyYAMLReaderTest {
 			Path policyFile = tempDir.resolve("policy.yaml");
 			Files.writeString(policyFile, minimalPolicy());
 			SecurityPolicyReader plain = new SecurityPolicyReader(yamlMapper) {
+				/**
+				 * Hands the reading to this test's YAML reader.
+				 *
+				 * @param securityPolicyPath the policy file.
+				 * @return the policy as read.
+				 */
 				@Override
 				public SecurityPolicy readSecurityPolicyFrom(Path securityPolicyPath) {
 					return reader.readSecurityPolicyFrom(securityPolicyPath);

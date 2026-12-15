@@ -27,7 +27,7 @@ class PresetEvidenceTest {
 	private static Events tests;
 
 	/** What every refusal of reading the build file says, naming the file. */
-	private static final String BUILD_FILE_REFUSAL = "(?s).*tried to illegally read the file \\S*pom\\.xml via .*";
+	private static final String BUILD_FILE_REFUSAL = "(?s).*tried to illegally read the file .*?pom\\.xml via .*";
 
 	/** What Mockito says when asked to mock java.lang.System statically. */
 	private static final String MOCKITO_SYSTEM_REFUSAL = "It is not possible to mock static methods of java.lang.System";

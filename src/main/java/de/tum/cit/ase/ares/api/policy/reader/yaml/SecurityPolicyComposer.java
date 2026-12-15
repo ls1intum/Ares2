@@ -1,7 +1,6 @@
 package de.tum.cit.ase.ares.api.policy.reader.yaml;
 
 import java.io.IOException;
-import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -154,16 +153,17 @@ final class SecurityPolicyComposer {
 	}
 
 	/**
-	 * Tells whether a file has more than one name, a hard link, where the file
-	 * system can say so. Such a file could be the same file as one outside the
-	 * folder.
+	 * Tells whether a file has more than one name, a hard link. Such a file could
+	 * be the same file as one outside the folder. A file system without link
+	 * counts, such as Windows, reports one name: an accepted limit, since grading
+	 * runs on Linux.
 	 *
 	 * @param file the file's real path.
 	 * @return true when it has several names.
-	 * @throws SecurityException if the count cannot be read.
+	 * @throws SecurityException if a reported count cannot be read.
 	 */
-	private static boolean hasSeveralNames(@Nonnull Path file) {
-		if (!FileSystems.getDefault().supportedFileAttributeViews().contains("unix")) {
+	static boolean hasSeveralNames(@Nonnull Path file) {
+		if (!file.getFileSystem().supportedFileAttributeViews().contains("unix")) {
 			return false;
 		}
 		try {

@@ -26,7 +26,7 @@ class PolicyInheritanceTest {
 	 * A refusal that names the write and the parent file, across the lines of the
 	 * message.
 	 */
-	private static final String PARENT_WRITE_REFUSAL = "(?s).*tried to illegally overwrite the file \\S*PolicyInheritanceParent\\.yaml via .*";
+	private static final String PARENT_WRITE_REFUSAL = "(?s).*tried to illegally overwrite the file .*?PolicyInheritanceParent\\.yaml via .*";
 
 	/**
 	 * Checks that {@code aGrantOnlyTheParentHoldsIsEnforcedArchunitAspectj}
