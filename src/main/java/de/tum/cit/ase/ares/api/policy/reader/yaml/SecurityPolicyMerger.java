@@ -122,13 +122,11 @@ final class SecurityPolicyMerger {
 	}
 
 	/**
-	 * Merges thread entries. Ares uses only the first entry whose class matches,
-	 * but the last {@code *}, so within a layer the entries stay as written apart
-	 * from earlier {@code *} entries. Across layers, entries for the same class,
-	 * {@code *} or token become one entry, where the first stood, with the largest
-	 * count; a later layer offers only its first entry for that class. A named
-	 * entry then rises to the {@code *} count of each layer that leaves its class
-	 * to {@code *}.
+	 * Merges thread entries. Ares uses the first matching entry but the last
+	 * {@code *}, so a layer keeps its order without earlier {@code *} entries.
+	 * Across layers, entries for the same class, {@code *} or token become one
+	 * entry, where the first stood, with the largest count. A named entry then
+	 * rises to the {@code *} count of each layer leaving its class to {@code *}.
 	 *
 	 * @param layers the thread entries, bottom first.
 	 * @return the merged entries.
