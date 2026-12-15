@@ -80,6 +80,28 @@ Implemented by `NetworkPermission` in
 
 ## Notes
 
+- A host name matches the addresses it resolves to. Ares checks an address by the address itself, so
+  a name that student code attaches to an address without asking the name service does not help.
+- A host name only counts while the resolver of the Java Development Kit (JDK) turns names into
+  addresses. From Java 18 on, code can register a resolver of its own. With instrumentation, the
+  Ares agent makes the Java Virtual Machine (JVM) choose the JDK's resolver as it starts. The JVM
+  then ignores a resolver that the submission or a dependency registers, unless an agent that
+  started earlier chose one. In both modes, Ares checks which resolver the JVM uses. While it is another
+  one, or while the JVM has resolved no host name yet, an entry naming a host admits nothing;
+  entries naming an address or `*` still apply. In Postcompile, Ares refuses supervised classes that
+  implement a resolver before the tests start.
+- With AspectJ, Ares needs the JVM argument `--add-opens java.base/java.net=ALL-UNNAMED` to see
+  which resolver the JVM uses. The documented build files pass it. Without it, an entry naming a
+  host admits nothing, and the refusal names the missing argument. Instrumentation needs no argument
+  for this.
+- The same entry governs listening. Opening a server socket on a host and port needs
+  `openConnections` for them; listening on every interface needs the host `*`. A client socket on a
+  port the system picks contacts no one and needs no entry. Ares refuses a server socket of a class
+  the submission declares itself, even on an allowed host and port.
+- A `file:` URL on this machine is no connection. With instrumentation, the file permissions decide
+  whether the read is allowed. AspectJ cannot see the file behind the URL, so it refuses the URL as a
+  connection to an unknown host. A `file:` URL naming another host is a connection in both.
+
 **All five fields are required.** `SecurityPolicySchemaValidator` passes the network field set as both the accepted and the required set, so an entry that leaves a boolean out is rejected when the policy is loaded rather than read as a denial. Write `false` explicitly for every operation the entry does not permit.
 
 Port `0` is the **only** any-port wildcard. There is no range syntax.
