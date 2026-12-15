@@ -252,7 +252,7 @@ Two versions are pinned, and your exercise and its continuous integration (CI) m
 
 Prefix version 3 widened the list to the Ares 1 breadth. A version 1 or 2 snippet now reserves too little rather than too much: it omits the test harness (JUnit, AssertJ) and Ares' other dependencies. A submission that places a class in one of those shadows the code that grades it. Upgrading the Ares dependency does not rewrite a build guard you copied earlier, so refresh any snippet below prefix version 3 from the shipped files. Prefix version 4, which boundary version 3 carries, adds `de.tum.cit.ase.ares.generated`, the package of the test hooks Ares generates in Precompile, so refresh a boundary version 2 snippet as well. Regenerate any previously generated helper sources too, since the upgrade does not replace their embedded reserved-package list either. This is a breaking change for an affected exercise: the build now rejects a submission that compiled before if it takes a reserved package.
 
-Boundary version 3 rejects more than reserved packages. It rejects every `META-INF/services` file in student output. It rejects `junit-platform.properties` and `archunit.properties` at the root of that output. JUnit and ArchUnit read these files by themselves, so a student file there can plug code into the test run or reconfigure the static analysis. Ares matches these names in any letter case, because a file system that ignores letter case finds them under any spelling. Prefix version 4 reserves `de/tum/cit/ase/ares/generated` as well, because Precompile writes its generated code there. Migrate every exercise that still carries an older snippet.
+Boundary version 3 rejects more than reserved packages. It rejects every file under `META-INF/services/` and `mockito-extensions/`, and the JUnit, ArchUnit, Logback and JaCoCo configuration files at the root of the student's output, such as `junit-platform.properties`, `archunit.properties` and `logback.xml`. It rejects a `module-info.class` in any folder too, because its `provides` clauses make Java run a student class. Those frameworks read such a file from the test class path before Ares is active, so it could run a student class unsupervised or hide ArchUnit findings. Ares matches these names in any letter case, because a file system that ignores letter case finds them under any spelling. Prefix version 4 reserves `de/tum/cit/ase/ares/generated` as well, because Precompile writes its generated code there. Keep your own files of this kind in `src/test/resources`, which the check does not scan. Migrate every exercise that still carries an older snippet.
 
 ### Gradle
 
@@ -261,21 +261,24 @@ Delete the Ares 1 `forbiddenPackageFolders` list and its `test { doFirst { ... }
 ```gradle
 // Ares reserved-package build boundary, version 3. Apply from the exercise build.
 //
+// Boundary version 3 also rejects files that steer a test framework: every
+// file under META-INF/services/, and the JUnit, ArchUnit, Logback, Mockito and
+// JaCoCo configuration files at the root of the output. Those frameworks read them
+// from the test class path before Ares is active, so a student file there could
+// run a student class unsupervised or hide ArchUnit findings. A module-info.class
+// anywhere in the output is rejected too: it puts the student code on the module
+// path, where its `provides` clauses make the JDK run a student class. Version 3 scans
+// the whole main output, the processed resources included, not only the
+// compiled classes. It also reserves de/tum/cit/ase/ares/generated, where
+// precompile writes its own code. Names are compared ignoring case, as a
+// case-insensitive file system would find them.
+//
 // Boundary version 2 superseded version 1, which attached the validation to
 // `check` alone. Gradle's Java plugin defines `check.dependsOn test`, not the
 // reverse, so `gradlew test` never ran it and a student class under a reserved
 // package survived a grading run that only invoked `test`. Every Test task is
-// gated as well now. An exercise still carrying a version 1 snippet is
+// gated as well now. An exercise still carrying a version 1 or 2 snippet is
 // bypassable and must be migrated.
-//
-// Boundary version 3 scans the whole student output, resources included, and
-// also rejects every META-INF/services file (JUnit and the JUnit Platform load
-// the classes named there by themselves) and junit-platform.properties and
-// archunit.properties at the root, which would reconfigure JUnit or the static
-// analysis. It also reserves de/tum/cit/ase/ares/generated, where precompile
-// writes its own code. Matching ignores letter case: on a case-insensitive file
-// system, such as Windows or a default macOS volume, a lookup of
-// META-INF/services/... also finds meta-inf/services/...
 //
 // The build descriptor and the command used to invoke it are trusted instructor
 // configuration. This validates student *code*; it is not a defence against
@@ -299,23 +302,32 @@ def aresReservedPackagePatterns = [
         'org/jacoco/**', 'com/intellij/**', 'worker/org/gradle/**',
         'de/tum/in/test/api/**'
 ]
-def aresReservedFilePrefixes = ['META-INF/services/']
-def aresReservedRootFiles = ['junit-platform.properties', 'archunit.properties']
+def aresReservedResourcePatterns = [
+        'META-INF/services/**', 'archunit.properties', 'archunit_ignore_patterns.txt',
+        'junit-platform.properties', 'logback.xml', 'logback-test.xml', 'logback.groovy',
+        'logback.scmo', 'logback-test.scmo', 'mockito-extensions/**', 'jacoco-agent.properties',
+        '**/module-info.class'
+]
 
 tasks.register('verifyAresReservedPackagesV3') {
     dependsOn tasks.named('classes')
     // Resolved at configuration time and declared as an input, so the task body
     // touches no Project API and the build stays configuration-cache compatible.
-    // The whole main output: compiled classes and processed resources alike.
-    def studentOutputDirs = sourceSets.main.output
-    def reservedPrefixes = (aresReservedPackagePatterns.collect { it.substring(0, it.length() - 2) } + aresReservedFilePrefixes)
-            .collect { it.toLowerCase(Locale.ROOT) }
-    def reservedRootFiles = aresReservedRootFiles.collect { it.toLowerCase(Locale.ROOT) }
+    // The whole main output: the compiled classes and the processed resources.
+    def studentOutput = sourceSets.main.output
+    def reservedPrefixes = aresReservedPackagePatterns
+            .collect { it.substring(0, it.length() - 2).toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT) }
+    def reservedResourcePrefixes = aresReservedResourcePatterns.findAll { it.endsWith('/**') }
+            .collect { it.substring(0, it.length() - 2).toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT) }
+    def reservedResourceFiles = aresReservedResourcePatterns.findAll { !it.endsWith('/**') && !it.startsWith('**/') }
+            .collect { it.toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT) }
+    def reservedResourceNames = aresReservedResourcePatterns.findAll { it.startsWith('**/') }
+            .collect { it.substring(3).toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT) }
     def boundaryVersion = aresReservedPackageBoundaryVersion
-    inputs.files(studentOutputDirs).withPropertyName('studentOutput')
+    inputs.files(studentOutput).withPropertyName('studentOutput')
     doLast {
         def forbidden = []
-        studentOutputDirs.files.each { root ->
+        studentOutput.files.each { root ->
             if (!root.isDirectory()) {
                 return
             }
@@ -324,11 +336,14 @@ tasks.register('verifyAresReservedPackagesV3') {
                 if (!candidate.isFile()) {
                     return
                 }
-                // Compared as a lower-case, '/'-separated relative path, so the same
-                // prefixes apply on Windows as on Linux and macOS, in any letter case.
+                // Compared as a '/'-separated relative path, so the same prefixes
+                // apply on Windows as on Linux and macOS.
                 def relative = rootPath.relativize(candidate.toPath()).toString().replace(File.separator, '/')
-                def comparable = relative.toLowerCase(Locale.ROOT)
-                if (reservedPrefixes.any { comparable.startsWith(it) } || reservedRootFiles.contains(comparable)) {
+                def lowered = relative.toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT)
+                if (reservedPrefixes.any { lowered.startsWith(it) }
+                        || reservedResourcePrefixes.any { lowered.startsWith(it) }
+                        || reservedResourceFiles.contains(lowered)
+                        || reservedResourceNames.any { lowered == it || lowered.endsWith('/' + it) }) {
                     forbidden << relative
                 }
             }

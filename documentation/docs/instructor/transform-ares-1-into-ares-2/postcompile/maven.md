@@ -286,7 +286,7 @@ Two versions are pinned, and your exercise and its continuous integration (CI) m
 
 Prefix version 3 widened the list to the Ares 1 breadth. A version 1 or 2 snippet now reserves too little rather than too much: it omits the test harness (JUnit, AssertJ) and Ares' other dependencies. A submission that places a class in one of those shadows the code that grades it. Upgrading the Ares dependency does not rewrite a build guard you copied earlier, so refresh any snippet below prefix version 3 from the shipped files. Prefix version 4, which boundary version 3 carries, adds `de.tum.cit.ase.ares.generated`, the package of the test hooks Ares generates in Precompile, so refresh a boundary version 2 snippet as well. Regenerate any previously generated helper sources too, since the upgrade does not replace their embedded reserved-package list either. This is a breaking change for an affected exercise: the build now rejects a submission that compiled before if it takes a reserved package.
 
-Boundary version 3 rejects more than reserved packages. It rejects every `META-INF/services` file in student output. It rejects `junit-platform.properties` and `archunit.properties` at the root of that output. JUnit and ArchUnit read these files by themselves, so a student file there can plug code into the test run or reconfigure the static analysis. Ares matches these names in any letter case, because a file system that ignores letter case finds them under any spelling. Prefix version 4 reserves `de/tum/cit/ase/ares/generated` as well, because Precompile writes its generated code there. Migrate every exercise that still carries an older snippet.
+Boundary version 3 rejects more than reserved packages. It rejects every file under `META-INF/services/` and `mockito-extensions/`, and the JUnit, ArchUnit, Logback and JaCoCo configuration files at the root of the student's output, such as `junit-platform.properties`, `archunit.properties` and `logback.xml`. It rejects a `module-info.class` in any folder too, because its `provides` clauses make Java run a student class. Those frameworks read such a file from the test class path before Ares is active, so it could run a student class unsupervised or hide ArchUnit findings. Ares matches these names in any letter case, because a file system that ignores letter case finds them under any spelling. Prefix version 4 reserves `de/tum/cit/ase/ares/generated` as well, because Precompile writes its generated code there. Keep your own files of this kind in `src/test/resources`, which the check does not scan. Migrate every exercise that still carries an older snippet.
 
 ### Maven
 
@@ -297,65 +297,80 @@ Delete the `maven-enforcer-plugin` execution with the `requireFilesDontExist` ru
   <groupId>org.apache.maven.plugins</groupId>
   <artifactId>maven-antrun-plugin</artifactId>
   <version>3.2.0</version>
+  <configuration>
+    <target>
+      <mkdir dir="${project.build.outputDirectory}"/>
+      <fileset id="ares.reserved.files" dir="${project.build.outputDirectory}" defaultexcludes="no">
+        <or>
+          <filename name="java/**" casesensitive="false"/>
+          <filename name="javax/**" casesensitive="false"/>
+          <filename name="sun/**" casesensitive="false"/>
+          <filename name="jdk/**" casesensitive="false"/>
+          <filename name="com/sun/**" casesensitive="false"/>
+          <filename name="de/tum/cit/ase/ares/api/**" casesensitive="false"/>
+          <filename name="de/tum/cit/ase/ares/generated/**" casesensitive="false"/>
+          <filename name="net/bytebuddy/**" casesensitive="false"/>
+          <filename name="org/aspectj/**" casesensitive="false"/>
+          <filename name="com/ibm/wala/**" casesensitive="false"/>
+          <filename name="com/tngtech/archunit/**" casesensitive="false"/>
+          <filename name="junit/**" casesensitive="false"/>
+          <filename name="org/junit/**" casesensitive="false"/>
+          <filename name="org/opentest4j/**" casesensitive="false"/>
+          <filename name="org/assertj/**" casesensitive="false"/>
+          <filename name="org/mockito/**" casesensitive="false"/>
+          <filename name="ch/qos/logback/**" casesensitive="false"/>
+          <filename name="org/slf4j/**" casesensitive="false"/>
+          <filename name="com/github/javaparser/**" casesensitive="false"/>
+          <filename name="com/fasterxml/jackson/**" casesensitive="false"/>
+          <filename name="org/yaml/**" casesensitive="false"/>
+          <filename name="org/json/**" casesensitive="false"/>
+          <filename name="com/opencsv/**" casesensitive="false"/>
+          <filename name="org/jgrapht/**" casesensitive="false"/>
+          <filename name="org/apiguardian/**" casesensitive="false"/>
+          <filename name="org/apache/**" casesensitive="false"/>
+          <filename name="org/eclipse/**" casesensitive="false"/>
+          <filename name="org/gradle/**" casesensitive="false"/>
+          <filename name="org/jacoco/**" casesensitive="false"/>
+          <filename name="com/intellij/**" casesensitive="false"/>
+          <filename name="worker/org/gradle/**" casesensitive="false"/>
+          <filename name="de/tum/in/test/api/**" casesensitive="false"/>
+          <filename name="META-INF/services/**" casesensitive="false"/>
+          <filename name="archunit.properties" casesensitive="false"/>
+          <filename name="archunit_ignore_patterns.txt" casesensitive="false"/>
+          <filename name="junit-platform.properties" casesensitive="false"/>
+          <filename name="logback.xml" casesensitive="false"/>
+          <filename name="logback-test.xml" casesensitive="false"/>
+          <filename name="logback.groovy" casesensitive="false"/>
+          <filename name="logback.scmo" casesensitive="false"/>
+          <filename name="logback-test.scmo" casesensitive="false"/>
+          <filename name="mockito-extensions/**" casesensitive="false"/>
+          <filename name="jacoco-agent.properties" casesensitive="false"/>
+          <filename name="**/module-info.class" casesensitive="false"/>
+        </or>
+      </fileset>
+      <resourcecount property="ares.reserved.package.count" refid="ares.reserved.files"/>
+      <pathconvert property="ares.reserved.package.files" refid="ares.reserved.files" pathsep=", "/>
+      <fail message="Ares reserved-package validation 3 rejected student output: ${ares.reserved.package.files}. No bypass flag is supported.">
+        <condition><not><equals arg1="${ares.reserved.package.count}" arg2="0"/></not></condition>
+      </fail>
+    </target>
+  </configuration>
   <executions>
+    <execution>
+      <id>verify-ares-reserved-resources-v3</id>
+      <phase>process-resources</phase>
+      <goals><goal>run</goal></goals>
+    </execution>
     <execution>
       <id>verify-ares-reserved-packages-v3</id>
       <phase>process-classes</phase>
       <goals><goal>run</goal></goals>
-      <configuration>
-        <target>
-          <fileset id="ares.reserved.files" dir="${project.build.outputDirectory}" defaultexcludes="no">
-            <or>
-              <filename name="java/**" casesensitive="false"/>
-              <filename name="javax/**" casesensitive="false"/>
-              <filename name="sun/**" casesensitive="false"/>
-              <filename name="jdk/**" casesensitive="false"/>
-              <filename name="com/sun/**" casesensitive="false"/>
-              <filename name="de/tum/cit/ase/ares/api/**" casesensitive="false"/>
-              <filename name="de/tum/cit/ase/ares/generated/**" casesensitive="false"/>
-              <filename name="net/bytebuddy/**" casesensitive="false"/>
-              <filename name="org/aspectj/**" casesensitive="false"/>
-              <filename name="com/ibm/wala/**" casesensitive="false"/>
-              <filename name="com/tngtech/archunit/**" casesensitive="false"/>
-              <filename name="junit/**" casesensitive="false"/>
-              <filename name="org/junit/**" casesensitive="false"/>
-              <filename name="org/opentest4j/**" casesensitive="false"/>
-              <filename name="org/assertj/**" casesensitive="false"/>
-              <filename name="org/mockito/**" casesensitive="false"/>
-              <filename name="ch/qos/logback/**" casesensitive="false"/>
-              <filename name="org/slf4j/**" casesensitive="false"/>
-              <filename name="com/github/javaparser/**" casesensitive="false"/>
-              <filename name="com/fasterxml/jackson/**" casesensitive="false"/>
-              <filename name="org/yaml/**" casesensitive="false"/>
-              <filename name="org/json/**" casesensitive="false"/>
-              <filename name="com/opencsv/**" casesensitive="false"/>
-              <filename name="org/jgrapht/**" casesensitive="false"/>
-              <filename name="org/apiguardian/**" casesensitive="false"/>
-              <filename name="org/apache/**" casesensitive="false"/>
-              <filename name="org/eclipse/**" casesensitive="false"/>
-              <filename name="org/gradle/**" casesensitive="false"/>
-              <filename name="org/jacoco/**" casesensitive="false"/>
-              <filename name="com/intellij/**" casesensitive="false"/>
-              <filename name="worker/org/gradle/**" casesensitive="false"/>
-              <filename name="de/tum/in/test/api/**" casesensitive="false"/>
-              <filename name="META-INF/services/**" casesensitive="false"/>
-              <filename name="junit-platform.properties" casesensitive="false"/>
-              <filename name="archunit.properties" casesensitive="false"/>
-            </or>
-          </fileset>
-          <resourcecount property="ares.reserved.package.count" refid="ares.reserved.files"/>
-          <pathconvert property="ares.reserved.package.files" refid="ares.reserved.files" pathsep=", "/>
-          <fail message="Ares reserved-package validation 3 rejected student output: ${ares.reserved.package.files}. No bypass flag is supported.">
-            <condition><not><equals arg1="${ares.reserved.package.count}" arg2="0"/></not></condition>
-          </fail>
-        </target>
-      </configuration>
     </execution>
   </executions>
 </plugin>
 ```
 
-`process-classes` precedes `test`, so `mvn test` runs it. The Maven binding was already correct at boundary version 1; version 3 adds the service-file and configuration-file checks and the generated package.
+The check runs at `process-resources`, after Maven copies the resources and before the compiler runs, and again at `process-classes`, after compilation. The first run stops a service file that makes the compiler run an annotation processor from the submission. Both phases precede `test`, so `mvn test` runs it. Version 2 changed nothing for Maven. Version 3 adds the framework files described above, the generated package and the run before compilation.
 
 > **What this boundary does not defend against.** The build descriptor and the command that invokes it are **trusted instructor configuration**. "No bypass flag is supported" describes the shipped snippets: they offer no opt-out of their own. It is not a claim that the check survives an adversary who controls the build. Anyone who can edit `build.gradle` or `pom.xml`, or pass `-Dmaven.antrun.skip`, can remove it. The threat addressed is student **code** that declares a reserved package. Your exercise template and its CI must own the build files and the invocation.
 
@@ -497,59 +512,74 @@ A working version of this file is [`examples/ares-exercise-maven`](https://githu
               <groupId>org.apache.maven.plugins</groupId>
               <artifactId>maven-antrun-plugin</artifactId>
               <version>3.2.0</version>
+              <configuration>
+                <target>
+                  <mkdir dir="${project.build.outputDirectory}"/>
+                  <fileset id="ares.reserved.files" dir="${project.build.outputDirectory}" defaultexcludes="no">
+                    <or>
+                      <filename name="java/**" casesensitive="false"/>
+                      <filename name="javax/**" casesensitive="false"/>
+                      <filename name="sun/**" casesensitive="false"/>
+                      <filename name="jdk/**" casesensitive="false"/>
+                      <filename name="com/sun/**" casesensitive="false"/>
+                      <filename name="de/tum/cit/ase/ares/api/**" casesensitive="false"/>
+                      <filename name="de/tum/cit/ase/ares/generated/**" casesensitive="false"/>
+                      <filename name="net/bytebuddy/**" casesensitive="false"/>
+                      <filename name="org/aspectj/**" casesensitive="false"/>
+                      <filename name="com/ibm/wala/**" casesensitive="false"/>
+                      <filename name="com/tngtech/archunit/**" casesensitive="false"/>
+                      <filename name="junit/**" casesensitive="false"/>
+                      <filename name="org/junit/**" casesensitive="false"/>
+                      <filename name="org/opentest4j/**" casesensitive="false"/>
+                      <filename name="org/assertj/**" casesensitive="false"/>
+                      <filename name="org/mockito/**" casesensitive="false"/>
+                      <filename name="ch/qos/logback/**" casesensitive="false"/>
+                      <filename name="org/slf4j/**" casesensitive="false"/>
+                      <filename name="com/github/javaparser/**" casesensitive="false"/>
+                      <filename name="com/fasterxml/jackson/**" casesensitive="false"/>
+                      <filename name="org/yaml/**" casesensitive="false"/>
+                      <filename name="org/json/**" casesensitive="false"/>
+                      <filename name="com/opencsv/**" casesensitive="false"/>
+                      <filename name="org/jgrapht/**" casesensitive="false"/>
+                      <filename name="org/apiguardian/**" casesensitive="false"/>
+                      <filename name="org/apache/**" casesensitive="false"/>
+                      <filename name="org/eclipse/**" casesensitive="false"/>
+                      <filename name="org/gradle/**" casesensitive="false"/>
+                      <filename name="org/jacoco/**" casesensitive="false"/>
+                      <filename name="com/intellij/**" casesensitive="false"/>
+                      <filename name="worker/org/gradle/**" casesensitive="false"/>
+                      <filename name="de/tum/in/test/api/**" casesensitive="false"/>
+                      <filename name="META-INF/services/**" casesensitive="false"/>
+                      <filename name="archunit.properties" casesensitive="false"/>
+                      <filename name="archunit_ignore_patterns.txt" casesensitive="false"/>
+                      <filename name="junit-platform.properties" casesensitive="false"/>
+                      <filename name="logback.xml" casesensitive="false"/>
+                      <filename name="logback-test.xml" casesensitive="false"/>
+                      <filename name="logback.groovy" casesensitive="false"/>
+                      <filename name="logback.scmo" casesensitive="false"/>
+                      <filename name="logback-test.scmo" casesensitive="false"/>
+                      <filename name="mockito-extensions/**" casesensitive="false"/>
+                      <filename name="jacoco-agent.properties" casesensitive="false"/>
+                      <filename name="**/module-info.class" casesensitive="false"/>
+                    </or>
+                  </fileset>
+                  <resourcecount property="ares.reserved.package.count" refid="ares.reserved.files"/>
+                  <pathconvert property="ares.reserved.package.files" refid="ares.reserved.files" pathsep=", "/>
+                  <fail message="Ares reserved-package validation 3 rejected student output: ${ares.reserved.package.files}. No bypass flag is supported.">
+                    <condition><not><equals arg1="${ares.reserved.package.count}" arg2="0"/></not></condition>
+                  </fail>
+                </target>
+              </configuration>
               <executions>
+                <execution>
+                  <id>verify-ares-reserved-resources-v3</id>
+                  <phase>process-resources</phase>
+                  <goals><goal>run</goal></goals>
+                </execution>
                 <execution>
                   <id>verify-ares-reserved-packages-v3</id>
                   <phase>process-classes</phase>
                   <goals><goal>run</goal></goals>
-                  <configuration>
-                    <target>
-                      <fileset id="ares.reserved.files" dir="${project.build.outputDirectory}" defaultexcludes="no">
-                        <or>
-                          <filename name="java/**" casesensitive="false"/>
-                          <filename name="javax/**" casesensitive="false"/>
-                          <filename name="sun/**" casesensitive="false"/>
-                          <filename name="jdk/**" casesensitive="false"/>
-                          <filename name="com/sun/**" casesensitive="false"/>
-                          <filename name="de/tum/cit/ase/ares/api/**" casesensitive="false"/>
-                          <filename name="de/tum/cit/ase/ares/generated/**" casesensitive="false"/>
-                          <filename name="net/bytebuddy/**" casesensitive="false"/>
-                          <filename name="org/aspectj/**" casesensitive="false"/>
-                          <filename name="com/ibm/wala/**" casesensitive="false"/>
-                          <filename name="com/tngtech/archunit/**" casesensitive="false"/>
-                          <filename name="junit/**" casesensitive="false"/>
-                          <filename name="org/junit/**" casesensitive="false"/>
-                          <filename name="org/opentest4j/**" casesensitive="false"/>
-                          <filename name="org/assertj/**" casesensitive="false"/>
-                          <filename name="org/mockito/**" casesensitive="false"/>
-                          <filename name="ch/qos/logback/**" casesensitive="false"/>
-                          <filename name="org/slf4j/**" casesensitive="false"/>
-                          <filename name="com/github/javaparser/**" casesensitive="false"/>
-                          <filename name="com/fasterxml/jackson/**" casesensitive="false"/>
-                          <filename name="org/yaml/**" casesensitive="false"/>
-                          <filename name="org/json/**" casesensitive="false"/>
-                          <filename name="com/opencsv/**" casesensitive="false"/>
-                          <filename name="org/jgrapht/**" casesensitive="false"/>
-                          <filename name="org/apiguardian/**" casesensitive="false"/>
-                          <filename name="org/apache/**" casesensitive="false"/>
-                          <filename name="org/eclipse/**" casesensitive="false"/>
-                          <filename name="org/gradle/**" casesensitive="false"/>
-                          <filename name="org/jacoco/**" casesensitive="false"/>
-                          <filename name="com/intellij/**" casesensitive="false"/>
-                          <filename name="worker/org/gradle/**" casesensitive="false"/>
-                          <filename name="de/tum/in/test/api/**" casesensitive="false"/>
-                          <filename name="META-INF/services/**" casesensitive="false"/>
-                          <filename name="junit-platform.properties" casesensitive="false"/>
-                          <filename name="archunit.properties" casesensitive="false"/>
-                        </or>
-                      </fileset>
-                      <resourcecount property="ares.reserved.package.count" refid="ares.reserved.files"/>
-                      <pathconvert property="ares.reserved.package.files" refid="ares.reserved.files" pathsep=", "/>
-                      <fail message="Ares reserved-package validation 3 rejected student output: ${ares.reserved.package.files}. No bypass flag is supported.">
-                        <condition><not><equals arg1="${ares.reserved.package.count}" arg2="0"/></not></condition>
-                      </fail>
-                    </target>
-                  </configuration>
                 </execution>
               </executions>
             </plugin>

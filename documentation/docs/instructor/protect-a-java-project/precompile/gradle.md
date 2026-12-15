@@ -392,8 +392,6 @@ and live in the repository at
 
 Two versions are pinned. `RESERVED_PACKAGE_PREFIX_VERSION = 4` is the prefix data. `RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION = 3` is the build-side contract that enforces it. Your exercise and its continuous integration (CI) must pin both.
 
-Boundary version 3 rejects more than reserved packages. It rejects every `META-INF/services` file in student output. It rejects `junit-platform.properties` and `archunit.properties` at the root of that output. JUnit and ArchUnit read these files by themselves, so a student file there can plug code into the test run or reconfigure the static analysis. Ares matches these names in any letter case, because a file system that ignores letter case finds them under any spelling. Prefix version 4 reserves `de/tum/cit/ase/ares/generated` as well, because Precompile writes its generated code there. Migrate every exercise that still carries an older snippet.
-
 ### Gradle
 
 Apply the shipped `GradleReservedPackages.gradle`, which registers `verifyAresReservedPackagesV3` over the whole `sourceSets.main.output`, classes and resources alike, and then attaches it in **two** places:
@@ -411,6 +409,13 @@ In a multi-project build, apply the snippet to **every** project that compiles s
 
 The shipped snippets are the versioned reserved-package boundary. They reject exactly the
 package prefixes listed in `ReservedPackagePrefixes.txt`, which student code must not declare.
+Boundary version 3 further rejects every file under `META-INF/services/` and
+`mockito-extensions/`, and the JUnit, ArchUnit, Logback and JaCoCo configuration files at the
+root of the student's output, such as `junit-platform.properties`, `archunit.properties` and
+`logback.xml`. It rejects a `module-info.class` in any folder too, because its `provides`
+clauses make Java run a student class. It compares names ignoring case. Those frameworks read such a
+file from the test class path before Ares is active, so it could run a student class
+unsupervised or hide ArchUnit findings. Keep your own files of this kind in `src/test/resources`, which the check does not scan. It reserves `de/tum/cit/ase/ares/generated` as well, where Precompile writes its generated code. Migrate every exercise that still carries an older snippet.
 
 Keep it aligned with `WalaPathClassification.RESERVED_PACKAGE_PREFIX_VERSION` (the prefix data)
 and `RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION` (the build-side contract), and do not disable it.
