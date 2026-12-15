@@ -496,6 +496,7 @@ public final class JavaInstrumentationPointcutDefinitions {
 					List.of("copy", "find", "lines", "list", "mismatch", "newBufferedReader", "newByteChannel",
 							"newDirectoryStream", "newInputStream", "readAllBytes", "readAllLines", "readString",
 							"walk", "walkFileTree")),
+			Map.entry("java.nio.file.SecureDirectoryStream", List.of("newByteChannel", "newDirectoryStream")),
 			// Note: "transferTo" is also registered in METHODS_WHICH_CAN_OVERWRITE_FILES
 			// below:
 			// the receiver (the channel being read FROM) must be checked as READ - see
@@ -588,6 +589,7 @@ public final class JavaInstrumentationPointcutDefinitions {
 					List.of("copy", "move", "newBufferedWriter", "newOutputStream", "setAttribute",
 							"setLastModifiedTime", "setOwner", "setPosixFilePermissions", "write", "writeString")),
 			Map.entry("java.nio.file.attribute.UserDefinedFileAttributeView", List.of("write")),
+			Map.entry("java.nio.file.SecureDirectoryStream", List.of("getFileAttributeView", "move")),
 			// Note: "open" is intentionally NOT included here - it's in
 			// METHODS_WHICH_CAN_READ_FILES.
 			// The actual operation is determined by OpenOptions via deriveActionChecks().
@@ -676,7 +678,7 @@ public final class JavaInstrumentationPointcutDefinitions {
 			// java.nio
 			Map.entry("java.nio.file.Files", List.of("delete", "deleteIfExists", "move")),
 			Map.entry("java.nio.file.spi.FileSystemProvider", List.of("delete")),
-			Map.entry("java.nio.file.SecureDirectoryStream", List.of("deleteFile", "deleteDirectory")),
+			Map.entry("java.nio.file.SecureDirectoryStream", List.of("deleteFile", "deleteDirectory", "move")),
 			// Preferences.removeNode removes the node from the backing store, so it is a
 			// delete and is checked against the delete allow-list, not overwrite.
 			Map.entry("java.util.prefs.Preferences", List.of("removeNode")),

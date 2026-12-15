@@ -1354,11 +1354,12 @@ final class FailureReportingSources {
 					if ("DEBUG".equals(@SETTINGS@.@LEVEL@) && !@SETTINGS@.@ENABLED@) {
 						Throwable full = fullViolation(violation);
 						String report = String.valueOf(full.getMessage());
-						rendered = new SecurityException("uninspectable".equals(kind) ? report
+						rendered = new SecurityException("uninspectable".equals(kind) || "protected".equals(kind) ? report
 								: report + System.lineSeparator() + hintOf(kind, action, target));
 						rendered.setStackTrace(full.getStackTrace());
 					} else {
-						String phrase = "LOW".equals(@SETTINGS@.@LEVEL@) ? null : phraseOf(kind, operationOf(kind, action));
+						String phrase = "LOW".equals(@SETTINGS@.@LEVEL@) ? null
+								: phraseOf("protected".equals(kind) ? "file" : kind, operationOf(kind, action));
 						rendered = new SecurityException(phrase == null
 								? @MESSAGES@.localized("reporting.security.violation.low")
 								: @MESSAGES@.localized("reporting.security.violation.medium", @MESSAGES@.localized(phrase)));
@@ -1393,7 +1394,7 @@ final class FailureReportingSources {
 				private static String operationOf(String kind, String action) {
 					String lower = action.toLowerCase(java.util.Locale.ROOT);
 					return switch (kind) {
-					case "file" -> lower.contains("delete") ? "delete"
+					case "file", "protected" -> lower.contains("delete") ? "delete"
 							: lower.contains("execute") ? "execute"
 									: lower.contains("create") ? "create"
 											: lower.contains("write") ? "overwrite" : "read";

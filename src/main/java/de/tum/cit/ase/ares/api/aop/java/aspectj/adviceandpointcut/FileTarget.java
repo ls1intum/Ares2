@@ -6,21 +6,10 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 /**
- * Internal value type representing a resolved file system target.
- * <p>
- * Description: Wraps a nullable {@link Path} instance. Used throughout the
- * aspect as the canonical representation of a file system endpoint, regardless
- * of whether it originated from a {@link Path}, a {@link java.io.File}, a
- * {@link java.net.URI}, a {@link java.net.URL}, or a {@link String}.
- * <p>
- * Design Rationale: Kept as its own top-level type (rather than a record nested
- * inside {@link JavaAspectJFileSystemAdviceDefinitions}) to mirror the
- * structure of the instrumentation backend's
- * {@code de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.FileTarget}.
- * It is package-private because only the same-package aspect references it; the
- * instrumentation counterpart is {@code public} solely because its agent
- * injects it across packages, a constraint that does not apply to AspectJ
- * weaving.
+ * A file-system target: the path as the code gave it, made absolute, whether it
+ * came from a {@link Path}, a {@link java.io.File}, a {@link java.net.URI}, a
+ * {@link java.net.URL} or a {@link String}. It is its own type to mirror the
+ * instrumentation backend, and package-private, as only the aspect uses it.
  *
  * @since 2.0.0
  * @author Markus Paulsen
