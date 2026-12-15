@@ -14,11 +14,13 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FailureFeedbackConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.InputOutputManagerKind;
@@ -126,13 +128,15 @@ final class SecurityPolicyMerger {
 	 * {@code *}, so a layer keeps its order without earlier {@code *} entries.
 	 * Across layers, entries for the same class, {@code *} or token become one
 	 * entry, where the first stood, with the largest count. A named entry then
-	 * rises to the {@code *} count of each layer leaving its class to {@code *}.
+	 * rises to the {@code *} count of each layer not naming it.
 	 *
 	 * @param layers the thread entries, bottom first.
 	 * @return the merged entries.
+	 * @throws SecurityException if two layers name different classes.
 	 */
 	@Nonnull
 	static List<ThreadPermission> mergeThreads(@Nonnull List<List<ThreadPermission>> layers) {
+		refuseDifferentNamedClasses(layers);
 		List<List<ThreadPermission>> effective = layers.stream().map(SecurityPolicyMerger::lastWildcardOnly).toList();
 		List<ThreadPermission> merged = new ArrayList<>();
 		Map<String, Integer> firstIndexByClass = new HashMap<>();
@@ -155,9 +159,44 @@ final class SecurityPolicyMerger {
 	}
 
 	/**
-	 * Raises a named entry to the {@code *} count of every layer that surely leaves
-	 * its class to {@code *}, since Ares checks a named entry before {@code *}: a
-	 * parent's ten {@code *} threads still hold for a class a leaf names with four.
+	 * Refuses layers that name different thread classes, since one could extend the
+	 * other and Ares would then use the wrong layer's count. The lambda entry,
+	 * {@code *} and hidden thread starts are no classes, so they never clash.
+	 *
+	 * @param layers the thread entries, bottom first.
+	 * @throws SecurityException naming two such classes.
+	 */
+	private static void refuseDifferentNamedClasses(@Nonnull List<List<ThreadPermission>> layers) {
+		List<List<String>> named = layers.stream().map(layer -> layer.stream().map(ThreadPermission::ofThisClass)
+				.filter(SecurityPolicyMerger::isNamedClass).distinct().toList()).toList();
+		for (int lower = 0; lower < named.size(); lower++) {
+			for (int upper = lower + 1; upper < named.size(); upper++) {
+				for (String first : named.get(lower)) {
+					Optional<String> other = named.get(upper).stream().filter(name -> !name.equals(first)).findFirst();
+					if (other.isPresent()) {
+						throw new SecurityException(
+								Messages.localized("security.policy.merge.thread.clash", first, other.get()));
+					}
+				}
+			}
+		}
+	}
+
+	/**
+	 * Whether a thread entry names a class, rather than {@code *}, the lambda entry
+	 * or a hidden thread start.
+	 *
+	 * @param name the entry's class or token.
+	 * @return true for a class name.
+	 */
+	private static boolean isNamedClass(@Nonnull String name) {
+		return !WILDCARD.equals(name) && !LAMBDA.equals(name) && !name.startsWith(IMPLICIT_PREFIX);
+	}
+
+	/**
+	 * Raises a named entry to the {@code *} count of every layer that does not name
+	 * it, since Ares checks a named entry before {@code *}: a parent's ten
+	 * {@code *} threads still hold for a class a leaf names with four.
 	 *
 	 * @param layers the thread entries Ares uses per layer, bottom first.
 	 * @param entry  a merged entry.
@@ -170,28 +209,13 @@ final class SecurityPolicyMerger {
 		if (WILDCARD.equals(entry.ofThisClass()) || entry.ofThisClass().startsWith(IMPLICIT_PREFIX)) {
 			return entry;
 		}
-		int wildcard = layers.stream().filter(layer -> leavesToWildcard(layer, entry.ofThisClass()))
+		int wildcard = layers.stream()
+				.filter(layer -> layer.stream().noneMatch(named -> named.ofThisClass().equals(entry.ofThisClass())))
 				.flatMap(List::stream).filter(candidate -> WILDCARD.equals(candidate.ofThisClass()))
 				.mapToInt(ThreadPermission::createTheFollowingNumberOfThreads).max().orElse(0);
 		return wildcard > entry.createTheFollowingNumberOfThreads()
 				? new ThreadPermission(wildcard, entry.ofThisClass())
 				: entry;
-	}
-
-	/**
-	 * Whether a layer surely leaves a class to its {@code *} entry: none of its
-	 * named entries could match the class. Any other class could be a supertype, so
-	 * beside a class only the lambda entry is surely no match, and beside the
-	 * lambda entry every class is.
-	 *
-	 * @param layer     one layer's thread entries.
-	 * @param className the class or lambda entry.
-	 * @return true when only the layer's {@code *} could apply.
-	 */
-	private static boolean leavesToWildcard(@Nonnull List<ThreadPermission> layer, @Nonnull String className) {
-		return layer.stream().map(ThreadPermission::ofThisClass)
-				.filter(name -> !WILDCARD.equals(name) && !name.startsWith(IMPLICIT_PREFIX))
-				.noneMatch(name -> LAMBDA.equals(name) == LAMBDA.equals(className));
 	}
 
 	/**
@@ -340,11 +364,11 @@ final class SecurityPolicyMerger {
 
 	/**
 	 * Merges visibility and schedule: the latest deadline, the longest extension
-	 * and the earliest early-run date win; a public entry is dropped when any layer
-	 * could hide it, so a test one layer hides stays hidden.
+	 * and the earliest early-run date win; hidden and public entries combine.
 	 *
 	 * @param layers the layers that set the category, bottom first.
 	 * @return the merged category; null when no layer sets it.
+	 * @throws SecurityException if one layer makes public what another could hide.
 	 */
 	@Nullable
 	static VisibilityAndScheduleConfiguration mergeVisibility(
@@ -357,9 +381,9 @@ final class SecurityPolicyMerger {
 				.map(VisibilityAndScheduleConfiguration::theHiddenTestsAreRunBefore).orElse(null);
 		List<String> hidden = union(
 				layers.stream().map(VisibilityAndScheduleConfiguration::theFollowingTestsAreHidden).toList());
+		refuseHidingAcrossLayers(layers);
 		List<String> visible = union(
-				layers.stream().map(VisibilityAndScheduleConfiguration::theFollowingTestsArePublic).toList()).stream()
-						.filter(entry -> layers.stream().noneMatch(layer -> hidesEntry(layer, entry))).toList();
+				layers.stream().map(VisibilityAndScheduleConfiguration::theFollowingTestsArePublic).toList());
 		Boolean unlistedHidden = anyTrue(
 				layers.stream().map(VisibilityAndScheduleConfiguration::testsNotListedHereAreHidden));
 		return mergeSchedule(layers, runBefore, unlistedHidden, hidden, visible);
@@ -431,68 +455,40 @@ final class SecurityPolicyMerger {
 	}
 
 	/**
-	 * Whether a layer could hide what an entry names. The entry itself decides
-	 * first; then a hidden entry for the same method on any class, which may be a
-	 * supertype the test inherits it from; then its class and each enclosing class;
-	 * and without any of them, the layer's switch for unlisted tests.
+	 * Refuses a public entry of one layer when another layer hides tests and does
+	 * not list that entry as public itself. The merge cannot see which classes a
+	 * test inherits from, so any hidden entry, or hiding unlisted tests, could
+	 * cover it.
 	 *
-	 * @param layer the layer.
-	 * @param entry a public entry, a class name with an optional {@code #method}.
-	 * @return true when the layer could hide it.
+	 * @param layers the layers, bottom first.
+	 * @throws SecurityException naming the first such entry.
 	 */
-	static boolean hidesEntry(@Nonnull VisibilityAndScheduleConfiguration layer, @Nonnull String entry) {
-		if (layer.theFollowingTestsArePublic().contains(entry) && !layer.theFollowingTestsAreHidden().contains(entry)) {
-			return false;
-		}
-		if (hidesTheMethodOnAnyClass(layer, entry)) {
-			return true;
-		}
-		for (String candidate : coveringEntries(entry)) {
-			if (layer.theFollowingTestsAreHidden().contains(candidate)) {
-				return true;
-			}
-			if (layer.theFollowingTestsArePublic().contains(candidate)) {
-				return false;
+	private static void refuseHidingAcrossLayers(@Nonnull List<VisibilityAndScheduleConfiguration> layers) {
+		for (int publishing = 0; publishing < layers.size(); publishing++) {
+			for (String entry : layers.get(publishing).theFollowingTestsArePublic()) {
+				int self = publishing;
+				if (IntStream.range(0, layers.size())
+						.anyMatch(other -> other != self && mayHide(layers.get(other), entry))) {
+					throw new SecurityException(Messages.localized("security.policy.merge.visibility.clash", entry));
+				}
 			}
 		}
-		return Boolean.TRUE.equals(layer.testsNotListedHereAreHidden());
 	}
 
 	/**
-	 * Whether a layer hides a method of the same name as a method entry, on any
-	 * class. The merge does not know which classes a test inherits from, so it
-	 * assumes the hiding one could be such a supertype.
+	 * Whether a layer may hide a test another layer makes public: it hides tests,
+	 * listed or unlisted, and does not make that test public itself.
 	 *
-	 * @param layer the layer.
+	 * @param layer the other layer.
 	 * @param entry a public entry, a class name with an optional {@code #method}.
-	 * @return true when the entry names a method the layer hides on some class.
+	 * @return true when the layer may hide it.
 	 */
-	private static boolean hidesTheMethodOnAnyClass(@Nonnull VisibilityAndScheduleConfiguration layer,
-			@Nonnull String entry) {
-		int hash = entry.indexOf('#');
-		return hash >= 0 && layer.theFollowingTestsAreHidden().stream()
-				.anyMatch(hidden -> hidden.endsWith(entry.substring(hash)));
-	}
-
-	/**
-	 * The entries that can decide a test an entry names, nearest first: the entry,
-	 * then its class, then each enclosing class by dropping one name at a time.
-	 *
-	 * @param entry a class name with an optional {@code #method}.
-	 * @return the entries, nearest first.
-	 */
-	@Nonnull
-	private static List<String> coveringEntries(@Nonnull String entry) {
-		List<String> covering = new ArrayList<>(List.of(entry));
-		String current = entry.contains("#") ? entry.substring(0, entry.indexOf('#')) : entry;
-		if (!current.equals(entry)) {
-			covering.add(current);
-		}
-		for (int dot = current.lastIndexOf('.'); dot > 0; dot = current.lastIndexOf('.')) {
-			current = current.substring(0, dot);
-			covering.add(current);
-		}
-		return covering;
+	private static boolean mayHide(@Nonnull VisibilityAndScheduleConfiguration layer, @Nonnull String entry) {
+		boolean listsItPublic = layer.theFollowingTestsArePublic().contains(entry)
+				&& !layer.theFollowingTestsAreHidden().contains(entry);
+		boolean hidesTests = !layer.theFollowingTestsAreHidden().isEmpty()
+				|| Boolean.TRUE.equals(layer.testsNotListedHereAreHidden());
+		return hidesTests && !listsItPublic;
 	}
 
 	/**

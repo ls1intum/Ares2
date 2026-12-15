@@ -84,14 +84,18 @@ From the bottom: the presets, then the parent files (the farthest first), then y
 
 - **Permission lists** combine; a repeated entry counts once.
 - **Thread entries** for the same class from different layers become one entry with the larger
-  count. A class one layer names keeps the `*` count of a layer that names no class that
-  could match it. A parent's ten `*` threads thus still hold for lambdas a child limits to four.
+  count. A class one layer names keeps the `*` count of a layer that does not name it. A
+  parent's ten `*` threads thus still hold for lambdas a child limits to four. Ares refuses two
+  layers that name different thread classes, such as `java.lang.Thread` and a `Worker` that
+  extends it, because it cannot tell before the run which count applies. Name thread
+  classes in one file only, and use `*` or `Lambda-Expression` in the others.
 - **Limits** take the most generous layer: the longest timeout, the longest strict timeout and
   grace period, and the largest output limit.
-- **What keeps tests secret** takes the most protective layer. A test hidden in any layer stays
-  hidden, even where another layer lists it as public. That covers a test a layer hides through
-  `testsNotListedHereAreHidden`. It covers a test method a layer hides on a superclass too: Ares
-  drops a public entry whenever any layer hides a method of the same name.
+- **What keeps tests secret** takes the most protective layer. Hidden entries combine. Ares
+  refuses a test one file makes public while another file hides tests, through its lists or
+  `testsNotListedHereAreHidden`, unless that file lists the test as public too. Before the run
+  Ares cannot see which classes a test inherits from, so it cannot tell whether that file hides
+  the test. Hide tests and make tests public in the same file.
   The latest deadline, the longest extension, the earliest `theHiddenTestsAreRunBefore` and
   the lowest feedback level win. `testsNotListedHereAreHidden` and `onlyPrivilegedExceptionsAreReported` hold when any layer
   sets them.

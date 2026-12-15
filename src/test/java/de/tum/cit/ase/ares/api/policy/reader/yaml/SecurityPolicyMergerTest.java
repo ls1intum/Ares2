@@ -1,15 +1,21 @@
 package de.tum.cit.ase.ares.api.policy.reader.yaml;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.ResourceBundle;
 
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 
 import de.tum.cit.ase.ares.api.AresConstants;
 import de.tum.cit.ase.ares.api.context.TestType;
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FailureFeedbackConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FilePermission;
@@ -35,6 +41,9 @@ class SecurityPolicyMergerTest {
 
 	/** The language every layer in these tests names. */
 	private static final ProgrammingLanguageConfiguration LANGUAGE = ProgrammingLanguageConfiguration.JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ;
+
+	/** The message bundle, read directly to check its German texts. */
+	private static final String MESSAGES = "de.tum.cit.ase.ares.api.localization.messages";
 
 	/**
 	 * Permissions with the given entries and nothing else.
@@ -126,6 +135,32 @@ class SecurityPolicyMergerTest {
 	 */
 	private static SecurityPolicy merge(SecurityPolicy... layers) {
 		return SecurityPolicyMerger.merge(List.of(layers), List.of(SecurityPolicyPreset.MOCKITO));
+	}
+
+	/**
+	 * The thread entries of a merged policy.
+	 *
+	 * @param merged the merged policy.
+	 * @return its thread entries.
+	 */
+	private static List<ThreadPermission> threadsOf(SecurityPolicy merged) {
+		return merged.regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
+				.regardingThreadCreations();
+	}
+
+	/**
+	 * Asserts that a merge is refused with the given message, and that the German
+	 * bundle has a text of its own for it naming the same values.
+	 *
+	 * @param merge  the merge.
+	 * @param key    the message key.
+	 * @param values the values the message names.
+	 */
+	private static void assertRefused(ThrowingCallable merge, String key, Object... values) {
+		assertThatThrownBy(merge).isInstanceOf(SecurityException.class).hasMessage(Messages.localized(key, values));
+		String german = String.format(ResourceBundle.getBundle(MESSAGES, Locale.GERMAN).getString(key), values);
+		assertThat(german).startsWith("Ares Sicherheitsfehler")
+				.contains(Arrays.stream(values).map(String::valueOf).toList());
 	}
 
 	/** Lists combine without repeats. */
@@ -253,27 +288,61 @@ class SecurityPolicyMergerTest {
 	}
 
 	/**
-	 * A wildcard does not raise a class when its layer names another class, which
-	 * could be a supertype Ares matches first, nor a hidden thread start, which no
-	 * wildcard covers.
+	 * A wildcard does not raise an entry its own layer names, which Ares matches
+	 * before that wildcard, nor a hidden thread start, which no wildcard covers.
 	 */
 	@Test
-	void aWildcardDoesNotRaiseAClassItsLayerMayCoverOtherwiseNorAHiddenThreadStart() {
+	void aWildcardDoesNotRaiseAnEntryItsLayerNamesNorAHiddenThreadStart() {
 		SecurityPolicy parent = layer(null, List.of(),
-				accesses(List.of(), List.of(new ThreadPermission(1, "java.lang.Thread"), new ThreadPermission(10, "*")),
-						List.of(), List.of()),
+				accesses(List.of(),
+						List.of(new ThreadPermission(1, "Lambda-Expression"), new ThreadPermission(10, "*")), List.of(),
+						List.of()),
 				null);
 		SecurityPolicy file = layer("org.example", List.of(),
 				accesses(List.of(),
-						List.of(new ThreadPermission(3, "org.example.Worker"),
+						List.of(new ThreadPermission(3, "Lambda-Expression"),
 								new ThreadPermission(2, "<implicit-thread-op:parallelStream>")),
 						List.of(), List.of()),
 				null);
 
-		assertThat(merge(parent, file).regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
-				.regardingThreadCreations()).containsExactly(new ThreadPermission(1, "java.lang.Thread"),
-						new ThreadPermission(10, "*"), new ThreadPermission(3, "org.example.Worker"),
-						new ThreadPermission(2, "<implicit-thread-op:parallelStream>"));
+		assertThat(threadsOf(merge(parent, file))).containsExactly(new ThreadPermission(3, "Lambda-Expression"),
+				new ThreadPermission(10, "*"), new ThreadPermission(2, "<implicit-thread-op:parallelStream>"));
+	}
+
+	/**
+	 * Two layers naming different thread classes are refused, since one could
+	 * extend the other and Ares would use the wrong count.
+	 */
+	@Test
+	void twoLayersNamingDifferentThreadClassesAreRefused() {
+		SecurityPolicy parent = layer(null, List.of(),
+				accesses(List.of(), List.of(new ThreadPermission(2, "java.lang.Thread")), List.of(), List.of()), null);
+		SecurityPolicy file = layer("org.example", List.of(),
+				accesses(List.of(), List.of(new ThreadPermission(6, "org.example.Worker")), List.of(), List.of()),
+				null);
+
+		assertRefused(() -> merge(parent, file), "security.policy.merge.thread.clash", "java.lang.Thread",
+				"org.example.Worker");
+	}
+
+	/**
+	 * Layers naming the same thread class, or one naming classes beside others that
+	 * use only the wildcard and the lambda entry, still merge.
+	 */
+	@Test
+	void layersNamingTheSameThreadClassOrOnlyTokensStillMerge() {
+		SecurityPolicy preset = layer(null, List.of(), accesses(List.of(),
+				List.of(new ThreadPermission(4, "Lambda-Expression"),
+						new ThreadPermission(4, "java.util.concurrent.ForkJoinWorkerThread")),
+				List.of(), List.of()), null);
+		SecurityPolicy parent = layer(null, List.of(), accesses(List.of(),
+				List.of(new ThreadPermission(2, "java.util.concurrent.ForkJoinWorkerThread")), List.of(), List.of()),
+				null);
+		SecurityPolicy file = layer("org.example", List.of(),
+				accesses(List.of(), List.of(new ThreadPermission(6, "*")), List.of(), List.of()), null);
+
+		assertThat(threadsOf(merge(preset, parent, file))).containsExactly(new ThreadPermission(6, "Lambda-Expression"),
+				new ThreadPermission(6, "java.util.concurrent.ForkJoinWorkerThread"), new ThreadPermission(6, "*"));
 	}
 
 	/** A layer's earlier wildcard does not beat a smaller last one. */
@@ -320,44 +389,59 @@ class SecurityPolicyMergerTest {
 	}
 
 	/**
-	 * A test hidden in any layer stays hidden despite a public listing elsewhere.
+	 * A test one layer makes public while another hides tests is refused, whether
+	 * the other hides the same test, its class, an enclosing class, a class that
+	 * may inherit it, or every test it does not list.
 	 */
 	@Test
-	void aTestHiddenInAnyLayerStaysHiddenDespiteAPublicListingElsewhere() {
-		SecurityPolicy parent = behaviorLayer(
-				new TestBehaviorConfiguration(null, null, null, new VisibilityAndScheduleConfiguration(
-						"2030-01-01 00:00 UTC", null, null, false, List.of("org.example.MainTest#secret"), List.of())));
-		SecurityPolicy file = behaviorLayer(new TestBehaviorConfiguration(null, null, null,
-				new VisibilityAndScheduleConfiguration("2030-01-01 00:00 UTC", null, null, false, List.of(),
-						List.of("org.example.MainTest#secret", "org.example.MainTest#open"))));
+	void aPublicTestBesideAnotherLayerThatHidesTestsIsRefused() {
+		String base = BaseTests.class.getCanonicalName() + "#inheritedTest";
+		String derived = DerivedTests.class.getCanonicalName();
+		String enclosing = SecurityPolicyMergerTest.class.getCanonicalName();
+		List<SecurityPolicy> hidingParents = List.of(visibilityLayer(false, List.of(base), List.of()),
+				visibilityLayer(false, List.of(BaseTests.class.getCanonicalName()), List.of()),
+				visibilityLayer(false, List.of(enclosing), List.of()),
+				visibilityLayer(false, List.of(derived), List.of()), visibilityLayer(true, List.of(), List.of()));
 
-		VisibilityAndScheduleConfiguration merged = behaviorOf(merge(parent, file))
-				.regardingTheVisibilityAndScheduleOfTheTestCases();
-
-		assertThat(merged.theFollowingTestsAreHidden()).containsExactly("org.example.MainTest#secret");
-		assertThat(merged.theFollowingTestsArePublic()).containsExactly("org.example.MainTest#open");
+		for (SecurityPolicy parent : hidingParents) {
+			assertRefused(() -> merge(parent, visibilityLayer(false, List.of(), List.of(base))),
+					"security.policy.merge.visibility.clash", base);
+		}
 	}
 
 	/**
-	 * A class hidden in one layer keeps its test hidden that another layer makes
-	 * public.
+	 * The refusal goes both ways: a parent making a test public is refused beside a
+	 * file that hides tests.
 	 */
 	@Test
-	void aClassHiddenInOneLayerKeepsItsTestHiddenThatAnotherLayerMakesPublic() {
-		String testClass = SecurityPolicyMergerTest.class.getCanonicalName();
-		SecurityPolicy parent = behaviorLayer(
-				new TestBehaviorConfiguration(null, null, null, new VisibilityAndScheduleConfiguration(
-						"2030-01-01 00:00 UTC", null, null, false, List.of(testClass), List.of())));
-		SecurityPolicy file = behaviorLayer(new TestBehaviorConfiguration(null, null, null,
-				new VisibilityAndScheduleConfiguration("2030-01-01 00:00 UTC", null, null, false, List.of(),
-						List.of(testClass + "#listsCombineWithoutRepeats"))));
+	void aPublicTestInTheParentBesideAFileThatHidesTestsIsRefused() {
+		String test = SecurityPolicyMergerTest.class.getCanonicalName() + "#listsCombineWithoutRepeats";
 
-		VisibilityAndScheduleConfiguration merged = behaviorOf(merge(parent, file))
-				.regardingTheVisibilityAndScheduleOfTheTestCases();
+		assertRefused(
+				() -> merge(visibilityLayer(false, List.of(), List.of(test)),
+						visibilityLayer(false, List.of(DerivedTests.class.getCanonicalName()), List.of())),
+				"security.policy.merge.visibility.clash", test);
+	}
 
-		assertThat(merged.theFollowingTestsArePublic()).isEmpty();
-		assertThat(merged.visibilityOf(SecurityPolicyMergerTest.class, Optional.of("listsCombineWithoutRepeats")))
-				.contains(TestType.HIDDEN);
+	/**
+	 * Hidden entries from several layers combine, and a layer hiding tests may
+	 * stand beside one making a test public when it lists that test as public too.
+	 */
+	@Test
+	void hiddenEntriesCombineAndATestBothLayersMakePublicStaysPublic() {
+		String open = SecurityPolicyMergerTest.class.getCanonicalName() + "#listsCombineWithoutRepeats";
+		String secret = SecurityPolicyMergerTest.class.getCanonicalName() + "#merge";
+
+		VisibilityAndScheduleConfiguration merged = mergedVisibility(
+				visibilityLayer(false, List.of(secret), List.of(open)),
+				visibilityLayer(false, List.of(DerivedTests.class.getCanonicalName()), List.of(open)));
+		VisibilityAndScheduleConfiguration hiddenOnly = mergedVisibility(
+				visibilityLayer(false, List.of(secret), List.of()), visibilityLayer(true, List.of(), List.of()));
+
+		assertThat(merged.theFollowingTestsAreHidden()).containsExactly(secret, DerivedTests.class.getCanonicalName());
+		assertThat(merged.theFollowingTestsArePublic()).containsExactly(open);
+		assertThat(hiddenOnly.theFollowingTestsAreHidden()).containsExactly(secret);
+		assertThat(hiddenOnly.testsNotListedHereAreHidden()).isTrue();
 	}
 
 	/** Within one layer a test made public still beats its hidden class. */
@@ -380,22 +464,6 @@ class SecurityPolicyMergerTest {
 	}
 
 	/**
-	 * A layer hiding every test it does not list keeps a test hidden that another
-	 * layer makes public.
-	 */
-	@Test
-	void aLayerHidingUnlistedTestsKeepsATestHiddenThatAnotherLayerMakesPublic() {
-		String test = SecurityPolicyMergerTest.class.getCanonicalName() + "#listsCombineWithoutRepeats";
-
-		VisibilityAndScheduleConfiguration merged = mergedVisibility(visibilityLayer(true, List.of(), List.of()),
-				visibilityLayer(false, List.of(), List.of(test)));
-
-		assertThat(merged.theFollowingTestsArePublic()).isEmpty();
-		assertThat(merged.visibilityOf(SecurityPolicyMergerTest.class, Optional.of("listsCombineWithoutRepeats")))
-				.contains(TestType.HIDDEN);
-	}
-
-	/**
 	 * A layer listing a test as public itself still makes it public, even when it
 	 * hides every test it does not list.
 	 */
@@ -407,40 +475,6 @@ class SecurityPolicyMergerTest {
 				visibilityLayer(true, List.of(), List.of(test)));
 
 		assertThat(merged.theFollowingTestsArePublic()).containsExactly(test);
-	}
-
-	/**
-	 * A test method hidden in one layer on the class it is inherited from stays
-	 * hidden where another layer makes it public on the inheriting class.
-	 */
-	@Test
-	void anInheritedTestHiddenInOneLayerStaysHiddenThatAnotherLayerMakesPublic() {
-		VisibilityAndScheduleConfiguration merged = mergedVisibility(
-				visibilityLayer(false, List.of(BaseTests.class.getCanonicalName() + "#inheritedTest"), List.of()),
-				visibilityLayer(false, List.of(), List.of(DerivedTests.class.getCanonicalName() + "#inheritedTest")));
-
-		assertThat(merged.theFollowingTestsArePublic()).isEmpty();
-		assertThat(merged.visibilityOf(DerivedTests.class, Optional.of("inheritedTest"))).contains(TestType.HIDDEN);
-	}
-
-	/**
-	 * An enclosing class hidden in one layer keeps a nested class hidden that
-	 * another makes public.
-	 */
-	@Test
-	void anEnclosingClassHiddenInOneLayerKeepsANestedClassHiddenThatAnotherMakesPublic() {
-		String enclosing = SecurityPolicyMergerTest.class.getCanonicalName();
-		SecurityPolicy parent = behaviorLayer(
-				new TestBehaviorConfiguration(null, null, null, new VisibilityAndScheduleConfiguration(
-						"2030-01-01 00:00 UTC", null, null, false, List.of(enclosing), List.of())));
-		SecurityPolicy file = behaviorLayer(new TestBehaviorConfiguration(null, null, null,
-				new VisibilityAndScheduleConfiguration("2030-01-01 00:00 UTC", null, null, false, List.of(),
-						List.of(NestedTests.class.getCanonicalName()))));
-
-		VisibilityAndScheduleConfiguration merged = behaviorOf(merge(parent, file))
-				.regardingTheVisibilityAndScheduleOfTheTestCases();
-
-		assertThat(merged.visibilityOf(NestedTests.class, Optional.empty())).contains(TestType.HIDDEN);
 	}
 
 	/**
@@ -645,13 +679,5 @@ class SecurityPolicyMergerTest {
 
 	/** A class inheriting its test method from {@link BaseTests}. */
 	static final class DerivedTests extends BaseTests {
-	}
-
-	/** A nested class, so a test can name a class inside an enclosing one. */
-	static final class NestedTests {
-
-		/** Not instantiated: only its name is used. */
-		private NestedTests() {
-		}
 	}
 }
