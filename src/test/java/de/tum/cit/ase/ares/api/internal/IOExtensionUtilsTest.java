@@ -8,11 +8,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Method;
 import java.util.Locale;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 
+import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.WithIOManager;
 import de.tum.cit.ase.ares.api.context.TestContext;
 import de.tum.cit.ase.ares.api.io.IOTester;
@@ -26,6 +28,9 @@ import de.tum.cit.ase.ares.api.localization.Messages;
  */
 class IOExtensionUtilsTest {
 
+	/** The folder of the policy files these tests read. */
+	private static final String FIXTURES = "src/test/resources/de/tum/cit/ase/ares/api/internal/ioManager/"; //$NON-NLS-1$
+
 	/** A test class that uses the manager without a console checker. */
 	@WithIOManager(WithIOManager.None.class)
 	static class NoneManagerFixture {
@@ -33,6 +38,48 @@ class IOExtensionUtilsTest {
 
 	/** A test class that uses the default manager. */
 	static class DefaultManagerFixture {
+	}
+
+	/** Asks for no manager on the class, and has policies on its methods. */
+	@WithIOManager(WithIOManager.None.class)
+	private static final class ClassAnnotationMethodPolicy {
+
+		/** Runs under a policy that chooses the IO tester. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@Policy(FIXTURES + "PolicyIOManagerIOTester.yaml")
+		private static void test() {
+		}
+
+		/** Runs under a policy that sets an output limit but no manager. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@Policy("src/test/resources/de/tum/cit/ase/ares/api/internal/outputMirroring/PolicyOutputMirroringLimitOnly.yaml")
+		private static void policyWithoutManager() {
+		}
+	}
+
+	/** Has a policy choosing no manager on the class, and annotations below it. */
+	@Policy(FIXTURES + "PolicyIOManagerNone.yaml")
+	private static final class ClassPolicyMethodAnnotation {
+
+		/** Asks for the IO tester on the method. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@WithIOManager(IOTesterManager.class)
+		private static void test() {
+		}
+	}
+
+	/**
+	 * Has, on the same method, a policy choosing no manager and an annotation
+	 * asking for the IO tester.
+	 */
+	private static final class SameLevel {
+
+		/** Asks for the IO tester and runs under a policy choosing none. */
+		@SuppressWarnings("PMD.UnusedPrivateMethod")
+		@Policy(FIXTURES + "PolicyIOManagerNone.yaml")
+		@WithIOManager(IOTesterManager.class)
+		private static void test() {
+		}
 	}
 
 	/** The default manager gives the console checker and not an unrelated type. */
@@ -90,6 +137,37 @@ class IOExtensionUtilsTest {
 	}
 
 	/**
+	 * A policy on the test method beats a {@code @WithIOManager} on its class,
+	 * since the nearer setting wins.
+	 */
+	@Test
+	void aMethodPolicyBeatsAClassAnnotation() throws Exception {
+		assertTrue(new IOExtensionUtils(contextIn(ClassAnnotationMethodPolicy.class, "test")).providesController()); //$NON-NLS-1$
+	}
+
+	/** A {@code @WithIOManager} on the test method beats a policy on its class. */
+	@Test
+	void aMethodAnnotationBeatsAClassPolicy() throws Exception {
+		assertTrue(new IOExtensionUtils(contextIn(ClassPolicyMethodAnnotation.class, "test")).providesController()); //$NON-NLS-1$
+	}
+
+	/** At the same level the {@code @WithIOManager} decides. */
+	@Test
+	void atTheSameLevelTheAnnotationDecides() throws Exception {
+		assertTrue(new IOExtensionUtils(contextIn(SameLevel.class, "test")).providesController()); //$NON-NLS-1$
+	}
+
+	/**
+	 * A nearer policy that names no manager leaves the class's
+	 * {@code @WithIOManager} in force.
+	 */
+	@Test
+	void aNearerPolicyWithoutAManagerKeepsTheClassAnnotation() throws Exception {
+		assertFalse(new IOExtensionUtils(contextIn(ClassAnnotationMethodPolicy.class, "policyWithoutManager")) //$NON-NLS-1$
+				.providesController());
+	}
+
+	/**
 	 * Asks for a text parameter, which no manager gives, and returns the message of
 	 * the refusal in English.
 	 *
@@ -116,6 +194,23 @@ class IOExtensionUtilsTest {
 		when(context.testClass()).thenReturn(Optional.of(testClass));
 		when(context.testMethod()).thenReturn(Optional.empty());
 		when(context.displayName()).thenReturn(displayName);
+		return context;
+	}
+
+	/**
+	 * Builds a context for a fixture method declared in the given class.
+	 *
+	 * @param testClass  the class declaring the fixture
+	 * @param methodName the fixture's name
+	 * @return the context
+	 * @throws NoSuchMethodException if the fixture does not exist
+	 */
+	private static TestContext contextIn(Class<?> testClass, String methodName) throws NoSuchMethodException {
+		Method method = testClass.getDeclaredMethod(methodName);
+		TestContext context = mock(TestContext.class);
+		when(context.testClass()).thenReturn(Optional.of(testClass));
+		when(context.testMethod()).thenReturn(Optional.of(method));
+		when(context.displayName()).thenReturn(Optional.of(methodName));
 		return context;
 	}
 }

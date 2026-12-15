@@ -51,6 +51,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # The inputs reach the shell only through the environment, and the class pattern must stay
       # inside Ares' own packages, so nothing typed into the form runs as a command.

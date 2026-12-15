@@ -67,7 +67,7 @@ Neither depends on a platform feature that is going away. The cost is that the b
 | Combining configuration | The whitelist and blacklist annotations are repeatable and additive across class and method; others, such as `@AllowLocalPort` and `@AllowThreads`, resolve nearest-first | The **nearest** `@Policy` wins; policies are never merged |
 | Default without configuration | Denies file paths; most package access permitted | Denies file, network, command and thread access; package imports restricted to an implicit allowlist |
 | Build requirements | A dependency | A dependency, AspectJ weaving, an agent attachment, JVM module-access flags |
-| Class-shadowing guard | `maven-enforcer-plugin`, or a Gradle `doFirst` assertion, with the Ares 1 prefix list | The shipped reserved-package boundary, version 2, with the Ares 2 prefix list |
+| Class-shadowing guard | `maven-enforcer-plugin`, or a Gradle `doFirst` assertion, with the Ares 1 prefix list | The shipped reserved-package boundary, version 3, with the Ares 2 prefix list |
 | Test-type annotations | `@Public`, `@Hidden`, `@Deadline`, `@StrictTimeout`, … | The same, with new imports |
 | Property-based tests | jqwik `@Property` or `@Example` with `@Public` or `@Hidden` | Not supported; rewrite them as JUnit Jupiter tests, see [Move jqwik tests to JUnit Jupiter](#move-jqwik-tests-to-junit-jupiter) |
 
@@ -101,7 +101,7 @@ known to work for each. The Artemis block is the easy one to get subtly wrong, s
 
 ## Rewrite the imports
 
-The test-type and lifecycle annotations survive the migration. Rewrite the package and nothing else:
+Most test-type and lifecycle annotations survive the migration. Rewrite their package as shown, and move privileged failure reporting into the security policy:
 
 | Ares 1 | Ares 2 |
 |---|---|
@@ -115,7 +115,7 @@ The test-type and lifecycle annotations survive the migration. Rewrite the packa
 | `de.tum.in.test.api.StrictTimeout` | `de.tum.cit.ase.ares.api.StrictTimeout` |
 | `de.tum.in.test.api.MirrorOutput` | `de.tum.cit.ase.ares.api.MirrorOutput` |
 | `de.tum.in.test.api.WithIOManager` | `de.tum.cit.ase.ares.api.WithIOManager` |
-| `de.tum.in.test.api.PrivilegedExceptionsOnly` | `de.tum.cit.ase.ares.api.PrivilegedExceptionsOnly` |
+| `de.tum.in.test.api.PrivilegedExceptionsOnly` | On Ares 2.2.2, `de.tum.cit.ase.ares.api.PrivilegedExceptionsOnly`. From Ares 2.3.0, remove the annotation and set `onlyPrivilegedExceptionsAreReported: true` under `theFollowingTestBehaviorIsConfigured.regardingTheFailureFeedbackForTheTestCases` in `SecurityPolicy.yaml`, with the annotation's text as `theFailureMessageForOtherExceptionsIs`, and set `thisPolicyFileCompliesToThePolicyVersion: 2`, which that category requires. |
 | `de.tum.in.test.api.TestUtils` | `de.tum.cit.ase.ares.api.TestUtils` |
 | `de.tum.in.test.api.AresConfiguration` | `de.tum.cit.ase.ares.api.AresConfiguration` |
 | `de.tum.in.test.api.localization.UseLocale` | `de.tum.cit.ase.ares.api.localization.UseLocale` |
@@ -273,10 +273,11 @@ regardingTheSupervisedCode:
 
 Three structural rules that cause immediate rejection when broken:
 
-1. `thisPolicyFileCompliesToThePolicyVersion` is **required** and must be exactly `1`. It is a
+1. `thisPolicyFileCompliesToThePolicyVersion` is **required** and must be `1` or `2`. It is a
    schema-version guard, not an arbitrary constant. It pins the file to the policy format this Ares
-   release understands. A later release that changes the format can then reject an old file instead
-   of misreading it, and today `1` is the only accepted value.
+   release understands, so a later release that changes the format can reject an old file instead
+   of misreading it. A file that configures `theFollowingTestBehaviorIsConfigured` needs `2`; one
+   without it, like the example above, keeps working with `1`.
 2. **All six** lists under `theFollowingResourceAccessesArePermitted` must be present, even when empty. `regardingTimeouts: [ ]` is required too, for the reason in the step named in section 6.2 of this guide.
 3. `theFollowingClassesAreTestClasses` must be present, though it may be empty.
 
@@ -337,7 +338,8 @@ Ares 1 and Ares 2 do not express the same things, so this is not a substitution 
 |---|---|---|
 | `@Public`, `@Hidden`, `@PublicTest`, `@HiddenTest` | Faithful | Same annotations, new import |
 | `@Deadline`, `@ExtendedDeadline`, `@ActivateHiddenBefore` | Faithful | Same annotations, new import |
-| `@MirrorOutput`, `@WithIOManager`, `@PrivilegedExceptionsOnly`, `@UseLocale` | Faithful | Same annotations, new import |
+| `@MirrorOutput`, `@WithIOManager`, `@UseLocale` | Faithful | Same annotations, new import |
+| `@PrivilegedExceptionsOnly` | Manual migration | On Ares 2.2.2, same annotation, new import. From Ares 2.3.0, remove it and set `onlyPrivilegedExceptionsAreReported: true` in `regardingTheFailureFeedbackForTheTestCases`, with its text as `theFailureMessageForOtherExceptionsIs`; an empty category `{}` turns off the privileged-only filter, while the feedback level still applies. |
 | `@StrictTimeout` | Faithful | Same annotation, new import. **Do not** convert to `regardingTimeouts` |
 | `@WhitelistPath` | Approximate | A `regardingFileSystemInteractions` entry with `onThisPathAndAllPathsBelow` |
 | `PathActionLevel` | Approximate | The five independent booleans; see the conversion below |
