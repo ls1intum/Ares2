@@ -316,16 +316,15 @@ final class SecurityPolicyMerger {
 	}
 
 	/**
-	 * Picks the latest deadline and the longest extension. If that pair ends past
-	 * what the settings can store, the deadline stays and the extension shrinks to
-	 * end where the layer ending latest ends, so the early-run date still comes
-	 * before the deadline.
+	 * Takes the latest deadline and longest extension; if they cannot be stored,
+	 * the extension shrinks to end where the latest layer ends, so the early-run
+	 * date stays before the deadline.
 	 *
-	 * @param layers         the layers that set the category, bottom first.
-	 * @param runBefore      the merged early-run date, or null.
-	 * @param unlistedHidden the merged switch for unlisted tests.
-	 * @param hidden         the merged hidden entries.
-	 * @param visible        the merged public entries.
+	 * @param layers         the layers, bottom first.
+	 * @param runBefore      the early-run date, or null.
+	 * @param unlistedHidden the unlisted-tests switch.
+	 * @param hidden         the hidden entries.
+	 * @param visible        the public entries.
 	 * @return the merged category.
 	 */
 	@Nonnull
@@ -350,9 +349,9 @@ final class SecurityPolicyMerger {
 	}
 
 	/**
-	 * Writes an extension the way a policy does: in seconds when whole or too long
-	 * for nanoseconds, where the part below a second is dropped, else in
-	 * nanoseconds.
+	 * Writes an extension the way a policy does: in seconds when whole, else in
+	 * nanoseconds when they fit, else in seconds with the part below a second
+	 * dropped.
 	 *
 	 * @param extension the extension, zero or longer.
 	 * @return its policy text, or null for no extension.
@@ -362,9 +361,23 @@ final class SecurityPolicyMerger {
 		if (extension.getSeconds() <= 0 && (extension.isNegative() || extension.toNanosPart() == 0)) {
 			return null;
 		}
-		boolean fitsInNanoseconds = extension.getSeconds() < Long.MAX_VALUE / 1_000_000_000L;
-		return extension.toNanosPart() == 0 || !fitsInNanoseconds ? extension.getSeconds() + " SECONDS"
-				: extension.toNanos() + " NANOSECONDS";
+		return extension.toNanosPart() == 0 ? extension.getSeconds() + " SECONDS" : fractionalExtensionText(extension);
+	}
+
+	/**
+	 * Writes an extension with a part below a second in nanoseconds, or in whole
+	 * seconds when that many nanoseconds do not fit in a long.
+	 *
+	 * @param extension the extension, with a part below a second.
+	 * @return its policy text.
+	 */
+	@Nonnull
+	private static String fractionalExtensionText(@Nonnull Duration extension) {
+		try {
+			return extension.toNanos() + " NANOSECONDS";
+		} catch (ArithmeticException tooLongForNanoseconds) {
+			return extension.getSeconds() + " SECONDS";
+		}
 	}
 
 	/**

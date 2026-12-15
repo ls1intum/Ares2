@@ -63,7 +63,7 @@ before the run no longer looks at that kind.
 | Preset | What it permits | Kinds it opens |
 | --- | --- | --- |
 | `NO_EXTERNAL_ACCESS` | Imports of `java.util`, `java.time`, `java.text`, `java.math`, `java.nio.charset` | None |
-| `THREAD_BASED_CONCURRENCY` | The same, plus `java.util.concurrent`, four lambda threads, four parallel-stream operations, four `Thread.sleep` calls and four common-pool worker threads | Threads |
+| `THREAD_BASED_CONCURRENCY` | The same, plus `java.util.concurrent`, four lambda threads, four `parallelStream()` calls (not `Stream.parallel()`), four `Thread.sleep` calls and four common-pool worker threads | Threads |
 | `SPECIFIC_FILE_READS` | The same as `NO_EXTERNAL_ACCESS`, plus `java.nio.file`. It names no path: add a read-only entry per file in your own policy | None |
 | `CHECKER_FRAMEWORK` | The Checker Framework qualifier packages | None |
 | `JAVAFX` | `javafx`, without a screen | None |

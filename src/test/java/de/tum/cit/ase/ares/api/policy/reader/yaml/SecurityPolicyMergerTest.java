@@ -370,6 +370,18 @@ class SecurityPolicyMergerTest {
 	}
 
 	/**
+	 * An extension just below the longest one nanoseconds can hold keeps its part
+	 * below a second; only one past that limit falls back to whole seconds.
+	 */
+	@Test
+	void anExtensionKeepsItsFractionWhileItFitsInNanoseconds() {
+		assertThat(SecurityPolicyMerger.extensionText(Duration.ofNanos(9_223_372_036_754_775_807L)))
+				.isEqualTo("9223372036754775807 NANOSECONDS");
+		assertThat(SecurityPolicyMerger.extensionText(Duration.ofSeconds(9_223_372_036L, 900_000_000L)))
+				.isEqualTo("9223372036 SECONDS");
+	}
+
+	/**
 	 * The latest deadline the longest extension and the earliest early run date
 	 * win.
 	 */
