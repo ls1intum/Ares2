@@ -85,6 +85,30 @@ class SecurityPolicyMergerTest {
 	}
 
 	/**
+	 * A layer with only visibility set, the deadline fixed in 2030.
+	 *
+	 * @param unlistedHidden whether tests not listed are hidden.
+	 * @param hidden         the hidden entries.
+	 * @param visible        the public entries.
+	 * @return the layer.
+	 */
+	private static SecurityPolicy visibilityLayer(boolean unlistedHidden, List<String> hidden, List<String> visible) {
+		return behaviorLayer(new TestBehaviorConfiguration(null, null, null, new VisibilityAndScheduleConfiguration(
+				"2030-01-01 00:00 UTC", null, null, unlistedHidden, hidden, visible)));
+	}
+
+	/**
+	 * The merged visibility of two layers.
+	 *
+	 * @param parent the parent layer.
+	 * @param file   the file's layer.
+	 * @return the merged visibility.
+	 */
+	private static VisibilityAndScheduleConfiguration mergedVisibility(SecurityPolicy parent, SecurityPolicy file) {
+		return behaviorOf(merge(parent, file)).regardingTheVisibilityAndScheduleOfTheTestCases();
+	}
+
+	/**
 	 * The test behaviour of a merged policy.
 	 *
 	 * @param merged the merged policy.
@@ -196,6 +220,62 @@ class SecurityPolicyMergerTest {
 				.regardingThreadCreations()).containsExactly(new ThreadPermission(9, "*"));
 	}
 
+	/**
+	 * A parent's wildcard still holds for the lambda entry a leaf names with a
+	 * smaller count, since Ares checks the named entry first.
+	 */
+	@Test
+	void aParentsWildcardRaisesALambdaEntryTheLeafNamesWithFewerThreads() {
+		SecurityPolicy parent = layer(null, List.of(),
+				accesses(List.of(), List.of(new ThreadPermission(10, "*")), List.of(), List.of()), null);
+		SecurityPolicy file = layer("org.example", List.of(),
+				accesses(List.of(), List.of(new ThreadPermission(4, "Lambda-Expression")), List.of(), List.of()), null);
+
+		assertThat(merge(parent, file).regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
+				.regardingThreadCreations()).containsExactly(new ThreadPermission(10, "*"),
+						new ThreadPermission(10, "Lambda-Expression"));
+	}
+
+	/**
+	 * A leaf's wildcard raises a class only the parent names, the other way round.
+	 */
+	@Test
+	void aLeafsWildcardRaisesAClassOnlyTheParentNames() {
+		SecurityPolicy parent = layer(null, List.of(),
+				accesses(List.of(), List.of(new ThreadPermission(2, "org.example.Worker")), List.of(), List.of()),
+				null);
+		SecurityPolicy file = layer("org.example", List.of(),
+				accesses(List.of(), List.of(new ThreadPermission(9, "*")), List.of(), List.of()), null);
+
+		assertThat(merge(parent, file).regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
+				.regardingThreadCreations()).containsExactly(new ThreadPermission(9, "org.example.Worker"),
+						new ThreadPermission(9, "*"));
+	}
+
+	/**
+	 * A wildcard does not raise a class when its layer names another class, which
+	 * could be a supertype Ares matches first, nor a hidden thread start, which no
+	 * wildcard covers.
+	 */
+	@Test
+	void aWildcardDoesNotRaiseAClassItsLayerMayCoverOtherwiseNorAHiddenThreadStart() {
+		SecurityPolicy parent = layer(null, List.of(),
+				accesses(List.of(), List.of(new ThreadPermission(1, "java.lang.Thread"), new ThreadPermission(10, "*")),
+						List.of(), List.of()),
+				null);
+		SecurityPolicy file = layer("org.example", List.of(),
+				accesses(List.of(),
+						List.of(new ThreadPermission(3, "org.example.Worker"),
+								new ThreadPermission(2, "<implicit-thread-op:parallelStream>")),
+						List.of(), List.of()),
+				null);
+
+		assertThat(merge(parent, file).regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
+				.regardingThreadCreations()).containsExactly(new ThreadPermission(1, "java.lang.Thread"),
+						new ThreadPermission(10, "*"), new ThreadPermission(3, "org.example.Worker"),
+						new ThreadPermission(2, "<implicit-thread-op:parallelStream>"));
+	}
+
 	/** A layer's earlier wildcard does not beat a smaller last one. */
 	@Test
 	void anEarlierWildcardInALayerDoesNotBeatItsLastOne() {
@@ -297,6 +377,50 @@ class SecurityPolicyMergerTest {
 		assertThat(merged.visibilityOf(SecurityPolicyMergerTest.class, Optional.of("listsCombineWithoutRepeats")))
 				.contains(TestType.PUBLIC);
 		assertThat(merged.visibilityOf(SecurityPolicyMergerTest.class, Optional.of("merge"))).contains(TestType.HIDDEN);
+	}
+
+	/**
+	 * A layer hiding every test it does not list keeps a test hidden that another
+	 * layer makes public.
+	 */
+	@Test
+	void aLayerHidingUnlistedTestsKeepsATestHiddenThatAnotherLayerMakesPublic() {
+		String test = SecurityPolicyMergerTest.class.getCanonicalName() + "#listsCombineWithoutRepeats";
+
+		VisibilityAndScheduleConfiguration merged = mergedVisibility(visibilityLayer(true, List.of(), List.of()),
+				visibilityLayer(false, List.of(), List.of(test)));
+
+		assertThat(merged.theFollowingTestsArePublic()).isEmpty();
+		assertThat(merged.visibilityOf(SecurityPolicyMergerTest.class, Optional.of("listsCombineWithoutRepeats")))
+				.contains(TestType.HIDDEN);
+	}
+
+	/**
+	 * A layer listing a test as public itself still makes it public, even when it
+	 * hides every test it does not list.
+	 */
+	@Test
+	void aTestALayerHidingUnlistedTestsListsAsPublicStaysPublic() {
+		String test = SecurityPolicyMergerTest.class.getCanonicalName() + "#listsCombineWithoutRepeats";
+
+		VisibilityAndScheduleConfiguration merged = mergedVisibility(behaviorLayer(null),
+				visibilityLayer(true, List.of(), List.of(test)));
+
+		assertThat(merged.theFollowingTestsArePublic()).containsExactly(test);
+	}
+
+	/**
+	 * A test method hidden in one layer on the class it is inherited from stays
+	 * hidden where another layer makes it public on the inheriting class.
+	 */
+	@Test
+	void anInheritedTestHiddenInOneLayerStaysHiddenThatAnotherLayerMakesPublic() {
+		VisibilityAndScheduleConfiguration merged = mergedVisibility(
+				visibilityLayer(false, List.of(BaseTests.class.getCanonicalName() + "#inheritedTest"), List.of()),
+				visibilityLayer(false, List.of(), List.of(DerivedTests.class.getCanonicalName() + "#inheritedTest")));
+
+		assertThat(merged.theFollowingTestsArePublic()).isEmpty();
+		assertThat(merged.visibilityOf(DerivedTests.class, Optional.of("inheritedTest"))).contains(TestType.HIDDEN);
 	}
 
 	/**
@@ -509,6 +633,18 @@ class SecurityPolicyMergerTest {
 				layer("org.example", List.of(), none(), null));
 
 		assertThat(merged.regardingTheSupervisedCode().theFollowingTestBehaviorIsConfigured()).isNull();
+	}
+
+	/** A class declaring a test method that another class inherits. */
+	static class BaseTests {
+
+		/** A test method the subclass inherits; only its name is used. */
+		void inheritedTest() {
+		}
+	}
+
+	/** A class inheriting its test method from {@link BaseTests}. */
+	static final class DerivedTests extends BaseTests {
 	}
 
 	/** A nested class, so a test can name a class inside an enclosing one. */

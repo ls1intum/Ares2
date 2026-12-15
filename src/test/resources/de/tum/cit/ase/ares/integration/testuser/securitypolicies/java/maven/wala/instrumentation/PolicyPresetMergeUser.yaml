@@ -13,7 +13,7 @@ regardingTheSupervisedCode:
     regardingCommandExecutions: []
     regardingThreadCreations:
       - createTheFollowingNumberOfThreads: 6
-        ofThisClass: "Lambda-Expression"
+        ofThisClass: "*"
     regardingPackageImports:
       - importTheFollowingPackage: "java.nio.file"
     regardingTimeouts:

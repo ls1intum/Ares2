@@ -49,6 +49,15 @@ final class SecurityPolicyMerger {
 	/** The thread entry that covers every class not named in another entry. */
 	private static final String WILDCARD = "*";
 
+	/** The thread entry that stands for every lambda expression. */
+	private static final String LAMBDA = "Lambda-Expression";
+
+	/**
+	 * How a thread entry for a hidden thread start, which no {@code *} covers,
+	 * begins.
+	 */
+	private static final String IMPLICIT_PREFIX = "<implicit-thread-op:";
+
 	/** Prevents instances of this utility. */
 	private SecurityPolicyMerger() {
 		throw new UnsupportedOperationException("SecurityPolicyMerger is a utility class");
@@ -117,16 +126,19 @@ final class SecurityPolicyMerger {
 	 * but the last {@code *}, so within a layer the entries stay as written apart
 	 * from earlier {@code *} entries. Across layers, entries for the same class,
 	 * {@code *} or token become one entry, where the first stood, with the largest
-	 * count; a later layer offers only its first entry for that class.
+	 * count; a later layer offers only its first entry for that class. A named
+	 * entry then rises to the {@code *} count of each layer that leaves its class
+	 * to {@code *}.
 	 *
 	 * @param layers the thread entries, bottom first.
 	 * @return the merged entries.
 	 */
 	@Nonnull
 	static List<ThreadPermission> mergeThreads(@Nonnull List<List<ThreadPermission>> layers) {
+		List<List<ThreadPermission>> effective = layers.stream().map(SecurityPolicyMerger::lastWildcardOnly).toList();
 		List<ThreadPermission> merged = new ArrayList<>();
 		Map<String, Integer> firstIndexByClass = new HashMap<>();
-		for (List<ThreadPermission> layer : layers.stream().map(SecurityPolicyMerger::lastWildcardOnly).toList()) {
+		for (List<ThreadPermission> layer : effective) {
 			Map<String, Integer> knownBeforeThisLayer = Map.copyOf(firstIndexByClass);
 			Set<String> seenInThisLayer = new HashSet<>();
 			for (ThreadPermission entry : layer) {
@@ -141,7 +153,47 @@ final class SecurityPolicyMerger {
 				}
 			}
 		}
-		return List.copyOf(merged);
+		return merged.stream().map(entry -> withWildcardsOf(effective, entry)).toList();
+	}
+
+	/**
+	 * Raises a named entry to the {@code *} count of every layer that surely leaves
+	 * its class to {@code *}, since Ares checks a named entry before {@code *}: a
+	 * parent's ten {@code *} threads still hold for a class a leaf names with four.
+	 *
+	 * @param layers the thread entries Ares uses per layer, bottom first.
+	 * @param entry  a merged entry.
+	 * @return the entry, with the larger count where a layer's {@code *} grants
+	 *         more.
+	 */
+	@Nonnull
+	private static ThreadPermission withWildcardsOf(@Nonnull List<List<ThreadPermission>> layers,
+			@Nonnull ThreadPermission entry) {
+		if (WILDCARD.equals(entry.ofThisClass()) || entry.ofThisClass().startsWith(IMPLICIT_PREFIX)) {
+			return entry;
+		}
+		int wildcard = layers.stream().filter(layer -> leavesToWildcard(layer, entry.ofThisClass()))
+				.flatMap(List::stream).filter(candidate -> WILDCARD.equals(candidate.ofThisClass()))
+				.mapToInt(ThreadPermission::createTheFollowingNumberOfThreads).max().orElse(0);
+		return wildcard > entry.createTheFollowingNumberOfThreads()
+				? new ThreadPermission(wildcard, entry.ofThisClass())
+				: entry;
+	}
+
+	/**
+	 * Whether a layer surely leaves a class to its {@code *} entry: none of its
+	 * named entries could match the class. Any other class could be a supertype, so
+	 * beside a class only the lambda entry is surely no match, and beside the
+	 * lambda entry every class is.
+	 *
+	 * @param layer     one layer's thread entries.
+	 * @param className the class or lambda entry.
+	 * @return true when only the layer's {@code *} could apply.
+	 */
+	private static boolean leavesToWildcard(@Nonnull List<ThreadPermission> layer, @Nonnull String className) {
+		return layer.stream().map(ThreadPermission::ofThisClass)
+				.filter(name -> !WILDCARD.equals(name) && !name.startsWith(IMPLICIT_PREFIX))
+				.noneMatch(name -> LAMBDA.equals(name) == LAMBDA.equals(className));
 	}
 
 	/**
@@ -290,8 +342,8 @@ final class SecurityPolicyMerger {
 
 	/**
 	 * Merges visibility and schedule: the latest deadline, the longest extension
-	 * and the earliest early-run date win; a public entry is dropped when any
-	 * layer's own lists hide it, so a test one layer hides stays hidden.
+	 * and the earliest early-run date win; a public entry is dropped when any layer
+	 * could hide it, so a test one layer hides stays hidden.
 	 *
 	 * @param layers the layers that set the category, bottom first.
 	 * @return the merged category; null when no layer sets it.
@@ -381,15 +433,22 @@ final class SecurityPolicyMerger {
 	}
 
 	/**
-	 * Whether a layer's own lists hide what an entry names: the nearest of the
-	 * entry itself, its class and each enclosing class that the layer lists
-	 * decides, as within one layer a method entry beats its class.
+	 * Whether a layer could hide what an entry names. The entry itself decides
+	 * first; then a hidden entry for the same method on any class, which may be a
+	 * supertype the test inherits it from; then its class and each enclosing class;
+	 * and without any of them, the layer's switch for unlisted tests.
 	 *
 	 * @param layer the layer.
 	 * @param entry a public entry, a class name with an optional {@code #method}.
-	 * @return true when that nearest listing is hidden.
+	 * @return true when the layer could hide it.
 	 */
 	static boolean hidesEntry(@Nonnull VisibilityAndScheduleConfiguration layer, @Nonnull String entry) {
+		if (layer.theFollowingTestsArePublic().contains(entry) && !layer.theFollowingTestsAreHidden().contains(entry)) {
+			return false;
+		}
+		if (hidesTheMethodOnAnyClass(layer, entry)) {
+			return true;
+		}
 		for (String candidate : coveringEntries(entry)) {
 			if (layer.theFollowingTestsAreHidden().contains(candidate)) {
 				return true;
@@ -398,7 +457,23 @@ final class SecurityPolicyMerger {
 				return false;
 			}
 		}
-		return false;
+		return Boolean.TRUE.equals(layer.testsNotListedHereAreHidden());
+	}
+
+	/**
+	 * Whether a layer hides a method of the same name as a method entry, on any
+	 * class. The merge does not know which classes a test inherits from, so it
+	 * assumes the hiding one could be such a supertype.
+	 *
+	 * @param layer the layer.
+	 * @param entry a public entry, a class name with an optional {@code #method}.
+	 * @return true when the entry names a method the layer hides on some class.
+	 */
+	private static boolean hidesTheMethodOnAnyClass(@Nonnull VisibilityAndScheduleConfiguration layer,
+			@Nonnull String entry) {
+		int hash = entry.indexOf('#');
+		return hash >= 0 && layer.theFollowingTestsAreHidden().stream()
+				.anyMatch(hidden -> hidden.endsWith(entry.substring(hash)));
 	}
 
 	/**

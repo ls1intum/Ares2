@@ -84,13 +84,16 @@ From the bottom: the presets, then the parent files (the farthest first), then y
 
 - **Permission lists** combine; a repeated entry counts once.
 - **Thread entries** for the same class from different layers become one entry with the larger
-  count.
+  count. A class one layer names keeps the `*` count of a layer that names no class that
+  could match it. A parent's ten `*` threads thus still hold for lambdas a child limits to four.
 - **Limits** take the most generous layer: the longest timeout, the longest strict timeout and
   grace period, and the largest output limit.
 - **What keeps tests secret** takes the most protective layer. A test hidden in any layer stays
-  hidden, even where another layer lists it as public. The latest deadline, the longest
-  extension, the earliest `theHiddenTestsAreRunBefore` and the lowest feedback level win.
-  `testsNotListedHereAreHidden` and `onlyPrivilegedExceptionsAreReported` hold when any layer
+  hidden, even where another layer lists it as public. That covers a test a layer hides through
+  `testsNotListedHereAreHidden`. It covers a test method a layer hides on a superclass too: Ares
+  drops a public entry whenever any layer hides a method of the same name.
+  The latest deadline, the longest extension, the earliest `theHiddenTestsAreRunBefore` and
+  the lowest feedback level win. `testsNotListedHereAreHidden` and `onlyPrivilegedExceptionsAreReported` hold when any layer
   sets them.
 - **Other single values**, such as the failure message, output mirroring and the I/O manager,
   come from the nearest layer that sets them. The two I/O-manager fields always come together.

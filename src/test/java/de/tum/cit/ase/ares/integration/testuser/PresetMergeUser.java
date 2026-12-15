@@ -69,8 +69,8 @@ public class PresetMergeUser {
 	}
 
 	/**
-	 * The file allows six lambda threads where the annotation preset allows four,
-	 * so six start, archunit and aspectj.
+	 * The file allows six threads of any class where the annotation preset names
+	 * lambdas with four, so six lambda threads start, archunit and aspectj.
 	 */
 	@PublicTest
 	@Policy(value = POLICIES + "archunit/aspectj/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS
@@ -131,8 +131,8 @@ public class PresetMergeUser {
 	}
 
 	/**
-	 * The file allows six lambda threads where the annotation preset allows four,
-	 * so six start, archunit and instrumentation.
+	 * The file allows six threads of any class where the annotation preset names
+	 * lambdas with four, so six lambda threads start, archunit and instrumentation.
 	 */
 	@PublicTest
 	@Policy(value = POLICIES + "archunit/instrumentation/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS
@@ -186,8 +186,8 @@ public class PresetMergeUser {
 	}
 
 	/**
-	 * The file allows six lambda threads where the annotation preset allows four,
-	 * so six start, wala and aspectj.
+	 * The file allows six threads of any class where the annotation preset names
+	 * lambdas with four, so six lambda threads start, wala and aspectj.
 	 */
 	@PublicTest
 	@Policy(value = POLICIES + "wala/aspectj/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS
@@ -244,8 +244,8 @@ public class PresetMergeUser {
 	}
 
 	/**
-	 * The file allows six lambda threads where the annotation preset allows four,
-	 * so six start, wala and instrumentation.
+	 * The file allows six threads of any class where the annotation preset names
+	 * lambdas with four, so six lambda threads start, wala and instrumentation.
 	 */
 	@PublicTest
 	@Policy(value = POLICIES + "wala/instrumentation/PolicyPresetMergeUser.yaml", withinPath = SUBJECTS
