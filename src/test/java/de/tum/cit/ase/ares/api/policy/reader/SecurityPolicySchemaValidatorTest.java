@@ -540,7 +540,7 @@ class SecurityPolicySchemaValidatorTest {
 		String arguments = command0 + ".withTheseArguments";
 		return Stream.concat(Stream.of(
 				broken("root unknown field", "", "extra", text, "", "policy.schema.unknown.field", ROOT, "extra",
-						"regardingTheSupervisedCode, " + version),
+						"basedOnTheFollowingPresets, extendsThePolicyFile, regardingTheSupervisedCode, " + version),
 				broken("root missing field", "", version, null, "", "policy.schema.missing.field", ROOT, version),
 				broken("root null field", "", "regardingTheSupervisedCode", NODES.nullNode(), "", "policy.schema.null",
 						"regardingTheSupervisedCode"),
