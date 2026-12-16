@@ -88,7 +88,9 @@ From the bottom: the presets, then the parent files (the farthest first), then y
   parent's ten `*` threads thus still hold for lambdas a child limits to four. Ares refuses two
   layers that name different thread classes, such as `java.lang.Thread` and a `Worker` that
   extends it, because it cannot tell before the run which count applies. Name thread
-  classes in one file only, and use `*` or `Lambda-Expression` in the others.
+  classes in one file only, and use `*` or `Lambda-Expression` in the others. Within one
+  file only the first entry for a class counts, as without layers: a file listing
+  `Lambda-Expression` with three and then nine threads allows three.
 - **Limits** take the most generous layer: the longest timeout, the longest strict timeout and
   grace period, and the largest output limit.
 - **What keeps tests secret** takes the most protective layer. Hidden entries combine. Ares
