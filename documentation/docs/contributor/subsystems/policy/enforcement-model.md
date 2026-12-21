@@ -19,6 +19,20 @@ head teacher has to keep the office's instructions in their own hands.
 [Who is who](/instructor/who-is-who)
 :::
 
+## From policy file to tests
+
+The diagram follows one policy file from reading to enforcement. The decision in the middle is
+the rule the next section explains. A resource category with an empty list gets an
+architecture test and an aspect-oriented programming (AOP) test. A category with at least one
+grant gets the AOP test alone. Ares creates the priority and fixed architecture tests for every
+policy.
+
+![How a policy file becomes architecture tests and AOP tests](./PolicyTranslation.svg)
+
+[Policy Reader and Director](reader-and-director.md) describes the classes the diagram names,
+together with
+[Test-Case Factory and Builder](../securitytest/test-case-factory-and-builder.md).
+
 ## Static and runtime responsibility
 
 ArchUnit and T. J. Watson Libraries for Analysis (WALA) can reject a complete operation domain, but they cannot decide
