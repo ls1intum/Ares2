@@ -427,6 +427,74 @@ public abstract class LinkCreationContract {
 	}
 
 	/**
+	 * Moving or renaming a link that points nowhere checks the link itself, so it
+	 * is allowed where both folders may be changed and refused where the new folder
+	 * may not.
+	 *
+	 * @throws IOException if a folder cannot be made
+	 */
+	@Test
+	void aMoveOfADanglingLinkChecksTheLinkItself() throws IOException {
+		Path from = Files.createDirectories(root.resolve("from"));
+		Path to = Files.createDirectories(root.resolve("to"));
+		Path link = from.resolve("link");
+		makeLink(link, root.resolve("missing"));
+		String[] both = new String[] { from.toString(), to.toString() };
+		install(both, both);
+
+		assertThatCode(() -> check("overwrite", move(link, to.resolve("moved")))).doesNotThrowAnyException();
+		assertThatCode(() -> check("overwrite", renameTo(link.toFile(), to.resolve("moved").toFile())))
+				.doesNotThrowAnyException();
+		install(new String[] { from.toString() }, new String[] { from.toString() });
+		assertThatThrownBy(() -> check("overwrite", move(link, to.resolve("moved"))))
+				.isInstanceOf(SecurityException.class);
+	}
+
+	/**
+	 * Moving a file onto a link that points nowhere replaces the link, so the link
+	 * itself is checked: allowed where its folder may be changed, refused where it
+	 * may not.
+	 *
+	 * @throws IOException if a file cannot be made
+	 */
+	@Test
+	void aMoveOntoADanglingLinkChecksTheLinkItself() throws IOException {
+		Path from = Files.createDirectories(root.resolve("from"));
+		Path to = Files.createDirectories(root.resolve("to"));
+		Path file = Files.writeString(from.resolve("file.txt"), "text");
+		Path link = to.resolve("link");
+		makeLink(link, root.resolve("missing"));
+		String[] both = new String[] { from.toString(), to.toString() };
+		install(both, both);
+
+		assertThatCode(() -> check("overwrite", move(file, link))).doesNotThrowAnyException();
+		install(new String[] { from.toString() }, new String[] { from.toString() });
+		assertThatThrownBy(() -> check("overwrite", move(file, link))).isInstanceOf(SecurityException.class);
+	}
+
+	/**
+	 * Moving a link that points nowhere into a folder that may be read is still
+	 * refused when the link may not be read at its old place, so a move of a link
+	 * keeps the check that it adds no read access.
+	 *
+	 * @throws IOException if a folder cannot be made
+	 */
+	@Test
+	void aMoveOfADanglingLinkKeepsTheReadCheck() throws IOException {
+		Path hidden = Files.createDirectories(root.resolve("hidden"));
+		Path open = Files.createDirectories(root.resolve("open"));
+		Path link = hidden.resolve("link");
+		makeLink(link, root.resolve("missing"));
+		String[] both = new String[] { hidden.toString(), open.toString() };
+		install(new String[] { open.toString() }, both, both);
+
+		assertThatThrownBy(() -> check("overwrite", move(link, open.resolve("moved"))))
+				.isInstanceOf(SecurityException.class).hasMessageContaining("link");
+		install(both, both, both);
+		assertThatCode(() -> check("overwrite", move(link, open.resolve("moved")))).doesNotThrowAnyException();
+	}
+
+	/**
 	 * A write that deletes its file on close checks the file for deleting, and not
 	 * the written text, so an allowed file passes and a file without a delete
 	 * permission is still refused.
