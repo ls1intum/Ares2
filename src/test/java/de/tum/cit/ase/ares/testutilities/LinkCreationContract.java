@@ -14,6 +14,10 @@ import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -424,6 +428,53 @@ public abstract class LinkCreationContract {
 		install(new String[] { moved.resolve("report.txt").toString() }, both, both);
 
 		assertThatCode(() -> check("overwrite", move(folder, moved))).doesNotThrowAnyException();
+	}
+
+	/**
+	 * A file the folder may hold counts even when its presence cannot be told, here
+	 * because a folder inside may not be searched, so hiding a file that way cannot
+	 * carry it into a readable name. Skipped where search permission cannot be
+	 * removed, as on Windows or for the root user.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void aFolderMoveChecksAFileWhosePresenceCannotBeTold() throws IOException {
+		Path folder = Files.createDirectories(root.resolve("hidden/folder"));
+		Path inner = Files.createDirectories(folder.resolve("inner"));
+		Path scratch = Files.createDirectories(root.resolve("scratch"));
+		Files.writeString(inner.resolve("secret.txt"), "secret");
+		Path moved = scratch.resolve("moved");
+		String[] both = new String[] { scratch.toString(), root.resolve("hidden").toString() };
+		install(new String[] { moved.resolve("inner/secret.txt").toString() }, both, both);
+		Set<PosixFilePermission> searchable = forbidSearching(inner);
+		try {
+			assertThatThrownBy(() -> check("overwrite", move(folder, moved))).isInstanceOf(SecurityException.class)
+					.hasMessageContaining("secret.txt");
+		} finally {
+			Files.setPosixFilePermissions(inner, searchable);
+		}
+	}
+
+	/**
+	 * Takes search permission from a folder, or skips the test where that does not
+	 * hide what the folder holds.
+	 *
+	 * @param folder the folder
+	 * @return its permissions before, to restore
+	 * @throws IOException if they cannot be read or changed
+	 */
+	private static Set<PosixFilePermission> forbidSearching(Path folder) throws IOException {
+		Assumptions.assumeTrue(Files.getFileStore(folder).supportsFileAttributeView(PosixFileAttributeView.class),
+				"this file system has no search permission");
+		Set<PosixFilePermission> before = Files.getPosixFilePermissions(folder);
+		Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("rw-------"));
+		Path probe = folder.resolve("secret.txt");
+		if (Files.exists(probe, LinkOption.NOFOLLOW_LINKS) || Files.notExists(probe, LinkOption.NOFOLLOW_LINKS)) {
+			Files.setPosixFilePermissions(folder, before);
+			Assumptions.abort("this user can still look inside a folder that may not be searched");
+		}
+		return before;
 	}
 
 	/**

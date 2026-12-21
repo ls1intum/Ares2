@@ -1579,8 +1579,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	/**
 	 * Refuses moving a folder onto a place where a permission names something
 	 * inside it, unless the file that lands there may already be read or run at its
-	 * old place. Only that file can tell whether the move adds access, so a file
-	 * the folder does not hold adds none and is not checked.
+	 * old place. A file the folder surely does not hold adds no access and is not
+	 * checked; one whose presence cannot be told, as in a folder that may not be
+	 * searched, is checked as if it were there.
 	 *
 	 * @param newName             the new name
 	 * @param original            the folder
@@ -1604,7 +1605,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				{ "execute", "pathsAllowedToBeExecuted" } }) {
 			for (Path inside : grantsInside(place, getValueFromSettings(access[1]))) {
 				Path source = folder.resolve(place.relativize(inside).toString());
-				if (Files.exists(source, LinkOption.NOFOLLOW_LINKS)) {
+				if (!Files.notExists(source, LinkOption.NOFOLLOW_LINKS)) {
 					checkSinglePathRole(access[0], access[1], movedEntry(new Object[] { source }), false, methodToCheck,
 							studentCalledMethod, fullMethodSignature);
 				}
