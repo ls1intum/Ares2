@@ -1623,6 +1623,32 @@ public class SecurityPolicyYAMLReaderTest {
 		}
 
 		/**
+		 * Reads a policy stored as an entry of a JAR that names a parent stored next to
+		 * it, and checks that the parent is refused, since an entry has no folder on
+		 * disk to look the parent up in.
+		 */
+		@Test
+		@DisplayName("Should refuse a parent named by a policy in a JAR entry")
+		void shouldRefuseAParentNamedByAPolicyInAJarEntry(@TempDir Path tempDir) throws IOException {
+			Path jar = tempDir.resolve("fixture.jar");
+			try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+				out.putNextEntry(new JarEntry("policy.yaml"));
+				out.write(("thisPolicyFileCompliesToThePolicyVersion: 1\nextendsThePolicyFile: \"base.yaml\"\n" + BODY)
+						.getBytes(StandardCharsets.UTF_8));
+				out.closeEntry();
+				out.putNextEntry(new JarEntry("base.yaml"));
+				out.write(minimalPolicy().getBytes(StandardCharsets.UTF_8));
+				out.closeEntry();
+			}
+			Path entry = jar.resolve("policy.yaml");
+
+			SecurityException refusal = assertThrows(SecurityException.class,
+					() -> reader.readComposedSecurityPolicyFrom(entry, List.of()));
+			assertEquals(Messages.localized("security.policy.parent.missing", "base.yaml", entry),
+					refusal.getMessage());
+		}
+
+		/**
 		 * Reads a policy through a link and checks that the file listed for protection
 		 * is the file the link pointed at when it was read.
 		 */
