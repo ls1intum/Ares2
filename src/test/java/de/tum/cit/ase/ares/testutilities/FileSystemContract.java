@@ -1148,21 +1148,22 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * A path whose real place cannot be found, such as a link whose target is
-	 * missing or a name below it, is refused even inside an allowed folder, while a
-	 * missing file in a real folder is still judged by where it lies.
+	 * A name below a link whose target is missing has no real place, so it is
+	 * refused even inside an allowed folder. The link itself is judged where its
+	 * target would be made, and a missing file in a real folder by where it lies.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException                  if the folder cannot be resolved
 	 * @throws ReflectiveOperationException if the target type is missing
 	 */
 	@Test
-	void aPathWhoseRealPlaceCannotBeFoundIsRefused(@TempDir Path directory)
+	void aPathBelowALinkThatPointsNowhereIsRefused(@TempDir Path directory)
 			throws IOException, ReflectiveOperationException {
 		Path folder = directory.toRealPath();
 		Path link = danglingLink(folder);
 		String[] allowed = new String[] { folder.toString() };
-		assertThat(pathForbidden(link, allowed)).isTrue();
+		assertThat(pathForbidden(link, allowed)).isFalse();
+		assertThat(pathForbidden(link, new String[] { folder.resolve("other").toString() })).isTrue();
 		assertThat(pathForbidden(link.resolve("child"), allowed)).isTrue();
 		assertThat(pathForbidden(folder.resolve("missing-file"), allowed)).isFalse();
 		assertThat(pathForbidden(folder.resolve("missing-file"), new String[] { folder.resolve("other").toString() }))
@@ -1637,22 +1638,330 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * A link whose target is missing has no real place to check, so creating,
-	 * writing and reading through it are refused, even under a rule for every
-	 * action on its folder.
+	 * A write through a link whose target is missing makes that target, so it is
+	 * checked where the target would be made: allowed inside the allowed folder,
+	 * refused outside it, and refused on a protected file, also when every path may
+	 * be written and the target cannot be told. The allowed write makes the target
+	 * where the check expected it.
 	 *
 	 * @param directory the test folder
-	 * @throws IOException if the folder cannot be resolved
+	 * @throws IOException if a folder cannot be made
 	 */
 	@Test
-	void aDanglingLinkIsRefusedForEveryActionThatFollowsIt(@TempDir Path directory) throws IOException {
+	void aLinkWhoseTargetIsMissingIsCheckedWhereTheTargetWouldBe(@TempDir Path directory) throws IOException {
 		Path folder = directory.toRealPath();
-		Path link = danglingLink(folder);
-		grant(folder, "delete", "create", "overwrite", "read");
-		assertThat(refusal("create", createFile(link))).hasMessageContaining(link.getFileName().toString());
-		assertThat(refusal("overwrite", open(link, StandardOpenOption.CREATE, StandardOpenOption.WRITE)))
-				.hasMessageContaining(link.getFileName().toString());
-		assertThat(refusal("read", read(Path.class, link))).hasMessageContaining(link.getFileName().toString());
+		Path inside = Files.createDirectory(folder.resolve("inside"));
+		Path outside = Files.createDirectory(folder.resolve("outside"));
+		Path towardsInside = link(inside.resolve("towards-inside"), inside.resolve("new.txt"));
+		Path towardsOutside = link(inside.resolve("towards-outside"), outside.resolve("new.txt"));
+		grant(inside, "create", "overwrite", "read");
+		assertAllowed("create", open(towardsInside, StandardOpenOption.CREATE, StandardOpenOption.WRITE));
+		assertAllowed("overwrite", open(towardsInside, StandardOpenOption.CREATE, StandardOpenOption.WRITE));
+		assertAllowed("read", read(Path.class, towardsInside));
+		Files.writeString(towardsInside, "made");
+		assertThat(inside.resolve("new.txt")).hasContent("made");
+		assertThat(refusal("overwrite", open(towardsOutside, StandardOpenOption.CREATE, StandardOpenOption.WRITE)))
+				.hasMessageContaining("towards-outside");
+		assertThat(refusal("read", read(Path.class, towardsOutside))).hasMessageContaining("towards-outside");
+		grantEverything();
+		set("pathsProtectedFromChange", new String[] { outside.resolve("new.txt").toString() });
+		assertThat(refusal("overwrite", open(towardsOutside, StandardOpenOption.CREATE, StandardOpenOption.WRITE))
+				.getMessage()).contains(protectedFile());
+		Files.createDirectory(outside.resolve("sub"));
+		Path viaParentStep = link(outside.resolve("via-parent-step"), Path.of("sub/../new.txt"));
+		assertThat(refusal("overwrite", open(viaParentStep, StandardOpenOption.CREATE, StandardOpenOption.WRITE))
+				.getMessage()).contains(protectedFile());
+	}
+
+	/**
+	 * A write through a link that points nowhere along a path with a {@code ..} is
+	 * refused, since Windows applies {@code ..} before the links before it and
+	 * other systems after, so where the target would be made cannot be told.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if a folder cannot be made
+	 */
+	@Test
+	void aWriteThroughALinkThatPointsNowhereAlongAParentStepIsRefused(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path allowed = Files.createDirectory(folder.resolve("allowed"));
+		Files.createDirectory(allowed.resolve("sub"));
+		link(allowed.resolve("named"), allowed.resolve("new.txt"));
+		grant(folder, "create", "overwrite");
+		assertAllowed("overwrite", open(allowed.resolve("named"), StandardOpenOption.CREATE, StandardOpenOption.WRITE));
+		assertThat(refusal("overwrite",
+				open(allowed.resolve("sub/../named"), StandardOpenOption.CREATE, StandardOpenOption.WRITE)))
+						.hasMessageContaining("named");
+	}
+
+	/**
+	 * A loop of links leads nowhere, so a write through it is refused, while
+	 * deleting it removes only the link and stays allowed, also with a protected
+	 * file in place.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void aLoopOfLinksIsRefusedForWritingButMayBeDeleted(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path first = link(folder.resolve("first"), folder.resolve("second"));
+		link(folder.resolve("second"), first);
+		grant(folder, "delete", "overwrite", "read");
+		protectedPolicy(Files.createDirectory(folder.resolve("policy")));
+		assertThat(refusal("overwrite", open(first, StandardOpenOption.WRITE))).hasMessageContaining("first");
+		assertAllowed("delete", deleteOf(first));
+		assertAllowed("delete", method(File.class, "delete", new Class<?>[0], first.toFile()));
+	}
+
+	/**
+	 * The folder holding a protected file cannot be moved away under another
+	 * spelling of its name, where the file system ignores case and gives the
+	 * spelling back. Skipped elsewhere.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void theFolderOfAProtectedFileCannotBeMovedUnderAnotherSpelling(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path policyFolder = Files.createDirectory(folder.resolve("Policy"));
+		Path otherSpelling = folder.resolve("policy");
+		Assumptions.assumeTrue(
+				Files.isDirectory(otherSpelling, LinkOption.NOFOLLOW_LINKS)
+						&& "Policy".equals(otherSpelling.toRealPath().getFileName().toString()),
+				"this file system tells names apart by case, or does not give their spelling back");
+		protectedPolicy(policyFolder);
+		grantEverything();
+		assertThat(refusal("overwrite", moveOf(otherSpelling, folder.resolve("moved"))).getMessage())
+				.contains(protectedFile());
+		assertThat(refusal("delete", moveOf(otherSpelling, folder.resolve("moved"))).getMessage())
+				.contains(protectedFile());
+	}
+
+	/**
+	 * A delete permission that names a link itself lets that link be deleted, even
+	 * when it points nowhere, but not a name below it, another link to the same
+	 * file, or the link once another policy no longer names it for deleting, even
+	 * when that policy still lets the link's target be deleted. Deleting the link
+	 * leaves its target in place.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void aDeletePermissionNamingALinkLetsThatLinkBeDeleted(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path target = existing(Files.createDirectory(folder.resolve("data")));
+		Path work = Files.createDirectory(folder.resolve("work"));
+		Path named = link(work.resolve("named"), target);
+		Path other = link(work.resolve("other"), target);
+		Path nowhere = link(work.resolve("nowhere"), folder.resolve("missing"));
+		grant(named, "delete");
+		assertAllowed("delete", deleteOf(named));
+		assertAllowed("delete", method(File.class, "delete", new Class<?>[0], named.toFile()));
+		assertThat(refusal("delete", deleteOf(other))).hasMessageContaining("other");
+		grant(named, "read");
+		assertThat(refusal("delete", deleteOf(named))).hasMessageContaining("named");
+		grant(target.getParent(), "delete");
+		assertThat(refusal("delete", deleteOf(named))).hasMessageContaining("named");
+		grant(named, "delete");
+		assertAllowed("delete", deleteOf(named));
+		Files.delete(named);
+		assertThat(target).exists();
+		grant(nowhere, "delete");
+		assertAllowed("delete", deleteOf(nowhere));
+		assertThat(refusal("delete", deleteOf(nowhere.resolve("child")))).hasMessageContaining("child");
+	}
+
+	/**
+	 * A named link is found however its name is spelt, where the file system
+	 * ignores case and gives the spelling back. Skipped elsewhere.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void aNamedLinkIsFoundInAnotherSpelling(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path target = existing(Files.createDirectory(folder.resolve("data")));
+		Path work = Files.createDirectory(folder.resolve("work"));
+		Path named = link(work.resolve("Named"), target);
+		Path otherSpelling = work.resolve("named");
+		Assumptions.assumeTrue(
+				Files.isSymbolicLink(otherSpelling)
+						&& "Named".equals(otherSpelling.toRealPath(LinkOption.NOFOLLOW_LINKS).getFileName().toString()),
+				"this file system tells names apart by case, or does not give their spelling back");
+		grant(named, "delete");
+		assertAllowed("delete", deleteOf(otherSpelling));
+		grant(otherSpelling, "delete");
+		assertAllowed("delete", deleteOf(named));
+	}
+
+	/**
+	 * A named link counts only while a link stands there: once it is replaced by a
+	 * file, the file is judged by the permissions like any other.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void aNamedLinkReplacedByAFileIsNoLongerExempt(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path target = existing(Files.createDirectory(folder.resolve("data")));
+		Path named = link(Files.createDirectory(folder.resolve("work")).resolve("named"), target);
+		grant(named, "delete");
+		Files.delete(named);
+		Files.writeString(named, "file");
+		assertThat(refusal("delete", deleteOf(named))).hasMessageContaining("named");
+	}
+
+	/**
+	 * The links a list names count only together with the very list they were
+	 * installed with, so an installation mixed from two policies honours none.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void namedLinksCountOnlyWithTheListTheyCameWith(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path nowhere = link(Files.createDirectory(folder.resolve("work")).resolve("nowhere"),
+				folder.resolve("missing"));
+		grant(nowhere, "delete");
+		Object installed = AdviceSettings.read(fileSystemMode(), "linkEntriesAllowedToBeDeleted");
+		set("linkEntriesAllowedToBeDeleted",
+				JavaAOPTestCaseSettings.linkEntriesOf(new String[0], new String[] { nowhere.toString() }));
+		assertThat(refusal("delete", deleteOf(nowhere))).hasMessageContaining("nowhere");
+		set("pathsAllowedToBeDeleted", new String[] { nowhere.toString() });
+		assertAllowed("delete", deleteOf(nowhere));
+		set("linkEntriesAllowedToBeDeleted", installed);
+		assertThat(refusal("delete", deleteOf(nowhere))).hasMessageContaining("nowhere");
+	}
+
+	/**
+	 * Moving a file onto a link the policy names for overwriting, creating and
+	 * deleting replaces that link and is allowed, and leaves the link's target in
+	 * place; onto a link named only for reading it is refused.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void aMoveOntoANamedLinkIsAllowed(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path target = existing(Files.createDirectory(folder.resolve("data")));
+		Path from = Files.createDirectory(folder.resolve("from"));
+		Path file = Files.writeString(from.resolve("file.txt"), "text");
+		Path named = link(Files.createDirectory(folder.resolve("work")).resolve("named"), target);
+		set("pathsAllowedToBeRead", new String[] { "*" });
+		for (String action : new String[] { "overwrite", "create", "delete" }) {
+			set(settingOf(action), new String[] { from.toString(), named.toString() });
+		}
+		assertAllowed("overwrite", moveOf(file, named, StandardCopyOption.REPLACE_EXISTING));
+		assertAllowed("delete", moveOf(file, named, StandardCopyOption.REPLACE_EXISTING));
+		Path copy = Files.writeString(from.resolve("copy.txt"), "text");
+		Files.move(copy, named, StandardCopyOption.REPLACE_EXISTING);
+		assertThat(named).isRegularFile();
+		assertThat(target).hasContent("data");
+		Files.delete(named);
+		link(named, target);
+		for (String action : new String[] { "overwrite", "create", "delete" }) {
+			set(settingOf(action), new String[] { from.toString() });
+		}
+		assertThat(refusal("overwrite", moveOf(file, named, StandardCopyOption.REPLACE_EXISTING)))
+				.hasMessageContaining("named");
+	}
+
+	/**
+	 * Moving or renaming a named link checks, for reading, where the link points,
+	 * so it may go to a readable folder when its target may be read, and not when
+	 * its target may not.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void aMovedNamedLinkIsReadWhereItPoints(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path target = existing(Files.createDirectory(folder.resolve("data")));
+		Path secret = Files.writeString(Files.createDirectory(folder.resolve("secret")).resolve("s.txt"), "s");
+		Path work = Files.createDirectory(folder.resolve("work"));
+		Path out = Files.createDirectory(folder.resolve("out"));
+		Path named = link(work.resolve("named"), target);
+		Path hidden = link(work.resolve("hidden"), secret);
+		set("pathsAllowedToBeRead", new String[] { named.toString(), out.toString() });
+		for (String action : new String[] { "overwrite", "create", "delete" }) {
+			set(settingOf(action), new String[] { named.toString(), hidden.toString(), out.toString() });
+		}
+		assertAllowed("overwrite", moveOf(named, out.resolve("moved")));
+		assertAllowed("overwrite", method(File.class, "renameTo", new Class<?>[] { File.class }, named.toFile(),
+				out.resolve("moved").toFile()));
+		assertThat(refusal("overwrite", moveOf(hidden, out.resolve("moved")))).hasMessageContaining("hidden");
+	}
+
+	/**
+	 * A path of a type outside the JDK is refused before a named link is looked
+	 * for, so its code never runs, also when it comes already wrapped as an entry.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void aForeignPathIsRefusedBeforeANamedLinkIsLookedFor(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path named = link(folder.resolve("named"), existing(Files.createDirectory(folder.resolve("data"))));
+		grant(named, "delete");
+		Path foreign = (Path) Proxy.newProxyInstance(FileSystemContract.class.getClassLoader(),
+				new Class<?>[] { Path.class }, (proxy, invoked, arguments) -> {
+					throw new AssertionError("the foreign path ran " + invoked.getName());
+				});
+		assertThrows(SecurityException.class, () -> BaselineAdviceProbe.check(fileSystemMode(), "delete",
+				method(Files.class, "delete", new Class<?>[] { Path.class }, null, foreign)));
+		Object wrapped = fileTarget(foreign);
+		assertThrows(SecurityException.class, () -> BaselineAdviceProbe.check(fileSystemMode(), "delete",
+				method(Files.class, "delete", new Class<?>[] { Path.class }, null, wrapped)));
+	}
+
+	/**
+	 * A call of {@code Files.delete}.
+	 *
+	 * @param path the file
+	 * @return the call
+	 */
+	private static Call deleteOf(Path path) {
+		return method(Files.class, "delete", new Class<?>[] { Path.class }, null, path);
+	}
+
+	/**
+	 * A call of {@code Files.move}.
+	 *
+	 * @param source      the file to move
+	 * @param destination its new place
+	 * @param options     the options
+	 * @return the call
+	 */
+	private static Call moveOf(Path source, Path destination, CopyOption... options) {
+		return method(Files.class, "move", new Class<?>[] { Path.class, Path.class, CopyOption[].class }, null, source,
+				destination, options);
+	}
+
+	/**
+	 * A path wrapped as an entry, as the backend under test wraps it.
+	 *
+	 * @param path the path
+	 * @return the wrapped path
+	 */
+	private Object fileTarget(Path path) {
+		try {
+			Class<?> helpers = fileHelpers();
+			Class<?> type = Class.forName(helpers.getPackageName() + ".FileTarget", true, helpers.getClassLoader());
+			Constructor<?> make = type.getDeclaredConstructor(Path.class, boolean.class);
+			make.setAccessible(true);
+			return make.newInstance(path, true);
+		} catch (ReflectiveOperationException unmade) {
+			throw new IllegalStateException(unmade);
+		}
 	}
 
 	/**

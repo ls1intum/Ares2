@@ -12,10 +12,12 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -311,7 +313,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				// Resolve ALL symlinks to get the true canonical path
 				// Do NOT use NOFOLLOW_LINKS here - we want to follow symlinks to see the real
 				// target
-				candidate = target.entry() ? entryPlace(actualPath.toAbsolutePath()) : actualPath.toRealPath();
+				candidate = target.entry() ? entryPlace(actualPath.toAbsolutePath()) : placeLinksFollowed(actualPath);
 			} catch (IOException unresolvable) {
 				return true;
 			}
@@ -436,9 +438,11 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * Checks the values an action reads. Values acted on as entries, see
 	 * {@link #actsOnEntries}, have their last link not followed, but only after the
 	 * ignored values are dropped, since an ignored value such as written text names
-	 * no file. Other values follow every link.
+	 * no file. A symbolic link the policy names for this very action is not checked
+	 * as an entry. Other values follow every link.
 	 *
 	 * @param onEntries             whether the values are checked as entries
+	 * @param namedLinks            the links named for this action, or {@code null}
 	 * @param values                the values
 	 * @param allowedPaths          the allowed paths; null or empty allows nothing
 	 * @param ignore                the values to skip
@@ -446,13 +450,93 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * @return the first path that is not allowed, or null if none is
 	 */
 	@Nullable
-	private static String checkValuesOfAction(boolean onEntries, @Nonnull Object[] values,
-			@Nullable String[] allowedPaths, @Nonnull IgnoreValues ignore, boolean allowNonExistingPaths) {
+	private static String checkValuesOfAction(boolean onEntries, @Nullable String[] namedLinks,
+			@Nonnull Object[] values, @Nullable String[] allowedPaths, @Nonnull IgnoreValues ignore,
+			boolean allowNonExistingPaths) {
 		if (onEntries) {
-			return checkIfVariableCriteriaIsViolated(asEntries(filterVariables(values, ignore)), allowedPaths,
-					IgnoreValues.NONE, allowNonExistingPaths);
+			return checkIfVariableCriteriaIsViolated(withoutNamedLinks(asEntries(filterVariables(values, ignore)),
+					namedLinks), allowedPaths, IgnoreValues.NONE, allowNonExistingPaths);
 		}
 		return checkIfVariableCriteriaIsViolated(values, allowedPaths, ignore, allowNonExistingPaths);
+	}
+
+	/**
+	 * The symbolic links the policy names for an action whose list is the one
+	 * given. They count only while they were installed with that very list, so a
+	 * list and links of different installations never combine.
+	 *
+	 * @param action       the action
+	 * @param allowedPaths the list read for the action
+	 * @return the links' places, or {@code null}
+	 */
+	@Nullable
+	private static String[] namedLinksOf(@Nonnull String action, @Nullable String[] allowedPaths) {
+		@Nullable
+		String setting = switch (action) {
+		case "overwrite" -> "linkEntriesAllowedToBeOverwritten";
+		case "create" -> "linkEntriesAllowedToBeCreated";
+		case "delete" -> "linkEntriesAllowedToBeDeleted";
+		default -> null;
+		};
+		if (setting == null || allowedPaths == null) {
+			return null;
+		}
+		@Nullable
+		Object[] installed = getValueFromSettings(setting);
+		return installed != null && installed.length == 2 && installed[0] == allowedPaths
+				&& installed[1] instanceof String[] links ? links : null;
+	}
+
+	/**
+	 * The entries without the symbolic links the policy names, each still a link.
+	 *
+	 * @param entries    the entries, or {@code null}
+	 * @param namedLinks the named links' places, or {@code null}
+	 * @return the entries left
+	 */
+	@Nonnull
+	private static Object[] withoutNamedLinks(@Nullable Object[] entries, @Nullable String[] namedLinks) {
+		if (entries == null) {
+			return new Object[0];
+		}
+		if (namedLinks == null || namedLinks.length == 0) {
+			return entries;
+		}
+		List<Object> left = new ArrayList<>();
+		for (@Nullable
+		Object entry : entries) {
+			if (!isNamedLink(entry, namedLinks)) {
+				left.add(entry);
+			}
+		}
+		return left.toArray();
+	}
+
+	/**
+	 * Tells whether an entry is a symbolic link, now, at a place the policy names,
+	 * both spelt as the file system spells them.
+	 *
+	 * @param entry      the entry
+	 * @param namedLinks the named links' places
+	 * @return true for a named link
+	 */
+	private static boolean isNamedLink(@Nullable Object entry, @Nonnull String[] namedLinks) {
+		if (!(entry instanceof FileTarget target) || target.path() == null) {
+			return false;
+		}
+		Path path = target.path();
+		requireTrustedRuntimeType(path);
+		if (!Files.isSymbolicLink(path)) {
+			return false;
+		}
+		@Nullable
+		Path place = entryPlace(path.toAbsolutePath());
+		try {
+			return place != null
+					&& List.of(namedLinks).contains(place.toRealPath(LinkOption.NOFOLLOW_LINKS).toString());
+		} catch (IOException unreadable) {
+			return false;
+		}
 	}
 
 	/**
@@ -503,10 +587,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * The moved file as the access guard checks it. A moved link stays a link, and
-	 * reading through it is checked where it points, so the guard checks the link's
-	 * own place, which works even when it points nowhere. Anything else is checked
-	 * with its links followed.
+	 * The moved file as the access guard checks it, with its links followed. A
+	 * moved link that points nowhere stays a link, and reading through it is
+	 * checked where it will point, so the guard checks the link's own place.
 	 *
 	 * @param original the moved file, in a one-element array or empty
 	 * @return the values to check
@@ -515,7 +598,30 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static Object[] movedEntry(@Nonnull Object[] original) {
 		@Nullable
 		Path path = original.length == 0 ? null : variableToPath(original[0], true);
-		return path != null && Files.isSymbolicLink(path) ? asEntries(original) : original;
+		return path != null && Files.isSymbolicLink(path) && realPathOrNull(path) == null ? asEntries(original)
+				: original;
+	}
+
+	/**
+	 * Where an existing path leads, its links followed. A symbolic link whose
+	 * target is missing leads where the operating system would create that target,
+	 * see {@link #resolveInSystemOrder}, unless a {@code ..} comes on the way,
+	 * which systems apply in different orders.
+	 *
+	 * @param path the existing path
+	 * @return its place, or {@code null} if a link there cannot be followed
+	 * @throws IOException if the path cannot be resolved and is no link
+	 */
+	@Nullable
+	private static Path placeLinksFollowed(@Nonnull Path path) throws IOException {
+		try {
+			return path.toRealPath();
+		} catch (IOException unresolvable) {
+			if (Files.isSymbolicLink(path)) {
+				return resolveWithoutParentSteps(path.toAbsolutePath());
+			}
+			throw unresolvable;
+		}
 	}
 
 	/**
@@ -755,6 +861,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return;
 		}
 		boolean foldersAboveCount = !"create".equals(action);
+		boolean onEntries = actsOnEntries(action, declaringTypeName, methodName, instance);
 		@Nullable
 		String touchedPath;
 		if (isCopyOfAFile(declaringTypeName, methodName, instance)) {
@@ -762,15 +869,15 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 					foldersAboveCount);
 		} else {
 			touchedPath = parameters == null ? null
-					: findProtectedPath(parameters, parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature), methodName, instance),
+					: findProtectedPathOf(onEntries, parameters, parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature), methodName, instance),
 							protectedPaths, foldersAboveCount);
 		}
 		if (touchedPath == null && instance != null) {
-			touchedPath = findProtectedPath(new Object[] { instance }, IgnoreValues.NONE, protectedPaths,
+			touchedPath = findProtectedPathOf(onEntries, new Object[] { instance }, IgnoreValues.NONE, protectedPaths,
 					foldersAboveCount);
 		}
 		if (touchedPath == null && attributes != null) {
-			touchedPath = findProtectedPath(attributes,
+			touchedPath = findProtectedPathOf(onEntries, attributes,
 					FILE_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT.getOrDefault(extractMethodNameWithoutModifiers(fullMethodSignature), IgnoreValues.NONE),
 					protectedPaths, false);
 		}
@@ -794,6 +901,30 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		return "java.nio.file.Files".equals(declaringTypeName)
 				|| instance instanceof java.nio.file.spi.FileSystemProvider && instance.getClass().getClassLoader() == null;
+	}
+
+	/**
+	 * Returns the first value, skipping the ignored ones, that names a protected
+	 * path, taking the values as entries where the action works on entries, see
+	 * {@link #actsOnEntries}.
+	 *
+	 * @param onEntries         whether the values are taken as entries
+	 * @param values            the values
+	 * @param ignore            the values to skip
+	 * @param protectedPaths    the protected paths
+	 * @param foldersAboveCount whether a folder above a protected path counts
+	 * @return the value as the refusal shows it, or {@code null}
+	 */
+	@Nullable
+	private static String findProtectedPathOf(boolean onEntries, @Nonnull Object[] values,
+			@Nonnull IgnoreValues ignore, @Nonnull String[] protectedPaths, boolean foldersAboveCount) {
+		if (!onEntries) {
+			return findProtectedPath(values, ignore, protectedPaths, foldersAboveCount);
+		}
+		@Nullable
+		Object[] entries = asEntries(filterVariables(values, ignore));
+		return findProtectedPath(entries == null ? new Object[0] : entries, IgnoreValues.NONE, protectedPaths,
+				foldersAboveCount);
 	}
 
 	/**
@@ -847,26 +978,37 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return null;
 		}
 		@Nullable
-		FileTarget target = variableToTarget(observedVariable, true);
-		if (target == null || !namesProtectedPath(target.path(), protectedPaths, foldersAboveCount)) {
+		FileTarget target = observedVariable instanceof FileTarget given ? given
+				: variableToTarget(observedVariable, true);
+		if (target == null || !namesProtectedPath(target, protectedPaths, foldersAboveCount)) {
 			return null;
 		}
 		return target.toDisplayString();
 	}
 
 	/**
-	 * Tells whether a path, with its links resolved as the allow-list check resolves
-	 * them, is a protected path or, when folders above count, a folder above one. A
-	 * path whose folder cannot be resolved counts as one, so it is refused, as the
-	 * allow-list check refuses it.
+	 * Tells whether a value names a protected path or, when folders above count, a
+	 * folder above one. A symbolic link taken as an entry is compared at its own
+	 * place, anything else at its real place, with its links resolved as the
+	 * allow-list check resolves them. A place that cannot be found counts as one,
+	 * so it is refused.
+	 *
+	 * @param target            the value
+	 * @param protectedPaths    the protected paths
+	 * @param foldersAboveCount whether a folder above a protected path counts
+	 * @return true if it names one
 	 */
-	private static boolean namesProtectedPath(@Nullable Path path, @Nonnull String[] protectedPaths,
+	private static boolean namesProtectedPath(@Nonnull FileTarget target, @Nonnull String[] protectedPaths,
 			boolean foldersAboveCount) {
+		@Nullable
+		Path path = target.path();
 		if (path == null) {
 			return false;
 		}
+		requireTrustedRuntimeType(path);
 		@Nullable
-		Path candidate = realPathForComparison(path);
+		Path candidate = target.entry() && Files.isSymbolicLink(path) ? entryPlace(path.toAbsolutePath())
+				: realPathForComparison(path);
 		if (candidate == null) {
 			return true;
 		}
@@ -899,7 +1041,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * followed, a missing one through its deepest existing folder.
 	 *
 	 * @param path the path
-	 * @return the real location, or {@code null} if that folder cannot be resolved
+	 * @return the real location, or {@code null} if that folder or a link there
+	 *         cannot be followed
 	 */
 	@Nullable
 	private static Path realPathForComparison(@Nonnull Path path) {
@@ -909,7 +1052,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			try {
 				return path.toRealPath();
 			} catch (IOException e) {
-				return absolute;
+				return Files.isSymbolicLink(path) ? resolveWithoutParentSteps(path.toAbsolutePath()) : absolute;
 			}
 		}
 		return resolveExistingAncestorRealPath(absolute);
@@ -1286,6 +1429,32 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 */
 	@Nullable
 	private static Path resolveInSystemOrder(@Nonnull Path absolute) {
+		return walkInSystemOrder(absolute, false);
+	}
+
+	/**
+	 * Where a path lies, walked as {@link #resolveInSystemOrder} walks it, but with
+	 * no {@code ..} on the way: Windows applies {@code ..} before it follows the
+	 * links before it, other systems after, so a path with one cannot be told.
+	 *
+	 * @param absolute the absolute path, not normalised
+	 * @return the real place, or {@code null} where {@link #resolveInSystemOrder}
+	 *         gives none or a {@code ..} comes on the way
+	 */
+	@Nullable
+	private static Path resolveWithoutParentSteps(@Nonnull Path absolute) {
+		return walkInSystemOrder(absolute, true);
+	}
+
+	/**
+	 * Walks a path name by name, see {@link #resolveInSystemOrder}.
+	 *
+	 * @param absolute           the absolute path, not normalised
+	 * @param refuseParentSteps  whether a {@code ..} on the way gives {@code null}
+	 * @return the real place, or {@code null}
+	 */
+	@Nullable
+	private static Path walkInSystemOrder(@Nonnull Path absolute, boolean refuseParentSteps) {
 		@Nullable
 		Path current = absolute.getRoot();
 		List<Path> pending = namesOf(absolute);
@@ -1296,10 +1465,10 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				String name = pending.remove(0).toString();
 				Path next = current.resolve(name);
 				if ("..".equals(name)) {
-					current = missing ? null : parentOrRoot(current);
+					current = missing || refuseParentSteps ? null : parentOrRoot(current);
 				} else if (".".equals(name)) {
 					continue;
-				} else if (missing || !Files.exists(next, LinkOption.NOFOLLOW_LINKS)) {
+				} else if (missing || isSurelyMissing(next)) {
 					missing = true;
 					current = next;
 				} else if (Files.isSymbolicLink(next)) {
@@ -1312,6 +1481,23 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return current;
 		} catch (IOException | SecurityException | UnsupportedOperationException unreadable) {
 			return null;
+		}
+	}
+
+	/**
+	 * Tells whether a name surely does not exist. A name whose existence cannot be
+	 * told, as in a folder that may not be searched, is not missing.
+	 *
+	 * @param path the path to the name
+	 * @return true if it does not exist
+	 * @throws IOException if its existence cannot be told
+	 */
+	private static boolean isSurelyMissing(@Nonnull Path path) throws IOException {
+		try {
+			Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+			return false;
+		} catch (NoSuchFileException absent) {
+			return true;
 		}
 	}
 
@@ -2378,8 +2564,10 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			});
 			boolean noAllowRuleConfigured = allowedPaths == null || allowedPaths.length == 0;
 			@Nullable
+			final String[] namedLinks = namedLinksOf(actionToCheck, allowedPaths);
+			@Nullable
 			String illegallyInteractedThroughParameter = (parameters == null || parameters.length == 0) ? null
-					: checkValuesOfAction(actsOnEntries(actionToCheck, declaringTypeName, methodName, instance), parameters, allowedPaths,
+					: checkValuesOfAction(actsOnEntries(actionToCheck, declaringTypeName, methodName, instance), namedLinks, parameters, allowedPaths,
 							parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature), methodName,
 									instance),
 							allowNonExistingPaths);
@@ -2405,7 +2593,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			}
 			@Nullable
 			String illegallyInteractedThroughReceiver = instance == null ? null
-					: checkValuesOfAction(actsOnEntries(actionToCheck, declaringTypeName, methodName, instance), new Object[] { instance }, allowedPaths,
+					: checkValuesOfAction(actsOnEntries(actionToCheck, declaringTypeName, methodName, instance), namedLinks, new Object[] { instance }, allowedPaths,
 							IgnoreValues.NONE, allowNonExistingPaths);
 			if (illegallyInteractedThroughReceiver != null) {
 				boolean isInternalAllowed = illegallyInteractedThroughReceiver.endsWith(".class")
@@ -2430,7 +2618,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			}
 			@Nullable
 			String illegallyInteractedThroughAttribute = (attributes == null || attributes.length == 0) ? null
-					: checkValuesOfAction(actsOnEntries(actionToCheck, declaringTypeName, methodName, instance), attributes, allowedPaths,
+					: checkValuesOfAction(actsOnEntries(actionToCheck, declaringTypeName, methodName, instance), namedLinks, attributes, allowedPaths,
 							FILE_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT.getOrDefault(
 									extractMethodNameWithoutModifiers(fullMethodSignature), IgnoreValues.NONE),
 							allowNonExistingPaths);

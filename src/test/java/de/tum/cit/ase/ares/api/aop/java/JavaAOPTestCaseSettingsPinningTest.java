@@ -124,6 +124,39 @@ class JavaAOPTestCaseSettingsPinningTest {
 	}
 
 	/**
+	 * A delete list that names a link is stored with that link's own place, and
+	 * both copies of the settings hold the link places together with the very list
+	 * they belong to; a list with no link names none, and removing the list removes
+	 * them.
+	 *
+	 * @throws IOException if a folder cannot be made
+	 */
+	@Test
+	void theLinksAListNamesAreStoredWithThatVeryList() throws IOException {
+		Path real = Files.createDirectories(root.resolve("real"));
+		Path named = root.resolve("named");
+		makeLink(named, real);
+		try {
+			JavaAOPTestCase.setJavaAdviceSettingValue("pathsAllowedToBeDeleted",
+					new String[] { named.toString(), real.toString() }, "ARCHUNIT", "ASPECTJ");
+			JavaAOPTestCase.setJavaAdviceSettingValue("pathsAllowedToBeCreated", new String[] { real.toString() },
+					"ARCHUNIT", "ASPECTJ");
+			for (AOPMode mode : List.of(AOPMode.ASPECTJ, AOPMode.INSTRUMENTATION)) {
+				Object[] deleted = AdviceSettings.read(mode, "linkEntriesAllowedToBeDeleted");
+				assertThat(deleted[0]).isSameAs(AdviceSettings.read(mode, "pathsAllowedToBeDeleted"));
+				assertThat((String[]) deleted[1]).containsExactly(root.toRealPath().resolve("named").toString());
+				Object[] created = AdviceSettings.read(mode, "linkEntriesAllowedToBeCreated");
+				assertThat((String[]) created[1]).isEmpty();
+			}
+			JavaAOPTestCase.setJavaAdviceSettingValue("pathsAllowedToBeDeleted", null, "ARCHUNIT", "ASPECTJ");
+			assertThat((Object) AdviceSettings.read(AOPMode.ASPECTJ, "linkEntriesAllowedToBeDeleted")).isNull();
+		} finally {
+			JavaAOPTestCase.setJavaAdviceSettingValue("pathsAllowedToBeCreated", null, "ARCHUNIT", "ASPECTJ");
+			JavaAOPTestCaseSettings.reset();
+		}
+	}
+
+	/**
 	 * The settings precompile writes pin their file permission paths when the
 	 * generated class is first used, not when it is written: a link made between
 	 * the two is followed, and a link whose target is missing is dropped.
@@ -149,6 +182,10 @@ class JavaAOPTestCaseSettingsPinningTest {
 			assertThat(settings).isNotSameAs(JavaAOPTestCaseSettings.class);
 			assertThat(read(settings, "pathsAllowedToBeCreated")).containsExactly(real.toRealPath().toString());
 			assertThat(read(settings, "pathsAllowedToBeOverwritten")).containsExactly(real.toRealPath().toString());
+			Object[] createdLinks = (Object[]) field(settings, "linkEntriesAllowedToBeCreated");
+			assertThat(createdLinks[0]).isSameAs(field(settings, "pathsAllowedToBeCreated"));
+			assertThat((String[]) createdLinks[1]).containsExactly(root.toRealPath().resolve("granted").toString());
+			assertThat((String[]) ((Object[]) field(settings, "linkEntriesAllowedToBeDeleted"))[1]).isEmpty();
 			assertThat((String[]) settings.getMethod("pinnedPaths", String[].class).invoke(null,
 					(Object) new String[] { "" })).containsExactly("");
 			Path dangling = root.resolve("dangling");
@@ -174,9 +211,21 @@ class JavaAOPTestCaseSettingsPinningTest {
 	 * @throws ReflectiveOperationException if it cannot be read
 	 */
 	private static String[] read(Class<?> settings, String name) throws ReflectiveOperationException {
+		return (String[]) field(settings, name);
+	}
+
+	/**
+	 * Reads any setting of a settings class, initialising it.
+	 *
+	 * @param settings the class
+	 * @param name     the setting
+	 * @return its value
+	 * @throws ReflectiveOperationException if it cannot be read
+	 */
+	private static Object field(Class<?> settings, String name) throws ReflectiveOperationException {
 		Field field = settings.getDeclaredField(name);
 		field.setAccessible(true);
-		return (String[]) field.get(null);
+		return field.get(null);
 	}
 
 	/**

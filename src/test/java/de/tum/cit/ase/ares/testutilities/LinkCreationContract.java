@@ -485,6 +485,30 @@ public abstract class LinkCreationContract {
 	}
 
 	/**
+	 * A link target inside a folder that may not be searched cannot be followed,
+	 * since a link hidden there could lead anywhere, so making a link to it is
+	 * refused even where every place may be created. Skipped where search
+	 * permission cannot be removed, as on Windows or for the root user.
+	 *
+	 * @throws IOException if a folder cannot be made
+	 */
+	@Test
+	void aLinkTargetInAFolderThatMayNotBeSearchedIsRefused() throws IOException {
+		Path inner = Files.createDirectories(root.resolve("hidden/inner"));
+		Path link = Files.createDirectories(root.resolve("scratch")).resolve("link");
+		String[] everywhere = new String[] { root.toString() };
+		install(everywhere, everywhere);
+		Set<PosixFilePermission> searchable = forbidSearching(inner);
+		try {
+			assertThatThrownBy(() -> check("create", symbolicLink(link, inner.resolve("x"))))
+					.isInstanceOf(SecurityException.class);
+		} finally {
+			Files.setPosixFilePermissions(inner, searchable);
+		}
+		assertThatCode(() -> check("create", symbolicLink(link, inner.resolve("x")))).doesNotThrowAnyException();
+	}
+
+	/**
 	 * Takes search permission from a folder, or skips the test where that does not
 	 * hide what the folder holds.
 	 *

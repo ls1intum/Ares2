@@ -116,6 +116,77 @@ public final class JavaAOPTestCaseSettings {
     }
 
     /**
+     * Each file permission path as written, mapped to the place of the symbolic
+     * link it named the first time this run saw it, or to {@link #NO_LINK_ENTRY}.
+     * Never cleared, like {@link #PINNED_PATHS}.
+     */
+    private static final Map<String, String> LINK_ENTRIES = new ConcurrentHashMap<>();
+
+    /**
+     * Marks a permission path that named no symbolic link when it was first seen.
+     */
+    private static final String NO_LINK_ENTRY = "";
+
+    /**
+     * The places of the symbolic links that permission paths name themselves, each
+     * taken the first time this run sees the path: the link's real folder and its
+     * own name. Deleting, moving or replacing a link acts on the link, so these let
+     * that be done to the named link alone, even one that points nowhere.
+     *
+     * @param paths the paths as written, or {@code null}
+     * @return the link places, or {@code null}
+     */
+    public static String[] linkEntries(String[] paths) {
+        if (paths == null) {
+            return null;
+        }
+        List<String> entries = new ArrayList<>();
+        for (String path : paths) {
+            String entry = path == null || "*".equals(path) || path.isEmpty() ? NO_LINK_ENTRY
+                : LINK_ENTRIES.computeIfAbsent(path, JavaAOPTestCaseSettings::linkPlace);
+            if (!NO_LINK_ENTRY.equals(entry)) {
+                entries.add(entry);
+            }
+        }
+        return entries.toArray(new String[0]);
+    }
+
+    /**
+     * A pinned permission list and the link places its paths name, as one value.
+     * The checks honour the link places only while the installed list is this very
+     * array, so a list and link places of different installations never combine.
+     *
+     * @param pinned  the pinned list, as installed, or {@code null}
+     * @param entries the link places, or {@code null}
+     * @return the pair, or {@code null} if either is {@code null}
+     */
+    public static Object[] linkEntriesOf(String[] pinned, String[] entries) {
+        return pinned == null || entries == null ? null : new Object[] { pinned, entries };
+    }
+
+    /**
+     * The place of the symbolic link a path names: its real folder and its own
+     * name, both spelt as the file system spells them.
+     *
+     * @param path the path as written
+     * @return the place, or {@link #NO_LINK_ENTRY} if the path names no link or its
+     *         folder cannot be followed
+     */
+    private static String linkPlace(String path) {
+        try {
+            Path absolute = Path.of(path).toAbsolutePath();
+            Path parent = absolute.getParent();
+            Path name = absolute.getFileName();
+            if (parent == null || name == null || !Files.isSymbolicLink(absolute)) {
+                return NO_LINK_ENTRY;
+            }
+            return parent.toRealPath().resolve(name.toString()).toRealPath(LinkOption.NOFOLLOW_LINKS).toString();
+        } catch (InvalidPathException | IOException | SecurityException unreadable) {
+            return NO_LINK_ENTRY;
+        }
+    }
+
+    /**
      * The default temp directory, resolved to its real location, that trusted Ares
      * code fixed when the JVM started; {@code null} means nothing fixed it, and a
      * temp file without a named directory is then refused.
@@ -126,4 +197,22 @@ public final class JavaAOPTestCaseSettings {
      * Paths no rule may let supervised code change. Precompile reads no policy file
      * while the tests run, so nothing needs this protection here.
      */
+    /**
+     * The paths allowed to be overwritten that name a symbolic link, with the list
+     * they belong to, see {@link #linkEntriesOf}.
+     */
+    private static volatile Object[] linkEntriesAllowedToBeOverwritten = null;
+
+    /**
+     * The paths allowed to be created that name a symbolic link, with the list they
+     * belong to, see {@link #linkEntriesOf}.
+     */
+    private static volatile Object[] linkEntriesAllowedToBeCreated = null;
+
+    /**
+     * The paths allowed to be deleted that name a symbolic link, with the list they
+     * belong to, see {@link #linkEntriesOf}.
+     */
+    private static volatile Object[] linkEntriesAllowedToBeDeleted = null;
+
     private static volatile String[] pathsProtectedFromChange = null;

@@ -162,6 +162,15 @@ public class JavaAOPTestCase extends AOPTestCase {
 			"pathsAllowedToBeCreated", "pathsAllowedToBeExecuted", "pathsAllowedToBeDeleted");
 
 	/**
+	 * The file permission lists whose named symbolic links may themselves be
+	 * removed or replaced, mapped to the setting that keeps those links with the
+	 * list, see {@link JavaAOPTestCaseSettings#linkEntriesOf}.
+	 */
+	private static final Map<String, String> LINK_ENTRY_SETTINGS = Map.of("pathsAllowedToBeOverwritten",
+			"linkEntriesAllowedToBeOverwritten", "pathsAllowedToBeCreated", "linkEntriesAllowedToBeCreated",
+			"pathsAllowedToBeDeleted", "linkEntriesAllowedToBeDeleted");
+
+	/**
 	 * Pins a file permission list to the real places its paths name, once per run,
 	 * so a link made later cannot move a permission and a short or linked spelling
 	 * of a folder still matches. Any other setting is returned unchanged.
@@ -180,7 +189,8 @@ public class JavaAOPTestCase extends AOPTestCase {
 	/**
 	 * Stores one advice setting in the boot copy of the settings and in the copy of
 	 * the current thread's class loader. A file permission list is pinned to its
-	 * real places first.
+	 * real places first, and the links an overwrite, create or delete list names
+	 * are stored after it, together with that very list.
 	 *
 	 * @param adviceSetting    the setting name
 	 * @param value            the value, possibly null
@@ -206,9 +216,14 @@ public class JavaAOPTestCase extends AOPTestCase {
 			// loader has no JavaAOPTestCaseSettings if Byte Buddy didn't inject the class),
 			// and
 			// missing copies are silently skipped.
+			@Nullable
+			String[] links = LINK_ENTRY_SETTINGS.containsKey(adviceSetting) && value instanceof String[] paths
+					? JavaAOPTestCaseSettings.linkEntries(paths)
+					: null;
 			Object stored = pinnedIfAPathList(adviceSetting, value);
 			setSettingFieldOnLoader(adviceSetting, stored, null);
 			setSettingFieldOnLoader(adviceSetting, stored, Thread.currentThread().getContextClassLoader());
+			storeLinkEntries(adviceSetting, stored, links);
 			return;
 		} catch (LinkageError e) {
 			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
@@ -232,6 +247,31 @@ public class JavaAOPTestCase extends AOPTestCase {
 			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
 					.localize("security.creation.advice.inaccessible.object.exception", adviceSetting), e);
 		}
+	}
+
+	/**
+	 * Stores the links a permission list names, together with that very list, in
+	 * both copies of the settings, after the list itself.
+	 *
+	 * @param adviceSetting the setting name of the list
+	 * @param stored        the list as stored
+	 * @param links         the links it names, or {@code null}
+	 * @throws ClassNotFoundException if a settings copy cannot be loaded
+	 * @throws NoSuchFieldException   if a settings copy lacks the field
+	 * @throws IllegalAccessException if the field cannot be written
+	 */
+	private static void storeLinkEntries(@Nonnull String adviceSetting, @Nullable Object stored,
+			@Nullable String[] links) throws ClassNotFoundException, NoSuchFieldException, IllegalAccessException {
+		@Nullable
+		String setting = LINK_ENTRY_SETTINGS.get(adviceSetting);
+		if (setting == null) {
+			return;
+		}
+		@Nullable
+		Object[] entries = stored instanceof String[] pinned ? JavaAOPTestCaseSettings.linkEntriesOf(pinned, links)
+				: null;
+		setSettingFieldOnLoader(setting, entries, null);
+		setSettingFieldOnLoader(setting, entries, Thread.currentThread().getContextClassLoader());
 	}
 
 	/**
