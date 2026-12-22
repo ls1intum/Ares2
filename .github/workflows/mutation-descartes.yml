@@ -22,6 +22,16 @@ on:
 
 permissions: {}
 
+# The files whose contents name the Maven cache saved by maven.yml. The list must equal the
+# one there, which says why it holds what it holds; MavenCachePathsTest checks that.
+env:
+  MAVEN_CACHE_PATHS: |
+    **/pom.xml
+    **/.mvn/wrapper/maven-wrapper.properties
+    **/.mvn/extensions.xml
+    **/src/test/java/de/tum/cit/ase/ares/integration/precompile/JceConsumerBuildTest.java
+    **/src/test/java/de/tum/cit/ase/ares/integration/HiddenFeedbackReportArtifactsTest.java
+
 concurrency:
   group: mutation-descartes-${{ github.ref }}
   cancel-in-progress: false
@@ -50,6 +60,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-dependency-path: ${{ env.MAVEN_CACHE_PATHS }}
           cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # The inputs reach the shell only through the environment, and the class pattern must stay
