@@ -36,6 +36,13 @@ overrides:
   # it ESM-only, which their require() loads on Node 24. 8.1.0 changes escaping in parse()
   # and stringify(); the build, its search index and the site tests pass with it.
   css-what: '8.1.0'
+  # GHSA-wp8c-jm64-5g84 has no 7.x fix. cheerio and the parse5 tree adapter and parser
+  # stream ask for ^7. 8.x made parse5 ESM-only, which their require() loads on Node 24,
+  # and kept the tree adapter interface. The adapter's own 8.x release needs domhandler 6,
+  # which cheerio does not accept, so it stays. hast-util-raw reads tokenizer internals
+  # that 8.x changed: 9.1.0 crashes on raw HTML around Markdown, so the lockfile moves it
+  # to 9.2.2, the newest release, which asks for parse5 ^8.1.0.
+  parse5: '8.1.1'
 
 # Build scripts are blocked by default in pnpm 11 as a supply-chain safeguard. These three
 # are native/codegen steps that Docusaurus genuinely needs: @swc/core and esbuild back the
