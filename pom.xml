@@ -28,7 +28,7 @@
 		<!-- JavaFX ships one jar per platform; the profiles below pick macOS or Windows -->
 		<javafx.platform>linux</javafx.platform>
 		<gdx-version>1.14.2</gdx-version>
-		<activemq-version>5.19.8</activemq-version>
+		<activemq-version>5.19.12</activemq-version>
 		<guice-version>7.0.0</guice-version>
 		<unirest-version>4.13.1</unirest-version>
 		<!-- 2. Architecture: 2.1 Archunit -->
