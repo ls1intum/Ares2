@@ -24,7 +24,7 @@ head teacher has to keep the office's instructions in their own hands.
 The diagram follows one policy file from reading to enforcement. The decision in the middle is
 the rule the next section explains. A resource category with an empty list gets an
 architecture test and an aspect-oriented programming (AOP) test. A category with at least one
-grant gets the AOP test alone. Ares creates the priority and fixed architecture tests for every
+entry gets the AOP test alone. Ares creates the priority and fixed architecture tests for every
 policy.
 
 ![How a policy file becomes architecture tests and AOP tests](./PolicyTranslation.svg)

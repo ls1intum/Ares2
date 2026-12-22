@@ -41,11 +41,13 @@ partition "3. Create (JavaCreator)" {
   while (for each of ""regardingFileSystemInteractions"",\n""regardingNetworkConnections"", ""regardingCommandExecutions"",\n""regardingThreadCreations"") is (next category)
     if (list is empty?) then (yes: nothing granted)
       :Architecture test for the category
-      (rejects the whole category statically)
+      (rejects the whole category in the
+      supervised code, statically)
       **and** AOP test for the category
-      (blocks every call at run time);
-    else (no: at least one grant)
-      :AOP test only, carrying the grants
+      (blocks every covered call from the
+      supervised code at run time);
+    else (no: at least one entry)
+      :AOP test only, carrying the entries
       (tells an allowed call from a forbidden one);
     endif
   endwhile (done)
@@ -55,9 +57,10 @@ partition "3. Create (JavaCreator)" {
   ""CLASS_LOADING"", ""JNDI_INJECTION"";
   note right
     Phobos test cases (files, network and
-    ""regardingTimeouts"") are created alongside;
-    they configure the external sandbox and
-    are not drawn here.
+    ""regardingTimeouts"") are created alongside
+    and are not drawn here. Only Precompile
+    writes them out, as the external sandbox's
+    configuration; Postcompile does not use them.
   end note
 }
 
@@ -66,22 +69,29 @@ partition "4. Enforce" {
     -[#3070B3]-> Architecture tests;
     :Static analysis of the student's bytecode
     **ArchUnit** (rules over imported classes)
-    or **WALA** (rules over a call graph);
-    :Fails on a forbidden call found in the
-    bytecode, without running the student code;
+    or **WALA** (direct-access checks and rules
+    over a call graph).
+    In WALA mode, ""PACKAGE_IMPORT"" reads the imported
+    classes, and the four priority tests and
+    ""JNDI_INJECTION"" run as ArchUnit rules;
+    :Fails on a forbidden call or class dependency found
+    in the bytecode, without running the student code;
   split again
     -[#B33030]-> AOP tests;
     :Allow-list settings read by
     **AspectJ** advice
     or **instrumentation** (Byte Buddy) advice;
     :Throws a ""SecurityException""
-    when the student code makes a forbidden call;
+    when the supervised code makes a forbidden
+    call that the advice covers;
   end split
 }
 
 note right
   Postcompile: ""JavaExecuter"" runs both kinds in the test JVM,
-  installing ""restrictedPackage"" last.
+  then sets ""restrictedPackage"", which arms the run-time checks
+  (in instrumentation mode it then registers the package
+  for call-site rewriting).
   Precompile: ""JavaWriter"" writes them out as source and
   configuration files that the exercise's own build runs.
 end note
