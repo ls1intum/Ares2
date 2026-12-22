@@ -4,10 +4,13 @@ import static de.tum.cit.ase.ares.testutilities.CustomConditions.finishedSuccess
 import static de.tum.cit.ase.ares.testutilities.CustomConditions.testFailedWith;
 
 import java.util.List;
+import java.util.Locale;
 
 import org.junit.platform.testkit.engine.Events;
 
+import de.tum.cit.ase.ares.api.localization.AdviceActionWording;
 import de.tum.cit.ase.ares.api.localization.Messages;
+import de.tum.cit.ase.ares.api.localization.UseLocale;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
 import de.tum.cit.ase.ares.integration.testuser.PresetEvidenceUser;
 import de.tum.cit.ase.ares.testutilities.CustomConditions.Option;
@@ -25,6 +28,13 @@ class PresetEvidenceTest {
 	/** The events of every test in {@link PresetEvidenceUser}. */
 	@UserTestResults
 	private static Events tests;
+
+	/**
+	 * The language {@code @UseLocale} sets for the fixture class, in which its
+	 * refusals are worded whatever the default language of the machine.
+	 */
+	private static final Locale FIXTURE_LOCALE = Locale
+			.forLanguageTag(PresetEvidenceUser.class.getAnnotation(UseLocale.class).value());
 
 	/** What every refusal of reading the build file says, naming the file. */
 	private static final String BUILD_FILE_REFUSAL = "(?s).*tried to illegally read the file .*?pom\\.xml via .*";
@@ -1092,8 +1102,11 @@ class PresetEvidenceTest {
 	 */
 	@TestTest
 	void test_presetsWithoutAFile() {
-		tests.assertThatEvents().haveExactly(1, testFailedWith("presetsWithoutAFile", SecurityException.class, Messages
-				.localized("security.policy.annotation.presets.without.file", List.of(SecurityPolicyPreset.SWING))));
+		tests.assertThatEvents().haveExactly(1,
+				testFailedWith("presetsWithoutAFile", SecurityException.class,
+						AdviceActionWording.inLocale(FIXTURE_LOCALE,
+								() -> Messages.localized("security.policy.annotation.presets.without.file",
+										List.of(SecurityPolicyPreset.SWING)))));
 	}
 
 	/** Checks that {@code switchedOffPresetsWithoutAFile} finishes successfully. */
