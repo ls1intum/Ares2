@@ -217,6 +217,30 @@ public abstract class LinkCreationContract {
 	}
 
 	/**
+	 * A hard link to a symbolic link is checked where that link points, since some
+	 * systems link the file it points to: a readable new name may not reach an
+	 * unreadable file through it. Once that file may be read, the link is allowed.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void aHardLinkToALinkCannotMakeWhatItPointsToReadable() throws IOException {
+		Path scratch = Files.createDirectories(root.resolve("scratch"));
+		Path secret = Files.writeString(root.resolve("secret.txt"), "secret");
+		Path pointer = scratch.resolve("pointer");
+		makeLink(pointer, secret);
+		Path link = scratch.resolve("link");
+		install(new String[] { scratch.toString() }, new String[] { scratch.toString() },
+				new String[] { secret.toString() });
+
+		assertThatThrownBy(() -> check("create", hardLink(link, pointer))).isInstanceOf(SecurityException.class)
+				.hasMessageContaining(pointer.toString());
+		install(new String[] { scratch.toString(), secret.toString() }, new String[] { scratch.toString() },
+				new String[] { secret.toString() });
+		assertThatCode(() -> check("create", hardLink(link, pointer))).doesNotThrowAnyException();
+	}
+
+	/**
 	 * A move may not make a file readable through a readable new place when the
 	 * file itself may not be read, so a hard link made in an unreadable folder
 	 * cannot be renamed into a readable one. Once the file may be read, the move is

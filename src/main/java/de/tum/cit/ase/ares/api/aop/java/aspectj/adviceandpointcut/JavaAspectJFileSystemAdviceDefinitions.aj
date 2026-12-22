@@ -839,15 +839,20 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 	/**
 	 * Tells whether a path, with its links resolved as the allow-list check resolves
-	 * them, is a protected path or, when folders above count, a folder above one.
+	 * them, is a protected path or, when folders above count, a folder above one. A
+	 * path whose folder cannot be resolved counts as one, so it is refused, as the
+	 * allow-list check refuses it.
 	 */
 	private static boolean namesProtectedPath(@Nullable Path path, @Nonnull String[] protectedPaths,
 			boolean foldersAboveCount) {
 		if (path == null) {
 			return false;
 		}
-		@Nonnull
+		@Nullable
 		Path candidate = realPathForComparison(path);
+		if (candidate == null) {
+			return true;
+		}
 		for (@Nonnull
 		String protectedPath : protectedPaths) {
 			@Nonnull
@@ -875,8 +880,11 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	/**
 	 * Resolves a path to its real location: an existing path with every link
 	 * followed, a missing one through its deepest existing folder.
+	 *
+	 * @param path the path
+	 * @return the real location, or {@code null} if that folder cannot be resolved
 	 */
-	@Nonnull
+	@Nullable
 	private static Path realPathForComparison(@Nonnull Path path) {
 		@Nonnull
 		Path absolute = path.toAbsolutePath().normalize();
@@ -1342,7 +1350,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * run where the file may not, since both names reach the same file.
 	 *
 	 * @param newName the new name
-	 * @param original the file
+	 * @param original the file, as given for a hard link, through {@link #movedEntry} for a move
 	 * @param methodToCheck named in a refusal
 	 * @param studentCalledMethod the student method
 	 * @param fullMethodSignature the signature
@@ -1357,7 +1365,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				{ "execute", "pathsAllowedToBeExecuted" } }) {
 			if (checkIfVariableCriteriaIsViolated(asEntries(newName), getValueFromSettings(access[1]),
 					IgnoreValues.NONE, true) == null) {
-				checkSinglePathRole(access[0], access[1], movedEntry(original), false, methodToCheck, studentCalledMethod,
+				checkSinglePathRole(access[0], access[1], original, false, methodToCheck, studentCalledMethod,
 						fullMethodSignature, thisJoinPoint);
 			}
 		}
@@ -1387,13 +1395,13 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		if ("move".equals(methodName) && ("java.nio.file.Files".equals(declaringTypeName)
 				|| "java.nio.file.spi.FileSystemProvider".equals(declaringTypeName))) {
-			checkNameAddsNoAccess(isolateParameter(parameters, 1), isolateParameter(parameters, 0), methodToCheck,
-					studentCalledMethod, fullMethodSignature, thisJoinPoint);
+			checkNameAddsNoAccess(isolateParameter(parameters, 1), movedEntry(isolateParameter(parameters, 0)),
+					methodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
 			checkMovedFolderAddsNoAccess(isolateParameter(parameters, 1), isolateParameter(parameters, 0),
 					methodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
 		} else if ("renameTo".equals(methodName) && "java.io.File".equals(declaringTypeName) && instance != null) {
-			checkNameAddsNoAccess(isolateParameter(parameters, 0), new Object[] { instance }, methodToCheck,
-					studentCalledMethod, fullMethodSignature, thisJoinPoint);
+			checkNameAddsNoAccess(isolateParameter(parameters, 0), movedEntry(new Object[] { instance }),
+					methodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
 			checkMovedFolderAddsNoAccess(isolateParameter(parameters, 0), new Object[] { instance }, methodToCheck,
 					studentCalledMethod, fullMethodSignature, thisJoinPoint);
 		}

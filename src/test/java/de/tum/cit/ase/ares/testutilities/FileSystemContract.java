@@ -696,6 +696,24 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * A path below a link that leads nowhere cannot be resolved, so Ares refuses it
+	 * as it refuses a protected file rather than failing inside the check, while a
+	 * write elsewhere stays allowed.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void aPathBelowALinkThatLeadsNowhereIsRefused(@TempDir Path directory) throws IOException {
+		protectedPolicy(directory);
+		Path child = link(directory.resolve("dangling"), directory.resolve("missing")).resolve("child.txt");
+		grantEverything();
+		assertThat(refusal("overwrite", writeString(child, "text")).getMessage()).contains(protectedFile());
+		assertThat(refusal("create", createFile(child)).getMessage()).contains(protectedFile());
+		assertAllowed("overwrite", writeString(directory.resolve("other.txt"), "text"));
+	}
+
+	/**
 	 * A hard link made before the run is the protected file under another name and
 	 * is refused, while copying the protected file elsewhere only reads it and is
 	 * allowed.
