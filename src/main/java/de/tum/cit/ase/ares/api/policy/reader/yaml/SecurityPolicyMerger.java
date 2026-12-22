@@ -326,8 +326,8 @@ final class SecurityPolicyMerger {
 
 	/**
 	 * Merges the failure feedback: privileged-only holds when any layer sets it;
-	 * the most hidden feedback level wins; the message comes from the nearest layer
-	 * setting it.
+	 * the most hidden feedback level wins, a layer without one counting as
+	 * {@code HIGH}; the message comes from the nearest layer setting it.
 	 *
 	 * @param layers the layers that set the category, bottom first.
 	 * @return the merged category; null when no layer sets it.
@@ -340,8 +340,9 @@ final class SecurityPolicyMerger {
 		Boolean privilegedOnly = anyTrue(
 				layers.stream().map(FailureFeedbackConfiguration::onlyPrivilegedExceptionsAreReported));
 		SecurityViolationFeedbackLevel level = layers.stream()
-				.map(FailureFeedbackConfiguration::theSecurityViolationFeedbackLevelIs).filter(Objects::nonNull)
-				.max(SecurityPolicyMerger::compareRedaction).orElse(null);
+				.allMatch(layer -> layer.theSecurityViolationFeedbackLevelIs() == null) ? null
+						: layers.stream().map(FailureFeedbackConfiguration::feedbackLevel)
+								.max(SecurityPolicyMerger::compareRedaction).orElseThrow();
 		String message = nearest(layers,
 				layer -> FailureFeedbackConfiguration.DEFAULT_FAILURE_MESSAGE
 						.equals(layer.theFailureMessageForOtherExceptionsIs()) ? null
@@ -364,7 +365,8 @@ final class SecurityPolicyMerger {
 
 	/**
 	 * Merges visibility and schedule: the latest deadline, the longest extension
-	 * and the earliest early-run date win; hidden and public entries combine.
+	 * and the earliest early-run date win, and a layer without an early-run date
+	 * leaves the result without one; hidden and public entries combine.
 	 *
 	 * @param layers the layers that set the category, bottom first.
 	 * @return the merged category; null when no layer sets it.
@@ -376,9 +378,9 @@ final class SecurityPolicyMerger {
 		if (layers.isEmpty()) {
 			return null;
 		}
-		String runBefore = layers.stream().filter(layer -> layer.alwaysRunBefore().isPresent())
-				.min(Comparator.comparing(layer -> layer.alwaysRunBefore().orElseThrow()))
-				.map(VisibilityAndScheduleConfiguration::theHiddenTestsAreRunBefore).orElse(null);
+		String runBefore = layers.stream().anyMatch(layer -> layer.alwaysRunBefore().isEmpty()) ? null
+				: layers.stream().min(Comparator.comparing(layer -> layer.alwaysRunBefore().orElseThrow()))
+						.map(VisibilityAndScheduleConfiguration::theHiddenTestsAreRunBefore).orElse(null);
 		List<String> hidden = union(
 				layers.stream().map(VisibilityAndScheduleConfiguration::theFollowingTestsAreHidden).toList());
 		refuseHidingAcrossLayers(layers);
@@ -392,7 +394,7 @@ final class SecurityPolicyMerger {
 	/**
 	 * Takes the latest deadline and longest extension; if they cannot be stored,
 	 * the extension shrinks to end where the latest layer ends, so the early-run
-	 * date stays before the deadline.
+	 * date, which comes before every layer's deadline, stays before it.
 	 *
 	 * @param layers         the layers, bottom first.
 	 * @param runBefore      the early-run date, or null.

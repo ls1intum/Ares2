@@ -99,7 +99,9 @@ From the bottom: the presets, then the parent files (the farthest first), then y
   Ares cannot see which classes a test inherits from, so it cannot tell whether that file hides
   the test. Hide tests and make tests public in the same file.
   The latest deadline, the longest extension, the earliest `theHiddenTestsAreRunBefore` and
-  the lowest feedback level win. `testsNotListedHereAreHidden` and `onlyPrivilegedExceptionsAreReported` hold when any layer
+  the lowest feedback level win. A layer that sets the schedule without
+  `theHiddenTestsAreRunBefore` runs no hidden test early, so the result has no such date, and a
+  layer that sets the feedback without a level counts as `HIGH`. `testsNotListedHereAreHidden` and `onlyPrivilegedExceptionsAreReported` hold when any layer
   sets them.
 - **Other single values**, such as the failure message, output mirroring and the I/O manager,
   come from the nearest layer that sets them. The two I/O-manager fields always come together.

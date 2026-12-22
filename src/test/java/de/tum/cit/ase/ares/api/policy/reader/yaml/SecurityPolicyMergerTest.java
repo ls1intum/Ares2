@@ -499,13 +499,14 @@ class SecurityPolicyMergerTest {
 
 	/**
 	 * When the pair cannot be stored, the latest deadline stays and the extension
-	 * shrinks to the latest end, so an early-run date before that deadline holds.
+	 * shrinks to the latest end, so the earliest early-run date, which comes before
+	 * every layer's deadline, still holds.
 	 */
 	@Test
 	void theFallbackKeepsTheDeadlineSoTheEarlyRunDateStillComesBeforeIt() {
-		SecurityPolicy parent = behaviorLayer(
-				new TestBehaviorConfiguration(null, null, null, new VisibilityAndScheduleConfiguration(
-						"+292278994-08-10 00:00 UTC", "6 DAYS", null, false, List.of(), List.of())));
+		SecurityPolicy parent = behaviorLayer(new TestBehaviorConfiguration(null, null, null,
+				new VisibilityAndScheduleConfiguration("+292278994-08-10 00:00 UTC", "6 DAYS",
+						"+292278994-08-09 00:00 UTC", false, List.of(), List.of())));
 		SecurityPolicy file = behaviorLayer(new TestBehaviorConfiguration(null, null, null,
 				new VisibilityAndScheduleConfiguration("+292278994-08-12 00:00 UTC", null, "+292278994-08-11 00:00 UTC",
 						false, List.of(), List.of())));
@@ -515,7 +516,7 @@ class SecurityPolicyMergerTest {
 
 		assertThat(merged.theDeadlineIs()).isEqualTo("+292278994-08-12 00:00 UTC");
 		assertThat(merged.theDeadlineIsExtendedBy()).isEqualTo("345600 SECONDS");
-		assertThat(merged.theHiddenTestsAreRunBefore()).isEqualTo("+292278994-08-11 00:00 UTC");
+		assertThat(merged.theHiddenTestsAreRunBefore()).isEqualTo("+292278994-08-09 00:00 UTC");
 	}
 
 	/** An extension is written in seconds when whole, else in nanoseconds. */
@@ -560,6 +561,25 @@ class SecurityPolicyMergerTest {
 		assertThat(merged.theHiddenTestsAreRunBefore()).isEqualTo("2029-12-01 00:00 UTC");
 	}
 
+	/**
+	 * A layer that sets the schedule without an early-run date runs no hidden test
+	 * early, so a parent's early-run date does not reach it.
+	 */
+	@Test
+	void aLayerWithoutAnEarlyRunDateKeepsTheMergedScheduleWithoutOne() {
+		SecurityPolicy parent = behaviorLayer(
+				new TestBehaviorConfiguration(null, null, null, new VisibilityAndScheduleConfiguration(
+						"2030-06-01 00:00 UTC", null, "2030-05-01 00:00 UTC", true, List.of(), List.of())));
+		SecurityPolicy file = behaviorLayer(
+				new TestBehaviorConfiguration(null, null, null, new VisibilityAndScheduleConfiguration(
+						"2030-01-01 00:00 UTC", null, null, true, List.of(), List.of())));
+
+		VisibilityAndScheduleConfiguration merged = behaviorOf(merge(parent, file))
+				.regardingTheVisibilityAndScheduleOfTheTestCases();
+
+		assertThat(merged.theHiddenTestsAreRunBefore()).isNull();
+	}
+
 	/** Hiding unlisted tests and privileged only hold when any layer sets them. */
 	@Test
 	void hidingUnlistedTestsAndPrivilegedOnlyHoldWhenAnyLayerSetsThem() {
@@ -586,6 +606,33 @@ class SecurityPolicyMergerTest {
 
 		assertThat(behaviorOf(merge(parent, file)).regardingTheFailureFeedbackForTheTestCases()
 				.theSecurityViolationFeedbackLevelIs()).isEqualTo(SecurityViolationFeedbackLevel.LOW);
+	}
+
+	/**
+	 * A layer that sets the failure feedback without a level uses HIGH, so a
+	 * parent's more revealing level does not reach it.
+	 */
+	@Test
+	void aLayerWithoutAFeedbackLevelCountsAsHigh() {
+		SecurityPolicy parent = behaviorLayer(new TestBehaviorConfiguration(null, null,
+				new FailureFeedbackConfiguration(null, null, SecurityViolationFeedbackLevel.DEBUG), null));
+		SecurityPolicy file = behaviorLayer(
+				new TestBehaviorConfiguration(null, null, new FailureFeedbackConfiguration(true, null, null), null));
+
+		assertThat(behaviorOf(merge(parent, file)).regardingTheFailureFeedbackForTheTestCases()
+				.theSecurityViolationFeedbackLevelIs()).isEqualTo(SecurityViolationFeedbackLevel.HIGH);
+	}
+
+	/** Without a level in any layer, the merged feedback sets none either. */
+	@Test
+	void withoutAFeedbackLevelInAnyLayerTheMergeSetsNone() {
+		SecurityPolicy parent = behaviorLayer(
+				new TestBehaviorConfiguration(null, null, new FailureFeedbackConfiguration(true, null, null), null));
+		SecurityPolicy file = behaviorLayer(
+				new TestBehaviorConfiguration(null, null, new FailureFeedbackConfiguration(false, null, null), null));
+
+		assertThat(behaviorOf(merge(parent, file)).regardingTheFailureFeedbackForTheTestCases()
+				.theSecurityViolationFeedbackLevelIs()).isNull();
 	}
 
 	/** The failure message and mirroring come from the nearest layer. */
