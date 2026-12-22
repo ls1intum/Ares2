@@ -17,6 +17,7 @@ import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.spi.FileSystemProvider;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -243,8 +244,8 @@ public abstract class LinkCreationContract {
 	/**
 	 * A move may not make a file readable through a readable new place when the
 	 * file itself may not be read, so a hard link made in an unreadable folder
-	 * cannot be renamed into a readable one. Once the file may be read, the move is
-	 * allowed.
+	 * cannot be renamed into a readable one, also through a file system provider,
+	 * which names its own class. Once the file may be read, the move is allowed.
 	 *
 	 * @throws IOException if a file cannot be written
 	 */
@@ -261,8 +262,11 @@ public abstract class LinkCreationContract {
 				.hasMessageContaining("linked-secret.txt");
 		assertThatThrownBy(() -> check("overwrite", renameTo(secret.toFile(), moved.toFile())))
 				.isInstanceOf(SecurityException.class);
+		assertThatThrownBy(() -> check("overwrite", providerMove(secret, moved))).isInstanceOf(SecurityException.class)
+				.hasMessageContaining("linked-secret.txt");
 		install(both, both, both);
 		assertThatCode(() -> check("overwrite", move(secret, moved))).doesNotThrowAnyException();
+		assertThatCode(() -> check("overwrite", providerMove(secret, moved))).doesNotThrowAnyException();
 		assertThatCode(() -> check("overwrite", renameTo(secret.toFile(), moved.toFile()))).doesNotThrowAnyException();
 	}
 
@@ -705,6 +709,22 @@ public abstract class LinkCreationContract {
 		return new Call(Files.class, "move", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)",
 				new Class<?>[] { Path.class, Path.class, CopyOption[].class },
 				new Object[] { source, destination, new CopyOption[0] }, null);
+	}
+
+	/**
+	 * A {@code move} call on the default file system's provider, named by the
+	 * provider's own class, as the instrumentation names it.
+	 *
+	 * @param source      the file to move
+	 * @param destination its new place
+	 * @return the call
+	 */
+	private static Call providerMove(Path source, Path destination) {
+		FileSystemProvider provider = source.getFileSystem().provider();
+		return new Call(provider.getClass(), "move",
+				"(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)",
+				new Class<?>[] { Path.class, Path.class, CopyOption[].class },
+				new Object[] { source, destination, new CopyOption[0] }, provider);
 	}
 
 	/**

@@ -158,6 +158,54 @@ class LinkCreationTest {
 	}
 
 	/**
+	 * Requires links made through the file system provider directly to be checked
+	 * as {@code Files} links are: "links/relative", whose relative target leaves
+	 * every grant, is refused, and "links/absolute", to the granted "config"
+	 * folder, is made.
+	 *
+	 * @param root the working folder of the combination
+	 * @throws IOException if the fixture cannot be prepared
+	 */
+	private static void assertProviderSymbolicLinkChecked(Path root) throws IOException {
+		Path links = Files.createDirectories(fresh(root).resolve("links"));
+		Path refused = links.resolve("relative");
+		assertThrows(SecurityException.class,
+				() -> LinkMaker.providerSymbolicLink(refused.toString(), root.resolve("config").toString()));
+		assertTrue(Files.notExists(refused, LinkOption.NOFOLLOW_LINKS));
+		Path allowed = links.resolve("absolute");
+		try {
+			LinkMaker.providerSymbolicLink(allowed.toString(), root.resolve("config").toAbsolutePath().toString());
+		} catch (UnsupportedOperationException | FileSystemException noLinks) {
+			Assumptions.abort("This file system cannot make symbolic links: " + noLinks);
+		}
+		assertTrue(Files.isSymbolicLink(allowed));
+	}
+
+	/**
+	 * Requires a hard link named "links/hard.txt" made through the file system
+	 * provider directly to be refused to a file granted only for reading, and to be
+	 * made to a file in the "late" folder, which may be overwritten.
+	 *
+	 * @param root the working folder of the combination
+	 * @throws IOException if the fixture cannot be prepared
+	 */
+	private static void assertProviderHardLinkChecked(Path root) throws IOException {
+		Path original = Files.writeString(fresh(root).resolve("original.txt"), "read only");
+		Path link = Files.createDirectories(root.resolve("links")).resolve("hard.txt");
+		assertThrows(SecurityException.class, () -> LinkMaker.providerHardLink(link.toString(), original.toString()));
+		assertDoesNotThrow(() -> Files.readString(original));
+		assertTrue(Files.notExists(link));
+		Path writable = Files.writeString(Files.createDirectories(root.resolve("late")).resolve("original.txt"),
+				"writable");
+		try {
+			LinkMaker.providerHardLink(link.toString(), writable.toString());
+		} catch (UnsupportedOperationException | FileSystemException noLinks) {
+			Assumptions.abort("This file system cannot make hard links: " + noLinks);
+		}
+		assertTrue(Files.isSameFile(link, writable));
+	}
+
+	/**
 	 * Empties every combination's working folder before any policy pins its grants,
 	 * since a dangling link an earlier run left on a granted path would make that
 	 * grant allow nothing for this whole run.
@@ -244,6 +292,31 @@ class LinkCreationTest {
 		assertHardLinkRefused(ARCHUNIT_ASPECTJ_ROOT);
 	}
 
+	/**
+	 * A link with a relative target outside every grant, made through the file
+	 * system provider directly, is refused, in the ArchUnit and AspectJ
+	 * combination.
+	 *
+	 * @throws IOException if the fixture cannot be prepared
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_providerSymbolicLinkIsCheckedMavenArchunitAspectJ() throws IOException {
+		assertProviderSymbolicLinkChecked(ARCHUNIT_ASPECTJ_ROOT);
+	}
+
+	/**
+	 * A hard link to a file granted only for reading, made through the file system
+	 * provider directly, is refused, in the ArchUnit and AspectJ combination.
+	 *
+	 * @throws IOException if the fixture cannot be prepared
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_providerHardLinkIsCheckedMavenArchunitAspectJ() throws IOException {
+		assertProviderHardLinkChecked(ARCHUNIT_ASPECTJ_ROOT);
+	}
+
 	// </editor-fold>
 
 	// <editor-fold desc="ArchUnit and instrumentation">
@@ -295,6 +368,32 @@ class LinkCreationTest {
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_hardLinkNeedsOverwriteOnTheOriginalMavenArchunitInstrumentation() throws IOException {
 		assertHardLinkRefused(ARCHUNIT_INSTRUMENTATION_ROOT);
+	}
+
+	/**
+	 * A link with a relative target outside every grant, made through the file
+	 * system provider directly, is refused, in the ArchUnit and instrumentation
+	 * combination.
+	 *
+	 * @throws IOException if the fixture cannot be prepared
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_providerSymbolicLinkIsCheckedMavenArchunitInstrumentation() throws IOException {
+		assertProviderSymbolicLinkChecked(ARCHUNIT_INSTRUMENTATION_ROOT);
+	}
+
+	/**
+	 * A hard link to a file granted only for reading, made through the file system
+	 * provider directly, is refused, in the ArchUnit and instrumentation
+	 * combination.
+	 *
+	 * @throws IOException if the fixture cannot be prepared
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_providerHardLinkIsCheckedMavenArchunitInstrumentation() throws IOException {
+		assertProviderHardLinkChecked(ARCHUNIT_INSTRUMENTATION_ROOT);
 	}
 
 	// </editor-fold>
@@ -350,6 +449,30 @@ class LinkCreationTest {
 		assertHardLinkRefused(WALA_ASPECTJ_ROOT);
 	}
 
+	/**
+	 * A link with a relative target outside every grant, made through the file
+	 * system provider directly, is refused, in the WALA and AspectJ combination.
+	 *
+	 * @throws IOException if the fixture cannot be prepared
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_providerSymbolicLinkIsCheckedMavenWalaAspectJ() throws IOException {
+		assertProviderSymbolicLinkChecked(WALA_ASPECTJ_ROOT);
+	}
+
+	/**
+	 * A hard link to a file granted only for reading, made through the file system
+	 * provider directly, is refused, in the WALA and AspectJ combination.
+	 *
+	 * @throws IOException if the fixture cannot be prepared
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_providerHardLinkIsCheckedMavenWalaAspectJ() throws IOException {
+		assertProviderHardLinkChecked(WALA_ASPECTJ_ROOT);
+	}
+
 	// </editor-fold>
 
 	// <editor-fold desc="WALA and instrumentation">
@@ -401,6 +524,31 @@ class LinkCreationTest {
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_hardLinkNeedsOverwriteOnTheOriginalMavenWalaInstrumentation() throws IOException {
 		assertHardLinkRefused(WALA_INSTRUMENTATION_ROOT);
+	}
+
+	/**
+	 * A link with a relative target outside every grant, made through the file
+	 * system provider directly, is refused, in the WALA and instrumentation
+	 * combination.
+	 *
+	 * @throws IOException if the fixture cannot be prepared
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_providerSymbolicLinkIsCheckedMavenWalaInstrumentation() throws IOException {
+		assertProviderSymbolicLinkChecked(WALA_INSTRUMENTATION_ROOT);
+	}
+
+	/**
+	 * A hard link to a file granted only for reading, made through the file system
+	 * provider directly, is refused, in the WALA and instrumentation combination.
+	 *
+	 * @throws IOException if the fixture cannot be prepared
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_providerHardLinkIsCheckedMavenWalaInstrumentation() throws IOException {
+		assertProviderHardLinkChecked(WALA_INSTRUMENTATION_ROOT);
 	}
 
 	// </editor-fold>

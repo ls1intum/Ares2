@@ -463,12 +463,13 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * @param action            the action
 	 * @param declaringTypeName the class
 	 * @param methodName        the method
+	 * @param instance          the receiver, or {@code null}
 	 * @return true if the values are checked as entries
 	 */
 	private static boolean actsOnEntries(@Nonnull String action, @Nonnull String declaringTypeName,
-			@Nonnull String methodName) {
+			@Nonnull String methodName, @Nullable Object instance) {
 		return "delete".equals(action) || (("overwrite".equals(action) || "create".equals(action))
-				&& isMoveOrRename(declaringTypeName, methodName));
+				&& isMoveOrRename(declaringTypeName, methodName, instance));
 	}
 
 	/**
@@ -477,12 +478,28 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 *
 	 * @param declaringTypeName the class
 	 * @param methodName        the method
+	 * @param instance          the receiver, or {@code null}
 	 * @return true for a move or a rename
 	 */
-	private static boolean isMoveOrRename(@Nonnull String declaringTypeName, @Nonnull String methodName) {
-		return ("move".equals(methodName) && ("java.nio.file.Files".equals(declaringTypeName)
-				|| "java.nio.file.spi.FileSystemProvider".equals(declaringTypeName)))
+	private static boolean isMoveOrRename(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object instance) {
+		return ("move".equals(methodName) && isFilesOrProvider(declaringTypeName, instance))
 				|| ("renameTo".equals(methodName) && "java.io.File".equals(declaringTypeName));
+	}
+
+	/**
+	 * Tells whether a call goes to {@code Files} or to a file system provider. A
+	 * provider is also known by its receiver, since the instrumentation names the
+	 * provider's own class rather than {@code FileSystemProvider}.
+	 *
+	 * @param declaringTypeName the class
+	 * @param instance          the receiver, or {@code null}
+	 * @return true for {@code Files} or a provider
+	 */
+	private static boolean isFilesOrProvider(@Nonnull String declaringTypeName, @Nullable Object instance) {
+		return "java.nio.file.Files".equals(declaringTypeName)
+				|| "java.nio.file.spi.FileSystemProvider".equals(declaringTypeName)
+				|| instance instanceof java.nio.file.spi.FileSystemProvider;
 	}
 
 	/**
@@ -1183,6 +1200,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * @param declaringTypeName the class
 	 * @param methodName the method
 	 * @param parameters the arguments
+	 * @param instance the receiver, or {@code null}
 	 * @param methodToCheck named in a refusal
 	 * @param studentCalledMethod the student method
 	 * @param fullMethodSignature the signature
@@ -1190,11 +1208,10 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * @return whether it was a link
 	 */
 	private boolean checkLinkSpecialCase(@Nonnull String action, @Nonnull String declaringTypeName,
-			@Nonnull String methodName, @Nullable Object[] parameters, @Nonnull String methodToCheck,
-			@Nullable String studentCalledMethod, @Nonnull String fullMethodSignature,
+			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance,
+			@Nonnull String methodToCheck, @Nullable String studentCalledMethod, @Nonnull String fullMethodSignature,
 			@Nonnull JoinPoint thisJoinPoint) {
-		if (!"create".equals(action) || !("java.nio.file.Files".equals(declaringTypeName)
-				|| "java.nio.file.spi.FileSystemProvider".equals(declaringTypeName))) {
+		if (!"create".equals(action) || !isFilesOrProvider(declaringTypeName, instance)) {
 			return false;
 		}
 		if ("createSymbolicLink".equals(methodName)) {
@@ -1393,8 +1410,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if (!"overwrite".equals(action)) {
 			return;
 		}
-		if ("move".equals(methodName) && ("java.nio.file.Files".equals(declaringTypeName)
-				|| "java.nio.file.spi.FileSystemProvider".equals(declaringTypeName))) {
+		if ("move".equals(methodName) && isFilesOrProvider(declaringTypeName, instance)) {
 			checkNameAddsNoAccess(isolateParameter(parameters, 1), movedEntry(isolateParameter(parameters, 0)),
 					methodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
 			checkMovedFolderAddsNoAccess(isolateParameter(parameters, 1), isolateParameter(parameters, 0),
@@ -2306,7 +2322,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				instance, systemMethodToCheck, studentCalledMethod, thisJoinPoint);
 		checkMoveAddsNoAccess(action, declaringTypeName, methodName, parameters, instance, systemMethodToCheck,
 				studentCalledMethod, fullMethodSignature, thisJoinPoint);
-		if (checkLinkSpecialCase(action, declaringTypeName, methodName, parameters, systemMethodToCheck,
+		if (checkLinkSpecialCase(action, declaringTypeName, methodName, parameters, instance, systemMethodToCheck,
 				studentCalledMethod, fullMethodSignature, thisJoinPoint)) {
 			return;
 		}
@@ -2363,7 +2379,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			boolean noAllowRuleConfigured = allowedPaths == null || allowedPaths.length == 0;
 			@Nullable
 			String illegallyInteractedThroughParameter = (parameters == null || parameters.length == 0) ? null
-					: checkValuesOfAction(actsOnEntries(actionToCheck, declaringTypeName, methodName), parameters, allowedPaths,
+					: checkValuesOfAction(actsOnEntries(actionToCheck, declaringTypeName, methodName, instance), parameters, allowedPaths,
 							parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature), methodName,
 									instance),
 							allowNonExistingPaths);
@@ -2389,7 +2405,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			}
 			@Nullable
 			String illegallyInteractedThroughReceiver = instance == null ? null
-					: checkValuesOfAction(actsOnEntries(actionToCheck, declaringTypeName, methodName), new Object[] { instance }, allowedPaths,
+					: checkValuesOfAction(actsOnEntries(actionToCheck, declaringTypeName, methodName, instance), new Object[] { instance }, allowedPaths,
 							IgnoreValues.NONE, allowNonExistingPaths);
 			if (illegallyInteractedThroughReceiver != null) {
 				boolean isInternalAllowed = illegallyInteractedThroughReceiver.endsWith(".class")
@@ -2414,7 +2430,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			}
 			@Nullable
 			String illegallyInteractedThroughAttribute = (attributes == null || attributes.length == 0) ? null
-					: checkValuesOfAction(actsOnEntries(actionToCheck, declaringTypeName, methodName), attributes, allowedPaths,
+					: checkValuesOfAction(actsOnEntries(actionToCheck, declaringTypeName, methodName, instance), attributes, allowedPaths,
 							FILE_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT.getOrDefault(
 									extractMethodNameWithoutModifiers(fullMethodSignature), IgnoreValues.NONE),
 							allowNonExistingPaths);

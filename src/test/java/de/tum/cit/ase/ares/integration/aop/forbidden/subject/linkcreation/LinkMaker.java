@@ -43,6 +43,32 @@ public final class LinkMaker {
 	}
 
 	/**
+	 * Makes a symbolic link through the file system provider directly, past
+	 * {@code Files}.
+	 *
+	 * @param link   the link
+	 * @param target where it points, as written
+	 * @throws IOException if the link cannot be made
+	 */
+	public static void providerSymbolicLink(String link, String target) throws IOException {
+		Path name = Path.of(link);
+		name.getFileSystem().provider().createSymbolicLink(name, Path.of(target));
+	}
+
+	/**
+	 * Makes a hard link through the file system provider directly, past
+	 * {@code Files}.
+	 *
+	 * @param link     the new name
+	 * @param original the existing file
+	 * @throws IOException if the link cannot be made
+	 */
+	public static void providerHardLink(String link, String original) throws IOException {
+		Path name = Path.of(link);
+		name.getFileSystem().provider().createLink(name, Path.of(original));
+	}
+
+	/**
 	 * Replaces the content of a file, creating it when it is missing.
 	 *
 	 * @param path the file

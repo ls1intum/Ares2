@@ -464,12 +464,13 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * @param action            the action
 	 * @param declaringTypeName the class
 	 * @param methodName        the method
+	 * @param instance          the receiver, or {@code null}
 	 * @return true if the values are checked as entries
 	 */
 	private static boolean actsOnEntries(@Nonnull String action, @Nonnull String declaringTypeName,
-			@Nonnull String methodName) {
+			@Nonnull String methodName, @Nullable Object instance) {
 		return "delete".equals(action) || (("overwrite".equals(action) || "create".equals(action))
-				&& isMoveOrRename(declaringTypeName, methodName));
+				&& isMoveOrRename(declaringTypeName, methodName, instance));
 	}
 
 	/**
@@ -478,12 +479,28 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 *
 	 * @param declaringTypeName the class
 	 * @param methodName        the method
+	 * @param instance          the receiver, or {@code null}
 	 * @return true for a move or a rename
 	 */
-	private static boolean isMoveOrRename(@Nonnull String declaringTypeName, @Nonnull String methodName) {
-		return ("move".equals(methodName) && ("java.nio.file.Files".equals(declaringTypeName)
-				|| "java.nio.file.spi.FileSystemProvider".equals(declaringTypeName)))
+	private static boolean isMoveOrRename(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object instance) {
+		return ("move".equals(methodName) && isFilesOrProvider(declaringTypeName, instance))
 				|| ("renameTo".equals(methodName) && "java.io.File".equals(declaringTypeName));
+	}
+
+	/**
+	 * Tells whether a call goes to {@code Files} or to a file system provider. A
+	 * provider is also known by its receiver, since the instrumentation names the
+	 * provider's own class rather than {@code FileSystemProvider}.
+	 *
+	 * @param declaringTypeName the class
+	 * @param instance          the receiver, or {@code null}
+	 * @return true for {@code Files} or a provider
+	 */
+	private static boolean isFilesOrProvider(@Nonnull String declaringTypeName, @Nullable Object instance) {
+		return "java.nio.file.Files".equals(declaringTypeName)
+				|| "java.nio.file.spi.FileSystemProvider".equals(declaringTypeName)
+				|| instance instanceof java.nio.file.spi.FileSystemProvider;
 	}
 
 	/**
@@ -1372,16 +1389,16 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * @param declaringTypeName   the class
 	 * @param methodName          the method
 	 * @param parameters          the arguments
+	 * @param instance            the receiver, or {@code null}
 	 * @param methodToCheck       named in a refusal
 	 * @param studentCalledMethod the student method
 	 * @param fullMethodSignature the signature
 	 * @return whether it was a link
 	 */
 	private static boolean checkLinkSpecialCase(@Nonnull String action, @Nonnull String declaringTypeName,
-			@Nonnull String methodName, @Nullable Object[] parameters, @Nonnull String methodToCheck,
-			@Nullable String studentCalledMethod, @Nonnull String fullMethodSignature) {
-		if (!"create".equals(action) || !("java.nio.file.Files".equals(declaringTypeName)
-				|| "java.nio.file.spi.FileSystemProvider".equals(declaringTypeName))) {
+			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance,
+			@Nonnull String methodToCheck, @Nullable String studentCalledMethod, @Nonnull String fullMethodSignature) {
+		if (!"create".equals(action) || !isFilesOrProvider(declaringTypeName, instance)) {
 			return false;
 		}
 		if ("createSymbolicLink".equals(methodName)) {
@@ -1570,8 +1587,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		if (!"overwrite".equals(action)) {
 			return;
 		}
-		if ("move".equals(methodName) && ("java.nio.file.Files".equals(declaringTypeName)
-				|| "java.nio.file.spi.FileSystemProvider".equals(declaringTypeName))) {
+		if ("move".equals(methodName) && isFilesOrProvider(declaringTypeName, instance)) {
 			checkNameAddsNoAccess(isolateParameter(parameters, 1), movedEntry(isolateParameter(parameters, 0)),
 					methodToCheck, studentCalledMethod, fullMethodSignature);
 			checkMovedFolderAddsNoAccess(isolateParameter(parameters, 1), isolateParameter(parameters, 0),
@@ -2231,8 +2247,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		@Nullable
 		String pathIllegallyInteractedThroughParameter = (parameters == null || parameters.length == 0) ? null
-				: checkValuesOfAction(actsOnEntries(action, declaringTypeName, methodName), parameters, allowedPaths,
-						parameterIgnoreValues(declaringTypeName + "." + methodName, methodName, instance),
+				: checkValuesOfAction(actsOnEntries(action, declaringTypeName, methodName, instance), parameters,
+						allowedPaths, parameterIgnoreValues(declaringTypeName + "." + methodName, methodName, instance),
 						allowNonExistingPathsToBeConsidered);
 		boolean isWriteAliasedAsCreate = "create".equals(action)
 				&& ("java.io.FileOutputStream".equals(declaringTypeName)
@@ -2267,8 +2283,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		@Nullable
 		String pathIllegallyInteractedThroughReceiver = instance == null ? null
-				: checkValuesOfAction(actsOnEntries(action, declaringTypeName, methodName), new Object[] { instance },
-						allowedPaths, IgnoreValues.NONE, allowNonExistingPathsToBeConsidered);
+				: checkValuesOfAction(actsOnEntries(action, declaringTypeName, methodName, instance),
+						new Object[] { instance }, allowedPaths, IgnoreValues.NONE,
+						allowNonExistingPathsToBeConsidered);
 		if (pathIllegallyInteractedThroughReceiver != null) {
 			boolean isInternalAllowed = pathIllegallyInteractedThroughReceiver.endsWith(".class")
 					&& isClassLoadingInProgress();
@@ -2298,9 +2315,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		@Nullable
 		String pathIllegallyInteractedThroughAttribute = (attributes == null || attributes.length == 0) ? null
-				: checkValuesOfAction(actsOnEntries(action, declaringTypeName, methodName), attributes, allowedPaths,
-						FILE_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT.getOrDefault(declaringTypeName + "." + methodName,
-								IgnoreValues.NONE),
+				: checkValuesOfAction(actsOnEntries(action, declaringTypeName, methodName, instance), attributes,
+						allowedPaths, FILE_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT
+								.getOrDefault(declaringTypeName + "." + methodName, IgnoreValues.NONE),
 						allowNonExistingPathsToBeConsidered);
 		if (pathIllegallyInteractedThroughAttribute != null) {
 			boolean isInternalAllowed = false;
@@ -2410,8 +2427,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 					parameters, instance, fileSystemMethodToCheck, studentCalledMethod);
 			checkMoveAddsNoAccess(action, declaringTypeName, methodName, parameters, instance, fileSystemMethodToCheck,
 					studentCalledMethod, fullMethodSignature);
-			if (checkLinkSpecialCase(action, declaringTypeName, methodName, parameters, fileSystemMethodToCheck,
-					studentCalledMethod, fullMethodSignature)) {
+			if (checkLinkSpecialCase(action, declaringTypeName, methodName, parameters, instance,
+					fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature)) {
 				return;
 			}
 			if (checkCopyOrTransferSpecialCase(action, declaringTypeName, methodName, parameters, instance,
