@@ -5,9 +5,12 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.nio.channels.NetworkChannel;
 import java.nio.channels.ServerSocketChannel;
 
 import javax.net.ServerSocketFactory;
+import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLServerSocketFactory;
 
 /** Student code that opens server sockets and a client datagram socket. */
 public final class ListenMain {
@@ -47,6 +50,30 @@ public final class ListenMain {
 	public static void bindChannelOnLoopback(int port) throws IOException {
 		try (ServerSocketChannel channel = ServerSocketChannel.open()) {
 			channel.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), port));
+		}
+	}
+
+	/**
+	 * Binds a server socket channel to a port of the loopback address through the
+	 * interface all network channels share.
+	 *
+	 * @param port the port
+	 * @throws IOException if the port is taken
+	 */
+	public static void bindChannelThroughInterfaceOnLoopback(int port) throws IOException {
+		try (NetworkChannel channel = ServerSocketChannel.open()) {
+			channel.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), port));
+		}
+	}
+
+	/**
+	 * Binds a TLS server socket without an address, so to every interface.
+	 *
+	 * @throws IOException if no port is free
+	 */
+	public static void bindTlsSocketWithoutAddress() throws IOException {
+		try (SSLServerSocket socket = (SSLServerSocket) SSLServerSocketFactory.getDefault().createServerSocket()) {
+			socket.bind(null);
 		}
 	}
 

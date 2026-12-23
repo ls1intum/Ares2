@@ -167,15 +167,17 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 
 	/**
 	 * Checks whether a class opens a socket that waits for incoming connections:
-	 * a server socket, a server socket channel, or a factory that creates server
-	 * sockets, whose own {@code new ServerSocket} runs in the JDK, out of sight of
-	 * AspectJ.
+	 * a server socket, a server socket channel, the channel interface it can be
+	 * bound through, or a factory that creates server sockets, whose own
+	 * {@code new ServerSocket} runs in the JDK, out of sight of AspectJ.
 	 *
 	 * @param declaringTypeName the class of the called method
 	 * @return {@code true} for such a class
 	 */
 	private static boolean isServerSocketType(@Nonnull String declaringTypeName) {
 		return "java.net.ServerSocket".equals(declaringTypeName)
+				|| "javax.net.ssl.SSLServerSocket".equals(declaringTypeName)
+				|| "java.nio.channels.NetworkChannel".equals(declaringTypeName)
 				|| "javax.net.ServerSocketFactory".equals(declaringTypeName)
 				|| "javax.net.ssl.SSLServerSocketFactory".equals(declaringTypeName)
 				|| "java.nio.channels.ServerSocketChannel".equals(declaringTypeName)
@@ -268,18 +270,36 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 
 	/**
 	 * Checks whether a target matches an allowed host. A target given as an
-	 * address matches by that address, a target given only as a name by name, so
-	 * a host name never stands in for an address it does not resolve to.
+	 * address, also a written one, matches by that address, a target given only as
+	 * a name by name, so a host name never stands in for an address it does not
+	 * resolve to.
 	 *
 	 * @param target      the target
 	 * @param allowedHost the allowed host from the policy
 	 * @return {@code true} if the target is covered by the allowed host
 	 */
 	private static boolean targetMatches(@Nonnull NetworkTarget target, @Nullable String allowedHost) {
-		if ("*".equals(allowedHost) || target.address() == null) {
+		InetAddress address = target.address() == null ? writtenAddress(target.host()) : target.address();
+		if ("*".equals(allowedHost) || address == null) {
 			return hostMatches(target.host(), allowedHost);
 		}
-		return allowedHost != null && addressMatches(target.address(), allowedHost.trim());
+		return allowedHost != null && addressMatches(address, allowedHost.trim());
+	}
+
+	/**
+	 * Returns the address a host is written as, such as {@code 127.0.0.1}, parsed
+	 * without asking a resolver.
+	 *
+	 * @param host the host, or {@code null}
+	 * @return the address, or {@code null} if the host is a name
+	 */
+	@Nullable
+	private static InetAddress writtenAddress(@Nullable String host) {
+		if (host == null || !isAddressLiteral(host.trim())) {
+			return null;
+		}
+		InetAddress[] parsed = resolve(host.trim());
+		return parsed.length == 0 ? null : parsed[0];
 	}
 
 	/**

@@ -41,6 +41,16 @@ public final class HostNameConnectMain {
 	}
 
 	/**
+	 * Connects to the loopback address written as text.
+	 *
+	 * @param port the port
+	 * @throws IOException if nothing listens there
+	 */
+	public static void connectByWrittenAddress(int port) throws IOException {
+		new Socket("127.0.0.1", port).close();
+	}
+
+	/**
 	 * Connects to an address that is not localhost's but carries the name
 	 * localhost, set without asking the name service.
 	 *

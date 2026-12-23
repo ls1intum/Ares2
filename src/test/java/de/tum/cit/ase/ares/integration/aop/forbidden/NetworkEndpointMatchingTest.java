@@ -32,11 +32,12 @@ class NetworkEndpointMatchingTest {
 		assertNotRefusedByAres(() -> HostNameConnectMain.connectByName(PORT));
 	}
 
-	/** The loopback address passes, as localhost resolves to it. */
+	/** The loopback address passes, also as text, as localhost resolves to it. */
 	@PublicTest
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
 	void test_hostNameAllowanceAdmitsItsAddressMavenArchunitAspectJ() {
 		assertNotRefusedByAres(() -> HostNameConnectMain.connectByLoopbackAddress(PORT));
+		assertNotRefusedByAres(() -> HostNameConnectMain.connectByWrittenAddress(PORT));
 	}
 
 	/**
@@ -55,11 +56,12 @@ class NetworkEndpointMatchingTest {
 		assertNotRefusedByAres(() -> HostNameConnectMain.connectByName(PORT));
 	}
 
-	/** The loopback address passes, as localhost resolves to it. */
+	/** The loopback address passes, also as text, as localhost resolves to it. */
 	@PublicTest
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
 	void test_hostNameAllowanceAdmitsItsAddressMavenArchunitInstrumentation() {
 		assertNotRefusedByAres(() -> HostNameConnectMain.connectByLoopbackAddress(PORT));
+		assertNotRefusedByAres(() -> HostNameConnectMain.connectByWrittenAddress(PORT));
 	}
 
 	/**
@@ -78,11 +80,12 @@ class NetworkEndpointMatchingTest {
 		assertNotRefusedByAres(() -> HostNameConnectMain.connectByName(PORT));
 	}
 
-	/** The loopback address passes, as localhost resolves to it. */
+	/** The loopback address passes, also as text, as localhost resolves to it. */
 	@PublicTest
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
 	void test_hostNameAllowanceAdmitsItsAddressMavenWalaAspectJ() {
 		assertNotRefusedByAres(() -> HostNameConnectMain.connectByLoopbackAddress(PORT));
+		assertNotRefusedByAres(() -> HostNameConnectMain.connectByWrittenAddress(PORT));
 	}
 
 	/**
@@ -101,11 +104,12 @@ class NetworkEndpointMatchingTest {
 		assertNotRefusedByAres(() -> HostNameConnectMain.connectByName(PORT));
 	}
 
-	/** The loopback address passes, as localhost resolves to it. */
+	/** The loopback address passes, also as text, as localhost resolves to it. */
 	@PublicTest
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
 	void test_hostNameAllowanceAdmitsItsAddressMavenWalaInstrumentation() {
 		assertNotRefusedByAres(() -> HostNameConnectMain.connectByLoopbackAddress(PORT));
+		assertNotRefusedByAres(() -> HostNameConnectMain.connectByWrittenAddress(PORT));
 	}
 
 	/**
@@ -137,6 +141,8 @@ class NetworkEndpointMatchingTest {
 	void test_listenOnAnotherPortIsRefusedMavenArchunitAspectJ() {
 		assertThrows(SecurityException.class, () -> ListenMain.listenOnLoopback(PORT + 1));
 		assertThrows(SecurityException.class, () -> ListenMain.bindChannelOnLoopback(PORT + 1));
+		assertThrows(SecurityException.class, () -> ListenMain.bindChannelThroughInterfaceOnLoopback(PORT + 1));
+		assertThrows(SecurityException.class, ListenMain::bindTlsSocketWithoutAddress);
 	}
 
 	/**
@@ -199,6 +205,8 @@ class NetworkEndpointMatchingTest {
 	void test_listenOnAnotherPortIsRefusedMavenArchunitInstrumentation() {
 		assertThrows(SecurityException.class, () -> ListenMain.listenOnLoopback(PORT + 1));
 		assertThrows(SecurityException.class, () -> ListenMain.bindChannelOnLoopback(PORT + 1));
+		assertThrows(SecurityException.class, () -> ListenMain.bindChannelThroughInterfaceOnLoopback(PORT + 1));
+		assertThrows(SecurityException.class, ListenMain::bindTlsSocketWithoutAddress);
 	}
 
 	/**
@@ -261,6 +269,8 @@ class NetworkEndpointMatchingTest {
 	void test_listenOnAnotherPortIsRefusedMavenWalaAspectJ() {
 		assertThrows(SecurityException.class, () -> ListenMain.listenOnLoopback(PORT + 1));
 		assertThrows(SecurityException.class, () -> ListenMain.bindChannelOnLoopback(PORT + 1));
+		assertThrows(SecurityException.class, () -> ListenMain.bindChannelThroughInterfaceOnLoopback(PORT + 1));
+		assertThrows(SecurityException.class, ListenMain::bindTlsSocketWithoutAddress);
 	}
 
 	/**
@@ -323,6 +333,8 @@ class NetworkEndpointMatchingTest {
 	void test_listenOnAnotherPortIsRefusedMavenWalaInstrumentation() {
 		assertThrows(SecurityException.class, () -> ListenMain.listenOnLoopback(PORT + 1));
 		assertThrows(SecurityException.class, () -> ListenMain.bindChannelOnLoopback(PORT + 1));
+		assertThrows(SecurityException.class, () -> ListenMain.bindChannelThroughInterfaceOnLoopback(PORT + 1));
+		assertThrows(SecurityException.class, ListenMain::bindTlsSocketWithoutAddress);
 	}
 
 	/**
