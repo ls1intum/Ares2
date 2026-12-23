@@ -264,8 +264,8 @@ public class JavaAOPTestCaseSettingsTest {
 	}
 
 	/**
-	 * Once the run is abandoned, nothing is allowed and neither a reset nor a
-	 * suspension nor the end of a test lifts the checks.
+	 * Once the run is abandoned, nothing is allowed, and no reset, suspension, end
+	 * of a test or late policy changes that.
 	 *
 	 * @throws ReflectiveOperationException if a field cannot be read
 	 */
@@ -282,6 +282,8 @@ public class JavaAOPTestCaseSettingsTest {
 			JavaAOPTestCaseSettings.reset();
 			JavaAOPTestCaseSettings.suspendSupervision();
 			JavaAOPTestCaseSettings.endSupervision();
+			JavaAOPTestCase.setJavaAdviceSettingValue("pathsAllowedToBeRead", new String[] { "notes.txt" }, "ARCHUNIT",
+					"ASPECTJ");
 			for (Field allowance : allowances()) {
 				Assertions.assertNull(allowance.get(null), allowance.getName());
 			}

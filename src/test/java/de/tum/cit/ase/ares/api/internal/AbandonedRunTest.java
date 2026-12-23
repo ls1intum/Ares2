@@ -9,11 +9,15 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.DelayQueue;
+import java.util.concurrent.Delayed;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -282,5 +286,69 @@ class AbandonedRunTest {
 		run.stop(() -> {
 		}, () -> true, before, LONG_GRACE, Optional.of("loops"));
 		assertThat(run.isAbandoned()).isFalse();
+	}
+
+	/** A task that moves between waiting threads of a pool is found every time. */
+	@Test
+	void aTaskThatMovesBetweenThreadsCounts() {
+		for (int i = 0; i < 20; i++) {
+			LiveThreads before = LiveThreads.now();
+			ExecutorService pool = Executors.newFixedThreadPool(2);
+			try {
+				keepSubmitting(pool);
+				assertThat(before.hasNewOnesBut(Set.of())).isTrue();
+			} finally {
+				pool.shutdownNow();
+			}
+		}
+	}
+
+	/**
+	 * Submits a task that submits itself again until the pool is shut down.
+	 *
+	 * @param pool the pool
+	 */
+	private static void keepSubmitting(ExecutorService pool) {
+		if (!pool.isShutdown()) {
+			pool.execute(() -> keepSubmitting(pool));
+		}
+	}
+
+	/** A task that waits in a delay queue counts, since it will run. */
+	@Test
+	void aTaskInADelayQueueCounts() {
+		LiveThreads before = LiveThreads.now();
+		DelayQueue<Delayed> tasks = new DelayQueue<>();
+		tasks.add(new InAnHour());
+		Thread taker = new Thread(new FutureTask<>(tasks::take));
+		taker.setDaemon(true);
+		taker.start();
+		run.stop(() -> {
+		}, () -> true, before, GRACE, Optional.of("loops"));
+		assertThat(run.isAbandoned()).isTrue();
+		taker.interrupt();
+	}
+
+	/** Something that is due in an hour. */
+	private static final class InAnHour implements Delayed {
+
+		@Override
+		public long getDelay(TimeUnit unit) {
+			return unit.convert(1, TimeUnit.HOURS);
+		}
+
+		@Override
+		public int compareTo(Delayed other) {
+			return 0;
+		}
+	}
+
+	/** The end of a phase is only noted if the test left nothing that works. */
+	@Test
+	void aPhaseThatLeavesAThreadHasNoEnd() {
+		LiveThreads before = LiveThreads.now();
+		assertThat(AbandonedRun.endOfAPhase(before)).isPresent();
+		startHangingThread();
+		assertThat(AbandonedRun.endOfAPhase(before)).isEmpty();
 	}
 }

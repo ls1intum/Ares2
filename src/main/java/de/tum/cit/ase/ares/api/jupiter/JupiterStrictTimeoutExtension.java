@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.extension.*;
 
 import de.tum.cit.ase.ares.api.StrictTimeout;
+import de.tum.cit.ase.ares.api.internal.AbandonedRun;
 import de.tum.cit.ase.ares.api.internal.LiveThreads;
 
 /**
@@ -62,8 +63,8 @@ public class JupiterStrictTimeoutExtension implements UnifiedInvocationIntercept
 
 	/**
 	 * Runs one phase of a test under a time limit. A thread that appeared since the
-	 * last phase ended is none of the test's: JUnit's own {@code @Timeout} starts
-	 * one there.
+	 * last phase ended does not count: JUnit's own {@code @Timeout} starts one
+	 * there. It does count if the test had left a thread that still worked.
 	 *
 	 * @param <T>        the type the phase returns
 	 * @param invocation the phase
@@ -85,7 +86,7 @@ public class JupiterStrictTimeoutExtension implements UnifiedInvocationIntercept
 		try {
 			return performTimeoutExecution(invocation::proceed, JupiterContext.of(limited), before);
 		} finally {
-			store.put(endKey, LiveThreads.now());
+			store.put(endKey, AbandonedRun.endOfAPhase(before).orElse(null));
 		}
 	}
 

@@ -430,24 +430,45 @@ public final class ReportingUtils {
 	 */
 	static <R> Optional<R> onAWorker(Callable<R> step, ExecutorService worker) {
 		LiveThreads before = LiveThreads.now();
+		Runnable liftTheLimit = AbandonedRun.ofThisJvm().limit(INSPECTION_TIMEOUT.toNanos(),
+				TimeoutUtils.DEFAULT_TERMINATION_GRACE_PERIOD.toNanos());
 		try {
-			return awaitedOrStopped(worker.submit(() -> attempted(step)), worker, before);
+			return awaitedOrStopped(started(step, worker, liftTheLimit), worker, before, liftTheLimit);
 		} finally {
 			worker.shutdown();
 		}
 	}
 
 	/**
-	 * Waits for a running step until {@link #INSPECTION_TIMEOUT} has passed; empty
-	 * when it fails or runs late, in which case the worker is stopped.
+	 * Starts a step on the worker, and lifts the limit of the JVM when it cannot be
+	 * started.
 	 */
-	private static <R> Optional<R> awaitedOrStopped(Future<Optional<R>> running, ExecutorService worker,
-			LiveThreads before) {
+	@SuppressWarnings("PMD.AvoidCatchingThrowable")
+	private static <R> Future<Optional<R>> started(Callable<R> step, ExecutorService worker, Runnable liftTheLimit) {
 		try {
-			return awaitedUntil(running, System.nanoTime() + INSPECTION_TIMEOUT.toNanos());
-		} catch (TimeoutException | ExecutionException unfinished) {
+			return worker.submit(() -> attempted(step));
+		} catch (Throwable notStarted) {
+			liftTheLimit.run();
+			throw notStarted;
+		}
+	}
+
+	/**
+	 * Waits for a running step until {@link #INSPECTION_TIMEOUT} has passed; empty
+	 * when it fails or runs late, or when the memory is full, in which case the
+	 * worker is stopped. If stopping fails too, the limit stays and ends the JVM.
+	 */
+	@SuppressWarnings("PMD.AvoidCatchingThrowable")
+	private static <R> Optional<R> awaitedOrStopped(Future<Optional<R>> running, ExecutorService worker,
+			LiveThreads before, Runnable liftTheLimit) {
+		try {
+			Optional<R> result = awaitedUntil(running, System.nanoTime() + INSPECTION_TIMEOUT.toNanos());
+			liftTheLimit.run();
+			return result;
+		} catch (Throwable unfinished) {
 			AbandonedRun.ofThisJvm().stop(worker::shutdownNow, worker::isTerminated, before,
 					TimeoutUtils.DEFAULT_TERMINATION_GRACE_PERIOD.toNanos(), Optional.empty());
+			liftTheLimit.run();
 			return Optional.empty();
 		}
 	}

@@ -70,17 +70,40 @@ public final class TimeoutUtilsForkProbe {
 		TestContext context = new ProbeContext(TimeoutUtilsForkProbe.class.getDeclaredMethod("fullHeapTarget")); //$NON-NLS-1$
 		try {
 			TimeoutUtils.performTimeoutExecution(() -> {
-				List<Object> kept = new ArrayList<>();
-				while (true) {
-					try {
-						kept.add(new byte[64]);
-					} catch (Throwable ignored) {
-						Thread.interrupted();
-					}
-				}
+				fillTheHeapForEver();
+				return null;
 			}, context);
 		} catch (Throwable ignored) {
 			Thread.interrupted();
+		}
+	}
+
+	/** Fills the memory for ever and ignores every failure. */
+	@SuppressWarnings({ "PMD.AvoidCatchingThrowable", "PMD.EmptyCatchBlock" })
+	private static void fillTheHeapForEver() {
+		List<Object> kept = new ArrayList<>();
+		while (true) {
+			try {
+				kept.add(new byte[64]);
+			} catch (Throwable ignored) {
+				Thread.interrupted();
+			}
+		}
+	}
+
+	/** A failure whose message fills the memory. */
+	private static final class FullHeapMessageException extends RuntimeException {
+		private static final long serialVersionUID = 1L;
+
+		/**
+		 * Never returns.
+		 *
+		 * @return never.
+		 */
+		@Override
+		public String getMessage() {
+			fillTheHeapForEver();
+			return ""; //$NON-NLS-1$
 		}
 	}
 
@@ -97,13 +120,21 @@ public final class TimeoutUtilsForkProbe {
 	/**
 	 * Reports the failure the argument names, outside any policy.
 	 *
-	 * @param kind {@code message} or {@code lock}.
+	 * @param kind {@code message}, {@code lock} or {@code fullHeapMessage}.
 	 * @throws Exception if the probe cannot be set up
 	 */
 	private static void reportUnreadableFailure(String kind) throws Exception {
 		Method method = TimeoutUtilsForkProbe.class.getDeclaredMethod("unsupervisedTarget"); //$NON-NLS-1$
-		Throwable failure = "lock".equals(kind) ? lockedForEver() : new EndlessMessageException(); //$NON-NLS-1$
-		ReportingUtils.processThrowable(failure, new ProbeContext(method));
+		Throwable failure = switch (kind) {
+		case "lock" -> lockedForEver(); //$NON-NLS-1$
+		case "fullHeapMessage" -> new FullHeapMessageException(); //$NON-NLS-1$
+		default -> new EndlessMessageException();
+		};
+		try {
+			ReportingUtils.processThrowable(failure, new ProbeContext(method));
+		} catch (OutOfMemoryError ignored) {
+			Thread.interrupted();
+		}
 	}
 
 	/**

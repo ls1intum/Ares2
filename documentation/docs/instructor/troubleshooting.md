@@ -131,11 +131,15 @@ when a thread the test started still works, or waits to run a task later:
   what it had.
 - Ares asks the test JVM to end after ten seconds, with exit code 124.
 
+An open `java.net.http.HttpClient` counts as working, even if the test never used it.
+
 Results from before the timeout stay. Fix the endless code first, or shut down the executor the code
 left open. The later tests then run again.
 
-Ares guards `@BeforeAll` methods only when its annotations are on the class. With the annotations on
-the methods alone, such a method still runs in a later class, and Ares refuses what it does.
+Ares guards `@BeforeAll` methods and the constructors of enclosing classes only when its annotations
+are on the class. With the annotations on the methods alone, Ares misses a thread such a constructor
+started. A `@BeforeAll` method still runs in a later class, Ares refuses what it does, and that class
+shows the message about the refused action instead.
 
 A shutdown hook has the same ten seconds in every run, after a normal end too.
 

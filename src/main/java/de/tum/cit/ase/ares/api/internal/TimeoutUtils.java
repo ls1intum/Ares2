@@ -254,7 +254,9 @@ public final class TimeoutUtils {
 	 * @param <T>          the type the action returns.
 	 * @param timeoutNanos the timeout in nanoseconds.
 	 * @param action       the action.
-	 * @param liftTheLimit called once the worker is done or stopped.
+	 * @param liftTheLimit called once the worker is done, stopped or could not
+	 *                     start. It is not called when stopping fails, so the limit
+	 *                     then ends the JVM.
 	 * @param stop         stops the worker.
 	 * @return whatever the action returned.
 	 * @throws Throwable whatever the action threw, or a {@link TimeoutException}.
@@ -262,8 +264,14 @@ public final class TimeoutUtils {
 	private static <T> T executeWithTimeout(long timeoutNanos, Callable<T> action, Runnable liftTheLimit,
 			Consumer<Thread> stop) throws Throwable { // NOSONAR
 		var future = new FutureTask<>(action);
-		var worker = new WhitelistedThreadFactory().newThread(future);
-		worker.start();
+		Thread worker;
+		try {
+			worker = new WhitelistedThreadFactory().newThread(future);
+			worker.start();
+		} catch (Throwable notStarted) {
+			liftTheLimit.run();
+			throw notStarted;
+		}
 		try {
 			T result = invokeChecked(() -> awaitResult(future, timeoutNanos));
 			liftTheLimit.run();

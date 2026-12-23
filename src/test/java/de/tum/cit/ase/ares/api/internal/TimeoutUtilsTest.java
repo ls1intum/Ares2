@@ -200,16 +200,18 @@ class TimeoutUtilsTest {
 
 	/**
 	 * Code that fills the memory and ignores every failure cannot keep the JVM
-	 * alive either.
+	 * alive either, neither in a test nor in the message of a failure.
 	 *
+	 * @param probe what fills the memory
 	 * @throws Exception if the child JVM cannot be observed
 	 */
-	@Test
-	void aFullMemoryCannotKeepTheChildJvmAlive() throws Exception {
+	@ParameterizedTest
+	@ValueSource(strings = { "heap", "fullHeapMessage" })
+	void aFullMemoryCannotKeepTheChildJvmAlive(String probe) throws Exception {
 		String javaExecutable = Path.of(System.getProperty("java.home"), "bin", "java").toString(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 		String classPath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")); //$NON-NLS-1$ //$NON-NLS-2$
 		Process process = new ProcessBuilder(javaExecutable, "-Xmx48m", "-cp", classPath, //$NON-NLS-1$ //$NON-NLS-2$
-				TimeoutUtilsForkProbe.class.getName(), "heap").redirectErrorStream(true) //$NON-NLS-1$
+				TimeoutUtilsForkProbe.class.getName(), probe).redirectErrorStream(true) // $NON-NLS-1$
 						.redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
 		try {
 			assertThat(process.waitFor(100, TimeUnit.SECONDS)).isTrue();

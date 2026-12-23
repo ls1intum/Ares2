@@ -399,10 +399,11 @@ class AbandonedRunProcessTest {
 	@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 	@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	@Public
 	static class SharedInstance {
 
 		/** Leaves a sleeping thread behind. */
-		@PublicTest
+		@Test
 		@Order(1)
 		void leavesAThread() {
 			Thread sleeping = new Thread(() -> LockSupport.park());
@@ -415,7 +416,7 @@ class AbandonedRunProcessTest {
 		 *
 		 * @throws InterruptedException when interrupted
 		 */
-		@PublicTest
+		@Test
 		@Order(2)
 		@StrictTimeout(1)
 		@Timeout(60)
@@ -424,7 +425,7 @@ class AbandonedRunProcessTest {
 		}
 
 		/** Runs as if nothing had happened. */
-		@PublicTest
+		@Test
 		@Order(3)
 		void comesLater() {
 			assertEquals("not run", EndlessReader.outcome());

@@ -15,7 +15,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
-import java.util.stream.Stream;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
@@ -37,6 +36,9 @@ public final class AbandonedRun {
 
 	/** The longest limit, so a sum of times never overflows. */
 	private static final long LONGEST_LIMIT_NANOS = Long.MAX_VALUE / 4;
+
+	/** How long the thread that ran a phase of a test gets to end. */
+	private static final long END_OF_A_PHASE_NANOS = TimeUnit.MILLISECONDS.toNanos(50);
 
 	/** How often the watchdog looks at the deadlines. */
 	private static final long LOOK_NANOS = TimeUnit.MILLISECONDS.toNanos(50);
@@ -125,6 +127,20 @@ public final class AbandonedRun {
 	 */
 	public static void refuseLaterTestsInThisJvm() {
 		OF_THIS_JVM.refuseLaterTests();
+	}
+
+	/**
+	 * Notes the threads alive when a phase of a test ended, unless the test left
+	 * one that still works. Such a thread could start another one before the next
+	 * phase.
+	 *
+	 * @param before the threads alive before the test
+	 * @return the threads, or empty if the test left one that still works
+	 */
+	public static Optional<LiveThreads> endOfAPhase(LiveThreads before) {
+		return endsWithin(END_OF_A_PHASE_NANOS, () -> !before.findsNewOnesBut(OF_THIS_JVM.own))
+				? Optional.of(LiveThreads.now())
+				: Optional.empty();
 	}
 
 	/**
@@ -239,7 +255,7 @@ public final class AbandonedRun {
 	 *
 	 * @param timeoutNanos how long the execution may take
 	 * @param graceNanos   how long its end may take
-	 * @return lifts the limit once the execution is over
+	 * @return lifts the limit, to be called only once the execution is over
 	 */
 	Runnable limit(long timeoutNanos, long graceNanos) {
 		start();
@@ -307,8 +323,15 @@ public final class AbandonedRun {
 		synchronized (lock) {
 			long limited = Math.min(Math.max(nanos, 0), LONGEST_LIMIT_NANOS) + lastResultsNanos;
 			Deadline deadline = new Deadline(System.nanoTime() + limited);
-			deadlines = Stream.concat(Arrays.stream(deadlines).filter(earlier -> !earlier.lifted), Stream.of(deadline))
-					.toArray(Deadline[]::new);
+			Deadline[] standing = Arrays.copyOf(deadlines, deadlines.length + 1);
+			int count = 0;
+			for (Deadline earlier : deadlines) {
+				if (!earlier.lifted) {
+					standing[count++] = earlier;
+				}
+			}
+			standing[count] = deadline;
+			deadlines = Arrays.copyOf(standing, count + 1);
 			return deadline;
 		}
 	}
@@ -355,9 +378,11 @@ public final class AbandonedRun {
 
 	/**
 	 * Waits for the end and writes why it comes. It has its own thread, since code
-	 * of a test may hold the lock of the error stream.
+	 * of a test may hold the lock of the error stream. It first prepares the looks
+	 * at the threads, so no test waits for that.
 	 */
 	private void reportTheEnd() {
+		LiveThreads.prepare();
 		while (!ending) {
 			LockSupport.park();
 			Thread.interrupted();

@@ -1,13 +1,15 @@
 package de.tum.cit.ase.ares.api.internal;
 
-import java.util.Arrays;
+import java.lang.management.ManagementFactory;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Predicate;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
@@ -26,7 +28,7 @@ public final class LiveThreads {
 	/** The JDK classes whose waiting threads still have a task to run later. */
 	private static final Set<String> SCHEDULERS = Set.of("java.util.TimerThread", //$NON-NLS-1$
 			"java.util.concurrent.ScheduledThreadPoolExecutor$DelayedWorkQueue", //$NON-NLS-1$
-			"java.util.concurrent.DelayScheduler"); //$NON-NLS-1$
+			"java.util.concurrent.DelayQueue", "java.util.concurrent.DelayScheduler"); //$NON-NLS-1$ //$NON-NLS-2$
 
 	/** How far apart two looks at the threads are. */
 	private static final long BETWEEN_LOOKS_NANOS = TimeUnit.MILLISECONDS.toNanos(2);
@@ -58,12 +60,17 @@ public final class LiveThreads {
 
 	/**
 	 * Adds the threads that are alive now but were not at the given moment. JUnit
-	 * or another extension started them between two phases of a test.
+	 * or another extension usually started them between two phases of a test. Ares
+	 * cannot tell them from one that a thread of the test started there.
 	 *
 	 * @param endOfThePhase the moment the last phase of the test ended
 	 */
 	public void addThoseStartedSince(LiveThreads endOfThePhase) {
-		alive().stream().filter(thread -> !endOfThePhase.threads.contains(thread)).forEach(threads::add);
+		for (Thread thread : alive()) {
+			if (!endOfThePhase.threads.contains(thread)) {
+				threads.add(thread);
+			}
+		}
 	}
 
 	/**
@@ -91,33 +98,59 @@ public final class LiveThreads {
 
 	/**
 	 * Tells whether a thread that was not alive then may still run code of the
-	 * test. It looks twice and asks whether a thread was made in between, since
-	 * threads that start each other and end at once can hide from a single look.
+	 * test. It looks twice and asks whether a thread was made or a waiting one
+	 * worked in between, since a task can hide from a single look by moving from
+	 * thread to thread.
 	 *
 	 * @param own the threads Ares started itself, which do not count
 	 * @return whether there is such a thread
 	 */
 	boolean hasNewOnesBut(Set<Thread> own) {
+		Map<Thread, Long> work = new IdentityHashMap<>();
 		long earlier = nextThreadNumber();
-		if (findsNewOnesBut(own)) {
+		if (findsNewOnesBut(own, thread -> {
+			work.put(thread, workOf(thread));
+			return false;
+		})) {
 			return true;
 		}
 		long secondLook = System.nanoTime() + BETWEEN_LOOKS_NANOS;
 		while (secondLook - System.nanoTime() > 0) {
 			LockSupport.parkNanos(BETWEEN_LOOKS_NANOS);
 		}
-		return findsNewOnesBut(own) || nextThreadNumber() != earlier + 1;
+		return findsNewOnesBut(own, thread -> !Long.valueOf(workOf(thread)).equals(work.get(thread)))
+				|| nextThreadNumber() != earlier + 1;
+	}
+
+	/**
+	 * Loads what tells how long a thread worked, which takes a while at first.
+	 */
+	static void prepare() {
+		workOf(Thread.currentThread());
+	}
+
+	/**
+	 * Tells how long a thread has worked. A number that grew shows that a waiting
+	 * thread worked in between.
+	 *
+	 * @param thread a thread whose class is one of the JDK
+	 * @return its processor time in nanoseconds
+	 */
+	@SuppressWarnings("deprecation")
+	private static long workOf(Thread thread) {
+		return ManagementFactory.getThreadMXBean().getThreadCpuTime(thread.getId());
 	}
 
 	/**
 	 * Takes the next number the JDK gives to a thread. It gives them in order, so a
-	 * gap between two of them means that another thread was made.
+	 * gap between two of them means that another thread was made. The thread
+	 * inherits no thread-local values, since copying one can run code of a test.
 	 *
 	 * @return the number
 	 */
 	@SuppressWarnings("deprecation")
 	private static long nextThreadNumber() {
-		return new Thread().getId();
+		return new Thread(null, null, "ares-run-number", 0, false).getId(); //$NON-NLS-1$
 	}
 
 	/**
@@ -128,12 +161,29 @@ public final class LiveThreads {
 	 * @param own the threads Ares started itself, which do not count
 	 * @return whether there is a new thread
 	 */
-	private boolean findsNewOnesBut(Set<Thread> own) {
+	boolean findsNewOnesBut(Set<Thread> own) {
+		return findsNewOnesBut(own, thread -> false);
+	}
+
+	/**
+	 * Looks once, as {@link #findsNewOnesBut(Set)} does.
+	 *
+	 * @param own       the threads Ares started itself, which do not count
+	 * @param hasWorked whether a new thread that waits now worked before
+	 * @return whether there is a new thread
+	 */
+	private boolean findsNewOnesBut(Set<Thread> own, Predicate<Thread> hasWorked) {
 		if (!poolWasBusy && !ForkJoinPool.commonPool().isQuiescent()) {
 			return true;
 		}
-		return alive().stream().filter(Thread::isAlive).filter(thread -> !own.contains(thread)).anyMatch(
-				thread -> isCarrier(thread) || !threads.contains(thread) && !isCommonWorker(thread) && !isIdle(thread));
+		for (Thread thread : alive()) {
+			boolean isNew = !threads.contains(thread) && !own.contains(thread) && !isCommonWorker(thread);
+			boolean counts = isCarrier(thread) || isNew && (!isIdle(thread) || hasWorked.test(thread));
+			if (counts && thread.isAlive()) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -175,9 +225,13 @@ public final class LiveThreads {
 			return false;
 		}
 		StackTraceElement[] stack = thread.getStackTrace();
-		return stack.length > 0 && Arrays.stream(stack).allMatch(LiveThreads::isOfTheJdk)
-				&& (state == Thread.State.WAITING
-						|| Arrays.stream(stack).map(StackTraceElement::getClassName).noneMatch(SCHEDULERS::contains));
+		for (StackTraceElement frame : stack) {
+			boolean plansATask = state == Thread.State.TIMED_WAITING && SCHEDULERS.contains(frame.getClassName());
+			if (plansATask || !isOfTheJdk(frame)) {
+				return false;
+			}
+		}
+		return stack.length > 0;
 	}
 
 	/**
