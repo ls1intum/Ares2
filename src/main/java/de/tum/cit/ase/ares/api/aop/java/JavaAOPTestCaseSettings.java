@@ -387,6 +387,12 @@ public final class JavaAOPTestCaseSettings {
 	private static volatile boolean supervisionSuspended = false;
 
 	/**
+	 * Whether code of a timed-out test keeps running, so no check is lifted and
+	 * nothing is allowed until the JVM ends.
+	 */
+	private static volatile boolean supervisionAbandoned = false;
+
+	/**
 	 * Ends a supervised test. Every allowance goes, but the package, the test
 	 * classes and the modes stay, so code the test left running is refused from now
 	 * on. The calling thread goes unchecked until the next test is armed. The
@@ -394,6 +400,9 @@ public final class JavaAOPTestCaseSettings {
 	 */
 	public static void endSupervision() {
 		synchronized (SETTINGS_LOCK) {
+			if (supervisionAbandoned) {
+				return;
+			}
 			clearAllowances();
 			JavaAOPTestCaseSettings.supervisionEndedOnThread = Thread.currentThread();
 			JavaAOPTestCaseSettings.supervisionSuspended = false;
@@ -405,7 +414,23 @@ public final class JavaAOPTestCaseSettings {
 	 * not guard.
 	 */
 	public static void suspendSupervision() {
-		supervisionSuspended = true;
+		synchronized (SETTINGS_LOCK) {
+			supervisionSuspended = !supervisionAbandoned;
+		}
+	}
+
+	/**
+	 * Takes every allowance for the rest of the JVM's life, because code of a
+	 * timed-out test keeps running. Every thread stays checked, and nothing here
+	 * lifts the checks again.
+	 */
+	public static void abandonSupervision() {
+		synchronized (SETTINGS_LOCK) {
+			clearAllowances();
+			JavaAOPTestCaseSettings.supervisionEndedOnThread = null;
+			JavaAOPTestCaseSettings.supervisionSuspended = false;
+			JavaAOPTestCaseSettings.supervisionAbandoned = true;
+		}
 	}
 
 	/**
@@ -417,6 +442,9 @@ public final class JavaAOPTestCaseSettings {
 	 */
 	public static void reset() {
 		synchronized (SETTINGS_LOCK) {
+			if (supervisionAbandoned) {
+				return;
+			}
 			JavaAOPTestCaseSettings.buildMode = null;
 			JavaAOPTestCaseSettings.architectureMode = null;
 			JavaAOPTestCaseSettings.aopMode = null;

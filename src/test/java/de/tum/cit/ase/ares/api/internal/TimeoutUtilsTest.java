@@ -10,13 +10,10 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.Optional;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.IntConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -25,7 +22,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.InOrder;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.StrictTimeout;
@@ -76,28 +72,10 @@ class TimeoutUtilsTest {
 	 */
 	private static final Duration GRACE_PERIOD = Duration.ofSeconds(5);
 
-	/**
-	 * Stands in for ending the process: it throws, so a test fails instead of the
-	 * whole test run stopping.
-	 */
-	private static final IntConsumer REFUSE_FATAL_TERMINATION = exitCode -> {
-		throw new FatalTermination();
-	};
-
-	@Test
-	void timedOutExecutionUsesOneCancellationInterrupt() {
-		Future<?> future = mock(Future.class);
-		ExecutorService executorService = mock(ExecutorService.class);
-		when(executorService.isTerminated()).thenReturn(true);
-
-		TimeoutUtils.terminateTimedOutExecution(future, executorService, Duration.ofSeconds(1).toNanos(),
-				exitCode -> fail("Interruption-aware execution must not request fatal termination")); //$NON-NLS-1$
-
-		InOrder cancellationOrder = inOrder(executorService, future);
-		cancellationOrder.verify(executorService).shutdown();
-		cancellationOrder.verify(future).cancel(true);
-		verify(executorService, never()).shutdownNow();
-	}
+	/** Stands in for the run of this JVM, which must not end. */
+	private final AbandonedRun run = new AbandonedRun(exitCode -> {
+	}, () -> {
+	}, TimeUnit.MINUTES.toNanos(5));
 
 	/**
 	 * A worker that stops when interrupted has finished before the timeout is
@@ -117,33 +95,39 @@ class TimeoutUtilsTest {
 				workerFinished.set(true);
 			}
 			return null;
-		}, context, GRACE_PERIOD, REFUSE_FATAL_TERMINATION));
+		}, context, GRACE_PERIOD, LiveThreads.now(), run));
 
 		assertThat(workerFinished).isTrue();
+		assertThat(run.isAbandoned()).isFalse();
 	}
 
+	/**
+	 * A body that ignores its interruption fails with its timeout, and every later
+	 * test is refused with a message naming it.
+	 *
+	 * @throws Exception if the context cannot be built
+	 */
 	@Test
-	void interruptionIgnoringExecutionInvalidatesTheCurrentFork() throws Exception {
+	void interruptionIgnoringExecutionAbandonsTheRun() throws Exception {
 		AtomicBoolean releaseWorker = new AtomicBoolean();
-		AtomicInteger requestedExitCode = new AtomicInteger(-1);
 		TestContext context = contextFor("strictTimeoutTarget"); //$NON-NLS-1$
 		try {
-			FatalTermination termination = assertThrows(FatalTermination.class,
+			SecurityException timeout = assertThrows(SecurityException.class,
 					() -> TimeoutUtils.performTimeoutExecution(() -> {
 						while (!releaseWorker.get()) {
 							Thread.onSpinWait();
 						}
 						return null;
-					}, context, java.time.Duration.ofMillis(10), exitCode -> {
-						requestedExitCode.set(exitCode);
-						throw new FatalTermination();
-					}));
-			assertThat(termination).isNotNull();
+					}, context, Duration.ofMillis(10), LiveThreads.now(), run));
+			assertThat(timeout).hasMessageContaining("timed out after"); //$NON-NLS-1$
+
+			SecurityException refusal = assertThrows(SecurityException.class,
+					() -> TimeoutUtils.performTimeoutExecution(() -> fail("must not run"), //$NON-NLS-1$
+							contextFor("unbounded"), GRACE_PERIOD, LiveThreads.now(), run)); //$NON-NLS-1$
+			assertThat(refusal).hasMessageContaining("strictTimeoutTarget"); //$NON-NLS-1$
 		} finally {
 			releaseWorker.set(true);
 		}
-
-		assertThat(requestedExitCode).hasValue(124);
 	}
 
 	/**
@@ -194,7 +178,7 @@ class TimeoutUtilsTest {
 
 		PrivilegedException privileged = assertThrows(PrivilegedException.class,
 				() -> TimeoutUtils.performTimeoutExecution(TimeoutUtilsTest::spinUntilInterrupted, context,
-						GRACE_PERIOD, REFUSE_FATAL_TERMINATION));
+						GRACE_PERIOD, LiveThreads.now(), run));
 
 		assertThat(privileged.getPriviledgedThrowable()).isExactlyInstanceOf(SecurityException.class)
 				.hasMessage(Messages.localized("timeout.failure_message", "20 ms")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -207,7 +191,7 @@ class TimeoutUtilsTest {
 		Process process = new ProcessBuilder(javaExecutable, "-cp", classPath, TimeoutUtilsForkProbe.class.getName()) //$NON-NLS-1$
 				.redirectErrorStream(true).start();
 		try {
-			assertThat(process.waitFor(10, TimeUnit.SECONDS)).isTrue();
+			assertThat(process.waitFor(60, TimeUnit.SECONDS)).isTrue();
 			assertThat(process.exitValue()).isEqualTo(124);
 		} finally {
 			process.destroyForcibly();
@@ -223,7 +207,7 @@ class TimeoutUtilsTest {
 				() -> TimeoutUtils.performTimeoutExecution(() -> {
 					Thread.sleep(1000);
 					return null;
-				}, context, GRACE_PERIOD, REFUSE_FATAL_TERMINATION));
+				}, context, GRACE_PERIOD, LiveThreads.now(), run));
 
 		assertThat(failure.getPriviledgedThrowable().getMessage()).contains("execution timed out after");
 	}
@@ -237,7 +221,7 @@ class TimeoutUtilsTest {
 				() -> TimeoutUtils.performTimeoutExecution(() -> {
 					Thread.sleep(1000);
 					return null;
-				}, context, GRACE_PERIOD, REFUSE_FATAL_TERMINATION));
+				}, context, GRACE_PERIOD, LiveThreads.now(), run));
 
 		assertThat(failure.getMessage()).contains("execution timed out after");
 	}
@@ -252,7 +236,6 @@ class TimeoutUtilsTest {
 	@Test
 	void interruptionAwareExecutionHasTimeForBoundedFrameworkCleanup() throws Exception {
 		AtomicBoolean workerFinished = new AtomicBoolean();
-		AtomicInteger requestedExitCode = new AtomicInteger(-1);
 		TestContext context = contextFor("cleanupTarget"); //$NON-NLS-1$
 
 		assertThrows(SecurityException.class, () -> TimeoutUtils.performTimeoutExecution(() -> {
@@ -268,10 +251,10 @@ class TimeoutUtilsTest {
 				workerFinished.set(true);
 			}
 			return null;
-		}, context, Duration.ofSeconds(1), requestedExitCode::set));
+		}, context, Duration.ofSeconds(1), LiveThreads.now(), run));
 
 		assertThat(workerFinished).isTrue();
-		assertThat(requestedExitCode).hasValue(-1);
+		assertThat(run.isAbandoned()).isFalse();
 	}
 
 	@Test
@@ -282,7 +265,7 @@ class TimeoutUtilsTest {
 		assertThrows(IllegalArgumentException.class, () -> TimeoutUtils.performTimeoutExecution(() -> {
 			executionStarted.set(true);
 			return null;
-		}, context, Duration.ofSeconds(Long.MAX_VALUE), exitCode -> fail("must not terminate the fork"))); //$NON-NLS-1$
+		}, context, Duration.ofSeconds(Long.MAX_VALUE), LiveThreads.now(), run)); // $NON-NLS-1$
 
 		assertThat(executionStarted).isFalse();
 	}
@@ -301,7 +284,7 @@ class TimeoutUtilsTest {
 				Thread.onSpinWait();
 			}
 			return null;
-		}, context, Duration.ofSeconds(5), exitCode -> fail("must not terminate the fork"))); //$NON-NLS-1$
+		}, context, Duration.ofSeconds(5), LiveThreads.now(), run)); // $NON-NLS-1$
 
 		assertThat(Duration.ofNanos(System.nanoTime() - startedAt)).isGreaterThanOrEqualTo(Duration.ofNanos(500_000));
 		assertThat(TimeoutUtils.timeoutNanos(Duration.ofNanos(500_000))).isEqualTo(500_000);
@@ -348,7 +331,7 @@ class TimeoutUtilsTest {
 
 		IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class,
 				() -> TimeoutUtils.performTimeoutExecution(() -> fail("must not run the test"), context, //$NON-NLS-1$
-						Duration.ofSeconds(5), exitCode -> fail("must not terminate the fork"))); //$NON-NLS-1$
+						Duration.ofSeconds(5), LiveThreads.now(), run)); // $NON-NLS-1$
 		assertThat(refusal).hasMessageContaining("@StrictTimeout").hasMessageContaining("too long"); //$NON-NLS-1$ //$NON-NLS-2$
 	}
 
@@ -368,7 +351,7 @@ class TimeoutUtilsTest {
 				.isEqualTo(Long.MIN_VALUE);
 		assertThrows(SecurityException.class,
 				() -> TimeoutUtils.performTimeoutExecution(TimeoutUtilsTest::spinUntilInterrupted, context,
-						Duration.ofSeconds(5), exitCode -> fail("must not terminate the fork"))); //$NON-NLS-1$
+						Duration.ofSeconds(5), LiveThreads.now(), run)); // $NON-NLS-1$
 	}
 
 	@Test
@@ -525,26 +508,22 @@ class TimeoutUtilsTest {
 	void policyGraceOverridesTheCallersDefault() throws Exception {
 		AtomicBoolean workerStarted = new AtomicBoolean();
 		AtomicBoolean releaseWorker = new AtomicBoolean();
-		AtomicInteger requestedExitCode = new AtomicInteger(-1);
 		TestContext context = contextFor("policyWithGrace"); //$NON-NLS-1$
 		long startedAt = System.nanoTime();
 		try {
-			assertThrows(FatalTermination.class, () -> TimeoutUtils.performTimeoutExecution(() -> {
+			assertThrows(SecurityException.class, () -> TimeoutUtils.performTimeoutExecution(() -> {
 				workerStarted.set(true);
 				while (!releaseWorker.get()) {
 					Thread.onSpinWait();
 				}
 				return null;
-			}, context, Duration.ofSeconds(30), exitCode -> {
-				requestedExitCode.set(exitCode);
-				throw new FatalTermination();
-			}));
+			}, context, Duration.ofSeconds(30), LiveThreads.now(), run));
 		} finally {
 			releaseWorker.set(true);
 		}
 
 		assertThat(workerStarted).isTrue();
-		assertThat(requestedExitCode).hasValue(124);
+		assertThat(run.isAbandoned()).isTrue();
 		assertThat(Duration.ofNanos(System.nanoTime() - startedAt)).isLessThan(Duration.ofSeconds(10));
 	}
 
@@ -564,44 +543,9 @@ class TimeoutUtilsTest {
 
 		Throwable thrown = assertThrows(PlainThrowable.class, () -> TimeoutUtils.performTimeoutExecution(() -> {
 			throw failure;
-		}, contextFor("generousStrictTimeoutTarget"), GRACE_PERIOD, REFUSE_FATAL_TERMINATION));
+		}, contextFor("generousStrictTimeoutTarget"), GRACE_PERIOD, LiveThreads.now(), run));
 
 		assertThat(thrown).isSameAs(failure);
-	}
-
-	/**
-	 * A terminator that returns instead of ending the process is itself reported as
-	 * an error, after it was asked to exit with code 124.
-	 */
-	@Test
-	void terminatorThatReturnsIsAnError() {
-		ExecutorService executorService = mock(ExecutorService.class);
-		AtomicInteger requestedExitCode = new AtomicInteger(-1);
-
-		assertThrows(AssertionError.class, () -> TimeoutUtils.terminateTimedOutExecution(mock(Future.class),
-				executorService, 0L, requestedExitCode::set));
-
-		assertThat(requestedExitCode).hasValue(124);
-	}
-
-	/**
-	 * An interruption while waiting for the worker does not end the wait early, and
-	 * the waiting thread is interrupted again afterwards.
-	 */
-	@Test
-	void interruptedWaitKeepsTheInterruption() throws InterruptedException {
-		ExecutorService executorService = mock(ExecutorService.class);
-		when(executorService.isTerminated()).thenReturn(false, true);
-		when(executorService.awaitTermination(anyLong(), any())).thenThrow(new InterruptedException());
-		try {
-			TimeoutUtils.terminateTimedOutExecution(mock(Future.class), executorService, GRACE_PERIOD.toNanos(),
-					REFUSE_FATAL_TERMINATION);
-
-			verify(executorService).awaitTermination(anyLong(), any());
-			assertThat(Thread.currentThread().isInterrupted()).isTrue();
-		} finally {
-			Thread.interrupted();
-		}
 	}
 
 	/**
@@ -618,7 +562,7 @@ class TimeoutUtilsTest {
 				TimeoutUtils.performTimeoutExecution(() -> {
 					worker.set(Thread.currentThread());
 					return null;
-				}, context, GRACE_PERIOD, REFUSE_FATAL_TERMINATION);
+				}, context, GRACE_PERIOD, LiveThreads.now(), run);
 			} catch (Throwable t) {
 				failure.set(t);
 			}
@@ -642,10 +586,6 @@ class TimeoutUtilsTest {
 		private static final long serialVersionUID = 1L;
 	}
 
-	private static final class FatalTermination extends RuntimeException {
-		private static final long serialVersionUID = 1L;
-	}
-
 	/**
 	 * Runs a busy loop past the strict timeout of the given context in the given
 	 * locale and returns the timeout.
@@ -654,12 +594,12 @@ class TimeoutUtilsTest {
 	 * @param context the context naming the strict timeout
 	 * @return the timeout failure
 	 */
-	private static SecurityException timeoutIn(Locale locale, TestContext context) {
+	private SecurityException timeoutIn(Locale locale, TestContext context) {
 		SecurityException[] failure = new SecurityException[1];
 		AdviceActionWording.inLocale(locale, () -> {
 			failure[0] = assertThrows(SecurityException.class,
 					() -> TimeoutUtils.performTimeoutExecution(TimeoutUtilsTest::spinUntilInterrupted, context,
-							GRACE_PERIOD, REFUSE_FATAL_TERMINATION));
+							GRACE_PERIOD, LiveThreads.now(), run));
 			return failure[0].getMessage();
 		});
 		return failure[0];

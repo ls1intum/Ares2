@@ -4,6 +4,8 @@ import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 
+import de.tum.cit.ase.ares.api.internal.AbandonedRun;
+
 /** Discards hidden-test output until the enclosing Jupiter phase completes. */
 final class HiddenOutputCapture implements AutoCloseable {
 
@@ -31,8 +33,8 @@ final class HiddenOutputCapture implements AutoCloseable {
 	/** Restores the streams that surrounded this capture. */
 	@Override
 	public void close() {
-		System.setOut(previousOut);
-		System.setErr(previousErr);
+		System.setOut(AbandonedRun.ofThisJvm().streamToRestore(previousOut));
+		System.setErr(AbandonedRun.ofThisJvm().streamToRestore(previousErr));
 		sink.close();
 	}
 }

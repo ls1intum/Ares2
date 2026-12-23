@@ -9,6 +9,8 @@ import java.util.List;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 
+import de.tum.cit.ase.ares.api.internal.AbandonedRun;
+
 /**
  * Class for testing console input and output of programs.
  * <p>
@@ -100,8 +102,8 @@ public final class IOTester {
 			}
 			// set original streams
 			System.setIn(oldIn);
-			System.setOut(oldOut);
-			System.setErr(oldErr);
+			System.setOut(AbandonedRun.ofThisJvm().streamToRestore(oldOut));
+			System.setErr(AbandonedRun.ofThisJvm().streamToRestore(oldErr));
 
 			isInstalled = false;
 		}

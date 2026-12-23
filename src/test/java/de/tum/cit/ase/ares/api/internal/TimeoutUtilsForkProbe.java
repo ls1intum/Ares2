@@ -20,18 +20,39 @@ public final class TimeoutUtilsForkProbe {
 	private TimeoutUtilsForkProbe() {
 	}
 
+	/**
+	 * Provokes the hanging code and then keeps the JVM open, so only Ares can end
+	 * it.
+	 *
+	 * @param arguments none, {@code message} or {@code lock}.
+	 * @throws Throwable if the probe cannot be set up
+	 */
 	public static void main(String[] arguments) throws Throwable {
 		if (arguments.length > 0) {
 			reportUnreadableFailure(arguments[0]);
-			return;
+		} else {
+			runIntoTheTimeout();
 		}
+		Thread.sleep(Long.MAX_VALUE);
+	}
+
+	/**
+	 * Runs a loop that ignores its interruption past a strict timeout.
+	 *
+	 * @throws Throwable if the timeout is not reported
+	 */
+	private static void runIntoTheTimeout() throws Throwable {
 		Method method = TimeoutUtilsForkProbe.class.getDeclaredMethod("strictTimeoutTarget"); //$NON-NLS-1$
 		TestContext context = new ProbeContext(method);
-		TimeoutUtils.performTimeoutExecution(() -> {
-			while (true) {
-				Thread.onSpinWait();
-			}
-		}, context);
+		try {
+			TimeoutUtils.performTimeoutExecution(() -> {
+				while (true) {
+					Thread.onSpinWait();
+				}
+			}, context);
+		} catch (SecurityException timeout) {
+			System.out.println(timeout.getMessage());
+		}
 	}
 
 	@StrictTimeout(value = 20, unit = TimeUnit.MILLISECONDS)

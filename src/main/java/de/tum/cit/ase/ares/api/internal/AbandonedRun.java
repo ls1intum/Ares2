@@ -1,0 +1,393 @@
+package de.tum.cit.ase.ares.api.internal;
+
+import static de.tum.cit.ase.ares.api.localization.Messages.localized;
+
+import java.io.OutputStream;
+import java.io.PrintStream;
+import java.lang.reflect.InvocationTargetException;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntConsumer;
+
+import org.apiguardian.api.API;
+import org.apiguardian.api.API.Status;
+
+/**
+ * Ends the test JVM when code of a timed-out test keeps running. Java cannot
+ * stop such code, so no later test starts, every permission goes, and the JVM
+ * ends a few seconds later. That time lets the build tool save the results it
+ * already has.
+ */
+@API(status = Status.INTERNAL)
+public final class AbandonedRun {
+
+	/** How long an abandoned JVM may still live, so results can be saved. */
+	private static final long LAST_RESULTS_NANOS = TimeUnit.SECONDS.toNanos(10);
+
+	/** The exit code of a JVM that Ares ended because of a timeout. */
+	static final int EXIT_CODE = 124;
+
+	/** How often the watchdog looks at the deadlines. */
+	private static final long LOOK_NANOS = TimeUnit.MILLISECONDS.toNanos(50);
+
+	/** The settings of the runtime checks, of which two copies can be loaded. */
+	private static final String SETTINGS_CLASS = "de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings"; //$NON-NLS-1$
+
+	/** The one that watches this JVM. */
+	private static final AbandonedRun OF_THIS_JVM = new AbandonedRun(exitCode -> Runtime.getRuntime().halt(exitCode),
+			AbandonedRun::silenceAndRemoveEveryPermission, LAST_RESULTS_NANOS);
+
+	/** Ends the JVM with the given exit code. */
+	private final IntConsumer end;
+
+	/** Takes every permission from the code that keeps running. */
+	private final Runnable removePermissions;
+
+	/** How long the JVM still lives once the run is abandoned. */
+	private final long lastResultsNanos;
+
+	/** The threads started here, which are no threads of a test. */
+	private final Set<Thread> own = Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+
+	/**
+	 * The moments at which the JVM ends. The array is replaced, never changed, so
+	 * the watchdog reads it without a lock.
+	 */
+	private volatile Deadline[] deadlines = {};
+
+	/** Whether a watchdog runs. */
+	private boolean started = false;
+
+	/** What later tests are told, or {@code null} while no run was abandoned. */
+	private volatile String refusal = null;
+
+	/** The error stream from before any test, which says why the JVM ends. */
+	private PrintStream errors = System.err;
+
+	/** Whether the watchdog is about to end the JVM. */
+	private volatile boolean ending = false;
+
+	/**
+	 * Creates one that is not started yet.
+	 *
+	 * @param end               ends the JVM with an exit code
+	 * @param removePermissions takes every permission from code still running
+	 * @param lastResultsNanos  how long the JVM still lives once the run is
+	 *                          abandoned
+	 */
+	AbandonedRun(IntConsumer end, Runnable removePermissions, long lastResultsNanos) {
+		this.end = end;
+		this.lastResultsNanos = lastResultsNanos;
+		this.removePermissions = removePermissions;
+	}
+
+	/**
+	 * Returns the one that watches this JVM.
+	 *
+	 * @return the one of this JVM
+	 */
+	public static AbandonedRun ofThisJvm() {
+		return OF_THIS_JVM;
+	}
+
+	/**
+	 * Starts the watchdog once, before code of a test runs, and gives the end of
+	 * the JVM the same time limit, so a shutdown hook cannot hold it open.
+	 */
+	public synchronized void start() {
+		if (started) {
+			return;
+		}
+		errors = System.err;
+		Thread reporter = ownThread(this::reportTheEnd, "ares-run-reporter"); //$NON-NLS-1$
+		startOwnThread(reporter);
+		startOwnThread(ownThread(() -> watch(reporter), "ares-run-watchdog")); //$NON-NLS-1$
+		if (this == OF_THIS_JVM) {
+			Runtime.getRuntime().addShutdownHook(ownThread(() -> setDeadline(lastResultsNanos), "ares-run-end")); //$NON-NLS-1$
+		}
+		started = true;
+	}
+
+	/**
+	 * Returns the stream to put back after a test: the one from before, or, once
+	 * the run is abandoned, one that discards everything, so code that prints
+	 * without end cannot fill the build log.
+	 *
+	 * @param previous the stream from before the test
+	 * @return the stream to put back
+	 */
+	public PrintStream streamToRestore(PrintStream previous) {
+		return isAbandoned() ? discarding() : previous;
+	}
+
+	/**
+	 * Creates a stream that discards everything.
+	 *
+	 * @return the stream
+	 */
+	private static PrintStream discarding() {
+		return new PrintStream(OutputStream.nullOutputStream(), true, StandardCharsets.UTF_8);
+	}
+
+	/**
+	 * Tells whether a timed-out test left code running, so no other may start.
+	 *
+	 * @return whether the run is abandoned
+	 */
+	public boolean isAbandoned() {
+		return refusal != null;
+	}
+
+	/**
+	 * Refuses to run code of a test once the run is abandoned.
+	 *
+	 * @throws SecurityException naming the test that still runs, unless hidden
+	 */
+	public void refuseLaterTests() {
+		String reason = refusal;
+		if (reason != null) {
+			throw new SecurityException(reason);
+		}
+	}
+
+	/**
+	 * Interrupts a timed-out execution and waits for it and every thread the test
+	 * started. If one is left after the grace period, the run is abandoned. The
+	 * interruption runs on a thread of its own, since it can call code of the test,
+	 * and the JVM has a deadline before it starts.
+	 *
+	 * @param interruption interrupts the execution
+	 * @param ended        whether the execution ended
+	 * @param before       the threads alive before the test
+	 * @param graceNanos   how long to wait
+	 * @param test         the name of the test, or empty if it must stay unknown
+	 */
+	void stop(Runnable interruption, BooleanSupplier ended, LiveThreads before, long graceNanos,
+			Optional<String> test) {
+		start();
+		Deadline provisional = setDeadline(graceNanos + lastResultsNanos);
+		Thread interrupter = ownThread(interruption, "ares-run-interrupter"); //$NON-NLS-1$
+		startOwnThread(interrupter);
+		if (endsWithin(graceNanos,
+				() -> !interrupter.isAlive() && ended.getAsBoolean() && !before.hasNewOnesBut(own))) {
+			own.remove(interrupter);
+			lift(provisional);
+			return;
+		}
+		abandon(test);
+	}
+
+	/**
+	 * Abandons the run for good: later tests are refused, every permission goes,
+	 * and the JVM has a last deadline nothing lifts. If that fails, the JVM ends at
+	 * once.
+	 *
+	 * @param test the name of the test, or empty if it must stay unknown
+	 */
+	@SuppressWarnings("PMD.AvoidCatchingThrowable")
+	private void abandon(Optional<String> test) {
+		try {
+			setDeadline(lastResultsNanos);
+			synchronized (this) {
+				if (refusal == null) {
+					refusal = test.map(name -> localized("timeout.run.abandoned", name)) //$NON-NLS-1$
+							.orElseGet(() -> localized("timeout.run.abandoned.unnamed")); //$NON-NLS-1$
+				}
+			}
+			removePermissions.run();
+		} catch (Throwable failed) {
+			end.accept(EXIT_CODE);
+		}
+	}
+
+	/**
+	 * Waits until a condition holds, at most the given time, and keeps an
+	 * interruption of the waiting thread for later.
+	 *
+	 * @param nanos     the longest wait
+	 * @param condition the condition, checked at least once
+	 * @return whether it held in time
+	 */
+	private static boolean endsWithin(long nanos, BooleanSupplier condition) {
+		long deadline = System.nanoTime() + nanos;
+		boolean interrupted = false;
+		try {
+			while (!condition.getAsBoolean()) {
+				if (deadline - System.nanoTime() <= 0) {
+					return false;
+				}
+				LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+				interrupted |= Thread.interrupted();
+			}
+			return true;
+		} finally {
+			if (interrupted) {
+				Thread.currentThread().interrupt();
+			}
+		}
+	}
+
+	/**
+	 * Sets one more moment at which the JVM ends.
+	 *
+	 * @param nanosFromNow how far away it is
+	 * @return the deadline, to lift it
+	 */
+	private synchronized Deadline setDeadline(long nanosFromNow) {
+		Deadline deadline = new Deadline(System.nanoTime() + nanosFromNow);
+		Deadline[] more = Arrays.copyOf(deadlines, deadlines.length + 1);
+		more[deadlines.length] = deadline;
+		deadlines = more;
+		return deadline;
+	}
+
+	/**
+	 * Takes one deadline back.
+	 *
+	 * @param lifted the deadline
+	 */
+	private synchronized void lift(Deadline lifted) {
+		deadlines = Arrays.stream(deadlines).filter(deadline -> deadline != lifted).toArray(Deadline[]::new);
+	}
+
+	/**
+	 * Ends the JVM at the first deadline that passed. It takes no lock and creates
+	 * no object, so code that holds a lock or fills the memory cannot stop it.
+	 *
+	 * @param reporter writes why the JVM ends
+	 */
+	@SuppressWarnings({ "PMD.AvoidCatchingThrowable", "PMD.EmptyCatchBlock" })
+	private void watch(Thread reporter) {
+		while (true) {
+			try {
+				LockSupport.parkNanos(LOOK_NANOS);
+				if (aDeadlinePassed()) {
+					ending = true;
+					LockSupport.unpark(reporter);
+					LockSupport.parkNanos(LOOK_NANOS);
+					end.accept(EXIT_CODE);
+					return;
+				}
+			} catch (Throwable ignored) {
+				Thread.interrupted();
+			}
+		}
+	}
+
+	/**
+	 * Tells whether one of the deadlines passed.
+	 *
+	 * @return whether one did
+	 */
+	private boolean aDeadlinePassed() {
+		Deadline[] current = deadlines;
+		for (int i = 0; i < current.length; i++) {
+			if (current[i].at - System.nanoTime() <= 0) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Waits for the end and writes why it comes. It has its own thread, since code
+	 * of a test may hold the lock of the error stream.
+	 */
+	private void reportTheEnd() {
+		while (!ending) {
+			LockSupport.park();
+			Thread.interrupted();
+		}
+		String reason = refusal;
+		errors.println(reason != null ? reason : localized("timeout.run.ended")); //$NON-NLS-1$
+	}
+
+	/**
+	 * Creates a daemon thread that inherits no thread-local values, since copying
+	 * one can run code of a test.
+	 *
+	 * @param work what it runs
+	 * @param name its name
+	 * @return the thread, not yet started
+	 */
+	private Thread ownThread(Runnable work, String name) {
+		Thread thread = new Thread(null, work, name, 0, false);
+		thread.setDaemon(true);
+		own.add(thread);
+		return thread;
+	}
+
+	/**
+	 * Starts one of the threads made here. The runtime checks let a thread start
+	 * from this method without an allowance, so nothing else may start one here.
+	 *
+	 * @param thread the thread
+	 */
+	private static void startOwnThread(Thread thread) {
+		thread.start();
+	}
+
+	/**
+	 * Discards what code still running prints, and takes every permission from it.
+	 */
+	private static void silenceAndRemoveEveryPermission() {
+		System.setOut(discarding());
+		System.setErr(discarding());
+		removeEveryPermission();
+	}
+
+	/**
+	 * Takes every permission in both copies of the runtime checks' settings. The
+	 * copy of the boot class loader is there only under instrumentation.
+	 */
+	private static void removeEveryPermission() {
+		try {
+			removeEveryPermissionIn(Class.forName(SETTINGS_CLASS, true, AbandonedRun.class.getClassLoader()));
+			Class<?> bootCopy;
+			try {
+				bootCopy = Class.forName(SETTINGS_CLASS, false, null);
+			} catch (@SuppressWarnings("unused") ClassNotFoundException noInstrumentation) {
+				return;
+			}
+			removeEveryPermissionIn(bootCopy);
+		} catch (ReflectiveOperationException broken) {
+			throw new IllegalStateException(broken);
+		}
+	}
+
+	/**
+	 * Takes every permission in one copy of the settings.
+	 *
+	 * @param settings the copy
+	 * @throws NoSuchMethodException     if it lacks the method
+	 * @throws IllegalAccessException    if the method cannot be called
+	 * @throws InvocationTargetException if the method fails
+	 */
+	private static void removeEveryPermissionIn(Class<?> settings)
+			throws NoSuchMethodException, IllegalAccessException, InvocationTargetException {
+		settings.getMethod("abandonSupervision").invoke(null); //$NON-NLS-1$
+	}
+
+	/** A moment at which the JVM ends. */
+	private static final class Deadline {
+
+		/** The moment, in {@link System#nanoTime()}. */
+		private final long at;
+
+		/**
+		 * Creates a deadline.
+		 *
+		 * @param at the moment
+		 */
+		private Deadline(long at) {
+			this.at = at;
+		}
+	}
+}

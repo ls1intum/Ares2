@@ -392,9 +392,9 @@ public final class ReportingUtils {
 	 * Runs one step of a report on its own worker thread and waits at most
 	 * {@link #INSPECTION_TIMEOUT}; empty when it fails or runs late. A worker still
 	 * running is stopped as a timed-out strict timeout is: if it ignores the
-	 * interruption, the test run ends, so student code cannot reach later tests. An
-	 * interrupt flag student code set on the caller does not cut the wait short and
-	 * is set again afterwards.
+	 * interruption, the run is abandoned, so no later test starts. An interrupt
+	 * flag student code set on the caller does not cut the wait short and is set
+	 * again afterwards.
 	 */
 	private static <R> Optional<R> withinTheBound(Callable<R> step) {
 		return withTheInterruptKept(
@@ -429,8 +429,9 @@ public final class ReportingUtils {
 	 * @return what the step returned, or empty when it failed or ran late.
 	 */
 	static <R> Optional<R> onAWorker(Callable<R> step, ExecutorService worker) {
+		LiveThreads before = LiveThreads.now();
 		try {
-			return awaitedOrStopped(worker.submit(() -> attempted(step)), worker);
+			return awaitedOrStopped(worker.submit(() -> attempted(step)), worker, before);
 		} finally {
 			worker.shutdown();
 		}
@@ -440,11 +441,13 @@ public final class ReportingUtils {
 	 * Waits for a running step until {@link #INSPECTION_TIMEOUT} has passed; empty
 	 * when it fails or runs late, in which case the worker is stopped.
 	 */
-	private static <R> Optional<R> awaitedOrStopped(Future<Optional<R>> running, ExecutorService worker) {
+	private static <R> Optional<R> awaitedOrStopped(Future<Optional<R>> running, ExecutorService worker,
+			LiveThreads before) {
 		try {
 			return awaitedUntil(running, System.nanoTime() + INSPECTION_TIMEOUT.toNanos());
 		} catch (TimeoutException | ExecutionException unfinished) {
-			stop(running, worker);
+			AbandonedRun.ofThisJvm().stop(worker::shutdownNow, worker::isTerminated, before,
+					TimeoutUtils.DEFAULT_TERMINATION_GRACE_PERIOD.toNanos(), Optional.empty());
 			return Optional.empty();
 		}
 	}
@@ -494,15 +497,6 @@ public final class ReportingUtils {
 		} catch (Throwable failed) {
 			return Optional.empty();
 		}
-	}
-
-	/**
-	 * Stops a worker that did not finish in time, ending the test run when it
-	 * ignores the interruption, as {@link TimeoutUtils} does for a strict timeout.
-	 */
-	private static void stop(Future<?> running, ExecutorService worker) {
-		TimeoutUtils.terminateTimedOutExecution(running, worker,
-				TimeoutUtils.DEFAULT_TERMINATION_GRACE_PERIOD.toNanos(), TimeoutUtils::terminateTheFork);
 	}
 
 	/**

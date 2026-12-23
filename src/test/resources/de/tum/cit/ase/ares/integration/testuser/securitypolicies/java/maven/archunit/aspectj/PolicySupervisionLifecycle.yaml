@@ -4,6 +4,7 @@ regardingTheSupervisedCode:
   theSupervisedCodeUsesTheFollowingPackage: "de.tum.cit.ase.ares"
   theMainClassInsideThisPackageIs: "Main"
   theFollowingClassesAreTestClasses:
+    - "de.tum.cit.ase.ares.integration.aop.allowed.AbandonedRunProcessTest"
     - "de.tum.cit.ase.ares.integration.aop.allowed.SupervisionLifecycleTest"
     - "de.tum.cit.ase.ares.integration.aop.allowed.SupervisionJupiterPhasesTest"
   theFollowingResourceAccessesArePermitted:

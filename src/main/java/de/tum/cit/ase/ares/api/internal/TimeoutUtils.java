@@ -7,7 +7,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.IntConsumer;
+import java.util.function.Consumer;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
@@ -27,7 +27,6 @@ public final class TimeoutUtils {
 	 * worker starts; a day is far beyond what a test needs.
 	 */
 	private static final Duration MAXIMUM_TERMINATION_GRACE_PERIOD = Duration.ofDays(1);
-	private static final int UNRESPONSIVE_TIMEOUT_EXIT_CODE = 124;
 
 	private TimeoutUtils() {
 	}
@@ -96,8 +95,7 @@ public final class TimeoutUtils {
 	/**
 	 * The period as a nanosecond count, refusing a negative one or one above
 	 * {@link #MAXIMUM_TERMINATION_GRACE_PERIOD}. Every period is converted here
-	 * before the worker starts, so an overflow can never stop the fatal terminator
-	 * after a timeout.
+	 * before the worker starts, so an overflow never surfaces after a timeout.
 	 *
 	 * @param period the period to convert; must be non-null, non-negative and at
 	 *               most {@link #MAXIMUM_TERMINATION_GRACE_PERIOD}.
@@ -142,26 +140,46 @@ public final class TimeoutUtils {
 	 */
 	public static <T> T performTimeoutExecution(ThrowingSupplier<T> execution, TestContext context,
 			Duration defaultTerminationGracePeriod) throws Throwable {
-		return performTimeoutExecution(execution, context, defaultTerminationGracePeriod,
-				TimeoutUtils::terminateTheFork);
+		return performTimeoutExecution(execution, context, defaultTerminationGracePeriod, LiveThreads.now(),
+				AbandonedRun.ofThisJvm());
 	}
 
 	/**
-	 * Runs the execution under the test's timeout with a replaceable fatal
-	 * terminator. The timeout and the grace period, the caller's default included,
-	 * are converted and checked before the worker starts.
+	 * Runs the execution under the test's timeout, knowing which threads lived
+	 * before the test, so one the test started in a setup method is found too.
+	 *
+	 * @param <T>       the type the execution returns.
+	 * @param execution the execution to bound.
+	 * @param context   the test context.
+	 * @param before    the threads alive before the test.
+	 * @return whatever the execution returned.
+	 * @throws Throwable whatever the execution threw.
+	 */
+	public static <T> T performTimeoutExecution(ThrowingSupplier<T> execution, TestContext context, LiveThreads before)
+			throws Throwable {
+		return performTimeoutExecution(execution, context, DEFAULT_TERMINATION_GRACE_PERIOD, before,
+				AbandonedRun.ofThisJvm());
+	}
+
+	/**
+	 * Runs the execution under the test's timeout, unless an earlier test still
+	 * runs. The timeout and the grace period are converted and checked before the
+	 * worker starts.
 	 *
 	 * @param <T>                           the type the execution returns.
 	 * @param execution                     the execution to bound.
 	 * @param context                       the test context.
 	 * @param defaultTerminationGracePeriod the grace period when the policy sets
 	 *                                      none.
-	 * @param fatalProcessTerminator        ends the process with an exit code.
+	 * @param before                        the threads alive before the test.
+	 * @param run                           what happens to code that cannot be
+	 *                                      stopped.
 	 * @return whatever the execution returned.
 	 * @throws Throwable whatever the execution threw.
 	 */
 	static <T> T performTimeoutExecution(ThrowingSupplier<T> execution, TestContext context,
-			Duration defaultTerminationGracePeriod, IntConsumer fatalProcessTerminator) throws Throwable {
+			Duration defaultTerminationGracePeriod, LiveThreads before, AbandonedRun run) throws Throwable {
+		run.refuseLaterTests();
 		var timeout = findTimeout(context);
 		if (timeout.isEmpty()) {
 			return execution.get();
@@ -170,8 +188,25 @@ public final class TimeoutUtils {
 		long terminationGraceNanos = terminationGraceNanos(terminationGracePeriod, "terminationGracePeriod"); //$NON-NLS-1$
 		long timeoutNanos = timeoutNanos(timeout.get());
 		boolean privilegedTimeout = ConfigurationUtils.getNonprivilegedFailureMessage(context).isPresent();
-		return executeWithTimeout(timeout.get(), timeoutNanos, () -> rethrowThrowableSafe(execution),
-				terminationGraceNanos, privilegedTimeout, fatalProcessTerminator);
+		run.start();
+		try {
+			return executeWithTimeout(timeoutNanos, () -> rethrowThrowableSafe(execution), worker -> run
+					.stop(worker::interrupt, () -> !worker.isAlive(), before, terminationGraceNanos, nameOf(context)));
+		} catch (@SuppressWarnings("unused") TimeoutException ex) {
+			throw generateTimeoutFailure(timeout.get(), privilegedTimeout);
+		}
+	}
+
+	/**
+	 * The name of a test as later tests may see it: its method, or nothing for a
+	 * hidden test.
+	 *
+	 * @param context the test context.
+	 * @return the name, or empty.
+	 */
+	private static Optional<String> nameOf(TestContext context) {
+		return context.findTestType().filter(TestType.HIDDEN::equals).isPresent() ? Optional.empty()
+				: context.testMethod().map(java.lang.reflect.Method::getName);
 	}
 
 	private static <T> T rethrowThrowableSafe(ThrowingSupplier<T> execution) throws Exception { // NOSONAR
@@ -213,24 +248,21 @@ public final class TimeoutUtils {
 
 	/**
 	 * Runs the action on a fresh worker thread and waits for it at most the
-	 * timeout; a timed-out action is stopped and reported as a timeout failure.
+	 * timeout. A worker that is not done then, or when the waiting thread is
+	 * interrupted, is stopped.
 	 *
-	 * @param <T>                    the type the action returns.
-	 * @param timeout                the timeout, for the message.
-	 * @param timeoutNanos           the timeout in nanoseconds.
-	 * @param action                 the action.
-	 * @param terminationGraceNanos  the time the worker gets to stop.
-	 * @param privilegedTimeout      whether the failure is wrapped as privileged.
-	 * @param fatalProcessTerminator ends the process with an exit code.
+	 * @param <T>          the type the action returns.
+	 * @param timeoutNanos the timeout in nanoseconds.
+	 * @param action       the action.
+	 * @param stop         stops the worker.
 	 * @return whatever the action returned.
-	 * @throws Throwable whatever the action threw, or the timeout failure.
+	 * @throws Throwable whatever the action threw, or a {@link TimeoutException}.
 	 */
-	private static <T> T executeWithTimeout(Duration timeout, long timeoutNanos, Callable<T> action,
-			long terminationGraceNanos, boolean privilegedTimeout, IntConsumer fatalProcessTerminator)
+	private static <T> T executeWithTimeout(long timeoutNanos, Callable<T> action, Consumer<Thread> stop)
 			throws Throwable { // NOSONAR
-		var threadFactory = new WhitelistedThreadFactory();
-		var executorService = Executors.newSingleThreadExecutor(threadFactory);
-		Future<T> future = executorService.submit(action);
+		var future = new FutureTask<>(action);
+		var worker = new WhitelistedThreadFactory().newThread(future);
+		worker.start();
 		try {
 			return invokeChecked(() -> awaitResult(future, timeoutNanos));
 		} catch (ExecutionException ex) {
@@ -239,22 +271,10 @@ public final class TimeoutUtils {
 				throw ex.getCause().getCause();
 			}
 			throw ex.getCause();
-		} catch (@SuppressWarnings("unused") TimeoutException ex) {
-			terminateTimedOutExecution(future, executorService, terminationGraceNanos, fatalProcessTerminator);
-			throw generateTimeoutFailure(timeout, privilegedTimeout);
-		} finally {
-			executorService.shutdownNow();
+		} catch (TimeoutException | InterruptedException unfinished) {
+			stop.accept(worker);
+			throw unfinished;
 		}
-	}
-
-	/**
-	 * Ends the test JVM at once with the given exit code, since a worker that
-	 * ignored its interruption leaves it in a state no later test may run in.
-	 *
-	 * @param exitCode the exit code of the ended run.
-	 */
-	static void terminateTheFork(int exitCode) {
-		Runtime.getRuntime().halt(exitCode);
 	}
 
 	/**
@@ -272,60 +292,6 @@ public final class TimeoutUtils {
 	static <T> T awaitResult(Future<T> future, long timeoutNanos)
 			throws InterruptedException, ExecutionException, TimeoutException {
 		return future.get(timeoutNanos, TimeUnit.NANOSECONDS);
-	}
-
-	/**
-	 * Stops a timed-out execution with a single interruption and waits up to the
-	 * grace period for its worker to end. A worker that ignores the interruption
-	 * would outlive the test's security lifecycle in a reused JVM, so the whole
-	 * process is then ended with exit code 124.
-	 *
-	 * @param future                 the timed-out execution.
-	 * @param executorService        the executor running it.
-	 * @param terminationGraceNanos  the time the worker gets to stop.
-	 * @param fatalProcessTerminator ends the process with an exit code.
-	 */
-	static void terminateTimedOutExecution(Future<?> future, ExecutorService executorService,
-			long terminationGraceNanos, IntConsumer fatalProcessTerminator) {
-		executorService.shutdown();
-		future.cancel(true);
-		if (!awaitTermination(executorService, terminationGraceNanos)) {
-			fatalProcessTerminator.accept(UNRESPONSIVE_TIMEOUT_EXIT_CODE);
-			throw new AssertionError("Fatal process terminator returned without terminating the test worker"); //$NON-NLS-1$
-		}
-	}
-
-	/**
-	 * Waits up to the given time for the executor to terminate, keeping a pending
-	 * interruption of the waiting thread.
-	 *
-	 * @param executorService the executor.
-	 * @param timeoutNanos    the longest wait, in nanoseconds.
-	 * @return whether the executor terminated in time.
-	 */
-	private static boolean awaitTermination(ExecutorService executorService, long timeoutNanos) {
-		long deadline = System.nanoTime() + timeoutNanos;
-		boolean interrupted = false;
-		try {
-			while (!executorService.isTerminated()) {
-				long remainingNanos = deadline - System.nanoTime();
-				if (remainingNanos <= 0) {
-					return false;
-				}
-				try {
-					if (executorService.awaitTermination(remainingNanos, TimeUnit.NANOSECONDS)) {
-						return true;
-					}
-				} catch (@SuppressWarnings("unused") InterruptedException ex) {
-					interrupted = true;
-				}
-			}
-			return true;
-		} finally {
-			if (interrupted) {
-				Thread.currentThread().interrupt();
-			}
-		}
 	}
 
 	/**
