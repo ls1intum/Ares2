@@ -14,7 +14,6 @@ import org.junit.platform.testkit.engine.EventType;
 import org.junit.platform.testkit.engine.Events;
 import org.opentest4j.TestAbortedException;
 
-import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.integration.testuser.FeedbackLevelLifecycleUsers;
 import de.tum.cit.ase.ares.testutilities.TestTest;
 import de.tum.cit.ase.ares.testutilities.UserBased;
@@ -36,6 +35,9 @@ class FeedbackLevelLifecycleTest {
 
 	/** The LOW text, in English. */
 	private static final String LOW = "Ares Security Error (Reason: Student-Code; Stage: Execution): Supervised code tried to illegally violate a policy, but was blocked by Ares.";
+
+	/** The hidden text, in English as every fixture asks for. */
+	private static final String HIDDEN = "Ares Security Error (Reason: Student-Code; Stage: Execution): Hidden test failed.";
 
 	/**
 	 * A failing constructor, setup or teardown shows the LOW text and no stack.
@@ -86,8 +88,7 @@ class FeedbackLevelLifecycleTest {
 		for (Class<?> fixture : List.of(FeedbackLevelLifecycleUsers.HiddenStaticInitialiserRead.class,
 				FeedbackLevelLifecycleUsers.HiddenStaticInitialiserFails.class)) {
 			assertThat(failuresIn(containerEventsOf(fixture))).as(fixture.getSimpleName()).singleElement()
-					.satisfies(failure -> assertThat(rootOf(failure))
-							.hasMessage(Messages.localized("test_guard.hidden_test_failed")));
+					.satisfies(failure -> assertThat(rootOf(failure)).hasMessage(HIDDEN));
 		}
 	}
 
