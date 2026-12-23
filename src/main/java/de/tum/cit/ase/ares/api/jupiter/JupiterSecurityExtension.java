@@ -7,6 +7,7 @@ import java.lang.reflect.Method;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 import org.apiguardian.api.API;
@@ -23,6 +24,7 @@ import de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent
 import de.tum.cit.ase.ares.api.context.TestContextUtils;
 import de.tum.cit.ase.ares.api.internal.AbandonedRun;
 import de.tum.cit.ase.ares.api.internal.ConfigurationUtils;
+import de.tum.cit.ase.ares.api.localization.UseLocale;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
 
@@ -116,17 +118,36 @@ public class JupiterSecurityExtension
 	 * student code; a container whose policy is deactivated suspends the checks
 	 * instead. Either holds until the container ends. A class with a policy is then
 	 * initialised under it. It never disables a test. What fails here is shown as
-	 * the policy's feedback settings and the tests' visibility allow.
+	 * the policy's feedback settings and the tests' visibility allow, in the
+	 * language of {@link UseLocale}, which JUnit applies only later.
 	 */
 	@Override
 	public ConditionEvaluationResult evaluateExecutionCondition(ExtensionContext extensionContext) {
-		AbandonedRun.watchThisJvm();
-		if (AbandonedRun.isThisJvmAbandoned()) {
-			if (isContainer(extensionContext)) {
-				AbandonedRun.refuseLaterTestsInThisJvm();
+		Optional<UseLocale> language = AnnotationSupport.findAnnotation(extensionContext.getElement(), UseLocale.class);
+		Locale former = Locale.getDefault();
+		language.ifPresent(named -> Locale.setDefault(new Locale(named.value())));
+		try {
+			AbandonedRun.watchThisJvm();
+			if (AbandonedRun.isThisJvmAbandoned()) {
+				if (isContainer(extensionContext)) {
+					AbandonedRun.refuseLaterTestsInThisJvm();
+				}
+				return ConditionEvaluationResult.enabled("Ares fails each test, since an earlier one still runs");
 			}
-			return ConditionEvaluationResult.enabled("Ares fails each test, since an earlier one still runs");
+			guardWhatRunsBeforeTheTests(extensionContext);
+		} finally {
+			language.ifPresent(named -> Locale.setDefault(former));
 		}
+		return ConditionEvaluationResult.enabled("Ares guards what JUnit runs in this container");
+	}
+
+	/**
+	 * Arms the guard for a container with a policy and initialises a class with a
+	 * policy, see {@link #evaluateExecutionCondition}.
+	 *
+	 * @param extensionContext the context of the container or class
+	 */
+	private void guardWhatRunsBeforeTheTests(ExtensionContext extensionContext) {
 		if (isContainer(extensionContext)
 				&& (armsAPolicy(extensionContext) || hasDeactivatedPolicy(extensionContext))) {
 			ExtensionContext.Store store = extensionContext.getStore(NAMESPACE);
@@ -140,7 +161,6 @@ public class JupiterSecurityExtension
 					(AutoCloseable) () -> closeSecurityOnce(extensionContext, containerKey(extensionContext)));
 		}
 		initialiseTestClassUnderItsPolicy(extensionContext);
-		return ConditionEvaluationResult.enabled("Ares guards what JUnit runs in this container");
 	}
 
 	/**
