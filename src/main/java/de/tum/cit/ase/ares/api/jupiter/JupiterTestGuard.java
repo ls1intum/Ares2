@@ -497,6 +497,22 @@ public final class JupiterTestGuard
 	}
 
 	/**
+	 * Reports a failure of what Ares runs before a class or container starts: like
+	 * {@link #callbackFailure}, and as the fixed hidden text for a class that runs
+	 * a hidden test, whose report the class's failure replaces.
+	 *
+	 * @param context the context of the class or container.
+	 * @param failure the failure.
+	 * @return the failure to throw instead.
+	 */
+	static RuntimeException containerFailure(ExtensionContext context, Throwable failure) {
+		if (context.getTestMethod().isEmpty() && containsHiddenTest(context)) {
+			return (RuntimeException) redactHiddenLifecycleFailure(failure);
+		}
+		return callbackFailure(context, failure);
+	}
+
+	/**
 	 * Whether a class runs a hidden test, nested ones and disabled ones included,
 	 * judged as each test itself is: by its own annotation, then those of its class
 	 * and the classes around it, then the policy. A policy that cannot be read

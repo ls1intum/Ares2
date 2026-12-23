@@ -14,6 +14,7 @@ import org.junit.platform.testkit.engine.EventType;
 import org.junit.platform.testkit.engine.Events;
 import org.opentest4j.TestAbortedException;
 
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.integration.testuser.FeedbackLevelLifecycleUsers;
 import de.tum.cit.ase.ares.testutilities.TestTest;
 import de.tum.cit.ase.ares.testutilities.UserBased;
@@ -60,6 +61,45 @@ class FeedbackLevelLifecycleTest {
 	@TestTest
 	void test_classTeardownShowsTheLowText() {
 		assertLow(failuresIn(containerEventsOf(FeedbackLevelLifecycleUsers.AfterAllRead.class)), 1);
+	}
+
+	/**
+	 * A parameterised test the policy refuses, and a class whose initialiser is
+	 * blocked, fail before any test starts and show the LOW text there too.
+	 */
+	@TestTest
+	void test_refusalsBeforeTheFirstTestShowTheLowText() {
+		for (Class<?> fixture : List.of(FeedbackLevelLifecycleUsers.TemplateRefused.class,
+				FeedbackLevelLifecycleUsers.StaticInitialiserRead.class)) {
+			assertThat(failuresIn(containerEventsOf(fixture))).as(fixture.getSimpleName()).singleElement()
+					.satisfies(failure -> assertThat(rootOf(failure)).hasMessage(LOW))
+					.satisfies(failure -> assertThat(failure.getMessage()).endsWith(LOW));
+		}
+	}
+
+	/**
+	 * A blocked initialiser of a class with a hidden test shows only the fixed
+	 * hidden text.
+	 */
+	@TestTest
+	void test_aBlockedInitialiserOfAHiddenTestShowsNoReason() {
+		assertThat(failuresIn(containerEventsOf(FeedbackLevelLifecycleUsers.HiddenStaticInitialiserRead.class)))
+				.singleElement().satisfies(failure -> assertThat(rootOf(failure).getMessage())
+						.isEqualTo(Messages.localized("test_guard.hidden_test_failed")));
+	}
+
+	/**
+	 * The innermost cause of a failure.
+	 *
+	 * @param failure the failure.
+	 * @return the cause that has none itself.
+	 */
+	private static Throwable rootOf(Throwable failure) {
+		Throwable root = failure;
+		while (root.getCause() != null) {
+			root = root.getCause();
+		}
+		return root;
 	}
 
 	/**

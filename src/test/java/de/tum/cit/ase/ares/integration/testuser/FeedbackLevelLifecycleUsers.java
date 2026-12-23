@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.integration.testuser;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -8,10 +9,14 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import de.tum.cit.ase.ares.api.Deadline;
 import de.tum.cit.ase.ares.api.MirrorOutput;
 import de.tum.cit.ase.ares.api.MirrorOutput.MirrorOutputPolicy;
 import de.tum.cit.ase.ares.api.Policy;
+import de.tum.cit.ase.ares.api.jupiter.HiddenTest;
 import de.tum.cit.ase.ares.api.jupiter.Public;
 import de.tum.cit.ase.ares.api.localization.UseLocale;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.oldMethods.files.FilesReadMain;
@@ -52,6 +57,15 @@ public final class FeedbackLevelLifecycleUsers {
 	 */
 	static void readForbidden() throws IOException {
 		FilesReadMain.accessFileSystemViaFilesRead();
+	}
+
+	/** Reads the forbidden file where no checked exception may be thrown. */
+	static void readForbiddenUnchecked() {
+		try {
+			readForbidden();
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
 	}
 
 	/** Reads the forbidden file in its constructor. */
@@ -164,6 +178,59 @@ public final class FeedbackLevelLifecycleUsers {
 
 		/** The test the teardown runs for. */
 		@Test
+		void runs() {
+		}
+	}
+
+	/** Has a parameterised test whose policy refuses the code it names. */
+	@Public
+	@UseLocale("en")
+	@MirrorOutput(MirrorOutputPolicy.DISABLED)
+	public static final class TemplateRefused {
+
+		/**
+		 * The test the policy refuses before its values are read.
+		 *
+		 * @param value a value.
+		 */
+		@ParameterizedTest
+		@ValueSource(ints = { 1, 2 })
+		@Policy(value = POLICY, withinPath = WITHIN)
+		void runs(int value) {
+		}
+	}
+
+	/** Reads the forbidden file while the class is initialised. */
+	@Public
+	@UseLocale("en")
+	@MirrorOutput(MirrorOutputPolicy.DISABLED)
+	@Policy(value = POLICY, withinPath = HARMLESS_WITHIN)
+	public static final class StaticInitialiserRead {
+
+		static {
+			readForbiddenUnchecked();
+		}
+
+		/** The test the class is initialised for. */
+		@Test
+		void runs() {
+		}
+	}
+
+	/** Reads the forbidden file while a class with a hidden test is initialised. */
+	@Public
+	@UseLocale("en")
+	@MirrorOutput(MirrorOutputPolicy.DISABLED)
+	@Policy(value = POLICY, withinPath = HARMLESS_WITHIN)
+	public static final class HiddenStaticInitialiserRead {
+
+		static {
+			readForbiddenUnchecked();
+		}
+
+		/** The hidden test the class is initialised for. */
+		@HiddenTest
+		@Deadline("2000-01-01 00:00 UTC")
 		void runs() {
 		}
 	}

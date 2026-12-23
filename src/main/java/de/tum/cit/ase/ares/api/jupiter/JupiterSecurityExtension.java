@@ -114,14 +114,19 @@ public class JupiterSecurityExtension
 	 * it, since an argument source, a factory's stream or a closed argument can run
 	 * student code; a container whose policy is deactivated suspends the checks
 	 * instead. Either holds until the container ends. A class with a policy is then
-	 * initialised under it. It never disables a test.
+	 * initialised under it. It never disables a test, and a failure is shown as the
+	 * policy's feedback settings allow.
 	 */
 	@Override
 	public ConditionEvaluationResult evaluateExecutionCondition(ExtensionContext extensionContext) {
 		if (isContainer(extensionContext)
 				&& (armsAPolicy(extensionContext) || hasDeactivatedPolicy(extensionContext))) {
 			ExtensionContext.Store store = extensionContext.getStore(NAMESPACE);
-			prepareSecurityOnce(extensionContext, containerKey(extensionContext));
+			try {
+				prepareSecurityOnce(extensionContext, containerKey(extensionContext));
+			} catch (RuntimeException | Error failure) {
+				throw JupiterTestGuard.containerFailure(extensionContext, failure);
+			}
 			store.put(ARMED_CONTAINER_KEY, new ArmedContainer(extensionContext));
 			store.put(TEMPLATE_CLOSER_KEY,
 					(AutoCloseable) () -> closeSecurityOnce(extensionContext, containerKey(extensionContext)));
@@ -157,7 +162,9 @@ public class JupiterSecurityExtension
 	 * Initialises the test class of a class context under the class's policy, so
 	 * its static initialiser runs under it if nothing initialised the class
 	 * earlier, as JUnit does for static extension fields. A class without a policy
-	 * is left alone, as its class phases are not guarded.
+	 * is left alone, as its class phases are not guarded. If the policy cannot be
+	 * armed, the class is not initialised here, and each test prepares the policy
+	 * again before any code of it runs and reports the failure itself.
 	 */
 	private void initialiseTestClassUnderItsPolicy(ExtensionContext extensionContext) {
 		Optional<Class<?>> testClass = extensionContext.getTestClass();
@@ -166,17 +173,36 @@ public class JupiterSecurityExtension
 		}
 		boolean armedAsContainer = isContainer(extensionContext);
 		String stateKey = CLASS_INITIALISATION_KEY + extensionContext.getUniqueId();
-		if (!armedAsContainer) {
-			prepareSecurityOnce(extensionContext, stateKey);
+		try {
+			if (!armedAsContainer) {
+				prepareSecurityOnce(extensionContext, stateKey);
+			}
+		} catch (RuntimeException failure) {
+			return;
 		}
 		try {
-			Class.forName(testClass.get().getName(), true, testClass.get().getClassLoader());
+			initialiseThenClose(testClass.get(), extensionContext,
+					armedAsContainer ? Optional.empty() : Optional.of(stateKey));
+		} catch (LinkageError failure) {
+			throw JupiterTestGuard.containerFailure(extensionContext, failure);
+		}
+	}
+
+	/**
+	 * Initialises a test class and then closes the guard armed for it, so a failure
+	 * is reported only once the guard is closed.
+	 *
+	 * @param testClass        the class to initialise
+	 * @param extensionContext the class's context
+	 * @param stateKey         the store key of the guard to close, if any
+	 */
+	private void initialiseThenClose(Class<?> testClass, ExtensionContext extensionContext, Optional<String> stateKey) {
+		try {
+			Class.forName(testClass.getName(), true, testClass.getClassLoader());
 		} catch (ClassNotFoundException e) {
 			throw new IllegalStateException(e);
 		} finally {
-			if (!armedAsContainer) {
-				closeSecurityOnce(extensionContext, stateKey);
-			}
+			stateKey.ifPresent(key -> closeSecurityOnce(extensionContext, key));
 		}
 	}
 
