@@ -718,7 +718,8 @@ public final class JavaInstrumentationPointcutDefinitions {
 			Map.entry("java.util.prefs.Preferences",
 					List.of("node", "userNodeForPackage", "systemNodeForPackage", "importPreferences", "userRoot",
 							"systemRoot")),
-			Map.entry("java.nio.file.spi.FileSystemProvider", List.of("createDirectory")));
+			Map.entry("java.nio.file.spi.FileSystemProvider",
+					List.of("createDirectory", "createLink", "createSymbolicLink")));
 	// </editor-fold>
 
 	// <editor-fold desc="Create Thread">

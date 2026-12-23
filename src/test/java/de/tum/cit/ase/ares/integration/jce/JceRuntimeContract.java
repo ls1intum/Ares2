@@ -106,8 +106,8 @@ public final class JceRuntimeContract {
 	}
 
 	/**
-	 * Grants only fixture reads in every real settings copy, then restores them
-	 * under their locks.
+	 * Grants only fixture reads in every real settings copy, pinned to their real
+	 * place as installing a policy pins them, then restores them under their locks.
 	 */
 	private static void permitReads(String namespace, Path allowed, CheckedOperation operation) throws Exception {
 		Map<Field, Object> saved = new LinkedHashMap<>();
@@ -118,7 +118,8 @@ public final class JceRuntimeContract {
 				Object lock = settings.getMethod("getSettingsLock").invoke(null);
 				synchronized (lock) {
 					saved.put(paths, paths.get(null));
-					paths.set(null, new String[] { allowed.toAbsolutePath().toString() });
+					paths.set(null, settings.getMethod("pinnedPaths", String[].class).invoke(null,
+							(Object) new String[] { allowed.toAbsolutePath().toString() }));
 				}
 			}
 			operation.run();

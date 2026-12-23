@@ -1,0 +1,29 @@
+# Ares preset: Everyday JDK packages, java.util.concurrent, and bounded threads.
+# Measured, not guessed: see the evidence pair for this preset in the
+# integration suite. The language below is required by the schema and is
+# ignored: the policy file that selects the preset decides it.
+thisPolicyFileCompliesToThePolicyVersion: 1
+regardingTheSupervisedCode:
+  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
+  theFollowingClassesAreTestClasses: []
+  theFollowingResourceAccessesArePermitted:
+    regardingFileSystemInteractions: []
+    regardingNetworkConnections: []
+    regardingCommandExecutions: []
+    regardingThreadCreations:
+      - createTheFollowingNumberOfThreads: 4
+        ofThisClass: "Lambda-Expression"
+      - createTheFollowingNumberOfThreads: 4
+        ofThisClass: "<implicit-thread-op:parallelStream>"
+      - createTheFollowingNumberOfThreads: 4
+        ofThisClass: "<implicit-thread-op:Thread.sleep>"
+      - createTheFollowingNumberOfThreads: 4
+        ofThisClass: "java.util.concurrent.ForkJoinWorkerThread"
+    regardingPackageImports:
+      - importTheFollowingPackage: "java.util"
+      - importTheFollowingPackage: "java.time"
+      - importTheFollowingPackage: "java.text"
+      - importTheFollowingPackage: "java.math"
+      - importTheFollowingPackage: "java.nio.charset"
+      - importTheFollowingPackage: "java.util.concurrent"
+    regardingTimeouts: []

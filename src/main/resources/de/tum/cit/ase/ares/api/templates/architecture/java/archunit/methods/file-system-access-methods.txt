@@ -172,6 +172,8 @@ java.nio.file.Files.writeString(java.nio.file.Path, java.lang.CharSequence, java
 java.nio.file.attribute.UserDefinedFileAttributeView.write(java.lang.String, java.nio.ByteBuffer)
 java.nio.file.spi.FileSystemProvider.copy(java.nio.file.Path, java.nio.file.Path, java.nio.file.CopyOption[])
 java.nio.file.spi.FileSystemProvider.createDirectory(java.nio.file.Path, java.nio.file.attribute.FileAttribute[])
+java.nio.file.spi.FileSystemProvider.createLink(java.nio.file.Path, java.nio.file.Path)
+java.nio.file.spi.FileSystemProvider.createSymbolicLink(java.nio.file.Path, java.nio.file.Path, java.nio.file.attribute.FileAttribute[])
 java.nio.file.spi.FileSystemProvider.delete(java.nio.file.Path)
 java.nio.file.SecureDirectoryStream.deleteFile(java.nio.file.Path)
 java.nio.file.SecureDirectoryStream.deleteDirectory(java.nio.file.Path)
