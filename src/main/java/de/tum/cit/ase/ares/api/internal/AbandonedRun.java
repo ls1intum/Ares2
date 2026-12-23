@@ -130,17 +130,14 @@ public final class AbandonedRun {
 	}
 
 	/**
-	 * Notes the threads alive when a phase of a test ended, unless the test left
-	 * one that still works. Such a thread could start another one before the next
-	 * phase.
+	 * Notes the threads alive when a phase of a test in this JVM ended, as
+	 * {@link #endOfPhase} does.
 	 *
 	 * @param before the threads alive before the test
-	 * @return the threads, or empty if the test left one that still works
+	 * @return the threads, or empty if nothing may be noted
 	 */
 	public static Optional<LiveThreads> endOfAPhase(LiveThreads before) {
-		return endsWithin(END_OF_A_PHASE_NANOS, () -> !before.findsNewOnesBut(OF_THIS_JVM.own))
-				? Optional.of(LiveThreads.now())
-				: Optional.empty();
+		return OF_THIS_JVM.endOfPhase(before);
 	}
 
 	/**
@@ -152,6 +149,20 @@ public final class AbandonedRun {
 	 */
 	public static PrintStream streamAfterATest(PrintStream previous) {
 		return OF_THIS_JVM.streamToRestore(previous);
+	}
+
+	/**
+	 * Notes the threads alive when a phase of a test ended, unless the test left
+	 * one that still works. Such a thread could start another one before the next
+	 * phase. An abandoned run needs no note and does not wait for one.
+	 *
+	 * @param before the threads alive before the test
+	 * @return the threads, or empty if nothing may be noted
+	 */
+	Optional<LiveThreads> endOfPhase(LiveThreads before) {
+		return !isAbandoned() && endsWithin(END_OF_A_PHASE_NANOS, () -> !before.findsNewOnesBut(own))
+				? Optional.of(LiveThreads.now())
+				: Optional.empty();
 	}
 
 	/**

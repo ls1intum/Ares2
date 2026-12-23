@@ -351,4 +351,21 @@ class AbandonedRunTest {
 		startHangingThread();
 		assertThat(AbandonedRun.endOfAPhase(before)).isEmpty();
 	}
+
+	/**
+	 * Once the run is abandoned, the end of a phase is not waited for, so later
+	 * tests are refused quickly.
+	 */
+	@Test
+	void anAbandonedRunDoesNotWaitForAPhase() {
+		LiveThreads before = LiveThreads.now();
+		startHangingThread();
+		run.stop(() -> {
+		}, () -> true, before, GRACE, Optional.of("loops"));
+		long start = System.nanoTime();
+		for (int i = 0; i < 100; i++) {
+			assertThat(run.endOfPhase(before)).isEmpty();
+		}
+		assertThat(System.nanoTime() - start).isLessThan(TimeUnit.SECONDS.toNanos(2));
+	}
 }

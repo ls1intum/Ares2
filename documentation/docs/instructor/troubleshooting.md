@@ -131,7 +131,8 @@ when a thread the test started still works, or waits to run a task later:
   what it had.
 - Ares asks the test JVM to end after ten seconds, with exit code 124.
 
-An open `java.net.http.HttpClient` counts as working, even if the test never used it.
+An open `java.net.http.HttpClient` counts as working, even if the test never used it. With JUnit's
+own `@Timeout` on the same test, Ares can end the run although the test stopped.
 
 Results from before the timeout stay. Fix the endless code first, or shut down the executor the code
 left open. The later tests then run again.
