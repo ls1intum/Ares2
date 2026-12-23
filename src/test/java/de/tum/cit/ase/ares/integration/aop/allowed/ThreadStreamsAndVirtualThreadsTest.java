@@ -13,10 +13,9 @@ import java.nio.ByteBuffer;
 import java.nio.channels.Pipe;
 import java.util.List;
 import java.util.Queue;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
@@ -25,6 +24,7 @@ import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.stream.BaseStream;
@@ -745,13 +745,13 @@ class ThreadStreamsAndVirtualThreadsTest {
 	 */
 	private static long onAColdPool(LongSupplier stream) {
 		CompletableFuture<Long> result = new CompletableFuture<>();
-		assertTrue(COLD_POOLS.poll().offer(() -> {
+		COLD_POOLS.poll().accept(() -> {
 			try {
 				result.complete(stream.getAsLong());
-			} catch (SecurityException refused) {
-				result.completeExceptionally(refused);
+			} catch (RuntimeException | Error failed) {
+				result.completeExceptionally(failed);
 			}
-		}));
+		});
 		return assertDoesNotThrow(() -> result.get(60, TimeUnit.SECONDS));
 	}
 
@@ -798,23 +798,30 @@ class ThreadStreamsAndVirtualThreadsTest {
 	}
 
 	/** Each hands work to a pool that has only one thread yet. */
-	private static final Queue<BlockingQueue<Runnable>> COLD_POOLS = new ConcurrentLinkedQueue<>();
+	private static final Queue<Consumer<Runnable>> COLD_POOLS = new ConcurrentLinkedQueue<>();
 
 	/**
-	 * Starts one thread each of some fork-join pools before any test is supervised.
+	 * Starts one thread each of some fork-join pools, which waits for its work. It
+	 * waits with a latch, since a blocking queue makes the pool start another
+	 * thread, which Ares refuses once an earlier test class was supervised.
 	 */
 	@BeforeAll
 	static void prepareColdPools() {
 		for (int i = 0; i < 6; i++) {
-			BlockingQueue<Runnable> work = new ArrayBlockingQueue<>(1);
+			AtomicReference<Runnable> work = new AtomicReference<>();
+			CountDownLatch handedOver = new CountDownLatch(1);
 			new ForkJoinPool(4).execute(() -> {
 				try {
-					work.take().run();
+					handedOver.await();
+					work.get().run();
 				} catch (InterruptedException stopped) {
 					Thread.currentThread().interrupt();
 				}
 			});
-			COLD_POOLS.add(work);
+			COLD_POOLS.add(task -> {
+				work.set(task);
+				handedOver.countDown();
+			});
 		}
 	}
 
