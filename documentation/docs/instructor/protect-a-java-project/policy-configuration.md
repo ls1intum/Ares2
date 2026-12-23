@@ -114,6 +114,10 @@ initialiser of a test class are class phases: Ares restricts them under the `@Po
 class when the class carries `@Public` or `@Hidden` as well. The static initialiser escapes this
 if something initialises the class before Ares sees it. JUnit does so for a class with a static
 `@RegisterExtension` or `@ExtendWith` field, and an extension registered before Ares can too.
+If Ares cannot apply the policy of the class, for example because the static check refuses the
+student code, every test under that policy fails with the reason. A static `@TempDir` or
+`@AutoClose` field can then still make JUnit run the initialiser unrestricted before those tests
+fail.
 
 Once a test has ended, Ares refuses everything the policy restricts to code the test left running,
 such as a thread or a shutdown hook. Between two tests of a parameterised test, a parameterised

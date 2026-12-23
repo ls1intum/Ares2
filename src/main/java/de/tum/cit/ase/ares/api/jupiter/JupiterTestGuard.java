@@ -513,6 +513,24 @@ public final class JupiterTestGuard
 	}
 
 	/**
+	 * Reports a failure of a test class's static initialiser like one of a test's
+	 * constructor, see {@link #invocationFailure}, and as the fixed hidden text for
+	 * a class that runs a hidden test.
+	 *
+	 * @param context the context of the class.
+	 * @param failure the failure.
+	 * @return the failure to throw instead.
+	 */
+	static RuntimeException initialiserFailure(ExtensionContext context, Throwable failure) {
+		Throwable safe = containsHiddenTest(context) ? redactHiddenLifecycleFailure(failure)
+				: invocationFailure(context, failure);
+		if (safe instanceof Error error) {
+			throw error;
+		}
+		return (RuntimeException) safe;
+	}
+
+	/**
 	 * Whether a class runs a hidden test, nested ones and disabled ones included,
 	 * judged as each test itself is: by its own annotation, then those of its class
 	 * and the classes around it, then the policy. A policy that cannot be read

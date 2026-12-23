@@ -78,14 +78,27 @@ class FeedbackLevelLifecycleTest {
 	}
 
 	/**
-	 * A blocked initialiser of a class with a hidden test shows only the fixed
-	 * hidden text.
+	 * A blocked or failing initialiser of a class with a hidden test shows only the
+	 * fixed hidden text.
 	 */
 	@TestTest
-	void test_aBlockedInitialiserOfAHiddenTestShowsNoReason() {
-		assertThat(failuresIn(containerEventsOf(FeedbackLevelLifecycleUsers.HiddenStaticInitialiserRead.class)))
-				.singleElement().satisfies(failure -> assertThat(rootOf(failure).getMessage())
-						.isEqualTo(Messages.localized("test_guard.hidden_test_failed")));
+	void test_anInitialiserOfAHiddenTestShowsNoReason() {
+		for (Class<?> fixture : List.of(FeedbackLevelLifecycleUsers.HiddenStaticInitialiserRead.class,
+				FeedbackLevelLifecycleUsers.HiddenStaticInitialiserFails.class)) {
+			assertThat(failuresIn(containerEventsOf(fixture))).as(fixture.getSimpleName()).singleElement()
+					.satisfies(failure -> assertThat(rootOf(failure))
+							.hasMessage(Messages.localized("test_guard.hidden_test_failed")));
+		}
+	}
+
+	/**
+	 * With only privileged failures reported, a failing initialiser shows the
+	 * policy's message, not its own text.
+	 */
+	@TestTest
+	void test_aFailingInitialiserShowsThePolicyMessage() {
+		assertThat(failuresIn(containerEventsOf(FeedbackLevelLifecycleUsers.PrivilegedOnlyInitialiserFails.class)))
+				.singleElement().satisfies(failure -> assertThat(rootOf(failure)).hasMessage("Policy message"));
 	}
 
 	/**

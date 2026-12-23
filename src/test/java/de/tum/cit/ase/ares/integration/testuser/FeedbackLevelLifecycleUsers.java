@@ -68,6 +68,15 @@ public final class FeedbackLevelLifecycleUsers {
 		}
 	}
 
+	/**
+	 * Fails with an error, which Java does not wrap when an initialiser throws it.
+	 *
+	 * @param text the failure's text.
+	 */
+	static void fail(String text) {
+		throw new AssertionError(text);
+	}
+
 	/** Reads the forbidden file in its constructor. */
 	@Public
 	@UseLocale("en")
@@ -231,6 +240,41 @@ public final class FeedbackLevelLifecycleUsers {
 		/** The hidden test the class is initialised for. */
 		@HiddenTest
 		@Deadline("2000-01-01 00:00 UTC")
+		void runs() {
+		}
+	}
+
+	/** Fails while a class with a hidden test is initialised. */
+	@Public
+	@UseLocale("en")
+	@MirrorOutput(MirrorOutputPolicy.DISABLED)
+	@Policy(value = POLICY, withinPath = HARMLESS_WITHIN)
+	public static final class HiddenStaticInitialiserFails {
+
+		static {
+			fail("secret initialiser detail");
+		}
+
+		/** The test the class is initialised for. */
+		@HiddenTest
+		@Deadline("2000-01-01 00:00 UTC")
+		void runs() {
+		}
+	}
+
+	/** Fails its initialiser with a text the policy's message replaces. */
+	@Public
+	@UseLocale("en")
+	@MirrorOutput(MirrorOutputPolicy.DISABLED)
+	@Policy(value = PRIVILEGED_ONLY_POLICY, withinPath = HARMLESS_WITHIN)
+	public static final class PrivilegedOnlyInitialiserFails {
+
+		static {
+			fail("secret initialiser detail");
+		}
+
+		/** The test the class is initialised for. */
+		@Test
 		void runs() {
 		}
 	}

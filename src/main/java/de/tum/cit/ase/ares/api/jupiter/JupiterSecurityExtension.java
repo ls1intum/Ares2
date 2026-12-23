@@ -114,8 +114,8 @@ public class JupiterSecurityExtension
 	 * it, since an argument source, a factory's stream or a closed argument can run
 	 * student code; a container whose policy is deactivated suspends the checks
 	 * instead. Either holds until the container ends. A class with a policy is then
-	 * initialised under it. It never disables a test, and a failure is shown as the
-	 * policy's feedback settings allow.
+	 * initialised under it. It never disables a test. What fails here is shown as
+	 * the policy's feedback settings and the tests' visibility allow.
 	 */
 	@Override
 	public ConditionEvaluationResult evaluateExecutionCondition(ExtensionContext extensionContext) {
@@ -163,8 +163,9 @@ public class JupiterSecurityExtension
 	 * its static initialiser runs under it if nothing initialised the class
 	 * earlier, as JUnit does for static extension fields. A class without a policy
 	 * is left alone, as its class phases are not guarded. If the policy cannot be
-	 * armed, the class is not initialised here, and each test prepares the policy
-	 * again before any code of it runs and reports the failure itself.
+	 * armed, the class is not initialised here, and each test under that policy
+	 * fails with the reason. JUnit can still initialise the class before that, for
+	 * a static {@code @TempDir} field for example, and nothing is checked then.
 	 */
 	private void initialiseTestClassUnderItsPolicy(ExtensionContext extensionContext) {
 		Optional<Class<?>> testClass = extensionContext.getTestClass();
@@ -177,14 +178,14 @@ public class JupiterSecurityExtension
 			if (!armedAsContainer) {
 				prepareSecurityOnce(extensionContext, stateKey);
 			}
-		} catch (RuntimeException failure) {
+		} catch (RuntimeException | Error failure) {
 			return;
 		}
 		try {
 			initialiseThenClose(testClass.get(), extensionContext,
 					armedAsContainer ? Optional.empty() : Optional.of(stateKey));
-		} catch (LinkageError failure) {
-			throw JupiterTestGuard.containerFailure(extensionContext, failure);
+		} catch (RuntimeException | Error failure) {
+			throw JupiterTestGuard.initialiserFailure(extensionContext, failure);
 		}
 	}
 
