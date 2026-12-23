@@ -9,7 +9,7 @@ autoInstallPeers: true
 # documentation site on the identical Docusaurus 3.10.2 stack.
 overrides:
   # GHSA-5c6j-r48x-rmvq (RCE via RegExp.flags) and GHSA-qj8w-gfj5-8c6v (CPU exhaustion).
-  serialize-javascript: '7.1.4'
+  serialize-javascript: '7.1.5'
   # GHSA-w5hq-g745-h8pq
   uuid: '14.0.3'
   # GHSA-5gmw-xhrv-c9v3 and GHSA-85c8-ppgw-ccpr (prototype pollution can lead to code
@@ -21,10 +21,28 @@ overrides:
   # Rspack 2 bundles 2.2.0, but @docusaurus/faster 3.10.2 asks for ^1.7.10.
   tinypool: '2.2.0'
   # GHSA-g3hv-75wg-m249
-  'minimatch@10': '11.0.9'
+  'minimatch@10': '11.0.19'
   # GHSA-gcqx-w48m-w2h4 has no fixed release. @svgr/plugin-svgo 8.1.0 declares deepmerge but
   # never loads it, so it is removed rather than replaced.
   '@svgr/plugin-svgo>deepmerge': '-'
+  # GHSA-v36f-rjg3-3v46, GHSA-9g4r-f5gq-qjrr, GHSA-c4gv-fww2-jp3r, GHSA-v674-7268-hvqh,
+  # GHSA-7487-9gcw-9w8w, GHSA-j7r2-xppq-m353, GHSA-pgmr-8h6h-x8vv and GHSA-mxfr-rg9v-vp3c.
+  # sockjs 0.3.24 asks for ^0.7.4, which keeps every path on 0.7.5 without this pin. The
+  # driver's one breaking change, draft-75/76 protocols off by default since 0.8.0, hits
+  # nothing here.
+  websocket-driver: '0.8.3'
+  # GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff and GHSA-4x64-245j-54h4 have no 6.x fix.
+  # css-select, cheerio-select and svgo ask for ^6. 7.0.0 re-released 6.2.0 and 8.0.0 made
+  # it ESM-only, which their require() loads on Node 24. 8.1.0 changes escaping in parse()
+  # and stringify(); the build, its search index and the site tests pass with it.
+  css-what: '8.1.0'
+  # GHSA-wp8c-jm64-5g84 has no 7.x fix. cheerio and the parse5 tree adapter and parser
+  # stream ask for ^7. 8.x made parse5 ESM-only, which their require() loads on Node 24,
+  # and kept the tree adapter interface. The adapter's own 8.x release needs domhandler 6,
+  # which cheerio does not accept, so it stays. hast-util-raw reads tokenizer internals
+  # that 8.x changed: 9.1.0 crashes on raw HTML around Markdown, so the lockfile moves it
+  # to 9.2.2, the newest release, which asks for parse5 ^8.1.0.
+  parse5: '8.1.1'
 
 # Build scripts are blocked by default in pnpm 11 as a supply-chain safeguard. These three
 # are native/codegen steps that Docusaurus genuinely needs: @swc/core and esbuild back the

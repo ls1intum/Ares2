@@ -8,12 +8,14 @@ import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -250,6 +252,89 @@ public class JavaArchunitTestCaseTest {
 		String tiny = Tiny.class.getName();
 		assertThrows(SecurityException.class, () -> runPackageImport(javaClasses, Set.of(), Set.of(tiny + ",x.Other")));
 		assertDoesNotThrow(() -> runPackageImport(javaClasses, Set.of(), Set.of(tiny, "x.Other")));
+	}
+
+	/**
+	 * Runs the given step with the message language set to the given one and puts
+	 * the previous language back afterwards.
+	 *
+	 * @param language the message language to run under
+	 * @param step     the step to run
+	 * @param <T>      the type of the step's result
+	 * @return the step's result
+	 */
+	private static <T> T inLanguage(Locale language, Supplier<T> step) {
+		Locale previous = Locale.getDefault(Locale.Category.DISPLAY);
+		Locale.setDefault(Locale.Category.DISPLAY, language);
+		try {
+			return step.get();
+		} finally {
+			Locale.setDefault(Locale.Category.DISPLAY, previous);
+		}
+	}
+
+	/**
+	 * Returns the refusal a test case gives under the given message language.
+	 *
+	 * @param testCase the test case to run
+	 * @param language the message language to run under
+	 * @return the refusal
+	 */
+	private static SecurityException refusalIn(JavaArchunitTestCase testCase, Locale language) {
+		return inLanguage(language, () -> assertThrows(SecurityException.class,
+				() -> testCase.executeArchitectureTestCase("ARCHUNIT", "ASPECTJ")));
+	}
+
+	/**
+	 * A method rule checked in English and then in German over the same classes
+	 * gives the German refusal the second time, the one a first check in German
+	 * gives, while the same language twice replays one evaluation.
+	 *
+	 * @param directory the directory the fixtures are compiled in
+	 * @throws IOException if a fixture cannot be written
+	 */
+	@Test
+	void aMethodRuleVerdictIsCachedPerMessageLanguage(@TempDir Path directory) throws IOException {
+		JavaArchunitTestCase shared = testCase(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION, Set.of(),
+				compileAndImport(directory.resolve("shared"), "p/DeletingFixture.java", DELETING_FIXTURE));
+		JavaArchunitTestCase germanOnly = testCase(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION, Set.of(),
+				compileAndImport(directory.resolve("german"), "p/DeletingFixture.java", DELETING_FIXTURE));
+
+		SecurityException english = refusalIn(shared, Locale.ENGLISH);
+		SecurityException englishAgain = refusalIn(shared, Locale.ENGLISH);
+		SecurityException german = refusalIn(shared, Locale.GERMAN);
+		SecurityException germanFirst = refusalIn(germanOnly, Locale.GERMAN);
+
+		assertSame(english, englishAgain);
+		assertNotEquals(english.getMessage(), german.getMessage());
+		assertEquals(germanFirst.getMessage(), german.getMessage());
+		assertSame(german, refusalIn(shared, Locale.GERMAN));
+	}
+
+	/**
+	 * The package-import rule checked in English and then in German over the same
+	 * classes gives the German refusal the second time, the one a first check in
+	 * German gives, while the same language twice replays one evaluation.
+	 */
+	@Test
+	void aPackageImportVerdictIsCachedPerMessageLanguage() {
+		Set<PackagePermission> joined = Set.of(new PackagePermission(OWN_PACKAGE + ",java"));
+		JavaArchunitTestCase shared = JavaArchunitTestCase.archunitBuilder()
+				.javaArchitectureTestCaseSupported(JavaArchitectureTestCaseSupported.PACKAGE_IMPORT)
+				.allowedPackages(joined).javaClasses(new ClassFileImporter().importClasses(Tiny.class)).build();
+		JavaArchunitTestCase germanOnly = JavaArchunitTestCase.archunitBuilder()
+				.javaArchitectureTestCaseSupported(JavaArchitectureTestCaseSupported.PACKAGE_IMPORT)
+				.allowedPackages(joined).javaClasses(new ClassFileImporter().importClasses(Tiny.class)).build();
+
+		SecurityException english = refusalIn(shared, Locale.ENGLISH);
+		SecurityException englishAgain = refusalIn(shared, Locale.ENGLISH);
+		SecurityException german = refusalIn(shared, Locale.GERMAN);
+		SecurityException germanFirst = refusalIn(germanOnly, Locale.GERMAN);
+
+		assertSame(english, englishAgain);
+		assertNotEquals(english.getMessage(), german.getMessage());
+		assertEquals(germanFirst.getMessage(), german.getMessage());
+		assertSame(german, refusalIn(shared, Locale.GERMAN));
 	}
 
 	/**

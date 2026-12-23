@@ -6,6 +6,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Optional;
 
 import org.apiguardian.api.API;
@@ -19,8 +20,9 @@ import org.junit.platform.commons.support.AnnotationSupport;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent;
-import de.tum.cit.ase.ares.api.context.TestContextUtils;
+import de.tum.cit.ase.ares.api.internal.ConfigurationUtils;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
 
 /**
  * Arms the guard for a test method, the code around it, and what JUnit builds
@@ -97,11 +99,13 @@ public class JupiterSecurityExtension
 
 	/**
 	 * Refuses enabled parallel execution before a test instance is built, whether
-	 * by its constructor or by a test instance factory.
+	 * by its constructor or by a test instance factory, and reads the class's
+	 * test-behaviour settings before any test code runs.
 	 */
 	@Override
 	public void preConstructTestInstance(TestInstanceFactoryContext factoryContext, ExtensionContext extensionContext) {
 		refuseParallelExecution(extensionContext);
+		ConfigurationUtils.prepareTestBehavior(JupiterContext.of(extensionContext));
 	}
 
 	/**
@@ -199,29 +203,28 @@ public class JupiterSecurityExtension
 	@Override
 	public void interceptBeforeEachMethod(Invocation<Void> invocation,
 			ReflectiveInvocationContext<Method> invocationContext, ExtensionContext extensionContext) throws Throwable {
-		proceedArmedUntilTestEnds(invocation, extensionContext);
+		proceedArmedUntilTestEnds(invocation, extensionContext, invocationContext);
 	}
 
 	/**
 	 * Arms the guard while the constructor of a test class runs and closes it
 	 * afterwards. For a per-method instance the policy is that of the test method.
 	 * If the guard cannot be armed, the constructor does not run and the test
-	 * fails, even one JUnit would skip, as the constructor may call student code. A
-	 * failed installation of the instrumentation is reported first. A shared
-	 * instance is built under the class context, so the guard is armed only for a
-	 * class with a policy.
+	 * fails, even one JUnit would skip, as the constructor may call student code,
+	 * and its failure is shown as the policy's feedback settings allow. A failed
+	 * installation of the instrumentation is reported first. A shared instance is
+	 * built under the class context, so the guard is armed only for a class with a
+	 * policy.
 	 */
 	@Override
 	public <T> T interceptTestClassConstructor(Invocation<T> invocation,
 			ReflectiveInvocationContext<java.lang.reflect.Constructor<T>> invocationContext,
 			ExtensionContext extensionContext) throws Throwable {
-		if (extensionContext.getTestMethod().isPresent()) {
-			try {
-				prepareSecurityOnce(extensionContext);
-			} catch (RuntimeException armingFailure) {
-				JavaInstrumentationAgent.throwIfActivationFailed();
-				throw armingFailure;
-			}
+		try {
+			prepareSecurityOnce(extensionContext);
+		} catch (RuntimeException | Error armingFailure) {
+			JavaInstrumentationAgent.throwIfActivationFailed();
+			throw JupiterTestGuard.callbackFailure(extensionContext, armingFailure);
 		}
 		return interceptGenericInvocation(invocation, extensionContext, Optional.of(invocationContext));
 	}
@@ -229,11 +232,12 @@ public class JupiterSecurityExtension
 	/**
 	 * Arms the guard, runs the invocation and leaves the guard armed for the test
 	 * that follows. It closes the guard only when the invocation throws, because
-	 * the callback that usually closes it is not reached then.
+	 * the callback that usually closes it is not reached then; the failure is then
+	 * reported as {@link JupiterTestGuard#invocationFailure} allows.
 	 */
-	private <T> T proceedArmedUntilTestEnds(Invocation<T> invocation, ExtensionContext extensionContext)
-			throws Throwable {
-		prepareSecurityOnce(extensionContext);
+	private <T> T proceedArmedUntilTestEnds(Invocation<T> invocation, ExtensionContext extensionContext,
+			ReflectiveInvocationContext<Method> invocationContext) throws Throwable {
+		armForInvocation(extensionContext, Optional.<ReflectiveInvocationContext<?>>of(invocationContext));
 		try {
 			return invocation.proceed();
 		} catch (Throwable failure) {
@@ -242,7 +246,7 @@ public class JupiterSecurityExtension
 			} catch (Throwable closeFailure) {
 				failure.addSuppressed(closeFailure);
 			}
-			throw failure;
+			throw JupiterTestGuard.invocationFailure(extensionContext, failure);
 		}
 	}
 
@@ -258,7 +262,11 @@ public class JupiterSecurityExtension
 	 */
 	@Override
 	public void beforeTestExecution(ExtensionContext extensionContext) throws Exception {
-		prepareSecurityOnce(extensionContext);
+		try {
+			prepareSecurityOnce(extensionContext);
+		} catch (RuntimeException | Error failure) {
+			throw JupiterTestGuard.callbackFailure(extensionContext, failure);
+		}
 	}
 
 	/**
@@ -277,6 +285,7 @@ public class JupiterSecurityExtension
 	 */
 	private void prepareSecurityOnce(ExtensionContext extensionContext, String stateKey) {
 		refuseParallelExecution(extensionContext);
+		ConfigurationUtils.prepareTestBehavior(JupiterContext.of(extensionContext));
 		ExtensionContext.Store store = extensionContext.getStore(NAMESPACE);
 		synchronized (store) {
 			LifecycleState state = store.get(stateKey, LifecycleState.class);
@@ -302,21 +311,27 @@ public class JupiterSecurityExtension
 	}
 
 	/**
-	 * Arms the policy that applies to the given context. Where Ares guards nothing,
-	 * for a deactivated policy or a class phase without one, it suspends every
-	 * check until the phase ends, as such a phase is documented to run unguarded.
+	 * Reads and arms the {@code @Policy} that applies, or the restrictive default
+	 * when it names no file or a test method has none. A blank one that hides a
+	 * farther policy file is refused before anything is read. Where Ares guards
+	 * nothing, for a deactivated policy or a class phase without one, every check
+	 * is suspended until the phase ends.
+	 *
+	 * @param extensionContext the context of the class or test.
+	 * @throws SecurityException if the policy file or the code folder is unusable.
 	 */
 	void prepareSecurity(ExtensionContext extensionContext) {
-		Optional<Policy> policyOpt = TestContextUtils.findAnnotationIn(JupiterContext.of(extensionContext),
-				Policy.class);
+		Optional<Policy> policyOpt = ConfigurationUtils.findPolicy(JupiterContext.of(extensionContext));
 		if (armsAPolicy(extensionContext)) {
 			Path policyPath = policyOpt.filter(p -> !p.value().isBlank())
 					.map(JupiterSecurityExtension::testAndGetPolicyValue).orElse(null);
 			Path withinPath = policyOpt.filter(p -> !p.withinPath().isBlank())
 					.map(JupiterSecurityExtension::testAndGetPolicyWithinPath).orElse(Path.of(""));
+			List<SecurityPolicyPreset> annotationPresets = policyOpt.map(ConfigurationUtils::annotationPresetsOf)
+					.orElse(List.of());
 			SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(policyPath)
-					.projectFolderPath(Path.of("").toAbsolutePath()).withinPath(withinPath).build().createTestCases()
-					.executeTestCases();
+					.projectFolderPath(Path.of("").toAbsolutePath()).withinPath(withinPath)
+					.annotationPresets(annotationPresets).build().createTestCases().executeTestCases();
 		} else {
 			invokeInBothClassLoaders("suspendSupervision");
 		}
@@ -327,7 +342,11 @@ public class JupiterSecurityExtension
 	 */
 	@Override
 	public void afterTestExecution(ExtensionContext extensionContext) throws Exception {
-		closeSecurityOnce(extensionContext);
+		try {
+			closeSecurityOnce(extensionContext);
+		} catch (RuntimeException | Error failure) {
+			throw JupiterTestGuard.callbackFailure(extensionContext, failure);
+		}
 	}
 
 	/**
@@ -337,7 +356,11 @@ public class JupiterSecurityExtension
 	 */
 	@Override
 	public void afterEach(ExtensionContext extensionContext) throws Exception {
-		closeSecurityOnce(extensionContext);
+		try {
+			closeSecurityOnce(extensionContext);
+		} catch (RuntimeException | Error failure) {
+			throw JupiterTestGuard.callbackFailure(extensionContext, failure);
+		}
 	}
 
 	/**
@@ -426,10 +449,52 @@ public class JupiterSecurityExtension
 
 	// </editor-fold>
 
+	/**
+	 * Arms the guard before an invocation. The architecture check runs here, so a
+	 * blocked action it finds is reported like one the invocation itself raises
+	 * ({@link #reportedFailure}).
+	 */
+	private void armForInvocation(ExtensionContext extensionContext,
+			Optional<ReflectiveInvocationContext<?>> invocationContext) throws Throwable {
+		try {
+			prepareSecurityOnce(extensionContext);
+		} catch (RuntimeException | Error armingFailure) {
+			throw reportedFailure(extensionContext, invocationContext, armingFailure);
+		}
+	}
+
+	/**
+	 * The failure to throw for an invocation. A failure of the test method itself
+	 * is thrown unchanged, because the outer guard reports it with its type intact;
+	 * a constructor or lifecycle failure goes through
+	 * {@link JupiterTestGuard#invocationFailure}.
+	 */
+	private static Throwable reportedFailure(ExtensionContext extensionContext,
+			Optional<ReflectiveInvocationContext<?>> invocationContext, Throwable failure) {
+		return isTestBody(extensionContext, invocationContext) ? failure
+				: JupiterTestGuard.invocationFailure(extensionContext, failure);
+	}
+
+	/**
+	 * Whether an invocation is the test itself: the test method, or a dynamic test,
+	 * which comes without a reflective context.
+	 */
+	private static boolean isTestBody(ExtensionContext extensionContext,
+			Optional<ReflectiveInvocationContext<?>> invocationContext) {
+		return invocationContext.isEmpty()
+				|| invocationContext.get().getExecutable().equals(extensionContext.getTestMethod().orElse(null));
+	}
+
+	/**
+	 * Arms the guard for one invocation, such as a constructor, a lifecycle method
+	 * or a test, and closes it afterwards. A failure is reported as
+	 * {@link JupiterTestGuard#invocationFailure} allows, so setup code follows the
+	 * same rules as the test.
+	 */
 	@Override
 	public <T> T interceptGenericInvocation(Invocation<T> invocation, ExtensionContext extensionContext,
 			Optional<ReflectiveInvocationContext<?>> invocationContext) throws Throwable {
-		prepareSecurityOnce(extensionContext);
+		armForInvocation(extensionContext, invocationContext);
 		T result = null;
 		Throwable failure = null;
 		try {
@@ -447,7 +512,7 @@ public class JupiterSecurityExtension
 			}
 		}
 		if (failure != null) {
-			throw failure;
+			throw reportedFailure(extensionContext, invocationContext, failure);
 		}
 		return result;
 	}
