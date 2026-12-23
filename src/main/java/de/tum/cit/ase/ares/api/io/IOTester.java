@@ -102,8 +102,8 @@ public final class IOTester {
 			}
 			// set original streams
 			System.setIn(oldIn);
-			System.setOut(AbandonedRun.ofThisJvm().streamToRestore(oldOut));
-			System.setErr(AbandonedRun.ofThisJvm().streamToRestore(oldErr));
+			System.setOut(AbandonedRun.streamAfterATest(oldOut));
+			System.setErr(AbandonedRun.streamAfterATest(oldErr));
 
 			isInstalled = false;
 		}

@@ -117,6 +117,23 @@ and whether the supervised package was shadowed.
 
 Version gate, unknown fields, and values the enforcement layers cannot honour.
 
+## Many tests fail after one test timed out
+
+Java cannot stop code that ignores its interruption, such as an endless loop. When such code still
+runs after `@StrictTimeout` and a short grace period, Ares gives up the test run:
+
+- The test itself fails with its timeout.
+- Every later test fails with "This test did not run, because the code of the earlier test … did not
+  stop after its timeout." The name is left out when the earlier test is hidden.
+- The code left behind loses every permission, and Ares ends the test JVM after at most ten seconds.
+  Exit code 124 of a test process in the build log means exactly this.
+
+Results from before the timeout stay. Fix the endless code first, the later tests then run again.
+
+A test without `@StrictTimeout` has no time limit. Give the build a limit of its own as well, such
+as `forkedProcessTimeoutInSeconds` in Maven Surefire or `timeout` of Gradle's `test` task. It is the
+last resort when the whole JVM hangs.
+
 ## Timeouts do not fire
 
 Policy resource limits are generated but not dispatched in Postcompile. `@StrictTimeout` is the

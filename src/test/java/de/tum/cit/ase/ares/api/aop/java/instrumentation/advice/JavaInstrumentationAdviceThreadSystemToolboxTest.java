@@ -292,4 +292,15 @@ class JavaInstrumentationAdviceThreadSystemToolboxTest {
 		org.junit.jupiter.api.Assertions.assertEquals("de.tum.cit.ase.", JavaInstrumentationAdviceThreadSystemToolbox
 				.copiedChecksPrefix(JavaInstrumentationAdviceThreadSystemToolbox.class.getName()));
 	}
+
+	/**
+	 * The thread that ends a hanging run needs no allowance, and nothing else gains
+	 * that.
+	 *
+	 * @throws Exception if a call fails
+	 */
+	@Test
+	void onlyTheWatchdogStartsItsThreadWithoutAnAllowance() throws Exception {
+		GeneratedStackFrames.verifyWatchdogExemption(JavaInstrumentationAdviceThreadSystemToolbox.class);
+	}
 }

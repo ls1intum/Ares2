@@ -44,6 +44,9 @@ public final class AbandonedRun {
 	private static final AbandonedRun OF_THIS_JVM = new AbandonedRun(exitCode -> Runtime.getRuntime().halt(exitCode),
 			AbandonedRun::silenceAndRemoveEveryPermission, LAST_RESULTS_NANOS);
 
+	/** Guards every change here. Code of a test cannot reach it to hold it. */
+	private final Object lock = new Object();
+
 	/** Ends the JVM with the given exit code. */
 	private final IntConsumer end;
 
@@ -69,7 +72,7 @@ public final class AbandonedRun {
 	private volatile String refusal = null;
 
 	/** The error stream from before any test, which says why the JVM ends. */
-	private PrintStream errors = System.err;
+	private volatile PrintStream errors = System.err;
 
 	/** Whether the watchdog is about to end the JVM. */
 	private volatile boolean ending = false;
@@ -93,26 +96,62 @@ public final class AbandonedRun {
 	 *
 	 * @return the one of this JVM
 	 */
-	public static AbandonedRun ofThisJvm() {
+	static AbandonedRun ofThisJvm() {
 		return OF_THIS_JVM;
+	}
+
+	/** Starts the watchdog of this JVM, unless it runs already. */
+	public static void watchThisJvm() {
+		OF_THIS_JVM.start();
+	}
+
+	/**
+	 * Tells whether a timed-out test left code running in this JVM.
+	 *
+	 * @return whether the run is abandoned
+	 */
+	public static boolean isThisJvmAbandoned() {
+		return OF_THIS_JVM.isAbandoned();
+	}
+
+	/**
+	 * Refuses to run code of a test once this JVM's run is abandoned.
+	 *
+	 * @throws SecurityException naming the test that still runs, unless hidden
+	 */
+	public static void refuseLaterTestsInThisJvm() {
+		OF_THIS_JVM.refuseLaterTests();
+	}
+
+	/**
+	 * Returns the stream to put back after a test in this JVM: the one from before,
+	 * or one that discards everything once the run is abandoned.
+	 *
+	 * @param previous the stream from before the test
+	 * @return the stream to put back
+	 */
+	public static PrintStream streamAfterATest(PrintStream previous) {
+		return OF_THIS_JVM.streamToRestore(previous);
 	}
 
 	/**
 	 * Starts the watchdog once, before code of a test runs, and gives the end of
 	 * the JVM the same time limit, so a shutdown hook cannot hold it open.
 	 */
-	public synchronized void start() {
-		if (started) {
-			return;
+	void start() {
+		synchronized (lock) {
+			if (started) {
+				return;
+			}
+			errors = System.err;
+			Thread reporter = ownThread(this::reportTheEnd, "ares-run-reporter"); //$NON-NLS-1$
+			startOwnThread(reporter);
+			startOwnThread(ownThread(() -> watch(reporter), "ares-run-watchdog")); //$NON-NLS-1$
+			if (this == OF_THIS_JVM) {
+				Runtime.getRuntime().addShutdownHook(ownThread(() -> setDeadline(lastResultsNanos), "ares-run-end")); //$NON-NLS-1$
+			}
+			started = true;
 		}
-		errors = System.err;
-		Thread reporter = ownThread(this::reportTheEnd, "ares-run-reporter"); //$NON-NLS-1$
-		startOwnThread(reporter);
-		startOwnThread(ownThread(() -> watch(reporter), "ares-run-watchdog")); //$NON-NLS-1$
-		if (this == OF_THIS_JVM) {
-			Runtime.getRuntime().addShutdownHook(ownThread(() -> setDeadline(lastResultsNanos), "ares-run-end")); //$NON-NLS-1$
-		}
-		started = true;
 	}
 
 	/**
@@ -123,7 +162,7 @@ public final class AbandonedRun {
 	 * @param previous the stream from before the test
 	 * @return the stream to put back
 	 */
-	public PrintStream streamToRestore(PrintStream previous) {
+	PrintStream streamToRestore(PrintStream previous) {
 		return isAbandoned() ? discarding() : previous;
 	}
 
@@ -141,7 +180,7 @@ public final class AbandonedRun {
 	 *
 	 * @return whether the run is abandoned
 	 */
-	public boolean isAbandoned() {
+	boolean isAbandoned() {
 		return refusal != null;
 	}
 
@@ -150,7 +189,7 @@ public final class AbandonedRun {
 	 *
 	 * @throws SecurityException naming the test that still runs, unless hidden
 	 */
-	public void refuseLaterTests() {
+	void refuseLaterTests() {
 		String reason = refusal;
 		if (reason != null) {
 			throw new SecurityException(reason);
@@ -195,7 +234,7 @@ public final class AbandonedRun {
 	private void abandon(Optional<String> test) {
 		try {
 			setDeadline(lastResultsNanos);
-			synchronized (this) {
+			synchronized (lock) {
 				if (refusal == null) {
 					refusal = test.map(name -> localized("timeout.run.abandoned", name)) //$NON-NLS-1$
 							.orElseGet(() -> localized("timeout.run.abandoned.unnamed")); //$NON-NLS-1$
@@ -240,12 +279,14 @@ public final class AbandonedRun {
 	 * @param nanosFromNow how far away it is
 	 * @return the deadline, to lift it
 	 */
-	private synchronized Deadline setDeadline(long nanosFromNow) {
-		Deadline deadline = new Deadline(System.nanoTime() + nanosFromNow);
-		Deadline[] more = Arrays.copyOf(deadlines, deadlines.length + 1);
-		more[deadlines.length] = deadline;
-		deadlines = more;
-		return deadline;
+	private Deadline setDeadline(long nanosFromNow) {
+		synchronized (lock) {
+			Deadline deadline = new Deadline(System.nanoTime() + nanosFromNow);
+			Deadline[] more = Arrays.copyOf(deadlines, deadlines.length + 1);
+			more[deadlines.length] = deadline;
+			deadlines = more;
+			return deadline;
+		}
 	}
 
 	/**
@@ -253,8 +294,10 @@ public final class AbandonedRun {
 	 *
 	 * @param lifted the deadline
 	 */
-	private synchronized void lift(Deadline lifted) {
-		deadlines = Arrays.stream(deadlines).filter(deadline -> deadline != lifted).toArray(Deadline[]::new);
+	private void lift(Deadline lifted) {
+		synchronized (lock) {
+			deadlines = Arrays.stream(deadlines).filter(deadline -> deadline != lifted).toArray(Deadline[]::new);
+		}
 	}
 
 	/**

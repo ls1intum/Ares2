@@ -562,4 +562,62 @@ public final class GeneratedStackFrames {
 		}
 		return (Boolean) body.call();
 	}
+
+	/**
+	 * Checks that the watchdog's own way to start a thread needs no allowance, and
+	 * that a method of the same name in another class does.
+	 *
+	 * @param backend the checks to ask, in either mode.
+	 * @throws Exception if a call fails
+	 */
+	public static void verifyWatchdogExemption(Class<?> backend) throws Exception {
+		Method check = backend.getDeclaredMethod("isThreadCreationFromAresTimeout", String.class);
+		check.setAccessible(true);
+		AskingThread asking = new AskingThread(check);
+		Method start = Class.forName("de.tum.cit.ase.ares.api.internal.AbandonedRun")
+				.getDeclaredMethod("startOwnThread", Thread.class);
+		start.setAccessible(true);
+		start.invoke(null, asking);
+		Assertions.assertEquals(Boolean.TRUE, asking.answer, "the watchdog's own thread");
+		startOwnThread(asking);
+		Assertions.assertEquals(Boolean.FALSE, asking.answer, "a method of the same name elsewhere");
+	}
+
+	/**
+	 * Has the name of the watchdog's method, but not its class.
+	 *
+	 * @param thread the thread to start.
+	 */
+	private static void startOwnThread(Thread thread) {
+		thread.start();
+	}
+
+	/** A thread that asks the check when it should start, and never runs. */
+	private static final class AskingThread extends Thread {
+
+		/** The check to ask. */
+		private final Method check;
+
+		/** What the check said last. */
+		private Object answer;
+
+		/**
+		 * Creates it.
+		 *
+		 * @param check the check to ask.
+		 */
+		private AskingThread(Method check) {
+			this.check = check;
+		}
+
+		/** Asks the check instead of starting. */
+		@Override
+		public synchronized void start() {
+			try {
+				answer = check.invoke(null, "de.tum.cit.matches.nothing");
+			} catch (ReflectiveOperationException broken) {
+				throw new IllegalStateException(broken);
+			}
+		}
+	}
 }

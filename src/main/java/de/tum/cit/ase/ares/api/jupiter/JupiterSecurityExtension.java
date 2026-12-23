@@ -119,8 +119,8 @@ public class JupiterSecurityExtension
 	 */
 	@Override
 	public ConditionEvaluationResult evaluateExecutionCondition(ExtensionContext extensionContext) {
-		AbandonedRun.ofThisJvm().start();
-		if (AbandonedRun.ofThisJvm().isAbandoned()) {
+		AbandonedRun.watchThisJvm();
+		if (AbandonedRun.isThisJvmAbandoned()) {
 			return ConditionEvaluationResult.enabled("Ares fails each test, since an earlier one still runs");
 		}
 		if (isContainer(extensionContext)
@@ -290,7 +290,7 @@ public class JupiterSecurityExtension
 	 * execution is refused before anything else.
 	 */
 	private void prepareSecurityOnce(ExtensionContext extensionContext, String stateKey) {
-		AbandonedRun.ofThisJvm().refuseLaterTests();
+		AbandonedRun.refuseLaterTestsInThisJvm();
 		refuseParallelExecution(extensionContext);
 		ConfigurationUtils.prepareTestBehavior(JupiterContext.of(extensionContext));
 		ExtensionContext.Store store = extensionContext.getStore(NAMESPACE);
@@ -328,7 +328,7 @@ public class JupiterSecurityExtension
 	 * @throws SecurityException if the policy file or the code folder is unusable.
 	 */
 	void prepareSecurity(ExtensionContext extensionContext) {
-		if (AbandonedRun.ofThisJvm().isAbandoned()) {
+		if (AbandonedRun.isThisJvmAbandoned()) {
 			return;
 		}
 		Optional<Policy> policyOpt = ConfigurationUtils.findPolicy(JupiterContext.of(extensionContext));

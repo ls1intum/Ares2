@@ -261,4 +261,46 @@ public class JavaAOPTestCaseSettingsTest {
 		Assertions.assertFalse(failed.get(),
 				() -> "Concurrent reset()/setJavaAdviceSettingValue calls must not throw, but: " + firstFailure.get());
 	}
+
+	/**
+	 * Once the run is abandoned, nothing is allowed and neither a reset nor a
+	 * suspension nor the end of a test lifts the checks.
+	 *
+	 * @throws ReflectiveOperationException if a field cannot be read
+	 */
+	@Test
+	void anAbandonedRunStaysChecked() throws ReflectiveOperationException {
+		Field abandoned = settingsField("supervisionAbandoned");
+		Field restrictedPackage = settingsField("restrictedPackage");
+		Field readable = settingsField("pathsAllowedToBeRead");
+		try {
+			restrictedPackage.set(null, "org.example");
+			readable.set(null, new String[] { "notes.txt" });
+			JavaAOPTestCaseSettings.abandonSupervision();
+			JavaAOPTestCaseSettings.reset();
+			JavaAOPTestCaseSettings.suspendSupervision();
+			JavaAOPTestCaseSettings.endSupervision();
+			String[] left = (String[]) readable.get(null);
+			Assertions.assertTrue(left == null || left.length == 0);
+			Assertions.assertEquals("org.example", restrictedPackage.get(null));
+			Assertions.assertEquals(Boolean.FALSE, settingsField("supervisionSuspended").get(null));
+			Assertions.assertNull(settingsField("supervisionEndedOnThread").get(null));
+		} finally {
+			abandoned.set(null, false);
+			JavaAOPTestCaseSettings.reset();
+		}
+	}
+
+	/**
+	 * Opens a field of the settings.
+	 *
+	 * @param name its name
+	 * @return the field
+	 * @throws NoSuchFieldException if there is none
+	 */
+	private static Field settingsField(String name) throws NoSuchFieldException {
+		Field field = JavaAOPTestCaseSettings.class.getDeclaredField(name);
+		field.setAccessible(true);
+		return field;
+	}
 }

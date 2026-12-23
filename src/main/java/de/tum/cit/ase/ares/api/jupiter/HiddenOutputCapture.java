@@ -33,8 +33,8 @@ final class HiddenOutputCapture implements AutoCloseable {
 	/** Restores the streams that surrounded this capture. */
 	@Override
 	public void close() {
-		System.setOut(AbandonedRun.ofThisJvm().streamToRestore(previousOut));
-		System.setErr(AbandonedRun.ofThisJvm().streamToRestore(previousErr));
+		System.setOut(AbandonedRun.streamAfterATest(previousOut));
+		System.setErr(AbandonedRun.streamAfterATest(previousErr));
 		sink.close();
 	}
 }
