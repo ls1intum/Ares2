@@ -17,8 +17,9 @@ them and gives the Maven side in full.
 :::warning[Supported configurations]
 This page sets up the two `JAVA_USING_MAVEN_*_AND_INSTRUMENTATION` configurations. It gives no
 build wiring for the `_ASPECTJ` ones, for the reason the Gradle page gives. An `_ASPECTJ` exercise
-built from this page runs no test: before the first one, Ares finds the student classes without
-the woven aspects and stops the run.
+built from this page runs no test: the generator writes no agent manifest for it, so the build
+stops when it packs the agent. Without the agent lines, Ares finds the student classes without the
+woven aspects before the first test and stops the run.
 :::
 
 ## The path, in order

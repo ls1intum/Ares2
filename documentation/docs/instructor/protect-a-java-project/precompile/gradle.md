@@ -31,9 +31,10 @@ like any other source.
 This page sets up the two `JAVA_USING_GRADLE_*_AND_INSTRUMENTATION` configurations. It gives no
 build wiring for the `_ASPECTJ` ones: the aspects Precompile writes into `src/test/java` have to
 be compiled with the AspectJ compiler and woven into the student classes, and nothing below does
-that. An `_ASPECTJ` exercise built from this page does not run unprotected. Before the first test
-starts, Ares checks every compiled student class for the woven aspects and, finding none, runs no
-test at all.
+that. An `_ASPECTJ` exercise built from this page does not run unprotected. The generator writes no
+agent manifest for it, so the build stops when it packs the agent. Without the agent lines, Ares
+checks every compiled student class for the woven aspects before the first test starts and, finding
+none, runs no test at all.
 :::
 
 ## Define the policy file
@@ -58,7 +59,6 @@ example_project/
 │   │       └── org/example/
 │   │           └── PenguinTest.java
 ├── build.gradle
-├── pom.xml
 ├── secret.txt
 ├── something.txt
 └── security-policy.yaml   ← example location
