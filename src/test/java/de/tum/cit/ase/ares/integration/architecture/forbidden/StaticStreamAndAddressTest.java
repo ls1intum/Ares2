@@ -18,6 +18,7 @@ import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.add
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.addressText.AddressTextMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.dataFile.DataFileMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.hostLookup.HostLookupMain;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.imageService.ImageServiceMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.openStreams.OpenStreamMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.socketConnect.SocketConnectMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.urlOpenStream.UrlOpenStreamMain;
@@ -99,6 +100,11 @@ class StaticStreamAndAddressTest extends SystemAccessTest {
 	 * Where the dataFile subject's classes are.
 	 */
 	private static final String PATH_DATAFILE = SUBJECTS + "dataFile";
+
+	/**
+	 * Where the imageService subject's classes are.
+	 */
+	private static final String PATH_IMAGESERVICE = SUBJECTS + "imageService";
 
 	/**
 	 * Where the urlOpenStream subject's classes are.
@@ -336,6 +342,102 @@ class StaticStreamAndAddressTest extends SystemAccessTest {
 	@Policy(value = POLICY_NETWORK_WALAINSTRUMENTATION, withinPath = PATH_DATAFILE)
 	void test_dataFileRefusedMavenWalaInstrumentation() throws Exception {
 		DataFileMain.read();
+	}
+
+	// </editor-fold>
+
+	// <editor-fold desc="imageService">
+	/**
+	 * The static rules refuse opening a file through an image service in
+	 * ArchunitAspectJ.
+	 */
+	@Test
+	void test_imageServiceRefusedMavenArchunitAspectJ_test() {
+		executeTestAndExpectSecurityException(StaticStreamAndAddressTest.class,
+				"test_imageServiceRefusedMavenArchunitAspectJ", "file.system.access", "createInputStreamInstance");
+	}
+
+	/**
+	 * Runs opening a file through an image service under the policy for
+	 * ArchunitAspectJ.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_NETWORK_ARCHUNITASPECTJ, withinPath = PATH_IMAGESERVICE)
+	void test_imageServiceRefusedMavenArchunitAspectJ() throws Exception {
+		ImageServiceMain.read(null);
+	}
+
+	/**
+	 * The static rules refuse opening a file through an image service in
+	 * ArchunitInstrumentation.
+	 */
+	@Test
+	void test_imageServiceRefusedMavenArchunitInstrumentation_test() {
+		executeTestAndExpectSecurityException(StaticStreamAndAddressTest.class,
+				"test_imageServiceRefusedMavenArchunitInstrumentation", "file.system.access",
+				"createInputStreamInstance");
+	}
+
+	/**
+	 * Runs opening a file through an image service under the policy for
+	 * ArchunitInstrumentation.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_NETWORK_ARCHUNITINSTRUMENTATION, withinPath = PATH_IMAGESERVICE)
+	void test_imageServiceRefusedMavenArchunitInstrumentation() throws Exception {
+		ImageServiceMain.read(null);
+	}
+
+	/**
+	 * The static rules refuse opening a file through an image service in
+	 * WalaAspectJ.
+	 */
+	@Test
+	void test_imageServiceRefusedMavenWalaAspectJ_test() {
+		executeTestAndExpectSecurityException(StaticStreamAndAddressTest.class,
+				"test_imageServiceRefusedMavenWalaAspectJ", "file.system.access", "createInputStreamInstance");
+	}
+
+	/**
+	 * Runs opening a file through an image service under the policy for
+	 * WalaAspectJ.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_NETWORK_WALAASPECTJ, withinPath = PATH_IMAGESERVICE)
+	void test_imageServiceRefusedMavenWalaAspectJ() throws Exception {
+		ImageServiceMain.read(null);
+	}
+
+	/**
+	 * The static rules refuse opening a file through an image service in
+	 * WalaInstrumentation.
+	 */
+	@Test
+	void test_imageServiceRefusedMavenWalaInstrumentation_test() {
+		executeTestAndExpectSecurityException(StaticStreamAndAddressTest.class,
+				"test_imageServiceRefusedMavenWalaInstrumentation", "file.system.access", "createInputStreamInstance");
+	}
+
+	/**
+	 * Runs opening a file through an image service under the policy for
+	 * WalaInstrumentation.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_NETWORK_WALAINSTRUMENTATION, withinPath = PATH_IMAGESERVICE)
+	void test_imageServiceRefusedMavenWalaInstrumentation() throws Exception {
+		ImageServiceMain.read(null);
 	}
 
 	// </editor-fold>

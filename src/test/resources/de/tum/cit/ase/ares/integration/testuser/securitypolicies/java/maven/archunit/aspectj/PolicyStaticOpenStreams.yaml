@@ -23,5 +23,7 @@ regardingTheSupervisedCode:
       - importTheFollowingPackage: "java.util"
       - importTheFollowingPackage: "java.util.jar"
       - importTheFollowingPackage: "java.util.zip"
+      - importTheFollowingPackage: "javax.imageio.spi"
+      - importTheFollowingPackage: "javax.imageio.stream"
     regardingTimeouts:
       - timeout: 3000
