@@ -420,4 +420,15 @@ public final class InstrumentationSecurityProbe {
 		return JavaInstrumentationAdviceFileSystemToolbox.addCreateNewWhereOnlyCreationIsAllowed(file, options,
 				"java.nio.file.Files", "newByteChannel");
 	}
+
+	/**
+	 * Asks a question from inside this class, so a frame of the supervised code
+	 * stands between the question and whoever called.
+	 *
+	 * @param question the question
+	 * @return its answer
+	 */
+	public static boolean askAsStudent(java.util.function.BooleanSupplier question) {
+		return question.getAsBoolean();
+	}
 }

@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -127,6 +128,155 @@ class BlacklistParityTest {
 			assertThat(forbidden).as(dangerous)
 					.anyMatch(policyEntry -> ForbiddenMethodMatcher.matches(dangerous, policyEntry));
 		}
+	}
+
+	/**
+	 * Calls that open no file, reach no host and change no thread. A policy without
+	 * any permission allows them, so no list may name them.
+	 */
+	private static final List<String> HARMLESS_CALLS = List.of("java.lang.Class.getClassLoader()",
+			"java.io.BufferedInputStream.<init>(java.io.InputStream)",
+			"java.io.BufferedOutputStream.<init>(java.io.OutputStream)",
+			"java.io.BufferedWriter.<init>(java.io.Writer)", "java.io.BufferedWriter.<init>(java.io.Writer, int)",
+			"java.io.DataInput.read()", "java.io.DataInput.readBoolean()", "java.io.DataInput.readByte()",
+			"java.io.DataInput.readChar()", "java.io.DataInput.readDouble()", "java.io.DataInput.readFloat()",
+			"java.io.DataInput.readFully(byte[])", "java.io.DataInput.readInt()", "java.io.DataInput.readLine()",
+			"java.io.DataInput.readLong()", "java.io.DataInput.readShort()", "java.io.DataInput.readUTF()",
+			"java.io.DataInput.readUnsignedByte()", "java.io.DataInput.readUnsignedShort()",
+			"java.io.DataOutput.writeBoolean(boolean)", "java.io.DataOutput.writeByte(int)",
+			"java.io.DataOutput.writeBytes(java.lang.String)", "java.io.DataOutput.writeChar(int)",
+			"java.io.DataOutput.writeChars(java.lang.String)", "java.io.DataOutput.writeDouble(double)",
+			"java.io.DataOutput.writeFloat(float)", "java.io.DataOutput.writeInt(int)",
+			"java.io.DataOutput.writeLong(long)", "java.io.DataOutput.writeShort(int)",
+			"java.io.DataOutput.writeUTF(java.lang.String)", "java.io.InputStream.read()",
+			"java.io.InputStream.read(byte[])", "java.io.InputStream.read(byte[], int, int)", "java.io.Reader.<init>()",
+			"java.io.Reader.read()", "java.io.Reader.read(char[])", "java.io.Reader.read(char[], int, int)",
+			"java.io.Reader.read(java.nio.CharBuffer)", "java.io.Writer.<init>()",
+			"java.util.Properties.load(java.io.InputStream)", "java.util.Properties.load(java.io.Reader)",
+			"java.util.Properties.store(java.io.OutputStream, java.lang.String)",
+			"java.util.Properties.store(java.io.Writer, java.lang.String)",
+			"java.util.jar.JarInputStream.<init>(java.io.InputStream)",
+			"java.util.jar.JarInputStream.<init>(java.io.InputStream, boolean)",
+			"java.util.jar.JarInputStream.getNextJarEntry()",
+			"java.util.jar.JarOutputStream.<init>(java.io.OutputStream)",
+			"java.util.jar.JarOutputStream.<init>(java.io.OutputStream, java.util.jar.Manifest)",
+			"java.util.jar.JarOutputStream.closeEntry()",
+			"java.util.jar.JarOutputStream.putNextEntry(java.util.zip.ZipEntry)",
+			"java.util.zip.GZIPInputStream.<init>(java.io.InputStream)",
+			"java.util.zip.GZIPInputStream.<init>(java.io.InputStream, int)",
+			"java.util.zip.GZIPOutputStream.<init>(java.io.OutputStream)",
+			"java.util.zip.GZIPOutputStream.<init>(java.io.OutputStream, boolean)",
+			"java.util.zip.GZIPOutputStream.<init>(java.io.OutputStream, int)",
+			"java.util.zip.GZIPOutputStream.<init>(java.io.OutputStream, int, boolean)",
+			"java.util.zip.InflaterOutputStream.<init>(java.io.OutputStream)",
+			"java.util.zip.InflaterOutputStream.<init>(java.io.OutputStream, java.util.zip.Inflater)",
+			"java.util.zip.InflaterOutputStream.<init>(java.io.OutputStream, java.util.zip.Inflater, int)",
+			"java.util.zip.ZipInputStream.<init>(java.io.InputStream)",
+			"java.util.zip.ZipInputStream.<init>(java.io.InputStream, java.nio.charset.Charset)",
+			"java.util.zip.ZipInputStream.getNextEntry()", "java.util.zip.ZipOutputStream.<init>(java.io.OutputStream)",
+			"java.util.zip.ZipOutputStream.<init>(java.io.OutputStream, boolean)",
+			"java.util.zip.ZipOutputStream.<init>(java.io.OutputStream, java.nio.charset.Charset)",
+			"java.util.zip.ZipOutputStream.closeEntry()",
+			"java.util.zip.ZipOutputStream.putNextEntry(java.util.zip.ZipEntry)",
+			"java.net.Inet6Address.getByAddress(java.lang.String, byte[], int)",
+			"java.net.Inet6Address.getByAddress(java.lang.String, byte[], java.net.NetworkInterface)",
+			"java.net.InetAddress.getByAddress(byte[])", "java.net.InetAddress.getByAddress(java.lang.String, byte[])",
+			"java.net.InetAddress.toString()", "java.net.InetSocketAddress.createUnresolved(java.lang.String, int)",
+			"java.net.InetSocketAddress.getAddress()", "java.net.InetSocketAddress.getHostString()",
+			"java.net.InetSocketAddress.getPort()", "java.net.InetSocketAddress.isUnresolved()",
+			"java.net.InetSocketAddress.toString()", "java.net.URI.compareTo(java.lang.Object)",
+			"java.net.URI.compareTo(java.net.URI)", "java.net.URI.equals(java.lang.Object)",
+			"java.net.URI.getAuthority()", "java.net.URI.getFragment()", "java.net.URI.getHost()",
+			"java.net.URI.getPath()", "java.net.URI.getPort()", "java.net.URI.getQuery()",
+			"java.net.URI.getRawAuthority()", "java.net.URI.getRawFragment()", "java.net.URI.getRawPath()",
+			"java.net.URI.getRawQuery()", "java.net.URI.getRawSchemeSpecificPart()", "java.net.URI.getRawUserInfo()",
+			"java.net.URI.getScheme()", "java.net.URI.getSchemeSpecificPart()", "java.net.URI.getUserInfo()",
+			"java.net.URI.hashCode()", "java.net.URI.isAbsolute()", "java.net.URI.isOpaque()",
+			"java.net.URI.normalize()", "java.net.URI.parseServerAuthority()", "java.net.URI.relativize(java.net.URI)",
+			"java.net.URI.resolve(java.lang.String)", "java.net.URI.resolve(java.net.URI)",
+			"java.net.URI.toASCIIString()", "java.net.URI.toString()", "java.net.URLDecoder.decode(java.lang.String)",
+			"java.net.URLDecoder.decode(java.lang.String, java.lang.String)",
+			"java.net.URLEncoder.encode(java.lang.String)",
+			"java.net.URLEncoder.encode(java.lang.String, java.lang.String)",
+			"java.net.URLEncoder.encode(java.lang.String, java.nio.charset.Charset)",
+			"java.util.logging.Logger.getLogger(java.lang.String)", "java.lang.Thread.getId()",
+			"java.lang.Thread.getName()", "java.lang.Thread.getPriority()", "java.lang.Thread.getState()",
+			"java.lang.Thread.isAlive()", "java.lang.Thread.isDaemon()", "java.lang.Thread.isInterrupted()",
+			"java.lang.Thread.threadId()", "java.lang.Thread.toString()", "java.lang.Thread.currentThread()");
+
+	/**
+	 * Calls each list names on its own, by the list that names them.
+	 */
+	private static final Map<Path, List<String>> OPENING_AND_CHANGING_CALLS = Map.of(
+			FileHandlerConstants.ARCHUNIT_CLASSLOADER_METHODS,
+			List.of("java.lang.ClassLoader.getResourceAsStream(java.lang.String)"),
+			FileHandlerConstants.ARCHUNIT_ENVIRONMENT_ACCESS_METHODS,
+			List.of("java.lang.ProcessBuilder.environment()", "java.lang.System.setErr()", "java.lang.System.setIn()",
+					"java.lang.System.setOut()", "java.util.logging.Logger.addHandler(java.util.logging.Handler)"),
+			FileHandlerConstants.ARCHUNIT_FILESYSTEM_METHODS,
+			List.of("java.lang.ProcessBuilder$Redirect.appendTo(java.io.File)",
+					"java.lang.ProcessBuilder$Redirect.from(java.io.File)",
+					"java.lang.ProcessBuilder$Redirect.to(java.io.File)",
+					"java.lang.ProcessBuilder.redirectError(java.io.File)",
+					"java.lang.ProcessBuilder.redirectInput(java.io.File)",
+					"java.lang.ProcessBuilder.redirectOutput(java.io.File)",
+					"java.nio.file.SecureDirectoryStream.deleteDirectory(java.lang.Object)",
+					"java.nio.file.SecureDirectoryStream.deleteFile(java.lang.Object)",
+					"java.nio.file.SecureDirectoryStream.move(java.lang.Object, java.nio.file.SecureDirectoryStream, java.lang.Object)",
+					"java.nio.file.SecureDirectoryStream.newByteChannel(java.lang.Object, java.util.Set, java.nio.file.attribute.FileAttribute[])",
+					"java.nio.file.SecureDirectoryStream.newDirectoryStream(java.lang.Object, java.nio.file.LinkOption[])",
+					"java.nio.file.spi.FileSystemProvider.deleteIfExists(java.nio.file.Path)",
+					"java.nio.file.spi.FileSystemProvider.newAsynchronousFileChannel(java.nio.file.Path, java.util.Set, java.util.concurrent.ExecutorService, java.nio.file.attribute.FileAttribute[])",
+					"java.nio.file.spi.FileSystemProvider.newByteChannel(java.nio.file.Path, java.util.Set, java.nio.file.attribute.FileAttribute[])",
+					"java.nio.file.spi.FileSystemProvider.newFileChannel(java.nio.file.Path, java.util.Set, java.nio.file.attribute.FileAttribute[])",
+					"java.nio.file.spi.FileSystemProvider.newInputStream(java.nio.file.Path, java.nio.file.OpenOption[])",
+					"java.nio.file.spi.FileSystemProvider.newOutputStream(java.nio.file.Path, java.nio.file.OpenOption[])",
+					"javax.imageio.spi.ImageInputStreamSpi.createInputStreamInstance(java.lang.Object)",
+					"javax.imageio.spi.ImageInputStreamSpi.createInputStreamInstance(java.lang.Object, boolean, java.io.File)",
+					"javax.imageio.spi.ImageOutputStreamSpi.createOutputStreamInstance(java.lang.Object)",
+					"javax.imageio.spi.ImageOutputStreamSpi.createOutputStreamInstance(java.lang.Object, boolean, java.io.File)",
+					"javax.imageio.stream.FileCacheImageOutputStream.<init>(java.io.OutputStream, java.io.File)",
+					"javax.imageio.stream.FileImageOutputStream.<init>(java.io.File)"),
+			FileHandlerConstants.ARCHUNIT_NETWORK_METHODS,
+			List.of("java.net.Inet4Address.getCanonicalHostName()", "java.net.Inet4Address.getHostName()",
+					"java.net.Inet4Address.isReachable(int)",
+					"java.net.Inet4Address.isReachable(java.net.NetworkInterface, int, int)",
+					"java.net.Inet6Address.getCanonicalHostName()", "java.net.Inet6Address.getHostName()",
+					"java.net.Inet6Address.isReachable(int)",
+					"java.net.Inet6Address.isReachable(java.net.NetworkInterface, int, int)"),
+			FileHandlerConstants.ARCHUNIT_THREAD_MANIPULATION_METHODS,
+			List.of("java.lang.Thread$Builder", "java.lang.Thread.ofPlatform()", "java.lang.Thread.ofVirtual()",
+					"java.lang.Thread.resume()", "java.lang.Thread.stop()", "java.lang.Thread.suspend()",
+					"java.util.Arrays.parallelPrefix()", "java.util.Arrays.parallelSetAll()",
+					"java.util.Arrays.parallelSort()"));
+
+	/**
+	 * No list of either engine forbids a harmless call.
+	 */
+	@Test
+	void harmlessCallsAreInNoList() {
+		for (List<Path> pair : RESOURCE_PAIRS) {
+			Set<String> forbidden = ForbiddenMethodMatcher.effectiveMethods(pair.get(0));
+			for (String call : HARMLESS_CALLS) {
+				assertThat(forbidden).as(call)
+						.noneMatch(policyEntry -> ForbiddenMethodMatcher.matches(call, policyEntry));
+			}
+		}
+	}
+
+	/**
+	 * Every call that opens a file, asks for a host name or changes a thread or the
+	 * whole JVM is forbidden by its own list.
+	 */
+	@Test
+	void openingAndChangingCallsAreInTheirList() {
+		OPENING_AND_CHANGING_CALLS.forEach((resource, calls) -> {
+			Set<String> forbidden = ForbiddenMethodMatcher.effectiveMethods(resource);
+			for (String call : calls) {
+				assertThat(forbidden).as(call)
+						.anyMatch(policyEntry -> ForbiddenMethodMatcher.matches(call, policyEntry));
+			}
+		});
 	}
 
 	/**
