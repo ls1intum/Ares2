@@ -22,10 +22,10 @@ import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
 import de.tum.cit.ase.ares.testutilities.JavacFixtures;
 
 /**
- * Checks that precompile carries the type-annotation part of the import rule
- * into an exercise: the generated import test, run inside the exercise project,
- * rejects a type annotation from a forbidden package and accepts it once the
- * policy allows the package, for both engines.
+ * Checks that precompile carries the type-annotation part of the import rule,
+ * and entries naming a single class, into an exercise: the generated import
+ * test, run inside the exercise project, rejects what the policy leaves out and
+ * accepts it once the policy names it, for both engines.
  */
 class PrecompileTypeAnnotationImportTest {
 
@@ -49,6 +49,21 @@ class PrecompileTypeAnnotationImportTest {
 
 			public class Main {
 			    private @org.example.subject.typeuse.foreign.ForeignTypeUse String name;
+			}
+			""";
+
+	/**
+	 * A student class using {@code List} and the nested {@code Map.Entry}, and
+	 * nothing else of {@code java.util}.
+	 */
+	private static final String SINGLE_CLASSES_SOURCE = """
+			package de.tum.cit.aet.typeuse;
+
+			public class Main {
+			    public Object first(java.util.List<java.util.Map.Entry<String, String>> entries) {
+			        java.util.Map.Entry<String, String> entry = entries.get(0);
+			        return entry.getKey();
+			    }
 			}
 			""";
 
@@ -95,11 +110,37 @@ class PrecompileTypeAnnotationImportTest {
 			"WALA,architecture.java.wala.JavaWalaTestCase" })
 	void generatedImportTestSeesTypeAnnotations(String analysis, String testCase, @TempDir Path tempDir)
 			throws Exception {
-		String forbidden = runGeneratedImportTest(analysis, testCase, tempDir.resolve("forbidden"), "[ ]");
-		String allowed = runGeneratedImportTest(analysis, testCase, tempDir.resolve("allowed"),
+		String forbidden = runGeneratedImportTest(analysis, testCase, tempDir.resolve("forbidden"), STUDENT_SOURCE,
+				"[ ]");
+		String allowed = runGeneratedImportTest(analysis, testCase, tempDir.resolve("allowed"), STUDENT_SOURCE,
 				"\n      - importTheFollowingPackage: \"" + FOREIGN + "\"");
 
 		assertTrue(forbidden.startsWith("3\n") && forbidden.contains(FOREIGN), forbidden);
+		assertTrue(allowed.startsWith("0\n") && allowed.contains("PASSED"), allowed);
+	}
+
+	/**
+	 * Generates the exercise for one engine with entries naming single classes. The
+	 * nested class is refused while only the other one is named, and accepted once
+	 * its binary name is on the list.
+	 *
+	 * @param analysis the engine, {@code ARCHUNIT} or {@code WALA}
+	 * @param testCase the generated test class
+	 * @param tempDir  the temporary directory
+	 * @throws Exception if a run fails to start
+	 */
+	@ParameterizedTest
+	@CsvSource({ "ARCHUNIT,architecture.java.archunit.JavaArchunitTestCase",
+			"WALA,architecture.java.wala.JavaWalaTestCase" })
+	void generatedImportTestHonoursSingleClasses(String analysis, String testCase, @TempDir Path tempDir)
+			throws Exception {
+		String list = "\n      - importTheFollowingPackage: \"java.util.List\"";
+		String forbidden = runGeneratedImportTest(analysis, testCase, tempDir.resolve("forbidden"),
+				SINGLE_CLASSES_SOURCE, list);
+		String allowed = runGeneratedImportTest(analysis, testCase, tempDir.resolve("allowed"), SINGLE_CLASSES_SOURCE,
+				list + "\n      - importTheFollowingPackage: \"java.util.Map$Entry\"");
+
+		assertTrue(forbidden.startsWith("3\n") && forbidden.contains("<java.util.Map$Entry"), forbidden);
 		assertTrue(allowed.startsWith("0\n") && allowed.contains("PASSED"), allowed);
 	}
 
@@ -110,14 +151,15 @@ class PrecompileTypeAnnotationImportTest {
 	 * @param analysis       the engine
 	 * @param testCase       the generated test class
 	 * @param root           the folder for this run
+	 * @param studentSource  the source of the student class
 	 * @param packageImports the allowed imports in YAML
 	 * @return the exit status and the output
 	 * @throws Exception if the run fails to start
 	 */
-	private static String runGeneratedImportTest(String analysis, String testCase, Path root, String packageImports)
-			throws Exception {
+	private static String runGeneratedImportTest(String analysis, String testCase, Path root, String studentSource,
+			String packageImports) throws Exception {
 		Path project = Files.createDirectories(root.resolve("project"));
-		compileStudentSources(project, Map.of(EXERCISE_PACKAGE + ".Main", STUDENT_SOURCE));
+		compileStudentSources(project, Map.of(EXERCISE_PACKAGE + ".Main", studentSource));
 		return runGenerated(analysis, testCase, root, project, packageImports, "packageImportShouldNotBeAccessed");
 	}
 

@@ -78,6 +78,10 @@ before the run no longer looks at that kind.
 | `UNIREST` | `kong.unirest`. Add the endpoint yourself | None |
 | `APACHE_COMMONS` | `org.apache.commons.lang3` | None |
 
+A preset can only add permissions. An exercise that permits
+[single classes](/instructor/policy-reference/package-permission#permitting-single-classes) of `java.util`
+therefore cannot use the first three presets, because they permit the whole package.
+
 ## How the layers combine
 
 From the bottom: the presets, then the parent files (the farthest first), then your file.

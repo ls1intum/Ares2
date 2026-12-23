@@ -28,13 +28,13 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.PackagePermission;
 
 /**
  * Checks the refusal a forbidden import produces: it names the importing class
- * and every forbidden package it imports, agrees in number, falls back to "the
+ * and every forbidden class it imports, agrees in number, falls back to "the
  * supervised code" when no class is named, and reads the same for ArchUnit and
  * WALA, in English and German.
  */
 class PackageImportMessageTest {
 
-	/** The fixture class that imports forbidden packages. */
+	/** The fixture class that imports forbidden classes. */
 	private static final String IMPORTING_CLASS = UsesForbidden.class.getName();
 
 	/** The fixtures' own package, granted so their uses of one another pass. */
@@ -132,7 +132,7 @@ class PackageImportMessageTest {
 	}
 
 	/**
-	 * A class importing one forbidden package is named with that package, in the
+	 * A class importing one forbidden class is named with that class, in the
 	 * singular.
 	 *
 	 * @param engine the engine
@@ -140,24 +140,25 @@ class PackageImportMessageTest {
 	 */
 	@ParameterizedTest
 	@MethodSource("enginesAndLocales")
-	void oneForbiddenPackageIsNamedWithItsClass(String engine, Locale locale) {
-		assertEquals(localized(locale, "security.archunit.package.import.violation", IMPORTING_CLASS, "java.net"),
+	void oneForbiddenClassIsNamedWithItsImporter(String engine, Locale locale) {
+		assertEquals(
+				localized(locale, "security.archunit.package.import.violation", IMPORTING_CLASS, "java.net.Socket"),
 				refusalOf(ruleOf(engine, BASELINE), locale));
 	}
 
 	/**
-	 * A class importing two forbidden packages is named with both, in the plural.
+	 * A class importing two forbidden classes is named with both, in the plural.
 	 *
 	 * @param engine the engine
 	 * @param locale the language
 	 */
 	@ParameterizedTest
 	@MethodSource("enginesAndLocales")
-	void twoForbiddenPackagesAreNamedTogether(String engine, Locale locale) {
+	void twoForbiddenClassesAreNamedTogether(String engine, Locale locale) {
 		Set<PackagePermission> withoutJavaIo = new java.util.HashSet<>(BASELINE);
 		withoutJavaIo.remove(new PackagePermission("java.io"));
 		assertEquals(localized(locale, "security.archunit.package.import.violation.plural", IMPORTING_CLASS,
-				"java.io, java.net"), refusalOf(ruleOf(engine, withoutJavaIo), locale));
+				"java.io.File, java.net.Socket"), refusalOf(ruleOf(engine, withoutJavaIo), locale));
 	}
 
 	/**
@@ -181,38 +182,39 @@ class PackageImportMessageTest {
 	void reportWithoutAClassFallsBackToTheSupervisedCode(Locale locale) {
 		AssertionError violation = new AssertionError(
 				reportOf("Method <run()> calls method <java.net.Socket.close()>"));
-		assertEquals(localized(locale, "security.archunit.package.import.violation.without.class", "java.net"),
+		assertEquals(localized(locale, "security.archunit.package.import.violation.without.class", "java.net.Socket"),
 				refusalOf(violation, locale));
 	}
 
 	/**
-	 * Without a class, two forbidden packages are still named together, in the
+	 * Without an importer, two forbidden classes are still named together, in the
 	 * plural.
 	 *
 	 * @param locale the language
 	 */
 	@ParameterizedTest
 	@MethodSource("locales")
-	void reportWithoutAClassNamesTwoPackagesTogether(Locale locale) {
+	void reportWithoutAClassNamesTwoClassesTogether(Locale locale) {
 		AssertionError violation = new AssertionError(reportOf("Method <run()> calls method <java.net.Socket.close()>",
 				"Method <run()> gets field <java.nio.file.StandardOpenOption.READ>"));
 		assertEquals(localized(locale, "security.archunit.package.import.violation.without.class.plural",
-				"java.net, java.nio.file"), refusalOf(violation, locale));
+				"java.net.Socket, java.nio.file.StandardOpenOption"), refusalOf(violation, locale));
 	}
 
 	/**
-	 * A constructor line names its declaring class, and only packages the first
+	 * A constructor line names its declaring class, and only classes the first
 	 * reported class imports are named.
 	 *
 	 * @param locale the language
 	 */
 	@ParameterizedTest
 	@MethodSource("locales")
-	void onlyThePackagesOfTheFirstReportedClassAreNamed(Locale locale) {
+	void onlyTheImportsOfTheFirstReportedClassAreNamed(Locale locale) {
 		AssertionError violation = new AssertionError(reportOf(
 				"Constructor <com.example.A.<init>()> calls constructor <java.net.Socket.<init>()> in (A.java:3)",
 				"Class <com.example.B> depends on <java.util.ArrayList> in (B.java:0)"));
-		assertEquals(localized(locale, "security.archunit.package.import.violation", "com.example.A", "java.net"),
+		assertEquals(
+				localized(locale, "security.archunit.package.import.violation", "com.example.A", "java.net.Socket"),
 				refusalOf(violation, locale));
 	}
 

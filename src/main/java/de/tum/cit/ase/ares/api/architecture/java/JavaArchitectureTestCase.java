@@ -19,6 +19,7 @@ import com.tngtech.archunit.core.domain.JavaClasses;
 import de.tum.cit.ase.ares.api.architecture.ArchitectureTestCase;
 import de.tum.cit.ase.ares.api.architecture.ArchitectureTestCaseSupported;
 import de.tum.cit.ase.ares.api.architecture.java.archunit.JavaArchunitTestCase;
+import de.tum.cit.ase.ares.api.architecture.java.archunit.JavaArchunitTestCaseCollection;
 import de.tum.cit.ase.ares.api.architecture.java.archunit.TypeAnnotationDependencies;
 import de.tum.cit.ase.ares.api.architecture.java.wala.JavaWalaTestCase;
 import de.tum.cit.ase.ares.api.localization.Messages;
@@ -399,21 +400,57 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 
 	/**
 	 * Turns the report of a broken architecture rule into the Ares refusal. A
-	 * forbidden import names the importing class and its forbidden packages; any
-	 * other rule names the caller and the target, with method parameters written as
-	 * source types split by {@code ", "}, the same for ArchUnit and WALA.
+	 * forbidden import names the importing class and the classes it must not
+	 * import; any other rule names the caller and the target, with parameters
+	 * written as source types.
 	 *
 	 * @since 2.0.0
 	 * @author Sarp Sahinalp
-	 * @param e The assertion error produced by an architectural rule violation
-	 * @throws SecurityException with a formatted error message describing the
-	 *                           security violation
+	 * @param e              the error of the broken rule
+	 * @param testClassNames the binary names of the test classes
+	 * @throws SecurityException describing the violation
+	 */
+	public static void parseErrorMessage(@Nonnull AssertionError e, @Nonnull Set<String> testClassNames) {
+		refuseForeignCaller(StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass(), e);
+		throwRefusalFor(e, testClassNames);
+	}
+
+	/**
+	 * {@link #parseErrorMessage(AssertionError, Set)} for code without test
+	 * classes.
+	 *
+	 * @since 2.0.0
+	 * @author Sarp Sahinalp
+	 * @param e the error of the broken rule
+	 * @throws SecurityException describing the violation
 	 */
 	public static void parseErrorMessage(@Nonnull AssertionError e) {
-		if (!calledByArchitectureCheck(
-				StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass())) {
+		refuseForeignCaller(StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass(), e);
+		throwRefusalFor(e, Set.of());
+	}
+
+	/**
+	 * Passes the report on as a plain refusal when the caller is none of Ares's own
+	 * architecture checks.
+	 *
+	 * @param caller the calling class
+	 * @param e      the error of the broken rule
+	 * @throws SecurityException when the caller may not have reports parsed
+	 */
+	private static void refuseForeignCaller(@Nonnull Class<?> caller, @Nonnull AssertionError e) {
+		if (!calledByArchitectureCheck(caller)) {
 			throw new SecurityException(Messages.localized("security.archunit.illegal.execution", e.getMessage()));
 		}
+	}
+
+	/**
+	 * Throws the Ares refusal a broken rule's report stands for.
+	 *
+	 * @param e              the error of the broken rule
+	 * @param testClassNames the binary names of the test classes
+	 * @throws SecurityException describing the violation
+	 */
+	private static void throwRefusalFor(@Nonnull AssertionError e, @Nonnull Set<String> testClassNames) {
 		Objects.requireNonNull(e, "error must not be null");
 		@Nullable
 		String message = e.getMessage();
@@ -434,7 +471,7 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 		String ruleName = messageParts[0].replaceAll(ruleNamePattern, "$1").trim();
 
 		if (isImportRule(ruleName)) {
-			throw importViolation(messageParts, message);
+			throw importViolation(messageParts, message, testClassNames);
 		}
 
 		// Parse the detail line to extract caller and target method info.
@@ -516,21 +553,29 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 				: Objects.requireNonNull(ForbiddenMethodMatcher.canonicalise(reference));
 	}
 
+	/** The action of an import refusal that concerns test code only. */
+	private static final String TEST_CODE_IMPORT = "import.test.code";
+
+	/** The target of an import refusal whose classes cannot be told apart. */
+	private static final String UNKNOWN_IMPORT = "unknown package";
+
 	/**
-	 * Builds the refusal for a forbidden import from the rule's report. It names
-	 * the class of the first reported line and every forbidden package that class
-	 * imports. A line naming no class gives the text without a class. A report
-	 * naming no package is passed on whole. The refusal carries the first package
-	 * as its target, so the feedback level applies to it.
+	 * Builds the refusal for a forbidden import. It names the class of the first
+	 * reported line and every forbidden class it imports. Its target are the
+	 * classes an entry could permit; test code gets a sentence of its own. A report
+	 * naming no class is passed on whole.
 	 *
-	 * @param messageParts the report, split into lines
-	 * @param message      the whole report
+	 * @param messageParts   the report, split into lines
+	 * @param message        the whole report
+	 * @param testClassNames the binary names of the test classes
 	 * @return the refusal to throw
 	 */
 	@Nonnull
-	private static SecurityException importViolation(@Nonnull String[] messageParts, @Nonnull String message) {
+	private static SecurityException importViolation(@Nonnull String[] messageParts, @Nonnull String message,
+			@Nonnull Set<String> testClassNames) {
 		String importingClass = null;
-		Set<String> forbiddenPackages = new java.util.TreeSet<>();
+		Set<String> permittable = new java.util.TreeSet<>();
+		Set<String> testCode = new java.util.TreeSet<>();
 		for (int i = 1; i < messageParts.length; i++) {
 			List<String> names = angleBracketedNames(messageParts[i]);
 			if (names.size() < 2) {
@@ -540,39 +585,73 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 			if (importingClass == null) {
 				importingClass = lineClass;
 			}
-			String packageName = packageOf(names.get(names.size() - 1));
-			if (importingClass.equals(lineClass) && !packageName.isEmpty()) {
-				forbiddenPackages.add(packageName);
+			if (importingClass.equals(lineClass)) {
+				String imported = importedClassOf(messageParts[i], names.get(names.size() - 1));
+				(JavaArchunitTestCaseCollection.isTestCode(imported, testClassNames) ? testCode : permittable)
+						.add(imported);
 			}
 		}
-		if (forbiddenPackages.isEmpty()) {
-			return AresSecurityViolation.create("architecture", "import", "unknown package",
+		if (permittable.isEmpty() && testCode.isEmpty()) {
+			return AresSecurityViolation.create("architecture", "import", UNKNOWN_IMPORT,
 					Messages.localized("security.archunit.illegal.execution", message));
 		}
-		return AresSecurityViolation.create("architecture", "import", forbiddenPackages.iterator().next(),
-				importMessage(Objects.requireNonNullElse(importingClass, ""), forbiddenPackages));
+		Set<String> forbidden = new java.util.TreeSet<>(permittable);
+		forbidden.addAll(testCode);
+		String text = importMessage(Objects.requireNonNullElse(importingClass, ""), forbidden);
+		if (!testCode.isEmpty()) {
+			text += " " + Messages.localized("security.archunit.package.import.test.code", String.join(", ", testCode));
+		}
+		if (permittable.isEmpty()) {
+			return AresSecurityViolation.create("architecture", TEST_CODE_IMPORT, String.join(", ", testCode), text);
+		}
+		boolean separable = permittable.stream().noneMatch(name -> name.contains(",") || name.contains("("));
+		return AresSecurityViolation.create("architecture", "import",
+				separable ? String.join(", ", permittable) : UNKNOWN_IMPORT, text);
 	}
 
 	/**
-	 * Words the import refusal, agreeing in number with the packages and leaving
-	 * out the class when none is known.
+	 * Words the import refusal, agreeing in number with the forbidden classes and
+	 * leaving out the importing class when none is known.
 	 *
-	 * @param importingClass    the class that imported them, or an empty string
-	 * @param forbiddenPackages the forbidden packages, at least one
+	 * @param importingClass   the class that imported them, or an empty string
+	 * @param forbiddenClasses the forbidden classes, at least one
 	 * @return the localised message
 	 */
 	@Nonnull
-	private static String importMessage(@Nonnull String importingClass, @Nonnull Set<String> forbiddenPackages) {
-		String packages = String.join(", ", forbiddenPackages);
-		boolean plural = forbiddenPackages.size() > 1;
+	private static String importMessage(@Nonnull String importingClass, @Nonnull Set<String> forbiddenClasses) {
+		String classes = String.join(", ", forbiddenClasses);
+		boolean plural = forbiddenClasses.size() > 1;
 		if (importingClass.isEmpty()) {
 			return plural
-					? Messages.localized("security.archunit.package.import.violation.without.class.plural", packages)
-					: Messages.localized("security.archunit.package.import.violation.without.class", packages);
+					? Messages.localized("security.archunit.package.import.violation.without.class.plural", classes)
+					: Messages.localized("security.archunit.package.import.violation.without.class", classes);
 		}
-		return plural
-				? Messages.localized("security.archunit.package.import.violation.plural", importingClass, packages)
-				: Messages.localized("security.archunit.package.import.violation", importingClass, packages);
+		return plural ? Messages.localized("security.archunit.package.import.violation.plural", importingClass, classes)
+				: Messages.localized("security.archunit.package.import.violation", importingClass, classes);
+	}
+
+	/**
+	 * Reads the class a report line depends on. The words before the last name tell
+	 * whether it is a member, whose declaring class is taken, or a class. An array
+	 * such as {@code [Ljava.io.File;} is read as the class it holds. Bytecode
+	 * allows a bracket inside a class name; a method or constructor with a second
+	 * one is returned whole.
+	 *
+	 * @param line   the report line
+	 * @param target the last name in angle brackets on that line
+	 * @return the binary name of the class
+	 */
+	@Nonnull
+	private static String importedClassOf(@Nonnull String line, @Nonnull String target) {
+		String lead = line.substring(0, line.lastIndexOf("<" + target + ">"));
+		boolean call = Stream.of(" method ", " constructor ").anyMatch(lead::endsWith);
+		String type = target;
+		if (lead.endsWith(" field ")) {
+			type = target.substring(0, Math.max(0, target.lastIndexOf('.')));
+		} else if (call && target.indexOf('(') == target.lastIndexOf('(')) {
+			type = extractDeclaringType(target);
+		}
+		return type.startsWith("[") ? type.replaceFirst("^\\[+L?", "").replaceFirst(";$", "") : type; //$NON-NLS-1$
 	}
 
 	/**
@@ -614,28 +693,6 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 			}
 		}
 		return names;
-	}
-
-	/**
-	 * Takes the package from a class, method or field name: every segment before
-	 * the first one starting with an upper-case letter, as the report gives no
-	 * other sign of where the package ends. An array type such as
-	 * {@code [Ljava.io.File;} is read as its element type.
-	 *
-	 * @param name the rendered name
-	 * @return the package, empty when the name starts with a class
-	 */
-	@Nonnull
-	private static String packageOf(@Nonnull String name) {
-		String elementName = name.startsWith("[") ? name.replaceFirst("^\\[+L?", "") : name; //$NON-NLS-1$ //$NON-NLS-2$
-		List<String> segments = new java.util.ArrayList<>();
-		for (String segment : elementName.split("\\.")) { //$NON-NLS-1$
-			if (!segment.isEmpty() && Character.isUpperCase(segment.charAt(0))) {
-				break;
-			}
-			segments.add(segment);
-		}
-		return String.join(".", segments); //$NON-NLS-1$
 	}
 
 	/**
