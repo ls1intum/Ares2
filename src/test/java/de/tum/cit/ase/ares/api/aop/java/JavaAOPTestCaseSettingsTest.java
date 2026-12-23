@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.api.aop.java;
 
+import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
@@ -272,16 +273,18 @@ public class JavaAOPTestCaseSettingsTest {
 	void anAbandonedRunStaysChecked() throws ReflectiveOperationException {
 		Field abandoned = settingsField("supervisionAbandoned");
 		Field restrictedPackage = settingsField("restrictedPackage");
-		Field readable = settingsField("pathsAllowedToBeRead");
 		try {
 			restrictedPackage.set(null, "org.example");
-			readable.set(null, new String[] { "notes.txt" });
+			for (Field allowance : allowances()) {
+				allowance.set(null, Array.newInstance(allowance.getType().getComponentType(), 1));
+			}
 			JavaAOPTestCaseSettings.abandonSupervision();
 			JavaAOPTestCaseSettings.reset();
 			JavaAOPTestCaseSettings.suspendSupervision();
 			JavaAOPTestCaseSettings.endSupervision();
-			String[] left = (String[]) readable.get(null);
-			Assertions.assertTrue(left == null || left.length == 0);
+			for (Field allowance : allowances()) {
+				Assertions.assertNull(allowance.get(null), allowance.getName());
+			}
 			Assertions.assertEquals("org.example", restrictedPackage.get(null));
 			Assertions.assertEquals(Boolean.FALSE, settingsField("supervisionSuspended").get(null));
 			Assertions.assertNull(settingsField("supervisionEndedOnThread").get(null));
@@ -289,6 +292,23 @@ public class JavaAOPTestCaseSettingsTest {
 			abandoned.set(null, false);
 			JavaAOPTestCaseSettings.reset();
 		}
+	}
+
+	/**
+	 * Lists every setting that allows something.
+	 *
+	 * @return their fields
+	 */
+	private static List<Field> allowances() {
+		List<Field> found = new ArrayList<>();
+		for (Field field : JavaAOPTestCaseSettings.class.getDeclaredFields()) {
+			if (field.getName().contains("AllowedToBe") && field.getType().isArray()) {
+				field.setAccessible(true);
+				found.add(field);
+			}
+		}
+		Assertions.assertFalse(found.isEmpty());
+		return found;
 	}
 
 	/**

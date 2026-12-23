@@ -120,15 +120,24 @@ Version gate, unknown fields, and values the enforcement layers cannot honour.
 ## Many tests fail after one test timed out
 
 Java cannot stop code that ignores its interruption, such as an endless loop. When such code still
-runs after `@StrictTimeout` and a short grace period, Ares gives up the test run:
+runs after `@StrictTimeout` and a short grace period, Ares gives up the test run. The same happens
+when a thread the test started still works, or has a task planned for later:
 
 - The test itself fails with its timeout.
 - Every later test fails with "This test did not run, because the code of the earlier test … did not
-  stop after its timeout." The name is left out when the earlier test is hidden.
-- The code left behind loses every permission, and Ares ends the test JVM after at most ten seconds.
-  Exit code 124 of a test process in the build log means exactly this.
+  stop after its timeout." The message leaves the name out when the earlier test is hidden, or when
+  Ares was only reading a failure.
+- The code left behind loses every permission its policy gave. Without an active policy, it keeps
+  what it had.
+- Ares asks the test JVM to end after ten seconds, with exit code 124.
 
-Results from before the timeout stay. Fix the endless code first, the later tests then run again.
+Results from before the timeout stay. Fix the endless code first, or shut down the executor the code
+left open. The later tests then run again.
+
+Ares guards `@BeforeAll` methods only when its annotations are on the class. With the annotations on
+the methods alone, such a method still runs in a later class, and what it does is refused.
+
+The ten seconds also apply when the test JVM ends normally, so a shutdown hook has that long.
 
 A test without `@StrictTimeout` has no time limit. Give the build a limit of its own as well, such
 as `forkedProcessTimeoutInSeconds` in Maven Surefire or `timeout` of Gradle's `test` task. It is the

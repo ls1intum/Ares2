@@ -188,9 +188,9 @@ public final class TimeoutUtils {
 		long terminationGraceNanos = terminationGraceNanos(terminationGracePeriod, "terminationGracePeriod"); //$NON-NLS-1$
 		long timeoutNanos = timeoutNanos(timeout.get());
 		boolean privilegedTimeout = ConfigurationUtils.getNonprivilegedFailureMessage(context).isPresent();
-		run.start();
+		Runnable liftTheLimit = run.limit(Math.max(timeoutNanos, 0), terminationGraceNanos);
 		try {
-			return executeWithTimeout(timeoutNanos, () -> rethrowThrowableSafe(execution), worker -> run
+			return executeWithTimeout(timeoutNanos, () -> rethrowThrowableSafe(execution), liftTheLimit, worker -> run
 					.stop(worker::interrupt, () -> !worker.isAlive(), before, terminationGraceNanos, nameOf(context)));
 		} catch (@SuppressWarnings("unused") TimeoutException ex) {
 			throw generateTimeoutFailure(timeout.get(), privilegedTimeout);
@@ -249,30 +249,35 @@ public final class TimeoutUtils {
 	/**
 	 * Runs the action on a fresh worker thread and waits for it at most the
 	 * timeout. A worker that is not done then, or when the waiting thread is
-	 * interrupted, is stopped.
+	 * interrupted or cannot go on, is stopped.
 	 *
 	 * @param <T>          the type the action returns.
 	 * @param timeoutNanos the timeout in nanoseconds.
 	 * @param action       the action.
+	 * @param liftTheLimit called once the worker is done or stopped.
 	 * @param stop         stops the worker.
 	 * @return whatever the action returned.
 	 * @throws Throwable whatever the action threw, or a {@link TimeoutException}.
 	 */
-	private static <T> T executeWithTimeout(long timeoutNanos, Callable<T> action, Consumer<Thread> stop)
-			throws Throwable { // NOSONAR
+	private static <T> T executeWithTimeout(long timeoutNanos, Callable<T> action, Runnable liftTheLimit,
+			Consumer<Thread> stop) throws Throwable { // NOSONAR
 		var future = new FutureTask<>(action);
 		var worker = new WhitelistedThreadFactory().newThread(future);
 		worker.start();
 		try {
-			return invokeChecked(() -> awaitResult(future, timeoutNanos));
+			T result = invokeChecked(() -> awaitResult(future, timeoutNanos));
+			liftTheLimit.run();
+			return result;
 		} catch (ExecutionException ex) {
+			liftTheLimit.run();
 			// should never happen, but you never know
 			if (ex.getCause() instanceof ExecutionException) {
 				throw ex.getCause().getCause();
 			}
 			throw ex.getCause();
-		} catch (TimeoutException | InterruptedException unfinished) {
+		} catch (Throwable unfinished) {
 			stop.accept(worker);
+			liftTheLimit.run();
 			throw unfinished;
 		}
 	}

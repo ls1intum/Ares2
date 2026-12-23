@@ -2,6 +2,8 @@ package de.tum.cit.ase.ares.api.internal;
 
 import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -28,7 +30,9 @@ public final class TimeoutUtilsForkProbe {
 	 * @throws Throwable if the probe cannot be set up
 	 */
 	public static void main(String[] arguments) throws Throwable {
-		if (arguments.length > 0) {
+		if (arguments.length > 0 && "heap".equals(arguments[0])) { //$NON-NLS-1$
+			fillTheHeapPastTheTimeout();
+		} else if (arguments.length > 0) {
 			reportUnreadableFailure(arguments[0]);
 		} else {
 			runIntoTheTimeout();
@@ -53,6 +57,37 @@ public final class TimeoutUtilsForkProbe {
 		} catch (SecurityException timeout) {
 			System.out.println(timeout.getMessage());
 		}
+	}
+
+	/**
+	 * Fills the memory past a strict timeout and ignores every failure, so the
+	 * waiting thread may not be able to go on.
+	 *
+	 * @throws Exception if the probe cannot be set up
+	 */
+	@SuppressWarnings({ "PMD.AvoidCatchingThrowable", "PMD.EmptyCatchBlock" })
+	private static void fillTheHeapPastTheTimeout() throws Exception {
+		TestContext context = new ProbeContext(TimeoutUtilsForkProbe.class.getDeclaredMethod("fullHeapTarget")); //$NON-NLS-1$
+		try {
+			TimeoutUtils.performTimeoutExecution(() -> {
+				List<Object> kept = new ArrayList<>();
+				while (true) {
+					try {
+						kept.add(new byte[64]);
+					} catch (Throwable ignored) {
+						Thread.interrupted();
+					}
+				}
+			}, context);
+		} catch (Throwable ignored) {
+			Thread.interrupted();
+		}
+	}
+
+	/** The test method of the memory probe. */
+	@StrictTimeout(2)
+	@SuppressWarnings("PMD.UnusedPrivateMethod")
+	private static void fullHeapTarget() {
 	}
 
 	@StrictTimeout(value = 20, unit = TimeUnit.MILLISECONDS)

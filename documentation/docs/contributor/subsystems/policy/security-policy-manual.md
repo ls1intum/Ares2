@@ -425,7 +425,7 @@ In a precompile exercise the generator reads these settings when it writes the e
 `regardingTheStrictTimeoutForTheTestCases` gives every supervised test a time limit, as `@StrictTimeout` does per test. Ares stops a test that runs longer.
 
 - `theStrictTimeoutIs` (duration, **required** once the category is present): the time limit, above zero.
-- `theGracePeriodIs` (duration, optional): the time a stopped test gets to finish. At most one day; zero means at once. Without it, a test gets 50 ms. In Postcompile, code still running after that ends the run. The test fails with its timeout, and every later test fails with a message that names it. The code left loses every permission. Ares ends the test process with exit code 124 after at most ten more seconds, so the results so far reach the report. In Precompile, Ares halts the test process at once. The halted test has no result of its own there, so Gradle's report lists it as skipped while the build fails.
+- `theGracePeriodIs` (duration, optional): the time a stopped test gets to finish. At most one day; zero means at once. Without it, a test gets 50 ms. In Postcompile, code still running after that ends the run. The test fails with its timeout, and every later test fails with a message that names it. The code left loses every permission. Ares asks the test process to end with exit code 124 after ten more seconds, so the results so far reach the report. In Precompile, Ares halts the test process at once. The halted test has no result of its own there, so Gradle's report lists it as skipped while the build fails.
 
 ```yaml
 theFollowingTestBehaviorIsConfigured:

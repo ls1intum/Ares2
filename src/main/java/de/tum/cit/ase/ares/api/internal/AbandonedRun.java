@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
+import java.util.stream.Stream;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
@@ -33,6 +34,9 @@ public final class AbandonedRun {
 
 	/** The exit code of a JVM that Ares ended because of a timeout. */
 	static final int EXIT_CODE = 124;
+
+	/** The longest limit, so a sum of times never overflows. */
+	private static final long LONGEST_LIMIT_NANOS = Long.MAX_VALUE / 4;
 
 	/** How often the watchdog looks at the deadlines. */
 	private static final long LOOK_NANOS = TimeUnit.MILLISECONDS.toNanos(50);
@@ -148,7 +152,7 @@ public final class AbandonedRun {
 			startOwnThread(reporter);
 			startOwnThread(ownThread(() -> watch(reporter), "ares-run-watchdog")); //$NON-NLS-1$
 			if (this == OF_THIS_JVM) {
-				Runtime.getRuntime().addShutdownHook(ownThread(() -> setDeadline(lastResultsNanos), "ares-run-end")); //$NON-NLS-1$
+				Runtime.getRuntime().addShutdownHook(ownThread(() -> setDeadline(0), "ares-run-end")); //$NON-NLS-1$
 			}
 			started = true;
 		}
@@ -208,19 +212,39 @@ public final class AbandonedRun {
 	 * @param graceNanos   how long to wait
 	 * @param test         the name of the test, or empty if it must stay unknown
 	 */
+	@SuppressWarnings("PMD.AvoidCatchingThrowable")
 	void stop(Runnable interruption, BooleanSupplier ended, LiveThreads before, long graceNanos,
 			Optional<String> test) {
-		start();
-		Deadline provisional = setDeadline(graceNanos + lastResultsNanos);
-		Thread interrupter = ownThread(interruption, "ares-run-interrupter"); //$NON-NLS-1$
-		startOwnThread(interrupter);
-		if (endsWithin(graceNanos,
-				() -> !interrupter.isAlive() && ended.getAsBoolean() && !before.hasNewOnesBut(own))) {
-			own.remove(interrupter);
-			lift(provisional);
+		try {
+			start();
+			Deadline provisional = setDeadline(graceNanos);
+			Thread interrupter = ownThread(interruption, "ares-run-interrupter"); //$NON-NLS-1$
+			startOwnThread(interrupter);
+			if (endsWithin(graceNanos,
+					() -> !interrupter.isAlive() && ended.getAsBoolean() && !before.hasNewOnesBut(own))) {
+				own.remove(interrupter);
+				provisional.lifted = true;
+				return;
+			}
+		} catch (Throwable failed) {
+			abandon(test);
 			return;
 		}
 		abandon(test);
+	}
+
+	/**
+	 * Gives an execution a last limit before it starts, so the JVM ends even if the
+	 * waiting thread cannot go on, for example because the memory is full.
+	 *
+	 * @param timeoutNanos how long the execution may take
+	 * @param graceNanos   how long its end may take
+	 * @return lifts the limit once the execution is over
+	 */
+	Runnable limit(long timeoutNanos, long graceNanos) {
+		start();
+		Deadline limit = setDeadline(Math.min(timeoutNanos, LONGEST_LIMIT_NANOS) + graceNanos);
+		return () -> limit.lifted = true;
 	}
 
 	/**
@@ -233,7 +257,7 @@ public final class AbandonedRun {
 	@SuppressWarnings("PMD.AvoidCatchingThrowable")
 	private void abandon(Optional<String> test) {
 		try {
-			setDeadline(lastResultsNanos);
+			setDeadline(0);
 			synchronized (lock) {
 				if (refusal == null) {
 					refusal = test.map(name -> localized("timeout.run.abandoned", name)) //$NON-NLS-1$
@@ -274,29 +298,18 @@ public final class AbandonedRun {
 	}
 
 	/**
-	 * Sets one more moment at which the JVM ends.
+	 * Sets one more moment at which the JVM ends, and forgets the lifted ones.
 	 *
-	 * @param nanosFromNow how far away it is
+	 * @param nanos how long the JVM may still work before its last results
 	 * @return the deadline, to lift it
 	 */
-	private Deadline setDeadline(long nanosFromNow) {
+	private Deadline setDeadline(long nanos) {
 		synchronized (lock) {
-			Deadline deadline = new Deadline(System.nanoTime() + nanosFromNow);
-			Deadline[] more = Arrays.copyOf(deadlines, deadlines.length + 1);
-			more[deadlines.length] = deadline;
-			deadlines = more;
+			long limited = Math.min(Math.max(nanos, 0), LONGEST_LIMIT_NANOS) + lastResultsNanos;
+			Deadline deadline = new Deadline(System.nanoTime() + limited);
+			deadlines = Stream.concat(Arrays.stream(deadlines).filter(earlier -> !earlier.lifted), Stream.of(deadline))
+					.toArray(Deadline[]::new);
 			return deadline;
-		}
-	}
-
-	/**
-	 * Takes one deadline back.
-	 *
-	 * @param lifted the deadline
-	 */
-	private void lift(Deadline lifted) {
-		synchronized (lock) {
-			deadlines = Arrays.stream(deadlines).filter(deadline -> deadline != lifted).toArray(Deadline[]::new);
 		}
 	}
 
@@ -310,6 +323,7 @@ public final class AbandonedRun {
 	private void watch(Thread reporter) {
 		while (true) {
 			try {
+				Thread.interrupted();
 				LockSupport.parkNanos(LOOK_NANOS);
 				if (aDeadlinePassed()) {
 					ending = true;
@@ -319,7 +333,7 @@ public final class AbandonedRun {
 					return;
 				}
 			} catch (Throwable ignored) {
-				Thread.interrupted();
+				Thread.onSpinWait();
 			}
 		}
 	}
@@ -332,7 +346,7 @@ public final class AbandonedRun {
 	private boolean aDeadlinePassed() {
 		Deadline[] current = deadlines;
 		for (int i = 0; i < current.length; i++) {
-			if (current[i].at - System.nanoTime() <= 0) {
+			if (!current[i].lifted && current[i].at - System.nanoTime() <= 0) {
 				return true;
 			}
 		}
@@ -423,6 +437,9 @@ public final class AbandonedRun {
 
 		/** The moment, in {@link System#nanoTime()}. */
 		private final long at;
+
+		/** Whether it no longer counts. Setting this needs no memory. */
+		private volatile boolean lifted = false;
 
 		/**
 		 * Creates a deadline.

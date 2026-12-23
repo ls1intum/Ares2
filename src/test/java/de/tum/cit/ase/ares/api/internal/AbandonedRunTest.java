@@ -11,6 +11,10 @@ import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -163,6 +167,120 @@ class AbandonedRunTest {
 		run.stop(() -> {
 		}, () -> true, LiveThreads.now(), LONG_GRACE, Optional.of("loops"));
 		assertThat(Thread.interrupted()).isTrue();
+		assertThat(run.isAbandoned()).isFalse();
+	}
+
+	/** Even a full memory while waiting abandons the run. */
+	@Test
+	void aFailureWhileWaitingAbandonsTheRun() {
+		run.stop(() -> {
+		}, () -> {
+			throw new OutOfMemoryError("full");
+		}, LiveThreads.now(), LONG_GRACE, Optional.of("loops"));
+		assertThat(run.isAbandoned()).isTrue();
+	}
+
+	/**
+	 * The JVM ends even if nobody asks to stop the execution, unless its limit was
+	 * lifted.
+	 *
+	 * @throws Exception if the JVM would not end
+	 */
+	@Test
+	void anExecutionHasALastLimit() throws Exception {
+		run.limit(0, 0).run();
+		assertThatThrownBy(() -> exitCode.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+		run.limit(0, 0);
+		assertThat(exitCode.get(10, TimeUnit.SECONDS)).isEqualTo(124);
+	}
+
+	/**
+	 * A task of the common pool counts, although its worker is older than the test.
+	 *
+	 * @throws Exception if the worker cannot be started
+	 */
+	@Test
+	void aTaskOnAnOldWorkerCounts() throws Exception {
+		CompletableFuture.runAsync(() -> {
+		}, ForkJoinPool.commonPool()).get(10, TimeUnit.SECONDS);
+		assertThat(ForkJoinPool.commonPool().awaitQuiescence(10, TimeUnit.SECONDS)).isTrue();
+		LiveThreads before = LiveThreads.now();
+		ForkJoinPool.commonPool().execute(() -> {
+			while (release.getCount() > 0) {
+				Thread.onSpinWait();
+			}
+		});
+		run.stop(() -> {
+		}, () -> true, before, GRACE, Optional.of("loops"));
+		assertThat(run.isAbandoned()).isTrue();
+	}
+
+	/**
+	 * A pool that only waits for work runs no code of the test.
+	 *
+	 * @throws Exception if the pool cannot work
+	 */
+	@Test
+	void anIdlePoolDoesNotCount() throws Exception {
+		LiveThreads before = LiveThreads.now();
+		ExecutorService pool = Executors.newFixedThreadPool(1);
+		try {
+			pool.submit(() -> {
+			}).get(10, TimeUnit.SECONDS);
+			run.stop(() -> {
+			}, () -> true, before, LONG_GRACE, Optional.of("loops"));
+			assertThat(run.isAbandoned()).isFalse();
+		} finally {
+			pool.shutdownNow();
+		}
+	}
+
+	/** A pool with a task planned for later counts, since that task will run. */
+	@Test
+	void aPlannedTaskCounts() {
+		LiveThreads before = LiveThreads.now();
+		ScheduledExecutorService pool = Executors.newScheduledThreadPool(1);
+		try {
+			pool.schedule(() -> {
+			}, 1, TimeUnit.HOURS);
+			run.stop(() -> {
+			}, () -> true, before, GRACE, Optional.of("loops"));
+			assertThat(run.isAbandoned()).isTrue();
+		} finally {
+			pool.shutdownNow();
+		}
+	}
+
+	/** Threads that start each other and end at once are found. */
+	@Test
+	void aChainOfShortThreadsCounts() {
+		LiveThreads before = LiveThreads.now();
+		startTheNextOne();
+		run.stop(() -> {
+		}, () -> true, before, GRACE, Optional.of("loops"));
+		assertThat(run.isAbandoned()).isTrue();
+	}
+
+	/** Starts a thread that starts the next one, until the test is over. */
+	private void startTheNextOne() {
+		Thread next = new Thread(() -> {
+			if (release.getCount() > 0) {
+				startTheNextOne();
+			}
+		});
+		next.setDaemon(true);
+		next.start();
+	}
+
+	/** A thread that started between two phases of a test is none of the test's. */
+	@Test
+	void aThreadStartedBetweenPhasesDoesNotCount() {
+		LiveThreads before = LiveThreads.now();
+		LiveThreads endOfThePhase = LiveThreads.now();
+		startHangingThread();
+		before.addThoseStartedSince(endOfThePhase);
+		run.stop(() -> {
+		}, () -> true, before, LONG_GRACE, Optional.of("loops"));
 		assertThat(run.isAbandoned()).isFalse();
 	}
 }

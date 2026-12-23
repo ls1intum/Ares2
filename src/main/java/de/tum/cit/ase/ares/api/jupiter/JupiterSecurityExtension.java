@@ -121,6 +121,9 @@ public class JupiterSecurityExtension
 	public ConditionEvaluationResult evaluateExecutionCondition(ExtensionContext extensionContext) {
 		AbandonedRun.watchThisJvm();
 		if (AbandonedRun.isThisJvmAbandoned()) {
+			if (isContainer(extensionContext)) {
+				AbandonedRun.refuseLaterTestsInThisJvm();
+			}
 			return ConditionEvaluationResult.enabled("Ares fails each test, since an earlier one still runs");
 		}
 		if (isContainer(extensionContext)

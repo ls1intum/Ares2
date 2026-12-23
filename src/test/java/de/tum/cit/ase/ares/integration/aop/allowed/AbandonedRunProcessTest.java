@@ -13,16 +13,24 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.platform.engine.TestExecutionResult;
 import org.junit.platform.testkit.engine.EngineTestKit;
@@ -32,6 +40,7 @@ import de.tum.cit.ase.ares.api.Deadline;
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.StrictTimeout;
 import de.tum.cit.ase.ares.api.jupiter.HiddenTest;
+import de.tum.cit.ase.ares.api.jupiter.Public;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.lifecycle.EndlessReader;
 
@@ -51,15 +60,21 @@ class AbandonedRunProcessTest {
 	/** The fixtures, one JVM each. */
 	private static final List<Class<?>> FIXTURES = List.of(EndlessArchunitAspectJ.class,
 			EndlessArchunitInstrumentation.class, EndlessWalaAspectJ.class, EndlessWalaInstrumentation.class,
-			HiddenEndlessArchunitAspectJ.class);
+			HiddenEndlessArchunitAspectJ.class, OuterThread.class, SharedInstance.class);
+	/** How long after its results a JVM may live, in milliseconds. */
+	private static final long SLOWEST_END_MILLIS = 60_000;
 	/** How long a JVM may take until Ares has ended it, in seconds. */
 	private static final long LIMIT_SECONDS = 120;
 
 	/** Holds what each JVM printed. */
 	@TempDir
 	private static Path logs;
+	/** How often the argument source ran in this JVM. */
+	private static final AtomicInteger SOURCES = new AtomicInteger();
 	/** The running JVMs by the name of their fixture. */
 	private static final Map<String, Process> JVMS = new LinkedHashMap<>();
+	/** When each JVM ended, in milliseconds. */
+	private static final Map<String, Long> ENDS = new ConcurrentHashMap<>();
 
 	/**
 	 * Starts one JVM for each fixture.
@@ -80,15 +95,22 @@ class AbandonedRunProcessTest {
 			command.add(System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")));
 			command.add(AbandonedRunProcessTest.class.getName());
 			command.add(fixture.getName());
-			JVMS.put(fixture.getSimpleName(), new ProcessBuilder(command).redirectErrorStream(true)
-					.redirectOutput(logOf(fixture.getSimpleName()).toFile()).start());
+			String name = fixture.getSimpleName();
+			Process jvm = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(logOf(name).toFile())
+					.start();
+			jvm.onExit().thenRun(() -> ENDS.put(name, System.currentTimeMillis()));
+			JVMS.put(name, jvm);
 		}
 	}
 
-	/** Ends every JVM a failed check left running. */
+	/**
+	 * Ends every JVM a failed check left running, and waits until its log is
+	 * closed.
+	 */
 	@AfterAll
 	static void endTheJvms() {
 		JVMS.values().forEach(Process::destroyForcibly);
+		JVMS.values().forEach(jvm -> jvm.onExit().join());
 	}
 
 	/**
@@ -110,11 +132,29 @@ class AbandonedRunProcessTest {
 	 * @throws InterruptedException if the wait is interrupted
 	 */
 	private static String endedByAres(String fixture) throws IOException, InterruptedException {
+		String output = endedWith(124, fixture);
+		String finished = output.substring(output.indexOf("FINISHED ") + 9).lines().findFirst().orElseThrow();
+		JVMS.get(fixture).onExit().join();
+		long lived = ENDS.get(fixture) - Long.parseLong(finished.strip());
+		assertTrue(lived < SLOWEST_END_MILLIS, "lived " + lived + " ms after its results");
+		return output;
+	}
+
+	/**
+	 * Waits until a JVM ended and returns what it printed.
+	 *
+	 * @param exitCode the exit code it must have
+	 * @param fixture  the simple name of its fixture
+	 * @return the printed text
+	 * @throws IOException          if the text cannot be read
+	 * @throws InterruptedException if the wait is interrupted
+	 */
+	private static String endedWith(int exitCode, String fixture) throws IOException, InterruptedException {
 		Process jvm = JVMS.get(fixture);
 		boolean ended = jvm.waitFor(LIMIT_SECONDS, TimeUnit.SECONDS);
 		String output = Files.readString(logOf(fixture));
 		assertTrue(ended, output);
-		assertEquals(124, jvm.exitValue(), output);
+		assertEquals(exitCode, jvm.exitValue(), output);
 		return output;
 	}
 
@@ -134,11 +174,40 @@ class AbandonedRunProcessTest {
 		String output = endedByAres(fixture);
 		assertTrue(output.contains("RESULT finishesFirst() SUCCESSFUL"), output);
 		assertTrue(
-				output.contains("RESULT neverEnds() FAILED") && output.contains("The execution timed out after 1 s."),
+				output.contains("RESULT neverEnds() FAILED") && output.contains("The execution timed out after 5 s."),
 				output);
 		assertTrue(output.contains("RESULT comesLater() FAILED"), output);
 		assertTrue(output.contains("the code of the earlier test neverEnds did not stop after its timeout"), output);
 		assertTrue(output.contains("READS read then refused"), output);
+		assertTrue(output.contains("SOURCES 0"), output);
+	}
+
+	/**
+	 * A thread that the constructor of an outer class started belongs to the nested
+	 * test, so it ends the run too.
+	 *
+	 * @throws Exception if the JVM cannot be observed
+	 */
+	@Test
+	void aThreadOfTheOuterConstructorEndsTheRun() throws Exception {
+		String output = endedByAres("OuterThread");
+		assertTrue(output.contains("RESULT stopsWhenAsked() FAILED"), output);
+		assertTrue(output.contains("the code of the earlier test stopsWhenAsked did not stop"), output);
+	}
+
+	/**
+	 * A test that stops when asked costs only its own result, although an earlier
+	 * test of the same instance left a thread and JUnit watches the test too.
+	 *
+	 * @throws Exception if the JVM cannot be observed
+	 */
+	@Test
+	void aTestThatStopsLetsTheRunGoOn() throws Exception {
+		String output = endedWith(0, "SharedInstance");
+		assertTrue(output.contains("RESULT leavesAThread() SUCCESSFUL"), output);
+		assertTrue(output.contains("RESULT stopsWhenAsked() FAILED"), output);
+		assertTrue(output.contains("The execution timed out after 1 s."), output);
+		assertTrue(output.contains("RESULT comesLater() SUCCESSFUL"), output);
 	}
 
 	/**
@@ -156,14 +225,15 @@ class AbandonedRunProcessTest {
 	}
 
 	/**
-	 * Runs one fixture, prints its results and waits, so only Ares can end the JVM.
+	 * Runs one fixture and prints its results. Then it waits, so only Ares can end
+	 * the JVM, except for the fixture whose run must go on.
 	 *
 	 * @param arguments the class name of the fixture
 	 * @throws Exception if the fixture cannot be run
 	 */
 	public static void main(String[] arguments) throws Exception {
 		PrintStream output = System.out;
-		EngineTestKit.engine("junit-jupiter").selectors(selectClass(Class.forName(arguments[0]))).execute().testEvents()
+		EngineTestKit.engine("junit-jupiter").selectors(selectClass(Class.forName(arguments[0]))).execute().allEvents()
 				.finished().stream().forEach(event -> output.println(resultOf(event)));
 		String first = EndlessReader.sawARead() ? "read" : "not run";
 		long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
@@ -171,6 +241,11 @@ class AbandonedRunProcessTest {
 			Thread.sleep(10);
 		}
 		output.println("READS " + first + " then " + EndlessReader.outcome());
+		output.println("SOURCES " + SOURCES.get());
+		output.println("FINISHED " + System.currentTimeMillis());
+		if (SharedInstance.class.getName().equals(arguments[0])) {
+			System.exit(0);
+		}
 		Thread.sleep(Long.MAX_VALUE);
 	}
 
@@ -200,7 +275,7 @@ class AbandonedRunProcessTest {
 		/** Never ends by itself. */
 		@PublicTest
 		@Order(2)
-		@StrictTimeout(1)
+		@StrictTimeout(5)
 		void neverEnds() {
 			EndlessReader.readForever();
 		}
@@ -210,6 +285,29 @@ class AbandonedRunProcessTest {
 		@Order(3)
 		void comesLater() {
 			assertEquals("not run", EndlessReader.outcome());
+		}
+
+		/**
+		 * The argument source of a later test, which must not run either.
+		 *
+		 * @return one argument
+		 */
+		static Stream<String> arguments() {
+			SOURCES.incrementAndGet();
+			return Stream.of("argument");
+		}
+
+		/**
+		 * Must not run for any argument.
+		 *
+		 * @param argument the argument
+		 */
+		@ParameterizedTest
+		@MethodSource("arguments")
+		@Public
+		@Order(4)
+		void comesLaterWithArguments(String argument) {
+			assertEquals("argument", argument);
 		}
 	}
 
@@ -250,6 +348,84 @@ class AbandonedRunProcessTest {
 		/** Must not run, because the endless code still does. */
 		@PublicTest
 		@Order(2)
+		void comesLater() {
+			assertEquals("not run", EndlessReader.outcome());
+		}
+	}
+
+	/** Starts an endless thread before the nested test instance is built. */
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	@Public
+	static class OuterThread {
+
+		/** Starts the thread. */
+		OuterThread() {
+			Thread endless = new Thread(() -> {
+				while (true) {
+					Thread.onSpinWait();
+				}
+			});
+			endless.setDaemon(true);
+			endless.start();
+		}
+
+		/** Its tests use the outer instance. */
+		@Nested
+		@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+		class Inner {
+
+			/**
+			 * Stops when Ares interrupts it, but the thread goes on.
+			 *
+			 * @throws InterruptedException when interrupted
+			 */
+			@Test
+			@Order(1)
+			@StrictTimeout(1)
+			void stopsWhenAsked() throws InterruptedException {
+				Thread.sleep(60_000);
+			}
+
+			/** Must not run, because the thread still does. */
+			@Test
+			@Order(2)
+			void comesLater() {
+				assertEquals("not run", EndlessReader.outcome());
+			}
+		}
+	}
+
+	/** Its tests share one instance, and one stops when Ares asks it to. */
+	@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+	@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class SharedInstance {
+
+		/** Leaves a sleeping thread behind. */
+		@PublicTest
+		@Order(1)
+		void leavesAThread() {
+			Thread sleeping = new Thread(() -> LockSupport.park());
+			sleeping.setDaemon(true);
+			sleeping.start();
+		}
+
+		/**
+		 * Stops when Ares interrupts it.
+		 *
+		 * @throws InterruptedException when interrupted
+		 */
+		@PublicTest
+		@Order(2)
+		@StrictTimeout(1)
+		@Timeout(60)
+		void stopsWhenAsked() throws InterruptedException {
+			Thread.sleep(60_000);
+		}
+
+		/** Runs as if nothing had happened. */
+		@PublicTest
+		@Order(3)
 		void comesLater() {
 			assertEquals("not run", EndlessReader.outcome());
 		}

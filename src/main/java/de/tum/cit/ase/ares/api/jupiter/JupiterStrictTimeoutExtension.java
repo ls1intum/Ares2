@@ -33,40 +33,78 @@ public class JupiterStrictTimeoutExtension implements UnifiedInvocationIntercept
 	private static final ExtensionContext.Namespace NAMESPACE = ExtensionContext.Namespace
 			.create(JupiterStrictTimeoutExtension.class);
 
-	/** The key of the threads alive before the last test instance was built. */
-	private static final String INSTANCE_KEY = "threads-before-instance"; //$NON-NLS-1$
+	/** Starts the key of the threads alive when a phase of a test ended. */
+	private static final String END_OF_THE_PHASE_KEY = "end-of-the-phase-of-"; //$NON-NLS-1$
+
+	/**
+	 * Gives the constructor the context of the test it serves, so a thread it
+	 * starts belongs to that test.
+	 */
+	@Override
+	public ExtensionContextScope getTestInstantiationExtensionContextScope(ExtensionContext rootContext) {
+		return ExtensionContextScope.TEST_METHOD;
+	}
 
 	@Override
 	public <T> T interceptGenericInvocation(Invocation<T> invocation, ExtensionContext extensionContext,
 			Optional<ReflectiveInvocationContext<?>> invocationContext) throws Throwable {
-		return performTimeoutExecution(invocation::proceed, JupiterContext.of(extensionContext),
-				threadsBefore(extensionContext));
+		return timed(invocation, extensionContext, extensionContext);
 	}
 
-	/**
-	 * Notes the threads before a test instance is built, so one its constructor
-	 * starts belongs to the test that follows.
-	 */
+	/** Gives the constructor of a class the time limit of that class. */
 	@Override
 	public <T> T interceptTestClassConstructor(Invocation<T> invocation,
 			ReflectiveInvocationContext<Constructor<T>> invocationContext, ExtensionContext extensionContext)
 			throws Throwable {
-		LiveThreads before = LiveThreads.now();
-		extensionContext.getStore(NAMESPACE).put(INSTANCE_KEY, before);
-		return performTimeoutExecution(invocation::proceed, JupiterContext.of(extensionContext), before);
+		return timed(invocation, extensionContext,
+				contextOf(invocationContext.getExecutable().getDeclaringClass(), extensionContext));
 	}
 
 	/**
-	 * The threads alive before the test of a context: before its instance was
-	 * built, or else before its first setup method.
+	 * Runs one phase of a test under a time limit. A thread that appeared since the
+	 * last phase ended is none of the test's: JUnit's own {@code @Timeout} starts
+	 * one there.
 	 *
-	 * @param extensionContext the context of the test
-	 * @return those threads
+	 * @param <T>        the type the phase returns
+	 * @param invocation the phase
+	 * @param test       the context of the test
+	 * @param limited    the context whose time limit applies
+	 * @return whatever the phase returned
+	 * @throws Throwable whatever the phase threw
 	 */
-	private static LiveThreads threadsBefore(ExtensionContext extensionContext) {
-		return extensionContext.getStore(NAMESPACE).getOrComputeIfAbsent(extensionContext.getUniqueId(), test -> {
-			LiveThreads beforeInstance = extensionContext.getStore(NAMESPACE).get(INSTANCE_KEY, LiveThreads.class);
-			return beforeInstance != null ? beforeInstance : LiveThreads.now();
-		}, LiveThreads.class);
+	private static <T> T timed(Invocation<T> invocation, ExtensionContext test, ExtensionContext limited)
+			throws Throwable {
+		ExtensionContext.Store store = test.getStore(NAMESPACE);
+		String endKey = END_OF_THE_PHASE_KEY + test.getUniqueId();
+		LiveThreads before = store.getOrComputeIfAbsent(test.getUniqueId(), first -> LiveThreads.now(),
+				LiveThreads.class);
+		LiveThreads endOfThePhase = store.get(endKey, LiveThreads.class);
+		if (endOfThePhase != null) {
+			before.addThoseStartedSince(endOfThePhase);
+		}
+		try {
+			return performTimeoutExecution(invocation::proceed, JupiterContext.of(limited), before);
+		} finally {
+			store.put(endKey, LiveThreads.now());
+		}
+	}
+
+	/**
+	 * Finds the context of a class around the context of a test.
+	 *
+	 * @param testClass the class
+	 * @param test      the context of the test
+	 * @return the context of the class, or that of the test if there is none
+	 */
+	private static ExtensionContext contextOf(Class<?> testClass, ExtensionContext test) {
+		Optional<ExtensionContext> context = Optional.of(test);
+		while (context.isPresent()) {
+			if (context.get().getTestMethod().isEmpty()
+					&& context.get().getTestClass().filter(testClass::equals).isPresent()) {
+				return context.get();
+			}
+			context = context.get().getParent();
+		}
+		return test;
 	}
 }

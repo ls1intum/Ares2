@@ -198,6 +198,27 @@ class TimeoutUtilsTest {
 		}
 	}
 
+	/**
+	 * Code that fills the memory and ignores every failure cannot keep the JVM
+	 * alive either.
+	 *
+	 * @throws Exception if the child JVM cannot be observed
+	 */
+	@Test
+	void aFullMemoryCannotKeepTheChildJvmAlive() throws Exception {
+		String javaExecutable = Path.of(System.getProperty("java.home"), "bin", "java").toString(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+		String classPath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")); //$NON-NLS-1$ //$NON-NLS-2$
+		Process process = new ProcessBuilder(javaExecutable, "-Xmx48m", "-cp", classPath, //$NON-NLS-1$ //$NON-NLS-2$
+				TimeoutUtilsForkProbe.class.getName(), "heap").redirectErrorStream(true) //$NON-NLS-1$
+						.redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+		try {
+			assertThat(process.waitFor(100, TimeUnit.SECONDS)).isTrue();
+			assertThat(process.exitValue()).isEqualTo(124);
+		} finally {
+			process.destroyForcibly();
+		}
+	}
+
 	/** With an enabling policy, a timeout is still reported as a timeout. */
 	@Test
 	void policyEnabledTimeoutStaysPrivileged() throws Exception {
