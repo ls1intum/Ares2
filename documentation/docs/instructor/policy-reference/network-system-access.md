@@ -86,7 +86,8 @@ Implemented by `NetworkPermission` in
   addresses. From Java 18 on, code can register a resolver of its own. With instrumentation, the
   Ares agent makes the Java Virtual Machine (JVM) choose the JDK's resolver as it starts. The JVM
   then ignores a resolver that the submission or a dependency registers, unless an agent that
-  started earlier chose one. In both modes, Ares checks which resolver the JVM uses. While it is another
+  started earlier chose one. With AspectJ, Ares does the same when it first checks student code in a
+  run, unless the JVM chose a resolver before. In both modes, Ares checks which resolver the JVM uses. While it is another
   one, or while the JVM has resolved no host name yet, an entry naming a host admits nothing;
   entries naming an address or `*` still apply. In Postcompile, Ares refuses supervised classes that
   implement a resolver before the tests start.

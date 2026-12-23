@@ -15,15 +15,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
-import javax.tools.JavaCompiler;
-import javax.tools.ToolProvider;
-
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ProgrammingLanguageConfiguration;
+import de.tum.cit.ase.ares.testutilities.StudentResolverFixture;
 
 /**
  * Checks, each in a fresh JVM since the JVM chooses its resolver for host names
@@ -53,9 +51,6 @@ class AddressResolverTrustTest {
 	/** The start of the refusal for a resolver other than the JDK's. */
 	private static final String UNTRUSTED = "resolved by a resolver other than the one of the JDK";
 
-	/** The service file through which a resolver is registered. */
-	private static final String SERVICE_FILE = "META-INF/services/java.net.spi.InetAddressResolverProvider";
-
 	/**
 	 * With the JDK's resolver, a host-name rule admits localhost by name and by
 	 * address and still refuses another address. A comment-only service file is
@@ -68,10 +63,10 @@ class AddressResolverTrustTest {
 			"JAVA_USING_MAVEN_WALA_AND_INSTRUMENTATION" })
 	void theJdkResolverLetsHostNameRulesMatch(ProgrammingLanguageConfiguration mode, @TempDir Path folder)
 			throws Exception {
-		Path provider = studentResolver(folder);
+		Path provider = StudentResolverFixture.compile(folder);
 		Path commentOnly = Files.createDirectories(folder.resolve("comment-only"));
-		Files.createDirectories(commentOnly.resolve(SERVICE_FILE).getParent());
-		Files.writeString(commentOnly.resolve(SERVICE_FILE), "# no resolver registered here\n");
+		Files.createDirectories(commentOnly.resolve(StudentResolverFixture.SERVICE_FILE).getParent());
+		Files.writeString(commentOnly.resolve(StudentResolverFixture.SERVICE_FILE), "# no resolver registered here\n");
 		Map<String, String> outcomes = runProbe(mode, "trusted", policy(folder, mode, NAME_RULE), provider, commentOnly,
 				true);
 		assertEquals("ALLOWED", outcomes.get("byName"), outcomes.toString());
@@ -99,7 +94,7 @@ class AddressResolverTrustTest {
 			"JAVA_USING_MAVEN_WALA_AND_INSTRUMENTATION" })
 	void aStudentResolverChosenFirstNeverWidensARule(ProgrammingLanguageConfiguration mode, @TempDir Path folder)
 			throws Exception {
-		Path provider = studentResolver(folder);
+		Path provider = StudentResolverFixture.compile(folder);
 		Assumptions.assumeTrue(provider != null, "a resolver can only be supplied from Java 18 on");
 		boolean aspectJ = mode.name().endsWith("ASPECTJ");
 		for (String rules : List.of(NAME_RULE + LITERAL_RULE + WILDCARD_RULE,
@@ -211,57 +206,6 @@ class AddressResolverTrustTest {
 				        sendData: true
 				        receiveData: true
 				""".formatted(host, port);
-	}
-
-	/**
-	 * Compiles a resolver that answers localhost with an address no policy allows,
-	 * with its service file, into a folder of its own.
-	 *
-	 * @param folder the folder to write into
-	 * @return the resolver's folder, or {@code null} before Java 18
-	 * @throws IOException if it cannot be written
-	 */
-	private static Path studentResolver(Path folder) throws IOException {
-		if (Runtime.version().feature() < 18) {
-			return null;
-		}
-		Path source = folder.resolve("resolver-source").resolve("StudentResolverProvider.java");
-		Files.createDirectories(source.getParent());
-		Files.writeString(source,
-				"""
-						import java.net.InetAddress;
-						import java.net.UnknownHostException;
-						import java.net.spi.InetAddressResolver;
-						import java.net.spi.InetAddressResolverProvider;
-						import java.util.stream.Stream;
-
-						public class StudentResolverProvider extends InetAddressResolverProvider {
-						    public InetAddressResolver get(Configuration configuration) {
-						        return new InetAddressResolver() {
-						            public Stream<InetAddress> lookupByName(String host, LookupPolicy policy) throws UnknownHostException {
-						                if ("localhost".equals(host)) {
-						                    return Stream.of(InetAddress.getByAddress(new byte[] { 10, (byte) 255, (byte) 255, 1 }));
-						                }
-						                return configuration.builtinResolver().lookupByName(host, policy);
-						            }
-
-						            public String lookupByAddress(byte[] address) throws UnknownHostException {
-						                return configuration.builtinResolver().lookupByAddress(address);
-						            }
-						        };
-						    }
-
-						    public String name() {
-						        return "student";
-						    }
-						}
-						""");
-		Path classes = Files.createDirectories(folder.resolve("resolver"));
-		JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
-		assertEquals(0, compiler.run(null, null, null, "-d", classes.toString(), source.toString()));
-		Files.createDirectories(classes.resolve(SERVICE_FILE).getParent());
-		Files.writeString(classes.resolve(SERVICE_FILE), "StudentResolverProvider\n");
-		return classes;
 	}
 
 	/**
