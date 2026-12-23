@@ -196,7 +196,7 @@ class FileOpeningRolesTest {
 	}
 
 	/**
-	 * Gives every test the subfolders, empty.
+	 * Gives every test the subfolders, empty, and the link {@link #LINKED_PARENT}.
 	 *
 	 * @throws IOException if the folders cannot be prepared
 	 */
@@ -211,6 +211,28 @@ class FileOpeningRolesTest {
 		}
 		for (Path folder : List.of(READ_ONLY, WRITE_NO_READ, READ_CREATE, READ_OVERWRITE, READ_DELETE, ALL, EXACT)) {
 			Files.createDirectories(folder);
+		}
+		linkTheParent();
+	}
+
+	/**
+	 * Makes the folder {@link #REAL_PARENT} and, where the system can make one, the
+	 * link {@link #LINKED_PARENT} to it, before the first test installs a policy. A
+	 * permission stays on the place its path led to when this run first installed
+	 * it, so a link made only inside a test would come too late.
+	 *
+	 * @throws IOException if the folder cannot be made
+	 */
+	@BeforeAll
+	static void linkTheParent() throws IOException {
+		Files.createDirectories(REAL_PARENT);
+		if (Files.isSymbolicLink(LINKED_PARENT)) {
+			return;
+		}
+		try {
+			Files.createSymbolicLink(LINKED_PARENT, REAL_PARENT.toAbsolutePath());
+		} catch (UnsupportedOperationException | IOException unsupported) {
+			assertFalse(Files.exists(LINKED_PARENT, LinkOption.NOFOLLOW_LINKS), "something else stands at the link");
 		}
 	}
 
@@ -713,8 +735,9 @@ class FileOpeningRolesTest {
 				"providerMoveUnlistedDanglingLink", "secureDirectoryMoveUnlistedDanglingLink",
 				"deleteUnlistedDanglingLinkBesideAListedOne", "deleteUnlistedSiblingThroughLinkedParent",
 				"deleteUnlistedSiblingThroughRealParent", "deleteUnlistedFileThroughLinkedParent",
-				"deleteTheLinkedParent", "deleteTheRealParent", "moveUnlistedSiblingThroughLinkedParent",
-				"moveListedLinkThroughLinkedParent", "filesCopyReplacingExactlyListedDanglingLinkWithoutOverwrite",
+				"deleteThroughAParentLinkedElsewhereLater", "deleteTheLinkedParent", "deleteTheRealParent",
+				"moveUnlistedSiblingThroughLinkedParent", "moveListedLinkThroughLinkedParent",
+				"filesCopyReplacingExactlyListedDanglingLinkWithoutOverwrite",
 				"filesMoveReplacingExactlyListedDanglingLinkWithoutOverwrite",
 				"secureDirectoryMoveReplacingExactlyListedDanglingLinkWithoutOverwrite",
 				"secureDirectoryMoveReplacingDanglingLinkReadOnly", "secureDirectoryListThroughReadingPath",
@@ -871,16 +894,11 @@ class FileOpeningRolesTest {
 	}
 
 	/**
-	 * Makes the folder {@link #REAL_PARENT} and the link {@link #LINKED_PARENT} to
-	 * it, as the test class.
+	 * Skips the test where the system could not make the link
+	 * {@link #LINKED_PARENT}.
 	 */
-	private static void linkTheParent() {
-		try {
-			Files.createDirectories(REAL_PARENT);
-		} catch (IOException e) {
-			throw new IllegalStateException(e);
-		}
-		symbolicLink(LINKED_PARENT, REAL_PARENT);
+	private static void assumeLinkedParent() {
+		Assumptions.assumeTrue(Files.isSymbolicLink(LINKED_PARENT), "This system does not let the test make a link");
 	}
 
 	/**
@@ -1353,12 +1371,12 @@ class FileOpeningRolesTest {
 			assertLinkDeleted(link.toAbsolutePath(), link);
 		}
 		case "deleteListedLinkThroughLinkedParent" -> {
-			linkTheParent();
+			assumeLinkedParent();
 			Path link = danglingLink(REAL_PARENT.resolve("link.txt"), FOLDER.resolve("outside.txt"));
 			assertLinkDeleted(LINKED_PARENT.resolve("link.txt"), link);
 		}
 		case "deleteListedLinkThroughRealParent" -> {
-			linkTheParent();
+			assumeLinkedParent();
 			Path link = danglingLink(REAL_PARENT.resolve("link.txt"), FOLDER.resolve("outside.txt"));
 			assertLinkDeleted(link, link);
 		}
@@ -1553,37 +1571,45 @@ class FileOpeningRolesTest {
 			assertDeletionRefused(danglingLink(EXACT.resolve("other.txt"), FOLDER.resolve("outside.txt")));
 		}
 		case "deleteUnlistedSiblingThroughLinkedParent" -> {
-			linkTheParent();
+			assumeLinkedParent();
 			danglingLink(REAL_PARENT.resolve("other.txt"), FOLDER.resolve("outside.txt"));
 			assertDeletionRefused(LINKED_PARENT.resolve("other.txt"));
 		}
 		case "deleteUnlistedSiblingThroughRealParent" -> {
-			linkTheParent();
+			assumeLinkedParent();
 			assertDeletionRefused(danglingLink(REAL_PARENT.resolve("other.txt"), FOLDER.resolve("outside.txt")));
 		}
 		case "deleteUnlistedFileThroughLinkedParent" -> {
-			linkTheParent();
+			assumeLinkedParent();
 			existing(REAL_PARENT.resolve("file.txt"));
 			assertDeletionRefused(LINKED_PARENT.resolve("file.txt"));
 			assertEquals(OLD_CONTENT, content(REAL_PARENT.resolve("file.txt")));
 		}
+		case "deleteThroughAParentLinkedElsewhereLater" -> {
+			assumeLinkedParent();
+			assertDoesNotThrow(() -> Files.delete(LINKED_PARENT));
+			symbolicLink(LINKED_PARENT, READ_ONLY);
+			existing(READ_ONLY.resolve("link.txt"));
+			assertDeletionRefused(LINKED_PARENT.resolve("link.txt"));
+			assertEquals(OLD_CONTENT, content(READ_ONLY.resolve("link.txt")));
+		}
 		case "deleteTheLinkedParent" -> {
-			linkTheParent();
+			assumeLinkedParent();
 			assertDeletionRefused(LINKED_PARENT);
 			assertTrue(Files.isSymbolicLink(LINKED_PARENT), "the link to the folder was replaced");
 		}
 		case "deleteTheRealParent" -> {
-			linkTheParent();
+			assumeLinkedParent();
 			assertDeletionRefused(REAL_PARENT);
 		}
 		case "moveUnlistedSiblingThroughLinkedParent" -> {
-			linkTheParent();
+			assumeLinkedParent();
 			Path link = danglingLink(REAL_PARENT.resolve("other.txt"), FOLDER.resolve("outside.txt"));
 			assertRefusedKeepsLink(() -> FileOpeningRolesMain.filesMove(LINKED_PARENT.resolve("other.txt"),
 					LINKED_PARENT.resolve("moved.txt"), false), link, REAL_PARENT.resolve("moved.txt"));
 		}
 		case "moveListedLinkThroughLinkedParent" -> {
-			linkTheParent();
+			assumeLinkedParent();
 			Path link = danglingLink(REAL_PARENT.resolve("link.txt"), FOLDER.resolve("outside.txt"));
 			assertRefusedKeepsLink(() -> FileOpeningRolesMain.filesMove(LINKED_PARENT.resolve("link.txt"),
 					LINKED_PARENT.resolve("moved.txt"), false), link, REAL_PARENT.resolve("moved.txt"));
