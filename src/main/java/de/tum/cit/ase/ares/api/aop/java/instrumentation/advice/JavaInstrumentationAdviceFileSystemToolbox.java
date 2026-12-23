@@ -138,6 +138,18 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			// charset, [Locale]) - only the file (index 0); the charset name is not a path.
 			Map.entry("java.io.PrintWriter.<init>", IgnoreValues.allExcept(0)),
 			Map.entry("java.util.Formatter.<init>", IgnoreValues.allExcept(0)),
+			// InputStreamReader(InputStream, String charset) and OutputStreamWriter(
+			// OutputStream, String charset) wrap an open stream; the charset name is not a
+			// path.
+			Map.entry("java.io.InputStreamReader.<init>", IgnoreValues.ALL),
+			Map.entry("java.io.OutputStreamWriter.<init>", IgnoreValues.ALL),
+			// Properties.store/storeToXML write to an open stream; the comment and the
+			// charset name are not paths.
+			Map.entry("java.util.Properties.store", IgnoreValues.ALL),
+			Map.entry("java.util.Properties.storeToXML", IgnoreValues.ALL),
+			// ImageIO.write(RenderedImage, String format, File|stream) - only the target
+			// (index 2); a format name like "png" is not a path.
+			Map.entry("javax.imageio.ImageIO.write", IgnoreValues.allExcept(2)),
 			// FileSystemView.getChild(File dir, String name) and isParent(File dir, File
 			// file) list dir; only dir is checked, the name is not a path and the file is
 			// not listed.
@@ -1147,13 +1159,13 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	// <editor-fold desc="Check methods">
 	/**
-	 * The {@code Files} methods that always open their file for writing. Given no
-	 * options they create a missing file or empty an existing one; given options,
-	 * the JDK adds {@code WRITE} to them.
+	 * The methods that always open their file for writing. Given no options they
+	 * create a missing file or empty an existing one; given options, the JDK adds
+	 * {@code WRITE} to them.
 	 */
 	@Nonnull
 	private static final Set<String> WRITE_OPENING_METHODS = Set.of("java.nio.file.Files.write",
-			"java.nio.file.Files.writeString", "java.nio.file.Files.newOutputStream",
+			"javax.imageio.ImageIO.write", "java.nio.file.Files.writeString", "java.nio.file.Files.newOutputStream",
 			"java.nio.file.Files.newBufferedWriter", "java.nio.file.spi.FileSystemProvider.newOutputStream");
 
 	/**
@@ -3101,6 +3113,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				String actionToCheck = WRITE_ACTION.equals(actionCheck.getKey())
 						? resolveWriteAction(parameters, ignoredParameters)
 						: actionCheck.getKey();
+				if (isAllowedStepOfReplacingAFile(actionToCheck, parameters, instance)) {
+					continue;
+				}
 				checkFileSystemInteractionForAction(actionToCheck, Boolean.TRUE.equals(actionCheck.getValue()),
 						declaringTypeName, methodName, methodSignature, attributes, parameters, instance,
 						fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
@@ -3116,6 +3131,40 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		} finally {
 			exitAdvice();
 		}
+	}
+
+	/**
+	 * Tells whether the JDK deletes a file, or makes it anew, only to replace it
+	 * for a checked {@code Files.copy} or {@code ImageIO.write}. Replacing is an
+	 * overwrite, so the overwrite rule allows both steps. Deleting a missing file
+	 * changes nothing.
+	 *
+	 * @param action     the resolved action of the step
+	 * @param parameters its arguments, the file first
+	 * @param instance   its receiver, or {@code null}
+	 * @return {@code true} for a step that needs no further check
+	 */
+	private static boolean isAllowedStepOfReplacingAFile(@Nonnull String action, @Nullable Object[] parameters,
+			@Nullable Object instance) {
+		boolean deletes = "delete".equals(action);
+		if (!deletes && !"create".equals(action)
+				|| !isJdkReplacingAFileWithoutStudentCode(getValueFromSettings("restrictedPackage"))) {
+			return false;
+		}
+		@Nullable
+		Object file = instance instanceof File ? instance : parameterAt(parameters, 0);
+		@Nullable
+		FileTarget target = variableToTarget(file, true);
+		if (target == null) {
+			return false;
+		}
+		if (deletes && !Files.exists(target.path(), LinkOption.NOFOLLOW_LINKS)) {
+			return true;
+		}
+		@Nullable
+		String[] allowedPaths = getValueFromSettings("pathsAllowedToBeOverwritten");
+		return checkValuesOfAction(true, namedLinksOf("overwrite", allowedPaths), new Object[] { file }, allowedPaths,
+				IgnoreValues.NONE, true) == null;
 	}
 
 	/**

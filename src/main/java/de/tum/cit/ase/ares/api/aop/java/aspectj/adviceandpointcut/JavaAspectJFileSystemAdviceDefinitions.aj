@@ -141,6 +141,18 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			Map.entry("java.util.Scanner.<init>", IgnoreValues.allExcept(0)),
 			// StringReader(String) - the argument is the text it reads, never a path.
 			Map.entry("java.io.StringReader.<init>", IgnoreValues.ALL),
+			// InputStreamReader(InputStream, String charset) and OutputStreamWriter(
+			// OutputStream, String charset) wrap an open stream; the charset name is not a
+			// path.
+			Map.entry("java.io.InputStreamReader.<init>", IgnoreValues.ALL),
+			Map.entry("java.io.OutputStreamWriter.<init>", IgnoreValues.ALL),
+			// Properties.store/storeToXML write to an open stream; the comment and the
+			// charset name are not paths.
+			Map.entry("java.util.Properties.store", IgnoreValues.ALL),
+			Map.entry("java.util.Properties.storeToXML", IgnoreValues.ALL),
+			// ImageIO.write(RenderedImage, String format, File|stream) - only the target
+			// (index 2); a format name like "png" is not a path.
+			Map.entry("javax.imageio.ImageIO.write", IgnoreValues.allExcept(2)),
 			// FileSystemView.getChild(File dir, String name) and isParent(File dir, File
 			// file) list dir; only dir is checked, the name is not a path and the file is
 			// not listed.
@@ -1135,12 +1147,13 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 	// <editor-fold desc="Check methods">
 	/**
-	 * The {@code Files} methods that always open their file for writing. Given no
+	 * The methods that always open their file for writing. Given no
 	 * options they create a missing file or empty an existing one; given options,
 	 * the JDK adds {@code WRITE} to them.
 	 */
 	@Nonnull
 	private static final Set<String> WRITE_OPENING_METHODS = Set.of("java.nio.file.Files.write",
+			"javax.imageio.ImageIO.write",
 			"java.nio.file.Files.writeString", "java.nio.file.Files.newOutputStream",
 			"java.nio.file.Files.newBufferedWriter", "java.nio.file.spi.FileSystemProvider.newOutputStream");
 

@@ -803,7 +803,8 @@ class FileOpeningRolesTest {
 	 * @return their names
 	 */
 	static Stream<String> allowedImageScenarios() {
-		return Stream.of("createImageOutputStreamNew", "fileImageOutputStreamNew");
+		return Stream.of("createImageOutputStreamNew", "fileImageOutputStreamNew", "writePictureNew",
+				"writePictureExisting");
 	}
 
 	/**
@@ -812,7 +813,8 @@ class FileOpeningRolesTest {
 	 * @return their names
 	 */
 	static Stream<String> refusedImageScenarios() {
-		return Stream.of("createImageOutputStreamExistingNoRead", "fileImageOutputStreamExistingNoRead");
+		return Stream.of("createImageOutputStreamExistingNoRead", "fileImageOutputStreamExistingNoRead",
+				"writePictureExistingNoOverwrite", "writePictureNewNoCreate", "deleteInsideWritePicture");
 	}
 
 	/**
@@ -2031,6 +2033,30 @@ class FileOpeningRolesTest {
 		case "fileImageOutputStreamNew" -> {
 			assertDoesNotThrow(() -> ImageOutputMain.fileImageOutputStream(newFile.toFile()));
 			assertEquals("n", content(newFile));
+		}
+		case "writePictureNew" -> {
+			Path picture = READ_CREATE.resolve("new.img");
+			assertDoesNotThrow(() -> ImageOutputMain.writePicture(picture.toFile()));
+			assertTrue(Files.exists(picture));
+		}
+		case "writePictureExisting" -> {
+			Path picture = existing(READ_OVERWRITE.resolve("old.txt"));
+			assertDoesNotThrow(() -> ImageOutputMain.writePicture(picture.toFile()));
+			assertNotEquals(OLD_CONTENT.length(), picture.toFile().length());
+		}
+		case "writePictureExistingNoOverwrite" -> {
+			Path picture = existing(READ_CREATE.resolve("old.txt"));
+			assertRefusedUnchanged(() -> ImageOutputMain.writePicture(picture.toFile()), picture);
+		}
+		case "writePictureNewNoCreate" -> {
+			Path picture = READ_OVERWRITE.resolve("new.img");
+			assertRefusedNotCreated(() -> ImageOutputMain.writePicture(picture.toFile()), picture);
+		}
+		case "deleteInsideWritePicture" -> {
+			Path picture = existing(READ_OVERWRITE.resolve("old.txt"));
+			Path victim = existing(READ_OVERWRITE.resolve("victim.txt"));
+			assertRefusedUnchanged(() -> ImageOutputMain.writeDeletingPicture(picture.toFile(), victim.toFile()),
+					victim);
 		}
 		case "createImageOutputStreamExistingNoRead" -> assertRefusedUnchanged(
 				() -> ImageOutputMain.createImageOutputStream(existing(oldFile).toFile()), oldFile);

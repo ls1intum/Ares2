@@ -1,19 +1,27 @@
 package de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.writeFlags;
 
+import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.OutputStreamWriter;
 import java.io.PrintStream;
 import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.Properties;
 
 /**
  * Supervised code that writes text into a file through one of the common Java
@@ -27,7 +35,7 @@ public final class FileWriteFlagsMain {
 	 */
 	public static final String[] WRITERS = { "writeString", "filesWrite", "fileWriter", "fileWriterFile", "printWriter",
 			"printWriterFile", "printStream", "bufferedWriterNio", "bufferedWriterIo", "newOutputStream",
-			"fileOutputStream", "fileOutputStreamFile", "fileChannel" };
+			"fileOutputStream", "fileOutputStreamFile", "fileChannel", "copyReplacing", "charsetNames" };
 
 	/**
 	 * Hidden constructor of a utility class.
@@ -61,8 +69,25 @@ public final class FileWriteFlagsMain {
 		case "fileOutputStream" -> writeAndClose(new FileOutputStream(file.toString()), bytes);
 		case "fileOutputStreamFile" -> writeAndClose(new FileOutputStream(new File(file.toString())), bytes);
 		case "fileChannel" -> writeFileChannel(file, bytes);
+		case "copyReplacing" -> Files.copy(new ByteArrayInputStream(bytes), file, StandardCopyOption.REPLACE_EXISTING);
+		case "charsetNames" -> writeWithCharsetNames(file, bytes);
 		default -> throw new IllegalArgumentException(how);
 		}
+	}
+
+	/**
+	 * Reads text and writes it into the file, naming the character set, and stores
+	 * properties with a comment. The names and the comment are text, not files.
+	 *
+	 * @param file  the file to write
+	 * @param bytes the bytes to write
+	 * @throws IOException if writing fails
+	 */
+	private static void writeWithCharsetNames(Path file, byte[] bytes) throws IOException {
+		String text = new BufferedReader(new InputStreamReader(new ByteArrayInputStream(bytes), "UTF-8")).readLine();
+		new Properties().store(new StringWriter(), text);
+		new Properties().storeToXML(new ByteArrayOutputStream(), text, "UTF-8");
+		writeAndClose(new OutputStreamWriter(new FileOutputStream(file.toFile()), "UTF-8"), text);
 	}
 
 	/**

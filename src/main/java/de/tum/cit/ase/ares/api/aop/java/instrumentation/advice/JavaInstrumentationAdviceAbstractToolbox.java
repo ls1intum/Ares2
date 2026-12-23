@@ -591,16 +591,41 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	 * @return {@code true} if the JDK's temp-file code itself is acting
 	 */
 	static boolean isJdkTempFileHelperCallingWithoutStudentCode(@Nullable String restrictedPackage) {
+		return isJdkActingWithoutStudentCode(frame -> "java.nio.file.TempFileHelper".equals(frame.getClassName()),
+				restrictedPackage);
+	}
+
+	/**
+	 * Tells whether the JDK's own {@code Files.copy} or {@code ImageIO.write} is on
+	 * the call stack with no student code between it and this check. Both replace a
+	 * file by deleting it and making it anew.
+	 *
+	 * @param restrictedPackage the package holding the student code
+	 * @return {@code true} if one of the two methods itself is acting
+	 */
+	static boolean isJdkReplacingAFileWithoutStudentCode(@Nullable String restrictedPackage) {
+		return isJdkActingWithoutStudentCode(frame -> isMethod(frame, "java.nio.file.Files", "copy")
+				|| isMethod(frame, "javax.imageio.ImageIO", "write"), restrictedPackage);
+	}
+
+	/**
+	 * Tells whether a frame of a class the JVM loaded itself is on the call stack
+	 * with no student code between it and this check.
+	 *
+	 * @param wanted            which frame to look for
+	 * @param restrictedPackage the package holding the student code
+	 * @return {@code true} if that frame comes before any student frame
+	 */
+	private static boolean isJdkActingWithoutStudentCode(@Nonnull Predicate<StackWalker.StackFrame> wanted,
+			@Nullable String restrictedPackage) {
 		return STACK_WALKER_WITH_CLASS_REFERENCE.walk(frames -> {
 			Iterator<StackWalker.StackFrame> iterator = frames.iterator();
 			while (iterator.hasNext()) {
 				StackWalker.StackFrame frame = iterator.next();
-				String className = frame.getClassName();
-				if ("java.nio.file.TempFileHelper".equals(className)
-						&& frame.getDeclaringClass().getClassLoader() == null) {
+				if (wanted.test(frame) && frame.getDeclaringClass().getClassLoader() == null) {
 					return Boolean.TRUE;
 				}
-				if (isStudentFrame(className, restrictedPackage)) {
+				if (isStudentFrame(frame.getClassName(), restrictedPackage)) {
 					return Boolean.FALSE;
 				}
 			}

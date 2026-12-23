@@ -21,5 +21,6 @@ regardingTheSupervisedCode:
       - importTheFollowingPackage: "java.nio.channels"
       - importTheFollowingPackage: "java.nio.charset"
       - importTheFollowingPackage: "java.nio.file"
+      - importTheFollowingPackage: "java.util"
     regardingTimeouts:
       - timeout: 3000
