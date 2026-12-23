@@ -29,45 +29,72 @@ class JavaAspectJSupervisionEndTest {
 		JavaAOPTestCaseSettings.reset();
 	}
 
-	/**
-	 * Tells on a new thread whether that thread goes unchecked.
-	 *
-	 * @return {@code true} if the new thread is unchecked
-	 * @throws InterruptedException if waiting for the thread is interrupted
-	 */
-	private static boolean isUncheckedOnAnotherThread() throws InterruptedException {
-		AtomicBoolean unchecked = new AtomicBoolean();
-		Thread other = new Thread(
-				() -> unchecked.set(JavaAspectJAbstractAdviceDefinitions.isUncheckedOutsideASupervisedTest()));
-		other.start();
-		other.join();
-		return unchecked.get();
+	/** A thread that tells whether it goes unchecked. */
+	private static final class AskingThread extends Thread {
+
+		/** What the check said on this thread. */
+		private final AtomicBoolean unchecked = new AtomicBoolean();
+
+		/** Asks the check. */
+		@Override
+		public void run() {
+			unchecked.set(JavaAspectJAbstractAdviceDefinitions.isUncheckedOutsideASupervisedTest());
+		}
+
+		/**
+		 * Starts the thread and waits for its answer.
+		 *
+		 * @return {@code true} if the thread is unchecked
+		 * @throws InterruptedException if waiting for the thread is interrupted
+		 */
+		boolean goesUnchecked() throws InterruptedException {
+			start();
+			join();
+			return unchecked.get();
+		}
 	}
 
 	/**
-	 * After a test, only the thread that ended it goes unchecked, and a refusal
-	 * names the ended test as its reason.
+	 * After a test, the thread that ended it goes unchecked and one created before
+	 * does not, and a refusal names the ended test as its reason.
 	 */
 	@Test
 	void onlyTheEndingThreadGoesUncheckedAfterTheTest() throws InterruptedException {
 		JavaAOPTestCaseSettings.reset();
+		AskingThread createdDuringTheTest = new AskingThread();
 		assertFalse(JavaAspectJAbstractAdviceDefinitions.isUncheckedOutsideASupervisedTest());
 
 		JavaAOPTestCaseSettings.endSupervision();
 
 		assertTrue(JavaAspectJAbstractAdviceDefinitions.isUncheckedOutsideASupervisedTest());
-		assertFalse(isUncheckedOnAnotherThread());
+		assertFalse(createdDuringTheTest.goesUnchecked());
 		assertEquals(JavaAspectJAbstractAdviceDefinitions.localize("security.advice.denial.reason.test.ended"),
 				JavaAspectJAbstractAdviceDefinitions.buildDenialReason("file", "read", true));
+	}
+
+	/**
+	 * A thread the ending thread creates after the test goes unchecked, until the
+	 * next test ends.
+	 */
+	@Test
+	void threadCreatedAfterTheTestGoesUncheckedUntilTheNextEnd() throws InterruptedException {
+		JavaAOPTestCaseSettings.endSupervision();
+		AskingThread createdAfterTheTest = new AskingThread();
+		AskingThread leftForTheNextTest = new AskingThread();
+
+		assertTrue(createdAfterTheTest.goesUnchecked());
+		JavaAOPTestCaseSettings.endSupervision();
+		assertFalse(leftForTheNextTest.goesUnchecked());
 	}
 
 	/** An unguarded phase leaves every thread unchecked. */
 	@Test
 	void suspendedSupervisionLeavesEveryThreadUnchecked() throws InterruptedException {
+		AskingThread createdDuringTheTest = new AskingThread();
 		JavaAOPTestCaseSettings.endSupervision();
 		JavaAOPTestCaseSettings.suspendSupervision();
 
-		assertTrue(isUncheckedOnAnotherThread());
+		assertTrue(createdDuringTheTest.goesUnchecked());
 	}
 
 	/**

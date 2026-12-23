@@ -374,11 +374,24 @@ public final class JavaAOPTestCaseSettings {
 
 	/**
 	 * The thread that ended the last supervised test, or {@code null} while a test
-	 * runs supervised. Only this thread, which runs JUnit and Ares, goes unchecked
-	 * after a test has ended; any other thread the test left running, such as a
-	 * shutdown hook, keeps being checked against no allowance at all.
+	 * runs supervised. This thread, which runs JUnit and Ares, goes unchecked after
+	 * a test has ended, and so do the threads it creates from then on. Any other
+	 * thread the test left running, such as a shutdown hook, keeps being checked
+	 * against no allowance at all.
 	 */
 	private static volatile Thread supervisionEndedOnThread = null;
+
+	/**
+	 * Marks the end of the last supervised test, a new object for each end, so a
+	 * thread created after an earlier end is not taken for a later one's.
+	 */
+	private static volatile Object supervisionEndMark = null;
+
+	/**
+	 * The end mark a thread carries: set on the thread that ended a test, and
+	 * inherited by each thread that one creates afterwards.
+	 */
+	private static final InheritableThreadLocal<Object> INHERITED_END_MARK = new InheritableThreadLocal<>();
 
 	/**
 	 * Whether no thread is checked at all, because Ares does not guard what runs
@@ -389,12 +402,16 @@ public final class JavaAOPTestCaseSettings {
 	/**
 	 * Ends a supervised test. Every allowance goes, but the package, the test
 	 * classes and the modes stay, so code the test left running is refused from now
-	 * on. The calling thread goes unchecked until the next test is armed. The
-	 * package is never cleared here, since a moment without it would check nothing.
+	 * on. The calling thread, and each thread it creates from now on, goes
+	 * unchecked until the next test is armed. The package is never cleared here,
+	 * since a moment without it would check nothing.
 	 */
 	public static void endSupervision() {
 		synchronized (SETTINGS_LOCK) {
 			clearAllowances();
+			Object endMark = new Object();
+			INHERITED_END_MARK.set(endMark);
+			JavaAOPTestCaseSettings.supervisionEndMark = endMark;
 			JavaAOPTestCaseSettings.supervisionEndedOnThread = Thread.currentThread();
 			JavaAOPTestCaseSettings.supervisionSuspended = false;
 		}
@@ -427,6 +444,7 @@ public final class JavaAOPTestCaseSettings {
 			clearAllowances();
 			JavaAOPTestCaseSettings.pathsProtectedFromChange = null;
 			JavaAOPTestCaseSettings.supervisionEndedOnThread = null;
+			JavaAOPTestCaseSettings.supervisionEndMark = null;
 			JavaAOPTestCaseSettings.supervisionSuspended = false;
 		}
 	}

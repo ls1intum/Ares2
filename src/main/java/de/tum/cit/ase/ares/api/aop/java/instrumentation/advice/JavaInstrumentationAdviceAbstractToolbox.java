@@ -887,14 +887,23 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	/**
 	 * Whether the current thread goes unchecked outside a supervised test: every
 	 * thread while Ares guards nothing, such as during a deactivated policy, and
-	 * the thread that ended the last test, which runs JUnit and Ares, until the
-	 * next test is armed. Every other thread stays checked.
+	 * the thread that ended the last test, which runs JUnit and Ares, with each
+	 * thread it created since, until the next test is armed. Every other thread
+	 * stays checked.
 	 *
 	 * @return {@code true} if the current thread is not checked
 	 */
 	static boolean isUncheckedOutsideASupervisedTest() {
-		return Boolean.TRUE.equals(getValueFromSettings("supervisionSuspended"))
-				|| getValueFromSettings("supervisionEndedOnThread") == Thread.currentThread();
+		if (Boolean.TRUE.equals(getValueFromSettings("supervisionSuspended"))) {
+			return true;
+		}
+		Thread endedOnThread = getValueFromSettings("supervisionEndedOnThread");
+		if (endedOnThread == null) {
+			return false;
+		}
+		InheritableThreadLocal<Object> inheritedEndMark = getValueFromSettings("INHERITED_END_MARK");
+		Object endMark = getValueFromSettings("supervisionEndMark");
+		return endedOnThread == Thread.currentThread() || endMark != null && inheritedEndMark.get() == endMark;
 	}
 
 	/**
