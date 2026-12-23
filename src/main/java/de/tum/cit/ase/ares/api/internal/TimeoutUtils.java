@@ -29,9 +29,6 @@ public final class TimeoutUtils {
 	private static final Duration MAXIMUM_TERMINATION_GRACE_PERIOD = Duration.ofDays(1);
 	private static final int UNRESPONSIVE_TIMEOUT_EXIT_CODE = 124;
 
-	/** The first Java release whose {@code Thread.stop} always refuses. */
-	private static final int THREAD_STOP_REMOVED_IN = 20;
-
 	private TimeoutUtils() {
 	}
 
@@ -243,8 +240,7 @@ public final class TimeoutUtils {
 			}
 			throw ex.getCause();
 		} catch (@SuppressWarnings("unused") TimeoutException ex) {
-			terminateTimedOutExecution(future, executorService, threadFactory.lastThread(), terminationGraceNanos,
-					fatalProcessTerminator);
+			terminateTimedOutExecution(future, executorService, terminationGraceNanos, fatalProcessTerminator);
 			throw generateTimeoutFailure(timeout, privilegedTimeout);
 		} finally {
 			executorService.shutdownNow();
@@ -279,47 +275,23 @@ public final class TimeoutUtils {
 	}
 
 	/**
-	 * Stops a timed-out execution. One interruption asks it to stop; a second one
-	 * could race with code leaving its body. Code that ignores it is stopped where
-	 * the JVM still allows that, Java 19 and older. Code still running after that
-	 * would outlive its security and IO lifecycle, so the whole test JVM is then
-	 * ended with exit code 124 and the build tool reports a crashed fork.
+	 * Stops a timed-out execution with a single interruption and waits up to the
+	 * grace period for its worker to end. A worker that ignores the interruption
+	 * would outlive the test's security lifecycle in a reused JVM, so the whole
+	 * process is then ended with exit code 124.
 	 *
 	 * @param future                 the timed-out execution.
 	 * @param executorService        the executor running it.
-	 * @param worker                 the thread running it, or {@code null}.
-	 * @param terminationGraceNanos  how long to wait after each stop request, in
-	 *                               nanoseconds.
+	 * @param terminationGraceNanos  the time the worker gets to stop.
 	 * @param fatalProcessTerminator ends the process with an exit code.
 	 */
-	static void terminateTimedOutExecution(Future<?> future, ExecutorService executorService, Thread worker,
+	static void terminateTimedOutExecution(Future<?> future, ExecutorService executorService,
 			long terminationGraceNanos, IntConsumer fatalProcessTerminator) {
 		executorService.shutdown();
 		future.cancel(true);
-		if (!awaitTermination(executorService, terminationGraceNanos)
-				&& !(stopWorker(worker) && awaitTermination(executorService, terminationGraceNanos))) {
+		if (!awaitTermination(executorService, terminationGraceNanos)) {
 			fatalProcessTerminator.accept(UNRESPONSIVE_TIMEOUT_EXIT_CODE);
 			throw new AssertionError("Fatal process terminator returned without terminating the test worker"); //$NON-NLS-1$
-		}
-	}
-
-	/**
-	 * Stops a thread that ignored its interruption, on Java 19 and older. Newer
-	 * JVMs refuse {@code Thread.stop}, and then nothing is attempted.
-	 *
-	 * @param worker the thread to stop, or {@code null}
-	 * @return {@code true} if the thread was asked to stop
-	 */
-	@SuppressWarnings({ "deprecation", "removal" })
-	static boolean stopWorker(Thread worker) {
-		if (worker == null || Runtime.version().feature() >= THREAD_STOP_REMOVED_IN) {
-			return false;
-		}
-		try {
-			worker.stop();
-			return true;
-		} catch (UnsupportedOperationException unsupported) {
-			return false;
 		}
 	}
 
@@ -437,12 +409,9 @@ public final class TimeoutUtils {
 		 */
 		private static final AtomicInteger TIMEOUT_THREAD_ID = new AtomicInteger(1);
 
-		/** The thread this factory created last, so a timed-out one can be stopped. */
-		private volatile Thread lastThread;
-
 		/**
-		 * Creates a named daemon thread for the given work, asks for normal priority
-		 * and remembers it as the last thread.
+		 * Creates a named daemon thread for the given work and asks for normal
+		 * priority.
 		 *
 		 * @param r the work the thread runs
 		 * @return the new thread, not yet started
@@ -454,17 +423,7 @@ public final class TimeoutUtils {
 			if (thread.getPriority() != Thread.NORM_PRIORITY) {
 				thread.setPriority(Thread.NORM_PRIORITY);
 			}
-			lastThread = thread;
 			return thread;
-		}
-
-		/**
-		 * Returns the thread this factory created last.
-		 *
-		 * @return the thread, or {@code null} before the first one
-		 */
-		Thread lastThread() {
-			return lastThread;
 		}
 	}
 }
