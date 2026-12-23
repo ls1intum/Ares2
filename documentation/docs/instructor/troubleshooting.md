@@ -121,7 +121,7 @@ Version gate, unknown fields, and values the enforcement layers cannot honour.
 
 Java cannot stop code that ignores its interruption, such as an endless loop. When such code still
 runs after `@StrictTimeout` and a short grace period, Ares gives up the test run. The same happens
-when a thread the test started still works, or has a task planned for later:
+when a thread the test started still works, or waits to run a task later:
 
 - The test itself fails with its timeout.
 - Every later test fails with "This test did not run, because the code of the earlier test … did not
@@ -135,9 +135,9 @@ Results from before the timeout stay. Fix the endless code first, or shut down t
 left open. The later tests then run again.
 
 Ares guards `@BeforeAll` methods only when its annotations are on the class. With the annotations on
-the methods alone, such a method still runs in a later class, and what it does is refused.
+the methods alone, such a method still runs in a later class, and Ares refuses what it does.
 
-The ten seconds also apply when the test JVM ends normally, so a shutdown hook has that long.
+A shutdown hook has the same ten seconds in every run, after a normal end too.
 
 A test without `@StrictTimeout` has no time limit. Give the build a limit of its own as well, such
 as `forkedProcessTimeoutInSeconds` in Maven Surefire or `timeout` of Gradle's `test` task. It is the
