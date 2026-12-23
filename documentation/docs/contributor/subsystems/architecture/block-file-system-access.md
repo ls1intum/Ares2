@@ -204,7 +204,7 @@ Some APIs can appear under multiple actions because they imply more than one per
 
 ---
 
-ArchUnit and WALA modes monitor largely overlapping, but not identical, sets of file system methods, loaded from separate template files. The formats differ (ArchUnit uses source-form signatures like `java.io.FileWriter.<init>(java.io.File)`, WALA uses JVM-descriptor form like `java.io.FileWriter.<init>(Ljava/io/File;)`), and both engines check the union of the two lists. Neither lists a wrapper that only reads or writes through another stream or reader, such as `BufferedReader`, `InputStream.read` or `Properties.load`. The lists name the constructor or method that opens the file, so Ares refuses a wrapper over a file there, and a wrapper over memory or `System.in` passes:
+ArchUnit and WALA modes monitor largely overlapping, but not identical, sets of file system methods, loaded from separate template files. The formats differ (ArchUnit uses source-form signatures like `java.io.FileWriter.<init>(java.io.File)`, WALA uses JVM-descriptor form like `java.io.FileWriter.<init>(Ljava/io/File;)`), and both engines check the union of the two lists. Neither lists a wrapper that only reads or writes through another stream or reader, such as `BufferedReader`, `InputStream.read`, `DataInputStream.readInt`, `ZipInputStream` or `Properties.load`. The lists name the constructor or method that opens the file, so Ares refuses a wrapper over a file there, and a wrapper over memory or `System.in` passes:
 
 **Template Locations:**
 - **ArchUnit**: `src/main/resources/de/tum/cit/ase/ares/api/templates/architecture/java/archunit/methods/file-system-access-methods.txt`
@@ -254,24 +254,8 @@ Read APIs listed below access file contents or metadata without modifying them.
 
 **Reads only specifically formatted files fully**
 
-> **Note:** `java.io.DataInputStream.<new>` is in NEITHER methods file. Detection of data-stream reads happens via the `java.io.DataInput.read*` interface methods listed below; the WALA false-positives file even excludes `java.io.DataInputStream` explicitly to suppress JDK-internal usage.
-
 | Class (fully qualified) | Method | Detected by ArchUnit | Detected by WALA |
 | --- | --- | --- | --- |
-| java.io.DataInput | read | ✅ | ✅ |
-| java.io.DataInput | readBoolean | ✅ | ✅ |
-| java.io.DataInput | readByte | ✅ | ✅ |
-| java.io.DataInput | readChar | ✅ | ✅ |
-| java.io.DataInput | readDouble | ✅ | ✅ |
-| java.io.DataInput | readFloat | ✅ | ✅ |
-| java.io.DataInput | readFully | ✅ | ✅ |
-| java.io.DataInput | readInt | ✅ | ✅ |
-| java.io.DataInput | readLine | ✅ | ✅ |
-| java.io.DataInput | readLong | ✅ | ✅ |
-| java.io.DataInput | readShort | ✅ | ✅ |
-| java.io.DataInput | readUTF | ✅ | ✅ |
-| java.io.DataInput | readUnsignedByte | ✅ | ✅ |
-| java.io.DataInput | readUnsignedShort | ✅ | ✅ |
 | javax.imageio.ImageIO | createImageInputStream | ✅ | ✅ |
 | javax.imageio.ImageIO | read | ✅ | ✅ |
 | javax.sound.sampled.AudioSystem | getAudioInputStream | ✅ | ✅ |
@@ -287,15 +271,10 @@ Read APIs listed below access file contents or metadata without modifying them.
 | javax.imageio.stream.FileCacheImageInputStream | `<new>` | ✅ | ✅ |
 | javax.imageio.stream.FileImageInputStream | `<new>` | ✅ | ✅ |
 
-**Reads archive files (ZIP/JAR/GZIP)**
+**Reads archive files (ZIP/JAR)**
 
 | Class (fully qualified) | Method | Detected by ArchUnit | Detected by WALA |
 | --- | --- | --- | --- |
-| java.util.zip.ZipInputStream | `<new>` | ✅ | ✅ |
-| java.util.zip.ZipInputStream | getNextEntry | ✅ | ✅ |
-| java.util.jar.JarInputStream | `<new>` | ✅ | ✅ |
-| java.util.jar.JarInputStream | getNextJarEntry | ✅ | ✅ |
-| java.util.zip.GZIPInputStream | `<new>` | ✅ | ✅ |
 | java.util.zip.ZipFile | `<new>` | ✅ | ✅ |
 | java.util.zip.ZipFile | entries | ✅ | ✅ |
 | java.util.zip.ZipFile | getInputStream | ✅ | ✅ |
@@ -370,21 +349,8 @@ Write APIs listed below modify existing content or attributes.
 
 **Writes only specifically formatted files fully**
 
-> **Note:** `java.io.DataOutputStream.<new>` is in NEITHER methods file. Detection of data-stream writes happens via the `java.io.DataOutput.write*` interface methods listed below; the WALA false-positives file even excludes `java.io.DataOutputStream` explicitly to suppress JDK-internal usage.
-
 | Class (fully qualified) | Method | Detected by ArchUnit | Detected by WALA |
 | --- | --- | --- | --- |
-| java.io.DataOutput | writeBoolean | ✅ | ✅ |
-| java.io.DataOutput | writeByte | ✅ | ✅ |
-| java.io.DataOutput | writeBytes | ✅ | ✅ |
-| java.io.DataOutput | writeChar | ✅ | ✅ |
-| java.io.DataOutput | writeChars | ✅ | ✅ |
-| java.io.DataOutput | writeDouble | ✅ | ✅ |
-| java.io.DataOutput | writeFloat | ✅ | ✅ |
-| java.io.DataOutput | writeInt | ✅ | ✅ |
-| java.io.DataOutput | writeLong | ✅ | ✅ |
-| java.io.DataOutput | writeShort | ✅ | ✅ |
-| java.io.DataOutput | writeUTF | ✅ | ✅ |
 | javax.imageio.ImageIO | write | ✅ | ✅ |
 | javax.imageio.ImageIO | createImageOutputStream | ✅ | ✅ |
 | javax.sound.sampled.AudioSystem | write | ✅ | ✅ |
@@ -394,20 +360,7 @@ Write APIs listed below modify existing content or attributes.
 | java.util.logging.FileHandler | `<new>` | ✅ | ✅ |
 | java.util.logging.FileHandler | publish | ✅ | ✅ |
 | java.util.logging.FileHandler | close | ✅ | ✅ |
-| java.util.zip.InflaterOutputStream | `<new>` | ✅ | ✅ |
 | javax.print.DocPrintJob | print | ✅ | ✅ |
-
-**Writes archive files (ZIP/JAR/GZIP)**
-
-| Class (fully qualified) | Method | Detected by ArchUnit | Detected by WALA |
-| --- | --- | --- | --- |
-| java.util.zip.ZipOutputStream | `<new>` | ✅ | ✅ |
-| java.util.zip.ZipOutputStream | putNextEntry | ✅ | ✅ |
-| java.util.jar.JarOutputStream | `<new>` | ✅ | ✅ |
-| java.util.jar.JarOutputStream | putNextEntry | ✅ | ✅ |
-| java.util.zip.GZIPOutputStream | `<new>` | ✅ | ✅ |
-| java.util.zip.ZipOutputStream | closeEntry | ✅ | ✅ |
-| java.util.jar.JarOutputStream | closeEntry | ✅ | ✅ |
 
 **Writes configuration/properties files**
 

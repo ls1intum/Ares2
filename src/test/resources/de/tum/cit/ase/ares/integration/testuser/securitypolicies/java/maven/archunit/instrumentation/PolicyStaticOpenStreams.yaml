@@ -1,0 +1,27 @@
+thisPolicyFileCompliesToThePolicyVersion: 1
+regardingTheSupervisedCode:
+  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_INSTRUMENTATION
+  theSupervisedCodeUsesTheFollowingPackage: "de.tum.cit.ase.ares"
+  theMainClassInsideThisPackageIs: "Main"
+  theFollowingClassesAreTestClasses:
+    - "de.tum.cit.ase.ares.integration.architecture.forbidden.StaticStreamAndAddressTest"
+    - "de.tum.cit.ase.ares.integration.architecture.forbidden.SystemAccessTest"
+  theFollowingResourceAccessesArePermitted:
+    # A network but no file permission, so the static file rules stay in force.
+    regardingFileSystemInteractions: [ ]
+    regardingNetworkConnections:
+      - onTheHost: "127.0.0.1"
+        onThePort: 25565
+        openConnections: true
+        sendData: true
+        receiveData: true
+    regardingCommandExecutions: [ ]
+    regardingThreadCreations: [ ]
+    regardingPackageImports:
+      - importTheFollowingPackage: "java.net"
+      - importTheFollowingPackage: "java.nio.charset"
+      - importTheFollowingPackage: "java.util"
+      - importTheFollowingPackage: "java.util.jar"
+      - importTheFollowingPackage: "java.util.zip"
+    regardingTimeouts:
+      - timeout: 3000

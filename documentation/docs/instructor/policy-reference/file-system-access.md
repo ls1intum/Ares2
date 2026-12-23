@@ -91,7 +91,7 @@ Some file accesses are part of what ordinary Java code does and carry no risk, s
 | Loads the JDK's trusted certificates, as an encrypted connection does | The certificate file lies inside the Java installation, which is readable anyway. The connection itself still needs a network entry. |
 | Formats numbers, dates or text for a locale, or uses a charset | Their data lies inside the Java installation too. |
 | Creates a temporary file without naming a directory: `File.createTempFile(prefix, suffix)` or `Files.createTempFile(prefix, suffix)` | The file always lands in the default temp directory, which Ares fixes when the tests start. |
-| Reads or writes through a stream or reader that is not a file, for example `new BufferedReader(new InputStreamReader(System.in))`, a `ByteArrayInputStream`, or `Properties.load` from a `StringReader` | Only opening a file needs an entry. Ares still refuses a wrapper over a file where the code opens the file. |
+| Reads or writes through a stream or reader that is not a file, for example `new BufferedReader(new InputStreamReader(System.in))`, a `ByteArrayInputStream`, a `DataInputStream` over a permitted socket, a `ZipInputStream` over memory, or `Properties.load` from a `StringReader` | Only opening a file needs an entry. Ares still refuses a wrapper over a file where the code opens the file. |
 
 A temporary file in a directory the code names still needs an entry for that directory, unless the list has an entry and the directory is exactly the default temp directory. A folder inside the temp directory does not count, and `Files.createTempDirectory` needs an entry too.
 

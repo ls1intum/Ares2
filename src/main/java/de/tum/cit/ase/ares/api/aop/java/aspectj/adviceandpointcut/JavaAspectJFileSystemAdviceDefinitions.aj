@@ -120,6 +120,11 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			Map.entry("java.io.DataOutputStream.writeUTF", IgnoreValues.ALL),
 			Map.entry("java.io.DataOutputStream.writeChars", IgnoreValues.ALL),
 			Map.entry("java.io.DataOutputStream.writeBytes", IgnoreValues.ALL),
+			// The same three called through the DataOutput interface, which AspectJ names as
+			// the method's type.
+			Map.entry("java.io.DataOutput.writeUTF", IgnoreValues.ALL),
+			Map.entry("java.io.DataOutput.writeChars", IgnoreValues.ALL),
+			Map.entry("java.io.DataOutput.writeBytes", IgnoreValues.ALL),
 			// The same three on a RandomAccessFile write to the file it has open.
 			Map.entry("java.io.RandomAccessFile.writeUTF", IgnoreValues.ALL),
 			Map.entry("java.io.RandomAccessFile.writeChars", IgnoreValues.ALL),
