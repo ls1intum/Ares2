@@ -221,7 +221,9 @@ public class JavaWriterTest {
 	/**
 	 * A misspelled field in a policy without test behaviour stops precompile before
 	 * anything is written. The refusal has stage Creation and names the unknown
-	 * field and the known ones in its first line, in English and German.
+	 * field and the known ones in its first line, in English and German. The file
+	 * is named by its real path, which on Windows may differ from the temporary
+	 * one.
 	 */
 	@Test
 	void refusesAMisspelledPolicyFieldWithItsCauseAndWritesNoFiles() throws IOException {
@@ -240,6 +242,7 @@ public class JavaWriterTest {
 				    regardingTimeouts: []
 				""");
 		Path testFolder = Files.createDirectories(tempDir.resolve("src/test/java"));
+		String policyName = policy.toRealPath().toString();
 		Set<Path> before = filesBelow(tempDir);
 		for (Locale locale : List.of(Locale.ENGLISH, Locale.GERMAN)) {
 			String message = AdviceActionWording.inLocale(locale,
@@ -247,7 +250,7 @@ public class JavaWriterTest {
 							() -> new SecurityPolicyReaderAndDirector(policy, tempDir).createTestCases()
 									.writeTestCases(testFolder)).getMessage());
 			String expected = AdviceActionWording.inLocale(locale,
-					() -> Messages.localized("security.policy.data.bind.failed", policy.toString(),
+					() -> Messages.localized("security.policy.data.bind.failed", policyName,
 							Messages.localized("policy.schema.unknown.field",
 									"theFollowingResourceAccessesArePermitted", "regardingFileSystemInteraction",
 									"regardingCommandExecutions, regardingFileSystemInteractions, "

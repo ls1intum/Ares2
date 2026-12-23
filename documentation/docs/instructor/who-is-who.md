@@ -39,6 +39,8 @@ part of what a figure suggests, the right-hand column says so.
 | Instructions forbidding certain words and ways of answering | The abstract syntax tree (AST) check, for example "solve it without a loop". It reads the source the student wrote and is not a security boundary. |
 | The rule sheet | Ares, as configured by `security-policy.yaml`. |
 | One check on the rule sheet | One security test case that Ares generates from the policy. |
+| A ready-made page from the school, stapled to the rule sheet | A preset, named in `basedOnTheFollowingPresets` or in `@Policy(presets)`. A page only adds things the pupils can use and can make a time limit longer. It never says which pupils sit the examination, and never which questions are held back. A page that allows anything of one kind ends the desk clearing for that kind. |
+| An earlier rule sheet of the head teacher's that the new one builds on | A parent policy file, named in `extendsThePolicyFile`. Everything it allows counts too. It must lie beside the rule sheet or below it. In postcompile the pupils cannot change it, as they cannot change the rule sheet; precompile reads it only once, before the examination. A question held back on either sheet stays held back. |
 | The old rules, written beside each question | Ares 1, whose restrictions were annotations on each test. |
 
 ## The examination

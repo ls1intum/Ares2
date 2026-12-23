@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.api.policy.reader.yaml;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -8,6 +9,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.spy;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
@@ -20,11 +22,14 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -45,6 +50,7 @@ import com.fasterxml.jackson.core.io.ContentReference;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
+import com.fasterxml.jackson.databind.exc.MismatchedInputException;
 import com.fasterxml.jackson.databind.exc.ValueInstantiationException;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
@@ -55,12 +61,16 @@ import de.tum.cit.ase.ares.api.localization.AdviceActionWording;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.InputOutputManagerKind;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.PackagePermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ProgrammingLanguageConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ResourceAccesses;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ThreadPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.VisibilityAndScheduleConfiguration;
+import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicyReader;
+import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicySchemaValidator;
 
 @DisplayName("SecurityPolicyYAMLReader Tests")
 public class SecurityPolicyYAMLReaderTest {
@@ -154,7 +164,7 @@ public class SecurityPolicyYAMLReaderTest {
 		 * refusal Ares gives for them.
 		 */
 		private static final Set<String> DELIBERATELY_BROKEN_POLICIES = Set
-				.of("PolicyFailureMessageShapeMisspelledField.yaml");
+				.of("PolicyFailureMessageShapeMisspelledField.yaml", "PolicyUnknownPreset.yaml");
 
 		@Test
 		void shouldReadEveryCheckedInSecurityPolicy() throws IOException {
@@ -306,7 +316,7 @@ public class SecurityPolicyYAMLReaderTest {
 			Files.writeString(nullPolicy, "null\n");
 			SecurityException failure = assertThrows(SecurityException.class,
 					() -> reader.readSecurityPolicyFrom(nullPolicy));
-			assertTrue(failure.getMessage().contains(nullPolicy.toString()));
+			assertTrue(failure.getMessage().contains(nullPolicy.toRealPath().toString()));
 			assertNotNull(failure.getCause());
 		}
 
@@ -917,15 +927,16 @@ public class SecurityPolicyYAMLReaderTest {
 		}
 
 		/**
-		 * Writes a policy file.
+		 * Writes a policy file and returns its real path, the one the reader names in
+		 * its messages (on Windows a temporary folder may be given in short form).
 		 *
 		 * @param folder  where to write it.
 		 * @param content the YAML text.
-		 * @return the file.
+		 * @return the file's real path.
 		 * @throws IOException if it cannot be written.
 		 */
 		private Path policy(Path folder, String content) throws IOException {
-			return Files.writeString(folder.resolve("policy.yaml"), content);
+			return Files.writeString(folder.resolve("policy.yaml"), content).toRealPath();
 		}
 
 		@Test
@@ -1460,6 +1471,242 @@ public class SecurityPolicyYAMLReaderTest {
 		case "threads" -> "regardingThreadCreations[0].createTheFollowingNumberOfThreads";
 		default -> "regardingTimeouts[0].timeout";
 		};
+	}
+
+	@Nested
+	@DisplayName("Preset and parent file keys")
+	class PresetTests {
+
+		/** Everything of a minimal policy below its version line. */
+		private static final String BODY = """
+				regardingTheSupervisedCode:
+				  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
+				  theFollowingClassesAreTestClasses: []
+				  theFollowingResourceAccessesArePermitted:
+				    regardingFileSystemInteractions: []
+				    regardingNetworkConnections: []
+				    regardingCommandExecutions: []
+				    regardingThreadCreations: []
+				    regardingPackageImports: []
+				    regardingTimeouts: []
+				""";
+
+		/**
+		 * Writes a minimal policy with extra top-level lines and reads it.
+		 *
+		 * @param tempDir  the folder to write it in.
+		 * @param topLevel the extra top-level lines.
+		 * @return the policy as read.
+		 * @throws IOException if the file cannot be written.
+		 */
+		private SecurityPolicy read(Path tempDir, String topLevel) throws IOException {
+			Path policyFile = tempDir.resolve("policy.yaml");
+			Files.writeString(policyFile, "thisPolicyFileCompliesToThePolicyVersion: 1\n" + topLevel + BODY);
+			return reader.readSecurityPolicyFrom(policyFile);
+		}
+
+		/**
+		 * The message of the refusal that reading such a policy throws.
+		 *
+		 * @param tempDir  the folder to write it in.
+		 * @param topLevel the extra top-level lines.
+		 * @return the message.
+		 */
+		private String rejection(Path tempDir, String topLevel) {
+			return assertThrows(SecurityException.class, () -> read(tempDir, topLevel)).getMessage();
+		}
+
+		/** Should accept an empty preset list and leave the policy unchanged. */
+		@Test
+		@DisplayName("Should accept an empty preset list and leave the policy unchanged")
+		void shouldAcceptAnEmptyPresetList(@TempDir Path tempDir) throws IOException {
+			SecurityPolicy policy = read(tempDir, "basedOnTheFollowingPresets: []\n");
+
+			assertTrue(policy.basedOnTheFollowingPresets().isEmpty());
+			assertTrue(policy.regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
+					.regardingPackageImports().isEmpty());
+		}
+
+		/** Should merge every listed preset into the read policy. */
+		@Test
+		@DisplayName("Should merge every listed preset into the read policy")
+		void shouldMergeEveryListedPreset(@TempDir Path tempDir) throws IOException {
+			SecurityPolicy policy = read(tempDir, "basedOnTheFollowingPresets: [MOCKITO, JUNIT]\n");
+
+			assertEquals(List.of(SecurityPolicyPreset.MOCKITO, SecurityPolicyPreset.JUNIT),
+					policy.basedOnTheFollowingPresets());
+			assertEquals(List.of(new PackagePermission("org.mockito"), new PackagePermission("org.junit.jupiter.api")),
+					policy.regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
+							.regardingPackageImports());
+		}
+
+		/** Should default to no preset and no parent when the keys are absent. */
+		@Test
+		@DisplayName("Should default to no preset and no parent when the keys are absent")
+		void shouldNotRequireEitherKey(@TempDir Path tempDir) throws IOException {
+			Path policyFile = tempDir.resolve("no-preset.yaml");
+			Files.writeString(policyFile, minimalPolicy());
+
+			SecurityPolicy policy = reader.readSecurityPolicyFrom(policyFile);
+
+			assertTrue(policy.basedOnTheFollowingPresets().isEmpty());
+			assertNull(policy.extendsThePolicyFile());
+		}
+
+		/** Should reject an unknown preset name, naming the entry. */
+		@Test
+		@DisplayName("Should reject an unknown preset name, naming the entry")
+		void shouldRejectAnUnknownPresetName(@TempDir Path tempDir) {
+			assertThat(rejection(tempDir, "basedOnTheFollowingPresets: [MOCKITO, DOES_NOT_EXIST]\n"))
+					.contains("basedOnTheFollowingPresets[1]").contains("DOES_NOT_EXIST");
+		}
+
+		/** Should reject an explicit null preset list. */
+		@Test
+		@DisplayName("Should reject an explicit null preset list")
+		void shouldRejectANullPresetList(@TempDir Path tempDir) {
+			assertThat(rejection(tempDir, "basedOnTheFollowingPresets: null\n"))
+					.contains(Messages.localized("policy.schema.null.list", "basedOnTheFollowingPresets"));
+		}
+
+		/** Should reject a single preset name written without a list. */
+		@Test
+		@DisplayName("Should reject a single preset name written without a list")
+		void shouldRejectAPresetNameThatIsNoList(@TempDir Path tempDir) {
+			assertThat(rejection(tempDir, "basedOnTheFollowingPresets: MOCKITO\n"))
+					.contains("basedOnTheFollowingPresets").contains("MOCKITO");
+		}
+
+		/** Should reject the unreleased singular key as unknown. */
+		@Test
+		@DisplayName("Should reject the unreleased singular key as unknown")
+		void shouldRejectTheSingularKey(@TempDir Path tempDir) {
+			assertThat(rejection(tempDir, "basedOnTheFollowingPreset: MOCKITO\n"))
+					.contains(Messages.localized("policy.schema.unknown.field",
+							Messages.localized("policy.schema.root"), "basedOnTheFollowingPreset",
+							"basedOnTheFollowingPresets, extendsThePolicyFile, regardingTheSupervisedCode, "
+									+ "thisPolicyFileCompliesToThePolicyVersion"));
+		}
+
+		/** Should reject a blank parent file. */
+		@Test
+		@DisplayName("Should reject a blank parent file")
+		void shouldRejectABlankParentFile(@TempDir Path tempDir) {
+			assertThat(rejection(tempDir, "extendsThePolicyFile: \"  \"\n")).contains("extendsThePolicyFile");
+		}
+
+		/** Should reject an absolute parent file. */
+		@Test
+		@DisplayName("Should reject an absolute parent file")
+		void shouldRejectAnAbsoluteParentFile(@TempDir Path tempDir) {
+			assertThat(rejection(tempDir, "extendsThePolicyFile: \"/etc/policy.yaml\"\n")).contains(Messages
+					.localized("policy.schema.parent.absolute", "extendsThePolicyFile", "\"/etc/policy.yaml\""));
+		}
+
+		/**
+		 * Reads a standalone policy stored as an entry of a JAR, which has no real
+		 * path, and checks that the composed result names the path as given.
+		 */
+		@Test
+		@DisplayName("Should still read a standalone policy from a JAR entry")
+		void shouldReadAStandalonePolicyFromAJarEntry(@TempDir Path tempDir) throws IOException {
+			Path jar = tempDir.resolve("fixture.jar");
+			try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+				out.putNextEntry(new JarEntry("policy.yaml"));
+				out.write(minimalPolicy().getBytes(StandardCharsets.UTF_8));
+				out.closeEntry();
+			}
+			Path entry = jar.resolve("policy.yaml");
+
+			assertNotNull(reader.readSecurityPolicyFrom(entry));
+			assertEquals(List.of(entry), reader.readComposedSecurityPolicyFrom(entry, List.of()).policyFiles());
+		}
+
+		/**
+		 * Reads a policy stored as an entry of a JAR that names a parent stored next to
+		 * it, and checks that the parent is refused, since an entry has no folder on
+		 * disk to look the parent up in.
+		 */
+		@Test
+		@DisplayName("Should refuse a parent named by a policy in a JAR entry")
+		void shouldRefuseAParentNamedByAPolicyInAJarEntry(@TempDir Path tempDir) throws IOException {
+			Path jar = tempDir.resolve("fixture.jar");
+			try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+				out.putNextEntry(new JarEntry("policy.yaml"));
+				out.write(("thisPolicyFileCompliesToThePolicyVersion: 1\nextendsThePolicyFile: \"base.yaml\"\n" + BODY)
+						.getBytes(StandardCharsets.UTF_8));
+				out.closeEntry();
+				out.putNextEntry(new JarEntry("base.yaml"));
+				out.write(minimalPolicy().getBytes(StandardCharsets.UTF_8));
+				out.closeEntry();
+			}
+			Path entry = jar.resolve("policy.yaml");
+
+			SecurityException refusal = assertThrows(SecurityException.class,
+					() -> reader.readComposedSecurityPolicyFrom(entry, List.of()));
+			assertEquals(Messages.localized("security.policy.parent.missing", "base.yaml", entry),
+					refusal.getMessage());
+		}
+
+		/**
+		 * Reads a policy through a link and checks that the file listed for protection
+		 * is the file the link pointed at when it was read.
+		 */
+		@Test
+		@DisplayName("Should list the real file it read when the policy is named through a link")
+		void shouldListTheRealFileReadThroughALink(@TempDir Path tempDir) throws IOException {
+			Path target = tempDir.resolve("target.yaml");
+			Files.writeString(target, minimalPolicy());
+			Path link = tempDir.resolve("link.yaml");
+			try {
+				Files.createSymbolicLink(link, target);
+			} catch (UnsupportedOperationException | IOException unsupported) {
+				Assumptions.abort("symbolic links are not supported here");
+			}
+
+			assertEquals(List.of(target.toRealPath()),
+					reader.readComposedSecurityPolicyFrom(link, List.of()).policyFiles());
+		}
+
+		/**
+		 * Checks that the default composed read, for a format without composition,
+		 * reads the policy and lists its real path rather than the name it was given.
+		 */
+		@Test
+		@DisplayName("Should list the real path from the default composed read")
+		void shouldListTheRealPathFromTheDefaultComposedRead(@TempDir Path tempDir) throws IOException {
+			Files.createDirectories(tempDir.resolve("sub"));
+			Path policyFile = tempDir.resolve("policy.yaml");
+			Files.writeString(policyFile, minimalPolicy());
+			SecurityPolicyReader plain = new SecurityPolicyReader(yamlMapper) {
+				/**
+				 * Hands the reading to this test's YAML reader.
+				 *
+				 * @param securityPolicyPath the policy file.
+				 * @return the policy as read.
+				 */
+				@Override
+				public SecurityPolicy readSecurityPolicyFrom(Path securityPolicyPath) {
+					return reader.readSecurityPolicyFrom(securityPolicyPath);
+				}
+			};
+
+			assertEquals(List.of(policyFile.toRealPath()), plain
+					.readComposedSecurityPolicyFrom(tempDir.resolve("sub/../policy.yaml"), List.of()).policyFiles());
+		}
+
+		/** Should reject both keys inside a preset file. */
+		@Test
+		@DisplayName("Should reject both keys inside a preset file")
+		void shouldRejectBothKeysInsideAPreset() throws IOException {
+			for (String key : List.of("basedOnTheFollowingPresets: [JUNIT]", "extendsThePolicyFile: \"base.yaml\"")) {
+				JsonNode presetRoot = yamlMapper
+						.readTree("thisPolicyFileCompliesToThePolicyVersion: 1\n" + key + "\n" + BODY);
+
+				assertThrows(MismatchedInputException.class,
+						() -> SecurityPolicySchemaValidator.validate(presetRoot, false), key);
+			}
+		}
 	}
 
 	private static String minimalPolicy() {
