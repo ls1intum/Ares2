@@ -87,11 +87,14 @@ in both runtime modes. The pool threads that then run it are not counted again. 
 `Arrays.parallelPrefix` and `Arrays.parallelSetAll` count as `<implicit-thread-op:parallel>`.
 
 A stream made by `StreamSupport` counts as `<implicit-thread-op:parallel>` when its `parallel`
-argument is `true`, and needs no token otherwise. An allowed parallel stream counts once. The pool
+argument is `true`, and needs no token otherwise. `Stream.concat` counts as that token too when it
+joins a stream of a class the student wrote. An allowed parallel stream counts once. The pool
 threads the Java runtime starts for it are not counted.
 
 A virtual thread, which Java offers from version 21 on, counts once by the class of its task. The
-threads the Java runtime starts to carry it are not counted.
+threads the Java runtime starts to carry it are not counted. For `invokeAny` on a pool with one
+virtual thread per task, instrumentation needs more than the task's class, because the Java runtime
+hides each task in a class of its own there.
 
 A new `java.util.Timer` starts its thread at once, so each timer counts as one thread of the class
 `java.util.TimerThread`, in both runtime modes. The tasks scheduled on a timer run on that thread

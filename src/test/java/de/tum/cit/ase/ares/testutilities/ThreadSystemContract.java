@@ -641,17 +641,17 @@ public abstract class ThreadSystemContract {
 	}
 
 	/**
-	 * A virtual thread keeps its task where the backend cannot read it, so it is
-	 * named by a placeholder that no rule admits.
+	 * A virtual thread is named by its task, as a platform thread is, although it
+	 * keeps the task elsewhere.
 	 *
 	 * @throws ReflectiveOperationException if the JDK has no virtual threads
 	 */
 	@Test
-	void aVirtualThreadIsNamedByThePlaceholder() throws ReflectiveOperationException {
+	void aVirtualThreadIsNamedByItsTask() throws ReflectiveOperationException {
 		assumeTrue(Runtime.version().feature() >= 21, "virtual threads exist from Java 21 on");
 		Thread thread = ClosedObjects.unstartedVirtualThread(new NamedTask());
 		assertThat((String) helper("variableToClassname", new Class<?>[] { Object.class }, thread))
-				.isEqualTo("<unresolved-thread-class>");
+				.isEqualTo(NamedTask.class.getName());
 	}
 
 	/**

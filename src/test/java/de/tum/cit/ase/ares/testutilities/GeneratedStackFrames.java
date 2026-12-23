@@ -77,6 +77,11 @@ public final class GeneratedStackFrames {
 							return body.call();
 						}
 
+						/** Named like the method AspectJ moves a checked call into. */
+						public static Object submit_aroundBody1$advice(java.util.concurrent.Callable<?> body) throws Exception {
+							return body.call();
+						}
+
 						/** Registers this class with a backend from its own code, as the generated hook does. */
 						public static void register(Class<?> backend, String prefix) throws Exception {
 							java.lang.reflect.Method register = backend.getDeclaredMethod("registerGeneratedHookLoader", Class.class,
@@ -280,6 +285,14 @@ public final class GeneratedStackFrames {
 				"the generated timeout's own submission must be exempt");
 		Assertions.assertTrue(exempted(copied, loader, nothing, GENERATED_HOOK, "executeWithTimeout",
 				GENERATED_HOOK_FACTORY, "newThread"), "its thread factory's frame must be skipped");
+		Assertions
+				.assertTrue(
+						exempted(copied, loader, GENERATED_PACKAGE, GENERATED_HOOK, "executeWithTimeout",
+								GENERATED_HOOK, "submit_aroundBody1$advice"),
+						"the method AspectJ moves the submission into must be skipped");
+		Assertions.assertFalse(
+				exempted(copied, loader, nothing, GENERATED_HOOK, "call", GENERATED_HOOK, "submit_aroundBody1$advice"),
+				"that method alone must not make another method exempt");
 		Assertions.assertFalse(exempted(copied, plantedLoader, nothing, GENERATED_HOOK, "executeWithTimeout"),
 				"a planted copy loaded from the student's output must not be exempt");
 		Assertions.assertFalse(exempted(copied, forgedLoader, nothing, GENERATED_HOOK, "executeWithTimeout"),

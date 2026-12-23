@@ -751,7 +751,10 @@ public final class JavaInstrumentationPointcutDefinitions {
 			Map.entry("java.lang.ThreadGroup", List.of("newThread")),
 			// java.util
 			Map.entry("java.util.Collection", List.of("parallelStream")),
-			Map.entry("java.util.stream.Stream", List.of("parallel")),
+			Map.entry("java.util.stream.Stream", List.of("parallel", "concat")),
+			Map.entry("java.util.stream.IntStream", List.of("concat")),
+			Map.entry("java.util.stream.LongStream", List.of("concat")),
+			Map.entry("java.util.stream.DoubleStream", List.of("concat")),
 			Map.entry("java.util.stream.BaseStream", List.of("parallel")),
 			Map.entry("java.util.concurrent.Executor", List.of("execute")),
 			Map.entry("java.util.concurrent.ExecutorService", List.of("submit", "invokeAll", "invokeAny", "execute")),

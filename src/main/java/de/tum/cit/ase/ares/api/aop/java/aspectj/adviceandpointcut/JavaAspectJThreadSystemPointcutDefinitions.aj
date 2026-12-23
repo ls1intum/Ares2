@@ -54,6 +54,10 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
             call(* java.util.Arrays.parallelSort(..)) ||
             call(* java.util.Arrays.parallelPrefix(..)) ||
             call(* java.util.Arrays.parallelSetAll(..)) ||
+            call(* java.util.stream.Stream.concat(..)) ||
+            call(* java.util.stream.IntStream.concat(..)) ||
+            call(* java.util.stream.LongStream.concat(..)) ||
+            call(* java.util.stream.DoubleStream.concat(..)) ||
             call(* java.util.stream.StreamSupport.*(..))
             ) && !within(de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationThreadSystemCallSite);
 
