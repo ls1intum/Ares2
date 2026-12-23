@@ -14,9 +14,11 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -345,9 +347,10 @@ public final class JavaAspectJUnobservableAccessCheck {
 	 */
 	private record Supertypes(@Nullable String superclass, @Nonnull List<String> interfaces) {
 
-		/** What a class Ares cannot read is taken to have: nothing above it. */
+		/** What every array has above it, since no class file describes one. */
 		@Nonnull
-		private static final Supertypes NONE = new Supertypes(null, List.of());
+		private static final Supertypes OF_ARRAY = new Supertypes("java.lang.Object",
+				List.of("java.lang.Cloneable", "java.io.Serializable"));
 	}
 
 	/**
@@ -453,7 +456,8 @@ public final class JavaAspectJUnobservableAccessCheck {
 		 * Returns the direct supertypes of a class.
 		 *
 		 * @param typeName the binary name of the class
-		 * @return its supertypes, or none if Ares cannot read the class
+		 * @return its supertypes
+		 * @throws SecurityException if Ares cannot read the class
 		 */
 		@Nonnull
 		private Supertypes supertypesOf(@Nonnull String typeName) {
@@ -476,24 +480,51 @@ public final class JavaAspectJUnobservableAccessCheck {
 
 		/**
 		 * Returns the direct supertypes of a class from its class file on the class
-		 * path, without loading the class.
+		 * path, without loading the class. A class without a readable class file could
+		 * hide a checked method above it, so the run is refused.
 		 *
 		 * @param typeName the binary name of the class
-		 * @return its supertypes, or none if there is no readable class file
+		 * @return its supertypes
+		 * @throws SecurityException if there is no readable class file
 		 */
 		@Nonnull
 		private static Supertypes classPathSupertypes(@Nonnull String typeName) {
-			try (InputStream input = ClassLoader.getSystemResourceAsStream(typeName.replace('.', '/') + ".class")) {
+			if (typeName.startsWith("[")) {
+				return Supertypes.OF_ARRAY;
+			}
+			try (InputStream input = openClassFile(typeName.replace('.', '/') + ".class")) {
 				if (input == null) {
-					return Supertypes.NONE;
+					throw new SecurityException(
+							Messages.localized("security.architecture.class.file.missing", typeName));
 				}
 				ClassReader reader = new ClassReader(input);
 				String superName = reader.getSuperName();
 				return new Supertypes(superName == null ? null : superName.replace('/', '.'),
 						Arrays.stream(reader.getInterfaces()).map(name -> name.replace('/', '.')).toList());
+			} catch (SecurityException missing) {
+				throw missing;
 			} catch (IOException | RuntimeException unreadable) {
-				return Supertypes.NONE;
+				throw new SecurityException(Messages.localized("security.architecture.class.file.missing", typeName),
+						unreadable);
 			}
+		}
+
+		/**
+		 * Opens a class file from the JVM's own class path, or else through the class
+		 * loader Ares came from, or else through that of the running test, which may
+		 * hold further libraries. The JVM's class path comes first, so that no other
+		 * loader can replace a class it holds.
+		 *
+		 * @param resource the name of the class file
+		 * @return the open class file, or {@code null} if none has it
+		 */
+		@Nullable
+		private static InputStream openClassFile(@Nonnull String resource) {
+			return Stream
+					.of(ClassLoader.getSystemClassLoader(), JavaAspectJUnobservableAccessCheck.class.getClassLoader(),
+							Thread.currentThread().getContextClassLoader())
+					.filter(Objects::nonNull).map(loader -> loader.getResourceAsStream(resource))
+					.filter(Objects::nonNull).findFirst().orElse(null);
 		}
 	}
 

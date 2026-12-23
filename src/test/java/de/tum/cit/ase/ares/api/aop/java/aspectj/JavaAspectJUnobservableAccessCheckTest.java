@@ -7,9 +7,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 
 import javax.tools.JavaCompiler;
@@ -591,5 +597,122 @@ class JavaAspectJUnobservableAccessCheckTest {
 				""");
 		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of("example.Evil"),
 				FILES, FILES));
+	}
+
+	/**
+	 * Compiles a library class extending Thread into a folder of its own, and a
+	 * supervised subclass of it that calls the inherited start through super.
+	 *
+	 * @param library the folder for the library class
+	 * @return the supervised class
+	 */
+	private JavaClasses compileSuperStartThroughALibrary(Path library) throws IOException {
+		Path sources = Files.createDirectories(tempDir.resolve("librarysrc"));
+		Path worker = Files.writeString(sources.resolve("Worker.java"),
+				"package library;\npublic class Worker extends Thread { }\n", StandardCharsets.UTF_8);
+		Path student = Files.writeString(sources.resolve("Hidden.java"),
+				"package example;\npublic class Hidden extends library.Worker { public void go() { super.start(); } }\n",
+				StandardCharsets.UTF_8);
+		Path supervised = Files.createDirectories(tempDir.resolve("supervised"));
+		JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+		assertEquals(0,
+				compiler.run(null, null, null, "-d", Files.createDirectories(library).toString(), worker.toString()));
+		assertEquals(0, compiler.run(null, null, null, "-cp", library.toString(), "-d", supervised.toString(),
+				student.toString()));
+		return new ClassFileImporter().importPath(supervised);
+	}
+
+	/**
+	 * A start inherited through a library only the test's class loader can see is
+	 * refused, although the JVM's own class path does not hold that library.
+	 */
+	@Test
+	void aSuperCallThroughALibraryOfTheTestLoaderIsRefused() throws IOException {
+		Path library = tempDir.resolve("library");
+		JavaClasses classes = compileSuperStartThroughALibrary(library);
+		Thread current = Thread.currentThread();
+		ClassLoader previous = current.getContextClassLoader();
+		try (URLClassLoader testLoader = new URLClassLoader(new URL[] { library.toUri().toURL() }, previous)) {
+			current.setContextClassLoader(testLoader);
+			SecurityException refusal = assertThrows(SecurityException.class,
+					() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), THREADS, List.of()));
+			assertTrue(refusal.getMessage().contains("java.lang.Thread.start"), refusal.getMessage());
+		} finally {
+			current.setContextClassLoader(previous);
+		}
+	}
+
+	/**
+	 * A library lying beside Ares in a class loader of their own is found without a
+	 * class loader set for the running test, so the inherited start is refused by
+	 * its name rather than the library's class file reported missing.
+	 */
+	@Test
+	void aLibraryBesideAresInItsOwnLoaderIsFound() throws Exception {
+		Path library = tempDir.resolve("library");
+		compileSuperStartThroughALibrary(library);
+		List<URL> places = new ArrayList<>(List.of(library.toUri().toURL()));
+		for (String entry : System.getProperty("java.class.path").split(java.io.File.pathSeparator)) {
+			places.add(Path.of(entry).toUri().toURL());
+		}
+		Thread current = Thread.currentThread();
+		ClassLoader previous = current.getContextClassLoader();
+		try (URLClassLoader own = new URLClassLoader(places.toArray(URL[]::new),
+				ClassLoader.getPlatformClassLoader())) {
+			current.setContextClassLoader(null);
+			Class<?> importer = own.loadClass(ClassFileImporter.class.getName());
+			Object classes = importer.getMethod("importPath", Path.class)
+					.invoke(importer.getConstructor().newInstance(), tempDir.resolve("supervised"));
+			Method check = own.loadClass(JavaAspectJUnobservableAccessCheck.class.getName()).getMethod(
+					"requireObservable", own.loadClass(JavaClasses.class.getName()), Collection.class, Collection.class,
+					Collection.class);
+			Throwable refusal = assertThrows(InvocationTargetException.class,
+					() -> check.invoke(null, classes, List.of(), THREADS, List.of())).getCause();
+			assertTrue(refusal instanceof SecurityException && refusal.getMessage().contains("java.lang.Thread.start"),
+					String.valueOf(refusal));
+		} finally {
+			current.setContextClassLoader(previous);
+		}
+	}
+
+	/**
+	 * A superclass no class loader can read, or whose class file is broken, refuses
+	 * the run by its name, since a checked method could be hidden above it.
+	 */
+	@Test
+	void anUnreadableSuperclassIsRefused() throws IOException {
+		Path library = tempDir.resolve("library");
+		JavaClasses classes = compileSuperStartThroughALibrary(library);
+		SecurityException missing = assertThrows(SecurityException.class,
+				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), THREADS, List.of()));
+		assertTrue(missing.getMessage().contains("library.Worker"), missing.getMessage());
+		Files.write(library.resolve("library/Worker.class"), new byte[] { 1, 2, 3 });
+		Thread current = Thread.currentThread();
+		ClassLoader previous = current.getContextClassLoader();
+		try (URLClassLoader testLoader = new URLClassLoader(new URL[] { library.toUri().toURL() }, previous)) {
+			current.setContextClassLoader(testLoader);
+			SecurityException broken = assertThrows(SecurityException.class,
+					() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), THREADS, List.of()));
+			assertTrue(broken.getMessage().contains("library.Worker"), broken.getMessage());
+		} finally {
+			current.setContextClassLoader(previous);
+		}
+	}
+
+	/** Copying an array and calling its methods passes, as no class file has it. */
+	@Test
+	void anArrayMethodPasses() throws IOException {
+		JavaClasses classes = compile("Arrays", """
+				public class Arrays {
+					interface Copy { Object of(); }
+					static Object go(int[] a, String[] b) {
+						Copy c = a::clone;
+						Copy d = b::hashCode;
+						return java.util.List.of(c.of(), d.of(), a.clone());
+					}
+				}
+				""");
+		assertDoesNotThrow(
+				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), FILES, FILES));
 	}
 }
