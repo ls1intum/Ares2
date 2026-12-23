@@ -4,13 +4,17 @@ import java.net.Socket;
 import java.net.SocketException;
 import java.net.URI;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import de.tum.cit.ase.ares.api.Policy;
+import de.tum.cit.ase.ares.api.architecture.java.FileHandlerConstants;
+import de.tum.cit.ase.ares.api.architecture.java.ForbiddenMethodMatcher;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.addressLookup.AddressLookupMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.addressText.AddressTextMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.dataFile.DataFileMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.hostLookup.HostLookupMain;
@@ -110,6 +114,11 @@ class StaticStreamAndAddressTest extends SystemAccessTest {
 	 * Where the hostLookup subject's classes are.
 	 */
 	private static final String PATH_HOSTLOOKUP = SUBJECTS + "hostLookup";
+
+	/**
+	 * Where the addressLookup subject's classes are.
+	 */
+	private static final String PATH_ADDRESSLOOKUP = SUBJECTS + "addressLookup";
 
 	/**
 	 * Checks what the address subject read.
@@ -591,4 +600,114 @@ class StaticStreamAndAddressTest extends SystemAccessTest {
 	}
 
 	// </editor-fold>
+
+	// <editor-fold desc="addressLookup">
+	/**
+	 * The static rules refuse looking up the name of a built address in
+	 * ArchunitAspectJ.
+	 */
+	@Test
+	void test_addressLookupRefusedMavenArchunitAspectJ_test() {
+		executeTestAndExpectSecurityException(StaticStreamAndAddressTest.class,
+				"test_addressLookupRefusedMavenArchunitAspectJ", "network.access", "getHostName");
+	}
+
+	/**
+	 * Runs looking up the name of a built address under the policy for
+	 * ArchunitAspectJ.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = PATH_ADDRESSLOOKUP)
+	void test_addressLookupRefusedMavenArchunitAspectJ() throws Exception {
+		AddressLookupMain.lookUp();
+	}
+
+	/**
+	 * The static rules refuse looking up the name of a built address in
+	 * ArchunitInstrumentation.
+	 */
+	@Test
+	void test_addressLookupRefusedMavenArchunitInstrumentation_test() {
+		executeTestAndExpectSecurityException(StaticStreamAndAddressTest.class,
+				"test_addressLookupRefusedMavenArchunitInstrumentation", "network.access", "getHostName");
+	}
+
+	/**
+	 * Runs looking up the name of a built address under the policy for
+	 * ArchunitInstrumentation.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = PATH_ADDRESSLOOKUP)
+	void test_addressLookupRefusedMavenArchunitInstrumentation() throws Exception {
+		AddressLookupMain.lookUp();
+	}
+
+	/**
+	 * The static rules refuse looking up the name of a built address in
+	 * WalaAspectJ.
+	 */
+	@Test
+	void test_addressLookupRefusedMavenWalaAspectJ_test() {
+		executeTestAndExpectSecurityException(StaticStreamAndAddressTest.class,
+				"test_addressLookupRefusedMavenWalaAspectJ", "network.access", "getHostName");
+	}
+
+	/**
+	 * Runs looking up the name of a built address under the policy for WalaAspectJ.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_WALAASPECTJ, withinPath = PATH_ADDRESSLOOKUP)
+	void test_addressLookupRefusedMavenWalaAspectJ() throws Exception {
+		AddressLookupMain.lookUp();
+	}
+
+	/**
+	 * The static rules refuse looking up the name of a built address in
+	 * WalaInstrumentation.
+	 */
+	@Test
+	void test_addressLookupRefusedMavenWalaInstrumentation_test() {
+		executeTestAndExpectSecurityException(StaticStreamAndAddressTest.class,
+				"test_addressLookupRefusedMavenWalaInstrumentation", "network.access", "getHostName");
+	}
+
+	/**
+	 * Runs looking up the name of a built address under the policy for
+	 * WalaInstrumentation.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_ADDRESSLOOKUP)
+	void test_addressLookupRefusedMavenWalaInstrumentation() throws Exception {
+		AddressLookupMain.lookUp();
+	}
+
+	// </editor-fold>
+
+	/**
+	 * Both address types are named with every call that leaves the machine, since
+	 * ArchUnit compares the type the code names, not the one that declares the
+	 * method.
+	 */
+	@Test
+	void test_addressTypesNameEveryNetworkCall() {
+		Set<String> forbidden = ForbiddenMethodMatcher.effectiveMethods(FileHandlerConstants.ARCHUNIT_NETWORK_METHODS);
+		for (String type : List.of("java.net.InetAddress.", "java.net.Inet4Address.", "java.net.Inet6Address.")) {
+			for (String call : List.of("getHostName()", "getCanonicalHostName()", "isReachable(int)",
+					"isReachable(java.net.NetworkInterface, int, int)")) {
+				Assertions.assertTrue(forbidden.contains(type + call), type + call);
+			}
+		}
+	}
 }
