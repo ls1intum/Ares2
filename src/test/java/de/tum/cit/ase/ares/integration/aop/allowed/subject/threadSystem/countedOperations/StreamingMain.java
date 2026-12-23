@@ -2,11 +2,15 @@ package de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.counted
 
 import java.util.AbstractList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Spliterator;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
+import java.util.stream.BaseStream;
+import java.util.stream.DoubleStream;
 import java.util.stream.IntStream;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
@@ -58,6 +62,33 @@ public final class StreamingMain {
 	}
 
 	/**
+	 * Makes a stream with one of the other methods of {@code StreamSupport} and
+	 * counts its elements.
+	 *
+	 * @param method   which one: {@code supplier}, {@code int}, {@code long} or
+	 *                 {@code double}, the last three also with {@code Supplier}
+	 *                 added
+	 * @param parallel whether the stream runs in parallel from the start
+	 * @return how many there are
+	 */
+	public static long otherStreamSupport(String method, boolean parallel) {
+		int size = Spliterator.SIZED | Spliterator.SUBSIZED;
+		return switch (method) {
+		case "supplier" -> StreamSupport.stream(() -> Collections.nCopies(3, 1).spliterator(), size, parallel).count();
+		case "int" -> StreamSupport.intStream(IntStream.range(0, 3).spliterator(), parallel).count();
+		case "intSupplier" -> StreamSupport.intStream(() -> IntStream.range(0, 3).spliterator(), size, parallel)
+				.count();
+		case "long" -> StreamSupport.longStream(LongStream.range(0, 3).spliterator(), parallel).count();
+		case "longSupplier" -> StreamSupport.longStream(() -> LongStream.range(0, 3).spliterator(), size, parallel)
+				.count();
+		case "double" -> StreamSupport.doubleStream(DoubleStream.of(1, 2, 3).spliterator(), parallel).count();
+		case "doubleSupplier" -> StreamSupport
+				.doubleStream(() -> DoubleStream.of(1, 2, 3).spliterator(), size, parallel).count();
+		default -> throw new IllegalArgumentException(method);
+		};
+	}
+
+	/**
 	 * Joins a parallel stream with an ordinary one and counts the numbers of both.
 	 *
 	 * @return how many there are
@@ -65,6 +96,44 @@ public final class StreamingMain {
 	public static long joinedParallelStreams() {
 		IntStream joined = IntStream.concat(IntStream.range(0, NUMBERS).parallel(), IntStream.range(0, NUMBERS));
 		return joined.map(number -> 1).sum();
+	}
+
+	/**
+	 * Joins a stream it is given with an ordinary one of the same kind.
+	 *
+	 * @param given the given stream
+	 * @return whether the joined stream runs in parallel
+	 */
+	public static boolean joinedWith(BaseStream<?, ?> given) {
+		if (given instanceof IntStream numbers) {
+			return IntStream.concat(numbers, IntStream.of(3)).isParallel();
+		}
+		if (given instanceof LongStream numbers) {
+			return LongStream.concat(numbers, LongStream.of(3)).isParallel();
+		}
+		if (given instanceof DoubleStream numbers) {
+			return DoubleStream.concat(numbers, DoubleStream.of(3)).isParallel();
+		}
+		return Stream.concat((Stream<?>) given, List.of(3).stream()).isParallel();
+	}
+
+	/**
+	 * Sorts the numbers of a parallel stream.
+	 *
+	 * @return the first one
+	 */
+	public static long sortedParallelStream() {
+		return Collections.nCopies(NUMBERS, 1).parallelStream().sorted(Comparator.reverseOrder())
+				.mapToInt(Integer::intValue).findFirst().orElseThrow();
+	}
+
+	/**
+	 * Makes a stream parallel after a step with a function of its own.
+	 *
+	 * @return how many numbers it has
+	 */
+	public static long mappedParallel() {
+		return IntStream.range(0, NUMBERS).map(number -> 1).parallel().sum();
 	}
 
 	/**

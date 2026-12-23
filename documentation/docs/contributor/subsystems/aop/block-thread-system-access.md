@@ -127,7 +127,7 @@ Both implementations set up "checkpoints" that activate **before** the thread op
 
 **Security Component:** Thread creation monitor (methods that receive task/runnable as parameter)
 
-**Monitored Methods in Both Engines (42 total in the instrumentation map):**
+**Monitored Methods in Both Engines (46 total in the instrumentation map):**
 - **java.lang.Thread**: `startVirtualThread()`
 - **java.lang.Thread$Builder**: `start()` (a former `run()` entry matched no real method, since `Thread.Builder` declares no `run()`, and was dropped as a phantom)
 - **java.lang.Thread$Builder$OfPlatform**: `start()`
@@ -147,8 +147,9 @@ Both implementations set up "checkpoints" that activate **before** the thread op
 - **java.util.concurrent.SubmissionPublisher**: `submit()`, `offer()`
 - **java.util.Arrays**: `parallelSort()`, `parallelPrefix()`, `parallelSetAll()`
 - **java.util.stream.StreamSupport**: `stream()`, `intStream()`, `longStream()`, `doubleStream()`, checked only when the `parallel` argument is `true`
+- **java.util.stream.Stream**, **IntStream**, **LongStream** and **DoubleStream**: `concat()`, checked only when an argument is not a stream of the Java runtime, since such a class can claim to be parallel
 
-**Woven by AspectJ Only (13 signatures, bringing AspectJ to 55 with-parameter signatures):**
+**Woven by AspectJ Only (13 signatures, bringing AspectJ to 59 with-parameter signatures):**
 - **java.util.concurrent.AbstractExecutorService**: `execute()`
 - **java.util.concurrent.ThreadPoolExecutor**: `invokeAll()`, `invokeAny()`
 - **java.util.concurrent.ScheduledExecutorService**: `submit()`, `invokeAll()`, `invokeAny()`, `execute()`
@@ -171,7 +172,7 @@ These extra signatures exist only in the AspectJ pointcuts (`JavaAspectJThreadSy
 
 ---
 
-**Total Monitored Methods: instrumentation 46 class-method pairs (42 with parameters + 4 without); AspectJ 59 woven signatures (55 with parameters + 4 without)**
+**Total Monitored Methods: instrumentation 50 class-method pairs (46 with parameters + 4 without); AspectJ 63 woven signatures (59 with parameters + 4 without)**
 
 **Note:** These counts refer to class-method pairs in the pointcut definitions; each pair may cover multiple overloaded variants at runtime. The two implementations do **not** monitor the same set of methods: AspectJ weaves a superset that includes the executor overloads listed above.
 
@@ -490,7 +491,7 @@ The security validator performs a **series of checks** to decide whether the thr
 **Further safeguards inside step 6:**
 - **Fail-closed sentinel**: If a thread-task carrier exists but its task class cannot be read, the sentinel `<unresolved-thread-class>` is used; it matches no allow-list entry, so the creation is denied instead of silently allowed
 - **Trusted-type check (instrumentation only)**: Before iterating a `List` parameter, `requireTrustedRuntimeType()` verifies it is a Java Development Kit (JDK) type, so the advice never invokes overridable methods on attacker-supplied subclasses while the re-entrancy guard is active
-- **Implicit-operation sentinel**: `parallelStream()`, `parallel()`, a parallel stream from `StreamSupport`, the parallel `Arrays` methods, and `SubmissionPublisher.submit()/offer()` carry no thread-task class; when invoked directly by student code they are represented by a per-operation sentinel token (e.g. `<implicit-thread-op:parallelStream>`) which the `"*"` wildcard **deliberately never matches**; only an exact sentinel entry in the allow-list can permit them
+- **Implicit-operation sentinel**: `parallelStream()`, `parallel()`, a parallel stream from `StreamSupport`, `concat()` with a stream class of the student, the parallel `Arrays` methods, and `SubmissionPublisher.submit()/offer()` carry no thread-task class; when invoked directly by student code they are represented by a per-operation sentinel token (e.g. `<implicit-thread-op:parallelStream>`) which the `"*"` wildcard **deliberately never matches**; only an exact sentinel entry in the allow-list can permit them
 
 The subsections below describe the main checks in detail: 5.1 covers step 2, 5.2 covers step 5, 5.3 and 5.4 cover step 6, and 5.5 covers step 7.
 
@@ -913,7 +914,7 @@ private static boolean threadClassMatches(String actualClassname, String allowed
 }
 ```
 
-**AspectJ addition:** In AspectJ mode, an implicit-operation sentinel (`<implicit-thread-op:...>`, see Section 5) is **excluded** from the `"*"` wildcard: the wildcard position is only recorded for non-sentinel class names, and a sentinel matches solely by exact string equality against an allow-list entry.
+**Implicit operations:** In both modes, an implicit-operation sentinel (`<implicit-thread-op:...>`, see Section 5) is **excluded** from the `"*"` wildcard: the wildcard position is only recorded for non-sentinel class names, and a sentinel matches solely by exact string equality against an allow-list entry.
 
 **Quota Management:**
 
@@ -1065,7 +1066,7 @@ Ares Security Error (Reason: Student-Code; Stage: Execution): de.student.Student
 ### Summary for Programming Instructors (TL;DR)
 
 **What does Ares do?**
-- ✅ Monitors **thread creation methods** automatically (Thread, ExecutorService, CompletableFuture, ForkJoinPool, etc.): 46 class-method pairs in instrumentation mode, 59 woven signatures in AspectJ mode
+- ✅ Monitors **thread creation methods** automatically (Thread, ExecutorService, CompletableFuture, ForkJoinPool, etc.): 50 class-method pairs in instrumentation mode, 63 woven signatures in AspectJ mode
 - ✅ Blocks **student code** from creating **forbidden thread classes**
 - ✅ Enforces **thread quotas** per class (prevent DoS attacks)
 - ✅ **Configurable via YAML** - You determine which classes and how many threads are allowed
@@ -1098,7 +1099,7 @@ Ares Security Error (Reason: Student-Code; Stage: Execution): de.student.Student
 
 The thread system security mechanism provides **comprehensive protection** through:
 
-1. **Extensive application programming interface (API) Coverage**: 46 intercepted class-method pairs (instrumentation) and 59 woven signatures (AspectJ) covering all standard thread creation paths
+1. **Extensive application programming interface (API) Coverage**: 50 intercepted class-method pairs (instrumentation) and 63 woven signatures (AspectJ) covering all standard thread creation paths
 2. **Call Stack Analysis**: Distinguishes trusted framework code from untrusted student code
 3. **Class-Based Validation**: Strict enforcement of allowed thread classes with inheritance support
 4. **Quota Management**: Runtime tracking and enforcement of thread creation limits

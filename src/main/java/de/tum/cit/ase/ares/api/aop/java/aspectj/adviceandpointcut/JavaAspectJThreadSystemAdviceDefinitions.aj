@@ -210,7 +210,7 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 					if (!isTheGeneratedHook(frame.getDeclaringClass(), hook, copiedChecksPrefix, trustedLoader)) {
 						return Boolean.FALSE;
 					}
-					if (hook.equals(className)) {
+					if (hook.equals(className) && !frame.getMethodName().contains("_aroundBody")) {
 						return Boolean.valueOf(workerMethodOf(hook).equals(frame.getMethodName()));
 					}
 					continue;
@@ -518,16 +518,44 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	private static final String STREAM_SUPPORT_CLASS = "java.util.stream.StreamSupport";
 
 	/**
-	 * Tells whether a call makes a stream that does not run in parallel, through
-	 * {@link #STREAM_SUPPORT_CLASS}.
+	 * Tells whether a call makes a stream without starting a thread: through
+	 * {@link #STREAM_SUPPORT_CLASS} a sequential one, or through {@code concat} one
+	 * of two streams of the JDK. If such a stream is parallel, it was checked when
+	 * it became so. A stream class of the supervised code could claim to be
+	 * parallel, so joining one is checked.
 	 *
 	 * @param declaringTypeName the method's class
+	 * @param methodName        its name
 	 * @param parameters        the call arguments, or {@code null}
-	 * @return whether the call starts no thread at all
+	 * @return whether the call needs no check
 	 */
-	private static boolean makesASequentialStream(@Nullable String declaringTypeName, @Nullable Object[] parameters) {
+	private static boolean makesAStreamWithoutThreads(@Nullable String declaringTypeName, @Nullable String methodName,
+			@Nullable Object[] parameters) {
+		if (declaringTypeName == null || !declaringTypeName.startsWith("java.util.stream.")) {
+			return false;
+		}
+		if ("concat".equals(methodName)) {
+			for (Object stream : parameters == null ? new Object[0] : parameters) {
+				if (stream != null && !isStreamOfTheJdk(stream.getClass())) {
+					return false;
+				}
+			}
+			return true;
+		}
 		return STREAM_SUPPORT_CLASS.equals(declaringTypeName) && (parameters == null || parameters.length == 0
 				|| !Boolean.TRUE.equals(parameters[parameters.length - 1]));
+	}
+
+	/**
+	 * Tells whether a class is one of the JDK's own streams. A proxy class runs code
+	 * of whoever made it, even if it is in the JDK's package.
+	 *
+	 * @param type the class of a stream
+	 * @return whether the JDK wrote it
+	 */
+	private static boolean isStreamOfTheJdk(@Nonnull Class<?> type) {
+		return type.getClassLoader() == null && "java.util.stream".equals(type.getPackageName())
+				&& !java.lang.reflect.Proxy.isProxyClass(type);
 	}
 
 	/**
@@ -637,6 +665,8 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 					: null;
 		}
 		switch (methodName) {
+		case "concat":
+			return IMPLICIT_THREAD_OPERATION_PREFIX + "parallel>";
 		case "parallelStream":
 		case "parallel":
 			return IMPLICIT_THREAD_OPERATION_PREFIX + methodName + ">";
@@ -1558,7 +1588,8 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		// woven and re-enters this advice on the same thread, causing unbounded
 		// recursion (and ClassCircularityError during class loading). Skip nested
 		// invocations (trusted Ares internals); enforce only the outermost one.
-		if (makesASequentialStream(thisJoinPoint.getSignature().getDeclaringTypeName(), thisJoinPoint.getArgs())
+		if (makesAStreamWithoutThreads(thisJoinPoint.getSignature().getDeclaringTypeName(),
+				thisJoinPoint.getSignature().getName(), thisJoinPoint.getArgs())
 				|| !enterAdvice()) {
 			return;
 		}
@@ -1682,8 +1713,9 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		String recordedThreadClass = !decrementQuota && instance instanceof Thread
 				? getRecordedThreadClass((Thread) instance)
 				: null;
+		String implicitToken = implicitThreadOperationToken(declaringTypeName, methodName);
 		boolean parallelOperation = ARRAYS_CLASS.equals(declaringTypeName)
-				|| STREAM_SUPPORT_CLASS.equals(declaringTypeName);
+				|| implicitToken != null && implicitToken.startsWith(IMPLICIT_THREAD_OPERATION_PREFIX + "parallel");
 		boolean taskCollectionOperation = TASK_COLLECTION_OPERATIONS.contains(methodName);
 		List<String> taskOccurrences = new ArrayList<>();
 		if (parameters != null && !parallelOperation) {
@@ -1721,10 +1753,8 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 			threadClassNames.add(HTTP_CLIENT_CLASS);
 		}
 		if (threadClassNames.isEmpty()) {
-			@Nullable
-			String implicitOperationToken = implicitThreadOperationToken(declaringTypeName, methodName);
-			if (implicitOperationToken != null && isImmediateCallerWithinRestrictedPackage(restrictedPackage)) {
-				threadClassNames.add(implicitOperationToken);
+			if (implicitToken != null && isImmediateCallerWithinRestrictedPackage(restrictedPackage)) {
+				threadClassNames.add(implicitToken);
 			}
 		}
 		for (String threadClassName : withEachTaskOccurrence(threadClassNames, taskOccurrences)) {
