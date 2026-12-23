@@ -113,6 +113,53 @@ public abstract class FileSystemContract {
 		}
 	}
 
+	/**
+	 * A class loader that fails the test whenever it is asked for a resource, so a
+	 * check that asks it inside its guard shows.
+	 */
+	private static final class UnaskedLoader extends ClassLoader {
+
+		/**
+		 * Creates the loader above the one of this test.
+		 */
+		private UnaskedLoader() {
+			super(FileSystemContract.class.getClassLoader());
+		}
+
+		/**
+		 * Fails the test.
+		 *
+		 * @param name the resource name
+		 * @return never
+		 */
+		@Override
+		public java.net.URL getResource(String name) {
+			throw new AssertionError("the check asked a class loader for " + name);
+		}
+
+		/**
+		 * Fails the test.
+		 *
+		 * @param name the resource name
+		 * @return never
+		 */
+		@Override
+		protected java.net.URL findResource(String name) {
+			throw new AssertionError("the check asked a class loader to find " + name);
+		}
+
+		/**
+		 * Fails the test.
+		 *
+		 * @param name the resource name
+		 * @return never
+		 */
+		@Override
+		public java.io.InputStream getResourceAsStream(String name) {
+			throw new AssertionError("the check opened a resource through a class loader: " + name);
+		}
+	}
+
 	/** The five file actions, in the order of their allow-lists. */
 	private static final String[] ACTIONS = { "read", "overwrite", "create", "execute", "delete" };
 
@@ -819,6 +866,38 @@ public abstract class FileSystemContract {
 		Call delete = method(File.class, "delete", new Class<?>[0], folder.toFile());
 		assertThat(refusal("delete", delete).getMessage()).contains(protectedFile());
 		assertAllowed("create", method(File.class, "mkdir", new Class<?>[0], folder.toFile()));
+	}
+
+	/**
+	 * Reading a resource asks the read list for the resource's name as it is
+	 * written, through a class and through a class loader. The class loader, which
+	 * supervised code can write itself, is never asked where the resource is.
+	 */
+	@Test
+	void aResourceIsComparedByItsNameWithoutAskingItsLoader() {
+		UnaskedLoader loader = new UnaskedLoader();
+		Class<?> type = java.lang.reflect.Proxy
+				.newProxyInstance(loader, new Class<?>[] { Runnable.class }, (proxy, called, arguments) -> null)
+				.getClass();
+		assertThat(type.getClassLoader()).isSameAs(loader);
+		grant(Path.of("data.txt"), "read");
+		assertAllowed("read", resource(ClassLoader.class, loader, "data.txt"));
+		assertAllowed("read", resource(Class.class, type, "data.txt"));
+		assertThat(refusal("read", resource(ClassLoader.class, loader, "other.txt")).getMessage())
+				.contains("other.txt");
+		assertThat(refusal("read", resource(Class.class, type, "other.txt")).getMessage()).contains("other.txt");
+	}
+
+	/**
+	 * A read of a class-path resource.
+	 *
+	 * @param owner    {@link Class} or {@link ClassLoader}
+	 * @param receiver the class or class loader asked
+	 * @param name     the resource name
+	 * @return the call
+	 */
+	private static Call resource(Class<?> owner, Object receiver, String name) {
+		return method(owner, "getResourceAsStream", new Class<?>[] { String.class }, receiver, name);
 	}
 
 	/**

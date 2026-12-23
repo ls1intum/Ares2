@@ -4,12 +4,11 @@ regardingTheSupervisedCode:
   theSupervisedCodeUsesTheFollowingPackage: "de.tum.cit.ase.ares"
   theMainClassInsideThisPackageIs: "Main"
   theFollowingClassesAreTestClasses:
-    - "de.tum.cit.ase.ares.integration.aop.allowed.ResourceReadTest"
     - "de.tum.cit.ase.ares.integration.architecture.forbidden.StaticRuleNarrowingTest"
     - "de.tum.cit.ase.ares.integration.architecture.forbidden.SystemAccessTest"
   theFollowingResourceAccessesArePermitted:
-    # Ares checks a resource by its name taken as a path, so the entry names
-    # the resource name the supervised code passes.
+    # The entry names the resource the supervised code reads. Reading it through
+    # a class or a class loader stays refused all the same.
     regardingFileSystemInteractions:
       - readAllFiles: true
         overwriteAllFiles: false

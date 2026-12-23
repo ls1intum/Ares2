@@ -238,7 +238,8 @@ Read APIs listed below access file contents or metadata without modifying them.
 | java.nio.file.Files | newByteChannel | ✅ | ✅ |
 | java.nio.file.Files | newInputStream | ✅ | ✅ |
 | java.nio.file.Files | readAllBytes | ✅ | ✅ |
-| java.lang.ClassLoader | getResourceAsStream | ✅ | ✅ |
+
+> **Note:** `java.lang.ClassLoader.getResourceAsStream` is in the class-loading methods files (`classloader-methods.txt`) instead. Ares cannot tell which file a class loader opens, so no file permission allows the call.
 
 **Reads UTF-8 text/tokens fully**
 

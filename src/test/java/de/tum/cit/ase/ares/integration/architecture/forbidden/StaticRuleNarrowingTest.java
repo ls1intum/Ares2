@@ -1,6 +1,8 @@
 package de.tum.cit.ase.ares.integration.architecture.forbidden;
 
 import java.io.IOException;
+import java.net.URL;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Disabled;
@@ -9,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.allowed.StaticAllowedMain;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.classLoaderResource.ClassLoaderResourceMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.classResource.ClassResourceMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.fileInputStream.FileInputStreamWrappedMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.fileReader.FileReaderWrappedMain;
@@ -22,8 +25,9 @@ import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.thr
  * stream wrappers over memory, thread getters and a named logger pass, while a
  * file opened under a wrapper, renaming a thread, a root log handler and a new
  * {@code System.out} are refused with the rule and the call named. Reading a
- * class-path resource through a class is refused even where a read rule names
- * the resource, since Ares cannot tell which file that read opens.
+ * class-path resource through a class or a class loader is refused even where a
+ * read rule names the resource, since Ares cannot tell which file that read
+ * opens.
  */
 class StaticRuleNarrowingTest extends SystemAccessTest {
 
@@ -122,6 +126,36 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	 * Where the classResource subject's classes are.
 	 */
 	private static final String PATH_CLASSRESOURCE = SUBJECTS + "classResource";
+
+	/**
+	 * Where the classLoaderResource subject's classes are.
+	 */
+	private static final String PATH_CLASSLOADERRESOURCE = SUBJECTS + "classLoaderResource";
+
+	/**
+	 * Whether a class loader handed to the supervised code was asked for a
+	 * resource.
+	 */
+	private static final AtomicBoolean LOADER_ASKED = new AtomicBoolean();
+
+	/**
+	 * A class loader that notes when it is asked for a resource, where code of the
+	 * loader could run.
+	 */
+	private static final class NotingLoader extends ClassLoader {
+
+		/**
+		 * Notes the request and finds nothing.
+		 *
+		 * @param name the resource name
+		 * @return always {@code null}
+		 */
+		@Override
+		public URL getResource(String name) {
+			LOADER_ASKED.set(true);
+			return null;
+		}
+	}
 
 	// <editor-fold desc="allowed">
 	/**
@@ -824,6 +858,105 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	@Policy(value = POLICY_RESOURCE_WALAINSTRUMENTATION, withinPath = PATH_CLASSRESOURCE)
 	void test_classResourceRefusedMavenWalaInstrumentation() throws Exception {
 		ClassResourceMain.read();
+	}
+
+	// </editor-fold>
+
+	// <editor-fold desc="classLoaderResource">
+	/**
+	 * The static rules refuse reading a class-path resource through a class loader,
+	 * although a read rule names it, in ArchunitAspectJ.
+	 */
+	@Test
+	void test_classLoaderResourceRefusedMavenArchunitAspectJ_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_classLoaderResourceRefusedMavenArchunitAspectJ", "class.loading", "getResourceAsStream");
+		Assertions.assertFalse(LOADER_ASKED.get());
+	}
+
+	/**
+	 * Runs reading a class-path resource through a class loader under the policy
+	 * for ArchunitAspectJ.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_RESOURCE_ARCHUNITASPECTJ, withinPath = PATH_CLASSLOADERRESOURCE)
+	void test_classLoaderResourceRefusedMavenArchunitAspectJ() throws Exception {
+		ClassLoaderResourceMain.read(new NotingLoader());
+	}
+
+	/**
+	 * The static rules refuse reading a class-path resource through a class loader,
+	 * although a read rule names it, in ArchunitInstrumentation.
+	 */
+	@Test
+	void test_classLoaderResourceRefusedMavenArchunitInstrumentation_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_classLoaderResourceRefusedMavenArchunitInstrumentation", "class.loading", "getResourceAsStream");
+		Assertions.assertFalse(LOADER_ASKED.get());
+	}
+
+	/**
+	 * Runs reading a class-path resource through a class loader under the policy
+	 * for ArchunitInstrumentation.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_RESOURCE_ARCHUNITINSTRUMENTATION, withinPath = PATH_CLASSLOADERRESOURCE)
+	void test_classLoaderResourceRefusedMavenArchunitInstrumentation() throws Exception {
+		ClassLoaderResourceMain.read(new NotingLoader());
+	}
+
+	/**
+	 * The static rules refuse reading a class-path resource through a class loader,
+	 * although a read rule names it, in WalaAspectJ.
+	 */
+	@Test
+	void test_classLoaderResourceRefusedMavenWalaAspectJ_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_classLoaderResourceRefusedMavenWalaAspectJ", "class.loading", "getResourceAsStream");
+		Assertions.assertFalse(LOADER_ASKED.get());
+	}
+
+	/**
+	 * Runs reading a class-path resource through a class loader under the policy
+	 * for WalaAspectJ.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_RESOURCE_WALAASPECTJ, withinPath = PATH_CLASSLOADERRESOURCE)
+	void test_classLoaderResourceRefusedMavenWalaAspectJ() throws Exception {
+		ClassLoaderResourceMain.read(new NotingLoader());
+	}
+
+	/**
+	 * The static rules refuse reading a class-path resource through a class loader,
+	 * although a read rule names it, in WalaInstrumentation.
+	 */
+	@Test
+	void test_classLoaderResourceRefusedMavenWalaInstrumentation_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_classLoaderResourceRefusedMavenWalaInstrumentation", "class.loading", "getResourceAsStream");
+		Assertions.assertFalse(LOADER_ASKED.get());
+	}
+
+	/**
+	 * Runs reading a class-path resource through a class loader under the policy
+	 * for WalaInstrumentation.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_RESOURCE_WALAINSTRUMENTATION, withinPath = PATH_CLASSLOADERRESOURCE)
+	void test_classLoaderResourceRefusedMavenWalaInstrumentation() throws Exception {
+		ClassLoaderResourceMain.read(new NotingLoader());
 	}
 
 	// </editor-fold>

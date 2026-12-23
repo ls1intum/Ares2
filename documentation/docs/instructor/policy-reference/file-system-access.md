@@ -105,6 +105,8 @@ Ares's own files, such as its messages, need no entry either. Ares reads them it
 
 ### What no entry permits
 
+No entry permits reading a class-path resource with `getResourceAsStream`, through a class or a class loader. The class loader chooses the file, so Ares cannot tell which file the call opens.
+
 Ares never lets student code change the policy file its test runs under, even where an entry covers that file, `"*"` included. Ares reads the policy file again before every test, and code that rewrites it chooses the rules of the tests after it, in a later test JVM as well. Ares therefore refuses writing, creating and deleting the policy file, and moving, renaming or deleting any folder above it. Reading the policy file stays allowed, and so does creating its folder again, which already exists. The check follows links and recognises hard links, so Ares refuses writing to the policy file under another name.
 
 The protection covers the file-system calls Ares watches, as every file rule does. Precompile reads no policy file while the tests run, so it has no such protection and needs none.
