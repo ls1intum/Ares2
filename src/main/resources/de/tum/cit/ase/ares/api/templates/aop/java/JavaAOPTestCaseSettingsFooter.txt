@@ -1,1 +1,19 @@
+    /**
+     * Pins every file permission path when the generated settings are first used,
+     * never at build time, and keeps the links the overwrite, create and delete
+     * lists name with the very lists they belong to.
+     */
+    static {
+        String[] overwrittenLinks = linkEntries(pathsAllowedToBeOverwritten);
+        String[] createdLinks = linkEntries(pathsAllowedToBeCreated);
+        String[] deletedLinks = linkEntries(pathsAllowedToBeDeleted);
+        pathsAllowedToBeRead = pinnedPaths(pathsAllowedToBeRead);
+        pathsAllowedToBeOverwritten = pinnedPaths(pathsAllowedToBeOverwritten);
+        pathsAllowedToBeCreated = pinnedPaths(pathsAllowedToBeCreated);
+        pathsAllowedToBeExecuted = pinnedPaths(pathsAllowedToBeExecuted);
+        pathsAllowedToBeDeleted = pinnedPaths(pathsAllowedToBeDeleted);
+        linkEntriesAllowedToBeOverwritten = linkEntriesOf(pathsAllowedToBeOverwritten, overwrittenLinks);
+        linkEntriesAllowedToBeCreated = linkEntriesOf(pathsAllowedToBeCreated, createdLinks);
+        linkEntriesAllowedToBeDeleted = linkEntriesOf(pathsAllowedToBeDeleted, deletedLinks);
+    }
 }

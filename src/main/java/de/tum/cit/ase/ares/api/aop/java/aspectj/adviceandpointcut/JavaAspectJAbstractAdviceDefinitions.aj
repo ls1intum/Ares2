@@ -746,12 +746,19 @@ public abstract aspect JavaAspectJAbstractAdviceDefinitions {
 	protected static void requireTrustedRuntimeType(@Nonnull Object value) {
 		ClassLoader loader = value.getClass().getClassLoader();
 		if (loader != null && loader != ClassLoader.getPlatformClassLoader()) {
-			throw new SecurityException(
+			String typeName = value.getClass().getName();
+			throw AresSecurityViolation.create(UNINSPECTABLE, "inspect", typeName,
 					"Ares Security Error (Reason: Student-Code; Stage: Execution): The supervised code passed an"
 							+ " argument of the type " + describeTypeName(value.getClass().getName())
 							+ ", which is not a JDK type, so Ares cannot inspect it safely and blocked the call.");
 		}
 	}
+
+	/**
+	 * The kind of a blocked action whose argument Ares refused to inspect, which no
+	 * policy entry can allow.
+	 */
+	protected static final String UNINSPECTABLE = "uninspectable";
 
 	/**
 	 * Finds the caller directly above the first method on the current call stack
