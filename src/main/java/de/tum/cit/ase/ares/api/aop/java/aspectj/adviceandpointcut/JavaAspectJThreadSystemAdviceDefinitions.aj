@@ -510,6 +510,58 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	private static final Set<String> TASK_COLLECTION_OPERATIONS = Set.of("invokeAll", "invokeAny");
 
 	/**
+	 * The class whose methods make a stream from a {@code Spliterator}. With their
+	 * last argument {@code true} the stream runs in parallel, which counts as the
+	 * {@code <implicit-thread-op:parallel>} operation; otherwise they start no
+	 * thread.
+	 */
+	private static final String STREAM_SUPPORT_CLASS = "java.util.stream.StreamSupport";
+
+	/**
+	 * Tells whether a call makes a stream that does not run in parallel, through
+	 * {@link #STREAM_SUPPORT_CLASS}.
+	 *
+	 * @param declaringTypeName the method's class
+	 * @param parameters        the call arguments, or {@code null}
+	 * @return whether the call starts no thread at all
+	 */
+	private static boolean makesASequentialStream(@Nullable String declaringTypeName, @Nullable Object[] parameters) {
+		return STREAM_SUPPORT_CLASS.equals(declaringTypeName) && (parameters == null || parameters.length == 0
+				|| !Boolean.TRUE.equals(parameters[parameters.length - 1]));
+	}
+
+	/**
+	 * Tells whether a thread is a virtual thread of the JDK, matched by its exact
+	 * class, since Java 17 knows none.
+	 *
+	 * @param thread the thread
+	 * @return whether it is one
+	 */
+	private static boolean isJdkVirtualThread(@Nullable Object thread) {
+		return thread != null && thread.getClass().getClassLoader() == null
+				&& VIRTUAL_THREAD_CLASS.equals(thread.getClass().getName());
+	}
+
+	/** The JDK's class of virtual threads. */
+	private static final String VIRTUAL_THREAD_CLASS = "java.lang.VirtualThread";
+
+	/**
+	 * Reads the task of a virtual thread, which keeps it inside its continuation
+	 * rather than where a platform thread does.
+	 *
+	 * @param thread the virtual thread
+	 * @return its task
+	 * @throws NoSuchFieldException if this JDK keeps the task elsewhere
+	 * @throws SecurityException    if a field cannot be read
+	 */
+	@Nullable
+	private static Object readVirtualThreadTask(@Nonnull Thread thread) throws NoSuchFieldException {
+		Object continuation = readField(thread.getClass().getDeclaredField("cont"), thread);
+		Object body = readField(continuation.getClass().getSuperclass().getDeclaredField("target"), continuation);
+		return readField(body.getClass().getDeclaredField("val$task"), body);
+	}
+
+	/**
 	 * The {@code Arrays} methods that may run on several threads. They count as the
 	 * {@code <implicit-thread-op:parallel>} operation, like {@code Stream.parallel},
 	 * so a policy allows them with the same token.
@@ -576,6 +628,9 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	private static String implicitThreadOperationToken(@Nullable String declaringTypeName, @Nullable String methodName) {
 		if (methodName == null) {
 			return null;
+		}
+		if (STREAM_SUPPORT_CLASS.equals(declaringTypeName)) {
+			return IMPLICIT_THREAD_OPERATION_PREFIX + "parallel>";
 		}
 		if (ARRAYS_CLASS.equals(declaringTypeName)) {
 			return PARALLEL_ARRAY_OPERATIONS.contains(methodName) ? IMPLICIT_THREAD_OPERATION_PREFIX + "parallel>"
@@ -951,6 +1006,9 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	private static Object readThreadTask(@Nonnull Thread thread) {
 		// Modern layout: Thread.holder.task.
 		try {
+			if (isJdkVirtualThread(thread)) {
+				return readVirtualThreadTask(thread);
+			}
 			Field holderField = Thread.class.getDeclaredField("holder");
 			Object holder = readField(holderField, thread);
 			if (holder != null) {
@@ -1500,7 +1558,8 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		// woven and re-enters this advice on the same thread, causing unbounded
 		// recursion (and ClassCircularityError during class loading). Skip nested
 		// invocations (trusted Ares internals); enforce only the outermost one.
-		if (!enterAdvice()) {
+		if (makesASequentialStream(thisJoinPoint.getSignature().getDeclaringTypeName(), thisJoinPoint.getArgs())
+				|| !enterAdvice()) {
 			return;
 		}
 		try {
@@ -1623,10 +1682,11 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		String recordedThreadClass = !decrementQuota && instance instanceof Thread
 				? getRecordedThreadClass((Thread) instance)
 				: null;
-		boolean parallelArrayOperation = ARRAYS_CLASS.equals(declaringTypeName);
+		boolean parallelOperation = ARRAYS_CLASS.equals(declaringTypeName)
+				|| STREAM_SUPPORT_CLASS.equals(declaringTypeName);
 		boolean taskCollectionOperation = TASK_COLLECTION_OPERATIONS.contains(methodName);
 		List<String> taskOccurrences = new ArrayList<>();
-		if (parameters != null && !parallelArrayOperation) {
+		if (parameters != null && !parallelOperation) {
 			for (Object parameter : parameters) {
 				if (taskCollectionOperation) {
 					collectTaskBatch(parameter, taskOccurrences);
@@ -1638,10 +1698,10 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		threadClassNames.addAll(taskOccurrences);
 		if (recordedThreadClass != null) {
 			threadClassNames.add(recordedThreadClass);
-		} else if (!parallelArrayOperation) {
+		} else if (!parallelOperation) {
 			collectThreadClassNames(instance, threadClassNames);
 		}
-		if (attributes != null && !parallelArrayOperation) {
+		if (attributes != null && !parallelOperation && !isJdkVirtualThread(instance)) {
 			for (Object attribute : attributes) {
 				collectThreadClassNames(attribute, threadClassNames);
 			}

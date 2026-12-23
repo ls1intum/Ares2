@@ -772,7 +772,10 @@ public final class JavaInstrumentationPointcutDefinitions {
 			Map.entry("java.util.concurrent.SubmissionPublisher", List.of("submit", "offer")),
 			// The parallel array operations run on the common fork-join pool, so they
 			// count as the implicit parallel operation, as in the AspectJ backend.
-			Map.entry("java.util.Arrays", List.of("parallelSort", "parallelPrefix", "parallelSetAll")));
+			Map.entry("java.util.Arrays", List.of("parallelSort", "parallelPrefix", "parallelSetAll")),
+			// A stream made here can be parallel from the start, without a call of
+			// parallel() or parallelStream().
+			Map.entry("java.util.stream.StreamSupport", List.of("stream", "intStream", "longStream", "doubleStream")));
 	// </editor-fold>
 
 	// <editor-fold desc="Execute command">

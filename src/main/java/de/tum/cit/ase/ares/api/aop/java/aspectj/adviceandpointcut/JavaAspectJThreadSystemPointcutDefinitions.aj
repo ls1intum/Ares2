@@ -53,7 +53,8 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
             call(* java.util.concurrent.SubmissionPublisher+.offer(..)) ||
             call(* java.util.Arrays.parallelSort(..)) ||
             call(* java.util.Arrays.parallelPrefix(..)) ||
-            call(* java.util.Arrays.parallelSetAll(..))
+            call(* java.util.Arrays.parallelSetAll(..)) ||
+            call(* java.util.stream.StreamSupport.*(..))
             ) && !within(de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationThreadSystemCallSite);
 
     // The pool calls that hand over a batch of tasks: checked on a copy, which the pool then runs.

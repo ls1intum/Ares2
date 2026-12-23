@@ -119,7 +119,7 @@ Ares automatically monitors thread system operations by intercepting specific Ja
 - **Byte Buddy (Instrumentation Mode)**: Automatically adds security checks when Java loads classes (called bytecode manipulation).
 - **AspectJ (AspectJ Mode)**: Automatically adds security checks in a second compilation step (called weaving).
 
-Both implementations set up "checkpoints" that activate **before** the thread operation happens, giving Ares a chance to verify whether the operation should be allowed or blocked. The validation logic is aligned, but the thread pointcuts are **not** identical between the two engines: AspectJ weaves a superset of the instrumentation pointcuts. It intercepts `AbstractExecutorService.execute()`, `ThreadPoolExecutor.invokeAll()/invokeAny()`, `ScheduledExecutorService.submit()/invokeAll()/invokeAny()/execute()`, `ScheduledThreadPoolExecutor.submit()/execute()/invokeAll()/invokeAny()`, `ForkJoinPool.invokeAll()/invokeAny()`, and `SubmissionPublisher.submit()/offer()`, none of which appear in the instrumentation pointcut map (see Section 2 for the exact lists).
+Both implementations set up "checkpoints" that activate **before** the thread operation happens, giving Ares a chance to verify whether the operation should be allowed or blocked. The validation logic is aligned, but the thread pointcuts are **not** identical between the two engines: AspectJ weaves a superset of the instrumentation pointcuts. It intercepts `AbstractExecutorService.execute()`, `ThreadPoolExecutor.invokeAll()/invokeAny()`, `ScheduledExecutorService.submit()/invokeAll()/invokeAny()/execute()`, `ScheduledThreadPoolExecutor.submit()/execute()/invokeAll()/invokeAny()`, and `ForkJoinPool.invokeAll()/invokeAny()`, none of which appear in the instrumentation pointcut map (see Section 2 for the exact lists).
 
 ---
 
@@ -127,7 +127,7 @@ Both implementations set up "checkpoints" that activate **before** the thread op
 
 **Security Component:** Thread creation monitor (methods that receive task/runnable as parameter)
 
-**Monitored Methods in Both Engines (33 total in the instrumentation map):**
+**Monitored Methods in Both Engines (42 total in the instrumentation map):**
 - **java.lang.Thread**: `startVirtualThread()`
 - **java.lang.Thread$Builder**: `start()` (a former `run()` entry matched no real method, since `Thread.Builder` declares no `run()`, and was dropped as a phantom)
 - **java.lang.Thread$Builder$OfPlatform**: `start()`
@@ -144,14 +144,16 @@ Both implementations set up "checkpoints" that activate **before** the thread op
 - **java.util.concurrent.Executors$DelegatedExecutorService**: `submit()`, `invokeAll()`, `invokeAny()`
 - **java.util.concurrent.Executors$DefaultThreadFactory**: `newThread()`
 - **java.util.concurrent.ExecutorCompletionService**: `submit()`
+- **java.util.concurrent.SubmissionPublisher**: `submit()`, `offer()`
+- **java.util.Arrays**: `parallelSort()`, `parallelPrefix()`, `parallelSetAll()`
+- **java.util.stream.StreamSupport**: `stream()`, `intStream()`, `longStream()`, `doubleStream()`, checked only when the `parallel` argument is `true`
 
-**Woven by AspectJ Only (15 signatures, bringing AspectJ to 48 with-parameter signatures):**
+**Woven by AspectJ Only (13 signatures, bringing AspectJ to 55 with-parameter signatures):**
 - **java.util.concurrent.AbstractExecutorService**: `execute()`
 - **java.util.concurrent.ThreadPoolExecutor**: `invokeAll()`, `invokeAny()`
 - **java.util.concurrent.ScheduledExecutorService**: `submit()`, `invokeAll()`, `invokeAny()`, `execute()`
 - **java.util.concurrent.ScheduledThreadPoolExecutor**: `submit()`, `execute()`, `invokeAll()`, `invokeAny()`
 - **java.util.concurrent.ForkJoinPool**: `invokeAll()`, `invokeAny()`
-- **java.util.concurrent.SubmissionPublisher**: `submit()`, `offer()`
 
 These extra signatures exist only in the AspectJ pointcuts (`JavaAspectJThreadSystemPointcutDefinitions.aj`); the instrumentation pointcut map (`methodsWhichCanCreateThreads` in `JavaInstrumentationPointcutDefinitions.java`) does not contain them.
 
@@ -169,9 +171,9 @@ These extra signatures exist only in the AspectJ pointcuts (`JavaAspectJThreadSy
 
 ---
 
-**Total Monitored Methods: instrumentation 37 class-method pairs (33 with parameters + 4 without); AspectJ 52 woven signatures (48 with parameters + 4 without)**
+**Total Monitored Methods: instrumentation 46 class-method pairs (42 with parameters + 4 without); AspectJ 59 woven signatures (55 with parameters + 4 without)**
 
-**Note:** These counts refer to class-method pairs in the pointcut definitions; each pair may cover multiple overloaded variants at runtime. The two implementations do **not** monitor the same set of methods: AspectJ weaves a superset that includes the executor overloads and `SubmissionPublisher` methods listed above.
+**Note:** These counts refer to class-method pairs in the pointcut definitions; each pair may cover multiple overloaded variants at runtime. The two implementations do **not** monitor the same set of methods: AspectJ weaves a superset that includes the executor overloads listed above.
 
 ---
 
@@ -480,7 +482,7 @@ The security validator performs a **series of checks** to decide whether the thr
 1. **Re-entrancy Guard**: `enterAdvice()`/`exitAdvice()`: nested advice invocations on the same thread (triggered by the advice's own class loading and stack walking) return immediately, so only the outermost interception is enforced
 2. **Is Security Enabled?** → If no: 🟢 (in instrumentation mode, a missing/empty `restrictedPackage` allows immediately)
 3. **Configuration Consistency**: If `threadClassAllowedToBeCreated` and `threadNumberAllowedToBeCreated` have different lengths → 🔴 SecurityException (this runs **before** the callstack check)
-4. **Internal Bypasses**: Thread creations owned by `ProcessBuilder`/`Runtime.exec` process I/O (`isThreadCreationFromCommandExecution()`) or by Ares's own `@StrictTimeout` machinery (`isThreadCreationFromAresTimeout()`) → 🟢. On Windows, instrumentation further lets Java 17, 21 and 25 pass their own shell-folder task to a COM thread (`isJdkShellFolderHandOffWithoutStudentCode()`) → 🟢. This holds only when a `FileSystemView` method that Ares already checks as a file read asked for it. Instrumentation further lets the Java runtime start its image clean-up thread (`isJdkImageDisposerSetUp()`) → 🟢. The runtime starts that thread for the first image stream. Only runtime code lies between that start and the check.
+4. **Internal Bypasses**: Thread creations owned by `ProcessBuilder`/`Runtime.exec` process I/O (`isThreadCreationFromCommandExecution()`) or by Ares's own `@StrictTimeout` machinery (`isThreadCreationFromAresTimeout()`) → 🟢. On Windows, instrumentation further lets Java 17, 21 and 25 pass their own shell-folder task to a COM thread (`isJdkShellFolderHandOffWithoutStudentCode()`) → 🟢. This holds only when a `FileSystemView` method that Ares already checks as a file read asked for it. Instrumentation further lets the Java runtime start its image clean-up thread (`isJdkImageDisposerSetUp()`) → 🟢. The runtime starts that thread for the first image stream. Only runtime code lies between that start and the check. Two more starts pass in instrumentation mode. One is a start the runtime makes itself to carry a checked virtual thread (`isInsideVirtualThreadCode()`) → 🟢. The other is a pool worker the runtime starts for a stream after the policy allowed a parallel operation (`isWorkerOfAnAllowedParallelStream()`) → 🟢.
 5. **Does the Call Come from Student Code?** → If no: 🟢
 6. **Are All Thread Classes Allowed?** → Parameters, receiver instance, and object state are resolved into **one de-duplicated set** and checked in a single pass, so the quota is consumed at most once per distinct class per interception → If a class is forbidden or its quota is exhausted: 🔴
 7. **Block and Throw Error** → If violation found
@@ -488,7 +490,7 @@ The security validator performs a **series of checks** to decide whether the thr
 **Further safeguards inside step 6:**
 - **Fail-closed sentinel**: If a thread-task carrier exists but its task class cannot be read, the sentinel `<unresolved-thread-class>` is used; it matches no allow-list entry, so the creation is denied instead of silently allowed
 - **Trusted-type check (instrumentation only)**: Before iterating a `List` parameter, `requireTrustedRuntimeType()` verifies it is a Java Development Kit (JDK) type, so the advice never invokes overridable methods on attacker-supplied subclasses while the re-entrancy guard is active
-- **Implicit-operation sentinel (AspectJ only)**: `parallelStream()`, `parallel()`, and `SubmissionPublisher.submit()/offer()` carry no thread-task class; when invoked directly by student code they are represented by a per-operation sentinel token (e.g. `<implicit-thread-op:parallelStream>`) which the `"*"` wildcard **deliberately never matches**; only an exact sentinel entry in the allow-list can permit them
+- **Implicit-operation sentinel**: `parallelStream()`, `parallel()`, a parallel stream from `StreamSupport`, the parallel `Arrays` methods, and `SubmissionPublisher.submit()/offer()` carry no thread-task class; when invoked directly by student code they are represented by a per-operation sentinel token (e.g. `<implicit-thread-op:parallelStream>`) which the `"*"` wildcard **deliberately never matches**; only an exact sentinel entry in the allow-list can permit them
 
 The subsections below describe the main checks in detail: 5.1 covers step 2, 5.2 covers step 5, 5.3 and 5.4 cover step 6, and 5.5 covers step 7.
 
@@ -1063,7 +1065,7 @@ Ares Security Error (Reason: Student-Code; Stage: Execution): de.student.Student
 ### Summary for Programming Instructors (TL;DR)
 
 **What does Ares do?**
-- ✅ Monitors **thread creation methods** automatically (Thread, ExecutorService, CompletableFuture, ForkJoinPool, etc.): 37 class-method pairs in instrumentation mode, 52 woven signatures in AspectJ mode
+- ✅ Monitors **thread creation methods** automatically (Thread, ExecutorService, CompletableFuture, ForkJoinPool, etc.): 46 class-method pairs in instrumentation mode, 59 woven signatures in AspectJ mode
 - ✅ Blocks **student code** from creating **forbidden thread classes**
 - ✅ Enforces **thread quotas** per class (prevent DoS attacks)
 - ✅ **Configurable via YAML** - You determine which classes and how many threads are allowed
@@ -1096,7 +1098,7 @@ Ares Security Error (Reason: Student-Code; Stage: Execution): de.student.Student
 
 The thread system security mechanism provides **comprehensive protection** through:
 
-1. **Extensive application programming interface (API) Coverage**: 37 intercepted class-method pairs (instrumentation) and 52 woven signatures (AspectJ) covering all standard thread creation paths
+1. **Extensive application programming interface (API) Coverage**: 46 intercepted class-method pairs (instrumentation) and 59 woven signatures (AspectJ) covering all standard thread creation paths
 2. **Call Stack Analysis**: Distinguishes trusted framework code from untrusted student code
 3. **Class-Based Validation**: Strict enforcement of allowed thread classes with inheritance support
 4. **Quota Management**: Runtime tracking and enforcement of thread creation limits
