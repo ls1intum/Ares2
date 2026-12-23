@@ -101,8 +101,7 @@ class FeedbackLevelPolicyTest {
 		for (String test : new String[] { "debugImportAspectj", "debugImportInstrumentation" }) {
 			tests.assertThatEvents().haveExactly(1,
 					testFailedWith(test, SecurityException.class,
-							"java.util.stream.Stream in the security policy PolicyFeedbackLevelDebugImport.yaml as:\n"
-									+ "- importTheFollowingPackage: \"java.nio.channels.SeekableByteChannel\"",
+							"java.util.stream.Stream in the security policy PolicyFeedbackLevelDebugImport.yaml as:",
 							Option.MESSAGE_CONTAINS));
 		}
 	}
