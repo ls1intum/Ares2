@@ -70,7 +70,7 @@ before the run no longer looks at that kind.
 | `LIBGDX` | `com.badlogic.gdx`, without a backend | None |
 | `SWING` | `javax.swing`, `java.awt`, without a screen | None |
 | `SPRING` | `org.springframework`, `reactor`, without starting a server | None |
-| `EASYMOCK` | `org.easymock` | None |
+| `EASYMOCK` | `org.easymock`, and reading `easymock.properties`, the settings file EasyMock looks for on first use | Files |
 | `MOCKITO` | `org.mockito` | None |
 | `ACTIVEMQ` | `org.apache.activemq`, `javax.jms`. Add the broker's host and port yourself | None |
 | `JUNIT` | `org.junit.jupiter.api` only; the launcher stays forbidden | None |

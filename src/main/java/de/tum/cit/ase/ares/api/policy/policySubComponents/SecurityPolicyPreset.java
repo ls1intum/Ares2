@@ -38,8 +38,8 @@ public enum SecurityPolicyPreset {
 	SWING("swing.yaml"),
 	/** The Spring Framework and Reactor packages, without a server. */
 	SPRING("spring.yaml"),
-	/** The EasyMock package. */
-	EASYMOCK("easymock.yaml"),
+	/** The EasyMock package, and reading EasyMock's own settings file. */
+	EASYMOCK("easymock.yaml", OpenedCategory.FILE_SYSTEM_INTERACTIONS),
 	/** The Mockito package. */
 	MOCKITO("mockito.yaml"),
 	/** The ActiveMQ client and the JMS interfaces it implements. */
