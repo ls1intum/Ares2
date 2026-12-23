@@ -477,6 +477,20 @@ public class JavaArchitectureTestCaseTest {
 	}
 
 	/**
+	 * An annotated parameter is reported with its type before its method. The
+	 * refusal names the class of the method, not the package of that type.
+	 */
+	@Test
+	void namesTheClassOfAnAnnotatedParameter() {
+		AresSecurityViolation refusal = importRefusalOf(
+				"Parameter <java.lang.String> of method <com.example.Test.m(java.lang.String)> is annotated with <foreign.Mark> in (Test.java:0)");
+
+		assertEquals(
+				Messages.localized("security.archunit.package.import.violation", "com.example.Test", "foreign.Mark"),
+				refusal.getMessage());
+	}
+
+	/**
 	 * Has an import report of one line parsed.
 	 *
 	 * @param line the report line
