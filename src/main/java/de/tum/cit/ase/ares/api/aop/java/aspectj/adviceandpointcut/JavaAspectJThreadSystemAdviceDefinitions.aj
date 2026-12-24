@@ -173,7 +173,10 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	 * newest matching frame decides: {@code TimeoutUtils} (checked before other
 	 * Ares frames are skipped) and the exact generated timeout grant it only in
 	 * {@code executeWithTimeout}, the exact generated failure reporting only in
-	 * {@code bounded}; a student frame or the end of the stack refuses it.
+	 * {@code bounded}; a student frame or the end of the stack refuses it. Ares's
+	 * own frames are never student code, even when a broad restricted package covers
+	 * them, as in Ares's own tests, so they are passed over to reach the frame that
+	 * decides.
 	 *
 	 * @param restrictedPackage the restricted (student) package prefix
 	 * @return {@code true} if Ares's timeout created the thread
@@ -948,7 +951,7 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 				return null;
 			}
 			@Nonnull
-			Class<?> taskClass = taskValue.getClass();
+			Class<?> taskClass = countedTaskClass(taskValue);
 			return isReallyLambda(taskClass) ? "Lambda-Expression" : taskClass.getName();
 		} catch (NoSuchFieldException e) {
 			throw new SecurityException(localize("security.advice.transform.path.exception.detail", threadFieldHolder), e);
@@ -974,7 +977,7 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 				return null;
 			}
 			@Nonnull
-			Class<?> taskClass = taskValue.getClass();
+			Class<?> taskClass = countedTaskClass(taskValue);
 			return isReallyLambda(taskClass) ? "Lambda-Expression" : taskClass.getName();
 		} catch (NoSuchFieldException | IllegalAccessException | NullPointerException
 				| InaccessibleObjectException e) {
@@ -982,6 +985,51 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		} catch (ClassNotFoundException | InvocationTargetException | NoSuchMethodException e) {
 			throw new SecurityException(localize("security.advice.transform.path.unexpected.error"), e);
 		}
+	}
+
+	/**
+	 * The prefix of the JDK's own {@code CompletableFuture} steps, each of which
+	 * runs one function it was given.
+	 */
+	private static final String COMPLETABLE_FUTURE_STEP_PREFIX = "java.util.concurrent.CompletableFuture$";
+
+	/**
+	 * Returns the class a task counts by: its own, or, for one of the JDK's
+	 * {@code CompletableFuture} steps, the class of the function the step runs, so
+	 * the policy names the class the supervised code wrote. A step without such a
+	 * function counts by its own class.
+	 *
+	 * @param task the task
+	 * @return the class to look up in the policy
+	 */
+	@Nonnull
+	private static Class<?> countedTaskClass(@Nonnull Object task) {
+		String className = task.getClass().getName();
+		Object function = className.startsWith(COMPLETABLE_FUTURE_STEP_PREFIX)
+				? unwrapExact(task, className, "fn")
+				: null;
+		return function == null ? task.getClass() : function.getClass();
+	}
+
+	/**
+	 * Builds the reason of a refused thread. When an entry of the policy covers the
+	 * thread, only its number can have refused it, so the reason says that its
+	 * limit is used up instead of that no entry exists.
+	 *
+	 * @param threadClassName       the refused thread class
+	 * @param action                the raw action
+	 * @param allowedThreadClasses  the classes the policy allows
+	 * @param allowedThreadNumbers  how many more of each it allows
+	 * @param noAllowRuleConfigured whether the policy has no entry for threads
+	 * @return the reason
+	 */
+	@Nonnull
+	private static String denialReasonOf(@Nonnull String threadClassName, @Nonnull String action,
+			@Nullable String[] allowedThreadClasses, @Nullable int[] allowedThreadNumbers,
+			boolean noAllowRuleConfigured) {
+		return checkIfThreadIsForbidden(new ThreadTarget(threadClassName), allowedThreadClasses, allowedThreadNumbers,
+				false) ? buildDenialReason("thread", action, noAllowRuleConfigured)
+						: localize("security.advice.denial.reason.limit.used.up.thread");
 	}
 
 	/**
@@ -1022,7 +1070,7 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		if (task == null) {
 			return null;
 		}
-		Class<?> taskClass = task.getClass();
+		Class<?> taskClass = countedTaskClass(task);
 		return isReallyLambda(taskClass) ? "Lambda-Expression" : taskClass.getName();
 	}
 
@@ -1123,7 +1171,7 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 				return taskClassName != null ? taskClassName : thread.getClass().getName();
 			} else if (variableValue instanceof Runnable || variableValue instanceof Callable<?> || variableValue instanceof ForkJoinTask<?> || variableValue instanceof CompletableFuture<?> || variableValue instanceof Supplier<?> || variableValue instanceof Function<?, ?> || variableValue instanceof BiFunction<?, ?, ?> || variableValue instanceof CompletionStage<?>) {
 				@Nonnull
-				Class<?> variableClass = variableValue.getClass();
+				Class<?> variableClass = countedTaskClass(variableValue);
 				return isReallyLambda(variableClass) ? "Lambda-Expression" : variableClass.getName();
 			} else {
 				return null;
@@ -1200,15 +1248,19 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	 *
 	 * @param argument the argument
 	 * @param out      the class of each task found so far
+	 * @param caller   the supervised method that made the call, for the refusal
+	 * @param call     the call, for the refusal
 	 */
-	private static void collectTaskBatch(@Nullable Object argument, @Nonnull Collection<String> out) {
+	private static void collectTaskBatch(@Nullable Object argument, @Nonnull Collection<String> out,
+			@Nonnull String caller, @Nonnull String call) {
 		if (!(argument instanceof Collection<?> tasks)) {
 			collectThreadClassNames(argument, out);
 			return;
 		}
 		if (!isPlainCollection(tasks)) {
-			throw new SecurityException(
-					localize("security.advice.thread.collection.not.plain", tasks.getClass().getName()));
+			String collection = tasks.getClass().getName();
+			throw AresSecurityViolation.create(UNINSPECTABLE, "inspect", collection,
+					localize("security.advice.thread.collection.not.plain", caller, call, collection));
 		}
 		for (Object task : tasks) {
 			collectThreadClassNames(task, out);
@@ -1315,11 +1367,28 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		private static void requireUnchanged(@Nonnull Iterator<?> live, @Nonnull Object expected) {
 			try {
 				if (!live.hasNext() || live.next() != expected) {
-					throw new SecurityException(localize("security.advice.thread.batch.changed"));
+					throw changedBatch(null);
 				}
 			} catch (ConcurrentModificationException changed) {
-				throw new SecurityException(localize("security.advice.thread.batch.changed"), changed);
+				throw changedBatch(changed);
 			}
+		}
+
+		/**
+		 * Builds the refusal of a batch that changed after it was checked, reported
+		 * like any other task Ares could not inspect.
+		 *
+		 * @param cause what the collection reported, or {@code null}
+		 * @return the refusal
+		 */
+		@Nonnull
+		private static SecurityException changedBatch(@Nullable Throwable cause) {
+			SecurityException refusal = AresSecurityViolation.create(UNINSPECTABLE, "inspect", "invokeAll or invokeAny",
+					localize("security.advice.thread.batch.changed"));
+			if (cause != null) {
+				refusal.initCause(cause);
+			}
+			return refusal;
 		}
 	}
 
@@ -1725,7 +1794,8 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		if (parameters != null && !parallelOperation) {
 			for (Object parameter : parameters) {
 				if (taskCollectionOperation) {
-					collectTaskBatch(parameter, taskOccurrences);
+					collectTaskBatch(parameter, taskOccurrences, systemMethodToCheck,
+							describeDeniedCall(thisJoinPoint, fullMethodSignature));
 				} else {
 					collectThreadClassNames(parameter, threadClassNames);
 				}
@@ -1767,7 +1837,8 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 						"security.advice.illegal.thread.execution", systemMethodToCheck, localizeAction(action),
 						describeThreadTarget(threadClassName, systemMethodToCheck),
 						describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
-						buildDenialReason("thread", action, noAllowRuleConfigured)));
+						denialReasonOf(threadClassName, action, allowedThreadClasses, allowedThreadNumbers,
+								noAllowRuleConfigured)));
 			}
 		}
 		if (outcome != null) {

@@ -98,9 +98,10 @@ class MessagesCatalogueTest {
 			"security.advice.resolved.runtime.declaration", "security.advice.thread.lambda",
 			"security.advice.denial.reason.command.executable.path.not.allowed",
 			"security.advice.denial.reason.policy.file.protected", "security.advice.denial.reason.test.ended",
-			"reporting.problem_location_hint", "security.gradle.sourceroots.detail.version",
-			"security.gradle.sourceroots.detail.missing", "security.gradle.sourceroots.detail.encoding",
-			"security.gradle.sourceroots.detail.charset", "security.gradle.sourceroots.detail.relative");
+			"security.advice.denial.reason.limit.used.up.thread", "reporting.problem_location_hint",
+			"security.gradle.sourceroots.detail.version", "security.gradle.sourceroots.detail.missing",
+			"security.gradle.sourceroots.detail.encoding", "security.gradle.sourceroots.detail.charset",
+			"security.gradle.sourceroots.detail.relative");
 
 	/**
 	 * Pieces of the security-violation feedback, which the reporting joins into a
@@ -108,16 +109,17 @@ class MessagesCatalogueTest {
 	 */
 	private static final List<String> FEEDBACK_FRAGMENT_KEYS = List.of("reporting.failure.uninspectable",
 			"reporting.security.violation.hint", "reporting.security.violation.hint.category",
-			"reporting.security.violation.hint.subdomains", "reporting.security.violation.policy.named",
-			"reporting.security.violation.policy.unnamed", "reporting.security.violation.permission.read",
-			"reporting.security.violation.permission.overwrite", "reporting.security.violation.permission.create",
-			"reporting.security.violation.permission.execute", "reporting.security.violation.permission.delete",
-			"reporting.security.violation.permission.open", "reporting.security.violation.permission.send",
-			"reporting.security.violation.permission.receive", "reporting.security.violation.permission.import",
-			"reporting.security.violation.phrase.file.read", "reporting.security.violation.phrase.file.overwrite",
-			"reporting.security.violation.phrase.file.create", "reporting.security.violation.phrase.file.execute",
-			"reporting.security.violation.phrase.file.delete", "reporting.security.violation.phrase.network.open",
-			"reporting.security.violation.phrase.network.send", "reporting.security.violation.phrase.network.receive",
+			"reporting.security.violation.hint.limit", "reporting.security.violation.hint.subdomains",
+			"reporting.security.violation.policy.named", "reporting.security.violation.policy.unnamed",
+			"reporting.security.violation.permission.read", "reporting.security.violation.permission.overwrite",
+			"reporting.security.violation.permission.create", "reporting.security.violation.permission.execute",
+			"reporting.security.violation.permission.delete", "reporting.security.violation.permission.open",
+			"reporting.security.violation.permission.send", "reporting.security.violation.permission.receive",
+			"reporting.security.violation.permission.import", "reporting.security.violation.phrase.file.read",
+			"reporting.security.violation.phrase.file.overwrite", "reporting.security.violation.phrase.file.create",
+			"reporting.security.violation.phrase.file.execute", "reporting.security.violation.phrase.file.delete",
+			"reporting.security.violation.phrase.network.open", "reporting.security.violation.phrase.network.send",
+			"reporting.security.violation.phrase.network.receive",
 			"reporting.security.violation.phrase.command.execute", "reporting.security.violation.phrase.thread.create",
 			"reporting.security.violation.phrase.thread.manipulate",
 			"reporting.security.violation.phrase.import.import", "security.archunit.package.import.test.code");
