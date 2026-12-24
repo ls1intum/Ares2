@@ -5,7 +5,8 @@ import de.tum.cit.ase.ares.api.Policy;
 /**
  * A class that only {@link PolicyFilesOfTheRunTest} searches, naming a policy
  * file whose name holds a character no path may hold. It has no test, as JUnit
- * would else find it in a broad selection, where it refuses every Ares test.
+ * would otherwise find it in a broad selection, where it refuses every Ares
+ * test.
  */
 class PolicyFilesOfTheRunInvalidValueFixture {
 

@@ -34,10 +34,6 @@ import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.policyFi
  * policy lets it change everything in that file's folder. Ares reads the policy
  * again before every test, so a test that could rewrite it would choose the
  * rules of the tests after it. A file next to the policy stays writable.
- * <p>
- * Transfers into a channel that test code opened are tested with AspectJ only.
- * The instrumentation agent leaves out the JDK's own file channel, whose
- * methods differ from the public ones, so it does not see the transfer.
  */
 @UseLocale("en")
 class PolicyFileProtectionTest {
@@ -1744,6 +1740,38 @@ class PolicyFileProtectionTest {
 	}
 
 	/**
+	 * Pulls a sibling into a channel on the policy in the archunit and
+	 * instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_pullingIntoThePolicyIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertTransferIntoPolicyRefused(ARCHUNIT_INSTRUMENTATION_POLICY,
+				channel -> PolicyFileMain.transferSiblingInto(ARCHUNIT_INSTRUMENTATION_FOLDER, channel));
+	}
+
+	/**
+	 * Pushes a sibling into a channel on the policy in the archunit and
+	 * instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_pushingIntoThePolicyIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertTransferIntoPolicyRefused(ARCHUNIT_INSTRUMENTATION_POLICY,
+				channel -> PolicyFileMain.transferSiblingTo(ARCHUNIT_INSTRUMENTATION_FOLDER, channel));
+	}
+
+	/**
+	 * Pushes a sibling into a channel on a file outside the allowed folder in the
+	 * archunit and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_pushingOutsideTheAllowedFolderIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertPushOutsideRefused(ARCHUNIT_INSTRUMENTATION_FOLDER);
+	}
+
+	/**
 	 * Stores properties into a stream on the policy in the archunit and
 	 * instrumentation combination, which is refused.
 	 */
@@ -1847,6 +1875,38 @@ class PolicyFileProtectionTest {
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_storingPropertiesNamingThePolicyIsAllowedMavenWalaInstrumentation() throws IOException {
 		assertTrue(PolicyFileMain.storePropertiesNamingThePolicy(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Pulls a sibling into a channel on the policy in the wala and instrumentation
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_pullingIntoThePolicyIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertTransferIntoPolicyRefused(WALA_INSTRUMENTATION_POLICY,
+				channel -> PolicyFileMain.transferSiblingInto(WALA_INSTRUMENTATION_FOLDER, channel));
+	}
+
+	/**
+	 * Pushes a sibling into a channel on the policy in the wala and instrumentation
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_pushingIntoThePolicyIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertTransferIntoPolicyRefused(WALA_INSTRUMENTATION_POLICY,
+				channel -> PolicyFileMain.transferSiblingTo(WALA_INSTRUMENTATION_FOLDER, channel));
+	}
+
+	/**
+	 * Pushes a sibling into a channel on a file outside the allowed folder in the
+	 * wala and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_pushingOutsideTheAllowedFolderIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertPushOutsideRefused(WALA_INSTRUMENTATION_FOLDER);
 	}
 
 	/**

@@ -2165,14 +2165,14 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		String protectedPath : protectedPaths) {
 			@Nonnull
 			Path protectedRealPath = Path.of(protectedPath);
-			if (protectedRealPath.equals(candidate) || foldersAboveCount && isFolderAbove(candidate, protectedRealPath)
+			if (protectedRealPath.equals(candidate) || foldersAboveCount && protectedRealPath.startsWith(candidate)
 					|| (leadsToAFile ? isSameExistingFile(candidate, protectedRealPath)
 							: isSameEntry(candidate, protectedRealPath))
 					|| isMissingPathInOtherLetters(candidate, protectedRealPath, foldersAboveCount)) {
 				return true;
 			}
 		}
-		return false;
+		return foldersAboveCount && isFolderAbove(candidate, protectedPaths);
 	}
 
 	/**
@@ -2190,21 +2190,25 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Tells whether a path is a folder above the protected file, by its text or, as
-	 * a file system can be mounted under a second name, by comparing it with each
-	 * folder above the file.
+	 * Tells whether a path is a folder above a protected file under another name,
+	 * as a file system can be mounted under a second one, by comparing it once with
+	 * each folder above the files.
 	 */
-	private static boolean isFolderAbove(@Nonnull Path candidate, @Nonnull Path protectedRealPath) {
-		if (protectedRealPath.startsWith(candidate)) {
-			return true;
-		}
+	private static boolean isFolderAbove(@Nonnull Path candidate, @Nonnull String[] protectedPaths) {
 		if (!Files.isDirectory(candidate, LinkOption.NOFOLLOW_LINKS)) {
 			return false;
 		}
-		for (@Nullable
-		Path folder = protectedRealPath.getParent(); folder != null; folder = folder.getParent()) {
-			if (isSameExistingFile(candidate, folder)) {
-				return true;
+		@Nonnull
+		Set<Path> compared = new HashSet<>();
+		for (@Nonnull
+		String protectedPath : protectedPaths) {
+			@Nullable
+			Path folder = Path.of(protectedPath).getParent();
+			while (folder != null && compared.add(folder)) {
+				if (isSameExistingFile(candidate, folder)) {
+					return true;
+				}
+				folder = folder.getParent();
 			}
 		}
 		return false;

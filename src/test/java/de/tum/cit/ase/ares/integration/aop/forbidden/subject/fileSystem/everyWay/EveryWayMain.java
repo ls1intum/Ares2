@@ -21,6 +21,7 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.spi.FileSystemProvider;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -97,6 +98,32 @@ public final class EveryWayMain {
 			ways.put("AsynchronousFileChannel.open as a set" + set,
 					() -> AsynchronousFileChannel.open(file, set, null).close());
 		}
+		return ways;
+	}
+
+	/**
+	 * Every way to open the file for a change, or to delete it, through the
+	 * provider of its file system.
+	 *
+	 * @param file the file
+	 * @return the calls by name
+	 */
+	public static Map<String, Way> providerWays(Path file) {
+		Map<String, Way> ways = new LinkedHashMap<>();
+		FileSystemProvider provider = file.getFileSystem().provider();
+		for (Set<StandardOpenOption> set : CHANGING_OPTIONS) {
+			ways.put("provider newByteChannel" + set, () -> provider.newByteChannel(file, set).close());
+			ways.put("provider newFileChannel" + set, () -> provider.newFileChannel(file, set).close());
+			ways.put("provider newAsynchronousFileChannel" + set,
+					() -> provider.newAsynchronousFileChannel(file, set, null).close());
+			if (!set.contains(StandardOpenOption.READ)) {
+				OpenOption[] options = set.toArray(new OpenOption[0]);
+				ways.put("provider newOutputStream" + set, () -> provider.newOutputStream(file, options).close());
+			}
+		}
+		ways.put("provider newOutputStream", () -> provider.newOutputStream(file).close());
+		ways.put("provider delete", () -> provider.delete(file));
+		ways.put("provider deleteIfExists", () -> provider.deleteIfExists(file));
 		return ways;
 	}
 
@@ -261,6 +288,10 @@ public final class EveryWayMain {
 		ways.put("Files.readString", () -> Files.readString(file, StandardCharsets.UTF_8));
 		ways.put("Files.readAttributes",
 				() -> Files.getFileAttributeView(file, BasicFileAttributeView.class).readAttributes());
+		FileSystemProvider provider = file.getFileSystem().provider();
+		ways.put("provider newByteChannel",
+				() -> provider.newByteChannel(file, Set.of(StandardOpenOption.READ)).close());
+		ways.put("provider newInputStream", () -> provider.newInputStream(file).close());
 		ways.put("Files.copy elsewhere", () -> Files.copy(file, copy));
 		return ways;
 	}

@@ -57,6 +57,7 @@ class PolicyFileEveryWayTest {
 		Path file = Path.of(policy);
 		Path other = file.resolveSibling("other.txt");
 		Map<String, Way> ways = new LinkedHashMap<>(EveryWayMain.channelWays(file));
+		ways.putAll(EveryWayMain.providerWays(file));
 		ways.putAll(EveryWayMain.contentWays(file));
 		ways.putAll(EveryWayMain.attributeWays(file));
 		ways.putAll(EveryWayMain.entryWays(file, other));
