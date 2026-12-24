@@ -31,6 +31,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystem;
+import java.nio.file.FileSystemException;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -60,6 +61,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
@@ -263,7 +266,7 @@ class FileOpeningRolesTest {
 		if (Files.exists(FOLDER)) {
 			try (Stream<Path> paths = Files.walk(FOLDER)) {
 				for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
-					Files.delete(path);
+					deleteOnceUnmapped(path);
 				}
 			}
 		}
@@ -271,6 +274,27 @@ class FileOpeningRolesTest {
 			Files.createDirectories(folder);
 		}
 		linkTheParent();
+	}
+
+	/**
+	 * Deletes a file or folder. Windows keeps a file a test has mapped into memory
+	 * until the garbage collector frees the mapping, so this asks for that and
+	 * tries again.
+	 *
+	 * @param path the file or folder
+	 * @throws IOException if it still cannot be deleted
+	 */
+	private static void deleteOnceUnmapped(Path path) throws IOException {
+		for (int attempt = 1; attempt < 20; attempt++) {
+			try {
+				Files.delete(path);
+				return;
+			} catch (FileSystemException stillMapped) {
+				System.gc();
+				LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50));
+			}
+		}
+		Files.delete(path);
 	}
 
 	/**
@@ -2648,7 +2672,8 @@ class FileOpeningRolesTest {
 	 */
 	static Stream<String> allowedArchiveScenarios() {
 		return Stream.of("read", "size", "readThroughProvider", "writeNew", "writeExisting", "create", "delete",
-				"moveInside", "copyOut", "copyIn", "writeLarge", "createLarge", "readThroughChannel");
+				"moveInside", "copyOut", "copyIn", "writeLarge", "createLarge", "readThroughChannel",
+				"writeThroughChannel");
 	}
 
 	/**
@@ -2776,6 +2801,12 @@ class FileOpeningRolesTest {
 		case "readThroughChannel" -> {
 			assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.readThroughChannel(archive(readable))));
 			assertNoTemporaryArchive(readable);
+		}
+		case "writeThroughChannel" -> {
+			Path file = archive(EXACT.resolve("data.zip"));
+			assertDoesNotThrow(() -> ArchiveMain.writeThroughChannel(file));
+			assertEquals(OLD_CONTENT, inside(file).get("inside.txt"));
+			assertNoTemporaryArchive(file);
 		}
 		case "delete" -> assertArchive(() -> ArchiveMain.delete(archive(changeable)), changeable, Map.of());
 		case "moveInside" -> assertArchive(() -> ArchiveMain.moveInside(archive(changeable)), changeable,

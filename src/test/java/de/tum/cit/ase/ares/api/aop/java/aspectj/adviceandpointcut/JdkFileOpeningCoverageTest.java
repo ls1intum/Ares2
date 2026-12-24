@@ -175,7 +175,8 @@ class JdkFileOpeningCoverageTest {
 				JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_OVERWRITE_FILES, "create",
 				JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_CREATE_FILES, "delete",
 				JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_DELETE_FILES, "execute",
-				JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_EXECUTE_FILES);
+				JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_EXECUTE_FILES, "inspect",
+				JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_INSPECT_FILES);
 		assertThat(aspectj.keySet()).isEqualTo(instrumentation.keySet());
 		instrumentation.forEach((action, types) -> {
 			Set<String> expected = new TreeSet<>(ONLY_ASPECTJ.getOrDefault(action, Set.of()));
