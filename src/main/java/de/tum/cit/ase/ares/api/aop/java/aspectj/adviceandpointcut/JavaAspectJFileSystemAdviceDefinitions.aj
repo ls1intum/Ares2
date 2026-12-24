@@ -1419,6 +1419,56 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
+	 * The writers that ask their content something before they open the file. The
+	 * others open it first.
+	 */
+	@Nonnull
+	private static final Set<String> CONTENT_READING_WRITERS = Set.of("java.lang.classfile.ClassFile.buildModuleTo",
+			"java.lang.classfile.ClassFile.buildTo", "javax.sound.midi.MidiSystem.write",
+			"javax.sound.sampled.AudioSystem.write", "javax.sound.sampled.spi.AudioFileWriter.write",
+			"org.w3c.dom.ls.LSSerializer.writeToURI");
+
+	/**
+	 * Tells whether code from outside the JDK can run inside a call before the JDK
+	 * opens the file to write, or opens it a second time. That code can put another
+	 * file there after the check, so the call needs the overwrite rule even for a
+	 * new file.
+	 *
+	 * @param methodKey  the called method as declaring type and name
+	 * @param methodName the called method's name
+	 * @param parameters the call arguments
+	 * @param instance   the receiver, or {@code null}
+	 * @return whether it can
+	 */
+	private static boolean mayRunOtherCodeBeforeWriting(@Nonnull String methodKey, @Nonnull String methodName,
+			@Nullable Object[] parameters, @Nullable Object instance) {
+		if (parameters == null || !isAmong(CONTENT_READING_WRITERS, methodKey, methodName, instance)) {
+			return false;
+		}
+		return methodKey.startsWith("java.lang.classfile.ClassFile") || Arrays.stream(parameters)
+				.anyMatch(value -> value != null && (!isFromTheJdk(value) || isUnusualSound(value)));
+	}
+
+	/**
+	 * Tells whether an argument is a sound whose format has a class from outside
+	 * the JDK, or whose length is unknown or very large. The JDK opens the file for
+	 * a sound of unknown length again at the end, to write the length.
+	 *
+	 * @param value the argument, of a class of the JDK
+	 * @return whether it is
+	 */
+	private static boolean isUnusualSound(@Nonnull Object value) {
+		if (!(value instanceof javax.sound.sampled.AudioInputStream sound)) {
+			return false;
+		}
+		int frameSize = sound.getFormat().getClass() == javax.sound.sampled.AudioFormat.class
+				? sound.getFormat().getFrameSize()
+				: 0;
+		return frameSize <= 0 || sound.getFrameLength() < 0
+				|| sound.getFrameLength() > Integer.MAX_VALUE / 4 / frameSize;
+	}
+
+	/**
 	 * Returns the arguments of a call with a file in place of the text that names
 	 * it, for the methods whose text is not their first argument.
 	 *
@@ -1874,14 +1924,16 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Tells whether a class loader of the JDK defined an object's class.
+	 * Tells whether a class loader of the JDK defined an object's class, and the
+	 * class is no proxy, which runs the code of whoever made it.
 	 *
 	 * @param object the object
 	 * @return whether it did
 	 */
 	private static boolean isFromTheJdk(@Nonnull Object object) {
 		ClassLoader loader = object.getClass().getClassLoader();
-		return loader == null || loader == ClassLoader.getPlatformClassLoader();
+		return (loader == null || loader == ClassLoader.getPlatformClassLoader())
+				&& !java.lang.reflect.Proxy.isProxyClass(object.getClass());
 	}
 
 	/**
@@ -3571,6 +3623,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			instance = null;
 			attributes = new Object[0];
 		}
+		boolean mayRunOtherCode = mayRunOtherCodeBeforeWriting(declaringTypeName + "." + methodName, methodName,
+				parameters, instance);
 		if (namesAFileForTheJdk(declaringTypeName + "." + methodName, methodName, instance)) {
 			attributes = new Object[0];
 			parameters = withNamedFile(declaringTypeName + "." + methodName, methodName, parameters, instance);
@@ -3616,6 +3670,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				fullMethodSignature, thisJoinPoint);
 		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName, methodName,
 				parameters, parameterTypeNames(thisJoinPoint.getSignature()), instance);
+		if (mayRunOtherCode) {
+			actionsToValidate = List.of(Map.entry(WRITE_ACTION, true), Map.entry("overwrite", true));
+		}
 		@Nonnull
 		IgnoreValues ignoredParameters = parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature),
 				methodName, parameters, instance);
@@ -3667,7 +3724,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 							illegallyInteractedThroughParameter,
 							describeDeniedCall(thisJoinPoint, fullMethodSignature)
 									+ describeCaller(studentCalledMethod),
-									buildDenialReason("file", actionToCheck, noAllowRuleConfigured)));
+									mayRunOtherCode && "overwrite".equals(actionCheck.getKey())
+											? localize("security.advice.denial.reason.other.code.before.writing.file")
+											: buildDenialReason("file", actionToCheck, noAllowRuleConfigured)));
 				}
 			}
 			@Nullable

@@ -145,6 +145,12 @@ Ares checks the file they name: a read needs `readAllFiles`, and a write needs t
 above. [The contributor documentation](/contributor/subsystems/aop/block-file-system-access) lists
 these methods.
 
+Some of these writes need `createAllFiles` and `overwriteAllFiles` even for a new file. This holds
+where code of the caller can run before the library opens the file for the last time. In both modes
+it concerns a sound of unknown length, because the library opens its file twice. With AspectJ it
+concerns `ClassFile.buildTo` and `ClassFile.buildModuleTo` as well, and sounds, pieces of music and
+XML documents whose class is not part of the Java library. The refusal names this reason.
+
 `createRestrictive(path)` builds an entry that names a path and grants nothing, which is how a deny-all default is expressed for a path that must still be mentioned.
 
 **All six fields are required.** `SecurityPolicySchemaValidator` passes the file field set as both the accepted and the required set, so an entry that leaves a boolean out is rejected when the policy is loaded rather than read as a denial. Write `false` explicitly for every operation the entry does not permit. Omitting the whole entry is what expresses "nothing is permitted here".

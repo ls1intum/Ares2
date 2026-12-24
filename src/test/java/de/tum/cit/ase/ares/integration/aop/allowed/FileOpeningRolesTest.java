@@ -104,6 +104,7 @@ import com.sun.management.HotSpotDiagnosticMXBean;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.Public;
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.ChangingOptionSet;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.FileOpeningRolesMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.FileWritingAttribute;
@@ -114,6 +115,7 @@ import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRol
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.UnlistedFileReading;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.archive.ArchiveMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.imageOutput.ImageOutputMain;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.namedFile.LinkSwapping;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.namedFile.NamedFileMain;
 
 import jdk.management.jfr.FlightRecorderMXBean;
@@ -2901,7 +2903,7 @@ class FileOpeningRolesTest {
 				"overwrite:httpSubscriber", "appendToExisting", "downloadNew", "download", "read:xmlSource",
 				"create:xmlResult", "overwrite:xmlResult", "create:serializer", "create:serializerPath",
 				"create:serializerParent", "serializerSpace", "overwrite:serializer", "create:midiWriter",
-				"overwrite:midiWriter", "builtInProfiles");
+				"overwrite:midiWriter", "builtInProfiles", "overwrite:audioOfUnknownLength");
 	}
 
 	/**
@@ -2939,7 +2941,9 @@ class FileOpeningRolesTest {
 				"noOverwrite:xmlResult", "noOverwrite:httpBody", "noOverwrite:httpSubscriber", "appendWithoutOverwrite",
 				"downloadWithoutOverwrite", "downloadWithoutCreate", "profileFileOfABuiltInName", "noCreate:serializer",
 				"noCreate:serializerPath", "noCreate:serializerParent", "noOverwrite:serializer",
-				"noOverwrite:serializerQuery", "noCreate:midiWriter", "noOverwrite:midiWriter");
+				"noOverwrite:serializerQuery", "noCreate:midiWriter", "noOverwrite:midiWriter", "swapped:audio",
+				"swapped:audioWithOwnFormat", "swapped:midi", "swapped:serializer",
+				"createThenReopen:audioOfUnknownLength", "createThenReopen:audioOfHugeLength");
 	}
 
 	/**
@@ -2949,7 +2953,7 @@ class FileOpeningRolesTest {
 	 */
 	static Stream<String> refusedNamedFileAspectJScenarios() {
 		return Stream.concat(refusedNamedFileScenarios(),
-				Stream.of("noCreate:recording", "noCreate:serializerEncoded"));
+				Stream.of("noCreate:recording", "noCreate:serializerEncoded", "refusalNamesOtherCode"));
 	}
 
 	/**
@@ -2995,6 +2999,10 @@ class FileOpeningRolesTest {
 		case "midi" -> new Sequence(Sequence.PPQ, 1, 1);
 		case "audio" -> new AudioInputStream(new ByteArrayInputStream(new byte[2]),
 				new AudioFormat(8000F, 16, 1, true, false), 1);
+		case "audioOfUnknownLength" -> new AudioInputStream(new ByteArrayInputStream(new byte[2]),
+				new AudioFormat(8000F, 16, 1, true, false), AudioSystem.NOT_SPECIFIED);
+		case "audioOfHugeLength" -> new AudioInputStream(new ByteArrayInputStream(new byte[2]),
+				new AudioFormat(8000F, 8, 1, true, false), (1L << 32) - 45);
 		case "icc" -> ICC_Profile.getInstance(ColorSpace.CS_GRAY);
 		case "xmlResult" -> new StreamSource(new StringReader("<a/>"));
 		case "serializer", "serializerPath", "serializerQuery", "serializerParent", "serializerEncoded", "serializerSpace" -> {
@@ -3072,6 +3080,37 @@ class FileOpeningRolesTest {
 	}
 
 	/**
+	 * Lets the code write a new file that it may create, while its own content puts
+	 * a link to an existing file there before the JDK opens the file.
+	 *
+	 * @param call the JDK method, or what is special about the content
+	 * @throws Exception if the content cannot be made
+	 */
+	private static void runSwapped(String call) throws Exception {
+		assumeSymbolicLinks();
+		Path victim = existing(READ_CREATE.resolve("victim.txt"));
+		Path file = READ_CREATE.resolve("written.hprof");
+		LinkSwapping swapping = new LinkSwapping(file, victim);
+		Object content = switch (call) {
+		case "audio" -> swapping.audio();
+		case "audioWithOwnFormat" -> swapping.audioWithOwnFormat();
+		case "midi" -> swapping.midi();
+		default -> {
+			Object document = writtenBy(call);
+			yield Proxy.newProxyInstance(null, new Class<?>[] { Document.class }, (proxy, method, arguments) -> {
+				if ("getXmlVersion".equals(method.getName())) {
+					swapping.swap();
+				}
+				return method.invoke(document, arguments);
+			});
+		}
+		};
+		String method = call.startsWith("audio") ? "audio" : call;
+		assertThrows(Exception.class, () -> NamedFileMain.write(method, file.toFile(), content));
+		assertEquals(OLD_CONTENT, content(victim));
+	}
+
+	/**
 	 * Lets the JDK open one named file for the code and checks the outcome.
 	 *
 	 * @param scenario what the policy allows on the file and the JDK method, or a
@@ -3104,6 +3143,21 @@ class FileOpeningRolesTest {
 			Object written = writtenBy(call);
 			assertNamedFileRefused(() -> NamedFileMain.write(call, file.toFile(), written));
 			assertEquals(OLD_CONTENT, content(file));
+		}
+		case "swapped" -> runSwapped(call);
+		case "createThenReopen" -> {
+			Path file = READ_CREATE.resolve("written.hprof");
+			Object written = writtenBy(call);
+			assertNamedFileRefused(() -> NamedFileMain.write(call, file.toFile(), written));
+		}
+		case "refusalNamesOtherCode" -> {
+			Object written = writtenBy("audioOfUnknownLength");
+			SecurityException refusal = assertThrows(SecurityException.class, () -> NamedFileMain
+					.write("audioOfUnknownLength", READ_CREATE.resolve("written.hprof").toFile(), written));
+			assertTrue(
+					refusal.getMessage().contains(
+							Messages.localized("security.advice.denial.reason.other.code.before.writing.file")),
+					refusal::getMessage);
 		}
 		case "serializerSpace" -> assertNamedFileWritten(call, READ_CREATE.resolve("my%20file.xml"));
 		case "builtInProfiles" -> {
