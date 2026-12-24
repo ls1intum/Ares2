@@ -77,8 +77,7 @@ public class JupiterStrictTimeoutExtension implements UnifiedInvocationIntercept
 			throws Throwable {
 		ExtensionContext.Store store = test.getStore(NAMESPACE);
 		String endKey = END_OF_THE_PHASE_KEY + test.getUniqueId();
-		LiveThreads before = store.getOrComputeIfAbsent(test.getUniqueId(), first -> LiveThreads.now(),
-				LiveThreads.class);
+		LiveThreads before = store.computeIfAbsent(test.getUniqueId(), first -> LiveThreads.now(), LiveThreads.class);
 		LiveThreads endOfThePhase = store.get(endKey, LiveThreads.class);
 		if (endOfThePhase != null) {
 			before.addThoseStartedSince(endOfThePhase);
