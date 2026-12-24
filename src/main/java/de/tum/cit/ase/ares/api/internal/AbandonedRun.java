@@ -307,6 +307,16 @@ public final class AbandonedRun {
 	}
 
 	/**
+	 * Tells how long this JVM has worked since the watchdog started. A time in
+	 * which the whole JVM stood still counts for at most a second.
+	 *
+	 * @return the time in nanoseconds
+	 */
+	long workedNanos() {
+		return worked;
+	}
+
+	/**
 	 * Abandons the run for good: later tests are refused, every permission goes,
 	 * and the JVM has a last deadline nothing lifts. If that fails, the JVM ends at
 	 * once.

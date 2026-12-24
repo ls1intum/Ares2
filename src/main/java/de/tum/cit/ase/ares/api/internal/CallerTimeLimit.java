@@ -16,6 +16,9 @@ import org.apiguardian.api.API.Status;
 @API(status = Status.INTERNAL)
 public final class CallerTimeLimit {
 
+	/** The shortest wait, since the time worked grows only in steps. */
+	private static final long SHORTEST_WAIT_NANOS = TimeUnit.MILLISECONDS.toNanos(1);
+
 	/** Guards the two flags. Code of a test cannot reach it to hold it. */
 	private final Object lock = new Object();
 
@@ -56,7 +59,7 @@ public final class CallerTimeLimit {
 			Consumer<CallerTimeLimit> stop) {
 		CallerTimeLimit limit = new CallerTimeLimit(liftTheLimit);
 		try {
-			limit.watcher = run.runOnOwnThread(() -> limit.watch(timeoutNanos, stop), "ares-run-caller-limit"); //$NON-NLS-1$
+			limit.watcher = run.runOnOwnThread(() -> limit.watch(run, timeoutNanos, stop), "ares-run-caller-limit"); //$NON-NLS-1$
 		} catch (RuntimeException | Error notStarted) {
 			liftTheLimit.run();
 			throw notStarted;
@@ -65,17 +68,19 @@ public final class CallerTimeLimit {
 	}
 
 	/**
-	 * Waits until the code is over, at most the given time, and then stops it.
+	 * Waits until the code is over, at most the given time, and then stops it. A
+	 * time in which the whole JVM stood still counts for at most a second.
 	 *
+	 * @param run          what knows how long this JVM has worked
 	 * @param timeoutNanos how long the code may take
 	 * @param stop         stops the code
 	 */
-	private void watch(long timeoutNanos, Consumer<CallerTimeLimit> stop) {
-		long deadline = System.nanoTime() + timeoutNanos;
+	private void watch(AbandonedRun run, long timeoutNanos, Consumer<CallerTimeLimit> stop) {
+		long deadline = run.workedNanos() + timeoutNanos;
 		synchronized (lock) {
-			while (!ended && deadline - System.nanoTime() > 0) {
+			while (!ended && deadline - run.workedNanos() > 0) {
 				try {
-					TimeUnit.NANOSECONDS.timedWait(lock, Math.max(deadline - System.nanoTime(), 1));
+					TimeUnit.NANOSECONDS.timedWait(lock, Math.max(deadline - run.workedNanos(), SHORTEST_WAIT_NANOS));
 				} catch (@SuppressWarnings("unused") InterruptedException nobodyMayStopThis) {
 					Thread.onSpinWait();
 				}

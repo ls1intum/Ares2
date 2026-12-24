@@ -37,6 +37,7 @@ import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.platform.engine.TestExecutionResult;
@@ -73,7 +74,7 @@ class AbandonedRunProcessTest {
 			EndlessFactoryArchunitAspectJ.class, EndlessFactoryArchunitInstrumentation.class, StoppingSources.class);
 	/** The fixtures whose run goes on to its end. */
 	private static final Set<Class<?>> RUNS_THAT_GO_ON = Set.of(SharedInstance.class, StoppingSources.class,
-			PausedJvm.class);
+			PausedJvm.class, PausedSource.class);
 	/** How long after its results a JVM may live, in milliseconds. */
 	private static final long SLOWEST_END_MILLIS = 60_000;
 	/** How long a JVM may take until Ares has ended it, in seconds. */
@@ -312,23 +313,26 @@ class AbandonedRunProcessTest {
 
 	/**
 	 * A JVM that stood still, as in a frozen container, ends no run whose code
-	 * stops when asked.
+	 * stops when asked, and costs an argument source nothing.
 	 *
+	 * @param fixture the fixture during which the JVM stands still
+	 * @param result  a result it must have
 	 * @throws Exception if the JVM cannot be observed
 	 */
-	@Test
+	@ParameterizedTest
+	@CsvSource({ "PausedJvm,comesLater()", "PausedSource,takesArguments(int)" })
 	@DisabledOnOs(OS.WINDOWS)
-	void aPauseOfTheWholeJvmEndsNothing() throws Exception {
-		Process jvm = startTheJvmOf(PausedJvm.class);
+	void aPauseOfTheWholeJvmEndsNothing(String fixture, String result) throws Exception {
+		Process jvm = startTheJvmOf(Class.forName(AbandonedRunProcessTest.class.getName() + "$" + fixture));
 		long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(LIMIT_SECONDS);
-		while (!Files.readString(logOf("PausedJvm")).contains("READY") && System.nanoTime() < limit) {
+		while (!Files.readString(logOf(fixture)).contains("READY") && System.nanoTime() < limit) {
 			Thread.sleep(10);
 		}
 		assertEquals(0, new ProcessBuilder("kill", "-STOP", String.valueOf(jvm.pid())).start().waitFor());
 		Thread.sleep(PAUSE_MILLIS);
 		assertEquals(0, new ProcessBuilder("kill", "-CONT", String.valueOf(jvm.pid())).start().waitFor());
-		String output = endedWith(0, "PausedJvm");
-		assertTrue(output.contains("RESULT comesLater() SUCCESSFUL"), output);
+		String output = endedWith(0, fixture);
+		assertTrue(output.contains("RESULT " + result + " SUCCESSFUL"), output);
 	}
 
 	/**
@@ -750,6 +754,38 @@ class AbandonedRunProcessTest {
 		@Order(2)
 		void comesLater() {
 			assertEquals("not run", EndlessReader.outcome());
+		}
+	}
+
+	/** Has an argument source during which the whole JVM is stopped for a while. */
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	@Public
+	@StrictTimeout(1)
+	static class PausedSource {
+
+		/**
+		 * Says that the JVM can be stopped now, and works for three seconds.
+		 *
+		 * @return the argument
+		 * @throws InterruptedException when interrupted
+		 */
+		static Stream<Integer> arguments() throws InterruptedException {
+			console.println("READY");
+			for (int i = 0; i < 30; i++) {
+				Thread.sleep(100);
+			}
+			return Stream.of(1);
+		}
+
+		/**
+		 * Runs with the argument.
+		 *
+		 * @param argument the argument
+		 */
+		@ParameterizedTest
+		@MethodSource("arguments")
+		void takesArguments(int argument) {
+			assertEquals(1, argument);
 		}
 	}
 }
