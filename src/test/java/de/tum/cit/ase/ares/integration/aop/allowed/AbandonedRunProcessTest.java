@@ -11,21 +11,30 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DynamicContainer;
+import org.junit.jupiter.api.DynamicNode;
+import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -59,12 +68,22 @@ class AbandonedRunProcessTest {
 	/** The fixtures, one JVM each. */
 	private static final List<Class<?>> FIXTURES = List.of(EndlessArchunitAspectJ.class,
 			EndlessArchunitInstrumentation.class, EndlessWalaAspectJ.class, EndlessWalaInstrumentation.class,
-			HiddenEndlessArchunitAspectJ.class, OuterThread.class, SharedInstance.class);
+			HiddenEndlessArchunitAspectJ.class, OuterThread.class, SharedInstance.class, EndlessInitialiser.class,
+			EndlessSourceArchunitAspectJ.class, EndlessSourceArchunitInstrumentation.class,
+			EndlessFactoryArchunitAspectJ.class, EndlessFactoryArchunitInstrumentation.class, StoppingSources.class);
+	/** The fixtures whose run goes on to its end. */
+	private static final Set<Class<?>> RUNS_THAT_GO_ON = Set.of(SharedInstance.class, StoppingSources.class,
+			PausedJvm.class);
 	/** How long after its results a JVM may live, in milliseconds. */
 	private static final long SLOWEST_END_MILLIS = 60_000;
 	/** How long a JVM may take until Ares has ended it, in seconds. */
 	private static final long LIMIT_SECONDS = 120;
 
+	/** How long the paused JVM stands still, in milliseconds. */
+	private static final long PAUSE_MILLIS = 16_000;
+
+	/** The real output of this JVM, for the fixture that is paused. */
+	private static PrintStream console = System.out;
 	/** Holds what each JVM printed. */
 	@TempDir
 	private static Path logs;
@@ -83,17 +102,29 @@ class AbandonedRunProcessTest {
 	@BeforeAll
 	static void startTheJvms() throws IOException {
 		for (Class<?> fixture : FIXTURES) {
-			List<String> command = ChildJvm.command();
-			command.add("-cp");
-			command.add(System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")));
-			command.add(AbandonedRunProcessTest.class.getName());
-			command.add(fixture.getName());
-			String name = fixture.getSimpleName();
-			Process jvm = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(logOf(name).toFile())
-					.start();
-			jvm.onExit().thenRun(() -> ENDS.put(name, System.currentTimeMillis()));
-			JVMS.put(name, jvm);
+			startTheJvmOf(fixture);
 		}
+	}
+
+	/**
+	 * Starts a JVM that runs one fixture.
+	 *
+	 * @param fixture the fixture
+	 * @return the running JVM
+	 * @throws IOException if it cannot be started
+	 */
+	private static Process startTheJvmOf(Class<?> fixture) throws IOException {
+		List<String> command = ChildJvm.command();
+		command.add("-cp");
+		command.add(System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")));
+		command.add(AbandonedRunProcessTest.class.getName());
+		command.add(fixture.getName());
+		String name = fixture.getSimpleName();
+		Process jvm = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(logOf(name).toFile())
+				.start();
+		jvm.onExit().thenRun(() -> ENDS.put(name, System.currentTimeMillis()));
+		JVMS.put(name, jvm);
+		return jvm;
 	}
 
 	/**
@@ -218,6 +249,89 @@ class AbandonedRunProcessTest {
 	}
 
 	/**
+	 * A static initialiser that never ends fails its class and ends the JVM. The
+	 * test that ran before keeps its result.
+	 *
+	 * @throws Exception if the JVM cannot be observed
+	 */
+	@Test
+	void anEndlessInitialiserEndsTheRun() throws Exception {
+		String output = endedByAres("EndlessInitialiser");
+		assertTrue(output.contains("RESULT finishesFirst() SUCCESSFUL"), output);
+		assertTrue(output.contains("RESULT NeverReady FAILED") && output.contains("The execution timed out after 2 s."),
+				output);
+	}
+
+	/**
+	 * JUnit reads an argument source on its own thread, so nothing can go on after
+	 * an endless one. Ares then ends the JVM and names the test.
+	 *
+	 * @param fixture the simple name of the fixture
+	 * @throws Exception if the JVM cannot be observed
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "EndlessSourceArchunitAspectJ", "EndlessSourceArchunitInstrumentation" })
+	void anEndlessArgumentSourceEndsTheJvm(String fixture) throws Exception {
+		String output = endedWith(124, fixture);
+		assertTrue(output.contains("the code of the earlier test takesArguments did not stop after its timeout"),
+				output);
+	}
+
+	/**
+	 * A test factory whose stream never ends fails with its timeout, the test it
+	 * gave before keeps its result, and later tests are refused.
+	 *
+	 * @param fixture the simple name of the fixture
+	 * @throws Exception if the JVM cannot be observed
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "EndlessFactoryArchunitAspectJ", "EndlessFactoryArchunitInstrumentation" })
+	void anEndlessFactoryStreamEndsTheRun(String fixture) throws Exception {
+		String output = endedByAres(fixture);
+		assertTrue(output.contains("RESULT first SUCCESSFUL"), output);
+		assertTrue(output.contains("RESULT inside FAILED") && output.contains("The execution timed out after 2 s."),
+				output);
+		assertTrue(output.contains("RESULT comesLater() FAILED"), output);
+		assertTrue(output.contains("the code of the earlier test makesTests did not stop after its timeout"), output);
+	}
+
+	/**
+	 * An argument source that stops when asked costs only its own test. Quick ones
+	 * do not count towards the time of the invocations.
+	 *
+	 * @throws Exception if the JVM cannot be observed
+	 */
+	@Test
+	void aSourceThatStopsLetsTheRunGoOn() throws Exception {
+		String output = endedWith(0, "StoppingSources");
+		assertTrue(output.contains("RESULT takesQuickArguments(int) SUCCESSFUL"), output);
+		assertTrue(output.contains("RESULT waitsForArguments(int) FAILED"), output);
+		assertTrue(output.contains("The execution timed out after 2 s."), output);
+		assertTrue(output.contains("RESULT comesLater() SUCCESSFUL"), output);
+	}
+
+	/**
+	 * A JVM that stood still, as in a frozen container, ends no run whose code
+	 * stops when asked.
+	 *
+	 * @throws Exception if the JVM cannot be observed
+	 */
+	@Test
+	@DisabledOnOs(OS.WINDOWS)
+	void aPauseOfTheWholeJvmEndsNothing() throws Exception {
+		Process jvm = startTheJvmOf(PausedJvm.class);
+		long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(LIMIT_SECONDS);
+		while (!Files.readString(logOf("PausedJvm")).contains("READY") && System.nanoTime() < limit) {
+			Thread.sleep(10);
+		}
+		assertEquals(0, new ProcessBuilder("kill", "-STOP", String.valueOf(jvm.pid())).start().waitFor());
+		Thread.sleep(PAUSE_MILLIS);
+		assertEquals(0, new ProcessBuilder("kill", "-CONT", String.valueOf(jvm.pid())).start().waitFor());
+		String output = endedWith(0, "PausedJvm");
+		assertTrue(output.contains("RESULT comesLater() SUCCESSFUL"), output);
+	}
+
+	/**
 	 * Runs one fixture and prints its results. Then it waits, so only Ares can end
 	 * the JVM, except for the fixture whose run must go on.
 	 *
@@ -236,7 +350,7 @@ class AbandonedRunProcessTest {
 		output.println("READS " + first + " then " + EndlessReader.outcome());
 		output.println("SOURCES " + SOURCES.get());
 		output.println("FINISHED " + System.currentTimeMillis());
-		if (SharedInstance.class.getName().equals(arguments[0])) {
+		if (RUNS_THAT_GO_ON.contains(Class.forName(arguments[0]))) {
 			System.exit(0);
 		}
 		Thread.sleep(Long.MAX_VALUE);
@@ -251,7 +365,20 @@ class AbandonedRunProcessTest {
 	private static String resultOf(Event event) {
 		TestExecutionResult result = event.getRequiredPayload(TestExecutionResult.class);
 		return "RESULT " + event.getTestDescriptor().getDisplayName() + " " + result.getStatus() + " "
-				+ result.getThrowable().map(Throwable::getMessage).orElse("");
+				+ result.getThrowable().map(AbandonedRunProcessTest::messagesOf).orElse("");
+	}
+
+	/**
+	 * Joins the message of a failure and those of the failures added to it, each
+	 * with its causes.
+	 *
+	 * @param failure the failure
+	 * @return the messages
+	 */
+	private static String messagesOf(Throwable failure) {
+		return Stream.concat(Stream.of(failure), Stream.of(failure.getSuppressed()))
+				.flatMap(shown -> Stream.iterate(shown, Objects::nonNull, Throwable::getCause))
+				.map(Throwable::getMessage).collect(Collectors.joining(", "));
 	}
 
 	/** Has a test that ends, one that never does and one after it. */
@@ -420,6 +547,204 @@ class AbandonedRunProcessTest {
 		/** Runs as if nothing had happened. */
 		@Test
 		@Order(3)
+		void comesLater() {
+			assertEquals("not run", EndlessReader.outcome());
+		}
+	}
+
+	/** Has a nested class whose static initialiser never ends. */
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	@Public
+	@StrictTimeout(2)
+	static class EndlessInitialiser {
+
+		/** Runs before JUnit reaches the nested class. */
+		@Test
+		void finishesFirst() {
+			assertEquals("not run", EndlessReader.outcome());
+		}
+
+		/** Its static initialiser never ends. */
+		@Nested
+		class NeverReady {
+
+			static {
+				EndlessReader.readForever();
+			}
+
+			/** Cannot run without the class. */
+			@Test
+			void needsTheClass() {
+				assertEquals("not run", EndlessReader.outcome());
+			}
+		}
+	}
+
+	/** Has a test whose argument source never ends. */
+	@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+	@Public
+	@StrictTimeout(2)
+	abstract static class EndlessSourceFixture {
+
+		/**
+		 * Gives one argument and never a second one.
+		 *
+		 * @return the arguments
+		 */
+		static Stream<String> endlessArguments() {
+			return Stream.of("first", "second").peek(argument -> {
+				if ("second".equals(argument)) {
+					EndlessReader.readForever();
+				}
+			});
+		}
+
+		/**
+		 * Runs for the first argument.
+		 *
+		 * @param argument the argument
+		 */
+		@ParameterizedTest
+		@MethodSource("endlessArguments")
+		@Order(1)
+		void takesArguments(String argument) {
+			assertEquals("first", argument);
+		}
+	}
+
+	/** The endless source under ArchUnit and AspectJ. */
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class EndlessSourceArchunitAspectJ extends EndlessSourceFixture {
+	}
+
+	/** The endless source under ArchUnit and instrumentation. */
+	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class EndlessSourceArchunitInstrumentation extends EndlessSourceFixture {
+	}
+
+	/** Has a test factory whose stream never ends. */
+	@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+	@Public
+	@StrictTimeout(2)
+	abstract static class EndlessFactoryFixture {
+
+		/**
+		 * Gives one test in a container and never a second one.
+		 *
+		 * @return the container
+		 */
+		@TestFactory
+		@Order(1)
+		Stream<DynamicNode> makesTests() {
+			Stream<DynamicTest> tests = Stream.of("first", "second").map(name -> {
+				if ("second".equals(name)) {
+					EndlessReader.readForever();
+				}
+				return DynamicTest.dynamicTest(name, () -> assertEquals("first", name));
+			});
+			return Stream.of(DynamicContainer.dynamicContainer("inside", tests));
+		}
+
+		/** Must not run, because the endless code still does. */
+		@Test
+		@Order(2)
+		void comesLater() {
+			assertEquals("not run", EndlessReader.outcome());
+		}
+	}
+
+	/** The endless stream under ArchUnit and AspectJ. */
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class EndlessFactoryArchunitAspectJ extends EndlessFactoryFixture {
+	}
+
+	/** The endless stream under ArchUnit and instrumentation. */
+	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class EndlessFactoryArchunitInstrumentation extends EndlessFactoryFixture {
+	}
+
+	/** Its sources take long but stop when Ares asks them to. */
+	@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	@Public
+	@StrictTimeout(2)
+	static class StoppingSources {
+
+		/**
+		 * Gives three arguments at once.
+		 *
+		 * @return the arguments
+		 */
+		static Stream<Integer> quickArguments() {
+			return Stream.of(1, 2, 3);
+		}
+
+		/**
+		 * Sleeps until it is interrupted.
+		 *
+		 * @return never
+		 * @throws InterruptedException when interrupted
+		 */
+		static Stream<Integer> slowArguments() throws InterruptedException {
+			Thread.sleep(60_000);
+			return Stream.of(1);
+		}
+
+		/**
+		 * Together the invocations take longer than the limit, which each one keeps.
+		 *
+		 * @param argument the argument
+		 * @throws InterruptedException if interrupted
+		 */
+		@ParameterizedTest
+		@MethodSource("quickArguments")
+		@Order(1)
+		void takesQuickArguments(int argument) throws InterruptedException {
+			Thread.sleep(1_000);
+		}
+
+		/**
+		 * Never gets an argument.
+		 *
+		 * @param argument the argument
+		 */
+		@ParameterizedTest
+		@MethodSource("slowArguments")
+		@Order(2)
+		void waitsForArguments(int argument) {
+			assertEquals(0, argument);
+		}
+
+		/** Runs as if nothing had happened. */
+		@Test
+		@Order(3)
+		void comesLater() {
+			assertTrue(!Thread.currentThread().isInterrupted());
+		}
+	}
+
+	/** Has a test during which the whole JVM is stopped for a while. */
+	@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	@Public
+	static class PausedJvm {
+
+		/**
+		 * Says that the JVM can be stopped now, and waits.
+		 *
+		 * @throws InterruptedException when interrupted
+		 */
+		@Test
+		@Order(1)
+		@StrictTimeout(3)
+		void isPaused() throws InterruptedException {
+			console.println("READY");
+			Thread.sleep(60_000);
+		}
+
+		/** Runs as if nothing had happened. */
+		@Test
+		@Order(2)
 		void comesLater() {
 			assertEquals("not run", EndlessReader.outcome());
 		}

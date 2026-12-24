@@ -273,6 +273,20 @@ public final class AbandonedRun {
 	}
 
 	/**
+	 * Runs work of Ares itself on a thread of its own, which is no thread of a
+	 * test.
+	 *
+	 * @param work what it runs
+	 * @param name its name
+	 * @return the running thread
+	 */
+	Thread runOnOwnThread(Runnable work, String name) {
+		Thread thread = ownThread(work, name);
+		startOwnThread(thread);
+		return thread;
+	}
+
+	/**
 	 * Gives an execution a last limit before it starts, so the JVM ends even if the
 	 * waiting thread cannot go on, for example because the memory is full.
 	 *
@@ -429,6 +443,7 @@ public final class AbandonedRun {
 	private Thread ownThread(Runnable work, String name) {
 		Thread thread = new Thread(null, work, name, 0, false);
 		thread.setDaemon(true);
+		own.removeIf(earlier -> earlier.getState() == Thread.State.TERMINATED);
 		own.add(thread);
 		return thread;
 	}

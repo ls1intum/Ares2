@@ -198,6 +198,44 @@ public final class TimeoutUtils {
 	}
 
 	/**
+	 * Limits what the calling thread does from now on, for code that JUnit runs
+	 * itself. It gets the test's timeout and grace period, as an execution does.
+	 *
+	 * @param context the test context.
+	 * @return the running limit, or empty if the test has no timeout or an earlier
+	 *         test still runs.
+	 */
+	public static Optional<CallerTimeLimit> limitCaller(TestContext context) {
+		AbandonedRun run = AbandonedRun.ofThisJvm();
+		Optional<Duration> timeout = findTimeout(context);
+		if (timeout.isEmpty() || run.isAbandoned()) {
+			return Optional.empty();
+		}
+		long graceNanos = findTerminationGracePeriod(context).orElse(DEFAULT_TERMINATION_GRACE_PERIOD).toNanos();
+		long timeoutNanos = Math.max(timeoutNanos(timeout.get()), 0);
+		LiveThreads before = LiveThreads.now();
+		Optional<String> name = nameOf(context);
+		return Optional.of(CallerTimeLimit.start(run, timeoutNanos, run.limit(timeoutNanos, graceNanos),
+				limit -> run.stop(limit::interrupt, limit::hasEnded, before, graceNanos, name)));
+	}
+
+	/**
+	 * Builds the failure of code that ran past the limit {@link #limitCaller} gave
+	 * it.
+	 *
+	 * @param context the test context.
+	 * @return the failure.
+	 */
+	public static RuntimeException callerTimeoutFailure(TestContext context) {
+		try {
+			return generateTimeoutFailure(findTimeout(context).orElseThrow(),
+					ConfigurationUtils.getNonprivilegedFailureMessage(context).isPresent());
+		} catch (PrivilegedException privileged) {
+			return privileged;
+		}
+	}
+
+	/**
 	 * The name of a test as later tests may see it: its method, or nothing for a
 	 * hidden test.
 	 *
