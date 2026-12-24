@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -45,7 +46,12 @@ import de.tum.cit.ase.ares.testutilities.ThreadAllocations;
  * Runs all four hooks a precompile run generates together, from one policy that
  * sets every category: one registration loads them all, every sentinel passes,
  * hidden results stay silent, and public failures keep their text.
+ * <p>
+ * Tagged so that the core integration test jobs in maven.yml run it in the part
+ * this tag selects. That part holds tests that never activate a policy in their
+ * own JVM, since an active one slows down every class loader opened later.
  */
+@Tag("core-shard-4")
 class GeneratedAllHooksTest {
 
 	/** The fixed text of a failed hidden test, in English. */

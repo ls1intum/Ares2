@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -20,7 +21,12 @@ import de.tum.cit.ase.ares.integration.ConventionalGradleReport;
 
 /**
  * Runs prerequisite proofs in fresh JVMs with the real agent and woven subject.
+ * <p>
+ * Tagged so that the core integration test jobs in maven.yml run it in the part
+ * this tag selects. That part holds tests that never activate a policy in their
+ * own JVM, since an active one slows down every class loader opened later.
  */
+@Tag("core-shard-4")
 class JceCryptoPolicyReadTest {
 
 	/**
@@ -30,6 +36,13 @@ class JceCryptoPolicyReadTest {
 	 */
 	private static final List<String> LIBRARY_PROBE_OPTIONS = List.of("-Xlog:library=info", "-Djava.awt.headless=true",
 			"-Duser.language=en", "-Duser.country=US");
+
+	/**
+	 * Selects the Maven configurations, one for each of the four modes. Every test
+	 * adds one Gradle configuration, since the build tool only moves the class
+	 * folder here; together the tests cover all four Gradle configurations.
+	 */
+	private static final String MAVEN = "JAVA_USING_MAVEN_.*";
 
 	/**
 	 * Distinguishes restrictive discovery before crypto from an active runtime
@@ -49,7 +62,7 @@ class JceCryptoPolicyReadTest {
 	 * read.
 	 */
 	@ParameterizedTest
-	@EnumSource(ProgrammingLanguageConfiguration.class)
+	@EnumSource(names = { MAVEN, "JAVA_USING_GRADLE_ARCHUNIT_AND_INSTRUMENTATION" }, mode = EnumSource.Mode.MATCH_ANY)
 	void javaHomeChangeBeforeFirstAdviceDoesNotAuthoriseStudentRead(ProgrammingLanguageConfiguration configuration,
 			@TempDir Path directory) throws Exception {
 		String output = runProbe(configuration, "snapshot", directory);
@@ -63,7 +76,7 @@ class JceCryptoPolicyReadTest {
 	 * Requires jurisdiction-policy initialisation after enforcement becomes active.
 	 */
 	@ParameterizedTest
-	@EnumSource(ProgrammingLanguageConfiguration.class)
+	@EnumSource(names = { MAVEN, "JAVA_USING_GRADLE_WALA_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void firstCryptoUseAfterEnforcementSucceeds(ProgrammingLanguageConfiguration configuration, @TempDir Path directory)
 			throws Exception {
 		String output = runProbe(configuration, "crypto", directory);
@@ -82,7 +95,7 @@ class JceCryptoPolicyReadTest {
 	 * configuration.
 	 */
 	@ParameterizedTest
-	@EnumSource(ProgrammingLanguageConfiguration.class)
+	@EnumSource(names = { MAVEN, "JAVA_USING_GRADLE_WALA_AND_INSTRUMENTATION" }, mode = EnumSource.Mode.MATCH_ANY)
 	void studentOperationsRetainTheirFilePermissions(ProgrammingLanguageConfiguration configuration,
 			@TempDir Path directory) throws Exception {
 		String output = runProbe(configuration, "boundary", directory);
@@ -96,7 +109,7 @@ class JceCryptoPolicyReadTest {
 	 * in each configuration.
 	 */
 	@ParameterizedTest
-	@EnumSource(ProgrammingLanguageConfiguration.class)
+	@EnumSource(names = { MAVEN, "JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void policyLifecycleRestoresTheBoundary(ProgrammingLanguageConfiguration configuration, @TempDir Path directory)
 			throws Exception {
 		String output = runProbe(configuration, "lifecycle", directory);
@@ -111,7 +124,7 @@ class JceCryptoPolicyReadTest {
 	 * ban.
 	 */
 	@ParameterizedTest
-	@EnumSource(ProgrammingLanguageConfiguration.class)
+	@EnumSource(names = { MAVEN, "JAVA_USING_GRADLE_WALA_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void studentJavaHomeChangeRemainsForbidden(ProgrammingLanguageConfiguration configuration, @TempDir Path directory)
 			throws Exception {
 		String output = runProbe(configuration, "environment", directory);
