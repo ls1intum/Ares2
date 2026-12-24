@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.integration.aop.forbidden;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -186,6 +187,15 @@ class NetworkEndpointMatchingTest {
 		assertNotRefusedByAres(ListenMain::openDatagramSocket);
 	}
 
+	/**
+	 * A selector passes, though on Windows the JDK opens a server socket for it.
+	 */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	void test_selectorOpensMavenArchunitAspectJ() {
+		assertDoesNotThrow(ListenMain::openSelector);
+	}
+
 	/** Listening on the allowed port of the loopback address is not refused. */
 	@PublicTest
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
@@ -249,6 +259,15 @@ class NetworkEndpointMatchingTest {
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
 	void test_datagramSocketOnAPickedPortPassesMavenArchunitInstrumentation() {
 		assertNotRefusedByAres(ListenMain::openDatagramSocket);
+	}
+
+	/**
+	 * A selector passes, though on Windows the JDK opens a server socket for it.
+	 */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	void test_selectorOpensMavenArchunitInstrumentation() {
+		assertDoesNotThrow(ListenMain::openSelector);
 	}
 
 	/** Listening on the allowed port of the loopback address is not refused. */
@@ -316,6 +335,15 @@ class NetworkEndpointMatchingTest {
 		assertNotRefusedByAres(ListenMain::openDatagramSocket);
 	}
 
+	/**
+	 * A selector passes, though on Windows the JDK opens a server socket for it.
+	 */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	void test_selectorOpensMavenWalaAspectJ() {
+		assertDoesNotThrow(ListenMain::openSelector);
+	}
+
 	/** Listening on the allowed port of the loopback address is not refused. */
 	@PublicTest
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
@@ -379,6 +407,15 @@ class NetworkEndpointMatchingTest {
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
 	void test_datagramSocketOnAPickedPortPassesMavenWalaInstrumentation() {
 		assertNotRefusedByAres(ListenMain::openDatagramSocket);
+	}
+
+	/**
+	 * A selector passes, though on Windows the JDK opens a server socket for it.
+	 */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	void test_selectorOpensMavenWalaInstrumentation() {
+		assertDoesNotThrow(ListenMain::openSelector);
 	}
 
 	/**

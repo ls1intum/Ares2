@@ -6,6 +6,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.nio.channels.NetworkChannel;
+import java.nio.channels.Selector;
 import java.nio.channels.ServerSocketChannel;
 
 import javax.net.ServerSocketFactory;
@@ -150,6 +151,16 @@ public final class ListenMain {
 	 */
 	public static void openDatagramSocket() throws IOException {
 		new DatagramSocket().close();
+	}
+
+	/**
+	 * Opens a selector. On Windows the JDK builds it from a server socket of its
+	 * own.
+	 *
+	 * @throws IOException if none can be opened
+	 */
+	public static void openSelector() throws IOException {
+		Selector.open().close();
 	}
 
 	/**
