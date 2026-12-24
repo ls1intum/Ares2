@@ -81,9 +81,11 @@ layer AspectJ did not weave escapes enforcement:
   spot.
 - A method reference such as `thread::start` compiles to a dynamic call, and
   the JDK generates the class that finally calls the referenced method at run
-  time, so AspectJ never weaves it. A thread started this way escapes the
-  thread check under ASPECTJ (`ThreadSystemAccessTest` proves the refusal for
-  instrumentation only).
+  time, so AspectJ never weaves it. A call through `super` and a constructor
+  reached through `super(...)` are not woven either. Ares therefore refuses
+  such code before the tests run, in every area the policy opens
+  (`JavaAspectJUnobservableAccessCheck`). It reads the pointcuts of the
+  aspects, so it refuses only code whose direct call is checked.
 
 Instrumentation is unaffected because it rewrites the target, so the caller
 being unwoven, reflective or third-party does not matter.
