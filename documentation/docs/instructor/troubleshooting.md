@@ -143,7 +143,21 @@ are on the class. With the annotations on the methods alone, Ares misses a threa
 started. A `@BeforeAll` method still runs in a later class, Ares refuses what it does, and that class
 shows the message about the refused action instead.
 
+The static initialiser of a test class with an active `@Policy`, the argument source of a
+parameterised test and each step of reading a `@TestFactory` get the same limit. JUnit reads an
+argument source on its own thread. Ares interrupts one that takes too long, and only its test fails.
+The report can then show the interruption first and the timeout below it, as an added failure.
+If the source ignores that, JUnit cannot go on. Ares then ends the test JVM and names the test in the
+build log. The build tool can then lack the results of that test class.
+
 A shutdown hook has the same ten seconds in every run, after a normal end too.
+
+Ares sets no limit for an argument converter, a parameter resolver or a callback of another
+extension. An argument source that gives one argument after another without end has none either,
+since each step of it is quick. A static initialiser has none when only a method carries `@StrictTimeout`,
+or when JUnit initialises the class before Ares sees it. JUnit does so for a static
+`@RegisterExtension` field, and for a static `@TempDir` field when the Ares annotations are on the
+methods only. Put `@StrictTimeout`, `@Policy` and `@Public` on the class and avoid such fields.
 
 A test without `@StrictTimeout` has no time limit. Give the build a limit of its own as well, such
 as `forkedProcessTimeoutInSeconds` in Maven Surefire or `timeout` of Gradle's `test` task. It is the
