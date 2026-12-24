@@ -95,11 +95,11 @@ class GeneratedHookFilesTest {
 	 * @throws IOException if a written file cannot be read
 	 */
 	/**
-	 * Every JAR task of the documented Gradle precompile recipe that collects
-	 * nested classes from the test output also leaves out the generated hooks'
-	 * package, so a hook and its nested classes are never split between the boot
-	 * class path and the test output, where the hook could not reach its own nested
-	 * classes.
+	 * Every JAR task of the documented Gradle precompile recipe leaves the
+	 * generated hooks' package out of the JAR, so a hook and its nested classes are
+	 * never split between the agent and the test output, where the hook could not
+	 * reach its own nested classes. A task collecting every nested class without
+	 * that exclusion would split them.
 	 *
 	 * @throws IOException if the page cannot be read
 	 */
@@ -110,8 +110,22 @@ class GeneratedHookFilesTest {
 		List<String> jarTasks = Stream.of(page.split("tasks\\.register\\(")).filter(task -> task.contains(", Jar)"))
 				.toList();
 
-		assertThat(jarTasks).hasSize(2).allSatisfy(task -> assertThat(task).contains("include '**/*$*.class'")
-				.contains("exclude 'de/tum/cit/ase/ares/generated/**'"));
+		assertThat(jarTasks).isNotEmpty().allSatisfy(task -> assertThat(keepsGeneratedHooksOut(task)).isTrue());
+		assertThat(keepsGeneratedHooksOut("'splitting', Jar) {\n    include '**/*$*.class'\n}")).isFalse();
+	}
+
+	/**
+	 * Whether a JAR task of the recipe leaves the generated hooks out: it collects
+	 * only the copied Ares classes of the exercise package, or it excludes the
+	 * hooks' package.
+	 *
+	 * @param task the text of the JAR task
+	 * @return whether no generated hook ends up in its JAR
+	 */
+	private static boolean keepsGeneratedHooksOut(String task) {
+		List<String> includes = task.lines().map(String::strip).filter(line -> line.startsWith("include '")).toList();
+		return task.contains("exclude 'de/tum/cit/ase/ares/generated/**'") || (!includes.isEmpty()
+				&& includes.stream().allMatch(line -> line.startsWith("include 'org/example/ares/api/")));
 	}
 
 	@Test
