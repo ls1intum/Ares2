@@ -36,6 +36,9 @@ class FeedbackLevelLifecycleTest {
 	/** The LOW text, in English. */
 	private static final String LOW = "Ares Security Error (Reason: Student-Code; Stage: Execution): Supervised code tried to illegally violate a policy, but was blocked by Ares.";
 
+	/** The hidden text, in English as every fixture asks for. */
+	private static final String HIDDEN = "Ares Security Error (Reason: Student-Code; Stage: Execution): Hidden test failed.";
+
 	/**
 	 * A failing constructor, setup or teardown shows the LOW text and no stack.
 	 */
@@ -60,6 +63,57 @@ class FeedbackLevelLifecycleTest {
 	@TestTest
 	void test_classTeardownShowsTheLowText() {
 		assertLow(failuresIn(containerEventsOf(FeedbackLevelLifecycleUsers.AfterAllRead.class)), 1);
+	}
+
+	/**
+	 * A parameterised test the policy refuses, and a class whose initialiser is
+	 * blocked, fail before any test starts and show the LOW text there too.
+	 */
+	@TestTest
+	void test_refusalsBeforeTheFirstTestShowTheLowText() {
+		for (Class<?> fixture : List.of(FeedbackLevelLifecycleUsers.TemplateRefused.class,
+				FeedbackLevelLifecycleUsers.StaticInitialiserRead.class)) {
+			assertThat(failuresIn(containerEventsOf(fixture))).as(fixture.getSimpleName()).singleElement()
+					.satisfies(failure -> assertThat(rootOf(failure)).hasMessage(LOW))
+					.satisfies(failure -> assertThat(failure.getMessage()).endsWith(LOW));
+		}
+	}
+
+	/**
+	 * A blocked or failing initialiser of a class with a hidden test shows only the
+	 * fixed hidden text.
+	 */
+	@TestTest
+	void test_anInitialiserOfAHiddenTestShowsNoReason() {
+		for (Class<?> fixture : List.of(FeedbackLevelLifecycleUsers.HiddenStaticInitialiserRead.class,
+				FeedbackLevelLifecycleUsers.HiddenStaticInitialiserFails.class)) {
+			assertThat(failuresIn(containerEventsOf(fixture))).as(fixture.getSimpleName()).singleElement()
+					.satisfies(failure -> assertThat(rootOf(failure)).hasMessage(HIDDEN));
+		}
+	}
+
+	/**
+	 * With only privileged failures reported, a failing initialiser shows the
+	 * policy's message, not its own text.
+	 */
+	@TestTest
+	void test_aFailingInitialiserShowsThePolicyMessage() {
+		assertThat(failuresIn(containerEventsOf(FeedbackLevelLifecycleUsers.PrivilegedOnlyInitialiserFails.class)))
+				.singleElement().satisfies(failure -> assertThat(rootOf(failure)).hasMessage("Policy message"));
+	}
+
+	/**
+	 * The innermost cause of a failure.
+	 *
+	 * @param failure the failure.
+	 * @return the cause that has none itself.
+	 */
+	private static Throwable rootOf(Throwable failure) {
+		Throwable root = failure;
+		while (root.getCause() != null) {
+			root = root.getCause();
+		}
+		return root;
 	}
 
 	/**

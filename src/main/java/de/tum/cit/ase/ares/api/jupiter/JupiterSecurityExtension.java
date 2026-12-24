@@ -7,30 +7,37 @@ import java.lang.reflect.Method;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
+import org.junit.jupiter.api.ClassTemplate;
+import org.junit.jupiter.api.TestFactory;
+import org.junit.jupiter.api.TestTemplate;
 import org.junit.jupiter.api.extension.*;
 import org.junit.platform.commons.function.Try;
+import org.junit.platform.commons.support.AnnotationSupport;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent;
+import de.tum.cit.ase.ares.api.context.TestContextUtils;
 import de.tum.cit.ase.ares.api.internal.ConfigurationUtils;
+import de.tum.cit.ase.ares.api.localization.UseLocale;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
 
 /**
- * Arms the security guard for a test method and for the constructor,
- * {@code @BeforeEach}, {@code @AfterEach}, {@code @BeforeAll} and
- * {@code @AfterAll} code around it. The class phases are guarded only if the
- * class itself carries {@code @Policy}. A per-method test instance is built
- * under the policy of its test method. It refuses to run while JUnit parallel
- * execution is enabled.
+ * Arms the guard for a test method, the code around it, and what JUnit builds
+ * or closes around a template, factory or parameterised class. Class phases are
+ * guarded only if the class carries {@code @Policy}. After a test, code it left
+ * running gets the allowances of an enclosing container, or none; the thread
+ * that ended it goes unchecked. It refuses parallel execution.
  */
 @API(status = Status.INTERNAL)
-public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, TestInstantiationAwareExtension,
-		TestInstancePreConstructCallback, BeforeTestExecutionCallback, AfterTestExecutionCallback, AfterEachCallback {
+public class JupiterSecurityExtension
+		implements UnifiedInvocationInterceptor, TestInstantiationAwareExtension, TestInstancePreConstructCallback,
+		BeforeTestExecutionCallback, AfterTestExecutionCallback, AfterEachCallback, ExecutionCondition {
 	/** Namespace of the guard state in the extension store. */
 	private static final ExtensionContext.Namespace NAMESPACE = ExtensionContext.Namespace
 			.create(JupiterSecurityExtension.class);
@@ -42,8 +49,38 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	 * entries, and a method must never see a state of the class.
 	 */
 	private static final String CLASS_POLICY_PREPARED_KEY = "class-policy-prepared";
+	/**
+	 * Store key prefix for the guard state of a container, armed while JUnit builds
+	 * or closes what it runs. The container's unique ID completes it, as a store
+	 * lookup also reads the entries of enclosing containers.
+	 */
+	private static final String TEMPLATE_POLICY_PREPARED_KEY = "template-policy-prepared:";
+	/** Store key for the resource that closes the guard of a container. */
+	private static final String TEMPLATE_CLOSER_KEY = "template-guard-closer";
+	/**
+	 * Store key for the innermost armed container, read from below, so ending a
+	 * test inside it arms the container again.
+	 */
+	private static final String ARMED_CONTAINER_KEY = "armed-container";
+	/**
+	 * Store key prefix for the guard state while a class with a policy is
+	 * initialised; the class context's unique ID completes it.
+	 */
+	private static final String CLASS_INITIALISATION_KEY = "class-initialisation:";
+	/** The settings class whose two copies hold the armed policy. */
+	private static final String SETTINGS_CLASS_NAME = "de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings";
 	/** JUnit setting that lets tests run in several threads at once. */
 	private static final String PARALLEL_EXECUTION_ENABLED_KEY = "junit.jupiter.execution.parallel.enabled";
+
+	/**
+	 * Holds the innermost armed container in a store. The store closes what it
+	 * holds that can be closed, and a context can, so the context is not stored
+	 * itself.
+	 *
+	 * @param context the armed container
+	 */
+	private record ArmedContainer(ExtensionContext context) {
+	}
 
 	private enum LifecycleState {
 		PREPARING,
@@ -72,6 +109,138 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	public void preConstructTestInstance(TestInstanceFactoryContext factoryContext, ExtensionContext extensionContext) {
 		refuseParallelExecution(extensionContext);
 		ConfigurationUtils.prepareTestBehavior(JupiterContext.of(extensionContext));
+	}
+
+	/**
+	 * Arms the guard for a container with a policy before JUnit runs anything in
+	 * it, since an argument source, a factory's stream or a closed argument can run
+	 * student code; a container whose policy is deactivated suspends the checks
+	 * instead. Either holds until the container ends. A class with a policy is then
+	 * initialised under it. It never disables a test. What fails here is shown as
+	 * the policy's feedback settings and the tests' visibility allow, in the
+	 * language of {@link UseLocale}, which JUnit applies only later.
+	 */
+	@Override
+	public ConditionEvaluationResult evaluateExecutionCondition(ExtensionContext extensionContext) {
+		Optional<UseLocale> language = AnnotationSupport.findAnnotation(extensionContext.getElement(), UseLocale.class);
+		Locale former = Locale.getDefault();
+		language.ifPresent(named -> Locale.setDefault(new Locale(named.value())));
+		try {
+			guardWhatRunsBeforeTheTests(extensionContext);
+		} finally {
+			language.ifPresent(named -> Locale.setDefault(former));
+		}
+		return ConditionEvaluationResult.enabled("Ares guards what JUnit runs in this container");
+	}
+
+	/**
+	 * Arms the guard for a container with a policy and initialises a class with a
+	 * policy, see {@link #evaluateExecutionCondition}.
+	 *
+	 * @param extensionContext the context of the container or class
+	 */
+	private void guardWhatRunsBeforeTheTests(ExtensionContext extensionContext) {
+		if (isContainer(extensionContext)
+				&& (armsAPolicy(extensionContext) || hasDeactivatedPolicy(extensionContext))) {
+			ExtensionContext.Store store = extensionContext.getStore(NAMESPACE);
+			try {
+				prepareSecurityOnce(extensionContext, containerKey(extensionContext));
+			} catch (RuntimeException | Error failure) {
+				throw JupiterTestGuard.containerFailure(extensionContext, failure);
+			}
+			store.put(ARMED_CONTAINER_KEY, new ArmedContainer(extensionContext));
+			store.put(TEMPLATE_CLOSER_KEY,
+					(AutoCloseable) () -> closeSecurityOnce(extensionContext, containerKey(extensionContext)));
+		}
+		initialiseTestClassUnderItsPolicy(extensionContext);
+	}
+
+	/**
+	 * Whether a context is a container in which JUnit runs student code between its
+	 * tests: a template test or a parameterised class, not one of their
+	 * invocations, or a test factory.
+	 */
+	private static boolean isContainer(ExtensionContext extensionContext) {
+		Optional<Method> testMethod = extensionContext.getTestMethod();
+		if (testMethod.isPresent()) {
+			return AnnotationSupport.isAnnotated(testMethod.get(), TestFactory.class)
+					|| AnnotationSupport.isAnnotated(testMethod.get(), TestTemplate.class)
+							&& extensionContext.getParent().flatMap(ExtensionContext::getTestMethod).isEmpty();
+		}
+		return extensionContext.getTestClass()
+				.filter(testClass -> AnnotationSupport.isAnnotated(testClass, ClassTemplate.class)).isPresent();
+	}
+
+	/**
+	 * Names the state key of a container, unique to it.
+	 */
+	private static String containerKey(ExtensionContext extensionContext) {
+		return TEMPLATE_POLICY_PREPARED_KEY + extensionContext.getUniqueId();
+	}
+
+	/**
+	 * Initialises the test class of a class context under the class's policy, so
+	 * its static initialiser runs under it if nothing initialised the class
+	 * earlier, as JUnit does for static extension fields. A class without a policy
+	 * is left alone, as its class phases are not guarded. If the policy cannot be
+	 * armed, the class is not initialised here, and each test under that policy
+	 * fails with the reason. JUnit can still initialise the class before that, for
+	 * a static {@code @TempDir} field for example, and nothing is checked then.
+	 */
+	private void initialiseTestClassUnderItsPolicy(ExtensionContext extensionContext) {
+		Optional<Class<?>> testClass = extensionContext.getTestClass();
+		if (extensionContext.getTestMethod().isPresent() || testClass.isEmpty() || !hasActivePolicy(extensionContext)) {
+			return;
+		}
+		boolean armedAsContainer = isContainer(extensionContext);
+		String stateKey = CLASS_INITIALISATION_KEY + extensionContext.getUniqueId();
+		try {
+			if (!armedAsContainer) {
+				prepareSecurityOnce(extensionContext, stateKey);
+			}
+		} catch (RuntimeException | Error failure) {
+			return;
+		}
+		try {
+			initialiseThenClose(testClass.get(), extensionContext,
+					armedAsContainer ? Optional.empty() : Optional.of(stateKey));
+		} catch (RuntimeException | Error failure) {
+			throw JupiterTestGuard.initialiserFailure(extensionContext, failure);
+		}
+	}
+
+	/**
+	 * Initialises a test class and then closes the guard armed for it, so a failure
+	 * is reported only once the guard is closed.
+	 *
+	 * @param testClass        the class to initialise
+	 * @param extensionContext the class's context
+	 * @param stateKey         the store key of the guard to close, if any
+	 */
+	private void initialiseThenClose(Class<?> testClass, ExtensionContext extensionContext, Optional<String> stateKey) {
+		try {
+			Class.forName(testClass.getName(), true, testClass.getClassLoader());
+		} catch (ClassNotFoundException e) {
+			throw new IllegalStateException(e);
+		} finally {
+			stateKey.ifPresent(key -> closeSecurityOnce(extensionContext, key));
+		}
+	}
+
+	/**
+	 * Whether a deactivated {@code @Policy} applies to the given context.
+	 */
+	private static boolean hasDeactivatedPolicy(ExtensionContext extensionContext) {
+		return TestContextUtils.findAnnotationIn(JupiterContext.of(extensionContext), Policy.class)
+				.filter(policy -> !policy.activated()).isPresent();
+	}
+
+	/**
+	 * Whether an activated {@code @Policy} applies to the given context.
+	 */
+	private static boolean hasActivePolicy(ExtensionContext extensionContext) {
+		return TestContextUtils.findAnnotationIn(JupiterContext.of(extensionContext), Policy.class)
+				.filter(Policy::activated).isPresent();
 	}
 
 	/**
@@ -149,15 +318,23 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	}
 
 	/**
-	 * Reads the policy and arms the guard once for the given context. A second call
-	 * for the same context does nothing, and a failure leaves the guard reset.
-	 * Enabled parallel execution is refused before anything is reset or armed.
+	 * Arms the guard once for the given context, under the store key of its level.
 	 */
 	private void prepareSecurityOnce(ExtensionContext extensionContext) {
+		prepareSecurityOnce(extensionContext, stateKey(extensionContext));
+	}
+
+	/**
+	 * Reads the policy and arms the guard once for the given context and key. It
+	 * first ends the previous test, so code that test left running stays refused
+	 * while this one is prepared. A second call does nothing, and a failure leaves
+	 * the test ended and an enclosing container armed again. Enabled parallel
+	 * execution is refused before anything else.
+	 */
+	private void prepareSecurityOnce(ExtensionContext extensionContext, String stateKey) {
 		refuseParallelExecution(extensionContext);
 		ConfigurationUtils.prepareTestBehavior(JupiterContext.of(extensionContext));
 		ExtensionContext.Store store = extensionContext.getStore(NAMESPACE);
-		String stateKey = stateKey(extensionContext);
 		synchronized (store) {
 			LifecycleState state = store.get(stateKey, LifecycleState.class);
 			if (state == LifecycleState.PREPARED || state == LifecycleState.PREPARING) {
@@ -166,15 +343,14 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 			store.put(stateKey, LifecycleState.PREPARING);
 		}
 		try {
-			resetSettingsInStandardClassLoader();
-			resetSettingsInBootstrapClassLoader();
+			endSupervisionInBothClassLoaders();
 			prepareSecurity(extensionContext);
 			store.put(stateKey, LifecycleState.PREPARED);
 		} catch (RuntimeException | Error failure) {
 			store.remove(stateKey);
 			try {
-				resetSettingsInStandardClassLoader();
-				resetSettingsInBootstrapClassLoader();
+				endSupervisionInBothClassLoaders();
+				rearmEnclosingContainer(extensionContext, stateKey);
 			} catch (RuntimeException | Error resetFailure) {
 				failure.addSuppressed(resetFailure);
 			}
@@ -185,19 +361,16 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	/**
 	 * Reads and arms the {@code @Policy} that applies, or the restrictive default
 	 * when it names no file or a test method has none. A blank one that hides a
-	 * farther policy file is refused before anything is read.
+	 * farther policy file is refused before anything is read. Where Ares guards
+	 * nothing, for a deactivated policy or a class phase without one, every check
+	 * is suspended until the phase ends.
 	 *
 	 * @param extensionContext the context of the class or test.
 	 * @throws SecurityException if the policy file or the code folder is unusable.
 	 */
 	void prepareSecurity(ExtensionContext extensionContext) {
-		JupiterContext testContext = JupiterContext.of(extensionContext);
-		Optional<Policy> policyOpt = ConfigurationUtils.findPolicy(testContext);
-		boolean hasPolicyAnnotation = policyOpt.isPresent();
-		boolean isAresActivated = policyOpt.map(Policy::activated).orElse(true);
-		boolean isTestMethodPresent = testContext.testMethod().isPresent();
-
-		if (isAresActivated && (hasPolicyAnnotation || isTestMethodPresent)) {
+		Optional<Policy> policyOpt = ConfigurationUtils.findPolicy(JupiterContext.of(extensionContext));
+		if (armsAPolicy(extensionContext)) {
 			Path policyPath = policyOpt.filter(p -> !p.value().isBlank())
 					.map(JupiterSecurityExtension::testAndGetPolicyValue).orElse(null);
 			Path withinPath = policyOpt.filter(p -> !p.withinPath().isBlank())
@@ -207,6 +380,8 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 			SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(policyPath)
 					.projectFolderPath(Path.of("").toAbsolutePath()).withinPath(withinPath)
 					.annotationPresets(annotationPresets).build().createTestCases().executeTestCases();
+		} else {
+			invokeInBothClassLoaders("suspendSupervision");
 		}
 	}
 
@@ -237,12 +412,21 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 	}
 
 	/**
-	 * Resets the guard once for the given context. It also reports a failed class
+	 * Closes the guard once for the given context, under the store key of its
+	 * level.
+	 */
+	private void closeSecurityOnce(ExtensionContext extensionContext) {
+		closeSecurityOnce(extensionContext, stateKey(extensionContext));
+	}
+
+	/**
+	 * Ends the test once for the given context and key: its allowances go, so code
+	 * it left running is refused. Inside an armed container, the container's guard
+	 * is then armed again for what JUnit runs next. It also reports a failed class
 	 * transformation of the instrumentation agent.
 	 */
-	private static void closeSecurityOnce(ExtensionContext extensionContext) {
+	private void closeSecurityOnce(ExtensionContext extensionContext, String stateKey) {
 		ExtensionContext.Store store = extensionContext.getStore(NAMESPACE);
-		String stateKey = stateKey(extensionContext);
 		synchronized (store) {
 			LifecycleState state = store.get(stateKey, LifecycleState.class);
 			if (state == null || state == LifecycleState.CLOSED) {
@@ -253,10 +437,43 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 		try {
 			JavaInstrumentationAgent.throwIfTransformationFailed();
 		} finally {
-			resetSettingsInStandardClassLoader();
-			resetSettingsInBootstrapClassLoader();
+			endSupervisionInBothClassLoaders();
 			store.remove(stateKey);
+			rearmEnclosingContainer(extensionContext, stateKey);
 		}
+	}
+
+	/**
+	 * Arms the innermost armed container around a context again, after a test in it
+	 * or the container's own phase has ended. A container that itself ends looks
+	 * for the one around it. A container whose policy is deactivated suspends the
+	 * checks again only after a phase that armed no policy either, so code an
+	 * active test left running stays refused.
+	 */
+	private void rearmEnclosingContainer(ExtensionContext extensionContext, String closedKey) {
+		Optional<ExtensionContext> searchFrom = closedKey.equals(containerKey(extensionContext))
+				? extensionContext.getParent()
+				: Optional.of(extensionContext);
+		Optional<ExtensionContext> container = searchFrom
+				.map(context -> context.getStore(NAMESPACE).get(ARMED_CONTAINER_KEY, ArmedContainer.class))
+				.map(ArmedContainer::context);
+		if (container.isPresent() && (armsAPolicy(container.get()) || !armsAPolicy(extensionContext))
+				&& container.get().getStore(NAMESPACE).get(containerKey(container.get()),
+						LifecycleState.class) == LifecycleState.PREPARED) {
+			prepareSecurity(container.get());
+		}
+	}
+
+	/**
+	 * Whether preparing a context arms a policy rather than suspending the checks:
+	 * its policy is not deactivated, and it is a test method or has a
+	 * {@code @Policy}.
+	 */
+	private static boolean armsAPolicy(ExtensionContext extensionContext) {
+		JupiterContext testContext = JupiterContext.of(extensionContext);
+		Optional<Policy> policyOpt = TestContextUtils.findAnnotationIn(testContext, Policy.class);
+		return policyOpt.map(Policy::activated).orElse(true)
+				&& (policyOpt.isPresent() || testContext.testMethod().isPresent());
 	}
 
 	/**
@@ -346,6 +563,38 @@ public class JupiterSecurityExtension implements UnifiedInvocationInterceptor, T
 			throw reportedFailure(extensionContext, invocationContext, failure);
 		}
 		return result;
+	}
+
+	/**
+	 * Ends the current test in both copies of the settings, see
+	 * {@code JavaAOPTestCaseSettings.endSupervision}.
+	 */
+	static void endSupervisionInBothClassLoaders() {
+		invokeInBothClassLoaders("endSupervision");
+	}
+
+	/**
+	 * Runs a static method of the settings class, by name, in the copy of the
+	 * standard class loader and in that of the boot class loader. A copy that is
+	 * not loaded has nothing to change.
+	 */
+	private static void invokeInBothClassLoaders(String methodName) {
+		Try.call(() -> Class.forName(SETTINGS_CLASS_NAME, true, Thread.currentThread().getContextClassLoader()))
+				.ifSuccess(settingsClass -> invokeSettingsMethod(settingsClass, methodName));
+		Try.call(() -> Class.forName(SETTINGS_CLASS_NAME, false, null))
+				.ifSuccess(settingsClass -> invokeSettingsMethod(settingsClass, methodName));
+	}
+
+	/**
+	 * Runs a static method of one copy of the settings class. A missing method
+	 * fails closed, so no test inherits the settings of the one before.
+	 */
+	private static void invokeSettingsMethod(Class<?> settingsClass, String methodName) {
+		try {
+			resetSettingsWithMethod(settingsClass.getDeclaredMethod(methodName));
+		} catch (NoSuchMethodException e) {
+			throw new SecurityException(localize("security.settings.reset.method.not.found"), e);
+		}
 	}
 
 	public static void resetSettings(Class<?> javaTestCaseSettingsClass) {

@@ -105,6 +105,30 @@ instance created for that method. A `@BeforeAll`, an `@AfterAll` and an instance
 whole class (`@TestInstance(PER_CLASS)`) run before any method policy is known, so Ares restricts
 them only when the test class itself carries `@Policy`. `@BeforeAll` and `@AfterAll` need
 `@Public` or `@Hidden` on the class as well.
+
+The argument source of a parameterised test, such as a `@MethodSource` method, runs under the
+policy of that test, even for arguments it builds between two invocations. The same holds for
+arguments JUnit closes after an invocation and for the tests a `@TestFactory` stream builds after
+the factory has returned. The argument source of a `@ParameterizedClass` and the static
+initialiser of a test class are class phases: Ares restricts them under the `@Policy` of the
+class when the class carries `@Public` or `@Hidden` as well. The static initialiser escapes this
+if something initialises the class before Ares sees it. JUnit does so for a class with a static
+`@RegisterExtension` or `@ExtendWith` field, and an extension registered before Ares can too.
+If Ares cannot apply the policy of the class, for example because the static check refuses the
+student code, every test under that policy fails with the reason. A static `@TempDir` or
+`@AutoClose` field can then still make JUnit run the initialiser unrestricted before those tests
+fail.
+
+Once a test has ended, Ares refuses everything the policy restricts to code the test left running,
+such as a thread or a shutdown hook. Between two tests of a parameterised test, a parameterised
+class or a test factory with a policy, such code gets the allowances of that container instead,
+until the container ends.
+
+Ares does not guard a later test without `@Public` or `@Hidden`, or one with a deactivated policy.
+It checks neither that test nor the threads it creates. If the test makes a thread pool of the
+student code start a new thread, that thread can run tasks an earlier test left in the pool.
+Ares can still refuse what the test runs on the common thread pool, for example a parallel stream
+or a `CompletableFuture`, because all tests share that pool.
 :::
 
 ## Supported programming language configurations
