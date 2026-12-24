@@ -27,8 +27,10 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.FileAttribute;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -589,6 +591,28 @@ public abstract class FileSystemContract {
 		assertDenied("read", call, "read", folder, notListed());
 		grant(folder, "read");
 		assertAllowed("read", call);
+	}
+
+	/**
+	 * A question to a secure directory stream is judged by an absolute path. A
+	 * relative one is refused, since the check cannot see the stream's folder,
+	 * unless a rule covers every path.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void aQuestionToASecureDirectoryStreamNeedsAnAbsolutePath(@TempDir Path directory) throws IOException {
+		Path file = existing(directory);
+		Path relative = file.getFileName();
+		grant(directory.resolve("other"), "read");
+		assertDenied("inspect", attributeView(file), "inspect", file, notListed());
+		grant(directory, "read");
+		assertAllowed("inspect", attributeView(file));
+		grant(Path.of("").toAbsolutePath(), "read");
+		assertThat(refusal("inspect", attributeView(relative))).hasMessageContaining(" " + relative + " ");
+		set(settingOf("read"), new String[] { "*" });
+		assertAllowed("inspect", attributeView(relative));
 	}
 
 	/**
@@ -1211,6 +1235,21 @@ public abstract class FileSystemContract {
 	private static Call byteChannel(Path path, OpenOption... options) {
 		return method(Files.class, "newByteChannel", new Class<?>[] { Path.class, OpenOption[].class }, null, path,
 				options);
+	}
+
+	/**
+	 * A question to a secure directory stream for the attribute view of a file. The
+	 * stream is a stand-in, since not every system has one.
+	 *
+	 * @param file the file, as given to the stream
+	 * @return the call
+	 */
+	private static Call attributeView(Path file) {
+		Object stream = Proxy.newProxyInstance(FileSystemContract.class.getClassLoader(),
+				new Class<?>[] { SecureDirectoryStream.class }, (proxy, called, arguments) -> null);
+		return method(SecureDirectoryStream.class, "getFileAttributeView",
+				new Class<?>[] { Object.class, Class.class, LinkOption[].class }, stream, file,
+				BasicFileAttributeView.class, new LinkOption[0]);
 	}
 
 	/**

@@ -8,6 +8,7 @@ import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -159,6 +160,21 @@ class JdkFileOpeningCoverageTest {
 		assertThat(found.stream().filter(method -> !NOT_CHECKED.containsKey(method))
 				.filter(method -> isUnchecked(method, checked)))
 						.as("JDK methods that open a named file and have no AspectJ pointcut").isEmpty();
+	}
+
+	/**
+	 * Every method a secure directory stream adds has a pointcut, on every system,
+	 * also where the JDK offers no such stream.
+	 *
+	 * @throws IOException if the pointcuts cannot be read
+	 */
+	@Test
+	void everyMethodOfASecureDirectoryStreamIsChecked() throws IOException {
+		Set<String> checked = new HashSet<>();
+		aspectjMethods().values().forEach(checked::addAll);
+		assertThat(Stream.of(SecureDirectoryStream.class.getDeclaredMethods())
+				.map(method -> "java.nio.file.SecureDirectoryStream." + method.getName())).isNotEmpty()
+						.allMatch(checked::contains);
 	}
 
 	/**

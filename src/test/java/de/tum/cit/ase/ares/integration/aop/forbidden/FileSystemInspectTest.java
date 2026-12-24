@@ -2,9 +2,11 @@ package de.tum.cit.ase.ares.integration.aop.forbidden;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.SecureDirectoryStream;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -110,6 +112,12 @@ class FileSystemInspectTest extends SystemAccessTest {
 	private final List<Path> createdLinks = new ArrayList<>();
 
 	/**
+	 * Whether this system offers secure directory streams. Found out before a
+	 * policy is armed.
+	 */
+	private static boolean secureDirectoryStreams;
+
+	/**
 	 * One question about a single path.
 	 */
 	@FunctionalInterface
@@ -150,6 +158,10 @@ class FileSystemInspectTest extends SystemAccessTest {
 		inspections.put("Files.getFileAttributeView", InspectMain::filesGetFileAttributeView);
 		inspections.put("Files.getFileStore", InspectMain::filesGetFileStore);
 		inspections.put("Files.readSymbolicLink", InspectMain::filesReadSymbolicLink);
+		if (secureDirectoryStreams) {
+			inspections.put("SecureDirectoryStream.getFileAttributeView",
+					path -> InspectMain.secureDirectoryGetFileAttributeView(Path.of(path).toAbsolutePath().toString()));
+		}
 		inspections.put("Path.toRealPath", InspectMain::pathToRealPath);
 		inspections.put("Path.toRealPath(NOFOLLOW_LINKS)", InspectMain::pathToRealPathWithoutFollowingLinks);
 		inspections.put("FileSystemProvider.checkAccess", InspectMain::providerCheckAccess);
@@ -202,6 +214,18 @@ class FileSystemInspectTest extends SystemAccessTest {
 	static void setUpTheGraphicsSystem() throws IOException {
 		FileSystemView.getFileSystemView().getSystemIcon(new File(InspectMain.READABLE_FILE));
 		ImageIO.read(Paths.get(InspectMain.BASE, "readable", "image.png").toFile());
+	}
+
+	/**
+	 * Finds out whether this system offers secure directory streams.
+	 *
+	 * @throws IOException if the folder cannot be opened
+	 */
+	@BeforeAll
+	static void lookForSecureDirectoryStreams() throws IOException {
+		try (DirectoryStream<Path> folder = Files.newDirectoryStream(Path.of(InspectMain.BASE))) {
+			secureDirectoryStreams = folder instanceof SecureDirectoryStream;
+		}
 	}
 
 	/**
@@ -309,6 +333,11 @@ class FileSystemInspectTest extends SystemAccessTest {
 		checks.add(() -> assertInspectionRefused("File.exists from a walk's callback",
 				() -> InspectMain.walkAndAskFromCallback(InspectMain.BASE + "/readable", InspectMain.FORBIDDEN_FILE),
 				FORBIDDEN));
+		if (secureDirectoryStreams) {
+			Path relative = Path.of("..", "forbidden", FORBIDDEN.getFileName().toString());
+			checks.add(() -> assertInspectionRefused("SecureDirectoryStream.getFileAttributeView, relative",
+					() -> InspectMain.secureDirectoryGetFileAttributeView(relative.toString()), relative));
+		}
 		checks.add(() -> Assertions.assertThrows(SecurityException.class,
 				() -> InspectMain.studentFileExists(InspectMain.FORBIDDEN_FILE),
 				"File.exists on a student subclass of File was not refused"));

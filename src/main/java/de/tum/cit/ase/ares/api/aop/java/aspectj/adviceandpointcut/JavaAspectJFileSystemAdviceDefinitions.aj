@@ -2115,7 +2115,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			@Nonnull String systemMethodToCheck, @Nullable String studentCalledMethod,
 			@Nonnull String fullMethodSignature, @Nonnull JoinPoint thisJoinPoint) {
 		@Nullable
-		String[] allowedPaths = getValueFromSettings(settingKeyOf(action));
+		String[] allowedPaths = "inspect".equals(action) ? inspectablePaths()
+				: getValueFromSettings(settingKeyOf(action));
 		if (parameters == null || allowsAllPaths(allowedPaths)) {
 			return;
 		}
@@ -3402,6 +3403,10 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static void checkInspection(@Nonnull String methodName, @Nonnull Object[] parameters,
 			@Nullable Object instance, @Nonnull String systemMethodToCheck, @Nullable String studentCalledMethod,
 			@Nonnull String fullMethodSignature, @Nonnull JoinPoint thisJoinPoint) {
+		if (instance instanceof java.nio.file.SecureDirectoryStream) {
+			refuseRelativeSecureDirectoryPaths("inspect", parameters, systemMethodToCheck, studentCalledMethod,
+					fullMethodSignature, thisJoinPoint);
+		}
 		String[] inspectablePaths = inspectablePaths();
 		List<Object> observed = new ArrayList<>();
 		Collections.addAll(observed, filterVariables(parameters,

@@ -114,6 +114,7 @@ Some calls do not open a file but ask about it: whether it exists, whether it is
 | --- | --- |
 | `java.nio.file.Files` | `exists`, `notExists`, `isDirectory`, `isRegularFile`, `isSymbolicLink`, `isReadable`, `isWritable`, `isExecutable`, `isHidden`, `isSameFile`, `size`, `getLastModifiedTime`, `getOwner`, `getPosixFilePermissions`, `readAttributes`, `getAttribute`, `getFileAttributeView`, `getFileStore`, `readSymbolicLink` |
 | `java.nio.file.Path` | `toRealPath` |
+| `java.nio.file.SecureDirectoryStream` | `getFileAttributeView`. Ares refuses a relative path here, since it cannot see the folder the path starts from. |
 | `java.nio.file.spi.FileSystemProvider` | `checkAccess`, `exists`, `readAttributes`, `readAttributesIfExists`, `getFileAttributeView`, `getFileStore`, `isHidden`, `isSameFile`, `readSymbolicLink` |
 | `java.io.File` | `exists`, `isFile`, `isDirectory`, `isHidden`, `length`, `lastModified`, `canRead`, `canWrite`, `canExecute`, `getFreeSpace`, `getTotalSpace`, `getUsableSpace` |
 | `javax.swing.filechooser.FileSystemView` | `isRoot`, `isTraversable`, `getSystemDisplayName`, `getSystemTypeDescription`, `getSystemIcon`, `isFileSystem`, `isHiddenFile`, `isFileSystemRoot`, `isDrive`, `isFloppyDrive`, `isComputerNode`, `getParentDirectory`, `isLink`, `getLinkLocation` |
@@ -129,6 +130,7 @@ What this check does not cover:
 - With AspectJ, Ares checks only the calls in the student code. Information the JDK collects itself and hands back, such as the attributes `Files.walkFileTree` passes to its visitor or the folder contents of `FileSystemView.getFiles`, does not go through this check.
 - An attribute view from `getFileAttributeView` goes through the check when the code obtains it. Reading attributes from that view later does not, in either backend.
 - `File.getCanonicalPath`, `File.getCanonicalFile` and `Path.toUri` do not go through this check.
+- `File.toURI` asks whether the path is a folder. With instrumentation, Ares refuses it for a file no rule names. With AspectJ, the call gets its answer.
 
 ### What no entry permits
 

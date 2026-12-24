@@ -2228,7 +2228,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			@Nonnull String fileSystemMethodToCheck, @Nullable String studentCalledMethod,
 			@Nonnull String fullMethodSignature) {
 		@Nullable
-		String[] allowedPaths = getValueFromSettings(settingKeyOf(action));
+		String[] allowedPaths = "inspect".equals(action) ? inspectablePaths()
+				: getValueFromSettings(settingKeyOf(action));
 		if (parameters == null || allowsAllPaths(allowedPaths)) {
 			return;
 		}
@@ -3405,6 +3406,10 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			@Nonnull String fullMethodSignature) {
 		if (isAnotherAresCheckAsking(restrictedPackage)) {
 			return;
+		}
+		if (instance instanceof java.nio.file.SecureDirectoryStream) {
+			refuseRelativeSecureDirectoryPaths("inspect", parameters, fileSystemMethodToCheck, studentCalledMethod,
+					fullMethodSignature);
 		}
 		String[] inspectablePaths = inspectablePaths();
 		List<Object> observed = new ArrayList<>();
