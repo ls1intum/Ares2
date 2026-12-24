@@ -105,9 +105,11 @@ public final class PlainTestsOfTheRun implements TestExecutionListener {
 		TestPlan plan = running;
 		return plan != null && started.getSource().isPresent()
 				&& Stream.concat(around(plan, started), plan.getDescendants(started).stream())
-						.map(TestIdentifier::getSource).flatMap(Optional::stream).noneMatch(source -> mayBeGuarded(source, false))
+						.map(TestIdentifier::getSource).flatMap(Optional::stream)
+						.noneMatch(source -> mayBeGuarded(source, false))
 				&& Stream.concat(Stream.of(started), plan.getDescendants(started).stream())
-						.map(TestIdentifier::getSource).flatMap(Optional::stream).noneMatch(source -> mayBeGuarded(source, true));
+						.map(TestIdentifier::getSource).flatMap(Optional::stream)
+						.noneMatch(source -> mayBeGuarded(source, true));
 	}
 
 	/**
@@ -156,8 +158,8 @@ public final class PlainTestsOfTheRun implements TestExecutionListener {
 	 * @return {@code true} if one does
 	 */
 	private static boolean hasGuardedMember(@Nonnull Class<?> testClass) {
-		return !ReflectionSupport
-				.findMethods(testClass, PlainTestsOfTheRun::isGuarded, HierarchyTraversalMode.TOP_DOWN).isEmpty()
+		return !ReflectionSupport.findMethods(testClass, PlainTestsOfTheRun::isGuarded, HierarchyTraversalMode.TOP_DOWN)
+				.isEmpty()
 				|| ReflectionSupport
 						.findNestedClasses(testClass, nested -> AnnotationSupport.isAnnotated(nested, Nested.class))
 						.stream().anyMatch(nested -> isGuarded(nested) || hasGuardedMember(nested));

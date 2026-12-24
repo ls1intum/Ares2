@@ -3,17 +3,16 @@ package de.tum.cit.ase.ares.api.jupiter;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 
-import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
-import org.junit.jupiter.params.provider.ValueSource;
-import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.ParameterizedClass;
-import org.junit.jupiter.params.Parameter;
 import java.lang.reflect.Field;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.platform.engine.TestDescriptor;
 import org.junit.platform.engine.TestExecutionResult;
 import org.junit.platform.engine.UniqueId;
@@ -24,6 +23,7 @@ import org.junit.platform.launcher.TestPlan;
 import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
 
+import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
 
 /**
@@ -86,7 +86,7 @@ class PlainTestsOfTheRunTest {
 	/** A template class whose Ares test JUnit names only while it runs. */
 	@ParameterizedClass
 	@ValueSource(ints = 1)
-	static class TemplateWithAnAresTest {
+	static class GuardedTemplate {
 
 		/** The argument. */
 		@Parameter
@@ -102,7 +102,7 @@ class PlainTestsOfTheRunTest {
 	/** A template class whose only Ares test is in a nested class. */
 	@ParameterizedClass
 	@ValueSource(ints = 1)
-	static class TemplateWithANestedAresTest {
+	static class TemplateGuardedInside {
 
 		/** The argument. */
 		@Parameter
@@ -230,7 +230,7 @@ class PlainTestsOfTheRunTest {
 	 * @param plain    whether it has plain tests only
 	 */
 	@ParameterizedTest
-	@CsvSource({ "TemplateWithAnAresTest, false", "TemplateWithANestedAresTest, false", "PlainTemplate, true" })
+	@CsvSource({ "GuardedTemplate, false", "TemplateGuardedInside, false", "PlainTemplate, true" })
 	void aTemplateClassLiftsTheChecksOnlyWithoutAnAresTest(String template, boolean plain)
 			throws ReflectiveOperationException {
 		String name = "PlainTestsOfTheRunTest$" + template;

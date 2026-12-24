@@ -305,9 +305,8 @@ public class JupiterSecurityExtension
 	private static boolean isContainer(ExtensionContext extensionContext) {
 		Optional<Method> testMethod = extensionContext.getTestMethod();
 		if (testMethod.isPresent()) {
-			return isFactory(extensionContext)
-					|| AnnotationSupport.isAnnotated(testMethod.get(), TestTemplate.class)
-							&& extensionContext.getParent().flatMap(ExtensionContext::getTestMethod).isEmpty();
+			return isFactory(extensionContext) || AnnotationSupport.isAnnotated(testMethod.get(), TestTemplate.class)
+					&& extensionContext.getParent().flatMap(ExtensionContext::getTestMethod).isEmpty();
 		}
 		return extensionContext.getTestClass()
 				.filter(testClass -> AnnotationSupport.isAnnotated(testClass, ClassTemplate.class)).isPresent();
@@ -414,8 +413,8 @@ public class JupiterSecurityExtension
 	 */
 	@Override
 	public <T> T interceptTestClassConstructor(Invocation<T> invocation,
-			ReflectiveInvocationContext<Constructor<T>> invocationContext,
-			ExtensionContext extensionContext) throws Throwable {
+			ReflectiveInvocationContext<Constructor<T>> invocationContext, ExtensionContext extensionContext)
+			throws Throwable {
 		try {
 			prepareSecurityOnce(extensionContext);
 		} catch (RuntimeException | Error armingFailure) {
@@ -514,8 +513,10 @@ public class JupiterSecurityExtension
 	/**
 	 * Lets the calling thread go unchecked while a policy is read and armed. If it
 	 * already does, nothing changes, so a thread an unguarded set-up started goes
-	 * unchecked until then too. An enclosing container keeps its allowances. A test
-	 * that is still armed without one was never closed, so it is ended.
+	 * unchecked until then too. The allowances stay for other threads if they are
+	 * those of an enclosing container, or of this very test, whose set-up runs
+	 * before a test factory is guarded as a container. Any other test that is still
+	 * armed was never closed, so it is ended.
 	 *
 	 * @param extensionContext the context to prepare
 	 * @param stateKey         the store key of its guard state
@@ -523,7 +524,8 @@ public class JupiterSecurityExtension
 	private void exemptThisThread(ExtensionContext extensionContext, String stateKey) {
 		if (JavaAOPTestCaseSettings.isSupervisionEnded()) {
 			invokeInBothClassLoaders("moveExemptionToCallingThread");
-		} else if (enclosingArmedContainer(extensionContext, stateKey).isPresent()) {
+		} else if (enclosingArmedContainer(extensionContext, stateKey).isPresent() || extensionContext
+				.getStore(NAMESPACE).get(stateKey(extensionContext), LifecycleState.class) == LifecycleState.PREPARED) {
 			invokeInBothClassLoaders("pauseSupervision");
 		} else {
 			endSupervisionInBothClassLoaders();
@@ -534,8 +536,8 @@ public class JupiterSecurityExtension
 	 * Reads and arms the {@code @Policy} that applies, or the restrictive default
 	 * when it names no file or a test method has none. A blank one that hides a
 	 * farther policy file is refused before anything is read. A deactivated policy
-	 * suspends every check. A class phase without a policy only ends supervision,
-	 * so code a guarded test left running stays refused.
+	 * suspends every check. A class phase without a policy only keeps supervision
+	 * ended, so code a guarded test left running stays refused.
 	 *
 	 * @param extensionContext the context of the class or test.
 	 * @throws SecurityException if the policy file or the code folder is unusable.
@@ -555,7 +557,7 @@ public class JupiterSecurityExtension
 		} else if (hasDeactivatedPolicy(extensionContext)) {
 			suspendSupervisionInBothClassLoaders();
 		} else {
-			endSupervisionInBothClassLoaders();
+			invokeInBothClassLoaders("keepSupervisionEnded");
 		}
 	}
 
@@ -607,9 +609,10 @@ public class JupiterSecurityExtension
 	/**
 	 * Ends or pauses the guard once for the given context and key. While the test
 	 * is still ahead, threads keep the allowances until the next arming, or until
-	 * the context closes without one. Inside an armed container, the container's
-	 * guard is then armed again for what JUnit runs next. It also reports a failed
-	 * class transformation of the instrumentation agent.
+	 * the context closes without one. A phase that armed no policy leaves none, but
+	 * its threads stay unchecked until then. Inside an armed container, the
+	 * container's guard is then armed again for what JUnit runs next. It also
+	 * reports a failed class transformation of the instrumentation agent.
 	 *
 	 * @param extensionContext the context of the class or test
 	 * @param stateKey         the store key of its guard state
@@ -628,7 +631,7 @@ public class JupiterSecurityExtension
 			JavaInstrumentationAgent.throwIfTransformationFailed();
 		} finally {
 			if (testIsAhead) {
-				invokeInBothClassLoaders("pauseSupervision");
+				invokeInBothClassLoaders(armsAPolicy(extensionContext) ? "pauseSupervision" : "keepSupervisionEnded");
 				store.put(stateKey, LifecycleState.PAUSED);
 				store.put(PAUSE_CLOSER_KEY + stateKey, (AutoCloseable) () -> endPause(extensionContext, stateKey));
 			} else {
@@ -848,54 +851,10 @@ public class JupiterSecurityExtension
 	 * Runs a static method of one copy of the settings class. A missing method
 	 * fails closed, so no test inherits the settings of the one before.
 	 */
-	private static void invokeSettingsMethod(Class<?> settingsClass, String methodName) {
+	static void invokeSettingsMethod(Class<?> settingsClass, String methodName) {
 		try {
 			resetSettingsWithMethod(settingsClass.getDeclaredMethod(methodName));
 		} catch (NoSuchMethodException e) {
-			throw new SecurityException(localize("security.settings.reset.method.not.found"), e);
-		}
-	}
-
-	public static void resetSettings(Class<?> javaTestCaseSettingsClass) {
-		try {
-			Method resetMethod = javaTestCaseSettingsClass.getDeclaredMethod("reset");
-			resetMethod.setAccessible(true);
-			resetMethod.invoke(null);
-			resetMethod.setAccessible(false);
-		} catch (NoSuchMethodException e) {
-			throw new SecurityException(localize("security.settings.reset.method.not.found"), e);
-		} catch (IllegalAccessException e) {
-			throw new SecurityException(localize("security.settings.reset.access.denied"), e);
-		} catch (InvocationTargetException e) {
-			throw new SecurityException(localize("security.settings.error.within.method"), e);
-		}
-	}
-
-	/**
-	 * Attempts to reset the settings in the Bootstrap ClassLoader. This method
-	 * silently fails if the class is not yet loaded in the Bootstrap ClassLoader,
-	 * which happens before any instrumented code runs.
-	 */
-	public static void resetSettingsInBootstrapClassLoader() {
-		try {
-			// Use null as ClassLoader to load from Bootstrap ClassLoader
-			// Use false to avoid class initialization
-			Class<?> settingsClass = Class.forName("de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings", false,
-					null);
-			resetSettingsInClass(settingsClass);
-		} catch (ClassNotFoundException e) {
-			// Class not yet loaded in the bootstrap class loader: there is nothing to
-			// reset, which is the only benign reason this can fail.
-		}
-	}
-
-	static void resetSettingsInClass(Class<?> settingsClass) {
-		try {
-			resetSettingsWithMethod(settingsClass.getDeclaredMethod("reset"));
-		} catch (NoSuchMethodException e) {
-			// The class is present but its reset failed. Fail closed rather than let the
-			// next test inherit stale security settings, matching resetSettings for the
-			// standard class loader.
 			throw new SecurityException(localize("security.settings.reset.method.not.found"), e);
 		}
 	}

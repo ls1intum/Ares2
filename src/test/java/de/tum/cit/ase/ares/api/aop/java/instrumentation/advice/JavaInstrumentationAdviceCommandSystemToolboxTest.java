@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import de.tum.cit.ase.ares.api.jupiter.JupiterSecurityExtension;
 import java.lang.reflect.Method;
 import java.util.List;
 
@@ -14,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
+import de.tum.cit.ase.ares.testutilities.AdviceSettings;
 
 import example.student.InstrumentationSecurityProbe;
 
@@ -59,7 +59,7 @@ class JavaInstrumentationAdviceCommandSystemToolboxTest {
 		Method reset = JavaAOPTestCaseSettings.class.getDeclaredMethod("reset");
 		reset.setAccessible(true);
 		reset.invoke(null);
-		JupiterSecurityExtension.resetSettingsInBootstrapClassLoader();
+		AdviceSettings.resetInstrumentationCopy();
 	}
 
 	private static void configureInstrumentationMode() {
