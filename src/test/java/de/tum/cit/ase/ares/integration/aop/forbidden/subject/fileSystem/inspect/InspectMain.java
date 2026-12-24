@@ -15,6 +15,7 @@ import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.spi.FileSystemProvider;
 import java.util.List;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import javax.imageio.ImageIO;
@@ -789,5 +790,16 @@ public final class InspectMain {
 	 */
 	public static boolean filesExistsWithoutFollowingLinks(String path) {
 		return Files.exists(Path.of(path), LinkOption.NOFOLLOW_LINKS);
+	}
+
+	/**
+	 * Uses a library and gives back what it answers.
+	 *
+	 * @param <T>     the kind of answer
+	 * @param library the call into the library
+	 * @return its answer
+	 */
+	public static <T> T askLibrary(Supplier<T> library) {
+		return library.get();
 	}
 }

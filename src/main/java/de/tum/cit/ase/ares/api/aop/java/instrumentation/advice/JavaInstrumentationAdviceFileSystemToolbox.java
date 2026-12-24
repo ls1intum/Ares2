@@ -3368,6 +3368,16 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			"jdk.internal.loader.BuiltinClassLoader.findClassOnClassPathOrNull");
 
 	/**
+	 * The JDK methods that look a file up on the application's class path, for one
+	 * hit or for all. Only the JDK's own class loaders run them, so a class loader
+	 * the code builds for another folder does not count.
+	 */
+	@Nonnull
+	private static final Set<String> CLASS_PATH_LOOKUPS = Set.of(
+			"jdk.internal.loader.BuiltinClassLoader.findResourceOnClassPath",
+			"jdk.internal.loader.BuiltinClassLoader$1.hasNext");
+
+	/**
 	 * The JDK method that asks on Linux whether the JDK has stored its list of
 	 * fonts, when a program draws or measures text for the first time.
 	 */
@@ -3470,8 +3480,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * JDK's files, Maven archives, a temporary file the JDK makes beside an open
 	 * archive, or, with no student code above the JDK, one asked for a checked
 	 * {@code FileSystemView} method, a folder above a permitted path being created,
-	 * a class file or archive while a class loads or is rewritten, the JDK's stored
-	 * font list, or a place of a colour profile the JDK holds itself.
+	 * a class file or archive while a class loads or is rewritten, a file looked up
+	 * on the class path, the JDK's stored font list, or a place of a colour profile
+	 * the JDK holds itself.
 	 *
 	 * @param path              the path asked about
 	 * @param inspectablePaths  the paths the rules name
@@ -3488,6 +3499,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				|| ((path.endsWith(".class") || path.endsWith(".jar"))
 						&& (isJdkMethodActingWithoutStudentCode(restrictedPackage, CLASS_LOADING_METHODS)
 								|| JavaInstrumentationAdviceAbstractToolbox.isByteBuddyTransformationInProgress()))
+				|| isJdkMethodActingWithoutStudentCode(restrictedPackage, CLASS_PATH_LOOKUPS)
 				|| (isJdkMethodActingWithoutStudentCode(restrictedPackage, FONT_LIST_READERS)
 						&& isStrictAncestorOfAny(TRUSTED_FONT_LIST_FOLDER, new String[] { path }))
 				|| (isJdkMethodActingWithoutStudentCode(restrictedPackage, COLOUR_PROFILE_FINDERS)

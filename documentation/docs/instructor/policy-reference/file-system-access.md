@@ -123,7 +123,12 @@ Some calls do not open a file but ask about it: whether it exists, whether it is
 
 Ares follows links before it compares the path, as it does for reading. Ares refuses a link inside a permitted folder that points outside it, even when the call asks not to follow links or the target is missing. A link that points into a permitted folder is allowed, wherever it lies. A question about a file inside an open ZIP archive counts as a question about the archive.
 
-With instrumentation, Ares checks the questions the JDK asks while it carries out a call of the student code as well. `Files.walk` and `Files.find` then leave out an entry whose question Ares refuses, instead of failing. Two questions of the JDK stay allowed: `Files.createDirectories` asking about the folders above a permitted path, and the JVM looking for a class file or an archive while it loads a class.
+With instrumentation, Ares checks the questions the JDK asks while it carries out a call of the student code as well. `Files.walk` and `Files.find` then leave out an entry whose question Ares refuses, instead of failing. Ares still allows these questions of the JDK:
+
+- `Files.createDirectories` asks about the folders above a permitted path.
+- The JVM looks for a class file or an archive while it loads a class.
+- The JDK looks for its own stored list of fonts or its built-in colour profiles.
+- A class loader looks up a file on the class path, for example when a library calls `ClassLoader.getResource` or `ResourceBundle.getBundle`. The code learns whether the file is there. Ares refuses opening it unless a file rule names it.
 
 What this check does not cover:
 
