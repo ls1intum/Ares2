@@ -61,6 +61,8 @@ class PresetFirstUseTest {
 
 	/**
 	 * Runs one evidence method in a JVM of its own, with the agents of this one.
+	 * The JVM is told the local Maven repository if it is not the usual one,
+	 * because Ares lets libraries be loaded only from there.
 	 *
 	 * @param method    the evidence method
 	 * @param directory a folder for the output
@@ -74,6 +76,10 @@ class PresetFirstUseTest {
 				.filter(argument -> argument.startsWith("-javaagent:") || argument.startsWith("-Xbootclasspath/a:")
 						|| argument.startsWith("--add-opens=") || argument.startsWith("--add-exports="))
 				.forEach(command::add);
+		String repository = System.getProperty("maven.repo.local");
+		if (repository != null) {
+			command.add("-Dmaven.repo.local=" + repository);
+		}
 		command.addAll(
 				List.of("-cp", System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")),
 						PresetFirstUseTest.class.getName(), method));
