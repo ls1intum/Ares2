@@ -6,12 +6,16 @@ import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 
 import de.tum.cit.ase.ares.api.policy.PolicyValueValidator;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.JavaNameRules;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
 
 /**
@@ -112,14 +116,15 @@ public final class SecurityViolationFeedback {
 	/**
 	 * Whether a policy entry could allow the action. An argument Ares refused to
 	 * inspect, a student type it cannot read without running student code, cannot
-	 * be allowed, and neither can a fixed architecture rule such as reflection,
-	 * which no resource entry switches off; both get no hint.
+	 * be allowed. Neither can a fixed architecture rule such as reflection, which
+	 * no resource entry switches off, or an import of test code. None gets a hint.
 	 *
 	 * @param violation the violation.
 	 * @return true when a hint can name an entry
 	 */
 	static boolean isAllowable(Violation violation) {
-		return !UNINSPECTABLE.equals(violation.kind()) && !isFixedProhibition(violation);
+		return !UNINSPECTABLE.equals(violation.kind()) && !TEST_CODE_IMPORT.equals(violation.action())
+				&& !isFixedProhibition(violation);
 	}
 
 	/**
@@ -136,9 +141,15 @@ public final class SecurityViolationFeedback {
 	/** The kind Ares's checks give an argument they refused to inspect. */
 	private static final String UNINSPECTABLE = "uninspectable";
 
+	/** The action of an import finding that concerns test code only. */
+	private static final String TEST_CODE_IMPORT = "import.test.code";
+
+	/** Separates the classes an import finding names as its target. */
+	private static final String CLASS_SEPARATOR = ", ";
+
 	/**
 	 * The target an import finding names when the analysis could not tell the
-	 * package.
+	 * class.
 	 */
 	private static final String UNKNOWN_PACKAGE = "unknown package";
 
@@ -231,10 +242,10 @@ public final class SecurityViolationFeedback {
 	}
 
 	/**
-	 * Whether an architecture finding is a forbidden import whose package is known.
+	 * Whether an architecture finding is a forbidden import whose class is known.
 	 *
 	 * @param violation the violation.
-	 * @return true for an import with a package.
+	 * @return true for an import with a class.
 	 */
 	private static boolean isKnownImport(Violation violation) {
 		return "import".equals(kindOf(violation)) && !UNKNOWN_PACKAGE.equals(violation.target());
@@ -302,12 +313,11 @@ public final class SecurityViolationFeedback {
 
 	/**
 	 * Returns the block-style policy entry that allows the action, every other flag
-	 * of the category off; an import entry also covers the packages below it, as
-	 * every package permission does. It returns nothing when no single entry fits:
-	 * a target that is the wildcard {@code *}, which the policy reads as "any", a
-	 * target the policy reader would refuse or rewrite, a command with arguments,
-	 * whose argument boundaries the target text no longer shows, or a thread, whose
-	 * denial may be an exhausted quota.
+	 * of the category off; a forbidden import gets one entry per class. It returns
+	 * nothing when no entry fits: a target that is the wildcard {@code *}, which
+	 * the policy reads as "any", a target the policy reader would refuse or
+	 * rewrite, a command with arguments, or a thread, whose denial may be an
+	 * exhausted quota.
 	 *
 	 * @param violation the violation.
 	 * @return the entry, as YAML.
@@ -323,7 +333,9 @@ public final class SecurityViolationFeedback {
 		case "network" -> networkEntryOf(violation.target(),
 				NETWORK_FLAGS.get(List.of("open", "send", "receive").indexOf(operation.get())));
 		case "command" -> Optional.of(commandEntryOf(violation.target()));
-		case "import" -> Optional.of("- importTheFollowingPackage: " + yamlString(violation.target()));
+		case "import" -> Optional.of(Stream.of(violation.target().split(CLASS_SEPARATOR))
+				.map(name -> "- importTheFollowingPackage: " + yamlString(name))
+				.collect(Collectors.joining(System.lineSeparator())));
 		default -> Optional.empty();
 		};
 	}
@@ -342,6 +354,8 @@ public final class SecurityViolationFeedback {
 				&& acceptedSafely(target, PolicyValueValidator.FILE_PATH_PATTERN);
 		case "command" -> !target.contains("${") && !target.contains(" ")
 				&& acceptedSafely(target, PolicyValueValidator.COMMAND_PATTERN);
+		case "import" -> Stream.of(target.split(CLASS_SEPARATOR))
+				.allMatch(name -> acceptedSafely(name, JavaNameRules.INSTANCE::matchesPackageImport));
 		default -> true;
 		};
 	}
@@ -354,8 +368,20 @@ public final class SecurityViolationFeedback {
 	 * reader's pattern. @return true when the pattern accepts the value
 	 */
 	private static boolean acceptedSafely(String value, Pattern pattern) {
+		return acceptedSafely(value, text -> PolicyValueValidator.matches(text, pattern));
+	}
+
+	/**
+	 * {@link #acceptedSafely(String, Pattern)} for a rule of the policy reader that
+	 * is not a single pattern.
+	 *
+	 * @param value the value.
+	 * @param rule  the reader's rule.
+	 * @return true when the rule accepts the value
+	 */
+	private static boolean acceptedSafely(String value, Predicate<String> rule) {
 		try {
-			return PolicyValueValidator.matches(value, pattern);
+			return rule.test(value);
 		} catch (StackOverflowError tooDeep) {
 			return false;
 		}
@@ -522,7 +548,7 @@ public final class SecurityViolationFeedback {
 		case "network.access" -> "network";
 		case "execute.command" -> "command";
 		case "manipulate.threads" -> "thread";
-		case "package.import", "import" -> "import";
+		case "package.import", "import", TEST_CODE_IMPORT -> "import";
 		default -> "other";
 		};
 	}
