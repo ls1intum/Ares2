@@ -611,8 +611,9 @@ public class JupiterSecurityExtension
 	 * is still ahead, threads keep the allowances until the next arming, or until
 	 * the context closes without one. A phase that armed no policy leaves none, but
 	 * its threads stay unchecked until then. Inside an armed container, the
-	 * container's guard is then armed again for what JUnit runs next. It also
-	 * reports a failed class transformation of the instrumentation agent.
+	 * container's guard is then armed again for what JUnit runs next. If that is
+	 * the policy that held until now, other threads keep its allowances meanwhile.
+	 * It also reports a failed class transformation of the instrumentation agent.
 	 *
 	 * @param extensionContext the context of the class or test
 	 * @param stateKey         the store key of its guard state
@@ -635,11 +636,28 @@ public class JupiterSecurityExtension
 				store.put(stateKey, LifecycleState.PAUSED);
 				store.put(PAUSE_CLOSER_KEY + stateKey, (AutoCloseable) () -> endPause(extensionContext, stateKey));
 			} else {
-				endSupervisionInBothClassLoaders();
+				invokeInBothClassLoaders(
+						isOneOfSeveral(extensionContext, stateKey) ? "pauseSupervision" : "endSupervision");
 				store.remove(stateKey);
 			}
 			rearmEnclosingContainer(extensionContext, stateKey);
 		}
+	}
+
+	/**
+	 * Whether a context is one invocation of an armed template test or one dynamic
+	 * test of an armed factory. The same policy then holds after it as before.
+	 *
+	 * @param extensionContext the context of the class or test
+	 * @param stateKey         the store key of its guard state
+	 * @return whether the container of the same test method goes on after it
+	 */
+	private static boolean isOneOfSeveral(ExtensionContext extensionContext, String stateKey) {
+		Optional<Method> testMethod = JupiterContext.of(extensionContext).testMethod();
+		return testMethod.isPresent() && armsAPolicy(extensionContext)
+				&& enclosingArmedContainer(extensionContext, stateKey)
+						.filter(container -> !container.equals(extensionContext)).map(ExtensionContext::getTestMethod)
+						.filter(testMethod::equals).isPresent();
 	}
 
 	/**
@@ -756,13 +774,15 @@ public class JupiterSecurityExtension
 	}
 
 	/**
-	 * Whether an invocation that did not fail comes before the test: a constructor
-	 * or a set-up method of the class. A thread it started keeps its allowances.
+	 * Whether an invocation that did not fail comes before the test: a constructor,
+	 * a set-up method of the class or a test factory, whose dynamic tests follow. A
+	 * thread it started keeps its allowances.
 	 */
 	private static boolean isBeforeTheTest(Optional<ReflectiveInvocationContext<?>> invocationContext) {
 		return invocationContext.<Executable>map(ReflectiveInvocationContext::getExecutable)
 				.filter(executable -> executable instanceof Constructor
-						|| AnnotationSupport.isAnnotated(executable, BeforeAll.class))
+						|| AnnotationSupport.isAnnotated(executable, BeforeAll.class)
+						|| AnnotationSupport.isAnnotated(executable, TestFactory.class))
 				.isPresent();
 	}
 
