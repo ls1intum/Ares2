@@ -361,6 +361,15 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
             (call(java.util.Scanner+.new(java.io.File, ..)) ||
                     call(java.util.Scanner+.new(java.nio.file.Path, ..)));
 
+    pointcut xmlTextMethods():
+            (call(org.xml.sax.InputSource+.new(java.io.Reader)) ||
+                    call(* org.xml.sax.InputSource+.setCharacterStream(java.io.Reader)) ||
+                    call(javax.xml.transform.stream.StreamSource+.new(java.io.Reader, ..)) ||
+                    call(* javax.xml.transform.stream.StreamSource+.setReader(java.io.Reader)) ||
+                    call(* javax.xml.stream.XMLInputFactory+.createXMLStreamReader(.., java.io.Reader)) ||
+                    call(* javax.xml.stream.XMLInputFactory+.createXMLEventReader(.., java.io.Reader)) ||
+                    call(* org.w3c.dom.ls.LSInput+.setCharacterStream(java.io.Reader)));
+
     pointcut desktopExecuteMethods():
             (call(* java.awt.Desktop+.open(..)) ||
                     call(* java.awt.Desktop+.edit(..)) ||

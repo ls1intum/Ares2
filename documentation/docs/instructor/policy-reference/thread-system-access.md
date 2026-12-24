@@ -82,10 +82,15 @@ The implicit tokens exist because not every thread is created by name. A paralle
 
 `Lambda-Expression` covers a thread body supplied as a lambda, which has no nameable class.
 
-Any policy lets code ask a thread about itself: `Thread.currentThread()`, `getName()`,
-`isInterrupted()`, `Thread.interrupted()` and the other getters need no entry. Neither does
-`Thread.currentThread().interrupt()`, which code that catches an `InterruptedException` uses to keep the
-interruption. Write it as one expression, exactly like this. Ares refuses a thread kept in a variable first and the
-method reference `Thread.currentThread()::interrupt`, because either can be another thread when the call runs. Ares
-refuses the accepted call too in a class that interrupts another thread elsewhere. While the list is empty, Ares
-refuses to start, rename, interrupt or wait for any other thread.
+Asking a thread about itself needs no entry. These calls are allowed under any policy:
+`Thread.currentThread()`, `Thread.interrupted()`, `getName()`, `getId()`, `threadId()`,
+`getPriority()`, `getState()`, `isAlive()`, `isDaemon()`, `isInterrupted()` and `isVirtual()`.
+While the list is empty, Ares refuses starting, renaming, interrupting or waiting for a thread,
+as well as the getters for the stack trace, the thread group, the context class loader and the
+exception handlers.
+
+One interruption needs no entry: `Thread.currentThread().interrupt()`, which code that catches an
+`InterruptedException` uses to keep the interruption. Write it as one expression, exactly like this.
+Ares refuses a thread kept in a variable first and the method reference
+`Thread.currentThread()::interrupt`, because either can be another thread when the call runs. Ares
+refuses the accepted call too in a class that interrupts another thread elsewhere.

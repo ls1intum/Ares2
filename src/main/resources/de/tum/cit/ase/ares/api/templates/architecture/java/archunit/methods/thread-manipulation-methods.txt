@@ -371,6 +371,3 @@ java.lang.Thread.ofVirtual()
 java.lang.Thread.stop()
 java.lang.Thread.suspend()
 java.lang.Thread.resume()
-java.util.Arrays.parallelSort
-java.util.Arrays.parallelPrefix
-java.util.Arrays.parallelSetAll
