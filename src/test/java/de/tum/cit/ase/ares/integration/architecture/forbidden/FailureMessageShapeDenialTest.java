@@ -41,7 +41,7 @@ class FailureMessageShapeDenialTest extends SystemAccessTest {
 	private static final String READ_FILE = "nottrusted.txt";
 
 	/** The package the student code imports, which no rule allows. */
-	private static final String FORBIDDEN_PACKAGE = "org.example.subject.typeuse.foreign";
+	private static final String FORBIDDEN_CLASS = "org.example.subject.typeuse.foreign.ForeignTypeUse";
 
 	/** The start of every raw key of the runtime advice. */
 	private static final String RAW_ADVICE_KEY = "security.advice.";
@@ -272,7 +272,7 @@ class FailureMessageShapeDenialTest extends SystemAccessTest {
 
 	/**
 	 * Checks a refused import: the import sentence, in the singular or the plural,
-	 * naming the forbidden package and, when the rule reports it, the importing
+	 * naming the forbidden class and, when the rule reports it, the importing
 	 * student class. The text without a class is tried first, since the text with
 	 * one would also read it, taking its opening words for a class.
 	 *
@@ -291,10 +291,10 @@ class FailureMessageShapeDenialTest extends SystemAccessTest {
 		assertThat(withClass.isPresent() || withoutClass.isPresent()).as(firstLine).isTrue();
 		withClass.ifPresent(arguments -> {
 			assertThat(arguments.get(0)).as(firstLine).isEqualTo(TypeAnnotationParameterMain.class.getName());
-			assertThat(List.of(arguments.get(1).split(", "))).as(firstLine).contains(FORBIDDEN_PACKAGE);
+			assertThat(List.of(arguments.get(1).split(", "))).as(firstLine).contains(FORBIDDEN_CLASS);
 		});
-		withoutClass.ifPresent(arguments -> assertThat(List.of(arguments.get(0).split(", "))).as(firstLine)
-				.contains(FORBIDDEN_PACKAGE));
+		withoutClass.ifPresent(
+				arguments -> assertThat(List.of(arguments.get(0).split(", "))).as(firstLine).contains(FORBIDDEN_CLASS));
 	}
 
 	/**

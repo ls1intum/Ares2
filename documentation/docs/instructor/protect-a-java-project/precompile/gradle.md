@@ -106,9 +106,11 @@ those operations succeed, whereas accesses to `secret.txt` correctly trigger a s
 exception.
 
 `regardingPackageImports` lists every package the student code imports beyond `java.lang` and
-`java.io`, which are always allowed. The sample reads files through `java.nio.file` and checks its
-arguments with `java.util.Objects`, so both are listed. Leave one out and the generated import
-check fails, which stops the whole test run, as the last section describes.
+`java.io`, which are always allowed. An entry can name a
+[single class](/instructor/policy-reference/package-permission#permitting-single-classes). The
+sample reads files through `java.nio.file` and checks its arguments with `java.util.Objects`, so
+both packages are listed. Leave one out and the generated import check fails, which stops the whole
+test run, as the last section describes.
 
 Once the policy is defined, the precompile phase can be run in one of two ways, described
 below.

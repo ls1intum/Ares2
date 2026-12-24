@@ -86,7 +86,7 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 	@Nonnull
 	private static final ConcurrentHashMap<String, FutureTask<CachedOutcome>> RULE_EVALUATIONS = new ConcurrentHashMap<>();
 
-	static final String CACHE_SCHEMA_VERSION = "4";
+	static final String CACHE_SCHEMA_VERSION = "5";
 
 	/**
 	 * Per-user private cache directory (POSIX 0700) under the system temp dir, so a
@@ -867,7 +867,7 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 			return Optional.empty();
 		} catch (AssertionError ae) {
 			try {
-				JavaArchitectureTestCase.parseErrorMessage(ae);
+				JavaArchitectureTestCase.parseErrorMessage(ae, getTestClassNames());
 			} catch (SecurityException parsed) {
 				return Optional.of(parsed);
 			}
