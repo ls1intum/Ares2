@@ -25,6 +25,7 @@ import org.junit.platform.testkit.engine.Events;
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.Public;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.lifecycle.InitialiserReader;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.lifecycle.LingeringReader;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.lifecycle.ProviderReader;
 
@@ -63,19 +64,29 @@ class SupervisionLifecycleTest {
 	}
 
 	/**
-	 * Runs a fixture and checks that both of its tests passed, naming what failed
-	 * otherwise.
+	 * Runs a fixture with two tests and checks that both passed.
 	 *
 	 * @param fixture the fixture to run
 	 */
 	private static void assertBothTestsPass(Class<?> fixture) {
+		assertTestsPass(fixture, 2);
+	}
+
+	/**
+	 * Runs a fixture and checks that all of its tests passed, naming what failed
+	 * otherwise.
+	 *
+	 * @param fixture the fixture to run
+	 * @param count   how many tests it has
+	 */
+	private static void assertTestsPass(Class<?> fixture, int count) {
 		Events tests = EngineTestKit.engine("junit-jupiter").selectors(selectClass(fixture)).execute().testEvents();
 		List<String> failures = tests.failed().stream()
 				.map(event -> event.getPayload(TestExecutionResult.class).flatMap(TestExecutionResult::getThrowable)
 						.map(String::valueOf).orElse(event.getTestDescriptor().getDisplayName()))
 				.toList();
 		assertEquals(List.of(), failures);
-		tests.assertStatistics(statistics -> statistics.started(2).succeeded(2));
+		tests.assertStatistics(statistics -> statistics.started(count).succeeded(count));
 	}
 
 	/**
@@ -171,6 +182,45 @@ class SupervisionLifecycleTest {
 	/** The argument case under WALA and instrumentation. */
 	@Policy(value = POLICIES + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
 	static class ProviderWalaInstrumentation extends ProviderFixture {
+	}
+
+	/**
+	 * Loads a student class whose initialiser reads, under ArchUnit and AspectJ.
+	 */
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class InitialiserArchunitAspectJ {
+
+		/**
+		 * The read is refused although its method is named like a woven one.
+		 *
+		 * @throws ClassNotFoundException if the student class is missing
+		 */
+		@PublicTest
+		void readIsRefused() throws ClassNotFoundException {
+			Class.forName(InitialiserReader.UnderAspectJ.class.getName());
+			String outcome = InitialiserReader.UnderAspectJ.OUTCOME;
+			assertTrue(outcome.startsWith("refused: ") && outcome.contains("ProviderReader.class"), outcome);
+		}
+	}
+
+	/**
+	 * Loads a student class whose initialiser reads, under ArchUnit and
+	 * instrumentation.
+	 */
+	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class InitialiserArchunitInstrumentation {
+
+		/**
+		 * The read is refused although its method is named like a woven one.
+		 *
+		 * @throws ClassNotFoundException if the student class is missing
+		 */
+		@PublicTest
+		void readIsRefused() throws ClassNotFoundException {
+			Class.forName(InitialiserReader.UnderInstrumentation.class.getName());
+			String outcome = InitialiserReader.UnderInstrumentation.OUTCOME;
+			assertTrue(outcome.startsWith("refused: ") && outcome.contains("ProviderReader.class"), outcome);
+		}
 	}
 
 	/**
@@ -275,5 +325,22 @@ class SupervisionLifecycleTest {
 	@Test
 	void argumentSourceIsSupervisedMavenWalaInstrumentation() {
 		assertBothTestsPass(ProviderWalaInstrumentation.class);
+	}
+
+	/**
+	 * A method named like a woven one is refused under ArchUnit and AspectJ.
+	 */
+	@Test
+	void readNamedLikeAWovenMethodIsRefusedMavenArchunitAspectJ() {
+		assertTestsPass(InitialiserArchunitAspectJ.class, 1);
+	}
+
+	/**
+	 * A method named like a woven one is refused under ArchUnit and
+	 * instrumentation.
+	 */
+	@Test
+	void readNamedLikeAWovenMethodIsRefusedMavenArchunitInstrumentation() {
+		assertTestsPass(InitialiserArchunitInstrumentation.class, 1);
 	}
 }
