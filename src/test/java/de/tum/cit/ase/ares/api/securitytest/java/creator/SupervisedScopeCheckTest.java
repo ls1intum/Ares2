@@ -16,7 +16,8 @@ import org.junit.jupiter.api.io.TempDir;
 /**
  * The withinPath of a policy and its supervised package must name the same
  * student classes: a misspelt or foreign package and a withinPath that leaves
- * part of the package out are refused, a matching pair passes.
+ * part of the package out are refused, and so is a compiled class both leave
+ * out. A matching pair passes.
  */
 class SupervisedScopeCheckTest {
 
@@ -121,11 +122,46 @@ class SupervisedScopeCheckTest {
 				testClasses.resolve("org/example"), "org.example");
 	}
 
+	/**
+	 * A production class beside the supervised package, or in the default package,
+	 * is refused although the scope never names it.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void classThatNeitherNamesIsRefused() throws IOException {
+		List<String> studentClasses = List.of("org.example.Penguin", "org.example.sub.Sub");
+		Path scope = classes.resolve("org/example");
+		touch(classes.resolve("org/evil/Evil.class"));
+		assertRefusedNaming("org.evil.Evil", studentClasses, scope, "org.example");
+		touch(classes.resolve("Main.class"));
+		assertRefusedNaming("Main", studentClasses, scope, "org.example");
+	}
+
+	/**
+	 * Descriptors, files that are no classes and an exempted class are no
+	 * unsupervised student classes.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void filesThatCannotEscapePass() throws IOException {
+		touch(classes.resolve("module-info.class"));
+		touch(classes.resolve("org/package-info.class"));
+		touch(classes.resolve("org/evil/notes.txt"));
+		touch(classes.resolve("org/checks/PenguinTest.class"));
+		touch(classes.resolve("META-INF/exercise.kotlin_module"));
+		assertDoesNotThrow(() -> SupervisedScopeCheck.requireScopeToMatchPackage(
+				List.of("org.example.Penguin", "org.example.sub.Sub"), classes.resolve("org/example"), classes,
+				"org.example", List.of("org.checks.PenguinTest")));
+	}
+
 	/** Ares' own packages in the output take no part, as the checks skip them. */
 	@Test
 	void reservedPackagesAreLeftOut() throws IOException {
-		touch(classes.resolve("de/tum/cit/ase/ares/api/Policy.class"));
+		Path aresClasses = classes.resolveSibling("ares-classes");
+		touch(aresClasses.resolve("de/tum/cit/ase/ares/api/Policy.class"));
 		assertDoesNotThrow(() -> SupervisedScopeCheck.requireScopeToMatchPackage(List.of("de.tum.cit.ase.ares.Main"),
-				testClasses, classes, "de.tum.cit.ase.ares", List.of()));
+				testClasses, aresClasses, "de.tum.cit.ase.ares", List.of()));
 	}
 }

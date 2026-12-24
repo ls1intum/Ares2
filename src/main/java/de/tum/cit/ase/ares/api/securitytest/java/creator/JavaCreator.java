@@ -323,8 +323,8 @@ public class JavaCreator implements Creator {
 
 	/**
 	 * Refuses a run whose withinPath and supervised package name different classes,
-	 * see {@link SupervisedScopeCheck}. A creator that has read no classes yet
-	 * passes. Run before arming.
+	 * or leave a production class out, see {@link SupervisedScopeCheck}. A creator
+	 * that has read no classes yet passes. Run before arming.
 	 *
 	 * @param buildMode the build mode used when no configuration was discovered
 	 * @throws SecurityException if the scope and the package do not match

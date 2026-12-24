@@ -83,7 +83,7 @@ regardingTheSupervisedCode:
 | --- | --- |
 | `thisPolicyFileCompliesToThePolicyVersion` | The policy format the file is written against. A root field rather than a member of `regardingTheSupervisedCode`. Must be exactly `1`; a file that omits it is rejected on load. |
 | `theFollowingProgrammingLanguageConfigurationIsUsed` | Selects the processing pipeline (build system, static analysis tool and dynamic analysis backend). See the table below. |
-| `theSupervisedCodeUsesTheFollowingPackage` | The root package containing all student code to be supervised. It must hold every class below the `withinPath` of `@Policy`, and `withinPath` must hold every compiled student class of this package. Ares refuses a run where the two differ, since one of its two checks then sees nothing. |
+| `theSupervisedCodeUsesTheFollowingPackage` | The root package containing all student code to be supervised. It must hold every class below the `withinPath` of `@Policy`, and `withinPath` must hold every compiled student class of this package. Ares refuses a run where the two differ, since one of its two checks then sees nothing. It refuses a compiled class outside this package as well, see [below](#classes-outside-the-supervised-package). |
 | `theMainClassInsideThisPackageIs` | The entrypoint class used to construct the call graph of the student program. |
 | `theFollowingClassesAreTestClasses` | Test classes that execute student code. These are trusted and not sandboxed. Ares sandboxes an unlisted test class, helper class or superclass inside the supervised package like student code, constructor and setup and teardown methods included. |
 | `regardingFileSystemInteractions` | Which paths the student code may interact with, and which operations (read, create, overwrite, execute, delete) are allowed. |
@@ -130,6 +130,27 @@ student code start a new thread, that thread can run tasks an earlier test left 
 Ares can still refuse what the test runs on the common thread pool, for example a parallel stream
 or a `CompletableFuture`, because all tests share that pool.
 :::
+
+## Classes outside the supervised package
+
+Ares checks the classes of the supervised package only. A class beside it, such as `org.evil.Evil`
+next to `org.example`, runs outside these checks. With a policy, Ares therefore refuses every test
+if the compiled production output (`target/classes` or `build/classes/java/main`) holds a class
+outside the supervised package. The refusal names the class. Ares refuses a class without a package
+as well. Generated sources and further source folders count too, since the build compiles them to
+the same output.
+
+If your exercise has such a class of your own, choose one of these ways:
+
+- Move it below the supervised package, for example to `org.example.helper`. Ares then supervises
+  it like student code.
+- Name a common parent in `theSupervisedCodeUsesTheFollowingPackage`, for example `org`, and point
+  `withinPath` to its folder.
+- Keep it with the tests, if only the tests use it.
+- Provide it as a library, a dependency of the exercise that students cannot change.
+
+`theFollowingClassesAreTestClasses` is no way out for such a class, because Ares looks for the
+classes listed there in the compiled test output.
 
 ## Supported programming language configurations
 
