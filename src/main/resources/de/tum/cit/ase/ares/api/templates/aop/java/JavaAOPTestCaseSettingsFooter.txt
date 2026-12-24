@@ -1,1 +1,47 @@
+    /**
+     * Pins every file permission path when the generated settings are first used,
+     * never at build time, and keeps the links the overwrite, create and delete
+     * lists name with the very lists they belong to. Under AspectJ it also makes
+     * the JVM choose its resolver for host names; the generated agent does that for
+     * instrumentation.
+     */
+    static {
+        String[] overwrittenLinks = linkEntries(pathsAllowedToBeOverwritten);
+        String[] createdLinks = linkEntries(pathsAllowedToBeCreated);
+        String[] deletedLinks = linkEntries(pathsAllowedToBeDeleted);
+        pathsAllowedToBeRead = pinnedPaths(pathsAllowedToBeRead);
+        pathsAllowedToBeOverwritten = pinnedPaths(pathsAllowedToBeOverwritten);
+        pathsAllowedToBeCreated = pinnedPaths(pathsAllowedToBeCreated);
+        pathsAllowedToBeExecuted = pinnedPaths(pathsAllowedToBeExecuted);
+        pathsAllowedToBeDeleted = pinnedPaths(pathsAllowedToBeDeleted);
+        linkEntriesAllowedToBeOverwritten = linkEntriesOf(pathsAllowedToBeOverwritten, overwrittenLinks);
+        linkEntriesAllowedToBeCreated = linkEntriesOf(pathsAllowedToBeCreated, createdLinks);
+        linkEntriesAllowedToBeDeleted = linkEntriesOf(pathsAllowedToBeDeleted, deletedLinks);
+        if ("ASPECTJ".equals(aopMode)) {
+            pinBuiltInResolver();
+        }
+    }
+
+    /**
+     * Makes the JVM choose the JDK's own resolver for host names, unless it chose
+     * one before. It asks for a name while the platform class loader, which shows
+     * no resolver from outside the JDK, is the context loader. On a thread of a
+     * subclass of {@code Thread}, whose methods could run other code, it does
+     * nothing.
+     */
+    private static void pinBuiltInResolver() {
+        Thread thread = Thread.currentThread();
+        if (thread.getClass() != Thread.class) {
+            return;
+        }
+        ClassLoader original = thread.getContextClassLoader();
+        thread.setContextClassLoader(ClassLoader.getPlatformClassLoader());
+        try {
+            java.net.InetAddress.getAllByName("localhost");
+        } catch (java.net.UnknownHostException unresolved) {
+            return;
+        } finally {
+            thread.setContextClassLoader(original);
+        }
+    }
 }

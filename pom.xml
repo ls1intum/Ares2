@@ -20,6 +20,17 @@
 		<!-- 1. Testing: 1.4 Mockito -->
 		<mockito-version>5.25.0</mockito-version>
 		<objenesis-version>3.6</objenesis-version>
+		<!-- Test-only libraries the policy presets are measured against -->
+		<easymock-version>5.7.0</easymock-version>
+		<spring-version>7.1.0</spring-version>
+		<reactor-version>3.9.0</reactor-version>
+		<javafx-version>21.0.13</javafx-version>
+		<!-- JavaFX ships one jar per platform; the profiles below pick macOS or Windows -->
+		<javafx.platform>linux</javafx.platform>
+		<gdx-version>1.14.2</gdx-version>
+		<activemq-version>5.19.12</activemq-version>
+		<guice-version>7.0.0</guice-version>
+		<unirest-version>4.13.1</unirest-version>
 		<!-- 2. Architecture: 2.1 Archunit -->
 		<archunit-version>1.5.1</archunit-version>
 		<!-- 2. Architecture: 2.2 Wala -->
@@ -189,7 +200,59 @@
 			<version>${objenesis-version}</version>
 			<scope>runtime</scope>
 		</dependency>
-		<!-- 1. Testing: 1.4 AssertJ -->
+		<!-- 1. Testing: 1.4 Preset evidence. The libraries the bundled policy presets
+			are measured against, one evidence pair each in the integration suite. Test
+			scope only, so no consumer of Ares receives them. -->
+		<dependency>
+			<groupId>org.easymock</groupId>
+			<artifactId>easymock</artifactId>
+			<version>${easymock-version}</version>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework</groupId>
+			<artifactId>spring-web</artifactId>
+			<version>${spring-version}</version>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>io.projectreactor</groupId>
+			<artifactId>reactor-core</artifactId>
+			<version>${reactor-version}</version>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.openjfx</groupId>
+			<artifactId>javafx-base</artifactId>
+			<version>${javafx-version}</version>
+			<classifier>${javafx.platform}</classifier>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>com.badlogicgames.gdx</groupId>
+			<artifactId>gdx</artifactId>
+			<version>${gdx-version}</version>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.apache.activemq</groupId>
+			<artifactId>activemq-client</artifactId>
+			<version>${activemq-version}</version>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>com.google.inject</groupId>
+			<artifactId>guice</artifactId>
+			<version>${guice-version}</version>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>com.konghq</groupId>
+			<artifactId>unirest-java-core</artifactId>
+			<version>${unirest-version}</version>
+			<scope>test</scope>
+		</dependency>
+		<!-- 1. Testing: 1.5 AssertJ -->
 		<dependency>
 			<groupId>org.assertj</groupId>
 			<artifactId>assertj-core</artifactId>
@@ -549,7 +612,7 @@
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-surefire-plugin</artifactId>
-				<version>3.6.1</version>
+				<version>3.7.0</version>
 				<configuration>
 					<forkCount>1</forkCount>
 					<!-- Use a fresh fork for every test class. WALA's mutable scope and graph,
@@ -1081,6 +1144,40 @@
 		<developerConnection>scm:git:https://github.com/ls1intum/Ares2.git</developerConnection>
 	</scm>
 	<profiles>
+		<profile>
+			<id>javafx-platform-mac</id>
+			<activation>
+				<os>
+					<family>mac</family>
+				</os>
+			</activation>
+			<properties>
+				<javafx.platform>mac</javafx.platform>
+			</properties>
+		</profile>
+		<profile>
+			<id>javafx-platform-mac-aarch64</id>
+			<activation>
+				<os>
+					<family>mac</family>
+					<arch>aarch64</arch>
+				</os>
+			</activation>
+			<properties>
+				<javafx.platform>mac-aarch64</javafx.platform>
+			</properties>
+		</profile>
+		<profile>
+			<id>javafx-platform-windows</id>
+			<activation>
+				<os>
+					<family>windows</family>
+				</os>
+			</activation>
+			<properties>
+				<javafx.platform>win</javafx.platform>
+			</properties>
+		</profile>
 		<!-- Test selection for CI. Architecture tests run separately from functional tests.
 			The functional AOP integration tests are selected by method name in the CI workflow,
 			one job for each architecture/AOP mode combination. Neither profile is active by
@@ -1608,7 +1705,7 @@
 					<plugin>
 						<groupId>org.apache.maven.plugins</groupId>
 						<artifactId>maven-surefire-plugin</artifactId>
-						<version>3.6.1</version>
+						<version>3.7.0</version>
 						<configuration>
 							<forkCount>1</forkCount>
 							<forkedProcessTimeoutInSeconds>2400</forkedProcessTimeoutInSeconds>

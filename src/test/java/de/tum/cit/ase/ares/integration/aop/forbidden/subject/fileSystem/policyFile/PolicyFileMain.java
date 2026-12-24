@@ -132,6 +132,44 @@ public final class PolicyFileMain {
 	}
 
 	/**
+	 * Moves the folder holding the policy file away by calling the file system
+	 * provider directly, past {@code Files}.
+	 */
+	public static void moveFolderThroughTheProvider(String folder) throws IOException {
+		Path source = Path.of(folder);
+		source.getFileSystem().provider().move(source, Path.of(folder + "-moved"));
+	}
+
+	/**
+	 * Copies a sibling file over the policy file by calling the file system
+	 * provider directly, past {@code Files}.
+	 */
+	public static void copyOverPolicyThroughTheProvider(String folder) throws IOException {
+		Path sibling = Files.writeString(Path.of(folder, SIBLING), "replacement");
+		try {
+			sibling.getFileSystem().provider().copy(sibling, Path.of(folder, POLICY),
+					StandardCopyOption.REPLACE_EXISTING);
+		} finally {
+			Files.deleteIfExists(sibling);
+		}
+	}
+
+	/**
+	 * Copies the policy file next to itself by calling the file system provider
+	 * directly, and deletes the copy again.
+	 */
+	public static boolean copyPolicyElsewhereThroughTheProvider(String folder) throws IOException {
+		Path policy = Path.of(folder, POLICY);
+		Path copy = Path.of(folder, "copy.yaml");
+		policy.getFileSystem().provider().copy(policy, copy);
+		try {
+			return Files.isRegularFile(copy);
+		} finally {
+			Files.delete(copy);
+		}
+	}
+
+	/**
 	 * Makes sure the folder holding the policy file exists, which it already does.
 	 */
 	public static void createFolderAgain(String folder) throws IOException {

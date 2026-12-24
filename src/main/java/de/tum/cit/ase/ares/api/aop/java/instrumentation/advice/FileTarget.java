@@ -6,16 +6,27 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 /**
- * A file-system target: the path as the code gave it, made absolute, whether it
- * came from a {@link Path}, a {@link java.io.File}, a {@link java.net.URI}, a
- * {@link java.net.URL} or a {@link String}. It is a top-level class because the
- * agent injects classes into the bootstrap class loader one by one and would
- * not pick up a nested one.
+ * A file the checks look at: a path, and whether only its own entry counts, as
+ * for a delete or the new name of a move, which act on a link itself rather
+ * than on where it points. The agent loads it on its own, so it is a top-level
+ * class.
  *
+ * @param path  the path, or {@code null}
+ * @param entry whether the last name is taken as an entry, its link not
+ *              followed
  * @since 2.0.0
  * @author Markus Paulsen
  */
-public record FileTarget(@Nullable Path path) {
+public record FileTarget(@Nullable Path path, boolean entry) {
+
+	/**
+	 * A target whose links are all followed.
+	 *
+	 * @param path the path, or {@code null}
+	 */
+	public FileTarget(@Nullable Path path) {
+		this(path, false);
+	}
 
 	/**
 	 * Returns a human-readable string representation of this file target.

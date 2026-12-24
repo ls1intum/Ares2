@@ -1,5 +1,15 @@
 package de.tum.cit.ase.ares.api.aop.java;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
 import de.tum.cit.ase.ares.api.localization.Messages;
 
 /**
@@ -61,6 +71,164 @@ public final class JavaAOPTestCaseSettings {
 	}
 
 	/**
+	 * Each file permission path as written, mapped to the real place it named the
+	 * first time this run installed it, or to {@link #UNRESOLVABLE}. Never cleared,
+	 * so a link made later cannot move a permission, not even for a later test.
+	 */
+	private static final Map<String, String> PINNED_PATHS = new ConcurrentHashMap<>();
+
+	/**
+	 * Marks a permission path whose real place could not be found when it was
+	 * pinned. Such a path is dropped and allows nothing. A path cannot contain the
+	 * NUL character, so no real place equals this mark.
+	 */
+	private static final String UNRESOLVABLE = "\0unresolvable";
+
+	/**
+	 * Pins file permission paths to their real places: each one the first time this
+	 * run sees it, then always the same. A path whose real place cannot be found is
+	 * dropped, so it allows nothing. {@code *} and an empty entry stay as written,
+	 * so the checks still refuse an empty entry.
+	 *
+	 * @param paths the paths as written, or {@code null}
+	 * @return the pinned paths, or {@code null}
+	 */
+	public static String[] pinnedPaths(String[] paths) {
+		if (paths == null) {
+			return null;
+		}
+		List<String> pinned = new ArrayList<>(paths.length);
+		for (String path : paths) {
+			String place = path == null || "*".equals(path) || path.isEmpty() ? path
+					: PINNED_PATHS.computeIfAbsent(path, JavaAOPTestCaseSettings::realPlace);
+			if (!UNRESOLVABLE.equals(place)) {
+				pinned.add(place);
+			}
+		}
+		return pinned.toArray(new String[0]);
+	}
+
+	/**
+	 * The real place a path names now, walked as the file system walks it: its
+	 * nearest existing folder with its links and parent steps followed in order,
+	 * then the part still to be made, as written. A path no existing folder of
+	 * which can be followed, or with a parent step in the part still to be made, is
+	 * {@link #UNRESOLVABLE}.
+	 *
+	 * @param path the path as written
+	 * @return the real place, or {@link #UNRESOLVABLE}
+	 */
+	private static String realPlace(String path) {
+		try {
+			Path absolute = Path.of(path).toAbsolutePath();
+			Path ancestor = absolute;
+			while (ancestor != null && !Files.exists(ancestor, LinkOption.NOFOLLOW_LINKS)) {
+				ancestor = ancestor.getParent();
+			}
+			if (ancestor == null) {
+				return UNRESOLVABLE;
+			}
+			Path rest = ancestor.getNameCount() == absolute.getNameCount() ? null
+					: absolute.subpath(ancestor.getNameCount(), absolute.getNameCount());
+			return hasParentStep(rest) ? UNRESOLVABLE
+					: rest == null ? ancestor.toRealPath().toString()
+							: ancestor.toRealPath().resolve(rest.normalize().toString()).toString();
+		} catch (InvalidPathException | IOException | SecurityException unreadable) {
+			return UNRESOLVABLE;
+		}
+	}
+
+	/**
+	 * Tells whether a path still to be made steps up with {@code ..}, which the
+	 * file system cannot apply to a name that does not exist yet.
+	 *
+	 * @param rest the part still to be made, or {@code null}
+	 * @return whether it has a parent step
+	 */
+	private static boolean hasParentStep(Path rest) {
+		if (rest == null) {
+			return false;
+		}
+		for (Path name : rest) {
+			if ("..".equals(name.toString())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Each file permission path as written, mapped to the place of the symbolic
+	 * link it named the first time this run saw it, or to {@link #NO_LINK_ENTRY}.
+	 * Never cleared, like {@link #PINNED_PATHS}.
+	 */
+	private static final Map<String, String> LINK_ENTRIES = new ConcurrentHashMap<>();
+
+	/**
+	 * Marks a permission path that named no symbolic link when it was first seen.
+	 */
+	private static final String NO_LINK_ENTRY = "";
+
+	/**
+	 * The places of the symbolic links that permission paths name themselves, each
+	 * taken the first time this run sees the path: the link's real folder and its
+	 * own name. Deleting, moving or replacing a link acts on the link, so these let
+	 * that be done to the named link alone, even one that points nowhere.
+	 *
+	 * @param paths the paths as written, or {@code null}
+	 * @return the link places, or {@code null}
+	 */
+	public static String[] linkEntries(String[] paths) {
+		if (paths == null) {
+			return null;
+		}
+		List<String> entries = new ArrayList<>();
+		for (String path : paths) {
+			String entry = path == null || "*".equals(path) || path.isEmpty() ? NO_LINK_ENTRY
+					: LINK_ENTRIES.computeIfAbsent(path, JavaAOPTestCaseSettings::linkPlace);
+			if (!NO_LINK_ENTRY.equals(entry)) {
+				entries.add(entry);
+			}
+		}
+		return entries.toArray(new String[0]);
+	}
+
+	/**
+	 * A pinned permission list and the link places its paths name, as one value.
+	 * The checks honour the link places only while the installed list is this very
+	 * array, so a list and link places of different installations never combine.
+	 *
+	 * @param pinned  the pinned list, as installed, or {@code null}
+	 * @param entries the link places, or {@code null}
+	 * @return the pair, or {@code null} if either is {@code null}
+	 */
+	public static Object[] linkEntriesOf(String[] pinned, String[] entries) {
+		return pinned == null || entries == null ? null : new Object[] { pinned, entries };
+	}
+
+	/**
+	 * The place of the symbolic link a path names: its real folder and its own
+	 * name, both spelt as the file system spells them.
+	 *
+	 * @param path the path as written
+	 * @return the place, or {@link #NO_LINK_ENTRY} if the path names no link or its
+	 *         folder cannot be followed
+	 */
+	private static String linkPlace(String path) {
+		try {
+			Path absolute = Path.of(path).toAbsolutePath();
+			Path parent = absolute.getParent();
+			Path name = absolute.getFileName();
+			if (parent == null || name == null || !Files.isSymbolicLink(absolute)) {
+				return NO_LINK_ENTRY;
+			}
+			return parent.toRealPath().resolve(name.toString()).toRealPath(LinkOption.NOFOLLOW_LINKS).toString();
+		} catch (InvalidPathException | IOException | SecurityException unreadable) {
+			return NO_LINK_ENTRY;
+		}
+	}
+
+	/**
 	 * The mode of the build.
 	 */
 	private static volatile String buildMode = null;
@@ -119,6 +287,24 @@ public final class JavaAOPTestCaseSettings {
 	 * Paths that are allowed to be executed.
 	 */
 	private static volatile String[] pathsAllowedToBeDeleted = null;
+
+	/**
+	 * The paths allowed to be overwritten that name a symbolic link, with the list
+	 * they belong to, see {@link #linkEntriesOf}.
+	 */
+	private static volatile Object[] linkEntriesAllowedToBeOverwritten = null;
+
+	/**
+	 * The paths allowed to be created that name a symbolic link, with the list they
+	 * belong to, see {@link #linkEntriesOf}.
+	 */
+	private static volatile Object[] linkEntriesAllowedToBeCreated = null;
+
+	/**
+	 * The paths allowed to be deleted that name a symbolic link, with the list they
+	 * belong to, see {@link #linkEntriesOf}.
+	 */
+	private static volatile Object[] linkEntriesAllowedToBeDeleted = null;
 
 	/**
 	 * Paths that no rule may let supervised code overwrite, create or delete,
@@ -224,6 +410,9 @@ public final class JavaAOPTestCaseSettings {
 			JavaAOPTestCaseSettings.pathsAllowedToBeCreated = null;
 			JavaAOPTestCaseSettings.pathsAllowedToBeExecuted = null;
 			JavaAOPTestCaseSettings.pathsAllowedToBeDeleted = null;
+			JavaAOPTestCaseSettings.linkEntriesAllowedToBeOverwritten = null;
+			JavaAOPTestCaseSettings.linkEntriesAllowedToBeCreated = null;
+			JavaAOPTestCaseSettings.linkEntriesAllowedToBeDeleted = null;
 			JavaAOPTestCaseSettings.pathsProtectedFromChange = null;
 			JavaAOPTestCaseSettings.outputCaptureClass = null;
 			JavaAOPTestCaseSettings.consoleStreamsFoundFirst = null;

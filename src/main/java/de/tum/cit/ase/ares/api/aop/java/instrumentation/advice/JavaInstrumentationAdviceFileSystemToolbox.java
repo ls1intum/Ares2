@@ -25,6 +25,7 @@ import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -271,6 +272,12 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	private static final int RUNNING_FEATURE_RELEASE = Runtime.version().feature();
 
 	/**
+	 * The most links one path may pass through before it counts as a loop, as on
+	 * Linux.
+	 */
+	private static final int MAX_LINK_HOPS = 40;
+
+	/**
 	 * The JDK feature releases whose public {@code loadLibrary} methods were
 	 * checked to pass every call on to {@code Runtime.loadLibrary0}.
 	 */
@@ -283,12 +290,6 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 */
 	@Nonnull
 	private static final String LOAD_LIBRARY_DESCRIPTOR = "(Ljava/lang/String;)V";
-
-	/**
-	 * The most links to nothing one path may lead through before Ares stops
-	 * resolving it and refuses it, as a loop of links would never end.
-	 */
-	private static final int MAX_LINKS_FOLLOWED = 40;
 
 	// </editor-fold>
 
@@ -315,21 +316,24 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	// <editor-fold desc="Forbidden handling">
 
 	/**
-	 * Tells whether a path lies outside every allowed path. No allow-list allows
-	 * nothing; {@code *} allows everything. Links are followed before any
-	 * {@code ..}, and a path that cannot be resolved is forbidden.
+	 * Tells whether a path lies outside every allowed path, pinned already. No list
+	 * or an empty one allows nothing, {@code *} everything. Links are followed
+	 * first; a path whose real place cannot be found is forbidden. A path of a type
+	 * outside the JDK is refused before it is touched.
 	 *
-	 * @param target                              the path to test
-	 * @param allowedPathsAsStrings               the allowed paths, or null
-	 * @param allowNonExistingPathsToBeConsidered whether a missing path is checked
+	 * @since 2.0.0
+	 * @author Markus Paulsen
+	 * @param target                the path to test
+	 * @param allowedPathsAsStrings the allowed paths, or null
 	 * @return true if the path is forbidden
 	 */
-	private static boolean checkIfPathIsForbidden(@Nullable FileTarget target, @Nullable String[] allowedPathsAsStrings,
-			boolean allowNonExistingPathsToBeConsidered) {
+	private static boolean checkIfPathIsForbidden(@Nullable FileTarget target,
+			@Nullable String[] allowedPathsAsStrings) {
 		if (target == null || target.path() == null) {
 			return false;
 		}
 		Path actualPath = target.path();
+		requireTrustedRuntimeType(actualPath);
 		if (allowedPathsAsStrings == null || allowedPathsAsStrings.length == 0) {
 			return true;
 		}
@@ -339,21 +343,26 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 		}
 
-		@Nullable
+		// SECURITY: Resolve symlinks FIRST to get the canonical path before any checks.
+		// This prevents TOCTOU attacks where symlinks could be manipulated between
+		// check and use.
 		Path candidate;
 		boolean actualExists = Files.exists(actualPath, LinkOption.NOFOLLOW_LINKS);
 
 		if (actualExists) {
 			try {
-				candidate = actualPath.toRealPath();
-			} catch (IOException e) {
-				if (!allowNonExistingPathsToBeConsidered) {
-					return true;
-				}
-				candidate = realPathForComparison(actualPath);
+				// Resolve ALL symlinks to get the true canonical path
+				// Do NOT use NOFOLLOW_LINKS here - we want to follow symlinks to see the real
+				// target
+				candidate = target.entry() ? entryPlace(actualPath.toAbsolutePath()) : placeLinksFollowed(actualPath);
+			} catch (IOException unresolvable) {
+				return true;
 			}
 		} else {
-			candidate = realPathForComparison(actualPath);
+			// For non-existing targets, resolve symlinks in the deepest existing ancestor
+			// (usually the parent directory) and re-append the remaining segments, so a
+			// symlinked parent cannot redirect a create/overwrite outside the allow-list.
+			candidate = resolveExistingAncestorRealPath(actualPath.toAbsolutePath());
 		}
 		if (candidate == null) {
 			return true;
@@ -362,70 +371,336 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		boolean hasAllowedPrefix = false;
 		for (String allowedPathsAsString : allowedPathsAsStrings) {
 			@Nullable
-			Path allowedPath = variableToPath(allowedPathsAsString, true);
-			if (allowedPath == null) {
-				continue;
-			}
-
-			if (pathMatches(candidate, allowedPath, allowNonExistingPathsToBeConsidered)) {
+			Path pinnedGrant = variableToPath(allowedPathsAsString, true);
+			if (pinnedGrant != null && candidate.startsWith(pinnedGrant)) {
 				hasAllowedPrefix = true;
 				break;
 			}
 		}
 
+		// A candidate that matches no allowed prefix is a violation regardless of
+		// whether it currently exists. A non-existing wrong target must not silently
+		// bypass the allowlist: doing so would leak file existence and let a
+		// not-yet-created path slip through the rule (TOCTOU).
 		return !hasAllowedPrefix;
 	}
 
 	/**
-	 * Tells whether an allowed path, with its links followed, covers a resolved
-	 * candidate. An allowed path that exists but cannot be resolved covers nothing
-	 * unless missing paths are checked.
+	 * The real place of a path whose last part may not exist yet: its deepest
+	 * existing folder is resolved by the file system, links before {@code ..}, and
+	 * the rest is added as written, so a linked folder cannot redirect a create.
 	 *
-	 * @param candidate                           the resolved candidate
-	 * @param allowedPath                         the allowed path
-	 * @param allowNonExistingPathsToBeConsidered whether missing paths are checked
-	 * @return whether the allowed path covers the candidate
+	 * @param absolute the absolute path, as passed, not normalised
+	 * @return the real place, or {@code null} if that folder cannot be resolved or
+	 *         a {@code ..} follows a name that does not exist yet
 	 */
-	private static boolean pathMatches(@Nonnull Path candidate, @Nonnull Path allowedPath,
-			boolean allowNonExistingPathsToBeConsidered) {
-		@Nullable
-		Path normalizedAllowedPath;
-		boolean allowedExists = Files.exists(allowedPath, LinkOption.NOFOLLOW_LINKS);
-
-		if (allowedExists) {
-			try {
-				normalizedAllowedPath = allowedPath.toRealPath();
-			} catch (IOException e) {
-				if (!allowNonExistingPathsToBeConsidered) {
-					return false;
-				}
-				normalizedAllowedPath = realPathForComparison(allowedPath);
-			}
-		} else {
-			normalizedAllowedPath = realPathForComparison(allowedPath);
+	@Nullable
+	private static Path resolveExistingAncestorRealPath(@Nonnull Path absolute) {
+		Path ancestor = absolute;
+		while (ancestor != null && !Files.exists(ancestor, LinkOption.NOFOLLOW_LINKS)) {
+			ancestor = ancestor.getParent();
 		}
-
-		return normalizedAllowedPath != null && candidate.startsWith(normalizedAllowedPath);
+		if (ancestor == null) {
+			return null;
+		}
+		if (ancestor.getNameCount() == absolute.getNameCount()) {
+			return realPathOrNull(ancestor);
+		}
+		Path rest = absolute.subpath(ancestor.getNameCount(), absolute.getNameCount());
+		for (Path name : rest) {
+			if ("..".equals(name.toString())) {
+				return null;
+			}
+		}
+		@Nullable
+		Path real = realPathOrNull(ancestor);
+		return real == null ? null : real.resolve(rest.toString());
 	}
+
+	/**
+	 * The real place of an entry itself: its folder resolved by the file system,
+	 * then its own name, so a link there is not followed, as a delete or a move
+	 * onto it does not follow it.
+	 *
+	 * @param absolute the absolute path, not normalised
+	 * @return the entry's place, or {@code null} if its folder cannot be resolved
+	 */
+	@Nullable
+	private static Path entryPlace(@Nonnull Path absolute) {
+		@Nullable
+		Path parent = absolute.getParent();
+		@Nullable
+		Path name = absolute.getFileName();
+		if (parent == null || name == null || ".".equals(name.toString()) || "..".equals(name.toString())) {
+			return realPathOrNull(absolute);
+		}
+		@Nullable
+		Path folder = resolveExistingAncestorRealPath(parent);
+		return folder == null ? null : folder.resolve(name.toString());
+	}
+
+	/**
+	 * The values as entries: each one naming a local file becomes a target whose
+	 * last name is not followed. Anything else, and arrays and lists, stay as they
+	 * are and are checked with every link followed.
+	 *
+	 * @param values the values, or {@code null}
+	 * @return the values, as entries where possible, or {@code null}
+	 */
+	@Nullable
+	private static Object[] asEntries(@Nullable Object[] values) {
+		if (values == null) {
+			return null;
+		}
+		Object[] entries = new Object[values.length];
+		for (int i = 0; i < values.length; i++) {
+			entries[i] = asEntry(values[i]);
+		}
+		return entries;
+	}
+
+	/**
+	 * One value as an entry, see {@link #asEntries}.
+	 *
+	 * @param value the value, or {@code null}
+	 * @return the entry, or the value itself
+	 */
+	@Nullable
+	private static Object asEntry(@Nullable Object value) {
+		if (value == null || value instanceof FileTarget || value.getClass().isArray() || value instanceof List<?>) {
+			return value;
+		}
+		@Nullable
+		Path path = variableToPath(value, true);
+		return path == null ? value : new FileTarget(path, true);
+	}
+
+	/**
+	 * Checks the values an action reads. Values acted on as entries, see
+	 * {@link #actsOnEntries}, have their last link not followed, but only after the
+	 * ignored values are dropped, since an ignored value such as written text names
+	 * no file. A symbolic link the policy names for this very action is not checked
+	 * as an entry. Other values follow every link.
+	 *
+	 * @param onEntries             whether the values are checked as entries
+	 * @param namedLinks            the links named for this action, or {@code null}
+	 * @param values                the values
+	 * @param allowedPaths          the allowed paths; null or empty allows nothing
+	 * @param ignore                the values to skip
+	 * @param allowNonExistingPaths whether missing paths are checked too
+	 * @return the first path that is not allowed, or null if none is
+	 */
+	@Nullable
+	private static String checkValuesOfAction(boolean onEntries, @Nullable String[] namedLinks,
+			@Nonnull Object[] values, @Nullable String[] allowedPaths, @Nonnull IgnoreValues ignore,
+			boolean allowNonExistingPaths) {
+		if (onEntries) {
+			return checkIfVariableCriteriaIsViolated(
+					withoutNamedLinks(asEntries(filterVariables(values, ignore)), namedLinks), allowedPaths,
+					IgnoreValues.NONE, allowNonExistingPaths);
+		}
+		return checkIfVariableCriteriaIsViolated(values, allowedPaths, ignore, allowNonExistingPaths);
+	}
+
+	/**
+	 * The symbolic links the policy names for an action whose list is the one
+	 * given. They count only while they were installed with that very list, so a
+	 * list and links of different installations never combine.
+	 *
+	 * @param action       the action
+	 * @param allowedPaths the list read for the action
+	 * @return the links' places, or {@code null}
+	 */
+	@Nullable
+	private static String[] namedLinksOf(@Nonnull String action, @Nullable String[] allowedPaths) {
+		@Nullable
+		String setting = switch (action) {
+		case "overwrite" -> "linkEntriesAllowedToBeOverwritten";
+		case "create" -> "linkEntriesAllowedToBeCreated";
+		case "delete" -> "linkEntriesAllowedToBeDeleted";
+		default -> null;
+		};
+		if (setting == null || allowedPaths == null) {
+			return null;
+		}
+		@Nullable
+		Object[] installed = getValueFromSettings(setting);
+		return installed != null && installed.length == 2 && installed[0] == allowedPaths
+				&& installed[1] instanceof String[] links ? links : null;
+	}
+
+	/**
+	 * The entries without the symbolic links the policy names, each still a link.
+	 *
+	 * @param entries    the entries, or {@code null}
+	 * @param namedLinks the named links' places, or {@code null}
+	 * @return the entries left
+	 */
+	@Nonnull
+	private static Object[] withoutNamedLinks(@Nullable Object[] entries, @Nullable String[] namedLinks) {
+		if (entries == null) {
+			return new Object[0];
+		}
+		if (namedLinks == null || namedLinks.length == 0) {
+			return entries;
+		}
+		List<Object> left = new ArrayList<>();
+		for (@Nullable
+		Object entry : entries) {
+			if (!isNamedLink(entry, namedLinks)) {
+				left.add(entry);
+			}
+		}
+		return left.toArray();
+	}
+
+	/**
+	 * Tells whether an entry is a symbolic link, now, at a place the policy names,
+	 * both spelt as the file system spells them.
+	 *
+	 * @param entry      the entry
+	 * @param namedLinks the named links' places
+	 * @return true for a named link
+	 */
+	private static boolean isNamedLink(@Nullable Object entry, @Nonnull String[] namedLinks) {
+		if (!(entry instanceof FileTarget target) || target.path() == null) {
+			return false;
+		}
+		Path path = target.path();
+		requireTrustedRuntimeType(path);
+		if (!Files.isSymbolicLink(path)) {
+			return false;
+		}
+		@Nullable
+		Path place = entryPlace(path.toAbsolutePath());
+		try {
+			return place != null
+					&& List.of(namedLinks).contains(place.toRealPath(LinkOption.NOFOLLOW_LINKS).toString());
+		} catch (IOException unreadable) {
+			return false;
+		}
+	}
+
+	/**
+	 * Tells whether an action works on a path's entry rather than on what a link
+	 * there points to: a delete, and the create or overwrite of a move or rename,
+	 * which move or replace the link itself, even one that points nowhere.
+	 *
+	 * @param action            the action
+	 * @param declaringTypeName the class
+	 * @param methodName        the method
+	 * @param instance          the receiver, or {@code null}
+	 * @return true if the values are checked as entries
+	 */
+	private static boolean actsOnEntries(@Nonnull String action, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nullable Object instance) {
+		return "delete".equals(action) || (("overwrite".equals(action) || "create".equals(action))
+				&& isMoveOrRename(declaringTypeName, methodName, instance));
+	}
+
+	/**
+	 * Tells whether a call is {@code Files.move}, {@code FileSystemProvider.move}
+	 * or {@code File.renameTo}.
+	 *
+	 * @param declaringTypeName the class
+	 * @param methodName        the method
+	 * @param instance          the receiver, or {@code null}
+	 * @return true for a move or a rename
+	 */
+	private static boolean isMoveOrRename(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object instance) {
+		return ("move".equals(methodName) && isFilesOrProvider(declaringTypeName, instance))
+				|| ("renameTo".equals(methodName) && "java.io.File".equals(declaringTypeName));
+	}
+
+	/**
+	 * Tells whether a call goes to {@code Files} or to a file system provider. A
+	 * provider is also known by its receiver, since the instrumentation names the
+	 * provider's own class rather than {@code FileSystemProvider}.
+	 *
+	 * @param declaringTypeName the class
+	 * @param instance          the receiver, or {@code null}
+	 * @return true for {@code Files} or a provider
+	 */
+	private static boolean isFilesOrProvider(@Nonnull String declaringTypeName, @Nullable Object instance) {
+		return "java.nio.file.Files".equals(declaringTypeName)
+				|| "java.nio.file.spi.FileSystemProvider".equals(declaringTypeName)
+				|| instance instanceof java.nio.file.spi.FileSystemProvider;
+	}
+
+	/**
+	 * The moved file as the access guard checks it, with its links followed. A
+	 * moved link that points nowhere stays a link, and reading through it is
+	 * checked where it will point, so the guard checks the link's own place.
+	 *
+	 * @param original the moved file, in a one-element array or empty
+	 * @return the values to check
+	 */
+	@Nonnull
+	private static Object[] movedEntry(@Nonnull Object[] original) {
+		@Nullable
+		Path path = original.length == 0 ? null : variableToPath(original[0], true);
+		return path != null && Files.isSymbolicLink(path) && realPathOrNull(path) == null ? asEntries(original)
+				: original;
+	}
+
+	/**
+	 * Where an existing path leads, its links followed. A symbolic link whose
+	 * target is missing leads where the operating system would create that target,
+	 * see {@link #resolveInSystemOrder}, unless a {@code ..} comes on the way,
+	 * which systems apply in different orders.
+	 *
+	 * @param path the existing path
+	 * @return its place, or {@code null} if a link there cannot be followed
+	 * @throws IOException if the path cannot be resolved and is no link
+	 */
+	@Nullable
+	private static Path placeLinksFollowed(@Nonnull Path path) throws IOException {
+		try {
+			return path.toRealPath();
+		} catch (IOException unresolvable) {
+			if (Files.isSymbolicLink(path)) {
+				return resolveWithoutParentSteps(path.toAbsolutePath());
+			}
+			throw unresolvable;
+		}
+	}
+
+	/**
+	 * The real place of an existing path, links followed.
+	 *
+	 * @param path the path
+	 * @return its real place, or {@code null} if it cannot be resolved
+	 */
+	@Nullable
+	private static Path realPathOrNull(@Nonnull Path path) {
+		try {
+			return path.toRealPath();
+		} catch (IOException unresolvable) {
+			return null;
+		}
+	}
+
 	// </editor-fold>
 
 	// <editor-fold desc="Conversion handling">
 	/**
-	 * Turns a {@code Path}, {@code URI}, {@code URL}, {@code String}, {@code File}
-	 * or file channel into an absolute, normalised path.
+	 * Turns a value naming a local file into an absolute path for the checks. It is
+	 * not normalised, so {@code ..} stays for the file system to apply after the
+	 * links before it, as the operating system does.
 	 *
 	 * @param variableValue                       the value to turn into a path
 	 * @param allowNonExistingPathsToBeConsidered unused, as
 	 *                                            {@code checkIfPathIsForbidden}
 	 *                                            decides about missing paths
-	 * @return the path, or null if the value names none
+	 * @return the absolute path, or null if the value names no local file
 	 */
 	@SuppressWarnings("unused")
 	@Nullable
 	private static Path variableToPath(@Nullable Object variableValue, boolean allowNonExistingPathsToBeConsidered) {
 		@Nullable
 		Path givenPath = variableToGivenPath(variableValue);
-		return givenPath == null ? null : givenPath.normalize().toAbsolutePath();
+		return givenPath == null ? null : givenPath.toAbsolutePath();
 	}
 
 	/**
@@ -528,21 +803,37 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Converts a variable value to a {@link FileTarget} if possible: the path as
-	 * given, made absolute, with any {@code ..} still in it. The check then follows
-	 * links before it applies {@code ..}, and a refusal names the path the code
-	 * gave.
+	 * Turns a value into a file for the check that protects the policy files, or
+	 * {@code null} if it names none. An invalid path is refused, see
+	 * {@link #variableToCheckedGivenPath}.
 	 *
-	 * @param variableValue the variable to convert
+	 * @param variableValue the value
+	 * @return the file, its path made absolute, or {@code null}
+	 */
+	@Nullable
+	private static FileTarget variableToCheckedTarget(@Nullable Object variableValue) {
+		@Nullable
+		Path givenPath = variableToCheckedGivenPath(variableValue);
+		return givenPath == null ? null : new FileTarget(givenPath.toAbsolutePath());
+	}
+
+	/**
+	 * Converts a variable value to a {@link FileTarget} if possible.
+	 * <p>
+	 * Description: Delegates to {@link #variableToPath} and wraps the result.
+	 *
+	 * @param variableValue                       the variable to convert
+	 * @param allowNonExistingPathsToBeConsidered whether to allow non-existing
+	 *                                            paths
 	 * @return a {@link FileTarget}, or {@code null} if conversion fails
 	 * @since 2.0.0
 	 * @author Markus Paulsen
 	 */
 	@Nullable
-	private static FileTarget variableToTarget(@Nullable Object variableValue) {
-		@Nullable
-		Path givenPath = variableToGivenPath(variableValue);
-		return givenPath == null ? null : new FileTarget(givenPath.toAbsolutePath());
+	private static FileTarget variableToTarget(@Nullable Object variableValue,
+			boolean allowNonExistingPathsToBeConsidered) {
+		Path path = variableToPath(variableValue, allowNonExistingPathsToBeConsidered);
+		return path == null ? null : new FileTarget(path);
 	}
 	// </editor-fold>
 
@@ -574,6 +865,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 			return false;
 		} else if (observedVariable instanceof List<?>) {
+			// List is an interface; a student impl could run code in iterator(). Only
+			// iterate trusted JDK collections (JDK-origin classes only).
 			requireTrustedRuntimeType(observedVariable);
 			for (Object element : (List<?>) observedVariable) {
 				boolean violation = analyseViolation(element, allowedPaths, allowNonExistingPathsToBeConsidered);
@@ -582,20 +875,27 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				}
 			}
 			return false;
+		} else if (observedVariable instanceof FileTarget given) {
+			return checkIfPathIsForbidden(given, allowedPaths);
 		} else {
-			FileTarget target = variableToTarget(observedVariable);
-			return checkIfPathIsForbidden(target, allowedPaths, allowNonExistingPathsToBeConsidered);
+			FileTarget target = variableToTarget(observedVariable, allowNonExistingPathsToBeConsidered);
+			return checkIfPathIsForbidden(target, allowedPaths);
 		}
 	}
 
 	/**
-	 * Returns the first path in a value, or in the elements of an array or list,
-	 * that no allowed path covers.
+	 * Extracts and returns the first violating path string from an array or list
+	 * variable.
+	 * <p>
+	 * Description: Iterates through the variable’s elements (array or List),
+	 * converts each to a Path if possible, and returns the string of the first path
+	 * that does not satisfy the allowedPaths whitelist.
 	 *
-	 * @param observedVariable                    the value to inspect
-	 * @param allowedPaths                        the allowed paths
-	 * @param allowNonExistingPathsToBeConsidered whether missing paths are checked
-	 * @return the first forbidden path, or null if there is none
+	 * @since 2.0.0
+	 * @author Markus Paulsen
+	 * @param observedVariable the array or List to inspect
+	 * @param allowedPaths     whitelist of allowed path strings
+	 * @return the first violating path as a String, or null if none found
 	 */
 	@Nullable
 	private static String extractViolationPath(@Nullable Object observedVariable, @Nullable String[] allowedPaths,
@@ -612,6 +912,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 			return null;
 		} else if (observedVariable instanceof List<?>) {
+			// List is an interface; a student impl could run code in iterator(). Only
+			// iterate trusted JDK collections (JDK-origin classes only).
 			requireTrustedRuntimeType(observedVariable);
 			for (Object element : (List<?>) observedVariable) {
 				String violationPath = extractViolationPath(element, allowedPaths, allowNonExistingPathsToBeConsidered);
@@ -621,8 +923,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 			return null;
 		} else {
-			FileTarget target = variableToTarget(observedVariable);
-			if (target != null && checkIfPathIsForbidden(target, allowedPaths, allowNonExistingPathsToBeConsidered)) {
+			FileTarget target = observedVariable instanceof FileTarget given ? given
+					: variableToTarget(observedVariable, allowNonExistingPathsToBeConsidered);
+			if (target != null && checkIfPathIsForbidden(target, allowedPaths)) {
 				return target.toDisplayString();
 			}
 		}
@@ -630,14 +933,21 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Returns the first forbidden path among a call's values, skipping those the
-	 * ignore rule names. Arrays and lists are searched; byte arrays are skipped.
+	 * Checks an array of observedVariables against allowed file system paths.
+	 * <p>
+	 * Description: Iterates through the filtered observedVariables (excluding those
+	 * matching ignoreVariables). For each non-null variable, if it is an array or a
+	 * List (excluding byte[]/Byte[]), each element is converted to a Path and
+	 * tested against allowedPaths. Otherwise, the variable itself is converted to a
+	 * Path and tested. The first violating path found is returned.
 	 *
-	 * @param observedVariables                   the values to check
-	 * @param allowedPaths                        the allowed paths
-	 * @param ignoreVariables                     which values to skip
-	 * @param allowNonExistingPathsToBeConsidered whether missing paths are checked
-	 * @return the first forbidden path, or null
+	 * @since 2.0.0
+	 * @author Markus Paulsen
+	 * @param observedVariables array of values to validate
+	 * @param allowedPaths      the allowed paths; null or empty allows nothing
+	 * @param ignoreVariables   criteria determining which observedVariables to skip
+	 * @return the first path (as String) that is not allowed, or null if none
+	 *         violate
 	 */
 	private static String checkIfVariableCriteriaIsViolated(@Nonnull Object[] observedVariables,
 			@Nullable String[] allowedPaths, @Nonnull IgnoreValues ignoreVariables,
@@ -723,9 +1033,10 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * executions pass, and so do the Preferences store and new temporary files,
 	 * whose arguments are not the paths they change.
 	 */
-	private static void refuseChangeOfProtectedPath(@Nonnull List<Map.Entry<String, Boolean>> effectiveActions,
-			@Nonnull String declaringTypeName, @Nonnull String methodName, @Nonnull String fullMethodSignature,
-			@Nullable Object[] attributes, @Nullable Object[] parameters, @Nullable Object instance,
+	private static void refuseChangeOfProtectedPath(@Nonnull String calledAction,
+			@Nonnull List<Map.Entry<String, Boolean>> effectiveActions, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nonnull String fullMethodSignature, @Nullable Object[] attributes,
+			@Nullable Object[] parameters, @Nullable Object instance,
 			@Nonnull String fileSystemMethodToCheck, @Nullable String studentCalledMethod) {
 		@Nullable
 		String action = firstChangingAction(effectiveActions);
@@ -739,7 +1050,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			return;
 		}
 		boolean foldersAboveCount = changesAFolderAbove(effectiveActions);
-		@Nullable
+		boolean onEntries = actsOnEntries(calledAction, declaringTypeName, methodName, instance);
 		boolean logHandler = isLogFileHandlerCreation(declaringTypeName, methodName);
 		@Nullable
 		Object[] changeTargets = logHandler ? new Object[0]
@@ -755,17 +1066,17 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 					foldersAboveCount);
 		} else {
 			touchedPath = parameters == null ? null
-					: findProtectedPath(parameters,
+					: findProtectedPathOf(onEntries, parameters,
 							protectedPathIgnoreValues(declaringTypeName, methodName, parameters, instance,
 									parameterIgnoreValues(declaringTypeName + "." + methodName, methodName, instance)),
 							protectedPaths, foldersAboveCount);
 		}
 		if (touchedPath == null && changeTargets == null && instance != null) {
-			touchedPath = findProtectedPath(new Object[] { instance }, IgnoreValues.NONE, protectedPaths,
+			touchedPath = findProtectedPathOf(onEntries, new Object[] { instance }, IgnoreValues.NONE, protectedPaths,
 					foldersAboveCount);
 		}
 		if (touchedPath == null && changeTargets == null && attributes != null) {
-			touchedPath = findProtectedPath(attributes, FILE_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT
+			touchedPath = findProtectedPathOf(onEntries, attributes, FILE_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT
 					.getOrDefault(declaringTypeName + "." + methodName, IgnoreValues.NONE), protectedPaths, false);
 		}
 		if (touchedPath != null) {
@@ -865,7 +1176,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	private static String findProtectedDestination(@Nonnull Object destination, @Nonnull String[] protectedPaths) {
 		for (@Nonnull
 		Path file : destinationFilesOf(destination)) {
-			if (namesProtectedPath(file, protectedPaths, false)) {
+			if (namesProtectedPath(new FileTarget(file), protectedPaths, false)) {
 				return file.toAbsolutePath().toString();
 			}
 		}
@@ -1372,7 +1683,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		for (@Nonnull
 		Path entry : entriesNamedLike(realFolder, template, count)) {
-			if (namesProtectedPath(entry, protectedPaths, true)) {
+			if (namesProtectedPath(new FileTarget(entry), protectedPaths, true)) {
 				return entry.toAbsolutePath().toString();
 			}
 		}
@@ -1588,6 +1899,30 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	/**
 	 * Returns the first value, skipping the ignored ones, that names a protected
+	 * path, taking the values as entries where the action works on entries, see
+	 * {@link #actsOnEntries}.
+	 *
+	 * @param onEntries         whether the values are taken as entries
+	 * @param values            the values
+	 * @param ignore            the values to skip
+	 * @param protectedPaths    the protected paths
+	 * @param foldersAboveCount whether a folder above a protected path counts
+	 * @return the value as the refusal shows it, or {@code null}
+	 */
+	@Nullable
+	private static String findProtectedPathOf(boolean onEntries, @Nonnull Object[] values, @Nonnull IgnoreValues ignore,
+			@Nonnull String[] protectedPaths, boolean foldersAboveCount) {
+		if (!onEntries) {
+			return findProtectedPath(values, ignore, protectedPaths, foldersAboveCount);
+		}
+		@Nullable
+		Object[] entries = asEntries(filterVariables(values, ignore));
+		return findProtectedPath(entries == null ? new Object[0] : entries, IgnoreValues.NONE, protectedPaths,
+				foldersAboveCount);
+	}
+
+	/**
+	 * Returns the first value, skipping the ignored ones, that names a protected
 	 * path, as the refusal shows it, or {@code null} if none does.
 	 */
 	@Nullable
@@ -1637,34 +1972,47 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			return null;
 		}
 		@Nullable
-		Path givenPath = variableToCheckedGivenPath(observedVariable);
-		if (givenPath == null || !namesProtectedPath(givenPath, protectedPaths, foldersAboveCount)) {
+		FileTarget target = observedVariable instanceof FileTarget given ? given
+				: variableToCheckedTarget(observedVariable);
+		if (target == null || !namesProtectedPath(target, protectedPaths, foldersAboveCount)) {
 			return null;
 		}
-		return givenPath.toAbsolutePath().toString();
+		return target.toDisplayString();
 	}
 
 	/**
-	 * Tells whether a path as given, with its links resolved before any {@code ..}
-	 * is applied, is a protected path or, when folders above count, a folder above
-	 * one.
+	 * Tells whether a value names a protected path or, when folders above count, a
+	 * folder above one. A symbolic link taken as an entry is compared at its own
+	 * place, anything else at its real place, with its links resolved as the
+	 * allow-list check resolves them. A place that cannot be found counts as one,
+	 * so it is refused, but a link leading nowhere may be removed itself.
+	 *
+	 * @param target            the value
+	 * @param protectedPaths    the protected paths
+	 * @param foldersAboveCount whether a folder above a protected path counts
+	 * @return true if it names one
 	 */
-	private static boolean namesProtectedPath(@Nullable Path path, @Nonnull String[] protectedPaths,
+	private static boolean namesProtectedPath(@Nonnull FileTarget target, @Nonnull String[] protectedPaths,
 			boolean foldersAboveCount) {
+		@Nullable
+		Path path = target.path();
 		if (path == null) {
 			return false;
 		}
+		requireTrustedRuntimeType(path);
+		boolean linkItself = target.entry() && Files.isSymbolicLink(path);
 		@Nullable
-		Path candidate = realPathForComparison(path);
+		Path candidate = linkItself ? entryPlace(path.toAbsolutePath()) : realPathForComparison(path);
 		if (candidate == null) {
 			return true;
 		}
+		boolean leadsToAFile = !linkItself || realPathOrNull(path) != null;
 		for (@Nonnull
 		String protectedPath : protectedPaths) {
 			@Nonnull
 			Path protectedRealPath = Path.of(protectedPath);
 			if (protectedRealPath.equals(candidate) || foldersAboveCount && protectedRealPath.startsWith(candidate)
-					|| isSameExistingFile(candidate, protectedRealPath)) {
+					|| leadsToAFile && isSameExistingFile(candidate, protectedRealPath)) {
 				return true;
 			}
 		}
@@ -1690,73 +2038,32 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * Resolves a path as given to where the file system takes it: its deepest part
 	 * that exists and resolves, with every link followed, then the rest. Removing
 	 * {@code ..} first would be wrong, as {@code link/..} is the folder above the
-	 * link's target, not the folder holding the link. A link to nothing is followed
-	 * to its target, since writing through it creates that target. {@code null}
-	 * means where the path leads cannot be told, so the caller must refuse it.
+	 * link's target. A link to nothing is followed, since writing through it
+	 * creates its target, but nothing below such a link can be told.
+	 *
+	 * @param path the path
+	 * @return the real location, or {@code null} if it cannot be told, so the
+	 *         caller must refuse the path
 	 */
 	@Nullable
 	private static Path realPathForComparison(@Nonnull Path path) {
-		return realPathForComparison(path.toAbsolutePath(), 0);
-	}
-
-	/**
-	 * Resolves an absolute path like {@link #realPathForComparison(Path)}, after
-	 * the given number of links to nothing were already followed.
-	 */
-	@Nullable
-	private static Path realPathForComparison(@Nonnull Path absolute, int linksFollowed) {
+		@Nonnull
+		Path absolute = path.toAbsolutePath();
 		for (@Nullable
 		Path existing = absolute; existing != null; existing = existing.getParent()) {
 			if (Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
 				@Nullable
 				Path realExisting = realPathOrNull(existing);
+				boolean whole = existing.getNameCount() == absolute.getNameCount();
 				if (realExisting == null) {
-					return followLinkToNothing(existing, absolute, linksFollowed);
+					return whole ? resolveWithoutParentSteps(absolute) : null;
 				}
-				return existing.getNameCount() == absolute.getNameCount() ? realExisting
+				return whole ? realExisting
 						: realExisting.resolve(absolute.subpath(existing.getNameCount(), absolute.getNameCount()))
 								.normalize();
 			}
 		}
 		return absolute.normalize();
-	}
-
-	/**
-	 * Continues resolving at the target of an existing part of the path that does
-	 * not resolve, which is a link to nothing, followed by the rest of the path. A
-	 * relative target counts from the link's folder. Anything else, or a link
-	 * beyond the limit, as in a loop, gives {@code null}.
-	 */
-	@Nullable
-	private static Path followLinkToNothing(@Nonnull Path link, @Nonnull Path absolute, int linksFollowed) {
-		@Nullable
-		Path folder = link.getParent();
-		if (linksFollowed >= MAX_LINKS_FOLLOWED || folder == null || !Files.isSymbolicLink(link)) {
-			return null;
-		}
-		try {
-			@Nonnull
-			Path target = folder.resolve(Files.readSymbolicLink(link));
-			return realPathForComparison(
-					link.getNameCount() == absolute.getNameCount() ? target
-							: target.resolve(absolute.subpath(link.getNameCount(), absolute.getNameCount())),
-					linksFollowed + 1);
-		} catch (IOException | UnsupportedOperationException | SecurityException | InvalidPathException unreadable) {
-			return null;
-		}
-	}
-
-	/**
-	 * The real location of an existing path, with every link followed, or
-	 * {@code null} if it cannot be resolved, as for a link to nothing.
-	 */
-	@Nullable
-	private static Path realPathOrNull(@Nonnull Path existing) {
-		try {
-			return existing.toRealPath();
-		} catch (IOException unresolvable) {
-			return null;
-		}
 	}
 	// </editor-fold>
 
@@ -2127,6 +2434,25 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		if (violation == null) {
 			return;
 		}
+		refusePathRole(actionLabel, noAllowRuleConfigured, violation, fileSystemMethodToCheck, studentCalledMethod,
+				fullMethodSignature);
+	}
+
+	/**
+	 * Refuses one path of a call. The text is built only here, once the call is
+	 * refused.
+	 *
+	 * @param actionLabel             the refused action
+	 * @param noAllowRuleConfigured   whether the policy lists nothing for it
+	 * @param violation               the refused path, as shown
+	 * @param fileSystemMethodToCheck the method named in the refusal
+	 * @param studentCalledMethod     the student method
+	 * @param fullMethodSignature     the signature
+	 * @throws SecurityException always
+	 */
+	private static void refusePathRole(@Nonnull String actionLabel, boolean noAllowRuleConfigured,
+			@Nonnull String violation, @Nonnull String fileSystemMethodToCheck, @Nullable String studentCalledMethod,
+			@Nonnull String fullMethodSignature) {
 		throw AresSecurityViolation.create("file", actionLabel, violation,
 				localize("security.advice.illegal.file.execution", fileSystemMethodToCheck, localizeAction(actionLabel),
 						violation, describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
@@ -2167,6 +2493,328 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Checks a link: a symbolic link needs create on name and target, a hard link
+	 * create on its name and overwrite on the original.
+	 *
+	 * @param action              the action
+	 * @param declaringTypeName   the class
+	 * @param methodName          the method
+	 * @param parameters          the arguments
+	 * @param instance            the receiver, or {@code null}
+	 * @param methodToCheck       named in a refusal
+	 * @param studentCalledMethod the student method
+	 * @param fullMethodSignature the signature
+	 * @return whether it was a link
+	 */
+	private static boolean checkLinkSpecialCase(@Nonnull String action, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance,
+			@Nonnull String methodToCheck, @Nullable String studentCalledMethod, @Nonnull String fullMethodSignature) {
+		if (!"create".equals(action) || !isFilesOrProvider(declaringTypeName, instance)) {
+			return false;
+		}
+		if ("createSymbolicLink".equals(methodName)) {
+			checkSinglePathRole("create", "pathsAllowedToBeCreated", isolateParameter(parameters, 0), true,
+					methodToCheck, studentCalledMethod, fullMethodSignature);
+			@Nullable
+			Object target = parameterAt(parameters, 1);
+			@Nullable
+			Object where = target instanceof Path ? linkTargetAsTheSystemReadsIt(parameterAt(parameters, 0), target)
+					: target;
+			if (target instanceof Path && where == null) {
+				@Nullable
+				String[] created = getValueFromSettings("pathsAllowedToBeCreated");
+				refusePathRole("create", created == null || created.length == 0, target.toString(), methodToCheck,
+						studentCalledMethod, fullMethodSignature);
+			}
+			checkSinglePathRole("create", "pathsAllowedToBeCreated",
+					where == null ? new Object[0] : new Object[] { where }, true, methodToCheck, studentCalledMethod,
+					fullMethodSignature);
+			return true;
+		}
+		if ("createLink".equals(methodName)) {
+			checkSinglePathRole("create", "pathsAllowedToBeCreated", isolateParameter(parameters, 0), true,
+					methodToCheck, studentCalledMethod, fullMethodSignature);
+			checkSinglePathRole("overwrite", "pathsAllowedToBeOverwritten", isolateParameter(parameters, 1), false,
+					methodToCheck, studentCalledMethod, fullMethodSignature);
+			checkNameAddsNoAccess(isolateParameter(parameters, 0), isolateParameter(parameters, 1), methodToCheck,
+					studentCalledMethod, fullMethodSignature);
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Where a symbolic link's target lies, as the operating system reads it: a
+	 * relative target from the link's folder, the working directory for a bare
+	 * name, walked as {@link #resolveInSystemOrder} walks it.
+	 *
+	 * @param link   the link's path, as passed
+	 * @param target the target, a trusted path
+	 * @return the target's real place, or {@code null} when it cannot be told
+	 */
+	@Nullable
+	private static Path linkTargetAsTheSystemReadsIt(@Nullable Object link, @Nonnull Object target) {
+		requireTrustedRuntimeType(target);
+		Path targetPath = (Path) target;
+		if (targetPath.isAbsolute()) {
+			return resolveInSystemOrder(targetPath);
+		}
+		@Nullable
+		Path folder = null;
+		if (link instanceof Path) {
+			requireTrustedRuntimeType(link);
+			folder = ((Path) link).toAbsolutePath().getParent();
+		}
+		return resolveInSystemOrder((folder == null ? Path.of("").toAbsolutePath() : folder).resolve(targetPath));
+	}
+
+	/**
+	 * Where a path lies as the operating system walks it: name by name from its
+	 * root, so a link is followed before a later {@code ..} applies. Names from the
+	 * first missing one on are kept as written.
+	 *
+	 * @param absolute the absolute path, not normalised
+	 * @return the real place, or {@code null} for a loop of links, an unreadable
+	 *         name or a {@code ..} after a missing name
+	 */
+	@Nullable
+	private static Path resolveInSystemOrder(@Nonnull Path absolute) {
+		return walkInSystemOrder(absolute, false);
+	}
+
+	/**
+	 * Where a path lies, walked as {@link #resolveInSystemOrder} walks it, but with
+	 * no {@code ..} on the way: Windows applies {@code ..} before it follows the
+	 * links before it, other systems after, so a path with one cannot be told.
+	 *
+	 * @param absolute the absolute path, not normalised
+	 * @return the real place, or {@code null} where {@link #resolveInSystemOrder}
+	 *         gives none or a {@code ..} comes on the way
+	 */
+	@Nullable
+	private static Path resolveWithoutParentSteps(@Nonnull Path absolute) {
+		return walkInSystemOrder(absolute, true);
+	}
+
+	/**
+	 * Walks a path name by name, see {@link #resolveInSystemOrder}.
+	 *
+	 * @param absolute          the absolute path, not normalised
+	 * @param refuseParentSteps whether a {@code ..} on the way gives {@code null}
+	 * @return the real place, or {@code null}
+	 */
+	@Nullable
+	private static Path walkInSystemOrder(@Nonnull Path absolute, boolean refuseParentSteps) {
+		@Nullable
+		Path current = absolute.getRoot();
+		List<Path> pending = namesOf(absolute);
+		boolean missing = false;
+		int hops = 0;
+		try {
+			while (current != null && !pending.isEmpty()) {
+				String name = pending.remove(0).toString();
+				Path next = current.resolve(name);
+				if ("..".equals(name)) {
+					current = missing || refuseParentSteps ? null : parentOrRoot(current);
+				} else if (".".equals(name)) {
+					continue;
+				} else if (missing || isSurelyMissing(next)) {
+					missing = true;
+					current = next;
+				} else if (Files.isSymbolicLink(next)) {
+					hops++;
+					current = hops > MAX_LINK_HOPS ? null : followStoredLink(current, next, pending);
+				} else {
+					current = next.toRealPath();
+				}
+			}
+			return current;
+		} catch (IOException | SecurityException | UnsupportedOperationException unreadable) {
+			return null;
+		}
+	}
+
+	/**
+	 * Tells whether a name surely does not exist. A name whose existence cannot be
+	 * told, as in a folder that may not be searched, is not missing.
+	 *
+	 * @param path the path to the name
+	 * @return true if it does not exist
+	 * @throws IOException if its existence cannot be told
+	 */
+	private static boolean isSurelyMissing(@Nonnull Path path) throws IOException {
+		try {
+			Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+			return false;
+		} catch (NoSuchFileException absent) {
+			return true;
+		}
+	}
+
+	/**
+	 * Puts the names a link stores in front of the names still to walk.
+	 *
+	 * @param folder  the real folder holding the link
+	 * @param link    the link
+	 * @param pending the names still to walk
+	 * @return where the walk goes on: the link's folder, or the root of an absolute
+	 *         link
+	 * @throws IOException if the link cannot be read
+	 */
+	@Nullable
+	private static Path followStoredLink(@Nonnull Path folder, @Nonnull Path link, @Nonnull List<Path> pending)
+			throws IOException {
+		Path stored = Files.readSymbolicLink(link);
+		pending.addAll(0, namesOf(stored));
+		return stored.isAbsolute() ? stored.getRoot() : folder;
+	}
+
+	/**
+	 * The names of a path, in order, without its root.
+	 *
+	 * @param path the path
+	 * @return its names
+	 */
+	@Nonnull
+	private static List<Path> namesOf(@Nonnull Path path) {
+		List<Path> names = new ArrayList<>();
+		for (int i = 0; i < path.getNameCount(); i++) {
+			names.add(path.getName(i));
+		}
+		return names;
+	}
+
+	/**
+	 * A path's parent, or the path itself at its root, as {@code ..} at the root
+	 * stays there.
+	 *
+	 * @param path the path
+	 * @return its parent or itself
+	 */
+	@Nonnull
+	private static Path parentOrRoot(@Nonnull Path path) {
+		@Nullable
+		Path parent = path.getParent();
+		return parent == null ? path : parent;
+	}
+
+	/**
+	 * Refuses a new name for a file, by a hard link or a move, that may be read or
+	 * run where the file may not, since both names reach the same file.
+	 *
+	 * @param newName             the new name
+	 * @param original            the file, as given for a hard link, through
+	 *                            {@link #movedEntry} for a move
+	 * @param methodToCheck       named in a refusal
+	 * @param studentCalledMethod the student method
+	 * @param fullMethodSignature the signature
+	 * @throws SecurityException if refused
+	 */
+	private static void checkNameAddsNoAccess(@Nonnull Object[] newName, @Nonnull Object[] original,
+			@Nonnull String methodToCheck, @Nullable String studentCalledMethod, @Nonnull String fullMethodSignature) {
+		for (String[] access : new String[][] { { "read", "pathsAllowedToBeRead" },
+				{ "execute", "pathsAllowedToBeExecuted" } }) {
+			if (checkIfVariableCriteriaIsViolated(asEntries(newName), getValueFromSettings(access[1]),
+					IgnoreValues.NONE, true) == null) {
+				checkSinglePathRole(access[0], access[1], original, false, methodToCheck, studentCalledMethod,
+						fullMethodSignature);
+			}
+		}
+	}
+
+	/**
+	 * Refuses a move whose destination may be read or run where the moved file may
+	 * not.
+	 *
+	 * @param action              the action
+	 * @param declaringTypeName   the class
+	 * @param methodName          the method
+	 * @param parameters          the arguments
+	 * @param instance            the moved file for renameTo
+	 * @param methodToCheck       named in a refusal
+	 * @param studentCalledMethod the student method
+	 * @param fullMethodSignature the signature
+	 */
+	private static void checkMoveAddsNoAccess(@Nonnull String action, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance,
+			@Nonnull String methodToCheck, @Nullable String studentCalledMethod, @Nonnull String fullMethodSignature) {
+		if (!"overwrite".equals(action)) {
+			return;
+		}
+		if ("move".equals(methodName) && isFilesOrProvider(declaringTypeName, instance)) {
+			checkNameAddsNoAccess(isolateParameter(parameters, 1), movedEntry(isolateParameter(parameters, 0)),
+					methodToCheck, studentCalledMethod, fullMethodSignature);
+			checkMovedFolderAddsNoAccess(isolateParameter(parameters, 1), isolateParameter(parameters, 0),
+					methodToCheck, studentCalledMethod, fullMethodSignature);
+		} else if ("renameTo".equals(methodName) && "java.io.File".equals(declaringTypeName) && instance != null) {
+			checkNameAddsNoAccess(isolateParameter(parameters, 0), movedEntry(new Object[] { instance }), methodToCheck,
+					studentCalledMethod, fullMethodSignature);
+			checkMovedFolderAddsNoAccess(isolateParameter(parameters, 0), new Object[] { instance }, methodToCheck,
+					studentCalledMethod, fullMethodSignature);
+		}
+	}
+
+	/**
+	 * Refuses moving a folder onto a place where a permission names something
+	 * inside it, unless the file that lands there may already be read or run at its
+	 * old place. A file the folder surely does not hold adds no access and is not
+	 * checked; one whose presence cannot be told, as in a folder that may not be
+	 * searched, is checked as if it were there.
+	 *
+	 * @param newName             the new name
+	 * @param original            the folder
+	 * @param methodToCheck       named in a refusal
+	 * @param studentCalledMethod the student method
+	 * @param fullMethodSignature the signature
+	 * @throws SecurityException if refused
+	 */
+	private static void checkMovedFolderAddsNoAccess(@Nonnull Object[] newName, @Nonnull Object[] original,
+			@Nonnull String methodToCheck, @Nullable String studentCalledMethod, @Nonnull String fullMethodSignature) {
+		@Nullable
+		Path folder = original.length == 0 ? null : variableToPath(original[0], true);
+		@Nullable
+		Path destination = newName.length == 0 ? null : variableToPath(newName[0], true);
+		if (folder == null || destination == null || !Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) {
+			return;
+		}
+		@Nullable
+		Path place = entryPlace(destination);
+		for (String[] access : new String[][] { { "read", "pathsAllowedToBeRead" },
+				{ "execute", "pathsAllowedToBeExecuted" } }) {
+			for (Path inside : grantsInside(place, getValueFromSettings(access[1]))) {
+				Path source = folder.resolve(place.relativize(inside).toString());
+				if (!Files.notExists(source, LinkOption.NOFOLLOW_LINKS)) {
+					checkSinglePathRole(access[0], access[1], movedEntry(new Object[] { source }), false, methodToCheck,
+							studentCalledMethod, fullMethodSignature);
+				}
+			}
+		}
+	}
+
+	/**
+	 * The pinned permissions that name something strictly inside a place.
+	 *
+	 * @param place  the place, or {@code null} when it cannot be told
+	 * @param grants the pinned permissions, or {@code null}
+	 * @return those inside the place
+	 */
+	@Nonnull
+	private static List<Path> grantsInside(@Nullable Path place, @Nullable String[] grants) {
+		List<Path> inside = new ArrayList<>();
+		if (place == null || grants == null) {
+			return inside;
+		}
+		for (String grant : grants) {
+			@Nullable
+			Path granted = grant == null || "*".equals(grant) ? null : variableToPath(grant, true);
+			if (granted != null && granted.startsWith(place) && !granted.equals(place)) {
+				inside.add(granted);
+			}
+		}
+		return inside;
 	}
 
 	/**
@@ -2766,6 +3414,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		default -> throw new SecurityException(localize("security.advice.file.system.unknown.action", action));
 		});
 		boolean noAllowRuleConfigured = allowedPaths == null || allowedPaths.length == 0;
+		@Nullable
+		final String[] namedLinks = namedLinksOf(action, allowedPaths);
 		if (isPreferencesBackingStore(declaringTypeName) && !allowsAllPaths(allowedPaths)) {
 			throw AresSecurityViolation.create("file", action, PREFERENCES_BACKING_STORE,
 					localize("security.advice.illegal.file.execution", fileSystemMethodToCheck, localizeAction(action),
@@ -2778,7 +3428,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		@Nullable
 		String pathIllegallyInteractedThroughParameter = (parameters == null || parameters.length == 0) ? null
-				: checkIfVariableCriteriaIsViolated(parameters, allowedPaths,
+				: checkValuesOfAction(actsOnEntries(action, declaringTypeName, methodName, instance), namedLinks,
+						parameters, allowedPaths,
 						parameterIgnoreValues(declaringTypeName + "." + methodName, methodName, instance),
 						allowNonExistingPathsToBeConsidered);
 		boolean isWriteAliasedAsCreate = "create".equals(action)
@@ -2814,7 +3465,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		@Nullable
 		String pathIllegallyInteractedThroughReceiver = instance == null ? null
-				: checkIfVariableCriteriaIsViolated(new Object[] { instance }, allowedPaths, IgnoreValues.NONE,
+				: checkValuesOfAction(actsOnEntries(action, declaringTypeName, methodName, instance), namedLinks,
+						new Object[] { instance }, allowedPaths, IgnoreValues.NONE,
 						allowNonExistingPathsToBeConsidered);
 		if (pathIllegallyInteractedThroughReceiver != null) {
 			boolean isInternalAllowed = pathIllegallyInteractedThroughReceiver.endsWith(".class")
@@ -2845,7 +3497,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		@Nullable
 		String pathIllegallyInteractedThroughAttribute = (attributes == null || attributes.length == 0) ? null
-				: checkIfVariableCriteriaIsViolated(
+				: checkValuesOfAction(actsOnEntries(action, declaringTypeName, methodName, instance), namedLinks,
 						attributes, allowedPaths, FILE_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT
 								.getOrDefault(declaringTypeName + "." + methodName, IgnoreValues.NONE),
 						allowNonExistingPathsToBeConsidered);
@@ -2886,8 +3538,20 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Checks one file-system call against the policy. A call made from within this
-	 * check, as when it loads a class, is skipped.
+	 * Whether the JDK deletes the socket file of the pipe it builds for a selector
+	 * on Windows, with only JDK code between that pipe and this check. The file is
+	 * named by the JDK in the temp folder, so the student chooses nothing about it.
+	 *
+	 * @param action the file-system action
+	 * @return whether this is that clean-up
+	 */
+	private static boolean isJdkPipeSocketCleanUp(@Nonnull String action) {
+		return "delete".equals(action) && isJdkPipeSetUpWithoutStudentCode();
+	}
+
+	/**
+	 * Checks one file-system call against the policy. A call without a method or
+	 * class name is refused.
 	 *
 	 * @param action            the action
 	 * @param declaringTypeName the method's class
@@ -2915,7 +3579,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			if (restrictedPackage == null || restrictedPackage.isEmpty()) {
 				return;
 			}
-			if (isProjectSourcesFinderInProgress()) {
+			if (isProjectSourcesFinderInProgress() || isJdkPipeSocketCleanUp(action)) {
 				return;
 			}
 			if (methodName == null || methodName.isBlank() || declaringTypeName == null
@@ -2945,8 +3609,14 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 					parameters);
 			refuseDirectoryRelativePath(action, parameters, instance, fileSystemMethodToCheck, fullMethodSignature,
 					studentCalledMethod);
-			refuseChangeOfProtectedPath(actionsToValidate, declaringTypeName, methodName, fullMethodSignature,
+			refuseChangeOfProtectedPath(action, actionsToValidate, declaringTypeName, methodName, fullMethodSignature,
 					attributes, parameters, instance, fileSystemMethodToCheck, studentCalledMethod);
+			checkMoveAddsNoAccess(action, declaringTypeName, methodName, parameters, instance, fileSystemMethodToCheck,
+					studentCalledMethod, fullMethodSignature);
+			if (checkLinkSpecialCase(action, declaringTypeName, methodName, parameters, instance,
+					fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature)) {
+				return;
+			}
 			if (checkCopyOrTransferSpecialCase(action, declaringTypeName, methodName, parameters, instance,
 					fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature)) {
 				return;

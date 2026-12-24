@@ -257,17 +257,41 @@ class SecurityViolationFeedbackTest {
 		}
 	}
 
-	/** A forbidden import names the refused package. */
+	/** A forbidden import gets one entry for every refused class. */
 	@Test
-	void aForbiddenImportGetsAPackageEntry() {
+	void aForbiddenImportGetsAnEntryPerClass() {
 		Locale.setDefault(Locale.ENGLISH);
 		SecurityViolationFeedback.Violation finding = new SecurityViolationFeedback.Violation("architecture", "import",
-				"java.net", HIGH);
+				"java.util.ArrayList, java.util.Map$Entry", HIGH);
 		assertThat(SecurityViolationFeedback.render(finding, SecurityViolationFeedbackLevel.DEBUG))
-				.isEqualTo(SecurityViolationFeedbackTexts.debug(HIGH, "import", "java.net", Optional.empty(),
-						SecurityViolationFeedbackTexts.lines("- importTheFollowingPackage: \"java.net\"")));
+				.isEqualTo(SecurityViolationFeedbackTexts.debug(HIGH, "import",
+						"java.util.ArrayList, java.util.Map$Entry", Optional.empty(),
+						SecurityViolationFeedbackTexts.lines("- importTheFollowingPackage: \"java.util.ArrayList\"",
+								"- importTheFollowingPackage: \"java.util.Map$Entry\"")));
 		assertThat(SecurityViolationFeedback.render(finding, SecurityViolationFeedbackLevel.MEDIUM))
 				.isEqualTo(SecurityViolationFeedbackTexts.low());
+	}
+
+	/**
+	 * A class whose name the policy reader would refuse gets the category hint, not
+	 * an entry, also beside a class it would accept.
+	 */
+	@Test
+	void anImportTheReaderWouldRefuseGetsTheCategoryHint() {
+		Locale.setDefault(Locale.ENGLISH);
+		SecurityViolationFeedback.Violation finding = new SecurityViolationFeedback.Violation("architecture", "import",
+				"java.util.List, org.example.not-a-name", HIGH);
+		assertThat(SecurityViolationFeedback.render(finding, SecurityViolationFeedbackLevel.DEBUG)).isEqualTo(
+				SecurityViolationFeedbackTexts.debugCategory(HIGH, "regardingPackageImports", Optional.empty()));
+	}
+
+	/** An import of test code gets no hint, since no entry can permit it. */
+	@Test
+	void anImportOfTestCodeGetsNoHint() {
+		SecurityViolationFeedback.Violation finding = new SecurityViolationFeedback.Violation("architecture",
+				"import.test.code", "org.example.PenguinTest", HIGH);
+		assertThat(SecurityViolationFeedback.isAllowable(finding)).isFalse();
+		assertThat(SecurityViolationFeedback.render(finding, SecurityViolationFeedbackLevel.DEBUG)).isEqualTo(HIGH);
 	}
 
 	/**
@@ -560,15 +584,20 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
-	 * The DEBUG import entry reads back and allows the blocked package and the
-	 * packages below it, as every package permission does, but not a package that
-	 * merely starts with the same letters.
+	 * The DEBUG import entries read back and name the blocked classes, and a
+	 * package entry allows that package and those below it, but not one that merely
+	 * starts with the same letters.
 	 *
 	 * @param tempDir where the policy is written.
 	 * @throws Exception if the policy cannot be written or the check not reached
 	 */
 	@Test
-	void theDebugImportEntryAllowsThatPackageAndThoseBelowIt(@TempDir Path tempDir) throws Exception {
+	void theDebugImportEntriesAreReadBack(@TempDir Path tempDir) throws Exception {
+		var classes = readBack(Files.createDirectory(tempDir.resolve("classes")), "regardingPackageImports",
+				new SecurityViolationFeedback.Violation("architecture", "import",
+						"java.util.ArrayList, java.util.Map$Entry", HIGH)).regardingPackageImports();
+		assertThat(classes).extracting("importTheFollowingPackage").containsExactly("java.util.ArrayList",
+				"java.util.Map$Entry");
 		var permission = readBack(tempDir, "regardingPackageImports",
 				new SecurityViolationFeedback.Violation("architecture", "import", "java.net", HIGH))
 						.regardingPackageImports().get(0);

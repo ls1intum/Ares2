@@ -115,8 +115,7 @@ class FeedbackLevelPolicyTest {
 		for (String test : new String[] { "debugImportAspectj", "debugImportInstrumentation" }) {
 			tests.assertThatEvents().haveExactly(1,
 					testFailedWith(test, SecurityException.class,
-							"Allow it by granting the import permission on java.nio.channels in the security policy "
-									+ "PolicyFeedbackLevelDebugImport.yaml as:",
+							"java.util.stream.Stream in the security policy PolicyFeedbackLevelDebugImport.yaml as:",
 							Option.MESSAGE_CONTAINS));
 		}
 	}

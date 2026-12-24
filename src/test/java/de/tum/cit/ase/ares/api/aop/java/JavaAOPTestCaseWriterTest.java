@@ -3,6 +3,8 @@ package de.tum.cit.ase.ares.api.aop.java;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
@@ -10,6 +12,7 @@ import java.util.function.Supplier;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.fileSystem.java.JavaFileSystemExtractor;
@@ -192,16 +195,21 @@ class JavaAOPTestCaseWriterTest {
 	}
 
 	/**
-	 * Running a file test case puts its path into the list of its one allowed
-	 * action only, and running a command test case keeps each command's arguments.
+	 * Running a file test case puts its path, pinned to its real place, into the
+	 * list of its one allowed action only, and running a command test case keeps
+	 * each command's arguments.
+	 *
+	 * @param directory a test folder
+	 * @throws IOException if the folder cannot be resolved
 	 */
 	@Test
-	void runningACaseSetsItsLists() {
+	void runningACaseSetsItsLists(@TempDir Path directory) throws IOException {
+		String written = directory.resolve("data").toString();
 		testCase(JavaAOPTestCaseSupported.FILESYSTEM_INTERACTION,
-				() -> List.of(new FilePermission("/tmp/data", true, false, false, false, false)))
+				() -> List.of(new FilePermission(written, true, false, false, false, false)))
 						.executeAOPTestCase("ARCHUNIT", "ASPECTJ");
 		assertThat((String[]) AdviceSettings.read(AOPMode.ASPECTJ, "pathsAllowedToBeRead"))
-				.containsExactly("/tmp/data");
+				.containsExactly(directory.toRealPath().resolve("data").toString());
 		assertThat((String[]) AdviceSettings.read(AOPMode.ASPECTJ, "pathsAllowedToBeCreated")).isEmpty();
 		testCase(JavaAOPTestCaseSupported.COMMAND_EXECUTION,
 				() -> List.of(new CommandPermission("echo", List.of("hi", "there")))).executeAOPTestCase("ARCHUNIT",

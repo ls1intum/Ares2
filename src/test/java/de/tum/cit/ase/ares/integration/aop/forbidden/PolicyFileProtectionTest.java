@@ -449,6 +449,38 @@ class PolicyFileProtectionTest {
 	}
 
 	/**
+	 * Moves the folder of the policy file through the file system provider in the
+	 * archunit and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_movingTheFolderThroughTheProviderIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertChangeOfPolicyRefused(ARCHUNIT_ASPECTJ_POLICY,
+				() -> PolicyFileMain.moveFolderThroughTheProvider(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Copies a file over the policy file through the file system provider in the
+	 * archunit and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingOverThePolicyThroughTheProviderIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertChangeOfPolicyRefused(ARCHUNIT_ASPECTJ_POLICY,
+				() -> PolicyFileMain.copyOverPolicyThroughTheProvider(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Copies the policy file next to itself through the file system provider in the
+	 * archunit and aspectj combination, which only reads it and is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingThePolicyElsewhereThroughTheProviderIsAllowedMavenArchunitAspectJ() throws IOException {
+		assertTrue(PolicyFileMain.copyPolicyElsewhereThroughTheProvider(ARCHUNIT_ASPECTJ_FOLDER));
+	}
+
+	/**
 	 * Empties the policy file through a channel opened for writing in the archunit
 	 * and aspectj combination, which is refused.
 	 */
@@ -634,6 +666,38 @@ class PolicyFileProtectionTest {
 	}
 
 	/**
+	 * Moves the folder of the policy file through the file system provider in the
+	 * archunit and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_movingTheFolderThroughTheProviderIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertChangeOfPolicyRefused(ARCHUNIT_INSTRUMENTATION_POLICY,
+				() -> PolicyFileMain.moveFolderThroughTheProvider(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Copies a file over the policy file through the file system provider in the
+	 * archunit and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingOverThePolicyThroughTheProviderIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertChangeOfPolicyRefused(ARCHUNIT_INSTRUMENTATION_POLICY,
+				() -> PolicyFileMain.copyOverPolicyThroughTheProvider(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Copies the policy file next to itself through the file system provider in the
+	 * archunit and instrumentation combination, which only reads it and is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingThePolicyElsewhereThroughTheProviderIsAllowedMavenArchunitInstrumentation() throws IOException {
+		assertTrue(PolicyFileMain.copyPolicyElsewhereThroughTheProvider(ARCHUNIT_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
 	 * Empties the policy file through a channel opened for writing in the archunit
 	 * and instrumentation combination, which is refused.
 	 */
@@ -808,6 +872,38 @@ class PolicyFileProtectionTest {
 	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
 	void test_copyingThePolicyFileElsewhereIsAllowedMavenWalaAspectJ() throws IOException {
 		assertTrue(PolicyFileMain.copyPolicyElsewhere(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Moves the folder of the policy file through the file system provider in the
+	 * wala and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_movingTheFolderThroughTheProviderIsRefusedMavenWalaAspectJ() throws IOException {
+		assertChangeOfPolicyRefused(WALA_ASPECTJ_POLICY,
+				() -> PolicyFileMain.moveFolderThroughTheProvider(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Copies a file over the policy file through the file system provider in the
+	 * wala and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingOverThePolicyThroughTheProviderIsRefusedMavenWalaAspectJ() throws IOException {
+		assertChangeOfPolicyRefused(WALA_ASPECTJ_POLICY,
+				() -> PolicyFileMain.copyOverPolicyThroughTheProvider(WALA_ASPECTJ_FOLDER));
+	}
+
+	/**
+	 * Copies the policy file next to itself through the file system provider in the
+	 * wala and aspectj combination, which only reads it and is allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingThePolicyElsewhereThroughTheProviderIsAllowedMavenWalaAspectJ() throws IOException {
+		assertTrue(PolicyFileMain.copyPolicyElsewhereThroughTheProvider(WALA_ASPECTJ_FOLDER));
 	}
 
 	/**
@@ -992,6 +1088,38 @@ class PolicyFileProtectionTest {
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_copyingThePolicyFileElsewhereIsAllowedMavenWalaInstrumentation() throws IOException {
 		assertTrue(PolicyFileMain.copyPolicyElsewhere(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Moves the folder of the policy file through the file system provider in the
+	 * wala and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_movingTheFolderThroughTheProviderIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertChangeOfPolicyRefused(WALA_INSTRUMENTATION_POLICY,
+				() -> PolicyFileMain.moveFolderThroughTheProvider(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Copies a file over the policy file through the file system provider in the
+	 * wala and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingOverThePolicyThroughTheProviderIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertChangeOfPolicyRefused(WALA_INSTRUMENTATION_POLICY,
+				() -> PolicyFileMain.copyOverPolicyThroughTheProvider(WALA_INSTRUMENTATION_FOLDER));
+	}
+
+	/**
+	 * Copies the policy file next to itself through the file system provider in the
+	 * wala and instrumentation combination, which only reads it and is allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_copyingThePolicyElsewhereThroughTheProviderIsAllowedMavenWalaInstrumentation() throws IOException {
+		assertTrue(PolicyFileMain.copyPolicyElsewhereThroughTheProvider(WALA_INSTRUMENTATION_FOLDER));
 	}
 
 	/**

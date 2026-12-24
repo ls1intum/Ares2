@@ -14,6 +14,8 @@ import javax.annotation.Nullable;
 
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.director.SecurityPolicyDirector;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
+import de.tum.cit.ase.ares.api.policy.reader.ComposedSecurityPolicy;
 import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicyReader;
 import de.tum.cit.ase.ares.api.securitytest.TestCaseAbstractFactoryAndBuilder;
 
@@ -62,6 +64,10 @@ public class SecurityPolicyReaderAndDirector {
 	@Nonnull
 	private final Path withinPath;
 
+	/** The presets the test's annotation adds to the policy file. */
+	@Nonnull
+	private final List<SecurityPolicyPreset> annotationPresets;
+
 	/**
 	 * Finds the policy files the other tests of this run name, as written, given
 	 * the test classes the policy lists. They and the way to them are protected
@@ -106,16 +112,33 @@ public class SecurityPolicyReaderAndDirector {
 	}
 
 	/**
-	 * Constructs an instance that protects no policy file of another test.
+	 * Constructs a SecurityPolicyReaderAndDirector without annotation presets.
 	 *
-	 * @param securityPolicyFilePath the policy file of this test, or null
-	 * @param projectFolderPath      the project folder, or null for the working
-	 *                               directory
-	 * @param withinPath             the folder of the compiled code
+	 * @param securityPolicyFilePath the path to the security policy file.
+	 * @param projectFolderPath      the path to the project folder.
+	 * @param withinPath             the folder of the supervised code.
 	 */
 	public SecurityPolicyReaderAndDirector(@Nullable Path securityPolicyFilePath, @Nullable Path projectFolderPath,
 			@Nonnull Path withinPath) {
-		this(securityPolicyFilePath, projectFolderPath, withinPath, testClasses -> List.of());
+		this(securityPolicyFilePath, projectFolderPath, withinPath, List.of());
+	}
+
+	/**
+	 * Constructs a SecurityPolicyReaderAndDirector whose policy file gets the
+	 * presets a test's annotation names. It protects no policy file of another
+	 * test.
+	 *
+	 * @since 2.3.0
+	 * @author Luka Petrovic
+	 * @param securityPolicyFilePath the path to the security policy file.
+	 * @param projectFolderPath      the path to the project folder.
+	 * @param withinPath             the folder of the supervised code.
+	 * @param annotationPresets      the annotation's presets; must not be null.
+	 * @throws SecurityException if presets are given without a policy file.
+	 */
+	public SecurityPolicyReaderAndDirector(@Nullable Path securityPolicyFilePath, @Nullable Path projectFolderPath,
+			@Nonnull Path withinPath, @Nonnull List<SecurityPolicyPreset> annotationPresets) {
+		this(securityPolicyFilePath, projectFolderPath, withinPath, annotationPresets, testClasses -> List.of());
 	}
 
 	/**
@@ -126,14 +149,24 @@ public class SecurityPolicyReaderAndDirector {
 	 * @param projectFolderPath      the project folder, or null for the working
 	 *                               directory
 	 * @param withinPath             the folder of the compiled code
+	 * @param annotationPresets      the annotation's presets
 	 * @param otherPolicyFilePaths   finds the other policy files, given the test
 	 *                               classes the policy lists
+	 * @throws SecurityException if presets are given without a policy file
 	 */
 	private SecurityPolicyReaderAndDirector(@Nullable Path securityPolicyFilePath, @Nullable Path projectFolderPath,
-			@Nonnull Path withinPath, @Nonnull Function<List<String>, Collection<Path>> otherPolicyFilePaths) {
+			@Nonnull Path withinPath, @Nonnull List<SecurityPolicyPreset> annotationPresets,
+			@Nonnull Function<List<String>, Collection<Path>> otherPolicyFilePaths) {
 		this.securityPolicyFilePath = securityPolicyFilePath;
 		this.projectFolderPath = projectFolderPath;
 		this.withinPath = Objects.requireNonNull(withinPath, "withinPath must not be null");
+		this.annotationPresets = List
+				.copyOf(Objects.requireNonNull(annotationPresets, "annotationPresets must not be null"));
+		if (!this.annotationPresets.isEmpty()
+				&& (securityPolicyFilePath == null || securityPolicyFilePath.toString().isEmpty())) {
+			throw new SecurityException(
+					Messages.localized("security.policy.annotation.presets.without.file", this.annotationPresets));
+		}
 		this.otherPolicyFilePaths = Objects.requireNonNull(otherPolicyFilePaths,
 				"otherPolicyFilePaths must not be null");
 	}
@@ -166,7 +199,10 @@ public class SecurityPolicyReaderAndDirector {
 			Path nonNullPolicyPath = securityPolicyFilePath;
 			pathsProtectedFromChange.addAll(pathsOnTheWayTo(nonNullPolicyPath));
 			securityPolicyReader = SecurityPolicyReader.selectSecurityPolicyReader(nonNullPolicyPath, projectRoot);
-			securityPolicy = securityPolicyReader.readSecurityPolicyFrom(nonNullPolicyPath);
+			ComposedSecurityPolicy composed = securityPolicyReader.readComposedSecurityPolicyFrom(nonNullPolicyPath,
+					annotationPresets);
+			securityPolicy = composed.securityPolicy();
+			composed.policyFiles().forEach(file -> pathsProtectedFromChange.addAll(pathsOnTheWayTo(file)));
 			policyFileName = nonNullPolicyPath.getFileName();
 		}
 		securityPolicyDirector = SecurityPolicyDirector.selectSecurityPolicyDirector(securityPolicy);
@@ -317,6 +353,10 @@ public class SecurityPolicyReaderAndDirector {
 		@Nonnull
 		private Function<List<String>, Collection<Path>> otherPolicyFilePaths = testClasses -> List.of();
 
+		/** The presets the test's annotation adds; empty for none. */
+		@Nonnull
+		private List<SecurityPolicyPreset> annotationPresets = List.of();
+
 		@Nonnull
 		public Builder securityPolicyFilePath(@Nullable Path securityPolicyFilePath) {
 			this.securityPolicyFilePath = securityPolicyFilePath;
@@ -351,14 +391,30 @@ public class SecurityPolicyReaderAndDirector {
 		}
 
 		/**
+		 * Sets the presets the test's annotation adds to the policy file.
+		 *
+		 * @since 2.3.0
+		 * @author Luka Petrovic
+		 * @param annotationPresets the presets; must not be null.
+		 * @return the updated Builder.
+		 */
+		@Nonnull
+		public Builder annotationPresets(@Nonnull List<SecurityPolicyPreset> annotationPresets) {
+			this.annotationPresets = List
+					.copyOf(Objects.requireNonNull(annotationPresets, "annotationPresets must not be null"));
+			return this;
+		}
+
+		/**
 		 * Builds the reader and director from the values set.
 		 *
-		 * @return the new instance
+		 * @return the new SecurityPolicyReaderAndDirector.
+		 * @throws SecurityException if presets are set without a policy file.
 		 */
 		@Nonnull
 		public SecurityPolicyReaderAndDirector build() {
 			return new SecurityPolicyReaderAndDirector(securityPolicyFilePath, projectFolderPath, withinPath,
-					otherPolicyFilePaths);
+					annotationPresets, otherPolicyFilePaths);
 		}
 	}
 	// </editor-fold>

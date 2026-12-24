@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.api.policy;
 
+import java.util.List;
 import java.util.Objects;
 
 import javax.annotation.Nonnull;
@@ -8,29 +9,29 @@ import javax.annotation.Nullable;
 import de.tum.cit.ase.ares.api.AresConstants;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ProgrammingLanguageConfiguration;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SupervisedCode;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfiguration;
 
 /**
- * Immutable security policy for supervised code execution.
- * <p>
- * Description: Validation happens in the canonical constructor, so an instance
- * created directly, through the builder or from a policy file meets the same
- * invariants.
+ * Immutable security policy for supervised code. The canonical constructor
+ * validates, so every way of creating one meets the same rules.
  *
  * @since 2.0.0
  * @version 2.1.0
  * @author Markus Paulsen
- * @param thisPolicyFileCompliesToThePolicyVersion the declared policy-format
- *                                                 version; must lie in the
- *                                                 range set in
- *                                                 {@link AresConstants}.
- * @param regardingTheSupervisedCode               the supervised code; must not
- *                                                 be null.
+ * @param thisPolicyFileCompliesToThePolicyVersion the format version, within
+ *                                                 the supported range.
+ * @param regardingTheSupervisedCode               the supervised code; not
+ *                                                 null.
+ * @param basedOnTheFollowingPresets               the presets; null is empty.
+ * @param extendsThePolicyFile                     the parent file, relative to
+ *                                                 this one; null for none.
  */
 @SuppressWarnings("unused")
 public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
-		@Nonnull SupervisedCode regardingTheSupervisedCode) {
+		@Nonnull SupervisedCode regardingTheSupervisedCode,
+		@Nonnull List<SecurityPolicyPreset> basedOnTheFollowingPresets, @Nullable String extendsThePolicyFile) {
 
 	/**
 	 * The policy-format version supported by this Ares release.
@@ -47,24 +48,21 @@ public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
 	public static final int CURRENT_POLICY_VERSION = AresConstants.MAXIMUM_POLICY_VERSION;
 
 	/**
-	 * Constructs a SecurityPolicy instance with a validated policy-format version
-	 * and validated supervised code.
-	 * <p>
-	 * The range check is shared with the builder's version setter through
-	 * {@link #requireSupportedPolicyVersion(int)}, so the two cannot drift apart. A
-	 * policy that configures test behaviour must declare at least
-	 * {@value AresConstants#TEST_BEHAVIOR_POLICY_VERSION}.
+	 * Validates the version and the supervised code and copies the presets. A
+	 * policy configuring test behaviour needs version
+	 * {@value AresConstants#TEST_BEHAVIOR_POLICY_VERSION} or later.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
-	 * @throws IllegalArgumentException if the declared policy-format version lies
-	 *                                  outside the supported range, or is too old
-	 *                                  for the test behaviour it configures.
-	 * @throws NullPointerException     if the supervised code is null.
+	 * @throws IllegalArgumentException if the version is unsupported or too old for
+	 *                                  the configured test behaviour.
+	 * @throws NullPointerException     if the code or a preset is null.
 	 */
 	public SecurityPolicy {
 		requireSupportedPolicyVersion(thisPolicyFileCompliesToThePolicyVersion);
 		Objects.requireNonNull(regardingTheSupervisedCode, "regardingTheSupervisedCode must not be null");
+		basedOnTheFollowingPresets = basedOnTheFollowingPresets == null ? List.of()
+				: List.copyOf(basedOnTheFollowingPresets);
 		requireVersionForTestBehavior(thisPolicyFileCompliesToThePolicyVersion,
 				regardingTheSupervisedCode.theFollowingTestBehaviorIsConfiguredOrEmpty());
 	}
@@ -111,6 +109,25 @@ public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
 					AresConstants.MINIMUM_POLICY_VERSION, AresConstants.MAXIMUM_POLICY_VERSION, version));
 		}
 		return version;
+	}
+
+	/**
+	 * Constructs a SecurityPolicy instance with no preset and no parent file, for
+	 * source and binary compatibility with code built against the two-argument
+	 * constructor released before either existed.
+	 *
+	 * @since 2.1.5
+	 * @author Luka Petrovic
+	 * @param thisPolicyFileCompliesToThePolicyVersion the declared policy-format
+	 *                                                 version; must lie in the
+	 *                                                 range set in
+	 *                                                 {@link AresConstants}.
+	 * @param regardingTheSupervisedCode               the supervised code; must not
+	 *                                                 be null.
+	 */
+	public SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
+			@Nonnull SupervisedCode regardingTheSupervisedCode) {
+		this(thisPolicyFileCompliesToThePolicyVersion, regardingTheSupervisedCode, List.of(), null);
 	}
 
 	/**
@@ -179,6 +196,14 @@ public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
 		@Nullable
 		private SupervisedCode regardingTheSupervisedCode;
 
+		/** The presets this policy is built on; empty when none is used. */
+		@Nonnull
+		private List<SecurityPolicyPreset> basedOnTheFollowingPresets = List.of();
+
+		/** The parent policy file, relative to this file's folder; null for none. */
+		@Nullable
+		private String extendsThePolicyFile;
+
 		/**
 		 * Sets the policy-format version declared by the policy file.
 		 *
@@ -219,6 +244,37 @@ public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
 		}
 
 		/**
+		 * Sets the presets this policy is built on.
+		 *
+		 * @since 2.3.0
+		 * @author Luka Petrovic
+		 * @param basedOnTheFollowingPresets the presets; must not be null or hold null.
+		 * @return the updated Builder.
+		 * @throws NullPointerException if the list or one of its entries is null.
+		 */
+		@Nonnull
+		public Builder basedOnTheFollowingPresets(@Nonnull List<SecurityPolicyPreset> basedOnTheFollowingPresets) {
+			this.basedOnTheFollowingPresets = List.copyOf(
+					Objects.requireNonNull(basedOnTheFollowingPresets, "basedOnTheFollowingPresets must not be null"));
+			return this;
+		}
+
+		/**
+		 * Sets the parent policy file this policy builds on.
+		 *
+		 * @since 2.3.0
+		 * @author Luka Petrovic
+		 * @param extendsThePolicyFile the path relative to this file's folder; null for
+		 *                             none.
+		 * @return the updated Builder.
+		 */
+		@Nonnull
+		public Builder extendsThePolicyFile(@Nullable String extendsThePolicyFile) {
+			this.extendsThePolicyFile = extendsThePolicyFile;
+			return this;
+		}
+
+		/**
 		 * Builds a new SecurityPolicy instance.
 		 *
 		 * @since 2.0.0
@@ -229,7 +285,8 @@ public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
 		@Nonnull
 		public SecurityPolicy build() {
 			return new SecurityPolicy(thisPolicyFileCompliesToThePolicyVersion,
-					Objects.requireNonNull(regardingTheSupervisedCode, "regardingTheSupervisedCode must not be null"));
+					Objects.requireNonNull(regardingTheSupervisedCode, "regardingTheSupervisedCode must not be null"),
+					basedOnTheFollowingPresets, extendsThePolicyFile);
 		}
 	}
 }
