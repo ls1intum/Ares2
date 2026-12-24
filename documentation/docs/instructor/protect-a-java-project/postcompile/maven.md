@@ -236,7 +236,7 @@ providing a strict postcompile sandbox for the sample test:
 ```yaml
 thisPolicyFileCompliesToThePolicyVersion: 1
 regardingTheSupervisedCode:
-  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_GRADLE_ARCHUNIT_AND_INSTRUMENTATION
+  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_INSTRUMENTATION
   theSupervisedCodeUsesTheFollowingPackage: "org.example"
   theMainClassInsideThisPackageIs: "Main"
   theFollowingClassesAreTestClasses:
@@ -252,12 +252,14 @@ regardingTheSupervisedCode:
     regardingNetworkConnections: [ ]
     regardingCommandExecutions: [ ]
     regardingThreadCreations: [ ]
-    regardingPackageImports: [ ]
+    regardingPackageImports:
+      - importTheFollowingPackage: "java.util"
     regardingTimeouts: [ ]
 ```
 
 This permits file system operations **only** on `something.txt`. All other paths, including
-`secret.txt`, are not listed and are therefore fully denied by the sandbox.
+`secret.txt`, are not listed and are therefore fully denied by the sandbox. The policy permits imports
+from `java.util`, because `Penguin` from [Setup](../setup.md) uses `java.util.Objects`.
 
 ## Annotate the test with `@Policy`
 
@@ -297,10 +299,10 @@ describes. This setting needs policy version 2.
 
 **This section is required.** Ares trusts a number of runtime identities **by name**, including its own `de.tum.cit.ase.ares.api` package and the platform namespaces. If a student can put a class into one of those packages, that class inherits the trust and every other check can be walked around. The build must therefore refuse to compile student output into a reserved package.
 
-The [Enforcement Model](/contributor/subsystems/policy/enforcement-model) specifies this boundary and calls it a deployment prerequisite, not an optional Ares runtime feature. Ares ships the executable snippets, so copy them rather than writing your own:
+The [Enforcement Model](/contributor/subsystems/policy/enforcement-model) specifies this boundary and calls it a deployment prerequisite, not an optional Ares runtime feature. Ares ships the executable snippets, so copy them rather than writing your own.
 
-They ship inside the Ares JAR under `de/tum/cit/ase/ares/api/configuration/reservedPackages/`,
-and live in the repository at
+Copy them from the repository, not from the Ares JAR. The JAR of Ares 2.2.2 holds an older Maven
+snippet and no Gradle snippet. They live at
 [`src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages/`](https://github.com/ls1intum/Ares2/tree/main/src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages):
 
 - `GradleReservedPackages.gradle`
@@ -329,8 +331,8 @@ for `gradlew test`.
 :::
 
 The canonical Maven and Gradle contract is documented in the
-[enforcement model](/contributor/subsystems/policy/enforcement-model). The executable snippets ship inside
-the Ares JAR and live in the repository at
+[enforcement model](/contributor/subsystems/policy/enforcement-model). The executable snippets
+live in the repository at
 [`src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages/`](https://github.com/ls1intum/Ares2/tree/main/src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages),
 and complete working exercises are in
 [`examples/`](https://github.com/ls1intum/Ares2/tree/main/examples)
