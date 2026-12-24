@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -169,6 +170,22 @@ public final class ArchiveMain {
 		try (FileSystem archive = FileSystems.newFileSystem(file, settings)) {
 			Files.writeString(archive.getPath("/inside.txt"), "new");
 		}
+	}
+
+	/**
+	 * Lists the files inside an archive that a filter accepts.
+	 *
+	 * @param file   the archive
+	 * @param filter the filter
+	 * @throws IOException if it fails
+	 */
+	public static void list(Path file, DirectoryStream.Filter<Path> filter) throws IOException {
+		with(file, archive -> {
+			try (DirectoryStream<Path> entries = Files.newDirectoryStream(archive.getPath("/"), filter)) {
+				entries.forEach(entry -> {
+				});
+			}
+		});
 	}
 
 	/**

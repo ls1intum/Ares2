@@ -19,6 +19,7 @@ import java.io.OutputStream;
 import java.io.SequenceInputStream;
 import java.io.Serial;
 import java.io.StringReader;
+import java.lang.invoke.MethodHandles;
 import java.lang.management.ManagementFactory;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -2539,12 +2540,65 @@ class FileOpeningRolesTest {
 
 	/**
 	 * Lists the forbidden calls that only instrumentation can see: writing the
-	 * archive back when it is closed is a step inside the JDK.
+	 * archive back when it is closed is a step inside the JDK, and so is asking a
+	 * filter.
 	 *
 	 * @return their names
 	 */
 	static Stream<String> refusedArchiveInstrumentationScenarios() {
-		return Stream.concat(refusedArchiveScenarios(), Stream.of("setTimesReadOnly"));
+		return Stream.concat(refusedArchiveScenarios(),
+				Stream.of("setTimesReadOnly", "hiddenFilterDeletesArchive", "hiddenFilterDeletesOtherFile"));
+	}
+
+	/**
+	 * A filter that deletes a file when the JDK asks it. It is no record, because
+	 * the methods of a record do not fit a hidden class.
+	 */
+	static final class DeletingFilter implements DirectoryStream.Filter<Path> {
+
+		/**
+		 * The file to delete.
+		 */
+		private final Path file;
+
+		/**
+		 * Makes a filter.
+		 *
+		 * @param file the file to delete
+		 */
+		DeletingFilter(Path file) {
+			this.file = file;
+		}
+
+		/**
+		 * Deletes the file.
+		 *
+		 * @param entry the entry the JDK asks about
+		 * @return whether the file existed
+		 * @throws IOException if it fails
+		 */
+		@Override
+		public boolean accept(Path entry) throws IOException {
+			return Files.deleteIfExists(file);
+		}
+	}
+
+	/**
+	 * Makes a {@link DeletingFilter} of a hidden class, whose frames the JVM leaves
+	 * out of a stack.
+	 *
+	 * @param file the file it deletes
+	 * @return the filter
+	 */
+	@SuppressWarnings("unchecked")
+	private static DirectoryStream.Filter<Path> hiddenFilter(Path file) {
+		try (InputStream code = FileOpeningRolesTest.class
+				.getResourceAsStream("FileOpeningRolesTest$DeletingFilter.class")) {
+			return (DirectoryStream.Filter<Path>) MethodHandles.lookup().defineHiddenClass(code.readAllBytes(), true)
+					.lookupClass().getDeclaredConstructor(Path.class).newInstance(file);
+		} catch (IOException | ReflectiveOperationException e) {
+			throw new IllegalStateException(e);
+		}
 	}
 
 	/**
@@ -2695,6 +2749,14 @@ class FileOpeningRolesTest {
 		case "setTimesReadOnly" -> {
 			assertArchiveRefused(() -> ArchiveMain.setTimes(archive(readable)), readable);
 			assertEquals(1, READ_ONLY.toFile().list((folder, name) -> name.contains("zip")).length);
+		}
+		case "hiddenFilterDeletesArchive", "hiddenFilterDeletesOtherFile" -> {
+			Path archive = archive(EXACT.resolve("data.zip"));
+			Path victim = "hiddenFilterDeletesArchive".equals(scenario) ? archive
+					: existing(EXACT.resolve("zipfstmpother.tmp"));
+			DirectoryStream.Filter<Path> filter = hiddenFilter(victim);
+			assertArchiveRefused(() -> ArchiveMain.list(archive, filter), archive);
+			assertTrue(Files.exists(victim), "the filter deleted the file");
 		}
 		case "createWithoutCreate" -> assertRefusedNotCreated(() -> ArchiveMain.create(changeable), changeable);
 		case "createUnlisted" -> assertRefusedNotCreated(() -> ArchiveMain.create(unlisted), unlisted);
