@@ -359,8 +359,10 @@ public class JupiterSecurityExtension
 	/**
 	 * Initialises a test class and then closes the guard armed for it, so a failure
 	 * is reported only once the guard is closed. The initialiser runs under the
-	 * strict timeout of the class, as its constructor does. A thread the
-	 * initialiser started keeps its allowances for the tests ahead.
+	 * strict timeout of the class, as its constructor does, and like the class's
+	 * other shared phases it shows no output of a hidden class and waits for its
+	 * deadline. A thread the initialiser started keeps its allowances for the tests
+	 * ahead.
 	 *
 	 * @param testClass        the class to initialise
 	 * @param extensionContext the class's context
@@ -368,9 +370,10 @@ public class JupiterSecurityExtension
 	 */
 	private void initialiseThenClose(Class<?> testClass, ExtensionContext extensionContext, Optional<String> stateKey) {
 		try {
-			TimeoutUtils.performTimeoutExecution(
-					() -> Class.forName(testClass.getName(), true, testClass.getClassLoader()),
-					JupiterContext.of(extensionContext));
+			JupiterTestGuard.runBeforeSharedPhases(extensionContext,
+					() -> TimeoutUtils.performTimeoutExecution(
+							() -> Class.forName(testClass.getName(), true, testClass.getClassLoader()),
+							JupiterContext.of(extensionContext)));
 		} catch (RuntimeException | Error failure) {
 			throw failure;
 		} catch (Throwable e) {
