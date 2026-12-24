@@ -132,15 +132,6 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			Map.entry("java.util.Scanner.<init>", IgnoreValues.ALL),
 			// StringReader(String) - the argument is the text it reads, never a path.
 			Map.entry("java.io.StringReader.<init>", IgnoreValues.ALL),
-			// PrintStream(OutputStream|File|String, [boolean], [String charset]) - keep
-			// only index 0 (the sink); a charset name like "UTF-8" passed when wrapping a
-			// socket/stream is not a path. File/String-named PrintStreams still validate
-			// their path at index 0.
-			Map.entry("java.io.PrintStream.<init>", IgnoreValues.allExcept(0)),
-			// PrintWriter(String|File, String charset) and Formatter(String|File, String
-			// charset, [Locale]) - only the file (index 0); the charset name is not a path.
-			Map.entry("java.io.PrintWriter.<init>", IgnoreValues.allExcept(0)),
-			Map.entry("java.util.Formatter.<init>", IgnoreValues.allExcept(0)),
 			// InputStreamReader(InputStream, String charset) and OutputStreamWriter(
 			// OutputStream, String charset) wrap an open stream; the charset name is not a
 			// path.
@@ -150,6 +141,15 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			// charset name are not paths.
 			Map.entry("java.util.Properties.store", IgnoreValues.ALL),
 			Map.entry("java.util.Properties.storeToXML", IgnoreValues.ALL),
+			// PrintStream(OutputStream|File|String, [boolean], [String charset]) - keep
+			// only index 0 (the sink); a charset name like "UTF-8" passed when wrapping a
+			// socket/stream is not a path. File/String-named PrintStreams still validate
+			// their path at index 0.
+			Map.entry("java.io.PrintStream.<init>", IgnoreValues.allExcept(0)),
+			// PrintWriter(String|File, String charset) and Formatter(String|File, String
+			// charset, [Locale]) - only the file (index 0); the charset name is not a path.
+			Map.entry("java.io.PrintWriter.<init>", IgnoreValues.allExcept(0)),
+			Map.entry("java.util.Formatter.<init>", IgnoreValues.allExcept(0)),
 			// ImageIO.write(RenderedImage, String format, File|stream) - only the target
 			// (index 2); a format name like "png" is not a path.
 			Map.entry("javax.imageio.ImageIO.write", IgnoreValues.allExcept(2)),

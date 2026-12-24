@@ -99,6 +99,8 @@ Ares takes the temp directory from the values the Java Virtual Machine (JVM) sta
 
 `java.util.prefs.Preferences` counts as file access, but its backing store has no path to name, so only an entry `"*"` for the action concerned permits it.
 
+An XML parser counts as reading a file, even when the document is in memory: `DocumentBuilder`, `SAXParser` and `XMLReader` need an entry with `readAllFiles: true`. With AspectJ, a document held in a string needs that entry for the project folder, `"${PROJECT_ROOT}"`, or for `"*"`.
+
 Ares's own files, such as its messages, need no entry either. Ares reads them itself, not on behalf of the student code, so no rule about their names is needed. A file that merely has the same name as one of Ares's files gets the same check as any other.
 
 [The contributor documentation](/contributor/subsystems/aop/baseline-verification) describes how both enforcement backends verify each of these.

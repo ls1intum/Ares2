@@ -190,10 +190,9 @@ class JavaArchunitSupervisedClassesOutputTest {
 	}
 
 	/**
-	 * Reading the compiled output refuses an empty scope, narrows a pinned scope to
-	 * the classes within it, refuses a pinned scope that matches nothing, and
-	 * refuses a derived scope over this repository, whose classes all lie in Ares's
-	 * own trusted namespace.
+	 * Reading the compiled output refuses an empty scope, a pinned scope that
+	 * matches nothing, and a pinned or derived scope over this repository, whose
+	 * classes all lie in Ares's own trusted namespace.
 	 *
 	 * @throws Throwable if the helper fails unexpectedly
 	 */
@@ -207,11 +206,8 @@ class JavaArchunitSupervisedClassesOutputTest {
 			assertThatThrownBy(() -> callHelper("importProduction", types, blank, false))
 					.isInstanceOf(SecurityException.class).hasMessageContaining("The supervised scope is empty");
 		}
-		JavaClasses pinned = (JavaClasses) callHelper("importProduction", types, scope, false);
-		assertThat(pinned).isNotEmpty()
-				.allSatisfy(javaClass -> assertThat(
-						javaClass.getPackageName().equals(scope) || javaClass.getPackageName().startsWith(scope + "."))
-								.isTrue());
+		assertThatThrownBy(() -> callHelper("importProduction", types, scope, false))
+				.isInstanceOf(SecurityException.class).hasMessageContaining("declares the reserved package");
 		assertThatThrownBy(() -> callHelper("importProduction", types, "no.such.scope", false))
 				.isInstanceOf(SecurityException.class)
 				.hasMessageContaining("\"no.such.scope\" matches no compiled production class");
@@ -220,13 +216,13 @@ class JavaArchunitSupervisedClassesOutputTest {
 	}
 
 	/**
-	 * A pinned scope is read once and then answered from the cache; a derived scope
-	 * over this repository is refused.
+	 * A pinned and a derived scope over this repository are both refused, and the
+	 * refused scope is not kept in the cache.
 	 *
 	 * @throws ReflectiveOperationException if the cache cannot be cleared
 	 */
 	@Test
-	void keepsAPinnedScopeAndRefusesADerivedOne() throws ReflectiveOperationException {
+	void refusesAPinnedAndADerivedScopeOverAresOwnClasses() throws ReflectiveOperationException {
 		requireRepositoryRoot();
 		Field cache = JavaArchunitSupervisedClasses.class.getDeclaredField("CACHE");
 		cache.setAccessible(true);
@@ -234,16 +230,46 @@ class JavaArchunitSupervisedClassesOutputTest {
 		entries.clear();
 		String scope = "de.tum.cit.ase.ares.api.architecture";
 		try {
-			JavaClasses first = JavaArchunitSupervisedClasses.pinned(scope);
-
-			assertThat(first).isNotEmpty().allSatisfy(javaClass -> assertThat(
-					javaClass.getPackageName().equals(scope) || javaClass.getPackageName().startsWith(scope + "."))
-							.isTrue());
-			assertThat(JavaArchunitSupervisedClasses.pinned(scope)).isSameAs(first);
+			assertThatThrownBy(() -> JavaArchunitSupervisedClasses.pinned(scope)).isInstanceOf(SecurityException.class)
+					.hasMessageContaining("declares the reserved package");
+			assertThat(entries).isEmpty();
 			assertThatThrownBy(() -> JavaArchunitSupervisedClasses.validated(scope))
 					.isInstanceOf(SecurityException.class).hasMessageContaining("declares the reserved package");
 		} finally {
 			entries.clear();
+		}
+	}
+
+	/**
+	 * A pinned scope outside the trusted namespaces is narrowed to its own classes
+	 * and then answered from the cache. Its fixture is compiled into this
+	 * repository's output for the test and removed afterwards.
+	 *
+	 * @param directory a temporary folder for the fixture's source
+	 * @throws Exception if the fixture cannot be compiled, placed or removed
+	 */
+	@Test
+	void narrowsAPinnedScopeAndKeepsIt(@TempDir Path directory) throws Exception {
+		requireRepositoryRoot();
+		Path source = Files.writeString(
+				Files.createDirectories(directory.resolve("pinnedfixture")).resolve("Pinned.java"),
+				"package pinnedfixture; public class Pinned {}");
+		Path output = Path.of("target/classes");
+		assertThat(ToolProvider.getSystemJavaCompiler().run(null, null, null, "--release", "17", "-d",
+				output.toString(), source.toString())).isZero();
+		Field cache = JavaArchunitSupervisedClasses.class.getDeclaredField("CACHE");
+		cache.setAccessible(true);
+		Map<?, ?> entries = (Map<?, ?>) cache.get(null);
+		entries.clear();
+		try {
+			JavaClasses first = JavaArchunitSupervisedClasses.pinned("pinnedfixture");
+
+			assertThat(first).extracting(JavaClass::getName).containsExactly("pinnedfixture.Pinned");
+			assertThat(JavaArchunitSupervisedClasses.pinned("pinnedfixture")).isSameAs(first);
+		} finally {
+			entries.clear();
+			Files.deleteIfExists(output.resolve("pinnedfixture/Pinned.class"));
+			Files.deleteIfExists(output.resolve("pinnedfixture"));
 		}
 	}
 }
