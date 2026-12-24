@@ -32,9 +32,9 @@ import de.tum.cit.ase.ares.testutilities.GeneratedCodeRuns;
  * ignoring interruption halts its own JVM, and copying keeps the timeout's
  * thread exemption.
  * <p>
- * Tagged so that the core integration test jobs in maven.yml run it in the part
- * this tag selects. That part holds tests that never activate a policy in their
- * own JVM, since an active one slows down every class loader opened later.
+ * Tagged for the part of the core integration jobs in maven.yml whose tests
+ * never activate a policy in their own JVM, since that slows every class loader
+ * opened later.
  */
 @Tag("core-shard-4")
 class GeneratedStrictTimeoutTest {

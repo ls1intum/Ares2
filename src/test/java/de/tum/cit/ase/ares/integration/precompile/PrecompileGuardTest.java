@@ -36,9 +36,9 @@ import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
  * the copied Ares package, the agent is missing, or the student classes were
  * not woven.
  * <p>
- * Tagged so that the core integration test jobs in maven.yml run it in the part
- * this tag selects. That part holds tests that never activate a policy in their
- * own JVM, since an active one slows down every class loader opened later.
+ * Tagged for the part of the core integration jobs in maven.yml whose tests
+ * never activate a policy in their own JVM, since that slows every class loader
+ * opened later.
  */
 @Tag("core-shard-4")
 class PrecompileGuardTest {
@@ -351,10 +351,9 @@ class PrecompileGuardTest {
 	 * @param analysis      the engine
 	 * @param aop           the runtime enforcement
 	 * @param root          the folder for this exercise
-	 * @param sources       the student sources, by class name below the exercise
-	 *                      package
+	 * @param sources       the student sources, by class name below the package
 	 * @param weave         whether the student classes are woven later
-	 * @param policyPackage the package the policy supervises
+	 * @param policyPackage the supervised package
 	 * @throws Exception if a step fails
 	 */
 	private static void generate(String analysis, String aop, Path root, Map<String, String> sources, boolean weave,
