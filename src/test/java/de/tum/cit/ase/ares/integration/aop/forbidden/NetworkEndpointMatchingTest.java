@@ -10,6 +10,7 @@ import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.networkSystem.hostName.HostNameConnectMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.networkSystem.hostName.ListenMain;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.networkSystem.ownServerSocket.OwnServerSocketMain;
 
 /**
  * Checks that a policy naming a host lets through the addresses that name
@@ -25,6 +26,9 @@ class NetworkEndpointMatchingTest {
 
 	/** Folder of the student code the static analysis inspects. */
 	private static final String WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/networkSystem/hostName";
+
+	/** Folder of the student code with server sockets of its own classes. */
+	private static final String OWN_CLASS_WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/networkSystem/ownServerSocket";
 
 	/** A connection to localhost by name passes the name allowance. */
 	@PublicTest
@@ -167,19 +171,6 @@ class NetworkEndpointMatchingTest {
 		assertThrows(SecurityException.class, () -> ListenMain.listenThroughFactoryOnLoopback(PORT + 1));
 	}
 
-	/**
-	 * A server socket of the submission's own class is refused, even on the allowed
-	 * endpoint, as Ares cannot check the port its constructor passes on.
-	 */
-	@PublicTest
-	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
-	void test_listenThroughOwnServerSocketClassIsRefusedMavenArchunitAspectJ() {
-		assertThrows(SecurityException.class, ListenMain::listenThroughOwnClassOnEveryInterface);
-		assertThrows(SecurityException.class, ListenMain::listenThroughOwnClassOnLoopback);
-		assertThrows(SecurityException.class, () -> ListenMain.listenThroughAnonymousClassOnEveryInterface(PORT));
-		assertThrows(SecurityException.class, () -> ListenMain.listenThroughAnonymousClassOnLoopback(PORT));
-	}
-
 	/** A datagram socket on a port the system picks contacts no one and passes. */
 	@PublicTest
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
@@ -243,15 +234,18 @@ class NetworkEndpointMatchingTest {
 
 	/**
 	 * A server socket of the submission's own class is refused, even on the allowed
-	 * endpoint, as Ares cannot check the port its constructor passes on.
+	 * endpoint, as Ares cannot check the port its constructor passes on. Under
+	 * AspectJ such a class is refused before the test runs, see
+	 * architecture.forbidden.NetworkSystemAccessTest.
 	 */
 	@PublicTest
-	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyLocalhostByName.yaml", withinPath = OWN_CLASS_WITHIN_PATH)
 	void test_listenThroughOwnServerSocketClassIsRefusedMavenArchunitInstrumentation() {
-		assertThrows(SecurityException.class, ListenMain::listenThroughOwnClassOnEveryInterface);
-		assertThrows(SecurityException.class, ListenMain::listenThroughOwnClassOnLoopback);
-		assertThrows(SecurityException.class, () -> ListenMain.listenThroughAnonymousClassOnEveryInterface(PORT));
-		assertThrows(SecurityException.class, () -> ListenMain.listenThroughAnonymousClassOnLoopback(PORT));
+		assertThrows(SecurityException.class, OwnServerSocketMain::listenThroughOwnClassOnEveryInterface);
+		assertThrows(SecurityException.class, OwnServerSocketMain::listenThroughOwnClassOnLoopback);
+		assertThrows(SecurityException.class,
+				() -> OwnServerSocketMain.listenThroughAnonymousClassOnEveryInterface(PORT));
+		assertThrows(SecurityException.class, () -> OwnServerSocketMain.listenThroughAnonymousClassOnLoopback(PORT));
 	}
 
 	/** A datagram socket on a port the system picks contacts no one and passes. */
@@ -313,19 +307,6 @@ class NetworkEndpointMatchingTest {
 	void test_listenThroughAFactoryElsewhereIsRefusedMavenWalaAspectJ() {
 		assertThrows(SecurityException.class, () -> ListenMain.listenThroughFactoryOnEveryInterface(PORT));
 		assertThrows(SecurityException.class, () -> ListenMain.listenThroughFactoryOnLoopback(PORT + 1));
-	}
-
-	/**
-	 * A server socket of the submission's own class is refused, even on the allowed
-	 * endpoint, as Ares cannot check the port its constructor passes on.
-	 */
-	@PublicTest
-	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
-	void test_listenThroughOwnServerSocketClassIsRefusedMavenWalaAspectJ() {
-		assertThrows(SecurityException.class, ListenMain::listenThroughOwnClassOnEveryInterface);
-		assertThrows(SecurityException.class, ListenMain::listenThroughOwnClassOnLoopback);
-		assertThrows(SecurityException.class, () -> ListenMain.listenThroughAnonymousClassOnEveryInterface(PORT));
-		assertThrows(SecurityException.class, () -> ListenMain.listenThroughAnonymousClassOnLoopback(PORT));
 	}
 
 	/** A datagram socket on a port the system picks contacts no one and passes. */
@@ -391,15 +372,18 @@ class NetworkEndpointMatchingTest {
 
 	/**
 	 * A server socket of the submission's own class is refused, even on the allowed
-	 * endpoint, as Ares cannot check the port its constructor passes on.
+	 * endpoint, as Ares cannot check the port its constructor passes on. Under
+	 * AspectJ such a class is refused before the test runs, see
+	 * architecture.forbidden.NetworkSystemAccessTest.
 	 */
 	@PublicTest
-	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyLocalhostByName.yaml", withinPath = OWN_CLASS_WITHIN_PATH)
 	void test_listenThroughOwnServerSocketClassIsRefusedMavenWalaInstrumentation() {
-		assertThrows(SecurityException.class, ListenMain::listenThroughOwnClassOnEveryInterface);
-		assertThrows(SecurityException.class, ListenMain::listenThroughOwnClassOnLoopback);
-		assertThrows(SecurityException.class, () -> ListenMain.listenThroughAnonymousClassOnEveryInterface(PORT));
-		assertThrows(SecurityException.class, () -> ListenMain.listenThroughAnonymousClassOnLoopback(PORT));
+		assertThrows(SecurityException.class, OwnServerSocketMain::listenThroughOwnClassOnEveryInterface);
+		assertThrows(SecurityException.class, OwnServerSocketMain::listenThroughOwnClassOnLoopback);
+		assertThrows(SecurityException.class,
+				() -> OwnServerSocketMain.listenThroughAnonymousClassOnEveryInterface(PORT));
+		assertThrows(SecurityException.class, () -> OwnServerSocketMain.listenThroughAnonymousClassOnLoopback(PORT));
 	}
 
 	/** A datagram socket on a port the system picks contacts no one and passes. */
