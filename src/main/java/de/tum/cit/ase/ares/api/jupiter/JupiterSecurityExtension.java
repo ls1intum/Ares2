@@ -381,7 +381,7 @@ public class JupiterSecurityExtension
 					.projectFolderPath(Path.of("").toAbsolutePath()).withinPath(withinPath)
 					.annotationPresets(annotationPresets).build().createTestCases().executeTestCases();
 		} else {
-			invokeInBothClassLoaders("suspendSupervision");
+			suspendSupervisionInBothClassLoaders();
 		}
 	}
 
@@ -571,6 +571,14 @@ public class JupiterSecurityExtension
 	 */
 	static void endSupervisionInBothClassLoaders() {
 		invokeInBothClassLoaders("endSupervision");
+	}
+
+	/**
+	 * Lifts every check in both copies of the settings, see
+	 * {@code JavaAOPTestCaseSettings.suspendSupervision}.
+	 */
+	static void suspendSupervisionInBothClassLoaders() {
+		invokeInBothClassLoaders("suspendSupervision");
 	}
 
 	/**

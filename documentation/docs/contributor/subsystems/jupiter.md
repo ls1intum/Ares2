@@ -38,6 +38,7 @@ gets a say before, around and after every test.
 | `JupiterTestGuard` | Applies the deadline check and removes hidden output and failure details |
 | `JupiterIOExtension` | Redirects `System.in`, `System.out` and `System.err` |
 | `JupiterStrictTimeoutExtension` | Enforces `@StrictTimeout` |
+| `PlainTestsOfTheRun` | A listener JUnit loads itself. It lifts every check while a test or class without an Ares annotation runs, since the end of an Ares test keeps older threads refused |
 | `JupiterLocaleExtension` | Applies `@UseLocale` around a class |
 | `JupiterContext` | Adapts JUnit's `ExtensionContext` to the Ares `TestContext` |
 | `UnifiedInvocationInterceptor` | Collapses JUnit's many `InvocationInterceptor` callbacks into one generic method |

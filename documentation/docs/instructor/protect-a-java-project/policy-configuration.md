@@ -125,10 +125,9 @@ class or a test factory with a policy, such code gets the allowances of that con
 until the container ends.
 
 Ares does not guard a later test without `@Public` or `@Hidden`, or one with a deactivated policy.
-It checks neither that test nor the threads it creates. If the test makes a thread pool of the
-student code start a new thread, that thread can run tasks an earlier test left in the pool.
-Ares can still refuse what the test runs on the common thread pool, for example a parallel stream
-or a `CompletableFuture`, because all tests share that pool.
+It checks nothing while that test runs, on any thread. Code an earlier test left running is then
+unchecked too, until that test ends. The same holds for a whole class without any Ares test. Such
+code stays refused if every test that runs after student code has an Ares annotation.
 :::
 
 ## Classes outside the supervised package

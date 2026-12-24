@@ -1,0 +1,160 @@
+package de.tum.cit.ase.ares.api.jupiter;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
+
+import java.lang.reflect.Field;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.platform.engine.TestDescriptor;
+import org.junit.platform.engine.TestExecutionResult;
+import org.junit.platform.engine.UniqueId;
+import org.junit.platform.engine.support.descriptor.AbstractTestDescriptor;
+import org.junit.platform.engine.support.descriptor.MethodSource;
+import org.junit.platform.launcher.TestIdentifier;
+import org.junit.platform.launcher.TestPlan;
+import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
+import org.junit.platform.launcher.core.LauncherFactory;
+
+import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
+
+/**
+ * The checks are lifted only while something runs that Ares surely does not
+ * guard, and supervision ends again right after it.
+ */
+class PlainTestsOfTheRunTest {
+
+	/** The listener under test. */
+	private final PlainTestsOfTheRun listener = new PlainTestsOfTheRun();
+
+	/** This test is plain itself, so its own run lifted the checks. */
+	@BeforeEach
+	void endSupervision() {
+		JavaAOPTestCaseSettings.endSupervision();
+	}
+
+	/** A class with only plain tests, which runs without restrictions. */
+	static class Plain {
+
+		/** A plain test. */
+		@Test
+		void plain() {
+		}
+	}
+
+	/** A class with a plain and an Ares test. */
+	static class Mixed {
+
+		/** A plain test. */
+		@Test
+		void plain() {
+		}
+
+		/** A test Ares guards. */
+		@PublicTest
+		void guarded() {
+		}
+	}
+
+	/** An interface whose annotation JUnit applies to the class. */
+	@Public
+	interface Guarding {
+	}
+
+	/** A class Ares guards through its interface, nested tests included. */
+	static class GuardedByAnInterface implements Guarding {
+
+		/** Nested tests, which are guarded like the class around them. */
+		@Nested
+		class Inner {
+
+			/** Looks plain, but is guarded. */
+			@Test
+			void nested() {
+			}
+		}
+	}
+
+	/** Whether the checks are lifted now. */
+	private static boolean lifted() throws ReflectiveOperationException {
+		Field suspended = JavaAOPTestCaseSettings.class.getDeclaredField("supervisionSuspended");
+		suspended.setAccessible(true);
+		return suspended.getBoolean(null);
+	}
+
+	/**
+	 * Hands the listener the tests of a class and starts one of them.
+	 *
+	 * @param testClass the class
+	 * @param name      the display name of the test or class to start
+	 * @return what was started
+	 */
+	private TestIdentifier start(Class<?> testClass, String name) {
+		TestPlan plan = LauncherFactory.create()
+				.discover(LauncherDiscoveryRequestBuilder.request().selectors(selectClass(testClass)).build());
+		listener.testPlanExecutionStarted(plan);
+		TestIdentifier started = plan.getRoots().stream().flatMap(root -> plan.getDescendants(root).stream())
+				.filter(test -> test.getDisplayName().equals(name)).findFirst().orElseThrow();
+		listener.executionStarted(started);
+		return started;
+	}
+
+	/** A plain class lifts the checks until it has finished, not its tests. */
+	@Test
+	void aPlainClassLiftsTheChecksUntilItFinishes() throws ReflectiveOperationException {
+		TestIdentifier plain = start(Plain.class, "PlainTestsOfTheRunTest$Plain");
+		assertEquals(true, lifted());
+		TestIdentifier test = start(Plain.class, "plain()");
+		listener.executionFinished(test, TestExecutionResult.successful());
+		assertEquals(true, lifted());
+		listener.executionFinished(plain, TestExecutionResult.successful());
+		assertEquals(false, lifted());
+	}
+
+	/** In a mixed class only the plain test lifts the checks. */
+	@Test
+	void aMixedClassStaysCheckedAroundItsPlainTest() throws ReflectiveOperationException {
+		start(Mixed.class, "PlainTestsOfTheRunTest$Mixed");
+		assertEquals(false, lifted());
+		start(Mixed.class, "guarded()");
+		assertEquals(false, lifted());
+		start(Mixed.class, "plain()");
+		assertEquals(true, lifted());
+	}
+
+	/** An annotation from an interface guards the class and its nested tests. */
+	@Test
+	void aTestGuardedThroughAnInterfaceKeepsTheChecks() throws ReflectiveOperationException {
+		start(GuardedByAnInterface.class, "nested()");
+		assertEquals(false, lifted());
+	}
+
+	/** A test whose class cannot be loaded, or without a source, is not plain. */
+	@Test
+	void aTestThatCannotBeReadKeepsTheChecks() throws ReflectiveOperationException {
+		start(Mixed.class, "guarded()");
+		listener.executionStarted(TestIdentifier.from(descriptor(MethodSource.from("org.example.Missing", "test"))));
+		assertEquals(false, lifted());
+		listener.executionStarted(TestIdentifier.from(descriptor(null)));
+		assertEquals(false, lifted());
+	}
+
+	/**
+	 * A test that comes from the given place.
+	 *
+	 * @param source where the test comes from, or {@code null}
+	 * @return its descriptor
+	 */
+	private static TestDescriptor descriptor(MethodSource source) {
+		return new AbstractTestDescriptor(UniqueId.forEngine("other").append("test", String.valueOf(source)), "test",
+				source) {
+
+			@Override
+			public Type getType() {
+				return Type.TEST;
+			}
+		};
+	}
+}
