@@ -6,7 +6,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileSystemLoopException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.jar.JarEntry;
@@ -91,7 +90,6 @@ class PolicyFileWayTest {
 		link(folder.resolve("second"), first);
 		assertThatThrownBy(() -> PolicyFileWay.pathsOnTheWayTo(first.resolve("policy.yaml")))
 				.isInstanceOf(IOException.class);
-		assertThat(new FileSystemLoopException("x")).isInstanceOf(IOException.class);
 	}
 
 	/**
