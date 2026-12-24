@@ -91,6 +91,8 @@ class ThreadCountedOperationsTest {
 		for (Throwable cause = thrown; cause != null; cause = cause.getCause()) {
 			if (cause instanceof SecurityException refusal) {
 				Assertions.assertTrue(String.valueOf(refusal.getMessage()).contains(named), refusal::getMessage);
+				Assertions.assertFalse(String.valueOf(refusal.getMessage()).contains("_aroundBody"),
+						refusal::getMessage);
 				return;
 			}
 		}
@@ -98,14 +100,17 @@ class ThreadCountedOperationsTest {
 	}
 
 	/**
-	 * Asserts that Ares refuses the call, directly or as the cause of the failure.
+	 * Asserts that Ares refuses the call, directly or as the cause of the failure,
+	 * and that the refusal names no method AspectJ made.
 	 *
 	 * @param executable the call
 	 */
 	private static void assertRefused(Executable executable) {
 		Throwable thrown = Assertions.assertThrows(Throwable.class, executable);
 		for (Throwable cause = thrown; cause != null; cause = cause.getCause()) {
-			if (cause instanceof SecurityException) {
+			if (cause instanceof SecurityException refusal) {
+				Assertions.assertFalse(String.valueOf(refusal.getMessage()).contains("_aroundBody"),
+						refusal::getMessage);
 				return;
 			}
 		}

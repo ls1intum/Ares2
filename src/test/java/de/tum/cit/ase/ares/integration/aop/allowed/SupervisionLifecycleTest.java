@@ -212,6 +212,47 @@ class SupervisionLifecycleTest {
 		assertLingeringThreadIsRefused(LingeringWalaInstrumentation.class);
 	}
 
+	/**
+	 * Runs a fixture, then starts a thread from this unguarded test, as a test
+	 * without a policy does, and checks that Ares lets it read.
+	 *
+	 * @param fixture the fixture to run
+	 * @throws InterruptedException if waiting for the thread is interrupted
+	 */
+	private static void assertLaterThreadIsUnchecked(Class<?> fixture) throws InterruptedException {
+		assertBothTestsPass(fixture);
+		LingeringReader.release();
+		LingeringReader.awaitFinished();
+		LingeringReader.startWaiting();
+		LingeringReader.release();
+		LingeringReader.awaitFinished();
+		assertEquals("read", LingeringReader.outcome());
+	}
+
+	/** A later unguarded thread is unchecked under ArchUnit and AspectJ. */
+	@Test
+	void laterThreadIsUncheckedMavenArchunitAspectJ() throws InterruptedException {
+		assertLaterThreadIsUnchecked(LingeringArchunitAspectJ.class);
+	}
+
+	/** A later unguarded thread is unchecked under ArchUnit and instrumentation. */
+	@Test
+	void laterThreadIsUncheckedMavenArchunitInstrumentation() throws InterruptedException {
+		assertLaterThreadIsUnchecked(LingeringArchunitInstrumentation.class);
+	}
+
+	/** A later unguarded thread is unchecked under WALA and AspectJ. */
+	@Test
+	void laterThreadIsUncheckedMavenWalaAspectJ() throws InterruptedException {
+		assertLaterThreadIsUnchecked(LingeringWalaAspectJ.class);
+	}
+
+	/** A later unguarded thread is unchecked under WALA and instrumentation. */
+	@Test
+	void laterThreadIsUncheckedMavenWalaInstrumentation() throws InterruptedException {
+		assertLaterThreadIsUnchecked(LingeringWalaInstrumentation.class);
+	}
+
 	/** Argument sources are supervised under ArchUnit and AspectJ. */
 	@Test
 	void argumentSourceIsSupervisedMavenArchunitAspectJ() {

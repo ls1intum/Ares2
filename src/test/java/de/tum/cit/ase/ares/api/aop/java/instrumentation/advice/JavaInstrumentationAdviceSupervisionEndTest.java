@@ -84,41 +84,51 @@ class JavaInstrumentationAdviceSupervisionEndTest {
 		bootCopy.getMethod(methodName).invoke(null);
 	}
 
-	/**
-	 * Runs the read probe on a thread of its own, as code a test left running.
-	 *
-	 * @return what the read threw, or {@code null} if it passed
-	 * @throws InterruptedException if waiting for the thread is interrupted
-	 */
-	private Throwable readOnAnotherThread() throws InterruptedException {
-		AtomicReference<Throwable> failure = new AtomicReference<>();
-		Thread reader = new Thread(() -> {
+	/** A thread that runs the read probe once. */
+	private final class ReadingThread extends Thread {
+
+		/** What the read threw, if anything. */
+		private final AtomicReference<Throwable> failure = new AtomicReference<>();
+
+		/** Reads the file. */
+		@Override
+		public void run() {
 			try {
 				InstrumentationSecurityProbe.checkFileUrlOpenStream(readableFile);
 			} catch (Throwable thrown) {
 				failure.set(thrown);
 			}
-		});
-		reader.start();
-		reader.join();
-		return failure.get();
+		}
+
+		/**
+		 * Starts the thread and waits for its read.
+		 *
+		 * @return what the read threw, or {@code null} if it passed
+		 * @throws InterruptedException if waiting for the thread is interrupted
+		 */
+		Throwable readFailure() throws InterruptedException {
+			start();
+			join();
+			return failure.get();
+		}
 	}
 
 	/** While the test runs, another thread may read what the policy allows. */
 	@Test
 	void anotherThreadReadsWhileTheTestRuns() throws InterruptedException {
-		assertNull(readOnAnotherThread());
+		assertNull(new ReadingThread().readFailure());
 	}
 
 	/**
-	 * After the test, the same read on another thread is refused and says why,
-	 * while the thread that ended the test is not checked.
+	 * After the test, the same read on a thread the test created is refused and
+	 * says why, while the thread that ended the test is not checked.
 	 */
 	@Test
 	void anotherThreadIsRefusedOnceTheTestHasEnded() throws ReflectiveOperationException, InterruptedException {
+		ReadingThread createdDuringTheTest = new ReadingThread();
 		inBothCopies("endSupervision");
 
-		Throwable refusal = readOnAnotherThread();
+		Throwable refusal = createdDuringTheTest.readFailure();
 		assertInstanceOf(SecurityException.class, refusal);
 		assertTrue(refusal.getMessage().endsWith(
 				JavaInstrumentationAdviceAbstractToolbox.localize("security.advice.denial.reason.test.ended") + "."),
@@ -126,13 +136,29 @@ class JavaInstrumentationAdviceSupervisionEndTest {
 		assertDoesNotThrow(() -> InstrumentationSecurityProbe.checkFileUrlOpenStream(readableFile));
 	}
 
+	/**
+	 * A thread the ending thread creates after the test is not checked, until the
+	 * next test ends.
+	 */
+	@Test
+	void threadCreatedAfterTheTestReadsUntilTheNextEnd() throws ReflectiveOperationException, InterruptedException {
+		inBothCopies("endSupervision");
+		ReadingThread createdAfterTheTest = new ReadingThread();
+		ReadingThread leftForTheNextTest = new ReadingThread();
+
+		assertNull(createdAfterTheTest.readFailure());
+		inBothCopies("endSupervision");
+		assertInstanceOf(SecurityException.class, leftForTheNextTest.readFailure());
+	}
+
 	/** A phase Ares does not guard leaves every thread unchecked. */
 	@Test
 	void suspendedSupervisionChecksNoThread() throws ReflectiveOperationException, InterruptedException {
+		ReadingThread createdDuringTheTest = new ReadingThread();
 		inBothCopies("endSupervision");
 		inBothCopies("suspendSupervision");
 
-		assertNull(readOnAnotherThread());
+		assertNull(createdDuringTheTest.readFailure());
 	}
 
 	/** A trusted utility called by Ares reads for Ares. */
