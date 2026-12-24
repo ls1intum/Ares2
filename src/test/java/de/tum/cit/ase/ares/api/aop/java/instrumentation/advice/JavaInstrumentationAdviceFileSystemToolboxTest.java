@@ -1078,7 +1078,9 @@ class JavaInstrumentationAdviceFileSystemToolboxTest extends JceFileSystemContra
 
 	/**
 	 * A folder above a permitted path is recognised when the code reaches it
-	 * through a link followed by {@code ..}, as the file system reads that path.
+	 * through a link followed by {@code ..}, as the file system reads that path. A
+	 * POSIX system follows the link first and reaches the folder above its target.
+	 * Windows applies {@code ..} first and reaches the folder that holds the link.
 	 *
 	 * @param tempDir a fresh folder
 	 * @throws Exception if the folders or the call fail
@@ -1091,8 +1093,13 @@ class JavaInstrumentationAdviceFileSystemToolboxTest extends JceFileSystemContra
 		Method above = JavaInstrumentationAdviceFileSystemToolbox.class.getDeclaredMethod("isStrictAncestorOfAny",
 				String.class, String[].class);
 		above.setAccessible(true);
-		String[] permitted = { tempDir.resolve("b/new").toString() };
-		assertEquals(true, above.invoke(null, link.resolve("..").toString(), permitted));
-		assertEquals(false, above.invoke(null, tempDir.resolve("a").toString(), permitted));
+		Path throughLink = link.resolve("..");
+		boolean linkFollowedFirst = Files.isSameFile(throughLink, tempDir.resolve("b"));
+		assertEquals(!linkFollowedFirst, Files.isSameFile(throughLink, tempDir.resolve("a")));
+		String[] besideTheTarget = { tempDir.resolve("b/new").toString() };
+		String[] besideTheLink = { tempDir.resolve("a/new").toString() };
+		assertEquals(linkFollowedFirst, above.invoke(null, throughLink.toString(), besideTheTarget));
+		assertEquals(!linkFollowedFirst, above.invoke(null, throughLink.toString(), besideTheLink));
+		assertEquals(false, above.invoke(null, tempDir.resolve("a").toString(), besideTheTarget));
 	}
 }
