@@ -395,7 +395,7 @@ public final class JavaAOPTestCaseSettings {
 
 	/**
 	 * Whether no thread is checked at all, because Ares does not guard what runs
-	 * now: a test whose policy is deactivated, or a class phase without a policy.
+	 * now: a test whose policy is deactivated, or a plain JUnit test.
 	 */
 	private static volatile boolean supervisionSuspended = false;
 
@@ -408,9 +408,8 @@ public final class JavaAOPTestCaseSettings {
 	/**
 	 * Ends a supervised test. Every allowance goes, but the package, the test
 	 * classes and the modes stay, so code the test left running is refused from now
-	 * on. The calling thread, and each thread it creates from now on, goes
-	 * unchecked until the next test is armed. The package is never cleared here,
-	 * since a moment without it would check nothing.
+	 * on. The calling thread goes unchecked, see {@link #pauseSupervision()}. The
+	 * package is never cleared here, since a moment without it would check nothing.
 	 */
 	public static void endSupervision() {
 		synchronized (SETTINGS_LOCK) {
@@ -418,17 +417,64 @@ public final class JavaAOPTestCaseSettings {
 				return;
 			}
 			clearAllowances();
+			liftSuspension();
+		}
+	}
+
+	/**
+	 * Lets the calling thread, and each thread it creates from now on, go unchecked
+	 * until the next test is armed. Any other thread keeps the allowances there are
+	 * now, so one that started before its test does not lose them in between. A
+	 * suspension stays.
+	 */
+	public static void pauseSupervision() {
+		synchronized (SETTINGS_LOCK) {
+			if (supervisionAbandoned) {
+				return;
+			}
 			Object endMark = new Object();
 			INHERITED_END_MARK.set(endMark);
 			JavaAOPTestCaseSettings.supervisionEndMark = endMark;
 			JavaAOPTestCaseSettings.supervisionEndedOnThread = Thread.currentThread();
+		}
+	}
+
+	/**
+	 * Ends a suspension without arming a test: other threads get back the
+	 * allowances from before it, which are none after a test has ended.
+	 */
+	public static void liftSuspension() {
+		synchronized (SETTINGS_LOCK) {
+			pauseSupervision();
 			JavaAOPTestCaseSettings.supervisionSuspended = false;
 		}
 	}
 
 	/**
-	 * Whether a supervised test has ended and nothing was armed or reset since, so
-	 * code older than that end is refused.
+	 * Lets the calling thread go unchecked instead of the one that ended the last
+	 * test, as when JUnit ran that test on a thread of its own. While a test is
+	 * armed this changes nothing.
+	 */
+	public static void moveExemptionToCallingThread() {
+		synchronized (SETTINGS_LOCK) {
+			if (supervisionEndedOnThread != null && supervisionEndedOnThread != Thread.currentThread()) {
+				pauseSupervision();
+			}
+		}
+	}
+
+	/**
+	 * Whether every check is lifted now, see {@link #suspendSupervision()}.
+	 *
+	 * @return {@code true} while a suspension holds
+	 */
+	public static boolean isSupervisionSuspended() {
+		return supervisionSuspended;
+	}
+
+	/**
+	 * Whether a supervised phase has ended and nothing was armed or reset since, so
+	 * code older than that end is still checked.
 	 *
 	 * @return {@code true} if the end of a test still holds
 	 */
@@ -437,8 +483,8 @@ public final class JavaAOPTestCaseSettings {
 	}
 
 	/**
-	 * Lifts every check until {@link #endSupervision()} runs, for a phase Ares does
-	 * not guard.
+	 * Lifts every check, for what Ares does not guard, until a test is armed or
+	 * {@link #liftSuspension()} or {@link #endSupervision()} runs.
 	 */
 	public static void suspendSupervision() {
 		synchronized (SETTINGS_LOCK) {

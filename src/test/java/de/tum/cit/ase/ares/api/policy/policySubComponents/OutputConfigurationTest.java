@@ -7,6 +7,7 @@ import java.util.Locale;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import de.tum.cit.ase.ares.api.MirrorOutput;
@@ -49,6 +50,35 @@ class OutputConfigurationTest {
 		assertThatThrownBy(() -> OutputConfiguration.builder().theMaximumNumberOfOutputCharactersIs(limit).build())
 				.isInstanceOf(IllegalArgumentException.class)
 				.hasMessageContaining("theMaximumNumberOfOutputCharactersIs");
+	}
+
+	/**
+	 * Beside {@code NONE}, only the output setting that is there is named, and both
+	 * when both are.
+	 *
+	 * @param mirrored whether output is echoed; null when not set.
+	 * @param limit    the limit; null when not set.
+	 * @param language the language of the refusal.
+	 * @param named    the fields the refusal must name, as it lists them.
+	 */
+	@ParameterizedTest
+	@CsvSource({ ",10,en,theMaximumNumberOfOutputCharactersIs", "false,,en,theOutputIsMirrored",
+			"true,10,en,'theOutputIsMirrored, theMaximumNumberOfOutputCharactersIs'",
+			",10,de,theMaximumNumberOfOutputCharactersIs", "false,,de,theOutputIsMirrored",
+			"true,10,de,'theOutputIsMirrored, theMaximumNumberOfOutputCharactersIs'" })
+	void besideNoneOnlyTheSettingThatIsThereIsNamed(Boolean mirrored, Long limit, String language, String named) {
+		Locale original = Locale.getDefault(Locale.Category.DISPLAY);
+		try {
+			Locale.setDefault(Locale.Category.DISPLAY, Locale.forLanguageTag(language));
+
+			assertThatThrownBy(() -> OutputConfiguration.builder().theOutputIsMirrored(mirrored)
+					.theMaximumNumberOfOutputCharactersIs(limit)
+					.theInputAndOutputAreManagedBy(InputOutputManagerKind.NONE).build())
+							.isInstanceOf(IllegalArgumentException.class).hasMessageContaining(": " + named + ".")
+							.hasMessageContaining("theInputAndOutputAreManagedBy");
+		} finally {
+			Locale.setDefault(Locale.Category.DISPLAY, original);
+		}
 	}
 
 	/** The refusal is localised: in German it still names the field. */

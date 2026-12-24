@@ -22,6 +22,7 @@ import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
 import de.tum.cit.ase.ares.api.context.TestContext;
 import de.tum.cit.ase.ares.api.internal.TimeoutUtils;
+import de.tum.cit.ase.ares.api.jupiter.JupiterSecurityExtension;
 import de.tum.cit.ase.ares.testutilities.GeneratedStackFrames;
 
 import example.student.InstrumentationSecurityProbe;
@@ -66,10 +67,15 @@ class JavaInstrumentationAdviceThreadSystemToolboxTest {
 		JavaInstrumentationAdviceAbstractToolbox.localize("security.advice.illegal.thread.execution");
 	}
 
+	/**
+	 * Resets both copies of the settings, as a test that ended before in this JVM
+	 * leaves its mark in both.
+	 */
 	private static void resetSettings() throws Exception {
 		Method reset = JavaAOPTestCaseSettings.class.getDeclaredMethod("reset");
 		reset.setAccessible(true);
 		reset.invoke(null);
+		JupiterSecurityExtension.resetSettingsInBootstrapClassLoader();
 	}
 
 	private static void configureInstrumentationMode() {

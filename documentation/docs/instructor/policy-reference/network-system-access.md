@@ -105,6 +105,8 @@ Implemented by `NetworkPermission` in
 
 **All five fields are required.** `SecurityPolicySchemaValidator` passes the network field set as both the accepted and the required set, so an entry that leaves a boolean out is rejected when the policy is loaded rather than read as a denial. Write `false` explicitly for every operation the entry does not permit.
 
+Code that only builds or reads an address needs no entry. Examples are every method of `java.net.URI` except `toURL`, `URLEncoder.encode`, `URLDecoder.decode`, `InetAddress.getByAddress` and `InetSocketAddress.createUnresolved`. Looking up a host name, for example with `InetAddress.getByName`, still needs one.
+
 Port `0` is the **only** any-port wildcard. There is no range syntax.
 
 A narrow allowance stays narrow at runtime even though the architecture layer cannot represent it: static analysis is argument-insensitive, so it sees only that a connection may be opened, while the aspect-oriented programming (AOP) layer checks the actual host and port of the call.

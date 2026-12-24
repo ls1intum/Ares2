@@ -282,6 +282,9 @@ public class JavaAOPTestCaseSettingsTest {
 			JavaAOPTestCaseSettings.reset();
 			JavaAOPTestCaseSettings.suspendSupervision();
 			JavaAOPTestCaseSettings.endSupervision();
+			JavaAOPTestCaseSettings.pauseSupervision();
+			JavaAOPTestCaseSettings.liftSuspension();
+			JavaAOPTestCaseSettings.moveExemptionToCallingThread();
 			JavaAOPTestCase.setJavaAdviceSettingValue("pathsAllowedToBeRead", new String[] { "notes.txt" }, "ARCHUNIT",
 					"ASPECTJ");
 			for (Field allowance : allowances()) {

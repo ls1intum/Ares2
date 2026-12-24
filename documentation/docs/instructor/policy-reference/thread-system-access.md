@@ -106,3 +106,9 @@ tasks the client hands to its pool nor the pool threads that run them. That hold
 Java Development Kit (JDK) executor the student built and handed to
 `HttpClient.newBuilder().executor(...)`. Only an executor the student implements counts what its
 own code starts. The network policy still decides which hosts and ports the client reaches.
+
+Asking a thread about itself needs no entry. These calls are allowed under any policy:
+`Thread.currentThread()`, `getName()`, `getId()`, `threadId()`, `getPriority()`, `getState()`,
+`isAlive()`, `isDaemon()`, `isInterrupted()` and `isVirtual()`. While the list is empty, Ares
+refuses starting, renaming, interrupting or waiting for a thread, as well as the getters
+for the stack trace, the thread group, the context class loader and the exception handlers.

@@ -54,8 +54,9 @@ public class JavaExecuter implements Executer {
 	 * JDK's own resolver for host names, if none was chosen yet, since the network
 	 * checks trust only that one. The architecture checks and the allowances come
 	 * next, and the package that switches on the call-stack checks comes last, so
-	 * nothing observes a half-armed policy. Only then does the thread that ended
-	 * the last test lose its exemption. Nothing here runs supervised code.
+	 * nothing observes a half-armed policy. Only then does a suspension end and the
+	 * thread that ended the last test lose its exemption. Nothing here runs
+	 * supervised code.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
@@ -100,6 +101,7 @@ public class JavaExecuter implements Executer {
 			JavaInstrumentationAgent.activate();
 		}
 		setJavaAdviceSettingValue("restrictedPackage", packageName, architectureMode, aopMode);
+		setJavaAdviceSettingValue("supervisionSuspended", false, architectureMode, aopMode);
 		setJavaAdviceSettingValue("supervisionEndedOnThread", null, architectureMode, aopMode);
 		if (aopMode == AOPMode.INSTRUMENTATION) {
 			JavaInstrumentationAgent.registerThreadMonitorRestrictedPackage(packageName);
