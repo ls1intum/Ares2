@@ -17,6 +17,12 @@ import static org.junit.platform.testkit.engine.TestExecutionResultConditions.me
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import net.bytebuddy.implementation.StubMethod;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.api.extension.ExecutionCondition;
+import org.junit.jupiter.api.extension.ConditionEvaluationResult;
+import de.tum.cit.ase.ares.api.Policy;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -198,6 +204,101 @@ class JupiterSecurityExtensionLifecycleTest {
 	static class DisabledTestFixture {
 		/** Must fail, because its instance cannot be built under its policy. */
 		@Disabled
+		@Test
+		void test() {
+			observe("test");
+		}
+	}
+
+	/** Skips what it is on, after the conditions registered before it. */
+	public static class SkippingCondition implements ExecutionCondition {
+		/** Always skips. */
+		@Override
+		public ConditionEvaluationResult evaluateExecutionCondition(ExtensionContext context) {
+			return ConditionEvaluationResult.disabled("skipped by the fixture");
+		}
+	}
+
+	/** Is skipped, so its broken initialiser must fail nothing. */
+	@Policy("unused.yaml")
+	@ExtendWith({ ArmingSecurityExtension.class, SkippingCondition.class })
+	static class SkippedInitialiserFixture {
+		/** Cannot be initialised. */
+		static final int BROKEN = Integer.parseInt("broken");
+
+		/** Is never reached. */
+		@Test
+		void test() {
+			observe("test");
+		}
+	}
+
+	/** Is not skipped, so its broken initialiser fails the class. */
+	@Policy("unused.yaml")
+	@ExtendWith(ArmingSecurityExtension.class)
+	static class BrokenInitialiserFixture {
+		/** Cannot be initialised. */
+		static final int BROKEN = Integer.parseInt("broken");
+
+		/** Is never reached. */
+		@Test
+		void test() {
+			observe("test");
+		}
+	}
+
+	/** Cannot arm any policy. */
+	public static class NeverArmingExtension extends JupiterSecurityExtension {
+		@Override
+		void prepareSecurity(ExtensionContext context) {
+			throw new SecurityException("deliberate preparation failure");
+		}
+	}
+
+	/** Has a skipped template test whose policy cannot be applied. */
+	static class SkippedTemplateFixture {
+		/** Is never reached. */
+		@ExtendWith({ NeverArmingExtension.class, SkippingCondition.class })
+		@ParameterizedTest
+		@ValueSource(ints = 1)
+		void test(int value) {
+			observe("test" + value);
+		}
+	}
+
+	/** Has a template test that runs and whose policy cannot be applied. */
+	static class BrokenTemplateFixture {
+		/** Is never reached. */
+		@ExtendWith(NeverArmingExtension.class)
+		@ParameterizedTest
+		@ValueSource(ints = 1)
+		void test(int value) {
+			observe("test" + value);
+		}
+	}
+
+	/** Is a skipped template class whose policy cannot be applied. */
+	@Policy("unused.yaml")
+	@ExtendWith({ NeverArmingExtension.class, SkippingCondition.class })
+	@ParameterizedClass
+	@ValueSource(ints = 1)
+	static class SkippedTemplateClassFixture {
+		/** The argument. */
+		@Parameter
+		int value;
+
+		/** Is never reached. */
+		@Test
+		void test() {
+			observe("test" + value);
+		}
+	}
+
+	/** Has a test that is skipped once its instance is built. */
+	@ExtendWith(ArmingSecurityExtension.class)
+	static class SkippedAfterItsConstructorFixture {
+		/** Is never reached. */
+		@ExtendWith(SkippingCondition.class)
 		@Test
 		void test() {
 			observe("test");
@@ -516,6 +617,51 @@ class JupiterSecurityExtensionLifecycleTest {
 	}
 
 	/**
+	 * What a later condition skips fails nothing, neither by its static initialiser
+	 * nor by a policy that cannot be applied.
+	 *
+	 * @param fixture the skipped class, or the class with the skipped test
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { SkippedInitialiserFixture.class, SkippedTemplateFixture.class,
+			SkippedTemplateClassFixture.class })
+	void whatALaterConditionSkipsFailsNothing(Class<?> fixture) throws ReflectiveOperationException {
+		EngineExecutionResults results = runFixture(fixture);
+
+		assertEquals(0, results.allEvents().failed().count());
+		assertEquals(1, results.allEvents().skipped().count());
+		assertEquals(List.of(), OBSERVATIONS);
+		assertFalse(isGuardArmed());
+	}
+
+	/**
+	 * Without the skipping condition, the same initialiser fails its class and the
+	 * same policy its template test.
+	 *
+	 * @param fixture the class
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { BrokenInitialiserFixture.class, BrokenTemplateFixture.class })
+	void whatIsNotSkippedReportsTheFailure(Class<?> fixture) throws ReflectiveOperationException {
+		assertEquals(1, runFixture(fixture).containerEvents().failed().count());
+		assertEquals(List.of(), OBSERVATIONS);
+		assertFalse(isGuardArmed());
+	}
+
+	/** A test skipped after its constructor leaves no allowance behind. */
+	@Test
+	void aTestSkippedAfterItsConstructorLeavesNoAllowance() throws ReflectiveOperationException {
+		Field allowedReads = Class.forName(SETTINGS).getDeclaredField(ALLOWED_READS);
+		allowedReads.setAccessible(true);
+		allowedReads.set(null, new String[] { "allowed.txt" });
+
+		runFixture(SkippedAfterItsConstructorFixture.class);
+
+		assertNull(allowedReads.get(null));
+		assertFalse(isGuardArmed());
+	}
+
+	/**
 	 * The failing preparation still fails a test that runs, and the test body does
 	 * not run.
 	 */
@@ -803,6 +949,7 @@ class JupiterSecurityExtensionLifecycleTest {
 	private static void setRestrictedPackage(String value) {
 		try {
 			restrictedPackageField().set(null, value);
+			settingsField("supervisionSuspended").set(null, false);
 			settingsField("supervisionEndedOnThread").set(null, null);
 		} catch (ReflectiveOperationException exception) {
 			throw new AssertionError(exception);
@@ -903,7 +1050,7 @@ class JupiterSecurityExtensionLifecycleTest {
 	}
 
 	/**
-	 * Arming first ends the test another test left behind, in both copies of the
+	 * Arming first ends a test that was never closed, in both copies of the
 	 * settings class: the one of the usual class loader and the one of the JVM's
 	 * own class loader. Its allowances are gone, and this thread goes unchecked.
 	 *
@@ -926,6 +1073,8 @@ class JupiterSecurityExtensionLifecycleTest {
 		try {
 			writeSetting(appSettingsField(ALLOWED_READS), new String[] { OTHER_TEST_POLICY });
 			writeSetting(bootSettingsField(ALLOWED_READS), new String[] { OTHER_TEST_POLICY });
+			writeSetting(appSettingsField(ENDED_ON_THREAD), null);
+			writeSetting(bootSettingsField(ENDED_ON_THREAD), null);
 
 			extension.beforeTestExecution(contextWithStore());
 
@@ -1023,6 +1172,7 @@ class JupiterSecurityExtensionLifecycleTest {
 	 */
 	@Test
 	void aResetFailingAfterAFailedPreparationIsAttachedToTheFailure() {
+		writeSetting(appSettingsField(ENDED_ON_THREAD), null);
 		AtomicInteger resets = new AtomicInteger();
 		ClassLoader standIn = loaderWithStandInSettings(() -> {
 			if (resets.incrementAndGet() > 1) {
@@ -1088,7 +1238,8 @@ class JupiterSecurityExtensionLifecycleTest {
 
 	/**
 	 * Builds a class loader whose settings class is a stand-in: its method that
-	 * ends a test runs the given step instead of ending anything.
+	 * ends a test runs the given step instead of ending anything, and the one that
+	 * moves the exemption does nothing.
 	 *
 	 * @param endSupervision the step the method runs
 	 * @return the class loader that holds the stand-in
@@ -1096,7 +1247,9 @@ class JupiterSecurityExtensionLifecycleTest {
 	private static ClassLoader loaderWithStandInSettings(Runnable endSupervision) {
 		return new ByteBuddy().subclass(Object.class).name(SETTINGS)
 				.defineMethod("endSupervision", void.class, Visibility.PUBLIC, Ownership.STATIC)
-				.intercept(MethodCall.run(endSupervision)).make()
+				.intercept(MethodCall.run(endSupervision))
+				.defineMethod("moveExemptionToCallingThread", void.class, Visibility.PUBLIC, Ownership.STATIC)
+				.intercept(StubMethod.INSTANCE).make()
 				.load(JupiterSecurityExtensionLifecycleTest.class.getClassLoader(),
 						ClassLoadingStrategy.Default.CHILD_FIRST)
 				.getLoaded().getClassLoader();

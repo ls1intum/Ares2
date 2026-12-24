@@ -119,6 +119,9 @@ student code, every test under that policy fails with the reason. A static `@Tem
 `@AutoClose` field can then still make JUnit run the initialiser unrestricted before those tests
 fail.
 
+A thread that starts before its test, in a field, a constructor or `@BeforeAll`, keeps the
+allowances of that phase until Ares applies the policy of the next test.
+
 Once a test has ended, Ares refuses everything the policy restricts to code the test left running,
 such as a thread or a shutdown hook. Between two tests of a parameterised test, a parameterised
 class or a test factory with a policy, such code gets the allowances of that container instead,
@@ -133,11 +136,17 @@ code stays refused if every test that runs after student code has an Ares annota
 ## Classes outside the supervised package
 
 Ares checks the classes of the supervised package only. A class beside it, such as `org.evil.Evil`
-next to `org.example`, runs outside these checks. With a policy, Ares therefore refuses every test
-if the compiled production output (`target/classes` or `build/classes/java/main`) holds a class
-outside the supervised package. The refusal names the class. Ares refuses a class without a package
-as well. Generated sources and further source folders count too, since the build compiles them to
-the same output.
+next to `org.example`, runs outside these checks. In Postcompile mode with a policy, Ares therefore
+refuses every test if the compiled production output holds a class outside the supervised package.
+The refusal names the class. Ares refuses a class without a package as well, such as a
+`Scratch.java` a student left in the source folder. Generated sources and further source folders
+count too, since the build compiles them to the same output.
+
+Ares looks in `target/classes` for Maven. For Gradle it looks in the `main` folder of each language
+below `build/classes` and in `build/resources/main`. It does not read the output of other modules.
+
+Precompile mode does not check this. There you have to make sure yourself that the project holds no
+class outside the supervised package.
 
 If your exercise has such a class of your own, choose one of these ways:
 

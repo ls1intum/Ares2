@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import de.tum.cit.ase.ares.api.jupiter.JupiterSecurityExtension;
 import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.util.Optional;
@@ -66,10 +67,15 @@ class JavaInstrumentationAdviceThreadSystemToolboxTest {
 		JavaInstrumentationAdviceAbstractToolbox.localize("security.advice.illegal.thread.execution");
 	}
 
+	/**
+	 * Resets both copies of the settings, as a test that ended before in this JVM
+	 * leaves its mark in both.
+	 */
 	private static void resetSettings() throws Exception {
 		Method reset = JavaAOPTestCaseSettings.class.getDeclaredMethod("reset");
 		reset.setAccessible(true);
 		reset.invoke(null);
+		JupiterSecurityExtension.resetSettingsInBootstrapClassLoader();
 	}
 
 	private static void configureInstrumentationMode() {

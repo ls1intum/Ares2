@@ -151,6 +151,24 @@ class JavaInstrumentationAdviceSupervisionEndTest {
 		assertInstanceOf(SecurityException.class, leftForTheNextTest.readFailure());
 	}
 
+	/**
+	 * While a test is still ahead, a thread keeps what the policy allows, and a
+	 * refusal names the policy as its reason.
+	 */
+	@Test
+	void anotherThreadKeepsItsAllowancesBeforeTheTest() throws ReflectiveOperationException, InterruptedException {
+		ReadingThread allowed = new ReadingThread();
+		ReadingThread refused = new ReadingThread();
+		inBothCopies("pauseSupervision");
+		assertNull(allowed.readFailure());
+
+		JavaAOPTestCase.setJavaAdviceSettingValue("pathsAllowedToBeRead", new String[0], "ARCH", "INSTRUMENTATION");
+		String message = refused.readFailure().getMessage();
+		assertTrue(message.endsWith(
+				JavaInstrumentationAdviceAbstractToolbox.localize("security.advice.denial.reason.no.rule.file") + "."),
+				message);
+	}
+
 	/** A phase Ares does not guard leaves every thread unchecked. */
 	@Test
 	void suspendedSupervisionChecksNoThread() throws ReflectiveOperationException, InterruptedException {

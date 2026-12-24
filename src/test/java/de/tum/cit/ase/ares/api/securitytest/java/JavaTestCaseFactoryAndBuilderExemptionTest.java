@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.api.securitytest.java;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -144,6 +145,24 @@ class JavaTestCaseFactoryAndBuilderExemptionTest {
 		assertThrows(SecurityException.class, factory::executeTestCases);
 		verify(executer, never()).executeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(),
 				anyList(), anyList());
+	}
+
+	/**
+	 * A policy that names a package above a library's is refused while the factory
+	 * is built, before it creates or arms anything.
+	 */
+	@Test
+	void aPolicyPackageAboveALibraryIsRefused() {
+		SecurityPolicy aboveALibrary = new SecurityPolicy(SecurityPolicy.CURRENT_POLICY_VERSION,
+				new SupervisedCode(ProgrammingLanguageConfiguration.JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ, "org",
+						"Main", List.of(), ResourceAccesses.createRestrictive()));
+
+		SecurityException refusal = assertThrows(SecurityException.class,
+				() -> new JavaTestCaseFactoryAndBuilder(creator, writer, executer, reader, scanner,
+						Path.of("packages.yaml"), Path.of("classes.yaml"), BuildMode.MAVEN, ArchitectureMode.ARCHUNIT,
+						AOPMode.ASPECTJ, aboveALibrary, null));
+
+		assertTrue(refusal.getMessage().contains("org.aspectj"), refusal.getMessage());
 	}
 
 	/** The architecture case the mocked creator adds. */

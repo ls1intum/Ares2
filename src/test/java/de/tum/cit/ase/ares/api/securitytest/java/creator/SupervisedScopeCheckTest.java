@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.api.function.Executable;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -90,9 +93,10 @@ class SupervisedScopeCheckTest {
 
 	/** A parent of the student package still covers every student class. */
 	@Test
-	void parentPackagePasses() {
-		assertDoesNotThrow(() -> check(List.of("org.example.Penguin", "org.example.sub.Sub"),
-				classes.resolve("org/example"), "org"));
+	void parentPackagePasses() throws IOException {
+		Files.delete(classes.resolve("org/example/Penguin.class"));
+		assertDoesNotThrow(
+				() -> check(List.of("org.example.sub.Sub"), classes.resolve("org/example/sub"), "org.example"));
 	}
 
 	/** A misspelt, a foreign or a too narrow package is refused. */
@@ -154,6 +158,41 @@ class SupervisedScopeCheckTest {
 		assertDoesNotThrow(() -> SupervisedScopeCheck.requireScopeToMatchPackage(
 				List.of("org.example.Penguin", "org.example.sub.Sub"), classes.resolve("org/example"), classes,
 				"org.example", List.of("org.checks.PenguinTest")));
+	}
+
+	/**
+	 * A class in the package of a library is no library, as an exercise compiles
+	 * none, so it is refused like any other class outside the supervised package.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void classInThePackageOfALibraryIsRefused() throws IOException {
+		touch(classes.resolve("org/apache/Helper.class"));
+		assertRefusedNaming("org.apache.Helper", List.of("org.example.Penguin", "org.example.sub.Sub"),
+				classes.resolve("org/example"), "org.example");
+	}
+
+	/**
+	 * Gradle's further output folders are on the class path too, so a class outside
+	 * the supervised package is refused there, and one inside it passes.
+	 *
+	 * @param folder  the output folder
+	 * @param project the project folder
+	 * @throws IOException if a file cannot be written
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "build/classes/kotlin/main", "build/resources/main" })
+	void classInAFurtherGradleOutputIsRefused(String folder, @TempDir Path project) throws IOException {
+		Path javaOutput = project.resolve("build/classes/java/main");
+		touch(javaOutput.resolve("org/example/Penguin.class"));
+		touch(project.resolve(folder).resolve("org/example/Inside.class"));
+		Executable check = () -> SupervisedScopeCheck.requireScopeToMatchPackage(List.of("org.example.Penguin"),
+				javaOutput.resolve("org/example"), javaOutput, "org.example", List.of());
+		assertDoesNotThrow(check);
+		touch(project.resolve(folder).resolve("org/evil/Evil.class"));
+		SecurityException refusal = assertThrows(SecurityException.class, check);
+		assertTrue(refusal.getMessage().contains("org.evil.Evil"), refusal.getMessage());
 	}
 
 	/** Ares' own packages in the output take no part, as the checks skip them. */

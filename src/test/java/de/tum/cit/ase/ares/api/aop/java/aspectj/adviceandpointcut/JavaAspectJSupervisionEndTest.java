@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
@@ -85,6 +86,21 @@ class JavaAspectJSupervisionEndTest {
 		assertTrue(createdAfterTheTest.goesUnchecked());
 		JavaAOPTestCaseSettings.endSupervision();
 		assertFalse(leftForTheNextTest.goesUnchecked());
+	}
+
+	/**
+	 * While a test is still ahead, a refusal names the policy as its reason, since
+	 * the allowances of the paused phase stay.
+	 */
+	@Test
+	void refusalBeforeTheTestNamesThePolicy() {
+		JavaAOPTestCaseSettings.reset();
+		JavaAOPTestCase.setJavaAdviceSettingValue("pathsAllowedToBeRead", new String[0], "ARCHUNIT", "ASPECTJ");
+		JavaAOPTestCaseSettings.pauseSupervision();
+
+		assertTrue(JavaAspectJAbstractAdviceDefinitions.isUncheckedOutsideASupervisedTest());
+		assertEquals(JavaAspectJAbstractAdviceDefinitions.localize("security.advice.denial.reason.no.rule.file"),
+				JavaAspectJAbstractAdviceDefinitions.buildDenialReason("file", "read", true));
 	}
 
 	/** An unguarded phase leaves every thread unchecked. */

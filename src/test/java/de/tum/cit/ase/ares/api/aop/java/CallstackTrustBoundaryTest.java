@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import de.tum.cit.ase.ares.api.jupiter.JupiterSecurityExtension;
 import java.lang.reflect.Method;
 import java.util.List;
 
@@ -31,10 +32,15 @@ import p.TrustedTestEvil;
  */
 class CallstackTrustBoundaryTest {
 
+	/**
+	 * Resets both copies of the settings, as a test that ended before in this JVM
+	 * leaves its mark in both.
+	 */
 	private static void resetSettings() throws Exception {
 		Method reset = JavaAOPTestCaseSettings.class.getDeclaredMethod("reset");
 		reset.setAccessible(true);
 		reset.invoke(null);
+		JupiterSecurityExtension.resetSettingsInBootstrapClassLoader();
 	}
 
 	@Test

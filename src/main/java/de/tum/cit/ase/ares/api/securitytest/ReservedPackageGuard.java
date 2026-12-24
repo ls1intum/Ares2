@@ -120,6 +120,18 @@ public final class ReservedPackageGuard {
 	}
 
 	/**
+	 * Whether a package is one of Ares' own reserved packages, not one of a
+	 * library.
+	 *
+	 * @param packageName the dotted package name to test
+	 * @return {@code true} if it lies under a reserved prefix of Ares
+	 */
+	public static boolean isOwnPackage(@Nullable String packageName) {
+		String reserved = reservedPrefixOf(packageName);
+		return reserved != null && reserved.startsWith(OWN_NAMESPACE);
+	}
+
+	/**
 	 * Throws a {@link SecurityException} if the given package is reserved.
 	 *
 	 * @since 2.0.0

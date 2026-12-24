@@ -9,9 +9,13 @@ import javax.annotation.Nonnull;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
+import org.junit.jupiter.api.ClassTemplate;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.platform.commons.JUnitException;
 import org.junit.platform.commons.support.AnnotationSupport;
+import org.junit.platform.commons.support.HierarchyTraversalMode;
+import org.junit.platform.commons.support.ReflectionSupport;
 import org.junit.platform.engine.TestExecutionResult;
 import org.junit.platform.engine.TestSource;
 import org.junit.platform.engine.support.descriptor.ClassSource;
@@ -42,6 +46,9 @@ public final class PlainTestsOfTheRun implements TestExecutionListener {
 	 */
 	private volatile String unchecked;
 
+	/** Names the suspension the plain test or class above started. */
+	private volatile Object suspension;
+
 	/** Creates the listener that JUnit loads as a service. */
 	public PlainTestsOfTheRun() {
 		super();
@@ -67,12 +74,13 @@ public final class PlainTestsOfTheRun implements TestExecutionListener {
 	public void executionStarted(@Nonnull TestIdentifier started) {
 		if (unchecked == null && JavaAOPTestCaseSettings.isSupervisionEnded() && isPlain(started)) {
 			unchecked = started.getUniqueId();
-			JupiterSecurityExtension.suspendSupervisionInBothClassLoaders();
+			suspension = JupiterSecurityExtension.suspendSupervisionInBothClassLoaders();
 		}
 	}
 
 	/**
-	 * Ends supervision again after the plain test or class that lifted the checks.
+	 * Checks again after the plain test or class that lifted the checks, unless an
+	 * Ares test of another run in this JVM was armed meanwhile.
 	 *
 	 * @param finished the test or container that finished
 	 * @param result   how it finished
@@ -81,7 +89,7 @@ public final class PlainTestsOfTheRun implements TestExecutionListener {
 	public void executionFinished(@Nonnull TestIdentifier finished, @Nonnull TestExecutionResult result) {
 		if (finished.getUniqueId().equals(unchecked)) {
 			unchecked = null;
-			JupiterSecurityExtension.endSupervisionInBothClassLoaders();
+			JupiterSecurityExtension.liftSuspension(suspension);
 		}
 	}
 
@@ -95,25 +103,45 @@ public final class PlainTestsOfTheRun implements TestExecutionListener {
 	 */
 	private boolean isPlain(@Nonnull TestIdentifier started) {
 		TestPlan plan = running;
-		return plan != null && started.getSource().filter(source -> !mayBeGuarded(source)).isPresent()
-				&& plan.getDescendants(started).stream().map(TestIdentifier::getSource).flatMap(Optional::stream)
-						.noneMatch(PlainTestsOfTheRun::mayBeGuarded);
+		return plan != null && started.getSource().isPresent()
+				&& Stream.concat(around(plan, started), plan.getDescendants(started).stream())
+						.map(TestIdentifier::getSource).flatMap(Optional::stream).noneMatch(source -> mayBeGuarded(source, false))
+				&& Stream.concat(Stream.of(started), plan.getDescendants(started).stream())
+						.map(TestIdentifier::getSource).flatMap(Optional::stream).noneMatch(source -> mayBeGuarded(source, true));
 	}
 
 	/**
-	 * Whether Ares guards a test, by an annotation on its method, its class or a
-	 * class around that. A test that is no class or method, or that cannot be read,
-	 * counts as guarded, so the checks stay.
+	 * A test and what is around it in the run, whose guard JUnit applies to it too.
+	 * The run decides, not the class a nested class is written in, as a nested
+	 * class can be inherited.
 	 *
-	 * @param source where the test comes from
+	 * @param plan    the tests of the run
+	 * @param started the test or container
+	 * @return the test, the container around it and so on
+	 */
+	private static Stream<TestIdentifier> around(@Nonnull TestPlan plan, @Nonnull TestIdentifier started) {
+		return Stream.iterate(Optional.of(started), Optional::isPresent, inner -> inner.flatMap(plan::getParent))
+				.flatMap(Optional::stream);
+	}
+
+	/**
+	 * Whether Ares guards a test or container, by an annotation on its method or
+	 * class. A test that is no class or method, or that cannot be read, counts as
+	 * guarded, so the checks stay.
+	 *
+	 * @param source      where the test comes from
+	 * @param withMembers whether to search the members of a template class too,
+	 *                    which JUnit names only while it runs the template
 	 * @return {@code false} only if Ares surely does not guard it
 	 */
-	private static boolean mayBeGuarded(@Nonnull TestSource source) {
+	private static boolean mayBeGuarded(@Nonnull TestSource source, boolean withMembers) {
 		try {
 			if (source instanceof MethodSource method) {
-				return isGuarded(method.getJavaMethod()) || isGuardedClass(method.getJavaClass());
+				return isGuarded(method.getJavaMethod()) || isGuarded(method.getJavaClass());
 			}
-			return !(source instanceof ClassSource type) || isGuardedClass(type.getJavaClass());
+			return !(source instanceof ClassSource type) || isGuarded(type.getJavaClass())
+					|| withMembers && AnnotationSupport.isAnnotated(type.getJavaClass(), ClassTemplate.class)
+							&& hasGuardedMember(type.getJavaClass());
 		} catch (JUnitException | LinkageError | AnnotationFormatError | TypeNotPresentException
 				| SecurityException unreadable) {
 			return true;
@@ -121,21 +149,18 @@ public final class PlainTestsOfTheRun implements TestExecutionListener {
 	}
 
 	/**
-	 * Whether a class or a class around it registers Ares' guard, which JUnit also
-	 * applies to nested classes.
+	 * Whether a method or nested class of a class registers Ares' guard, inherited
+	 * ones and those of nested classes included.
 	 *
 	 * @param testClass the class
-	 * @return {@code true} if Ares guards its tests
+	 * @return {@code true} if one does
 	 */
-	private static boolean isGuardedClass(@Nonnull Class<?> testClass) {
-		Class<?> around = testClass;
-		while (around != null) {
-			if (isGuarded(around)) {
-				return true;
-			}
-			around = around.getEnclosingClass();
-		}
-		return false;
+	private static boolean hasGuardedMember(@Nonnull Class<?> testClass) {
+		return !ReflectionSupport
+				.findMethods(testClass, PlainTestsOfTheRun::isGuarded, HierarchyTraversalMode.TOP_DOWN).isEmpty()
+				|| ReflectionSupport
+						.findNestedClasses(testClass, nested -> AnnotationSupport.isAnnotated(nested, Nested.class))
+						.stream().anyMatch(nested -> isGuarded(nested) || hasGuardedMember(nested));
 	}
 
 	/**
