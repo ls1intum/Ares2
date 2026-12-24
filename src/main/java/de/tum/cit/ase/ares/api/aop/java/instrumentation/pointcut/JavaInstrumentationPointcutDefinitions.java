@@ -523,6 +523,12 @@ public final class JavaInstrumentationPointcutDefinitions {
 			Map.entry("java.lang.ClassLoader", List.of("getResourceAsStream")),
 			// java.net.URL.openStream is a network fetch, not a file read; it is bound to
 			// the network connect/receive pointcuts below, not here.
+			// These name a file that the JDK opens later on another thread, where the
+			// supervised code is no longer on the stack. Every other method that opens a
+			// file inside the JDK is seen at that inner opening.
+			Map.entry("java.net.http.HttpRequest$BodyPublishers", List.of("ofFile")),
+			Map.entry("com.sun.net.httpserver.SimpleFileServer", List.of("createFileHandler", "createFileServer")),
+			Map.entry("jdk.jfr.consumer.EventStream", List.of("openRepository")),
 			// java.awt
 			Map.entry("java.awt.Toolkit", List.of("createImage", "getImage")),
 			Map.entry("java.awt.Font", List.of("createFont", "createFonts")),
@@ -624,6 +630,11 @@ public final class JavaInstrumentationPointcutDefinitions {
 			Map.entry("java.lang.ProcessBuilder", List.of("redirectOutput", "redirectError")),
 			Map.entry("java.lang.ProcessBuilder$Redirect", List.of("to", "appendTo")),
 			Map.entry("javax.imageio.stream.FileImageOutputStream", List.of("<init>")),
+			// These name a file that the JDK writes later on another thread or natively, so
+			// no inner opening is seen.
+			Map.entry("com.sun.management.HotSpotDiagnosticMXBean", List.of("dumpHeap", "dumpThreads")),
+			Map.entry("java.net.http.HttpResponse$BodyHandlers", List.of("ofFile", "ofFileDownload")),
+			Map.entry("java.net.http.HttpResponse$BodySubscribers", List.of("ofFile")),
 			// javax.print
 			Map.entry("javax.print.DocPrintJob", List.of("print")),
 			// javax.imageio

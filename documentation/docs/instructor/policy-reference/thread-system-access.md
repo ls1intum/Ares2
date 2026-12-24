@@ -82,6 +82,8 @@ The implicit tokens exist because not every thread is created by name. A paralle
 
 `Lambda-Expression` covers a thread body supplied as a lambda, which has no nameable class.
 
-Asking a thread about itself needs no entry: `Thread.currentThread()`, `getName()`,
-`isInterrupted()` and the other getters are allowed under any policy. Starting, renaming,
-interrupting or waiting for a thread still is not, while the list is empty.
+Asking a thread about itself needs no entry. These calls are allowed under any policy:
+`Thread.currentThread()`, `getName()`, `getId()`, `threadId()`, `getPriority()`, `getState()`,
+`isAlive()`, `isDaemon()`, `isInterrupted()` and `isVirtual()`. While the list is empty, Ares
+refuses starting, renaming, interrupting or waiting for a thread, as well as the getters
+for the stack trace, the thread group, the context class loader and the exception handlers.

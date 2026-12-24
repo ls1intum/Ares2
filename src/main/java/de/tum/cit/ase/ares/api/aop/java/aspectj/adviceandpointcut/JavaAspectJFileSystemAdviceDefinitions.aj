@@ -190,12 +190,16 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 *
 	 * @param methodKey  the called method as declaring type and name
 	 * @param methodName the called method's name
+	 * @param parameters the call arguments
 	 * @param instance   the receiver, or {@code null} for a static call
 	 * @return the rule for the call's arguments
 	 */
 	@Nonnull
 	private static IgnoreValues parameterIgnoreValues(@Nonnull String methodKey, @Nonnull String methodName,
-			@Nullable Object instance) {
+			@Nullable Object[] parameters, @Nullable Object instance) {
+		if (namesAFileForTheJdk(methodKey, methodName, instance)) {
+			return onlyTheNamedFile(parameters);
+		}
 		@Nullable
 		IgnoreValues exact = FILE_SYSTEM_IGNORE_PARAMETERS_EXCEPT.get(methodKey);
 		if (exact != null) {
@@ -265,6 +269,53 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * What the check sees when a string is handed to an XML parser. It counts as a
+	 * file in the working folder, so a rule for that folder permits the call.
+	 */
+	@Nonnull
+	private static final String XML_TEXT = "XML text";
+
+	/**
+	 * Tells whether one of the arguments is a {@code StringReader} or a JDK reader
+	 * wrapped around one.
+	 *
+	 * @param arguments the arguments of the intercepted call
+	 * @return whether the call hands over text the code holds as a string
+	 */
+	private static boolean handsOverText(@Nonnull Object[] arguments) {
+		for (Object argument : arguments) {
+			if (argument instanceof java.io.Reader reader && readsText(reader)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Tells whether a reader is a {@code StringReader} or wraps one. A JDK wrapper
+	 * uses the wrapped reader as its lock. If the lock cannot be read, a wrapper
+	 * counts as reading text.
+	 *
+	 * @param reader the reader
+	 * @return whether the characters come from a string
+	 */
+	private static boolean readsText(@Nonnull java.io.Reader reader) {
+		if (reader instanceof java.io.StringReader) {
+			return true;
+		}
+		if (!(reader instanceof java.io.BufferedReader) && !(reader instanceof java.io.FilterReader)) {
+			return false;
+		}
+		try {
+			java.lang.reflect.Field lock = java.io.Reader.class.getDeclaredField("lock");
+			lock.setAccessible(true);
+			return lock.get(reader) instanceof java.io.Reader wrapped && wrapped != reader && readsText(wrapped);
+		} catch (ReflectiveOperationException | InaccessibleObjectException unreadable) {
+			return true;
+		}
 	}
 
 	/**
@@ -983,7 +1034,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 					foldersAboveCount);
 		} else {
 			touchedPath = parameters == null || parameters.length == 0 ? null
-					: findProtectedPathOf(onEntries, parameters, parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature), methodName, instance),
+					: findProtectedPathOf(onEntries, parameters, parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature), methodName, parameters, instance),
 							protectedPaths, foldersAboveCount);
 		}
 		if (touchedPath == null && instance != null) {
@@ -1273,6 +1324,139 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
+	 * The JDK methods that open the file they are given for reading somewhere
+	 * inside the JDK, or on another thread later. Only the file among their
+	 * arguments is a path, and no field of the receiver is.
+	 */
+	@Nonnull
+	private static final Set<String> NAMED_FILE_READERS = Set.of("com.sun.net.httpserver.SimpleFileServer.createFileHandler",
+			"com.sun.net.httpserver.SimpleFileServer.createFileServer", "java.awt.color.ICC_Profile.getInstance",
+			"java.lang.classfile.ClassFile.parse", "java.lang.classfile.ClassFile.verify",
+			"java.net.http.HttpRequest.BodyPublishers.ofFile", "java.security.KeyStore.Builder.newInstance",
+			"java.security.KeyStore.getInstance", "javax.sound.SoundClip.createSoundClip",
+			"javax.sound.midi.MidiSystem.getMidiFileFormat", "javax.sound.midi.MidiSystem.getSequence",
+			"javax.sound.sampled.AudioSystem.getAudioFileFormat", "javax.swing.ImageIcon.<init>", "javax.xml.catalog.CatalogManager.catalog",
+			"javax.xml.catalog.CatalogManager.catalogResolver",
+			"javax.xml.transform.stream.StreamSource.<init>", "javax.xml.transform.stream.StreamSource.setSystemId",
+			"javax.xml.validation.SchemaFactory.newSchema", "jdk.jfr.Configuration.create",
+			"jdk.jfr.consumer.EventStream.openFile", "jdk.jfr.consumer.EventStream.openRepository",
+			"jdk.jfr.consumer.RecordingFile.<init>", "jdk.jfr.consumer.RecordingFile.readAllEvents");
+
+	/**
+	 * The JDK methods that write the file they are given, creating it if it is
+	 * missing. Only the file among their arguments is a path, and no field of the
+	 * receiver is.
+	 */
+	@Nonnull
+	private static final Set<String> NAMED_FILE_WRITERS = Set.of(
+			"com.sun.management.HotSpotDiagnosticMXBean.dumpHeap",
+			"com.sun.management.HotSpotDiagnosticMXBean.dumpThreads", "java.awt.color.ICC_Profile.write",
+			"java.lang.classfile.ClassFile.buildModuleTo", "java.lang.classfile.ClassFile.buildTo",
+			"java.net.http.HttpResponse.BodyHandlers.ofFile", "java.net.http.HttpResponse.BodySubscribers.ofFile",
+			"javax.sound.midi.MidiSystem.write", "javax.sound.sampled.AudioSystem.write",
+			"javax.xml.transform.stream.StreamResult.<init>", "javax.xml.transform.stream.StreamResult.setSystemId",
+			"jdk.jfr.Recording.dump", "jdk.jfr.Recording.setDestination", "jdk.jfr.consumer.RecordingFile.write",
+			"jdk.jfr.consumer.RecordingStream.dump", "jdk.management.jfr.RemoteRecordingStream.dump");
+
+	/**
+	 * The JDK methods that are given a folder and write files of names the code does
+	 * not choose into it, so the folder itself is checked.
+	 */
+	@Nonnull
+	private static final Set<String> NAMED_FOLDER_WRITERS = Set.of(
+			"java.net.http.HttpResponse.BodyHandlers.ofFileDownload",
+			"jdk.management.jfr.RemoteRecordingStream.<init>");
+
+	/**
+	 * Tells whether a call is one of these methods, named by the class at the call
+	 * or by a class or interface of the receiver.
+	 *
+	 * @param methods    the methods to look among
+	 * @param methodKey  the called method as declaring type and name
+	 * @param methodName the called method's name
+	 * @param instance   the receiver, or {@code null}
+	 * @return whether the call is among them
+	 */
+	private static boolean isAmong(@Nonnull Set<String> methods, @Nonnull String methodKey, @Nonnull String methodName,
+			@Nullable Object instance) {
+		if (methods.contains(methodKey.replace('$', '.'))) {
+			return true;
+		}
+		String suffix = "." + methodName;
+		if (instance == null || methods.stream().noneMatch(method -> method.endsWith(suffix))) {
+			return false;
+		}
+		for (Class<?> type = instance.getClass(); type != null; type = type.getSuperclass()) {
+			if (methods.contains(type.getName().replace('$', '.') + suffix)) {
+				return true;
+			}
+			for (Class<?> implemented : type.getInterfaces()) {
+				if (methods.contains(implemented.getName().replace('$', '.') + suffix)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Tells whether a call hands the JDK a file or folder that the JDK opens by
+	 * itself.
+	 *
+	 * @param methodKey  the called method as declaring type and name
+	 * @param methodName the called method's name
+	 * @param instance   the receiver, or {@code null}
+	 * @return whether only the named file of the call is a path
+	 */
+	private static boolean namesAFileForTheJdk(@Nonnull String methodKey, @Nonnull String methodName,
+			@Nullable Object instance) {
+		return isAmong(NAMED_FILE_READERS, methodKey, methodName, instance)
+				|| isAmong(NAMED_FILE_WRITERS, methodKey, methodName, instance)
+				|| isAmong(NAMED_FOLDER_WRITERS, methodKey, methodName, instance);
+	}
+
+	/**
+	 * Selects the file among the arguments of such a call: the first {@code File}
+	 * or {@code Path} or list of addresses, otherwise a file name or address in first
+	 * place. A type, a
+	 * description or an open stream is no path.
+	 *
+	 * @param parameters the call arguments
+	 * @return the rule that keeps only the file
+	 */
+	@Nonnull
+	private static IgnoreValues onlyTheNamedFile(@Nullable Object[] parameters) {
+		if (parameters == null || parameters.length == 0) {
+			return IgnoreValues.ALL;
+		}
+		for (int i = 0; i < parameters.length; i++) {
+			if (parameters[i] instanceof File || parameters[i] instanceof Path || parameters[i] instanceof URI[]) {
+				return IgnoreValues.allExcept(i);
+			}
+		}
+		return parameters[0] instanceof String || parameters[0] instanceof URL ? IgnoreValues.allExcept(0)
+				: IgnoreValues.ALL;
+	}
+
+	/**
+	 * Returns the actions of writing files into a folder: a create, an overwrite, or
+	 * both, as the options say. Without options both are checked.
+	 *
+	 * @param options the options the files are opened with
+	 * @return the actions to check on the folder
+	 */
+	@Nonnull
+	private static List<Map.Entry<String, Boolean>> folderWritingActions(@Nonnull Set<StandardOpenOption> options) {
+		if (options.contains(StandardOpenOption.CREATE_NEW)) {
+			return List.of(Map.entry("create", true));
+		}
+		if (options.isEmpty() || options.contains(StandardOpenOption.CREATE)) {
+			return List.of(Map.entry("create", true), Map.entry("overwrite", false));
+		}
+		return List.of(Map.entry("overwrite", false));
+	}
+
+	/**
 	 * The process redirects that send a process's output to a file, creating it
 	 * if it is missing. They are checked like any other opening for writing; the
 	 * JDK opens the file only when the process starts, natively on Windows.
@@ -1486,16 +1670,23 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Remembers a ZIP file system that a noted opening returned.
+	 * Remembers a ZIP file system that a noted opening returned, if it is the one
+	 * of the noted archive. The note ends with the opening, also when that fails.
+	 * An opening inside another one ends both notes, so nothing is remembered under
+	 * the wrong archive.
 	 *
 	 * @param opened what the call returned, or {@code null}
+	 * @param failed whether the call threw
 	 */
-	private static void rememberArchive(@Nullable Object opened) {
+	private static void rememberArchive(@Nullable Object opened, boolean failed) {
 		Map.Entry<Path, Boolean> noted = ARCHIVE_BEING_OPENED.get();
-		if (noted == null || !isZipFileSystem(opened)) {
+		if (failed || opened instanceof FileSystem) {
+			ARCHIVE_BEING_OPENED.remove();
+		}
+		if (noted == null || failed || !isZipFileSystem(opened)
+				|| !noted.getKey().equals(entryPlace(Path.of(opened.toString()).toAbsolutePath()))) {
 			return;
 		}
-		ARCHIVE_BEING_OPENED.remove();
 		synchronized (HANDLES_CREATED_UNDER_CHECK) {
 			ARCHIVES_OPENED_UNDER_CHECK.put((FileSystem) opened, noted.getKey());
 			if (noted.getValue()) {
@@ -1565,6 +1756,18 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
+	 * Tells whether a file system provider comes from outside the JDK. A call that
+	 * names no provider asks them all, and such a provider can return the file
+	 * system of another archive than the one named. Its inside then stays refused.
+	 *
+	 * @param providers the installed providers
+	 * @return whether one of them is not the JDK's own
+	 */
+	private static boolean isAnyFromOutsideTheJdk(@Nonnull List<?> providers) {
+		return !providers.stream().allMatch(provider -> isFromTheJdk(provider));
+	}
+
+	/**
 	 * Notes the file an allowed opening is about to create: the first path argument
 	 * that names nothing yet, not even a link.
 	 *
@@ -1599,7 +1802,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	static void rememberCreatedHandle(@Nullable Object handle, boolean failed) {
 		@Nullable
 		String created = ALLOWED_CREATION.get();
-		rememberArchive(handle);
+		rememberArchive(handle, failed);
 		if (created == null) {
 			return;
 		}
@@ -2728,11 +2931,15 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if (WRITE_OPENING_METHODS.contains(methodKey) || CHANNEL_OPENING_METHODS.contains(methodKey)) {
 			return openOptionActions(effectiveOpenOptions(methodKey, options));
 		}
+		if (isAmong(NAMED_FOLDER_WRITERS, methodKey, methodName, instance)) {
+			return folderWritingActions(options);
+		}
 		List<Map.Entry<String, Boolean>> optionActions = openOptionActions(options);
 		if (!optionActions.isEmpty()) {
 			return optionActions;
 		}
-		if (REDIRECT_TARGET_METHODS.contains(methodKey)) {
+		if (REDIRECT_TARGET_METHODS.contains(methodKey)
+				|| isAmong(NAMED_FILE_WRITERS, methodKey, methodName, instance)) {
 			return List.of(Map.entry(WRITE_ACTION, true));
 		}
 		if (READ_WRITE_OPENING_METHODS.contains(methodKey) && parameters != null && parameters.length > 0
@@ -3065,6 +3272,19 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * @author Markus Paulsen
 	 */
 	public void checkFileSystemInteraction(@Nonnull String action, @Nonnull JoinPoint thisJoinPoint) {
+		checkFileSystemInteraction(action, thisJoinPoint, thisJoinPoint.getArgs());
+	}
+
+	/**
+	 * Checks a call like {@link #checkFileSystemInteraction(String, JoinPoint)},
+	 * with other values in place of its arguments.
+	 *
+	 * @param action        the raw action name, which drives every decision
+	 * @param thisJoinPoint the join point of the intercepted call
+	 * @param parameters    the values to check as the arguments
+	 */
+	private void checkFileSystemInteraction(@Nonnull String action, @Nonnull JoinPoint thisJoinPoint,
+			@Nonnull Object[] parameters) {
 		// Re-entrancy guard: under load-time weaving the advice body's own file-system
 		// and stack-walk work is itself woven and re-enters this advice on the same
 		// thread, causing unbounded recursion (and ClassCircularityError during class
@@ -3078,7 +3298,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return;
 		}
 		try {
-			checkFileSystemInteractionImpl(action, thisJoinPoint);
+			checkFileSystemInteractionImpl(action, thisJoinPoint, parameters);
 		} finally {
 			exitAdvice();
 		}
@@ -3185,7 +3405,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		String[] inspectablePaths = inspectablePaths();
 		List<Object> observed = new ArrayList<>();
 		Collections.addAll(observed, filterVariables(parameters,
-				parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature), methodName, instance)));
+				parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature), methodName, parameters, instance)));
 		if (instance != null) {
 			observed.add(instance);
 		}
@@ -3212,8 +3432,10 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 *
 	 * @param action the raw action name, which drives every decision
 	 * @param thisJoinPoint the join point of the intercepted call
+	 * @param parameters the values to check as the arguments
 	 */
-	private void checkFileSystemInteractionImpl(@Nonnull String action, @Nonnull JoinPoint thisJoinPoint) {
+	private void checkFileSystemInteractionImpl(@Nonnull String action, @Nonnull JoinPoint thisJoinPoint,
+			@Nonnull Object[] parameters) {
 		@Nullable
 		final String aopMode = getValueFromSettings("aopMode");
 		if (aopMode == null || !aopMode.equals("ASPECTJ")) {
@@ -3226,8 +3448,6 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		@Nullable
 		final String[] allowedClasses = getValueFromSettings("allowedListedClasses");
-		@Nonnull
-		Object[] parameters = thisJoinPoint.getArgs();
 		@Nullable
 		Object instance = thisJoinPoint.getTarget();
 		@Nonnull
@@ -3293,6 +3513,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			instance = null;
 			attributes = new Object[0];
 		}
+		if (namesAFileForTheJdk(declaringTypeName + "." + methodName, methodName, instance)) {
+			attributes = new Object[0];
+		}
 		refuseChangeOfProtectedPath(action, declaringTypeName, methodName, fullMethodSignature, attributes, parameters,
 				instance, systemMethodToCheck, studentCalledMethod, thisJoinPoint);
 		checkMoveAddsNoAccess(action, declaringTypeName, methodName, parameters, instance, systemMethodToCheck,
@@ -3336,7 +3559,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				parameters, parameterTypeNames(thisJoinPoint.getSignature()), instance);
 		@Nonnull
 		IgnoreValues ignoredParameters = parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature),
-				methodName, instance);
+				methodName, parameters, instance);
 		boolean createsAFile = false;
 		for (Map.Entry<String, Boolean> actionCheck : actionsToValidate) {
 			String actionToCheck = WRITE_ACTION.equals(actionCheck.getKey())
@@ -3776,6 +3999,13 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	before():
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlTextMethods() {
+		if (handsOverText(thisJoinPoint.getArgs())) {
+			checkFileSystemInteraction("read", thisJoinPoint, new Object[] { XML_TEXT });
+		}
+	}
+
+	before():
 					de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.fileWriteMethods() ||
 					de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.filesWriteMethods() ||
 					de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.fileOutputStreamInitMethods() ||
@@ -3850,6 +4080,10 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * Ares allowed the call to create the file that handle has open.
 	 */
 	after() returning(Object result): fileOpeningCalls() {
+		if (result instanceof FileSystem && thisJoinPoint.getTarget() == null
+				&& isAnyFromOutsideTheJdk(java.nio.file.spi.FileSystemProvider.installedProviders())) {
+			ARCHIVE_BEING_OPENED.remove();
+		}
 		rememberCreatedHandle(result, false);
 	}
 

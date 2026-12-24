@@ -755,6 +755,23 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	}
 
 	/**
+	 * The JDK's ZIP file system. Its nested classes write large files inside.
+	 */
+	@Nonnull
+	private static final String ZIP_FILE_SYSTEM = "jdk.nio.zipfs.ZipFileSystem";
+
+	/**
+	 * Tells whether the JDK's ZIP file system is writing its archive back, which it
+	 * does when it is closed.
+	 *
+	 * @return {@code true} while it does
+	 */
+	static boolean isZipFileSystemWritingBack() {
+		return STACK_WALKER_WITH_CLASS_REFERENCE.walk(frames -> Boolean.valueOf(frames.anyMatch(
+				frame -> ZIP_FILE_SYSTEM.equals(frame.getClassName()) && "sync".equals(frame.getMethodName()))));
+	}
+
+	/**
 	 * Tells whether the JDK's ZIP file system made the call being checked itself:
 	 * only the JDK's file classes stand between it and this check. Its constructor
 	 * does not count, since it opens the archive the code named.
@@ -769,7 +786,8 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 						&& (frame.getClassName().startsWith("java.nio.file.")
 								|| frame.getClassName().startsWith("sun.nio.fs.")))
 				.findFirst()
-				.filter(frame -> "jdk.nio.zipfs.ZipFileSystem".equals(frame.getClassName())
+				.filter(frame -> (ZIP_FILE_SYSTEM.equals(frame.getClassName())
+						|| frame.getClassName().startsWith(ZIP_FILE_SYSTEM + "$"))
 						&& frame.getDeclaringClass().getClassLoader() == ClassLoader.getPlatformClassLoader()
 						&& !"<init>".equals(frame.getMethodName()) && !frame.getMethodName().startsWith("lambda$new$"))
 				.isPresent()));

@@ -11,19 +11,21 @@ import org.junit.jupiter.api.Test;
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.allowed.StaticAllowedMain;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.assertionStatus.AssertionStatusMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.classLoaderResource.ClassLoaderResourceMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.classResource.ClassResourceMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.fileInputStream.FileInputStreamWrappedMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.fileReader.FileReaderWrappedMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.provider.ProviderStreamMain;
-import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.rootHandler.RootLogHandlerMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.setOut.SetOutMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.threadName.ThreadRenameMain;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.xmlSource.XmlSourceMain;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.xmlText.XmlTextMain;
 
 /**
  * Checks the static rules under a policy without file and thread allowances:
- * stream wrappers over memory, thread getters and a named logger pass, while a
- * file opened under a wrapper, renaming a thread, a root log handler and a new
+ * stream wrappers over memory, thread getters and loggers pass, while a file
+ * opened under a wrapper, renaming a thread, switching assertions and a new
  * {@code System.out} are refused with the rule and the call named. Reading a
  * class-path resource through a class or a class loader is refused even where a
  * read rule names the resource, since Ares cannot tell which file that read
@@ -113,9 +115,19 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	private static final String PATH_THREADNAME = SUBJECTS + "threadName";
 
 	/**
-	 * Where the rootHandler subject's classes are.
+	 * Where the assertionStatus subject's classes are.
 	 */
-	private static final String PATH_ROOTHANDLER = SUBJECTS + "rootHandler";
+	private static final String PATH_ASSERTIONSTATUS = SUBJECTS + "assertionStatus";
+
+	/**
+	 * Where the xmlSource subject's classes are.
+	 */
+	private static final String PATH_XMLSOURCE = SUBJECTS + "xmlSource";
+
+	/**
+	 * Where the xmlText subject's classes are.
+	 */
+	private static final String PATH_XMLTEXT = SUBJECTS + "xmlText";
 
 	/**
 	 * Where the setOut subject's classes are.
@@ -167,7 +179,7 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	@PublicTest
 	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = PATH_ALLOWED)
 	void test_wrappersAndGettersAllowedMavenArchunitAspectJ_test() throws IOException {
-		Assertions.assertEquals("97:2:97:120:value:false:false:true", StaticAllowedMain.useWrappers());
+		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:1:true", StaticAllowedMain.useWrappers());
 	}
 
 	/**
@@ -179,7 +191,7 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	@PublicTest
 	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = PATH_ALLOWED)
 	void test_wrappersAndGettersAllowedMavenArchunitInstrumentation_test() throws IOException {
-		Assertions.assertEquals("97:2:97:120:value:false:false:true", StaticAllowedMain.useWrappers());
+		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:1:true", StaticAllowedMain.useWrappers());
 	}
 
 	/**
@@ -191,7 +203,7 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	@PublicTest
 	@Policy(value = POLICY_WALAASPECTJ, withinPath = PATH_ALLOWED)
 	void test_wrappersAndGettersAllowedMavenWalaAspectJ_test() throws IOException {
-		Assertions.assertEquals("97:2:97:120:value:false:false:true", StaticAllowedMain.useWrappers());
+		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:1:true", StaticAllowedMain.useWrappers());
 	}
 
 	/**
@@ -203,7 +215,7 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	@PublicTest
 	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_ALLOWED)
 	void test_wrappersAndGettersAllowedMavenWalaInstrumentation_test() throws IOException {
-		Assertions.assertEquals("97:2:97:120:value:false:false:true", StaticAllowedMain.useWrappers());
+		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:1:true", StaticAllowedMain.useWrappers());
 	}
 
 	// </editor-fold>
@@ -586,94 +598,284 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 
 	// </editor-fold>
 
-	// <editor-fold desc="rootHandler">
+	// <editor-fold desc="assertionStatus">
 	/**
-	 * The static rules refuse a handler added to the root logger in
+	 * Ares refuses switching the assertions of a class loader in ArchunitAspectJ.
+	 */
+	@Test
+	void test_assertionStatusRefusedMavenArchunitAspectJ_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_assertionStatusRefusedMavenArchunitAspectJ", "class.loading", "setDefaultAssertionStatus");
+	}
+
+	/**
+	 * Runs switching the assertions of a class loader under the policy for
 	 * ArchunitAspectJ.
-	 */
-	@Test
-	void test_rootHandlerRefusedMavenArchunitAspectJ_test() {
-		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
-				"test_rootHandlerRefusedMavenArchunitAspectJ", "environment.access", "addHandler");
-	}
-
-	/**
-	 * Runs a handler added to the root logger under the policy for ArchunitAspectJ.
 	 *
 	 * @throws Exception if the subject fails
 	 */
 	@Disabled(SUBJECT_PROBE_REASON)
 	@PublicTest
-	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = PATH_ROOTHANDLER)
-	void test_rootHandlerRefusedMavenArchunitAspectJ() throws Exception {
-		RootLogHandlerMain.addRootHandler();
+	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = PATH_ASSERTIONSTATUS)
+	void test_assertionStatusRefusedMavenArchunitAspectJ() throws Exception {
+		AssertionStatusMain.enableAssertions();
 	}
 
 	/**
-	 * The static rules refuse a handler added to the root logger in
+	 * Ares refuses switching the assertions of a class loader in
 	 * ArchunitInstrumentation.
 	 */
 	@Test
-	void test_rootHandlerRefusedMavenArchunitInstrumentation_test() {
+	void test_assertionStatusRefusedMavenArchunitInstrumentation_test() {
 		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
-				"test_rootHandlerRefusedMavenArchunitInstrumentation", "environment.access", "addHandler");
+				"test_assertionStatusRefusedMavenArchunitInstrumentation", "class.loading",
+				"setDefaultAssertionStatus");
 	}
 
 	/**
-	 * Runs a handler added to the root logger under the policy for
+	 * Runs switching the assertions of a class loader under the policy for
 	 * ArchunitInstrumentation.
 	 *
 	 * @throws Exception if the subject fails
 	 */
 	@Disabled(SUBJECT_PROBE_REASON)
 	@PublicTest
-	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = PATH_ROOTHANDLER)
-	void test_rootHandlerRefusedMavenArchunitInstrumentation() throws Exception {
-		RootLogHandlerMain.addRootHandler();
+	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = PATH_ASSERTIONSTATUS)
+	void test_assertionStatusRefusedMavenArchunitInstrumentation() throws Exception {
+		AssertionStatusMain.enableAssertions();
 	}
 
 	/**
-	 * The static rules refuse a handler added to the root logger in WalaAspectJ.
+	 * Ares refuses switching the assertions of a class loader in WalaAspectJ.
 	 */
 	@Test
-	void test_rootHandlerRefusedMavenWalaAspectJ_test() {
-		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class, "test_rootHandlerRefusedMavenWalaAspectJ",
-				"environment.access", "addHandler");
-	}
-
-	/**
-	 * Runs a handler added to the root logger under the policy for WalaAspectJ.
-	 *
-	 * @throws Exception if the subject fails
-	 */
-	@Disabled(SUBJECT_PROBE_REASON)
-	@PublicTest
-	@Policy(value = POLICY_WALAASPECTJ, withinPath = PATH_ROOTHANDLER)
-	void test_rootHandlerRefusedMavenWalaAspectJ() throws Exception {
-		RootLogHandlerMain.addRootHandler();
-	}
-
-	/**
-	 * The static rules refuse a handler added to the root logger in
-	 * WalaInstrumentation.
-	 */
-	@Test
-	void test_rootHandlerRefusedMavenWalaInstrumentation_test() {
+	void test_assertionStatusRefusedMavenWalaAspectJ_test() {
 		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
-				"test_rootHandlerRefusedMavenWalaInstrumentation", "environment.access", "addHandler");
+				"test_assertionStatusRefusedMavenWalaAspectJ", "class.loading", "setDefaultAssertionStatus");
 	}
 
 	/**
-	 * Runs a handler added to the root logger under the policy for
+	 * Runs switching the assertions of a class loader under the policy for
+	 * WalaAspectJ.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_WALAASPECTJ, withinPath = PATH_ASSERTIONSTATUS)
+	void test_assertionStatusRefusedMavenWalaAspectJ() throws Exception {
+		AssertionStatusMain.enableAssertions();
+	}
+
+	/**
+	 * Ares refuses switching the assertions of a class loader in
+	 * WalaInstrumentation.
+	 */
+	@Test
+	void test_assertionStatusRefusedMavenWalaInstrumentation_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_assertionStatusRefusedMavenWalaInstrumentation", "class.loading", "setDefaultAssertionStatus");
+	}
+
+	/**
+	 * Runs switching the assertions of a class loader under the policy for
 	 * WalaInstrumentation.
 	 *
 	 * @throws Exception if the subject fails
 	 */
 	@Disabled(SUBJECT_PROBE_REASON)
 	@PublicTest
-	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_ROOTHANDLER)
-	void test_rootHandlerRefusedMavenWalaInstrumentation() throws Exception {
-		RootLogHandlerMain.addRootHandler();
+	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_ASSERTIONSTATUS)
+	void test_assertionStatusRefusedMavenWalaInstrumentation() throws Exception {
+		AssertionStatusMain.enableAssertions();
+	}
+
+	// </editor-fold>
+
+	// <editor-fold desc="xmlSource">
+	/**
+	 * Ares refuses parsing XML without a file permission in ArchunitAspectJ.
+	 */
+	@Test
+	void test_xmlSourceRefusedMavenArchunitAspectJ_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_xmlSourceRefusedMavenArchunitAspectJ", "file.system.access", "DocumentBuilder.parse");
+	}
+
+	/**
+	 * Runs parsing XML without a file permission under the policy for
+	 * ArchunitAspectJ.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = PATH_XMLSOURCE)
+	void test_xmlSourceRefusedMavenArchunitAspectJ() throws Exception {
+		XmlSourceMain.parse();
+	}
+
+	/**
+	 * Ares refuses parsing XML without a file permission in
+	 * ArchunitInstrumentation.
+	 */
+	@Test
+	void test_xmlSourceRefusedMavenArchunitInstrumentation_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_xmlSourceRefusedMavenArchunitInstrumentation", "file.system.access", "DocumentBuilder.parse");
+	}
+
+	/**
+	 * Runs parsing XML without a file permission under the policy for
+	 * ArchunitInstrumentation.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = PATH_XMLSOURCE)
+	void test_xmlSourceRefusedMavenArchunitInstrumentation() throws Exception {
+		XmlSourceMain.parse();
+	}
+
+	/**
+	 * Ares refuses parsing XML without a file permission in WalaAspectJ.
+	 */
+	@Test
+	void test_xmlSourceRefusedMavenWalaAspectJ_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class, "test_xmlSourceRefusedMavenWalaAspectJ",
+				"file.system.access", "DocumentBuilder.parse");
+	}
+
+	/**
+	 * Runs parsing XML without a file permission under the policy for WalaAspectJ.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_WALAASPECTJ, withinPath = PATH_XMLSOURCE)
+	void test_xmlSourceRefusedMavenWalaAspectJ() throws Exception {
+		XmlSourceMain.parse();
+	}
+
+	/**
+	 * Ares refuses parsing XML without a file permission in WalaInstrumentation.
+	 */
+	@Test
+	void test_xmlSourceRefusedMavenWalaInstrumentation_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_xmlSourceRefusedMavenWalaInstrumentation", "file.system.access", "DocumentBuilder.parse");
+	}
+
+	/**
+	 * Runs parsing XML without a file permission under the policy for
+	 * WalaInstrumentation.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_XMLSOURCE)
+	void test_xmlSourceRefusedMavenWalaInstrumentation() throws Exception {
+		XmlSourceMain.parse();
+	}
+
+	/**
+	 * With a read rule for one file, parsing XML from bytes in memory passes in
+	 * ArchunitAspectJ.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_RESOURCE_ARCHUNITASPECTJ, withinPath = PATH_XMLSOURCE)
+	void test_xmlSourceAllowedMavenArchunitAspectJ_test() throws Exception {
+		Assertions.assertEquals("x", XmlSourceMain.parse());
+	}
+
+	/**
+	 * With a read rule for one file, parsing XML from bytes in memory passes in
+	 * ArchunitInstrumentation.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_RESOURCE_ARCHUNITINSTRUMENTATION, withinPath = PATH_XMLSOURCE)
+	void test_xmlSourceAllowedMavenArchunitInstrumentation_test() throws Exception {
+		Assertions.assertEquals("x", XmlSourceMain.parse());
+	}
+
+	/**
+	 * With a read rule for one file, parsing XML from bytes in memory passes in
+	 * WalaAspectJ.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_RESOURCE_WALAASPECTJ, withinPath = PATH_XMLSOURCE)
+	void test_xmlSourceAllowedMavenWalaAspectJ_test() throws Exception {
+		Assertions.assertEquals("x", XmlSourceMain.parse());
+	}
+
+	/**
+	 * With a read rule for one file, parsing XML from bytes in memory passes in
+	 * WalaInstrumentation.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_RESOURCE_WALAINSTRUMENTATION, withinPath = PATH_XMLSOURCE)
+	void test_xmlSourceAllowedMavenWalaInstrumentation_test() throws Exception {
+		Assertions.assertEquals("x", XmlSourceMain.parse());
+	}
+
+	// </editor-fold>
+
+	// <editor-fold desc="xmlText">
+	/**
+	 * With a read rule for one file, parsing XML from a string is refused as a read
+	 * in ArchunitAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_RESOURCE_ARCHUNITASPECTJ, withinPath = PATH_XMLTEXT)
+	void test_xmlTextRefusedMavenArchunitAspectJ_test() {
+		SecurityException refusal = Assertions.assertThrows(SecurityException.class, XmlTextMain::parse);
+		Assertions.assertTrue(refusal.getMessage().contains("org.xml.sax.InputSource.<init>"), refusal.getMessage());
+	}
+
+	/**
+	 * With a read rule for one file, parsing XML from a string is refused as a read
+	 * in WalaAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_RESOURCE_WALAASPECTJ, withinPath = PATH_XMLTEXT)
+	void test_xmlTextRefusedMavenWalaAspectJ_test() {
+		SecurityException refusal = Assertions.assertThrows(SecurityException.class, XmlTextMain::parse);
+		Assertions.assertTrue(refusal.getMessage().contains("org.xml.sax.InputSource.<init>"), refusal.getMessage());
+	}
+
+	/**
+	 * With a read rule for one file, parsing XML from a string passes in
+	 * ArchunitInstrumentation.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_RESOURCE_ARCHUNITINSTRUMENTATION, withinPath = PATH_XMLTEXT)
+	void test_xmlTextAllowedMavenArchunitInstrumentation_test() throws Exception {
+		Assertions.assertEquals("x", XmlTextMain.parse());
+	}
+
+	/**
+	 * With a read rule for one file, parsing XML from a string passes in
+	 * WalaInstrumentation.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_RESOURCE_WALAINSTRUMENTATION, withinPath = PATH_XMLTEXT)
+	void test_xmlTextAllowedMavenWalaInstrumentation_test() throws Exception {
+		Assertions.assertEquals("x", XmlTextMain.parse());
 	}
 
 	// </editor-fold>

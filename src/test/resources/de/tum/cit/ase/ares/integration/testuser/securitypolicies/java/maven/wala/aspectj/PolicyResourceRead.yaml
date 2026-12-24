@@ -21,5 +21,8 @@ regardingTheSupervisedCode:
     regardingThreadCreations: [ ]
     regardingPackageImports:
       - importTheFollowingPackage: "java.nio.charset"
+      - importTheFollowingPackage: "javax.xml.parsers"
+      - importTheFollowingPackage: "org.w3c.dom"
+      - importTheFollowingPackage: "org.xml.sax"
     regardingTimeouts:
       - timeout: 3000

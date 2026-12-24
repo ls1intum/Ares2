@@ -125,8 +125,8 @@ final class OutputMirroringSources {
 						hiddenTest = hidden;
 						originalOut = System.out;
 						originalErr = System.err;
-						boundedOut = boundedOver(originalOut, hidden);
-						boundedErr = boundedOver(originalErr, hidden);
+						boundedOut = boundedOver(originalOut, hidden, "output_tester.output_maxExceeded");
+						boundedErr = boundedOver(originalErr, hidden, "output_tester.error_output_maxExceeded");
 						System.setOut(new PrintStream(boundedOut, true, StandardCharsets.UTF_8));
 						System.setErr(new PrintStream(boundedErr, true, StandardCharsets.UTF_8));
 						installed = true;
@@ -210,11 +210,12 @@ final class OutputMirroringSources {
 				 *
 				 * @param original the stream in place before the test
 				 * @param hidden whether generated visibility hides this test
+				 * @param limitMessageKey the message key for output past the limit
 				 * @return the bounded stream
 				 */
-				private static BoundedStream boundedOver(PrintStream original, boolean hidden) {
+				private static BoundedStream boundedOver(PrintStream original, boolean hidden, String limitMessageKey) {
 					OutputStream mirror = @SETTINGS@.@MIRRORED@ && !hidden ? original : null;
-					return new BoundedStream(mirror, @SETTINGS@.@LIMIT@);
+					return new BoundedStream(mirror, @SETTINGS@.@LIMIT@, limitMessageKey);
 				}
 
 				/**
@@ -266,6 +267,9 @@ final class OutputMirroringSources {
 					 */
 					private final long limit;
 
+					/** The message key for output past the limit, naming the stream. */
+					private final String limitMessageKey;
+
 					/** The characters accepted so far. */
 					private long count;
 
@@ -308,10 +312,12 @@ final class OutputMirroringSources {
 					 *
 					 * @param mirror where output is echoed, or null
 					 * @param limit  the most characters accepted
+					 * @param limitMessageKey the message key for output past the limit
 					 */
-					BoundedStream(OutputStream mirror, long limit) {
+					BoundedStream(OutputStream mirror, long limit, String limitMessageKey) {
 						this.mirror = mirror;
 						this.limit = limit;
+						this.limitMessageKey = limitMessageKey;
 					}
 
 					/**
@@ -489,8 +495,8 @@ final class OutputMirroringSources {
 					 * @param total the characters the refused write would bring the count to
 					 * @return the failure naming that total
 					 */
-					private static SecurityException tooMuch(long total) {
-						return new SecurityException(@MESSAGES@.localized("output_tester.output_maxExceeded", total));
+					private SecurityException tooMuch(long total) {
+						return new SecurityException(@MESSAGES@.localized(limitMessageKey, total));
 					}
 
 					/**

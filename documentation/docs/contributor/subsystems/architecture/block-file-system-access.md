@@ -262,6 +262,7 @@ Read APIs listed below access file contents or metadata without modifying them.
 | javax.xml.bind.Unmarshaller | unmarshal | ✅ | ✅ |
 | javax.xml.parsers.DocumentBuilder | parse | ✅ | ✅ |
 | javax.xml.parsers.SAXParser | parse | ✅ | ✅ |
+| org.xml.sax.XMLReader | parse | ✅ | ✅ |
 | java.awt.Toolkit | createImage | ✅ | ✅ |
 | java.awt.Toolkit | getImage | ✅ | ✅ |
 | javax.imageio.ImageIO | getImageReaders | ✅ | ✅ |

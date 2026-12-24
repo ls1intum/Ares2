@@ -8,6 +8,32 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.io.File+.listFiles(..)) ||
                     call(* java.io.File+.listRoots(..)) ||
                     call(* java.io.RandomAccessFile+.read(..)) ||
+                    // These methods open the file they are given inside the JDK, which is not
+                    // woven, so the call itself is checked. Overloads that name no file but a
+                    // type, an algorithm or an open stream are left out or name no path.
+                    call(* com.sun.net.httpserver.SimpleFileServer.createFileHandler(..)) ||
+                    call(* com.sun.net.httpserver.SimpleFileServer.createFileServer(..)) ||
+                    call(* java.awt.color.ICC_Profile.getInstance(java.lang.String)) ||
+                    call(* java.lang.classfile.ClassFile+.parse(..)) ||
+                    call(* java.lang.classfile.ClassFile+.verify(..)) ||
+                    call(* java.net.http.HttpRequest.BodyPublishers.ofFile(..)) ||
+                    call(* java.security.KeyStore.getInstance(java.io.File, ..)) ||
+                    call(* java.security.KeyStore.Builder.newInstance(.., java.io.File, ..)) ||
+                    call(* javax.sound.SoundClip.createSoundClip(..)) ||
+                    call(* javax.sound.midi.MidiSystem.getMidiFileFormat(..)) ||
+                    call(* javax.sound.midi.MidiSystem.getSequence(..)) ||
+                    call(* javax.sound.sampled.AudioSystem.getAudioFileFormat(..)) ||
+                    call(javax.swing.ImageIcon.new(..)) ||
+                    call(* javax.xml.catalog.CatalogManager.catalog(..)) ||
+                    call(* javax.xml.catalog.CatalogManager.catalogResolver(..)) ||
+                    call(javax.xml.transform.stream.StreamSource.new(java.io.File)) ||
+                    call(* javax.xml.transform.stream.StreamSource+.setSystemId(java.io.File)) ||
+                    call(* javax.xml.validation.SchemaFactory+.newSchema(..)) ||
+                    call(* jdk.jfr.Configuration.create(..)) ||
+                    call(* jdk.jfr.consumer.EventStream+.openFile(..)) ||
+                    call(* jdk.jfr.consumer.EventStream+.openRepository(..)) ||
+                    call(jdk.jfr.consumer.RecordingFile.new(..)) ||
+                    call(* jdk.jfr.consumer.RecordingFile.readAllEvents(..)) ||
                     // FileSystemView lists inside the JDK, which is not woven, so the
                     // call itself is checked against the directory it is given.
                     call(* javax.swing.filechooser.FileSystemView+.getFiles(..)) ||
@@ -30,6 +56,7 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.io.File+.setReadable(..)) ||
                     call(* java.io.File+.setWritable(..)) ||
                     call(* java.io.File+.renameTo(..)) ||
+                    call(* javax.swing.plaf.basic.BasicDirectoryModel+.renameFile(..)) ||
                     call(* java.io.DataOutput+.writeBoolean(..)) ||
                     call(* java.io.DataOutput+.writeByte(..)) ||
                     call(* java.io.DataOutput+.writeBytes(..)) ||
@@ -51,6 +78,25 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(javax.imageio.stream.FileImageOutputStream+.new(..)) ||
                     call(* javax.print.DocPrintJob+.print(..)) ||
                     call(* javax.sound.sampled.AudioSystem+.write(..)) ||
+                    // These methods write the file or folder they are given inside the JDK, or
+                    // later on another thread, so the call itself is checked.
+                    call(* com.sun.management.HotSpotDiagnosticMXBean+.dumpHeap(..)) ||
+                    call(* com.sun.management.HotSpotDiagnosticMXBean+.dumpThreads(..)) ||
+                    call(* java.awt.color.ICC_Profile+.write(java.lang.String)) ||
+                    call(* java.lang.classfile.ClassFile+.buildModuleTo(..)) ||
+                    call(* java.lang.classfile.ClassFile+.buildTo(..)) ||
+                    call(* java.net.http.HttpResponse.BodyHandlers.ofFile(..)) ||
+                    call(* java.net.http.HttpResponse.BodyHandlers.ofFileDownload(..)) ||
+                    call(* java.net.http.HttpResponse.BodySubscribers.ofFile(..)) ||
+                    call(* javax.sound.midi.MidiSystem.write(..)) ||
+                    call(javax.xml.transform.stream.StreamResult.new(java.io.File)) ||
+                    call(* javax.xml.transform.stream.StreamResult+.setSystemId(java.io.File)) ||
+                    call(* jdk.jfr.Recording+.dump(..)) ||
+                    call(* jdk.jfr.Recording+.setDestination(..)) ||
+                    call(* jdk.jfr.consumer.RecordingFile+.write(..)) ||
+                    call(* jdk.jfr.consumer.RecordingStream+.dump(..)) ||
+                    call(jdk.management.jfr.RemoteRecordingStream.new(..)) ||
+                    call(* jdk.management.jfr.RemoteRecordingStream+.dump(..)) ||
                     call(* javax.xml.transform.Transformer+.transform(..)) ||
                     call(* javax.xml.bind.Marshaller+.marshal(..)) ||
                     call(* java.util.zip.ZipOutputStream+.putNextEntry(..)) ||
@@ -124,6 +170,7 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
             (call(* java.awt.Desktop+.moveToTrash(..)) ||
                     call(* java.io.File+.delete(..)) ||
                     call(* java.io.File+.deleteOnExit(..)) ||
+                    call(* javax.swing.plaf.basic.BasicDirectoryModel+.renameFile(..)) ||
                     call(* org.apache.commons.io.FileUtils+.forceDelete(..)) ||
                     // Preferences.removeNode removes the node from the backing store, so it is
                     // a delete and is checked against the delete allow-list, not overwrite.
@@ -459,6 +506,15 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
     pointcut scannerInitMethods():
             (call(java.util.Scanner+.new(java.io.File, ..)) ||
                     call(java.util.Scanner+.new(java.nio.file.Path, ..)));
+
+    pointcut xmlTextMethods():
+            (call(org.xml.sax.InputSource+.new(java.io.Reader)) ||
+                    call(* org.xml.sax.InputSource+.setCharacterStream(java.io.Reader)) ||
+                    call(javax.xml.transform.stream.StreamSource+.new(java.io.Reader, ..)) ||
+                    call(* javax.xml.transform.stream.StreamSource+.setReader(java.io.Reader)) ||
+                    call(* javax.xml.stream.XMLInputFactory+.createXMLStreamReader(.., java.io.Reader)) ||
+                    call(* javax.xml.stream.XMLInputFactory+.createXMLEventReader(.., java.io.Reader)) ||
+                    call(* org.w3c.dom.ls.LSInput+.setCharacterStream(java.io.Reader)));
 
     pointcut desktopExecuteMethods():
             (call(* java.awt.Desktop+.open(..)) ||

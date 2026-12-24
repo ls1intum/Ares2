@@ -133,15 +133,6 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			Map.entry("java.util.Scanner.<init>", IgnoreValues.ALL),
 			// StringReader(String) - the argument is the text it reads, never a path.
 			Map.entry("java.io.StringReader.<init>", IgnoreValues.ALL),
-			// PrintStream(OutputStream|File|String, [boolean], [String charset]) - keep
-			// only index 0 (the sink); a charset name like "UTF-8" passed when wrapping a
-			// socket/stream is not a path. File/String-named PrintStreams still validate
-			// their path at index 0.
-			Map.entry("java.io.PrintStream.<init>", IgnoreValues.allExcept(0)),
-			// PrintWriter(String|File, String charset) and Formatter(String|File, String
-			// charset, [Locale]) - only the file (index 0); the charset name is not a path.
-			Map.entry("java.io.PrintWriter.<init>", IgnoreValues.allExcept(0)),
-			Map.entry("java.util.Formatter.<init>", IgnoreValues.allExcept(0)),
 			// InputStreamReader(InputStream, String charset) and OutputStreamWriter(
 			// OutputStream, String charset) wrap an open stream; the charset name is not a
 			// path.
@@ -151,6 +142,15 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			// charset name are not paths.
 			Map.entry("java.util.Properties.store", IgnoreValues.ALL),
 			Map.entry("java.util.Properties.storeToXML", IgnoreValues.ALL),
+			// PrintStream(OutputStream|File|String, [boolean], [String charset]) - keep
+			// only index 0 (the sink); a charset name like "UTF-8" passed when wrapping a
+			// socket/stream is not a path. File/String-named PrintStreams still validate
+			// their path at index 0.
+			Map.entry("java.io.PrintStream.<init>", IgnoreValues.allExcept(0)),
+			// PrintWriter(String|File, String charset) and Formatter(String|File, String
+			// charset, [Locale]) - only the file (index 0); the charset name is not a path.
+			Map.entry("java.io.PrintWriter.<init>", IgnoreValues.allExcept(0)),
+			Map.entry("java.util.Formatter.<init>", IgnoreValues.allExcept(0)),
 			// ImageIO.write(RenderedImage, String format, File|stream) - only the target
 			// (index 2); a format name like "png" is not a path.
 			Map.entry("javax.imageio.ImageIO.write", IgnoreValues.allExcept(2)),
@@ -197,12 +197,16 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 *
 	 * @param methodKey  the called method as declaring type and name
 	 * @param methodName the called method's name
+	 * @param parameters the call arguments
 	 * @param instance   the receiver, or {@code null} for a static call
 	 * @return the rule for the call's arguments
 	 */
 	@Nonnull
 	private static IgnoreValues parameterIgnoreValues(@Nonnull String methodKey, @Nonnull String methodName,
-			@Nullable Object instance) {
+			@Nullable Object[] parameters, @Nullable Object instance) {
+		if (namesAFileForTheJdk(methodKey, methodName, instance)) {
+			return onlyTheNamedFile(parameters);
+		}
 		@Nullable
 		IgnoreValues exact = FILE_SYSTEM_IGNORE_PARAMETERS_EXCEPT.get(methodKey);
 		if (exact != null) {
@@ -996,7 +1000,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		} else {
 			touchedPath = parameters == null || parameters.length == 0 ? null
 					: findProtectedPathOf(onEntries, parameters,
-							parameterIgnoreValues(declaringTypeName + "." + methodName, methodName, instance),
+							parameterIgnoreValues(declaringTypeName + "." + methodName, methodName, parameters,
+									instance),
 							protectedPaths, foldersAboveCount);
 		}
 		if (touchedPath == null && instance != null) {
@@ -1287,6 +1292,138 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
+	 * The JDK methods that open the file they are given for reading somewhere
+	 * inside the JDK, or on another thread later. Only the file among their
+	 * arguments is a path, and no field of the receiver is.
+	 */
+	@Nonnull
+	private static final Set<String> NAMED_FILE_READERS = Set.of(
+			"com.sun.net.httpserver.SimpleFileServer.createFileHandler",
+			"com.sun.net.httpserver.SimpleFileServer.createFileServer", "java.awt.color.ICC_Profile.getInstance",
+			"java.lang.classfile.ClassFile.parse", "java.lang.classfile.ClassFile.verify",
+			"java.net.http.HttpRequest.BodyPublishers.ofFile", "java.security.KeyStore.Builder.newInstance",
+			"java.security.KeyStore.getInstance", "javax.sound.SoundClip.createSoundClip",
+			"javax.sound.midi.MidiSystem.getMidiFileFormat", "javax.sound.midi.MidiSystem.getSequence",
+			"javax.sound.sampled.AudioSystem.getAudioFileFormat", "javax.swing.ImageIcon.<init>",
+			"javax.xml.catalog.CatalogManager.catalog", "javax.xml.catalog.CatalogManager.catalogResolver",
+			"javax.xml.transform.stream.StreamSource.<init>", "javax.xml.transform.stream.StreamSource.setSystemId",
+			"javax.xml.validation.SchemaFactory.newSchema", "jdk.jfr.Configuration.create",
+			"jdk.jfr.consumer.EventStream.openFile", "jdk.jfr.consumer.EventStream.openRepository",
+			"jdk.jfr.consumer.RecordingFile.<init>", "jdk.jfr.consumer.RecordingFile.readAllEvents");
+
+	/**
+	 * The JDK methods that write the file they are given, creating it if it is
+	 * missing. Only the file among their arguments is a path, and no field of the
+	 * receiver is.
+	 */
+	@Nonnull
+	private static final Set<String> NAMED_FILE_WRITERS = Set.of("com.sun.management.HotSpotDiagnosticMXBean.dumpHeap",
+			"com.sun.management.HotSpotDiagnosticMXBean.dumpThreads", "java.awt.color.ICC_Profile.write",
+			"java.lang.classfile.ClassFile.buildModuleTo", "java.lang.classfile.ClassFile.buildTo",
+			"java.net.http.HttpResponse.BodyHandlers.ofFile", "java.net.http.HttpResponse.BodySubscribers.ofFile",
+			"javax.sound.midi.MidiSystem.write", "javax.sound.sampled.AudioSystem.write",
+			"javax.xml.transform.stream.StreamResult.<init>", "javax.xml.transform.stream.StreamResult.setSystemId",
+			"jdk.jfr.Recording.dump", "jdk.jfr.Recording.setDestination", "jdk.jfr.consumer.RecordingFile.write",
+			"jdk.jfr.consumer.RecordingStream.dump", "jdk.management.jfr.RemoteRecordingStream.dump");
+
+	/**
+	 * The JDK methods that are given a folder and write files of names the code
+	 * does not choose into it, so the folder itself is checked.
+	 */
+	@Nonnull
+	private static final Set<String> NAMED_FOLDER_WRITERS = Set.of(
+			"java.net.http.HttpResponse.BodyHandlers.ofFileDownload",
+			"jdk.management.jfr.RemoteRecordingStream.<init>");
+
+	/**
+	 * Tells whether a call is one of these methods, named by the class at the call
+	 * or by a class or interface of the receiver.
+	 *
+	 * @param methods    the methods to look among
+	 * @param methodKey  the called method as declaring type and name
+	 * @param methodName the called method's name
+	 * @param instance   the receiver, or {@code null}
+	 * @return whether the call is among them
+	 */
+	private static boolean isAmong(@Nonnull Set<String> methods, @Nonnull String methodKey, @Nonnull String methodName,
+			@Nullable Object instance) {
+		if (methods.contains(methodKey.replace('$', '.'))) {
+			return true;
+		}
+		String suffix = "." + methodName;
+		if (instance == null || methods.stream().noneMatch(method -> method.endsWith(suffix))) {
+			return false;
+		}
+		for (Class<?> type = instance.getClass(); type != null; type = type.getSuperclass()) {
+			if (methods.contains(type.getName().replace('$', '.') + suffix)) {
+				return true;
+			}
+			for (Class<?> implemented : type.getInterfaces()) {
+				if (methods.contains(implemented.getName().replace('$', '.') + suffix)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Tells whether a call hands the JDK a file or folder that the JDK opens by
+	 * itself.
+	 *
+	 * @param methodKey  the called method as declaring type and name
+	 * @param methodName the called method's name
+	 * @param instance   the receiver, or {@code null}
+	 * @return whether only the named file of the call is a path
+	 */
+	private static boolean namesAFileForTheJdk(@Nonnull String methodKey, @Nonnull String methodName,
+			@Nullable Object instance) {
+		return isAmong(NAMED_FILE_READERS, methodKey, methodName, instance)
+				|| isAmong(NAMED_FILE_WRITERS, methodKey, methodName, instance)
+				|| isAmong(NAMED_FOLDER_WRITERS, methodKey, methodName, instance);
+	}
+
+	/**
+	 * Selects the file among the arguments of such a call: the first {@code File}
+	 * or {@code Path} or list of addresses, otherwise a file name or address in
+	 * first place. A type, a description or an open stream is no path.
+	 *
+	 * @param parameters the call arguments
+	 * @return the rule that keeps only the file
+	 */
+	@Nonnull
+	private static IgnoreValues onlyTheNamedFile(@Nullable Object[] parameters) {
+		if (parameters == null || parameters.length == 0) {
+			return IgnoreValues.ALL;
+		}
+		for (int i = 0; i < parameters.length; i++) {
+			if (parameters[i] instanceof File || parameters[i] instanceof Path || parameters[i] instanceof URI[]) {
+				return IgnoreValues.allExcept(i);
+			}
+		}
+		return parameters[0] instanceof String || parameters[0] instanceof URL ? IgnoreValues.allExcept(0)
+				: IgnoreValues.ALL;
+	}
+
+	/**
+	 * Returns the actions of writing files into a folder: a create, an overwrite,
+	 * or both, as the options say. Without options both are checked.
+	 *
+	 * @param options the options the files are opened with
+	 * @return the actions to check on the folder
+	 */
+	@Nonnull
+	private static List<Map.Entry<String, Boolean>> folderWritingActions(@Nonnull Set<StandardOpenOption> options) {
+		if (options.contains(StandardOpenOption.CREATE_NEW)) {
+			return List.of(Map.entry("create", true));
+		}
+		if (options.isEmpty() || options.contains(StandardOpenOption.CREATE)) {
+			return List.of(Map.entry("create", true), Map.entry("overwrite", false));
+		}
+		return List.of(Map.entry("overwrite", false));
+	}
+
+	/**
 	 * The process redirects that send a process's output to a file, creating it if
 	 * it is missing. They are checked like any other opening for writing; the JDK
 	 * opens the file only when the process starts, natively on Windows.
@@ -1500,16 +1637,23 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Remembers a ZIP file system that a noted opening returned.
+	 * Remembers a ZIP file system that a noted opening returned, if it is the one
+	 * of the noted archive. The note ends with the opening, also when that fails.
+	 * An opening inside another one ends both notes, so nothing is remembered under
+	 * the wrong archive.
 	 *
 	 * @param opened what the call returned, or {@code null}
+	 * @param failed whether the call threw
 	 */
-	private static void rememberArchive(@Nullable Object opened) {
+	private static void rememberArchive(@Nullable Object opened, boolean failed) {
 		Map.Entry<Path, Boolean> noted = ARCHIVE_BEING_OPENED.get();
-		if (noted == null || !isZipFileSystem(opened)) {
+		if (failed || opened instanceof FileSystem) {
+			ARCHIVE_BEING_OPENED.remove();
+		}
+		if (noted == null || failed || !isZipFileSystem(opened)
+				|| !noted.getKey().equals(entryPlace(Path.of(opened.toString()).toAbsolutePath()))) {
 			return;
 		}
-		ARCHIVE_BEING_OPENED.remove();
 		synchronized (HANDLES_CREATED_UNDER_CHECK) {
 			ARCHIVES_OPENED_UNDER_CHECK.put((FileSystem) opened, noted.getKey());
 			if (noted.getValue()) {
@@ -1617,7 +1761,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			return;
 		}
 		try {
-			rememberArchive(handle);
+			rememberArchive(handle, failed);
 			if (created == null) {
 				return;
 			}
@@ -2627,11 +2771,15 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		if (WRITE_OPENING_METHODS.contains(methodKey) || CHANNEL_OPENING_METHODS.contains(methodKey)) {
 			return openOptionActions(effectiveOpenOptions(methodKey, options));
 		}
+		if (isAmong(NAMED_FOLDER_WRITERS, methodKey, methodName, instance)) {
+			return folderWritingActions(options);
+		}
 		List<Map.Entry<String, Boolean>> optionActions = openOptionActions(options);
 		if (!optionActions.isEmpty()) {
 			return optionActions;
 		}
-		if (REDIRECT_TARGET_METHODS.contains(methodKey)) {
+		if (REDIRECT_TARGET_METHODS.contains(methodKey)
+				|| isAmong(NAMED_FILE_WRITERS, methodKey, methodName, instance)) {
 			return List.of(Map.entry(WRITE_ACTION, true));
 		}
 		if (READ_WRITE_OPENING_METHODS.contains(methodKey) && parameters != null && parameters.length > 0
@@ -3062,7 +3210,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		String pathIllegallyInteractedThroughParameter = (parameters == null || parameters.length == 0) ? null
 				: checkValuesOfAction(actsOnEntries(action, declaringTypeName, methodName, instance), namedLinks,
 						parameters, allowedPaths,
-						parameterIgnoreValues(declaringTypeName + "." + methodName, methodName, instance),
+						parameterIgnoreValues(declaringTypeName + "." + methodName, methodName, parameters, instance),
 						allowNonExistingPathsToBeConsidered);
 		String messageAction = action;
 		boolean isJarResourceRead = isEntryReadOnOpenArchive(action, declaringTypeName, methodName, methodSignature,
@@ -3262,7 +3410,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		List<Object> observed = new ArrayList<>();
 		if (parameters != null) {
 			Collections.addAll(observed, filterVariables(parameters,
-					parameterIgnoreValues(declaringTypeName + "." + methodName, methodName, instance)));
+					parameterIgnoreValues(declaringTypeName + "." + methodName, methodName, parameters, instance)));
 		}
 		if (instance != null) {
 			observed.add(instance);
@@ -3441,6 +3589,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				instance = null;
 				attributes = new Object[0];
 			}
+			if (namesAFileForTheJdk(declaringTypeName + "." + methodName, methodName, instance)) {
+				attributes = new Object[0];
+			}
 			refuseChangeOfProtectedPath(action, declaringTypeName, methodName, fullMethodSignature, attributes,
 					parameters, instance, fileSystemMethodToCheck, studentCalledMethod);
 			if (isStepOfWritingAnArchive(methodName, parameters)
@@ -3469,7 +3620,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName,
 					methodName, parameters, parameterTypeNames(methodSignature), instance);
 			IgnoreValues ignoredParameters = parameterIgnoreValues(declaringTypeName + "." + methodName, methodName,
-					instance);
+					parameters, instance);
 			boolean createsAFile = false;
 			for (Map.Entry<String, Boolean> actionCheck : actionsToValidate) {
 				String actionToCheck = WRITE_ACTION.equals(actionCheck.getKey())
@@ -3610,7 +3761,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * Tells whether the JDK's ZIP file system itself writes back an archive that a
 	 * checked call opened: it makes a temporary file of its own beside the archive,
 	 * deletes the archive and moves that file there. The rules that allow changing
-	 * the inside of the archive allow this too. Any other file is checked.
+	 * the inside of the archive allow this too. A channel on a file inside works on
+	 * a temporary copy, for which reading the archive is enough. Any other file is
+	 * checked.
 	 *
 	 * @param methodName the called method
 	 * @param parameters its arguments
@@ -3631,6 +3784,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	/**
 	 * Tells whether a file is an archive a checked call opened and the policy lets
 	 * the code change, or is named as the JDK names its temporary files beside one.
+	 * Unless the JDK is writing the archive back, such a temporary file only needs
+	 * the read rule: Ares has checked the call on the inside already.
 	 *
 	 * @param file the file, of a JDK type
 	 * @return whether it is one
@@ -3648,11 +3803,13 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		synchronized (HANDLES_CREATED_UNDER_CHECK) {
 			archives = new HashMap<>(ARCHIVES_OPENED_UNDER_CHECK);
 		}
+		String rule = temporary && !isZipFileSystemWritingBack() ? "pathsAllowedToBeRead"
+				: "pathsAllowedToBeOverwritten";
 		return archives.entrySet().stream()
 				.filter(archive -> archive.getValue().equals(place)
 						|| temporary && archive.getValue().resolveSibling(name).equals(place))
 				.anyMatch(archive -> !checkIfPathIsForbidden(new FileTarget(archive.getValue(), true, archive.getKey()),
-						getValueFromSettings("pathsAllowedToBeOverwritten")));
+						getValueFromSettings(rule)));
 	}
 
 	/**
