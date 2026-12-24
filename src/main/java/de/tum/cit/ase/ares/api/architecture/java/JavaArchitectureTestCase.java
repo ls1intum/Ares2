@@ -403,7 +403,8 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 	 * Turns the report of a broken architecture rule into the Ares refusal. A
 	 * forbidden import names the importing class and the classes it must not
 	 * import; any other rule names the caller and the target, with parameters
-	 * written as source types.
+	 * written as source types, the same for ArchUnit and WALA. WALA reports in the
+	 * user's language, so both the English and the German wording are read.
 	 *
 	 * @since 2.0.0
 	 * @author Sarp Sahinalp
@@ -486,13 +487,14 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 		String target = null;
 
 		java.util.regex.Matcher callerMatcher = java.util.regex.Pattern
-				.compile("(?:Method|Constructor) <(.+?)>(?:\\s|$)").matcher(detailLine);
+				.compile("(?:Method|Constructor|Methode|Konstruktor) <(.+?)>(?:\\s|$)").matcher(detailLine);
 		if (callerMatcher.find()) {
 			caller = callerMatcher.group(1);
 		}
 
 		java.util.regex.Matcher targetMatcher = java.util.regex.Pattern
-				.compile("(?:accesses|calls method|calls constructor|calls|gets field|sets field) <(.+?)>(?:\\s|$)")
+				.compile("(?:accesses|calls method|calls constructor|calls|gets field|sets field|ruft Methode) "
+						+ "<(.+?)>(?:\\s|$)")
 				.matcher(detailLine);
 		if (targetMatcher.find()) {
 			target = targetMatcher.group(1);
