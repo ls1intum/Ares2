@@ -8,17 +8,17 @@ import javax.annotation.Nullable;
 /**
  * Allowed package import.
  * <p>
- * Description: A package the supervised code may import, with the packages
- * below it, but never a reserved namespace below it that the permission does
- * not name.
+ * Description: A package the supervised code may import, with those below it
+ * but for reserved namespaces it does not name, or one class with those nested
+ * in it.
  * <p>
- * Design Rationale: Not knowing the language, the record only refuses null. The
- * name is checked where the language is known: in {@link SupervisedCode}, the
- * schema validator and {@code JavaCreator}.
+ * Design Rationale: Not knowing the language, the record only refuses null;
+ * {@link SupervisedCode} and the schema validator check the name.
  *
  * @since 2.0.0
  * @author Markus Paulsen
- * @param importTheFollowingPackage the package, or {@code *} for every package.
+ * @param importTheFollowingPackage the package or class, or {@code *} for every
+ *                                  package.
  */
 public record PackagePermission(@Nonnull String importTheFollowingPackage) {
 
@@ -56,12 +56,13 @@ public record PackagePermission(@Nonnull String importTheFollowingPackage) {
 	}
 
 	/**
-	 * Creates a permission for a package and the packages below it.
+	 * Creates a permission for a package and the packages below it, or for one
+	 * class.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
-	 * @param importTheFollowingPackage the package name to allow, or {@code *} for
-	 *                                  every package; must not be null.
+	 * @param importTheFollowingPackage the package or class to allow, or {@code *}
+	 *                                  for every package; must not be null.
 	 * @return a new PackagePermission instance.
 	 * @throws NullPointerException if the package name is null.
 	 */

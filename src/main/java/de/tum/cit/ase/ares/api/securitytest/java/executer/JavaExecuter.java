@@ -50,11 +50,12 @@ public class JavaExecuter implements Executer {
 	// <editor-fold desc="Execute test cases methods">
 
 	/**
-	 * Executes the generated security test cases: the architecture checks run and
-	 * the allowances are published first, and the package that switches on the
-	 * call-stack checks comes last, so nothing observes a half-armed policy. Only
-	 * then does the thread that ended the last test lose its exemption. Nothing
-	 * here runs supervised code.
+	 * Executes the generated security test cases. It first makes the JVM choose the
+	 * JDK's own resolver for host names, if none was chosen yet, since the network
+	 * checks trust only that one. The architecture checks and the allowances come
+	 * next, and the package that switches on the call-stack checks comes last, so
+	 * nothing observes a half-armed policy. Only then does the thread that ended
+	 * the last test lose its exemption. Nothing here runs supervised code.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
@@ -75,6 +76,7 @@ public class JavaExecuter implements Executer {
 			@Nonnull List<String> testClasses, @Nonnull String packageName, @Nonnull String mainClassInPackageName,
 			@Nonnull List<JavaArchitectureTestCase> javaArchitectureTestCases,
 			@Nonnull List<JavaAOPTestCase> javaAOPTestCases) {
+		JavaInstrumentationAgent.pinBuiltInResolver();
 		@Nonnull
 		String buildModeString = buildMode.toString();
 		@Nonnull

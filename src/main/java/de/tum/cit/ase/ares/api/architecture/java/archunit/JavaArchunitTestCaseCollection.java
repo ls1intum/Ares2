@@ -247,11 +247,11 @@ public final class JavaArchunitTestCaseCollection {
 	/**
 	 * Package-import rule that also keeps the supervised code away from test code.
 	 * <p>
-	 * A dependency on a named test class, or on a class named like one nested in
-	 * it, fails whatever its package, so no package permission opens it. Any other
-	 * dependency passes once one permission matches its package.
+	 * A dependency on a test class, a class nested in one or an array of either
+	 * always fails. Any other passes once a permission matches its package or names
+	 * the class.
 	 *
-	 * @param allowedPackages the packages that may be imported
+	 * @param allowedPackages the packages and classes that may be imported
 	 * @param allowedClasses  the classes the rule does not check
 	 * @param testClassNames  the binary names of the test classes
 	 * @return the rule
@@ -261,29 +261,50 @@ public final class JavaArchunitTestCaseCollection {
 		return ArchRuleDefinition.noClasses().that(isNotAllowedClass(allowedClasses)).should(ArchConditions
 				.dependOnClassesThat(new DescribedPredicate<JavaClass>("imports a forbidden package package") {
 					/**
-					 * Whether the imported class is test code, or no permission covers its package.
+					 * Whether the imported class is test code, or no permission covers it. An array
+					 * is judged by the class it holds.
 					 */
 					@Override
 					public boolean test(JavaClass javaClass) {
-						return isTestCode(javaClass.getName(), testClassNames)
-								|| isForbiddenPackage(javaClass.getPackageName(), allowedPackages);
+						return isForbidden(javaClass.getBaseComponentType().getName(), javaClass.getPackageName(),
+								allowedPackages, testClassNames);
 					}
 				})
-				.or(TypeAnnotationDependencies.useTypeAnnotationsFrom(typeName -> isTestCode(typeName, testClassNames)
-						|| isForbiddenPackage(TypeAnnotationDependencies.packageOf(typeName), allowedPackages))))
+				.or(TypeAnnotationDependencies.useTypeAnnotationsFrom(typeName -> isForbidden(typeName,
+						TypeAnnotationDependencies.packageOf(typeName), allowedPackages, testClassNames))))
 				.as(Messages.localized("security.architecture.package.import"));
 	}
 
 	/**
-	 * Tells whether no allowed package covers a package, judged by
-	 * {@link #permits(PackagePermission, String)}.
+	 * Tells whether the supervised code must not depend on a class: it is test
+	 * code, or no permission covers its package or names it.
 	 *
-	 * @param packageName     the package to check
-	 * @param allowedPackages the packages the policy allows
-	 * @return {@code true} if the package is forbidden
+	 * @param className       the binary name of the class, never of an array
+	 * @param packageName     the package of the class
+	 * @param allowedPackages the packages and classes the policy allows
+	 * @param testClassNames  the binary names of the test classes
+	 * @return {@code true} if the class is forbidden
 	 */
-	private static boolean isForbiddenPackage(String packageName, Set<PackagePermission> allowedPackages) {
-		return allowedPackages.stream().noneMatch(allowedPackage -> permits(allowedPackage, packageName));
+	private static boolean isForbidden(String className, String packageName, Set<PackagePermission> allowedPackages,
+			Set<String> testClassNames) {
+		return isTestCode(className, testClassNames) || allowedPackages.stream()
+				.noneMatch(allowed -> permits(allowed, packageName) || permitsClass(allowed, className));
+	}
+
+	/**
+	 * Whether a permission names a class, or a class it is nested in by its binary
+	 * name. So {@code java.util.Map} covers {@code java.util.Map$Entry}, but
+	 * {@code java.util.Date} covers neither its package nor
+	 * {@code java.util.DateX}. A class named outright is covered inside a reserved
+	 * namespace too.
+	 *
+	 * @param allowed   the permission
+	 * @param className the binary name of the class
+	 * @return true if the permission covers the class
+	 */
+	private static boolean permitsClass(PackagePermission allowed, String className) {
+		String permitted = allowed.importTheFollowingPackage();
+		return className.equals(permitted) || className.startsWith(permitted + "$");
 	}
 
 	/**
@@ -295,7 +316,7 @@ public final class JavaArchunitTestCaseCollection {
 	 * @param testClassNames the binary names of the test classes
 	 * @return true if the supervised code must not depend on the class
 	 */
-	private static boolean isTestCode(String className, Set<String> testClassNames) {
+	public static boolean isTestCode(String className, Set<String> testClassNames) {
 		return testClassNames.stream().anyMatch(
 				testClassName -> className.equals(testClassName) || className.startsWith(testClassName + "$"));
 	}

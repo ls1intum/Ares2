@@ -70,13 +70,17 @@ before the run no longer looks at that kind.
 | `LIBGDX` | `com.badlogic.gdx`, without a backend | None |
 | `SWING` | `javax.swing`, `java.awt`, without a screen | None |
 | `SPRING` | `org.springframework`, `reactor`, without starting a server | None |
-| `EASYMOCK` | `org.easymock` | None |
+| `EASYMOCK` | `org.easymock`, and reading `easymock.properties`, the settings file EasyMock looks for on first use | Files |
 | `MOCKITO` | `org.mockito` | None |
 | `ACTIVEMQ` | `org.apache.activemq`, `javax.jms`. Add the broker's host and port yourself | None |
 | `JUNIT` | `org.junit.jupiter.api` only; the launcher stays forbidden | None |
 | `GUICE` | `com.google.inject`, `jakarta.inject` | None |
 | `UNIREST` | `kong.unirest`. Add the endpoint yourself | None |
 | `APACHE_COMMONS` | `org.apache.commons.lang3` | None |
+
+A preset can only add permissions. An exercise that permits
+[single classes](/instructor/policy-reference/package-permission#permitting-single-classes) of `java.util`
+therefore cannot use the first three presets, because they permit the whole package.
 
 ## How the layers combine
 
@@ -139,3 +143,5 @@ the entries you need.
 - With the T. J. Watson Libraries for Analysis (WALA), `ACTIVEMQ`, `APACHE_COMMONS`, `EASYMOCK`, `GUICE` and `SPRING` are not enough yet. WALA
   follows calls into those libraries and refuses what it finds there, such as reflection or a
   `ThreadLocal`. With ArchUnit they work as described.
+- With instrumentation, `EASYMOCK` is not enough when the project ships its own `easymock.properties` among
+  its resources. Ares then refuses opening that file as a network connection.
