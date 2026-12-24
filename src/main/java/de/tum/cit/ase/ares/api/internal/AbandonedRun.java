@@ -43,6 +43,12 @@ public final class AbandonedRun {
 	/** How often the watchdog looks at the deadlines. */
 	private static final long LOOK_NANOS = TimeUnit.MILLISECONDS.toNanos(50);
 
+	/**
+	 * The most that one look adds to the time worked. A longer gap between two
+	 * looks means that the whole JVM stood still, which is no fault of a test.
+	 */
+	private static final long LONGEST_LOOK_NANOS = TimeUnit.SECONDS.toNanos(1);
+
 	/** The settings of the runtime checks, of which two copies can be loaded. */
 	private static final String SETTINGS_CLASS = "de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings"; //$NON-NLS-1$
 
@@ -70,6 +76,12 @@ public final class AbandonedRun {
 	 * the watchdog reads it without a lock.
 	 */
 	private volatile Deadline[] deadlines = {};
+
+	/**
+	 * How long this JVM has worked since the watchdog started, in nanoseconds. Only
+	 * the watchdog changes it.
+	 */
+	private volatile long worked = 0;
 
 	/** Whether a watchdog runs. */
 	private boolean started = false;
@@ -333,7 +345,7 @@ public final class AbandonedRun {
 	private Deadline setDeadline(long nanos) {
 		synchronized (lock) {
 			long limited = Math.min(Math.max(nanos, 0), LONGEST_LIMIT_NANOS) + lastResultsNanos;
-			Deadline deadline = new Deadline(System.nanoTime() + limited);
+			Deadline deadline = new Deadline(worked + limited);
 			Deadline[] standing = Arrays.copyOf(deadlines, deadlines.length + 1);
 			int count = 0;
 			for (Deadline earlier : deadlines) {
@@ -355,10 +367,14 @@ public final class AbandonedRun {
 	 */
 	@SuppressWarnings({ "PMD.AvoidCatchingThrowable", "PMD.EmptyCatchBlock" })
 	private void watch(Thread reporter) {
+		long lastLook = System.nanoTime();
 		while (true) {
 			try {
 				Thread.interrupted();
 				LockSupport.parkNanos(LOOK_NANOS);
+				long now = System.nanoTime();
+				worked += Math.min(now - lastLook, LONGEST_LOOK_NANOS);
+				lastLook = now;
 				if (aDeadlinePassed()) {
 					ending = true;
 					LockSupport.unpark(reporter);
@@ -380,7 +396,7 @@ public final class AbandonedRun {
 	private boolean aDeadlinePassed() {
 		Deadline[] current = deadlines;
 		for (int i = 0; i < current.length; i++) {
-			if (!current[i].lifted && current[i].at - System.nanoTime() <= 0) {
+			if (!current[i].lifted && current[i].at - worked <= 0) {
 				return true;
 			}
 		}
@@ -471,7 +487,7 @@ public final class AbandonedRun {
 	/** A moment at which the JVM ends. */
 	private static final class Deadline {
 
-		/** The moment, in {@link System#nanoTime()}. */
+		/** The moment, as the time this JVM will have worked by then. */
 		private final long at;
 
 		/** Whether it no longer counts. Setting this needs no memory. */
