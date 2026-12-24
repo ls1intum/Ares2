@@ -2,6 +2,7 @@ package de.tum.cit.ase.ares.integration.aop.forbidden;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -598,6 +599,25 @@ class NetworkEndpointMatchingTest {
 						() -> ListenMain.listenThroughAnonymousMulticastSocketClass(PORT + 1), "a multicast class"));
 	}
 
+	/**
+	 * With instrumentation, a datagram socket of the submission's own class opens
+	 * on the allowed port, but nothing can be done with it afterwards, since Ares
+	 * does not ask an object of the submission where it is connected.
+	 */
+	private static void assertOwnDatagramSocketClassesCanOnlyBeOpened() {
+		SocketAddress allowed = new InetSocketAddress(InetAddress.getLoopbackAddress(), PORT);
+		Map<String, DatagramBind> uses = Map.of("bind", ListenMain::bindOwnDatagramSocketClass, "connect",
+				ListenMain::connectOwnDatagramSocketClass, "send", ListenMain::sendThroughOwnDatagramSocketClass,
+				"receive", ListenMain::receiveThroughOwnDatagramSocketClass);
+		List<Executable> checks = new ArrayList<>();
+		checks.add(() -> assertEquals(PORT, ListenMain.portOfOwnDatagramSocketClass(allowed)));
+		uses.forEach((name, use) -> checks.add(() -> {
+			String message = assertThrows(SecurityException.class, () -> use.bind(allowed), name).getMessage();
+			assertTrue(message.contains("not a JDK type"), message);
+		}));
+		assertAll(checks);
+	}
+
 	/** Binding a datagram socket or channel later obeys the policy. */
 	@PublicTest
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
@@ -626,6 +646,13 @@ class NetworkEndpointMatchingTest {
 		assertOwnDatagramSocketClassesAreRefused();
 	}
 
+	/** A datagram socket of the submission's own class can only be opened. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	void test_ownDatagramSocketClassesCanOnlyBeOpenedMavenArchunitInstrumentation() {
+		assertOwnDatagramSocketClassesCanOnlyBeOpened();
+	}
+
 	/** Binding a datagram socket or channel later obeys the policy. */
 	@PublicTest
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
@@ -652,5 +679,12 @@ class NetworkEndpointMatchingTest {
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
 	void test_ownDatagramSocketClassesAreRefusedMavenWalaInstrumentation() {
 		assertOwnDatagramSocketClassesAreRefused();
+	}
+
+	/** A datagram socket of the submission's own class can only be opened. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	void test_ownDatagramSocketClassesCanOnlyBeOpenedMavenWalaInstrumentation() {
+		assertOwnDatagramSocketClassesCanOnlyBeOpened();
 	}
 }

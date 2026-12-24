@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.integration.aop.forbidden.subject.networkSystem.hostName;
 
 import java.io.IOException;
+import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -250,6 +251,74 @@ public final class ListenMain {
 	public static void listenThroughAnonymousDatagramSocketClass(SocketAddress address) throws IOException {
 		new DatagramSocket(address) {
 		}.close();
+	}
+
+	/**
+	 * Opens a datagram socket of its own class, which passes an address to its
+	 * superclass, and asks where it listens.
+	 *
+	 * @param address where it listens
+	 * @return the port it listens on
+	 * @throws IOException if the port is taken
+	 */
+	public static int portOfOwnDatagramSocketClass(SocketAddress address) throws IOException {
+		try (DatagramSocket socket = new DatagramSocket(address) {
+		}) {
+			return socket.getLocalPort();
+		}
+	}
+
+	/**
+	 * Binds a datagram socket of its own class made without an address.
+	 *
+	 * @param address where it listens
+	 * @throws IOException if the port is taken
+	 */
+	public static void bindOwnDatagramSocketClass(SocketAddress address) throws IOException {
+		try (DatagramSocket socket = new DatagramSocket((SocketAddress) null) {
+		}) {
+			socket.bind(address);
+		}
+	}
+
+	/**
+	 * Connects a datagram socket of its own class.
+	 *
+	 * @param address where it listens and connects to
+	 * @throws IOException if the port is taken
+	 */
+	public static void connectOwnDatagramSocketClass(SocketAddress address) throws IOException {
+		try (DatagramSocket socket = new DatagramSocket(address) {
+		}) {
+			socket.connect(address);
+		}
+	}
+
+	/**
+	 * Sends a packet through a datagram socket of its own class.
+	 *
+	 * @param address where it listens and sends to
+	 * @throws IOException if the port is taken
+	 */
+	public static void sendThroughOwnDatagramSocketClass(SocketAddress address) throws IOException {
+		try (DatagramSocket socket = new DatagramSocket(address) {
+		}) {
+			socket.send(new DatagramPacket(new byte[1], 1, address));
+		}
+	}
+
+	/**
+	 * Waits a moment for a packet through a datagram socket of its own class.
+	 *
+	 * @param address where it listens
+	 * @throws IOException if none arrives
+	 */
+	public static void receiveThroughOwnDatagramSocketClass(SocketAddress address) throws IOException {
+		try (DatagramSocket socket = new DatagramSocket(address) {
+		}) {
+			socket.setSoTimeout(50);
+			socket.receive(new DatagramPacket(new byte[1], 1));
+		}
 	}
 
 	/**
