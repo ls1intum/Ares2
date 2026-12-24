@@ -113,6 +113,11 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			Map.entry("java.io.DataOutputStream.writeUTF", IgnoreValues.ALL),
 			Map.entry("java.io.DataOutputStream.writeChars", IgnoreValues.ALL),
 			Map.entry("java.io.DataOutputStream.writeBytes", IgnoreValues.ALL),
+			// The same three called through the DataOutput interface, which AspectJ names as
+			// the method's type.
+			Map.entry("java.io.DataOutput.writeUTF", IgnoreValues.ALL),
+			Map.entry("java.io.DataOutput.writeChars", IgnoreValues.ALL),
+			Map.entry("java.io.DataOutput.writeBytes", IgnoreValues.ALL),
 			// PrintStream(OutputStream|File|String, [boolean], [String charset]) - keep
 			// only index 0 (the sink); a charset name like "UTF-8" is not a path.
 			Map.entry("java.io.PrintStream.<init>", IgnoreValues.allExcept(0)),
