@@ -3375,6 +3375,19 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	private static final Set<String> FONT_LIST_READERS = Set.of("sun.font.FcFontConfiguration.readFcInfo");
 
 	/**
+	 * The JDK method that looks for the file of a colour profile.
+	 */
+	@Nonnull
+	private static final Set<String> COLOUR_PROFILE_FINDERS = Set.of("java.awt.color.ICC_Profile.getProfileFile");
+
+	/**
+	 * The names of the colour profiles the JDK holds itself.
+	 */
+	@Nonnull
+	private static final Set<String> COLOUR_PROFILES = Set.of("CIEXYZ.pf", "GRAY.pf", "LINEAR_RGB.pf", "PYCC.pf",
+			"sRGB.pf");
+
+	/**
 	 * The folder in which the JDK stores its list of fonts, taken when this class
 	 * loads, before student code runs, so changing {@code user.home} later does not
 	 * move it.
@@ -3457,8 +3470,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * JDK's files, Maven archives, a temporary file the JDK makes beside an open
 	 * archive, or, with no student code above the JDK, one asked for a checked
 	 * {@code FileSystemView} method, a folder above a permitted path being created,
-	 * a class file or archive while a class loads or is rewritten, or the JDK's
-	 * stored font list.
+	 * a class file or archive while a class loads or is rewritten, the JDK's stored
+	 * font list, or a place of a colour profile the JDK holds itself.
 	 *
 	 * @param path              the path asked about
 	 * @param inspectablePaths  the paths the rules name
@@ -3476,7 +3489,35 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 						&& (isJdkMethodActingWithoutStudentCode(restrictedPackage, CLASS_LOADING_METHODS)
 								|| JavaInstrumentationAdviceAbstractToolbox.isByteBuddyTransformationInProgress()))
 				|| (isJdkMethodActingWithoutStudentCode(restrictedPackage, FONT_LIST_READERS)
-						&& isStrictAncestorOfAny(TRUSTED_FONT_LIST_FOLDER, new String[] { path }));
+						&& isStrictAncestorOfAny(TRUSTED_FONT_LIST_FOLDER, new String[] { path }))
+				|| (isJdkMethodActingWithoutStudentCode(restrictedPackage, COLOUR_PROFILE_FINDERS)
+						&& isPlaceOfBuiltInColourProfile(path));
+	}
+
+	/**
+	 * Tells whether the JDK looks at this path before it takes a colour profile it
+	 * holds itself: one of the built-in names in the working folder or in a folder
+	 * of the two properties.
+	 *
+	 * @param path the path asked about
+	 * @return whether it is such a place
+	 */
+	private static boolean isPlaceOfBuiltInColourProfile(@Nonnull String path) {
+		String name = new File(path).getName();
+		if (!COLOUR_PROFILES.contains(name)) {
+			return false;
+		}
+		if (new File(name).getAbsolutePath().equals(path)) {
+			return true;
+		}
+		for (String property : List.of("java.iccprofile.path", "java.class.path")) {
+			for (String folder : System.getProperty(property, "").split(File.pathSeparator)) {
+				if (new File(folder + File.separator + name).getAbsolutePath().equals(path)) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/**

@@ -3187,7 +3187,8 @@ class FileOpeningRolesTest {
 				"noOverwrite:xmlResult", "noOverwrite:httpBody", "noOverwrite:httpSubscriber", "appendWithoutOverwrite",
 				"downloadWithoutOverwrite", "downloadWithoutCreate", "profileFileOfABuiltInName", "noCreate:serializer",
 				"noCreate:serializerPath", "noCreate:serializerParent", "noOverwrite:serializer",
-				"noOverwrite:serializerQuery", "noCreate:midiWriter", "noOverwrite:midiWriter");
+				"noOverwrite:serializerQuery", "noCreate:midiWriter", "noOverwrite:midiWriter",
+				"missingFileOfABuiltInName");
 	}
 
 	/**
@@ -3334,6 +3335,8 @@ class FileOpeningRolesTest {
 						name);
 			}
 		}
+		case "missingFileOfABuiltInName" -> assertNamedFileRefused(
+				() -> NamedFileMain.read("iccProfile", FOLDER.resolve("sRGB.pf").toFile(), PASSWORD.clone()));
 		case "profileFileOfABuiltInName" -> {
 			Path file = Path.of("GRAY.pf");
 			try {
