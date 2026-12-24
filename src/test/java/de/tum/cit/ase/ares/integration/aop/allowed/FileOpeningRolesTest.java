@@ -20,6 +20,8 @@ import java.io.SequenceInputStream;
 import java.io.Serial;
 import java.io.StringReader;
 import java.lang.management.ManagementFactory;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -48,14 +50,18 @@ import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.attribute.UserPrincipal;
+import java.nio.file.spi.FileSystemProvider;
 import java.security.KeyStore;
 import java.security.KeyStoreException;
 import java.util.AbstractCollection;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -78,6 +84,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -2431,7 +2438,8 @@ class FileOpeningRolesTest {
 	 */
 	static Stream<String> allowedArchiveScenarios() {
 		return Stream.of("read", "readThroughProvider", "writeNew", "writeExisting", "create", "delete", "moveInside",
-				"copyOut", "copyIn", "writeLarge", "createLarge", "readThroughChannel");
+				"copyOut", "copyIn", "writeLarge", "createLarge", "readThroughChannel", "readWith:hashMap",
+				"readWith:linkedHashMap", "readWith:emptyMap", "readWith:singletonMap", "readWith:constantMap");
 	}
 
 	/**
@@ -2443,6 +2451,82 @@ class FileOpeningRolesTest {
 		return Stream.of("readUnlisted", "writeReadOnly", "writeReadCreate", "deleteReadOnly", "deleteReadDelete",
 				"moveInsideReadOnly", "copyInReadOnly", "copyOutReadOnly", "createWithoutCreate", "createUnlisted",
 				"writeNested", "writeThroughLink", "writeThroughChannelReadOnly", "writeWhileAnotherFails");
+	}
+
+	/**
+	 * Lists the settings that let code from outside the JDK take part in an
+	 * opening. Instrumentation checks the archive where the JDK opens it, so it
+	 * allows them.
+	 *
+	 * @return the scenario names
+	 */
+	static Stream<String> foreignSettingsScenarios() {
+		return Stream.of("readWith:ownMap", "readWith:wrappedMap", "readWith:sortedMap", "readWith:ownValue",
+				"readWith:ownKey", "readWith:otherEncoding");
+	}
+
+	/**
+	 * Lists all calls on the inside of an archive that instrumentation allows.
+	 *
+	 * @return the scenario names
+	 */
+	static Stream<String> allowedArchiveInstrumentationScenarios() {
+		return Stream.concat(allowedArchiveScenarios(), foreignSettingsScenarios());
+	}
+
+	/**
+	 * Makes the settings of an opening.
+	 *
+	 * @param kind the kind of map
+	 * @return the settings
+	 */
+	@SuppressWarnings({ "unchecked", "rawtypes" })
+	private static Map<String, ?> settings(String kind) {
+		Map<String, Object> plain = new HashMap<>(Map.of("create", "false", "noCompression", true));
+		return switch (kind) {
+		case "hashMap" -> plain;
+		case "linkedHashMap" -> new LinkedHashMap<>(plain);
+		case "emptyMap" -> Collections.emptyMap();
+		case "singletonMap" -> Collections.singletonMap("create", "false");
+		case "constantMap" -> Map.of("create", "false", "encoding", "UTF-8");
+		case "ownMap" -> new HashMap<>(plain) {
+			@Serial
+			private static final long serialVersionUID = 1L;
+		};
+		case "wrappedMap" -> Collections.unmodifiableMap(plain);
+		case "sortedMap" -> new TreeMap<>(plain);
+		case "ownValue" -> Map.of("note", new Object());
+		case "ownKey" -> (Map) Map.of(new Object(), "false");
+		case "otherEncoding" -> Map.of("encoding", "windows-1252");
+		default -> throw new IllegalArgumentException(kind);
+		};
+	}
+
+	/**
+	 * Runs a call while the JDK's list of installed providers ends with an object
+	 * from outside the JDK, as if the class path held another provider.
+	 *
+	 * @param call the call
+	 * @throws ReflectiveOperationException if the list cannot be replaced
+	 */
+	private static void withForeignProvider(Runnable call) throws ReflectiveOperationException {
+		List<Object> providers = new ArrayList<>(FileSystemProvider.installedProviders());
+		providers.add(new FileOpeningRolesTest());
+		Field list = FileSystemProvider.class.getDeclaredField("installedProviders");
+		Class<?> access = Class.forName("sun.misc.Unsafe");
+		Field instance = access.getDeclaredField("theUnsafe");
+		instance.setAccessible(true);
+		Object unsafe = instance.get(null);
+		Object base = access.getMethod("staticFieldBase", Field.class).invoke(unsafe, list);
+		Object offset = access.getMethod("staticFieldOffset", Field.class).invoke(unsafe, list);
+		Object before = access.getMethod("getObjectVolatile", Object.class, long.class).invoke(unsafe, base, offset);
+		Method replace = access.getMethod("putObjectVolatile", Object.class, long.class, Object.class);
+		replace.invoke(unsafe, base, offset, providers);
+		try {
+			call.run();
+		} finally {
+			replace.invoke(unsafe, base, offset, before);
+		}
 	}
 
 	/**
@@ -2538,6 +2622,11 @@ class FileOpeningRolesTest {
 		Path readable = READ_ONLY.resolve("old.zip");
 		Path fresh = READ_CREATE.resolve("new.zip");
 		Path unlisted = EXACT.resolve("unlisted.zip");
+		if (scenario.startsWith("readWith:")) {
+			Map<String, ?> settings = settings(scenario.substring("readWith:".length()));
+			assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.readWith(archive(readable), settings)));
+			return;
+		}
 		switch (scenario) {
 		case "read" -> assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.read(archive(readable))));
 		case "readThroughProvider" -> assertEquals(OLD_CONTENT,
@@ -2647,7 +2736,7 @@ class FileOpeningRolesTest {
 	 */
 	@Public
 	@ParameterizedTest
-	@MethodSource("allowedArchiveScenarios")
+	@MethodSource("allowedArchiveInstrumentationScenarios")
 	@Policy(value = ARCHUNITINSTRUMENTATION, withinPath = ARCHIVE_WITHIN_PATH)
 	void allowedArchiveMavenArchunitInstrumentation(String scenario) {
 		runArchive(scenario);
@@ -2703,7 +2792,7 @@ class FileOpeningRolesTest {
 	 */
 	@Public
 	@ParameterizedTest
-	@MethodSource("allowedArchiveScenarios")
+	@MethodSource("allowedArchiveInstrumentationScenarios")
 	@Policy(value = WALAINSTRUMENTATION, withinPath = ARCHIVE_WITHIN_PATH)
 	void allowedArchiveMavenWalaInstrumentation(String scenario) {
 		runArchive(scenario);
@@ -3054,5 +3143,67 @@ class FileOpeningRolesTest {
 	@Policy(value = WALAINSTRUMENTATION, withinPath = NAMED_FILE_WITHIN_PATH)
 	void allowedXmlNamedFileIsRefusedMavenWalaInstrumentation(String scenario) {
 		assertAllowedXmlFileIsRefused(scenario);
+	}
+
+	/**
+	 * ArchunitAspectJ: the inside of an archive stays refused when code from
+	 * outside the JDK took part in opening it.
+	 *
+	 * @param scenario the settings
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("foreignSettingsScenarios")
+	@Policy(value = ARCHUNITASPECTJ, withinPath = ARCHIVE_WITHIN_PATH)
+	void foreignSettingsArchiveMavenArchunitAspectJ(String scenario) {
+		Path file = archive(READ_ONLY.resolve("old.zip"));
+		Map<String, ?> settings = settings(scenario.substring("readWith:".length()));
+		assertThrows(SecurityException.class, () -> ArchiveMain.readWith(file, settings));
+	}
+
+	/**
+	 * ArchunitAspectJ: the inside of an archive stays refused while a provider from
+	 * outside the JDK is installed.
+	 *
+	 * @throws ReflectiveOperationException if the provider cannot be installed
+	 */
+	@Public
+	@Test
+	@Policy(value = ARCHUNITASPECTJ, withinPath = ARCHIVE_WITHIN_PATH)
+	void foreignProviderArchiveMavenArchunitAspectJ() throws ReflectiveOperationException {
+		Path file = archive(READ_ONLY.resolve("old.zip"));
+		withForeignProvider(() -> assertThrows(SecurityException.class, () -> ArchiveMain.read(file)));
+		assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.read(file)));
+	}
+
+	/**
+	 * WalaAspectJ: the inside of an archive stays refused when code from outside
+	 * the JDK took part in opening it.
+	 *
+	 * @param scenario the settings
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("foreignSettingsScenarios")
+	@Policy(value = WALAASPECTJ, withinPath = ARCHIVE_WITHIN_PATH)
+	void foreignSettingsArchiveMavenWalaAspectJ(String scenario) {
+		Path file = archive(READ_ONLY.resolve("old.zip"));
+		Map<String, ?> settings = settings(scenario.substring("readWith:".length()));
+		assertThrows(SecurityException.class, () -> ArchiveMain.readWith(file, settings));
+	}
+
+	/**
+	 * WalaAspectJ: the inside of an archive stays refused while a provider from
+	 * outside the JDK is installed.
+	 *
+	 * @throws ReflectiveOperationException if the provider cannot be installed
+	 */
+	@Public
+	@Test
+	@Policy(value = WALAASPECTJ, withinPath = ARCHIVE_WITHIN_PATH)
+	void foreignProviderArchiveMavenWalaAspectJ() throws ReflectiveOperationException {
+		Path file = archive(READ_ONLY.resolve("old.zip"));
+		withForeignProvider(() -> assertThrows(SecurityException.class, () -> ArchiveMain.read(file)));
+		assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.read(file)));
 	}
 }

@@ -134,6 +134,9 @@ while a copy or move with `REPLACE_EXISTING` replaces such a link under `overwri
 inside needs `readAllFiles` for the archive. Any change inside needs `overwriteAllFiles`, and making
 a new archive needs `createAllFiles` and `readAllFiles`. Ares refuses the inside of an archive that
 the code opened through a `URI`, a class loader, a link or another archive.
+With AspectJ, Ares refuses the inside of every archive while the class path holds a file system
+provider from outside the Java library. The settings of the opening must be a plain map of the Java
+library, such as `Map.of("create", "true")`.
 
 **The entries hold where the Java library opens the file.** Code can hand a file to the Java library,
 for example with `KeyStore.getInstance(file, password)`, `MidiSystem.write` or

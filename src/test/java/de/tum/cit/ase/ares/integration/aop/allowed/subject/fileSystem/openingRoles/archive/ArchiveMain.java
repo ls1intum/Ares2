@@ -70,6 +70,20 @@ public final class ArchiveMain {
 	}
 
 	/**
+	 * Reads a file inside an archive opened with settings.
+	 *
+	 * @param file     the archive
+	 * @param settings the settings
+	 * @return the text of {@code inside.txt}
+	 * @throws IOException if it fails
+	 */
+	public static String readWith(Path file, Map<String, ?> settings) throws IOException {
+		try (FileSystem archive = FileSystems.newFileSystem(file, settings)) {
+			return Files.readString(archive.getPath("/inside.txt"));
+		}
+	}
+
+	/**
 	 * Writes a file inside an archive, new or in place of an old one.
 	 *
 	 * @param file the archive

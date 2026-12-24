@@ -23,8 +23,11 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1624,10 +1627,54 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static final Map<FileSystem, Path> ARCHIVES_OPENED_UNDER_CHECK = new WeakHashMap<>();
 
 	/**
+	 * The map classes of the JDK that answer a look-up of a text without running
+	 * code of their keys or values. A class of the code that extends one is not
+	 * among them.
+	 */
+	@Nonnull
+	private static final Set<Class<?>> PLAIN_MAPS = Set.of(HashMap.class, LinkedHashMap.class,
+			Collections.emptyMap().getClass(), Collections.singletonMap("", "").getClass(), Map.of().getClass(),
+			Map.of("", "").getClass());
+
+	/**
+	 * The character sets that the JDK finds without asking a provider.
+	 */
+	@Nonnull
+	private static final Set<String> PLAIN_ENCODINGS = Set.of("UTF-8", "US-ASCII", "ISO-8859-1");
+
+	/**
+	 * Tells whether the JDK can read the settings of an opening without running code
+	 * from outside the JDK: a plain map from texts to texts, numbers or booleans,
+	 * whose encoding, if any, is one the JDK always has.
+	 *
+	 * @param settings the second argument of the opening, or {@code null}
+	 * @return whether they are plain
+	 */
+	private static boolean areSettingsPlain(@Nullable Object settings) {
+		if (settings == null) {
+			return true;
+		}
+		if (!PLAIN_MAPS.contains(settings.getClass())) {
+			return false;
+		}
+		for (Map.Entry<?, ?> setting : ((Map<?, ?>) settings).entrySet()) {
+			@Nullable
+			Object value = setting.getValue();
+			boolean isText = value instanceof String;
+			if (!(setting.getKey() instanceof String name)
+					|| !isText && ("encoding".equals(name) || !(value instanceof Boolean || value instanceof Integer))
+					|| "encoding".equals(name) && !PLAIN_ENCODINGS.contains(value)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
 	 * Notes the archive that an allowed {@code newFileSystem} call is about to open.
-	 * A link, an archive inside another one, and a call that lets a provider or
-	 * class loader from outside the JDK take part are not noted, so their inside
-	 * stays refused.
+	 * A link, an archive inside another one, and a call that lets a provider, a
+	 * class loader or settings from outside the JDK take part are not noted, so
+	 * their inside stays refused.
 	 *
 	 * @param methodName the called method
 	 * @param parameters its arguments
@@ -1640,7 +1687,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		ARCHIVE_BEING_OPENED.remove();
 		if (!(parameterAt(parameters, 0) instanceof Path file) || instance != null && !isFromTheJdk(instance)
-				|| Arrays.stream(parameters).anyMatch(ClassLoader.class::isInstance)) {
+				|| Arrays.stream(parameters).anyMatch(ClassLoader.class::isInstance)
+				|| !areSettingsPlain(parameterAt(parameters, 1))) {
 			return;
 		}
 		requireTrustedRuntimeType(file);
