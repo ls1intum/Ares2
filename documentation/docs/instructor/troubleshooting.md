@@ -158,8 +158,9 @@ mechanism that applies there.
 
 `@StrictTimeout` first interrupts student code that runs too long. Some code ignores the
 interruption, such as a loop that never calls a blocking method. Java offers no safe way to stop
-such code, so Ares ends the whole test JVM, and Maven or Gradle reports a crashed fork without any
-test results. This holds for Postcompile and Precompile.
+such code, so Ares ends the test JVM, and Maven or Gradle reports a crashed fork. In Precompile, this
+happens at once and leaves no test results. In Postcompile, the results come first, see
+[Many tests fail after one test timed out](#many-tests-fail-after-one-test-timed-out).
 
 ## Notes
 
