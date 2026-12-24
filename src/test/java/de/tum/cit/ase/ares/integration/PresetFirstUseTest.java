@@ -39,7 +39,7 @@ class PresetFirstUseTest {
 	@ParameterizedTest
 	@ValueSource(strings = { "easymockSufficesArchunitAspectj", "easymockSufficesArchunitInstrumentation" })
 	void thePresetSufficesForTheFirstUse(String method, @TempDir Path directory) throws Exception {
-		String output = runAlone(method, directory);
+		String output = runAlone(PresetEvidenceUser.class, method, directory);
 		assertTrue(output.contains("PRESET_EVIDENCE succeeded=1 failed=0"), output);
 	}
 
@@ -54,7 +54,7 @@ class PresetFirstUseTest {
 	@ValueSource(strings = { "easymockStopsAtItsEdgeArchunitAspectj", "easymockStopsAtItsEdgeArchunitInstrumentation",
 			"easymockStopsAtItsEdgeWalaAspectj", "easymockStopsAtItsEdgeWalaInstrumentation" })
 	void thePresetStillRefusesTheBuildFile(String method, @TempDir Path directory) throws Exception {
-		String output = runAlone(method, directory);
+		String output = runAlone(PresetEvidenceUser.class, method, directory);
 		assertTrue(output.contains("PRESET_EVIDENCE succeeded=0 failed=1"), output);
 		assertTrue(output.contains("illegally read the file") && output.contains("pom.xml"), output);
 	}
@@ -64,12 +64,14 @@ class PresetFirstUseTest {
 	 * The JVM is told the local Maven repository if it is not the usual one,
 	 * because Ares lets libraries be loaded only from there.
 	 *
+	 * @param evidence  the class with the evidence method
 	 * @param method    the evidence method
 	 * @param directory a folder for the output
+	 * @param options   further options of the JVM
 	 * @return the output
 	 * @throws Exception if the JVM cannot be started or does not end
 	 */
-	private static String runAlone(String method, Path directory) throws Exception {
+	static String runAlone(Class<?> evidence, String method, Path directory, String... options) throws Exception {
 		List<String> command = new ArrayList<>();
 		command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
 		ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
@@ -80,9 +82,10 @@ class PresetFirstUseTest {
 		if (repository != null) {
 			command.add("-Dmaven.repo.local=" + repository);
 		}
+		command.addAll(List.of(options));
 		command.addAll(
 				List.of("-cp", System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")),
-						PresetFirstUseTest.class.getName(), method));
+						PresetFirstUseTest.class.getName(), evidence.getName(), method));
 		Path log = directory.resolve("run.log");
 		Process child = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile()).start();
 		try {
@@ -96,13 +99,14 @@ class PresetFirstUseTest {
 	}
 
 	/**
-	 * Runs one method of {@link PresetEvidenceUser} and prints how it ended.
+	 * Runs one evidence method and prints how it ended.
 	 *
-	 * @param arguments the name of the method
+	 * @param arguments the names of the class and of the method
+	 * @throws ClassNotFoundException if there is no such class
 	 */
-	public static void main(String[] arguments) {
+	public static void main(String[] arguments) throws ClassNotFoundException {
 		LauncherDiscoveryRequest request = LauncherDiscoveryRequestBuilder.request()
-				.selectors(selectMethod(PresetEvidenceUser.class, arguments[0])).build();
+				.selectors(selectMethod(Class.forName(arguments[0]), arguments[1])).build();
 		SummaryGeneratingListener listener = new SummaryGeneratingListener();
 		LauncherFactory.create().execute(request, listener);
 		listener.getSummary().getFailures().forEach(failure -> System.out.println(failure.getException()));

@@ -3366,6 +3366,21 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			"jdk.internal.loader.BuiltinClassLoader.findClassOnClassPathOrNull");
 
 	/**
+	 * The JDK method that asks on Linux whether the JDK has stored its list of
+	 * fonts, when a program draws or measures text for the first time.
+	 */
+	@Nonnull
+	private static final Set<String> FONT_LIST_READERS = Set.of("sun.font.FcFontConfiguration.readFcInfo");
+
+	/**
+	 * The folder in which the JDK stores its list of fonts, taken when this class
+	 * loads, before student code runs, so changing {@code user.home} later does not
+	 * move it.
+	 */
+	@Nonnull
+	private static final String TRUSTED_FONT_LIST_FOLDER = System.getProperty("user.home", "") + "/.java/fonts";
+
+	/**
 	 * Collects every path any file rule of the policy names.
 	 *
 	 * @return the paths, empty when the policy has no file rule
@@ -3440,7 +3455,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * JDK's files, Maven archives, a temporary file the JDK makes beside an open
 	 * archive, or, with no student code above the JDK, one asked for a checked
 	 * {@code FileSystemView} method, a folder above a permitted path being created,
-	 * or a class file or archive while a class loads.
+	 * a class file or archive while a class loads, or the JDK's stored font list.
 	 *
 	 * @param path              the path asked about
 	 * @param inspectablePaths  the paths the rules name
@@ -3455,7 +3470,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				|| (isStrictAncestorOfAny(path, inspectablePaths)
 						&& isJdkMethodActingWithoutStudentCode(restrictedPackage, CREATE_DIRECTORIES_METHODS))
 				|| ((path.endsWith(".class") || path.endsWith(".jar"))
-						&& isJdkMethodActingWithoutStudentCode(restrictedPackage, CLASS_LOADING_METHODS));
+						&& isJdkMethodActingWithoutStudentCode(restrictedPackage, CLASS_LOADING_METHODS))
+				|| (isJdkMethodActingWithoutStudentCode(restrictedPackage, FONT_LIST_READERS)
+						&& isStrictAncestorOfAny(TRUSTED_FONT_LIST_FOLDER, new String[] { path }));
 	}
 
 	/**
