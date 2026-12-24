@@ -1771,6 +1771,9 @@ class GeneratedAllHooksTest {
 		/** The generated extension's sentinel test. */
 		private static final String SENTINEL = "de.tum.cit.ase.ares.generated.GeneratedOutputMirroringSentinelTest";
 
+		/** The message key for standard output past the limit. */
+		private static final String LIMIT_MESSAGE_KEY = "output_tester.output_maxExceeded";
+
 		/** A line longer than the policy's limit of 10. */
 		private static final String LONG_LINE = "Pinguine sind die Besten!";
 
@@ -1979,6 +1982,20 @@ class GeneratedAllHooksTest {
 		}
 
 		/**
+		 * Printing too much to the error stream names that stream, in English and
+		 * German.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void theLimitMessageNamesTheErrorStream() throws Exception {
+			assertThat(failureMessages(run(silent, "ErrorStreamFixture", Locale.ENGLISH).results())).singleElement()
+					.asString().endsWith("Too much standard error output: 11 (characters)");
+			assertThat(failureMessages(run(silent, "ErrorStreamFixture", Locale.GERMAN).results())).singleElement()
+					.asString().endsWith("Zu viel Standardfehlerausgabe: 11 (Zeichen)");
+		}
+
+		/**
 		 * A character of four bytes split over two writes counts two, as in a Java
 		 * string, once its last byte arrives, so the write completing it past the limit
 		 * is the one refused.
@@ -2165,9 +2182,9 @@ class GeneratedAllHooksTest {
 					Thread.currentThread().getContextClassLoader())) {
 				java.lang.reflect.Constructor<?> create = Class
 						.forName(GENERATED + "GeneratedOutputMirroring$BoundedStream", false, loader)
-						.getDeclaredConstructor(java.io.OutputStream.class, long.class);
+						.getDeclaredConstructor(java.io.OutputStream.class, long.class, String.class);
 				create.setAccessible(true);
-				java.io.OutputStream stream = (java.io.OutputStream) create.newInstance(console, 2L);
+				java.io.OutputStream stream = (java.io.OutputStream) create.newInstance(console, 2L, LIMIT_MESSAGE_KEY);
 				byte[] whole = { (byte) 0xE6, (byte) 0x97, (byte) 0xA5 };
 				byte[] slice = { 'x', 'b', 'x' };
 
@@ -2203,11 +2220,12 @@ class GeneratedAllHooksTest {
 					Thread.currentThread().getContextClassLoader())) {
 				java.lang.reflect.Constructor<?> create = Class
 						.forName(GENERATED + "GeneratedOutputMirroring$BoundedStream", false, loader)
-						.getDeclaredConstructor(java.io.OutputStream.class, long.class);
+						.getDeclaredConstructor(java.io.OutputStream.class, long.class, String.class);
 				create.setAccessible(true);
-				java.io.OutputStream warmUp = (java.io.OutputStream) create.newInstance(null, 1L);
+				java.io.OutputStream warmUp = (java.io.OutputStream) create.newInstance(null, 1L, LIMIT_MESSAGE_KEY);
 				org.junit.jupiter.api.Assertions.assertThrows(SecurityException.class, () -> warmUp.write(huge, 0, 8));
-				java.io.OutputStream stream = (java.io.OutputStream) create.newInstance(console, limit);
+				java.io.OutputStream stream = (java.io.OutputStream) create.newInstance(console, limit,
+						LIMIT_MESSAGE_KEY);
 				SecurityException[] refused = new SecurityException[1];
 
 				long allocated = ThreadAllocations.allocatedWhile(() -> refused[0] = org.junit.jupiter.api.Assertions
@@ -2216,13 +2234,14 @@ class GeneratedAllHooksTest {
 				assertThat(refused[0].getMessage()).contains("16777216");
 				assertThat(allocated).isLessThan(huge.length / 16);
 				assertThat(console.size()).isZero();
-				java.io.OutputStream fitting = (java.io.OutputStream) create.newInstance(console, 3L);
+				java.io.OutputStream fitting = (java.io.OutputStream) create.newInstance(console, 3L,
+						LIMIT_MESSAGE_KEY);
 				fitting.write(new byte[] { (byte) 0xE6 });
 				fitting.write(new byte[] { (byte) 0xF0, (byte) 0x9F, (byte) 0x98, (byte) 0x80 });
 				assertThat(org.junit.jupiter.api.Assertions
 						.assertThrows(SecurityException.class, () -> fitting.write('x')).getMessage()).contains(": 4 ");
 				java.io.ByteArrayOutputStream taken = new java.io.ByteArrayOutputStream();
-				java.io.OutputStream exact = (java.io.OutputStream) create.newInstance(taken, 5L);
+				java.io.OutputStream exact = (java.io.OutputStream) create.newInstance(taken, 5L, LIMIT_MESSAGE_KEY);
 				exact.write("\u65e5\u65e5".getBytes(java.nio.charset.StandardCharsets.UTF_8));
 				exact.write("abc".getBytes(java.nio.charset.StandardCharsets.UTF_8));
 				assertThat(taken.toString(java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("\u65e5\u65e5abc");
@@ -2368,7 +2387,7 @@ class GeneratedAllHooksTest {
 		 * @return the message's fixed start
 		 */
 		private static String limitMessagePrefix(Locale locale) {
-			return bundle(locale).getString("output_tester.output_maxExceeded").split("%s")[0];
+			return bundle(locale).getString(LIMIT_MESSAGE_KEY).split("%s")[0];
 		}
 
 		/**
@@ -2378,7 +2397,7 @@ class GeneratedAllHooksTest {
 		 * @return the message
 		 */
 		private static String limitMessage(long count) {
-			return String.format(bundle(Locale.ENGLISH).getString("output_tester.output_maxExceeded"), count);
+			return String.format(bundle(Locale.ENGLISH).getString(LIMIT_MESSAGE_KEY), count);
 		}
 
 		/**
@@ -2515,6 +2534,7 @@ class GeneratedAllHooksTest {
 			fixture(folder, "MultiByteAtLimitFixture", "", "@Test void writes() { " + tenCharacters + " }");
 			fixture(folder, "MultiByteOneOverFixture", "",
 					"@Test void writes() { " + tenCharacters + " System.out.print(\"x\"); }");
+			fixture(folder, "ErrorStreamFixture", "", "@Test void writes() { System.err.print(\"12345678901\"); }");
 			String smile = "byte[] smile = { (byte) 0xF0, (byte) 0x9F, (byte) 0x98, (byte) 0x80 };";
 			fixture(folder, "SplitFourByteFixture", "", "@Test void writes() { System.out.print(\"abcdefgh\"); " + smile
 					+ " System.out.write(smile, 0, 2); System.out.write(smile, 2, 2); }");

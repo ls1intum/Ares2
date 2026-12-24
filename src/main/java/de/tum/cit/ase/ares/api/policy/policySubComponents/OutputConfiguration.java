@@ -57,8 +57,29 @@ public record OutputConfiguration(@Nullable Boolean theOutputIsMirrored,
 		}
 		if (theInputAndOutputAreManagedBy == InputOutputManagerKind.NONE
 				&& (theOutputIsMirrored != null || theMaximumNumberOfOutputCharactersIs != null)) {
-			throw new IllegalArgumentException(Messages.localized("policy.behavior.io.manager.none.output"));
+			throw new IllegalArgumentException(Messages.localized("policy.behavior.io.manager.none.output",
+					outputSettingsPresent(theOutputIsMirrored, theMaximumNumberOfOutputCharactersIs)));
 		}
+	}
+
+	/**
+	 * Lists the output settings that are present, for the refusal beside
+	 * {@code NONE}.
+	 *
+	 * @param mirrored whether output is echoed; null when not configured.
+	 * @param limit    the output limit; null when not configured.
+	 * @return the names of the present fields, separated by commas.
+	 */
+	@Nonnull
+	private static String outputSettingsPresent(@Nullable Boolean mirrored, @Nullable Long limit) {
+		if (limit == null) {
+			return TestBehaviorFieldNames.THE_OUTPUT_IS_MIRRORED;
+		}
+		if (mirrored == null) {
+			return TestBehaviorFieldNames.THE_MAXIMUM_NUMBER_OF_OUTPUT_CHARACTERS_IS;
+		}
+		return TestBehaviorFieldNames.THE_OUTPUT_IS_MIRRORED + ", "
+				+ TestBehaviorFieldNames.THE_MAXIMUM_NUMBER_OF_OUTPUT_CHARACTERS_IS;
 	}
 
 	/**

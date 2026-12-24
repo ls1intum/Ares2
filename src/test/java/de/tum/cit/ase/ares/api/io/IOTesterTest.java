@@ -96,6 +96,34 @@ class IOTesterTest {
 	}
 
 	/**
+	 * Printing too much to the error stream names that stream, in English and
+	 * German, and not the standard output.
+	 */
+	@Test
+	void theLimitMessageNamesTheErrorStream() {
+		String english = AdviceActionWording.inLocale(Locale.ENGLISH, IOTesterTest::printPastTheErrorLimit);
+		String german = AdviceActionWording.inLocale(Locale.GERMAN, IOTesterTest::printPastTheErrorLimit);
+
+		assertThat(english).isEqualTo("Ares Security Error (Reason: Student-Code; Stage: Execution): " //$NON-NLS-1$
+				+ "Too much standard error output: 6 (characters)"); //$NON-NLS-1$
+		assertThat(german).isEqualTo("Ares Sicherheitsfehler (Grund: Student-Code; Phase: Ausf\u00fchrung): " //$NON-NLS-1$
+				+ "Zu viel Standardfehlerausgabe: 6 (Zeichen)"); //$NON-NLS-1$
+	}
+
+	/**
+	 * Installs a fresh tester with a limit of five characters, prints six to the
+	 * error stream in two writes and returns the text of the failure.
+	 *
+	 * @return the text of the output-limit failure
+	 */
+	private static String printPastTheErrorLimit() {
+		IOTester.uninstallCurrent();
+		IOTester.installNew(false, 5);
+		System.err.print("12345"); //$NON-NLS-1$
+		return assertThrows(SecurityException.class, () -> System.err.write('6')).getMessage();
+	}
+
+	/**
 	 * A student printing umlauts, Chinese characters and an emoji may print as many
 	 * characters as the limit allows, counted as Java counts the length of the
 	 * text, and the next one fails.
