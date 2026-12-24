@@ -491,6 +491,20 @@ public class JavaArchitectureTestCaseTest {
 	}
 
 	/**
+	 * An interface that extends a forbidden one is reported with its own name. The
+	 * refusal names that interface, not its package.
+	 */
+	@Test
+	void namesAnInterfaceThatExtendsAForbiddenOne() {
+		AresSecurityViolation refusal = importRefusalOf(
+				"Interface <com.example.Test> extends interface <foreign.Mark> in (Test.java:0)");
+
+		assertEquals(
+				Messages.localized("security.archunit.package.import.violation", "com.example.Test", "foreign.Mark"),
+				refusal.getMessage());
+	}
+
+	/**
 	 * Has an import report of one line parsed.
 	 *
 	 * @param line the report line

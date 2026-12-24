@@ -656,9 +656,9 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 
 	/**
 	 * Reads the class a report line starts from. A line opening with {@code Class}
-	 * names it directly; a method, constructor or field line names a member, whose
-	 * declaring type is taken. A line opening with {@code Parameter} names the
-	 * parameter's type first and its method second.
+	 * or {@code Interface} names it directly; a method, constructor or field line
+	 * names a member, whose declaring type is taken. A line opening with
+	 * {@code Parameter} names the parameter's type first and its method second.
 	 *
 	 * @param line  the report line
 	 * @param names the names in angle brackets on that line, at least two
@@ -667,7 +667,7 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 	@Nonnull
 	private static String importingClassOf(@Nonnull String line, @Nonnull List<String> names) {
 		String origin = names.get(line.strip().startsWith("Parameter <") ? 1 : 0); //$NON-NLS-1$
-		if (line.strip().startsWith("Class <")) { //$NON-NLS-1$
+		if (line.strip().startsWith("Class <") || line.strip().startsWith("Interface <")) { //$NON-NLS-1$ //$NON-NLS-2$
 			return origin;
 		}
 		String declaringType = extractDeclaringType(origin);
