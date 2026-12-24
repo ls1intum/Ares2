@@ -2,14 +2,18 @@ package de.tum.cit.ase.ares.integration.aop.forbidden;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.URL;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.SecureDirectoryStream;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.MissingResourceException;
 import java.util.stream.Stream;
 
 import javax.imageio.ImageIO;
@@ -25,6 +29,8 @@ import org.junit.jupiter.api.io.TempDir;
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.inspect.InspectMain;
+
+import example.resource.ResourceLibrary;
 
 /**
  * Checks that asking about a file without opening it (whether it exists, its
@@ -108,6 +114,18 @@ class FileSystemInspectTest extends SystemAccessTest {
 	 * The links a test made, removed after each test.
 	 */
 	private final List<Path> createdLinks = new ArrayList<>();
+
+	/**
+	 * Whether this system offers secure directory streams. Found out before a
+	 * policy is armed.
+	 */
+	private static boolean secureDirectoryStreams;
+
+	/**
+	 * The folder of the library's files on the class path. The policies name its
+	 * folder {@code named}, and no rule names its folder {@code unnamed}.
+	 */
+	private static final String LIBRARY_FILES = "example/resource/";
 
 	/**
 	 * One question about a single path.
@@ -205,6 +223,18 @@ class FileSystemInspectTest extends SystemAccessTest {
 	}
 
 	/**
+	 * Finds out whether this system offers secure directory streams.
+	 *
+	 * @throws IOException if the folder cannot be opened
+	 */
+	@BeforeAll
+	static void lookForSecureDirectoryStreams() throws IOException {
+		try (DirectoryStream<Path> folder = Files.newDirectoryStream(Path.of(InspectMain.BASE))) {
+			secureDirectoryStreams = folder instanceof SecureDirectoryStream;
+		}
+	}
+
+	/**
 	 * Removes the links and folders a test made, so every run starts from the
 	 * committed fixtures alone.
 	 *
@@ -261,8 +291,22 @@ class FileSystemInspectTest extends SystemAccessTest {
 	}
 
 	/**
+	 * Expects a secure directory stream to refuse the attribute view of a file. The
+	 * view can change the file, so the refusal can name either action.
+	 *
+	 * @param given        the path handed to the stream
+	 * @param expectedPath the path the refusal must name
+	 */
+	private static void assertViewRefused(Path given, Path expectedPath) {
+		SecurityException refusal = Assertions.assertThrows(SecurityException.class,
+				() -> InspectMain.secureDirectoryGetFileAttributeView(given.toString()));
+		Assertions.assertTrue(refusal.getMessage().contains(expectedPath.toString()), refusal.getMessage());
+	}
+
+	/**
 	 * Every question about a file in a permitted folder is answered, whichever file
-	 * action the folder is permitted for.
+	 * action the folder is permitted for. The view of a secure directory stream can
+	 * change the file, so it needs the permission to overwrite.
 	 */
 	private void assertPermittedPathsAnswered() {
 		List<Executable> checks = new ArrayList<>();
@@ -279,6 +323,13 @@ class FileSystemInspectTest extends SystemAccessTest {
 				.filesIsSameFile(InspectMain.READABLE_FILE, InspectMain.BASE + "/deletable/file.txt")));
 		checks.add(() -> assertNotRefused("FileSystemProvider.isSameFile within permitted folders", () -> InspectMain
 				.providerIsSameFile(InspectMain.READABLE_FILE, InspectMain.BASE + "/deletable/file.txt")));
+		if (secureDirectoryStreams) {
+			Path overwritable = Path.of(InspectMain.BASE, "overwritable", "file.txt").toAbsolutePath();
+			Path readable = Path.of(InspectMain.READABLE_FILE);
+			checks.add(() -> assertNotRefused("SecureDirectoryStream.getFileAttributeView",
+					() -> InspectMain.secureDirectoryGetFileAttributeView(overwritable.toString())));
+			checks.add(() -> assertViewRefused(readable.toAbsolutePath(), readable));
+		}
 		Assertions.assertAll(checks.stream());
 	}
 
@@ -309,6 +360,11 @@ class FileSystemInspectTest extends SystemAccessTest {
 		checks.add(() -> assertInspectionRefused("File.exists from a walk's callback",
 				() -> InspectMain.walkAndAskFromCallback(InspectMain.BASE + "/readable", InspectMain.FORBIDDEN_FILE),
 				FORBIDDEN));
+		if (secureDirectoryStreams) {
+			Path relative = Path.of("..", "forbidden", FORBIDDEN.getFileName().toString());
+			checks.add(() -> assertViewRefused(relative, relative));
+			checks.add(() -> assertViewRefused(FORBIDDEN.toAbsolutePath(), FORBIDDEN));
+		}
 		checks.add(() -> Assertions.assertThrows(SecurityException.class,
 				() -> InspectMain.studentFileExists(InspectMain.FORBIDDEN_FILE),
 				"File.exists on a student subclass of File was not refused"));
@@ -681,6 +737,78 @@ class FileSystemInspectTest extends SystemAccessTest {
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_inspectAskedByTheJdkMavenWalaInstrumentation() {
 		assertQuestionsAskedByTheJdkRefused();
+	}
+
+	/**
+	 * A library finds its files on the class path, whether a rule names them or
+	 * not, so that opening one no rule names is refused with its path instead of
+	 * looking like a missing file. A direct question about that file stays refused,
+	 * and a class loader made for a folder no rule names finds nothing there.
+	 *
+	 * @throws IOException if the address of that folder cannot be built
+	 */
+	private void assertLibraryFindsItsFiles() throws IOException {
+		String named = LIBRARY_FILES + "named/words.properties";
+		String unnamed = LIBRARY_FILES + "unnamed/words.properties";
+		Path unnamedFile = Paths.get("target", "test-classes", "example", "resource", "unnamed", "words.properties");
+		URL forbiddenFolder = FORBIDDEN.toAbsolutePath().getParent().toUri().toURL();
+		Assertions.assertAll(() -> Assertions.assertNotNull(InspectMain.askLibrary(() -> ResourceLibrary.find(named))),
+				() -> Assertions.assertNotNull(InspectMain.askLibrary(() -> ResourceLibrary.find(unnamed))),
+				() -> Assertions.assertNull(InspectMain.askLibrary(() -> ResourceLibrary.find(unnamed + ".missing"))),
+				() -> Assertions.assertNull(InspectMain.askLibrary(
+						() -> ResourceLibrary.findBelow(forbiddenFolder, FORBIDDEN.getFileName().toString()))),
+				() -> Assertions.assertEquals(1, InspectMain.askLibrary(() -> ResourceLibrary.count(named))),
+				() -> Assertions.assertEquals(1, InspectMain.askLibrary(() -> ResourceLibrary.count(unnamed))),
+				() -> Assertions.assertEquals("word=penguin",
+						InspectMain.askLibrary(() -> ResourceLibrary.read(named)).strip()),
+				() -> assertOpeningRefused(Assertions.assertThrows(SecurityException.class,
+						() -> InspectMain.askLibrary(() -> ResourceLibrary.read(unnamed))), unnamedFile),
+				() -> Assertions
+						.assertEquals(
+								"penguin", InspectMain.askLibrary(() -> ResourceLibrary
+										.word(LIBRARY_FILES + "named/words"))),
+				() -> assertOpeningRefused(
+						Assertions
+								.assertThrows(MissingResourceException.class,
+										() -> InspectMain.askLibrary(
+												() -> ResourceLibrary.word(LIBRARY_FILES + "unnamed/words")))
+								.getCause(),
+						unnamedFile),
+				() -> assertInspectionRefused("File.exists on the library's file",
+						() -> InspectMain.fileExists(unnamedFile.toString()), unnamedFile));
+	}
+
+	/**
+	 * Checks that a refusal names the file that was to be opened.
+	 *
+	 * @param refusal what was thrown
+	 * @param file    the file
+	 */
+	private static void assertOpeningRefused(Throwable refusal, Path file) {
+		Assertions.assertInstanceOf(SecurityException.class, refusal);
+		Assertions.assertTrue(refusal.getMessage().contains(file.toString()), refusal.getMessage());
+	}
+
+	/**
+	 * A library finds its files with ArchUnit and instrumentation.
+	 *
+	 * @throws IOException if an address cannot be built
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_libraryFindsItsFilesMavenArchunitInstrumentation() throws IOException {
+		assertLibraryFindsItsFiles();
+	}
+
+	/**
+	 * A library finds its files with WALA and instrumentation.
+	 *
+	 * @throws IOException if an address cannot be built
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_libraryFindsItsFilesMavenWalaInstrumentation() throws IOException {
+		assertLibraryFindsItsFiles();
 	}
 
 	// </editor-fold>

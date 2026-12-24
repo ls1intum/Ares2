@@ -23,6 +23,11 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* javax.sound.midi.MidiSystem.getMidiFileFormat(..)) ||
                     call(* javax.sound.midi.MidiSystem.getSequence(..)) ||
                     call(* javax.sound.sampled.AudioSystem.getAudioFileFormat(..)) ||
+                    call(* javax.sound.midi.spi.MidiFileReader+.getMidiFileFormat(..)) ||
+                    call(* javax.sound.midi.spi.MidiFileReader+.getSequence(..)) ||
+                    call(* javax.sound.midi.spi.SoundbankReader+.getSoundbank(..)) ||
+                    call(* javax.sound.sampled.spi.AudioFileReader+.getAudioFileFormat(..)) ||
+                    call(* javax.sound.sampled.spi.AudioFileReader+.getAudioInputStream(..)) ||
                     call(javax.swing.ImageIcon.new(..)) ||
                     call(* javax.xml.catalog.CatalogManager.catalog(..)) ||
                     call(* javax.xml.catalog.CatalogManager.catalogResolver(..)) ||
@@ -89,6 +94,10 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.net.http.HttpResponse.BodyHandlers.ofFileDownload(..)) ||
                     call(* java.net.http.HttpResponse.BodySubscribers.ofFile(..)) ||
                     call(* javax.sound.midi.MidiSystem.write(..)) ||
+                    call(* javax.sound.midi.spi.MidiFileWriter+.write(..)) ||
+                    call(* javax.sound.sampled.spi.AudioFileWriter+.write(..)) ||
+                    call(* jdk.management.jfr.FlightRecorderMXBean+.copyTo(..)) ||
+                    call(* org.w3c.dom.ls.LSSerializer+.writeToURI(..)) ||
                     call(javax.xml.transform.stream.StreamResult.new(java.io.File)) ||
                     call(* javax.xml.transform.stream.StreamResult+.setSystemId(java.io.File)) ||
                     call(* jdk.jfr.Recording+.dump(..)) ||
@@ -199,6 +208,7 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.nio.file.Files+.getFileStore(..)) ||
                     call(* java.nio.file.Files+.readSymbolicLink(..)) ||
                     call(* java.nio.file.Path+.toRealPath(..)) ||
+                    call(* java.nio.file.SecureDirectoryStream+.getFileAttributeView(..)) ||
                     call(* java.nio.file.spi.FileSystemProvider+.checkAccess(..)) ||
                     call(* java.nio.file.spi.FileSystemProvider+.exists(..)) ||
                     call(* java.nio.file.spi.FileSystemProvider+.readAttributes(..)) ||

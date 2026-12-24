@@ -3,16 +3,19 @@ package de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.inspect
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.AccessMode;
+import java.nio.file.DirectoryStream;
 import java.nio.file.FileVisitOption;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.spi.FileSystemProvider;
 import java.util.List;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import javax.imageio.ImageIO;
@@ -267,6 +270,21 @@ public final class InspectMain {
 	 */
 	public static Object filesReadSymbolicLink(String path) throws IOException {
 		return Files.readSymbolicLink(Path.of(path));
+	}
+
+	/**
+	 * Asks a secure directory stream on the readable folder for a file's attribute
+	 * view. Only some systems, such as Linux, offer such a stream.
+	 *
+	 * @param path the path to ask about, handed over as it is
+	 * @return the size the view gives
+	 * @throws IOException if the file cannot be asked about
+	 */
+	public static Object secureDirectoryGetFileAttributeView(String path) throws IOException {
+		try (DirectoryStream<Path> folder = Files.newDirectoryStream(Path.of(BASE, "readable"))) {
+			return ((SecureDirectoryStream<Path>) folder)
+					.getFileAttributeView(Path.of(path), BasicFileAttributeView.class).readAttributes().size();
+		}
 	}
 
 	/**
@@ -772,5 +790,16 @@ public final class InspectMain {
 	 */
 	public static boolean filesExistsWithoutFollowingLinks(String path) {
 		return Files.exists(Path.of(path), LinkOption.NOFOLLOW_LINKS);
+	}
+
+	/**
+	 * Uses a library and gives back what it answers.
+	 *
+	 * @param <T>     the kind of answer
+	 * @param library the call into the library
+	 * @return its answer
+	 */
+	public static <T> T askLibrary(Supplier<T> library) {
+		return library.get();
 	}
 }

@@ -35,7 +35,9 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -216,7 +218,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static IgnoreValues parameterIgnoreValues(@Nonnull String methodKey, @Nonnull String methodName,
 			@Nullable Object[] parameters, @Nullable Object instance) {
 		if (namesAFileForTheJdk(methodKey, methodName, instance)) {
-			return onlyTheNamedFile(parameters);
+			return isBuiltInColourProfile(methodKey, parameters) ? IgnoreValues.ALL : onlyTheNamedFile(parameters);
 		}
 		@Nullable
 		IgnoreValues exact = FILE_SYSTEM_IGNORE_PARAMETERS_EXCEPT.get(methodKey);
@@ -2444,7 +2446,11 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			"java.net.http.HttpRequest.BodyPublishers.ofFile", "java.security.KeyStore.Builder.newInstance",
 			"java.security.KeyStore.getInstance", "javax.sound.SoundClip.createSoundClip",
 			"javax.sound.midi.MidiSystem.getMidiFileFormat", "javax.sound.midi.MidiSystem.getSequence",
-			"javax.sound.sampled.AudioSystem.getAudioFileFormat", "javax.swing.ImageIcon.<init>", "javax.xml.catalog.CatalogManager.catalog",
+			"javax.sound.sampled.AudioSystem.getAudioFileFormat",
+			"javax.sound.midi.spi.MidiFileReader.getMidiFileFormat", "javax.sound.midi.spi.MidiFileReader.getSequence",
+			"javax.sound.midi.spi.SoundbankReader.getSoundbank",
+			"javax.sound.sampled.spi.AudioFileReader.getAudioFileFormat",
+			"javax.sound.sampled.spi.AudioFileReader.getAudioInputStream", "javax.swing.ImageIcon.<init>", "javax.xml.catalog.CatalogManager.catalog",
 			"javax.xml.catalog.CatalogManager.catalogResolver",
 			"javax.xml.transform.stream.StreamSource.<init>", "javax.xml.transform.stream.StreamSource.setSystemId",
 			"javax.xml.validation.SchemaFactory.newSchema", "jdk.jfr.Configuration.create",
@@ -2454,7 +2460,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	/**
 	 * The JDK methods that write the file they are given, creating it if it is
 	 * missing. Only the file among their arguments is a path, and no field of the
-	 * receiver is.
+	 * receiver is. A transformation is given none: its source and result name the
+	 * files, and its settings are no paths.
 	 */
 	@Nonnull
 	private static final Set<String> NAMED_FILE_WRITERS = Set.of(
@@ -2462,10 +2469,20 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			"com.sun.management.HotSpotDiagnosticMXBean.dumpThreads", "java.awt.color.ICC_Profile.write",
 			"java.lang.classfile.ClassFile.buildModuleTo", "java.lang.classfile.ClassFile.buildTo",
 			"java.net.http.HttpResponse.BodyHandlers.ofFile", "java.net.http.HttpResponse.BodySubscribers.ofFile",
-			"javax.sound.midi.MidiSystem.write", "javax.sound.sampled.AudioSystem.write",
+			"javax.sound.midi.MidiSystem.write", "javax.sound.midi.spi.MidiFileWriter.write",
+			"javax.sound.sampled.AudioSystem.write", "javax.sound.sampled.spi.AudioFileWriter.write",
+			"javax.xml.transform.Transformer.transform", "org.w3c.dom.ls.LSSerializer.writeToURI",
+			"jdk.management.jfr.FlightRecorderMXBean.copyTo",
 			"javax.xml.transform.stream.StreamResult.<init>", "javax.xml.transform.stream.StreamResult.setSystemId",
 			"jdk.jfr.Recording.dump", "jdk.jfr.Recording.setDestination", "jdk.jfr.consumer.RecordingFile.write",
 			"jdk.jfr.consumer.RecordingStream.dump", "jdk.management.jfr.RemoteRecordingStream.dump");
+
+	/**
+	 * The names of the colour profiles the JDK holds itself.
+	 */
+	@Nonnull
+	private static final Set<String> COLOUR_PROFILES = Set.of("CIEXYZ.pf", "GRAY.pf", "LINEAR_RGB.pf", "PYCC.pf",
+			"sRGB.pf");
 
 	/**
 	 * The JDK methods that are given a folder and write files of names the code does
@@ -2522,6 +2539,87 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		return isAmong(NAMED_FILE_READERS, methodKey, methodName, instance)
 				|| isAmong(NAMED_FILE_WRITERS, methodKey, methodName, instance)
 				|| isAmong(NAMED_FOLDER_WRITERS, methodKey, methodName, instance);
+	}
+
+	/**
+	 * Returns the arguments of a call with a file in place of the text that names
+	 * it, for the methods whose text is not their first argument.
+	 *
+	 * @param methodKey  the called method as declaring type and name
+	 * @param methodName the called method's name
+	 * @param parameters the call arguments
+	 * @param instance   the receiver, or {@code null}
+	 * @return the arguments to check
+	 */
+	@Nonnull
+	private static Object[] withNamedFile(@Nonnull String methodKey, @Nonnull String methodName,
+			@Nonnull Object[] parameters, @Nullable Object instance) {
+		if (!(parameterAt(parameters, 1) instanceof String name)) {
+			return parameters;
+		}
+		if (isAmong(Set.of("jdk.management.jfr.FlightRecorderMXBean.copyTo"), methodKey, methodName, instance)) {
+			return new Object[] { new File(name) };
+		}
+		if (isAmong(Set.of("org.w3c.dom.ls.LSSerializer.writeToURI"), methodKey, methodName, instance)) {
+			return new Object[] { fileAtAddress(name, instance != null && isFromTheJdk(instance)) };
+		}
+		return parameters;
+	}
+
+	/**
+	 * Returns the file the JDK's XML serializer opens for a text address, a plain
+	 * name or a {@code file:} address. The JDK writes a space as {@code %20}, never
+	 * decodes, and drops what follows a {@code ?} or {@code #}. Where the text could
+	 * be read in another way, the root of the file system stands for it, so only a
+	 * policy that allows every file allows the call.
+	 *
+	 * @param address      the address
+	 * @param readByTheJdk whether the serializer is one of the JDK
+	 * @return the file, or {@code null} for an address on the network
+	 */
+	@Nullable
+	private static File fileAtAddress(@Nonnull String address, boolean readByTheJdk) {
+		if (address.matches("(?is)(https?|ftp):.+")) {
+			return null;
+		}
+		boolean hasScheme = address.startsWith("file:") && address.length() > "file:".length();
+		String text = hasScheme ? address.substring("file:".length()).replaceFirst("^///", "/") : address;
+		String shown = text.replace('\\', '/');
+		if (File.separatorChar == '\\') {
+			shown = shown.replaceFirst("^/?[A-Za-z]:(?=/)", "");
+		}
+		if (shown.matches(hasScheme ? "(?s)//.*|.*:.*" : "(?s)[^/]*:.*")
+				|| shown.matches("(?is).*(\\p{Cntrl}|%(2[ef]|5c)).*")
+				|| !readByTheJdk && text.matches("(?s).*[%?#\\\\ ].*")) {
+			return new File(File.separator).getAbsoluteFile();
+		}
+		return new File(new File(text).getAbsolutePath().replace(" ", "%20").replace('\\', '/').replaceFirst("(?s)[?#].*",
+				""));
+	}
+
+	/**
+	 * Tells whether a call asks for a colour profile that the JDK holds itself. The
+	 * JDK looks for a file of that name first, in the working folder and in the
+	 * folders of two properties.
+	 *
+	 * @param methodKey  the called method as declaring type and name
+	 * @param parameters the call arguments
+	 * @return whether the name leads to no file
+	 */
+	private static boolean isBuiltInColourProfile(@Nonnull String methodKey, @Nullable Object[] parameters) {
+		if (!"java.awt.color.ICC_Profile.getInstance".equals(methodKey)
+				|| !(parameterAt(parameters, 0) instanceof String name) || !COLOUR_PROFILES.contains(name)
+				|| new File(name).isFile()) {
+			return false;
+		}
+		for (String property : List.of("java.iccprofile.path", "java.class.path")) {
+			for (String folder : System.getProperty(property, "").split(File.pathSeparator)) {
+				if (new File(folder + File.separator + name).isFile()) {
+					return false;
+				}
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -2748,10 +2846,54 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static final Map<FileSystem, Path> ARCHIVES_OPENED_UNDER_CHECK = new WeakHashMap<>();
 
 	/**
+	 * The map classes of the JDK that answer a look-up of a text without running
+	 * code of their keys or values. A class of the code that extends one is not
+	 * among them.
+	 */
+	@Nonnull
+	private static final Set<Class<?>> PLAIN_MAPS = Set.of(HashMap.class, LinkedHashMap.class,
+			Collections.emptyMap().getClass(), Collections.singletonMap("", "").getClass(), Map.of().getClass(),
+			Map.of("", "").getClass());
+
+	/**
+	 * The character sets that the JDK finds without asking a provider.
+	 */
+	@Nonnull
+	private static final Set<String> PLAIN_ENCODINGS = Set.of("UTF-8", "US-ASCII", "ISO-8859-1");
+
+	/**
+	 * Tells whether the JDK can read the settings of an opening without running code
+	 * from outside the JDK: a plain map from texts to texts, numbers or booleans,
+	 * whose encoding, if any, is one the JDK always has.
+	 *
+	 * @param settings the second argument of the opening, or {@code null}
+	 * @return whether they are plain
+	 */
+	private static boolean areSettingsPlain(@Nullable Object settings) {
+		if (settings == null) {
+			return true;
+		}
+		if (!PLAIN_MAPS.contains(settings.getClass())) {
+			return false;
+		}
+		for (Map.Entry<?, ?> setting : ((Map<?, ?>) settings).entrySet()) {
+			@Nullable
+			Object value = setting.getValue();
+			boolean isText = value instanceof String;
+			if (!(setting.getKey() instanceof String name)
+					|| !isText && ("encoding".equals(name) || !(value instanceof Boolean || value instanceof Integer))
+					|| "encoding".equals(name) && !PLAIN_ENCODINGS.contains(value)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
 	 * Notes the archive that an allowed {@code newFileSystem} call is about to open.
-	 * A link, an archive inside another one, and a call that lets a provider or
-	 * class loader from outside the JDK take part are not noted, so their inside
-	 * stays refused.
+	 * A link, an archive inside another one, and a call that lets a provider, a
+	 * class loader or settings from outside the JDK take part are not noted, so
+	 * their inside stays refused.
 	 *
 	 * @param methodName the called method
 	 * @param parameters its arguments
@@ -2764,7 +2906,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		ARCHIVE_BEING_OPENED.remove();
 		if (!(parameterAt(parameters, 0) instanceof Path file) || instance != null && !isFromTheJdk(instance)
-				|| Arrays.stream(parameters).anyMatch(ClassLoader.class::isInstance)) {
+				|| Arrays.stream(parameters).anyMatch(ClassLoader.class::isInstance)
+				|| !areSettingsPlain(parameterAt(parameters, 1))) {
 			return;
 		}
 		requireTrustedRuntimeType(file);
@@ -3224,7 +3367,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			@Nonnull String systemMethodToCheck, @Nullable String studentCalledMethod,
 			@Nonnull String fullMethodSignature, @Nonnull JoinPoint thisJoinPoint) {
 		@Nullable
-		String[] allowedPaths = getValueFromSettings(settingKeyOf(action));
+		String[] allowedPaths = "inspect".equals(action) ? inspectablePaths()
+				: getValueFromSettings(settingKeyOf(action));
 		if (parameters == null || allowsAllPaths(allowedPaths)) {
 			return;
 		}
@@ -4556,6 +4700,10 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static void checkInspection(@Nonnull String methodName, @Nonnull Object[] parameters,
 			@Nullable Object instance, @Nonnull String systemMethodToCheck, @Nullable String studentCalledMethod,
 			@Nonnull String fullMethodSignature, @Nonnull JoinPoint thisJoinPoint) {
+		if (instance instanceof java.nio.file.SecureDirectoryStream) {
+			refuseRelativeSecureDirectoryPaths("inspect", parameters, systemMethodToCheck, studentCalledMethod,
+					fullMethodSignature, thisJoinPoint);
+		}
 		String[] inspectablePaths = inspectablePaths();
 		List<Object> observed = new ArrayList<>();
 		Collections.addAll(observed, filterVariables(parameters,
@@ -4669,6 +4817,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		if (namesAFileForTheJdk(declaringTypeName + "." + methodName, methodName, instance)) {
 			attributes = new Object[0];
+			parameters = withNamedFile(declaringTypeName + "." + methodName, methodName, parameters, instance);
 		}
 		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName, methodName,
 				parameters, parameterTypeNames(thisJoinPoint.getSignature()), instance);

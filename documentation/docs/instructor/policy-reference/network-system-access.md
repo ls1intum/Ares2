@@ -103,8 +103,8 @@ Implemented by `NetworkPermission` in
   for this.
 - The same entry governs listening. Opening a server socket on a host and port needs
   `openConnections` for them; listening on every interface needs the host `*`. A client socket on a
-  port the system picks contacts no one and needs no entry. A datagram or multicast socket on a port the code
-  chooses listens there, so it needs the entry too. Ares refuses a server socket of a class
+  port the system picks contacts no one and needs no entry. `new DatagramSocket(port)` and
+  `new MulticastSocket(port)` listen on the port the code names, so they need the entry too. Ares refuses a server socket of a class
   the submission declares itself, even on an allowed host and port.
 - A `file:` URL on this machine is no connection. With instrumentation, the file permissions decide
   whether the read is allowed. AspectJ cannot see the file behind the URL, so it refuses the URL as a

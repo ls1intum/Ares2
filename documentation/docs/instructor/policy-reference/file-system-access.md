@@ -100,7 +100,7 @@ Ares takes the temp directory from the values the Java Virtual Machine (JVM) sta
 
 `java.util.prefs.Preferences` counts as file access, but its backing store has no path to name, so only an entry `"*"` for the action concerned permits it.
 
-An XML parser counts as reading a file, even when the document is in memory: `DocumentBuilder`, `SAXParser` and `XMLReader` need an entry with `readAllFiles: true`. With AspectJ, a document held in a string needs that entry for the project folder, `"${PROJECT_ROOT}"`, or for `"*"`.
+An XML parser counts as reading a file, even when the document is in memory: `DocumentBuilder`, `SAXParser` and `XMLReader` need an entry with `readAllFiles: true`. With AspectJ, a document held in a string needs that entry for the project folder, `"${PROJECT_ROOT}"`, or for `"*"`. With instrumentation, Ares refuses an XML catalogue opened with `CatalogManager`, even under an entry for that file.
 
 Ares's own files, such as its messages, need no entry either. Ares reads them itself, not on behalf of the student code, so no rule about their names is needed. A file that merely has the same name as one of Ares's files gets the same check as any other.
 
@@ -114,6 +114,7 @@ Some calls do not open a file but ask about it: whether it exists, whether it is
 | --- | --- |
 | `java.nio.file.Files` | `exists`, `notExists`, `isDirectory`, `isRegularFile`, `isSymbolicLink`, `isReadable`, `isWritable`, `isExecutable`, `isHidden`, `isSameFile`, `size`, `getLastModifiedTime`, `getOwner`, `getPosixFilePermissions`, `readAttributes`, `getAttribute`, `getFileAttributeView`, `getFileStore`, `readSymbolicLink` |
 | `java.nio.file.Path` | `toRealPath` |
+| `java.nio.file.SecureDirectoryStream` | `getFileAttributeView`. It needs `overwriteAllFiles` for the file and an absolute path, see [Links and opened folders](#links-and-opened-folders). |
 | `java.nio.file.spi.FileSystemProvider` | `checkAccess`, `exists`, `readAttributes`, `readAttributesIfExists`, `getFileAttributeView`, `getFileStore`, `isHidden`, `isSameFile`, `readSymbolicLink` |
 | `java.io.File` | `exists`, `isFile`, `isDirectory`, `isHidden`, `length`, `lastModified`, `canRead`, `canWrite`, `canExecute`, `getFreeSpace`, `getTotalSpace`, `getUsableSpace` |
 | `javax.swing.filechooser.FileSystemView` | `isRoot`, `isTraversable`, `getSystemDisplayName`, `getSystemTypeDescription`, `getSystemIcon`, `isFileSystem`, `isHiddenFile`, `isFileSystemRoot`, `isDrive`, `isFloppyDrive`, `isComputerNode`, `getParentDirectory`, `isLink`, `getLinkLocation` |
@@ -122,13 +123,19 @@ Some calls do not open a file but ask about it: whether it exists, whether it is
 
 Ares follows links before it compares the path, as it does for reading. Ares refuses a link inside a permitted folder that points outside it, even when the call asks not to follow links or the target is missing. A link that points into a permitted folder is allowed, wherever it lies. A question about a file inside an open ZIP archive counts as a question about the archive.
 
-With instrumentation, Ares checks the questions the JDK asks while it carries out a call of the student code as well. `Files.walk` and `Files.find` then leave out an entry whose question Ares refuses, instead of failing. Two questions of the JDK stay allowed: `Files.createDirectories` asking about the folders above a permitted path, and the JVM looking for a class file or an archive while it loads a class.
+With instrumentation, Ares checks the questions the JDK asks while it carries out a call of the student code as well. `Files.walk` and `Files.find` then leave out an entry whose question Ares refuses, instead of failing. Ares still allows these questions of the JDK:
+
+- `Files.createDirectories` asks about the folders above a permitted path.
+- The JVM looks for a class file or an archive while it loads a class.
+- The JDK looks for its own stored list of fonts or its built-in colour profiles.
+- A class loader looks up a file on the class path, for example when a library calls `ClassLoader.getResource` or `ResourceBundle.getBundle`. The code learns whether the file is there. Ares refuses opening it unless a file rule names it.
 
 What this check does not cover:
 
 - With AspectJ, Ares checks only the calls in the student code. Information the JDK collects itself and hands back, such as the attributes `Files.walkFileTree` passes to its visitor or the folder contents of `FileSystemView.getFiles`, does not go through this check.
 - An attribute view from `getFileAttributeView` goes through the check when the code obtains it. Reading attributes from that view later does not, in either backend.
 - `File.getCanonicalPath`, `File.getCanonicalFile` and `Path.toUri` do not go through this check.
+- `File.toURI` asks whether the path is a folder. With instrumentation, Ares refuses it for a file no rule names. With AspectJ, the call gets its answer.
 
 ### What no entry permits
 
@@ -171,11 +178,16 @@ while a copy or move with `REPLACE_EXISTING` replaces such a link under `overwri
 inside needs `readAllFiles` for the archive. Any change inside needs `overwriteAllFiles`, and making
 a new archive needs `createAllFiles` and `readAllFiles`. Ares refuses the inside of an archive that
 the code opened through a `URI`, a class loader, a link or another archive.
+With AspectJ, Ares refuses the inside of every archive while the class path holds a file system
+provider from outside the Java library. With AspectJ, the settings of the opening must be a
+plain map of the Java library with texts, whole numbers or booleans, such as
+`Map.of("create", "true")`.
 
-**The entries hold where the Java library opens the file.** Code can hand a file to the Java library,
-for example with `KeyStore.getInstance(file, password)`, `MidiSystem.write` or
-`HttpResponse.BodyHandlers.ofFile`. Ares then checks the named file like any other: a read needs
-`readAllFiles`, and a write needs the flag described above.
+**The entries cover some Java library methods that open a file by themselves.** Examples are
+`KeyStore.getInstance(file, password)`, `MidiSystem.write` and `HttpResponse.BodyHandlers.ofFile`.
+Ares checks the file they name: a read needs `readAllFiles`, and a write needs the flag described
+above. [The contributor documentation](/contributor/subsystems/aop/block-file-system-access) lists
+these methods.
 
 `createRestrictive(path)` builds an entry that names a path and grants nothing, which is how a deny-all default is expressed for a path that must still be mentioned.
 

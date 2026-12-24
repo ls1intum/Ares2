@@ -722,6 +722,7 @@ public final class JavaInstrumentationPointcutDefinitions {
 							"getOwner", "getPosixFilePermissions", "readAttributes", "getAttribute",
 							"getFileAttributeView", "getFileStore", "readSymbolicLink")),
 			Map.entry("java.nio.file.Path", List.of("toRealPath")),
+			Map.entry("java.nio.file.SecureDirectoryStream", List.of("getFileAttributeView")),
 			Map.entry("java.nio.file.spi.FileSystemProvider",
 					List.of("checkAccess", "exists", "readAttributes", "readAttributesIfExists", "getFileAttributeView",
 							"getFileStore", "isHidden", "isSameFile", "readSymbolicLink")),
