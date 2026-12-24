@@ -2443,7 +2443,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		@Nullable
 		final String restrictedPackage = getValueFromSettings("restrictedPackage");
-		if (isProjectSourcesFinderInProgress()) {
+		if (isUncheckedOutsideASupervisedTest() || isProjectSourcesFinderInProgress()) {
 			return;
 		}
 		@Nullable
