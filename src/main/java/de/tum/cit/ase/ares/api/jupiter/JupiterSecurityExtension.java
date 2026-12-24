@@ -67,6 +67,10 @@ public class JupiterSecurityExtension
 	 * initialised; the class context's unique ID completes it.
 	 */
 	private static final String CLASS_INITIALISATION_KEY = "class-initialisation:";
+	/** Store key for the resource that sets the default locales again. */
+	private static final String LOCALES_RESTORER_KEY = "default-locales-restorer";
+	/** Store key for the default locales a template test or factory starts with. */
+	private static final String TEMPLATE_LOCALES_KEY = "template-default-locales";
 	/** The settings class whose two copies hold the armed policy. */
 	private static final String SETTINGS_CLASS_NAME = "de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings";
 	/** JUnit setting that lets tests run in several threads at once. */
@@ -123,12 +127,12 @@ public class JupiterSecurityExtension
 	@Override
 	public ConditionEvaluationResult evaluateExecutionCondition(ExtensionContext extensionContext) {
 		Optional<UseLocale> language = AnnotationSupport.findAnnotation(extensionContext.getElement(), UseLocale.class);
-		Locale former = Locale.getDefault();
+		DefaultLocales former = keepDefaultLocales(extensionContext);
 		language.ifPresent(named -> Locale.setDefault(new Locale(named.value())));
 		try {
 			guardWhatRunsBeforeTheTests(extensionContext);
 		} finally {
-			language.ifPresent(named -> Locale.setDefault(former));
+			language.ifPresent(named -> former.restore());
 		}
 		return ConditionEvaluationResult.enabled("Ares guards what JUnit runs in this container");
 	}
@@ -153,6 +157,30 @@ public class JupiterSecurityExtension
 					(AutoCloseable) () -> closeSecurityOnce(extensionContext, containerKey(extensionContext)));
 		}
 		initialiseTestClassUnderItsPolicy(extensionContext);
+	}
+
+	/**
+	 * Remembers the default locales when JUnit enters a class or test, and sets
+	 * them again when it has left it, so a language student code chooses does not
+	 * reach later tests. An invocation of a template test starts with those of the
+	 * template, since its argument source may have changed them.
+	 *
+	 * @param extensionContext the context of the class or test
+	 * @return the locales the context starts with
+	 */
+	private static DefaultLocales keepDefaultLocales(ExtensionContext extensionContext) {
+		ExtensionContext.Store store = extensionContext.getStore(NAMESPACE);
+		boolean isTest = extensionContext.getTestMethod().isPresent();
+		if (isTest) {
+			Optional.ofNullable(store.get(TEMPLATE_LOCALES_KEY, DefaultLocales.class))
+					.ifPresent(DefaultLocales::restore);
+		}
+		DefaultLocales locales = DefaultLocales.now();
+		store.put(LOCALES_RESTORER_KEY, (AutoCloseable) locales::restore);
+		if (isTest && isContainer(extensionContext)) {
+			store.put(TEMPLATE_LOCALES_KEY, locales);
+		}
+		return locales;
 	}
 
 	/**
@@ -542,6 +570,8 @@ public class JupiterSecurityExtension
 	@Override
 	public <T> T interceptGenericInvocation(Invocation<T> invocation, ExtensionContext extensionContext,
 			Optional<ReflectiveInvocationContext<?>> invocationContext) throws Throwable {
+		Optional<DefaultLocales> beforeADynamicTest = invocationContext.isEmpty() ? Optional.of(DefaultLocales.now())
+				: Optional.empty();
 		armForInvocation(extensionContext, invocationContext);
 		T result = null;
 		Throwable failure = null;
@@ -550,6 +580,7 @@ public class JupiterSecurityExtension
 		} catch (Throwable t) {
 			failure = t;
 		} finally {
+			beforeADynamicTest.ifPresent(DefaultLocales::restore);
 			try {
 				closeSecurityOnce(extensionContext);
 			} catch (Throwable teardownFailure) {

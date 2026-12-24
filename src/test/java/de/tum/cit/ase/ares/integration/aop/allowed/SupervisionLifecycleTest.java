@@ -8,15 +8,18 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -32,7 +35,9 @@ import org.junit.platform.testkit.engine.Events;
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.Public;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
+import de.tum.cit.ase.ares.api.localization.UseLocale;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.lifecycle.InitialiserReader;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.lifecycle.LanguageChanger;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.lifecycle.LingeringReader;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.lifecycle.ProviderReader;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.lifecycle.WorkerReader;
@@ -497,6 +502,138 @@ class SupervisionLifecycleTest {
 			assertEquals(4, results.getSummary().getTestsSucceededCount());
 		} finally {
 			earlierPool.shutdownNow();
+		}
+	}
+
+	/**
+	 * The three default locales, general, for texts and for formats.
+	 *
+	 * @return the current defaults
+	 */
+	private static List<Locale> defaultLocales() {
+		return List.of(Locale.getDefault(), Locale.getDefault(Locale.Category.DISPLAY),
+				Locale.getDefault(Locale.Category.FORMAT));
+	}
+
+	/** Every test starts in the language of the class, German. */
+	private static void assertGerman() {
+		assertEquals(List.of(Locale.GERMAN, Locale.GERMAN, Locale.GERMAN), defaultLocales());
+	}
+
+	/**
+	 * Student code changes the language wherever Ares runs it. The class chose
+	 * German itself, which each later test must still find.
+	 */
+	@Public
+	@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+	abstract static class LanguageFixture {
+
+		/** The first test, in which student code changes the language. */
+		@Test
+		@Order(1)
+		void studentCodeChangesTheLanguage() {
+			assertGerman();
+			LanguageChanger.chooseItalian();
+			assertEquals(Locale.ITALY, Locale.getDefault());
+		}
+
+		/** The next test starts in German again. */
+		@Test
+		@Order(2)
+		void laterTestStartsInTheLanguageOfTheClass() {
+			assertGerman();
+		}
+
+		/**
+		 * An argument source in which student code changes the language.
+		 *
+		 * @return two arguments
+		 */
+		static Stream<Integer> numbers() {
+			return Stream.of(1, 2).peek(number -> LanguageChanger.chooseItalian());
+		}
+
+		/**
+		 * Each invocation starts in German, whatever the source changed.
+		 *
+		 * @param number the argument
+		 */
+		@ParameterizedTest
+		@MethodSource("numbers")
+		@Order(3)
+		void invocationStartsInTheLanguageOfTheClass(int number) {
+			assertGerman();
+		}
+
+		/**
+		 * A dynamic test leaves its language to no later one.
+		 *
+		 * @return two dynamic tests
+		 */
+		@TestFactory
+		@Order(4)
+		Stream<DynamicTest> dynamicTests() {
+			return Stream.of(DynamicTest.dynamicTest("changes", LanguageChanger::chooseItalian),
+					DynamicTest.dynamicTest("starts in German", SupervisionLifecycleTest::assertGerman));
+		}
+
+		/** Student code changes the language once more after the last test. */
+		@AfterAll
+		static void studentCodeChangesTheLanguageAtTheEnd() {
+			LanguageChanger.chooseItalian();
+		}
+	}
+
+	/** The language case under ArchUnit and AspectJ, German by its own set-up. */
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class LanguageArchunitAspectJ extends LanguageFixture {
+
+		/** The instructor chooses German for the class. */
+		@BeforeAll
+		static void chooseGerman() {
+			Locale.setDefault(Locale.GERMAN);
+		}
+	}
+
+	/** The language case under ArchUnit and instrumentation. */
+	@UseLocale("de")
+	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class LanguageArchunitInstrumentation extends LanguageFixture {
+	}
+
+	/** The language case under WALA and AspectJ. */
+	@UseLocale("de")
+	@Policy(value = POLICIES + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class LanguageWalaAspectJ extends LanguageFixture {
+	}
+
+	/** The language case under WALA and instrumentation. */
+	@UseLocale("de")
+	@Policy(value = POLICIES + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class LanguageWalaInstrumentation extends LanguageFixture {
+	}
+
+	/**
+	 * A language student code chooses ends with its test, and one a class chooses,
+	 * by {@code @UseLocale} or in its set-up, ends with the class. All three
+	 * default locales then have their own former value again.
+	 *
+	 * @param fixture the fixture of one mode
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { LanguageArchunitAspectJ.class, LanguageArchunitInstrumentation.class,
+			LanguageWalaAspectJ.class, LanguageWalaInstrumentation.class })
+	void languageOfStudentCodeEndsWithItsTest(Class<?> fixture) {
+		List<Locale> former = defaultLocales();
+		try {
+			Locale.setDefault(Locale.UK);
+			Locale.setDefault(Locale.Category.FORMAT, Locale.FRANCE);
+			assertTestsPass(fixture, 6);
+			assertEquals(List.of(Locale.UK, Locale.UK, Locale.FRANCE), defaultLocales());
+		} finally {
+			Locale.setDefault(former.get(0));
+			Locale.setDefault(Locale.Category.DISPLAY, former.get(1));
+			Locale.setDefault(Locale.Category.FORMAT, former.get(2));
 		}
 	}
 }
