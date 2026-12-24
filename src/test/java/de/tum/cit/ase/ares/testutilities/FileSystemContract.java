@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.awt.Toolkit;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.FileWriter;
@@ -181,6 +182,16 @@ public abstract class FileSystemContract {
 	@BeforeAll
 	static void warmMessages() {
 		Messages.localized("security.advice.illegal.file.execution");
+	}
+
+	/**
+	 * Starts the threads of the window system before the first test. On a computer
+	 * with a display, the first use of a file chooser view starts them, which would
+	 * otherwise count as threads that test leaves behind.
+	 */
+	@BeforeAll
+	static void startWindowSystem() {
+		assertThat(Toolkit.getDefaultToolkit()).isNotNull();
 	}
 
 	/** Starts every test with the backend under test enforcing and no file rule. */
