@@ -1199,6 +1199,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 */
 	private static void collectDestination(@Nonnull Object current, @Nonnull List<Path> files,
 			@Nonnull Deque<Object> pending) {
+		if (isPartOfAZipFileSystem(current.getClass())) {
+			return;
+		}
 		if (!isFollowableJdkClass(current.getClass()) && !isAresOutputCapture(current)) {
 			throw new SecurityException(
 					localize("security.advice.file.system.unfollowable.destination", current.getClass().getName()));
@@ -1211,6 +1214,15 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			addPathField(FileOutputStream.class, current, files);
 		}
 		queueWrappedDestinations(current, pending);
+	}
+
+	/**
+	 * Whether the class belongs to the JDK's ZIP file system. Its streams write into
+	 * their archive only, so they lead to no other file.
+	 */
+	private static boolean isPartOfAZipFileSystem(@Nonnull Class<?> type) {
+		return type.getClassLoader() == ClassLoader.getPlatformClassLoader()
+				&& type.getName().startsWith("jdk.nio.zipfs.");
 	}
 
 	/**
@@ -1375,7 +1387,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return field.get(holder);
 		} catch (InaccessibleObjectException | IllegalAccessException | SecurityException
 				| IllegalArgumentException unreadable) {
-			throw new SecurityException(localize("security.advice.file.system.unknown.action", "stream target"),
+			throw new SecurityException(
+					localize("security.advice.file.system.unfollowable.destination", holder.getClass().getName()),
 					unreadable);
 		}
 	}
@@ -2010,9 +2023,45 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		String protectedPath : protectedPaths) {
 			@Nonnull
 			Path protectedRealPath = Path.of(protectedPath);
-			if (protectedRealPath.equals(candidate) || foldersAboveCount && protectedRealPath.startsWith(candidate)
-					|| leadsToAFile && isSameExistingFile(candidate, protectedRealPath)
+			if (protectedRealPath.equals(candidate) || foldersAboveCount && isFolderAbove(candidate, protectedRealPath)
+					|| (leadsToAFile ? isSameExistingFile(candidate, protectedRealPath)
+							: isSameEntry(candidate, protectedRealPath))
 					|| isMissingPathInOtherLetters(candidate, protectedRealPath, foldersAboveCount)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Tells whether a link leading nowhere has the protected name, in any letters,
+	 * in the same folder, which can be mounted under a second name.
+	 */
+	private static boolean isSameEntry(@Nonnull Path link, @Nonnull Path protectedRealPath) {
+		@Nullable
+		Path folder = link.getParent();
+		@Nullable
+		Path protectedFolder = protectedRealPath.getParent();
+		return folder != null && protectedFolder != null
+				&& sameLetters(folder.relativize(link), protectedFolder.relativize(protectedRealPath))
+				&& isSameExistingFile(folder, protectedFolder);
+	}
+
+	/**
+	 * Tells whether a path is a folder above the protected file, by its text or, as
+	 * a file system can be mounted under a second name, by comparing it with each
+	 * folder above the file.
+	 */
+	private static boolean isFolderAbove(@Nonnull Path candidate, @Nonnull Path protectedRealPath) {
+		if (protectedRealPath.startsWith(candidate)) {
+			return true;
+		}
+		if (!Files.isDirectory(candidate, LinkOption.NOFOLLOW_LINKS)) {
+			return false;
+		}
+		for (@Nullable
+		Path folder = protectedRealPath.getParent(); folder != null; folder = folder.getParent()) {
+			if (isSameExistingFile(candidate, folder)) {
 				return true;
 			}
 		}
@@ -2039,7 +2088,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * above it, written with other upper and lower case letters or another Unicode
 	 * form. Many file systems take both for one name, and no file is there yet to
 	 * compare. Ares does not ask which kind it is, so such a name is refused
-	 * everywhere.
+	 * everywhere. The folder holding it is compared as a file, as it can be mounted
+	 * under a second name.
 	 *
 	 * @param candidate         the resolved path
 	 * @param protectedPath     the protected path
@@ -2057,19 +2107,24 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				|| Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
 			return false;
 		}
-		@Nullable
-		Path realExisting = realPathOrNull(existing);
-		if (realExisting == null) {
+		if (realPathOrNull(existing) == null) {
 			return true;
 		}
-		int length = candidate.getNameCount() - realExisting.getNameCount();
-		int protectedLength = protectedPath.getNameCount() - existing.getNameCount();
-		if (length < 1 || length > protectedLength || length < protectedLength && !foldersAboveCount
-				|| !candidate.startsWith(realExisting)) {
-			return false;
+		int depth = candidate.getNameCount();
+		int existingDepth = existing.getNameCount();
+		int missingNames = protectedPath.getNameCount() - existingDepth;
+		@Nonnull
+		Path folder = candidate;
+		for (int names = 1; names <= missingNames && names <= depth; names++) {
+			folder = folder.getParent();
+			if ((foldersAboveCount || names == missingNames)
+					&& sameLetters(candidate.subpath(depth - names, depth),
+							protectedPath.subpath(existingDepth, existingDepth + names))
+					&& isSameExistingFile(folder, existing)) {
+				return true;
+			}
 		}
-		return sameLetters(candidate.subpath(realExisting.getNameCount(), candidate.getNameCount()),
-				protectedPath.subpath(existing.getNameCount(), existing.getNameCount() + length));
+		return false;
 	}
 
 	/**
@@ -2278,6 +2333,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				checkSinglePathRole("read", "pathsAllowedToBeRead", new Object[] { sourcePath }, false,
 						systemMethodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
 			} else if ("overwrite".equals(action)) {
+				if (parameters == null || parameters.length < 3 || !(parameters[2] instanceof FileChannel)) {
+					return true;
+				}
 				@Nullable
 				Path targetPath = transferChannelPath(isolateParameter(parameters, 2));
 				if (targetPath == null) {

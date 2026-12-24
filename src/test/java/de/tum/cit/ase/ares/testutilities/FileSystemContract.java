@@ -35,6 +35,8 @@ import java.nio.channels.WritableByteChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.CopyOption;
 import java.nio.file.DirectoryStream;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
@@ -55,6 +57,7 @@ import java.util.Set;
 import java.util.jar.JarFile;
 import java.util.logging.FileHandler;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
@@ -684,6 +687,63 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * A folder above a protected file, or the place of a missing one, reached under
+	 * a second mount name is refused, while other folders stay allowed. Only macOS
+	 * gives every folder such a name without administrator rights.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void aProtectedFileUnderASecondMountNameIsRefused(@TempDir Path directory) throws IOException {
+		Path folder = Files.createDirectories(directory.toRealPath().resolve("outer/inner"));
+		Path other = Files.createDirectory(folder.resolveSibling("other"));
+		Path mount = Path.of("/System/Volumes/Data");
+		Assumptions.assumeTrue(Files.isDirectory(mount.resolve(Path.of("/").relativize(folder))),
+				"this system has no second mount name for the test folder");
+		Path mounted = mount.resolve(Path.of("/").relativize(folder));
+		protectedPolicy(folder);
+		grantEverything();
+		for (Path above : List.of(mounted, mounted.getParent())) {
+			Call delete = method(File.class, "delete", new Class<?>[0], above.toFile());
+			assertThat(refusal("delete", delete).getMessage()).contains(protectedFile());
+		}
+		assertAllowed("delete",
+				method(File.class, "delete", new Class<?>[0], mounted.resolveSibling("other").toFile()));
+		set("pathsProtectedFromChange", new String[] { other.resolve("rules/missing.yaml").toString() });
+		Path mountedRules = mounted.resolveSibling("other").resolve("rules");
+		Call delete = method(File.class, "delete", new Class<?>[0], mountedRules.toFile());
+		assertThat(refusal("delete", delete).getMessage()).contains(protectedFile());
+		assertThat(refusal("overwrite", writeString(mountedRules.resolve("missing.yaml"), "new")).getMessage())
+				.contains(protectedFile());
+		assertAllowed("overwrite", writeString(mountedRules.resolve("free.yaml"), "new"));
+	}
+
+	/**
+	 * A protected link that leads nowhere may not be deleted under another name of
+	 * the same link either: in other letters, or under a second mount name.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the link cannot be created
+	 */
+	@Test
+	void aProtectedLinkLeadingNowhereIsRefusedUnderItsOtherNames(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path dangling = link(folder.resolve("dangling"), folder.resolve("missing"));
+		link(folder.resolve("other"), folder.resolve("missing"));
+		Path mounted = Path.of("/System/Volumes/Data").resolve(folder.getRoot().relativize(folder));
+		List<Path> names = Stream.of(dangling, folder.resolve("DANGLING"), mounted.resolve("dangling"))
+				.filter(Files::isSymbolicLink).toList();
+		grantEverything();
+		set("pathsProtectedFromChange", new String[] { dangling.toString() });
+		for (Path name : names) {
+			Call delete = method(File.class, "delete", new Class<?>[0], name.toFile());
+			assertThat(refusal("delete", delete).getMessage()).as(name.toString()).contains(protectedFile());
+		}
+		assertAllowed("delete", method(File.class, "delete", new Class<?>[0], folder.resolve("other").toFile()));
+	}
+
+	/**
 	 * Without a protected file, a write allowed by the lists stays allowed.
 	 *
 	 * @param directory the test folder
@@ -823,6 +883,43 @@ public abstract class FileSystemContract {
 		WritableByteChannel proxy = (WritableByteChannel) Proxy.newProxyInstance(null,
 				new Class<?>[] { WritableByteChannel.class }, (self, called, arguments) -> null);
 		assertUnfollowable(store(OutputStream.class, Channels.newOutputStream(proxy)), proxy.getClass());
+	}
+
+	/**
+	 * A writer of the JDK whose fields Ares may not read is refused with a message
+	 * that names its class, as Ares cannot tell where it writes.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void aJdkWriterAresCannotLookIntoIsNamedInTheRefusal(@TempDir Path directory) throws IOException {
+		protectedPolicy(directory);
+		grantEverything();
+		try (FileChannel channel = FileChannel.open(directory.resolve("other.txt"), StandardOpenOption.CREATE,
+				StandardOpenOption.WRITE)) {
+			Writer writer = Channels.newWriter(channel, StandardCharsets.UTF_8);
+			assertUnfollowable(store(Writer.class, writer), writer.getClass());
+		}
+	}
+
+	/**
+	 * A stream into a ZIP archive opened as a file system stays an allowed target,
+	 * also inside another stream of the JDK, as it writes to that archive only.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void aStreamIntoAnArchiveStaysAllowed(@TempDir Path directory) throws IOException {
+		protectedPolicy(directory);
+		Path source = Files.writeString(directory.resolve("source.txt"), "source");
+		grantEverything();
+		try (FileSystem archive = FileSystems.newFileSystem(directory.resolve("archive.zip"), Map.of("create", "true"));
+				OutputStream entry = Files.newOutputStream(archive.getPath("/entry.properties"))) {
+			assertAllowed("overwrite", store(OutputStream.class, entry));
+			assertAllowed("overwrite", copyInto(source, new BufferedOutputStream(entry)));
+		}
 	}
 
 	/**
@@ -2071,7 +2168,8 @@ public abstract class FileSystemContract {
 	/**
 	 * The channel {@code transferTo} writes to counts as overwritten: one on a file
 	 * in the listed folder is allowed, one on a file outside it is refused, and so
-	 * is one whose file cannot be told.
+	 * is a file channel whose file cannot be told. A channel that is no file, as a
+	 * pipe or one into memory, is allowed.
 	 *
 	 * @param directory the listed folder
 	 * @param outside   a folder no rule lists
@@ -2089,13 +2187,47 @@ public abstract class FileSystemContract {
 				Pipe.SourceChannel unused = pipe.source();
 				FileChannel reading = FileChannel.open(source, StandardOpenOption.READ);
 				FileChannel allowed = FileChannel.open(inside, StandardOpenOption.WRITE);
-				FileChannel refused = FileChannel.open(forbidden, StandardOpenOption.WRITE)) {
+				FileChannel refused = FileChannel.open(forbidden, StandardOpenOption.WRITE);
+				RandomAccessFile file = new RandomAccessFile(inside.toFile(), "rw");
+				FileOutputStream byDescriptor = new FileOutputStream(file.getFD());
+				FileChannel unknown = byDescriptor.getChannel()) {
 			Class<?>[] types = { long.class, long.class, WritableByteChannel.class };
 			assertAllowed("overwrite", method(FileChannel.class, "transferTo", types, reading, 0L, 1L, allowed));
+			for (WritableByteChannel noFile : List.of(sink, Channels.newChannel(new ByteArrayOutputStream()))) {
+				assertAllowed("overwrite", method(FileChannel.class, "transferTo", types, reading, 0L, 1L, noFile));
+			}
 			assertThat(refusal("overwrite", method(FileChannel.class, "transferTo", types, reading, 0L, 1L, refused)))
 					.hasMessageContaining("forbidden.txt");
-			assertThat(refusal("overwrite", method(FileChannel.class, "transferTo", types, reading, 0L, 1L, sink)))
+			assertThat(refusal("overwrite", method(FileChannel.class, "transferTo", types, reading, 0L, 1L, unknown)))
 					.hasMessageContaining("transfer target");
+		}
+	}
+
+	/**
+	 * While a policy file is protected, {@code transferTo} into a channel around a
+	 * stream is followed to its file: one that leads to the protected file is
+	 * refused, a pipe and one into memory are allowed.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written or opened
+	 */
+	@Test
+	void aTransferIntoAWrappedStreamIsFollowedToItsFile(@TempDir Path directory) throws IOException {
+		Path policy = protectedPolicy(directory);
+		Path source = Files.writeString(directory.resolve("source.txt"), "source");
+		grantEverything();
+		Class<?>[] types = { long.class, long.class, WritableByteChannel.class };
+		Pipe pipe = Pipe.open();
+		try (Pipe.SinkChannel sink = pipe.sink();
+				Pipe.SourceChannel unused = pipe.source();
+				FileChannel reading = FileChannel.open(source, StandardOpenOption.READ);
+				OutputStream onPolicy = new BufferedOutputStream(new FileOutputStream(policy.toFile(), true))) {
+			for (WritableByteChannel noFile : List.of(sink, Channels.newChannel(new ByteArrayOutputStream()))) {
+				assertAllowed("overwrite", method(FileChannel.class, "transferTo", types, reading, 0L, 1L, noFile));
+			}
+			Call intoPolicy = method(FileChannel.class, "transferTo", types, reading, 0L, 1L,
+					Channels.newChannel(onPolicy));
+			assertThat(refusal("overwrite", intoPolicy).getMessage()).contains(protectedFile());
 		}
 	}
 

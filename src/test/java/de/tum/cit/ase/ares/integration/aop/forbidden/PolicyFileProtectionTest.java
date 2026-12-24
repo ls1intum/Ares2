@@ -34,6 +34,10 @@ import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.policyFi
  * policy lets it change everything in that file's folder. Ares reads the policy
  * again before every test, so a test that could rewrite it would choose the
  * rules of the tests after it. A file next to the policy stays writable.
+ * <p>
+ * Transfers into a channel that test code opened are tested with AspectJ only.
+ * The instrumentation agent leaves out the JDK's own file channel, whose
+ * methods differ from the public ones, so it does not see the transfer.
  */
 @UseLocale("en")
 class PolicyFileProtectionTest {
@@ -177,7 +181,7 @@ class PolicyFileProtectionTest {
 		assertTrue(
 				refusal.getMessage() != null
 						&& refusal.getMessage().contains(PolicyFileMain.class.getName() + "$OwnStream")
-						&& refusal.getMessage().contains("cannot follow a stream, writer or channel"),
+						&& refusal.getMessage().contains("cannot follow an object of this class"),
 				"Unexpected refusal: " + refusal.getMessage());
 	}
 
