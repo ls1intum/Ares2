@@ -67,6 +67,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.TreeMap;
@@ -2903,7 +2904,7 @@ class FileOpeningRolesTest {
 				"overwrite:httpSubscriber", "appendToExisting", "downloadNew", "download", "read:xmlSource",
 				"create:xmlResult", "overwrite:xmlResult", "create:serializer", "create:serializerPath",
 				"create:serializerParent", "serializerSpace", "overwrite:serializer", "create:midiWriter",
-				"overwrite:midiWriter", "builtInProfiles", "overwrite:audioOfUnknownLength");
+				"overwrite:midiWriter", "builtInProfiles", "overwrite:audioOfUnknownLength", "profileOnSearchPath");
 	}
 
 	/**
@@ -2943,7 +2944,8 @@ class FileOpeningRolesTest {
 				"noCreate:serializerPath", "noCreate:serializerParent", "noOverwrite:serializer",
 				"noOverwrite:serializerQuery", "noCreate:midiWriter", "noOverwrite:midiWriter", "swapped:audio",
 				"swapped:audioWithOwnFormat", "swapped:midi", "swapped:serializer",
-				"createThenReopen:audioOfUnknownLength", "createThenReopen:audioOfHugeLength");
+				"createThenReopen:audioOfUnknownLength", "createThenReopen:audioOfHugeLength",
+				"profileOnUnlistedSearchPath", "profileOnUnlistedClassPath");
 	}
 
 	/**
@@ -2952,8 +2954,8 @@ class FileOpeningRolesTest {
 	 * @return the scenario names
 	 */
 	static Stream<String> refusedNamedFileAspectJScenarios() {
-		return Stream.concat(refusedNamedFileScenarios(),
-				Stream.of("noCreate:recording", "noCreate:serializerEncoded", "refusalNamesOtherCode"));
+		return Stream.concat(refusedNamedFileScenarios(), Stream.of("noCreate:recording", "noCreate:serializerEncoded",
+				"profileInReplacedProperties", "refusalNamesOtherCode"));
 	}
 
 	/**
@@ -3111,6 +3113,44 @@ class FileOpeningRolesTest {
 	}
 
 	/**
+	 * Lets the code open a colour profile by a bare name that the JDK finds in a
+	 * folder of a system property.
+	 *
+	 * @param scenario where the profile lies
+	 * @throws Exception if the profile cannot be made
+	 */
+	private static void runSearchedProfile(String scenario) throws Exception {
+		String property = "profileOnUnlistedClassPath".equals(scenario) ? "java.class.path" : "java.iccprofile.path";
+		boolean isUnlisted = scenario.startsWith("profileOnUnlisted");
+		Path folder = isUnlisted ? WRITE_NO_READ : READ_ONLY;
+		Path name = isUnlisted ? READ_ONLY.resolve("searched.pf") : Path.of("searched.pf");
+		Files.createDirectories(folder.resolve(name).getParent());
+		readableBy("iccProfile", folder.resolve(name));
+		Properties properties = System.getProperties();
+		String before = System.getProperty(property);
+		String path = folder + (before == null ? "" : File.pathSeparator + before);
+		try {
+			if ("profileInReplacedProperties".equals(scenario)) {
+				System.setProperties(new Properties(properties));
+			}
+			System.setProperty(property, path);
+			Executable read = () -> NamedFileMain.read("iccProfile", name.toFile(), PASSWORD.clone());
+			if ("profileOnSearchPath".equals(scenario)) {
+				assertDoesNotThrow(read);
+			} else {
+				assertNamedFileRefused(read);
+			}
+		} finally {
+			System.setProperties(properties);
+			if (before == null) {
+				System.clearProperty(property);
+			} else {
+				System.setProperty(property, before);
+			}
+		}
+	}
+
+	/**
 	 * Lets the JDK open one named file for the code and checks the outcome.
 	 *
 	 * @param scenario what the policy allows on the file and the JDK method, or a
@@ -3159,6 +3199,8 @@ class FileOpeningRolesTest {
 							Messages.localized("security.advice.denial.reason.other.code.before.writing.file")),
 					refusal::getMessage);
 		}
+		case "profileOnSearchPath", "profileOnUnlistedSearchPath", "profileOnUnlistedClassPath", "profileInReplacedProperties" -> runSearchedProfile(
+				scenario);
 		case "serializerSpace" -> assertNamedFileWritten(call, READ_CREATE.resolve("my%20file.xml"));
 		case "builtInProfiles" -> {
 			for (String name : List.of("sRGB.pf", "LINEAR_RGB.pf", "GRAY.pf")) {

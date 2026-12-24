@@ -143,7 +143,9 @@ plain map of the Java library with texts, whole numbers or booleans, such as
 `KeyStore.getInstance(file, password)`, `MidiSystem.write` and `HttpResponse.BodyHandlers.ofFile`.
 Ares checks the file they name: a read needs `readAllFiles`, and a write needs the flag described
 above. [The contributor documentation](/contributor/subsystems/aop/block-file-system-access) lists
-these methods.
+these methods. `ICC_Profile.getInstance(name)` searches the working folder and the folders of the
+system properties `java.iccprofile.path` and `java.class.path`. The entry must cover the file it
+finds.
 
 Some of these writes need `createAllFiles` and `overwriteAllFiles` even for a new file. This holds
 where code of the caller can run before the library opens the file for the last time. In both modes

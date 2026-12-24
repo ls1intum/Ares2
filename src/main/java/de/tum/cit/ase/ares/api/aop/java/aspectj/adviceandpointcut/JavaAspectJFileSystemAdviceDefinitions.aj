@@ -188,7 +188,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static IgnoreValues parameterIgnoreValues(@Nonnull String methodKey, @Nonnull String methodName,
 			@Nullable Object[] parameters, @Nullable Object instance) {
 		if (namesAFileForTheJdk(methodKey, methodName, instance)) {
-			return isBuiltInColourProfile(methodKey, parameters) ? IgnoreValues.ALL : onlyTheNamedFile(parameters);
+			return onlyTheNamedFile(parameters);
 		}
 		@Nullable
 		IgnoreValues exact = FILE_SYSTEM_IGNORE_PARAMETERS_EXCEPT.get(methodKey);
@@ -1481,6 +1481,14 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	@Nonnull
 	private static Object[] withNamedFile(@Nonnull String methodKey, @Nonnull String methodName,
 			@Nonnull Object[] parameters, @Nullable Object instance) {
+		if ("java.awt.color.ICC_Profile.getInstance".equals(methodKey)
+				&& parameterAt(parameters, 0) instanceof String profile) {
+			File found = colourProfileFile(profile);
+			if (found == null && COLOUR_PROFILES.contains(profile)) {
+				return new Object[0];
+			}
+			return found == null ? parameters : new Object[] { found };
+		}
 		if (!(parameterAt(parameters, 1) instanceof String name)) {
 			return parameters;
 		}
@@ -1525,28 +1533,58 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Tells whether a call asks for a colour profile that the JDK holds itself. The
-	 * JDK looks for a file of that name first, in the working folder and in the
-	 * folders of two properties.
-	 *
-	 * @param methodKey  the called method as declaring type and name
-	 * @param parameters the call arguments
-	 * @return whether the name leads to no file
+	 * The table of the system properties when this aspect was first used. The code
+	 * can put a table of its own in its place, which then answers the JDK.
 	 */
-	private static boolean isBuiltInColourProfile(@Nonnull String methodKey, @Nullable Object[] parameters) {
-		if (!"java.awt.color.ICC_Profile.getInstance".equals(methodKey)
-				|| !(parameterAt(parameters, 0) instanceof String name) || !COLOUR_PROFILES.contains(name)
-				|| new File(name).isFile()) {
-			return false;
+	@Nonnull
+	private static final Object SYSTEM_PROPERTIES = System.getProperties();
+
+	/**
+	 * Returns the file the JDK reads a colour profile from: the named one, or else
+	 * the first of that name below the folders of {@code java.iccprofile.path} and
+	 * then of {@code java.class.path}. Where the table of the properties was
+	 * replaced, the root of the file system stands for it, so only a policy that
+	 * allows every file allows the call.
+	 *
+	 * @param name the name given to the JDK
+	 * @return the file, or {@code null} if the JDK finds none
+	 */
+	@Nullable
+	private static File colourProfileFile(@Nonnull String name) {
+		File named = new File(name);
+		if (named.isAbsolute() || named.isFile()) {
+			return named;
+		}
+		if (System.getProperties() != SYSTEM_PROPERTIES) {
+			return new File(File.separator).getAbsoluteFile();
 		}
 		for (String property : List.of("java.iccprofile.path", "java.class.path")) {
 			for (String folder : System.getProperty(property, "").split(File.pathSeparator)) {
-				if (new File(folder + File.separator + name).isFile()) {
-					return false;
+				File candidate = new File(folder + File.separator + name);
+				if (!folder.isEmpty() && candidate.isFile()
+						&& ("java.class.path".equals(property) || isBelow(candidate, folder))) {
+					return candidate;
 				}
 			}
 		}
-		return true;
+		return null;
+	}
+
+	/**
+	 * Tells whether a file really lies below a folder, with links followed, as the
+	 * JDK asks for a colour profile.
+	 *
+	 * @param file   the file
+	 * @param folder the folder
+	 * @return whether it does
+	 */
+	private static boolean isBelow(@Nonnull File file, @Nonnull String folder) {
+		try {
+			String real = new File(folder).getCanonicalPath();
+			return file.getCanonicalPath().startsWith(real.endsWith(File.separator) ? real : real + File.separator);
+		} catch (IOException unresolvable) {
+			return false;
+		}
 	}
 
 	/**
