@@ -6,10 +6,8 @@ import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass
 
 import java.io.IOException;
 import java.io.PrintStream;
-import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +41,7 @@ import de.tum.cit.ase.ares.api.jupiter.HiddenTest;
 import de.tum.cit.ase.ares.api.jupiter.Public;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.lifecycle.EndlessReader;
+import de.tum.cit.ase.ares.testutilities.ChildJvm;
 
 /**
  * Student code that never ends must not keep the test JVM alive. Each fixture
@@ -84,13 +83,7 @@ class AbandonedRunProcessTest {
 	@BeforeAll
 	static void startTheJvms() throws IOException {
 		for (Class<?> fixture : FIXTURES) {
-			List<String> command = new ArrayList<>();
-			command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
-			ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
-					.filter(argument -> argument.startsWith("-javaagent:") || argument.startsWith("-Xbootclasspath/a:")
-							|| argument.startsWith("--add-opens=") || argument.startsWith("--add-exports="))
-					.filter(argument -> !argument.contains("jacoco")).forEach(command::add);
-			command.add("-Duser.language=en");
+			List<String> command = ChildJvm.command();
 			command.add("-cp");
 			command.add(System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")));
 			command.add(AbandonedRunProcessTest.class.getName());
