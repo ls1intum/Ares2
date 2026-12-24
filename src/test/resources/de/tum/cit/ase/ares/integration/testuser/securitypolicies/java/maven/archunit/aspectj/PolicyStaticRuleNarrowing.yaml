@@ -19,5 +19,8 @@ regardingTheSupervisedCode:
       - importTheFollowingPackage: "java.nio.file.spi"
       - importTheFollowingPackage: "java.util"
       - importTheFollowingPackage: "java.util.logging"
+      - importTheFollowingPackage: "javax.xml.parsers"
+      - importTheFollowingPackage: "org.w3c.dom"
+      - importTheFollowingPackage: "org.xml.sax"
     regardingTimeouts:
       - timeout: 3000
