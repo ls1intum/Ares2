@@ -98,13 +98,15 @@ public final class OpenStreamMain {
 	}
 
 	/**
-	 * Reads a number from a socket that is already connected.
+	 * Reads two bytes and a number from a socket that is already connected.
 	 *
 	 * @param socket the socket
 	 * @return the number read
 	 * @throws IOException if reading fails
 	 */
 	public static int fromSocket(Socket socket) throws IOException {
-		return new DataInputStream(socket.getInputStream()).readInt();
+		DataInputStream input = new DataInputStream(socket.getInputStream());
+		input.readFully(new byte[2]);
+		return input.readInt();
 	}
 }
