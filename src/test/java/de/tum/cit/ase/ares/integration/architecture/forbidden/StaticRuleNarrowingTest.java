@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.allowed.StaticAllowedMain;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.assertionStatus.AssertionStatusMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.classLoaderResource.ClassLoaderResourceMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.classResource.ClassResourceMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.fileInputStream.FileInputStreamWrappedMain;
@@ -110,6 +111,11 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	 * Where the threadName subject's classes are.
 	 */
 	private static final String PATH_THREADNAME = SUBJECTS + "threadName";
+
+	/**
+	 * Where the assertionStatus subject's classes are.
+	 */
+	private static final String PATH_ASSERTIONSTATUS = SUBJECTS + "assertionStatus";
 
 	/**
 	 * Where the setOut subject's classes are.
@@ -576,6 +582,100 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_THREADNAME)
 	void test_threadNameRefusedMavenWalaInstrumentation() throws Exception {
 		ThreadRenameMain.rename();
+	}
+
+	// </editor-fold>
+
+	// <editor-fold desc="assertionStatus">
+	/**
+	 * Ares refuses switching the assertions of a class loader in ArchunitAspectJ.
+	 */
+	@Test
+	void test_assertionStatusRefusedMavenArchunitAspectJ_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_assertionStatusRefusedMavenArchunitAspectJ", "class.loading", "setDefaultAssertionStatus");
+	}
+
+	/**
+	 * Runs switching the assertions of a class loader under the policy for
+	 * ArchunitAspectJ.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = PATH_ASSERTIONSTATUS)
+	void test_assertionStatusRefusedMavenArchunitAspectJ() throws Exception {
+		AssertionStatusMain.enableAssertions();
+	}
+
+	/**
+	 * Ares refuses switching the assertions of a class loader in
+	 * ArchunitInstrumentation.
+	 */
+	@Test
+	void test_assertionStatusRefusedMavenArchunitInstrumentation_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_assertionStatusRefusedMavenArchunitInstrumentation", "class.loading",
+				"setDefaultAssertionStatus");
+	}
+
+	/**
+	 * Runs switching the assertions of a class loader under the policy for
+	 * ArchunitInstrumentation.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = PATH_ASSERTIONSTATUS)
+	void test_assertionStatusRefusedMavenArchunitInstrumentation() throws Exception {
+		AssertionStatusMain.enableAssertions();
+	}
+
+	/**
+	 * Ares refuses switching the assertions of a class loader in WalaAspectJ.
+	 */
+	@Test
+	void test_assertionStatusRefusedMavenWalaAspectJ_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_assertionStatusRefusedMavenWalaAspectJ", "class.loading", "setDefaultAssertionStatus");
+	}
+
+	/**
+	 * Runs switching the assertions of a class loader under the policy for
+	 * WalaAspectJ.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_WALAASPECTJ, withinPath = PATH_ASSERTIONSTATUS)
+	void test_assertionStatusRefusedMavenWalaAspectJ() throws Exception {
+		AssertionStatusMain.enableAssertions();
+	}
+
+	/**
+	 * Ares refuses switching the assertions of a class loader in
+	 * WalaInstrumentation.
+	 */
+	@Test
+	void test_assertionStatusRefusedMavenWalaInstrumentation_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_assertionStatusRefusedMavenWalaInstrumentation", "class.loading", "setDefaultAssertionStatus");
+	}
+
+	/**
+	 * Runs switching the assertions of a class loader under the policy for
+	 * WalaInstrumentation.
+	 *
+	 * @throws Exception if the subject fails
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_ASSERTIONSTATUS)
+	void test_assertionStatusRefusedMavenWalaInstrumentation() throws Exception {
+		AssertionStatusMain.enableAssertions();
 	}
 
 	// </editor-fold>

@@ -211,7 +211,11 @@ class BlacklistParityTest {
 	 */
 	private static final Map<Path, List<String>> OPENING_AND_CHANGING_CALLS = Map.of(
 			FileHandlerConstants.ARCHUNIT_CLASSLOADER_METHODS,
-			List.of("java.lang.ClassLoader.getResourceAsStream(java.lang.String)"),
+			List.of("java.lang.ClassLoader.clearAssertionStatus()",
+					"java.lang.ClassLoader.getResourceAsStream(java.lang.String)",
+					"java.lang.ClassLoader.setClassAssertionStatus(java.lang.String, boolean)",
+					"java.lang.ClassLoader.setDefaultAssertionStatus(boolean)",
+					"java.lang.ClassLoader.setPackageAssertionStatus(java.lang.String, boolean)"),
 			FileHandlerConstants.ARCHUNIT_ENVIRONMENT_ACCESS_METHODS, List.of("java.lang.ProcessBuilder.environment()",
 					"java.lang.System.setErr()", "java.lang.System.setIn()", "java.lang.System.setOut()"),
 			FileHandlerConstants.ARCHUNIT_FILESYSTEM_METHODS,
