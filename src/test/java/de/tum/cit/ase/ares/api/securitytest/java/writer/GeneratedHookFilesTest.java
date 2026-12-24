@@ -2630,8 +2630,9 @@ class GeneratedHookFilesTest {
 			assertThat(generated.jupiterHooks()).containsExactly(OutputMirroringSources.JUPITER_HOOK);
 			assertThat(source(OutputMirroringSources.JUPITER_HOOK)).content()
 					.contains("implements BeforeEachCallback, AfterEachCallback")
-					.contains(
-							"com.example.ares.api.localization.Messages.localized(\"output_tester.output_maxExceeded\"")
+					.contains("com.example.ares.api.localization.Messages.localized(limitMessageKey")
+					.contains("\"output_tester.output_maxExceeded\"")
+					.contains("\"output_tester.error_output_maxExceeded\"")
 					.contains("REGARDING_THE_OUTPUT_THE_MAXIMUM_NUMBER_OF_OUTPUT_CHARACTERS");
 			assertThat(source(OutputMirroringSources.JUPITER_SENTINEL)).exists();
 		}
