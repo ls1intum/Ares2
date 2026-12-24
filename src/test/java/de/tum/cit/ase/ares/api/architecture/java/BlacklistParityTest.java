@@ -199,7 +199,9 @@ class BlacklistParityTest {
 			"java.net.URLEncoder.encode(java.lang.String)",
 			"java.net.URLEncoder.encode(java.lang.String, java.lang.String)",
 			"java.net.URLEncoder.encode(java.lang.String, java.nio.charset.Charset)",
-			"java.util.logging.Logger.getLogger(java.lang.String)", "java.lang.Thread.getId()",
+			"java.util.logging.Logger.addHandler(java.util.logging.Handler)",
+			"java.util.logging.Logger.getLogger(java.lang.String)", "java.util.Arrays.parallelPrefix()",
+			"java.util.Arrays.parallelSetAll()", "java.util.Arrays.parallelSort()", "java.lang.Thread.getId()",
 			"java.lang.Thread.getName()", "java.lang.Thread.getPriority()", "java.lang.Thread.getState()",
 			"java.lang.Thread.isAlive()", "java.lang.Thread.isDaemon()", "java.lang.Thread.isInterrupted()",
 			"java.lang.Thread.threadId()", "java.lang.Thread.toString()", "java.lang.Thread.currentThread()");
@@ -210,9 +212,8 @@ class BlacklistParityTest {
 	private static final Map<Path, List<String>> OPENING_AND_CHANGING_CALLS = Map.of(
 			FileHandlerConstants.ARCHUNIT_CLASSLOADER_METHODS,
 			List.of("java.lang.ClassLoader.getResourceAsStream(java.lang.String)"),
-			FileHandlerConstants.ARCHUNIT_ENVIRONMENT_ACCESS_METHODS,
-			List.of("java.lang.ProcessBuilder.environment()", "java.lang.System.setErr()", "java.lang.System.setIn()",
-					"java.lang.System.setOut()", "java.util.logging.Logger.addHandler(java.util.logging.Handler)"),
+			FileHandlerConstants.ARCHUNIT_ENVIRONMENT_ACCESS_METHODS, List.of("java.lang.ProcessBuilder.environment()",
+					"java.lang.System.setErr()", "java.lang.System.setIn()", "java.lang.System.setOut()"),
 			FileHandlerConstants.ARCHUNIT_FILESYSTEM_METHODS,
 			List.of("java.lang.ProcessBuilder$Redirect.appendTo(java.io.File)",
 					"java.lang.ProcessBuilder$Redirect.from(java.io.File)",
@@ -246,9 +247,7 @@ class BlacklistParityTest {
 					"java.net.Inet6Address.isReachable(java.net.NetworkInterface, int, int)"),
 			FileHandlerConstants.ARCHUNIT_THREAD_MANIPULATION_METHODS,
 			List.of("java.lang.Thread$Builder", "java.lang.Thread.ofPlatform()", "java.lang.Thread.ofVirtual()",
-					"java.lang.Thread.resume()", "java.lang.Thread.stop()", "java.lang.Thread.suspend()",
-					"java.util.Arrays.parallelPrefix()", "java.util.Arrays.parallelSetAll()",
-					"java.util.Arrays.parallelSort()"));
+					"java.lang.Thread.resume()", "java.lang.Thread.stop()", "java.lang.Thread.suspend()"));
 
 	/**
 	 * No list of either engine forbids a harmless call.
