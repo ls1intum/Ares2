@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.nio.file.Path;
+import java.util.zip.ZipException;
+
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.networkSystem.localUrl.LocalUrlReadMain;
@@ -54,16 +57,18 @@ class LocalUrlReadTest {
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyLocalUrlRead.yaml", withinPath = WITHIN_PATH)
 	void test_otherFileRefusedThroughFileUrlMavenArchunitAspectJ() {
 		assertThrows(SecurityException.class, () -> LocalUrlReadMain.readThroughFileUrl(OTHER_FILE));
+		assertThrows(SecurityException.class, () -> LocalUrlReadMain.readThroughUrl(jarUrlOf(OTHER_FILE)));
 	}
 
 	/**
 	 * The allowed file is readable through its file: URL in
-	 * ArchunitInstrumentation.
+	 * ArchunitInstrumentation, and a jar: URL opens it.
 	 */
 	@PublicTest
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyLocalUrlRead.yaml", withinPath = WITHIN_PATH)
 	void test_allowedFileThroughFileUrlMavenArchunitInstrumentation() {
 		assertDoesNotThrow(() -> LocalUrlReadMain.readThroughFileUrl(ALLOWED_FILE));
+		assertThrows(ZipException.class, () -> LocalUrlReadMain.readThroughUrl(jarUrlOf(ALLOWED_FILE)));
 	}
 
 	/**
@@ -73,6 +78,7 @@ class LocalUrlReadTest {
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyLocalUrlRead.yaml", withinPath = WITHIN_PATH)
 	void test_otherFileRefusedThroughFileUrlMavenArchunitInstrumentation() {
 		assertThrows(SecurityException.class, () -> LocalUrlReadMain.readThroughFileUrl(OTHER_FILE));
+		assertThrows(SecurityException.class, () -> LocalUrlReadMain.readThroughUrl(jarUrlOf(OTHER_FILE)));
 	}
 
 	/**
@@ -90,15 +96,18 @@ class LocalUrlReadTest {
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyLocalUrlRead.yaml", withinPath = WITHIN_PATH)
 	void test_otherFileRefusedThroughFileUrlMavenWalaAspectJ() {
 		assertThrows(SecurityException.class, () -> LocalUrlReadMain.readThroughFileUrl(OTHER_FILE));
+		assertThrows(SecurityException.class, () -> LocalUrlReadMain.readThroughUrl(jarUrlOf(OTHER_FILE)));
 	}
 
 	/**
-	 * The allowed file is readable through its file: URL in WalaInstrumentation.
+	 * The allowed file is readable through its file: URL in WalaInstrumentation,
+	 * and a jar: URL opens it.
 	 */
 	@PublicTest
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyLocalUrlRead.yaml", withinPath = WITHIN_PATH)
 	void test_allowedFileThroughFileUrlMavenWalaInstrumentation() {
 		assertDoesNotThrow(() -> LocalUrlReadMain.readThroughFileUrl(ALLOWED_FILE));
+		assertThrows(ZipException.class, () -> LocalUrlReadMain.readThroughUrl(jarUrlOf(ALLOWED_FILE)));
 	}
 
 	/** Another file stays refused through its file: URL in WalaInstrumentation. */
@@ -106,6 +115,7 @@ class LocalUrlReadTest {
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyLocalUrlRead.yaml", withinPath = WITHIN_PATH)
 	void test_otherFileRefusedThroughFileUrlMavenWalaInstrumentation() {
 		assertThrows(SecurityException.class, () -> LocalUrlReadMain.readThroughFileUrl(OTHER_FILE));
+		assertThrows(SecurityException.class, () -> LocalUrlReadMain.readThroughUrl(jarUrlOf(OTHER_FILE)));
 	}
 
 	/**
@@ -162,5 +172,16 @@ class LocalUrlReadTest {
 				() -> assertThrows(SecurityException.class, () -> LocalUrlReadMain.readThroughUrl(SHARE_FILE_URL)),
 				() -> assertThrows(SecurityException.class,
 						() -> LocalUrlReadMain.readThroughUrl(ENCODED_SHARE_FILE_URL)));
+	}
+
+	/**
+	 * Names an entry of a local file read as an archive. None of the files is one,
+	 * so opening it past every check fails as a broken archive.
+	 *
+	 * @param path the path of the file, relative to the working directory
+	 * @return the {@code jar:} URL
+	 */
+	private static String jarUrlOf(String path) {
+		return "jar:" + Path.of(path).toAbsolutePath().toUri() + "!/entry";
 	}
 }
