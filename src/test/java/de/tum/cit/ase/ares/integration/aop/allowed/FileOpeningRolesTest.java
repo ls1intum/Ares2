@@ -35,6 +35,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystem;
+import java.nio.file.FileSystemException;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -69,6 +70,7 @@ import java.util.Map;
 import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
@@ -3039,6 +3041,33 @@ class FileOpeningRolesTest {
 			assertTrue(Files.size(file) > 0, "nothing was written");
 			assertFalse(new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1).startsWith(OLD_CONTENT),
 					"the old content is still there");
+		}
+		if (call.startsWith("serializer")) {
+			deleteAfterSerializer(file);
+		}
+	}
+
+	/**
+	 * Deletes a file the XML serializer wrote. {@code LSSerializer.writeToURI} of
+	 * the JDK never closes the file, so Windows refuses to delete it until the
+	 * garbage collector has freed the serializer.
+	 *
+	 * @param file the file
+	 * @throws Exception if the file cannot be deleted for another reason
+	 */
+	private static void deleteAfterSerializer(Path file) throws Exception {
+		long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+		while (Files.exists(file)) {
+			System.gc();
+			try {
+				Files.delete(file);
+			} catch (FileSystemException inUse) {
+				if (inUse.getClass() != FileSystemException.class) {
+					throw inUse;
+				}
+				assertTrue(System.nanoTime() < end, () -> "still open 10 seconds after the serializer: " + inUse);
+				Thread.sleep(50);
+			}
 		}
 	}
 
