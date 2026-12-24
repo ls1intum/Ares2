@@ -44,6 +44,12 @@ public final class AbandonedRun {
 	private static final long LOOK_NANOS = TimeUnit.MILLISECONDS.toNanos(50);
 
 	/**
+	 * How long the JVM lives on after Ares wrote why it ends. Maven Surefire passes
+	 * output on only every 100 milliseconds.
+	 */
+	private static final long LAST_MESSAGE_NANOS = TimeUnit.MILLISECONDS.toNanos(500);
+
+	/**
 	 * The most that one look adds to the time worked. A longer gap between two
 	 * looks means that the whole JVM stood still, which is no fault of a test.
 	 */
@@ -392,7 +398,7 @@ public final class AbandonedRun {
 				if (aDeadlinePassed()) {
 					ending = true;
 					LockSupport.unpark(reporter);
-					LockSupport.parkNanos(LOOK_NANOS);
+					LockSupport.parkNanos(LAST_MESSAGE_NANOS);
 					end.accept(EXIT_CODE);
 					return;
 				}

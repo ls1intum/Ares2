@@ -83,6 +83,33 @@ class AbandonedRunTest {
 		assertThat(run.streamToRestore(stream)).isNotSameAs(stream);
 	}
 
+	/**
+	 * The JVM lives on for a moment after Ares wrote why it ends, since a build
+	 * tool passes that on with a delay.
+	 *
+	 * @throws Exception if the JVM would not end
+	 */
+	@Test
+	void theReasonIsPassedOnBeforeTheEnd() throws Exception {
+		CompletableFuture<Long> written = new CompletableFuture<>();
+		PrintStream errors = System.err;
+		System.setErr(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8) {
+			@Override
+			public void println(String reason) {
+				written.complete(System.nanoTime());
+			}
+		});
+		try {
+			run.stop(() -> {
+			}, () -> false, LiveThreads.now(), GRACE, Optional.of("loops"));
+		} finally {
+			System.setErr(errors);
+		}
+		exitCode.get(10, TimeUnit.SECONDS);
+		assertThat(System.nanoTime() - written.get(1, TimeUnit.SECONDS))
+				.isGreaterThan(TimeUnit.MILLISECONDS.toNanos(300));
+	}
+
 	/** Code that ended lifts the deadline, and later tests may run. */
 	@Test
 	void codeThatStoppedEndsNothing() {
