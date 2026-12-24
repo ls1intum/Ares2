@@ -509,7 +509,8 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 
 	/**
 	 * Names the student method that called the blocked operation, in the active
-	 * language, for appending to a violation message.
+	 * language, for appending to a violation message. If the last call-stack check
+	 * found this caller, the note names the one to show for it instead.
 	 *
 	 * @param studentCalledMethod the calling student method, or {@code null} if
 	 *                            unknown
@@ -520,7 +521,10 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 		if (studentCalledMethod == null) {
 			return "";
 		}
-		return " " + localize("security.advice.called.by", studentCalledMethod);
+		String[] inspection = LAST_CALLSTACK_INSPECTION.get();
+		String shown = inspection != null && studentCalledMethod.equals(inspection[1]) ? inspection[2]
+				: studentCalledMethod;
+		return shown == null ? "" : " " + localize("security.advice.called.by", shown);
 	}
 
 	/**
@@ -814,6 +818,7 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 		}
 		String[] allowedPackages = getValueFromSettings("allowedListedPackages");
 		String[] inspection = inspectCallstackOnce(restrictedPackage, allowedPackages, allowedClasses);
+		LAST_CALLSTACK_INSPECTION.set(inspection);
 		if (inspection != null) {
 			CALLSTACK_INSPECTION_CACHE.set(inspection);
 		} else {
@@ -845,17 +850,14 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	}
 
 	/**
-	 * Walks the stack once and returns both the first restricted-package frame that
-	 * violates the allowed-class list (the violation) and the first non-ignored
-	 * caller directly above the first restricted-package frame (the student-called
-	 * method). The caller is computed relative to the first restricted frame,
-	 * independently of the allowed-class check, so it matches the result of
-	 * findFirstMethodOutsideOfRestrictedPackage's standalone walk even when an
-	 * allow-listed class lies inside the restricted package. Returns null when no
-	 * restricted frame is found, otherwise a two-element array {violationFqn,
-	 * callerAboveFqn} (callerAboveFqn may be null when no non-ignored caller exists
-	 * above the first restricted frame). Combining the two walks halves the
-	 * per-interception stack-walk cost on hot paths.
+	 * Walks the stack once. It finds the first student frame that is no allowed
+	 * class, and the first frame above the first student frame, allowed or not, as
+	 * {@link #findFirstMethodOutsideOfRestrictedPackage} does. A message names
+	 * other frames if AspectJ made the ones found.
+	 *
+	 * @return {@code null} if no frame is refused, otherwise the student method to
+	 *         name, the caller to check and the caller to name, where a caller is
+	 *         {@code null} if there is none
 	 */
 	@Nullable
 	private static String[] inspectCallstackOnce(String restrictedPackage, String[] allowedPackages,
@@ -865,6 +867,8 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 			String violation = null;
 			boolean restrictedSeen = false;
 			String callerAbove = null;
+			String shownViolation = null;
+			String shownCaller = null;
 			while (iterator.hasNext()) {
 				StackWalker.StackFrame frame = iterator.next();
 				String className = frame.getClassName();
@@ -878,6 +882,11 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 				}
 				if (ignorable) {
 					continue;
+				}
+				if (shownViolation != null && shownCaller == null && isWovenFrameOf(className, shownViolation)) {
+					shownViolation = className + "." + frame.getMethodName();
+				} else if (restrictedSeen && shownCaller == null) {
+					shownCaller = className + "." + frame.getMethodName();
 				}
 				boolean inRestricted = className.startsWith(restrictedPackage);
 				// First non-ignored frame above the first restricted frame is the
@@ -910,15 +919,35 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 					}
 					if (!allowed) {
 						violation = className + "." + frame.getMethodName();
+						shownViolation = violation;
 					}
 				}
-				if (violation != null && callerAbove != null) {
+				if (violation != null && shownCaller != null) {
 					break;
 				}
 			}
-			return violation == null ? null : new String[] { violation, callerAbove };
+			return violation == null ? null : new String[] { shownViolation, callerAbove, shownCaller };
 		});
 	}
+
+	/**
+	 * Tells whether a frame found so far is a method AspectJ made for an around
+	 * advice in the given class. The next frame of that class is then nearer to the
+	 * method the student wrote, so a refusal names that one. Only the names in the
+	 * message change. Every check uses the caller found without this step.
+	 *
+	 * @param className the class of the next frame
+	 * @param found     the class and method of the frame found so far
+	 * @return whether the next frame is the one to name
+	 */
+	private static boolean isWovenFrameOf(@Nonnull String className, @Nonnull String found) {
+		int methodStart = found.lastIndexOf('.') + 1;
+		return found.startsWith(className + ".") && methodStart == className.length() + 1
+				&& found.indexOf(WOVEN_METHOD_INFIX, methodStart) >= 0;
+	}
+
+	/** Part of the name of each method AspectJ makes for an around advice. */
+	private static final String WOVEN_METHOD_INFIX = "_aroundBody";
 
 	private static boolean startsWithAny(String className, String[] prefixes) {
 		if (prefixes == null) {
@@ -944,6 +973,13 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	 */
 	@Nonnull
 	private static final ThreadLocal<String[]> CALLSTACK_INSPECTION_CACHE = new ThreadLocal<>();
+
+	/**
+	 * What the last call-stack check of each thread found. Only
+	 * {@link #describeCaller} reads it, to name the caller in a message.
+	 */
+	@Nonnull
+	private static final ThreadLocal<String[]> LAST_CALLSTACK_INSPECTION = new ThreadLocal<>();
 
 	/**
 	 * Per-thread re-entrancy guard for the instrumentation advice. The advice's own
