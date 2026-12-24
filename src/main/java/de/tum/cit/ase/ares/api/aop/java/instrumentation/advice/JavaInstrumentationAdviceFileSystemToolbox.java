@@ -114,6 +114,21 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			Map.entry("java.io.DataOutputStream.writeUTF", IgnoreValues.ALL),
 			Map.entry("java.io.DataOutputStream.writeChars", IgnoreValues.ALL),
 			Map.entry("java.io.DataOutputStream.writeBytes", IgnoreValues.ALL),
+			// Scanner(String) scans that text, Scanner(InputStream) a stream. A File or
+			// Path is checked where the Scanner opens the stream underneath, so no
+			// argument here is read as a path.
+			Map.entry("java.util.Scanner.<init>", IgnoreValues.ALL),
+			// StringReader(String) - the argument is the text it reads, never a path.
+			Map.entry("java.io.StringReader.<init>", IgnoreValues.ALL),
+			// InputStreamReader(InputStream, String charset) and OutputStreamWriter(
+			// OutputStream, String charset) wrap an open stream; the charset name is not a
+			// path.
+			Map.entry("java.io.InputStreamReader.<init>", IgnoreValues.ALL),
+			Map.entry("java.io.OutputStreamWriter.<init>", IgnoreValues.ALL),
+			// Properties.store/storeToXML write to an open stream; the comment and the
+			// charset name are not paths.
+			Map.entry("java.util.Properties.store", IgnoreValues.ALL),
+			Map.entry("java.util.Properties.storeToXML", IgnoreValues.ALL),
 			// PrintStream(OutputStream|File|String, [boolean], [String charset]) - keep
 			// only index 0 (the sink); a charset name like "UTF-8" passed when wrapping a
 			// socket/stream is not a path. File/String-named PrintStreams still validate
@@ -134,9 +149,18 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	private static final String FILE_SYSTEM_VIEW = "javax.swing.filechooser.FileSystemView";
 
 	/**
+	 * The prefix of the JDK's own nested readers, such as the one
+	 * {@code Reader.of(CharSequence)} returns and Java 25 builds a StringReader on.
+	 * Their constructors take text or a stream, never a path.
+	 */
+	@Nonnull
+	private static final String JDK_NESTED_READER_PREFIX = "java.io.Reader$";
+
+	/**
 	 * Returns which arguments of a call are checked as paths. The exact rule wins;
-	 * a receiver whose class extends FileSystemView falls back to that class's
-	 * rule, found by comparing class names, so no desktop class is loaded.
+	 * no argument of a JDK nested reader's constructor is a path; a receiver whose
+	 * class extends FileSystemView falls back to that class's rule, found by
+	 * comparing class names, so no desktop class is loaded.
 	 *
 	 * @param methodKey  the called method as declaring type and name
 	 * @param methodName the called method's name
@@ -150,6 +174,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		IgnoreValues exact = FILE_SYSTEM_IGNORE_PARAMETERS_EXCEPT.get(methodKey);
 		if (exact != null) {
 			return exact;
+		}
+		if (methodKey.startsWith(JDK_NESTED_READER_PREFIX) && methodKey.endsWith(".<init>")) {
+			return IgnoreValues.ALL;
 		}
 		if (instance == null || !extendsFileSystemView(instance.getClass())) {
 			return IgnoreValues.NONE;

@@ -113,9 +113,28 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			Map.entry("java.io.DataOutputStream.writeUTF", IgnoreValues.ALL),
 			Map.entry("java.io.DataOutputStream.writeChars", IgnoreValues.ALL),
 			Map.entry("java.io.DataOutputStream.writeBytes", IgnoreValues.ALL),
+			// The same three called through the DataOutput interface, which AspectJ names as
+			// the method's type.
+			Map.entry("java.io.DataOutput.writeUTF", IgnoreValues.ALL),
+			Map.entry("java.io.DataOutput.writeChars", IgnoreValues.ALL),
+			Map.entry("java.io.DataOutput.writeBytes", IgnoreValues.ALL),
 			// PrintStream(OutputStream|File|String, [boolean], [String charset]) - keep
 			// only index 0 (the sink); a charset name like "UTF-8" is not a path.
 			Map.entry("java.io.PrintStream.<init>", IgnoreValues.allExcept(0)),
+			// Scanner(File|Path, [String charset]) - only the file (index 0); a charset
+			// name like "UTF-8" is not a path.
+			Map.entry("java.util.Scanner.<init>", IgnoreValues.allExcept(0)),
+			// StringReader(String) - the argument is the text it reads, never a path.
+			Map.entry("java.io.StringReader.<init>", IgnoreValues.ALL),
+			// InputStreamReader(InputStream, String charset) and OutputStreamWriter(
+			// OutputStream, String charset) wrap an open stream; the charset name is not a
+			// path.
+			Map.entry("java.io.InputStreamReader.<init>", IgnoreValues.ALL),
+			Map.entry("java.io.OutputStreamWriter.<init>", IgnoreValues.ALL),
+			// Properties.store/storeToXML write to an open stream; the comment and the
+			// charset name are not paths.
+			Map.entry("java.util.Properties.store", IgnoreValues.ALL),
+			Map.entry("java.util.Properties.storeToXML", IgnoreValues.ALL),
 			// FileSystemView.getChild(File dir, String name) and isParent(File dir, File
 			// file) list dir; only dir is checked, the name is not a path and the file is
 			// not listed.
@@ -211,6 +230,53 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * What the check sees when a string is handed to an XML parser. It counts as a
+	 * file in the working folder, so a rule for that folder permits the call.
+	 */
+	@Nonnull
+	private static final String XML_TEXT = "XML text";
+
+	/**
+	 * Tells whether one of the arguments is a {@code StringReader} or a JDK reader
+	 * wrapped around one.
+	 *
+	 * @param arguments the arguments of the intercepted call
+	 * @return whether the call hands over text the code holds as a string
+	 */
+	private static boolean handsOverText(@Nonnull Object[] arguments) {
+		for (Object argument : arguments) {
+			if (argument instanceof java.io.Reader reader && readsText(reader)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Tells whether a reader is a {@code StringReader} or wraps one. A JDK wrapper
+	 * uses the wrapped reader as its lock. If the lock cannot be read, a wrapper
+	 * counts as reading text.
+	 *
+	 * @param reader the reader
+	 * @return whether the characters come from a string
+	 */
+	private static boolean readsText(@Nonnull java.io.Reader reader) {
+		if (reader instanceof java.io.StringReader) {
+			return true;
+		}
+		if (!(reader instanceof java.io.BufferedReader) && !(reader instanceof java.io.FilterReader)) {
+			return false;
+		}
+		try {
+			java.lang.reflect.Field lock = java.io.Reader.class.getDeclaredField("lock");
+			lock.setAccessible(true);
+			return lock.get(reader) instanceof java.io.Reader wrapped && wrapped != reader && readsText(wrapped);
+		} catch (ReflectiveOperationException | InaccessibleObjectException unreadable) {
+			return true;
+		}
 	}
 
 	/**
@@ -2353,6 +2419,19 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * @author Markus Paulsen
 	 */
 	public void checkFileSystemInteraction(@Nonnull String action, @Nonnull JoinPoint thisJoinPoint) {
+		checkFileSystemInteraction(action, thisJoinPoint, thisJoinPoint.getArgs());
+	}
+
+	/**
+	 * Checks a call like {@link #checkFileSystemInteraction(String, JoinPoint)},
+	 * with other values in place of its arguments.
+	 *
+	 * @param action        the raw action name, which drives every decision
+	 * @param thisJoinPoint the join point of the intercepted call
+	 * @param parameters    the values to check as the arguments
+	 */
+	private void checkFileSystemInteraction(@Nonnull String action, @Nonnull JoinPoint thisJoinPoint,
+			@Nonnull Object[] parameters) {
 		// Re-entrancy guard: under load-time weaving the advice body's own file-system
 		// and stack-walk work is itself woven and re-enters this advice on the same
 		// thread, causing unbounded recursion (and ClassCircularityError during class
@@ -2366,7 +2445,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return;
 		}
 		try {
-			checkFileSystemInteractionImpl(action, thisJoinPoint);
+			checkFileSystemInteractionImpl(action, thisJoinPoint, parameters);
 		} finally {
 			exitAdvice();
 		}
@@ -2434,8 +2513,10 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 *
 	 * @param action the raw action name, which drives every decision
 	 * @param thisJoinPoint the join point of the intercepted call
+	 * @param parameters the values to check as the arguments
 	 */
-	private void checkFileSystemInteractionImpl(@Nonnull String action, @Nonnull JoinPoint thisJoinPoint) {
+	private void checkFileSystemInteractionImpl(@Nonnull String action, @Nonnull JoinPoint thisJoinPoint,
+			@Nonnull Object[] parameters) {
 		@Nullable
 		final String aopMode = getValueFromSettings("aopMode");
 		if (aopMode == null || !aopMode.equals("ASPECTJ")) {
@@ -2448,8 +2529,6 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		@Nullable
 		final String[] allowedClasses = getValueFromSettings("allowedListedClasses");
-		@Nonnull
-		Object[] parameters = thisJoinPoint.getArgs();
 		@Nullable
 		Object instance = thisJoinPoint.getTarget();
 		@Nonnull
@@ -2664,6 +2743,13 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 					de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.scannerInitMethods() ||
 					de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.randomAccessFileInitMethods() {
 		checkFileSystemInteraction("read", thisJoinPoint);
+	}
+
+	before():
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlTextMethods() {
+		if (handsOverText(thisJoinPoint.getArgs())) {
+			checkFileSystemInteraction("read", thisJoinPoint, new Object[] { XML_TEXT });
+		}
 	}
 
 	before():
