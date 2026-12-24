@@ -373,7 +373,7 @@ if (attributes != null) {
 }
 ```
 
-When the receiver is a `Thread`, a dedicated branch in `variableToClassname(...)` resolves the thread's carried task class (or, if the thread has no task because `run()` is overridden, the thread's own class). A task found both in a parameter and in the receiver is counted once. The tasks of a batch (`invokeAll()`, `invokeAny()`) are the exception: each one counts, also when several have the same class.
+When the receiver is a `Thread`, a dedicated branch in `variableToClassname(...)` resolves the thread's carried task class (or, if the thread has no task because `run()` is overridden, the thread's own class). A task found both in a parameter and in the receiver counts once. The tasks of a batch (`invokeAll()`, `invokeAny()`) are the exception: each one counts, even when several have the same class.
 
 **3. How All Object State Information Is Used:**
 - Extract thread tasks that might be stored inside the object
@@ -487,12 +487,12 @@ The security validator performs a **series of checks** to decide whether the thr
 3. **Configuration Consistency**: If `threadClassAllowedToBeCreated` and `threadNumberAllowedToBeCreated` have different lengths → 🔴 SecurityException (this runs **before** the callstack check)
 4. **Internal Bypasses**: Thread creations owned by `ProcessBuilder`/`Runtime.exec` process I/O (`isThreadCreationFromCommandExecution()`) or by Ares's own `@StrictTimeout` machinery (`isThreadCreationFromAresTimeout()`) → 🟢. On Windows, instrumentation further lets Java 17, 21 and 25 pass their own shell-folder task to a COM thread (`isJdkShellFolderHandOffWithoutStudentCode()`) → 🟢. This holds only when a `FileSystemView` method that Ares already checks as a file read asked for it. Instrumentation further lets the Java runtime start its image clean-up thread (`isJdkImageDisposerSetUp()`) → 🟢. The runtime starts that thread for the first image stream. Only runtime code lies between that start and the check. Two more starts pass in instrumentation mode. One is a start the runtime makes itself to carry a checked virtual thread (`isInsideVirtualThreadCode()`) → 🟢. The other is a pool worker the runtime starts for a stream after the policy allowed a parallel operation (`isWorkerOfAnAllowedParallelStream()`) → 🟢.
 5. **Does the Call Come from Student Code?** → If no: 🟢
-6. **Are All Thread Classes Allowed?** → Parameters, receiver instance, and object state are resolved into **one de-duplicated set** and checked in a single pass. For a batch, each task is checked on its own, so the quota is consumed once per task → If a class is forbidden or its quota is exhausted: 🔴
+6. **Are All Thread Classes Allowed?** → Parameters, receiver instance, and object state are resolved into **one de-duplicated set** and checked in a single pass. For a batch, Ares checks each task on its own, so each one takes one from the quota → If a class is forbidden or its quota is exhausted: 🔴
 7. **Block and Throw Error** → If violation found
 
 **Further safeguards inside step 6:**
 - **Fail-closed sentinel**: If a thread-task carrier exists but its task class cannot be read, the sentinel `<unresolved-thread-class>` is used; it matches no allow-list entry, so the creation is denied instead of silently allowed
-- **Plain collections only (both engines)**: The tasks of a batch are read only from a collection whose exact class is on a fixed list of plain Java Development Kit (JDK) lists and sets. The advice therefore never runs a method the supervised code wrote. Any other collection, such as a view or a subclass, is refused with the kind `uninspectable`, and so is a batch that changes during the call
+- **Plain collections only (both engines)**: The tasks of a batch are read only from a collection whose exact class is on a fixed list of plain Java Development Kit (JDK) lists and sets. The advice therefore never runs a method the supervised code wrote. Ares refuses any other collection, such as a view or a subclass, with the kind `uninspectable`, and so it does with a batch that changes during the call
 - **Implicit-operation sentinel**: `parallelStream()`, `parallel()`, a parallel stream from `StreamSupport`, `concat()` with a stream class of the student, the parallel `Arrays` methods, and `SubmissionPublisher.submit()/offer()` carry no thread-task class; when invoked directly by student code they are represented by a per-operation sentinel token (e.g. `<implicit-thread-op:parallelStream>`) which the `"*"` wildcard **deliberately never matches**; only an exact sentinel entry in the allow-list can permit them
 
 The subsections below describe the main checks in detail: 5.1 covers step 2, 5.2 covers step 5, 5.3 and 5.4 cover step 6, and 5.5 covers step 7.
@@ -1040,7 +1040,7 @@ This is the AspectJ form. The instrumentation toolbox passes the same arguments,
 - **`fullMethodSignature`** (String): From section 4.1 - complete method signature showing exactly which method was called
 - **`studentCalledMethod`** (String): From 5.2.3 - the test method that invoked the student code (e.g., `"org.junit.TestClass.testStudent"`)
 - **`noAllowRuleConfigured`** (boolean): `true` when the allowed thread classes or the allowed thread numbers are missing or empty; selects the denial reason
-- **`buildDenialReason()`** (method): Returns the reason clause. Threads have one rule list, so it returns "the policy has no rule for threads" (`security.advice.denial.reason.no.rule.thread`) when `noAllowRuleConfigured` is `true`, "the limit of the policy rule for this thread is used up" (`security.advice.denial.reason.limit.used.up.thread`) when a rule names the class but its number is used up, and "no rule in the policy allows this thread" (`security.advice.denial.reason.target.not.allowed.thread`) otherwise
+- **`buildDenialReason()`** (method): Returns the reason clause. Threads have one rule list, so it returns "the policy has no rule for threads" (`security.advice.denial.reason.no.rule.thread`) when `noAllowRuleConfigured` is `true`, "the limit of the policy rule for this thread is used up" (`security.advice.denial.reason.limit.used.up.thread`) when a rule names the class but no more of its number is left, and "no rule in the policy allows this thread" (`security.advice.denial.reason.target.not.allowed.thread`) otherwise
 - **`localize()`** (method): Translates the error message to the configured language
 
 **4. Result**

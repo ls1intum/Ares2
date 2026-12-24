@@ -90,7 +90,7 @@ or set of the Java runtime, such as an `ArrayList` or `List.of(...)`. It refuses
 an `ArrayList` with a body of its own. The student can pass `new ArrayList<>(tasks)` instead.
 
 A step added with `thenApplyAsync` or `thenCombineAsync` needs two entries: one for the class of
-its function and one for `java.util.concurrent.CompletableFuture`, the future it is added to.
+its function and one for `java.util.concurrent.CompletableFuture`, the class of the future itself.
 
 Under instrumentation a few calls need a further entry, for the class the refusal names:
 
@@ -98,9 +98,9 @@ Under instrumentation a few calls need a further entry, for the class the refusa
 - `prestartCoreThread` and `prestartAllCoreThreads` need the class of the pool's worker.
 - On some Java versions `orTimeout` and `completeOnTimeout` need the class of the timer task.
 - A thread factory that returns a class of its own needs an entry for that class.
-- A pool class the student wrote may need one when it overrides `invokeAll` or `schedule`.
+- A pool class the student wrote can need one when it overrides `invokeAll` or `schedule`.
 
-When a policy has an entry and its number is used up, the refusal says so. `Arrays.parallelSort`,
+When the student has used up the number of an entry, the refusal says so. `Arrays.parallelSort`,
 `Arrays.parallelPrefix` and `Arrays.parallelSetAll` count as `<implicit-thread-op:parallel>`.
 
 A stream made by `StreamSupport` counts as `<implicit-thread-op:parallel>` when its `parallel`
@@ -109,7 +109,7 @@ joins a stream of a class the student wrote. An allowed parallel stream counts o
 threads the Java runtime starts for it are not counted.
 
 A virtual thread, which Java offers from version 21 on, counts by the class of its task. It counts
-once when it is started directly or by a pool. A thread from `Thread.ofVirtual().factory()` counts
+once when the student or a pool starts it directly. A thread from `Thread.ofVirtual().factory()` counts
 twice, when the factory makes it and when the student starts it. The
 threads the Java runtime starts to carry it are not counted. For `invokeAny` on a pool with one
 virtual thread per task, instrumentation needs more than the task's class, because the Java runtime
