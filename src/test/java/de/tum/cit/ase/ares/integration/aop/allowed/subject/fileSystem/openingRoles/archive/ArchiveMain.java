@@ -1,14 +1,18 @@
 package de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.archive;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.FileTime;
+import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -85,6 +89,71 @@ public final class ArchiveMain {
 	public static void create(Path file) throws IOException {
 		try (FileSystem archive = FileSystems.newFileSystem(file, Map.of("create", "true"))) {
 			Files.write(archive.getPath("/inside.txt"), "new".getBytes(StandardCharsets.UTF_8));
+		}
+	}
+
+	/**
+	 * Writes a file inside an archive that is too large for the JDK to keep in
+	 * memory, so it goes through a temporary file beside the archive.
+	 *
+	 * @param file    the archive, made if missing
+	 * @param content the content
+	 * @throws IOException if it fails
+	 */
+	public static void writeLarge(Path file, byte[] content) throws IOException {
+		try (FileSystem archive = FileSystems.newFileSystem(file, Map.of("create", "true"))) {
+			Files.write(archive.getPath("/large.bin"), content);
+		}
+	}
+
+	/**
+	 * Reads a file inside an archive through a file channel.
+	 *
+	 * @param file the archive
+	 * @return the text of {@code inside.txt}
+	 * @throws IOException if it fails
+	 */
+	public static String readThroughChannel(Path file) throws IOException {
+		try (FileSystem archive = FileSystems.newFileSystem(file, Map.of());
+				FileChannel channel = FileChannel.open(archive.getPath("/inside.txt"), StandardOpenOption.READ)) {
+			ByteBuffer content = ByteBuffer.allocate((int) channel.size());
+			channel.read(content);
+			return new String(content.array(), StandardCharsets.UTF_8);
+		}
+	}
+
+	/**
+	 * Opens a file inside an archive for writing through a file channel.
+	 *
+	 * @param file the archive
+	 * @throws IOException if it fails
+	 */
+	public static void writeThroughChannel(Path file) throws IOException {
+		with(file, archive -> FileChannel.open(archive.getPath("/inside.txt"), StandardOpenOption.WRITE).close());
+	}
+
+	/**
+	 * Writes into an archive whose settings open another file as an archive while
+	 * they are read, which fails.
+	 *
+	 * @param file   the archive to change
+	 * @param broken the file that is no archive
+	 * @throws IOException if it fails
+	 */
+	public static void writeWhileAnotherFails(Path file, Path broken) throws IOException {
+		Map<String, Object> settings = new HashMap<>() {
+			@Override
+			public Object get(Object key) {
+				try {
+					FileSystems.newFileSystem(broken, Map.of()).close();
+				} catch (IOException expected) {
+					return null;
+				}
+				return null;
+			}
+		};
+		try (FileSystem archive = FileSystems.newFileSystem(file, settings)) {
+			Files.writeString(archive.getPath("/inside.txt"), "new");
 		}
 	}
 

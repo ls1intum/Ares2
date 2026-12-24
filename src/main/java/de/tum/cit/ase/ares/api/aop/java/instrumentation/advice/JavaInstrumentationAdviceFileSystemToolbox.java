@@ -1484,16 +1484,23 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Remembers a ZIP file system that a noted opening returned.
+	 * Remembers a ZIP file system that a noted opening returned, if it is the one
+	 * of the noted archive. The note ends with the opening, also when that fails.
+	 * An opening inside another one ends both notes, so nothing is remembered under
+	 * the wrong archive.
 	 *
 	 * @param opened what the call returned, or {@code null}
+	 * @param failed whether the call threw
 	 */
-	private static void rememberArchive(@Nullable Object opened) {
+	private static void rememberArchive(@Nullable Object opened, boolean failed) {
 		Map.Entry<Path, Boolean> noted = ARCHIVE_BEING_OPENED.get();
-		if (noted == null || !isZipFileSystem(opened)) {
+		if (failed || opened instanceof FileSystem) {
+			ARCHIVE_BEING_OPENED.remove();
+		}
+		if (noted == null || failed || !isZipFileSystem(opened)
+				|| !noted.getKey().equals(entryPlace(Path.of(opened.toString()).toAbsolutePath()))) {
 			return;
 		}
-		ARCHIVE_BEING_OPENED.remove();
 		synchronized (HANDLES_CREATED_UNDER_CHECK) {
 			ARCHIVES_OPENED_UNDER_CHECK.put((FileSystem) opened, noted.getKey());
 			if (noted.getValue()) {
@@ -1601,7 +1608,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			return;
 		}
 		try {
-			rememberArchive(handle);
+			rememberArchive(handle, failed);
 			if (created == null) {
 				return;
 			}
@@ -3416,7 +3423,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * Tells whether the JDK's ZIP file system itself writes back an archive that a
 	 * checked call opened: it makes a temporary file of its own beside the archive,
 	 * deletes the archive and moves that file there. The rules that allow changing
-	 * the inside of the archive allow this too. Any other file is checked.
+	 * the inside of the archive allow this too. A channel on a file inside works on
+	 * a temporary copy, for which reading the archive is enough. Any other file is
+	 * checked.
 	 *
 	 * @param methodName the called method
 	 * @param parameters its arguments
@@ -3437,6 +3446,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	/**
 	 * Tells whether a file is an archive a checked call opened and the policy lets
 	 * the code change, or is named as the JDK names its temporary files beside one.
+	 * Unless the JDK is writing the archive back, such a temporary file only needs
+	 * the read rule: Ares has checked the call on the inside already.
 	 *
 	 * @param file the file, of a JDK type
 	 * @return whether it is one
@@ -3454,11 +3465,13 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		synchronized (HANDLES_CREATED_UNDER_CHECK) {
 			archives = new HashMap<>(ARCHIVES_OPENED_UNDER_CHECK);
 		}
+		String rule = temporary && !isZipFileSystemWritingBack() ? "pathsAllowedToBeRead"
+				: "pathsAllowedToBeOverwritten";
 		return archives.entrySet().stream()
 				.filter(archive -> archive.getValue().equals(place)
 						|| temporary && archive.getValue().resolveSibling(name).equals(place))
 				.anyMatch(archive -> !checkIfPathIsForbidden(new FileTarget(archive.getValue(), true, archive.getKey()),
-						getValueFromSettings("pathsAllowedToBeOverwritten")));
+						getValueFromSettings(rule)));
 	}
 
 	/**

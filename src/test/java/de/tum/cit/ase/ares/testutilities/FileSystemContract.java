@@ -799,6 +799,41 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * Only the file system of the archive whose opening was checked counts as that
+	 * archive: another one, or one returned after a failed opening, stays refused.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if an archive cannot be written or opened
+	 */
+	@Test
+	void onlyTheOpenedArchiveIsRemembered(@TempDir Path directory) throws IOException {
+		Path named = directory.resolve("named.zip");
+		Path other = directory.resolve("other.zip");
+		for (Path archive : List.of(named, other)) {
+			new ZipOutputStream(Files.newOutputStream(archive)).close();
+		}
+		grantEverything();
+		Class<?>[] types = { Object.class, boolean.class };
+		try (FileSystem openNamed = FileSystems.newFileSystem(named, Map.of());
+				FileSystem openOther = FileSystems.newFileSystem(other, Map.of())) {
+			set(settingOf("overwrite"), new String[] { named.toRealPath().toString() });
+			set(settingOf("create"), new String[] { named.toRealPath().toString() });
+			Call opening = method(FileSystems.class, "newFileSystem", new Class<?>[] { Path.class, Map.class }, null,
+					named, Map.of());
+			assertAllowed("read", opening);
+			fileHelper("rememberCreatedHandle", types, null, true);
+			fileHelper("rememberCreatedHandle", types, openNamed, false);
+			refusal("overwrite", writeString(openNamed.getPath("/inside.txt"), "text"));
+			assertAllowed("read", opening);
+			fileHelper("rememberCreatedHandle", types, openOther, false);
+			refusal("overwrite", writeString(openOther.getPath("/inside.txt"), "text"));
+			assertAllowed("read", opening);
+			fileHelper("rememberCreatedHandle", types, openNamed, false);
+			assertAllowed("overwrite", writeString(openNamed.getPath("/inside.txt"), "text"));
+		}
+	}
+
+	/**
 	 * Without a protected file, a write allowed by the lists stays allowed.
 	 *
 	 * @param directory the test folder

@@ -1518,16 +1518,23 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Remembers a ZIP file system that a noted opening returned.
+	 * Remembers a ZIP file system that a noted opening returned, if it is the one
+	 * of the noted archive. The note ends with the opening, also when that fails.
+	 * An opening inside another one ends both notes, so nothing is remembered under
+	 * the wrong archive.
 	 *
 	 * @param opened what the call returned, or {@code null}
+	 * @param failed whether the call threw
 	 */
-	private static void rememberArchive(@Nullable Object opened) {
+	private static void rememberArchive(@Nullable Object opened, boolean failed) {
 		Map.Entry<Path, Boolean> noted = ARCHIVE_BEING_OPENED.get();
-		if (noted == null || !isZipFileSystem(opened)) {
+		if (failed || opened instanceof FileSystem) {
+			ARCHIVE_BEING_OPENED.remove();
+		}
+		if (noted == null || failed || !isZipFileSystem(opened)
+				|| !noted.getKey().equals(entryPlace(Path.of(opened.toString()).toAbsolutePath()))) {
 			return;
 		}
-		ARCHIVE_BEING_OPENED.remove();
 		synchronized (HANDLES_CREATED_UNDER_CHECK) {
 			ARCHIVES_OPENED_UNDER_CHECK.put((FileSystem) opened, noted.getKey());
 			if (noted.getValue()) {
@@ -1597,6 +1604,18 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
+	 * Tells whether a file system provider comes from outside the JDK. A call that
+	 * names no provider asks them all, and such a provider can return the file
+	 * system of another archive than the one named. Its inside then stays refused.
+	 *
+	 * @param providers the installed providers
+	 * @return whether one of them is not the JDK's own
+	 */
+	private static boolean isAnyFromOutsideTheJdk(@Nonnull List<?> providers) {
+		return !providers.stream().allMatch(provider -> isFromTheJdk(provider));
+	}
+
+	/**
 	 * Notes the file an allowed opening is about to create: the first path argument
 	 * that names nothing yet, not even a link.
 	 *
@@ -1631,7 +1650,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	static void rememberCreatedHandle(@Nullable Object handle, boolean failed) {
 		@Nullable
 		String created = ALLOWED_CREATION.get();
-		rememberArchive(handle);
+		rememberArchive(handle, failed);
 		if (created == null) {
 			return;
 		}
@@ -3826,6 +3845,10 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * Ares allowed the call to create the file that handle has open.
 	 */
 	after() returning(Object result): fileOpeningCalls() {
+		if (result instanceof FileSystem && thisJoinPoint.getTarget() == null
+				&& isAnyFromOutsideTheJdk(java.nio.file.spi.FileSystemProvider.installedProviders())) {
+			ARCHIVE_BEING_OPENED.remove();
+		}
 		rememberCreatedHandle(result, false);
 	}
 

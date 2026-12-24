@@ -2402,7 +2402,7 @@ class FileOpeningRolesTest {
 	 */
 	static Stream<String> allowedArchiveScenarios() {
 		return Stream.of("read", "readThroughProvider", "writeNew", "writeExisting", "create", "delete", "moveInside",
-				"copyOut", "copyIn");
+				"copyOut", "copyIn", "writeLarge", "createLarge", "readThroughChannel");
 	}
 
 	/**
@@ -2413,7 +2413,7 @@ class FileOpeningRolesTest {
 	static Stream<String> refusedArchiveScenarios() {
 		return Stream.of("readUnlisted", "writeReadOnly", "writeReadCreate", "deleteReadOnly", "deleteReadDelete",
 				"moveInsideReadOnly", "copyInReadOnly", "copyOutReadOnly", "createWithoutCreate", "createUnlisted",
-				"writeNested", "writeThroughLink");
+				"writeNested", "writeThroughLink", "writeThroughChannelReadOnly", "writeWhileAnotherFails");
 	}
 
 	/**
@@ -2476,6 +2476,15 @@ class FileOpeningRolesTest {
 	private static void assertArchive(Executable call, Path file, Map<String, String> held) {
 		assertDoesNotThrow(call);
 		assertEquals(held, inside(file));
+		assertNoTemporaryArchive(file);
+	}
+
+	/**
+	 * Asserts that the JDK left no temporary file beside an archive.
+	 *
+	 * @param file the archive
+	 */
+	private static void assertNoTemporaryArchive(Path file) {
 		assertEquals(0, file.getParent().toFile().list((folder, name) -> name.startsWith("zipfstmp")).length);
 	}
 
@@ -2509,6 +2518,17 @@ class FileOpeningRolesTest {
 		case "writeExisting" -> assertArchive(() -> ArchiveMain.write(archive(changeable), "/inside.txt"), changeable,
 				Map.of("inside.txt", NEW_CONTENT));
 		case "create" -> assertArchive(() -> ArchiveMain.create(fresh), fresh, Map.of("inside.txt", NEW_CONTENT));
+		case "writeLarge", "createLarge" -> {
+			Path file = "createLarge".equals(scenario) ? fresh : archive(EXACT.resolve("data.zip"));
+			byte[] large = new byte[11 * 1024 * 1024];
+			assertDoesNotThrow(() -> ArchiveMain.writeLarge(file, large));
+			assertEquals(large.length, inside(file).get("large.bin").length());
+			assertNoTemporaryArchive(file);
+		}
+		case "readThroughChannel" -> {
+			assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.readThroughChannel(archive(readable))));
+			assertNoTemporaryArchive(readable);
+		}
 		case "delete" -> assertArchive(() -> ArchiveMain.delete(archive(changeable)), changeable, Map.of());
 		case "moveInside" -> assertArchive(() -> ArchiveMain.moveInside(archive(changeable)), changeable,
 				Map.of("folder/", "", "folder/moved.txt", OLD_CONTENT));
@@ -2526,6 +2546,14 @@ class FileOpeningRolesTest {
 		}
 		case "readUnlisted" -> assertThrows(SecurityException.class, () -> ArchiveMain.read(archive(unlisted)));
 		case "writeReadOnly" -> assertArchiveRefused(() -> ArchiveMain.write(archive(readable), "/new.txt"), readable);
+		case "writeThroughChannelReadOnly" -> {
+			assertArchiveRefused(() -> ArchiveMain.writeThroughChannel(archive(readable)), readable);
+			assertNoTemporaryArchive(readable);
+		}
+		case "writeWhileAnotherFails" -> {
+			Path broken = existing(ALL.resolve("broken.zip"));
+			assertArchiveRefused(() -> ArchiveMain.writeWhileAnotherFails(archive(readable), broken), readable);
+		}
 		case "writeReadCreate" -> assertArchiveRefused(() -> ArchiveMain.write(archive(fresh), "/new.txt"), fresh);
 		case "deleteReadOnly" -> assertArchiveRefused(() -> ArchiveMain.delete(archive(readable)), readable);
 		case "deleteReadDelete" -> {
