@@ -145,7 +145,8 @@ refuses every test if the compiled production output holds a class outside the s
 The refusal names the class. Ares refuses a class without a package as well, such as a
 `Scratch.java` a student left in the source folder. Generated sources and further source folders
 count too, since the build compiles them to the same output, and so does a `.class` file you keep
-as a resource. The check leaves out Ares' own packages.
+as a resource. The check leaves out Ares' own packages, the test classes the policy names, and
+package and module descriptors.
 
 Ares looks in `target/classes` for Maven. For Gradle it looks in the `main` folder of each language
 below `build/classes` and in `build/resources/main`. It does not read the output of other modules.
