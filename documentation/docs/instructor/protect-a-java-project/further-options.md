@@ -119,7 +119,8 @@ fallback for any other locale.
 
 Student code can call `Locale.setDefault(Locale)` too. In a class with `@Public` or `@Hidden`, or a
 test with an Ares annotation, Ares sets the default locales again once the test has ended. The next
-test starts in the language it had before. A thread that student code left running can still change
+test starts in the language it had before. That includes a change made while JUnit builds the test
+instance. Each dynamic test starts in the language its `@TestFactory` method started in. A thread that student code left running can still change
 the language afterwards.
 
 See the
