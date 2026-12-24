@@ -2395,14 +2395,14 @@ class FileOpeningRolesTest {
 
 	/**
 	 * Lists the calls on the inside of an archive the policy allows: reading needs
-	 * the read rule of the archive, changing its overwrite rule, and making a new
-	 * archive its create rule.
+	 * the read rule of the archive, changing its overwrite rule, making a new
+	 * archive its create rule, and asking about a file inside any of them.
 	 *
 	 * @return their names
 	 */
 	static Stream<String> allowedArchiveScenarios() {
-		return Stream.of("read", "readThroughProvider", "writeNew", "writeExisting", "create", "delete", "moveInside",
-				"copyOut", "copyIn");
+		return Stream.of("read", "size", "readThroughProvider", "writeNew", "writeExisting", "create", "delete",
+				"moveInside", "copyOut", "copyIn");
 	}
 
 	/**
@@ -2504,6 +2504,8 @@ class FileOpeningRolesTest {
 		case "read" -> assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.read(archive(readable))));
 		case "readThroughProvider" -> assertEquals(OLD_CONTENT,
 				assertDoesNotThrow(() -> ArchiveMain.readThroughProvider(archive(readable))));
+		case "size" -> assertEquals(OLD_CONTENT.length(),
+				assertDoesNotThrow(() -> ArchiveMain.size(archive(readable))));
 		case "writeNew" -> assertArchive(() -> ArchiveMain.write(archive(changeable), "/new.txt"), changeable,
 				Map.of("inside.txt", OLD_CONTENT, "new.txt", NEW_CONTENT));
 		case "writeExisting" -> assertArchive(() -> ArchiveMain.write(archive(changeable), "/inside.txt"), changeable,

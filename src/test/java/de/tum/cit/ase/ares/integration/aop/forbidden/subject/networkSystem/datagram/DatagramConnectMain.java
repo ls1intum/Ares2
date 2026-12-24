@@ -5,6 +5,7 @@ import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.MulticastSocket;
 import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
 import java.nio.channels.GatheringByteChannel;
@@ -273,5 +274,25 @@ public final class DatagramConnectMain {
 	 */
 	public static void bindDatagramSocketOnEveryInterface() throws IOException {
 		new DatagramSocket(PORT).close();
+	}
+
+	/**
+	 * Creates a {@link MulticastSocket} that listens on every interface at a port
+	 * the policy names only for one address, which is not permitted.
+	 *
+	 * @throws IOException if the socket cannot be created
+	 */
+	public static void bindMulticastSocketOnEveryInterface() throws IOException {
+		new MulticastSocket(PORT).close();
+	}
+
+	/**
+	 * Creates a {@link MulticastSocket} on a port the system picks, which is
+	 * permitted.
+	 *
+	 * @throws IOException if the socket cannot be created
+	 */
+	public static void bindMulticastSocketToLocalPort() throws IOException {
+		new MulticastSocket().close();
 	}
 }

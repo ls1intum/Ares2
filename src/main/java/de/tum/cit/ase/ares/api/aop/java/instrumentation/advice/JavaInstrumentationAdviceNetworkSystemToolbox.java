@@ -368,15 +368,17 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	}
 
 	/**
-	 * Checks whether a call creates a {@code DatagramSocket}. The port and address
-	 * of every such constructor are where the socket listens, never a peer.
+	 * Checks whether a call creates a {@code DatagramSocket} or a
+	 * {@code MulticastSocket}. The port and address of every such constructor are
+	 * where the socket listens, never a peer.
 	 *
 	 * @param declaringTypeName the class of the called method
 	 * @param methodName        the called method
-	 * @return {@code true} for a constructor of {@code DatagramSocket}
+	 * @return {@code true} for a constructor of one of the two
 	 */
 	private static boolean isDatagramSocketConstructor(@Nonnull String declaringTypeName, @Nonnull String methodName) {
-		return "java.net.DatagramSocket".equals(declaringTypeName) && "<init>".equals(methodName);
+		return "<init>".equals(methodName) && ("java.net.DatagramSocket".equals(declaringTypeName)
+				|| "java.net.MulticastSocket".equals(declaringTypeName));
 	}
 
 	/**

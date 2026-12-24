@@ -129,6 +129,8 @@ class NetworkSystemAccessTest extends SystemAccessTest {
 				() -> assertDatagramRefusedAs(DatagramConnectMain::readThroughScatteringChannel, "receive"),
 				() -> assertDatagramRefusedAs(DatagramConnectMain::bindDatagramSocketToOtherPort, "connect"),
 				() -> assertDatagramRefusedAs(DatagramConnectMain::bindDatagramSocketOnEveryInterface, "connect"),
+				() -> assertDatagramRefusedAs(DatagramConnectMain::bindMulticastSocketOnEveryInterface, "connect"),
+				() -> Assertions.assertDoesNotThrow(DatagramConnectMain::bindMulticastSocketToLocalPort),
 				() -> Assertions.assertDoesNotThrow(DatagramConnectMain::bindDatagramSocketToLocalPort),
 				() -> Assertions.assertDoesNotThrow(DatagramConnectMain::bindDatagramSocketToLocalAddress),
 				() -> Assertions.assertDoesNotThrow(DatagramConnectMain::bindDatagramSocketToLocalPortAndAddress));

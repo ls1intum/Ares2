@@ -1075,4 +1075,24 @@ class JavaInstrumentationAdviceFileSystemToolboxTest extends JceFileSystemContra
 		assertFalse(message.contains("security.advice."),
 				() -> "Did not expect a raw message key, but was:\n" + message);
 	}
+
+	/**
+	 * A folder above a permitted path is recognised when the code reaches it
+	 * through a link followed by {@code ..}, as the file system reads that path.
+	 *
+	 * @param tempDir a fresh folder
+	 * @throws Exception if the folders or the call fail
+	 */
+	@Test
+	void aFolderAboveAPermittedPathIsFoundThroughALinkAndItsParent(@TempDir Path tempDir) throws Exception {
+		Path inner = Files.createDirectories(tempDir.resolve("b/sub"));
+		Path link = Files.createDirectories(tempDir.resolve("a")).resolve("link");
+		Files.createSymbolicLink(link, inner);
+		Method above = JavaInstrumentationAdviceFileSystemToolbox.class.getDeclaredMethod("isStrictAncestorOfAny",
+				String.class, String[].class);
+		above.setAccessible(true);
+		String[] permitted = { tempDir.resolve("b/new").toString() };
+		assertEquals(true, above.invoke(null, link.resolve("..").toString(), permitted));
+		assertEquals(false, above.invoke(null, tempDir.resolve("a").toString(), permitted));
+	}
 }

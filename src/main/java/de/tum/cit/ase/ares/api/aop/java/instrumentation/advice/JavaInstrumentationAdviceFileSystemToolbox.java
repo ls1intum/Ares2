@@ -3237,9 +3237,10 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	/**
 	 * Checks a question about a file, such as whether it exists, against every path
 	 * a file rule names. Each argument and the receiver are checked on their own,
-	 * so a permitted one cannot hide a forbidden one. A question another Ares check
-	 * asks is not judged at all, so a rule entry that names no valid path cannot
-	 * replace that check's own answer.
+	 * so a permitted one cannot hide a forbidden one, and a path inside an open
+	 * archive by the archive. A question another Ares check asks is not judged at
+	 * all, so a rule entry that names no valid path cannot replace that check's own
+	 * answer.
 	 *
 	 * @param declaringTypeName       the class
 	 * @param methodName              the method
@@ -3268,7 +3269,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		for (Object variable : observed) {
 			@Nullable
-			String violation = extractViolationPath(variable, inspectablePaths, false);
+			Object asked = archiveHolding(variable) == null ? variable : variableToPath(variable, true);
+			@Nullable
+			String violation = extractViolationPath(asked, inspectablePaths, false);
 			if (violation != null && !isExemptInspection(violation, inspectablePaths, restrictedPackage)) {
 				throw AresSecurityViolation.create("file", "inspect", violation,
 						localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
@@ -3311,7 +3314,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	private static boolean isStrictAncestorOfAny(@Nonnull String path, @Nonnull String[] paths) {
 		try {
 			@Nullable
-			Path candidate = resolveExistingAncestorRealPath(Path.of(path).toAbsolutePath().normalize());
+			Path candidate = resolveExistingAncestorRealPath(Path.of(path).toAbsolutePath());
 			if (candidate == null) {
 				return false;
 			}

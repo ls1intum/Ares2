@@ -3169,7 +3169,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	/**
 	 * Checks a question about a file, such as whether it exists, against every
 	 * path a file rule names. Each argument and the receiver are checked on their
-	 * own. The JDK's own files and the Maven archives stay answerable.
+	 * own, a path inside an open archive by the archive. The JDK's own files and the Maven archives stay answerable.
 	 *
 	 * @param methodName          the method
 	 * @param parameters          the arguments
@@ -3191,7 +3191,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		for (Object variable : observed) {
 			@Nullable
-			String violation = extractViolationPath(variable, inspectablePaths, false);
+			Object asked = archiveHolding(variable) == null ? variable : variableToPath(variable, true);
+			@Nullable
+			String violation = extractViolationPath(asked, inspectablePaths, false);
 			if (violation != null && !isPathWithin(violation, TRUSTED_JAVA_HOME) && !isSystemJarReadExempt(violation)) {
 				throw AresSecurityViolation.create("file", "inspect", violation,
 						localize("security.advice.illegal.file.execution", systemMethodToCheck,
