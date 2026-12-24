@@ -22,9 +22,9 @@ import de.tum.cit.ase.ares.integration.ConventionalGradleReport;
 /**
  * Runs prerequisite proofs in fresh JVMs with the real agent and woven subject.
  * <p>
- * Tagged so that the core integration test jobs in maven.yml run it in the part
- * this tag selects. That part holds tests that never activate a policy in their
- * own JVM, since an active one slows down every class loader opened later.
+ * Tagged for the part of the core integration jobs in maven.yml whose tests
+ * never activate a policy in their own JVM, since that slows every class loader
+ * opened later.
  */
 @Tag("core-shard-4")
 class JceCryptoPolicyReadTest {
@@ -39,8 +39,9 @@ class JceCryptoPolicyReadTest {
 
 	/**
 	 * Selects the Maven configurations, one for each of the four modes. Every test
-	 * adds one Gradle configuration, since the build tool only moves the class
-	 * folder here; together the tests cover all four Gradle configurations.
+	 * adds one Gradle configuration, since the build tool changes only how the
+	 * project's folders are found, whatever the mode; together the tests cover all
+	 * four Gradle configurations.
 	 */
 	private static final String MAVEN = "JAVA_USING_MAVEN_.*";
 
