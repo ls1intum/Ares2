@@ -18,8 +18,8 @@ import de.tum.cit.ase.ares.integration.aop.forbidden.subject.threadSystem.curren
 /**
  * Checks the static thread rule around {@code Thread.currentThread()} in all
  * four mode combinations, under a policy that grants no thread creation.
- * Reading the current thread passes; interrupting
- * a thread is still refused, naming the call.
+ * Reading the current thread and asking whether it was interrupted pass;
+ * interrupting a thread is still refused, naming the call.
  */
 class CurrentThreadStaticTest extends SystemAccessTest {
 
@@ -35,8 +35,11 @@ class CurrentThreadStaticTest extends SystemAccessTest {
 	 * @param probe the probe in this class
 	 */
 	@ParameterizedTest
-	@ValueSource(strings = { "test_readCurrentThreadMavenArchunitAspectJ", "test_readCurrentThreadMavenArchunitInstrumentation",
-			"test_readCurrentThreadMavenWalaAspectJ", "test_readCurrentThreadMavenWalaInstrumentation" })
+	@ValueSource(strings = { "test_readCurrentThreadMavenArchunitAspectJ",
+			"test_readCurrentThreadMavenArchunitInstrumentation", "test_readCurrentThreadMavenWalaAspectJ",
+			"test_readCurrentThreadMavenWalaInstrumentation", "test_stopWhenInterruptedMavenArchunitAspectJ",
+			"test_stopWhenInterruptedMavenArchunitInstrumentation", "test_stopWhenInterruptedMavenWalaAspectJ",
+			"test_stopWhenInterruptedMavenWalaInstrumentation" })
 	void askingAboutTheOwnThreadIsAllowed_test(String probe) {
 		EngineTestKit.engine("junit-jupiter")
 				.configurationParameter("junit.jupiter.conditions.deactivate", "org.junit.*DisabledCondition")
@@ -50,8 +53,9 @@ class CurrentThreadStaticTest extends SystemAccessTest {
 	 * @param probe the probe in this class
 	 */
 	@ParameterizedTest
-	@ValueSource(strings = { "test_interruptCurrentThreadMavenArchunitAspectJ", "test_interruptCurrentThreadMavenArchunitInstrumentation",
-			"test_interruptCurrentThreadMavenWalaAspectJ", "test_interruptCurrentThreadMavenWalaInstrumentation" })
+	@ValueSource(strings = { "test_interruptCurrentThreadMavenArchunitAspectJ",
+			"test_interruptCurrentThreadMavenArchunitInstrumentation", "test_interruptCurrentThreadMavenWalaAspectJ",
+			"test_interruptCurrentThreadMavenWalaInstrumentation" })
 	void interruptingAThreadIsRefused_test(String probe) {
 		executeTestAndExpectSecurityException(CurrentThreadStaticTest.class, probe, "manipulate.threads",
 				"java.lang.Thread.interrupt()");
@@ -89,6 +93,51 @@ class CurrentThreadStaticTest extends SystemAccessTest {
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = READ_PATH)
 	void test_readCurrentThreadMavenWalaInstrumentation() {
 		Assertions.assertTrue(ReadCurrentThreadMain.readsTheSameThreadTwice());
+	}
+
+	/** Counts until interrupted, which clears the flag in MavenArchunitAspectJ. */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = READ_PATH)
+	void test_stopWhenInterruptedMavenArchunitAspectJ() {
+		Thread.currentThread().interrupt();
+		Assertions.assertEquals(0, ReadCurrentThreadMain.countUntilInterrupted(5));
+		Assertions.assertEquals(5, ReadCurrentThreadMain.countUntilInterrupted(5));
+	}
+
+	/**
+	 * Counts until interrupted, which clears the flag in
+	 * MavenArchunitInstrumentation.
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = READ_PATH)
+	void test_stopWhenInterruptedMavenArchunitInstrumentation() {
+		Thread.currentThread().interrupt();
+		Assertions.assertEquals(0, ReadCurrentThreadMain.countUntilInterrupted(5));
+		Assertions.assertEquals(5, ReadCurrentThreadMain.countUntilInterrupted(5));
+	}
+
+	/** Counts until interrupted, which clears the flag in MavenWalaAspectJ. */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = READ_PATH)
+	void test_stopWhenInterruptedMavenWalaAspectJ() {
+		Thread.currentThread().interrupt();
+		Assertions.assertEquals(0, ReadCurrentThreadMain.countUntilInterrupted(5));
+		Assertions.assertEquals(5, ReadCurrentThreadMain.countUntilInterrupted(5));
+	}
+
+	/**
+	 * Counts until interrupted, which clears the flag in MavenWalaInstrumentation.
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = READ_PATH)
+	void test_stopWhenInterruptedMavenWalaInstrumentation() {
+		Thread.currentThread().interrupt();
+		Assertions.assertEquals(0, ReadCurrentThreadMain.countUntilInterrupted(5));
+		Assertions.assertEquals(5, ReadCurrentThreadMain.countUntilInterrupted(5));
 	}
 
 	/** Restores the interrupt flag in MavenArchunitAspectJ. */
