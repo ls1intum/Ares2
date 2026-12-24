@@ -136,7 +136,9 @@ class JupiterSecurityExtensionActivationFailureTest {
 		activationFailure().set(null, new SecurityException("deliberate installation failure"));
 
 		EngineTestKit.engine("junit-jupiter").selectors(selectClass(ConstructorFixture.class)).execute().testEvents()
-				.assertStatistics(statistics -> statistics.started(1).failed(1));
+				.assertStatistics(statistics -> statistics.started(1).failed(1)).assertThatEvents()
+				.haveExactly(1, event(finishedWithFailure(instanceOf(SecurityException.class),
+						message("deliberate installation failure"))));
 
 		assertEquals(List.of(), OBSERVATIONS);
 	}

@@ -1,0 +1,105 @@
+[
+  {
+    "group": "unit-core",
+    "slug": "unit-core",
+    "name": "Unit tests",
+    "gradle": false,
+    "args": [
+      "-Punit-core-tests"
+    ]
+  },
+  {
+    "group": "unit-architecture",
+    "slug": "unit-architecture",
+    "name": "Architecture unit tests",
+    "gradle": false,
+    "args": [
+      "-Punit-architecture-tests",
+      "-Dsurefire.excludesFile=.github/nondex/excluded-tests.txt"
+    ]
+  },
+  {
+    "group": "enforcement",
+    "slug": "archunit-aspectj",
+    "name": "ArchUnit + AspectJ",
+    "gradle": false,
+    "args": [
+      "-Dtest=de.tum.cit.ase.ares.integration.aop.allowed.*Test#*MavenArchunitAspectJ+*_archunit_aspectj,de.tum.cit.ase.ares.integration.aop.allowed.FileSystemAccessTest$*#*MavenArchunitAspectJ+*_archunit_aspectj,de.tum.cit.ase.ares.integration.aop.forbidden.*Test#*MavenArchunitAspectJ+*_archunit_aspectj,de.tum.cit.ase.ares.integration.architecture.forbidden.*Test#*MavenArchunitAspectJ_test",
+      "-Dsurefire-reuse-forks=true"
+    ]
+  },
+  {
+    "group": "enforcement",
+    "slug": "archunit-instrumentation",
+    "name": "ArchUnit + instrumentation",
+    "gradle": false,
+    "args": [
+      "-Dtest=de.tum.cit.ase.ares.integration.aop.allowed.*Test#*MavenArchunitInstrumentation+*_archunit_instrumentation,de.tum.cit.ase.ares.integration.aop.allowed.FileSystemAccessTest$*#*MavenArchunitInstrumentation+*_archunit_instrumentation,de.tum.cit.ase.ares.integration.aop.forbidden.*Test#*MavenArchunitInstrumentation+*_archunit_instrumentation,de.tum.cit.ase.ares.integration.architecture.forbidden.*Test#*MavenArchunitInstrumentation_test",
+      "-Dsurefire-reuse-forks=true"
+    ]
+  },
+  {
+    "group": "enforcement",
+    "slug": "wala-aspectj",
+    "name": "WALA + AspectJ",
+    "gradle": false,
+    "args": [
+      "-Dtest=de.tum.cit.ase.ares.integration.aop.allowed.*Test#*MavenWalaAspectJ+*_wala_aspectj,de.tum.cit.ase.ares.integration.aop.allowed.FileSystemAccessTest$*#*MavenWalaAspectJ+*_wala_aspectj,de.tum.cit.ase.ares.integration.aop.forbidden.*Test#*MavenWalaAspectJ+*_wala_aspectj,de.tum.cit.ase.ares.integration.architecture.forbidden.*Test#*MavenWalaAspectJ_test",
+      "-Dsurefire-reuse-forks=true"
+    ]
+  },
+  {
+    "group": "enforcement",
+    "slug": "wala-instrumentation",
+    "name": "WALA + instrumentation",
+    "gradle": false,
+    "args": [
+      "-Dtest=de.tum.cit.ase.ares.integration.aop.allowed.*Test#*MavenWalaInstrumentation+*_wala_instrumentation,de.tum.cit.ase.ares.integration.aop.allowed.FileSystemAccessTest$*#*MavenWalaInstrumentation+*_wala_instrumentation,de.tum.cit.ase.ares.integration.aop.forbidden.*Test#*MavenWalaInstrumentation+*_wala_instrumentation,de.tum.cit.ase.ares.integration.architecture.forbidden.*Test#*MavenWalaInstrumentation_test",
+      "-Dsurefire-reuse-forks=true"
+    ]
+  },
+  {
+    "group": "core-integration",
+    "slug": "core-integration-part-1",
+    "name": "Core integration tests, part 1",
+    "gradle": true,
+    "args": [
+      "-Pintegration-core-tests",
+      "-Dgroups=core-shard-1",
+      "-DfailIfNoTests=true"
+    ]
+  },
+  {
+    "group": "core-integration",
+    "slug": "core-integration-part-2",
+    "name": "Core integration tests, part 2",
+    "gradle": true,
+    "args": [
+      "-Pintegration-core-tests",
+      "-Dgroups=!core-shard-1 & core-shard-2",
+      "-DfailIfNoTests=true"
+    ]
+  },
+  {
+    "group": "core-integration",
+    "slug": "core-integration-part-3",
+    "name": "Core integration tests, part 3",
+    "gradle": true,
+    "args": [
+      "-Pintegration-core-tests",
+      "-Dgroups=!core-shard-1 & !core-shard-2 & core-shard-3",
+      "-DfailIfNoTests=true"
+    ]
+  },
+  {
+    "group": "core-integration",
+    "slug": "core-integration-part-4",
+    "name": "Core integration tests, part 4",
+    "gradle": true,
+    "args": [
+      "-Pintegration-core-tests",
+      "-Dgroups=!core-shard-1 & !core-shard-2 & !core-shard-3",
+      "-DfailIfNoTests=true"
+    ]
+  }
+]

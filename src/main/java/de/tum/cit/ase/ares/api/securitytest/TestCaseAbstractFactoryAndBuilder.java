@@ -168,6 +168,14 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 	 * supervised and may deliberately cover part of the project.
 	 */
 	protected final boolean supervisedScopeWasDerived;
+
+	/**
+	 * Files that supervised code may not change while the tests run, whatever the
+	 * policy allows: the policy file this run was read from. Empty when no policy
+	 * file was read.
+	 */
+	@Nonnull
+	protected List<Path> pathsProtectedFromChange = List.of();
 	// </editor-fold>
 
 	// <editor-fold desc="Test lists">
@@ -185,6 +193,10 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 
 	@Nonnull
 	protected final List<PhobosTestCase> phobosTestCases = new ArrayList<>();
+
+	/** The file name of the policy these test cases come from; null if unknown. */
+	@Nullable
+	private String policyFileName;
 	// </editor-fold>
 
 	// </editor-fold>
@@ -362,5 +374,44 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 	 * @author Markus Paulsen
 	 */
 	public abstract void executeTestCases();
+
+	/**
+	 * Names the files that supervised code may not change while the tests run, even
+	 * where the policy allows changing them. Ares re-reads the policy file before
+	 * every test, so a test that could rewrite it would choose the rules of the
+	 * tests after it.
+	 *
+	 * @param paths the real paths to protect; must not be null
+	 * @return this factory
+	 */
+	@Nonnull
+	public TestCaseAbstractFactoryAndBuilder protectFromChange(@Nonnull List<Path> paths) {
+		this.pathsProtectedFromChange = List.copyOf(Objects.requireNonNull(paths, "paths must not be null"));
+		return this;
+	}
 	// </editor-fold>
+
+	/**
+	 * Records the file name of the policy these test cases come from, so generated
+	 * feedback can name it.
+	 *
+	 * @since 2.3.0
+	 * @author Luka Petrovic
+	 * @param policyFileName the file name, without its folder.
+	 */
+	public void namePolicyFile(@Nonnull String policyFileName) {
+		this.policyFileName = Objects.requireNonNull(policyFileName, "policyFileName must not be null");
+	}
+
+	/**
+	 * The file name of the policy these test cases come from.
+	 *
+	 * @since 2.3.0
+	 * @author Luka Petrovic
+	 * @return the file name; empty when it was never recorded
+	 */
+	@Nonnull
+	protected Optional<String> policyFileName() {
+		return Optional.ofNullable(policyFileName);
+	}
 }

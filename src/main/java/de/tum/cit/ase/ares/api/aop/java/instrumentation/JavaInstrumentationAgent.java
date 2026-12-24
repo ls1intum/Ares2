@@ -5,6 +5,8 @@ import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Field;
 import java.lang.reflect.InaccessibleObjectException;
 import java.lang.reflect.Method;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.List;
@@ -30,6 +32,7 @@ import net.bytebuddy.matcher.ElementMatchers;
 import net.bytebuddy.utility.JavaModule;
 
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
+import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.AresSecurityViolation;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.CommandTarget;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.FileTarget;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.IgnoreValues;
@@ -152,8 +155,10 @@ public final class JavaInstrumentationAgent {
 	}
 
 	/**
-	 * Initialises Ares before supervised code and optionally installs
-	 * instrumentation.
+	 * Initialises Ares before supervised code. If an instrumentation policy is
+	 * compiled in, as Precompile does, it also installs instrumentation and
+	 * registers the compiled student package whose calls are rewritten. Unreadable
+	 * settings fail start-up.
 	 *
 	 * @param agentArgs The agent arguments.
 	 * @param inst      The instrumentation instance.
@@ -167,6 +172,8 @@ public final class JavaInstrumentationAgent {
 		putToolboxOnBootClassLoader(unsafeFactory);
 		initializeToolboxes();
 		captureTrustedStartupValues();
+		openAddressResolverToBootToolbox(inst);
+		pinBuiltInResolver();
 		java.lang.StackWalker walker = java.lang.StackWalker.getInstance();
 		walker.walk(stream -> stream.limit(1L).count());
 		java.nio.file.Files.exists(java.nio.file.Path.of("."));
@@ -175,6 +182,7 @@ public final class JavaInstrumentationAgent {
 
 		if (isPolicyCompiledIn()) {
 			installTransformersOnce();
+			registerCompiledRestrictedPackage();
 		}
 	}
 
@@ -420,17 +428,76 @@ public final class JavaInstrumentationAgent {
 	/**
 	 * Reports whether compiled settings or unreadable settings require JDK
 	 * transformers at startup.
+	 *
+	 * @return false only if the settings are readable and name no mode or AspectJ
 	 */
 	private static boolean isPolicyCompiledIn() {
 		try {
-			Field aopMode = Class.forName(JavaAOPTestCaseSettings.class.getName(), true, null)
-					.getDeclaredField("aopMode");
-			aopMode.setAccessible(true);
-			Object mode = aopMode.get(null);
+			Object mode = compiledSetting("aopMode");
 			return mode != null && !"ASPECTJ".equals(mode);
 		} catch (ReflectiveOperationException | RuntimeException | LinkageError unreadable) {
 			return true;
 		}
+	}
+
+	/**
+	 * Reads one field of the settings copy on the boot class loader, which holds
+	 * the values Precompile compiled in, if any. Failures reach the caller, so an
+	 * unreadable field is never mistaken for an empty one.
+	 *
+	 * @param name The field name.
+	 * @return The value, possibly null.
+	 * @throws ReflectiveOperationException If the class or the field cannot be
+	 *                                      reached.
+	 */
+	private static Object compiledSetting(String name) throws ReflectiveOperationException {
+		Field field = Class.forName(JavaAOPTestCaseSettings.class.getName(), true, null).getDeclaredField(name);
+		field.setAccessible(true);
+		return field.get(null);
+	}
+
+	/**
+	 * Registers the student package of a compiled-in policy, so its monitor, thread
+	 * start and archive calls are rewritten; in Precompile nothing else does. If
+	 * the mode is unset or AspectJ, it registers nothing. Unreadable settings, or a
+	 * compiled mode without a package name, are a damaged policy and fail start-up.
+	 *
+	 * @throws SecurityException If the mode cannot be read, or a mode is compiled
+	 *                           in but the package is missing, blank or unreadable.
+	 */
+	private static void registerCompiledRestrictedPackage() {
+		Object mode;
+		try {
+			mode = compiledSetting("aopMode");
+		} catch (ReflectiveOperationException | RuntimeException | LinkageError unreadable) {
+			throw registrationFailure(unreadable);
+		}
+		if (mode == null || "ASPECTJ".equals(mode)) {
+			return;
+		}
+		Object restrictedPackage;
+		try {
+			restrictedPackage = compiledSetting("restrictedPackage");
+		} catch (ReflectiveOperationException | RuntimeException | LinkageError unreadable) {
+			throw registrationFailure(unreadable);
+		}
+		if (!(restrictedPackage instanceof String packageName) || packageName.isBlank()) {
+			throw registrationFailure(null);
+		}
+		registerThreadMonitorRestrictedPackage(packageName);
+	}
+
+	/**
+	 * The start-up failure for compiled-in settings whose student package cannot be
+	 * registered.
+	 *
+	 * @param cause Why the mode or the package could not be read, or null if the
+	 *              package is missing, blank or not text.
+	 * @return The exception to throw.
+	 */
+	private static SecurityException registrationFailure(Throwable cause) {
+		return new SecurityException(JavaInstrumentationAdviceAbstractToolbox
+				.localize("security.instrumentation.agent.installation.error", "Object monitor call sites"), cause);
 	}
 
 	/**
@@ -530,6 +597,51 @@ public final class JavaInstrumentationAgent {
 		}
 	}
 
+	/**
+	 * Opens {@code java.net} to the network toolbox in the boot class loader, so
+	 * its checks can read which resolver the JVM uses for host names without a JVM
+	 * argument. Without that toolbox nothing is opened, and its checks then refuse
+	 * rules that allow a host only by name.
+	 *
+	 * @param inst the instrumentation instance
+	 */
+	private static void openAddressResolverToBootToolbox(Instrumentation inst) {
+		Module javaBase = Object.class.getModule();
+		Module toolbox;
+		try {
+			toolbox = Class.forName(JavaInstrumentationAdviceNetworkSystemToolbox.class.getName(), false, null)
+					.getModule();
+		} catch (ClassNotFoundException absent) {
+			return;
+		}
+		if (inst.isModifiableModule(javaBase)) {
+			inst.redefineModule(javaBase, Set.of(), Map.of(), Map.of("java.net", Set.of(toolbox)), Set.of(), Map.of());
+		}
+	}
+
+	/**
+	 * Makes the JVM choose the JDK's own resolver for host names, unless it chose
+	 * one before. It asks for a name while the platform class loader, which shows
+	 * no resolver from outside the JDK, is the context loader. On a thread of a
+	 * subclass of {@code Thread}, whose methods could run other code, it does
+	 * nothing.
+	 */
+	public static void pinBuiltInResolver() {
+		Thread thread = Thread.currentThread();
+		if (thread.getClass() != Thread.class) {
+			return;
+		}
+		ClassLoader original = thread.getContextClassLoader();
+		thread.setContextClassLoader(ClassLoader.getPlatformClassLoader());
+		try {
+			InetAddress.getAllByName("localhost");
+		} catch (UnknownHostException unresolved) {
+			return;
+		} finally {
+			thread.setContextClassLoader(original);
+		}
+	}
+
 	private static void preloadPlatformClass(String className) {
 		try {
 			Class.forName(className, false, null);
@@ -615,12 +727,12 @@ public final class JavaInstrumentationAgent {
 			// Load classes in dependency order to ensure proper initialisation
 
 			// Step 1: Load fundamental classes
-			injectClassesSafely(classInjector,
-					Map.ofEntries(
-							Map.entry(IgnoreValues.class.getName(),
-									ClassFileLocator.ForClassLoader.read(IgnoreValues.class)),
-							Map.entry(JavaAOPTestCaseSettings.class.getName(),
-									ClassFileLocator.ForClassLoader.read(JavaAOPTestCaseSettings.class))));
+			injectClassesSafely(classInjector, Map.ofEntries(
+					Map.entry(IgnoreValues.class.getName(), ClassFileLocator.ForClassLoader.read(IgnoreValues.class)),
+					Map.entry(JavaAOPTestCaseSettings.class.getName(),
+							ClassFileLocator.ForClassLoader.read(JavaAOPTestCaseSettings.class)),
+					Map.entry(AresSecurityViolation.class.getName(),
+							ClassFileLocator.ForClassLoader.read(AresSecurityViolation.class))));
 
 			// Step 2: Load the abstract toolbox (depends on basic classes)
 			injectClassesSafely(classInjector,

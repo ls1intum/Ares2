@@ -8,6 +8,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -73,6 +74,13 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	 */
 	@Nonnull
 	private static final String SHELL_FOLDER_COM_INVOKER = "sun.awt.shell.Win32ShellFolderManager2$ComInvoker";
+
+	/**
+	 * The JDK class that builds the pipe of a selector and of {@code Pipe.open()};
+	 * on Windows it binds and connects a loopback socket of its own.
+	 */
+	@Nonnull
+	private static final String PIPE_IMPL = "sun.nio.ch.PipeImpl";
 
 	/**
 	 * The JDK class whose {@code invoke} methods pass a shell-folder task on to
@@ -604,6 +612,61 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	}
 
 	/**
+	 * Tells whether the JDK is building the pipe of a selector or of
+	 * {@code Pipe.open()} itself, with only JDK code between it and this check. On
+	 * Windows that pipe binds and connects a socket of its own on the loopback, so
+	 * the network check lets exactly that pass.
+	 *
+	 * @return {@code true} for such a pipe set-up
+	 */
+	static boolean isJdkPipeSetUpWithoutStudentCode() {
+		return STACK_WALKER_WITH_CLASS_REFERENCE.walk(frames -> Boolean.valueOf(isJdkPipeSetUp(frames.iterator())));
+	}
+
+	/**
+	 * Reads a call stack, newest frame first, as the JDK's pipe set-up: after Ares'
+	 * own frames, JDK frames only, up to a frame of {@code sun.nio.ch.PipeImpl} or
+	 * a class nested in it. Any other frame first means {@code false}.
+	 *
+	 * @param frames the stack, newest first
+	 * @return {@code true} for exactly that shape
+	 */
+	static boolean isJdkPipeSetUp(@Nonnull Iterator<StackWalker.StackFrame> frames) {
+		boolean jdkFrameSeen = false;
+		while (frames.hasNext()) {
+			StackWalker.StackFrame frame = frames.next();
+			String className = frame.getClassName();
+			if (!jdkFrameSeen && className.startsWith("de.tum.cit.ase.ares.api.")) {
+				continue;
+			}
+			if (jdkModuleName(frame.getDeclaringClass()) == null) {
+				return false;
+			}
+			if (PIPE_IMPL.equals(className) || className.startsWith(PIPE_IMPL + "$")) {
+				return true;
+			}
+			jdkFrameSeen = true;
+		}
+		return false;
+	}
+
+	/**
+	 * Names the JDK module of a class the JVM's own class loaders defined.
+	 *
+	 * @param type the class of a frame
+	 * @return the module name, or {@code null} for a class outside the JDK
+	 */
+	@Nullable
+	static String jdkModuleName(@Nonnull Class<?> type) {
+		ClassLoader loader = type.getClassLoader();
+		String moduleName = type.getModule().getName();
+		boolean jdkLoader = loader == null || loader == ClassLoader.getPlatformClassLoader();
+		return jdkLoader && moduleName != null && (moduleName.startsWith("java.") || moduleName.startsWith("jdk."))
+				? moduleName
+				: null;
+	}
+
+	/**
 	 * Tells whether the JDK on Windows is handing one of its own shell-folder tasks
 	 * to its COM thread, for a {@code FileSystemView} method Ares already checks as
 	 * a file read, with only JDK code on the way. The thread check lets exactly
@@ -988,20 +1051,20 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	 */
 	static void requireTrustedRuntimeType(@Nonnull Object value) {
 		ClassLoader loader = value.getClass().getClassLoader();
-		// Bootstrap (null) and platform class loaders only ever load JDK classes;
-		// user and student code is loaded by the application/system class loader,
-		// or by a child of it. A JDK-origin instance is safe to call overridable
-		// methods on, and this also trusts legitimate JDK subclasses that an
-		// exact-class check would wrongly reject, such as SSLSocketImpl extending
-		// java.net.Socket or the zipfs paths. Class.getClassLoader() is final and
-		// cannot be spoofed.
 		if (loader != null && loader != ClassLoader.getPlatformClassLoader()) {
-			throw new SecurityException(
+			String typeName = value.getClass().getName();
+			throw AresSecurityViolation.create(UNINSPECTABLE, "inspect", typeName,
 					"Ares Security Error (Reason: Student-Code; Stage: Execution): The supervised code passed an"
 							+ " argument of the type " + describeTypeName(value.getClass().getName())
 							+ ", which is not a JDK type, so Ares cannot inspect it safely and blocked the call.");
 		}
 	}
+
+	/**
+	 * The kind of a blocked action whose argument Ares refused to inspect, which no
+	 * policy entry can allow.
+	 */
+	static final String UNINSPECTABLE = "uninspectable";
 
 	/**
 	 * Finds the caller directly above the first method on the current call stack
@@ -1067,22 +1130,43 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	// <editor-fold desc="Field index lookup (Instrumentation-only)">
 
 	/**
-	 * Resolves the index of a named field within the given class.
+	 * Orders fields by name, the order the file and command advice read a
+	 * receiver's fields in.
+	 */
+	@Nonnull
+	private static final Comparator<Field> FIELD_NAME_ORDER = Comparator.comparing(Field::getName);
+
+	/**
+	 * Lists the fields a class declares, sorted by name.
 	 * <p>
-	 * Description: Returns the positional index of the first field whose name
-	 * matches {@code fieldName}. Used to avoid hard-coding field indices that can
-	 * shift across JDK versions (e.g. JDK 21 added a LOGGER field to
-	 * {@link ProcessBuilder}).
+	 * Java lists declared fields in no fixed order, but a field kept by its place
+	 * (see {@link #findFieldIndex}) must be at the same place on every call. The
+	 * file and command advice read a receiver's fields through this.
 	 *
-	 * @param clazz     the class whose declared fields are inspected
-	 * @param fieldName the name of the field to locate
-	 * @return the zero-based index of the matching field
-	 * @throws SecurityException if no field with that name exists
+	 * @param type the class whose own fields are listed
+	 * @return its declared fields, sorted by name
+	 */
+	@Nonnull
+	public static Field[] declaredFieldsInNameOrder(@Nonnull Class<?> type) {
+		Field[] fields = type.getDeclaredFields();
+		Arrays.sort(fields, FIELD_NAME_ORDER);
+		return fields;
+	}
+
+	/**
+	 * Gives the place of a named field among the declared fields sorted by name,
+	 * the order the advice reads them in. Looking the place up by name avoids fixed
+	 * numbers that shift across JDK versions.
+	 *
+	 * @param clazz     the class
+	 * @param fieldName the field's name
+	 * @return its place, counting from zero
+	 * @throws SecurityException if no field has that name
 	 * @since 2.0.0
 	 * @author Markus Paulsen
 	 */
 	static int findFieldIndex(@Nonnull Class<?> clazz, @Nonnull String fieldName) {
-		Field[] fields = clazz.getDeclaredFields();
+		Field[] fields = declaredFieldsInNameOrder(clazz);
 		for (int i = 0; i < fields.length; i++) {
 			if (fieldName.equals(fields[i].getName())) {
 				return i;

@@ -61,6 +61,34 @@ class ArchitectureModeJavaClassesTest {
 	}
 
 	/**
+	 * Checks that a student class whose package only ends in the Ares package name
+	 * is still imported when the student's package folder is analysed.
+	 */
+	@Test
+	void keepsAStudentClassWhosePackageEndsInTheAresPackage() throws Exception {
+		Path classes = compile("classes", "com/student/de/tum/cit/ase/ares/api/Helper",
+				"package com.student.de.tum.cit.ase.ares.api; public class Helper {}");
+		Path scope = classes.resolve("com").resolve("student");
+
+		Set<String> names = names(ArchitectureMode.ARCHUNIT.getJavaClasses(scope.toString()));
+
+		assertThat(names).contains("com.student.de.tum.cit.ase.ares.api.Helper");
+	}
+
+	/**
+	 * Checks that the classes of a project are still imported when the folder the
+	 * project lies in has the Ares package in its path.
+	 */
+	@Test
+	void keepsClassesOfAFolderWhosePathHoldsTheAresPackage() throws Exception {
+		Path classes = compile("de/tum/cit/ase/ares/api/classes", "p/A", "package p; public class A {}");
+
+		Set<String> names = names(ArchitectureMode.ARCHUNIT.getJavaClasses(classes.toString()));
+
+		assertThat(names).contains("p.A");
+	}
+
+	/**
 	 * Checks that replacing the class of a folder gives a new import with the new
 	 * class and without the old one.
 	 */

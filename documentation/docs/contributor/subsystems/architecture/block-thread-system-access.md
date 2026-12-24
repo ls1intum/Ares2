@@ -130,7 +130,7 @@ Access is **BLOCKED** 🔴 when **ALL** conditions are true:
 
 ## 2. Ares Monitors Thread Methods
 
-Each analysis mode loads its forbidden thread methods from its own template file. The two lists overlap in their core (Thread.start, executors, parallel streams) but differ substantially in size and content: the ArchUnit list contains **394 entries**, the WALA list contains **106 entries** (see [Section 3](#3-monitored-thread-system-methods)).
+Each analysis mode loads its forbidden thread methods from its own template file. The two lists overlap in their core (Thread.start, executors, parallel streams) but differ substantially in size and content: the ArchUnit list contains **378 entries**, the WALA list contains **90 entries** (see [Section 3](#3-monitored-thread-system-methods)).
 
 **Template Locations:**
 - **ArchUnit**: `src/main/resources/de/tum/cit/ase/ares/api/templates/architecture/java/archunit/methods/thread-manipulation-methods.txt`
@@ -303,12 +303,10 @@ With classification:
 Each mode loads its forbidden methods from its own template file:
 
 **Template Locations:**
-- **ArchUnit**: `src/main/resources/de/tum/cit/ase/ares/api/templates/architecture/java/archunit/methods/thread-manipulation-methods.txt` (394 entries)
-- **WALA**: `src/main/resources/de/tum/cit/ase/ares/api/templates/architecture/java/wala/methods/thread-manipulation-methods.txt` (106 entries)
+- **ArchUnit**: `src/main/resources/de/tum/cit/ase/ares/api/templates/architecture/java/archunit/methods/thread-manipulation-methods.txt` (378 entries)
+- **WALA**: `src/main/resources/de/tum/cit/ase/ares/api/templates/architecture/java/wala/methods/thread-manipulation-methods.txt` (90 entries)
 
 The lists are **not identical**: the WALA list is a focused set of thread creation and manipulation entry points, while the ArchUnit list covers a large number of thread-adjacent JDK APIs (see the grouped overview in [3.2](#32-thread-system---create-operations-without-parameters)). The entries below are annotated where they are present in only one of the two files.
-
-`Thread.currentThread()` is the one public method of `Thread` that the thread rule permits, so code can read the thread it runs on. Both engines check the union of the two lists. That union names every other public method and constructor of `Thread`, or covers it through the nested-class entries `java.lang.Thread$Builder`, `java.lang.Thread$State` and `java.lang.Thread$UncaughtExceptionHandler`. Each of these entries matches every member of its class and of the builders nested in it. `BlacklistParityTest` checks this against the methods and constructors that `Thread` and its public nested classes declare on the running JDK. `Thread.interrupt()` stays forbidden even on the current thread: a static analysis cannot tell `Thread.currentThread().interrupt()` from interrupting a thread the code stored earlier, such as one that runs the tests.
 
 ---
 
@@ -322,9 +320,9 @@ The lists are **not identical**: the WALA list is a focused set of thread creati
 - `Thread.startVirtualThread(Runnable)`
 - `Thread(...)` constructors (`Thread()`, `Thread(Runnable)`, `Thread(Runnable, String)`, `Thread(String)`, `Thread(ThreadGroup, Runnable)`, `Thread(ThreadGroup, Runnable, String)`, `Thread(ThreadGroup, Runnable, String, long)`, ...)
 
-**java.lang.Thread.Builder:**
-- `Thread.Builder.start(Runnable)` and `Thread.Builder.OfPlatform.start(Runnable)` (ArchUnit list only, by name)
-- every member of `Thread.Builder`, `Thread.Builder.OfPlatform` and `Thread.Builder.OfVirtual`, through the entry `java.lang.Thread$Builder` (both lists), and `Thread.ofPlatform()`, `Thread.ofVirtual()`
+**java.lang.Thread.Builder (ArchUnit list only):**
+- `Thread.Builder.start(Runnable)`
+- `Thread.Builder.OfPlatform.start(Runnable)`
 
 **java.lang.ThreadBuilders (WALA list only):**
 - `ThreadBuilders$PlatformThreadFactory.newThread(Runnable)`
@@ -414,7 +412,7 @@ The lists are **not identical**: the WALA list is a focused set of thread creati
 **java.util.stream.BaseStream:**
 - `BaseStream.parallel()`
 
-**Further ArchUnit-only coverage (grouped overview of the 394-entry list):**
+**Further ArchUnit-only coverage (grouped overview of the 378-entry list):**
 
 The ArchUnit list goes far beyond thread *creation* and flags thread *manipulation* and thread-adjacent APIs:
 - **Thread lifecycle and interrogation**: `Thread.sleep(...)`, `Thread.join(...)`, `Thread.yield()`, `Thread.interrupt()` / `interrupted()` / `isInterrupted()`, `Thread.isAlive()`, `Thread.run()`, priority/daemon/name setters and getters, `Thread.getAllStackTraces()`, `Object.wait(long)`
@@ -478,15 +476,14 @@ At runtime, Ares imports the classes via `ArchitectureMode.getJavaClasses(classP
 
 ```java
 JavaClasses javaClasses = new ClassFileImporter()
-    .withImportOption(location ->
-        !location.toString().replace("\\", "/").contains("/de/tum/cit/ase/ares/api/"))
-    .importPath(classPath);
+    .importPath(classPath)
+    .that(JavaClass.Predicates.resideOutsideOfPackage("de.tum.cit.ase.ares.api.."));
 ```
 
 **What happens:**
 1. `ClassFileImporter` scans the given path for `.class` files
 2. Loads class metadata (methods, fields, dependencies)
-3. Excludes Ares' own framework classes (`/de/tum/cit/ase/ares/api/`), so the rules never flag Ares' trusted advice code
+3. Leaves out Ares' own framework classes, judged by the package written in each class (`de.tum.cit.ase.ares.api` and below), never by the file path, so Ares' trusted advice code is not among the classes the rules check
 4. Creates a `JavaClasses` object containing all analysed classes
 
 Note: the **generated-template** variant (see [6.1](#61-writing-architecture-test-cases)) differs slightly. It uses `ImportOption.Predefined.DO_NOT_INCLUDE_TESTS` and imports by package (`importPackages(...)`) instead of by path.
@@ -692,6 +689,8 @@ List<DefaultEntrypoint> customEntryPoints = ReachabilityChecker
     .collect(Collectors.toCollection(ArrayList::new));
 ```
 
+A Precompile test analyses the whole run-time class path, and its first entry names no package. The generated call therefore passes the supervised package as well, as in `buildCallGraph(classPath, "org.example")`. That narrows the entry points to `Lorg/example/` and its subpackages. Without the package, every method of every library on the class path is an entry point, and a library's own forbidden call fails plain student code.
+
 Entry-point lists are cached per (class hierarchy, classpath) in a bounded LRU.
 
 **Entry Point Representation:**
@@ -892,7 +891,7 @@ String testCode = testCase.writeArchitectureTestCase("WALA", "");
 public void threadSystemShouldNotBeAccessed() {
     callGraph = new de.tum.cit.ase.ares.api.architecture.java.wala.CustomCallgraphBuilder(
             System.getProperty("java.class.path"))
-        .buildCallGraph(System.getProperty("java.class.path"));
+        .buildCallGraph(System.getProperty("java.class.path"), "org.example");
     JavaWalaTestCaseCollection.NO_CLASS_MUST_CREATE_THREADS.check(callGraph);
 }
 ```

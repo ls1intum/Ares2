@@ -339,14 +339,13 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
 
     pointcut defaultFileSystemExecuteMethods(): if(false);
 
-    // Note: FileSystemProvider.copy is also registered in fileSystemProviderWriteMethods()
-    // below: its source path must be checked as READ - see checkCopyOrTransferSpecialCase.
     pointcut fileSystemProviderReadMethods():
-            (call(* java.nio.file.spi.FileSystemProvider+.copy(..)) ||
-                    call(* java.nio.file.spi.FileSystemProvider+.newDirectoryStream(..)));
+            (call(* java.nio.file.spi.FileSystemProvider+.newDirectoryStream(..)));
 
     pointcut fileSystemProviderCreateMethods():
-            call(* java.nio.file.spi.FileSystemProvider+.createDirectory(..));
+            (call(* java.nio.file.spi.FileSystemProvider+.createDirectory(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.createLink(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.createSymbolicLink(..)));
 
     pointcut fileSystemProviderWriteMethods():
             (call(* java.nio.file.spi.FileSystemProvider+.copy(..)) ||
@@ -358,7 +357,9 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
     pointcut fileSystemProviderDeleteMethods():
             call(* java.nio.file.spi.FileSystemProvider+.delete(..));
 
-    pointcut scannerInitMethods(): call(java.util.Scanner+.new(..));
+    pointcut scannerInitMethods():
+            (call(java.util.Scanner+.new(java.io.File, ..)) ||
+                    call(java.util.Scanner+.new(java.nio.file.Path, ..)));
 
     pointcut desktopExecuteMethods():
             (call(* java.awt.Desktop+.open(..)) ||

@@ -503,10 +503,7 @@ public final class JavaInstrumentationPointcutDefinitions {
 			Map.entry("java.nio.channels.FileChannel", List.of("map", "open", "transferTo")),
 			Map.entry("java.nio.channels.AsynchronousFileChannel", List.of("open", "read")),
 			Map.entry("java.nio.channels.SeekableByteChannel", List.of("read")),
-			// "copy" is also an overwrite below: the copy Files.copy delegates to checks
-			// its
-			// source for reading, see checkCopyOrTransferSpecialCase.
-			Map.entry("java.nio.file.spi.FileSystemProvider", List.of("copy", "newDirectoryStream")),
+			Map.entry("java.nio.file.spi.FileSystemProvider", List.of("newDirectoryStream")),
 			// java.lang
 			Map.entry("java.lang.ClassLoader", List.of("getResourceAsStream")),
 			// java.net.URL.openStream is a network fetch, not a file read; it is bound to
@@ -721,7 +718,8 @@ public final class JavaInstrumentationPointcutDefinitions {
 			Map.entry("java.util.prefs.Preferences",
 					List.of("node", "userNodeForPackage", "systemNodeForPackage", "importPreferences", "userRoot",
 							"systemRoot")),
-			Map.entry("java.nio.file.spi.FileSystemProvider", List.of("createDirectory")));
+			Map.entry("java.nio.file.spi.FileSystemProvider",
+					List.of("createDirectory", "createLink", "createSymbolicLink")));
 	// </editor-fold>
 
 	// <editor-fold desc="Create Thread">
@@ -783,6 +781,11 @@ public final class JavaInstrumentationPointcutDefinitions {
 	 */
 	public static final Map<String, List<String>> METHODS_WHICH_CAN_CONNECT_TO_NETWORK = Map.ofEntries(
 			Map.entry("java.net.Socket", List.of("connect", "<init>")),
+			// A server socket opens a port others connect to, so binding one needs the
+			// same allowance as connecting to that host and port.
+			Map.entry("java.net.ServerSocket", List.of("bind")),
+			Map.entry("sun.nio.ch.ServerSocketChannelImpl", List.of("bind")),
+			Map.entry("sun.nio.ch.AsynchronousServerSocketChannelImpl", List.of("bind")),
 			Map.entry("java.net.DatagramSocket", List.of("connect", "<init>")),
 			Map.entry("java.net.NetMulticastSocket", List.of("connect", "connectInternal", "<init>")),
 			Map.entry("java.nio.channels.DatagramChannel", List.of("connect", "<init>", "open")),

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -27,6 +28,8 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLParser;
 
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
+import de.tum.cit.ase.ares.api.policy.reader.ComposedSecurityPolicy;
 import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicyReader;
 import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicySchemaValidator;
 import de.tum.cit.ase.ares.api.util.FileTools;
@@ -114,20 +117,72 @@ public class SecurityPolicyYAMLReader extends SecurityPolicyReader {
 	@Override
 	@Nonnull
 	public SecurityPolicy readSecurityPolicyFrom(@Nonnull Path securityPolicyPath) {
-		@Nonnull
+		return readComposedSecurityPolicyFrom(securityPolicyPath, List.of()).securityPolicy();
+	}
+
+	/**
+	 * Reads a policy file and composes it with the parent files it extends and the
+	 * presets it and the annotation name. Parents are read with the same project
+	 * root as the policy file.
+	 *
+	 * @since 2.3.0
+	 * @author Luka Petrovic
+	 * @param securityPolicyPath the non-null path to the YAML security policy file.
+	 * @param annotationPresets  the presets the test's annotation adds; must not be
+	 *                           null.
+	 * @return the composed policy with every policy file it was read from.
+	 */
+	@Override
+	@Nonnull
+	public ComposedSecurityPolicy readComposedSecurityPolicyFrom(@Nonnull Path securityPolicyPath,
+			@Nonnull List<SecurityPolicyPreset> annotationPresets) {
 		Path path = Objects.requireNonNull(securityPolicyPath, "The security policy path must not be null");
-		@Nonnull
-		Class<SecurityPolicy> yamlClass = Objects.requireNonNull(SecurityPolicy.class,
-				"The security policy class must not be null.");
+		Objects.requireNonNull(annotationPresets, "annotationPresets must not be null");
+		Path effectiveProjectRoot = projectRootPath;
+		if (effectiveProjectRoot == null) {
+			Path absolutePolicyPath = path.toAbsolutePath().normalize();
+			effectiveProjectRoot = Objects.requireNonNullElse(absolutePolicyPath.getParent(), absolutePolicyPath);
+		}
+		Path projectRoot = effectiveProjectRoot;
+		Path leaf = leafPath(path);
+		SecurityPolicy policy = readOneFile(leaf, projectRoot);
+		return SecurityPolicyComposer.compose(leaf, policy, annotationPresets,
+				parent -> readOneFile(parent, projectRoot), objectMapper);
+	}
+
+	/**
+	 * The path to read a policy file from: its real path, resolved once, so the
+	 * file read, the folder its parent is looked up in and the file protected are
+	 * the same file even if a link changes meanwhile. A path without a real path,
+	 * such as a JAR entry or a missing file, is used as given, and a parent it
+	 * names is refused.
+	 *
+	 * @param path the policy file as named.
+	 * @return the path to read it from.
+	 */
+	@Nonnull
+	private static Path leafPath(@Nonnull Path path) {
 		try {
-			Path effectiveProjectRoot = projectRootPath;
-			if (effectiveProjectRoot == null) {
-				Path absolutePolicyPath = path.toAbsolutePath().normalize();
-				effectiveProjectRoot = Objects.requireNonNullElse(absolutePolicyPath.getParent(), absolutePolicyPath);
-			}
-			JsonNode root = FileTools.readYamlTree(FileTools.readFile(path), objectMapper, effectiveProjectRoot);
+			return path.toRealPath();
+		} catch (IOException | SecurityException unresolvable) {
+			return path;
+		}
+	}
+
+	/**
+	 * Reads, checks and binds one policy file, without its parents or presets.
+	 *
+	 * @param path        the policy file.
+	 * @param projectRoot the folder {@code ${PROJECT_ROOT}} stands for.
+	 * @return the file as a policy.
+	 * @throws SecurityException naming the file and the cause.
+	 */
+	@Nonnull
+	private SecurityPolicy readOneFile(@Nonnull Path path, @Nonnull Path projectRoot) {
+		try {
+			JsonNode root = FileTools.readYamlTree(FileTools.readFile(path), objectMapper, projectRoot);
 			SecurityPolicySchemaValidator.validate(root);
-			SecurityPolicy policy = objectMapper.treeToValue(root, yamlClass);
+			SecurityPolicy policy = objectMapper.treeToValue(root, SecurityPolicy.class);
 			if (policy == null) {
 				throw new SecurityException(Messages.localized("security.policy.data.bind.failed", path.toString(),
 						withoutAresPrefix(Messages.localized("security.file-tools.yaml.root.null"))));

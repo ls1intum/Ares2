@@ -152,4 +152,15 @@ public class ReachabilityCheckerTest {
 		doReturn(List.of(declared)).when(cls).getDeclaredMethods();
 		return cls;
 	}
+
+	/**
+	 * Passing no class path at all should throw SecurityException.
+	 */
+	@Test
+	void getEntryPointsFromStudentSubmission_NullClassPath_ThrowsSecurityException() {
+		ClassHierarchy dummyHierarchy = mock(ClassHierarchy.class);
+		SecurityException ex = assertThrows(SecurityException.class,
+				() -> ReachabilityChecker.getEntryPointsFromStudentSubmission(null, dummyHierarchy));
+		assertTrue(ex.getMessage().contains("classPath"), "Expected message to mention classPath");
+	}
 }
