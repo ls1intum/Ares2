@@ -231,6 +231,24 @@ class ReservedPackageGuardTest {
 	}
 
 	/**
+	 * A supervised package a policy names may lie above Ares' own packages, but not
+	 * above those of a library, whose frames would count as student code.
+	 */
+	@Test
+	void validateNoLibraryBelowRefusesOnlyALibrary() {
+		assertThatThrownBy(() -> ReservedPackageGuard.validateNoLibraryBelow("org"))
+				.isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("security.policy.package.above.library", "org", "org.aspectj"));
+		assertThatThrownBy(() -> ReservedPackageGuard.validateNoLibraryBelow("com"))
+				.isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("security.policy.package.above.library", "com", "com.sun"));
+		for (String allowed : Arrays.asList(null, "", "org.example", "organisation", "de", "de.tum.cit",
+				"de.tum.cit.ase.ares")) {
+			assertThatCode(() -> ReservedPackageGuard.validateNoLibraryBelow(allowed)).doesNotThrowAnyException();
+		}
+	}
+
+	/**
 	 * The utility class refuses to be built.
 	 *
 	 * @throws ReflectiveOperationException if the constructor is missing

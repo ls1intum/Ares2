@@ -39,6 +39,9 @@ public final class ReservedPackageGuard {
 	 */
 	private static final List<String> RESERVED_PREFIXES = WalaPathClassification.RESERVED_PACKAGE_PREFIXES;
 
+	/** Where the packages of Ares itself lie. */
+	private static final String OWN_NAMESPACE = "de.tum.";
+
 	/**
 	 * Returns the reserved prefix that the given package falls under, or
 	 * {@code null} if the package is not reserved. A {@code null} or blank package
@@ -92,6 +95,28 @@ public final class ReservedPackageGuard {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Refuses a supervised package of a policy that lies above a library's reserved
+	 * package, such as {@code org}: the frames of JUnit would count as student code
+	 * at runtime. Packages above Ares' own, such as {@code de.tum.cit}, are
+	 * allowed.
+	 *
+	 * @param packageName the supervised package the policy names
+	 * @throws SecurityException if a library's reserved package lies below it
+	 */
+	public static void validateNoLibraryBelow(@Nullable String packageName) {
+		if (packageName == null || packageName.isBlank()) {
+			return;
+		}
+		String normalized = packageName + ".";
+		RESERVED_PREFIXES.stream()
+				.filter(reserved -> reserved.startsWith(normalized) && !reserved.startsWith(OWN_NAMESPACE)).findFirst()
+				.ifPresent(reserved -> {
+					throw new SecurityException(Messages.localized("security.policy.package.above.library", packageName,
+							reserved.substring(0, reserved.length() - 1)));
+				});
 	}
 
 	/**
