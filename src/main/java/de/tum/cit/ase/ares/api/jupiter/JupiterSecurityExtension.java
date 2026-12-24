@@ -29,6 +29,7 @@ import de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent
 import de.tum.cit.ase.ares.api.context.TestContextUtils;
 import de.tum.cit.ase.ares.api.internal.AbandonedRun;
 import de.tum.cit.ase.ares.api.internal.ConfigurationUtils;
+import de.tum.cit.ase.ares.api.internal.TimeoutUtils;
 import de.tum.cit.ase.ares.api.localization.UseLocale;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
@@ -364,8 +365,9 @@ public class JupiterSecurityExtension
 
 	/**
 	 * Initialises a test class and then closes the guard armed for it, so a failure
-	 * is reported only once the guard is closed. A thread the initialiser started
-	 * keeps its allowances for the tests ahead.
+	 * is reported only once the guard is closed. The initialiser runs under the
+	 * strict timeout of the class, as its constructor does. A thread the
+	 * initialiser started keeps its allowances for the tests ahead.
 	 *
 	 * @param testClass        the class to initialise
 	 * @param extensionContext the class's context
@@ -373,8 +375,12 @@ public class JupiterSecurityExtension
 	 */
 	private void initialiseThenClose(Class<?> testClass, ExtensionContext extensionContext, Optional<String> stateKey) {
 		try {
-			Class.forName(testClass.getName(), true, testClass.getClassLoader());
-		} catch (ClassNotFoundException e) {
+			TimeoutUtils.performTimeoutExecution(
+					() -> Class.forName(testClass.getName(), true, testClass.getClassLoader()),
+					JupiterContext.of(extensionContext));
+		} catch (RuntimeException | Error failure) {
+			throw failure;
+		} catch (Throwable e) {
 			throw new IllegalStateException(e);
 		} finally {
 			stateKey.ifPresent(key -> closeSecurityOnce(extensionContext, key, true));
