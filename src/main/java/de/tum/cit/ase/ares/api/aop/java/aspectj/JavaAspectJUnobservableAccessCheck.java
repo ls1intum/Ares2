@@ -3,7 +3,6 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
-import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -17,7 +16,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
@@ -39,6 +37,7 @@ import net.bytebuddy.jar.asm.MethodVisitor;
 import net.bytebuddy.jar.asm.Opcodes;
 import net.bytebuddy.jar.asm.Type;
 
+import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSupported;
 import de.tum.cit.ase.ares.api.architecture.java.ForbiddenMethodMatcher;
 import de.tum.cit.ase.ares.api.localization.Messages;
 
@@ -59,15 +58,30 @@ public final class JavaAspectJUnobservableAccessCheck {
 	private static final Set<String> DESCRIPTOR_NAMES = Set.of("package-info", "module-info");
 
 	/**
-	 * Listed classes whose constructor without arguments opens nothing: a reader or
-	 * writer without a source, and a socket not yet connected, whose connect is a
-	 * call AspectJ checks. Any other listed constructor without arguments, such as
-	 * the one of FileHandler that opens the configured log file, is refused through
-	 * super() too.
+	 * Constructors the aspects look at that open nothing: a reader or writer
+	 * without a source, a socket not yet connected, whose connect is a call AspectJ
+	 * checks, a scanner over a text and a formatter writing into memory.
 	 */
 	@Nonnull
-	private static final Set<String> INERT_WITHOUT_ARGUMENTS = Set.of("java.io.Reader", "java.io.Writer",
-			"java.net.Socket");
+	private static final Set<String> INERT_CONSTRUCTORS = Set.of("java.io.Reader.<init>()",
+			"java.io.Reader.<init>(java.lang.Object)", "java.io.Writer.<init>()",
+			"java.io.Writer.<init>(java.lang.Object)", "java.net.Socket.<init>()",
+			"java.util.Scanner.<init>(java.lang.String)", "java.util.Formatter.<init>()",
+			"java.util.Formatter.<init>(java.util.Locale)");
+
+	/** Readers and writers that work in memory, whatever they are created with. */
+	@Nonnull
+	private static final Set<String> IN_MEMORY = Set.of("java.io.StringReader", "java.io.StringWriter",
+			"java.io.CharArrayReader", "java.io.CharArrayWriter", "java.io.PipedReader", "java.io.PipedWriter");
+
+	/**
+	 * Types of a first constructor argument that is open already. A constructor
+	 * wrapping one opens nothing itself, unless it takes a file as well.
+	 */
+	@Nonnull
+	private static final Set<String> OPEN_STREAMS = Set.of("java.io.InputStream", "java.io.OutputStream",
+			"java.io.PrintStream", "java.io.Reader", "java.io.Writer", "java.lang.Readable", "java.lang.Appendable",
+			"java.nio.channels.ReadableByteChannel");
 
 	/** Prevents creating instances of this utility class. */
 	private JavaAspectJUnobservableAccessCheck() {
@@ -76,182 +90,164 @@ public final class JavaAspectJUnobservableAccessCheck {
 	}
 
 	/**
-	 * Refuses the first construct found that reaches a method of one of the given
-	 * lists in a way AspectJ cannot check.
+	 * Refuses the first construct found that reaches a method the aspects of the
+	 * given areas check in a way they cannot see.
 	 *
 	 * @param supervisedClasses  the classes read from the supervised class path
 	 * @param exemptedClassNames the exact names of the exempted classes
-	 * @param referenceLists     the lists whose methods may not be referenced or
-	 *                           called through {@code super}
-	 * @param constructorLists   the lists whose constructors may not be reached
-	 *                           through {@code super(...)}
+	 * @param areas              the areas the runtime layer decides alone
 	 * @throws SecurityException naming the class and the method it reaches
 	 */
 	public static void requireObservable(@Nonnull JavaClasses supervisedClasses,
-			@Nonnull Collection<String> exemptedClassNames, @Nonnull Collection<Path> referenceLists,
-			@Nonnull Collection<Path> constructorLists) {
-		if (referenceLists.isEmpty() && constructorLists.isEmpty()) {
+			@Nonnull Collection<String> exemptedClassNames, @Nonnull Collection<JavaAOPTestCaseSupported> areas) {
+		if (areas.isEmpty()) {
 			return;
 		}
-		Set<String> referenced = methodsOf(referenceLists);
-		Set<String> constructed = methodsOf(constructorLists);
+		JavaAspectJCheckedCalls checked = JavaAspectJCheckedCalls.of(areas);
 		Hierarchy hierarchy = new Hierarchy(supervisedClasses);
 		for (JavaClass javaClass : supervisedClasses) {
 			if (DESCRIPTOR_NAMES.contains(javaClass.getSimpleName())
 					|| exemptedClassNames.contains(javaClass.getName())) {
 				continue;
 			}
-			refuseReferences(javaClass, hierarchy, referenced);
-			refuseSuperCalls(javaClass, hierarchy, referenced, constructed);
-			refuseInheritedImplementations(javaClass, hierarchy, referenced);
+			refuseReferences(javaClass, hierarchy, checked);
+			refuseSuperCalls(javaClass, hierarchy, checked);
+			refuseInheritedImplementations(javaClass, hierarchy, checked);
 		}
 	}
 
 	/**
-	 * Refuses a class that lets a listed method it inherits from a class Ares does
+	 * Refuses a class that lets a checked method it inherits from a class Ares does
 	 * not supervise stand for a method of a supervised interface. AspectJ checks a
 	 * call by the type the calling code names, so a call through that interface
-	 * would reach the listed method unchecked.
+	 * would reach that method unchecked.
 	 *
-	 * @param javaClass  the class to look at
-	 * @param hierarchy  the type hierarchy of this run
-	 * @param referenced the listed methods
+	 * @param javaClass the class to look at
+	 * @param hierarchy the type hierarchy of this run
+	 * @param checked   the calls the aspects check
 	 * @throws SecurityException for the first such method
 	 */
 	private static void refuseInheritedImplementations(@Nonnull JavaClass javaClass, @Nonnull Hierarchy hierarchy,
-			@Nonnull Set<String> referenced) {
+			@Nonnull JavaAspectJCheckedCalls checked) {
 		if (javaClass.isInterface()) {
 			return;
 		}
 		for (String typeName : hierarchy.ownerAndSupertypes(javaClass.getName())) {
 			for (JavaMethod method : hierarchy.instanceMethodsOfSupervisedInterface(typeName)) {
 				List<String> parameters = method.getRawParameterTypes().stream().map(JavaClass::getName).toList();
-				Optional<String> listed = firstListed(javaClass.getName(), method.getName(), parameters, hierarchy,
-						referenced);
-				if (listed.isPresent()) {
+				Optional<String> reached = firstChecked(javaClass.getName(), method.getName(), parameters, hierarchy,
+						checked);
+				if (reached.isPresent()) {
 					throw new SecurityException(Messages.localized("security.aspectj.unobservable.inherited",
-							javaClass.getName(), listed.get(), typeName));
+							javaClass.getName(), reached.get(), typeName));
 				}
 			}
 		}
 	}
 
 	/**
-	 * Reads the methods of the given lists.
+	 * Refuses a method or constructor reference of a class to a checked method.
 	 *
-	 * @param lists the method lists
-	 * @return their methods, canonical
-	 */
-	@Nonnull
-	private static Set<String> methodsOf(@Nonnull Collection<Path> lists) {
-		return lists.stream().flatMap(list -> ForbiddenMethodMatcher.effectiveMethods(list).stream())
-				.collect(Collectors.toUnmodifiableSet());
-	}
-
-	/**
-	 * Refuses a method or constructor reference of a class to a listed method.
-	 *
-	 * @param javaClass  the class to look at
-	 * @param hierarchy  the type hierarchy of this run
-	 * @param referenced the listed methods
+	 * @param javaClass the class to look at
+	 * @param hierarchy the type hierarchy of this run
+	 * @param checked   the calls the aspects check
 	 * @throws SecurityException for the first such reference
 	 */
 	private static void refuseReferences(@Nonnull JavaClass javaClass, @Nonnull Hierarchy hierarchy,
-			@Nonnull Set<String> referenced) {
+			@Nonnull JavaAspectJCheckedCalls checked) {
 		for (JavaCodeUnitReference<?> reference : javaClass.getCodeUnitReferencesFromSelf()) {
 			AccessTarget.CodeUnitReferenceTarget target = reference.getTarget();
 			List<String> parameters = target.getRawParameterTypes().stream().map(JavaClass::getName).toList();
-			Optional<String> listed = firstListed(target.getOwner().getName(), target.getName(), parameters, hierarchy,
-					referenced);
-			if (listed.isPresent()) {
+			Optional<String> reached = firstChecked(target.getOwner().getName(), target.getName(), parameters,
+					hierarchy, checked);
+			if (reached.isPresent()) {
 				throw new SecurityException(Messages.localized("security.aspectj.unobservable.reference",
-						javaClass.getName(), listed.get()));
+						javaClass.getName(), reached.get()));
 			}
 		}
 	}
 
 	/**
-	 * Refuses a call of a class through {@code super} to a listed method, and a
-	 * {@code super(...)} call to a listed constructor, unless it is one without
-	 * arguments that opens nothing, see {@link #opensNothing}.
+	 * Refuses a call of a class through {@code super} to a checked method, and a
+	 * {@code super(...)} call to a checked constructor.
 	 *
-	 * @param javaClass   the class to look at
-	 * @param hierarchy   the type hierarchy of this run
-	 * @param referenced  the methods that may not be called through {@code super}
-	 * @param constructed the constructors that may not be reached through
-	 *                    {@code super(...)}
+	 * @param javaClass the class to look at
+	 * @param hierarchy the type hierarchy of this run
+	 * @param checked   the calls the aspects check
 	 * @throws SecurityException for the first such call
 	 */
 	private static void refuseSuperCalls(@Nonnull JavaClass javaClass, @Nonnull Hierarchy hierarchy,
-			@Nonnull Set<String> referenced, @Nonnull Set<String> constructed) {
+			@Nonnull JavaAspectJCheckedCalls checked) {
 		for (SuperCall call : hierarchy.callsOf(javaClass).superCalls()) {
-			boolean constructor = "<init>".equals(call.name());
-			if (constructor && call.parameterTypes().isEmpty() && opensNothing(call.owner(), hierarchy)) {
-				continue;
-			}
-			Optional<String> listed = firstListed(call.owner(), call.name(), call.parameterTypes(), hierarchy,
-					constructor ? constructed : referenced);
-			if (listed.isPresent()) {
+			Optional<String> reached = firstChecked(call.owner(), call.name(), call.parameterTypes(), hierarchy,
+					checked);
+			if (reached.isPresent()) {
 				throw new SecurityException(
 						Messages.localized(
-								constructor ? "security.aspectj.unobservable.super.constructor"
+								"<init>".equals(call.name()) ? "security.aspectj.unobservable.super.constructor"
 										: "security.aspectj.unobservable.super.call",
-								javaClass.getName(), listed.get()));
+								javaClass.getName(), reached.get()));
 			}
 		}
 	}
 
 	/**
-	 * Whether the constructor without arguments of a class opens nothing: one of
-	 * {@link #INERT_WITHOUT_ARGUMENTS}, or an exception, which holds only a
-	 * message.
+	 * Whether a constructor opens nothing: one of {@link #INERT_CONSTRUCTORS}, one
+	 * of a class working {@link #IN_MEMORY}, or one that wraps one of the
+	 * {@link #OPEN_STREAMS} and takes no file. Any other one may open something.
 	 *
-	 * @param ownerName the binary name of the class
-	 * @param hierarchy the type hierarchy of this run
-	 * @return {@code true} if a super() call to it needs no check
+	 * @param ownerName      the binary name of the class
+	 * @param parameterTypes the binary names of the parameter types
+	 * @return {@code true} if reaching it needs no check
 	 */
-	private static boolean opensNothing(@Nonnull String ownerName, @Nonnull Hierarchy hierarchy) {
-		return INERT_WITHOUT_ARGUMENTS.contains(ownerName)
-				|| hierarchy.ownerAndSupertypes(ownerName).contains("java.lang.Throwable");
+	private static boolean opensNothing(@Nonnull String ownerName, @Nonnull List<String> parameterTypes) {
+		return INERT_CONSTRUCTORS.contains(ownerName + "." + methodKey("<init>", parameterTypes))
+				|| IN_MEMORY.contains(ownerName) || !parameterTypes.isEmpty()
+						&& OPEN_STREAMS.contains(parameterTypes.get(0)) && !parameterTypes.contains("java.io.File");
 	}
 
 	/**
-	 * Returns the first listed method the named method is, looking at its own class
-	 * and then at every class and interface above it. A supervised class declaring
-	 * it on the way, such as the method holding a lambda's body, ends the search:
-	 * its code is woven and checked. A declaration that only hands on to the method
-	 * it overrides through {@code super} does not. A constructor is looked up in
-	 * its own class only.
+	 * Returns the method or constructor a construct reaches if AspectJ would check
+	 * a direct call of it. The search goes through its class and every type above
+	 * it. A supervised class declaring the method on the way ends it, since that
+	 * code is woven, unless it only hands on through {@code super}. A constructor
+	 * that opens nothing and a call every policy allows need no check.
 	 *
 	 * @param ownerName      the binary name of the class the code names
 	 * @param name           the method name
 	 * @param parameterTypes the binary names of the parameter types
 	 * @param hierarchy      the type hierarchy of this run
-	 * @param listed         the listed methods
-	 * @return the matching listed signature, if any
+	 * @param checked        the calls the aspects check
+	 * @return the signature it reaches, if checked
 	 */
 	@Nonnull
-	private static Optional<String> firstListed(@Nonnull String ownerName, @Nonnull String name,
-			@Nonnull List<String> parameterTypes, @Nonnull Hierarchy hierarchy, @Nonnull Set<String> listed) {
-		if (listed.isEmpty()) {
+	private static Optional<String> firstChecked(@Nonnull String ownerName, @Nonnull String name,
+			@Nonnull List<String> parameterTypes, @Nonnull Hierarchy hierarchy,
+			@Nonnull JavaAspectJCheckedCalls checked) {
+		boolean constructor = "<init>".equals(name);
+		if (!checked.hasName(name) || constructor && (hierarchy.runsOwnCode(ownerName, name, parameterTypes)
+				|| opensNothing(ownerName, parameterTypes))) {
 			return Optional.empty();
 		}
-		List<String> typeNames = "<init>".equals(name) ? List.of(ownerName) : hierarchy.ownerAndSupertypes(ownerName);
+		List<String> typeNames = hierarchy.ownerAndSupertypes(ownerName);
 		for (String typeName : typeNames) {
-			if (hierarchy.runsOwnCode(typeName, name, parameterTypes)) {
+			if (!constructor && hierarchy.runsOwnCode(typeName, name, parameterTypes)) {
 				return Optional.empty();
 			}
-			String signature = ForbiddenMethodMatcher.canonicalise(typeName + "." + methodKey(name, parameterTypes));
-			if (isListed(signature, listed)) {
-				return Optional.of(signature);
+			if (checked.contains(typeName, name, parameterTypes,
+					receiver -> typeNames.contains(receiver) || !"java.lang.Object".equals(ownerName)
+							&& hierarchy.ownerAndSupertypes(receiver).contains(ownerName))) {
+				String signature = ForbiddenMethodMatcher
+						.canonicalise((constructor ? ownerName : typeName) + "." + methodKey(name, parameterTypes));
+				return ForbiddenMethodMatcher.isStandardAllowed(signature) ? Optional.empty() : Optional.of(signature);
 			}
 		}
 		return Optional.empty();
 	}
 
 	/**
-	 * Returns a method name followed by its parameter list, as the method lists
-	 * write it: {@code list(int, java.lang.String)}.
+	 * Returns a method name followed by its parameter list, such as
+	 * {@code list(int, java.lang.String)}.
 	 *
 	 * @param name           the method name
 	 * @param parameterTypes the binary names of the parameter types
@@ -277,19 +273,6 @@ public final class JavaAspectJUnobservableAccessCheck {
 		return javaClass.getCodeUnits().stream().anyMatch(unit -> unit.getName().equals(name)
 				&& !unit.getModifiers().contains(JavaModifier.ABSTRACT)
 				&& unit.getRawParameterTypes().stream().map(JavaClass::getName).toList().equals(parameterTypes));
-	}
-
-	/**
-	 * Whether a canonical signature is listed, exactly or under an entry without a
-	 * parameter list, as the architecture rules read the lists.
-	 *
-	 * @param signature the canonical signature
-	 * @param listed    the listed methods
-	 * @return {@code true} if it is listed
-	 */
-	private static boolean isListed(@Nonnull String signature, @Nonnull Set<String> listed) {
-		return listed.contains(signature) || listed.stream().filter(entry -> entry.indexOf('(') < 0)
-				.anyMatch(entry -> ForbiddenMethodMatcher.matches(signature, entry));
 	}
 
 	/**

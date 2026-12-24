@@ -29,7 +29,6 @@ import de.tum.cit.ase.ares.api.aop.java.aspectj.JavaAspectJUnobservableAccessChe
 import de.tum.cit.ase.ares.api.aop.java.aspectj.JavaAspectJWeavingCheck;
 import de.tum.cit.ase.ares.api.architecture.ArchitectureMode;
 import de.tum.cit.ase.ares.api.architecture.ArchitectureTestCase;
-import de.tum.cit.ase.ares.api.architecture.java.FileHandlerConstants;
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase;
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCaseSupported;
 import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildMode;
@@ -372,8 +371,8 @@ public class JavaCreator implements Creator {
 	/**
 	 * Refuses an AspectJ run in which supervised code reaches a method of an area
 	 * the runtime layer decides alone in a way AspectJ cannot see: a method
-	 * reference, a call through {@code super}, or, outside threads, a constructor
-	 * reached through {@code super(...)}.
+	 * reference, a call through {@code super}, or a constructor reached through
+	 * {@code super(...)}.
 	 *
 	 * @param aopMode the selected runtime enforcement
 	 * @throws SecurityException naming the class and the method it reaches
@@ -382,29 +381,8 @@ public class JavaCreator implements Creator {
 		if (aopMode != AOPMode.ASPECTJ || importedSupervisedClasses == null) {
 			return;
 		}
-		List<Path> referenceLists = areasDecidedAtRuntime.stream().map(JavaCreator::methodListOf).toList();
-		List<Path> constructorLists = areasDecidedAtRuntime.stream()
-				.filter(area -> area != JavaAOPTestCaseSupported.THREAD_CREATION).map(JavaCreator::methodListOf)
-				.toList();
 		JavaAspectJUnobservableAccessCheck.requireObservable(importedSupervisedClasses, exemptedClassNames,
-				referenceLists, constructorLists);
-	}
-
-	/**
-	 * Returns the list of checked methods of an area, as the ArchUnit rules read
-	 * it.
-	 *
-	 * @param area the area
-	 * @return the path of its method list
-	 */
-	@Nonnull
-	private static Path methodListOf(@Nonnull JavaAOPTestCaseSupported area) {
-		return switch (area) {
-		case FILESYSTEM_INTERACTION -> FileHandlerConstants.ARCHUNIT_FILESYSTEM_METHODS;
-		case NETWORK_CONNECTION -> FileHandlerConstants.ARCHUNIT_NETWORK_METHODS;
-		case COMMAND_EXECUTION -> FileHandlerConstants.ARCHUNIT_COMMAND_EXECUTION_METHODS;
-		case THREAD_CREATION -> FileHandlerConstants.ARCHUNIT_THREAD_MANIPULATION_METHODS;
-		};
+				areasDecidedAtRuntime);
 	}
 
 	/**

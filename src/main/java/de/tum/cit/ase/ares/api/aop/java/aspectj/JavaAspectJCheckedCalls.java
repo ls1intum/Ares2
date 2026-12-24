@@ -1,0 +1,161 @@
+package de.tum.cit.ase.ares.api.aop.java.aspectj;
+
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+
+import org.aspectj.lang.annotation.Pointcut;
+
+import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSupported;
+import de.tum.cit.ase.ares.api.localization.Messages;
+
+/**
+ * The calls the Ares aspects check while the code runs, read from the pointcuts
+ * of the aspects themselves. The AspectJ compiler keeps the text of each
+ * pointcut in an annotation, so a pointcut added to an aspect counts here
+ * without a second list to maintain.
+ */
+final class JavaAspectJCheckedCalls {
+
+	/** One {@code call(...)} of a pointcut and the receiver types it asks for. */
+	@Nonnull
+	static final Pattern CALL = Pattern.compile("call\\((?:\\S+ )?([\\w.$]+)\\+?\\.(\\w+)\\(([^)]*)\\)\\)"
+			+ "((?: (?:&&|\\|\\|) \\(?target\\([\\w.$+]+\\)\\)?)*)");
+
+	/** One receiver type a pointcut asks for. */
+	@Nonnull
+	private static final Pattern TARGET = Pattern.compile("target\\(([\\w.$]+)\\+?\\)");
+
+	/** The calls checked in the chosen areas. */
+	@Nonnull
+	private final List<CheckedCall> calls;
+
+	/**
+	 * One call a pointcut names.
+	 *
+	 * @param type           the class whose method, or whose subclass's method, it
+	 *                       is
+	 * @param name           the method name, {@code <init>} for a constructor
+	 * @param parameterTypes the parameter types, {@code null} for any
+	 * @param targets        the receiver types it asks for, empty for any
+	 */
+	private record CheckedCall(@Nonnull String type, @Nonnull String name, @Nullable List<String> parameterTypes,
+			@Nonnull Set<String> targets) {
+	}
+
+	/**
+	 * Keeps the calls.
+	 *
+	 * @param calls the calls checked in the chosen areas
+	 */
+	private JavaAspectJCheckedCalls(@Nonnull List<CheckedCall> calls) {
+		this.calls = calls;
+	}
+
+	/**
+	 * Reads the calls the aspects of the given areas check.
+	 *
+	 * @param areas the areas
+	 * @return the checked calls
+	 * @throws SecurityException if the pointcuts of an area cannot be read
+	 */
+	@Nonnull
+	static JavaAspectJCheckedCalls of(@Nonnull Collection<JavaAOPTestCaseSupported> areas) {
+		return new JavaAspectJCheckedCalls(areas.stream().flatMap(area -> callsOf(area).stream()).toList());
+	}
+
+	/**
+	 * Reads the calls the aspect of one area checks. An aspect without a readable
+	 * call would leave the area unprotected, so it refuses the run.
+	 *
+	 * @param area the area
+	 * @return its checked calls
+	 * @throws SecurityException if there are none
+	 */
+	@Nonnull
+	private static List<CheckedCall> callsOf(@Nonnull JavaAOPTestCaseSupported area) {
+		String aspectName = JavaAspectJCheckedCalls.class.getPackageName() + ".adviceandpointcut.JavaAspectJ"
+				+ switch (area) {
+				case FILESYSTEM_INTERACTION -> "FileSystem";
+				case NETWORK_CONNECTION -> "NetworkSystem";
+				case COMMAND_EXECUTION -> "CommandSystem";
+				case THREAD_CREATION -> "ThreadSystem";
+				} + "PointcutDefinitions";
+		List<CheckedCall> calls = new ArrayList<>();
+		try {
+			Class<?> aspect = Class.forName(aspectName, false, JavaAspectJCheckedCalls.class.getClassLoader());
+			for (Method method : aspect.getDeclaredMethods()) {
+				Pointcut pointcut = method.getAnnotation(Pointcut.class);
+				if (pointcut != null) {
+					calls.addAll(callsIn(pointcut.value()));
+				}
+			}
+		} catch (ClassNotFoundException | LinkageError unreadable) {
+			throw new SecurityException(Messages.localized("security.architecture.class.file.missing", aspectName),
+					unreadable);
+		}
+		if (calls.isEmpty()) {
+			throw new SecurityException(Messages.localized("security.architecture.class.file.missing", aspectName));
+		}
+		return calls;
+	}
+
+	/**
+	 * Reads the calls one pointcut names.
+	 *
+	 * @param pointcut the text of the pointcut
+	 * @return the calls
+	 */
+	@Nonnull
+	private static List<CheckedCall> callsIn(@Nonnull String pointcut) {
+		List<CheckedCall> calls = new ArrayList<>();
+		Matcher call = CALL.matcher(pointcut);
+		while (call.find()) {
+			String parameters = call.group(3);
+			calls.add(new CheckedCall(call.group(1), "new".equals(call.group(2)) ? "<init>" : call.group(2),
+					"..".equals(parameters) ? null
+							: Pattern.compile(",").splitAsStream(parameters).map(String::strip)
+									.filter(type -> !type.isEmpty()).toList(),
+					TARGET.matcher(call.group(4)).results().map(target -> target.group(1))
+							.collect(Collectors.toUnmodifiableSet())));
+		}
+		return calls;
+	}
+
+	/**
+	 * Whether any checked call has the given method name.
+	 *
+	 * @param name the method name, {@code <init>} for a constructor
+	 * @return {@code true} if one has
+	 */
+	boolean hasName(@Nonnull String name) {
+		return calls.stream().anyMatch(call -> call.name().equals(name));
+	}
+
+	/**
+	 * Whether a pointcut names this method of this very type.
+	 *
+	 * @param typeName       the binary name of the type
+	 * @param name           the method name, {@code <init>} for a constructor
+	 * @param parameterTypes the binary names of the parameter types
+	 * @param receiver       tells whether an object the code calls the method on
+	 *                       can be of the given type
+	 * @return {@code true} if a direct call would be checked
+	 */
+	boolean contains(@Nonnull String typeName, @Nonnull String name, @Nonnull List<String> parameterTypes,
+			@Nonnull Predicate<String> receiver) {
+		return calls.stream()
+				.anyMatch(call -> call.type().equals(typeName) && call.name().equals(name)
+						&& (call.parameterTypes() == null || call.parameterTypes().equals(parameterTypes))
+						&& (call.targets().isEmpty() || call.targets().stream().anyMatch(receiver)));
+	}
+}
