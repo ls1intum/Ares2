@@ -3,14 +3,21 @@ package de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.inspect
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.AccessMode;
+import java.nio.file.DirectoryStream;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
 import java.nio.file.FileVisitOption;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.nio.file.SimpleFileVisitor;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileAttributeView;
+import java.nio.file.attribute.FileTime;
 import java.nio.file.spi.FileSystemProvider;
 import java.util.List;
 import java.util.stream.Stream;
@@ -238,13 +245,14 @@ public final class InspectMain {
 	}
 
 	/**
-	 * Asks {@code Files.getFileAttributeView}.
+	 * Takes an attribute view from {@code Files.getFileAttributeView}.
 	 *
-	 * @param path the path to ask about
-	 * @return the answer
+	 * @param path the file to view
+	 * @param type the kind of view
+	 * @return the view, or {@code null} where the system has no such view
 	 */
-	public static Object filesGetFileAttributeView(String path) {
-		return Files.getFileAttributeView(Path.of(path), BasicFileAttributeView.class);
+	public static FileAttributeView filesGetFileAttributeView(String path, Class<? extends FileAttributeView> type) {
+		return Files.getFileAttributeView(Path.of(path), type);
 	}
 
 	/**
@@ -327,14 +335,107 @@ public final class InspectMain {
 	}
 
 	/**
-	 * Asks the provider's {@code getFileAttributeView}.
+	 * Takes an attribute view from the provider's {@code getFileAttributeView}.
 	 *
-	 * @param path the path to ask about
-	 * @return the answer
+	 * @param path the file to view
+	 * @param type the kind of view
+	 * @return the view, or {@code null} where the system has no such view
 	 */
-	public static Object providerGetFileAttributeView(String path) {
+	public static FileAttributeView providerGetFileAttributeView(String path, Class<? extends FileAttributeView> type) {
 		Path asPath = Path.of(path);
-		return provider(asPath).getFileAttributeView(asPath, BasicFileAttributeView.class);
+		return provider(asPath).getFileAttributeView(asPath, type);
+	}
+
+	/**
+	 * Takes the attribute view of a file from a secure directory stream on a
+	 * folder. Only some systems, such as Linux, offer such a stream.
+	 *
+	 * @param folder the folder the stream opens
+	 * @param path   the file to view, handed over as it is
+	 * @return the view
+	 * @throws IOException if the folder cannot be opened
+	 */
+	public static BasicFileAttributeView secureDirectoryFileView(String folder, String path) throws IOException {
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(Path.of(folder))) {
+			return ((SecureDirectoryStream<Path>) stream).getFileAttributeView(Path.of(path),
+					BasicFileAttributeView.class);
+		}
+	}
+
+	/**
+	 * Takes the attribute view of the folder a secure directory stream has open.
+	 *
+	 * @param folder the folder the stream opens
+	 * @return the view
+	 * @throws IOException if the folder cannot be opened
+	 */
+	public static BasicFileAttributeView secureDirectoryOwnView(String folder) throws IOException {
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(Path.of(folder))) {
+			return ((SecureDirectoryStream<Path>) stream).getFileAttributeView(BasicFileAttributeView.class);
+		}
+	}
+
+	/**
+	 * Sets the last-modified time of a file through its attribute view.
+	 *
+	 * @param path the file
+	 * @param time the new time
+	 * @throws IOException if the time cannot be set
+	 */
+	public static void setTimeThroughView(String path, FileTime time) throws IOException {
+		Files.getFileAttributeView(Path.of(path), BasicFileAttributeView.class).setTimes(time, null, null);
+	}
+
+	/**
+	 * Changes the attributes of a file without taking a view: its time, its owner
+	 * and, where the system has them, its permissions, each to what it was.
+	 *
+	 * @param path the file
+	 * @throws IOException if an attribute cannot be set
+	 */
+	public static void setAttributesWithoutView(String path) throws IOException {
+		Path file = Path.of(path);
+		Files.setLastModifiedTime(file, Files.getLastModifiedTime(file));
+		Files.setOwner(file, Files.getOwner(file));
+		if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+			Files.setPosixFilePermissions(file, Files.getPosixFilePermissions(file));
+		}
+	}
+
+	/**
+	 * Copies a file together with its attributes.
+	 *
+	 * @param source the file to copy
+	 * @param target the new file
+	 * @throws IOException if the file cannot be copied
+	 */
+	public static void copyWithAttributes(String source, String target) throws IOException {
+		Files.copy(Path.of(source), Path.of(target), StandardCopyOption.COPY_ATTRIBUTES);
+	}
+
+	/**
+	 * Copies a file out of an archive together with its attributes.
+	 *
+	 * @param archive the archive
+	 * @param entry   the file inside
+	 * @param target  the new file
+	 * @throws IOException if the file cannot be copied
+	 */
+	public static void copyOutOfArchiveWithAttributes(String archive, String entry, String target) throws IOException {
+		try (FileSystem opened = FileSystems.newFileSystem(Path.of(archive))) {
+			Files.copy(opened.getPath(entry), Path.of(target), StandardCopyOption.COPY_ATTRIBUTES);
+		}
+	}
+
+	/**
+	 * Makes a temporary file in a folder.
+	 *
+	 * @param folder the folder
+	 * @return the new file
+	 * @throws IOException if the file cannot be made
+	 */
+	public static Path createTempFile(String folder) throws IOException {
+		return Files.createTempFile(Path.of(folder), "made", ".tmp");
 	}
 
 	/**

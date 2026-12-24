@@ -331,18 +331,20 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	 * @param declaringTypeName the class of the called method
 	 * @param methodName        the called method
 	 * @param parameters        the call arguments
+	 * @param instance          the receiver, or {@code null}
 	 * @return the endpoint, or {@code null} if the call names one itself or binds
 	 *         nothing
 	 */
 	@Nullable
 	private static NetworkTarget serverBindTarget(@Nonnull String declaringTypeName, @Nonnull String methodName,
-			@Nullable Object[] parameters) {
-		if (!isServerSocketType(declaringTypeName) && !isDatagramSocketConstructor(declaringTypeName, methodName)
-				|| parameters == null || parameters.length == 0) {
+			@Nullable Object[] parameters, @Nullable Object instance) {
+		boolean isDatagramBinding = isDatagramBinding(declaringTypeName, methodName, instance);
+		if (!isServerSocketType(declaringTypeName) && !isDatagramBinding || parameters == null
+				|| parameters.length == 0) {
 			return null;
 		}
 		if ("bind".equals(methodName)) {
-			return parameters[0] == null ? everyInterface(0) : null;
+			return parameters[0] == null && !isDatagramBinding ? everyInterface(0) : null;
 		}
 		if (!"<init>".equals(methodName) || !(parameters[0] instanceof Integer port)) {
 			return null;
@@ -368,15 +370,20 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	}
 
 	/**
-	 * Checks whether a call creates a {@code DatagramSocket} or a
-	 * {@code MulticastSocket}. The port and address of every such constructor are
-	 * where the socket listens, never a peer.
+	 * Checks whether a call binds a datagram socket or channel: a constructor of
+	 * {@code DatagramSocket} or {@code MulticastSocket}, or a later {@code bind}.
+	 * The port and address given to it are where the socket listens, never a peer.
 	 *
 	 * @param declaringTypeName the class of the called method
 	 * @param methodName        the called method
-	 * @return {@code true} for a constructor of one of the two
+	 * @param instance          the receiver, or {@code null}
+	 * @return {@code true} for such a call
 	 */
-	private static boolean isDatagramSocketConstructor(@Nonnull String declaringTypeName, @Nonnull String methodName) {
+	private static boolean isDatagramBinding(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object instance) {
+		if ("bind".equals(methodName)) {
+			return instance instanceof DatagramSocket || instance instanceof DatagramChannel;
+		}
 		return "<init>".equals(methodName) && ("java.net.DatagramSocket".equals(declaringTypeName)
 				|| "java.net.MulticastSocket".equals(declaringTypeName));
 	}
@@ -384,18 +391,20 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	/**
 	 * Checks whether a target is only the local side of a client socket on a port
 	 * the system picks, as {@code new DatagramSocket()} binds. No one can be
-	 * contacted through it, so it is not checked against the allowed peers. Every
-	 * argument of a {@code DatagramSocket} constructor names the local side.
+	 * contacted through it, so it is not checked against the allowed peers. What
+	 * binds a datagram socket or channel always names the local side.
 	 *
 	 * @param declaringTypeName the class of the called method
 	 * @param methodName        the called method
 	 * @param target            the target
+	 * @param instance          the receiver, or {@code null}
 	 * @return {@code true} for such a local binding
 	 */
 	private static boolean isEphemeralClientBind(@Nonnull String declaringTypeName, @Nonnull String methodName,
-			@Nonnull NetworkTarget target) {
-		return !isServerSocketType(declaringTypeName) && target.port() == 0 && target.address() != null
-				&& (target.address().isAnyLocalAddress() || isDatagramSocketConstructor(declaringTypeName, methodName));
+			@Nonnull NetworkTarget target, @Nullable Object instance) {
+		return target.port() == 0 && target.address() != null
+				&& (isDatagramBinding(declaringTypeName, methodName, instance)
+						|| !isServerSocketType(declaringTypeName) && target.address().isAnyLocalAddress());
 	}
 
 	/**
@@ -1343,14 +1352,14 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		@Nonnull
 		final BitSet consumedParameterIndices = new BitSet(hasParameters ? parameters.length : 0);
 		@Nullable
-		NetworkTarget targetFromParameters = serverBindTarget(declaringTypeName, methodName, parameters);
+		NetworkTarget targetFromParameters = serverBindTarget(declaringTypeName, methodName, parameters, instance);
 		if (targetFromParameters != null) {
 			consumedParameterIndices.set(0, parameters.length);
 		} else if (hasParameters) {
 			targetFromParameters = parametersToTarget(parameters, consumedParameterIndices);
 		}
 		if (targetFromParameters != null
-				&& isEphemeralClientBind(declaringTypeName, methodName, targetFromParameters)) {
+				&& isEphemeralClientBind(declaringTypeName, methodName, targetFromParameters, instance)) {
 			targetFromParameters = null;
 		}
 		if (targetFromParameters != null
@@ -1631,7 +1640,8 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		}
 		@Nullable
 		final String restrictedPackage = getValueFromSettings("restrictedPackage");
-		if (restrictedPackage == null || restrictedPackage.isEmpty() || isJdkPipeSetUpWithoutStudentCode()) {
+		if (restrictedPackage == null || restrictedPackage.isEmpty() || isJdkPipeSetUpWithoutStudentCode()
+				|| isJdkDnsClientBindingItsSocket()) {
 			return;
 		}
 		@Nullable

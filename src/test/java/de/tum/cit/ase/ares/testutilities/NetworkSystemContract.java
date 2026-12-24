@@ -11,6 +11,7 @@ import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.MulticastSocket;
 import java.net.Socket;
 import java.net.SocketAddress;
 import java.net.URI;
@@ -20,9 +21,11 @@ import java.net.UnixDomainSocketAddress;
 import java.net.UnknownHostException;
 import java.net.http.HttpRequest;
 import java.nio.channels.DatagramChannel;
+import java.nio.channels.NetworkChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.file.Path;
 import java.util.BitSet;
+import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -852,5 +855,35 @@ public abstract class NetworkSystemContract {
 		assertThatThrownBy(connectTo(other)).isInstanceOf(SecurityException.class);
 		set("aopMode", "");
 		assertThatCode(connectTo(other)).doesNotThrowAnyException();
+	}
+
+	/**
+	 * Binding a datagram socket or channel is judged by where it will listen, also
+	 * through the interface all network channels share. A port the system picks, on
+	 * any address, passes even without a rule.
+	 *
+	 * @throws IOException if an endpoint cannot be opened
+	 */
+	@Test
+	void aDatagramBindIsJudgedByWhereItListens() throws IOException {
+		Class<?>[] types = { SocketAddress.class };
+		try (DatagramSocket socket = new DatagramSocket(null);
+				MulticastSocket multicast = new MulticastSocket(null);
+				DatagramChannel channel = DatagramChannel.open()) {
+			Map<Class<?>, Object> receivers = Map.of(DatagramSocket.class, socket, MulticastSocket.class, multicast,
+					DatagramChannel.class, channel, NetworkChannel.class, channel);
+			receivers.forEach((owner, receiver) -> {
+				allow(new String[] { LOOPBACK_TEXT }, new int[] { 12345 });
+				assertRefused(call("connect", owner, "bind", types, receiver, new InetSocketAddress(LOOPBACK, 12346)),
+						LOOPBACK_TEXT + ":12346", NOT_ALLOWED);
+				assertThatCode(call("connect", owner, "bind", types, receiver, new InetSocketAddress(LOOPBACK, 12345)))
+						.doesNotThrowAnyException();
+				allow(new String[0], new int[0]);
+				assertThatCode(call("connect", owner, "bind", types, receiver, new InetSocketAddress(LOOPBACK, 0)))
+						.doesNotThrowAnyException();
+				assertThatCode(call("connect", owner, "bind", types, receiver, new Object[] { null }))
+						.doesNotThrowAnyException();
+			});
+		}
 	}
 }

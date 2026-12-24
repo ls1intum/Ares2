@@ -605,9 +605,12 @@ public final class JavaInstrumentationPointcutDefinitions {
 			// Methods like Files.readString() and Files.readAllLines() internally call
 			// newByteChannel()
 			// with default READ-only options.
+			// getFileAttributeView: a view can change the file and does not say which file
+			// it is of.
 			Map.entry("java.nio.file.Files",
-					List.of("copy", "move", "newBufferedWriter", "newOutputStream", "setAttribute",
-							"setLastModifiedTime", "setOwner", "setPosixFilePermissions", "write", "writeString")),
+					List.of("copy", "getFileAttributeView", "move", "newBufferedWriter", "newOutputStream",
+							"setAttribute", "setLastModifiedTime", "setOwner", "setPosixFilePermissions", "write",
+							"writeString")),
 			Map.entry("java.nio.file.attribute.UserDefinedFileAttributeView", List.of("write")),
 			// Note: "open" is intentionally NOT included here - it's in
 			// METHODS_WHICH_CAN_READ_FILES.
@@ -625,8 +628,8 @@ public final class JavaInstrumentationPointcutDefinitions {
 			// METHODS_WHICH_CAN_READ_FILES.
 			// The actual operation is determined by OpenOptions via deriveActionChecks().
 			Map.entry("java.nio.file.spi.FileSystemProvider",
-					List.of("copy", "move", "newOutputStream", "setAttribute")),
-			Map.entry("java.nio.file.SecureDirectoryStream", List.of("move")),
+					List.of("copy", "getFileAttributeView", "move", "newOutputStream", "setAttribute")),
+			Map.entry("java.nio.file.SecureDirectoryStream", List.of("getFileAttributeView", "move")),
 			Map.entry("java.lang.ProcessBuilder", List.of("redirectOutput", "redirectError")),
 			Map.entry("java.lang.ProcessBuilder$Redirect", List.of("to", "appendTo")),
 			Map.entry("javax.imageio.stream.FileImageOutputStream", List.of("<init>")),
@@ -715,23 +718,25 @@ public final class JavaInstrumentationPointcutDefinitions {
 	 * whether it exists or how large it is. A question is permitted below any path
 	 * a file rule names, whichever action that rule permits.
 	 */
-	public static final Map<String, List<String>> METHODS_WHICH_CAN_INSPECT_FILES = Map.ofEntries(
-			Map.entry("java.nio.file.Files",
-					List.of("exists", "notExists", "isDirectory", "isRegularFile", "isSymbolicLink", "isReadable",
-							"isWritable", "isExecutable", "isHidden", "isSameFile", "size", "getLastModifiedTime",
-							"getOwner", "getPosixFilePermissions", "readAttributes", "getAttribute",
-							"getFileAttributeView", "getFileStore", "readSymbolicLink")),
-			Map.entry("java.nio.file.Path", List.of("toRealPath")),
-			Map.entry("java.nio.file.spi.FileSystemProvider",
-					List.of("checkAccess", "exists", "readAttributes", "readAttributesIfExists", "getFileAttributeView",
-							"getFileStore", "isHidden", "isSameFile", "readSymbolicLink")),
-			Map.entry("java.io.File",
-					List.of("exists", "isFile", "isDirectory", "isHidden", "length", "lastModified", "canRead",
-							"canWrite", "canExecute", "getFreeSpace", "getTotalSpace", "getUsableSpace")),
-			Map.entry("javax.swing.filechooser.FileSystemView",
-					List.of("isRoot", "isTraversable", "getSystemDisplayName", "getSystemTypeDescription",
-							"getSystemIcon", "isFileSystem", "isHiddenFile", "isFileSystemRoot", "isDrive",
-							"isFloppyDrive", "isComputerNode", "getParentDirectory", "isLink", "getLinkLocation")));
+	public static final Map<String, List<String>> METHODS_WHICH_CAN_INSPECT_FILES = Map
+			.ofEntries(
+					Map.entry("java.nio.file.Files",
+							List.of("exists", "notExists", "isDirectory", "isRegularFile", "isSymbolicLink",
+									"isReadable", "isWritable", "isExecutable", "isHidden", "isSameFile", "size",
+									"getLastModifiedTime", "getOwner", "getPosixFilePermissions", "readAttributes",
+									"getAttribute", "getFileStore", "readSymbolicLink")),
+					Map.entry("java.nio.file.Path", List.of("toRealPath")),
+					Map.entry("java.nio.file.spi.FileSystemProvider",
+							List.of("checkAccess", "exists", "readAttributes", "readAttributesIfExists", "getFileStore",
+									"isHidden", "isSameFile", "readSymbolicLink")),
+					Map.entry("java.io.File",
+							List.of("exists", "isFile", "isDirectory", "isHidden", "length", "lastModified", "canRead",
+									"canWrite", "canExecute", "getFreeSpace", "getTotalSpace", "getUsableSpace")),
+					Map.entry("javax.swing.filechooser.FileSystemView",
+							List.of("isRoot", "isTraversable", "getSystemDisplayName", "getSystemTypeDescription",
+									"getSystemIcon", "isFileSystem", "isHiddenFile", "isFileSystemRoot", "isDrive",
+									"isFloppyDrive", "isComputerNode", "getParentDirectory", "isLink",
+									"getLinkLocation")));
 	// </editor-fold>
 
 	// <editor-fold desc="Create Path">
@@ -912,9 +917,9 @@ public final class JavaInstrumentationPointcutDefinitions {
 			Map.entry("java.net.ServerSocket", List.of("bind")),
 			Map.entry("sun.nio.ch.ServerSocketChannelImpl", List.of("bind")),
 			Map.entry("sun.nio.ch.AsynchronousServerSocketChannelImpl", List.of("bind")),
-			Map.entry("java.net.DatagramSocket", List.of("connect", "<init>")),
+			Map.entry("java.net.DatagramSocket", List.of("bind", "connect", "<init>")),
 			Map.entry("java.net.NetMulticastSocket", List.of("connect", "connectInternal", "<init>")),
-			Map.entry("java.nio.channels.DatagramChannel", List.of("connect", "<init>", "open")),
+			Map.entry("java.nio.channels.DatagramChannel", List.of("bind", "connect", "<init>", "open")),
 			Map.entry("sun.nio.ch.DatagramChannelImpl", List.of("connect", "<init>")),
 			Map.entry("java.nio.channels.SocketChannel", List.of("connect", "<init>", "open")),
 			Map.entry("sun.nio.ch.SocketChannelImpl", List.of("connect", "<init>")),

@@ -10,7 +10,9 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
             call(* javax.net.ServerSocketFactory+.createServerSocket(..)) ||
             (call(* java.nio.channels.NetworkChannel+.bind(..)) &&
                     (target(java.nio.channels.ServerSocketChannel) ||
-                            target(java.nio.channels.AsynchronousServerSocketChannel))) ||
+                            target(java.nio.channels.AsynchronousServerSocketChannel) ||
+                            target(java.nio.channels.DatagramChannel))) ||
+            call(* java.net.DatagramSocket+.bind(..)) ||
             call(* java.net.DatagramSocket+.connect(..)) ||
             call(java.net.DatagramSocket+.new(..)) ||
             call(* java.nio.channels.DatagramChannel+.connect(..)) ||

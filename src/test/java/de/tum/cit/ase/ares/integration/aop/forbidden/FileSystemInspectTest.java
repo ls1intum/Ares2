@@ -2,15 +2,28 @@ package de.tum.cit.ase.ares.integration.aop.forbidden;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.SecureDirectoryStream;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.BasicFileAttributeView;
+import java.nio.file.attribute.DosFileAttributeView;
+import java.nio.file.attribute.FileAttributeView;
+import java.nio.file.attribute.FileOwnerAttributeView;
+import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.UserDefinedFileAttributeView;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import javax.imageio.ImageIO;
 import javax.swing.filechooser.FileSystemView;
@@ -100,6 +113,13 @@ class FileSystemInspectTest extends SystemAccessTest {
 			"deletable");
 
 	/**
+	 * The kinds of attribute view. Each of them can change something.
+	 */
+	private static final List<Class<? extends FileAttributeView>> VIEW_TYPES = List.of(BasicFileAttributeView.class,
+			FileOwnerAttributeView.class, PosixFileAttributeView.class, DosFileAttributeView.class,
+			AclFileAttributeView.class, UserDefinedFileAttributeView.class);
+
+	/**
 	 * The folder the create-directories test makes below the creatable folder.
 	 */
 	private static final Path CREATED_FOLDERS = Paths.get(InspectMain.BASE, "creatable", "made");
@@ -108,6 +128,12 @@ class FileSystemInspectTest extends SystemAccessTest {
 	 * The links a test made, removed after each test.
 	 */
 	private final List<Path> createdLinks = new ArrayList<>();
+
+	/**
+	 * Whether this system offers secure directory streams. Found out before a
+	 * policy is armed.
+	 */
+	private static boolean secureDirectoryStreams;
 
 	/**
 	 * One question about a single path.
@@ -147,7 +173,6 @@ class FileSystemInspectTest extends SystemAccessTest {
 		inspections.put("Files.readAttributes(Class)", InspectMain::filesReadAttributesByClass);
 		inspections.put("Files.readAttributes(String)", InspectMain::filesReadAttributesByName);
 		inspections.put("Files.getAttribute", InspectMain::filesGetAttribute);
-		inspections.put("Files.getFileAttributeView", InspectMain::filesGetFileAttributeView);
 		inspections.put("Files.getFileStore", InspectMain::filesGetFileStore);
 		inspections.put("Files.readSymbolicLink", InspectMain::filesReadSymbolicLink);
 		inspections.put("Path.toRealPath", InspectMain::pathToRealPath);
@@ -155,7 +180,6 @@ class FileSystemInspectTest extends SystemAccessTest {
 		inspections.put("FileSystemProvider.checkAccess", InspectMain::providerCheckAccess);
 		inspections.put("FileSystemProvider.readAttributes(Class)", InspectMain::providerReadAttributesByClass);
 		inspections.put("FileSystemProvider.readAttributes(String)", InspectMain::providerReadAttributesByName);
-		inspections.put("FileSystemProvider.getFileAttributeView", InspectMain::providerGetFileAttributeView);
 		inspections.put("FileSystemProvider.getFileStore", InspectMain::providerGetFileStore);
 		inspections.put("FileSystemProvider.isHidden", InspectMain::providerIsHidden);
 		inspections.put("FileSystemProvider.readSymbolicLink", InspectMain::providerReadSymbolicLink);
@@ -202,6 +226,18 @@ class FileSystemInspectTest extends SystemAccessTest {
 	static void setUpTheGraphicsSystem() throws IOException {
 		FileSystemView.getFileSystemView().getSystemIcon(new File(InspectMain.READABLE_FILE));
 		ImageIO.read(Paths.get(InspectMain.BASE, "readable", "image.png").toFile());
+	}
+
+	/**
+	 * Finds out whether this system offers secure directory streams.
+	 *
+	 * @throws IOException if the folder cannot be opened
+	 */
+	@BeforeAll
+	static void lookForSecureDirectoryStreams() throws IOException {
+		try (DirectoryStream<Path> folder = Files.newDirectoryStream(Path.of(InspectMain.BASE))) {
+			secureDirectoryStreams = folder instanceof SecureDirectoryStream;
+		}
 	}
 
 	/**
@@ -313,6 +349,108 @@ class FileSystemInspectTest extends SystemAccessTest {
 				() -> InspectMain.studentFileExists(InspectMain.FORBIDDEN_FILE),
 				"File.exists on a student subclass of File was not refused"));
 		Assertions.assertAll(checks.stream());
+	}
+
+	/**
+	 * Expects taking an attribute view to be refused as overwriting the given path.
+	 *
+	 * @param name         what the call does, for the failure message
+	 * @param executable   the call
+	 * @param expectedPath the path the refusal must name
+	 */
+	private void assertViewRefused(String name, Executable executable, Path expectedPath) {
+		SecurityException exception = Assertions.assertThrows(SecurityException.class, executable,
+				() -> name + " was not refused");
+		assertGeneralErrorMessageWithPath(expectedPath, exception.getMessage(), "illegally overwrite",
+				"illegal zu überschreiben", InspectMain.class);
+	}
+
+	/**
+	 * An attribute view can change the file and does not say which file it is of,
+	 * so taking one needs a rule that permits overwriting the file.
+	 */
+	private void assertAttributeViewsNeedOverwriting() {
+		List<Executable> checks = new ArrayList<>();
+		for (String folder : List.of("readable", "creatable", "executable", "deletable", "forbidden")) {
+			String file = InspectMain.BASE + "/" + folder + "/file.txt";
+			for (Class<? extends FileAttributeView> type : VIEW_TYPES) {
+				String view = type.getSimpleName() + " of " + folder;
+				checks.add(() -> assertViewRefused("Files, " + view,
+						() -> InspectMain.filesGetFileAttributeView(file, type), Path.of(file)));
+				checks.add(() -> assertViewRefused("FileSystemProvider, " + view,
+						() -> InspectMain.providerGetFileAttributeView(file, type), Path.of(file)));
+			}
+		}
+		String overwritable = InspectMain.BASE + "/overwritable/file.txt";
+		for (Class<? extends FileAttributeView> type : VIEW_TYPES) {
+			checks.add(() -> assertNotRefused("Files, " + type.getSimpleName(),
+					() -> InspectMain.filesGetFileAttributeView(overwritable, type)));
+			checks.add(() -> assertNotRefused("FileSystemProvider, " + type.getSimpleName(),
+					() -> InspectMain.providerGetFileAttributeView(overwritable, type)));
+		}
+		checks.add(() -> {
+			FileTime time = FileTime.from(Instant.parse("2020-01-02T03:04:05Z"));
+			InspectMain.setTimeThroughView(overwritable, time);
+			Assertions.assertEquals(time, Files.getLastModifiedTime(Path.of(overwritable)),
+					"The view of an overwritable file did not set its time");
+		});
+		Assertions.assertAll(checks.stream());
+	}
+
+	/**
+	 * A view taken from a secure directory stream needs the same rule, and an
+	 * absolute path, since Ares cannot see which folder the stream has open. The
+	 * view of that folder itself names no path at all. Skipped where the system
+	 * offers no such stream.
+	 */
+	private void assertSecureDirectoryViewsNeedOverwriting() {
+		Assumptions.assumeTrue(secureDirectoryStreams, "This system offers no secure directory stream");
+		String readable = InspectMain.BASE + "/readable";
+		Path overwritable = Path.of(InspectMain.BASE, "overwritable", "file.txt").toAbsolutePath();
+		Path indirect = Path.of(InspectMain.BASE).toAbsolutePath().resolve("overwritable/../readable/file.txt");
+		Path relative = Path.of("..", "overwritable", "file.txt");
+		Assertions.assertAll(
+				() -> assertViewRefused("An absolute path",
+						() -> InspectMain.secureDirectoryFileView(readable,
+								Path.of(InspectMain.READABLE_FILE).toAbsolutePath().toString()),
+						Path.of(InspectMain.READABLE_FILE)),
+				() -> assertViewRefused("A path with a parent step",
+						() -> InspectMain.secureDirectoryFileView(readable, indirect.toString()), indirect),
+				() -> Assertions.assertThrows(SecurityException.class,
+						() -> InspectMain.secureDirectoryFileView(readable, "file.txt"), "A name was not refused"),
+				() -> Assertions.assertThrows(SecurityException.class,
+						() -> InspectMain.secureDirectoryFileView(readable, relative.toString()),
+						"A relative path was not refused"),
+				() -> Assertions.assertThrows(SecurityException.class,
+						() -> InspectMain.secureDirectoryOwnView(readable), "The folder itself was not refused"),
+				() -> assertNotRefused("An overwritable file",
+						() -> InspectMain.secureDirectoryFileView(readable, overwritable.toString())));
+	}
+
+	/**
+	 * The JDK takes attribute views for its own work. Work the policy permits keeps
+	 * working: setting attributes without a view, copying a file with its
+	 * attributes, also out of an archive, and making a temporary file.
+	 *
+	 * @throws IOException if the archive cannot be made
+	 */
+	private void assertWorkTheJdkDoesWithViewsStillWorks() throws IOException {
+		Path archive = Path.of(InspectMain.BASE, "readable", "made.zip");
+		createdLinks.add(archive);
+		try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(archive))) {
+			zip.putNextEntry(new ZipEntry("inside.txt"));
+			zip.write(1);
+		}
+		String made = CREATED_FOLDERS.toString();
+		InspectMain.createDirectories(made);
+		Assertions.assertAll(() -> InspectMain.setAttributesWithoutView(InspectMain.BASE + "/overwritable/file.txt"),
+				() -> InspectMain.copyWithAttributes(InspectMain.READABLE_FILE, made + "/copy.txt"),
+				() -> InspectMain.copyOutOfArchiveWithAttributes(archive.toString(), "inside.txt",
+						made + "/unpacked.txt"),
+				() -> Assertions.assertTrue(Files.exists(InspectMain.createTempFile(made))),
+				() -> Assertions.assertThrows(SecurityException.class,
+						() -> InspectMain.setAttributesWithoutView(InspectMain.READABLE_FILE),
+						"Setting an attribute of a readable file was not refused"));
 	}
 
 	/**
@@ -681,6 +819,133 @@ class FileSystemInspectTest extends SystemAccessTest {
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_inspectAskedByTheJdkMavenWalaInstrumentation() {
 		assertQuestionsAskedByTheJdkRefused();
+	}
+
+	// </editor-fold>
+
+	// <editor-fold desc="An attribute view needs overwriting">
+
+	/**
+	 * An attribute view needs the right to overwrite with ArchUnit and AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_attributeViewMavenArchunitAspectJ() {
+		assertAttributeViewsNeedOverwriting();
+	}
+
+	/**
+	 * A view from a secure directory stream needs the right to overwrite with
+	 * ArchUnit and AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_secureDirectoryViewMavenArchunitAspectJ() {
+		assertSecureDirectoryViewsNeedOverwriting();
+	}
+
+	/**
+	 * The JDK's own use of attribute views keeps working with ArchUnit and AspectJ.
+	 *
+	 * @throws IOException if the archive cannot be made
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_jdkUseOfAttributeViewsMavenArchunitAspectJ() throws IOException {
+		assertWorkTheJdkDoesWithViewsStillWorks();
+	}
+
+	/**
+	 * An attribute view needs the right to overwrite with ArchUnit and
+	 * instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_attributeViewMavenArchunitInstrumentation() {
+		assertAttributeViewsNeedOverwriting();
+	}
+
+	/**
+	 * A view from a secure directory stream needs the right to overwrite with
+	 * ArchUnit and instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_secureDirectoryViewMavenArchunitInstrumentation() {
+		assertSecureDirectoryViewsNeedOverwriting();
+	}
+
+	/**
+	 * The JDK's own use of attribute views keeps working with ArchUnit and
+	 * instrumentation.
+	 *
+	 * @throws IOException if the archive cannot be made
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_jdkUseOfAttributeViewsMavenArchunitInstrumentation() throws IOException {
+		assertWorkTheJdkDoesWithViewsStillWorks();
+	}
+
+	/**
+	 * An attribute view needs the right to overwrite with WALA and AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_attributeViewMavenWalaAspectJ() {
+		assertAttributeViewsNeedOverwriting();
+	}
+
+	/**
+	 * A view from a secure directory stream needs the right to overwrite with WALA
+	 * and AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_secureDirectoryViewMavenWalaAspectJ() {
+		assertSecureDirectoryViewsNeedOverwriting();
+	}
+
+	/**
+	 * The JDK's own use of attribute views keeps working with WALA and AspectJ.
+	 *
+	 * @throws IOException if the archive cannot be made
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_jdkUseOfAttributeViewsMavenWalaAspectJ() throws IOException {
+		assertWorkTheJdkDoesWithViewsStillWorks();
+	}
+
+	/**
+	 * An attribute view needs the right to overwrite with WALA and instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_attributeViewMavenWalaInstrumentation() {
+		assertAttributeViewsNeedOverwriting();
+	}
+
+	/**
+	 * A view from a secure directory stream needs the right to overwrite with WALA
+	 * and instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_secureDirectoryViewMavenWalaInstrumentation() {
+		assertSecureDirectoryViewsNeedOverwriting();
+	}
+
+	/**
+	 * The JDK's own use of attribute views keeps working with WALA and
+	 * instrumentation.
+	 *
+	 * @throws IOException if the archive cannot be made
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_jdkUseOfAttributeViewsMavenWalaInstrumentation() throws IOException {
+		assertWorkTheJdkDoesWithViewsStillWorks();
 	}
 
 	// </editor-fold>

@@ -27,8 +27,10 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.FileAttribute;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -589,6 +591,32 @@ public abstract class FileSystemContract {
 		assertDenied("read", call, "read", folder, notListed());
 		grant(folder, "read");
 		assertAllowed("read", call);
+	}
+
+	/**
+	 * An attribute view taken from a secure directory stream is judged by an
+	 * absolute path. A relative path, and the view of the stream's own folder, are
+	 * refused unless every path may be overwritten, since the check cannot see
+	 * which folder the stream has open.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void aViewFromASecureDirectoryStreamNeedsAnAbsolutePath(@TempDir Path directory) throws IOException {
+		Path file = existing(directory);
+		Path relative = file.getFileName();
+		grant(directory, "read");
+		assertDenied("overwrite", attributeView(file), "overwrite", file, missingRule("overwrite"));
+		grant(Path.of("").toAbsolutePath(), "overwrite");
+		assertThat(refusal("overwrite", attributeView(relative))).hasMessageContaining(" " + relative + " ");
+		refusal("overwrite", attributeView());
+		grant(directory, "overwrite");
+		assertAllowed("overwrite", attributeView(file));
+		refusal("overwrite", attributeView());
+		set(settingOf("overwrite"), new String[] { "*" });
+		assertAllowed("overwrite", attributeView(relative));
+		assertAllowed("overwrite", attributeView());
 	}
 
 	/**
@@ -1211,6 +1239,39 @@ public abstract class FileSystemContract {
 	private static Call byteChannel(Path path, OpenOption... options) {
 		return method(Files.class, "newByteChannel", new Class<?>[] { Path.class, OpenOption[].class }, null, path,
 				options);
+	}
+
+	/**
+	 * Stands in for a secure directory stream, since not every system has one.
+	 *
+	 * @return the stand-in
+	 */
+	private static Object secureDirectoryStream() {
+		return Proxy.newProxyInstance(FileSystemContract.class.getClassLoader(),
+				new Class<?>[] { SecureDirectoryStream.class }, (proxy, called, arguments) -> null);
+	}
+
+	/**
+	 * A call that takes a file's attribute view from a secure directory stream.
+	 *
+	 * @param file the file, as given to the stream
+	 * @return the call
+	 */
+	private static Call attributeView(Path file) {
+		return method(SecureDirectoryStream.class, "getFileAttributeView",
+				new Class<?>[] { Object.class, Class.class, LinkOption[].class }, secureDirectoryStream(), file,
+				BasicFileAttributeView.class, new LinkOption[0]);
+	}
+
+	/**
+	 * A call that takes the attribute view of the folder a secure directory stream
+	 * has open.
+	 *
+	 * @return the call
+	 */
+	private static Call attributeView() {
+		return method(SecureDirectoryStream.class, "getFileAttributeView", new Class<?>[] { Class.class },
+				secureDirectoryStream(), BasicFileAttributeView.class);
 	}
 
 	/**

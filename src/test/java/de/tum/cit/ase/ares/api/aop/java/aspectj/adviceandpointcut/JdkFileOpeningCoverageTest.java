@@ -162,6 +162,33 @@ class JdkFileOpeningCoverageTest {
 	}
 
 	/**
+	 * The JDK takes attribute views for its own work only in the methods the
+	 * instrumentation knows. A new one would have the permission to overwrite asked
+	 * of it, so it has to be looked at first. Methods in {@code sun.nio.fs} differ
+	 * by system and are named without their class.
+	 *
+	 * @throws IOException if the JDK cannot be read
+	 */
+	@Test
+	void everyJdkMethodThatTakesAnAttributeViewIsKnown() throws IOException {
+		readTheJdk();
+		Pattern taking = Pattern.compile(".*(?<!ZipPath)\\.getFileAttributeView\\(.*");
+		Set<String> takers = new TreeSet<>();
+		calls.forEach((method, called) -> {
+			String name = method.substring(0, method.indexOf('('));
+			if (!name.endsWith(".getFileAttributeView") && called.stream().anyMatch(taking.asMatchPredicate())) {
+				takers.add(name.replaceFirst("^(sun\\.nio\\.fs)\\.\\w+", "$1"));
+			}
+		});
+		assertThat(takers).contains("java.nio.file.Files.getOwner").isSubsetOf("java.nio.file.Files.getOwner",
+				"java.nio.file.Files.setLastModifiedTime", "java.nio.file.Files.setOwner",
+				"java.nio.file.Files.setPosixFilePermissions", "java.nio.file.CopyMoveHelper.copyToForeignTarget",
+				"jdk.internal.jrtfs.JrtPath.copyToTarget", "jdk.nio.zipfs.ZipFileSystem.getPosixAttributes",
+				"jdk.nio.zipfs.ZipFileSystem.initGroup", "sun.nio.fs.readAttributes",
+				"sun.nio.fs.readAttributesIfExists", "sun.nio.fs.setAttribute");
+	}
+
+	/**
 	 * Both back ends name the same methods for each action, but for the listed
 	 * ones.
 	 *

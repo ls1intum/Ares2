@@ -87,6 +87,33 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	private static final String PIPE_IMPL = "sun.nio.ch.PipeImpl";
 
 	/**
+	 * The JDK classes that open the sockets of its DNS client, the first in newer
+	 * and the second in older versions of the JDK.
+	 */
+	@Nonnull
+	private static final Set<String> DNS_SOCKET_FACTORIES = Set.of("com.sun.jndi.dns.DNSDatagramChannelFactory",
+			"com.sun.jndi.dns.DNSDatagramSocketFactory");
+
+	/**
+	 * The JDK methods that take an attribute view for their own work and keep it to
+	 * themselves, each as class name, a dot and the method name.
+	 */
+	@Nonnull
+	private static final Set<String> JDK_METHODS_KEEPING_AN_ATTRIBUTE_VIEW = Set.of("java.nio.file.Files.getOwner",
+			"java.nio.file.Files.setLastModifiedTime", "java.nio.file.Files.setOwner",
+			"java.nio.file.Files.setPosixFilePermissions", "java.nio.file.CopyMoveHelper.copyToForeignTarget",
+			"jdk.internal.jrtfs.JrtPath.copyToTarget", "jdk.nio.zipfs.ZipFileSystem.getPosixAttributes",
+			"jdk.nio.zipfs.ZipFileSystem.initGroup");
+
+	/**
+	 * The methods of the JDK's file systems in {@code sun.nio.fs} that take an
+	 * attribute view for their own work and keep it to themselves.
+	 */
+	@Nonnull
+	private static final Set<String> FILE_SYSTEM_METHODS_KEEPING_AN_ATTRIBUTE_VIEW = Set.of("readAttributes",
+			"readAttributesIfExists", "setAttribute");
+
+	/**
 	 * The JDK class whose {@code invoke} methods pass a shell-folder task on to
 	 * {@link #SHELL_FOLDER_COM_INVOKER}.
 	 */
@@ -830,6 +857,86 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 			jdkFrameSeen = true;
 		}
 		return false;
+	}
+
+	/**
+	 * Tells whether the JDK's DNS client is binding a socket of its own, with only
+	 * the JDK's socket classes between it and this check. It picks a random port
+	 * for that, which the student code neither chooses nor receives from.
+	 *
+	 * @return {@code true} for such a socket
+	 */
+	static boolean isJdkDnsClientBindingItsSocket() {
+		return STACK_WALKER_WITH_CLASS_REFERENCE
+				.walk(frames -> Boolean.valueOf(isJdkDnsClientBinding(frames.iterator())));
+	}
+
+	/**
+	 * Reads a call stack, newest frame first, as the DNS client binding a socket:
+	 * after Ares' own frames, only the JVM's own socket classes, down to the method
+	 * that picks a random port.
+	 *
+	 * @param frames the stack, newest first
+	 * @return {@code true} for exactly that shape
+	 */
+	static boolean isJdkDnsClientBinding(@Nonnull Iterator<StackWalker.StackFrame> frames) {
+		StackWalker.StackFrame frame = nextFrameOutsideAres(frames);
+		while (frame != null && frame.getDeclaringClass().getClassLoader() == null
+				&& (frame.getClassName().startsWith("java.net.") || frame.getClassName().startsWith("sun.nio.ch."))) {
+			frame = frames.hasNext() ? frames.next() : null;
+		}
+		return frame != null && DNS_SOCKET_FACTORIES.contains(frame.getClassName())
+				&& "openRandom".equals(frame.getMethodName()) && jdkModuleName(frame.getDeclaringClass()) != null;
+	}
+
+	/**
+	 * Tells whether the JDK takes the attribute view being checked for its own
+	 * work, such as reading or setting attributes in a call that is checked itself.
+	 * The student code never gets such a view.
+	 *
+	 * @return {@code true} for such a view
+	 */
+	static boolean isJdkTakingAnAttributeViewForItself() {
+		return STACK_WALKER_WITH_CLASS_REFERENCE
+				.walk(frames -> Boolean.valueOf(isJdkTakingAnAttributeView(frames.iterator())));
+	}
+
+	/**
+	 * Reads a call stack, newest frame first, as the JDK taking an attribute view
+	 * for itself: after Ares' own frames, only the JDK's
+	 * {@code getFileAttributeView} methods, and right behind them a JDK method that
+	 * keeps the view.
+	 *
+	 * @param frames the stack, newest first
+	 * @return {@code true} for exactly that shape
+	 */
+	static boolean isJdkTakingAnAttributeView(@Nonnull Iterator<StackWalker.StackFrame> frames) {
+		StackWalker.StackFrame frame = nextFrameOutsideAres(frames);
+		while (frame != null && "getFileAttributeView".equals(frame.getMethodName())
+				&& jdkModuleName(frame.getDeclaringClass()) != null) {
+			frame = frames.hasNext() ? frames.next() : null;
+		}
+		return frame != null && jdkModuleName(frame.getDeclaringClass()) != null
+				&& (JDK_METHODS_KEEPING_AN_ATTRIBUTE_VIEW.contains(frame.getClassName() + "." + frame.getMethodName())
+						|| frame.getClassName().startsWith("sun.nio.fs.")
+								&& FILE_SYSTEM_METHODS_KEEPING_AN_ATTRIBUTE_VIEW.contains(frame.getMethodName()));
+	}
+
+	/**
+	 * Skips the frames of this check at the top of a call stack.
+	 *
+	 * @param frames the stack, newest first
+	 * @return the first other frame, or {@code null} if there is none
+	 */
+	@Nullable
+	private static StackWalker.StackFrame nextFrameOutsideAres(@Nonnull Iterator<StackWalker.StackFrame> frames) {
+		while (frames.hasNext()) {
+			StackWalker.StackFrame frame = frames.next();
+			if (!frame.getClassName().startsWith(ADVICE_PACKAGE)) {
+				return frame;
+			}
+		}
+		return null;
 	}
 
 	/**

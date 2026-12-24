@@ -195,7 +195,6 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.nio.file.Files+.getPosixFilePermissions(..)) ||
                     call(* java.nio.file.Files+.readAttributes(..)) ||
                     call(* java.nio.file.Files+.getAttribute(..)) ||
-                    call(* java.nio.file.Files+.getFileAttributeView(..)) ||
                     call(* java.nio.file.Files+.getFileStore(..)) ||
                     call(* java.nio.file.Files+.readSymbolicLink(..)) ||
                     call(* java.nio.file.Path+.toRealPath(..)) ||
@@ -203,7 +202,6 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.nio.file.spi.FileSystemProvider+.exists(..)) ||
                     call(* java.nio.file.spi.FileSystemProvider+.readAttributes(..)) ||
                     call(* java.nio.file.spi.FileSystemProvider+.readAttributesIfExists(..)) ||
-                    call(* java.nio.file.spi.FileSystemProvider+.getFileAttributeView(..)) ||
                     call(* java.nio.file.spi.FileSystemProvider+.getFileStore(..)) ||
                     call(* java.nio.file.spi.FileSystemProvider+.isHidden(..)) ||
                     call(* java.nio.file.spi.FileSystemProvider+.isSameFile(..)) ||
@@ -369,6 +367,9 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.nio.file.Files+.copy(..)) ||
                     call(* java.nio.file.Files+.move(..)) ||
                     call(* java.nio.file.SecureDirectoryStream+.move(..)) ||
+                    // An attribute view can change the file and does not say which file it is of.
+                    call(* java.nio.file.SecureDirectoryStream+.getFileAttributeView(..)) ||
+                    call(* java.nio.file.Files+.getFileAttributeView(..)) ||
                     call(* java.nio.file.Files+.setAttribute(..)) ||
                     call(* java.nio.file.Files+.setLastModifiedTime(..)) ||
                     call(* java.nio.file.Files+.setOwner(..)) ||
@@ -484,6 +485,7 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
             (call(* java.nio.file.spi.FileSystemProvider+.copy(..)) ||
                     call(* java.nio.file.spi.FileSystemProvider+.move(..)) ||
                     call(* java.nio.file.spi.FileSystemProvider+.newOutputStream(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.getFileAttributeView(..)) ||
                     call(* java.nio.file.spi.FileSystemProvider+.setAttribute(..)));
 
     pointcut fileSystemProviderExecuteMethods(): if(false);

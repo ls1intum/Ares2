@@ -2213,9 +2213,10 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	/**
 	 * Refuses a relative path given to a secure directory stream, unless the action
 	 * is allowed for every path. Such a path names a file inside the stream's
-	 * directory, which Ares cannot see, so it cannot be checked. A path of a type
-	 * outside the JDK is refused before it is asked anything, since its own code
-	 * would run unchecked here.
+	 * directory, which Ares cannot see. The attribute view of that directory itself
+	 * is asked for with only the view's class and counts as the relative path
+	 * {@code .}. A path of a type outside the JDK is refused before it is asked
+	 * anything, since its own code would run unchecked here.
 	 *
 	 * @param action                  the action being checked
 	 * @param parameters              the call's arguments
@@ -2232,7 +2233,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		if (parameters == null || allowsAllPaths(allowedPaths)) {
 			return;
 		}
-		for (Object parameter : parameters) {
+		boolean isViewOfTheDirectory = parameters.length == 1 && parameters[0] instanceof Class;
+		for (Object parameter : isViewOfTheDirectory ? new Object[] { Path.of(".") } : parameters) {
 			if (parameter instanceof Path path) {
 				requireTrustedRuntimeType(path);
 				if (!path.isAbsolute()) {
@@ -3582,7 +3584,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
 			// </editor-fold>
 
-			if ("inspect".equals(action)) {
+			if ("inspect".equals(action)
+					|| "getFileAttributeView".equals(methodName) && isJdkTakingAnAttributeViewForItself()) {
 				checkInspection(declaringTypeName, methodName, parameters, instance, restrictedPackage,
 						fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
 				return;
