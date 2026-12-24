@@ -156,7 +156,8 @@ public final class LiveThreads {
 	/**
 	 * Looks once. A worker of the common pool counts while the pool has something
 	 * to do that it did not have then, however old the worker is. Virtual threads
-	 * cannot be listed, so a thread that carries them always counts.
+	 * cannot be listed, so a new thread that carries them always counts, and one
+	 * alive before counts while it works.
 	 *
 	 * @param own the threads Ares started itself, which do not count
 	 * @return whether there is a new thread
@@ -169,7 +170,7 @@ public final class LiveThreads {
 	 * Looks once, as {@link #findsNewOnesBut(Set)} does.
 	 *
 	 * @param own       the threads Ares started itself, which do not count
-	 * @param hasWorked whether a new thread that waits now worked before
+	 * @param hasWorked whether a thread that waits now worked before
 	 * @return whether there is a new thread
 	 */
 	private boolean findsNewOnesBut(Set<Thread> own, Predicate<Thread> hasWorked) {
@@ -178,7 +179,9 @@ public final class LiveThreads {
 		}
 		for (Thread thread : alive()) {
 			boolean isNew = !threads.contains(thread) && !own.contains(thread) && !isCommonWorker(thread);
-			boolean counts = isCarrier(thread) || isNew && (!isIdle(thread) || hasWorked.test(thread));
+			boolean isNewCarrier = isNew && isCarrier(thread);
+			boolean mayWork = isNew || isCarrier(thread);
+			boolean counts = isNewCarrier || mayWork && (!isIdle(thread) || hasWorked.test(thread));
 			if (counts && thread.isAlive()) {
 				return true;
 			}

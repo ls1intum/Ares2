@@ -25,6 +25,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledForJreRange;
+import org.junit.jupiter.api.condition.JRE;
 
 /**
  * Checks when a run is abandoned, what later tests are told, and when the JVM
@@ -341,6 +343,57 @@ class AbandonedRunTest {
 		public int compareTo(Delayed other) {
 			return 0;
 		}
+	}
+
+	/**
+	 * A thread that carried virtual threads before the test does not count while it
+	 * only waits.
+	 *
+	 * @throws Exception if no virtual thread can be started
+	 */
+	@Test
+	@EnabledForJreRange(min = JRE.JAVA_21)
+	void anIdleCarrierFromBeforeDoesNotCount() throws Exception {
+		startVirtualThread(() -> {
+		}).join();
+		LiveThreads before = LiveThreads.now();
+		run.stop(() -> {
+		}, () -> true, before, LONG_GRACE, Optional.of("loops"));
+		assertThat(run.isAbandoned()).isFalse();
+	}
+
+	/**
+	 * A virtual thread the test left working counts, although the thread that
+	 * carries it is older than the test.
+	 *
+	 * @throws Exception if no virtual thread can be started
+	 */
+	@Test
+	@EnabledForJreRange(min = JRE.JAVA_21)
+	void aVirtualThreadOnAnOldCarrierCounts() throws Exception {
+		startVirtualThread(() -> {
+		}).join();
+		LiveThreads before = LiveThreads.now();
+		startVirtualThread(() -> {
+			while (release.getCount() > 0) {
+				Thread.onSpinWait();
+			}
+		});
+		run.stop(() -> {
+		}, () -> true, before, GRACE, Optional.of("loops"));
+		assertThat(run.isAbandoned()).isTrue();
+	}
+
+	/**
+	 * Starts a virtual thread. Ares compiles for Java 17, which has none, so this
+	 * calls the JDK by reflection.
+	 *
+	 * @param task what it runs
+	 * @return the thread
+	 * @throws ReflectiveOperationException if the JDK has no virtual threads
+	 */
+	private static Thread startVirtualThread(Runnable task) throws ReflectiveOperationException {
+		return (Thread) Thread.class.getMethod("startVirtualThread", Runnable.class).invoke(null, task);
 	}
 
 	/** The end of a phase is only noted if the test left nothing that works. */
