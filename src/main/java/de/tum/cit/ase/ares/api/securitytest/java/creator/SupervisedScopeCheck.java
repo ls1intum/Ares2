@@ -110,8 +110,8 @@ final class SupervisedScopeCheck {
 		if (!javaOutput.endsWith(Path.of("build", "classes", "java", "main"))) {
 			return List.of();
 		}
-		Path languages = javaOutput.getParent().getParent();
-		Path resources = languages.resolveSibling("resources").resolve("main");
+		Path languages = javaOutput.resolve(Path.of("..", "..")).normalize();
+		Path resources = languages.resolve(Path.of("..", "resources", "main")).normalize();
 		if (!Files.isDirectory(languages)) {
 			return List.of(resources);
 		}
