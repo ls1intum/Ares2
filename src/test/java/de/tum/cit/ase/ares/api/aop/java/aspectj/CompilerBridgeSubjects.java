@@ -97,11 +97,14 @@ final class CompilerBridgeSubjects {
 	static class InheritedExecute extends Pool implements Executing<Runnable> {
 	}
 
-	/** Hands on the method standing for {@link Listing}. */
+	/** Counts its calls and hands on the method standing for {@link Listing}. */
 	static class HandedOnListing extends File implements Listing {
 
 		/** Serialisation version. */
 		private static final long serialVersionUID = 1L;
+
+		/** How often it was listed. */
+		int listed;
 
 		/** Names a folder. */
 		HandedOnListing() {
@@ -110,6 +113,7 @@ final class CompilerBridgeSubjects {
 
 		@Override
 		public File[] listFiles() {
+			listed++;
 			return super.listFiles();
 		}
 	}
