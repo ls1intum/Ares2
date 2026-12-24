@@ -20,6 +20,8 @@ import org.junit.platform.launcher.TestExecutionListener;
 import org.junit.platform.launcher.TestIdentifier;
 import org.junit.platform.launcher.TestPlan;
 
+import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
+
 /**
  * Lets plain JUnit tests run with no restrictions after an Ares test in the
  * same JVM. The end of an Ares test keeps code it left running refused, and a
@@ -57,12 +59,13 @@ public final class PlainTestsOfTheRun implements TestExecutionListener {
 
 	/**
 	 * Lifts the checks if what starts is plain and nothing plain is around it.
+	 * Before the first Ares test has ended there is nothing to lift.
 	 *
 	 * @param started the test or container that starts
 	 */
 	@Override
 	public void executionStarted(@Nonnull TestIdentifier started) {
-		if (unchecked == null && isPlain(started)) {
+		if (unchecked == null && JavaAOPTestCaseSettings.isSupervisionEnded() && isPlain(started)) {
 			unchecked = started.getUniqueId();
 			JupiterSecurityExtension.suspendSupervisionInBothClassLoaders();
 		}
