@@ -93,7 +93,7 @@ class JceCryptoPolicyReadTest {
 
 	/**
 	 * Runs real read, glob, mutation, provider and class-identity controls in each
-	 * configuration.
+	 * selected configuration.
 	 */
 	@ParameterizedTest
 	@EnumSource(names = { MAVEN, "JAVA_USING_GRADLE_WALA_AND_INSTRUMENTATION" }, mode = EnumSource.Mode.MATCH_ANY)
@@ -107,7 +107,7 @@ class JceCryptoPolicyReadTest {
 
 	/**
 	 * Runs Jupiter's actual activation, restrictive discovery and failure cleanup
-	 * in each configuration.
+	 * in each selected configuration.
 	 */
 	@ParameterizedTest
 	@EnumSource(names = { MAVEN, "JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)

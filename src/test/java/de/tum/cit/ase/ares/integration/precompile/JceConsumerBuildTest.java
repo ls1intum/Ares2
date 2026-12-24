@@ -32,11 +32,11 @@ class JceConsumerBuildTest {
 	/**
 	 * Runs the selected build tool against generated advice, its copied agent for
 	 * instrumentation (none for AspectJ) and real student operations. Gradle builds
-	 * here with the agent, and with woven aspects in the test below.
+	 * here with woven aspects, and with the agent in the test below.
 	 */
 	@ParameterizedTest
 	@EnumSource(names = { JceGeneratedExerciseTest.MAVEN,
-			"JAVA_USING_GRADLE_ARCHUNIT_AND_INSTRUMENTATION" }, mode = EnumSource.Mode.MATCH_ANY)
+			"JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedExerciseBuildsWithSelectedTool(ProgrammingLanguageConfiguration configuration) throws Exception {
 		Path project = JceGeneratedExerciseTest.generate(configuration);
 		Files.createDirectories(project.resolve("fake-home"));
@@ -60,7 +60,7 @@ class JceConsumerBuildTest {
 	 */
 	@ParameterizedTest
 	@EnumSource(names = { JceGeneratedExerciseTest.MAVEN,
-			"JAVA_USING_GRADLE_WALA_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
+			"JAVA_USING_GRADLE_WALA_AND_INSTRUMENTATION" }, mode = EnumSource.Mode.MATCH_ANY)
 	void postcompileExerciseBuildsWithSelectedTool(ProgrammingLanguageConfiguration configuration) throws Exception {
 		Path project = Files.createTempDirectory(Path.of("target").toAbsolutePath(), "jce-postcompile-consumer-");
 		boolean gradle = configuration.name().contains("GRADLE");
