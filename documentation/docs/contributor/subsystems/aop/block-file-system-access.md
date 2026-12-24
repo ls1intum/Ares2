@@ -310,7 +310,7 @@ Read APIs listed below access file contents or metadata without modifying them.
 
 **Opens a named file inside the Java library**
 
-AspectJ sees only the call the student code makes, so each method that opens its file inside the library needs a pointcut of its own. Byte Buddy sees the inner opening, unless the library opens the file later on another thread or natively. Then it checks the call as well. `JdkFileOpeningCoverageTest` searches the running Java library for methods that hand a `File` or `Path` on to an opening. It fails when one has no pointcut, or when the lists of the two backends drift apart. Byte Buddy still refuses `Transformer.transform` and `CatalogManager` for every file. It takes a setting of the transformer, and the `file:` address that the parser gets, for file names.
+AspectJ sees only the call the student code makes, so each method that opens its file inside the library needs a pointcut of its own. Byte Buddy sees the inner opening, unless the library opens the file later on another thread or natively. Then it checks the call as well. The tables name the methods that Ares checks. `JdkFileOpeningCoverageTest` searches the running Java library for methods of general use that hand a `File`, a `Path` or a text on to an opening. It fails when one that it finds has no pointcut for its parameters, or when the lists of the two backends drift apart. Byte Buddy still refuses `CatalogManager` even for a permitted file, because it takes the `file:` address that the parser gets for a file name.
 
 | Class (fully qualified) | Method | Pointcut in AspectJ | Pointcut in Byte Buddy |
 | --- | --- | --- | --- |
@@ -322,13 +322,19 @@ AspectJ sees only the call the student code makes, so each method that opens its
 | javax.sound.SoundClip | createSoundClip | ✅ | ❌ (seen at the inner opening) |
 | javax.sound.midi.MidiSystem | getMidiFileFormat | ✅ | ❌ (seen at the inner opening) |
 | javax.sound.midi.MidiSystem | getSequence | ✅ | ❌ (seen at the inner opening) |
+| javax.sound.midi.spi.MidiFileReader | getMidiFileFormat | ✅ | ❌ (seen at the inner opening) |
+| javax.sound.midi.spi.MidiFileReader | getSequence | ✅ | ❌ (seen at the inner opening) |
+| javax.sound.midi.spi.SoundbankReader | getSoundbank | ✅ | ❌ (seen at the inner opening) |
 | javax.sound.sampled.AudioSystem | getAudioFileFormat | ✅ | ❌ (seen at the inner opening) |
+| javax.sound.sampled.spi.AudioFileReader | getAudioFileFormat | ✅ | ❌ (seen at the inner opening) |
+| javax.sound.sampled.spi.AudioFileReader | getAudioInputStream | ✅ | ❌ (seen at the inner opening) |
 | javax.swing.ImageIcon | `<new>` | ✅ | ❌ (seen at the inner opening) |
 | `javax.xml.catalog.CatalogManager` | `catalog` | ✅ | ❌ (seen at the inner opening) |
 | `javax.xml.catalog.CatalogManager` | `catalogResolver` | ✅ | ❌ (seen at the inner opening) |
 | javax.xml.transform.stream.StreamSource | `<new>`(File) | ✅ | ❌ (seen at the inner opening) |
 | javax.xml.transform.stream.StreamSource | setSystemId(File) | ✅ | ❌ (seen at the inner opening) |
-| javax.xml.validation.SchemaFactory | newSchema | ✅ | ❌ (seen at the inner opening) |
+| javax.xml.validation.SchemaFactory | newSchema(File) | ✅ | ❌ (seen at the inner opening) |
+| javax.xml.validation.SchemaFactory | newSchema(URL) | ✅ | ❌ (seen at the inner opening) |
 | jdk.jfr.Configuration | create | ✅ | ❌ (seen at the inner opening) |
 | jdk.jfr.consumer.EventStream | openFile | ✅ | ❌ (seen at the inner opening) |
 | jdk.jfr.consumer.RecordingFile | `<new>` | ✅ | ❌ (seen at the inner opening) |
@@ -416,6 +422,8 @@ Write APIs listed below modify existing content or attributes.
 | java.lang.classfile.ClassFile | buildModuleTo | ✅ | ❌ (seen at the inner opening) |
 | java.lang.classfile.ClassFile | buildTo | ✅ | ❌ (seen at the inner opening) |
 | javax.sound.midi.MidiSystem | write | ✅ | ❌ (seen at the inner opening) |
+| javax.sound.midi.spi.MidiFileWriter | write | ✅ | ❌ (seen at the inner opening) |
+| javax.sound.sampled.spi.AudioFileWriter | write | ✅ | ❌ (seen at the inner opening) |
 | javax.swing.plaf.basic.BasicDirectoryModel | renameFile | ✅ | ❌ (seen at the inner opening) |
 | javax.xml.transform.stream.StreamResult | `<new>`(File) | ✅ | ❌ (seen at the inner opening) |
 | javax.xml.transform.stream.StreamResult | setSystemId(File) | ✅ | ❌ (seen at the inner opening) |
@@ -425,6 +433,8 @@ Write APIs listed below modify existing content or attributes.
 | jdk.jfr.consumer.RecordingStream | dump | ✅ | ❌ (seen at the inner opening) |
 | jdk.management.jfr.RemoteRecordingStream | `<new>` | ✅ | ❌ (seen at the inner opening) |
 | jdk.management.jfr.RemoteRecordingStream | dump | ✅ | ❌ (seen at the inner opening) |
+| jdk.management.jfr.FlightRecorderMXBean | copyTo | ✅ | ❌ (seen at the inner opening) |
+| org.w3c.dom.ls.LSSerializer | writeToURI | ✅ | ❌ (seen at the inner opening) |
 | com.sun.management.HotSpotDiagnosticMXBean | dumpHeap | ✅ | ✅ |
 | com.sun.management.HotSpotDiagnosticMXBean | dumpThreads | ✅ | ✅ |
 | java.net.http.HttpResponse.BodyHandlers | ofFile | ✅ | ✅ |
@@ -1305,7 +1315,7 @@ Object[] filteredParameters = filterVariables(parameters, parameterIgnoreRule);
 
 **`checkTempFileCreationSpecialCase` decides `createTempFile` on its own.** Its overloads put either a directory or a name prefix at the same position, so no fixed parameter index fits. A call without a directory is `File.createTempFile(prefix, suffix)`, the same with `null` as directory, or `Files.createTempFile(prefix, suffix, ...)`. The instrumentation backend allows such a call once its agent has fixed the default temp directory at start-up, and refuses it otherwise. The AspectJ aspect instead finds the directory the JDK writes to, as [5.4.6](#546-allow-the-secure-baselines-standard-operations) describes, and checks it like a named one. A named or found directory needs an entry in `pathsAllowedToBeCreated`, or must be exactly the default temp directory fixed at start-up, with links followed. A folder inside the temp directory, or a link out of it, does not count. Ares refuses arguments that fit neither overload.
 
-**A path inside a ZIP or JAR archive counts as the archive itself.** `newFileSystem(Path, ...)` needs the read rule of the archive, and the create rule too when the archive is missing. `ARCHIVES_OPENED_UNDER_CHECK` then holds the returned file system with the real path of its archive. Reading an entry needs the read rule of the archive. Every change inside, a deletion included, needs its overwrite rule, or its create rule when the checked call made the archive. Ares remembers a file system only when it is the one of the archive the checked call named, so it never takes an inner opening for the outer one. AspectJ remembers none while the class path adds a file system provider to those of the Java library, since such a provider can return another archive. AspectJ remembers an archive only when opening it runs no foreign code. The settings must be a `HashMap`, `LinkedHashMap`, `Map.of`, `Collections.emptyMap` or `Collections.singletonMap` that holds only texts, numbers and booleans. An `encoding` among them must be `UTF-8`, `US-ASCII` or `ISO-8859-1`. Ares does not remember an archive opened through a `URI`, a class loader, a link or another archive, nor any other file system, so it still refuses their entries. Under instrumentation, the advice sees the JDK write the archive back on closing. That passes only for an archive the policy lets the code change, and only as a direct step of the JDK's own `ZipFileSystem`. The JDK puts a large new entry, and the copy of an entry that a `FileChannel` works on, into a temporary file beside the archive. The check of the entry decides about those files.
+**A path inside a ZIP or JAR archive counts as the archive itself.** `newFileSystem(Path, ...)` needs the read rule of the archive, and the create rule too when the archive is missing. `ARCHIVES_OPENED_UNDER_CHECK` then holds the returned file system with the real path of its archive. Reading an entry needs the read rule of the archive. Every change inside, a deletion included, needs its overwrite rule, or its create rule when the checked call made the archive. Ares remembers a file system only when it is the one of the archive the checked call named, so it never takes an inner opening for the outer one. AspectJ remembers none while the class path adds a file system provider to those of the Java library, since such a provider can return another archive. AspectJ remembers an archive only when opening it runs no foreign code. The settings must be a `HashMap`, `LinkedHashMap`, `Map.of`, `Collections.emptyMap` or `Collections.singletonMap` that holds only texts, whole numbers and booleans. An `encoding` among them must be `UTF-8`, `US-ASCII` or `ISO-8859-1`. Ares does not remember an archive opened through a `URI`, a class loader, a link or another archive, nor any other file system, so it still refuses their entries. Under instrumentation, the advice sees the JDK write the archive back on closing. That passes only for an archive the policy lets the code change, and only as a direct step of the JDK's own `ZipFileSystem`. The JDK puts a large new entry, and the copy of an entry that a `FileChannel` works on, into a temporary file beside the archive. The check of the entry decides about those files.
 
 **4. Result**
 

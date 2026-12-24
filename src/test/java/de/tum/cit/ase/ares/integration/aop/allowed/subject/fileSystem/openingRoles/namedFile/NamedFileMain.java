@@ -11,6 +11,7 @@ import java.security.KeyStore;
 
 import javax.sound.midi.MidiSystem;
 import javax.sound.midi.Sequence;
+import javax.sound.midi.spi.MidiFileWriter;
 import javax.sound.sampled.AudioFileFormat;
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
@@ -23,7 +24,12 @@ import javax.xml.transform.stream.StreamResult;
 import javax.xml.transform.stream.StreamSource;
 import javax.xml.validation.SchemaFactory;
 
+import org.w3c.dom.Document;
+import org.w3c.dom.ls.DOMImplementationLS;
+
 import com.sun.management.HotSpotDiagnosticMXBean;
+
+import jdk.management.jfr.FlightRecorderMXBean;
 
 /**
  * Supervised code that hands a file to a JDK method that opens it by itself.
@@ -90,12 +96,28 @@ public final class NamedFileMain {
 		case "icc" -> ((ICC_Profile) content).write(file.getPath());
 		case "xmlResult" -> TransformerFactory.newInstance().newTransformer().transform((StreamSource) content,
 				new StreamResult(file));
+		case "midiWriter" -> ((MidiFileWriter) content).write(new Sequence(Sequence.PPQ, 1, 1), 0, file);
+		case "recording" -> ((FlightRecorderMXBean) content).copyTo(0, file.getPath());
+		case "serializer" -> serialize((Document) content, file.toURI().toString());
+		case "serializerPath" -> serialize((Document) content, file.getPath());
+		case "serializerQuery" -> serialize((Document) content, file.toURI() + "?missing");
 		case "httpBody" -> HttpResponse.BodyHandlers.ofFile(file.toPath());
 		case "httpBodyOptions" -> HttpResponse.BodyHandlers.ofFile(file.toPath(), (OpenOption[]) content);
 		case "httpSubscriber" -> HttpResponse.BodySubscribers.ofFile(file.toPath());
 		case "heapDump" -> ((HotSpotDiagnosticMXBean) content).dumpHeap(file.getPath(), true);
 		default -> throw new IllegalArgumentException(call);
 		}
+	}
+
+	/**
+	 * Lets the JDK write a document to an address.
+	 *
+	 * @param document the document
+	 * @param address  the address
+	 */
+	private static void serialize(Document document, String address) {
+		((DOMImplementationLS) document.getImplementation().getFeature("LS", "3.0")).createLSSerializer()
+				.writeToURI(document, address);
 	}
 
 	/**

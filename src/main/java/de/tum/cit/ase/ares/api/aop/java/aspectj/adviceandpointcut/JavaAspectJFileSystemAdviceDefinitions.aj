@@ -188,7 +188,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static IgnoreValues parameterIgnoreValues(@Nonnull String methodKey, @Nonnull String methodName,
 			@Nullable Object[] parameters, @Nullable Object instance) {
 		if (namesAFileForTheJdk(methodKey, methodName, instance)) {
-			return onlyTheNamedFile(parameters);
+			return isBuiltInColourProfile(methodKey, parameters) ? IgnoreValues.ALL : onlyTheNamedFile(parameters);
 		}
 		@Nullable
 		IgnoreValues exact = FILE_SYSTEM_IGNORE_PARAMETERS_EXCEPT.get(methodKey);
@@ -1323,7 +1323,11 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			"java.net.http.HttpRequest.BodyPublishers.ofFile", "java.security.KeyStore.Builder.newInstance",
 			"java.security.KeyStore.getInstance", "javax.sound.SoundClip.createSoundClip",
 			"javax.sound.midi.MidiSystem.getMidiFileFormat", "javax.sound.midi.MidiSystem.getSequence",
-			"javax.sound.sampled.AudioSystem.getAudioFileFormat", "javax.swing.ImageIcon.<init>", "javax.xml.catalog.CatalogManager.catalog",
+			"javax.sound.sampled.AudioSystem.getAudioFileFormat",
+			"javax.sound.midi.spi.MidiFileReader.getMidiFileFormat", "javax.sound.midi.spi.MidiFileReader.getSequence",
+			"javax.sound.midi.spi.SoundbankReader.getSoundbank",
+			"javax.sound.sampled.spi.AudioFileReader.getAudioFileFormat",
+			"javax.sound.sampled.spi.AudioFileReader.getAudioInputStream", "javax.swing.ImageIcon.<init>", "javax.xml.catalog.CatalogManager.catalog",
 			"javax.xml.catalog.CatalogManager.catalogResolver",
 			"javax.xml.transform.stream.StreamSource.<init>", "javax.xml.transform.stream.StreamSource.setSystemId",
 			"javax.xml.validation.SchemaFactory.newSchema", "jdk.jfr.Configuration.create",
@@ -1333,7 +1337,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	/**
 	 * The JDK methods that write the file they are given, creating it if it is
 	 * missing. Only the file among their arguments is a path, and no field of the
-	 * receiver is.
+	 * receiver is. A transformation is given none: its source and result name the
+	 * files, and its settings are no paths.
 	 */
 	@Nonnull
 	private static final Set<String> NAMED_FILE_WRITERS = Set.of(
@@ -1341,10 +1346,20 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			"com.sun.management.HotSpotDiagnosticMXBean.dumpThreads", "java.awt.color.ICC_Profile.write",
 			"java.lang.classfile.ClassFile.buildModuleTo", "java.lang.classfile.ClassFile.buildTo",
 			"java.net.http.HttpResponse.BodyHandlers.ofFile", "java.net.http.HttpResponse.BodySubscribers.ofFile",
-			"javax.sound.midi.MidiSystem.write", "javax.sound.sampled.AudioSystem.write",
+			"javax.sound.midi.MidiSystem.write", "javax.sound.midi.spi.MidiFileWriter.write",
+			"javax.sound.sampled.AudioSystem.write", "javax.sound.sampled.spi.AudioFileWriter.write",
+			"javax.xml.transform.Transformer.transform", "org.w3c.dom.ls.LSSerializer.writeToURI",
+			"jdk.management.jfr.FlightRecorderMXBean.copyTo",
 			"javax.xml.transform.stream.StreamResult.<init>", "javax.xml.transform.stream.StreamResult.setSystemId",
 			"jdk.jfr.Recording.dump", "jdk.jfr.Recording.setDestination", "jdk.jfr.consumer.RecordingFile.write",
 			"jdk.jfr.consumer.RecordingStream.dump", "jdk.management.jfr.RemoteRecordingStream.dump");
+
+	/**
+	 * The names of the colour profiles the JDK holds itself.
+	 */
+	@Nonnull
+	private static final Set<String> COLOUR_PROFILES = Set.of("CIEXYZ.pf", "GRAY.pf", "LINEAR_RGB.pf", "PYCC.pf",
+			"sRGB.pf");
 
 	/**
 	 * The JDK methods that are given a folder and write files of names the code does
@@ -1401,6 +1416,79 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		return isAmong(NAMED_FILE_READERS, methodKey, methodName, instance)
 				|| isAmong(NAMED_FILE_WRITERS, methodKey, methodName, instance)
 				|| isAmong(NAMED_FOLDER_WRITERS, methodKey, methodName, instance);
+	}
+
+	/**
+	 * Returns the arguments of a call with a file in place of the text that names
+	 * it, for the methods whose text is not their first argument.
+	 *
+	 * @param methodKey  the called method as declaring type and name
+	 * @param methodName the called method's name
+	 * @param parameters the call arguments
+	 * @param instance   the receiver, or {@code null}
+	 * @return the arguments to check
+	 */
+	@Nonnull
+	private static Object[] withNamedFile(@Nonnull String methodKey, @Nonnull String methodName,
+			@Nonnull Object[] parameters, @Nullable Object instance) {
+		if (!(parameterAt(parameters, 1) instanceof String name)) {
+			return parameters;
+		}
+		if (isAmong(Set.of("jdk.management.jfr.FlightRecorderMXBean.copyTo"), methodKey, methodName, instance)) {
+			return new Object[] { new File(name) };
+		}
+		if (isAmong(Set.of("org.w3c.dom.ls.LSSerializer.writeToURI"), methodKey, methodName, instance)) {
+			return new Object[] { fileAtAddress(name) };
+		}
+		return parameters;
+	}
+
+	/**
+	 * Returns the file a text address names: a plain name or a {@code file:}
+	 * address. Where the JDK could read the text as another file than the one it
+	 * shows, the root of the file system stands for it, so only a policy that
+	 * allows every file allows the call.
+	 *
+	 * @param address the address
+	 * @return the file, or {@code null} for an address on the network
+	 */
+	@Nullable
+	private static File fileAtAddress(@Nonnull String address) {
+		if (address.matches("(?is)(https?|ftp):.+")) {
+			return null;
+		}
+		boolean hasScheme = address.regionMatches(true, 0, "file:", 0, "file:".length());
+		String name = hasScheme ? address.substring("file:".length()).replaceFirst("^///", "/") : address;
+		File file = new File(name).getAbsoluteFile();
+		String shown = file.getPath().replace(File.separatorChar, '/');
+		boolean isPlain = (!hasScheme || name.matches("(?s)/(?!/).*"))
+				&& !shown.matches("(?s).*(..:|[%?#\\\\\\s]|\\.\\.).*");
+		return isPlain ? file : new File(File.separator).getAbsoluteFile();
+	}
+
+	/**
+	 * Tells whether a call asks for a colour profile that the JDK holds itself. The
+	 * JDK looks for a file of that name first, in the working folder and in the
+	 * folders of two properties.
+	 *
+	 * @param methodKey  the called method as declaring type and name
+	 * @param parameters the call arguments
+	 * @return whether the name leads to no file
+	 */
+	private static boolean isBuiltInColourProfile(@Nonnull String methodKey, @Nullable Object[] parameters) {
+		if (!"java.awt.color.ICC_Profile.getInstance".equals(methodKey)
+				|| !(parameterAt(parameters, 0) instanceof String name) || !COLOUR_PROFILES.contains(name)
+				|| new File(name).isFile()) {
+			return false;
+		}
+		for (String property : List.of("java.iccprofile.path", "java.class.path")) {
+			for (String folder : System.getProperty(property, "").split(File.pathSeparator)) {
+				if (new File(folder + File.separator + name).isFile()) {
+					return false;
+				}
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -3477,6 +3565,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		if (namesAFileForTheJdk(declaringTypeName + "." + methodName, methodName, instance)) {
 			attributes = new Object[0];
+			parameters = withNamedFile(declaringTypeName + "." + methodName, methodName, parameters, instance);
 		}
 		refuseChangeOfProtectedPath(action, declaringTypeName, methodName, fullMethodSignature, attributes, parameters,
 				instance, systemMethodToCheck, studentCalledMethod, thisJoinPoint);

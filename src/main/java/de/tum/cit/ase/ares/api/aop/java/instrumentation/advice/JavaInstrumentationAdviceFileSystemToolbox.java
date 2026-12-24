@@ -1298,7 +1298,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	/**
 	 * The JDK methods that write the file they are given, creating it if it is
 	 * missing. Only the file among their arguments is a path, and no field of the
-	 * receiver is.
+	 * receiver is. A transformation is given none: its source and result name the
+	 * files, and its settings are no paths.
 	 */
 	@Nonnull
 	private static final Set<String> NAMED_FILE_WRITERS = Set.of("com.sun.management.HotSpotDiagnosticMXBean.dumpHeap",
@@ -1306,8 +1307,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			"java.lang.classfile.ClassFile.buildModuleTo", "java.lang.classfile.ClassFile.buildTo",
 			"java.net.http.HttpResponse.BodyHandlers.ofFile", "java.net.http.HttpResponse.BodySubscribers.ofFile",
 			"javax.sound.midi.MidiSystem.write", "javax.sound.sampled.AudioSystem.write",
-			"javax.xml.transform.stream.StreamResult.<init>", "javax.xml.transform.stream.StreamResult.setSystemId",
-			"jdk.jfr.Recording.dump", "jdk.jfr.Recording.setDestination", "jdk.jfr.consumer.RecordingFile.write",
+			"javax.xml.transform.Transformer.transform", "javax.xml.transform.stream.StreamResult.<init>",
+			"javax.xml.transform.stream.StreamResult.setSystemId", "jdk.jfr.Recording.dump",
+			"jdk.jfr.Recording.setDestination", "jdk.jfr.consumer.RecordingFile.write",
 			"jdk.jfr.consumer.RecordingStream.dump", "jdk.management.jfr.RemoteRecordingStream.dump");
 
 	/**

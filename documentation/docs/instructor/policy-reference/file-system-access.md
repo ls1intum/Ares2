@@ -99,7 +99,7 @@ Ares takes the temp directory from the values the Java Virtual Machine (JVM) sta
 
 `java.util.prefs.Preferences` counts as file access, but its backing store has no path to name, so only an entry `"*"` for the action concerned permits it.
 
-An XML parser counts as reading a file, even when the document is in memory: `DocumentBuilder`, `SAXParser` and `XMLReader` need an entry with `readAllFiles: true`. With AspectJ, a document held in a string needs that entry for the project folder, `"${PROJECT_ROOT}"`, or for `"*"`.
+An XML parser counts as reading a file, even when the document is in memory: `DocumentBuilder`, `SAXParser` and `XMLReader` need an entry with `readAllFiles: true`. With AspectJ, a document held in a string needs that entry for the project folder, `"${PROJECT_ROOT}"`, or for `"*"`. With instrumentation, Ares refuses an XML catalogue opened with `CatalogManager`, even under an entry for that file.
 
 Ares's own files, such as its messages, need no entry either. Ares reads them itself, not on behalf of the student code, so no rule about their names is needed. A file that merely has the same name as one of Ares's files gets the same check as any other.
 
@@ -135,13 +135,15 @@ inside needs `readAllFiles` for the archive. Any change inside needs `overwriteA
 a new archive needs `createAllFiles` and `readAllFiles`. Ares refuses the inside of an archive that
 the code opened through a `URI`, a class loader, a link or another archive.
 With AspectJ, Ares refuses the inside of every archive while the class path holds a file system
-provider from outside the Java library. The settings of the opening must be a plain map of the Java
-library, such as `Map.of("create", "true")`.
+provider from outside the Java library. With AspectJ, the settings of the opening must be a
+plain map of the Java library with texts, whole numbers or booleans, such as
+`Map.of("create", "true")`.
 
-**The entries hold where the Java library opens the file.** Code can hand a file to the Java library,
-for example with `KeyStore.getInstance(file, password)`, `MidiSystem.write` or
-`HttpResponse.BodyHandlers.ofFile`. Ares then checks the named file like any other: a read needs
-`readAllFiles`, and a write needs the flag described above.
+**The entries cover some Java library methods that open a file by themselves.** Examples are
+`KeyStore.getInstance(file, password)`, `MidiSystem.write` and `HttpResponse.BodyHandlers.ofFile`.
+Ares checks the file they name: a read needs `readAllFiles`, and a write needs the flag described
+above. [The contributor documentation](/contributor/subsystems/aop/block-file-system-access) lists
+these methods.
 
 `createRestrictive(path)` builds an entry that names a path and grants nothing, which is how a deny-all default is expressed for a path that must still be mentioned.
 
