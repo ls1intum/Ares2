@@ -22,8 +22,10 @@ import org.junit.platform.engine.TestExecutionResult;
 import org.junit.platform.testkit.engine.EngineExecutionResults;
 import org.junit.platform.testkit.engine.EngineTestKit;
 
+import de.tum.cit.ase.ares.api.Deadline;
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.StrictTimeout;
+import de.tum.cit.ase.ares.api.jupiter.Hidden;
 import de.tum.cit.ase.ares.api.jupiter.Public;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.lifecycle.ProviderReader;
 import de.tum.cit.ase.ares.testutilities.ChildJvm;
@@ -45,9 +47,9 @@ class InitialiserTimeoutTest {
 	private static final String TRUSTED_FILE = "src/test/java/de/tum/cit/ase/ares/integration/aop/allowed/subject/trusted.txt";
 	/** A file the policy does not allow to be read. */
 	private static final String FORBIDDEN_FILE = "pom.xml";
-	/** The mode combinations, as the fixtures' names end. */
+	/** How the names of the endless fixtures end: the mode, or a hidden class. */
 	private static final List<String> MODES = List.of("ArchunitAspectJ", "ArchunitInstrumentation", "WalaAspectJ",
-			"WalaInstrumentation");
+			"WalaInstrumentation", "HiddenArchunitAspectJ", "HiddenArchunitInstrumentation");
 	/** How long a JVM may take until Ares has ended it, in seconds. */
 	private static final long LIMIT_SECONDS = 90;
 
@@ -145,7 +147,8 @@ class InitialiserTimeoutTest {
 	 * @throws Exception if the JVM cannot be observed
 	 */
 	@ParameterizedTest
-	@ValueSource(strings = { "ArchunitAspectJ", "ArchunitInstrumentation", "WalaAspectJ", "WalaInstrumentation" })
+	@ValueSource(strings = { "ArchunitAspectJ", "ArchunitInstrumentation", "WalaAspectJ", "WalaInstrumentation",
+			"HiddenArchunitAspectJ", "HiddenArchunitInstrumentation" })
 	void endlessInitialiserEndsTheJvm(String mode) throws Exception {
 		Process jvm = JVMS.get(mode);
 		boolean ended = jvm.waitFor(LIMIT_SECONDS, TimeUnit.SECONDS);
@@ -198,6 +201,47 @@ class InitialiserTimeoutTest {
 				.allEvents().failed().stream().map(event -> event.getRequiredPayload(TestExecutionResult.class)
 						.getThrowable().map(Throwable::getMessage).orElse(event.getTestDescriptor().getDisplayName()))
 				.toList();
+	}
+
+	/**
+	 * An endless static initialiser of a hidden class under ArchUnit and AspectJ.
+	 */
+	@Hidden
+	@Deadline("2000-01-01 00:00 UTC")
+	@StrictTimeout(2)
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class EndlessHiddenArchunitAspectJ {
+
+		static {
+			spin();
+		}
+
+		/** Never runs, since its class never finishes. */
+		@Test
+		void neverRuns() {
+			assertTrue(true);
+		}
+	}
+
+	/**
+	 * An endless static initialiser of a hidden class under ArchUnit and
+	 * instrumentation.
+	 */
+	@Hidden
+	@Deadline("2000-01-01 00:00 UTC")
+	@StrictTimeout(2)
+	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class EndlessHiddenArchunitInstrumentation {
+
+		static {
+			spin();
+		}
+
+		/** Never runs, since its class never finishes. */
+		@Test
+		void neverRuns() {
+			assertTrue(true);
+		}
 	}
 
 	/** An endless static initialiser under ArchUnit and AspectJ. */

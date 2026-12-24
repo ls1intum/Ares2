@@ -119,6 +119,10 @@ student code, every test under that policy fails with the reason. A static `@Tem
 `@AutoClose` field can then still make JUnit run the initialiser unrestricted before those tests
 fail.
 
+Ares itself does not run the initialiser of a class whose hidden tests all still wait for their
+deadline. JUnit or other code that uses the class earlier can still run it, for example for such a
+field. Avoid such fields in a hidden test class.
+
 A thread that starts before its test, in a field, a constructor or `@BeforeAll`, keeps the
 allowances of that phase until Ares applies the policy of the next test. A set-up or set-down
 without a policy runs unrestricted, with one limit. Once an Ares test has run, Ares can refuse a
