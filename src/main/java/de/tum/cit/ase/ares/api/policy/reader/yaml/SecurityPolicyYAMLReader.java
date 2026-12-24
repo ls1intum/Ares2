@@ -1,9 +1,13 @@
 package de.tum.cit.ase.ares.api.policy.reader.yaml;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -60,6 +64,9 @@ public class SecurityPolicyYAMLReader extends SecurityPolicyReader {
 	 */
 	private static final Pattern ARES_PREFIX = Pattern.compile(
 			"Ares (?:Security Error \\(Reason: [^;()]+; Stage: [^()]+\\)|Sicherheitsfehler \\(Grund: [^;()]+; Phase: [^()]+\\)): ");
+
+	/** The field of a policy file that names its parent. */
+	private static final String PARENT_FIELD = "extendsThePolicyFile";
 
 	/**
 	 * The project root for {@code ${PROJECT_ROOT}}, or null for the file's folder.
@@ -148,6 +155,56 @@ public class SecurityPolicyYAMLReader extends SecurityPolicyReader {
 		SecurityPolicy policy = readOneFile(leaf, projectRoot);
 		return SecurityPolicyComposer.compose(leaf, policy, annotationPresets,
 				parent -> readOneFile(parent, projectRoot), objectMapper);
+	}
+
+	/**
+	 * Follows the parent files from a policy file upwards. It stops where a file is
+	 * missing, cannot be read or names no parent inside its folder, as the test
+	 * using that policy is then refused itself.
+	 *
+	 * @param securityPolicyPath the policy file, which may be missing or unreadable
+	 * @return the parents as written, the nearest first
+	 */
+	@Override
+	@Nonnull
+	public List<Path> parentFilesNamedBy(@Nonnull Path securityPolicyPath) {
+		Set<Path> seen = new LinkedHashSet<>();
+		List<Path> parents = new ArrayList<>();
+		Path current = securityPolicyPath;
+		while (current != null) {
+			Path parent = null;
+			try {
+				Path real = current.toRealPath();
+				String written = seen.add(real) ? parentNamedIn(real) : null;
+				parent = written == null || Path.of(written).isAbsolute() ? null : real.resolveSibling(written);
+			} catch (IOException | SecurityException | InvalidPathException unreadable) {
+				return parents;
+			}
+			if (parent != null) {
+				parents.add(parent);
+			}
+			current = parent;
+		}
+		return parents;
+	}
+
+	/**
+	 * Reads which parent a policy file names, without checking the rest of it. Only
+	 * a file holding the name of that field is parsed.
+	 *
+	 * @param path the policy file
+	 * @return the parent as written, or null if it names none
+	 * @throws IOException if the file cannot be read or parsed
+	 */
+	@Nullable
+	private String parentNamedIn(@Nonnull Path path) throws IOException {
+		String text = Files.readString(path);
+		if (!text.contains(PARENT_FIELD)) {
+			return null;
+		}
+		JsonNode root = objectMapper.readTree(text);
+		JsonNode parent = root == null ? null : root.get(PARENT_FIELD);
+		return parent == null || !parent.isTextual() ? null : parent.textValue();
 	}
 
 	/**

@@ -146,6 +146,8 @@ public class SecurityPolicyReaderAndDirectorTest {
 			try (MockedStatic<SecurityPolicyReader> readerMock = mockStatic(SecurityPolicyReader.class);
 					MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
 				stubReaderAndDirectorChain(readerMock, directorMock);
+				readerMock.when(() -> SecurityPolicyReader.selectSecurityPolicyReader(other, projectFolderPath))
+						.thenReturn(mockSecurityPolicyReader);
 
 				SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(securityPolicyFilePath)
 						.projectFolderPath(projectFolderPath).otherPolicyFilePaths(testClasses -> List.of(other))
@@ -178,6 +180,40 @@ public class SecurityPolicyReaderAndDirectorTest {
 				List<Path> expected = new ArrayList<>(PolicyFileWay.pathsOnTheWayTo(securityPolicyFilePath));
 				expected.add(parent.toRealPath());
 				verify(mockFactoryAndBuilder).protectFromChange(expected);
+			}
+		}
+
+		/**
+		 * The parents of this test's policy and of another test's policy are protected
+		 * together with the links their names pass, even a parent that does not exist
+		 * yet. A policy that cannot be read ends its own chain only.
+		 */
+		@Test
+		@DisplayName("Should protect the way to every parent, also for the policies of the other tests")
+		void shouldProtectTheWayToEveryParent() throws Exception {
+			String head = "thisPolicyFileCompliesToThePolicyVersion: 1\n";
+			Path folder = tempDir.toRealPath();
+			Path parent = Files.writeString(folder.resolve("parent.yaml"), head);
+			Path link = Files.createSymbolicLink(folder.resolve("link.yaml"), parent);
+			Files.writeString(securityPolicyFilePath, head + "extendsThePolicyFile: link.yaml\n");
+			Path other = Files.writeString(folder.resolve("other.yaml"), head + "extendsThePolicyFile: middle.yaml\n");
+			Path middle = Files.writeString(folder.resolve("middle.yaml"), head + "extendsThePolicyFile: later.yaml\n");
+			Path broken = Files.writeString(folder.resolve("broken.yaml"), "extendsThePolicyFile: [");
+			Path unknown = Files.writeString(folder.resolve("policy.txt"), "extendsThePolicyFile: parent.yaml");
+			Path loop = Files.writeString(folder.resolve("loop.yaml"), "extendsThePolicyFile: loop.yaml");
+			Path own = folder.resolve(securityPolicyFilePath.getFileName());
+			try (MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+				directorMock.when(() -> SecurityPolicyDirector.selectSecurityPolicyDirector(any()))
+						.thenReturn(mockSecurityPolicyDirector);
+				when(mockSecurityPolicyDirector.createTestCases(any(), any(), any())).thenReturn(mockFactoryAndBuilder);
+
+				SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(null)
+						.projectFolderPath(projectFolderPath)
+						.otherPolicyFilePaths(testClasses -> List.of(own, other, broken, unknown, loop)).build()
+						.createTestCases();
+
+				verify(mockFactoryAndBuilder).protectFromChange(
+						List.of(own, parent, link, other, middle, folder.resolve("later.yaml"), broken, unknown, loop));
 			}
 		}
 

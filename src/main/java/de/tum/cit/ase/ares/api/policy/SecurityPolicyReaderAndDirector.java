@@ -203,13 +203,18 @@ public class SecurityPolicyReaderAndDirector {
 					annotationPresets);
 			securityPolicy = composed.securityPolicy();
 			composed.policyFiles().forEach(file -> pathsProtectedFromChange.addAll(pathsOnTheWayTo(file)));
+			securityPolicyReader.parentFilesNamedBy(nonNullPolicyPath)
+					.forEach(parent -> pathsProtectedFromChange.addAll(pathsOnTheWayTo(parent)));
 			policyFileName = nonNullPolicyPath.getFileName();
 		}
 		securityPolicyDirector = SecurityPolicyDirector.selectSecurityPolicyDirector(securityPolicy);
 		this.securityTestCaseFactoryAndBuilder = securityPolicyDirector.createTestCases(securityPolicy, projectRoot,
 				withinPath);
-		otherPolicyFilePaths.apply(listedTestClasses(securityPolicy)).forEach(
-				other -> pathsProtectedFromChange.addAll(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(other)));
+		for (Path other : otherPolicyFilePaths.apply(listedTestClasses(securityPolicy))) {
+			pathsProtectedFromChange.addAll(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(other));
+			parentsOfAnotherPolicy(other, projectRoot).forEach(
+					parent -> pathsProtectedFromChange.addAll(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(parent)));
+		}
 		if (policyFileName != null) {
 			this.securityTestCaseFactoryAndBuilder.namePolicyFile(policyFileName.toString());
 		}
@@ -229,6 +234,23 @@ public class SecurityPolicyReaderAndDirector {
 			return List.of();
 		}
 		return securityPolicy.regardingTheSupervisedCode().theFollowingClassesAreTestClasses();
+	}
+
+	/**
+	 * The parent files the policy file of another test builds on, or none where
+	 * Ares knows no such format, as that test is then refused itself.
+	 *
+	 * @param other       the policy file, as the other test names it
+	 * @param projectRoot the project folder
+	 * @return the parents as written
+	 */
+	@Nonnull
+	private static List<Path> parentsOfAnotherPolicy(@Nonnull Path other, @Nonnull Path projectRoot) {
+		try {
+			return SecurityPolicyReader.selectSecurityPolicyReader(other, projectRoot).parentFilesNamedBy(other);
+		} catch (IllegalArgumentException unknownFormat) {
+			return List.of();
+		}
 	}
 
 	/**

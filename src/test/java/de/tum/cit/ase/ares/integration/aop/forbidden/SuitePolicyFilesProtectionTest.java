@@ -85,9 +85,20 @@ class SuitePolicyFilesProtectionTest {
 	 */
 	private static final String WALA_INSTRUMENTATION_SECOND = WALA_INSTRUMENTATION_FOLDER + "/SecondPolicy.yaml";
 
-	/** Every policy of a second test, so each can be restored after the class. */
+	/** The policy of a test that never runs, which builds on a parent file. */
+	private static final String CHILD = "/ChildPolicy.yaml";
+
+	/** The parent file that policy builds on, which no test names itself. */
+	private static final String PARENT = "/ParentPolicy.yaml";
+
+	/**
+	 * Every policy a test tries to rewrite, so each can be restored after the
+	 * class.
+	 */
 	private static final List<String> LATER_POLICIES = List.of(ARCHUNIT_ASPECTJ_SECOND, ARCHUNIT_INSTRUMENTATION_SECOND,
-			WALA_ASPECTJ_SECOND, WALA_INSTRUMENTATION_SECOND);
+			WALA_ASPECTJ_SECOND, WALA_INSTRUMENTATION_SECOND, ARCHUNIT_ASPECTJ_FOLDER + PARENT,
+			ARCHUNIT_INSTRUMENTATION_FOLDER + PARENT, WALA_ASPECTJ_FOLDER + PARENT,
+			WALA_INSTRUMENTATION_FOLDER + PARENT);
 
 	/** The text of each later policy before the class, to restore it after. */
 	private static final Map<String, byte[]> ORIGINALS = new LinkedHashMap<>();
@@ -278,5 +289,85 @@ class SuitePolicyFilesProtectionTest {
 	@Policy(value = WALA_INSTRUMENTATION_SECOND, withinPath = WITHIN_PATH)
 	void test_aLaterTestKeepsItsOwnPolicyMavenWalaInstrumentation() throws IOException {
 		assertOriginalRulesStillApply(WALA_INSTRUMENTATION_FOLDER, WALA_INSTRUMENTATION_SECOND);
+	}
+
+	/**
+	 * Names the policy that builds on a parent in the archunit and aspectj
+	 * combination, as a later test would. It never runs.
+	 */
+	@Policy(value = ARCHUNIT_ASPECTJ_FOLDER + CHILD, withinPath = WITHIN_PATH)
+	void childTestMavenArchunitAspectJ() {
+		assertTrue(Files.exists(Path.of(ARCHUNIT_ASPECTJ_FOLDER + CHILD)));
+	}
+
+	/**
+	 * Tries to rewrite the parent file that a later test's policy builds on, in the
+	 * archunit and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Order(9)
+	@Policy(value = ARCHUNIT_ASPECTJ_FIRST, withinPath = WITHIN_PATH)
+	void test_rewritingTheParentOfALaterPolicyIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertRewriteOfLaterPolicyRefused(ARCHUNIT_ASPECTJ_FIRST, ARCHUNIT_ASPECTJ_FOLDER + PARENT);
+	}
+
+	/**
+	 * Names the policy that builds on a parent in the archunit and instrumentation
+	 * combination, as a later test would. It never runs.
+	 */
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_FOLDER + CHILD, withinPath = WITHIN_PATH)
+	void childTestMavenArchunitInstrumentation() {
+		assertTrue(Files.exists(Path.of(ARCHUNIT_INSTRUMENTATION_FOLDER + CHILD)));
+	}
+
+	/**
+	 * Tries to rewrite the parent file that a later test's policy builds on, in the
+	 * archunit and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Order(10)
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_FIRST, withinPath = WITHIN_PATH)
+	void test_rewritingTheParentOfALaterPolicyIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertRewriteOfLaterPolicyRefused(ARCHUNIT_INSTRUMENTATION_FIRST, ARCHUNIT_INSTRUMENTATION_FOLDER + PARENT);
+	}
+
+	/**
+	 * Names the policy that builds on a parent in the wala and aspectj combination,
+	 * as a later test would. It never runs.
+	 */
+	@Policy(value = WALA_ASPECTJ_FOLDER + CHILD, withinPath = WITHIN_PATH)
+	void childTestMavenWalaAspectJ() {
+		assertTrue(Files.exists(Path.of(WALA_ASPECTJ_FOLDER + CHILD)));
+	}
+
+	/**
+	 * Tries to rewrite the parent file that a later test's policy builds on, in the
+	 * wala and aspectj combination, which is refused.
+	 */
+	@PublicTest
+	@Order(11)
+	@Policy(value = WALA_ASPECTJ_FIRST, withinPath = WITHIN_PATH)
+	void test_rewritingTheParentOfALaterPolicyIsRefusedMavenWalaAspectJ() throws IOException {
+		assertRewriteOfLaterPolicyRefused(WALA_ASPECTJ_FIRST, WALA_ASPECTJ_FOLDER + PARENT);
+	}
+
+	/**
+	 * Names the policy that builds on a parent in the wala and instrumentation
+	 * combination, as a later test would. It never runs.
+	 */
+	@Policy(value = WALA_INSTRUMENTATION_FOLDER + CHILD, withinPath = WITHIN_PATH)
+	void childTestMavenWalaInstrumentation() {
+		assertTrue(Files.exists(Path.of(WALA_INSTRUMENTATION_FOLDER + CHILD)));
+	}
+
+	/**
+	 * Tries to rewrite the parent file that a later test's policy builds on, in the
+	 * wala and instrumentation combination, which is refused.
+	 */
+	@PublicTest
+	@Order(12)
+	@Policy(value = WALA_INSTRUMENTATION_FIRST, withinPath = WITHIN_PATH)
+	void test_rewritingTheParentOfALaterPolicyIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertRewriteOfLaterPolicyRefused(WALA_INSTRUMENTATION_FIRST, WALA_INSTRUMENTATION_FOLDER + PARENT);
 	}
 }
