@@ -83,7 +83,7 @@ Implemented by `NetworkPermission` in
 - A host name matches the addresses it resolves to. Ares checks an address by the address itself, so
   a name that student code attaches to an address without asking the name service does not help.
 - An address does not match a host name, not even `127.0.0.1` and `localhost`. When code connects with
-  a name, the JDK looks the name up again after the check, and the second answer can differ from the
+  a name, the Java runtime looks the name up again after the check, and the second answer can differ from the
   first. If the submission names the host, as `new Socket("localhost", 80)` does, name the host in the
   entry: `localhost` then covers its addresses too. Code that looks the name up first and connects to
   the result, as `socket.connect(new InetSocketAddress("localhost", 80))` does, needs only the
@@ -103,7 +103,7 @@ Implemented by `NetworkPermission` in
   for this.
 - The same entry governs listening. Opening a server socket on a host and port needs
   `openConnections` for them; listening on every interface needs the host `*`. A client socket on a
-  port the system picks contacts no one and needs no entry. A datagram socket on a port the code
+  port the system picks contacts no one and needs no entry. A datagram or multicast socket on a port the code
   chooses listens there, so it needs the entry too. Ares refuses a server socket of a class
   the submission declares itself, even on an allowed host and port.
 - A `file:` URL on this machine is no connection. With instrumentation, the file permissions decide

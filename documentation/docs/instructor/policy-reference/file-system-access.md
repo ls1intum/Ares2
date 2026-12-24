@@ -118,7 +118,7 @@ Some calls do not open a file but ask about it: whether it exists, whether it is
 
 `Files.probeContentType` reads the start of the file, so it needs `readAllFiles`.
 
-Ares follows links before it compares the path, as it does for reading. Ares refuses a link inside a permitted folder that points outside it, even when the call asks not to follow links or the target is missing. A link that points into a permitted folder is allowed, wherever it lies.
+Ares follows links before it compares the path, as it does for reading. Ares refuses a link inside a permitted folder that points outside it, even when the call asks not to follow links or the target is missing. A link that points into a permitted folder is allowed, wherever it lies. A question about a file inside an open ZIP archive counts as a question about the archive.
 
 With instrumentation, Ares checks the questions the JDK asks while it carries out a call of the student code as well. `Files.walk` and `Files.find` then leave out an entry whose question Ares refuses, instead of failing. Two questions of the JDK stay allowed: `Files.createDirectories` asking about the folders above a permitted path, and the JVM looking for a class file or an archive while it loads a class.
 
