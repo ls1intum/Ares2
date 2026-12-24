@@ -163,7 +163,7 @@ public class SecurityPolicyYAMLReader extends SecurityPolicyReader {
 	 * using that policy is then refused itself.
 	 *
 	 * @param securityPolicyPath the policy file, which may be missing or unreadable
-	 * @return the parents as written, the nearest first
+	 * @return the parents, links in their names kept, the nearest first
 	 */
 	@Override
 	@Nonnull

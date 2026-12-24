@@ -98,9 +98,10 @@ public abstract class SecurityPolicyReader {
 	}
 
 	/**
-	 * Lists the parent files a policy file builds on, as written, without checking
-	 * any of them, so that Ares can protect the way to each before the policy is
-	 * used. This default is for a format without parents.
+	 * Lists the parent files a policy file builds on, without checking any of them,
+	 * so that Ares can protect the way to each. Each is the written name inside the
+	 * real folder of the file that names it, with links in that name kept. This
+	 * default is for a format without parents.
 	 *
 	 * @param securityPolicyPath the policy file, which may be missing or unreadable
 	 * @return the parents, the nearest first, as far as the files can be read

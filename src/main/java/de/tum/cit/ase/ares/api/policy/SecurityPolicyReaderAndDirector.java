@@ -264,7 +264,7 @@ public class SecurityPolicyReaderAndDirector {
 	 *
 	 * @param other       the policy file, as the other test names it
 	 * @param projectRoot the project folder
-	 * @return the parents as written
+	 * @return the parents, links in their names kept
 	 */
 	@Nonnull
 	private static List<Path> parentsOfAnotherPolicy(@Nonnull Path other, @Nonnull Path projectRoot) {
