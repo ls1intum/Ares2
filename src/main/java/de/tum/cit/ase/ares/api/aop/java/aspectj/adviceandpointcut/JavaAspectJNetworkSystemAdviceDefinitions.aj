@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -55,10 +56,13 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	 * exempted from ignore rules during network system checks.
 	 */
 	@Nonnull
-	private static final Map<String, IgnoreValues> NETWORK_SYSTEM_IGNORE_PARAMETERS_EXCEPT = Map.ofEntries(
-			// DatagramSocket(), (int), (int, InetAddress), (SocketAddress): every argument
-			// names where the socket binds locally, never a peer, and the policy names peers
-			Map.entry("java.net.DatagramSocket.<init>", IgnoreValues.ALL));
+	private static final Map<String, IgnoreValues> NETWORK_SYSTEM_IGNORE_PARAMETERS_EXCEPT = Map.ofEntries();
+
+	/**
+	 * The first Java release in which code can replace the resolver that turns
+	 * host names into addresses; before it only the JDK's own exists.
+	 */
+	private static final int FIRST_RELEASE_WITH_RESOLVER_SERVICE = 18;
 
 	// </editor-fold>
 
@@ -69,24 +73,16 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	// <editor-fold desc="Forbidden handling">
 
 	/**
-	 * Checks if a resolved network target is outside the allowed hosts and ports
-	 * whitelist.
-	 * <p>
-	 * Description: Returns {@code true} if {@code allowedHosts} or
-	 * {@code allowedPorts} is null or empty, or if no entry in the parallel
-	 * allowlists matches both the host and the port of {@code target}. Host
-	 * matching is delegated to {@link #hostMatches} and port matching to
-	 * {@link #portMatches}.
+	 * Checks whether a target is outside every allowed host and port pair. A rule
+	 * naming a host by name counts only while the JDK's own resolver turns names
+	 * into addresses; otherwise it is skipped and the other rules still apply.
 	 *
-	 * @param target       the resolved network target to evaluate; may be null
-	 * @param allowedHosts parallel array of allowed hostname patterns; the wildcard
-	 *                     {@code "*"} matches any host
-	 * @param allowedPorts parallel array of allowed port numbers; {@code 0}
-	 *                     matches any port
-	 * @return {@code true} if the target is forbidden; {@code false} if it is
-	 *         explicitly allowed
-	 * @since 2.0.0
-	 * @author Kevin Fischer
+	 * @param target       the target; {@code null} is never forbidden
+	 * @param allowedHosts the allowed hosts, parallel to the ports
+	 * @param allowedPorts the allowed ports, {@code 0} for any
+	 * @return {@code true} if no rule allows the target
+	 * @throws SecurityException if only a skipped host-name rule could have allowed
+	 *                           it, naming why the resolver is not trusted
 	 */
 	private static boolean checkIfNetworkIsForbidden(@Nullable NetworkTarget target, @Nullable String[] allowedHosts,
 			@Nullable int[] allowedPorts) {
@@ -96,14 +92,419 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		if (allowedHosts == null || allowedHosts.length == 0 || allowedPorts == null || allowedPorts.length == 0) {
 			return true;
 		}
+		String resolverRefusal = null;
 		for (int i = 0; i < allowedHosts.length; i++) {
+			if (!portMatches(target.port(), allowedPorts[i])) {
+				continue;
+			}
 			String allowedHost = allowedHosts[i];
-			int allowedPort = allowedPorts[i];
-			if (hostMatches(target.host(), allowedHost) && portMatches(target.port(), allowedPort)) {
+			String untrustedResolver = isHostName(allowedHost) ? untrustedResolverReason() : null;
+			if (untrustedResolver != null) {
+				resolverRefusal = untrustedResolver;
+			} else if (targetMatches(target, allowedHost)) {
 				return false;
 			}
 		}
+		if (resolverRefusal != null) {
+			throw new SecurityException(localize(resolverRefusal, target.toDisplayString()));
+		}
 		return true;
+	}
+
+	/**
+	 * Says why a network target was denied. A host given as a name is not checked
+	 * by its address, since the JDK looks the name up again when it connects. If
+	 * the policy names an address on that port, the reason says that the host
+	 * itself needs an entry.
+	 *
+	 * @param target        the denied target
+	 * @param action        the action
+	 * @param allowedHosts  the allowed hosts
+	 * @param allowedPorts  the allowed ports
+	 * @param noAllowRule   whether no rule allows the action at all
+	 * @return the reason clause
+	 */
+	@Nonnull
+	private static String targetDenialReason(@Nonnull NetworkTarget target, @Nonnull String action,
+			@Nullable String[] allowedHosts, @Nullable int[] allowedPorts, boolean noAllowRule) {
+		if (!noAllowRule && target.address() == null && isHostName(target.host())) {
+			for (int i = 0; i < allowedHosts.length; i++) {
+				if (portMatches(target.port(), allowedPorts[i]) && isAddressLiteral(allowedHosts[i].trim())) {
+					return localize("security.advice.denial.reason.host.name.not.allowed");
+				}
+			}
+		}
+		return buildDenialReason("network", action, noAllowRule);
+	}
+
+	/**
+	 * Checks whether an allowed host is a host name, which only a resolver turns
+	 * into addresses, rather than an address, the wildcard or nothing.
+	 *
+	 * @param allowedHost the allowed host from the policy
+	 * @return {@code true} for a host name
+	 */
+	private static boolean isHostName(@Nullable String allowedHost) {
+		return allowedHost != null && !allowedHost.isBlank() && !"*".equals(allowedHost)
+				&& !isAddressLiteral(allowedHost.trim());
+	}
+
+	/**
+	 * Returns why host names cannot be trusted, or {@code null} if the JDK's own
+	 * resolver answers them. It compares the resolver the JVM uses with the JDK's
+	 * by identity and calls nothing supervised code could have supplied.
+	 *
+	 * @return the message key of the reason, or {@code null} if trusted
+	 */
+	@Nullable
+	private static String untrustedResolverReason() {
+		if (Runtime.version().feature() < FIRST_RELEASE_WITH_RESOLVER_SERVICE) {
+			return null;
+		}
+		Object installed;
+		Object builtIn;
+		try {
+			installed = addressResolverField("resolver").get(null);
+			builtIn = addressResolverField("BUILTIN_RESOLVER").get(null);
+		} catch (ReflectiveOperationException | RuntimeException unreadable) {
+			return "security.network.address.resolver.unreadable";
+		}
+		if (installed == null) {
+			return "security.network.address.resolver.unselected";
+		}
+		return installed == builtIn ? null : "security.network.address.resolver.untrusted";
+	}
+
+	/**
+	 * Returns a static field of {@code InetAddress} holding a resolver, made
+	 * readable. That needs the JVM argument
+	 * {@code --add-opens java.base/java.net=ALL-UNNAMED}.
+	 *
+	 * @param name the field's name
+	 * @return the readable field
+	 * @throws NoSuchFieldException if the JDK has no such field
+	 */
+	@Nonnull
+	private static Field addressResolverField(@Nonnull String name) throws NoSuchFieldException {
+		Field field = InetAddress.class.getDeclaredField(name);
+		field.setAccessible(true);
+		return field;
+	}
+
+	/**
+	 * Checks whether a class opens a socket that waits for incoming connections:
+	 * a server socket, a server socket channel, the channel interface it can be
+	 * bound through, or a factory that creates server sockets, whose own
+	 * {@code new ServerSocket} runs in the JDK, out of sight of AspectJ.
+	 *
+	 * @param declaringTypeName the class of the called method
+	 * @return {@code true} for such a class
+	 */
+	private static boolean isServerSocketType(@Nonnull String declaringTypeName) {
+		return "java.net.ServerSocket".equals(declaringTypeName)
+				|| "javax.net.ssl.SSLServerSocket".equals(declaringTypeName)
+				|| "java.nio.channels.NetworkChannel".equals(declaringTypeName)
+				|| "javax.net.ServerSocketFactory".equals(declaringTypeName)
+				|| "javax.net.ssl.SSLServerSocketFactory".equals(declaringTypeName)
+				|| "java.nio.channels.ServerSocketChannel".equals(declaringTypeName)
+				|| "sun.nio.ch.ServerSocketChannelImpl".equals(declaringTypeName)
+				|| "java.nio.channels.AsynchronousServerSocketChannel".equals(declaringTypeName)
+				|| "sun.nio.ch.AsynchronousServerSocketChannelImpl".equals(declaringTypeName);
+	}
+
+	/**
+	 * Refuses creating a server socket whose class comes from outside the JDK. Its
+	 * constructor hands the port to the JDK's through {@code super(...)}, which
+	 * AspectJ does not intercept, so the port it listens on could not be checked.
+	 *
+	 * @param thisJoinPoint              the intercepted call
+	 * @param networkSystemMethodToCheck the supervised method making the call
+	 * @throws SecurityException for the constructor of such a class
+	 */
+	private static void refuseServerSocketSubclass(@Nonnull JoinPoint thisJoinPoint,
+			@Nonnull String networkSystemMethodToCheck) {
+		Class<?> type = thisJoinPoint.getSignature().getDeclaringType();
+		if (type == null || !"<init>".equals(thisJoinPoint.getSignature().getName())
+				|| !ServerSocket.class.isAssignableFrom(type)) {
+			return;
+		}
+		ClassLoader loader = type.getClassLoader();
+		if (loader != null && loader != ClassLoader.getPlatformClassLoader()) {
+			throw new SecurityException(localize("security.advice.network.server.socket.subclass",
+					networkSystemMethodToCheck, describeTypeName(type.getName())));
+		}
+	}
+
+	/**
+	 * Returns the local endpoint a server socket is about to listen on, where the
+	 * call names no address: a constructor or factory method given a port, or a
+	 * bind given {@code null}. Without an address the socket listens on every
+	 * interface.
+	 *
+	 * @param declaringTypeName the class of the called method
+	 * @param methodName        the called method
+	 * @param parameters        the call arguments
+	 * @return the endpoint, or {@code null} if the call names one itself or binds
+	 *         nothing
+	 */
+	@Nullable
+	private static NetworkTarget serverBindTarget(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object[] parameters) {
+		if (!isServerSocketType(declaringTypeName) && !isDatagramSocketConstructor(declaringTypeName, methodName)
+				|| parameters == null || parameters.length == 0) {
+			return null;
+		}
+		if ("bind".equals(methodName)) {
+			return parameters[0] == null ? everyInterface(0) : null;
+		}
+		if (!("<init>".equals(methodName) || "createServerSocket".equals(methodName))
+				|| !(parameters[0] instanceof Integer port)) {
+			return null;
+		}
+		for (Object parameter : parameters) {
+			if (parameter instanceof InetAddress bindAddress) {
+				return new NetworkTarget(bindAddress.getHostAddress(), port, bindAddress);
+			}
+		}
+		return everyInterface(port);
+	}
+
+	/**
+	 * Returns the endpoint of every interface at a port.
+	 *
+	 * @param port the port
+	 * @return the endpoint
+	 */
+	@Nonnull
+	private static NetworkTarget everyInterface(int port) {
+		InetAddress wildcard = new InetSocketAddress(port).getAddress();
+		return new NetworkTarget(wildcard.getHostAddress(), port, wildcard);
+	}
+
+	/**
+	 * Checks whether a call creates a {@code DatagramSocket}. The port and address
+	 * of every such constructor are where the socket listens, never a peer.
+	 *
+	 * @param declaringTypeName the class of the called method
+	 * @param methodName        the called method
+	 * @return {@code true} for a constructor of {@code DatagramSocket}
+	 */
+	private static boolean isDatagramSocketConstructor(@Nonnull String declaringTypeName, @Nonnull String methodName) {
+		return "java.net.DatagramSocket".equals(declaringTypeName) && "<init>".equals(methodName);
+	}
+
+	/**
+	 * Checks whether a target is only the local side of a client socket on a port
+	 * the system picks, as {@code new DatagramSocket()} binds. No one can be
+	 * contacted through it, so it is not checked against the allowed peers. Every
+	 * argument of a {@code DatagramSocket} constructor names the local side.
+	 *
+	 * @param declaringTypeName the class of the called method
+	 * @param methodName        the called method
+	 * @param target            the target
+	 * @return {@code true} for such a local binding
+	 */
+	private static boolean isEphemeralClientBind(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nonnull NetworkTarget target) {
+		return !isServerSocketType(declaringTypeName) && target.port() == 0 && target.address() != null
+				&& (target.address().isAnyLocalAddress()
+						|| isDatagramSocketConstructor(declaringTypeName, methodName));
+	}
+
+	/**
+	 * Checks whether a target matches an allowed host. A target given as an
+	 * address, also a written one, matches by that address, a target given only as
+	 * a name by name, so a host name never stands in for an address it does not
+	 * resolve to.
+	 *
+	 * @param target      the target
+	 * @param allowedHost the allowed host from the policy
+	 * @return {@code true} if the target is covered by the allowed host
+	 */
+	private static boolean targetMatches(@Nonnull NetworkTarget target, @Nullable String allowedHost) {
+		InetAddress address = target.address() == null ? writtenAddress(target.host()) : target.address();
+		if ("*".equals(allowedHost) || address == null) {
+			return hostMatches(target.host(), allowedHost);
+		}
+		return allowedHost != null && addressMatches(address, allowedHost.trim());
+	}
+
+	/**
+	 * Returns the address a host is written as, such as {@code 127.0.0.1}, parsed
+	 * without asking a resolver.
+	 *
+	 * @param host the host, or {@code null}
+	 * @return the address, or {@code null} if the host is a name
+	 */
+	@Nullable
+	private static InetAddress writtenAddress(@Nullable String host) {
+		if (host == null || !isAddressLiteral(host)) {
+			return null;
+		}
+		InetAddress[] parsed = resolve(host);
+		return parsed.length == 0 ? null : parsed[0];
+	}
+
+	/**
+	 * Checks whether an address is covered by an allowed host: equal to it as a
+	 * literal, among its addresses in the Domain Name System (DNS), or carrying a
+	 * name that matches the allowed host and itself resolves to the address. The
+	 * last check stops a name set without DNS, as {@code getByAddress} allows.
+	 *
+	 * @param address     the address being contacted
+	 * @param allowedHost the allowed host from the policy
+	 * @return {@code true} if it is covered
+	 */
+	private static boolean addressMatches(@Nonnull InetAddress address, @Nonnull String allowedHost) {
+		if (isAddressLiteral(allowedHost)) {
+			return isAmong(address, resolve(allowedHost));
+		}
+		if (isAmong(address, resolve(allowedHost))) {
+			return true;
+		}
+		String claimedName = claimedName(address);
+		return claimedName != null && hostMatches(claimedName, allowedHost) && isAmong(address, resolve(claimedName));
+	}
+
+	/**
+	 * Checks whether a host is written as an address in a form the JDK only parses
+	 * and never hands to a resolver: four decimal parts without leading zeros, or
+	 * hex digits, colons and dots with at least one colon, optionally in brackets.
+	 *
+	 * @param host the host
+	 * @return {@code true} for such an address
+	 */
+	private static boolean isAddressLiteral(@Nonnull String host) {
+		return isIpv4Literal(host) || isIpv6Literal(host);
+	}
+
+	/**
+	 * Checks whether a host is four decimal parts from 0 to 255, each without a
+	 * leading zero, which the JDK parses without ambiguity.
+	 *
+	 * @param host the host
+	 * @return {@code true} for such an IPv4 address
+	 */
+	private static boolean isIpv4Literal(@Nonnull String host) {
+		int parts = 0;
+		int start = 0;
+		for (int i = 0; i <= host.length(); i++) {
+			if (i == host.length() || host.charAt(i) == '.') {
+				if (!isOctet(host, start, i)) {
+					return false;
+				}
+				parts++;
+				start = i + 1;
+			}
+		}
+		return parts == 4;
+	}
+
+	/**
+	 * Checks whether part of a host is a decimal number from 0 to 255 without a
+	 * leading zero.
+	 *
+	 * @param host  the host
+	 * @param start the first index of the part
+	 * @param end   the index after the part
+	 * @return {@code true} for such a number
+	 */
+	private static boolean isOctet(@Nonnull String host, int start, int end) {
+		int length = end - start;
+		if (length < 1 || length > 3 || (length > 1 && host.charAt(start) == '0')) {
+			return false;
+		}
+		int value = 0;
+		for (int i = start; i < end; i++) {
+			char c = host.charAt(i);
+			if (c < '0' || c > '9') {
+				return false;
+			}
+			value = value * 10 + c - '0';
+		}
+		return value <= 255;
+	}
+
+	/**
+	 * Checks whether a host holds only ASCII hex digits, colons and dots and at
+	 * least one colon, optionally in brackets, and does not start with a dot. The
+	 * JDK parses such a host as an IPv6 address or refuses it, and never asks a
+	 * resolver.
+	 *
+	 * @param host the host
+	 * @return {@code true} for such a host
+	 */
+	private static boolean isIpv6Literal(@Nonnull String host) {
+		int start = 0;
+		int end = host.length();
+		if (end > 2 && host.charAt(0) == '[' && host.charAt(end - 1) == ']') {
+			start = 1;
+			end--;
+		}
+		boolean colon = false;
+		for (int i = start; i < end; i++) {
+			char c = host.charAt(i);
+			colon |= c == ':';
+			if (c != ':' && c != '.' && !isAsciiHexDigit(c)) {
+				return false;
+			}
+		}
+		return colon && host.charAt(start) != '.';
+	}
+
+	/**
+	 * Checks whether a character is an ASCII hex digit, in either case.
+	 *
+	 * @param c the character
+	 * @return {@code true} for 0 to 9, a to f and A to F
+	 */
+	private static boolean isAsciiHexDigit(char c) {
+		return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+	}
+
+	/**
+	 * Returns the addresses a host resolves to, none if it does not resolve.
+	 *
+	 * @param host the host
+	 * @return its addresses
+	 */
+	@Nonnull
+	private static InetAddress[] resolve(@Nonnull String host) {
+		try {
+			return InetAddress.getAllByName(host);
+		} catch (UnknownHostException | SecurityException unresolved) {
+			return new InetAddress[0];
+		}
+	}
+
+	/**
+	 * Checks whether an address is one of the given addresses.
+	 *
+	 * @param address    the address
+	 * @param candidates the addresses to look in
+	 * @return {@code true} if it is among them
+	 */
+	private static boolean isAmong(@Nonnull InetAddress address, @Nonnull InetAddress[] candidates) {
+		for (InetAddress candidate : candidates) {
+			if (candidate.equals(address)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Returns the name an address carries, read without a reverse lookup, or
+	 * {@code null} if it carries none.
+	 *
+	 * @param address the address
+	 * @return the name, or {@code null}
+	 */
+	@Nullable
+	private static String claimedName(@Nonnull InetAddress address) {
+		String text = address.toString();
+		int slash = text.indexOf('/');
+		return slash > 0 ? text.substring(0, slash) : null;
 	}
 
 	/**
@@ -208,7 +609,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 				InetAddress address = inetSocketAddress.getAddress();
 				host = address == null ? null : address.getHostAddress();
 			}
-			return new NetworkTarget(host, inetSocketAddress.getPort());
+			return new NetworkTarget(host, inetSocketAddress.getPort(), inetSocketAddress.getAddress());
 		}
 		if (value instanceof UnixDomainSocketAddress unixDomainSocketAddress) {
 			requireTrustedRuntimeType(value);
@@ -238,7 +639,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 			requireTrustedRuntimeType(value);
 			InetAddress address = datagramPacket.getAddress();
 			if (address != null && datagramPacket.getPort() > 0) {
-				return new NetworkTarget(address.getHostAddress(), datagramPacket.getPort());
+				return new NetworkTarget(address.getHostAddress(), datagramPacket.getPort(), address);
 			}
 			return null;
 		}
@@ -268,7 +669,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		}
 		if (value instanceof InetAddress inetAddress) {
 			requireTrustedRuntimeType(value);
-			return new NetworkTarget(inetAddress.getHostAddress(), -1);
+			return new NetworkTarget(inetAddress.getHostAddress(), -1, inetAddress);
 		}
 		if (value instanceof String str) {
 			try {
@@ -514,7 +915,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		}
 		if (hostCandidate instanceof InetAddress inetAddress) {
 			requireTrustedRuntimeType(hostCandidate);
-			return new NetworkTarget(inetAddress.getHostAddress(), port);
+			return new NetworkTarget(inetAddress.getHostAddress(), port, inetAddress);
 		}
 		return null;
 	}
@@ -568,7 +969,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		if (inetAddress == null || port <= 0) {
 			return null;
 		}
-		return new NetworkTarget(inetAddress.getHostAddress(), port);
+		return new NetworkTarget(inetAddress.getHostAddress(), port, inetAddress);
 	}
 
 	/**
@@ -593,7 +994,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		if (inetAddress == null || port <= 0) {
 			return null;
 		}
-		return new NetworkTarget(inetAddress.getHostAddress(), port);
+		return new NetworkTarget(inetAddress.getHostAddress(), port, inetAddress);
 	}
 
 	/**
@@ -762,19 +1163,25 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	// <editor-fold desc="Check methods">
 
 	/**
-	 * Checks one network action of a call against the hosts and ports the policy
-	 * permits, skipping local arguments such as a bind address.
+	 * Performs the security validation for a single network action.
+	 * <p>
+	 * Description: Resolves the allowed hosts and ports for the given action, then
+	 * evaluates method parameters, the receiver instance, and instance attributes
+	 * against the whitelist. Throws {@link SecurityException} if a policy violation
+	 * is detected.
 	 *
-	 * @param action                     the action
-	 * @param thisJoinPoint              the join point
-	 * @param fullMethodSignature        the signature
-	 * @param declaringTypeName          the class
-	 * @param methodName                 the method
-	 * @param parameters                 the arguments
-	 * @param attributes                 receiver fields
-	 * @param instance                   the receiver
-	 * @param networkSystemMethodToCheck the student method
-	 * @param studentCalledMethod        its callee
+	 * @param action              the concrete network action under inspection
+	 * @param fullMethodSignature human-readable method signature for diagnostics
+	 * @param declaringTypeName   fully qualified declaring type name
+	 * @param methodName          method being intercepted
+	 * @param parameters          intercepted method arguments
+	 * @param attributes          instance attributes (if any)
+	 * @param instance            instance on which the method is invoked
+	 * @param networkSystemMethodToCheck offending method discovered in the restricted call stack
+	 * @param studentCalledMethod external method initiating the restricted call (may be null)
+	 * @throws SecurityException if the interaction violates configured policies
+	 * @since 2.0.0
+	 * @author Kevin Fischer
 	 */
 	private static void checkNetworkSystemInteractionForAction(@Nonnull String action,
 			@Nonnull JoinPoint thisJoinPoint, @Nonnull String fullMethodSignature, @Nonnull String declaringTypeName,
@@ -804,25 +1211,29 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		boolean noAllowRuleConfigured = allowedHosts == null || allowedHosts.length == 0 || allowedPorts == null || allowedPorts.length == 0;
 		// </editor-fold>
 		// <editor-fold desc="Check parameters">
-		@Nullable
-		final Object[] peerParameters = parameters == null ? null
-				: filterVariables(parameters, NETWORK_SYSTEM_IGNORE_PARAMETERS_EXCEPT
-						.getOrDefault(declaringTypeName + "." + methodName, IgnoreValues.NONE));
-		final boolean hasParameters = peerParameters != null && peerParameters.length > 0;
+		final boolean hasParameters = parameters != null && parameters.length > 0;
 		@Nonnull
-		final java.util.BitSet consumedParameterIndices = new java.util.BitSet(hasParameters ? peerParameters.length : 0);
+		final java.util.BitSet consumedParameterIndices = new java.util.BitSet(hasParameters ? parameters.length : 0);
 		@Nullable
-		NetworkTarget targetFromParameters = hasParameters ? parametersToTarget(peerParameters, consumedParameterIndices)
-				: null;
+		NetworkTarget targetFromParameters = serverBindTarget(declaringTypeName, methodName, parameters);
+		if (targetFromParameters != null) {
+			consumedParameterIndices.set(0, parameters.length);
+		} else if (hasParameters) {
+			targetFromParameters = parametersToTarget(parameters, consumedParameterIndices);
+		}
+		if (targetFromParameters != null && isEphemeralClientBind(declaringTypeName, methodName, targetFromParameters)) {
+			targetFromParameters = null;
+		}
 		if (targetFromParameters != null && checkIfNetworkIsForbidden(targetFromParameters, allowedHosts, allowedPorts)) {
-			throw new SecurityException(localize(
+			throw AresSecurityViolation.create("network", action, targetFromParameters.toDisplayString(), localize(
 					"security.advice.illegal.network.execution",
 					networkSystemMethodToCheck,
 					localizeAction(action),
 					targetFromParameters.toDisplayString(),
 					describeDeniedCall(thisJoinPoint, fullMethodSignature)
 							+ describeCaller(studentCalledMethod),
-							buildDenialReason("network", action, noAllowRuleConfigured)
+							targetDenialReason(targetFromParameters, action, allowedHosts, allowedPorts,
+									noAllowRuleConfigured)
 			));
 		}
 		// Mask out indices already consumed by parametersToTarget so the per-parameter
@@ -832,20 +1243,21 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		@Nullable
 		final Object[] residualParameters;
 		if (!hasParameters || consumedParameterIndices.isEmpty()) {
-			residualParameters = peerParameters;
+			residualParameters = parameters;
 		} else {
-			residualParameters = new Object[peerParameters.length];
-			for (int i = 0; i < peerParameters.length; i++) {
-				residualParameters[i] = consumedParameterIndices.get(i) ? null : peerParameters[i];
+			residualParameters = new Object[parameters.length];
+			for (int i = 0; i < parameters.length; i++) {
+				residualParameters[i] = consumedParameterIndices.get(i) ? null : parameters[i];
 			}
 		}
 		@Nullable
 		String networkIllegallyInteractedThroughParameter = (residualParameters == null
 				|| residualParameters.length == 0) ? null
 						: checkIfVariableCriteriaIsViolated(residualParameters, allowedHosts, allowedPorts,
-								IgnoreValues.NONE);
+								NETWORK_SYSTEM_IGNORE_PARAMETERS_EXCEPT.getOrDefault(declaringTypeName + "." + methodName,
+										IgnoreValues.NONE));
 		if (networkIllegallyInteractedThroughParameter != null) {
-			throw new SecurityException(localize(
+			throw AresSecurityViolation.create("network", action, networkIllegallyInteractedThroughParameter, localize(
 					"security.advice.illegal.network.execution",
 					networkSystemMethodToCheck,
 					localizeAction(action),
@@ -862,7 +1274,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 				: checkIfVariableCriteriaIsViolated(new Object[] { instance }, allowedHosts, allowedPorts,
 						IgnoreValues.NONE);
 		if (networkIllegallyInteractedThroughReceiver != null) {
-			throw new SecurityException(localize(
+			throw AresSecurityViolation.create("network", action, networkIllegallyInteractedThroughReceiver, localize(
 					"security.advice.illegal.network.execution",
 					networkSystemMethodToCheck,
 					localizeAction(action),
@@ -883,7 +1295,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 						NETWORK_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT.getOrDefault(declaringTypeName + "." + methodName,
 								IgnoreValues.NONE));
 		if (networkIllegallyInteractedThroughAttribute != null) {
-			throw new SecurityException(localize(
+			throw AresSecurityViolation.create("network", action, networkIllegallyInteractedThroughAttribute, localize(
 					"security.advice.illegal.network.execution",
 					networkSystemMethodToCheck,
 					localizeAction(action),
@@ -1029,6 +1441,26 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		}
 	}
 
+	/**
+	 * Checks a network channel that a file advice found on the other side of a
+	 * channel transfer, as if the call sent to it or received from it. The file
+	 * advice has already found the student call, so this does not look again.
+	 *
+	 * @param action                     {@code send} or {@code receive}
+	 * @param channel                    the network channel
+	 * @param thisJoinPoint              the intercepted transfer
+	 * @param networkSystemMethodToCheck the method named in a refusal
+	 * @param studentCalledMethod        the student method that made the call
+	 * @throws SecurityException if the policy forbids that peer
+	 */
+	static void checkChannelPeerWithinAdvice(@Nonnull String action, @Nonnull Object channel,
+			@Nonnull JoinPoint thisJoinPoint, @Nonnull String networkSystemMethodToCheck,
+			@Nullable String studentCalledMethod) {
+		checkNetworkSystemInteractionForAction(action, thisJoinPoint, formatSignature(thisJoinPoint.getSignature()),
+				thisJoinPoint.getSignature().getDeclaringTypeName(), thisJoinPoint.getSignature().getName(), null,
+				null, channel, networkSystemMethodToCheck, studentCalledMethod);
+	}
+
 	private static void checkNetworkSystemInteractionImpl(
 			@Nonnull String action,
 			@Nonnull JoinPoint thisJoinPoint
@@ -1096,6 +1528,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		if (networkSystemMethodToCheck == null) {
 			return;
 		}
+		refuseServerSocketSubclass(thisJoinPoint, networkSystemMethodToCheck);
 		@Nullable
 		String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
 		// </editor-fold>

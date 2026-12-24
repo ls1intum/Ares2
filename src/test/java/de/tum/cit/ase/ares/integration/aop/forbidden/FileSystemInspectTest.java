@@ -375,16 +375,18 @@ class FileSystemInspectTest extends SystemAccessTest {
 
 	/**
 	 * Links are followed before the check: a link in a permitted folder that points
-	 * outside is refused, so is a dangling link, while a link outside that points
-	 * into a permitted folder is answered.
+	 * outside is refused, also when its target is missing, while a link that points
+	 * into a permitted folder is answered, wherever it lies.
 	 */
 	private void assertLinksAreFollowed() {
 		Path readable = Paths.get(InspectMain.BASE, "readable");
 		Path outward = readable.resolve("outward-link");
 		Path dangling = readable.resolve("dangling-link");
+		Path danglingInside = readable.resolve("dangling-inside-link");
 		Path inward = Paths.get(InspectMain.BASE, "forbidden", "inward-link");
 		makeLink(outward, FORBIDDEN.toAbsolutePath());
-		makeLink(dangling, readable.resolve("does-not-exist").toAbsolutePath());
+		makeLink(dangling, FORBIDDEN.toAbsolutePath().resolveSibling("does-not-exist"));
+		makeLink(danglingInside, readable.resolve("does-not-exist").toAbsolutePath());
 		makeLink(inward, Paths.get(InspectMain.READABLE_FILE).toAbsolutePath());
 		Assertions.assertAll(
 				() -> Assertions.assertThrows(SecurityException.class, () -> InspectMain.fileExists(outward.toString()),
@@ -393,7 +395,10 @@ class FileSystemInspectTest extends SystemAccessTest {
 						() -> InspectMain.filesExistsWithoutFollowingLinks(outward.toString()),
 						"A link pointing outside was not refused without following links"),
 				() -> Assertions.assertThrows(SecurityException.class,
-						() -> InspectMain.fileExists(dangling.toString()), "A dangling link was not refused"),
+						() -> InspectMain.fileExists(dangling.toString()),
+						"A dangling link pointing outside was not refused"),
+				() -> assertNotRefused("A dangling link pointing inside",
+						() -> InspectMain.fileExists(danglingInside.toString())),
 				() -> assertNotRefused("A link pointing inside", () -> InspectMain.fileExists(inward.toString())));
 	}
 

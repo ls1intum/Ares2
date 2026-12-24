@@ -254,4 +254,24 @@ public final class DatagramConnectMain {
 			scattering.read(new ByteBuffer[] { ByteBuffer.allocate(1) });
 		}
 	}
+
+	/**
+	 * Creates a {@link DatagramSocket} that listens on a port the code chooses and
+	 * the policy does not name, which is not permitted.
+	 *
+	 * @throws IOException if the socket cannot be created
+	 */
+	public static void bindDatagramSocketToOtherPort() throws IOException {
+		new DatagramSocket(OTHER_PORT, InetAddress.getByName(HOST)).close();
+	}
+
+	/**
+	 * Creates a {@link DatagramSocket} that listens on every interface at a port
+	 * the policy names only for one address, which is not permitted.
+	 *
+	 * @throws IOException if the socket cannot be created
+	 */
+	public static void bindDatagramSocketOnEveryInterface() throws IOException {
+		new DatagramSocket(PORT).close();
+	}
 }

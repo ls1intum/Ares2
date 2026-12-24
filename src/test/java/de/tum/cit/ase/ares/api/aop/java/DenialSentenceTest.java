@@ -358,6 +358,7 @@ class DenialSentenceTest {
 		keys.add("security.advice.denial.reason.no.action.rule.file");
 		keys.add("security.advice.denial.reason.no.action.rule.network");
 		keys.add("security.advice.denial.reason.command.executable.path.not.allowed");
+		keys.add("security.advice.denial.reason.host.name.not.allowed");
 		keys.add("security.advice.thread.lambda");
 		for (String key : keys) {
 			String rendered = AdviceActionWording.inLocale(Locale.forLanguageTag(locale),

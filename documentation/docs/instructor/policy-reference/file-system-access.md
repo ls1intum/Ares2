@@ -92,6 +92,7 @@ Some file accesses are part of what ordinary Java code does and carry no risk, s
 | Formats numbers, dates or text for a locale, or uses a charset | Their data lies inside the Java installation too. |
 | Asks for the content type of a file with `Files.probeContentType` | The JDK reads its own table of file types, such as `~/.mime.types`, itself. The file asked about still needs `readAllFiles`. |
 | Creates a temporary file without naming a directory: `File.createTempFile(prefix, suffix)` or `Files.createTempFile(prefix, suffix)` | The file always lands in the default temp directory, which Ares fixes when the tests start. |
+| Reads or writes through a stream or reader that is not a file, for example `new BufferedReader(new InputStreamReader(System.in))`, a `ByteArrayInputStream`, a `DataInputStream` over a permitted socket, a `ZipInputStream` over memory, or `Properties.load` from a `StringReader` | Only opening a file needs an entry. Ares still refuses a wrapper over a file where the code opens the file. |
 
 A temporary file in a directory the code names still needs an entry for that directory, unless the list has an entry and the directory is exactly the default temp directory. A folder inside the temp directory does not count, and `Files.createTempDirectory` needs an entry too.
 
@@ -116,7 +117,7 @@ Some calls do not open a file but ask about it: whether it exists, whether it is
 
 `Files.probeContentType` reads the start of the file, so it needs `readAllFiles`.
 
-Ares follows links before it compares the path, as it does for reading. Ares refuses a link inside a permitted folder that points outside it, even when the call asks not to follow links, and a link whose target is missing. A link outside that points into a permitted folder is allowed.
+Ares follows links before it compares the path, as it does for reading. Ares refuses a link inside a permitted folder that points outside it, even when the call asks not to follow links or the target is missing. A link that points into a permitted folder is allowed, wherever it lies.
 
 With instrumentation, Ares checks the questions the JDK asks while it carries out a call of the student code as well. `Files.walk` and `Files.find` then leave out an entry whose question Ares refuses, instead of failing. Two questions of the JDK stay allowed: `Files.createDirectories` asking about the folders above a permitted path, and the JVM looking for a class file or an archive while it loads a class.
 
@@ -126,7 +127,29 @@ What this check does not cover:
 - An attribute view from `getFileAttributeView` goes through the check when the code obtains it. Reading attributes from that view later does not, in either backend.
 - `File.getCanonicalPath`, `File.getCanonicalFile`, `Path.toRealPath` and `Path.toUri` do not go through this check.
 
+### What no entry permits
+
+No entry permits reading a class-path resource with `getResourceAsStream`, through a class or a class loader. The class loader chooses the file, so Ares cannot tell which file the call opens.
+
+Ares never lets student code change the policy file its test runs under, even where an entry covers that file, `"*"` included. Ares reads the policy file again before every test, and code that rewrites it chooses the rules of the tests after it, in a later test JVM as well. Ares therefore refuses writing, creating and deleting the policy file, and moving, renaming or deleting any folder above it. Reading the policy file stays allowed, and so does creating its folder again, which already exists. The check follows links and recognises hard links, so Ares refuses writing to the policy file under another name.
+
+The protection covers the file-system calls Ares watches, as every file rule does. Precompile reads no policy file while the tests run, so it has no such protection and needs none.
+
 ## Notes
+
+**Writing a file needs one flag, chosen by whether the file exists.** Opening a file for
+writing needs `createAllFiles` when the file does not exist yet and `overwriteAllFiles` when it
+does. That holds for every way of writing, from `Files.writeString` and `FileWriter` to
+`FileChannel.open` with `CREATE` and `RandomAccessFile` in mode `"rw"`. `createAllFiles` alone therefore lets the code write a new
+file with its content, and `overwriteAllFiles` alone lets it replace an existing file but not
+make one. `CREATE_NEW` always needs `createAllFiles`, and writing without `CREATE` always needs
+`overwriteAllFiles`. A later write through a file that is already open, such as
+`FileChannel.write`, needs `overwriteAllFiles`. `createAllFiles` is enough only where the code
+created the file through an opening that Ares checked, and only through what that opening
+returned. A channel the test class opened still needs `overwriteAllFiles`. With instrumentation,
+Ares checks a write or truncate through an open channel only where the code opens the channel and in
+transfers, not at each call. Ares refuses a write through a link that points to a missing file,
+while a copy or move with `REPLACE_EXISTING` replaces such a link under `overwriteAllFiles`.
 
 `createRestrictive(path)` builds an entry that names a path and grants nothing, which is how a deny-all default is expressed for a path that must still be mentioned.
 

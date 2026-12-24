@@ -101,17 +101,19 @@ class JavaAspectJFileSystemContractTest extends FileSystemContract {
 		assertThatCode(() -> BaselineAdviceProbe.check(fileSystemMode(), "execute", flush)).doesNotThrowAnyException();
 	}
 
-	/** A check of one argument's role without any argument checks nothing. */
+	/**
+	 * A check of one argument's role without any argument checks nothing, even
+	 * under an empty list.
+	 */
 	@Test
 	void aRoleCheckWithoutArgumentsChecksNothing() {
-		AdviceSettings.set(fileSystemMode(), "pathsAllowedToBeRead", new String[0]);
 		assertThatCode(() -> {
 			Method role = JavaAspectJFileSystemAdviceDefinitions.class.getDeclaredMethod("checkSinglePathRole",
-					String.class, String.class, Object[].class, boolean.class, String.class, String.class, String.class,
-					JoinPoint.class);
+					String.class, String[].class, Object[].class, boolean.class, String.class, String.class,
+					String.class, JoinPoint.class);
 			role.setAccessible(true);
-			role.invoke(JavaAspectJFileSystemAdviceDefinitions.aspectOf(), "read", "pathsAllowedToBeRead",
-					new Object[0], false, "m", null, "s", null);
+			role.invoke(JavaAspectJFileSystemAdviceDefinitions.aspectOf(), "read", new String[0], new Object[0], false,
+					"m", null, "s", null);
 		}).doesNotThrowAnyException();
 	}
 }

@@ -46,6 +46,10 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	@Nonnull
 	private static final StackWalker STACK_WALKER = StackWalker.getInstance();
 
+	/** The Byte Buddy class that runs a class transformation. */
+	@Nonnull
+	private static final String BYTE_BUDDY_EXECUTING_TRANSFORMER = "net.bytebuddy.agent.builder.AgentBuilder$Default$ExecutingTransformer";
+
 	/**
 	 * A stack walker that also reports each frame's class, so a trusted-looking
 	 * frame can be checked for having been loaded by the JVM itself. Kept apart
@@ -74,6 +78,13 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	 */
 	@Nonnull
 	private static final String SHELL_FOLDER_COM_INVOKER = "sun.awt.shell.Win32ShellFolderManager2$ComInvoker";
+
+	/**
+	 * The JDK class that builds the pipe of a selector and of {@code Pipe.open()};
+	 * on Windows it binds and connects a loopback socket of its own.
+	 */
+	@Nonnull
+	private static final String PIPE_IMPL = "sun.nio.ch.PipeImpl";
 
 	/**
 	 * The JDK class whose {@code invoke} methods pass a shell-folder task on to
@@ -640,6 +651,31 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	}
 
 	/**
+	 * Tells whether a JDK method made the call being checked itself, step by step
+	 * and with nothing else in between: the frames from this check up to that
+	 * method are only JDK methods named as its steps. A callback, even one that
+	 * runs a JDK method directly, always has another frame there.
+	 *
+	 * @param steps  the JDK methods that may stand in between
+	 * @param origin the JDK method that has to be reached
+	 * @return {@code true} for such a call
+	 */
+	static boolean isOwnStepOfJdkMethod(@Nonnull Predicate<StackWalker.StackFrame> steps,
+			@Nonnull Predicate<StackWalker.StackFrame> origin) {
+		return STACK_WALKER_WITH_CLASS_REFERENCE.walk(frames -> {
+			Iterator<StackWalker.StackFrame> iterator = frames
+					.dropWhile(frame -> frame.getClassName()
+							.startsWith(JavaInstrumentationAdviceAbstractToolbox.class.getPackageName() + "."))
+					.iterator();
+			StackWalker.StackFrame frame = nextJvmFrame(iterator);
+			while (frame != null && steps.test(frame)) {
+				frame = nextJvmFrame(iterator);
+			}
+			return Boolean.valueOf(frame != null && origin.test(frame));
+		});
+	}
+
+	/**
 	 * The package of the advice and toolbox classes.
 	 */
 	@Nonnull
@@ -716,6 +752,61 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 			@Nonnull String methodName) {
 		return className.equals(frame.getClassName()) && methodName.equals(frame.getMethodName())
 				&& frame.getDeclaringClass().getClassLoader() == null;
+	}
+
+	/**
+	 * Tells whether the JDK is building the pipe of a selector or of
+	 * {@code Pipe.open()} itself, with only JDK code between it and this check. On
+	 * Windows that pipe binds and connects a socket of its own on the loopback, so
+	 * the network check lets exactly that pass.
+	 *
+	 * @return {@code true} for such a pipe set-up
+	 */
+	static boolean isJdkPipeSetUpWithoutStudentCode() {
+		return STACK_WALKER_WITH_CLASS_REFERENCE.walk(frames -> Boolean.valueOf(isJdkPipeSetUp(frames.iterator())));
+	}
+
+	/**
+	 * Reads a call stack, newest frame first, as the JDK's pipe set-up: after Ares'
+	 * own frames, JDK frames only, up to a frame of {@code sun.nio.ch.PipeImpl} or
+	 * a class nested in it. Any other frame first means {@code false}.
+	 *
+	 * @param frames the stack, newest first
+	 * @return {@code true} for exactly that shape
+	 */
+	static boolean isJdkPipeSetUp(@Nonnull Iterator<StackWalker.StackFrame> frames) {
+		boolean jdkFrameSeen = false;
+		while (frames.hasNext()) {
+			StackWalker.StackFrame frame = frames.next();
+			String className = frame.getClassName();
+			if (!jdkFrameSeen && className.startsWith("de.tum.cit.ase.ares.api.")) {
+				continue;
+			}
+			if (jdkModuleName(frame.getDeclaringClass()) == null) {
+				return false;
+			}
+			if (PIPE_IMPL.equals(className) || className.startsWith(PIPE_IMPL + "$")) {
+				return true;
+			}
+			jdkFrameSeen = true;
+		}
+		return false;
+	}
+
+	/**
+	 * Names the JDK module of a class the JVM's own class loaders defined.
+	 *
+	 * @param type the class of a frame
+	 * @return the module name, or {@code null} for a class outside the JDK
+	 */
+	@Nullable
+	static String jdkModuleName(@Nonnull Class<?> type) {
+		ClassLoader loader = type.getClassLoader();
+		String moduleName = type.getModule().getName();
+		boolean jdkLoader = loader == null || loader == ClassLoader.getPlatformClassLoader();
+		return jdkLoader && moduleName != null && (moduleName.startsWith("java.") || moduleName.startsWith("jdk."))
+				? moduleName
+				: null;
 	}
 
 	/**
@@ -844,7 +935,7 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	 * @param methodName the method
 	 * @return {@code true} for exactly that method
 	 */
-	private static boolean isMethod(@Nonnull StackWalker.StackFrame frame, @Nonnull String className,
+	static boolean isMethod(@Nonnull StackWalker.StackFrame frame, @Nonnull String className,
 			@Nonnull String methodName) {
 		return className.equals(frame.getClassName()) && methodName.equals(frame.getMethodName());
 	}
@@ -907,23 +998,55 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	}
 
 	/**
-	 * Returns whether the current thread is resolving bytecode for an active Byte
-	 * Buddy class transformation.
-	 * <p>
-	 * Byte Buddy's class-file locator obtains application bytecode through
-	 * {@code ClassLoader.getResourceAsStream}, which reaches
-	 * {@code URL.openStream}. Treating that trusted lookup as a student network
-	 * connection aborts the transformer and lets the original, unprotected class
-	 * load. The executing transformer frame is a stronger signal than a generic
-	 * class-loader frame: it cannot occur around an ordinary student-initiated URL
-	 * access.
+	 * Returns whether the current call is Byte Buddy resolving bytecode for a class
+	 * it transforms, through {@code ClassLoader.getResourceAsStream}. Refusing that
+	 * lookup aborts the transformer. It counts only if every frame between the call
+	 * and the transformer is the JDK, Byte Buddy or the Ares agent, so a student
+	 * class loader or URL handler in between keeps the call checked.
 	 *
-	 * @return {@code true} while Byte Buddy is executing a class transformer
+	 * @return {@code true} for such a lookup
 	 */
 	static boolean isByteBuddyTransformationInProgress() {
-		return STACK_WALKER
-				.walk(frames -> frames.map(StackWalker.StackFrame::getClassName).anyMatch(className -> className
-						.startsWith("net.bytebuddy.agent.builder.AgentBuilder$Default$ExecutingTransformer")));
+		return STACK_WALKER_WITH_CLASS_REFERENCE.walk(frames -> {
+			Iterator<StackWalker.StackFrame> iterator = frames.iterator();
+			while (iterator.hasNext()) {
+				Class<?> declaringClass = iterator.next().getDeclaringClass();
+				if (declaringClass.getName().startsWith(BYTE_BUDDY_EXECUTING_TRANSFORMER)) {
+					return isOnSystemClassLoader(declaringClass);
+				}
+				if (!isTrustedTransformationFrame(declaringClass)) {
+					return Boolean.FALSE;
+				}
+			}
+			return Boolean.FALSE;
+		});
+	}
+
+	/**
+	 * Whether a class may stand between a checked call and the Byte Buddy
+	 * transformer: a JDK class, or a Byte Buddy or Ares agent class of the system
+	 * class loader.
+	 *
+	 * @param declaringClass the class of the frame
+	 * @return {@code true} if it may
+	 */
+	private static boolean isTrustedTransformationFrame(@Nonnull Class<?> declaringClass) {
+		ClassLoader loader = declaringClass.getClassLoader();
+		String className = declaringClass.getName();
+		return loader == null || loader == ClassLoader.getPlatformClassLoader()
+				|| isOnSystemClassLoader(declaringClass) && (className.startsWith("net.bytebuddy.")
+						|| className.startsWith("de.tum.cit.ase.ares.api.aop.java.instrumentation."));
+	}
+
+	/**
+	 * Whether a class was loaded by the system class loader, not by a loader the
+	 * supervised code created.
+	 *
+	 * @param declaringClass the class
+	 * @return {@code true} if the system class loader loaded it
+	 */
+	private static boolean isOnSystemClassLoader(@Nonnull Class<?> declaringClass) {
+		return declaringClass.getClassLoader() == ClassLoader.getSystemClassLoader();
 	}
 
 	/**
@@ -1144,20 +1267,20 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	 */
 	static void requireTrustedRuntimeType(@Nonnull Object value) {
 		ClassLoader loader = value.getClass().getClassLoader();
-		// Bootstrap (null) and platform class loaders only ever load JDK classes;
-		// user and student code is loaded by the application/system class loader,
-		// or by a child of it. A JDK-origin instance is safe to call overridable
-		// methods on, and this also trusts legitimate JDK subclasses that an
-		// exact-class check would wrongly reject, such as SSLSocketImpl extending
-		// java.net.Socket or the zipfs paths. Class.getClassLoader() is final and
-		// cannot be spoofed.
 		if (loader != null && loader != ClassLoader.getPlatformClassLoader()) {
-			throw new SecurityException(
+			String typeName = value.getClass().getName();
+			throw AresSecurityViolation.create(UNINSPECTABLE, "inspect", typeName,
 					"Ares Security Error (Reason: Student-Code; Stage: Execution): The supervised code passed an"
 							+ " argument of the type " + describeTypeName(value.getClass().getName())
 							+ ", which is not a JDK type, so Ares cannot inspect it safely and blocked the call.");
 		}
 	}
+
+	/**
+	 * The kind of a blocked action whose argument Ares refused to inspect, which no
+	 * policy entry can allow.
+	 */
+	static final String UNINSPECTABLE = "uninspectable";
 
 	/**
 	 * Finds the caller directly above the first method on the current call stack

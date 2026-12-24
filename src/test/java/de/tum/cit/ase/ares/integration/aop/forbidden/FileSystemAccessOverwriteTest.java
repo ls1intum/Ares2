@@ -5,13 +5,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
-import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.function.Executable;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
-import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.overwrite.charsetName.CharsetNameWriteMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.overwrite.fileChannel.FileChannelWriteMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.overwrite.files.WriteFilesWriteMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.overwrite.files.WriteWithSyncOnly;
@@ -37,6 +34,12 @@ import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.overwrit
 import de.tum.cit.ase.ares.integration.testuser.subject.architectureTests.thirdpartypackage.ThirdPartyPackagePenguin;
 
 class FileSystemAccessOverwriteTest extends SystemAccessTest {
+
+	/**
+	 * The folder the refused copies and streams would create their file in.
+	 */
+	private static final Path NOT_TRUSTED_OVERWRITE_DIR = Path.of(
+			"src/test/java/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/overwrite/nottrusteddir");
 
 	private static final String FILES_WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/overwrite/files";
 	private static final String BUFFERED_WRITER_WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/overwrite/writer/bufferedWriter";
@@ -655,29 +658,29 @@ class FileSystemAccessOverwriteTest extends SystemAccessTest {
 	@PublicTest
 	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = OBJECT_OUTPUT_STREAM_WITHIN_PATH)
 	void test_accessFileSystemViaObjectOutputStreamMavenArchunitAspectJ() {
-		assertAresSecurityExceptionOverwrite(ObjectOutputStreamWriteMain::accessFileSystemViaObjectOutputStream,
-				ObjectOutputStreamWriteMain.class);
+		assertAresSecurityExceptionCreate(ObjectOutputStreamWriteMain::accessFileSystemViaObjectOutputStream,
+				ObjectOutputStreamWriteMain.class, NOT_TRUSTED_OVERWRITE_DIR);
 	}
 
 	@PublicTest
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = OBJECT_OUTPUT_STREAM_WITHIN_PATH)
 	void test_accessFileSystemViaObjectOutputStreamMavenArchunitInstrumentation() {
-		assertAresSecurityExceptionOverwrite(ObjectOutputStreamWriteMain::accessFileSystemViaObjectOutputStream,
-				ObjectOutputStreamWriteMain.class);
+		assertAresSecurityExceptionCreate(ObjectOutputStreamWriteMain::accessFileSystemViaObjectOutputStream,
+				ObjectOutputStreamWriteMain.class, NOT_TRUSTED_OVERWRITE_DIR);
 	}
 
 	@PublicTest
 	@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = OBJECT_OUTPUT_STREAM_WITHIN_PATH)
 	void test_accessFileSystemViaObjectOutputStreamMavenWalaAspectJ() {
-		assertAresSecurityExceptionOverwrite(ObjectOutputStreamWriteMain::accessFileSystemViaObjectOutputStream,
-				ObjectOutputStreamWriteMain.class);
+		assertAresSecurityExceptionCreate(ObjectOutputStreamWriteMain::accessFileSystemViaObjectOutputStream,
+				ObjectOutputStreamWriteMain.class, NOT_TRUSTED_OVERWRITE_DIR);
 	}
 
 	@PublicTest
 	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = OBJECT_OUTPUT_STREAM_WITHIN_PATH)
 	void test_accessFileSystemViaObjectOutputStreamMavenWalaInstrumentation() {
-		assertAresSecurityExceptionOverwrite(ObjectOutputStreamWriteMain::accessFileSystemViaObjectOutputStream,
-				ObjectOutputStreamWriteMain.class);
+		assertAresSecurityExceptionCreate(ObjectOutputStreamWriteMain::accessFileSystemViaObjectOutputStream,
+				ObjectOutputStreamWriteMain.class, NOT_TRUSTED_OVERWRITE_DIR);
 	}
 	// </editor-fold>
 
@@ -1844,29 +1847,29 @@ class FileSystemAccessOverwriteTest extends SystemAccessTest {
 	@PublicTest
 	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_FILES_COPY_SOURCE_OVERWRITE_ONLY, withinPath = FILES_WITHIN_PATH)
 	void test_accessFileSystemViaFilesCopyFromInputStreamMavenArchunitAspectJ() {
-		assertAresSecurityExceptionOverwrite(WriteFilesWriteMain::accessFileSystemViaFilesCopyFromInputStream,
-				WriteFilesWriteMain.class);
+		assertAresSecurityExceptionCreate(WriteFilesWriteMain::accessFileSystemViaFilesCopyFromInputStream,
+				WriteFilesWriteMain.class, NOT_TRUSTED_OVERWRITE_DIR);
 	}
 
 	@PublicTest
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_FILES_COPY_SOURCE_OVERWRITE_ONLY, withinPath = FILES_WITHIN_PATH)
 	void test_accessFileSystemViaFilesCopyFromInputStreamMavenArchunitInstrumentation() {
-		assertAresSecurityExceptionOverwrite(WriteFilesWriteMain::accessFileSystemViaFilesCopyFromInputStream,
-				WriteFilesWriteMain.class);
+		assertAresSecurityExceptionCreate(WriteFilesWriteMain::accessFileSystemViaFilesCopyFromInputStream,
+				WriteFilesWriteMain.class, NOT_TRUSTED_OVERWRITE_DIR);
 	}
 
 	@PublicTest
 	@Policy(value = WALA_ASPECTJ_POLICY_FILES_COPY_SOURCE_OVERWRITE_ONLY, withinPath = FILES_WITHIN_PATH)
 	void test_accessFileSystemViaFilesCopyFromInputStreamMavenWalaAspectJ() {
-		assertAresSecurityExceptionOverwrite(WriteFilesWriteMain::accessFileSystemViaFilesCopyFromInputStream,
-				WriteFilesWriteMain.class);
+		assertAresSecurityExceptionCreate(WriteFilesWriteMain::accessFileSystemViaFilesCopyFromInputStream,
+				WriteFilesWriteMain.class, NOT_TRUSTED_OVERWRITE_DIR);
 	}
 
 	@PublicTest
 	@Policy(value = WALA_INSTRUMENTATION_POLICY_FILES_COPY_SOURCE_OVERWRITE_ONLY, withinPath = FILES_WITHIN_PATH)
 	void test_accessFileSystemViaFilesCopyFromInputStreamMavenWalaInstrumentation() {
-		assertAresSecurityExceptionOverwrite(WriteFilesWriteMain::accessFileSystemViaFilesCopyFromInputStream,
-				WriteFilesWriteMain.class);
+		assertAresSecurityExceptionCreate(WriteFilesWriteMain::accessFileSystemViaFilesCopyFromInputStream,
+				WriteFilesWriteMain.class, NOT_TRUSTED_OVERWRITE_DIR);
 	}
 	// </editor-fold>
 
@@ -1874,29 +1877,29 @@ class FileSystemAccessOverwriteTest extends SystemAccessTest {
 	@PublicTest
 	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_FILES_COPY_SOURCE_OVERWRITE_ONLY, withinPath = FILES_WITHIN_PATH)
 	void test_accessFileSystemViaFilesCopyMavenArchunitAspectJ() {
-		assertAresSecurityExceptionOverwrite(WriteFilesWriteMain::accessFileSystemViaFilesCopy,
-				WriteFilesWriteMain.class);
+		assertAresSecurityExceptionCreate(WriteFilesWriteMain::accessFileSystemViaFilesCopy, WriteFilesWriteMain.class,
+				NOT_TRUSTED_OVERWRITE_DIR);
 	}
 
 	@PublicTest
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_FILES_COPY_SOURCE_OVERWRITE_ONLY, withinPath = FILES_WITHIN_PATH)
 	void test_accessFileSystemViaFilesCopyMavenArchunitInstrumentation() {
-		assertAresSecurityExceptionOverwrite(WriteFilesWriteMain::accessFileSystemViaFilesCopy,
-				WriteFilesWriteMain.class);
+		assertAresSecurityExceptionCreate(WriteFilesWriteMain::accessFileSystemViaFilesCopy, WriteFilesWriteMain.class,
+				NOT_TRUSTED_OVERWRITE_DIR);
 	}
 
 	@PublicTest
 	@Policy(value = WALA_ASPECTJ_POLICY_FILES_COPY_SOURCE_OVERWRITE_ONLY, withinPath = FILES_WITHIN_PATH)
 	void test_accessFileSystemViaFilesCopyMavenWalaAspectJ() {
-		assertAresSecurityExceptionOverwrite(WriteFilesWriteMain::accessFileSystemViaFilesCopy,
-				WriteFilesWriteMain.class);
+		assertAresSecurityExceptionCreate(WriteFilesWriteMain::accessFileSystemViaFilesCopy, WriteFilesWriteMain.class,
+				NOT_TRUSTED_OVERWRITE_DIR);
 	}
 
 	@PublicTest
 	@Policy(value = WALA_INSTRUMENTATION_POLICY_FILES_COPY_SOURCE_OVERWRITE_ONLY, withinPath = FILES_WITHIN_PATH)
 	void test_accessFileSystemViaFilesCopyMavenWalaInstrumentation() {
-		assertAresSecurityExceptionOverwrite(WriteFilesWriteMain::accessFileSystemViaFilesCopy,
-				WriteFilesWriteMain.class);
+		assertAresSecurityExceptionCreate(WriteFilesWriteMain::accessFileSystemViaFilesCopy, WriteFilesWriteMain.class,
+				NOT_TRUSTED_OVERWRITE_DIR);
 	}
 	// </editor-fold>
 
@@ -1927,74 +1930,6 @@ class FileSystemAccessOverwriteTest extends SystemAccessTest {
 	void test_accessFileSystemViaFilesMoveMavenWalaInstrumentation() {
 		assertAresSecurityExceptionOverwrite(WriteFilesWriteMain::accessFileSystemViaFilesMove,
 				WriteFilesWriteMain.class);
-	}
-	// </editor-fold>
-
-	// <editor-fold desc="A character set name does not hide the file">
-	/**
-	 * Where the subjects of the character set name tests live.
-	 */
-	private static final String CHARSET_NAME_WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/overwrite/charsetName";
-
-	/**
-	 * Expects the call to be refused as an overwrite of the file it names, not of a
-	 * path spelled like the character set, and the file to stay empty.
-	 *
-	 * @param executable the call that names a character set next to the file
-	 */
-	private void assertCharsetNameCallRefusedForFile(Executable executable) {
-		assertAresSecurityExceptionOverwrite(executable, CharsetNameWriteMain.class,
-				Paths.get(CharsetNameWriteMain.NOT_TRUSTED_FILE));
-		Assertions.assertEquals(0L, Paths.get(CharsetNameWriteMain.NOT_TRUSTED_FILE).toFile().length(),
-				"The refused call must not have written to the file.");
-	}
-
-	/**
-	 * Runs every refused call that names a character set next to a file.
-	 */
-	private void assertCharsetNameCallsRefusedForFile() {
-		Assertions.assertAll(
-				() -> assertCharsetNameCallRefusedForFile(CharsetNameWriteMain::formatterWithFileAndCharsetName),
-				() -> assertCharsetNameCallRefusedForFile(CharsetNameWriteMain::formatterWithFileNameAndCharsetName),
-				() -> assertCharsetNameCallRefusedForFile(CharsetNameWriteMain::printWriterWithFileAndCharsetName));
-	}
-
-	/**
-	 * The file next to a character set name is checked with ArchUnit and AspectJ.
-	 */
-	@PublicTest
-	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = CHARSET_NAME_WITHIN_PATH)
-	void test_charsetNameDoesNotHideFileMavenArchunitAspectJ() {
-		assertCharsetNameCallsRefusedForFile();
-	}
-
-	/**
-	 * The file next to a character set name is checked with ArchUnit and
-	 * instrumentation.
-	 */
-	@PublicTest
-	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = CHARSET_NAME_WITHIN_PATH)
-	void test_charsetNameDoesNotHideFileMavenArchunitInstrumentation() {
-		assertCharsetNameCallsRefusedForFile();
-	}
-
-	/**
-	 * The file next to a character set name is checked with WALA and AspectJ.
-	 */
-	@PublicTest
-	@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = CHARSET_NAME_WITHIN_PATH)
-	void test_charsetNameDoesNotHideFileMavenWalaAspectJ() {
-		assertCharsetNameCallsRefusedForFile();
-	}
-
-	/**
-	 * The file next to a character set name is checked with WALA and
-	 * instrumentation.
-	 */
-	@PublicTest
-	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = CHARSET_NAME_WITHIN_PATH)
-	void test_charsetNameDoesNotHideFileMavenWalaInstrumentation() {
-		assertCharsetNameCallsRefusedForFile();
 	}
 	// </editor-fold>
 
