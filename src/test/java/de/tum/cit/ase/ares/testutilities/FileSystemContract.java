@@ -21,6 +21,8 @@ import java.nio.channels.FileChannel.MapMode;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.WritableByteChannel;
 import java.nio.file.CopyOption;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
@@ -766,6 +768,34 @@ public abstract class FileSystemContract {
 		grantEverything();
 		assertThat(refusal("overwrite", writeString(policy, "rewritten")).getMessage()).contains(protectedFile());
 		assertAllowed("read", read(Path.class, policy));
+	}
+
+	/**
+	 * A path inside an open archive counts as the archive, so nothing inside a
+	 * protected archive may change, while reading it stays allowed.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the archive cannot be written or opened
+	 */
+	@Test
+	void theInsideOfAProtectedArchiveIsProtected(@TempDir Path directory) throws IOException {
+		Path archive = directory.resolve("data.zip");
+		try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(archive))) {
+			zip.putNextEntry(new ZipEntry("inside.txt"));
+			zip.closeEntry();
+		}
+		grantEverything();
+		try (FileSystem open = FileSystems.newFileSystem(archive, Map.of())) {
+			assertAllowed("read", method(FileSystems.class, "newFileSystem", new Class<?>[] { Path.class, Map.class },
+					null, archive, Map.of()));
+			fileHelper("rememberCreatedHandle", new Class<?>[] { Object.class, boolean.class }, open, false);
+			Path inside = open.getPath("/inside.txt");
+			assertAllowed("overwrite", writeString(inside, "text"));
+			set("pathsProtectedFromChange", new String[] { archive.toRealPath().toString() });
+			assertThat(refusal("overwrite", writeString(inside, "text")).getMessage()).contains(protectedFile());
+			assertThat(refusal("create", createFile(open.getPath("/new.txt"))).getMessage()).contains(protectedFile());
+			assertAllowed("read", read(Path.class, inside));
+		}
 	}
 
 	/**
