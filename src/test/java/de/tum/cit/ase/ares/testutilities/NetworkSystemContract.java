@@ -80,6 +80,12 @@ public abstract class NetworkSystemContract {
 	private static final String NOT_ALLOWED = "security.advice.denial.reason.target.not.allowed.network";
 
 	/**
+	 * Key of the reason given when the code names a host and a rule names an
+	 * address on that port.
+	 */
+	private static final String HOST_NEEDS_ENTRY = "security.advice.denial.reason.host.name.not.allowed";
+
+	/**
 	 * Builds an address from its bytes, without a host name and without a lookup.
 	 *
 	 * @param bytes the four or sixteen bytes of the address
@@ -288,7 +294,6 @@ public abstract class NetworkSystemContract {
 		ipv6LoopbackBytes[15] = 1;
 		String ipv6Loopback = address(ipv6LoopbackBytes).getHostAddress();
 		return Stream.of(Arguments.of(URI.create("http://evil.example.org/path"), "evil.example.org:80"),
-				Arguments.of(URI.create("https://evil.example.org/path"), "evil.example.org:443"),
 				Arguments.of(URI.create("http://evil.example.org:8080/"), "evil.example.org:8080"),
 				Arguments.of(URI.create("ftp://evil.example.org/"), "evil.example.org:-1"),
 				Arguments.of(URI.create("//evil.example.org/path"), "evil.example.org:-1"),
@@ -315,6 +320,19 @@ public abstract class NetworkSystemContract {
 		allow(new String[] { ALLOWED_ADDRESS }, new int[] { 443 });
 		assertRefused(call("connect", Socket.class, "connect", new Class<?>[] { argument.getClass() }, null, argument),
 				shown, NOT_ALLOWED);
+	}
+
+	/**
+	 * A web address without a port gets the port of its scheme. An address allowed
+	 * on that port does not cover a host name, and the reason says so, while an
+	 * address the code names itself gets the usual reason.
+	 */
+	@Test
+	void anAllowedAddressDoesNotCoverAHostNameOnItsPort() {
+		allow(new String[] { ALLOWED_ADDRESS }, new int[] { 443 });
+		assertRefused(call("connect", Socket.class, "connect", new Class<?>[] { URI.class }, null,
+				URI.create("https://evil.example.org/path")), "evil.example.org:443", HOST_NEEDS_ENTRY);
+		assertRefused(connectTo(new InetSocketAddress(LOOPBACK, 443)), LOOPBACK_TEXT + ":443", NOT_ALLOWED);
 	}
 
 	/** A host and a port given as two arguments are read as one target. */

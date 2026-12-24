@@ -61,6 +61,14 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 			.getInstance(Set.of(StackWalker.Option.RETAIN_CLASS_REFERENCE));
 
 	/**
+	 * A stack walker that also reports the frames the JVM hides, such as those of a
+	 * hidden class, so that nothing stands unseen between two JDK methods.
+	 */
+	@Nonnull
+	private static final StackWalker STACK_WALKER_WITH_HIDDEN_FRAMES = StackWalker
+			.getInstance(Set.of(StackWalker.Option.RETAIN_CLASS_REFERENCE, StackWalker.Option.SHOW_HIDDEN_FRAMES));
+
+	/**
 	 * The feature release of the running JDK, such as 21, read once at start-up.
 	 */
 	private static final int RUNNING_FEATURE_RELEASE = Runtime.version().feature();
@@ -800,13 +808,14 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 
 	/**
 	 * Tells whether the JDK's ZIP file system made the call being checked itself:
-	 * only the JDK's file classes stand between it and this check. Its constructor
-	 * does not count, since it opens the archive the code named.
+	 * only the JDK's file classes stand between it and this check, hidden frames
+	 * included. Its constructor does not count, since it opens the archive the code
+	 * named.
 	 *
 	 * @return {@code true} for such a call
 	 */
 	static boolean isOwnStepOfZipFileSystem() {
-		return STACK_WALKER_WITH_CLASS_REFERENCE.walk(frames -> Boolean.valueOf(frames
+		return STACK_WALKER_WITH_HIDDEN_FRAMES.walk(frames -> Boolean.valueOf(frames
 				.dropWhile(frame -> frame.getClassName()
 						.startsWith(JavaInstrumentationAdviceAbstractToolbox.class.getPackageName() + "."))
 				.dropWhile(frame -> frame.getDeclaringClass().getClassLoader() == null

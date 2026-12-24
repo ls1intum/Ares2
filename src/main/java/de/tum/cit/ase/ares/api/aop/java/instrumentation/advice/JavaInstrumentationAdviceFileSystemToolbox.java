@@ -1314,7 +1314,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	/**
 	 * The JDK methods that write the file they are given, creating it if it is
 	 * missing. Only the file among their arguments is a path, and no field of the
-	 * receiver is.
+	 * receiver is. A transformation is given none: its source and result name the
+	 * files, and its settings are no paths.
 	 */
 	@Nonnull
 	private static final Set<String> NAMED_FILE_WRITERS = Set.of("com.sun.management.HotSpotDiagnosticMXBean.dumpHeap",
@@ -1322,8 +1323,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			"java.lang.classfile.ClassFile.buildModuleTo", "java.lang.classfile.ClassFile.buildTo",
 			"java.net.http.HttpResponse.BodyHandlers.ofFile", "java.net.http.HttpResponse.BodySubscribers.ofFile",
 			"javax.sound.midi.MidiSystem.write", "javax.sound.sampled.AudioSystem.write",
-			"javax.xml.transform.stream.StreamResult.<init>", "javax.xml.transform.stream.StreamResult.setSystemId",
-			"jdk.jfr.Recording.dump", "jdk.jfr.Recording.setDestination", "jdk.jfr.consumer.RecordingFile.write",
+			"javax.xml.transform.Transformer.transform", "javax.xml.transform.stream.StreamResult.<init>",
+			"javax.xml.transform.stream.StreamResult.setSystemId", "jdk.jfr.Recording.dump",
+			"jdk.jfr.Recording.setDestination", "jdk.jfr.consumer.RecordingFile.write",
 			"jdk.jfr.consumer.RecordingStream.dump", "jdk.management.jfr.RemoteRecordingStream.dump");
 
 	/**
@@ -3367,6 +3369,44 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			"jdk.internal.loader.BuiltinClassLoader.findClassOnClassPathOrNull");
 
 	/**
+	 * The JDK methods that look a file up on the application's class path, for one
+	 * hit or for all. Only the JDK's own class loaders run them, so a class loader
+	 * the code builds for another folder does not count.
+	 */
+	@Nonnull
+	private static final Set<String> CLASS_PATH_LOOKUPS = Set.of(
+			"jdk.internal.loader.BuiltinClassLoader.findResourceOnClassPath",
+			"jdk.internal.loader.BuiltinClassLoader$1.hasNext");
+
+	/**
+	 * The JDK method that asks on Linux whether the JDK has stored its list of
+	 * fonts, when a program draws or measures text for the first time.
+	 */
+	@Nonnull
+	private static final Set<String> FONT_LIST_READERS = Set.of("sun.font.FcFontConfiguration.readFcInfo");
+
+	/**
+	 * The JDK method that looks for the file of a colour profile.
+	 */
+	@Nonnull
+	private static final Set<String> COLOUR_PROFILE_FINDERS = Set.of("java.awt.color.ICC_Profile.getProfileFile");
+
+	/**
+	 * The names of the colour profiles the JDK holds itself.
+	 */
+	@Nonnull
+	private static final Set<String> COLOUR_PROFILES = Set.of("CIEXYZ.pf", "GRAY.pf", "LINEAR_RGB.pf", "PYCC.pf",
+			"sRGB.pf");
+
+	/**
+	 * The folder in which the JDK stores its list of fonts, taken when this class
+	 * loads, before student code runs, so changing {@code user.home} later does not
+	 * move it.
+	 */
+	@Nonnull
+	private static final String TRUSTED_FONT_LIST_FOLDER = System.getProperty("user.home", "") + "/.java/fonts";
+
+	/**
 	 * Collects every path any file rule of the policy names.
 	 *
 	 * @return the paths, empty when the policy has no file rule
@@ -3437,7 +3477,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * JDK's files, Maven archives, a temporary file the JDK makes beside an open
 	 * archive, or, with no student code above the JDK, one asked for a checked
 	 * {@code FileSystemView} method, a folder above a permitted path being created,
-	 * or a class file or archive while a class loads.
+	 * a class file or archive while a class loads or is rewritten, a file looked up
+	 * on the class path, the JDK's stored font list, or a place of a colour profile
+	 * the JDK holds itself.
 	 *
 	 * @param path              the path asked about
 	 * @param inspectablePaths  the paths the rules name
@@ -3452,7 +3494,39 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				|| (isStrictAncestorOfAny(path, inspectablePaths)
 						&& isJdkMethodActingWithoutStudentCode(restrictedPackage, CREATE_DIRECTORIES_METHODS))
 				|| ((path.endsWith(".class") || path.endsWith(".jar"))
-						&& isJdkMethodActingWithoutStudentCode(restrictedPackage, CLASS_LOADING_METHODS));
+						&& (isJdkMethodActingWithoutStudentCode(restrictedPackage, CLASS_LOADING_METHODS)
+								|| JavaInstrumentationAdviceAbstractToolbox.isByteBuddyTransformationInProgress()))
+				|| isJdkMethodActingWithoutStudentCode(restrictedPackage, CLASS_PATH_LOOKUPS)
+				|| (isJdkMethodActingWithoutStudentCode(restrictedPackage, FONT_LIST_READERS)
+						&& isStrictAncestorOfAny(TRUSTED_FONT_LIST_FOLDER, new String[] { path }))
+				|| (isJdkMethodActingWithoutStudentCode(restrictedPackage, COLOUR_PROFILE_FINDERS)
+						&& isPlaceOfBuiltInColourProfile(path));
+	}
+
+	/**
+	 * Tells whether the JDK looks at this path before it takes a colour profile it
+	 * holds itself: one of the built-in names in the working folder or in a folder
+	 * of the two properties.
+	 *
+	 * @param path the path asked about
+	 * @return whether it is such a place
+	 */
+	private static boolean isPlaceOfBuiltInColourProfile(@Nonnull String path) {
+		String name = new File(path).getName();
+		if (!COLOUR_PROFILES.contains(name)) {
+			return false;
+		}
+		if (new File(name).getAbsolutePath().equals(path)) {
+			return true;
+		}
+		for (String property : List.of("java.iccprofile.path", "java.class.path")) {
+			for (String folder : System.getProperty(property, "").split(File.pathSeparator)) {
+				if (new File(folder + File.separator + name).getAbsolutePath().equals(path)) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/**

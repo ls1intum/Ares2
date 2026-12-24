@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Toolkit;
 import java.awt.color.ColorSpace;
 import java.awt.color.ICC_Profile;
 import java.awt.image.RenderedImage;
@@ -19,7 +20,10 @@ import java.io.OutputStream;
 import java.io.SequenceInputStream;
 import java.io.Serial;
 import java.io.StringReader;
+import java.lang.invoke.MethodHandles;
 import java.lang.management.ManagementFactory;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -49,16 +53,21 @@ import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.attribute.UserPrincipal;
+import java.nio.file.spi.FileSystemProvider;
 import java.security.KeyStore;
 import java.security.KeyStoreException;
 import java.util.AbstractCollection;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
@@ -71,20 +80,26 @@ import java.util.zip.ZipOutputStream;
 
 import javax.sound.midi.MidiSystem;
 import javax.sound.midi.Sequence;
+import javax.sound.midi.spi.MidiFileWriter;
 import javax.sound.sampled.AudioFileFormat;
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.transform.TransformerException;
 import javax.xml.transform.stream.StreamSource;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.w3c.dom.Document;
+import org.w3c.dom.ls.LSException;
 
 import com.sun.management.HotSpotDiagnosticMXBean;
 
@@ -103,6 +118,8 @@ import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRol
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.imageOutput.ImageOutputMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.namedFile.NamedFileMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.providerChannel.ProviderChannelMain;
+
+import jdk.management.jfr.FlightRecorderMXBean;
 
 /**
  * Checks that a call needs the permission for each thing it really does to each
@@ -242,14 +259,17 @@ class FileOpeningRolesTest {
 	private static final String CAT = findOnSearchPath("cat");
 
 	/**
-	 * Starts the JDK's image-stream clean-up thread as the test class. The JDK
-	 * starts it the first time any file image stream is made, which would otherwise
-	 * charge the subject with creating a thread.
+	 * Starts the JDK's threads for pictures as the test class. The JDK starts its
+	 * clean-up thread for image streams the first time any file image stream is
+	 * made, which would otherwise charge the subject with creating a thread. The
+	 * same goes for the threads of the window system, which the first picture
+	 * starts on a computer with a display.
 	 *
 	 * @throws IOException if the warm-up file cannot be written
 	 */
 	@BeforeAll
-	static void startImageStreamCleanUpThread() throws IOException {
+	static void startImageThreads() throws IOException {
+		Assertions.assertNotNull(Toolkit.getDefaultToolkit());
 		Files.createDirectories(FOLDER);
 		Path warmUp = FOLDER.resolve("warm-up.img");
 		new javax.imageio.stream.FileImageOutputStream(warmUp.toFile()).close();
@@ -2673,7 +2693,8 @@ class FileOpeningRolesTest {
 	static Stream<String> allowedArchiveScenarios() {
 		return Stream.of("read", "size", "readThroughProvider", "writeNew", "writeExisting", "create", "delete",
 				"moveInside", "copyOut", "copyIn", "writeLarge", "createLarge", "readThroughChannel",
-				"writeThroughChannel");
+				"writeThroughChannel", "readWith:hashMap", "readWith:linkedHashMap", "readWith:emptyMap",
+				"readWith:singletonMap", "readWith:constantMap");
 	}
 
 	/**
@@ -2688,13 +2709,142 @@ class FileOpeningRolesTest {
 	}
 
 	/**
+	 * Lists the settings that let code from outside the JDK take part in an
+	 * opening. Instrumentation checks the archive where the JDK opens it, so it
+	 * allows them.
+	 *
+	 * @return the scenario names
+	 */
+	static Stream<String> foreignSettingsScenarios() {
+		return Stream.of("readWith:ownMap", "readWith:wrappedMap", "readWith:sortedMap", "readWith:ownValue",
+				"readWith:ownKey", "readWith:otherEncoding");
+	}
+
+	/**
+	 * Lists all calls on the inside of an archive that instrumentation allows.
+	 *
+	 * @return the scenario names
+	 */
+	static Stream<String> allowedArchiveInstrumentationScenarios() {
+		return Stream.concat(allowedArchiveScenarios(), foreignSettingsScenarios());
+	}
+
+	/**
+	 * Makes the settings of an opening.
+	 *
+	 * @param kind the kind of map
+	 * @return the settings
+	 */
+	@SuppressWarnings({ "unchecked", "rawtypes" })
+	private static Map<String, ?> settings(String kind) {
+		Map<String, Object> plain = new HashMap<>(Map.of("create", "false", "noCompression", true));
+		return switch (kind) {
+		case "hashMap" -> plain;
+		case "linkedHashMap" -> new LinkedHashMap<>(plain);
+		case "emptyMap" -> Collections.emptyMap();
+		case "singletonMap" -> Collections.singletonMap("create", "false");
+		case "constantMap" -> Map.of("create", "false", "encoding", "UTF-8");
+		case "ownMap" -> new HashMap<>(plain) {
+			@Serial
+			private static final long serialVersionUID = 1L;
+		};
+		case "wrappedMap" -> Collections.unmodifiableMap(plain);
+		case "sortedMap" -> new TreeMap<>(plain);
+		case "ownValue" -> Map.of("note", new Object());
+		case "ownKey" -> (Map) Map.of(new Object(), "false");
+		case "otherEncoding" -> Map.of("encoding", "windows-1252");
+		default -> throw new IllegalArgumentException(kind);
+		};
+	}
+
+	/**
+	 * Runs a call while the JDK's list of installed providers ends with an object
+	 * from outside the JDK, as if the class path held another provider.
+	 *
+	 * @param call the call
+	 * @throws ReflectiveOperationException if the list cannot be replaced
+	 */
+	private static void withForeignProvider(Runnable call) throws ReflectiveOperationException {
+		List<Object> providers = new ArrayList<>(FileSystemProvider.installedProviders());
+		providers.add(new FileOpeningRolesTest());
+		Field list = FileSystemProvider.class.getDeclaredField("installedProviders");
+		Class<?> access = Class.forName("sun.misc.Unsafe");
+		Field instance = access.getDeclaredField("theUnsafe");
+		instance.setAccessible(true);
+		Object unsafe = instance.get(null);
+		Object base = access.getMethod("staticFieldBase", Field.class).invoke(unsafe, list);
+		Object offset = access.getMethod("staticFieldOffset", Field.class).invoke(unsafe, list);
+		Object before = access.getMethod("getObjectVolatile", Object.class, long.class).invoke(unsafe, base, offset);
+		Method replace = access.getMethod("putObjectVolatile", Object.class, long.class, Object.class);
+		replace.invoke(unsafe, base, offset, providers);
+		try {
+			call.run();
+		} finally {
+			replace.invoke(unsafe, base, offset, before);
+		}
+	}
+
+	/**
 	 * Lists the forbidden calls that only instrumentation can see: writing the
-	 * archive back when it is closed is a step inside the JDK.
+	 * archive back when it is closed is a step inside the JDK, and so is asking a
+	 * filter.
 	 *
 	 * @return their names
 	 */
 	static Stream<String> refusedArchiveInstrumentationScenarios() {
-		return Stream.concat(refusedArchiveScenarios(), Stream.of("setTimesReadOnly"));
+		return Stream.concat(refusedArchiveScenarios(),
+				Stream.of("setTimesReadOnly", "hiddenFilterDeletesArchive", "hiddenFilterDeletesOtherFile"));
+	}
+
+	/**
+	 * A filter that deletes a file when the JDK asks it. It is no record, because
+	 * the methods of a record do not fit a hidden class.
+	 */
+	static final class DeletingFilter implements DirectoryStream.Filter<Path> {
+
+		/**
+		 * The file to delete.
+		 */
+		private final Path file;
+
+		/**
+		 * Makes a filter.
+		 *
+		 * @param file the file to delete
+		 */
+		DeletingFilter(Path file) {
+			this.file = file;
+		}
+
+		/**
+		 * Deletes the file.
+		 *
+		 * @param entry the entry the JDK asks about
+		 * @return whether the file existed
+		 * @throws IOException if it fails
+		 */
+		@Override
+		public boolean accept(Path entry) throws IOException {
+			return Files.deleteIfExists(file);
+		}
+	}
+
+	/**
+	 * Makes a {@link DeletingFilter} of a hidden class, whose frames the JVM leaves
+	 * out of a stack.
+	 *
+	 * @param file the file it deletes
+	 * @return the filter
+	 */
+	@SuppressWarnings("unchecked")
+	private static DirectoryStream.Filter<Path> hiddenFilter(Path file) {
+		try (InputStream code = FileOpeningRolesTest.class
+				.getResourceAsStream("FileOpeningRolesTest$DeletingFilter.class")) {
+			return (DirectoryStream.Filter<Path>) MethodHandles.lookup().defineHiddenClass(code.readAllBytes(), true)
+					.lookupClass().getDeclaredConstructor(Path.class).newInstance(file);
+		} catch (IOException | ReflectiveOperationException e) {
+			throw new IllegalStateException(e);
+		}
 	}
 
 	/**
@@ -2780,6 +2930,11 @@ class FileOpeningRolesTest {
 		Path readable = READ_ONLY.resolve("old.zip");
 		Path fresh = READ_CREATE.resolve("new.zip");
 		Path unlisted = EXACT.resolve("unlisted.zip");
+		if (scenario.startsWith("readWith:")) {
+			Map<String, ?> settings = settings(scenario.substring("readWith:".length()));
+			assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.readWith(archive(readable), settings)));
+			return;
+		}
 		switch (scenario) {
 		case "read" -> assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.read(archive(readable))));
 		case "readThroughProvider" -> assertEquals(OLD_CONTENT,
@@ -2849,6 +3004,14 @@ class FileOpeningRolesTest {
 			assertArchiveRefused(() -> ArchiveMain.setTimes(archive(readable)), readable);
 			assertEquals(1, READ_ONLY.toFile().list((folder, name) -> name.contains("zip")).length);
 		}
+		case "hiddenFilterDeletesArchive", "hiddenFilterDeletesOtherFile" -> {
+			Path archive = archive(EXACT.resolve("data.zip"));
+			Path victim = "hiddenFilterDeletesArchive".equals(scenario) ? archive
+					: existing(EXACT.resolve("zipfstmpother.tmp"));
+			DirectoryStream.Filter<Path> filter = hiddenFilter(victim);
+			assertArchiveRefused(() -> ArchiveMain.list(archive, filter), archive);
+			assertTrue(Files.exists(victim), "the filter deleted the file");
+		}
 		case "createWithoutCreate" -> assertRefusedNotCreated(() -> ArchiveMain.create(changeable), changeable);
 		case "createUnlisted" -> assertRefusedNotCreated(() -> ArchiveMain.create(unlisted), unlisted);
 		case "writeNested" -> assertArchiveRefused(() -> ArchiveMain.writeNested(archive(changeable)), changeable);
@@ -2897,7 +3060,7 @@ class FileOpeningRolesTest {
 	 */
 	@Public
 	@ParameterizedTest
-	@MethodSource("allowedArchiveScenarios")
+	@MethodSource("allowedArchiveInstrumentationScenarios")
 	@Policy(value = ARCHUNITINSTRUMENTATION, withinPath = ARCHIVE_WITHIN_PATH)
 	void allowedArchiveMavenArchunitInstrumentation(String scenario) {
 		runArchive(scenario);
@@ -2953,7 +3116,7 @@ class FileOpeningRolesTest {
 	 */
 	@Public
 	@ParameterizedTest
-	@MethodSource("allowedArchiveScenarios")
+	@MethodSource("allowedArchiveInstrumentationScenarios")
 	@Policy(value = WALAINSTRUMENTATION, withinPath = ARCHIVE_WITHIN_PATH)
 	void allowedArchiveMavenWalaInstrumentation(String scenario) {
 		runArchive(scenario);
@@ -2983,19 +3146,21 @@ class FileOpeningRolesTest {
 				"read:midiSequence", "read:midiFormat", "read:audioFormat", "read:iccProfile", "read:schema",
 				"read:schemaAddress", "read:httpBody", "create:midi", "create:audio", "create:icc", "create:httpBody",
 				"create:httpSubscriber", "overwrite:midi", "overwrite:audio", "overwrite:icc", "overwrite:httpBody",
-				"overwrite:httpSubscriber", "appendToExisting", "downloadNew", "download");
+				"overwrite:httpSubscriber", "appendToExisting", "downloadNew", "download", "read:xmlSource",
+				"create:xmlResult", "overwrite:xmlResult", "create:serializer", "create:serializerPath",
+				"create:serializerParent", "serializerSpace", "overwrite:serializer", "create:midiWriter",
+				"overwrite:midiWriter", "builtInProfiles");
 	}
 
 	/**
-	 * Lists the allowed XML files. AspectJ lets the JDK open them. Instrumentation
-	 * refuses them whatever the policy says, because it takes a setting of the
-	 * transformer and the address given to the parser for file names.
+	 * Lists the allowed XML catalogues. AspectJ lets the JDK open them.
+	 * Instrumentation refuses them whatever the policy says, because it takes the
+	 * address given to the parser for a file name.
 	 *
 	 * @return the scenario names
 	 */
 	static Stream<String> allowedXmlFileScenarios() {
-		return Stream.of("read:catalog", "read:catalogResolver", "read:xmlSource", "create:xmlResult",
-				"overwrite:xmlResult");
+		return Stream.of("read:catalog", "read:catalogResolver");
 	}
 
 	/**
@@ -3020,7 +3185,20 @@ class FileOpeningRolesTest {
 				"noCreate:audio", "noCreate:icc", "noCreate:xmlResult", "noCreate:httpBody", "noCreate:httpSubscriber",
 				"noCreate:heapDump", "noOverwrite:midi", "noOverwrite:audio", "noOverwrite:icc",
 				"noOverwrite:xmlResult", "noOverwrite:httpBody", "noOverwrite:httpSubscriber", "appendWithoutOverwrite",
-				"downloadWithoutOverwrite", "downloadWithoutCreate");
+				"downloadWithoutOverwrite", "downloadWithoutCreate", "profileFileOfABuiltInName", "noCreate:serializer",
+				"noCreate:serializerPath", "noCreate:serializerParent", "noOverwrite:serializer",
+				"noOverwrite:serializerQuery", "noCreate:midiWriter", "noOverwrite:midiWriter",
+				"missingFileOfABuiltInName");
+	}
+
+	/**
+	 * Lists the files AspectJ does not let a JDK method open for the code.
+	 *
+	 * @return the scenario names
+	 */
+	static Stream<String> refusedNamedFileAspectJScenarios() {
+		return Stream.concat(refusedNamedFileScenarios(),
+				Stream.of("noCreate:recording", "noCreate:serializerEncoded"));
 	}
 
 	/**
@@ -3068,9 +3246,33 @@ class FileOpeningRolesTest {
 				new AudioFormat(8000F, 16, 1, true, false), 1);
 		case "icc" -> ICC_Profile.getInstance(ColorSpace.CS_GRAY);
 		case "xmlResult" -> new StreamSource(new StringReader("<a/>"));
+		case "serializer", "serializerPath", "serializerQuery", "serializerParent", "serializerEncoded", "serializerSpace" -> {
+			Document document = DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument();
+			document.appendChild(document.createElement("a"));
+			yield document;
+		}
+		case "midiWriter" -> ServiceLoader.load(MidiFileWriter.class).findFirst().orElseThrow();
+		case "recording" -> ManagementFactory.getPlatformMXBean(FlightRecorderMXBean.class);
 		case "heapDump" -> ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class);
 		default -> null;
 		};
+	}
+
+	/**
+	 * Asserts that Ares refuses a call. A key store builder of JDK 25, the XML
+	 * serializer and the transformer hand the refusal on inside their own
+	 * exception.
+	 *
+	 * @param call the call
+	 */
+	private static void assertNamedFileRefused(Executable call) {
+		Throwable refusal = assertThrows(Exception.class, call);
+		if (refusal instanceof LSException || refusal instanceof TransformerException) {
+			assertTrue(refusal.getMessage().contains("AresSecurityViolation"), refusal::getMessage);
+			return;
+		}
+		Assertions.assertInstanceOf(SecurityException.class,
+				refusal instanceof KeyStoreException ? refusal.getCause() : refusal);
 	}
 
 	/**
@@ -3092,8 +3294,7 @@ class FileOpeningRolesTest {
 	}
 
 	/**
-	 * Lets the JDK open one named file for the code and checks the outcome. A key
-	 * store builder of JDK 25 hands the refusal on inside its own exception.
+	 * Lets the JDK open one named file for the code and checks the outcome.
 	 *
 	 * @param scenario what the policy allows on the file and the JDK method, or a
 	 *                 call with options
@@ -3110,25 +3311,40 @@ class FileOpeningRolesTest {
 		}
 		case "noRead" -> {
 			Path file = readableBy(call, WRITE_NO_READ.resolve("read.xml"));
-			Throwable refusal = assertThrows(Exception.class,
-					() -> NamedFileMain.read(call, file.toFile(), PASSWORD.clone()));
-			if (refusal instanceof KeyStoreException) {
-				refusal = refusal.getCause();
-			}
-			Assertions.assertInstanceOf(SecurityException.class, refusal);
+			assertNamedFileRefused(() -> NamedFileMain.read(call, file.toFile(), PASSWORD.clone()));
 		}
 		case "create" -> assertNamedFileWritten(call, READ_CREATE.resolve("written.hprof"));
 		case "overwrite" -> assertNamedFileWritten(call, existing(READ_OVERWRITE.resolve("written.hprof")));
 		case "noCreate" -> {
 			Path file = READ_OVERWRITE.resolve("written.hprof");
 			Object written = writtenBy(call);
-			assertRefusedNotCreated(() -> NamedFileMain.write(call, file.toFile(), written), file);
+			assertNamedFileRefused(() -> NamedFileMain.write(call, file.toFile(), written));
+			assertFalse(Files.exists(file), "the refused call still created the file");
 		}
 		case "noOverwrite" -> {
 			Path file = existing(READ_CREATE.resolve("written.hprof"));
 			Object written = writtenBy(call);
-			assertThrows(SecurityException.class, () -> NamedFileMain.write(call, file.toFile(), written));
+			assertNamedFileRefused(() -> NamedFileMain.write(call, file.toFile(), written));
 			assertEquals(OLD_CONTENT, content(file));
+		}
+		case "serializerSpace" -> assertNamedFileWritten(call, READ_CREATE.resolve("my%20file.xml"));
+		case "builtInProfiles" -> {
+			for (String name : List.of("sRGB.pf", "LINEAR_RGB.pf", "GRAY.pf")) {
+				Assertions.assertNotNull(
+						assertDoesNotThrow(() -> NamedFileMain.read("iccProfile", new File(name), PASSWORD.clone())),
+						name);
+			}
+		}
+		case "missingFileOfABuiltInName" -> assertNamedFileRefused(
+				() -> NamedFileMain.read("iccProfile", FOLDER.resolve("sRGB.pf").toFile(), PASSWORD.clone()));
+		case "profileFileOfABuiltInName" -> {
+			Path file = Path.of("GRAY.pf");
+			try {
+				readableBy("iccProfile", file);
+				assertNamedFileRefused(() -> NamedFileMain.read("iccProfile", file.toFile(), PASSWORD.clone()));
+			} finally {
+				Files.deleteIfExists(file);
+			}
 		}
 		case "appendToExisting" -> {
 			Path file = existing(READ_OVERWRITE.resolve("written.txt"));
@@ -3152,17 +3368,15 @@ class FileOpeningRolesTest {
 	}
 
 	/**
-	 * Asserts that instrumentation refuses an allowed XML file, and that the
+	 * Asserts that instrumentation refuses an allowed XML catalogue, and that the
 	 * message names what it took for a file. A parser's address is no path on
 	 * Windows, so the catalogues run elsewhere only.
 	 *
 	 * @param scenario the call
 	 */
 	private static void assertAllowedXmlFileIsRefused(String scenario) {
-		boolean transforms = scenario.contains("xml");
-		Assumptions.assumeTrue(transforms || File.separatorChar == '/', "a file: address is no path on Windows");
-		String expected = transforms ? "illegally overwrite the file " + Path.of("all").toAbsolutePath() + " via "
-				: "readOnly/read.xml via javax.xml.parsers.SAXParser.parse";
+		Assumptions.assumeTrue(File.separatorChar == '/', "a file: address is no path on Windows");
+		String expected = "readOnly/read.xml via javax.xml.parsers.SAXParser.parse";
 		AssertionError refusal = assertThrows(AssertionError.class, () -> runNamedFile(scenario));
 		assertTrue(refusal.getCause() instanceof SecurityException, () -> "not refused by Ares: " + refusal);
 		assertTrue(refusal.getCause().getMessage().contains(expected), refusal.getCause()::getMessage);
@@ -3190,7 +3404,7 @@ class FileOpeningRolesTest {
 	 */
 	@Public
 	@ParameterizedTest
-	@MethodSource("refusedNamedFileScenarios")
+	@MethodSource("refusedNamedFileAspectJScenarios")
 	@Policy(value = ARCHUNITASPECTJ, withinPath = NAMED_FILE_WITHIN_PATH)
 	void refusedNamedFileMavenArchunitAspectJ(String scenario) throws Exception {
 		runNamedFile(scenario);
@@ -3246,7 +3460,7 @@ class FileOpeningRolesTest {
 	 */
 	@Public
 	@ParameterizedTest
-	@MethodSource("refusedNamedFileScenarios")
+	@MethodSource("refusedNamedFileAspectJScenarios")
 	@Policy(value = WALAASPECTJ, withinPath = NAMED_FILE_WITHIN_PATH)
 	void refusedNamedFileMavenWalaAspectJ(String scenario) throws Exception {
 		runNamedFile(scenario);
@@ -3281,7 +3495,7 @@ class FileOpeningRolesTest {
 	}
 
 	/**
-	 * ArchunitInstrumentation: an XML file the policy allows is still refused.
+	 * ArchunitInstrumentation: an XML catalogue the policy allows is still refused.
 	 *
 	 * @param scenario the call
 	 */
@@ -3294,7 +3508,7 @@ class FileOpeningRolesTest {
 	}
 
 	/**
-	 * WalaInstrumentation: an XML file the policy allows is still refused.
+	 * WalaInstrumentation: an XML catalogue the policy allows is still refused.
 	 *
 	 * @param scenario the call
 	 */
@@ -3304,5 +3518,67 @@ class FileOpeningRolesTest {
 	@Policy(value = WALAINSTRUMENTATION, withinPath = NAMED_FILE_WITHIN_PATH)
 	void allowedXmlNamedFileIsRefusedMavenWalaInstrumentation(String scenario) {
 		assertAllowedXmlFileIsRefused(scenario);
+	}
+
+	/**
+	 * ArchunitAspectJ: the inside of an archive stays refused when code from
+	 * outside the JDK took part in opening it.
+	 *
+	 * @param scenario the settings
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("foreignSettingsScenarios")
+	@Policy(value = ARCHUNITASPECTJ, withinPath = ARCHIVE_WITHIN_PATH)
+	void foreignSettingsArchiveMavenArchunitAspectJ(String scenario) {
+		Path file = archive(READ_ONLY.resolve("old.zip"));
+		Map<String, ?> settings = settings(scenario.substring("readWith:".length()));
+		assertThrows(SecurityException.class, () -> ArchiveMain.readWith(file, settings));
+	}
+
+	/**
+	 * ArchunitAspectJ: the inside of an archive stays refused while a provider from
+	 * outside the JDK is installed.
+	 *
+	 * @throws ReflectiveOperationException if the provider cannot be installed
+	 */
+	@Public
+	@Test
+	@Policy(value = ARCHUNITASPECTJ, withinPath = ARCHIVE_WITHIN_PATH)
+	void foreignProviderArchiveMavenArchunitAspectJ() throws ReflectiveOperationException {
+		Path file = archive(READ_ONLY.resolve("old.zip"));
+		withForeignProvider(() -> assertThrows(SecurityException.class, () -> ArchiveMain.read(file)));
+		assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.read(file)));
+	}
+
+	/**
+	 * WalaAspectJ: the inside of an archive stays refused when code from outside
+	 * the JDK took part in opening it.
+	 *
+	 * @param scenario the settings
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("foreignSettingsScenarios")
+	@Policy(value = WALAASPECTJ, withinPath = ARCHIVE_WITHIN_PATH)
+	void foreignSettingsArchiveMavenWalaAspectJ(String scenario) {
+		Path file = archive(READ_ONLY.resolve("old.zip"));
+		Map<String, ?> settings = settings(scenario.substring("readWith:".length()));
+		assertThrows(SecurityException.class, () -> ArchiveMain.readWith(file, settings));
+	}
+
+	/**
+	 * WalaAspectJ: the inside of an archive stays refused while a provider from
+	 * outside the JDK is installed.
+	 *
+	 * @throws ReflectiveOperationException if the provider cannot be installed
+	 */
+	@Public
+	@Test
+	@Policy(value = WALAASPECTJ, withinPath = ARCHIVE_WITHIN_PATH)
+	void foreignProviderArchiveMavenWalaAspectJ() throws ReflectiveOperationException {
+		Path file = archive(READ_ONLY.resolve("old.zip"));
+		withForeignProvider(() -> assertThrows(SecurityException.class, () -> ArchiveMain.read(file)));
+		assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.read(file)));
 	}
 }
