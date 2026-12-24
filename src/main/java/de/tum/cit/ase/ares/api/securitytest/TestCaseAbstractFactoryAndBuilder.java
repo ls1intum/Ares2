@@ -303,6 +303,9 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 		// prefix, or the supervised code would be trusted by name and bypass every
 		// check. Fail closed before any analysis or execution.
 		ReservedPackageGuard.validatePackage(this.packageName);
+		if (!this.supervisedScopeWasDerived) {
+			ReservedPackageGuard.validateNoLibraryBelow(this.packageName);
+		}
 		// </editor-fold>
 
 		// <editor-fold desc="Test Case Creation">

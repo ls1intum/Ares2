@@ -143,8 +143,9 @@ If your exercise has such a class of your own, choose one of these ways:
 
 - Move it below the supervised package, for example to `org.example.helper`. Ares then supervises
   it like student code.
-- Name a common parent in `theSupervisedCodeUsesTheFollowingPackage`, for example `org`, and point
-  `withinPath` to its folder.
+- Name a common parent in `theSupervisedCodeUsesTheFollowingPackage`, for example `org.example` for
+  `org.example.student` and `org.example.helper`, and point `withinPath` to its folder. Ares refuses
+  a parent such as `org` or `com`, which holds the packages of JUnit and other libraries as well.
 - Keep it with the tests, if only the tests use it.
 - Provide it as a library, a dependency of the exercise that students cannot change.
 
