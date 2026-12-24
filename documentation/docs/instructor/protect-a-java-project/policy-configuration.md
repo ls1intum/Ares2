@@ -120,10 +120,10 @@ student code, every test under that policy fails with the reason. A static `@Tem
 fail.
 
 A thread that starts before its test, in a field, a constructor or `@BeforeAll`, keeps the
-allowances of that phase until Ares applies the policy of the next test. A set-up without a policy
-runs unrestricted, with one limit. Once an Ares test has run, Ares can refuse a parallel stream or
-another shared thread pool there, because Java reuses threads from before. Put the `@Policy` on the
-class to give such a set-up its own allowances.
+allowances of that phase until Ares applies the policy of the next test. A set-up or set-down
+without a policy runs unrestricted, with one limit. Once an Ares test has run, Ares can refuse a
+parallel stream or another shared thread pool there, because Java reuses threads from before. Put
+the `@Policy` on the class to give the set-up and the set-down their own allowances.
 
 Once a test has ended, Ares refuses everything the policy restricts to code the test left running,
 such as a thread or a shutdown hook. Between two tests of a parameterised test, a parameterised
@@ -144,7 +144,8 @@ next to `org.example`, runs outside these checks. In Postcompile mode with a pol
 refuses every test if the compiled production output holds a class outside the supervised package.
 The refusal names the class. Ares refuses a class without a package as well, such as a
 `Scratch.java` a student left in the source folder. Generated sources and further source folders
-count too, since the build compiles them to the same output.
+count too, since the build compiles them to the same output, and so does a `.class` file you keep
+as a resource. The check leaves out Ares' own packages.
 
 Ares looks in `target/classes` for Maven. For Gradle it looks in the `main` folder of each language
 below `build/classes` and in `build/resources/main`. It does not read the output of other modules.
