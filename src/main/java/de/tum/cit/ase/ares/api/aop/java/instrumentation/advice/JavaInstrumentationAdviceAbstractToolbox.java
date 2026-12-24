@@ -941,6 +941,10 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 				if (ignorable) {
 					continue;
 				}
+				if (violation != null && callerAbove == null && isWovenFrameOf(className, violation)) {
+					violation = className + "." + frame.getMethodName();
+					continue;
+				}
 				boolean inRestricted = className.startsWith(restrictedPackage);
 				// First non-ignored frame above the first restricted frame is the
 				// student-called method; computed independently of the allowed-class
@@ -981,6 +985,25 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 			return violation == null ? null : new String[] { violation, callerAbove };
 		});
 	}
+
+	/**
+	 * Tells whether a frame found so far is a method AspectJ made for an around
+	 * advice in the given class. The next frame of that class is then nearer to the
+	 * method the student wrote, so a refusal names that one. Only the name changes,
+	 * never whether the call is refused.
+	 *
+	 * @param className the class of the next frame
+	 * @param found     the class and method of the frame found so far
+	 * @return whether the next frame is the one to name
+	 */
+	private static boolean isWovenFrameOf(@Nonnull String className, @Nonnull String found) {
+		int methodStart = found.lastIndexOf('.') + 1;
+		return found.startsWith(className + ".") && methodStart == className.length() + 1
+				&& found.indexOf(WOVEN_METHOD_INFIX, methodStart) >= 0;
+	}
+
+	/** Part of the name of each method AspectJ makes for an around advice. */
+	private static final String WOVEN_METHOD_INFIX = "_aroundBody";
 
 	private static boolean startsWithAny(String className, String[] prefixes) {
 		if (prefixes == null) {

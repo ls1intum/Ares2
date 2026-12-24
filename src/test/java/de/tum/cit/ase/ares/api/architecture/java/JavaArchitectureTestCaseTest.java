@@ -47,6 +47,24 @@ public class JavaArchitectureTestCaseTest {
 				"Exception message should include extracted identifier from the first line");
 	}
 
+	/**
+	 * The refusal names the method the student wrote, not the method AspectJ made
+	 * for an around advice, also when the report lists that one first.
+	 */
+	@Test
+	void theRefusalNamesTheWrittenMethodNotTheWovenOne() {
+		AssertionError error = new AssertionError("Rule 'Manipulates threads' was violated (2 times):\n"
+				+ "Method <a.A.execute_aroundBody0(java.lang.Runnable)> accesses <java.util.concurrent.Executor.execute(java.lang.Runnable)>\n"
+				+ "Method <a.A.feed()> calls method <a.A.execute_aroundBody1$advice(java.lang.Runnable)> in (A.java:3) transitively accesses <java.util.concurrent.Executor.execute(java.lang.Runnable)> by [a.A.execute_aroundBody1$advice(java.lang.Runnable)->a.A.execute_aroundBody0(java.lang.Runnable)]");
+
+		SecurityException thrown = assertThrows(SecurityException.class,
+				() -> JavaArchitectureTestCase.parseErrorMessage(error));
+
+		assertTrue(thrown.getMessage().contains("a.A.feed()"), thrown::getMessage);
+		assertTrue(thrown.getMessage().contains("java.util.concurrent.Executor.execute"), thrown::getMessage);
+		assertFalse(thrown.getMessage().contains("_aroundBody"), thrown::getMessage);
+	}
+
 	@Test
 	void testWriteArchitectureTestCase_invalidMode_throwsSecurityException() {
 		// Create a minimal JavaArchitectureTestCase using builder, with null
