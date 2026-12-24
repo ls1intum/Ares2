@@ -34,6 +34,8 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.EnabledForJreRange;
+import org.junit.jupiter.api.condition.JRE;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -74,7 +76,8 @@ class AbandonedRunProcessTest {
 			EndlessFactoryArchunitAspectJ.class, EndlessFactoryArchunitInstrumentation.class, StoppingSources.class);
 	/** The fixtures whose run goes on to its end. */
 	private static final Set<Class<?>> RUNS_THAT_GO_ON = Set.of(SharedInstance.class, StoppingSources.class,
-			PausedJvm.class, PausedSource.class);
+			PausedJvm.class, PausedSource.class, EndedVirtualThreadsArchunitAspectJ.class,
+			EndedVirtualThreadsArchunitInstrumentation.class);
 	/** How long after its results a JVM may live, in milliseconds. */
 	private static final long SLOWEST_END_MILLIS = 60_000;
 	/** How long a JVM may take until Ares has ended it, in seconds. */
@@ -333,6 +336,26 @@ class AbandonedRunProcessTest {
 		assertEquals(0, new ProcessBuilder("kill", "-CONT", String.valueOf(jvm.pid())).start().waitFor());
 		String output = endedWith(0, fixture);
 		assertTrue(output.contains("RESULT " + result + " SUCCESSFUL"), output);
+	}
+
+	/**
+	 * Virtual threads that have ended cost the run nothing, although the threads
+	 * that carried them are still there. So Ares can list the virtual ones in both
+	 * runtime modes, without a file permission in the policy.
+	 *
+	 * @param fixture the fixture
+	 * @throws Exception if the JVM cannot be observed
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { EndedVirtualThreadsArchunitAspectJ.class,
+			EndedVirtualThreadsArchunitInstrumentation.class })
+	@EnabledForJreRange(min = JRE.JAVA_21)
+	void endedVirtualThreadsLetTheRunGoOn(Class<?> fixture) throws Exception {
+		startTheJvmOf(fixture);
+		String output = endedWith(0, fixture.getSimpleName());
+		assertTrue(output.contains("RESULT stopsWhenAsked() FAILED"), output);
+		assertTrue(output.contains("The execution timed out after 1 s."), output);
+		assertTrue(output.contains("RESULT comesLater() SUCCESSFUL"), output);
 	}
 
 	/**
@@ -728,6 +751,46 @@ class AbandonedRunProcessTest {
 		void comesLater() {
 			assertTrue(!Thread.currentThread().isInterrupted());
 		}
+	}
+
+	/** Uses virtual threads that end, and stops when Ares asks it to. */
+	@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+	@Public
+	abstract static class EndedVirtualThreadsFixture {
+
+		/**
+		 * Waits for its virtual threads and then sleeps until it is interrupted.
+		 *
+		 * @throws Exception when interrupted
+		 */
+		@Test
+		@Order(1)
+		@StrictTimeout(1)
+		void stopsWhenAsked() throws Exception {
+			Runnable nothing = () -> {
+			};
+			for (int i = 0; i < 10; i++) {
+				((Thread) Thread.class.getMethod("startVirtualThread", Runnable.class).invoke(null, nothing)).join();
+			}
+			Thread.sleep(60_000);
+		}
+
+		/** Runs as if nothing had happened. */
+		@Test
+		@Order(2)
+		void comesLater() {
+			assertEquals("not run", EndlessReader.outcome());
+		}
+	}
+
+	/** The virtual threads under ArchUnit and AspectJ. */
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class EndedVirtualThreadsArchunitAspectJ extends EndedVirtualThreadsFixture {
+	}
+
+	/** The virtual threads under ArchUnit and instrumentation. */
+	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class EndedVirtualThreadsArchunitInstrumentation extends EndedVirtualThreadsFixture {
 	}
 
 	/** Has a test during which the whole JVM is stopped for a while. */

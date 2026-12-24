@@ -135,6 +135,14 @@ when a thread the test started still works, or waits to run a task later:
 An open `java.net.http.HttpClient` counts as working, even if the test never used it. With JUnit's
 own `@Timeout` on the same test, Ares can end the run although the test stopped.
 
+The common pool, which runs parallel streams and most `CompletableFuture` tasks, counts as long as it
+works. Ares cannot tell whose task that is. If an earlier test left a task there, a later test that
+stops at its timeout still ends the run. Let each test wait for the tasks it started.
+
+A virtual thread counts until it has ended, even if it only sleeps. If the JVM runs with
+`-Djdk.trackAllThreads=false` or without the module `jdk.management`, Ares cannot list virtual
+threads. The threads that carried them then count instead.
+
 Results from before the timeout stay. Fix the endless code first, or shut down the executor the code
 left open. The later tests then run again.
 

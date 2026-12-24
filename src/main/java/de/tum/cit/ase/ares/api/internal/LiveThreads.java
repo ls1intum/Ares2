@@ -1,9 +1,12 @@
 package de.tum.cit.ase.ares.api.internal;
 
 import java.lang.management.ManagementFactory;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
@@ -22,9 +25,6 @@ import org.apiguardian.api.API.Status;
 @API(status = Status.INTERNAL)
 public final class LiveThreads {
 
-	/** The class of the threads that run virtual threads. */
-	private static final String CARRIER_THREAD = "jdk.internal.misc.CarrierThread"; //$NON-NLS-1$
-
 	/** The JDK classes whose waiting threads still have a task to run later. */
 	private static final Set<String> SCHEDULERS = Set.of("java.util.TimerThread", //$NON-NLS-1$
 			"java.util.concurrent.ScheduledThreadPoolExecutor$DelayedWorkQueue", //$NON-NLS-1$
@@ -36,8 +36,14 @@ public final class LiveThreads {
 	/** The threads alive at that moment. */
 	private final Set<Thread> threads;
 
-	/** Whether the common pool had something to do at that moment. */
-	private final boolean poolWasBusy;
+	/**
+	 * The number of the last thread made before that moment. The JDK gives numbers
+	 * to virtual threads and other ones in the order they are made.
+	 */
+	private final long lastNumber;
+
+	/** The numbers given between two phases, as first and last of each time. */
+	private final List<long[]> numbersBetweenPhases = new ArrayList<>();
 
 	/**
 	 * Keeps the given threads.
@@ -46,7 +52,7 @@ public final class LiveThreads {
 	 */
 	private LiveThreads(Set<Thread> threads) {
 		this.threads = threads;
-		this.poolWasBusy = !ForkJoinPool.commonPool().isQuiescent();
+		this.lastNumber = nextThreadNumber();
 	}
 
 	/**
@@ -66,6 +72,7 @@ public final class LiveThreads {
 	 * @param endOfThePhase the moment the last phase of the test ended
 	 */
 	public void addThoseStartedSince(LiveThreads endOfThePhase) {
+		numbersBetweenPhases.add(new long[] { endOfThePhase.lastNumber, nextThreadNumber() });
 		for (Thread thread : alive()) {
 			if (!endOfThePhase.threads.contains(thread)) {
 				threads.add(thread);
@@ -100,7 +107,7 @@ public final class LiveThreads {
 	 * Tells whether a thread that was not alive then may still run code of the
 	 * test. It looks twice and asks whether a thread was made or a waiting one
 	 * worked in between, since a task can hide from a single look by moving from
-	 * thread to thread.
+	 * thread to thread. In between it lists the virtual threads.
 	 *
 	 * @param own the threads Ares started itself, which do not count
 	 * @return whether there is such a thread
@@ -111,7 +118,7 @@ public final class LiveThreads {
 		if (findsNewOnesBut(own, thread -> {
 			work.put(thread, workOf(thread));
 			return false;
-		})) {
+		}) || findsNewVirtualOnes()) {
 			return true;
 		}
 		long secondLook = System.nanoTime() + BETWEEN_LOOKS_NANOS;
@@ -123,10 +130,12 @@ public final class LiveThreads {
 	}
 
 	/**
-	 * Loads what tells how long a thread worked, which takes a while at first.
+	 * Loads what tells how long a thread worked and what lists the virtual threads,
+	 * which takes a while at first.
 	 */
 	static void prepare() {
 		workOf(Thread.currentThread());
+		VirtualThreads.numbersOfAllThreads();
 	}
 
 	/**
@@ -154,35 +163,33 @@ public final class LiveThreads {
 	}
 
 	/**
-	 * Looks once. A worker of the common pool counts while the pool has something
-	 * to do that it did not have then, however old the worker is. Virtual threads
-	 * cannot be listed, so a new thread that carries them always counts, and one
-	 * alive before counts while it works.
+	 * Looks once, at virtual threads only if there is a sign of them.
 	 *
 	 * @param own the threads Ares started itself, which do not count
 	 * @return whether there is a new thread
 	 */
 	boolean findsNewOnesBut(Set<Thread> own) {
-		return findsNewOnesBut(own, thread -> false);
+		return findsNewOnesBut(own, thread -> false)
+				|| alive().stream().anyMatch(VirtualThreads::areServedBy) && findsNewVirtualOnes();
 	}
 
 	/**
-	 * Looks once, as {@link #findsNewOnesBut(Set)} does.
+	 * Looks once at all threads but the virtual ones. The common pool counts as
+	 * long as it has something to do. Whether that is work of the test cannot be
+	 * told, since the pool may have been busy before and its workers are older.
 	 *
 	 * @param own       the threads Ares started itself, which do not count
 	 * @param hasWorked whether a thread that waits now worked before
 	 * @return whether there is a new thread
 	 */
 	private boolean findsNewOnesBut(Set<Thread> own, Predicate<Thread> hasWorked) {
-		if (!poolWasBusy && !ForkJoinPool.commonPool().isQuiescent()) {
+		if (!ForkJoinPool.commonPool().isQuiescent()) {
 			return true;
 		}
 		for (Thread thread : alive()) {
-			boolean isNew = !threads.contains(thread) && !own.contains(thread) && !isCommonWorker(thread);
-			boolean isNewCarrier = isNew && isCarrier(thread);
-			boolean mayWork = isNew || isCarrier(thread);
-			boolean counts = isNewCarrier || mayWork && (!isIdle(thread) || hasWorked.test(thread));
-			if (counts && thread.isAlive()) {
+			boolean isNew = !threads.contains(thread) && !own.contains(thread) && !isCommonWorker(thread)
+					&& !VirtualThreads.isServiceThread(thread);
+			if (isNew && (!isIdle(thread) || hasWorked.test(thread)) && thread.isAlive()) {
 				return true;
 			}
 		}
@@ -190,13 +197,49 @@ public final class LiveThreads {
 	}
 
 	/**
-	 * Tells whether a thread is one the JDK runs virtual threads on.
+	 * Tells whether a virtual thread made since then is alive, by its own number,
+	 * whatever thread carries it. If this JVM cannot list them, one that still
+	 * carries virtual threads counts, since it may carry one of the test.
 	 *
-	 * @param thread the thread
-	 * @return whether it is one
+	 * @return whether there is one
 	 */
-	private static boolean isCarrier(Thread thread) {
-		return CARRIER_THREAD.equals(thread.getClass().getName());
+	private boolean findsNewVirtualOnes() {
+		if (!VirtualThreads.exist()) {
+			return false;
+		}
+		Set<Thread> others = alive();
+		Optional<Set<Long>> numbers = VirtualThreads.numbersOfAllThreads();
+		if (numbers.isEmpty()) {
+			return others.stream().anyMatch(VirtualThreads::isCarrier);
+		}
+		Set<Long> left = numbers.get();
+		left.removeIf(number -> !isSinceThen(number));
+		others.stream().filter(thread -> thread.getClass().getClassLoader() == null).map(LiveThreads::numberOf)
+				.forEach(left::remove);
+		return !left.isEmpty();
+	}
+
+	/**
+	 * Tells whether a thread was made since then, and not between two phases.
+	 *
+	 * @param number the number of the thread
+	 * @return whether it was
+	 */
+	private boolean isSinceThen(long number) {
+		return number > lastNumber
+				&& numbersBetweenPhases.stream().noneMatch(time -> number > time[0] && number < time[1]);
+	}
+
+	/**
+	 * Tells the number of a thread.
+	 *
+	 * @param thread a thread whose class is one of the JDK, since others can answer
+	 *               with any number
+	 * @return its number
+	 */
+	@SuppressWarnings("deprecation")
+	private static long numberOf(Thread thread) {
+		return thread.getId();
 	}
 
 	/**

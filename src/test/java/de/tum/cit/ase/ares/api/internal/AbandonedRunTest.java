@@ -8,6 +8,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -22,6 +24,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -409,6 +412,116 @@ class AbandonedRunTest {
 		run.stop(() -> {
 		}, () -> true, before, GRACE, Optional.of("loops"));
 		assertThat(run.isAbandoned()).isTrue();
+	}
+
+	/**
+	 * A virtual thread that only waits counts, although it waited through every
+	 * look and the threads that carry and wake it are older than the test.
+	 *
+	 * @throws Exception if no virtual thread can be started
+	 */
+	@Test
+	@EnabledForJreRange(min = JRE.JAVA_21)
+	void aWaitingVirtualThreadOnOldCarriersCounts() throws Exception {
+		Runnable shortSleep = () -> LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(5));
+		for (int i = 0; i < 100; i++) {
+			startVirtualThread(shortSleep).join();
+		}
+		LiveThreads before = LiveThreads.now();
+		Thread waiting = startVirtualThread(() -> LockSupport.parkNanos(TimeUnit.MINUTES.toNanos(1)));
+		while (waiting.getState() != Thread.State.TIMED_WAITING) {
+			Thread.onSpinWait();
+		}
+		assertThat(AbandonedRun.endOfAPhase(before)).isEmpty();
+		run.stop(() -> {
+		}, () -> true, before, GRACE, Optional.of("loops"));
+		assertThat(run.isAbandoned()).isTrue();
+		LockSupport.unpark(waiting);
+	}
+
+	/**
+	 * A virtual thread that has ended does not count, although the thread that
+	 * carried it is new and still there. Many at once make the JDK start new ones.
+	 *
+	 * @throws Exception if no virtual thread can be started
+	 */
+	@Test
+	@EnabledForJreRange(min = JRE.JAVA_21)
+	void anEndedVirtualThreadOnANewCarrierDoesNotCount() throws Exception {
+		LiveThreads before = LiveThreads.now();
+		List<Thread> started = new ArrayList<>();
+		for (int i = 0; i < 100; i++) {
+			started.add(startVirtualThread(() -> {
+				long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(20);
+				while (System.nanoTime() < end) {
+					Thread.onSpinWait();
+				}
+			}));
+		}
+		for (Thread thread : started) {
+			thread.join();
+		}
+		run.stop(() -> {
+		}, () -> true, before, LONG_GRACE, Optional.of("loops"));
+		assertThat(run.isAbandoned()).isFalse();
+	}
+
+	/**
+	 * A virtual thread from before the test does not count, nor does one that
+	 * started between two phases.
+	 *
+	 * @throws Exception if no virtual thread can be started
+	 */
+	@Test
+	@EnabledForJreRange(min = JRE.JAVA_21)
+	void aVirtualThreadOfNoTestDoesNotCount() throws Exception {
+		Thread earlier = startVirtualThread(LockSupport::park);
+		LiveThreads before = LiveThreads.now();
+		LiveThreads endOfThePhase = LiveThreads.now();
+		Thread between = startVirtualThread(LockSupport::park);
+		before.addThoseStartedSince(endOfThePhase);
+		run.stop(() -> {
+		}, () -> true, before, LONG_GRACE, Optional.of("loops"));
+		assertThat(run.isAbandoned()).isFalse();
+		LockSupport.unpark(earlier);
+		LockSupport.unpark(between);
+	}
+
+	/**
+	 * A task of the common pool counts, although an earlier task kept the pool busy
+	 * before the test and still does.
+	 *
+	 * @throws Exception if the earlier task does not start
+	 */
+	@Test
+	void aTaskInABusyCommonPoolCounts() throws Exception {
+		CountDownLatch started = new CountDownLatch(1);
+		CountDownLatch endOfTheEarlierOne = new CountDownLatch(1);
+		CompletableFuture<Void> earlier = CompletableFuture.runAsync(() -> {
+			started.countDown();
+			awaitQuietly(endOfTheEarlierOne);
+		}, ForkJoinPool.commonPool());
+		assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
+		LiveThreads before = LiveThreads.now();
+		ForkJoinPool.commonPool().execute(() -> awaitQuietly(release));
+		run.stop(() -> {
+		}, () -> true, before, GRACE, Optional.of("loops"));
+		assertThat(run.isAbandoned()).isTrue();
+		endOfTheEarlierOne.countDown();
+		earlier.get(10, TimeUnit.SECONDS);
+	}
+
+	/**
+	 * Waits for a latch and keeps an interruption for later.
+	 *
+	 * @param latch the latch
+	 */
+	private static void awaitQuietly(CountDownLatch latch) {
+		try {
+			latch.await();
+		} catch (InterruptedException interrupted) {
+			Thread.currentThread().interrupt();
+		}
 	}
 
 	/**
