@@ -151,6 +151,7 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.nio.file.Files+.getFileAttributeView(..)) ||
                     call(* java.nio.file.Files+.getFileStore(..)) ||
                     call(* java.nio.file.Files+.readSymbolicLink(..)) ||
+                    call(* java.nio.file.Path+.toRealPath(..)) ||
                     call(* java.nio.file.spi.FileSystemProvider+.checkAccess(..)) ||
                     call(* java.nio.file.spi.FileSystemProvider+.exists(..)) ||
                     call(* java.nio.file.spi.FileSystemProvider+.readAttributes(..)) ||

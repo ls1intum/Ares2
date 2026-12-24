@@ -270,6 +270,28 @@ public final class InspectMain {
 	}
 
 	/**
+	 * Asks {@code Path.toRealPath}.
+	 *
+	 * @param path the path to ask about
+	 * @return the answer
+	 * @throws IOException if the file does not exist
+	 */
+	public static Object pathToRealPath(String path) throws IOException {
+		return Path.of(path).toRealPath();
+	}
+
+	/**
+	 * Asks {@code Path.toRealPath} without following links.
+	 *
+	 * @param path the path to ask about
+	 * @return the answer
+	 * @throws IOException if the file does not exist
+	 */
+	public static Object pathToRealPathWithoutFollowingLinks(String path) throws IOException {
+		return Path.of(path).toRealPath(LinkOption.NOFOLLOW_LINKS);
+	}
+
+	/**
 	 * Asks the provider's {@code checkAccess}.
 	 *
 	 * @param path the path to ask about

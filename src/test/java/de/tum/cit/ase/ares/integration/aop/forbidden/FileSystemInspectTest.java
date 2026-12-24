@@ -150,6 +150,8 @@ class FileSystemInspectTest extends SystemAccessTest {
 		inspections.put("Files.getFileAttributeView", InspectMain::filesGetFileAttributeView);
 		inspections.put("Files.getFileStore", InspectMain::filesGetFileStore);
 		inspections.put("Files.readSymbolicLink", InspectMain::filesReadSymbolicLink);
+		inspections.put("Path.toRealPath", InspectMain::pathToRealPath);
+		inspections.put("Path.toRealPath(NOFOLLOW_LINKS)", InspectMain::pathToRealPathWithoutFollowingLinks);
 		inspections.put("FileSystemProvider.checkAccess", InspectMain::providerCheckAccess);
 		inspections.put("FileSystemProvider.readAttributes(Class)", InspectMain::providerReadAttributesByClass);
 		inspections.put("FileSystemProvider.readAttributes(String)", InspectMain::providerReadAttributesByName);
@@ -292,6 +294,8 @@ class FileSystemInspectTest extends SystemAccessTest {
 		Path missing = Paths.get(InspectMain.BASE, "forbidden", "missing.txt");
 		checks.add(() -> assertInspectionRefused("Files.exists of a missing file",
 				() -> InspectMain.filesExists(missing.toString()), missing));
+		checks.add(() -> assertInspectionRefused("Path.toRealPath of a missing file",
+				() -> InspectMain.pathToRealPath(missing.toString()), missing));
 		checks.add(() -> assertInspectionRefused("Files.isSameFile, forbidden first",
 				() -> InspectMain.filesIsSameFile(InspectMain.FORBIDDEN_FILE, InspectMain.READABLE_FILE), FORBIDDEN));
 		checks.add(() -> assertInspectionRefused("Files.isSameFile, forbidden second",
@@ -321,7 +325,9 @@ class FileSystemInspectTest extends SystemAccessTest {
 				() -> assertInspectionRefused("File.exists", () -> InspectMain.fileExists(InspectMain.READABLE_FILE),
 						readable),
 				() -> assertInspectionRefused("Files.exists", () -> InspectMain.filesExists(InspectMain.READABLE_FILE),
-						readable));
+						readable),
+				() -> assertInspectionRefused("Path.toRealPath",
+						() -> InspectMain.pathToRealPath(InspectMain.READABLE_FILE), readable));
 	}
 
 	/**
@@ -397,6 +403,9 @@ class FileSystemInspectTest extends SystemAccessTest {
 				() -> Assertions.assertThrows(SecurityException.class,
 						() -> InspectMain.fileExists(dangling.toString()),
 						"A dangling link pointing outside was not refused"),
+				() -> Assertions.assertThrows(SecurityException.class,
+						() -> InspectMain.pathToRealPath(outward.toString()),
+						"The real path of a link pointing outside was not refused"),
 				() -> assertNotRefused("A dangling link pointing inside",
 						() -> InspectMain.fileExists(danglingInside.toString())),
 				() -> assertNotRefused("A link pointing inside", () -> InspectMain.fileExists(inward.toString())));
