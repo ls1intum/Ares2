@@ -3104,6 +3104,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 					fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature)) {
 				return;
 			}
+			if (isStepOnOwnPictureCache(declaringTypeName, methodName, instance)) {
+				return;
+			}
 			List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName,
 					methodName, parameters, parameterTypeNames(methodSignature), instance);
 			IgnoreValues ignoredParameters = parameterIgnoreValues(declaringTypeName + "." + methodName, methodName,
@@ -3134,10 +3137,37 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Tells whether the JDK deletes a file, or makes it anew, only to replace it
-	 * for a checked {@code Files.copy} or {@code ImageIO.write}. Replacing is an
-	 * overwrite, so the overwrite rule allows both steps. Deleting a missing file
-	 * changes nothing.
+	 * The JDK methods through which {@code Files.copy} deletes its target and makes
+	 * it anew, in {@code Files}, in the provider and in the JDK's own providers.
+	 */
+	@Nonnull
+	private static final Set<String> STEPS_OF_COPYING_A_STREAM = Set.of("deleteIfExists", "implDelete",
+			"newOutputStream", "newByteChannel", "newFileChannel");
+
+	/**
+	 * The JDK methods through which {@code ImageIO.write} deletes its file and
+	 * makes it anew.
+	 */
+	@Nonnull
+	private static final Set<String> STEPS_OF_WRITING_A_PICTURE = Set.of("java.io.File.delete",
+			"javax.imageio.ImageIO.createImageOutputStream",
+			"com.sun.imageio.spi.FileImageOutputStreamSpi.createOutputStreamInstance",
+			"javax.imageio.stream.FileImageOutputStream.<init>", "java.io.RandomAccessFile.<init>");
+
+	/**
+	 * The JDK classes that keep a picture in a temporary file of their own. The
+	 * file is private to them.
+	 */
+	@Nonnull
+	private static final Set<String> PICTURE_CACHES = Set.of("javax.imageio.stream.FileCacheImageOutputStream",
+			"javax.imageio.stream.FileCacheImageInputStream",
+			"javax.imageio.stream.FileCacheImageInputStream$StreamDisposerRecord");
+
+	/**
+	 * Tells whether the JDK deletes the target of a checked {@code Files.copy} or
+	 * {@code ImageIO.write}, or makes it anew. Both methods pass on only their own
+	 * target, so an unbroken chain of their steps names that file. The overwrite
+	 * rule allows both steps. Deleting a missing file changes nothing.
 	 *
 	 * @param action     the resolved action of the step
 	 * @param parameters its arguments, the file first
@@ -3148,7 +3178,12 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			@Nullable Object instance) {
 		boolean deletes = "delete".equals(action);
 		if (!deletes && !"create".equals(action)
-				|| !isJdkReplacingAFileWithoutStudentCode(getValueFromSettings("restrictedPackage"))) {
+				|| !isOwnStepOfJdkMethod(JavaInstrumentationAdviceFileSystemToolbox::isStepOfCopyingAStream,
+						frame -> isMethod(frame, "java.nio.file.Files", "copy"))
+						&& !isOwnStepOfJdkMethod(
+								frame -> STEPS_OF_WRITING_A_PICTURE
+										.contains(frame.getClassName() + "." + frame.getMethodName()),
+								frame -> isMethod(frame, "javax.imageio.ImageIO", "write"))) {
 			return false;
 		}
 		@Nullable
@@ -3163,8 +3198,47 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		@Nullable
 		String[] allowedPaths = getValueFromSettings("pathsAllowedToBeOverwritten");
-		return checkValuesOfAction(true, namedLinksOf("overwrite", allowedPaths), new Object[] { file }, allowedPaths,
-				IgnoreValues.NONE, true) == null;
+		return checkValuesOfAction(deletes, namedLinksOf("overwrite", allowedPaths), new Object[] { file },
+				allowedPaths, IgnoreValues.NONE, true) == null;
+	}
+
+	/**
+	 * Tells whether a frame is a step of {@code Files.copy} on its target.
+	 *
+	 * @param frame the frame, of a class the JVM loaded itself
+	 * @return {@code true} for such a step
+	 */
+	private static boolean isStepOfCopyingAStream(@Nonnull StackWalker.StackFrame frame) {
+		String className = frame.getClassName();
+		return STEPS_OF_COPYING_A_STREAM.contains(frame.getMethodName())
+				&& ("java.nio.file.Files".equals(className) || "java.nio.file.spi.FileSystemProvider".equals(className)
+						|| className.startsWith("sun.nio.fs.") && className.endsWith("FileSystemProvider"));
+	}
+
+	/**
+	 * Tells whether a call works on the temporary file in which the JDK keeps a
+	 * picture going to or coming from a stream: a call of the JDK's own stream
+	 * object, or one that object makes on its file. The JDK makes that file itself,
+	 * which Ares checks, and shows it to no other code. The constructor is checked,
+	 * since it is given a folder.
+	 *
+	 * @param declaringTypeName the called method's class
+	 * @param methodName        the called method
+	 * @param instance          the receiver, or {@code null}
+	 * @return {@code true} for such a call
+	 */
+	private static boolean isStepOnOwnPictureCache(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object instance) {
+		if (instance != null && instance.getClass().getClassLoader() == null
+				&& PICTURE_CACHES.contains(instance.getClass().getName())) {
+			return !"<init>".equals(methodName);
+		}
+		return (instance instanceof java.io.RandomAccessFile || "java.io.RandomAccessFile".equals(declaringTypeName)
+				|| "java.io.File".equals(declaringTypeName) && "delete".equals(methodName))
+				&& isOwnStepOfJdkMethod(
+						frame -> "java.io.RandomAccessFile".equals(frame.getClassName())
+								|| isMethod(frame, "java.io.File", "delete"),
+						frame -> PICTURE_CACHES.contains(frame.getClassName()));
 	}
 
 	/**

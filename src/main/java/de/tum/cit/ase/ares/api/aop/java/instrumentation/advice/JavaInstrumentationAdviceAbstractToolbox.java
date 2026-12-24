@@ -591,45 +591,45 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	 * @return {@code true} if the JDK's temp-file code itself is acting
 	 */
 	static boolean isJdkTempFileHelperCallingWithoutStudentCode(@Nullable String restrictedPackage) {
-		return isJdkActingWithoutStudentCode(frame -> "java.nio.file.TempFileHelper".equals(frame.getClassName()),
-				restrictedPackage);
-	}
-
-	/**
-	 * Tells whether the JDK's own {@code Files.copy} or {@code ImageIO.write} is on
-	 * the call stack with no student code between it and this check. Both replace a
-	 * file by deleting it and making it anew.
-	 *
-	 * @param restrictedPackage the package holding the student code
-	 * @return {@code true} if one of the two methods itself is acting
-	 */
-	static boolean isJdkReplacingAFileWithoutStudentCode(@Nullable String restrictedPackage) {
-		return isJdkActingWithoutStudentCode(frame -> isMethod(frame, "java.nio.file.Files", "copy")
-				|| isMethod(frame, "javax.imageio.ImageIO", "write"), restrictedPackage);
-	}
-
-	/**
-	 * Tells whether a frame of a class the JVM loaded itself is on the call stack
-	 * with no student code between it and this check.
-	 *
-	 * @param wanted            which frame to look for
-	 * @param restrictedPackage the package holding the student code
-	 * @return {@code true} if that frame comes before any student frame
-	 */
-	private static boolean isJdkActingWithoutStudentCode(@Nonnull Predicate<StackWalker.StackFrame> wanted,
-			@Nullable String restrictedPackage) {
 		return STACK_WALKER_WITH_CLASS_REFERENCE.walk(frames -> {
 			Iterator<StackWalker.StackFrame> iterator = frames.iterator();
 			while (iterator.hasNext()) {
 				StackWalker.StackFrame frame = iterator.next();
-				if (wanted.test(frame) && frame.getDeclaringClass().getClassLoader() == null) {
+				String className = frame.getClassName();
+				if ("java.nio.file.TempFileHelper".equals(className)
+						&& frame.getDeclaringClass().getClassLoader() == null) {
 					return Boolean.TRUE;
 				}
-				if (isStudentFrame(frame.getClassName(), restrictedPackage)) {
+				if (isStudentFrame(className, restrictedPackage)) {
 					return Boolean.FALSE;
 				}
 			}
 			return Boolean.FALSE;
+		});
+	}
+
+	/**
+	 * Tells whether a JDK method made the call being checked itself, step by step
+	 * and with nothing else in between: the frames from this check up to that
+	 * method are only JDK methods named as its steps. A callback, even one that
+	 * runs a JDK method directly, always has another frame there.
+	 *
+	 * @param steps  the JDK methods that may stand in between
+	 * @param origin the JDK method that has to be reached
+	 * @return {@code true} for such a call
+	 */
+	static boolean isOwnStepOfJdkMethod(@Nonnull Predicate<StackWalker.StackFrame> steps,
+			@Nonnull Predicate<StackWalker.StackFrame> origin) {
+		return STACK_WALKER_WITH_CLASS_REFERENCE.walk(frames -> {
+			Iterator<StackWalker.StackFrame> iterator = frames
+					.dropWhile(frame -> frame.getClassName()
+							.startsWith(JavaInstrumentationAdviceAbstractToolbox.class.getPackageName() + "."))
+					.iterator();
+			StackWalker.StackFrame frame = nextJvmFrame(iterator);
+			while (frame != null && steps.test(frame)) {
+				frame = nextJvmFrame(iterator);
+			}
+			return Boolean.valueOf(frame != null && origin.test(frame));
 		});
 	}
 
@@ -718,7 +718,7 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	 * @param methodName the method
 	 * @return {@code true} for exactly that method
 	 */
-	private static boolean isMethod(@Nonnull StackWalker.StackFrame frame, @Nonnull String className,
+	static boolean isMethod(@Nonnull StackWalker.StackFrame frame, @Nonnull String className,
 			@Nonnull String methodName) {
 		return className.equals(frame.getClassName()) && methodName.equals(frame.getMethodName());
 	}

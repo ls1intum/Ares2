@@ -7,8 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.image.RenderedImage;
+import java.beans.EventHandler;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.ByteBuffer;
@@ -36,11 +41,15 @@ import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.attribute.UserPrincipal;
+import java.util.AbstractCollection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Assumptions;
@@ -804,7 +813,7 @@ class FileOpeningRolesTest {
 	 */
 	static Stream<String> allowedImageScenarios() {
 		return Stream.of("createImageOutputStreamNew", "fileImageOutputStreamNew", "writePictureNew",
-				"writePictureExisting");
+				"writePictureExisting", "writePictureThroughStreams", "copyInsideCopy");
 	}
 
 	/**
@@ -814,7 +823,50 @@ class FileOpeningRolesTest {
 	 */
 	static Stream<String> refusedImageScenarios() {
 		return Stream.of("createImageOutputStreamExistingNoRead", "fileImageOutputStreamExistingNoRead",
-				"writePictureExistingNoOverwrite", "writePictureNewNoCreate", "deleteInsideWritePicture");
+				"writePictureExistingNoOverwrite", "writePictureNewNoCreate", "deleteInsideWritePicture",
+				"deleteInsideCopy", "makeFolderInsideCopy");
+	}
+
+	/**
+	 * Lists the image-output calls the policy forbids under instrumentation: all of
+	 * the common ones, and those where the JDK itself calls the forbidden method,
+	 * so that no supervised code stands in between.
+	 *
+	 * @return their names
+	 */
+	static Stream<String> refusedImageInstrumentationScenarios() {
+		return Stream.concat(refusedImageScenarios(),
+				Stream.of("jdkDeletesInsideCopy", "jdkMakesFolderInsideCopy", "jdkDeletesTheTargetInsideCopy",
+						"jdkDeletesInsideWritePicture", "jdkMakesFolderInsideWritePicture",
+						"cachePictureInUnlistedFolder"));
+	}
+
+	/**
+	 * A stream that, after its first byte, lets the JDK call a method of a file.
+	 * The JDK's own stream classes make that call, without any other code in
+	 * between.
+	 *
+	 * @param victim the file
+	 * @param call   the method
+	 * @return the stream
+	 */
+	private static InputStream jdkCalling(Path victim, Predicate<File> call) {
+		Iterator<File> calls = Stream.of(victim.toFile()).filter(call).iterator();
+		Stream<InputStream> later = Stream.of(calls).filter(Iterator::hasNext)
+				.map(done -> new ByteArrayInputStream(new byte[] { 'y' }));
+		Iterator<InputStream> streams = Stream
+				.concat(Stream.<InputStream>of(new ByteArrayInputStream(new byte[] { 'x' })), later).iterator();
+		return new SequenceInputStream(Collections.enumeration(new AbstractCollection<InputStream>() {
+			@Override
+			public Iterator<InputStream> iterator() {
+				return streams;
+			}
+
+			@Override
+			public int size() {
+				return 2;
+			}
+		}));
 	}
 
 	/**
@@ -2016,6 +2068,40 @@ class FileOpeningRolesTest {
 	}
 
 	/**
+	 * A call that replaces one file and meanwhile touches another.
+	 */
+	@FunctionalInterface
+	private interface ReplacingCall {
+
+		/**
+		 * Makes the call.
+		 *
+		 * @param file   the file to replace
+		 * @param victim the other path
+		 * @throws IOException if it fails
+		 */
+		void run(Path file, Path victim) throws IOException;
+	}
+
+	/**
+	 * Asserts that Ares refuses a call that touches a second path while it replaces
+	 * a file, although the policy allows overwriting both, and that the second path
+	 * stays as it was.
+	 *
+	 * @param call   the call
+	 * @param exists whether the second path is an existing file or a missing one
+	 */
+	private static void assertVictimSafe(ReplacingCall call, boolean exists) {
+		Path file = existing(READ_OVERWRITE.resolve("old.txt"));
+		Path victim = READ_OVERWRITE.resolve("victim.txt");
+		if (exists) {
+			assertRefusedUnchanged(() -> call.run(file, existing(victim)), victim);
+		} else {
+			assertRefusedNotCreated(() -> call.run(file, victim), victim);
+		}
+	}
+
+	/**
 	 * Runs one image-output call and checks its effect: a new file in the folder
 	 * without read is allowed, an existing one there is refused, since the stream
 	 * could read it.
@@ -2058,6 +2144,41 @@ class FileOpeningRolesTest {
 			assertRefusedUnchanged(() -> ImageOutputMain.writeDeletingPicture(picture.toFile(), victim.toFile()),
 					victim);
 		}
+		case "writePictureThroughStreams" -> {
+			Path picture = ALL.resolve("new.img");
+			assertEquals(2, assertDoesNotThrow(() -> ImageOutputMain.writePictureThroughStreams(picture.toFile())));
+		}
+		case "cachePictureInUnlistedFolder" -> {
+			assertThrows(SecurityException.class, () -> ImageOutputMain.cachePictureIn(EXACT.toFile()));
+			assertEquals(0, EXACT.toFile().list().length);
+		}
+		case "copyInsideCopy" -> {
+			Path outer = existing(READ_OVERWRITE.resolve("old.txt"));
+			Path inner = existing(READ_OVERWRITE.resolve("inner.txt"));
+			assertDoesNotThrow(() -> ImageOutputMain.copyInsideCopy(outer, inner));
+			assertEquals("", content(outer));
+			assertEquals("n", content(inner));
+		}
+		case "deleteInsideCopy" -> assertVictimSafe(
+				(file, victim) -> ImageOutputMain.copyActing(file, victim.toFile(), true), true);
+		case "makeFolderInsideCopy" -> assertVictimSafe(
+				(file, victim) -> ImageOutputMain.copyActing(file, victim.toFile(), false), false);
+		case "jdkDeletesInsideCopy" -> assertVictimSafe(
+				(file, victim) -> ImageOutputMain.copyReplacing(jdkCalling(victim, File::delete), file), true);
+		case "jdkMakesFolderInsideCopy" -> assertVictimSafe(
+				(file, victim) -> ImageOutputMain.copyReplacing(jdkCalling(victim, File::mkdir), file), false);
+		case "jdkDeletesTheTargetInsideCopy" -> {
+			Path file = existing(READ_OVERWRITE.resolve("old.txt"));
+			assertThrows(SecurityException.class,
+					() -> ImageOutputMain.copyReplacing(jdkCalling(file, File::delete), file));
+			assertTrue(Files.exists(file), "the target was deleted");
+		}
+		case "jdkDeletesInsideWritePicture" -> assertVictimSafe((file, victim) -> ImageOutputMain
+				.writeGivenPicture(EventHandler.create(RenderedImage.class, victim.toFile(), "delete"), file.toFile()),
+				true);
+		case "jdkMakesFolderInsideWritePicture" -> assertVictimSafe((file, victim) -> ImageOutputMain
+				.writeGivenPicture(EventHandler.create(RenderedImage.class, victim.toFile(), "mkdir"), file.toFile()),
+				false);
 		case "createImageOutputStreamExistingNoRead" -> assertRefusedUnchanged(
 				() -> ImageOutputMain.createImageOutputStream(existing(oldFile).toFile()), oldFile);
 		case "fileImageOutputStreamExistingNoRead" -> assertRefusedUnchanged(
@@ -2113,7 +2234,7 @@ class FileOpeningRolesTest {
 	 */
 	@Public
 	@ParameterizedTest
-	@MethodSource("refusedImageScenarios")
+	@MethodSource("refusedImageInstrumentationScenarios")
 	@Policy(value = ARCHUNITINSTRUMENTATION, withinPath = IMAGE_WITHIN_PATH)
 	void refusedImageMavenArchunitInstrumentation(String scenario) {
 		runImage(scenario);
@@ -2165,7 +2286,7 @@ class FileOpeningRolesTest {
 	 */
 	@Public
 	@ParameterizedTest
-	@MethodSource("refusedImageScenarios")
+	@MethodSource("refusedImageInstrumentationScenarios")
 	@Policy(value = WALAINSTRUMENTATION, withinPath = IMAGE_WITHIN_PATH)
 	void refusedImageMavenWalaInstrumentation(String scenario) {
 		runImage(scenario);
