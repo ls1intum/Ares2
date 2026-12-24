@@ -69,6 +69,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.Public;
+import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.ChangingOptionSet;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.FileOpeningRolesMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.FileWritingAttribute;
@@ -79,6 +80,7 @@ import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRol
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.UnlistedFileReading;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.archive.ArchiveMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.imageOutput.ImageOutputMain;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.providerChannel.ProviderChannelMain;
 
 /**
  * Checks that a call needs the permission for each thing it really does to each
@@ -169,6 +171,11 @@ class FileOpeningRolesTest {
 	 * Where the supervised archive subject's classes are.
 	 */
 	private static final String ARCHIVE_WITHIN_PATH = WITHIN_PATH + "/archive";
+
+	/**
+	 * Where the supervised provider-channel subject's classes are.
+	 */
+	private static final String PROVIDER_CHANNEL_WITHIN_PATH = WITHIN_PATH + "/providerChannel";
 
 	/**
 	 * The folder holding the policies of all four modes.
@@ -2097,6 +2104,216 @@ class FileOpeningRolesTest {
 	@Policy(value = WALAINSTRUMENTATION, withinPath = WITHIN_PATH)
 	void refusedMavenWalaInstrumentation(String scenario) {
 		runRefused(scenario);
+	}
+
+	/**
+	 * Lists the ways to change or delete an existing file through the provider of
+	 * its file system.
+	 *
+	 * @return their names
+	 */
+	static Stream<String> providerChanges() {
+		return Stream.of("outputStream", "outputStreamTruncate", "byteChannel", "fileChannel", "fileChannelMap",
+				"transferTo", "transferFrom", "asynchronousFileChannel", "deleteIfExists", "deleteOnClose");
+	}
+
+	/**
+	 * Lists the same ways without the asynchronous channel. It hands its work to a
+	 * JDK thread, which instrumentation checks as a thread, and the policy grants
+	 * none.
+	 *
+	 * @return their names
+	 */
+	static Stream<String> providerChangesWithoutThreads() {
+		return providerChanges().filter(change -> !"asynchronousFileChannel".equals(change));
+	}
+
+	/**
+	 * Makes one change to a file through the subject.
+	 *
+	 * @param change the name of the change
+	 * @param file   the file changed or deleted
+	 * @throws Exception if it fails
+	 */
+	private static void changeThroughProvider(String change, Path file) throws Exception {
+		Path source = newContent(READ_ONLY.resolve("in.txt"));
+		switch (change) {
+		case "outputStream" -> ProviderChannelMain.outputStream(file, StandardOpenOption.WRITE, NEW_CONTENT);
+		case "outputStreamTruncate" -> ProviderChannelMain.outputStream(file, StandardOpenOption.TRUNCATE_EXISTING, "");
+		case "byteChannel" -> ProviderChannelMain.byteChannel(file, NEW_CONTENT);
+		case "fileChannel" -> ProviderChannelMain.fileChannel(file, NEW_CONTENT);
+		case "fileChannelMap" -> ProviderChannelMain.fileChannelMap(file, NEW_CONTENT);
+		case "transferTo" -> ProviderChannelMain.transferTo(source, file);
+		case "transferFrom" -> ProviderChannelMain.transferFrom(source, file);
+		case "asynchronousFileChannel" -> ProviderChannelMain.asynchronousFileChannel(file, NEW_CONTENT);
+		case "deleteIfExists" -> ProviderChannelMain.deleteIfExists(file);
+		case "deleteOnClose" -> ProviderChannelMain.deleteOnClose(file);
+		default -> throw new IllegalArgumentException(change);
+		}
+	}
+
+	/**
+	 * Asserts that a change works on a file with the write or the delete
+	 * permission.
+	 *
+	 * @param change the name of the change
+	 */
+	private static void assertProviderChangeWorks(String change) {
+		boolean deletes = change.startsWith("delete");
+		Path file = existing((deletes ? READ_DELETE : READ_OVERWRITE).resolve("old.txt"));
+		assertDoesNotThrow(() -> changeThroughProvider(change, file));
+		if (deletes) {
+			assertFalse(Files.exists(file));
+		} else if ("outputStreamTruncate".equals(change)) {
+			assertEquals("", content(file));
+		} else {
+			assertEquals(NEW_CONTENT + OLD_CONTENT.substring(NEW_CONTENT.length()), content(file));
+		}
+	}
+
+	/**
+	 * Asserts that a change to a file that may only be read is refused for the
+	 * right reason and leaves the file as it was.
+	 *
+	 * @param change the name of the change
+	 */
+	private static void assertProviderChangeRefused(String change) {
+		Path file = existing(READ_ONLY.resolve("old.txt"));
+		String refusal = assertThrows(SecurityException.class, () -> changeThroughProvider(change, file)).getMessage();
+		assertTrue(refusal.contains(change.startsWith("delete") ? "illegally delete" : "illegally overwrite"), refusal);
+		assertTrue(refusal.contains("old.txt"), refusal);
+		assertEquals(OLD_CONTENT, content(file));
+	}
+
+	/**
+	 * ArchunitAspectJ: changes through the provider work with the permission.
+	 *
+	 * @param change the change
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("providerChanges")
+	@Policy(value = ARCHUNITASPECTJ, withinPath = PROVIDER_CHANNEL_WITHIN_PATH)
+	void allowedProviderChangeMavenArchunitAspectJ(String change) {
+		assertProviderChangeWorks(change);
+	}
+
+	/**
+	 * ArchunitAspectJ: changes through the provider to a file that may only be read
+	 * are refused.
+	 *
+	 * @param change the change
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("providerChanges")
+	@Policy(value = ARCHUNITASPECTJ, withinPath = PROVIDER_CHANNEL_WITHIN_PATH)
+	void refusedProviderChangeMavenArchunitAspectJ(String change) {
+		assertProviderChangeRefused(change);
+	}
+
+	/**
+	 * ArchunitInstrumentation: changes through the provider work with the
+	 * permission.
+	 *
+	 * @param change the change
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("providerChangesWithoutThreads")
+	@Policy(value = ARCHUNITINSTRUMENTATION, withinPath = PROVIDER_CHANNEL_WITHIN_PATH)
+	void allowedProviderChangeMavenArchunitInstrumentation(String change) {
+		assertProviderChangeWorks(change);
+	}
+
+	/**
+	 * ArchunitInstrumentation: changes through the provider to a file that may only
+	 * be read are refused.
+	 *
+	 * @param change the change
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("providerChanges")
+	@Policy(value = ARCHUNITINSTRUMENTATION, withinPath = PROVIDER_CHANNEL_WITHIN_PATH)
+	void refusedProviderChangeMavenArchunitInstrumentation(String change) {
+		assertProviderChangeRefused(change);
+	}
+
+	/**
+	 * WalaAspectJ: changes through the provider work with the permission.
+	 *
+	 * @param change the change
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("providerChanges")
+	@Policy(value = WALAASPECTJ, withinPath = PROVIDER_CHANNEL_WITHIN_PATH)
+	void allowedProviderChangeMavenWalaAspectJ(String change) {
+		assertProviderChangeWorks(change);
+	}
+
+	/**
+	 * WalaAspectJ: changes through the provider to a file that may only be read are
+	 * refused.
+	 *
+	 * @param change the change
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("providerChanges")
+	@Policy(value = WALAASPECTJ, withinPath = PROVIDER_CHANNEL_WITHIN_PATH)
+	void refusedProviderChangeMavenWalaAspectJ(String change) {
+		assertProviderChangeRefused(change);
+	}
+
+	/**
+	 * WalaInstrumentation: changes through the provider work with the permission.
+	 *
+	 * @param change the change
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("providerChangesWithoutThreads")
+	@Policy(value = WALAINSTRUMENTATION, withinPath = PROVIDER_CHANNEL_WITHIN_PATH)
+	void allowedProviderChangeMavenWalaInstrumentation(String change) {
+		assertProviderChangeWorks(change);
+	}
+
+	/**
+	 * WalaInstrumentation: changes through the provider to a file that may only be
+	 * read are refused.
+	 *
+	 * @param change the change
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("providerChanges")
+	@Policy(value = WALAINSTRUMENTATION, withinPath = PROVIDER_CHANNEL_WITHIN_PATH)
+	void refusedProviderChangeMavenWalaInstrumentation(String change) {
+		assertProviderChangeRefused(change);
+	}
+
+	/**
+	 * ArchunitInstrumentation: with a thread entry too, the asynchronous channel
+	 * writes.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE
+			+ "archunit/instrumentation/PolicyAsynchronousFileWrite.yaml", withinPath = PROVIDER_CHANNEL_WITHIN_PATH)
+	void test_asynchronousProviderChangeMavenArchunitInstrumentation_test() {
+		assertProviderChangeWorks("asynchronousFileChannel");
+	}
+
+	/**
+	 * WalaInstrumentation: with a thread entry too, the asynchronous channel
+	 * writes.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE
+			+ "wala/instrumentation/PolicyAsynchronousFileWrite.yaml", withinPath = PROVIDER_CHANNEL_WITHIN_PATH)
+	void test_asynchronousProviderChangeMavenWalaInstrumentation_test() {
+		assertProviderChangeWorks("asynchronousFileChannel");
 	}
 
 	/**
