@@ -111,8 +111,8 @@ policy of that test, even for arguments it builds between two invocations. The s
 arguments JUnit closes after an invocation and for the tests a `@TestFactory` stream builds after
 the factory has returned. The argument source of a `@ParameterizedClass` and the static
 initialiser of a test class are class phases: Ares restricts them under the `@Policy` of the
-class when the class carries `@Public` or `@Hidden` as well. The static initialiser escapes this
-if something initialises the class before Ares sees it. JUnit does so for a class with a static
+class when the class carries `@Public` or `@Hidden` as well. The static initialiser escapes this,
+and the time limit of the class, if something initialises the class before Ares sees it. JUnit does so for a class with a static
 `@RegisterExtension` or `@ExtendWith` field, and an extension registered before Ares can too.
 If Ares cannot apply the policy of the class, for example because the static check refuses the
 student code, every test under that policy fails with the reason. A static `@TempDir` or
