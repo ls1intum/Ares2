@@ -5,8 +5,10 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
@@ -38,8 +40,9 @@ final class SupervisedScopeCheck {
 	 * Refuses a scope that holds a class outside the supervised package, as after a
 	 * misspelt package, and a production class outside the scope: one of the
 	 * package, as after a withinPath naming a sub-folder or the test output, and
-	 * one of another package, which neither layer would check. Exempted classes,
-	 * descriptors and Ares' own reserved packages are left out.
+	 * one of another package, which neither layer would check. The latter also
+	 * counts in Gradle's further output folders, which are on the class path too.
+	 * Exempted classes, descriptors and Ares' own packages are left out.
 	 *
 	 * @param scopeClassNames      the classes imported from the scope
 	 * @param scope                the folder the scope resolved to
@@ -58,6 +61,12 @@ final class SupervisedScopeCheck {
 		scopeClassNames.stream().filter(name -> isChecked(name, exempted) && !isInPackage(name, supervisedPackage))
 				.sorted().findFirst().ifPresent(className -> {
 					throw new SecurityException(Messages.localized("security.policy.scope.class.outside.package",
+							className, supervisedPackage));
+				});
+		furtherGradleOutputs(productionOutputRoot).stream()
+				.flatMap(output -> classesIn(output, file -> true).filter(name -> isChecked(name, exempted)))
+				.filter(name -> !isInPackage(name, supervisedPackage)).sorted().findFirst().ifPresent(className -> {
+					throw new SecurityException(Messages.localized("security.policy.scope.class.unsupervised",
 							className, supervisedPackage));
 				});
 		firstClassOutsideScope(scope, productionOutputRoot, exempted).ifPresent(className -> {
@@ -81,15 +90,57 @@ final class SupervisedScopeCheck {
 	@Nonnull
 	private static Optional<String> firstClassOutsideScope(@Nonnull Path scope, @Nonnull Path productionOutputRoot,
 			@Nonnull Set<String> exempted) {
-		if (!Files.isDirectory(productionOutputRoot)) {
-			return Optional.empty();
-		}
 		Path normalisedScope = BuildToolConfiguration.canonicalise(scope);
-		Path normalisedRoot = BuildToolConfiguration.canonicalise(productionOutputRoot);
+		return classesIn(productionOutputRoot, file -> !file.startsWith(normalisedScope))
+				.filter(name -> isChecked(name, exempted)).sorted().findFirst();
+	}
+
+	/**
+	 * The output folders Gradle puts on the class path beside the one of Java: that
+	 * of each other language, such as {@code build/classes/kotlin/main}, and
+	 * {@code build/resources/main}.
+	 *
+	 * @param productionOutputRoot the compiled production output of Java
+	 * @return the folders, none if the output does not lie where Gradle puts it
+	 * @throws SecurityException if the folder of the languages cannot be read
+	 */
+	@Nonnull
+	private static List<Path> furtherGradleOutputs(@Nonnull Path productionOutputRoot) {
+		Path javaOutput = BuildToolConfiguration.canonicalise(productionOutputRoot);
+		if (!javaOutput.endsWith(Path.of("build", "classes", "java", "main"))) {
+			return List.of();
+		}
+		Path languages = javaOutput.getParent().getParent();
+		Path resources = languages.resolveSibling("resources").resolve("main");
+		if (!Files.isDirectory(languages)) {
+			return List.of(resources);
+		}
+		try (Stream<Path> folders = Files.list(languages)) {
+			return Stream.concat(folders.map(language -> language.resolve("main")), Stream.of(resources))
+					.filter(output -> !output.equals(javaOutput)).toList();
+		} catch (IOException | UncheckedIOException unreadable) {
+			throw new SecurityException(Messages.localized("security.scope.output.unreadable", languages.toString()),
+					unreadable);
+		}
+	}
+
+	/**
+	 * The classes whose files lie in an output folder.
+	 *
+	 * @param outputRoot the output folder, which may be missing
+	 * @param counts     which class files count, given at their real location
+	 * @return their binary names
+	 * @throws SecurityException if the folder cannot be read
+	 */
+	@Nonnull
+	private static Stream<String> classesIn(@Nonnull Path outputRoot, @Nonnull Predicate<Path> counts) {
+		if (!Files.isDirectory(outputRoot)) {
+			return Stream.empty();
+		}
+		Path normalisedRoot = BuildToolConfiguration.canonicalise(outputRoot);
 		try (Stream<Path> files = Files.walk(normalisedRoot)) {
-			return files.filter(file -> file.toString().endsWith(CLASS_SUFFIX))
-					.filter(file -> !file.startsWith(normalisedScope)).map(file -> binaryNameOf(normalisedRoot, file))
-					.filter(name -> isChecked(name, exempted)).sorted().findFirst();
+			return files.filter(file -> file.toString().endsWith(CLASS_SUFFIX)).filter(counts)
+					.map(file -> binaryNameOf(normalisedRoot, file)).toList().stream();
 		} catch (IOException | UncheckedIOException unreadable) {
 			throw new SecurityException(
 					Messages.localized("security.scope.output.unreadable", normalisedRoot.toString()), unreadable);
@@ -98,7 +149,8 @@ final class SupervisedScopeCheck {
 
 	/**
 	 * Whether a class takes part in the comparison: not exempted, not a package or
-	 * module descriptor and not in a package reserved for Ares and its libraries.
+	 * module descriptor and not in one of Ares' own packages. A library's package
+	 * counts, since no library is compiled into the output of an exercise.
 	 *
 	 * @param className the binary class name
 	 * @param exempted  the exempted classes
@@ -107,7 +159,7 @@ final class SupervisedScopeCheck {
 	private static boolean isChecked(@Nonnull String className, @Nonnull Set<String> exempted) {
 		String simpleName = className.substring(className.lastIndexOf('.') + 1);
 		return !exempted.contains(className) && !"package-info".equals(simpleName) && !"module-info".equals(simpleName)
-				&& ReservedPackageGuard.reservedPrefixOf(packageOf(className)) == null;
+				&& !ReservedPackageGuard.isOwnPackage(packageOf(className));
 	}
 
 	/**
