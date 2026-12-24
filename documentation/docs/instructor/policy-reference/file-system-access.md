@@ -135,6 +135,11 @@ inside needs `readAllFiles` for the archive. Any change inside needs `overwriteA
 a new archive needs `createAllFiles` and `readAllFiles`. Ares refuses the inside of an archive that
 the code opened through a `URI`, a class loader, a link or another archive.
 
+**The entries hold where the Java library opens the file.** Code can hand a file to the Java library,
+for example with `KeyStore.getInstance(file, password)`, `MidiSystem.write` or
+`HttpResponse.BodyHandlers.ofFile`. Ares then checks the named file like any other: a read needs
+`readAllFiles`, and a write needs the flag described above.
+
 `createRestrictive(path)` builds an entry that names a path and grants nothing, which is how a deny-all default is expressed for a path that must still be mentioned.
 
 **All six fields are required.** `SecurityPolicySchemaValidator` passes the file field set as both the accepted and the required set, so an entry that leaves a boolean out is rejected when the policy is loaded rather than read as a denial. Write `false` explicitly for every operation the entry does not permit. Omitting the whole entry is what expresses "nothing is permitted here".

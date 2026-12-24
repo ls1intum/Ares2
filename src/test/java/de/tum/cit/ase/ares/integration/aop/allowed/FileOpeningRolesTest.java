@@ -7,14 +7,19 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.color.ColorSpace;
+import java.awt.color.ICC_Profile;
 import java.awt.image.RenderedImage;
 import java.beans.EventHandler;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.SequenceInputStream;
 import java.io.Serial;
+import java.io.StringReader;
+import java.lang.management.ManagementFactory;
 import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -43,6 +48,8 @@ import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.attribute.UserPrincipal;
+import java.security.KeyStore;
+import java.security.KeyStoreException;
 import java.util.AbstractCollection;
 import java.util.Collections;
 import java.util.Comparator;
@@ -59,6 +66,15 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
+import javax.sound.midi.MidiSystem;
+import javax.sound.midi.Sequence;
+import javax.sound.sampled.AudioFileFormat;
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioInputStream;
+import javax.sound.sampled.AudioSystem;
+import javax.xml.transform.stream.StreamSource;
+
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -66,6 +82,8 @@ import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+
+import com.sun.management.HotSpotDiagnosticMXBean;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.Public;
@@ -79,6 +97,7 @@ import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRol
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.UnlistedFileReading;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.archive.ArchiveMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.imageOutput.ImageOutputMain;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.namedFile.NamedFileMain;
 
 /**
  * Checks that a call needs the permission for each thing it really does to each
@@ -169,6 +188,16 @@ class FileOpeningRolesTest {
 	 * Where the supervised archive subject's classes are.
 	 */
 	private static final String ARCHIVE_WITHIN_PATH = WITHIN_PATH + "/archive";
+
+	/**
+	 * Where the classes of the subject that names files for the JDK are.
+	 */
+	private static final String NAMED_FILE_WITHIN_PATH = WITHIN_PATH + "/namedFile";
+
+	/**
+	 * The password of the key store the subject opens.
+	 */
+	private static final char[] PASSWORD = "password".toCharArray();
 
 	/**
 	 * The folder holding the policies of all four modes.
@@ -2692,5 +2721,338 @@ class FileOpeningRolesTest {
 	@Policy(value = WALAINSTRUMENTATION, withinPath = ARCHIVE_WITHIN_PATH)
 	void refusedArchiveMavenWalaInstrumentation(String scenario) {
 		runArchive(scenario);
+	}
+
+	/**
+	 * Lists the files the policy lets a JDK method open for the code.
+	 *
+	 * @return the scenario names
+	 */
+	static Stream<String> allowedNamedFileScenarios() {
+		return Stream.of("read:keyStore", "read:keyStoreParameter", "read:keyStoreBuilder", "read:typedKeyStoreBuilder",
+				"read:midiSequence", "read:midiFormat", "read:audioFormat", "read:iccProfile", "read:schema",
+				"read:schemaAddress", "read:httpBody", "create:midi", "create:audio", "create:icc", "create:httpBody",
+				"create:httpSubscriber", "overwrite:midi", "overwrite:audio", "overwrite:icc", "overwrite:httpBody",
+				"overwrite:httpSubscriber", "appendToExisting", "downloadNew", "download");
+	}
+
+	/**
+	 * Lists the allowed XML files. AspectJ lets the JDK open them. Instrumentation
+	 * refuses them whatever the policy says, because it takes a setting of the
+	 * transformer and the address given to the parser for file names.
+	 *
+	 * @return the scenario names
+	 */
+	static Stream<String> allowedXmlFileScenarios() {
+		return Stream.of("read:catalog", "read:catalogResolver", "read:xmlSource", "create:xmlResult",
+				"overwrite:xmlResult");
+	}
+
+	/**
+	 * Lists the files AspectJ lets a JDK method open for the code.
+	 *
+	 * @return the scenario names
+	 */
+	static Stream<String> allowedNamedFileAspectJScenarios() {
+		return Stream.concat(allowedNamedFileScenarios(), allowedXmlFileScenarios());
+	}
+
+	/**
+	 * Lists the files the policy does not let a JDK method open for the code.
+	 *
+	 * @return the scenario names
+	 */
+	static Stream<String> refusedNamedFileScenarios() {
+		return Stream.of("noRead:keyStore", "noRead:keyStoreParameter", "noRead:keyStoreBuilder",
+				"noRead:typedKeyStoreBuilder", "noRead:midiSequence", "noRead:midiFormat", "noRead:audioFormat",
+				"noRead:iccProfile", "noRead:schema", "noRead:schemaAddress", "noRead:catalog",
+				"noRead:catalogResolver", "noRead:xmlSource", "noRead:httpBody", "noRead:imageIcon", "noCreate:midi",
+				"noCreate:audio", "noCreate:icc", "noCreate:xmlResult", "noCreate:httpBody", "noCreate:httpSubscriber",
+				"noCreate:heapDump", "noOverwrite:midi", "noOverwrite:audio", "noOverwrite:icc",
+				"noOverwrite:xmlResult", "noOverwrite:httpBody", "noOverwrite:httpSubscriber", "appendWithoutOverwrite",
+				"downloadWithoutOverwrite", "downloadWithoutCreate");
+	}
+
+	/**
+	 * Makes the smallest valid file a JDK method can read.
+	 *
+	 * @param call the JDK method
+	 * @param file the file to make
+	 * @return the file
+	 * @throws Exception if the file cannot be made
+	 */
+	private static Path readableBy(String call, Path file) throws Exception {
+		switch (call) {
+		case "keyStore", "keyStoreParameter", "keyStoreBuilder", "typedKeyStoreBuilder" -> {
+			KeyStore store = KeyStore.getInstance("PKCS12");
+			store.load(null, PASSWORD);
+			try (OutputStream output = Files.newOutputStream(file)) {
+				store.store(output, PASSWORD);
+			}
+		}
+		case "midiSequence", "midiFormat" -> MidiSystem.write((Sequence) writtenBy("midi"), 0, file.toFile());
+		case "audioFormat" -> AudioSystem.write((AudioInputStream) writtenBy("audio"), AudioFileFormat.Type.WAVE,
+				file.toFile());
+		case "iccProfile" -> ((ICC_Profile) writtenBy("icc")).write(file.toString());
+		case "schema", "schemaAddress" -> Files.writeString(file,
+				"<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"/>");
+		case "xmlSource" -> Files.writeString(file, "<a/>");
+		case "catalog", "catalogResolver" -> Files.writeString(file,
+				"<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\"/>");
+		default -> existing(file);
+		}
+		return file;
+	}
+
+	/**
+	 * Makes what a JDK method writes.
+	 *
+	 * @param call the JDK method
+	 * @return the content, or {@code null} where the method needs none
+	 * @throws Exception if the content cannot be made
+	 */
+	private static Object writtenBy(String call) throws Exception {
+		return switch (call) {
+		case "midi" -> new Sequence(Sequence.PPQ, 1, 1);
+		case "audio" -> new AudioInputStream(new ByteArrayInputStream(new byte[2]),
+				new AudioFormat(8000F, 16, 1, true, false), 1);
+		case "icc" -> ICC_Profile.getInstance(ColorSpace.CS_GRAY);
+		case "xmlResult" -> new StreamSource(new StringReader("<a/>"));
+		case "heapDump" -> ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class);
+		default -> null;
+		};
+	}
+
+	/**
+	 * Asserts that a JDK method may write a file, and wrote it where it does so
+	 * before it returns.
+	 *
+	 * @param call the JDK method
+	 * @param file the file
+	 * @throws Exception if the content cannot be made
+	 */
+	private static void assertNamedFileWritten(String call, Path file) throws Exception {
+		Object written = writtenBy(call);
+		assertDoesNotThrow(() -> NamedFileMain.write(call, file.toFile(), written));
+		if (written != null) {
+			assertTrue(Files.size(file) > 0, "nothing was written");
+			assertFalse(new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1).startsWith(OLD_CONTENT),
+					"the old content is still there");
+		}
+	}
+
+	/**
+	 * Lets the JDK open one named file for the code and checks the outcome. A key
+	 * store builder of JDK 25 hands the refusal on inside its own exception.
+	 *
+	 * @param scenario what the policy allows on the file and the JDK method, or a
+	 *                 call with options
+	 * @throws Exception if a file cannot be prepared
+	 */
+	private static void runNamedFile(String scenario) throws Exception {
+		String call = scenario.substring(scenario.indexOf(':') + 1);
+		OpenOption[] append = { StandardOpenOption.APPEND };
+		switch (scenario.replaceFirst(":.*", "")) {
+		case "read" -> {
+			Path file = readableBy(call, READ_ONLY.resolve("read.xml"));
+			Assertions
+					.assertNotNull(assertDoesNotThrow(() -> NamedFileMain.read(call, file.toFile(), PASSWORD.clone())));
+		}
+		case "noRead" -> {
+			Path file = readableBy(call, WRITE_NO_READ.resolve("read.xml"));
+			Throwable refusal = assertThrows(Exception.class,
+					() -> NamedFileMain.read(call, file.toFile(), PASSWORD.clone()));
+			if (refusal instanceof KeyStoreException) {
+				refusal = refusal.getCause();
+			}
+			Assertions.assertInstanceOf(SecurityException.class, refusal);
+		}
+		case "create" -> assertNamedFileWritten(call, READ_CREATE.resolve("written.hprof"));
+		case "overwrite" -> assertNamedFileWritten(call, existing(READ_OVERWRITE.resolve("written.hprof")));
+		case "noCreate" -> {
+			Path file = READ_OVERWRITE.resolve("written.hprof");
+			Object written = writtenBy(call);
+			assertRefusedNotCreated(() -> NamedFileMain.write(call, file.toFile(), written), file);
+		}
+		case "noOverwrite" -> {
+			Path file = existing(READ_CREATE.resolve("written.hprof"));
+			Object written = writtenBy(call);
+			assertThrows(SecurityException.class, () -> NamedFileMain.write(call, file.toFile(), written));
+			assertEquals(OLD_CONTENT, content(file));
+		}
+		case "appendToExisting" -> {
+			Path file = existing(READ_OVERWRITE.resolve("written.txt"));
+			assertDoesNotThrow(() -> NamedFileMain.write("httpBodyOptions", file.toFile(),
+					new OpenOption[] { StandardOpenOption.WRITE, StandardOpenOption.APPEND }));
+		}
+		case "appendWithoutOverwrite" -> {
+			Path file = existing(READ_CREATE.resolve("written.txt"));
+			assertThrows(SecurityException.class, () -> NamedFileMain.write("httpBodyOptions", file.toFile(), append));
+		}
+		case "downloadNew" -> assertDoesNotThrow(
+				() -> NamedFileMain.download(READ_CREATE, StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW));
+		case "download" -> assertDoesNotThrow(
+				() -> NamedFileMain.download(ALL, StandardOpenOption.WRITE, StandardOpenOption.CREATE));
+		case "downloadWithoutOverwrite" -> assertThrows(SecurityException.class,
+				() -> NamedFileMain.download(READ_CREATE, StandardOpenOption.WRITE, StandardOpenOption.CREATE));
+		case "downloadWithoutCreate" -> assertThrows(SecurityException.class,
+				() -> NamedFileMain.download(READ_OVERWRITE, StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW));
+		default -> throw new IllegalArgumentException(scenario);
+		}
+	}
+
+	/**
+	 * Asserts that instrumentation refuses an allowed XML file, and that the
+	 * message names what it took for a file. A parser's address is no path on
+	 * Windows, so the catalogues run elsewhere only.
+	 *
+	 * @param scenario the call
+	 */
+	private static void assertAllowedXmlFileIsRefused(String scenario) {
+		boolean transforms = scenario.contains("xml");
+		Assumptions.assumeTrue(transforms || File.separatorChar == '/', "a file: address is no path on Windows");
+		String expected = transforms ? "illegally overwrite the file " + Path.of("all").toAbsolutePath() + " via "
+				: "readOnly/read.xml via javax.xml.parsers.SAXParser.parse";
+		AssertionError refusal = assertThrows(AssertionError.class, () -> runNamedFile(scenario));
+		assertTrue(refusal.getCause() instanceof SecurityException, () -> "not refused by Ares: " + refusal);
+		assertTrue(refusal.getCause().getMessage().contains(expected), refusal.getCause()::getMessage);
+	}
+
+	/**
+	 * ArchunitAspectJ: the JDK may open a named file the policy allows.
+	 *
+	 * @param scenario the call
+	 * @throws Exception if a file cannot be prepared
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("allowedNamedFileAspectJScenarios")
+	@Policy(value = ARCHUNITASPECTJ, withinPath = NAMED_FILE_WITHIN_PATH)
+	void allowedNamedFileMavenArchunitAspectJ(String scenario) throws Exception {
+		runNamedFile(scenario);
+	}
+
+	/**
+	 * ArchunitAspectJ: a named file the policy forbids is refused.
+	 *
+	 * @param scenario the call
+	 * @throws Exception if a file cannot be prepared
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("refusedNamedFileScenarios")
+	@Policy(value = ARCHUNITASPECTJ, withinPath = NAMED_FILE_WITHIN_PATH)
+	void refusedNamedFileMavenArchunitAspectJ(String scenario) throws Exception {
+		runNamedFile(scenario);
+	}
+
+	/**
+	 * ArchunitInstrumentation: the JDK may open a named file the policy allows.
+	 *
+	 * @param scenario the call
+	 * @throws Exception if a file cannot be prepared
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("allowedNamedFileScenarios")
+	@Policy(value = ARCHUNITINSTRUMENTATION, withinPath = NAMED_FILE_WITHIN_PATH)
+	void allowedNamedFileMavenArchunitInstrumentation(String scenario) throws Exception {
+		runNamedFile(scenario);
+	}
+
+	/**
+	 * ArchunitInstrumentation: a named file the policy forbids is refused.
+	 *
+	 * @param scenario the call
+	 * @throws Exception if a file cannot be prepared
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("refusedNamedFileScenarios")
+	@Policy(value = ARCHUNITINSTRUMENTATION, withinPath = NAMED_FILE_WITHIN_PATH)
+	void refusedNamedFileMavenArchunitInstrumentation(String scenario) throws Exception {
+		runNamedFile(scenario);
+	}
+
+	/**
+	 * WalaAspectJ: the JDK may open a named file the policy allows.
+	 *
+	 * @param scenario the call
+	 * @throws Exception if a file cannot be prepared
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("allowedNamedFileAspectJScenarios")
+	@Policy(value = WALAASPECTJ, withinPath = NAMED_FILE_WITHIN_PATH)
+	void allowedNamedFileMavenWalaAspectJ(String scenario) throws Exception {
+		runNamedFile(scenario);
+	}
+
+	/**
+	 * WalaAspectJ: a named file the policy forbids is refused.
+	 *
+	 * @param scenario the call
+	 * @throws Exception if a file cannot be prepared
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("refusedNamedFileScenarios")
+	@Policy(value = WALAASPECTJ, withinPath = NAMED_FILE_WITHIN_PATH)
+	void refusedNamedFileMavenWalaAspectJ(String scenario) throws Exception {
+		runNamedFile(scenario);
+	}
+
+	/**
+	 * WalaInstrumentation: the JDK may open a named file the policy allows.
+	 *
+	 * @param scenario the call
+	 * @throws Exception if a file cannot be prepared
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("allowedNamedFileScenarios")
+	@Policy(value = WALAINSTRUMENTATION, withinPath = NAMED_FILE_WITHIN_PATH)
+	void allowedNamedFileMavenWalaInstrumentation(String scenario) throws Exception {
+		runNamedFile(scenario);
+	}
+
+	/**
+	 * WalaInstrumentation: a named file the policy forbids is refused.
+	 *
+	 * @param scenario the call
+	 * @throws Exception if a file cannot be prepared
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("refusedNamedFileScenarios")
+	@Policy(value = WALAINSTRUMENTATION, withinPath = NAMED_FILE_WITHIN_PATH)
+	void refusedNamedFileMavenWalaInstrumentation(String scenario) throws Exception {
+		runNamedFile(scenario);
+	}
+
+	/**
+	 * ArchunitInstrumentation: an XML file the policy allows is still refused.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("allowedXmlFileScenarios")
+	@Policy(value = ARCHUNITINSTRUMENTATION, withinPath = NAMED_FILE_WITHIN_PATH)
+	void allowedXmlNamedFileIsRefusedMavenArchunitInstrumentation(String scenario) {
+		assertAllowedXmlFileIsRefused(scenario);
+	}
+
+	/**
+	 * WalaInstrumentation: an XML file the policy allows is still refused.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("allowedXmlFileScenarios")
+	@Policy(value = WALAINSTRUMENTATION, withinPath = NAMED_FILE_WITHIN_PATH)
+	void allowedXmlNamedFileIsRefusedMavenWalaInstrumentation(String scenario) {
+		assertAllowedXmlFileIsRefused(scenario);
 	}
 }

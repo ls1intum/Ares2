@@ -308,6 +308,36 @@ Read APIs listed below access file contents or metadata without modifying them.
 | javax.swing.filechooser.FileSystemView | getChild | ✅ | ✅ |
 | javax.swing.filechooser.FileSystemView | isParent | ✅ | ✅ |
 
+**Opens a named file inside the Java library**
+
+AspectJ sees only the call the student code makes, so each method that opens its file inside the library needs a pointcut of its own. Byte Buddy sees the inner opening, unless the library opens the file later on another thread or natively. Then it checks the call as well. `JdkFileOpeningCoverageTest` searches the running Java library for methods that hand a `File` or `Path` on to an opening. It fails when one has no pointcut, or when the lists of the two backends drift apart. Byte Buddy still refuses `Transformer.transform` and `CatalogManager` for every file. It takes a setting of the transformer, and the `file:` address that the parser gets, for file names.
+
+| Class (fully qualified) | Method | Pointcut in AspectJ | Pointcut in Byte Buddy |
+| --- | --- | --- | --- |
+| `java.awt.color.ICC_Profile` | getInstance(String) | ✅ | ❌ (seen at the inner opening) |
+| java.lang.classfile.ClassFile | parse | ✅ | ❌ (seen at the inner opening) |
+| java.lang.classfile.ClassFile | verify | ✅ | ❌ (seen at the inner opening) |
+| java.security.KeyStore | getInstance(File, ...) | ✅ | ❌ (seen at the inner opening) |
+| java.security.KeyStore.Builder | newInstance | ✅ | ❌ (seen at the inner opening) |
+| javax.sound.SoundClip | createSoundClip | ✅ | ❌ (seen at the inner opening) |
+| javax.sound.midi.MidiSystem | getMidiFileFormat | ✅ | ❌ (seen at the inner opening) |
+| javax.sound.midi.MidiSystem | getSequence | ✅ | ❌ (seen at the inner opening) |
+| javax.sound.sampled.AudioSystem | getAudioFileFormat | ✅ | ❌ (seen at the inner opening) |
+| javax.swing.ImageIcon | `<new>` | ✅ | ❌ (seen at the inner opening) |
+| `javax.xml.catalog.CatalogManager` | `catalog` | ✅ | ❌ (seen at the inner opening) |
+| `javax.xml.catalog.CatalogManager` | `catalogResolver` | ✅ | ❌ (seen at the inner opening) |
+| javax.xml.transform.stream.StreamSource | `<new>`(File) | ✅ | ❌ (seen at the inner opening) |
+| javax.xml.transform.stream.StreamSource | setSystemId(File) | ✅ | ❌ (seen at the inner opening) |
+| javax.xml.validation.SchemaFactory | newSchema | ✅ | ❌ (seen at the inner opening) |
+| jdk.jfr.Configuration | create | ✅ | ❌ (seen at the inner opening) |
+| jdk.jfr.consumer.EventStream | openFile | ✅ | ❌ (seen at the inner opening) |
+| jdk.jfr.consumer.RecordingFile | `<new>` | ✅ | ❌ (seen at the inner opening) |
+| jdk.jfr.consumer.RecordingFile | readAllEvents | ✅ | ❌ (seen at the inner opening) |
+| com.sun.net.httpserver.SimpleFileServer | createFileHandler | ✅ | ✅ |
+| com.sun.net.httpserver.SimpleFileServer | createFileServer | ✅ | ✅ |
+| java.net.http.HttpRequest.BodyPublishers | ofFile | ✅ | ✅ |
+| jdk.jfr.consumer.EventStream | openRepository | ✅ | ✅ |
+
 ---
 
 <a id="23-what-are-the-monitored-overwrite-operations"></a>
@@ -377,6 +407,29 @@ Write APIs listed below modify existing content or attributes.
 | java.util.logging.FileHandler | close | ✅ | ✅ |
 | java.util.zip.InflaterOutputStream | `<new>` | ✅ | ✅ |
 | javax.print.DocPrintJob | print | ✅ | ✅ |
+
+**Writes a named file inside the Java library**
+
+| Class (fully qualified) | Method | Pointcut in AspectJ | Pointcut in Byte Buddy |
+| --- | --- | --- | --- |
+| `java.awt.color.ICC_Profile` | write(String) | ✅ | ❌ (seen at the inner opening) |
+| java.lang.classfile.ClassFile | buildModuleTo | ✅ | ❌ (seen at the inner opening) |
+| java.lang.classfile.ClassFile | buildTo | ✅ | ❌ (seen at the inner opening) |
+| javax.sound.midi.MidiSystem | write | ✅ | ❌ (seen at the inner opening) |
+| javax.swing.plaf.basic.BasicDirectoryModel | renameFile | ✅ | ❌ (seen at the inner opening) |
+| javax.xml.transform.stream.StreamResult | `<new>`(File) | ✅ | ❌ (seen at the inner opening) |
+| javax.xml.transform.stream.StreamResult | setSystemId(File) | ✅ | ❌ (seen at the inner opening) |
+| jdk.jfr.Recording | dump | ✅ | ❌ (seen at the inner opening) |
+| jdk.jfr.Recording | setDestination | ✅ | ❌ (seen at the inner opening) |
+| jdk.jfr.consumer.RecordingFile | write | ✅ | ❌ (seen at the inner opening) |
+| jdk.jfr.consumer.RecordingStream | dump | ✅ | ❌ (seen at the inner opening) |
+| jdk.management.jfr.RemoteRecordingStream | `<new>` | ✅ | ❌ (seen at the inner opening) |
+| jdk.management.jfr.RemoteRecordingStream | dump | ✅ | ❌ (seen at the inner opening) |
+| com.sun.management.HotSpotDiagnosticMXBean | dumpHeap | ✅ | ✅ |
+| com.sun.management.HotSpotDiagnosticMXBean | dumpThreads | ✅ | ✅ |
+| java.net.http.HttpResponse.BodyHandlers | ofFile | ✅ | ✅ |
+| java.net.http.HttpResponse.BodyHandlers | ofFileDownload | ✅ | ✅ |
+| java.net.http.HttpResponse.BodySubscribers | ofFile | ✅ | ✅ |
 
 **Writes archive files (ZIP/JAR/GZIP)**
 
@@ -1109,7 +1162,7 @@ List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, 
 
 1. **A method that opens a file with options** (`Files.write`, `writeString`, `newOutputStream`, `newBufferedWriter`, `newByteChannel`, `newInputStream`, `FileChannel.open`, `AsynchronousFileChannel.open`, and the provider's `newInputStream`, `newOutputStream`, `newByteChannel`, `newFileChannel`, `newAsynchronousFileChannel`): Ares first completes the options the way the JDK does. The write methods add `WRITE`, and use `CREATE`, `TRUNCATE_EXISTING`, `WRITE` when given no option. The JDK opens a file for reading when its options hold neither `WRITE` nor `APPEND`, so Ares adds `READ`. A provider method counts as one of `FileSystemProvider`, whichever provider class runs it.
 2. **The options decide the checks:** `DELETE_ON_CLOSE` adds `("delete", false)`, `READ` adds `("read", false)`, and writing (`WRITE` or `APPEND`) adds `("create", true)` with `CREATE_NEW`, the write action with `CREATE`, and `("overwrite", false)` without either. Ares maps the options of any other method the same way.
-3. **Without options:** a constructor that opens a named file for writing (`FileOutputStream`, `FileWriter`, `PrintWriter`, `PrintStream`, `Formatter`) yields the write action. So does `ImageIO.write`. `RandomAccessFile` in a write mode yields the write action, plus `("read", false)` when the file exists, since code can read what it holds. A new file holds nothing to read. `ImageIO.createImageOutputStream(File)` and `new FileImageOutputStream(File)` open their file the same way. Mode `"r"` yields `("read", false)` alone. Every other call uses the `action` of the advice that fired. `ImageIO.write` replaces a link at its file, so Ares needs the overwrite rule for the place of the link and the write action for the file it leads to. Under instrumentation, the advice sees the JDK delete and remake the target inside `Files.copy` or `ImageIO.write`. The overwrite rule allows both steps, but only when an unbroken chain of the JDK's own methods leads from the step to that call. A callback that reaches `File.delete` during the call breaks the chain and needs the delete rule, even for the target itself. In the same way Ares lets the JDK use the temporary file in which `ImageIO` keeps a picture that goes to or comes from a stream. Ares still checks the making of that file. Under AspectJ it checks the folder that the code names for it, since the advice does not see the JDK make the file.
+3. **Without options:** a constructor that opens a named file for writing (`FileOutputStream`, `FileWriter`, `PrintWriter`, `PrintStream`, `Formatter`) yields the write action. So does `ImageIO.write`, and so do the methods that write a named file inside the JDK, such as `MidiSystem.write`. For a method that writes files into a folder, such as `BodyHandlers.ofFileDownload`, Ares checks the folder. `RandomAccessFile` in a write mode yields the write action, plus `("read", false)` when the file exists, since code can read what it holds. A new file holds nothing to read. `ImageIO.createImageOutputStream(File)` and `new FileImageOutputStream(File)` open their file the same way. Mode `"r"` yields `("read", false)` alone. Every other call uses the `action` of the advice that fired. `ImageIO.write` replaces a link at its file, so Ares needs the overwrite rule for the place of the link and the write action for the file it leads to. Under instrumentation, the advice sees the JDK delete and remake the target inside `Files.copy` or `ImageIO.write`. The overwrite rule allows both steps, but only when an unbroken chain of the JDK's own methods leads from the step to that call. A callback that reaches `File.delete` during the call breaks the chain and needs the delete rule, even for the target itself. In the same way Ares lets the JDK use the temporary file in which `ImageIO` keeps a picture that goes to or comes from a stream. Ares still checks the making of that file. Under AspectJ it checks the folder that the code names for it, since the advice does not see the JDK make the file.
 4. **Ares resolves the write action when it checks it:** the action becomes `"overwrite"` when the first argument that names a path names an existing file, and `"create"` otherwise. A policy therefore needs `createAllFiles` to write a new file and `overwriteAllFiles` to write an existing one, whatever class the code writes with.
 5. **A write through a file that is already open** counts against the paths allowed to be overwritten. It counts against the create rule only for a handle whose own checked opening created the file. This covers `FileChannel.write`/`truncate`/`transferFrom`, the target of `transferTo`, `AsynchronousFileChannel.write`/`truncate` and the `write…` methods of a `RandomAccessFile`. Each backend notes the new file when it allows such an opening. It remembers the returned handle once the opening has succeeded. Instrumentation does so in the exit advice of the read, create and overwrite advice, AspectJ in an `after() returning` advice. A failed opening remembers nothing, arming or resetting a policy forgets every handle, and a handle the test class opened needs the overwrite rule. Instrumentation does not intercept `write` and `truncate` of the JDK's file channel, so there Ares checks a write through an open channel only at its opening and in the two transfers.
 
