@@ -86,6 +86,16 @@ layer AspectJ did not weave escapes enforcement:
   such code before the tests run (`JavaAspectJUnobservableAccessCheck`). It
   reads the pointcuts of the aspects, so it refuses only code that the aspects
   check on a direct call.
+- Ares accepts an override that calls the method it overrides once and with its
+  own parameters, because AspectJ checks the code that calls the override. An
+  override that does more than that must not take a parameter whose content can
+  change, such as a list.
+- AspectJ checks a call by the type the code names. Ares therefore refuses a
+  class that lets a checked method stand for a method of an interface the
+  library class does not have.
+- `Object` declares `notify`, `notifyAll` and `wait`, and most compilers name
+  `Object` in `thread::notifyAll` and in `super.notifyAll()`. Ares cannot tell
+  there that the object is a thread, so AspectJ checks only the direct call.
 
 Instrumentation is unaffected because it rewrites the target, so the caller
 being unwoven, reflective or third-party does not matter.
