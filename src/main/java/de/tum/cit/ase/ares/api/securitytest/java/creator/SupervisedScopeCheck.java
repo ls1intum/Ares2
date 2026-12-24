@@ -19,8 +19,9 @@ import de.tum.cit.ase.ares.api.securitytest.ReservedPackageGuard;
 /**
  * Checks that the classes Ares analyses statically, those below the withinPath
  * of the policy, and the classes it checks while they run, those of the
- * supervised package, are the same student classes. Where the two differ, one
- * of the two layers would check nothing, so Ares refuses before arming.
+ * supervised package, are the same student classes, and that no compiled
+ * production class is left out by both. Where that fails, at least one of the
+ * two layers would check nothing, so Ares refuses before arming.
  */
 final class SupervisedScopeCheck {
 
@@ -35,9 +36,10 @@ final class SupervisedScopeCheck {
 
 	/**
 	 * Refuses a scope that holds a class outside the supervised package, as after a
-	 * misspelt package, and a production class of the package that lies outside the
-	 * scope, as after a withinPath naming a sub-folder or the test output. Exempted
-	 * classes, descriptors and Ares' own reserved packages are left out.
+	 * misspelt package, and a production class outside the scope: one of the
+	 * package, as after a withinPath naming a sub-folder or the test output, and
+	 * one of another package, which neither layer would check. Exempted classes,
+	 * descriptors and Ares' own reserved packages are left out.
 	 *
 	 * @param scopeClassNames      the classes imported from the scope
 	 * @param scope                the folder the scope resolved to
@@ -58,26 +60,27 @@ final class SupervisedScopeCheck {
 					throw new SecurityException(Messages.localized("security.policy.scope.class.outside.package",
 							className, supervisedPackage));
 				});
-		firstPackageClassOutsideScope(scope, productionOutputRoot, supervisedPackage, exempted).ifPresent(className -> {
-			throw new SecurityException(Messages.localized("security.policy.scope.package.class.outside", className,
-					supervisedPackage, scope));
+		firstClassOutsideScope(scope, productionOutputRoot, exempted).ifPresent(className -> {
+			throw new SecurityException(isInPackage(className, supervisedPackage)
+					? Messages.localized("security.policy.scope.package.class.outside", className, supervisedPackage,
+							scope)
+					: Messages.localized("security.policy.scope.class.unsupervised", className, supervisedPackage));
 		});
 	}
 
 	/**
-	 * Finds a production class of the supervised package whose file lies outside
-	 * the scope. Both folders are compared at their real location.
+	 * Finds a production class whose file lies outside the scope. Both folders are
+	 * compared at their real location.
 	 *
 	 * @param scope                the folder the scope resolved to
 	 * @param productionOutputRoot the whole compiled production output
-	 * @param supervisedPackage    the supervised package
 	 * @param exempted             the exempted classes
 	 * @return the first such class, if any
 	 * @throws SecurityException if the production output cannot be read
 	 */
 	@Nonnull
-	private static Optional<String> firstPackageClassOutsideScope(@Nonnull Path scope,
-			@Nonnull Path productionOutputRoot, @Nonnull String supervisedPackage, @Nonnull Set<String> exempted) {
+	private static Optional<String> firstClassOutsideScope(@Nonnull Path scope, @Nonnull Path productionOutputRoot,
+			@Nonnull Set<String> exempted) {
 		if (!Files.isDirectory(productionOutputRoot)) {
 			return Optional.empty();
 		}
@@ -86,8 +89,7 @@ final class SupervisedScopeCheck {
 		try (Stream<Path> files = Files.walk(normalisedRoot)) {
 			return files.filter(file -> file.toString().endsWith(CLASS_SUFFIX))
 					.filter(file -> !file.startsWith(normalisedScope)).map(file -> binaryNameOf(normalisedRoot, file))
-					.filter(name -> isChecked(name, exempted) && isInPackage(name, supervisedPackage)).sorted()
-					.findFirst();
+					.filter(name -> isChecked(name, exempted)).sorted().findFirst();
 		} catch (IOException | UncheckedIOException unreadable) {
 			throw new SecurityException(
 					Messages.localized("security.scope.output.unreadable", normalisedRoot.toString()), unreadable);
