@@ -86,6 +86,18 @@ public final class SecurityViolationFeedbackTexts {
 	}
 
 	/**
+	 * The {@code DEBUG} text for a thread whose entry has no number left.
+	 *
+	 * @param high the {@code HIGH} text.
+	 * @param file the policy file's name, if known.
+	 * @return the text.
+	 */
+	public static String debugLimit(String high, Optional<String> file) {
+		return high + System.lineSeparator() + Messages.localized("reporting.security.violation.hint.limit",
+				"regardingThreadCreations", policy(file));
+	}
+
+	/**
 	 * Joins entry lines with the line separator, as the report writes them.
 	 *
 	 * @param lines the lines.
