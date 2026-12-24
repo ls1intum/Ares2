@@ -18,6 +18,8 @@ import org.mockito.MockedStatic;
 import org.mockito.MockitoAnnotations;
 
 import de.tum.cit.ase.ares.api.policy.director.SecurityPolicyDirector;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
+import de.tum.cit.ase.ares.api.policy.reader.ComposedSecurityPolicy;
 import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicyReader;
 import de.tum.cit.ase.ares.api.securitytest.TestCaseAbstractFactoryAndBuilder;
 
@@ -132,6 +134,59 @@ public class SecurityPolicyReaderAndDirectorTest {
 			}
 		}
 
+		/**
+		 * Every policy file the reader composed the policy from, parents included, is
+		 * protected under its real path, the policy file first.
+		 */
+		@Test
+		@DisplayName("Should protect every file of the parent chain")
+		void shouldProtectEveryFileOfTheParentChain() throws Exception {
+			Path parent = Files.createFile(tempDir.resolve("parent.yaml"));
+			try (MockedStatic<SecurityPolicyReader> readerMock = mockStatic(SecurityPolicyReader.class);
+					MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+				stubReaderAndDirectorChain(readerMock, directorMock);
+				when(mockSecurityPolicyReader.readComposedSecurityPolicyFrom(securityPolicyFilePath, List.of()))
+						.thenReturn(new ComposedSecurityPolicy(mockSecurityPolicy,
+								List.of(securityPolicyFilePath.toRealPath(), parent.toRealPath())));
+
+				new SecurityPolicyReaderAndDirector(securityPolicyFilePath, projectFolderPath).createTestCases();
+
+				verify(mockFactoryAndBuilder)
+						.protectFromChange(List.of(securityPolicyFilePath.toRealPath(), parent.toRealPath()));
+			}
+		}
+
+		/** The presets of the test's annotation reach the reader. */
+		@Test
+		@DisplayName("Should pass the annotation presets to the reader")
+		void shouldPassTheAnnotationPresetsToTheReader() {
+			List<SecurityPolicyPreset> presets = List.of(SecurityPolicyPreset.SWING);
+			try (MockedStatic<SecurityPolicyReader> readerMock = mockStatic(SecurityPolicyReader.class);
+					MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+				stubReaderAndDirectorChain(readerMock, directorMock);
+				when(mockSecurityPolicyReader.readComposedSecurityPolicyFrom(securityPolicyFilePath, presets))
+						.thenReturn(new ComposedSecurityPolicy(mockSecurityPolicy, List.of(securityPolicyFilePath)));
+
+				SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(securityPolicyFilePath)
+						.projectFolderPath(projectFolderPath).annotationPresets(presets).build().createTestCases();
+
+				verify(mockSecurityPolicyReader).readComposedSecurityPolicyFrom(securityPolicyFilePath, presets);
+			}
+		}
+
+		/** Presets cannot stand without a policy file naming the supervised code. */
+		@Test
+		@DisplayName("Should refuse annotation presets without a policy file")
+		void shouldRefuseAnnotationPresetsWithoutAPolicyFile() {
+			List<SecurityPolicyPreset> presets = List.of(SecurityPolicyPreset.SWING);
+
+			SecurityException refusal = assertThrows(SecurityException.class,
+					() -> new SecurityPolicyReaderAndDirector(null, projectFolderPath, Path.of(""), presets));
+
+			assertEquals(de.tum.cit.ase.ares.api.localization.Messages
+					.localized("security.policy.annotation.presets.without.file", presets), refusal.getMessage());
+		}
+
 		/** A policy file whose real location cannot be found stops the run. */
 		@Test
 		@DisplayName("Should refuse a policy file it cannot resolve")
@@ -162,7 +217,7 @@ public class SecurityPolicyReaderAndDirectorTest {
 				// Assert
 				assertNotNull(result);
 				assertSame(instance, result);
-				verify(mockSecurityPolicyReader).readSecurityPolicyFrom(securityPolicyFilePath);
+				verify(mockSecurityPolicyReader).readComposedSecurityPolicyFrom(securityPolicyFilePath, List.of());
 				verify(mockSecurityPolicyDirector).createTestCases(mockSecurityPolicy, projectFolderPath, Path.of(""));
 			}
 		}
@@ -405,7 +460,8 @@ public class SecurityPolicyReaderAndDirectorTest {
 			MockedStatic<SecurityPolicyDirector> directorMock, Path projectFolder) {
 		readerMock.when(() -> SecurityPolicyReader.selectSecurityPolicyReader(securityPolicyFilePath, projectFolder))
 				.thenReturn(mockSecurityPolicyReader);
-		when(mockSecurityPolicyReader.readSecurityPolicyFrom(securityPolicyFilePath)).thenReturn(mockSecurityPolicy);
+		when(mockSecurityPolicyReader.readComposedSecurityPolicyFrom(securityPolicyFilePath, List.of()))
+				.thenReturn(new ComposedSecurityPolicy(mockSecurityPolicy, List.of(securityPolicyFilePath)));
 		directorMock.when(() -> SecurityPolicyDirector.selectSecurityPolicyDirector(mockSecurityPolicy))
 				.thenReturn(mockSecurityPolicyDirector);
 		when(mockSecurityPolicyDirector.createTestCases(mockSecurityPolicy, projectFolder, Path.of("")))

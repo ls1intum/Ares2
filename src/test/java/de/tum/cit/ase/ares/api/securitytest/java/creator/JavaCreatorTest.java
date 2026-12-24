@@ -61,6 +61,7 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.ResourceAccesses;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ResourceLimitsPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ThreadPermission;
 import de.tum.cit.ase.ares.api.securitytest.ReservedPackageGuard;
+import de.tum.cit.ase.ares.testutilities.StudentResolverFixture;
 
 /**
  * Test suite for the JavaCreator class.
@@ -1166,6 +1167,52 @@ public class JavaCreatorTest {
 		@DisplayName("Accepts a creator that has read no classes")
 		void acceptsACreatorThatHasReadNoClasses() {
 			assertDoesNotThrow(() -> javaCreator.requireWovenSupervisedClasses(AOPMode.ASPECTJ));
+		}
+	}
+
+	/** Checks that supervised code may not supply its own address resolver. */
+	@Nested
+	@DisplayName("Address resolver tests")
+	class AddressResolverTests {
+
+		/**
+		 * Reads classes as the supervised ones of a run.
+		 *
+		 * @param classes the folder holding them
+		 */
+		private void superviseClassesIn(Path classes) {
+			String classPath = classes.toString();
+			when(buildMode.getClasspath(tempDir, "example")).thenReturn(classPath);
+			when(architectureMode.getJavaClasses(classPath)).thenReturn(new ClassFileImporter().importPath(classes));
+			when(resourceAccesses.regardingPackageImports()).thenReturn(List.of());
+			javaCreator.createTestCases(buildMode, architectureMode, aopMode, List.of(), List.of(), List.of(),
+					"example", "Main", new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), resourceAccesses,
+					tempDir, true);
+		}
+
+		/** A supervised class that supplies a resolver is refused by its name. */
+		@Test
+		@DisplayName("Refuses a supervised address resolver")
+		void refusesASupervisedAddressResolver() throws IOException {
+			Path resolver = StudentResolverFixture.compile(tempDir);
+			assumeTrue(resolver != null, "a resolver can only be supplied from Java 18 on");
+			superviseClassesIn(resolver);
+			SecurityException refusal = assertThrows(SecurityException.class,
+					() -> javaCreator.requireNoAddressResolver());
+			assertTrue(refusal.getMessage().contains("StudentResolverProvider"), refusal.getMessage());
+		}
+
+		/** Ordinary supervised classes, or none read yet, are not refused. */
+		@Test
+		@DisplayName("Accepts classes that supply no address resolver")
+		void acceptsClassesWithoutAnAddressResolver() throws IOException {
+			assertDoesNotThrow(() -> javaCreator.requireNoAddressResolver());
+			Path source = Files.writeString(tempDir.resolve("Plain.java"), "public class Plain { }");
+			Path classes = Files.createDirectories(tempDir.resolve("plain"));
+			assertEquals(0, javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d",
+					classes.toString(), source.toString()));
+			superviseClassesIn(classes);
+			assertDoesNotThrow(() -> javaCreator.requireNoAddressResolver());
 		}
 	}
 }

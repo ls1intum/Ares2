@@ -165,6 +165,7 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 			javaProjectScanner.requireDerivedScopeToCoverTheProject(packageName);
 		}
 		javaCreator.requireNoProductionClassNamedLikeAnExemptedOne(buildMode);
+		javaCreator.requireNoAddressResolver();
 		javaCreator.requireWovenSupervisedClasses(aopMode);
 		javaCreator.requireObservableUnderAspectJ(aopMode);
 		JavaAOPTestCase.setJavaAdviceSettingValue("pathsProtectedFromChange",

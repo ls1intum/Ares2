@@ -50,7 +50,9 @@ public class JavaExecuter implements Executer {
 	// <editor-fold desc="Execute test cases methods">
 
 	/**
-	 * Executes the generated security test cases.
+	 * Executes the generated security test cases. Before anything is armed it makes
+	 * the JVM choose the JDK's own resolver for host names, if none was chosen yet,
+	 * since the network checks trust only that one.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
@@ -71,6 +73,7 @@ public class JavaExecuter implements Executer {
 			@Nonnull List<String> testClasses, @Nonnull String packageName, @Nonnull String mainClassInPackageName,
 			@Nonnull List<JavaArchitectureTestCase> javaArchitectureTestCases,
 			@Nonnull List<JavaAOPTestCase> javaAOPTestCases) {
+		JavaInstrumentationAgent.pinBuiltInResolver();
 		@Nonnull
 		String buildModeString = buildMode.toString();
 		@Nonnull

@@ -89,7 +89,7 @@ class JavaArchitectureTestCaseLocaleTest {
 
 	/**
 	 * The forbidden-import rule is recognised in either language and reports the
-	 * importing class and the forbidden package.
+	 * importing class and the forbidden class.
 	 *
 	 * @param naming    the language the rule was named in
 	 * @param reporting the language the violation is reported in
@@ -103,8 +103,8 @@ class JavaArchitectureTestCaseLocaleTest {
 		String reported = AdviceActionWording.inLocale(reporting,
 				() -> assertThrows(SecurityException.class, () -> JavaArchitectureTestCase.parseErrorMessage(violation))
 						.getMessage());
-		String expected = AdviceActionWording.inLocale(reporting,
-				() -> Messages.localized("security.archunit.package.import.violation", "com.example.A", "java.io"));
+		String expected = AdviceActionWording.inLocale(reporting, () -> Messages
+				.localized("security.archunit.package.import.violation", "com.example.A", "java.io.File"));
 		assertEquals(expected, reported);
 	}
 

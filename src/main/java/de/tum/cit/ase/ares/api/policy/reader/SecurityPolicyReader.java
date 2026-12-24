@@ -1,6 +1,8 @@
 package de.tum.cit.ase.ares.api.policy.reader;
 
+import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Objects;
 
 import javax.annotation.Nonnull;
@@ -8,7 +10,9 @@ import javax.annotation.Nonnull;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
 import de.tum.cit.ase.ares.api.policy.reader.yaml.SecurityPolicyYAMLReader;
 
 /**
@@ -63,6 +67,35 @@ public abstract class SecurityPolicyReader {
 	 */
 	@Nonnull
 	public abstract SecurityPolicy readSecurityPolicyFrom(@Nonnull Path securityPolicyPath);
+
+	/**
+	 * Reads a policy file with its parents and presets. This default, for a format
+	 * without composition, refuses annotation presets and returns the file's real
+	 * path.
+	 *
+	 * @since 2.3.0
+	 * @author Luka Petrovic
+	 * @param securityPolicyPath the policy file.
+	 * @param annotationPresets  the annotation's presets.
+	 * @return the policy and every file read.
+	 * @throws SecurityException if reading fails or presets are given.
+	 */
+	@Nonnull
+	public ComposedSecurityPolicy readComposedSecurityPolicyFrom(@Nonnull Path securityPolicyPath,
+			@Nonnull List<SecurityPolicyPreset> annotationPresets) {
+		if (!annotationPresets.isEmpty()) {
+			throw new SecurityException(
+					Messages.localized("security.policy.annotation.presets.unsupported", securityPolicyPath));
+		}
+		Path realPath;
+		try {
+			realPath = securityPolicyPath.toRealPath();
+		} catch (IOException | SecurityException unresolvable) {
+			throw new SecurityException(
+					Messages.localized("security.policy.reader.path.unresolvable", securityPolicyPath), unresolvable);
+		}
+		return new ComposedSecurityPolicy(readSecurityPolicyFrom(realPath), List.of(realPath));
+	}
 	// </editor-fold>
 
 	// <editor-fold desc="Static methods">
