@@ -789,6 +789,142 @@ class SupervisionLifecycleTest {
 		assertTestsPass(fixture, 4);
 	}
 
+	/** Its threads live on into a later test of the same factory or template. */
+	abstract static class ContainerFixture {
+
+		/** The thread of the first invocation of the parameterised test. */
+		private static SteadyReader ofTheFirstInvocation;
+
+		/** The thread the set-up starts. */
+		private SteadyReader ofTheSetUp;
+
+		/** Starts the thread of the set-up. */
+		@BeforeEach
+		void startTheThreadOfTheSetUp() {
+			ofTheSetUp = SteadyReader.begin();
+		}
+
+		/**
+		 * Neither the thread of the set-up nor that of the factory is refused up to the
+		 * last dynamic test.
+		 *
+		 * @return two tests, of which the last one stops the threads
+		 */
+		@Public
+		@TestFactory
+		List<DynamicTest> threadsOfAFactoryCouldRead() {
+			SteadyReader ofTheFactory = SteadyReader.begin();
+			return List.of(DynamicTest.dynamicTest("the threads live on", () -> assertTrue(ofTheFactory.isAlive())),
+					DynamicTest.dynamicTest("both threads could read", () -> assertEquals(List.of("read", "read"),
+							List.of(ofTheSetUp.finish(), ofTheFactory.finish()))));
+		}
+
+		/**
+		 * The thread of the first invocation is not refused up to the second one.
+		 *
+		 * @param invocation the number of the invocation
+		 * @throws InterruptedException if waiting for a thread is interrupted
+		 */
+		@Public
+		@ParameterizedTest
+		@ValueSource(ints = { 1, 2 })
+		void threadOfAnEarlierInvocationCouldRead(int invocation) throws InterruptedException {
+			if (invocation == 1) {
+				ofTheFirstInvocation = ofTheSetUp;
+				return;
+			}
+			assertEquals(List.of("read", "read"), List.of(ofTheFirstInvocation.finish(), ofTheSetUp.finish()));
+		}
+	}
+
+	/** The container case under ArchUnit and AspectJ. */
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class ContainerArchunitAspectJ extends ContainerFixture {
+	}
+
+	/** The container case under ArchUnit and instrumentation. */
+	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class ContainerArchunitInstrumentation extends ContainerFixture {
+	}
+
+	/** The container case under WALA and AspectJ. */
+	@Policy(value = POLICIES + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class ContainerWalaAspectJ extends ContainerFixture {
+	}
+
+	/** The container case under WALA and instrumentation. */
+	@Policy(value = POLICIES + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class ContainerWalaInstrumentation extends ContainerFixture {
+	}
+
+	/**
+	 * A thread keeps the allowances of a test factory or a parameterised test from
+	 * one of its tests to the next.
+	 *
+	 * @param fixture the fixture of one mode
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { ContainerArchunitAspectJ.class, ContainerArchunitInstrumentation.class,
+			ContainerWalaAspectJ.class, ContainerWalaInstrumentation.class })
+	void threadIsNotRefusedBetweenTheTestsOfAContainer(Class<?> fixture) {
+		assertTestsPass(fixture, 4);
+	}
+
+	/** Its factory starts a thread and then fails. */
+	abstract static class FailingFactoryFixture {
+
+		/** The thread the factory starts. */
+		private static SteadyReader ofTheFactory;
+
+		/**
+		 * Starts the thread and fails.
+		 *
+		 * @return nothing, as it always fails
+		 */
+		@Public
+		@TestFactory
+		List<DynamicTest> failsAfterStartingAThread() {
+			ofTheFactory = SteadyReader.begin();
+			throw new IllegalStateException("the factory fails on purpose");
+		}
+	}
+
+	/** The failing factory under ArchUnit and AspectJ. */
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class FailingFactoryArchunitAspectJ extends FailingFactoryFixture {
+	}
+
+	/** The failing factory under ArchUnit and instrumentation. */
+	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class FailingFactoryArchunitInstrumentation extends FailingFactoryFixture {
+	}
+
+	/** The failing factory under WALA and AspectJ. */
+	@Policy(value = POLICIES + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class FailingFactoryWalaAspectJ extends FailingFactoryFixture {
+	}
+
+	/** The failing factory under WALA and instrumentation. */
+	@Policy(value = POLICIES + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class FailingFactoryWalaInstrumentation extends FailingFactoryFixture {
+	}
+
+	/**
+	 * A test factory that fails has no test ahead, so its thread is refused.
+	 *
+	 * @param fixture the fixture of one mode
+	 * @throws InterruptedException if waiting for the thread is interrupted
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { FailingFactoryArchunitAspectJ.class, FailingFactoryArchunitInstrumentation.class,
+			FailingFactoryWalaAspectJ.class, FailingFactoryWalaInstrumentation.class })
+	void threadOfAFailingFactoryIsRefused(Class<?> fixture) throws InterruptedException {
+		EngineTestKit.engine("junit-jupiter").selectors(selectClass(fixture)).execute().containerEvents()
+				.assertStatistics(statistics -> statistics.failed(1));
+		String outcome = FailingFactoryFixture.ofTheFactory.finish();
+		assertTrue(outcome.startsWith("refused: "), outcome);
+	}
+
 	/** Its threads start in two set-up methods of a class without a policy. */
 	abstract static class MethodPolicyFixture {
 
