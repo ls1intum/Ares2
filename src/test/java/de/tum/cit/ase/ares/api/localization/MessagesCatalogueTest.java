@@ -98,9 +98,10 @@ class MessagesCatalogueTest {
 			"security.advice.resolved.runtime.declaration", "security.advice.thread.lambda",
 			"security.advice.denial.reason.command.executable.path.not.allowed",
 			"security.advice.denial.reason.policy.file.protected", "security.advice.denial.reason.test.ended",
-			"reporting.problem_location_hint", "security.gradle.sourceroots.detail.version",
-			"security.gradle.sourceroots.detail.missing", "security.gradle.sourceroots.detail.encoding",
-			"security.gradle.sourceroots.detail.charset", "security.gradle.sourceroots.detail.relative");
+			"security.advice.denial.reason.limit.used.up.thread", "reporting.problem_location_hint",
+			"security.gradle.sourceroots.detail.version", "security.gradle.sourceroots.detail.missing",
+			"security.gradle.sourceroots.detail.encoding", "security.gradle.sourceroots.detail.charset",
+			"security.gradle.sourceroots.detail.relative");
 
 	/**
 	 * Pieces of the security-violation feedback, which the reporting joins into a
