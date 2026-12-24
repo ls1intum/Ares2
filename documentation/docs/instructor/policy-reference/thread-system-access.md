@@ -82,8 +82,8 @@ The implicit tokens exist because not every thread is created by name. A paralle
 
 `Lambda-Expression` covers a thread body supplied as a lambda, which has no nameable class.
 
-A task handed to an executor or to `CompletableFuture` counts against the class of the task,
-in both runtime modes. The pool threads that then run it are not counted again. Each task of a
+A task handed to an executor counts against the class of the task, in both runtime modes.
+`runAsync`, `supplyAsync`, `thenApplyAsync` and `thenCombineAsync` count in both runtime modes. The pool threads that then run it are not counted again. Each task of a
 batch given to `invokeAll` or `invokeAny` counts. Ares reads such a batch only from a plain list
 or set of the Java runtime, such as an `ArrayList` or `List.of(...)`. It refuses `subList(...)`,
 `reversed()`, `map.values()`, a list from `Collections.unmodifiableList` or `synchronizedList`, and
@@ -91,14 +91,28 @@ an `ArrayList` with a body of its own. The student can pass `new ArrayList<>(tas
 
 A step added with `thenApplyAsync` or `thenCombineAsync` needs two entries: one for the class of
 its function and one for `java.util.concurrent.CompletableFuture`, the class of the future itself.
+For other steps, such as `thenAcceptAsync` or `handleAsync`, allow the class of their function too,
+because instrumentation may count it.
 
 Under instrumentation a few calls need a further entry, for the class the refusal names:
 
 - A recursive task on a `ForkJoinPool` needs `java.util.concurrent.ForkJoinWorkerThread`.
 - `prestartCoreThread` and `prestartAllCoreThreads` need the class of the pool's worker.
 - On some Java versions `orTimeout` and `completeOnTimeout` need the class of the timer task.
-- A thread factory that returns a class of its own needs an entry for that class.
-- A pool class the student wrote can need one when it overrides `invokeAll` or `schedule`.
+- A pool whose thread factory returns a `Thread` subclass needs
+  `java.util.concurrent.ThreadPoolExecutor$Worker`, one for each thread of the pool.
+- `invokeAny` on a pool with one platform thread per task needs
+  `java.util.concurrent.ThreadPerTaskExecutor$TaskRunner`.
+- A pool class the student wrote that overrides `invokeAll` or `schedule` and calls the method it
+  overrides counts each task twice, so double the number of the task's entry. One that wraps each
+  task in another needs an entry for the wrapper's class.
+
+Give the entry a number at least as high as the number of threads in the pool, and twice that for
+`prestartAllCoreThreads`. Ares uses only the first entry for a class, so raise its number instead of
+adding a second one.
+
+In both runtime modes, a pool class the student wrote that starts a thread for each task needs an
+entry for `java.util.concurrent.FutureTask` when `submit` is used.
 
 When the student has used up the number of an entry, the refusal says so. `Arrays.parallelSort`,
 `Arrays.parallelPrefix` and `Arrays.parallelSetAll` count as `<implicit-thread-op:parallel>`.
