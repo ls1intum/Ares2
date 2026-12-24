@@ -22,6 +22,11 @@ public final class TimeoutUtils {
 	/** How long a timed-out worker may take to stop after its interruption. */
 	static final Duration DEFAULT_TERMINATION_GRACE_PERIOD = Duration.ofMillis(50);
 	/**
+	 * How much longer code that JUnit runs itself may take. JUnit loads classes of
+	 * its own there, which can take seconds on a busy machine.
+	 */
+	private static final long WORK_OF_JUNIT_NANOS = TimeUnit.SECONDS.toNanos(5);
+	/**
 	 * The largest termination grace period the policy may set. A longer period
 	 * would overflow the wait's nanosecond deadline, so it is refused before the
 	 * worker starts; a day is far beyond what a test needs.
@@ -199,7 +204,8 @@ public final class TimeoutUtils {
 
 	/**
 	 * Limits what the calling thread does from now on, for code that JUnit runs
-	 * itself. It gets the test's timeout and grace period, as an execution does.
+	 * itself. It gets the test's timeout and grace period, as an execution does,
+	 * and {@link #WORK_OF_JUNIT_NANOS} on top.
 	 *
 	 * @param context the test context.
 	 * @return the running limit, or empty if the test has no timeout or an earlier
@@ -212,7 +218,8 @@ public final class TimeoutUtils {
 			return Optional.empty();
 		}
 		long graceNanos = findTerminationGracePeriod(context).orElse(DEFAULT_TERMINATION_GRACE_PERIOD).toNanos();
-		long timeoutNanos = Math.max(timeoutNanos(timeout.get()), 0);
+		long timeoutNanos = Math.min(Math.max(timeoutNanos(timeout.get()), 0), Long.MAX_VALUE - WORK_OF_JUNIT_NANOS)
+				+ WORK_OF_JUNIT_NANOS;
 		LiveThreads before = LiveThreads.now();
 		Optional<String> name = nameOf(context);
 		return Optional.of(CallerTimeLimit.start(run, timeoutNanos, run.limit(timeoutNanos, graceNanos),

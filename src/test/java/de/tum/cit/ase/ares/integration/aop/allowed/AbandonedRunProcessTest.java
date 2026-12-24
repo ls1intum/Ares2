@@ -296,15 +296,15 @@ class AbandonedRunProcessTest {
 	}
 
 	/**
-	 * An argument source that stops when asked costs only its own test. Quick ones
-	 * do not count towards the time of the invocations.
+	 * An argument source that stops when asked costs only its own test. One that is
+	 * only a little late passes, since JUnit's own work before it can take long.
 	 *
 	 * @throws Exception if the JVM cannot be observed
 	 */
 	@Test
 	void aSourceThatStopsLetsTheRunGoOn() throws Exception {
 		String output = endedWith(0, "StoppingSources");
-		assertTrue(output.contains("RESULT takesQuickArguments(int) SUCCESSFUL"), output);
+		assertTrue(output.contains("RESULT takesLateArguments(int) SUCCESSFUL"), output);
 		assertTrue(output.contains("RESULT waitsForArguments(int) FAILED"), output);
 		assertTrue(output.contains("The execution timed out after 2 s."), output);
 		assertTrue(output.contains("RESULT comesLater() SUCCESSFUL"), output);
@@ -671,11 +671,14 @@ class AbandonedRunProcessTest {
 	static class StoppingSources {
 
 		/**
-		 * Gives three arguments at once.
+		 * Gives three arguments a little after the limit, as when JUnit itself needs
+		 * long to load its classes on a busy machine.
 		 *
 		 * @return the arguments
+		 * @throws InterruptedException if interrupted
 		 */
-		static Stream<Integer> quickArguments() {
+		static Stream<Integer> lateArguments() throws InterruptedException {
+			Thread.sleep(2_500);
 			return Stream.of(1, 2, 3);
 		}
 
@@ -697,9 +700,9 @@ class AbandonedRunProcessTest {
 		 * @throws InterruptedException if interrupted
 		 */
 		@ParameterizedTest
-		@MethodSource("quickArguments")
+		@MethodSource("lateArguments")
 		@Order(1)
-		void takesQuickArguments(int argument) throws InterruptedException {
+		void takesLateArguments(int argument) throws InterruptedException {
 			Thread.sleep(1_000);
 		}
 

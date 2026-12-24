@@ -145,7 +145,8 @@ shows the message about the refused action instead.
 
 The static initialiser of a test class with an active `@Policy`, the argument source of a
 parameterised test and each step of reading a `@TestFactory` get the same limit. JUnit reads an
-argument source on its own thread. Ares interrupts one that takes too long, and only its test fails.
+argument source on its own thread and works itself in between, so Ares allows five seconds more there.
+It interrupts a source that takes longer, and only its test fails.
 The report can then show the interruption first and the timeout below it, as an added failure.
 If the source ignores that, JUnit cannot go on. Ares then ends the test JVM and names the test in the
 build log. The build tool can then lack the results of that test class.
