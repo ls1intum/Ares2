@@ -100,6 +100,13 @@ public final class NamedFileMain {
 		case "recording" -> ((FlightRecorderMXBean) content).copyTo(0, file.getPath());
 		case "serializer" -> serialize((Document) content, file.toURI().toString());
 		case "serializerPath" -> serialize((Document) content, file.getPath());
+		case "serializerParent" -> serialize((Document) content,
+				new File(file.getParentFile(), "../readCreate/../" + file.getParentFile().getName()) + "/"
+						+ file.getName());
+		case "serializerEncoded" -> serialize((Document) content,
+				file.toURI().toString().replace("readOverwrite", "readCreate/%2e%2e/readOverwrite"));
+		case "serializerSpace" -> serialize((Document) content,
+				new File(file.getPath().replace("%20", " ")).toURI().toString());
 		case "serializerQuery" -> serialize((Document) content, file.toURI() + "?missing");
 		case "httpBody" -> HttpResponse.BodyHandlers.ofFile(file.toPath());
 		case "httpBodyOptions" -> HttpResponse.BodyHandlers.ofFile(file.toPath(), (OpenOption[]) content);

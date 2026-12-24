@@ -38,7 +38,9 @@ import de.tum.cit.ase.ares.api.aop.java.instrumentation.pointcut.JavaInstrumenta
  * Searches the JDK for methods that are given a file and open it, and compares
  * them with the pointcuts. AspectJ sees only the call the supervised code
  * makes, so such a method needs a pointcut of its own; the instrumentation also
- * sees the opening inside the JDK.
+ * sees the opening inside the JDK. The search leaves out the packages for
+ * providers, incubating modules, arrays of texts, and methods that are given
+ * only a {@code URL} or a {@code URI}.
  */
 class JdkFileOpeningCoverageTest {
 

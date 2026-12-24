@@ -2894,7 +2894,8 @@ class FileOpeningRolesTest {
 				"create:httpSubscriber", "overwrite:midi", "overwrite:audio", "overwrite:icc", "overwrite:httpBody",
 				"overwrite:httpSubscriber", "appendToExisting", "downloadNew", "download", "read:xmlSource",
 				"create:xmlResult", "overwrite:xmlResult", "create:serializer", "create:serializerPath",
-				"overwrite:serializer", "create:midiWriter", "overwrite:midiWriter", "builtInProfiles");
+				"create:serializerParent", "serializerSpace", "overwrite:serializer", "create:midiWriter",
+				"overwrite:midiWriter", "builtInProfiles");
 	}
 
 	/**
@@ -2931,8 +2932,8 @@ class FileOpeningRolesTest {
 				"noCreate:heapDump", "noOverwrite:midi", "noOverwrite:audio", "noOverwrite:icc",
 				"noOverwrite:xmlResult", "noOverwrite:httpBody", "noOverwrite:httpSubscriber", "appendWithoutOverwrite",
 				"downloadWithoutOverwrite", "downloadWithoutCreate", "profileFileOfABuiltInName", "noCreate:serializer",
-				"noCreate:serializerPath", "noOverwrite:serializer", "noOverwrite:serializerQuery",
-				"noCreate:midiWriter", "noOverwrite:midiWriter");
+				"noCreate:serializerPath", "noCreate:serializerParent", "noOverwrite:serializer",
+				"noOverwrite:serializerQuery", "noCreate:midiWriter", "noOverwrite:midiWriter");
 	}
 
 	/**
@@ -2941,7 +2942,8 @@ class FileOpeningRolesTest {
 	 * @return the scenario names
 	 */
 	static Stream<String> refusedNamedFileAspectJScenarios() {
-		return Stream.concat(refusedNamedFileScenarios(), Stream.of("noCreate:recording"));
+		return Stream.concat(refusedNamedFileScenarios(),
+				Stream.of("noCreate:recording", "noCreate:serializerEncoded"));
 	}
 
 	/**
@@ -2989,7 +2991,7 @@ class FileOpeningRolesTest {
 				new AudioFormat(8000F, 16, 1, true, false), 1);
 		case "icc" -> ICC_Profile.getInstance(ColorSpace.CS_GRAY);
 		case "xmlResult" -> new StreamSource(new StringReader("<a/>"));
-		case "serializer", "serializerPath", "serializerQuery" -> {
+		case "serializer", "serializerPath", "serializerQuery", "serializerParent", "serializerEncoded", "serializerSpace" -> {
 			Document document = DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument();
 			document.appendChild(document.createElement("a"));
 			yield document;
@@ -3070,6 +3072,7 @@ class FileOpeningRolesTest {
 			assertNamedFileRefused(() -> NamedFileMain.write(call, file.toFile(), written));
 			assertEquals(OLD_CONTENT, content(file));
 		}
+		case "serializerSpace" -> assertNamedFileWritten(call, READ_CREATE.resolve("my%20file.xml"));
 		case "builtInProfiles" -> {
 			for (String name : List.of("sRGB.pf", "LINEAR_RGB.pf", "GRAY.pf")) {
 				Assertions.assertNotNull(

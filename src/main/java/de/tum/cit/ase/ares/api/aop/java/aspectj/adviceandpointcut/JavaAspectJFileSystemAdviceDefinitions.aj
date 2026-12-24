@@ -1438,32 +1438,40 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return new Object[] { new File(name) };
 		}
 		if (isAmong(Set.of("org.w3c.dom.ls.LSSerializer.writeToURI"), methodKey, methodName, instance)) {
-			return new Object[] { fileAtAddress(name) };
+			return new Object[] { fileAtAddress(name, instance != null && isFromTheJdk(instance)) };
 		}
 		return parameters;
 	}
 
 	/**
-	 * Returns the file a text address names: a plain name or a {@code file:}
-	 * address. Where the JDK could read the text as another file than the one it
-	 * shows, the root of the file system stands for it, so only a policy that
-	 * allows every file allows the call.
+	 * Returns the file the JDK's XML serializer opens for a text address, a plain
+	 * name or a {@code file:} address. The JDK writes a space as {@code %20}, never
+	 * decodes, and drops what follows a {@code ?} or {@code #}. Where the text could
+	 * be read in another way, the root of the file system stands for it, so only a
+	 * policy that allows every file allows the call.
 	 *
-	 * @param address the address
+	 * @param address      the address
+	 * @param readByTheJdk whether the serializer is one of the JDK
 	 * @return the file, or {@code null} for an address on the network
 	 */
 	@Nullable
-	private static File fileAtAddress(@Nonnull String address) {
+	private static File fileAtAddress(@Nonnull String address, boolean readByTheJdk) {
 		if (address.matches("(?is)(https?|ftp):.+")) {
 			return null;
 		}
-		boolean hasScheme = address.regionMatches(true, 0, "file:", 0, "file:".length());
-		String name = hasScheme ? address.substring("file:".length()).replaceFirst("^///", "/") : address;
-		File file = new File(name).getAbsoluteFile();
-		String shown = file.getPath().replace(File.separatorChar, '/');
-		boolean isPlain = (!hasScheme || name.matches("(?s)/(?!/).*"))
-				&& !shown.matches("(?s).*(..:|[%?#\\\\\\s]|\\.\\.).*");
-		return isPlain ? file : new File(File.separator).getAbsoluteFile();
+		boolean hasScheme = address.startsWith("file:") && address.length() > "file:".length();
+		String text = hasScheme ? address.substring("file:".length()).replaceFirst("^///", "/") : address;
+		String shown = text.replace('\\', '/');
+		if (File.separatorChar == '\\') {
+			shown = shown.replaceFirst("^/?[A-Za-z]:(?=/)", "");
+		}
+		if (shown.matches(hasScheme ? "(?s)//.*|.*:.*" : "(?s)[^/]*:.*")
+				|| shown.matches("(?is).*(\\p{Cntrl}|%(2[ef]|5c)).*")
+				|| !readByTheJdk && text.matches("(?s).*[%?#\\\\ ].*")) {
+			return new File(File.separator).getAbsoluteFile();
+		}
+		return new File(new File(text).getAbsolutePath().replace(" ", "%20").replace('\\', '/').replaceFirst("(?s)[?#].*",
+				""));
 	}
 
 	/**
