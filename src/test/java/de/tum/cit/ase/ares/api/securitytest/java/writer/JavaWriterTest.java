@@ -110,6 +110,72 @@ public class JavaWriterTest {
 	}
 
 	/**
+	 * Writes the ArchUnit settings the generated checks rely on at the root of the
+	 * test resources, which the build puts at the root of the test class path, the
+	 * one place ArchUnit reads them from.
+	 */
+	@Test
+	void writesTheArchunitSettingsWhereArchunitReadsThem() throws IOException {
+		Path sourceRoot = Files.createDirectories(tempDir.resolve("src/test/java"));
+		List<Path> returned = javaWriter.writeTestCases(BuildMode.MAVEN, ArchitectureMode.ARCHUNIT, AOPMode.ASPECTJ,
+				List.of(), List.of(), List.of(), "exercise.security", "Main", List.of(), List.of(), List.of(),
+				sourceRoot);
+		Path settings = tempDir.resolve("src/test/resources/archunit.properties");
+		java.util.Properties written = new java.util.Properties();
+		try (var input = Files.newInputStream(settings)) {
+			written.load(input);
+		}
+		assertEquals("false", written.getProperty("archRule.failOnEmptyShould"));
+		assertEquals("false", written.getProperty("resolveMissingDependenciesFromClassPath"));
+		assertTrue(returned.contains(settings.toRealPath()), returned.toString());
+		assertFalse(Files.exists(tempDir.resolve("src/test/java/exercise/security/ares/api/archunit.properties")));
+	}
+
+	/**
+	 * An instructor's own ArchUnit settings are kept line for line, their own value
+	 * included, and only the settings the file does not name are added.
+	 */
+	@Test
+	void keepsTheInstructorsArchunitSettingsAndAddsOnlyMissingOnes() throws IOException {
+		Path sourceRoot = Files.createDirectories(tempDir.resolve("src/test/java"));
+		Path settings = Files.createDirectories(tempDir.resolve("src/test/resources")).resolve("archunit.properties");
+		List<String> instructorLines = List.of("# the instructor's own settings", "archRule.failOnEmptyShould=true",
+				"freeze.store.default.path=frozen");
+		Files.write(settings, instructorLines);
+		for (int run = 0; run < 2; run++) {
+			javaWriter.writeTestCases(BuildMode.MAVEN, ArchitectureMode.WALA, AOPMode.INSTRUMENTATION, List.of(),
+					List.of(), List.of(), "exercise.security", "Main", List.of(), List.of(), List.of(), sourceRoot);
+		}
+		List<String> lines = Files.readAllLines(settings);
+		assertEquals(instructorLines, lines.subList(0, instructorLines.size()));
+		assertEquals(List.of("resolveMissingDependenciesFromClassPath=false"),
+				lines.subList(instructorLines.size(), lines.size()));
+	}
+
+	/**
+	 * Generating again for the other engine removes the test class the earlier
+	 * generation wrote, in both directions, and leaves the instructor's own test
+	 * class beside it alone.
+	 */
+	@Test
+	void removesTheTestClassOfTheOtherEngineWhenGeneratingAgain() throws IOException {
+		Path sourceRoot = Files.createDirectories(tempDir.resolve("src/test/java"));
+		Path generated = sourceRoot.resolve("exercise/security/ares/api/architecture/java");
+		Path archunit = generated.resolve("archunit/JavaArchunitTestCase.java");
+		Path wala = generated.resolve("wala/JavaWalaTestCase.java");
+		Path instructors = Files.createDirectories(sourceRoot.resolve("exercise/security")).resolve("MainTest.java");
+		Files.writeString(instructors, "package exercise.security; class MainTest { }");
+		for (ArchitectureMode engine : List.of(ArchitectureMode.ARCHUNIT, ArchitectureMode.WALA,
+				ArchitectureMode.ARCHUNIT)) {
+			javaWriter.writeTestCases(BuildMode.MAVEN, engine, AOPMode.INSTRUMENTATION, List.of(), List.of(), List.of(),
+					"exercise.security", "Main", List.of(), List.of(), List.of(), sourceRoot);
+			assertEquals(engine == ArchitectureMode.ARCHUNIT, Files.isRegularFile(archunit), engine.name());
+			assertEquals(engine == ArchitectureMode.WALA, Files.isRegularFile(wala), engine.name());
+		}
+		assertTrue(Files.isRegularFile(instructors));
+	}
+
+	/**
 	 * Requires the returned paths to name every localisation bundle written below
 	 * the resources folder, so the caller can list or clean them up.
 	 */
@@ -375,7 +441,7 @@ public class JavaWriterTest {
 
 				// Assert
 				assertNotNull(result);
-				assertEquals(3, result.size()); // One from arch, one from AOP, one from Phobos
+				assertEquals(5, result.size()); // arch, AOP, Phobos, the guard registration and the ArchUnit settings
 
 				// Verify mocks were called correctly
 				verify(architectureMode).fsFilesToCopy();
@@ -499,7 +565,7 @@ public class JavaWriterTest {
 						essentialClasses, testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases,
 						javaAOPTestCases, javaPhobosTestCases, emptyTestBehaviorConfiguration, sourceRoot());
 
-				assertEquals(3, result.size());
+				assertEquals(5, result.size());
 				assertFalse(Files.exists(generatedSettingsClassPath()));
 			}
 		}
@@ -517,7 +583,7 @@ public class JavaWriterTest {
 
 				List<Path> result = writeWith(hiddenTestsConfigured());
 
-				assertEquals(8, result.size(), "3 released outputs, the settings class, 2 sources, 2 registrations");
+				assertEquals(10, result.size(), "5 released outputs, the settings class, 2 sources, 2 registrations");
 				assertTrue(Files.readString(generatedSettingsClassPath())
 						.contains("REGARDING_THE_VISIBILITY_AND_SCHEDULE_THE_DEADLINE = 946684800000L;"));
 				assertTrue(Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedHiddenTests.java")));
@@ -537,7 +603,7 @@ public class JavaWriterTest {
 
 				List<Path> result = writeWith(emptyTestBehaviorConfiguration);
 
-				assertEquals(3, result.size());
+				assertEquals(5, result.size());
 				assertFalse(Files.exists(generatedSettingsClassPath()));
 				assertFalse(Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedHiddenTests.java")));
 			}
@@ -687,7 +753,7 @@ public class JavaWriterTest {
 
 				List<Path> result = writeWith(strictTimeoutConfigured());
 
-				assertEquals(8, result.size(), "3 released outputs, the settings class, 2 sources, 2 registrations");
+				assertEquals(10, result.size(), "5 released outputs, the settings class, 2 sources, 2 registrations");
 				assertTrue(Files.readString(generatedSettingsClassPath())
 						.contains("REGARDING_THE_STRICT_TIMEOUT_THE_STRICT_TIMEOUT_NANOS = 2000000000L;"));
 				assertTrue(Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedStrictTimeout.java")));
@@ -707,7 +773,7 @@ public class JavaWriterTest {
 
 				List<Path> result = writeWith(emptyTestBehaviorConfiguration);
 
-				assertEquals(3, result.size());
+				assertEquals(5, result.size());
 				assertFalse(Files.exists(generatedSettingsClassPath()));
 				assertFalse(Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedStrictTimeout.java")));
 			}
@@ -735,7 +801,7 @@ public class JavaWriterTest {
 
 				List<Path> result = writeWith(outputMirroringConfigured());
 
-				assertEquals(8, result.size(), "3 released outputs, the settings class, 2 sources, 2 registrations");
+				assertEquals(10, result.size(), "5 released outputs, the settings class, 2 sources, 2 registrations");
 				assertTrue(Files.readString(generatedSettingsClassPath())
 						.contains("REGARDING_THE_OUTPUT_THE_MAXIMUM_NUMBER_OF_OUTPUT_CHARACTERS = 10L;"));
 				assertTrue(Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedOutputMirroring.java")));
@@ -755,7 +821,7 @@ public class JavaWriterTest {
 
 				List<Path> result = writeWith(emptyTestBehaviorConfiguration);
 
-				assertEquals(3, result.size());
+				assertEquals(5, result.size());
 				assertFalse(Files.exists(generatedSettingsClassPath()));
 				assertFalse(Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedOutputMirroring.java")));
 			}
@@ -842,7 +908,7 @@ public class JavaWriterTest {
 						essentialClasses, testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases,
 						javaAOPTestCases, javaPhobosTestCases, sourceRoot());
 
-				assertEquals(3, result.size());
+				assertEquals(5, result.size());
 				assertFalse(Files.exists(generatedSettingsClassPath()));
 			}
 		}
@@ -928,7 +994,7 @@ public class JavaWriterTest {
 
 				List<Path> result = writeWith(privilegedExceptionsConfigured());
 
-				assertEquals(8, result.size(), "3 released outputs, the settings class and 4 failure-reporting files");
+				assertEquals(10, result.size(), "5 released outputs, the settings class and 4 failure-reporting files");
 				assertTrue(result.stream().anyMatch(path -> path.endsWith("GeneratedFailureReporting.java")));
 				Path written = generatedSettingsClassPath();
 				assertTrue(Files.exists(written));
@@ -958,7 +1024,7 @@ public class JavaWriterTest {
 
 				List<Path> result = writeWith(emptyTestBehaviorConfiguration);
 
-				assertEquals(3, result.size());
+				assertEquals(5, result.size());
 				assertFalse(Files.exists(generatedSettingsClassPath()));
 				assertFalse(
 						Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedFailureReporting.java")));
