@@ -10,4 +10,3 @@ java.lang.management
 java.lang.System.setErr
 java.lang.System.setIn
 java.lang.System.setOut
-java.util.logging.Logger.addHandler(java.util.logging.Handler)

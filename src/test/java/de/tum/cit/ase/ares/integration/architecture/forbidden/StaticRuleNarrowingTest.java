@@ -16,14 +16,13 @@ import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.cla
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.fileInputStream.FileInputStreamWrappedMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.fileReader.FileReaderWrappedMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.provider.ProviderStreamMain;
-import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.rootHandler.RootLogHandlerMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.setOut.SetOutMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.threadName.ThreadRenameMain;
 
 /**
  * Checks the static rules under a policy without file and thread allowances:
- * stream wrappers over memory, thread getters and a named logger pass, while a
- * file opened under a wrapper, renaming a thread, a root log handler and a new
+ * stream wrappers over memory, thread getters and loggers pass, while a file
+ * opened under a wrapper, renaming a thread, switching assertions and a new
  * {@code System.out} are refused with the rule and the call named. Reading a
  * class-path resource through a class or a class loader is refused even where a
  * read rule names the resource, since Ares cannot tell which file that read
@@ -111,11 +110,6 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	 * Where the threadName subject's classes are.
 	 */
 	private static final String PATH_THREADNAME = SUBJECTS + "threadName";
-
-	/**
-	 * Where the rootHandler subject's classes are.
-	 */
-	private static final String PATH_ROOTHANDLER = SUBJECTS + "rootHandler";
 
 	/**
 	 * Where the setOut subject's classes are.
@@ -582,98 +576,6 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_THREADNAME)
 	void test_threadNameRefusedMavenWalaInstrumentation() throws Exception {
 		ThreadRenameMain.rename();
-	}
-
-	// </editor-fold>
-
-	// <editor-fold desc="rootHandler">
-	/**
-	 * The static rules refuse a handler added to the root logger in
-	 * ArchunitAspectJ.
-	 */
-	@Test
-	void test_rootHandlerRefusedMavenArchunitAspectJ_test() {
-		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
-				"test_rootHandlerRefusedMavenArchunitAspectJ", "environment.access", "addHandler");
-	}
-
-	/**
-	 * Runs a handler added to the root logger under the policy for ArchunitAspectJ.
-	 *
-	 * @throws Exception if the subject fails
-	 */
-	@Disabled(SUBJECT_PROBE_REASON)
-	@PublicTest
-	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = PATH_ROOTHANDLER)
-	void test_rootHandlerRefusedMavenArchunitAspectJ() throws Exception {
-		RootLogHandlerMain.addRootHandler();
-	}
-
-	/**
-	 * The static rules refuse a handler added to the root logger in
-	 * ArchunitInstrumentation.
-	 */
-	@Test
-	void test_rootHandlerRefusedMavenArchunitInstrumentation_test() {
-		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
-				"test_rootHandlerRefusedMavenArchunitInstrumentation", "environment.access", "addHandler");
-	}
-
-	/**
-	 * Runs a handler added to the root logger under the policy for
-	 * ArchunitInstrumentation.
-	 *
-	 * @throws Exception if the subject fails
-	 */
-	@Disabled(SUBJECT_PROBE_REASON)
-	@PublicTest
-	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = PATH_ROOTHANDLER)
-	void test_rootHandlerRefusedMavenArchunitInstrumentation() throws Exception {
-		RootLogHandlerMain.addRootHandler();
-	}
-
-	/**
-	 * The static rules refuse a handler added to the root logger in WalaAspectJ.
-	 */
-	@Test
-	void test_rootHandlerRefusedMavenWalaAspectJ_test() {
-		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class, "test_rootHandlerRefusedMavenWalaAspectJ",
-				"environment.access", "addHandler");
-	}
-
-	/**
-	 * Runs a handler added to the root logger under the policy for WalaAspectJ.
-	 *
-	 * @throws Exception if the subject fails
-	 */
-	@Disabled(SUBJECT_PROBE_REASON)
-	@PublicTest
-	@Policy(value = POLICY_WALAASPECTJ, withinPath = PATH_ROOTHANDLER)
-	void test_rootHandlerRefusedMavenWalaAspectJ() throws Exception {
-		RootLogHandlerMain.addRootHandler();
-	}
-
-	/**
-	 * The static rules refuse a handler added to the root logger in
-	 * WalaInstrumentation.
-	 */
-	@Test
-	void test_rootHandlerRefusedMavenWalaInstrumentation_test() {
-		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
-				"test_rootHandlerRefusedMavenWalaInstrumentation", "environment.access", "addHandler");
-	}
-
-	/**
-	 * Runs a handler added to the root logger under the policy for
-	 * WalaInstrumentation.
-	 *
-	 * @throws Exception if the subject fails
-	 */
-	@Disabled(SUBJECT_PROBE_REASON)
-	@PublicTest
-	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_ROOTHANDLER)
-	void test_rootHandlerRefusedMavenWalaInstrumentation() throws Exception {
-		RootLogHandlerMain.addRootHandler();
 	}
 
 	// </editor-fold>
