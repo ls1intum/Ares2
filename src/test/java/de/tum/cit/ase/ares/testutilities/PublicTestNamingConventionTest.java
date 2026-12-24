@@ -64,7 +64,8 @@ class PublicTestNamingConventionTest {
 	/**
 	 * Tells whether a test source hands the class to a JUnit launcher by name, as
 	 * the fork probes do, through {@code selectClass(Name.class)}, a nested class
-	 * {@code selectClass(Name.Nested.class)}, {@code selectClass("pkg.Name")} or
+	 * {@code selectClass(Name.Nested.class)}, {@code selectClass("pkg.Name")},
+	 * {@code selectMethod(Name.class, ...)} or
 	 * {@code PresetFirstUseTest.runAlone(Name.class, ...)}. Such a class runs in
 	 * that launcher's JVM, so it must not end in {@code Test}, or Surefire would
 	 * run it a second time.
@@ -78,6 +79,7 @@ class PublicTestNamingConventionTest {
 				.matcher(sources).find()
 				|| Pattern.compile("selectClass\\(\"(?:[\\w$]+\\.)*" + Pattern.quote(simpleClassName) + "\"\\)")
 						.matcher(sources).find()
+				|| sources.contains("selectMethod(" + simpleClassName + ".class,")
 				|| sources.contains("PresetFirstUseTest.runAlone(" + simpleClassName + ".class,");
 	}
 
