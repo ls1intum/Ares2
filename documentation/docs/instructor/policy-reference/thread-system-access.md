@@ -115,7 +115,9 @@ In both runtime modes, a pool class the student wrote that starts a thread for e
 entry for `java.util.concurrent.FutureTask` when the student calls `submit`.
 
 When the student has used up the number of an entry, the refusal says so. `Arrays.parallelSort`,
-`Arrays.parallelPrefix` and `Arrays.parallelSetAll` count as `<implicit-thread-op:parallel>`.
+`Arrays.parallelPrefix` and `Arrays.parallelSetAll` count as `<implicit-thread-op:parallel>`, in both
+runtime modes. They need the token for an array of any size, although Java handles a short one on the
+calling thread. How short it must be depends on the Java version, the method and the machine.
 
 A stream made by `StreamSupport` counts as `<implicit-thread-op:parallel>` when its `parallel`
 argument is `true`, and needs no token otherwise. `Stream.concat` counts as that token too when it
