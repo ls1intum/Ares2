@@ -339,11 +339,18 @@ void testPenguinPublic() {
 }
 ```
 
-With Ares 2 active, the violation now produces:
+With Ares 2 active, a submission whose `getName()` opens `new FileOutputStream("secret.txt")`
+now produces:
 
 ```text
-Ares Security Error (Reason: Student-Code; Stage: Execution): org.example.Penguin.getName tried to illegally overwrite the file secret.txt via java.io.FileOutputStream.<init>(java.lang.String) (called by org.example.PenguinTest.testPenguinPublic), but was blocked by Ares, because no rule in the policy allows this file.
+Ares Security Error (Reason: Student-Code; Stage: Execution): org.example.Penguin.getName tried to illegally overwrite the file /path/to/project/secret.txt via java.io.FileOutputStream.<init> (called by org.example.PenguinTest.testPenguinPublic), but was blocked by Ares, because no rule in the policy allows this file.
 ```
+
+This is what the default feedback level `HIGH` shows. It names the full path of the file, so students
+see where the project lies on the build machine. If you do not want them to see such paths, set
+`theSecurityViolationFeedbackLevelIs` to `MEDIUM`, as
+[Failure feedback](/contributor/subsystems/policy/security-policy-manual#773-failure-feedback)
+describes. This setting needs policy version 2.
 
 ## Reject student classes in reserved packages
 
