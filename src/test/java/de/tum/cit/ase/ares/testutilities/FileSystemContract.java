@@ -618,9 +618,11 @@ public abstract class FileSystemContract {
 		Path file = existing(directory);
 		Path relative = file.getFileName();
 		grant(directory, "read");
-		assertDenied("overwrite", attributeView(file), "overwrite", file, missingRule("overwrite"));
+		assertDenied("overwrite", attributeView(file), "overwrite", file,
+				Messages.localized("security.advice.denial.reason.attribute.view", missingRule("overwrite")));
 		grant(Path.of("").toAbsolutePath(), "overwrite");
-		assertThat(refusal("overwrite", attributeView(relative))).hasMessageContaining(" " + relative + " ");
+		assertThat(refusal("overwrite", attributeView(relative))).hasMessageContaining(" " + relative + " ")
+				.hasMessageContaining("Files.readAttributes");
 		refusal("overwrite", attributeView());
 		grant(directory, "overwrite");
 		assertAllowed("overwrite", attributeView(file));

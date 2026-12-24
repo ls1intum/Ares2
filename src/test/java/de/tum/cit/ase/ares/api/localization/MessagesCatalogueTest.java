@@ -96,6 +96,7 @@ class MessagesCatalogueTest {
 	 */
 	private static final List<String> FRAGMENT_KEYS = List.of("security.advice.called.by",
 			"security.advice.resolved.runtime.declaration", "security.advice.thread.lambda",
+			"security.advice.denial.reason.attribute.view",
 			"security.advice.denial.reason.command.executable.path.not.allowed",
 			"security.advice.denial.reason.host.name.not.allowed",
 			"security.advice.denial.reason.policy.file.protected", "reporting.problem_location_hint",

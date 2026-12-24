@@ -373,6 +373,7 @@ class FileSystemInspectTest extends SystemAccessTest {
 				() -> name + " was not refused");
 		assertGeneralErrorMessageWithPath(expectedPath, exception.getMessage(), "illegally overwrite",
 				"illegal zu überschreiben", InspectMain.class);
+		Assertions.assertTrue(exception.getMessage().contains("Files.readAttributes"), exception.getMessage());
 	}
 
 	/**

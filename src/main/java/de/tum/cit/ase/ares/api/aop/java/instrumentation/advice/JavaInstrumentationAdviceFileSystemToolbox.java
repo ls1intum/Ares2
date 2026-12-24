@@ -2213,6 +2213,25 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
+	 * Gives the reason a file access is refused. For an attribute view it adds how
+	 * to read attributes without one, since the refusal names overwriting even to
+	 * code that only reads.
+	 *
+	 * @param action              the refused action
+	 * @param noAllowRule         whether no rule allows the action at all
+	 * @param fullMethodSignature the called method's signature
+	 * @return the reason clause
+	 */
+	@Nonnull
+	private static String fileDenialReason(@Nonnull String action, boolean noAllowRule,
+			@Nonnull String fullMethodSignature) {
+		String reason = buildDenialReason("file", action, noAllowRule);
+		return fullMethodSignature.contains(".getFileAttributeView(")
+				? localize("security.advice.denial.reason.attribute.view", reason)
+				: reason;
+	}
+
+	/**
 	 * Refuses a relative path given to a secure directory stream, unless the action
 	 * is allowed for every path. Such a path names a file inside the stream's
 	 * directory, which Ares cannot see. The attribute view of that directory itself
@@ -2240,11 +2259,12 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			if (parameter instanceof Path path) {
 				requireTrustedRuntimeType(path);
 				if (!path.isAbsolute()) {
-					throw AresSecurityViolation.create("file", action, path, localize(
-							"security.advice.illegal.file.execution", fileSystemMethodToCheck, localizeAction(action),
-							path.toString(),
-							describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
-							buildDenialReason("file", action, allowedPaths == null || allowedPaths.length == 0)));
+					throw AresSecurityViolation.create("file", action, path,
+							localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
+									localizeAction(action), path.toString(),
+									describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
+									fileDenialReason(action, allowedPaths == null || allowedPaths.length == 0,
+											fullMethodSignature)));
 				}
 			}
 		}
@@ -3239,7 +3259,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 						localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
 								localizeAction(messageAction), pathIllegallyInteractedThroughParameter,
 								describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
-								buildDenialReason("file", action, noAllowRuleConfigured)));
+								fileDenialReason(action, noAllowRuleConfigured, fullMethodSignature)));
 			}
 		}
 		@Nullable

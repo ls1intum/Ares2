@@ -2240,6 +2240,25 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
+	 * Gives the reason a file access is refused. For an attribute view it adds how
+	 * to read attributes without one, since the refusal names overwriting even to
+	 * code that only reads.
+	 *
+	 * @param action              the refused action
+	 * @param noAllowRule         whether no rule allows the action at all
+	 * @param fullMethodSignature the called method's signature
+	 * @return the reason clause
+	 */
+	@Nonnull
+	private static String fileDenialReason(@Nonnull String action, boolean noAllowRule,
+			@Nonnull String fullMethodSignature) {
+		String reason = buildDenialReason("file", action, noAllowRule);
+		return fullMethodSignature.contains(".getFileAttributeView(")
+				? localize("security.advice.denial.reason.attribute.view", reason)
+				: reason;
+	}
+
+	/**
 	 * Refuses a relative path given to a secure directory stream, unless the action
 	 * is allowed for every path. Such a path names a file inside the stream's
 	 * directory, which Ares cannot see. The attribute view of that directory itself
@@ -2272,7 +2291,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 							systemMethodToCheck, localizeAction(action), path.toString(),
 							describeDeniedCall(thisJoinPoint, fullMethodSignature)
 									+ describeCaller(studentCalledMethod),
-							buildDenialReason("file", action, allowedPaths == null || allowedPaths.length == 0)));
+							fileDenialReason(action, allowedPaths == null || allowedPaths.length == 0,
+									fullMethodSignature)));
 				}
 			}
 		}
@@ -3754,7 +3774,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 							illegallyInteractedThroughParameter,
 							describeDeniedCall(thisJoinPoint, fullMethodSignature)
 									+ describeCaller(studentCalledMethod),
-									buildDenialReason("file", actionToCheck, noAllowRuleConfigured)));
+									fileDenialReason(actionToCheck, noAllowRuleConfigured, fullMethodSignature)));
 				}
 			}
 			@Nullable
