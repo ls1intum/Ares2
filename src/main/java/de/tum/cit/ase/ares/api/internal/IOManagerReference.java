@@ -93,16 +93,15 @@ public final class IOManagerReference {
 	}
 
 	/**
-	 * Returns the places the student code is loaded from. With a main class, that
-	 * is the main class's place: both build tools compile all student code into one
-	 * output folder. Without one, it is the place of every class of the supervised
-	 * package and its subpackages that is not a listed test class or nested in one.
+	 * Returns the places the student code is loaded from: the main class's place,
+	 * or, when none is named or it is not written yet, that of every class below
+	 * the package that is no listed test class.
 	 *
-	 * @param supervisedCode the policy part naming the package and main class.
+	 * @param supervisedCode the policy part naming package and main class.
 	 * @param loader         the loader of the test classes.
-	 * @param managerName    the manager's name, for the refusal.
-	 * @return the roots, as normalised text; empty when no student class exists.
-	 * @throws SecurityException when a student class's origin cannot be read.
+	 * @param managerName    the manager's name.
+	 * @return the roots; empty when no student class exists.
+	 * @throws SecurityException when an origin cannot be read.
 	 */
 	private static Set<String> studentRoots(SupervisedCode supervisedCode, ClassLoader loader, String managerName) {
 		String packageName = supervisedCode.theSupervisedCodeUsesTheFollowingPackage();
@@ -111,8 +110,10 @@ public final class IOManagerReference {
 		}
 		String mainClass = supervisedCode.theMainClassInsideThisPackageIs();
 		if (mainClass != null && !mainClass.isBlank()) {
-			return ConfigurationUtils.loadByCanonicalName(packageName + "." + mainClass, loader)
-					.flatMap(IOManagerReference::rootOf).map(Set::of).orElse(Set.of());
+			Optional<Class<?>> loadedMainClass = loadMainClass(packageName + "." + mainClass, loader, managerName);
+			if (loadedMainClass.isPresent()) {
+				return rootOf(loadedMainClass.get()).map(Set::of).orElse(Set.of());
+			}
 		}
 		Set<String> roots = new HashSet<>();
 		for (String candidate : classesBelowPackage(packageName, loader, managerName)) {
@@ -123,6 +124,26 @@ public final class IOManagerReference {
 			}
 		}
 		return roots;
+	}
+
+	/**
+	 * Loads the main class. Only a class that does not exist counts as missing; one
+	 * that exists but cannot be loaded refuses the manager.
+	 *
+	 * @param name        the main class's full name.
+	 * @param loader      the loader of the test classes.
+	 * @param managerName the manager's name.
+	 * @return the class; empty when it does not exist.
+	 * @throws SecurityException when the class exists but cannot be loaded.
+	 */
+	private static Optional<Class<?>> loadMainClass(String name, ClassLoader loader, String managerName) {
+		try {
+			return Optional.of(Class.forName(name, false, loader));
+		} catch (ClassNotFoundException missing) {
+			return Optional.empty();
+		} catch (LinkageError unloadable) {
+			throw unknownOrigin(managerName, name);
+		}
 	}
 
 	/**

@@ -124,6 +124,87 @@ class IOManagerReferenceTest {
 	}
 
 	/**
+	 * A main class the student has not written yet leaves the other classes of the
+	 * supervised package as the reference, so a manager from the test output is
+	 * accepted.
+	 *
+	 * @param folder a folder for the compiled student class.
+	 * @throws IOException if the class cannot be written
+	 */
+	@Test
+	void anAbsentMainClassAcceptsATestOutputManager(@TempDir Path folder) throws IOException {
+		try (URLClassLoader student = compiled(folder, "absentmain/Penguin",
+				"package absentmain; public class Penguin { }")) {
+			assertThat(IOManagerReference.resolve(THIS + ".RecordingManager",
+					policy(List.of(THIS), "absentmain", "Client"), student)).isEqualTo(RecordingManager.class);
+		}
+	}
+
+	/** An absent main class still refuses a manager from the student output. */
+	@Test
+	void anAbsentMainClassStillRefusesAManagerFromTheStudentOutput() {
+		Locale.setDefault(Locale.ENGLISH);
+		assertThatThrownBy(() -> IOManagerReference.resolve(THIS + ".RecordingManager",
+				policy(List.of(THIS), "de.tum.cit.ase.ares.testutilities", "Client"), loader()))
+						.isInstanceOf(SecurityException.class).hasMessageContaining("where the student code is");
+	}
+
+	/** An absent main class in a package without any class refuses the manager. */
+	@Test
+	void anAbsentMainClassWithoutAnyStudentClassIsRefused() {
+		Locale.setDefault(Locale.ENGLISH);
+		assertThatThrownBy(() -> IOManagerReference.resolve(THIS + ".RecordingManager",
+				policy(List.of(THIS), "org.nothing.here", "Client"), loader())).isInstanceOf(SecurityException.class)
+						.hasMessageContaining("cannot be checked");
+	}
+
+	/**
+	 * A main class whose file exists but cannot be loaded is not absent, so it
+	 * refuses the manager.
+	 *
+	 * @param folder a folder for the unreadable class file.
+	 * @throws IOException if the file cannot be written
+	 */
+	@Test
+	void anUnloadableMainClassRefusesTheManager(@TempDir Path folder) throws IOException {
+		Locale.setDefault(Locale.ENGLISH);
+		Files.write(Files.createDirectories(folder.resolve("brokenpkg")).resolve("Broken.class"), new byte[] { 1, 2 });
+		try (URLClassLoader student = new UnloadableClassLoader(folder.toUri().toURL(), loader())) {
+			assertThatThrownBy(() -> IOManagerReference.resolve(THIS + ".RecordingManager",
+					policy(List.of(THIS), "brokenpkg", "Broken"), student)).isInstanceOf(SecurityException.class)
+							.hasMessageContaining("brokenpkg.Broken").hasMessageContaining("cannot be determined");
+		}
+	}
+
+	/**
+	 * A main class that fails to load refuses the manager even when the package's
+	 * folder shows only a healthy class beside it.
+	 *
+	 * @param folder a folder for the compiled student class.
+	 * @throws IOException if the class cannot be written
+	 */
+	@Test
+	void anUnloadableMainClassMissingFromTheFolderRefusesTheManager(@TempDir Path folder) throws IOException {
+		Locale.setDefault(Locale.ENGLISH);
+		try (URLClassLoader healthy = compiled(folder, "besidepkg/Penguin",
+				"package besidepkg; public class Penguin { }");
+				URLClassLoader student = new UnloadableClassLoader(folder.toUri().toURL(), healthy)) {
+			assertThatThrownBy(() -> IOManagerReference.resolve(THIS + ".RecordingManager",
+					policy(List.of(THIS), "besidepkg", "Broken"), student)).isInstanceOf(SecurityException.class)
+							.hasMessageContaining("besidepkg.Broken").hasMessageContaining("cannot be determined");
+		}
+	}
+
+	/** A main class without a readable origin, here a JDK class, refuses. */
+	@Test
+	void aMainClassWithoutAReadableOriginRefusesTheManager() {
+		Locale.setDefault(Locale.ENGLISH);
+		assertThatThrownBy(() -> IOManagerReference.resolve(THIS + ".RecordingManager",
+				policy(List.of(THIS), "java.util", "Optional"), loader())).isInstanceOf(SecurityException.class)
+						.hasMessageContaining("cannot be checked");
+	}
+
+	/**
 	 * Without a main class, an unlisted class of the supervised package counts as
 	 * student code even in the test output, so a manager there is refused.
 	 */
@@ -356,8 +437,9 @@ class IOManagerReferenceTest {
 	}
 
 	/**
-	 * A loader serving one folder that refuses every class of {@code brokenpkg} as
-	 * unreadable, as a malformed class file would be, without defining it.
+	 * A loader serving one folder that refuses every class of {@code brokenpkg},
+	 * and any class called {@code Broken}, as unreadable, as a malformed class file
+	 * would be, without defining it.
 	 */
 	private static final class UnloadableClassLoader extends URLClassLoader {
 
@@ -372,7 +454,7 @@ class IOManagerReferenceTest {
 		}
 
 		/**
-		 * Refuses a {@code brokenpkg} class and finds every other one as usual.
+		 * Refuses the unreadable classes and finds every other one as usual.
 		 *
 		 * @param name the binary class name.
 		 * @return the class.
@@ -380,7 +462,7 @@ class IOManagerReferenceTest {
 		 */
 		@Override
 		protected Class<?> findClass(String name) throws ClassNotFoundException {
-			if (name.startsWith("brokenpkg.")) {
+			if (name.startsWith("brokenpkg.") || name.endsWith(".Broken")) {
 				throw new ClassFormatError("Unreadable class file: " + name);
 			}
 			return super.findClass(name);

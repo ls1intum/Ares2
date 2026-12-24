@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
@@ -19,6 +20,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.FilePermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ResourceAccesses;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset.OpenedCategory;
@@ -89,14 +91,19 @@ class SecurityPolicyPresetResolverTest {
 		assertThat(preset.openedCategories()).isEqualTo(opened);
 	}
 
-	/** No shipped preset names an exercise-specific path, host or port. */
+	/**
+	 * No shipped preset names an exercise-specific path, host or port. The one path
+	 * a preset names is EasyMock's own settings file, for reading only.
+	 */
 	@ParameterizedTest
 	@EnumSource(SecurityPolicyPreset.class)
 	void noShippedPresetNamesAnExerciseSpecificPathHostOrPort(SecurityPolicyPreset preset) {
 		ResourceAccesses granted = SecurityPolicyPresetResolver.readPreset(preset, yamlMapper)
 				.regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted();
 
-		assertThat(granted.regardingFileSystemInteractions()).isEmpty();
+		assertThat(granted.regardingFileSystemInteractions()).isEqualTo(preset == SecurityPolicyPreset.EASYMOCK
+				? List.of(new FilePermission("easymock.properties", true, false, false, false, false))
+				: List.of());
 		assertThat(granted.regardingNetworkConnections()).isEmpty();
 		assertThat(granted.regardingCommandExecutions()).isEmpty();
 	}
