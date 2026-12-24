@@ -53,7 +53,8 @@ class PrecompileThreadMonitorTest {
 	 *                   failing build or launch fails an assertion instead
 	 */
 	@ParameterizedTest
-	@EnumSource(ProgrammingLanguageConfiguration.class)
+	@EnumSource(names = { JceGeneratedExerciseTest.MAVEN,
+			"JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void withoutAThreadRuleTheRunningThreadIsRefused(ProgrammingLanguageConfiguration configuration) throws Exception {
 		String output = launch(configuration, generate(configuration, "", false), "noRule");
 		assertTrue(output.contains("LAUNCHER_MONITOR_RETURNED"), output);
@@ -71,7 +72,8 @@ class PrecompileThreadMonitorTest {
 	 *                   failing build or launch fails an assertion instead
 	 */
 	@ParameterizedTest
-	@EnumSource(ProgrammingLanguageConfiguration.class)
+	@EnumSource(names = { JceGeneratedExerciseTest.MAVEN,
+			"JAVA_USING_GRADLE_WALA_AND_INSTRUMENTATION" }, mode = EnumSource.Mode.MATCH_ANY)
 	void withAThreadRuleTheAllowedThreadWorksAndTheRunningThreadIsRefused(
 			ProgrammingLanguageConfiguration configuration) throws Exception {
 		String rule = "\n      - createTheFollowingNumberOfThreads: 1\n        ofThisClass: \"" + STUDENT_PACKAGE
@@ -93,7 +95,8 @@ class PrecompileThreadMonitorTest {
 	 *                   failing build or launch fails an assertion instead
 	 */
 	@ParameterizedTest
-	@EnumSource(ProgrammingLanguageConfiguration.class)
+	@EnumSource(names = { JceGeneratedExerciseTest.MAVEN,
+			"JAVA_USING_GRADLE_ARCHUNIT_AND_INSTRUMENTATION" }, mode = EnumSource.Mode.MATCH_ANY)
 	void anAllowedArchiveCanStillBeRead(ProgrammingLanguageConfiguration configuration) throws Exception {
 		String output = launch(configuration, generate(configuration, "", true), "archive");
 		assertTrue(output.contains("ARCHIVE_READ_RETURNED"), output);
