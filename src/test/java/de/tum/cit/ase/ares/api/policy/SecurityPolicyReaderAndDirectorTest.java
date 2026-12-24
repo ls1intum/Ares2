@@ -217,6 +217,30 @@ public class SecurityPolicyReaderAndDirectorTest {
 			}
 		}
 
+		/**
+		 * A policy of another test that lies behind a loop of links refuses the run
+		 * without naming its path or a cause, as that test may be hidden.
+		 */
+		@Test
+		@DisplayName("Should refuse an unreachable policy file of another test without naming it")
+		void shouldRefuseAnUnreachablePolicyOfAnotherTestWithoutNamingIt() throws Exception {
+			Path loop = Files.createSymbolicLink(tempDir.resolve("loop"), tempDir.resolve("loop"));
+			try (MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+				directorMock.when(() -> SecurityPolicyDirector.selectSecurityPolicyDirector(any()))
+						.thenReturn(mockSecurityPolicyDirector);
+				when(mockSecurityPolicyDirector.createTestCases(any(), any(), any())).thenReturn(mockFactoryAndBuilder);
+				SecurityPolicyReaderAndDirector director = SecurityPolicyReaderAndDirector.builder()
+						.securityPolicyFilePath(null).projectFolderPath(projectFolderPath)
+						.otherPolicyFilePaths(testClasses -> List.of(loop.resolve("secret.yaml"))).build();
+
+				SecurityException refusal = assertThrows(SecurityException.class, director::createTestCases);
+
+				assertEquals(de.tum.cit.ase.ares.api.localization.Messages.localized("security.policy.run.unreadable"),
+						refusal.getMessage());
+				assertNull(refusal.getCause());
+			}
+		}
+
 		/** The presets of the test's annotation reach the reader. */
 		@Test
 		@DisplayName("Should pass the annotation presets to the reader")

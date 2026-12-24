@@ -211,9 +211,9 @@ public class SecurityPolicyReaderAndDirector {
 		this.securityTestCaseFactoryAndBuilder = securityPolicyDirector.createTestCases(securityPolicy, projectRoot,
 				withinPath);
 		for (Path other : otherPolicyFilePaths.apply(listedTestClasses(securityPolicy))) {
-			pathsProtectedFromChange.addAll(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(other));
-			parentsOfAnotherPolicy(other, projectRoot).forEach(
-					parent -> pathsProtectedFromChange.addAll(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(parent)));
+			if (!protectPolicyOfAnotherTest(other, projectRoot, pathsProtectedFromChange)) {
+				throw new SecurityException(Messages.localized("security.policy.run.unreadable"));
+			}
 		}
 		if (policyFileName != null) {
 			this.securityTestCaseFactoryAndBuilder.namePolicyFile(policyFileName.toString());
@@ -234,6 +234,28 @@ public class SecurityPolicyReaderAndDirector {
 			return List.of();
 		}
 		return securityPolicy.regardingTheSupervisedCode().theFollowingClassesAreTestClasses();
+	}
+
+	/**
+	 * Adds the way to the policy file of another test and to each parent it builds
+	 * on. It returns whether that worked instead of throwing, since the exception
+	 * would name the file in this test's report, and the other test may be hidden.
+	 *
+	 * @param other                    the policy file, as the other test names it
+	 * @param projectRoot              the project folder
+	 * @param pathsProtectedFromChange where to add the paths
+	 * @return whether every way could be followed
+	 */
+	private static boolean protectPolicyOfAnotherTest(@Nonnull Path other, @Nonnull Path projectRoot,
+			@Nonnull Set<Path> pathsProtectedFromChange) {
+		try {
+			pathsProtectedFromChange.addAll(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(other));
+			parentsOfAnotherPolicy(other, projectRoot).forEach(
+					parent -> pathsProtectedFromChange.addAll(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(parent)));
+			return true;
+		} catch (SecurityException unresolvable) {
+			return false;
+		}
 	}
 
 	/**

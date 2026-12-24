@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -11,6 +13,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -18,7 +21,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.Test;
+import org.junit.platform.engine.support.descriptor.ClassSource;
 import org.junit.platform.launcher.LauncherDiscoveryRequest;
+import org.junit.platform.launcher.TestIdentifier;
 import org.junit.platform.launcher.TestPlan;
 import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
@@ -166,35 +171,29 @@ class PolicyFilesOfTheRunTest {
 	}
 
 	/**
-	 * A test class the policy lists that cannot be loaded refuses the run, naming
-	 * the class, as the policy file it names could not be protected.
+	 * A test class the policy lists that cannot be loaded refuses the run, as the
+	 * policy file it names could not be protected. The refusal names neither the
+	 * class nor a cause, as the test may be hidden.
 	 */
 	@Test
 	void aListedClassThatCannotBeLoadedRefusesTheRun() {
-		assertThatThrownBy(() -> PolicyFilesOfTheRun.namedWith(Optional.empty(), List.of("no.such.TestClass")))
-				.isInstanceOf(SecurityException.class)
-				.hasMessage(Messages.localized("security.policy.run.unreadable", "no.such.TestClass"))
-				.hasCauseInstanceOf(ClassNotFoundException.class);
+		assertRefusedWithoutAName(Optional.empty(), List.of("no.such.TestClass"));
 	}
 
 	/**
-	 * A policy value that is no valid path refuses the run, naming the value, both
-	 * on a listed class and on a class of a running plan, until that plan ends.
+	 * A policy value that is no valid path refuses the run, both on a listed class
+	 * and on a class of a running plan, until that plan ends. The refusal shows
+	 * neither the value nor a cause, as the test that names it may be hidden.
 	 */
 	@Test
 	void aPolicyValueThatIsNoPathRefusesTheRun() {
-		String refusal = Messages.localized("security.policy.run.unreadable",
-				PolicyFilesOfTheRunInvalidValueFixture.INVALID_VALUE);
-		assertThatThrownBy(() -> PolicyFilesOfTheRun.namedWith(Optional.empty(),
-				List.of(PolicyFilesOfTheRunInvalidValueFixture.class.getName()))).isInstanceOf(SecurityException.class)
-						.hasMessage(refusal);
-		TestPlan plan = LauncherFactory.create().discover(LauncherDiscoveryRequestBuilder.request()
-				.selectors(selectClass(PolicyFilesOfTheRunInvalidValueFixture.class)).build());
+		assertRefusedWithoutAName(Optional.empty(), List.of(PolicyFilesOfTheRunInvalidValueFixture.class.getName()));
+		TestPlan plan = planOf(PolicyFilesOfTheRunInvalidValueFixture.class);
 		PolicyFilesOfTheRun listener = new PolicyFilesOfTheRun();
 		listener.testPlanExecutionStarted(plan);
 		try {
-			assertThatThrownBy(() -> PolicyFilesOfTheRun.namedWith(Optional.empty(), List.of()))
-					.isInstanceOf(SecurityException.class).hasMessage(refusal);
+			assertRefusedWithoutAName(Optional.empty(), List.of());
+			assertRefusedWithoutAName(Optional.of(PolicyFilesOfTheRunRecordingFixture.class), List.of());
 		} finally {
 			listener.testPlanExecutionFinished(plan);
 		}
@@ -202,46 +201,114 @@ class PolicyFilesOfTheRunTest {
 	}
 
 	/**
+	 * A fault in the class of the running test refuses it by that class, which its
+	 * report names anyway. The value stays out, as a hidden test of the same class
+	 * may name it. This also holds while a plan that holds the class runs.
+	 */
+	@Test
+	void aFaultInTheClassOfTheRunningTestNamesOnlyThatClass() {
+		assertRefusedByItsOwnClass(PolicyFilesOfTheRunInvalidValueFixture.class);
+		TestPlan plan = planOf(PolicyFilesOfTheRunInvalidValueFixture.class);
+		PolicyFilesOfTheRun listener = new PolicyFilesOfTheRun();
+		listener.testPlanExecutionStarted(plan);
+		try {
+			assertRefusedByItsOwnClass(PolicyFilesOfTheRunInvalidValueFixture.class);
+		} finally {
+			listener.testPlanExecutionFinished(plan);
+		}
+	}
+
+	/**
 	 * A class whose methods cannot be read, as a type they need is missing, refuses
-	 * the run, naming the class, rather than leaving the rest of it unsearched.
+	 * the run rather than leaving the rest of it unsearched.
 	 *
 	 * @throws ClassNotFoundException if the fixture cannot be loaded
 	 */
 	@Test
 	void aClassWhoseMethodsCannotBeReadRefusesTheRun() throws ClassNotFoundException {
-		Class<?> fixture = Class.forName(PolicyFilesOfTheRunLinkageFixture.class.getName(), false,
+		assertRefusedByItsOwnClass(Class.forName(PolicyFilesOfTheRunLinkageFixture.class.getName(), false,
 				new HidingClassLoader(PolicyFilesOfTheRunLinkageFixture.class.getName(),
-						PolicyFilesOfTheRunLinkageFixture.class.getName() + "$Missing"));
-		assertThatThrownBy(() -> PolicyFilesOfTheRun.namedWith(Optional.of(fixture), List.of()))
-				.isInstanceOf(SecurityException.class)
-				.hasMessage(Messages.localized("security.policy.run.unreadable", fixture.getName()))
-				.hasCauseInstanceOf(LinkageError.class);
+						PolicyFilesOfTheRunLinkageFixture.class.getName() + "$Missing")));
 	}
 
 	/**
-	 * A nested class whose outer class cannot be loaded refuses the run, naming the
-	 * nested class, rather than leaving its outer class unsearched.
+	 * A nested class whose outer class cannot be loaded refuses the run rather than
+	 * leaving its outer class unsearched.
 	 *
 	 * @throws ClassNotFoundException if the fixture cannot be loaded
 	 */
 	@Test
 	void aClassWhoseOuterClassCannotBeLoadedRefusesTheRun() throws ClassNotFoundException {
 		String nested = PolicyFilesOfTheRunLinkageFixture.class.getName() + "$Missing";
-		Class<?> fixture = Class.forName(nested, false,
-				new HidingClassLoader(nested, PolicyFilesOfTheRunLinkageFixture.class.getName()));
-		assertThatThrownBy(() -> PolicyFilesOfTheRun.namedWith(Optional.of(fixture), List.of()))
-				.isInstanceOf(SecurityException.class)
-				.hasMessage(Messages.localized("security.policy.run.unreadable", nested))
-				.hasCauseInstanceOf(LinkageError.class);
+		assertRefusedByItsOwnClass(Class.forName(nested, false,
+				new HidingClassLoader(nested, PolicyFilesOfTheRunLinkageFixture.class.getName())));
 	}
 
 	/**
-	 * Loads one fixture class itself and refuses one type it needs, so reading the
-	 * fixture fails. Every other class comes from the loader of the tests.
+	 * An optional nested class of a superclass, which JUnit would not run, does not
+	 * refuse the run, whether its own methods or the class itself cannot be loaded.
+	 *
+	 * @throws ClassNotFoundException if the fixture cannot be loaded
+	 */
+	@Test
+	void anOptionalNestedClassOfASuperclassIsLeftOut() throws ClassNotFoundException {
+		String library = PolicyFilesOfTheRunLibraryFixture.class.getName();
+		for (String missing : List.of(PolicyFilesOfTheRunLinkageFixture.class.getName(), library + "$Optional")) {
+			Class<?> fixture = Class.forName(PolicyFilesOfTheRunLibraryLaterFixture.class.getName(), false,
+					new HidingClassLoader("de.tum.cit.ase.ares.api.jupiter.PolicyFilesOfTheRunLibrary", missing));
+			assertThat(PolicyFilesOfTheRun.namedWith(Optional.of(fixture), List.of()))
+					.contains(Path.of("library-fixture/LaterPolicy.yaml").toAbsolutePath());
+		}
+	}
+
+	/**
+	 * Expects the refusal with the fixed text and without a cause, which a report
+	 * would print.
+	 *
+	 * @param testClass   the class of the running test, if any
+	 * @param testClasses the test classes the policy lists
+	 */
+	private static void assertRefusedWithoutAName(Optional<Class<?>> testClass, List<String> testClasses) {
+		assertThatThrownBy(() -> PolicyFilesOfTheRun.namedWith(testClass, testClasses))
+				.isInstanceOf(SecurityException.class).hasMessage(Messages.localized("security.policy.run.unreadable"))
+				.hasNoCause().hasNoSuppressedExceptions();
+	}
+
+	/**
+	 * Expects the refusal that names the class of the running test, without a
+	 * cause, which a report would print.
+	 *
+	 * @param testClass the class of the running test
+	 */
+	private static void assertRefusedByItsOwnClass(Class<?> testClass) {
+		assertThatThrownBy(() -> PolicyFilesOfTheRun.namedWith(Optional.of(testClass), List.of()))
+				.isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("security.policy.run.unreadable.own", testClass.getName())).hasNoCause()
+				.hasNoSuppressedExceptions();
+	}
+
+	/**
+	 * A test plan holding one class, which JUnit need not discover.
+	 *
+	 * @param testClass the class
+	 * @return the plan
+	 */
+	private static TestPlan planOf(Class<?> testClass) {
+		TestIdentifier test = mock(TestIdentifier.class);
+		when(test.getSource()).thenReturn(Optional.of(ClassSource.from(testClass)));
+		TestPlan plan = mock(TestPlan.class);
+		when(plan.getRoots()).thenReturn(Set.of(test));
+		when(plan.getDescendants(test)).thenReturn(Set.of(test));
+		return plan;
+	}
+
+	/**
+	 * Loads fixture classes itself and refuses one type they need, so reading them
+	 * fails. Every other class comes from the loader of the tests.
 	 */
 	private static final class HidingClassLoader extends ClassLoader {
 
-		/** The class this loader defines itself. */
+		/** How the names of the classes this loader defines itself start. */
 		private final String defined;
 
 		/** The class this loader refuses. */
@@ -250,7 +317,7 @@ class PolicyFilesOfTheRunTest {
 		/**
 		 * Creates the loader above the loader of the tests.
 		 *
-		 * @param defined the class to define itself
+		 * @param defined how the names of the classes to define itself start
 		 * @param hidden  the class to refuse
 		 */
 		HidingClassLoader(String defined, String hidden) {
@@ -260,7 +327,7 @@ class PolicyFilesOfTheRunTest {
 		}
 
 		/**
-		 * Defines the fixture from its class file, refuses the hidden type and asks the
+		 * Defines a fixture from its class file, refuses the hidden type and asks the
 		 * parent for any other class.
 		 *
 		 * @param name    the class
@@ -273,7 +340,7 @@ class PolicyFilesOfTheRunTest {
 			if (hidden.equals(name)) {
 				throw new ClassNotFoundException(name);
 			}
-			if (!defined.equals(name)) {
+			if (!name.startsWith(defined)) {
 				return super.loadClass(name, resolve);
 			}
 			synchronized (getClassLoadingLock(name)) {
@@ -312,6 +379,17 @@ class PolicyFilesOfTheRunTest {
 				List.of(PolicyFilesOfTheRunNestedLaterFixture.class.getName()))).contains(
 						Path.of("nested-fixture/NestedPolicy.yaml").toAbsolutePath(),
 						Path.of("nested-fixture/DeeperPolicy.yaml").toAbsolutePath());
+	}
+
+	/**
+	 * A policy named on the class around the superclass of a listed class is known,
+	 * as a nested test inherited from that superclass runs under it.
+	 */
+	@Test
+	void aPolicyAroundASuperclassIsKnown() {
+		assertThat(PolicyFilesOfTheRun.namedWith(Optional.empty(),
+				List.of(PolicyFilesOfTheRunSurroundedLaterFixture.class.getName())))
+						.contains(Path.of("surrounding-fixture/SurroundingPolicy.yaml").toAbsolutePath());
 	}
 
 	/**

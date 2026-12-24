@@ -3,15 +3,12 @@ package de.tum.cit.ase.ares.api.jupiter;
 import java.lang.annotation.AnnotationFormatError;
 import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Method;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Deque;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -23,7 +20,7 @@ import javax.annotation.Nullable;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
-import org.junit.platform.commons.JUnitException;
+import org.junit.jupiter.api.Nested;
 import org.junit.platform.commons.support.AnnotationSupport;
 import org.junit.platform.engine.TestSource;
 import org.junit.platform.engine.support.descriptor.ClassSource;
@@ -33,6 +30,7 @@ import org.junit.platform.launcher.TestIdentifier;
 import org.junit.platform.launcher.TestPlan;
 
 import de.tum.cit.ase.ares.api.Policy;
+import de.tum.cit.ase.ares.api.context.TestContextUtils;
 import de.tum.cit.ase.ares.api.localization.Messages;
 
 /**
@@ -42,7 +40,8 @@ import de.tum.cit.ase.ares.api.localization.Messages;
  * it finishes. Each call also searches the running test class and the test
  * classes its policy lists, which reaches tests in another test JVM. A class it
  * cannot read, or a {@code @Policy} value that is no path, refuses the run, as
- * the policy file it names could not be protected.
+ * the policy file it names could not be protected. The refusal never names it,
+ * as every test reports it, while the test it belongs to may be hidden.
  */
 @API(status = Status.INTERNAL)
 public final class PolicyFilesOfTheRun implements TestExecutionListener {
@@ -56,11 +55,11 @@ public final class PolicyFilesOfTheRun implements TestExecutionListener {
 	private static final Map<TestPlan, Set<Path>> NAMED_BY_RUNNING_PLANS = new ConcurrentHashMap<>();
 
 	/**
-	 * The refusal for each running test plan that could not be searched in full.
-	 * JUnit only logs what a listener throws, so the refusal is kept here and
-	 * thrown when a test asks for the policy files.
+	 * The running test plans that could not be searched in full. JUnit only logs
+	 * what a listener throws, so the plan is kept here and refused when a test asks
+	 * for the policy files.
 	 */
-	private static final Map<TestPlan, SecurityException> UNREADABLE_PLANS = new ConcurrentHashMap<>();
+	private static final Set<TestPlan> UNREADABLE_PLANS = ConcurrentHashMap.newKeySet();
 
 	/** Creates the listener that JUnit loads as a service. */
 	public PolicyFilesOfTheRun() {
@@ -76,16 +75,16 @@ public final class PolicyFilesOfTheRun implements TestExecutionListener {
 	public void testPlanExecutionStarted(@Nonnull TestPlan testPlan) {
 		Set<Path> named = new HashSet<>();
 		Set<Class<?>> searched = new HashSet<>();
+		Set<Class<?>> testClasses = new HashSet<>();
 		try {
 			for (TestIdentifier root : testPlan.getRoots()) {
 				for (TestIdentifier test : testPlan.getDescendants(root)) {
-					test.getSource().map(PolicyFilesOfTheRun::classOf)
+					test.getSource().<Class<?>>map(PolicyFilesOfTheRun::classOf).filter(testClasses::add)
 							.ifPresent(testClass -> searchNest(testClass, searched, named));
 				}
 			}
 		} catch (RuntimeException | LinkageError | AnnotationFormatError unreadable) {
-			UNREADABLE_PLANS.put(testPlan, unreadable instanceof SecurityException refusal ? refusal
-					: unreadable(testPlan.getRoots().toString(), unreadable));
+			UNREADABLE_PLANS.add(testPlan);
 			return;
 		}
 		NAMED_BY_RUNNING_PLANS.put(testPlan, Set.copyOf(named));
@@ -112,25 +111,47 @@ public final class PolicyFilesOfTheRun implements TestExecutionListener {
 	 * @param testClasses the names of the test classes the policy lists
 	 * @return the policy files, as absolute paths written in the annotations
 	 * @throws SecurityException if a running plan, a listed class or a policy value
-	 *                           could not be read
+	 *                           could not be read; it names only the running class,
+	 *                           and carries no cause, as a report would print it
 	 */
 	@Nonnull
 	static List<Path> namedWith(@Nonnull Optional<Class<?>> testClass, @Nonnull Collection<String> testClasses) {
-		Optional<SecurityException> unreadablePlan = UNREADABLE_PLANS.values().stream().findFirst();
-		if (unreadablePlan.isPresent()) {
-			throw new SecurityException(unreadablePlan.get().getMessage(), unreadablePlan.get());
-		}
 		Set<Path> named = new HashSet<>();
-		NAMED_BY_RUNNING_PLANS.values().forEach(named::addAll);
 		Set<Class<?>> searched = new HashSet<>();
-		testClass.ifPresent(running -> searchNest(running, searched, named));
+		if (testClass.isPresent() && !isSearched(testClass.get(), searched, named)) {
+			throw new SecurityException(
+					Messages.localized("security.policy.run.unreadable.own", testClass.get().getName()));
+		}
 		@Nullable
 		ClassLoader loader = testClass.<ClassLoader>map(Class::getClassLoader)
 				.orElseGet(() -> Thread.currentThread().getContextClassLoader());
-		for (String testClassName : testClasses) {
-			searchNest(loadWithoutRunning(testClassName, loader), searched, named);
+		if (!UNREADABLE_PLANS.isEmpty() || !testClasses.stream()
+				.allMatch(listed -> isSearched(loadWithoutRunning(listed, loader), searched, named))) {
+			throw new SecurityException(Messages.localized("security.policy.run.unreadable"));
 		}
+		NAMED_BY_RUNNING_PLANS.values().forEach(named::addAll);
 		return List.copyOf(named);
+	}
+
+	/**
+	 * Searches a class like {@link #searchNest} and tells whether that worked.
+	 *
+	 * @param testClass the class, or {@code null} if it could not be loaded
+	 * @param searched  the types searched so far
+	 * @param named     where to note the policy files found
+	 * @return whether every part of it could be read
+	 */
+	private static boolean isSearched(@Nullable Class<?> testClass, @Nonnull Set<Class<?>> searched,
+			@Nonnull Set<Path> named) {
+		if (testClass == null) {
+			return false;
+		}
+		try {
+			searchNest(testClass, searched, named);
+			return true;
+		} catch (RuntimeException | LinkageError | AnnotationFormatError unreadable) {
+			return false;
+		}
 	}
 
 	/**
@@ -138,15 +159,14 @@ public final class PolicyFilesOfTheRun implements TestExecutionListener {
 	 *
 	 * @param className the name of the class
 	 * @param loader    the class loader to use, or null for the bootstrap loader
-	 * @return the class
-	 * @throws SecurityException if it cannot be loaded
+	 * @return the class, or {@code null} if it cannot be loaded
 	 */
-	@Nonnull
+	@Nullable
 	private static Class<?> loadWithoutRunning(@Nonnull String className, @Nullable ClassLoader loader) {
 		try {
 			return Class.forName(className, false, loader);
 		} catch (ClassNotFoundException | LinkageError | SecurityException unloadable) {
-			throw unreadable(className, unloadable);
+			return null;
 		}
 	}
 
@@ -155,151 +175,88 @@ public final class PolicyFilesOfTheRun implements TestExecutionListener {
 	 *
 	 * @param source where the test comes from
 	 * @return its class, or {@code null}
-	 * @throws SecurityException if the class cannot be loaded
 	 */
 	@Nullable
 	private static Class<?> classOf(@Nonnull TestSource source) {
-		try {
-			if (source instanceof MethodSource methodSource) {
-				return methodSource.getJavaClass();
-			}
-			return source instanceof ClassSource classSource ? classSource.getJavaClass() : null;
-		} catch (JUnitException | LinkageError unloadable) {
-			throw unreadable(source.toString(), unloadable);
+		if (source instanceof MethodSource methodSource) {
+			return methodSource.getJavaClass();
 		}
+		return source instanceof ClassSource classSource ? classSource.getJavaClass() : null;
 	}
 
 	/**
-	 * The refusal of a run whose policy files cannot all be found, as the given
-	 * class or {@code @Policy} value could not be read.
-	 *
-	 * @param input the class or value, as written
-	 * @param cause why it could not be read
-	 * @return the refusal, naming the input
-	 */
-	@Nonnull
-	private static SecurityException unreadable(@Nonnull String input, @Nonnull Throwable cause) {
-		return new SecurityException(Messages.localized("security.policy.run.unreadable", input), cause);
-	}
-
-	/**
-	 * Searches the outermost class around a test class, with every class nested in
-	 * it, unless it was searched already.
+	 * Searches the outermost class around a test class and every class nested in
+	 * it, at any depth, as each may be a test class of its own.
 	 *
 	 * @param testClass the test class
-	 * @param searched  the outermost classes searched so far
+	 * @param searched  the types searched so far
 	 * @param named     where to note the policy files found
-	 * @throws SecurityException if a class around it cannot be loaded
 	 */
 	private static void searchNest(@Nonnull Class<?> testClass, @Nonnull Set<Class<?>> searched,
 			@Nonnull Set<Path> named) {
-		@Nonnull
-		Class<?> outermost = testClass;
-		try {
-			while (outermost.getEnclosingClass() != null) {
-				outermost = outermost.getEnclosingClass();
-			}
-		} catch (LinkageError | SecurityException unloadable) {
-			throw unreadable(testClass.getName(), unloadable);
-		}
-		if (searched.add(outermost)) {
-			searchClass(outermost, named);
-		}
-	}
-
-	/**
-	 * Notes the policy files named on a class, every type above it, their methods
-	 * and the classes nested in any of these, at any depth, as JUnit runs nested
-	 * classes inherited too. Each type is searched once.
-	 *
-	 * @param testClass the class to search
-	 * @param named     where to note the policy files found
-	 */
-	private static void searchClass(@Nonnull Class<?> testClass, @Nonnull Set<Path> named) {
-		Set<Class<?>> searched = new HashSet<>();
 		Deque<Class<?>> pending = new ArrayDeque<>();
-		pending.add(testClass);
+		pending.add(
+				TestContextUtils.getClassNestingInnermostFirst(testClass).reduce(testClass, (inner, outer) -> outer));
 		while (!pending.isEmpty()) {
-			searchTypesAbove(pending.removeFirst(), searched, pending, named);
+			Class<?> member = pending.removeFirst();
+			searchTypes(member, searched, named);
+			pending.addAll(Arrays.asList(member.getDeclaredClasses()));
 		}
 	}
 
 	/**
-	 * Notes the policy files named on a class and every type above it not searched
-	 * yet, and their methods, and queues the classes nested in them.
-	 *
-	 * @param type     the class
-	 * @param searched the types searched so far
-	 * @param pending  the classes still to search
-	 * @param named    where to note the policy files found
-	 * @throws SecurityException if a part of the class cannot be loaded, or a
-	 *                           policy value is no path
-	 */
-	private static void searchTypesAbove(@Nonnull Class<?> type, @Nonnull Set<Class<?>> searched,
-			@Nonnull Deque<Class<?>> pending, @Nonnull Set<Path> named) {
-		List<String> values = new ArrayList<>();
-		try {
-			for (Class<?> above : typesAbove(type)) {
-				if (searched.add(above)) {
-					note(above, values);
-					for (Method method : above.getDeclaredMethods()) {
-						note(method, values);
-					}
-					pending.addAll(Arrays.asList(above.getDeclaredClasses()));
-				}
-			}
-		} catch (LinkageError | AnnotationFormatError | TypeNotPresentException | SecurityException unloadable) {
-			throw unreadable(type.getName(), unloadable);
-		}
-		values.forEach(value -> notePath(value, named));
-	}
-
-	/**
-	 * A class with its superclasses and every interface they implement or extend,
-	 * each once, without {@code Object}.
+	 * Notes the policy files a test of this class can run under: those named on the
+	 * class, the types above it and the classes JUnit runs nested in any of these,
+	 * on their methods, and on the classes around each, as Ares looks a policy up.
 	 *
 	 * @param testClass the class
-	 * @return the class and the types above it
+	 * @param searched  the types searched so far, each searched once
+	 * @param named     where to note the policy files found
 	 */
-	@Nonnull
-	private static Set<Class<?>> typesAbove(@Nonnull Class<?> testClass) {
-		Set<Class<?>> types = new LinkedHashSet<>();
+	private static void searchTypes(@Nonnull Class<?> testClass, @Nonnull Set<Class<?>> searched,
+			@Nonnull Set<Path> named) {
 		Deque<Class<?>> pending = new ArrayDeque<>();
 		pending.add(testClass);
 		while (!pending.isEmpty()) {
 			Class<?> type = pending.removeFirst();
-			if (type != Object.class && types.add(type)) {
-				Optional.ofNullable(type.getSuperclass()).ifPresent(pending::addLast);
+			if (type != Object.class && searched.add(type)) {
+				TestContextUtils.getClassNestingInnermostFirst(type).forEach(outer -> note(outer, named));
+				for (Method method : type.getDeclaredMethods()) {
+					note(method, named);
+				}
+				Optional.ofNullable(type.getSuperclass()).ifPresent(pending::add);
 				pending.addAll(Arrays.asList(type.getInterfaces()));
+				pending.addAll(nestedTestClassesOf(type));
 			}
 		}
-		return types;
 	}
 
 	/**
-	 * Notes the policy file a class or method names, as written, if it carries
-	 * {@code @Policy} with a value. A blank value names no file.
+	 * The classes JUnit runs as nested tests of a type. Where one of its nested
+	 * classes cannot be loaded, JUnit runs none of them, so there are none.
+	 *
+	 * @param type the type
+	 * @return its nested test classes
+	 */
+	@Nonnull
+	private static List<Class<?>> nestedTestClassesOf(@Nonnull Class<?> type) {
+		try {
+			return Arrays.stream(type.getDeclaredClasses())
+					.filter(nested -> AnnotationSupport.isAnnotated(nested, Nested.class)).toList();
+		} catch (NoClassDefFoundError unloadable) {
+			return List.of();
+		}
+	}
+
+	/**
+	 * Notes the policy file a class or method names, as an absolute path, if it
+	 * carries {@code @Policy} with a value. A blank value names no file.
 	 *
 	 * @param element the class or method
-	 * @param values  where to note the policy file
+	 * @param named   where to note the policy file
 	 */
-	private static void note(@Nonnull AnnotatedElement element, @Nonnull List<String> values) {
+	private static void note(@Nonnull AnnotatedElement element, @Nonnull Set<Path> named) {
 		AnnotationSupport.findAnnotation(element, Policy.class).map(Policy::value).filter(value -> !value.isBlank())
-				.ifPresent(values::add);
-	}
-
-	/**
-	 * Notes a policy file as an absolute path.
-	 *
-	 * @param value the policy file as written
-	 * @param named where to note it
-	 * @throws SecurityException if the value is no valid path
-	 */
-	private static void notePath(@Nonnull String value, @Nonnull Set<Path> named) {
-		try {
-			named.add(Path.of(value).toAbsolutePath());
-		} catch (InvalidPathException invalid) {
-			throw unreadable(value, invalid);
-		}
+				.ifPresent(value -> named.add(Path.of(value).toAbsolutePath()));
 	}
 }
