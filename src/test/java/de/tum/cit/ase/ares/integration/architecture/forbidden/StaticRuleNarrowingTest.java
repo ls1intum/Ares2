@@ -161,7 +161,7 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	@PublicTest
 	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = PATH_ALLOWED)
 	void test_wrappersAndGettersAllowedMavenArchunitAspectJ_test() throws IOException {
-		Assertions.assertEquals("97:2:97:120:value:false:false:true", StaticAllowedMain.useWrappers());
+		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:1:true", StaticAllowedMain.useWrappers());
 	}
 
 	/**
@@ -173,7 +173,7 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	@PublicTest
 	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = PATH_ALLOWED)
 	void test_wrappersAndGettersAllowedMavenArchunitInstrumentation_test() throws IOException {
-		Assertions.assertEquals("97:2:97:120:value:false:false:true", StaticAllowedMain.useWrappers());
+		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:1:true", StaticAllowedMain.useWrappers());
 	}
 
 	/**
@@ -185,7 +185,7 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	@PublicTest
 	@Policy(value = POLICY_WALAASPECTJ, withinPath = PATH_ALLOWED)
 	void test_wrappersAndGettersAllowedMavenWalaAspectJ_test() throws IOException {
-		Assertions.assertEquals("97:2:97:120:value:false:false:true", StaticAllowedMain.useWrappers());
+		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:1:true", StaticAllowedMain.useWrappers());
 	}
 
 	/**
@@ -197,7 +197,7 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	@PublicTest
 	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_ALLOWED)
 	void test_wrappersAndGettersAllowedMavenWalaInstrumentation_test() throws IOException {
-		Assertions.assertEquals("97:2:97:120:value:false:false:true", StaticAllowedMain.useWrappers());
+		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:1:true", StaticAllowedMain.useWrappers());
 	}
 
 	// </editor-fold>
