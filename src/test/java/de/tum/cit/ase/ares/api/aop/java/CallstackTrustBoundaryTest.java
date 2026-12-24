@@ -13,7 +13,6 @@ import org.junit.jupiter.api.Test;
 import com.foo.AllowedPackageMember;
 import com.foobar.UnrelatedPackageMember;
 
-import de.tum.cit.ase.ares.api.jupiter.JupiterSecurityExtension;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ExemptedClassNests;
 import de.tum.cit.ase.ares.testutilities.AdviceSettings;
 
