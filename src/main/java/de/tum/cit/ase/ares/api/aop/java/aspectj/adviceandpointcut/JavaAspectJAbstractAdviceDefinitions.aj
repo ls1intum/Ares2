@@ -344,7 +344,8 @@ public abstract aspect JavaAspectJAbstractAdviceDefinitions {
 	@Nonnull
 	static String buildDenialReason(@Nonnull String resourceType, @Nonnull String action,
 			boolean noAllowRuleForAction) {
-		if (getValueFromSettings("supervisionEndedOnThread") != null) {
+		if (noAllowRuleForAction && getValueFromSettings("supervisionEndedOnThread") != null
+				&& getValueFromSettings("pathsAllowedToBeRead") == null) {
 			return localize("security.advice.denial.reason.test.ended");
 		}
 		if (!noAllowRuleForAction) {

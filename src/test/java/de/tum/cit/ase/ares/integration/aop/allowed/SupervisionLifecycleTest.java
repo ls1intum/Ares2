@@ -4,6 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 
+import org.junit.jupiter.api.extension.ExtensionContext;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.extension.AfterEachCallback;
+import org.junit.jupiter.api.extension.AfterAllCallback;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.RepeatedTest;
+import java.util.concurrent.CopyOnWriteArrayList;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.lifecycle.SteadyReader;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -635,5 +643,253 @@ class SupervisionLifecycleTest {
 			Locale.setDefault(Locale.Category.DISPLAY, former.get(1));
 			Locale.setDefault(Locale.Category.FORMAT, former.get(2));
 		}
+	}
+
+	/**
+	 * Its threads start before their test: one in the set-up of the class, one with
+	 * each test instance. Each reads until its test stops it.
+	 */
+	@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+	abstract static class EarlyThreadFixture {
+
+		/** The thread the set-up of the class starts. */
+		private static SteadyReader ofTheClass;
+
+		/** The thread each instance starts. */
+		private final SteadyReader ofTheInstance = SteadyReader.begin();
+
+		/** Starts the thread of the class. */
+		@BeforeAll
+		static void startTheThreadOfTheClass() {
+			ofTheClass = SteadyReader.begin();
+		}
+
+		/**
+		 * Neither thread was ever refused, up to the first test.
+		 *
+		 * @throws InterruptedException if waiting for a thread is interrupted
+		 */
+		@PublicTest
+		@Order(1)
+		void threadsStartedBeforeTheTestCouldRead() throws InterruptedException {
+			assertEquals("read", ofTheClass.finish());
+			assertEquals("read", ofTheInstance.finish());
+		}
+
+		/**
+		 * The thread of the instance was not refused in a repeated test either.
+		 *
+		 * @throws InterruptedException if waiting for the thread is interrupted
+		 */
+		@Public
+		@RepeatedTest(2)
+		@Order(2)
+		void threadOfARepeatedTestCouldRead() throws InterruptedException {
+			assertEquals("read", ofTheInstance.finish());
+		}
+	}
+
+	/** The early thread case under ArchUnit and AspectJ. */
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	@Public
+	static class EarlyThreadArchunitAspectJ extends EarlyThreadFixture {
+	}
+
+	/** The early thread case under ArchUnit and instrumentation. */
+	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	@Public
+	static class EarlyThreadArchunitInstrumentation extends EarlyThreadFixture {
+	}
+
+	/** The early thread case under WALA and AspectJ. */
+	@Policy(value = POLICIES + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	@Public
+	static class EarlyThreadWalaAspectJ extends EarlyThreadFixture {
+	}
+
+	/** The early thread case under WALA and instrumentation. */
+	@Policy(value = POLICIES + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	@Public
+	static class EarlyThreadWalaInstrumentation extends EarlyThreadFixture {
+	}
+
+	/** The early thread case under ArchUnit and AspectJ, with a set-up Ares does not guard. */
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class OpenSetUpArchunitAspectJ extends EarlyThreadFixture {
+	}
+
+	/** The early thread case under ArchUnit and instrumentation, with a set-up Ares does not guard. */
+	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class OpenSetUpArchunitInstrumentation extends EarlyThreadFixture {
+	}
+
+	/** The early thread case under WALA and AspectJ, with a set-up Ares does not guard. */
+	@Policy(value = POLICIES + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class OpenSetUpWalaAspectJ extends EarlyThreadFixture {
+	}
+
+	/** The early thread case under WALA and instrumentation, with a set-up Ares does not guard. */
+	@Policy(value = POLICIES + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class OpenSetUpWalaInstrumentation extends EarlyThreadFixture {
+	}
+
+	/**
+	 * A thread that starts in a field of the test or in the set-up of the class may
+	 * read what the policy allows, without a gap before its test. The set-up of a
+	 * class without {@code @Public} is not guarded, and its thread is not refused
+	 * either.
+	 *
+	 * @param fixture the fixture of one mode
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { EarlyThreadArchunitAspectJ.class, EarlyThreadArchunitInstrumentation.class, EarlyThreadWalaAspectJ.class, EarlyThreadWalaInstrumentation.class, OpenSetUpArchunitAspectJ.class, OpenSetUpArchunitInstrumentation.class, OpenSetUpWalaAspectJ.class, OpenSetUpWalaInstrumentation.class })
+	void threadStartedBeforeItsTestIsNotRefused(Class<?> fixture) {
+		assertTestsPass(fixture, 3);
+	}
+
+	/** Its thread outlives its test, and the set-down has no policy. */
+	abstract static class ClassPhaseFixture {
+
+		/**
+		 * The thread the test left running may read nothing in the set-down.
+		 *
+		 * @throws InterruptedException if waiting for the thread is interrupted
+		 */
+		@AfterAll
+		static void leftoverThreadIsRefusedInTheSetDown() throws InterruptedException {
+			LingeringReader.release();
+			LingeringReader.awaitFinished();
+			assertTrue(LingeringReader.outcome().startsWith("refused: "), LingeringReader.outcome());
+		}
+	}
+
+	/** The set-down case under ArchUnit and AspectJ, with a policy on the test only. */
+	@Public
+	static class ClassPhaseArchunitAspectJ extends ClassPhaseFixture {
+
+		/** Leaves a thread waiting when the test ends. */
+		@Test
+		@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+		void testEndsWhileItsThreadStillWaits() {
+			LingeringReader.startWaiting();
+		}
+	}
+
+	/** The set-down case under ArchUnit and instrumentation, with a policy on the test only. */
+	@Public
+	static class ClassPhaseArchunitInstrumentation extends ClassPhaseFixture {
+
+		/** Leaves a thread waiting when the test ends. */
+		@Test
+		@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+		void testEndsWhileItsThreadStillWaits() {
+			LingeringReader.startWaiting();
+		}
+	}
+
+	/** The set-down case under WALA and AspectJ, with a policy on the test only. */
+	@Public
+	static class ClassPhaseWalaAspectJ extends ClassPhaseFixture {
+
+		/** Leaves a thread waiting when the test ends. */
+		@Test
+		@Policy(value = POLICIES + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+		void testEndsWhileItsThreadStillWaits() {
+			LingeringReader.startWaiting();
+		}
+	}
+
+	/** The set-down case under WALA and instrumentation, with a policy on the test only. */
+	@Public
+	static class ClassPhaseWalaInstrumentation extends ClassPhaseFixture {
+
+		/** Leaves a thread waiting when the test ends. */
+		@Test
+		@Policy(value = POLICIES + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+		void testEndsWhileItsThreadStillWaits() {
+			LingeringReader.startWaiting();
+		}
+	}
+
+	/**
+	 * A set-down without a policy lifts nothing for code a test left running.
+	 *
+	 * @param fixture the fixture of one mode
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { ClassPhaseArchunitAspectJ.class, ClassPhaseArchunitInstrumentation.class, ClassPhaseWalaAspectJ.class, ClassPhaseWalaInstrumentation.class })
+	void leftoverThreadIsRefusedInASetDownWithoutAPolicy(Class<?> fixture) {
+		SummaryGeneratingListener results = new SummaryGeneratingListener();
+		LauncherFactory.create().execute(
+				LauncherDiscoveryRequestBuilder.request().selectors(selectClass(fixture)).build(), results);
+		assertEquals(List.of(),
+				results.getSummary().getFailures().stream().map(failure -> String.valueOf(failure.getException()))
+						.toList());
+		assertEquals(1, results.getSummary().getTestsSucceededCount());
+	}
+
+	/** An instructor's own clean-up, which reads a file. */
+	public static class ReadingCleanUp implements AfterEachCallback, AfterAllCallback {
+
+		/** What the clean-up could read, in the order it ran. */
+		private static final List<String> OUTCOMES = new CopyOnWriteArrayList<>();
+
+		/** Reads after a test. */
+		@Override
+		public void afterEach(ExtensionContext context) {
+			OUTCOMES.add(new ProviderReader(FORBIDDEN_FILE).outcome());
+		}
+
+		/** Reads after the last test of a class. */
+		@Override
+		public void afterAll(ExtensionContext context) {
+			OUTCOMES.add(new ProviderReader(FORBIDDEN_FILE).outcome());
+		}
+	}
+
+	/** Its test runs on a thread of its own, as JUnit's timeout can ask for. */
+	@ExtendWith(ReadingCleanUp.class)
+	abstract static class SeparateThreadFixture {
+
+		/** Ends on the separate thread. */
+		@PublicTest
+		@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+		void testEndsOnAThreadOfItsOwn() {
+			assertEquals("refused", new ProviderReader(FORBIDDEN_FILE).outcome());
+		}
+	}
+
+	/** The separate thread case under ArchUnit and AspectJ. */
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class SeparateThreadArchunitAspectJ extends SeparateThreadFixture {
+	}
+
+	/** The separate thread case under ArchUnit and instrumentation. */
+	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class SeparateThreadArchunitInstrumentation extends SeparateThreadFixture {
+	}
+
+	/** The separate thread case under WALA and AspectJ. */
+	@Policy(value = POLICIES + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class SeparateThreadWalaAspectJ extends SeparateThreadFixture {
+	}
+
+	/** The separate thread case under WALA and instrumentation. */
+	@Policy(value = POLICIES + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class SeparateThreadWalaInstrumentation extends SeparateThreadFixture {
+	}
+
+	/**
+	 * After a test on a thread of its own, the thread JUnit goes on with is
+	 * unchecked, so an instructor's clean-up works as after any other test.
+	 *
+	 * @param fixture the fixture of one mode
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { SeparateThreadArchunitAspectJ.class, SeparateThreadArchunitInstrumentation.class, SeparateThreadWalaAspectJ.class, SeparateThreadWalaInstrumentation.class })
+	void cleanUpAfterATestOnAThreadOfItsOwnIsUnchecked(Class<?> fixture) {
+		ReadingCleanUp.OUTCOMES.clear();
+		assertTestsPass(fixture, 1);
+		assertEquals(List.of("read", "read"), ReadingCleanUp.OUTCOMES);
 	}
 }
