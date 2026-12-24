@@ -1330,6 +1330,9 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		}
 		// </editor-fold>
 		// <editor-fold desc="Check receiver instance">
+		if (instance instanceof ServerSocket) {
+			requireTrustedRuntimeType(instance);
+		}
 		@Nullable
 		NetworkTarget targetFromReceiver = variableToTarget(instance);
 		if (targetFromReceiver != null && checkIfNetworkIsForbidden(targetFromReceiver, allowedHosts, allowedPorts)) {

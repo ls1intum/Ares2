@@ -176,6 +176,7 @@ class NetworkEndpointMatchingTest {
 		assertThrows(SecurityException.class, ListenMain::listenThroughOwnClassOnEveryInterface);
 		assertThrows(SecurityException.class, ListenMain::listenThroughOwnClassOnLoopback);
 		assertThrows(SecurityException.class, () -> ListenMain.listenThroughAnonymousClassOnEveryInterface(PORT));
+		assertThrows(SecurityException.class, () -> ListenMain.listenThroughAnonymousClassOnLoopback(PORT));
 	}
 
 	/** A datagram socket on a port the system picks contacts no one and passes. */
@@ -240,6 +241,7 @@ class NetworkEndpointMatchingTest {
 		assertThrows(SecurityException.class, ListenMain::listenThroughOwnClassOnEveryInterface);
 		assertThrows(SecurityException.class, ListenMain::listenThroughOwnClassOnLoopback);
 		assertThrows(SecurityException.class, () -> ListenMain.listenThroughAnonymousClassOnEveryInterface(PORT));
+		assertThrows(SecurityException.class, () -> ListenMain.listenThroughAnonymousClassOnLoopback(PORT));
 	}
 
 	/** A datagram socket on a port the system picks contacts no one and passes. */
@@ -304,6 +306,7 @@ class NetworkEndpointMatchingTest {
 		assertThrows(SecurityException.class, ListenMain::listenThroughOwnClassOnEveryInterface);
 		assertThrows(SecurityException.class, ListenMain::listenThroughOwnClassOnLoopback);
 		assertThrows(SecurityException.class, () -> ListenMain.listenThroughAnonymousClassOnEveryInterface(PORT));
+		assertThrows(SecurityException.class, () -> ListenMain.listenThroughAnonymousClassOnLoopback(PORT));
 	}
 
 	/** A datagram socket on a port the system picks contacts no one and passes. */
@@ -368,6 +371,7 @@ class NetworkEndpointMatchingTest {
 		assertThrows(SecurityException.class, ListenMain::listenThroughOwnClassOnEveryInterface);
 		assertThrows(SecurityException.class, ListenMain::listenThroughOwnClassOnLoopback);
 		assertThrows(SecurityException.class, () -> ListenMain.listenThroughAnonymousClassOnEveryInterface(PORT));
+		assertThrows(SecurityException.class, () -> ListenMain.listenThroughAnonymousClassOnLoopback(PORT));
 	}
 
 	/** A datagram socket on a port the system picks contacts no one and passes. */

@@ -132,6 +132,18 @@ public final class ListenMain {
 	}
 
 	/**
+	 * Listens on a port of the loopback address through an anonymous subclass of
+	 * the server socket, which declares no field, and stops at once.
+	 *
+	 * @param port the port
+	 * @throws IOException if the port is taken
+	 */
+	public static void listenThroughAnonymousClassOnLoopback(int port) throws IOException {
+		new ServerSocket(port, 1, InetAddress.getLoopbackAddress()) {
+		}.close();
+	}
+
+	/**
 	 * Opens a datagram socket on a port the system picks, as a client does.
 	 *
 	 * @throws IOException if no port is free
