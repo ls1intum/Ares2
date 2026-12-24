@@ -83,9 +83,9 @@ layer AspectJ did not weave escapes enforcement:
   the JDK generates the class that finally calls the referenced method at run
   time, so AspectJ never weaves it. A call through `super` and a constructor
   reached through `super(...)` are not woven either. Ares therefore refuses
-  such code before the tests run, in every area the policy opens
-  (`JavaAspectJUnobservableAccessCheck`). It reads the pointcuts of the
-  aspects, so it refuses only code whose direct call is checked.
+  such code before the tests run (`JavaAspectJUnobservableAccessCheck`). It
+  reads the pointcuts of the aspects, so it refuses only code that the aspects
+  check on a direct call.
 
 Instrumentation is unaffected because it rewrites the target, so the caller
 being unwoven, reflective or third-party does not matter.

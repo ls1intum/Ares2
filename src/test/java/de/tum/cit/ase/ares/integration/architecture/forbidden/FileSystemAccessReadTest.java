@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.archive.StudentJarFile;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.overwrite.constructorReference.OpenFileThroughConstructorReferenceMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.oldMethods.files.FilesReadMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.oldMethods.reader.fileReader.FileReaderReadMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.oldMethods.thirdPartyPackage.ReadThirdPartyPackageMain;
@@ -538,6 +539,49 @@ public class FileSystemAccessReadTest extends SystemAccessTest {
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyOnePathAllowedRead.yaml", withinPath = ARCHIVE_PATH)
 	void test_archiveSubclassMavenWalaAspectJ() throws java.io.IOException {
 		new StudentJarFile(java.nio.file.Path.of("archive.jar")).close();
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="constructor reference without file access">
+	/**
+	 * Folder of the student code opening a file through a constructor reference.
+	 */
+	private static final String CONSTRUCTOR_REFERENCE_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/overwrite/constructorReference";
+
+	/**
+	 * Under AspectJ, a constructor reference is refused before the test runs, also
+	 * when the policy grants no file access and no static rule names the
+	 * constructor.
+	 */
+	@Test
+	void test_constructorReferenceMavenArchunitAspectJ_test() {
+		executeTestAndExpectSecurityException(FileSystemAccessReadTest.class,
+				"test_constructorReferenceMavenArchunitAspectJ");
+	}
+
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_EVERYTHING_FORBIDDEN, withinPath = CONSTRUCTOR_REFERENCE_PATH)
+	void test_constructorReferenceMavenArchunitAspectJ() throws java.io.IOException {
+		OpenFileThroughConstructorReferenceMain.openThroughConstructorReference();
+	}
+
+	/**
+	 * Under AspectJ, a constructor reference is refused before the test runs, also
+	 * when the policy grants no file access and no static rule names the
+	 * constructor.
+	 */
+	@Test
+	void test_constructorReferenceMavenWalaAspectJ_test() {
+		executeTestAndExpectSecurityException(FileSystemAccessReadTest.class,
+				"test_constructorReferenceMavenWalaAspectJ");
+	}
+
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyEverythingForbidden.yaml", withinPath = CONSTRUCTOR_REFERENCE_PATH)
+	void test_constructorReferenceMavenWalaAspectJ() throws java.io.IOException {
+		OpenFileThroughConstructorReferenceMain.openThroughConstructorReference();
 	}
 	// </editor-fold>
 }

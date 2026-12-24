@@ -17,7 +17,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 
@@ -33,23 +32,12 @@ import org.junit.jupiter.params.provider.ValueSource;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 
-import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSupported;
-
 /**
  * Checks that an AspectJ run refuses the constructs the woven aspects cannot
  * see, method references, calls through super and super constructors, and still
  * accepts the direct calls and lambdas AspectJ does check.
  */
 class JavaAspectJUnobservableAccessCheckTest {
-
-	/** The checked file methods. */
-	private static final Set<JavaAOPTestCaseSupported> FILES = Set.of(JavaAOPTestCaseSupported.FILESYSTEM_INTERACTION);
-
-	/** The checked network methods. */
-	private static final Set<JavaAOPTestCaseSupported> NETWORK = Set.of(JavaAOPTestCaseSupported.NETWORK_CONNECTION);
-
-	/** The checked thread methods. */
-	private static final Set<JavaAOPTestCaseSupported> THREADS = Set.of(JavaAOPTestCaseSupported.THREAD_CREATION);
 
 	/** A folder for the classes this test compiles. */
 	@TempDir
@@ -76,15 +64,14 @@ class JavaAspectJUnobservableAccessCheckTest {
 	}
 
 	/**
-	 * Runs the check for the given areas.
+	 * Runs the check without a static rule.
 	 *
 	 * @param classes the classes
-	 * @param areas   the areas
 	 * @return the refusal
 	 */
-	private static SecurityException refused(JavaClasses classes, Set<JavaAOPTestCaseSupported> areas) {
+	private static SecurityException refused(JavaClasses classes) {
 		return assertThrows(SecurityException.class,
-				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), areas));
+				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 	}
 
 	/** A method reference to a checked file method is refused and named. */
@@ -99,7 +86,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 					}
 				}
 				""");
-		SecurityException refusal = refused(classes, FILES);
+		SecurityException refusal = refused(classes);
 		assertTrue(refusal.getMessage().contains("example.Ref") && refusal.getMessage().contains("readString"),
 				refusal.getMessage());
 	}
@@ -116,7 +103,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 					}
 				}
 				""");
-		assertTrue(refused(classes, FILES).getMessage().contains("java.io.FileInputStream"));
+		assertTrue(refused(classes).getMessage().contains("java.io.FileInputStream"));
 	}
 
 	/**
@@ -134,7 +121,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 							}
 						}
 						""");
-		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), FILES));
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 	}
 
 	/**
@@ -164,53 +151,51 @@ class JavaAspectJUnobservableAccessCheckTest {
 	}
 
 	/**
-	 * A reference to a method or constructor the aspects check is refused in its
-	 * area, and the message names what it reaches.
+	 * A reference to a method or constructor the aspects check is refused, and the
+	 * message names what it reaches.
 	 *
-	 * @param area      the area the policy opens
 	 * @param reached   the signature the message names
 	 * @param statement the student's statement
 	 */
 	@ParameterizedTest
 	@CsvSource(delimiter = '|', textBlock = """
-			FILESYSTEM_INTERACTION | java.nio.file.Files.readString(java.nio.file.Path) | One<Path> r = Files::readString;
-			FILESYSTEM_INTERACTION | java.io.FileInputStream.<init>(java.lang.String) | One<String> r = FileInputStream::new;
-			FILESYSTEM_INTERACTION | java.io.File.delete() | List.of(file).forEach(File::delete);
-			FILESYSTEM_INTERACTION | java.io.File.delete() | List.of(file).stream().filter(File::delete).count();
-			FILESYSTEM_INTERACTION | java.io.File.delete() | Runnable r = () -> { Runnable inner = () -> List.of(file).forEach(File::delete); inner.run(); };
-			FILESYSTEM_INTERACTION | java.io.File.delete() | Object o = new Object() { One<File> field = File::delete; };
-			FILESYSTEM_INTERACTION | java.io.File.mkdir() | One<File> r = File::mkdir;
-			FILESYSTEM_INTERACTION | java.io.FileReader.<init>(java.lang.String) | One<String> r = FileReader::new;
-			FILESYSTEM_INTERACTION | java.io.FileWriter.<init>(java.io.File, java.nio.charset.Charset) | Two<File, Charset> r = FileWriter::new;
-			FILESYSTEM_INTERACTION | java.io.PrintWriter.<init>(java.lang.String) | One<String> r = PrintWriter::new;
-			FILESYSTEM_INTERACTION | java.util.Scanner.<init>(java.io.File) | One<File> r = Scanner::new;
-			FILESYSTEM_INTERACTION | java.util.Scanner.<init>(java.nio.file.Path) | One<Path> r = Scanner::new;
-			FILESYSTEM_INTERACTION | java.util.Formatter.<init>(java.lang.String) | One<String> r = Formatter::new;
-			FILESYSTEM_INTERACTION | javax.imageio.ImageIO.write(java.awt.image.RenderedImage, java.lang.String, java.io.File) | Three<java.awt.image.RenderedImage, String, File> r = javax.imageio.ImageIO::write;
-			FILESYSTEM_INTERACTION | javax.swing.filechooser.FileSystemView.getFiles(java.io.File, boolean) | Three<javax.swing.filechooser.FileSystemView, File, Boolean> r = javax.swing.filechooser.FileSystemView::getFiles;
-			FILESYSTEM_INTERACTION | javax.xml.parsers.DocumentBuilder.parse(java.lang.String) | Two<javax.xml.parsers.DocumentBuilder, String> r = javax.xml.parsers.DocumentBuilder::parse;
-			COMMAND_EXECUTION | java.lang.Runtime.exec(java.lang.String) | One<String> r = Runtime.getRuntime()::exec;
-			COMMAND_EXECUTION | java.lang.ProcessBuilder.start() | None r = new ProcessBuilder("ls")::start;
-			NETWORK_CONNECTION | java.net.Socket.<init>(java.lang.String, int) | Two<String, Integer> r = Socket::new;
-			NETWORK_CONNECTION | java.net.ServerSocket.<init>(int) | One<Integer> r = ServerSocket::new;
-			NETWORK_CONNECTION | java.net.ServerSocket.bind(java.net.SocketAddress) | Do<SocketAddress> r = new ServerSocket()::bind;
-			NETWORK_CONNECTION | java.nio.channels.NetworkChannel.bind(java.net.SocketAddress) | Do<SocketAddress> r = ServerSocketChannel.open()::bind;
-			NETWORK_CONNECTION | java.nio.channels.NetworkChannel.bind(java.net.SocketAddress) | Two<NetworkChannel, SocketAddress> r = NetworkChannel::bind;
-			THREAD_CREATION | java.lang.Thread.start() | List.of(thread).forEach(Thread::start);
-			THREAD_CREATION | java.lang.Thread.start() | Runnable r = (Runnable & Serializable) thread::start;
-			THREAD_CREATION | java.util.concurrent.Executor.execute(java.lang.Runnable) | Do<Runnable> r = ((Executor) pool)::execute;
-			THREAD_CREATION | java.util.concurrent.ExecutorCompletionService.submit(java.util.concurrent.Callable) | One<Callable<String>> r = new ExecutorCompletionService<String>(pool)::submit;
-			THREAD_CREATION | java.util.Collection.parallelStream() | One<Collection<String>> r = Collection::parallelStream;
+			java.nio.file.Files.readString(java.nio.file.Path) | One<Path> r = Files::readString;
+			java.io.FileInputStream.<init>(java.lang.String) | One<String> r = FileInputStream::new;
+			java.io.File.delete() | List.of(file).forEach(File::delete);
+			java.io.File.delete() | List.of(file).stream().filter(File::delete).count();
+			java.io.File.delete() | Runnable r = () -> { Runnable inner = () -> List.of(file).forEach(File::delete); inner.run(); };
+			java.io.File.delete() | Object o = new Object() { One<File> field = File::delete; };
+			java.io.File.mkdir() | One<File> r = File::mkdir;
+			java.io.FileReader.<init>(java.lang.String) | One<String> r = FileReader::new;
+			java.io.FileWriter.<init>(java.io.File, java.nio.charset.Charset) | Two<File, Charset> r = FileWriter::new;
+			java.io.PrintWriter.<init>(java.lang.String) | One<String> r = PrintWriter::new;
+			java.util.Scanner.<init>(java.io.File) | One<File> r = Scanner::new;
+			java.util.Scanner.<init>(java.nio.file.Path) | One<Path> r = Scanner::new;
+			java.util.Formatter.<init>(java.lang.String) | One<String> r = Formatter::new;
+			javax.imageio.ImageIO.write(java.awt.image.RenderedImage, java.lang.String, java.io.File) | Three<java.awt.image.RenderedImage, String, File> r = javax.imageio.ImageIO::write;
+			javax.swing.filechooser.FileSystemView.getFiles(java.io.File, boolean) | Three<javax.swing.filechooser.FileSystemView, File, Boolean> r = javax.swing.filechooser.FileSystemView::getFiles;
+			javax.xml.parsers.DocumentBuilder.parse(java.lang.String) | Two<javax.xml.parsers.DocumentBuilder, String> r = javax.xml.parsers.DocumentBuilder::parse;
+			java.lang.Runtime.exec(java.lang.String) | One<String> r = Runtime.getRuntime()::exec;
+			java.lang.ProcessBuilder.start() | None r = new ProcessBuilder("ls")::start;
+			java.net.Socket.<init>(java.lang.String, int) | Two<String, Integer> r = Socket::new;
+			java.net.ServerSocket.<init>(int) | One<Integer> r = ServerSocket::new;
+			java.net.ServerSocket.bind(java.net.SocketAddress) | Do<SocketAddress> r = new ServerSocket()::bind;
+			java.nio.channels.NetworkChannel.bind(java.net.SocketAddress) | Do<SocketAddress> r = ServerSocketChannel.open()::bind;
+			java.nio.channels.NetworkChannel.bind(java.net.SocketAddress) | Two<NetworkChannel, SocketAddress> r = NetworkChannel::bind;
+			java.lang.Thread.start() | List.of(thread).forEach(Thread::start);
+			java.lang.Thread.start() | Runnable r = (Runnable & Serializable) thread::start;
+			java.util.concurrent.Executor.execute(java.lang.Runnable) | Do<Runnable> r = ((Executor) pool)::execute;
+			java.util.concurrent.ExecutorCompletionService.submit(java.util.concurrent.Callable) | One<Callable<String>> r = new ExecutorCompletionService<String>(pool)::submit;
+			java.util.Collection.parallelStream() | One<Collection<String>> r = Collection::parallelStream;
 			""")
-	void aReferenceToACheckedMethodIsRefused(JavaAOPTestCaseSupported area, String reached, String statement)
-			throws IOException {
-		SecurityException refusal = refused(compileStatement(statement), Set.of(area));
+	void aReferenceToACheckedMethodIsRefused(String reached, String statement) throws IOException {
+		SecurityException refusal = refused(compileStatement(statement));
 		assertTrue(refusal.getMessage().contains(" refers to " + reached + " through"), refusal.getMessage());
 	}
 
 	/**
 	 * A reference to a JDK method whose direct call no aspect checks passes, and so
-	 * does one to a constructor that opens nothing, with every area open.
+	 * does one to a constructor that opens nothing.
 	 *
 	 * @param statement the student's statement
 	 */
@@ -234,13 +219,12 @@ class JavaAspectJUnobservableAccessCheckTest {
 			"List.of(\"b\", \"a\").stream().map(String::toUpperCase).sorted(Comparator.naturalOrder()).forEach(System.out::println);" })
 	void aReferenceToAnUncheckedMethodPasses(String statement) throws IOException {
 		JavaClasses classes = compileStatement(statement);
-		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(),
-				EnumSet.allOf(JavaAOPTestCaseSupported.class)));
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 	}
 
 	/**
 	 * Calls through super to methods no aspect checks, and super constructors that
-	 * wrap an open stream, pass with every area open.
+	 * wrap an open stream, pass.
 	 *
 	 * @param declaration the student's class
 	 */
@@ -254,8 +238,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 			"public class Own extends java.net.SocketException { Own(String message) { super(message); } }" })
 	void anUncheckedSuperCallPasses(String declaration) throws IOException {
 		JavaClasses classes = compile("Own", declaration);
-		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(),
-				EnumSet.allOf(JavaAOPTestCaseSupported.class)));
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 	}
 
 	/** A call through super to a checked method of File is refused. */
@@ -268,7 +251,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 				}
 				""");
 		SecurityException refusal = assertThrows(SecurityException.class,
-				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), FILES));
+				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 		assertTrue(refusal.getMessage().contains("java.io.File.list"), refusal.getMessage());
 	}
 
@@ -284,13 +267,13 @@ class JavaAspectJUnobservableAccessCheckTest {
 					@Override public String[] list() { return super.list(); }
 				}
 				""");
-		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), FILES));
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 		JavaClasses worker = compile("Starting", """
 				public class Starting extends Thread {
 					@Override public synchronized void start() { super.start(); }
 				}
 				""");
-		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(worker, List.of(), THREADS));
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(worker, List.of(), Set.of()));
 	}
 
 	/** The same method called on an object, which AspectJ checks, passes. */
@@ -303,7 +286,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 					public String[] own() { return list(); }
 				}
 				""");
-		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), FILES));
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 	}
 
 	/**
@@ -316,7 +299,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 					public Evil() throws java.io.FileNotFoundException { super("x"); }
 				}
 				""");
-		assertTrue(refused(classes, FILES).getMessage().contains("java.io.FileInputStream.<init>"));
+		assertTrue(refused(classes).getMessage().contains("java.io.FileInputStream.<init>"));
 	}
 
 	/**
@@ -331,7 +314,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 					@Override public void close() { }
 				}
 				""");
-		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), FILES));
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 	}
 
 	/**
@@ -346,21 +329,21 @@ class JavaAspectJUnobservableAccessCheckTest {
 					@Override public void run() { Math.sqrt(2); }
 				}
 				""");
-		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(worker, List.of(), THREADS));
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(worker, List.of(), Set.of()));
 		JavaClasses sneaky = compile("Sneaky", """
 				public class Sneaky extends Thread {
 					public void go() { super.start(); }
 				}
 				""");
 		assertThrows(SecurityException.class,
-				() -> JavaAspectJUnobservableAccessCheck.requireObservable(sneaky, List.of(), THREADS));
+				() -> JavaAspectJUnobservableAccessCheck.requireObservable(sneaky, List.of(), Set.of()));
 		JavaClasses starter = compile("Starter", """
 				public class Starter {
 					static void go(java.util.List<Thread> ts) { ts.forEach(Thread::start); }
 				}
 				""");
 		assertThrows(SecurityException.class,
-				() -> JavaAspectJUnobservableAccessCheck.requireObservable(starter, List.of(), THREADS));
+				() -> JavaAspectJUnobservableAccessCheck.requireObservable(starter, List.of(), Set.of()));
 	}
 
 	/**
@@ -374,7 +357,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 					@Override public void run() { Runnable r = () -> Math.sqrt(2); r.run(); }
 				}
 				""");
-		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), THREADS));
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 	}
 
 	/**
@@ -389,7 +372,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 					static class Child extends Parent { void go() { super.helper(); } }
 				}
 				""");
-		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), THREADS));
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 	}
 
 	/**
@@ -406,7 +389,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 				}
 				""");
 		assertThrows(SecurityException.class,
-				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), FILES));
+				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 	}
 
 	/**
@@ -426,7 +409,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 				}
 				""");
 		SecurityException refusal = assertThrows(SecurityException.class,
-				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), FILES));
+				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 		assertTrue(refusal.getMessage().contains("java.io.File.list()"), refusal.getMessage());
 	}
 
@@ -446,7 +429,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 					}
 				}
 				""");
-		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), FILES));
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 	}
 
 	/**
@@ -462,7 +445,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 				}
 				""");
 		SecurityException refusal = assertThrows(SecurityException.class,
-				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), THREADS));
+				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 		assertTrue(refusal.getMessage().contains("java.util.Collection.parallelStream()"), refusal.getMessage());
 	}
 
@@ -477,7 +460,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 					int count() { return super.size(); }
 				}
 				""");
-		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), THREADS));
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 	}
 
 	/**
@@ -494,7 +477,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 					}
 				}
 				""");
-		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), NETWORK));
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 	}
 
 	/**
@@ -511,7 +494,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 					}
 				}
 				""");
-		assertTrue(refused(classes, NETWORK).getMessage().contains("java.net.Socket.<init>(java.lang.String, int)"));
+		assertTrue(refused(classes).getMessage().contains("java.net.Socket.<init>(java.lang.String, int)"));
 	}
 
 	/**
@@ -529,7 +512,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 				}
 				""");
 		SecurityException refusal = assertThrows(SecurityException.class,
-				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), THREADS));
+				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 		assertTrue(refusal.getMessage().contains("java.lang.Thread.start()")
 				&& refusal.getMessage().contains("example.Starters$Starter"), refusal.getMessage());
 	}
@@ -549,7 +532,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 				}
 				""");
 		assertThrows(SecurityException.class,
-				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), THREADS));
+				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 	}
 
 	/**
@@ -568,7 +551,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 					static class Names extends java.util.ArrayList<String> implements Sized { }
 				}
 				""");
-		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), THREADS));
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 	}
 
 	/**
@@ -588,7 +571,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 						}
 						""");
 		SecurityException refusal = assertThrows(SecurityException.class,
-				() -> JavaAspectJUnobservableAccessCheck.requireObservable(replacing, List.of(), THREADS));
+				() -> JavaAspectJUnobservableAccessCheck.requireObservable(replacing, List.of(), Set.of()));
 		assertTrue(refusal.getMessage().contains("java.util.concurrent.ThreadPoolExecutor.execute(java.lang.Runnable)"),
 				refusal.getMessage());
 		JavaClasses repeating = compile("Repeating",
@@ -601,7 +584,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 						}
 						""");
 		assertThrows(SecurityException.class,
-				() -> JavaAspectJUnobservableAccessCheck.requireObservable(repeating, List.of(), THREADS));
+				() -> JavaAspectJUnobservableAccessCheck.requireObservable(repeating, List.of(), Set.of()));
 	}
 
 	/**
@@ -620,7 +603,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 							@Override public void execute(Runnable r) { super.execute(r); }
 						}
 						""");
-		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(forwarding, List.of(), THREADS));
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(forwarding, List.of(), Set.of()));
 		JavaClasses wrapping = compile("Wrapping",
 				"""
 						public class Wrapping extends java.io.FilterInputStream {
@@ -628,7 +611,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 							@Override public int read(byte[] b, int o, int l) throws java.io.IOException { return super.read(b, o, l); }
 						}
 						""");
-		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(wrapping, List.of(), FILES));
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(wrapping, List.of(), Set.of()));
 		JavaClasses shifting = compile("Shifting",
 				"""
 						public class Shifting extends java.io.ObjectInputStream {
@@ -637,7 +620,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 						}
 						""");
 		assertThrows(SecurityException.class,
-				() -> JavaAspectJUnobservableAccessCheck.requireObservable(shifting, List.of(), FILES));
+				() -> JavaAspectJUnobservableAccessCheck.requireObservable(shifting, List.of(), Set.of()));
 	}
 
 	/**
@@ -651,7 +634,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 					public Log() throws java.io.IOException { super(); }
 				}
 				""");
-		assertTrue(refused(classes, FILES).getMessage().contains("java.util.logging.FileHandler.<init>()"));
+		assertTrue(refused(classes).getMessage().contains("java.util.logging.FileHandler.<init>()"));
 	}
 
 	/**
@@ -665,7 +648,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 					public Refused() { super(); }
 				}
 				""");
-		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), NETWORK));
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 	}
 
 	/** A constructor reference to a socket is refused with the network list. */
@@ -680,20 +663,36 @@ class JavaAspectJUnobservableAccessCheckTest {
 					}
 				}
 				""");
-		assertTrue(refused(classes, NETWORK).getMessage().contains("java.net.Socket.<init>"));
+		assertTrue(refused(classes).getMessage().contains("java.net.Socket.<init>"));
 	}
 
 	/**
-	 * Without an area decided at runtime, nothing is refused.
+	 * A method the static rules refuse under the name the student uses is left to
+	 * them. One that stands for a method of the student's own interface is not,
+	 * since no static rule sees that name.
 	 */
 	@Test
-	void withoutAnAreaNothingIsRefused() throws IOException {
-		JavaClasses classes = compile("Evil", """
+	void aMethodTheStaticRulesRefuseIsLeftToThem() throws IOException {
+		Set<String> refusedStatically = Set.of("java.io.File.delete()",
+				"java.io.FileInputStream.<init>(java.lang.String)");
+		JavaClasses reference = compileStatement("One<File> r = File::delete;");
+		assertDoesNotThrow(
+				() -> JavaAspectJUnobservableAccessCheck.requireObservable(reference, List.of(), refusedStatically));
+		JavaClasses constructor = compile("Evil", """
 				public class Evil extends java.io.FileInputStream {
 					public Evil() throws java.io.FileNotFoundException { super("x"); }
 				}
 				""");
-		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
+		assertDoesNotThrow(
+				() -> JavaAspectJUnobservableAccessCheck.requireObservable(constructor, List.of(), refusedStatically));
+		JavaClasses subclass = compile("Own", """
+				public class Own extends java.io.File implements Removable {
+					public Own() { super("x"); }
+				}
+				interface Removable { boolean delete(); }
+				""");
+		assertThrows(SecurityException.class,
+				() -> JavaAspectJUnobservableAccessCheck.requireObservable(subclass, List.of(), refusedStatically));
 	}
 
 	/** An exempted class, such as a test class, is not checked. */
@@ -705,7 +704,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 				}
 				""");
 		assertDoesNotThrow(
-				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of("example.Evil"), FILES));
+				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of("example.Evil"), Set.of()));
 	}
 
 	/**
@@ -744,7 +743,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 		try (URLClassLoader testLoader = new URLClassLoader(new URL[] { library.toUri().toURL() }, previous)) {
 			current.setContextClassLoader(testLoader);
 			SecurityException refusal = assertThrows(SecurityException.class,
-					() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), THREADS));
+					() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 			assertTrue(refusal.getMessage().contains("java.lang.Thread.start"), refusal.getMessage());
 		} finally {
 			current.setContextClassLoader(previous);
@@ -815,9 +814,9 @@ class JavaAspectJUnobservableAccessCheckTest {
 			current.setContextClassLoader(null);
 			Class<?> copy = own.loadClass(JavaAspectJUnobservableAccessCheck.class.getName());
 			assertSame(own, copy.getClassLoader());
-			Method check = copy.getMethod("requireObservable", JavaClasses.class, Collection.class, Collection.class);
+			Method check = copy.getMethod("requireObservable", JavaClasses.class, Collection.class, Set.class);
 			Throwable refusal = assertThrows(InvocationTargetException.class,
-					() -> check.invoke(null, classes, List.of(), THREADS)).getCause();
+					() -> check.invoke(null, classes, List.of(), Set.of())).getCause();
 			assertTrue(refusal instanceof SecurityException && refusal.getMessage().contains("java.lang.Thread.start"),
 					String.valueOf(refusal));
 		} finally {
@@ -834,7 +833,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 		Path library = tempDir.resolve("library");
 		JavaClasses classes = compileSuperStartThroughALibrary(library);
 		SecurityException missing = assertThrows(SecurityException.class,
-				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), THREADS));
+				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 		assertTrue(missing.getMessage().contains("library.Worker"), missing.getMessage());
 		Files.write(library.resolve("library/Worker.class"), new byte[] { 1, 2, 3 });
 		Thread current = Thread.currentThread();
@@ -842,7 +841,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 		try (URLClassLoader testLoader = new URLClassLoader(new URL[] { library.toUri().toURL() }, previous)) {
 			current.setContextClassLoader(testLoader);
 			SecurityException broken = assertThrows(SecurityException.class,
-					() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), THREADS));
+					() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 			assertTrue(broken.getMessage().contains("library.Worker"), broken.getMessage());
 		} finally {
 			current.setContextClassLoader(previous);
@@ -862,6 +861,6 @@ class JavaAspectJUnobservableAccessCheckTest {
 					}
 				}
 				""");
-		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), FILES));
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
 	}
 }

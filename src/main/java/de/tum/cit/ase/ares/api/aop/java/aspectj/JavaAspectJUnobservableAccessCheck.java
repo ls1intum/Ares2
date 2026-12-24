@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Deque;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -90,21 +91,20 @@ public final class JavaAspectJUnobservableAccessCheck {
 	}
 
 	/**
-	 * Refuses the first construct found that reaches a method the aspects of the
-	 * given areas check in a way they cannot see.
+	 * Refuses the first construct found that reaches a method the aspects check in
+	 * a way they cannot see. A method the static rules refuse by name is left to
+	 * them, since their message tells the student more.
 	 *
 	 * @param supervisedClasses  the classes read from the supervised class path
 	 * @param exemptedClassNames the exact names of the exempted classes
-	 * @param areas              the areas the runtime layer decides alone
+	 * @param refusedStatically  the methods the static rules of this run refuse,
+	 *                           canonical
 	 * @throws SecurityException naming the class and the method it reaches
 	 */
 	public static void requireObservable(@Nonnull JavaClasses supervisedClasses,
-			@Nonnull Collection<String> exemptedClassNames, @Nonnull Collection<JavaAOPTestCaseSupported> areas) {
-		if (areas.isEmpty()) {
-			return;
-		}
-		JavaAspectJCheckedCalls checked = JavaAspectJCheckedCalls.of(areas);
-		Hierarchy hierarchy = new Hierarchy(supervisedClasses);
+			@Nonnull Collection<String> exemptedClassNames, @Nonnull Set<String> refusedStatically) {
+		JavaAspectJCheckedCalls checked = JavaAspectJCheckedCalls.of(EnumSet.allOf(JavaAOPTestCaseSupported.class));
+		Hierarchy hierarchy = new Hierarchy(supervisedClasses, refusedStatically);
 		for (JavaClass javaClass : supervisedClasses) {
 			if (DESCRIPTOR_NAMES.contains(javaClass.getSimpleName())
 					|| exemptedClassNames.contains(javaClass.getName())) {
@@ -211,7 +211,8 @@ public final class JavaAspectJUnobservableAccessCheck {
 	 * a direct call of it. The search goes through its class and every type above
 	 * it. A supervised class declaring the method on the way ends it, since that
 	 * code is woven, unless it only hands on through {@code super}. A constructor
-	 * that opens nothing and a call every policy allows need no check.
+	 * that opens nothing and a call every policy allows need no check, and a method
+	 * the static rules refuse under the very name used here is left to them.
 	 *
 	 * @param ownerName      the binary name of the class the code names
 	 * @param name           the method name
@@ -239,7 +240,9 @@ public final class JavaAspectJUnobservableAccessCheck {
 							&& hierarchy.ownerAndSupertypes(receiver).contains(ownerName))) {
 				String signature = ForbiddenMethodMatcher
 						.canonicalise((constructor ? ownerName : typeName) + "." + methodKey(name, parameterTypes));
-				return ForbiddenMethodMatcher.isStandardAllowed(signature) ? Optional.empty() : Optional.of(signature);
+				boolean refusedAnyway = typeName.equals(ownerName) && hierarchy.refusedStatically.contains(signature);
+				return refusedAnyway || ForbiddenMethodMatcher.isStandardAllowed(signature) ? Optional.empty()
+						: Optional.of(signature);
 			}
 		}
 		return Optional.empty();
@@ -347,6 +350,10 @@ public final class JavaAspectJUnobservableAccessCheck {
 		@Nonnull
 		private final JavaClasses classes;
 
+		/** The methods the static rules of this run refuse, canonical. */
+		@Nonnull
+		private final Set<String> refusedStatically;
+
 		/** What each supervised class read so far does through super, by name. */
 		@Nonnull
 		private final Map<String, ClassCalls> callsByClass = new HashMap<>();
@@ -358,10 +365,12 @@ public final class JavaAspectJUnobservableAccessCheck {
 		/**
 		 * Creates the hierarchy of one check.
 		 *
-		 * @param classes the supervised classes
+		 * @param classes           the supervised classes
+		 * @param refusedStatically the methods the static rules of this run refuse
 		 */
-		Hierarchy(@Nonnull JavaClasses classes) {
+		Hierarchy(@Nonnull JavaClasses classes, @Nonnull Set<String> refusedStatically) {
 			this.classes = classes;
+			this.refusedStatically = refusedStatically;
 		}
 
 		/**
