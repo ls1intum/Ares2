@@ -929,4 +929,28 @@ class JavaInstrumentationAdviceNetworkSystemToolboxTest {
 		assertFalse(message.contains("security.advice."),
 				() -> "Did not expect a raw message key, but was:\n" + message);
 	}
+
+	/**
+	 * Only a host the JDK parses itself counts as a written address. The JDK asks a
+	 * resolver for one that starts with a dot or holds a space.
+	 *
+	 * @throws Exception if the check cannot be called
+	 */
+	@Test
+	void writtenAddress_takesOnlyWhatTheJdkParsesItself() throws Exception {
+		Method writtenAddress = JavaInstrumentationAdviceNetworkSystemToolbox.class.getDeclaredMethod("writtenAddress",
+				String.class);
+		writtenAddress.setAccessible(true);
+		Method isAddressLiteral = JavaInstrumentationAdviceNetworkSystemToolbox.class
+				.getDeclaredMethod("isAddressLiteral", String.class);
+		isAddressLiteral.setAccessible(true);
+
+		assertNotNull(writtenAddress.invoke(null, "127.0.0.1"));
+		assertNotNull(writtenAddress.invoke(null, "::1"));
+		assertNotNull(writtenAddress.invoke(null, "[::1]"));
+		assertEquals(false, isAddressLiteral.invoke(null, ".:1"));
+		assertNull(writtenAddress.invoke(null, ".:1"));
+		assertNull(writtenAddress.invoke(null, "127.0.0.1 "));
+		assertNull(writtenAddress.invoke(null, "localhost"));
+	}
 }

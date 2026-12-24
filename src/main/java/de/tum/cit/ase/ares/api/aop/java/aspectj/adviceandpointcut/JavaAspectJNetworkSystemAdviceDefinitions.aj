@@ -295,10 +295,10 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	 */
 	@Nullable
 	private static InetAddress writtenAddress(@Nullable String host) {
-		if (host == null || !isAddressLiteral(host.trim())) {
+		if (host == null || !isAddressLiteral(host)) {
 			return null;
 		}
-		InetAddress[] parsed = resolve(host.trim());
+		InetAddress[] parsed = resolve(host);
 		return parsed.length == 0 ? null : parsed[0];
 	}
 
@@ -384,8 +384,9 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 
 	/**
 	 * Checks whether a host holds only ASCII hex digits, colons and dots and at
-	 * least one colon, optionally in brackets. The JDK parses such a host as an
-	 * IPv6 address or refuses it, and never asks a resolver.
+	 * least one colon, optionally in brackets, and does not start with a dot. The
+	 * JDK parses such a host as an IPv6 address or refuses it, and never asks a
+	 * resolver.
 	 *
 	 * @param host the host
 	 * @return {@code true} for such a host
@@ -405,7 +406,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 				return false;
 			}
 		}
-		return colon;
+		return colon && host.charAt(start) != '.';
 	}
 
 	/**
