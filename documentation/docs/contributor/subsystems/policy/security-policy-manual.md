@@ -449,7 +449,7 @@ In a postcompile exercise, a public test reports "execution timed out after …"
 - `theInputAndOutputAreManagedBy` (`IO_TESTER`, `NONE` or `CUSTOM`): the manager. `IO_TESTER`, the default, records output and enforces the limit. `NONE` leaves output unrecorded, so the two output settings above do nothing, and Ares refuses them beside it. `CUSTOM` uses your own manager.
 - `theCustomInputAndOutputManagerIs` (class name): the custom manager, required with `CUSTOM` and refused otherwise.
 
-A custom manager must be one of your test classes, listed in `theFollowingClassesAreTestClasses` or nested in a listed class. Ares must load it from somewhere other than the student code, and it must be a concrete class implementing `IOManager` with a public constructor without parameters. Ares checks this when it reads the policy and fails every test otherwise, naming the reason.
+A custom manager must be one of your test classes, listed in `theFollowingClassesAreTestClasses` or nested in a listed class. Ares must load it from somewhere other than the student code, and it must be a concrete class implementing `IOManager` with a public constructor without parameters. Ares reads from the main class where the student code is. If the policy names none, or the student has not written it yet, Ares reads it from the other classes of the supervised package instead. It then takes an unlisted helper class of that package in the test folder for student code and refuses the manager. List such a class as a test class too. Ares checks this when it reads the policy and fails every test otherwise, naming the reason.
 
 ```yaml
 theFollowingTestBehaviorIsConfigured:
