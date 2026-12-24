@@ -1835,6 +1835,28 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
+	 * Checks the place of a link that {@code ImageIO.write} is given as its file.
+	 * The JDK deletes the link and makes a new file there, so the link itself is
+	 * overwritten. The file it leads to is checked as well, since the JDK writes to
+	 * it when it cannot delete the link.
+	 */
+	private void checkLinkReplacedByPicture(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object[] parameters, @Nonnull String systemMethodToCheck, @Nullable String studentCalledMethod,
+			@Nonnull String fullMethodSignature,
+			@Nonnull JoinPoint thisJoinPoint) {
+		if (!"javax.imageio.ImageIO".equals(declaringTypeName) || !"write".equals(methodName)
+				|| !(parameterAt(parameters, 2) instanceof File file)) {
+			return;
+		}
+		FileTarget target = variableToTarget(file, true);
+		if (target != null && Files.isSymbolicLink(target.path())) {
+			checkSinglePathRole("overwrite", getValueFromSettings("pathsAllowedToBeOverwritten"), new Object[] { file },
+					true, true, systemMethodToCheck, studentCalledMethod, fullMethodSignature,
+					thisJoinPoint);
+		}
+	}
+
+	/**
 	 * Refuses one path of a call. The text is built only here, once the call is
 	 * refused.
 	 *
@@ -3077,6 +3099,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if (isEntryReadOnOpenArchive(action, declaringTypeName, thisJoinPoint)) {
 			return;
 		}
+		checkLinkReplacedByPicture(declaringTypeName, methodName, parameters, systemMethodToCheck, studentCalledMethod,
+				fullMethodSignature, thisJoinPoint);
 		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName, methodName,
 				parameters, parameterTypeNames(thisJoinPoint.getSignature()), instance);
 		@Nonnull

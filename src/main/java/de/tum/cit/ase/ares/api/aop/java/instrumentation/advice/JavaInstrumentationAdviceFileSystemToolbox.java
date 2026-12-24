@@ -3107,6 +3107,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			if (isStepOnOwnPictureCache(declaringTypeName, methodName, instance)) {
 				return;
 			}
+			checkLinkReplacedByPicture(declaringTypeName, methodName, parameters, fileSystemMethodToCheck,
+					studentCalledMethod, fullMethodSignature);
 			List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName,
 					methodName, parameters, parameterTypeNames(methodSignature), instance);
 			IgnoreValues ignoredParameters = parameterIgnoreValues(declaringTypeName + "." + methodName, methodName,
@@ -3239,6 +3241,26 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 						frame -> "java.io.RandomAccessFile".equals(frame.getClassName())
 								|| isMethod(frame, "java.io.File", "delete"),
 						frame -> PICTURE_CACHES.contains(frame.getClassName()));
+	}
+
+	/**
+	 * Checks the place of a link that {@code ImageIO.write} is given as its file.
+	 * The JDK deletes the link and makes a new file there, so the link itself is
+	 * overwritten. The file it leads to is checked as well, since the JDK writes to
+	 * it when it cannot delete the link.
+	 */
+	private static void checkLinkReplacedByPicture(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object[] parameters, @Nonnull String fileSystemMethodToCheck,
+			@Nullable String studentCalledMethod, @Nonnull String fullMethodSignature) {
+		if (!"javax.imageio.ImageIO".equals(declaringTypeName) || !"write".equals(methodName)
+				|| !(parameterAt(parameters, 2) instanceof File file)) {
+			return;
+		}
+		FileTarget target = variableToTarget(file, true);
+		if (target != null && Files.isSymbolicLink(target.path())) {
+			checkSinglePathRole("overwrite", getValueFromSettings("pathsAllowedToBeOverwritten"), new Object[] { file },
+					true, true, fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+		}
 	}
 
 	/**

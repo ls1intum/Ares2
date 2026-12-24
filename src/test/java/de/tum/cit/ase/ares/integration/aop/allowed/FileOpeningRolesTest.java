@@ -813,7 +813,7 @@ class FileOpeningRolesTest {
 	 */
 	static Stream<String> allowedImageScenarios() {
 		return Stream.of("createImageOutputStreamNew", "fileImageOutputStreamNew", "writePictureNew",
-				"writePictureExisting", "writePictureThroughStreams", "copyInsideCopy");
+				"writePictureExisting", "writePictureOverListedLink", "writePictureThroughStreams", "copyInsideCopy");
 	}
 
 	/**
@@ -824,7 +824,8 @@ class FileOpeningRolesTest {
 	static Stream<String> refusedImageScenarios() {
 		return Stream.of("createImageOutputStreamExistingNoRead", "fileImageOutputStreamExistingNoRead",
 				"writePictureExistingNoOverwrite", "writePictureNewNoCreate", "deleteInsideWritePicture",
-				"deleteInsideCopy", "makeFolderInsideCopy");
+				"deleteInsideCopy", "makeFolderInsideCopy", "writePictureOverUnlistedLink",
+				"writePictureOverUnlistedDanglingLink");
 	}
 
 	/**
@@ -2143,6 +2144,25 @@ class FileOpeningRolesTest {
 			Path victim = existing(READ_OVERWRITE.resolve("victim.txt"));
 			assertRefusedUnchanged(() -> ImageOutputMain.writeDeletingPicture(picture.toFile(), victim.toFile()),
 					victim);
+		}
+		case "writePictureOverListedLink" -> {
+			Path target = existing(ALL.resolve("old.txt"));
+			Path link = symbolicLink(ALL.resolve("link.img"), target);
+			assertDoesNotThrow(() -> ImageOutputMain.writePicture(link.toFile()));
+			assertFalse(Files.isSymbolicLink(link), "the link is still there");
+			assertEquals(OLD_CONTENT, content(target));
+		}
+		case "writePictureOverUnlistedLink" -> {
+			Path target = existing(ALL.resolve("old.txt"));
+			Path link = symbolicLink(EXACT.resolve("unlisted.img"), target);
+			assertRefusedUnchanged(() -> ImageOutputMain.writePicture(link.toFile()), target);
+			assertTrue(Files.isSymbolicLink(link), "the link was replaced");
+		}
+		case "writePictureOverUnlistedDanglingLink" -> {
+			Path target = ALL.resolve("missing.img");
+			Path link = danglingLink(EXACT.resolve("unlisted.img"), target);
+			assertRefusedNotCreated(() -> ImageOutputMain.writePicture(link.toFile()), target);
+			assertTrue(Files.isSymbolicLink(link), "the link was replaced");
 		}
 		case "writePictureThroughStreams" -> {
 			Path picture = ALL.resolve("new.img");
