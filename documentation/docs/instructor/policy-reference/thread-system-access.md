@@ -81,3 +81,9 @@ Implemented by `ThreadPermission` in
 The implicit tokens exist because not every thread is created by name. A parallel stream, a `Thread.sleep` or a `SubmissionPublisher` submission all reach the threading machinery without the student ever writing `new Thread(...)`, so each needs a token a policy can refer to.
 
 `Lambda-Expression` covers a thread body supplied as a lambda, which has no nameable class.
+
+Asking a thread about itself needs no entry. These calls are allowed under any policy:
+`Thread.currentThread()`, `getName()`, `getId()`, `threadId()`, `getPriority()`, `getState()`,
+`isAlive()`, `isDaemon()`, `isInterrupted()` and `isVirtual()`. While the list is empty, Ares
+refuses starting, renaming, interrupting or waiting for a thread, as well as the getters
+for the stack trace, the thread group, the context class loader and the exception handlers.

@@ -75,7 +75,8 @@ class MessagesCatalogueTest {
 	 * prefix.
 	 */
 	private static final List<String> PREFIXED_KEYS = List.of("output_tester.output_maxExceeded",
-			"io_tester.parameter_not_provided", "io_tester.manager_creation_failed");
+			"output_tester.error_output_maxExceeded", "io_tester.parameter_not_provided",
+			"io_tester.manager_creation_failed");
 
 	/**
 	 * The reason clauses the advice builds per resource type and inserts after

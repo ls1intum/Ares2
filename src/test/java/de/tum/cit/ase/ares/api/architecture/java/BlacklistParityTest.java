@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -86,7 +87,8 @@ class BlacklistParityTest {
 		assertPublicSurfaceCovered(java.nio.file.Files.class, FileHandlerConstants.ARCHUNIT_FILESYSTEM_METHODS,
 				Set.of());
 		assertPublicSurfaceCovered(java.net.Socket.class, FileHandlerConstants.ARCHUNIT_NETWORK_METHODS, Set.of());
-		assertPublicSurfaceCovered(Thread.class, FileHandlerConstants.ARCHUNIT_THREAD_MANIPULATION_METHODS, Set.of());
+		assertPublicSurfaceCoveredExcept(Thread.class, FileHandlerConstants.ARCHUNIT_THREAD_MANIPULATION_METHODS,
+				HARMLESS_THREAD_MEMBERS);
 		assertPublicSurfaceCovered(Runtime.class, FileHandlerConstants.ARCHUNIT_COMMAND_EXECUTION_METHODS,
 				Set.of("exec"));
 		assertPublicSurfaceCovered(Runtime.class, FileHandlerConstants.ARCHUNIT_JVM_TERMINATION_METHODS,
@@ -95,7 +97,230 @@ class BlacklistParityTest {
 				Set.of("load", "loadLibrary"));
 	}
 
+	/**
+	 * Members of {@code Thread} that only read the state of a thread or do nothing,
+	 * so they stay allowed under a policy without thread allowances. Everything
+	 * that starts, stops, waits for or reconfigures a thread stays forbidden.
+	 */
+	private static final Set<String> HARMLESS_THREAD_MEMBERS = Set.of("currentThread", "getName", "getId", "threadId",
+			"getPriority", "getState", "isAlive", "isDaemon", "isInterrupted", "isVirtual", "toString", "holdsLock",
+			"onSpinWait", "checkAccess", "dumpStack", "countStackFrames", "hashCode", "equals");
+
+	/**
+	 * Asking a thread about itself is not forbidden, while starting, stopping,
+	 * interrupting or reconfiguring one still is, including through a builder.
+	 */
+	@Test
+	void harmlessThreadMembersAreNotForbiddenButStartingStillIs() {
+		Set<String> forbidden = ForbiddenMethodMatcher
+				.effectiveMethods(FileHandlerConstants.ARCHUNIT_THREAD_MANIPULATION_METHODS);
+		for (String harmless : List.of("java.lang.Thread.currentThread()", "java.lang.Thread.getName()",
+				"java.lang.Thread.isInterrupted()", "java.lang.Thread$State.RUNNABLE")) {
+			assertThat(forbidden).as(harmless)
+					.noneMatch(policyEntry -> ForbiddenMethodMatcher.matches(harmless, policyEntry));
+		}
+		for (String dangerous : List.of("java.lang.Thread.start()", "java.lang.Thread.<init>(java.lang.Runnable)",
+				"java.lang.Thread.interrupt()", "java.lang.Thread.setDaemon(boolean)", "java.lang.Thread.ofPlatform()",
+				"java.lang.Thread$Builder$OfVirtual.start(java.lang.Runnable)",
+				"java.lang.Thread$Builder$OfPlatform.unstarted(java.lang.Runnable)",
+				"java.lang.Thread.setDefaultUncaughtExceptionHandler(java.lang.Thread$UncaughtExceptionHandler)",
+				"java.lang.Thread.getAllStackTraces()", "java.lang.Thread.enumerate(java.lang.Thread[])")) {
+			assertThat(forbidden).as(dangerous)
+					.anyMatch(policyEntry -> ForbiddenMethodMatcher.matches(dangerous, policyEntry));
+		}
+	}
+
+	/**
+	 * Calls that open no file, reach no host and change no thread. A policy without
+	 * any permission allows them, so no list may name them.
+	 */
+	private static final List<String> HARMLESS_CALLS = List.of("java.lang.Class.getClassLoader()",
+			"java.io.BufferedInputStream.<init>(java.io.InputStream)",
+			"java.io.BufferedOutputStream.<init>(java.io.OutputStream)",
+			"java.io.BufferedWriter.<init>(java.io.Writer)", "java.io.BufferedWriter.<init>(java.io.Writer, int)",
+			"java.io.DataInput.read()", "java.io.DataInput.readBoolean()", "java.io.DataInput.readByte()",
+			"java.io.DataInput.readChar()", "java.io.DataInput.readDouble()", "java.io.DataInput.readFloat()",
+			"java.io.DataInput.readFully(byte[])", "java.io.DataInput.readInt()", "java.io.DataInput.readLine()",
+			"java.io.DataInput.readLong()", "java.io.DataInput.readShort()", "java.io.DataInput.readUTF()",
+			"java.io.DataInput.readUnsignedByte()", "java.io.DataInput.readUnsignedShort()",
+			"java.io.DataOutput.writeBoolean(boolean)", "java.io.DataOutput.writeByte(int)",
+			"java.io.DataOutput.writeBytes(java.lang.String)", "java.io.DataOutput.writeChar(int)",
+			"java.io.DataOutput.writeChars(java.lang.String)", "java.io.DataOutput.writeDouble(double)",
+			"java.io.DataOutput.writeFloat(float)", "java.io.DataOutput.writeInt(int)",
+			"java.io.DataOutput.writeLong(long)", "java.io.DataOutput.writeShort(int)",
+			"java.io.DataOutput.writeUTF(java.lang.String)", "java.io.InputStream.read()",
+			"java.io.InputStream.read(byte[])", "java.io.InputStream.read(byte[], int, int)", "java.io.Reader.<init>()",
+			"java.io.Reader.read()", "java.io.Reader.read(char[])", "java.io.Reader.read(char[], int, int)",
+			"java.io.Reader.read(java.nio.CharBuffer)", "java.io.Writer.<init>()",
+			"java.util.Properties.load(java.io.InputStream)", "java.util.Properties.load(java.io.Reader)",
+			"java.util.Properties.store(java.io.OutputStream, java.lang.String)",
+			"java.util.Properties.store(java.io.Writer, java.lang.String)",
+			"java.util.jar.JarInputStream.<init>(java.io.InputStream)",
+			"java.util.jar.JarInputStream.<init>(java.io.InputStream, boolean)",
+			"java.util.jar.JarInputStream.getNextJarEntry()",
+			"java.util.jar.JarOutputStream.<init>(java.io.OutputStream)",
+			"java.util.jar.JarOutputStream.<init>(java.io.OutputStream, java.util.jar.Manifest)",
+			"java.util.jar.JarOutputStream.closeEntry()",
+			"java.util.jar.JarOutputStream.putNextEntry(java.util.zip.ZipEntry)",
+			"java.util.zip.GZIPInputStream.<init>(java.io.InputStream)",
+			"java.util.zip.GZIPInputStream.<init>(java.io.InputStream, int)",
+			"java.util.zip.GZIPOutputStream.<init>(java.io.OutputStream)",
+			"java.util.zip.GZIPOutputStream.<init>(java.io.OutputStream, boolean)",
+			"java.util.zip.GZIPOutputStream.<init>(java.io.OutputStream, int)",
+			"java.util.zip.GZIPOutputStream.<init>(java.io.OutputStream, int, boolean)",
+			"java.util.zip.InflaterOutputStream.<init>(java.io.OutputStream)",
+			"java.util.zip.InflaterOutputStream.<init>(java.io.OutputStream, java.util.zip.Inflater)",
+			"java.util.zip.InflaterOutputStream.<init>(java.io.OutputStream, java.util.zip.Inflater, int)",
+			"java.util.zip.ZipInputStream.<init>(java.io.InputStream)",
+			"java.util.zip.ZipInputStream.<init>(java.io.InputStream, java.nio.charset.Charset)",
+			"java.util.zip.ZipInputStream.getNextEntry()", "java.util.zip.ZipOutputStream.<init>(java.io.OutputStream)",
+			"java.util.zip.ZipOutputStream.<init>(java.io.OutputStream, boolean)",
+			"java.util.zip.ZipOutputStream.<init>(java.io.OutputStream, java.nio.charset.Charset)",
+			"java.util.zip.ZipOutputStream.closeEntry()",
+			"java.util.zip.ZipOutputStream.putNextEntry(java.util.zip.ZipEntry)",
+			"java.net.Inet6Address.getByAddress(java.lang.String, byte[], int)",
+			"java.net.Inet6Address.getByAddress(java.lang.String, byte[], java.net.NetworkInterface)",
+			"java.net.InetAddress.getByAddress(byte[])", "java.net.InetAddress.getByAddress(java.lang.String, byte[])",
+			"java.net.InetAddress.toString()", "java.net.InetSocketAddress.createUnresolved(java.lang.String, int)",
+			"java.net.InetSocketAddress.getAddress()", "java.net.InetSocketAddress.getHostString()",
+			"java.net.InetSocketAddress.getPort()", "java.net.InetSocketAddress.isUnresolved()",
+			"java.net.InetSocketAddress.toString()", "java.net.URI.compareTo(java.lang.Object)",
+			"java.net.URI.compareTo(java.net.URI)", "java.net.URI.equals(java.lang.Object)",
+			"java.net.URI.getAuthority()", "java.net.URI.getFragment()", "java.net.URI.getHost()",
+			"java.net.URI.getPath()", "java.net.URI.getPort()", "java.net.URI.getQuery()",
+			"java.net.URI.getRawAuthority()", "java.net.URI.getRawFragment()", "java.net.URI.getRawPath()",
+			"java.net.URI.getRawQuery()", "java.net.URI.getRawSchemeSpecificPart()", "java.net.URI.getRawUserInfo()",
+			"java.net.URI.getScheme()", "java.net.URI.getSchemeSpecificPart()", "java.net.URI.getUserInfo()",
+			"java.net.URI.hashCode()", "java.net.URI.isAbsolute()", "java.net.URI.isOpaque()",
+			"java.net.URI.normalize()", "java.net.URI.parseServerAuthority()", "java.net.URI.relativize(java.net.URI)",
+			"java.net.URI.resolve(java.lang.String)", "java.net.URI.resolve(java.net.URI)",
+			"java.net.URI.toASCIIString()", "java.net.URI.toString()", "java.net.URLDecoder.decode(java.lang.String)",
+			"java.net.URLDecoder.decode(java.lang.String, java.lang.String)",
+			"java.net.URLEncoder.encode(java.lang.String)",
+			"java.net.URLEncoder.encode(java.lang.String, java.lang.String)",
+			"java.net.URLEncoder.encode(java.lang.String, java.nio.charset.Charset)",
+			"java.util.logging.Logger.addHandler(java.util.logging.Handler)",
+			"java.util.logging.Logger.getLogger(java.lang.String)", "java.util.Arrays.parallelPrefix()",
+			"java.util.Arrays.parallelSetAll()", "java.util.Arrays.parallelSort()", "java.lang.Thread.getId()",
+			"java.lang.Thread.getName()", "java.lang.Thread.getPriority()", "java.lang.Thread.getState()",
+			"java.lang.Thread.isAlive()", "java.lang.Thread.isDaemon()", "java.lang.Thread.isInterrupted()",
+			"java.lang.Thread.threadId()", "java.lang.Thread.toString()", "java.lang.Thread.currentThread()");
+
+	/**
+	 * Calls each list names on its own, by the list that names them.
+	 */
+	private static final Map<Path, List<String>> OPENING_AND_CHANGING_CALLS = Map.of(
+			FileHandlerConstants.ARCHUNIT_CLASSLOADER_METHODS,
+			List.of("java.lang.ClassLoader.clearAssertionStatus()",
+					"java.lang.ClassLoader.getResourceAsStream(java.lang.String)",
+					"java.lang.ClassLoader.setClassAssertionStatus(java.lang.String, boolean)",
+					"java.lang.ClassLoader.setDefaultAssertionStatus(boolean)",
+					"java.lang.ClassLoader.setPackageAssertionStatus(java.lang.String, boolean)"),
+			FileHandlerConstants.ARCHUNIT_ENVIRONMENT_ACCESS_METHODS, List.of("java.lang.ProcessBuilder.environment()",
+					"java.lang.System.setErr()", "java.lang.System.setIn()", "java.lang.System.setOut()"),
+			FileHandlerConstants.ARCHUNIT_FILESYSTEM_METHODS,
+			List.of("java.lang.ProcessBuilder$Redirect.appendTo(java.io.File)",
+					"java.lang.ProcessBuilder$Redirect.from(java.io.File)",
+					"java.lang.ProcessBuilder$Redirect.to(java.io.File)",
+					"java.lang.ProcessBuilder.redirectError(java.io.File)",
+					"java.lang.ProcessBuilder.redirectInput(java.io.File)",
+					"java.lang.ProcessBuilder.redirectOutput(java.io.File)",
+					"java.nio.file.SecureDirectoryStream.deleteDirectory(java.lang.Object)",
+					"java.nio.file.SecureDirectoryStream.deleteFile(java.lang.Object)",
+					"java.nio.file.SecureDirectoryStream.move(java.lang.Object, java.nio.file.SecureDirectoryStream, java.lang.Object)",
+					"java.nio.file.SecureDirectoryStream.newByteChannel(java.lang.Object, java.util.Set, java.nio.file.attribute.FileAttribute[])",
+					"java.nio.file.SecureDirectoryStream.newDirectoryStream(java.lang.Object, java.nio.file.LinkOption[])",
+					"java.nio.file.spi.FileSystemProvider.deleteIfExists(java.nio.file.Path)",
+					"java.nio.file.spi.FileSystemProvider.newAsynchronousFileChannel(java.nio.file.Path, java.util.Set, java.util.concurrent.ExecutorService, java.nio.file.attribute.FileAttribute[])",
+					"java.nio.file.spi.FileSystemProvider.newByteChannel(java.nio.file.Path, java.util.Set, java.nio.file.attribute.FileAttribute[])",
+					"java.nio.file.spi.FileSystemProvider.newFileChannel(java.nio.file.Path, java.util.Set, java.nio.file.attribute.FileAttribute[])",
+					"java.nio.file.spi.FileSystemProvider.newInputStream(java.nio.file.Path, java.nio.file.OpenOption[])",
+					"java.nio.file.spi.FileSystemProvider.newOutputStream(java.nio.file.Path, java.nio.file.OpenOption[])",
+					"javax.imageio.spi.ImageInputStreamSpi.createInputStreamInstance(java.lang.Object)",
+					"javax.imageio.spi.ImageInputStreamSpi.createInputStreamInstance(java.lang.Object, boolean, java.io.File)",
+					"javax.imageio.spi.ImageOutputStreamSpi.createOutputStreamInstance(java.lang.Object)",
+					"javax.imageio.spi.ImageOutputStreamSpi.createOutputStreamInstance(java.lang.Object, boolean, java.io.File)",
+					"javax.imageio.stream.FileCacheImageOutputStream.<init>(java.io.OutputStream, java.io.File)",
+					"javax.imageio.stream.FileImageOutputStream.<init>(java.io.File)",
+					"javax.xml.parsers.DocumentBuilder.parse(org.xml.sax.InputSource)",
+					"javax.xml.parsers.SAXParser.parse(org.xml.sax.InputSource, org.xml.sax.HandlerBase)",
+					"javax.xml.parsers.SAXParser.parse(org.xml.sax.InputSource, org.xml.sax.helpers.DefaultHandler)",
+					"org.xml.sax.XMLReader.parse(org.xml.sax.InputSource)"),
+			FileHandlerConstants.ARCHUNIT_NETWORK_METHODS,
+			List.of("java.net.Inet4Address.getCanonicalHostName()", "java.net.Inet4Address.getHostName()",
+					"java.net.Inet4Address.isReachable(int)",
+					"java.net.Inet4Address.isReachable(java.net.NetworkInterface, int, int)",
+					"java.net.Inet6Address.getCanonicalHostName()", "java.net.Inet6Address.getHostName()",
+					"java.net.Inet6Address.isReachable(int)",
+					"java.net.Inet6Address.isReachable(java.net.NetworkInterface, int, int)"),
+			FileHandlerConstants.ARCHUNIT_THREAD_MANIPULATION_METHODS,
+			List.of("java.lang.Thread$Builder", "java.lang.Thread.ofPlatform()", "java.lang.Thread.ofVirtual()",
+					"java.lang.Thread.resume()", "java.lang.Thread.stop()", "java.lang.Thread.suspend()"));
+
+	/**
+	 * No list of either engine forbids a harmless call.
+	 */
+	@Test
+	void harmlessCallsAreInNoList() {
+		for (List<Path> pair : RESOURCE_PAIRS) {
+			Set<String> forbidden = ForbiddenMethodMatcher.effectiveMethods(pair.get(0));
+			for (String call : HARMLESS_CALLS) {
+				assertThat(forbidden).as(call)
+						.noneMatch(policyEntry -> ForbiddenMethodMatcher.matches(call, policyEntry));
+			}
+		}
+	}
+
+	/**
+	 * Every call that opens a file, asks for a host name or changes a thread or the
+	 * whole JVM is forbidden by its own list.
+	 */
+	@Test
+	void openingAndChangingCallsAreInTheirList() {
+		OPENING_AND_CHANGING_CALLS.forEach((resource, calls) -> {
+			Set<String> forbidden = ForbiddenMethodMatcher.effectiveMethods(resource);
+			for (String call : calls) {
+				assertThat(forbidden).as(call)
+						.anyMatch(policyEntry -> ForbiddenMethodMatcher.matches(call, policyEntry));
+			}
+		});
+	}
+
+	/**
+	 * Asserts that the policy forbids every public member of a type, or every one
+	 * with a selected name.
+	 *
+	 * @param type          the JDK type
+	 * @param resource      the method list
+	 * @param selectedNames the names to check, or none for all
+	 */
 	private static void assertPublicSurfaceCovered(Class<?> type, Path resource, Set<String> selectedNames) {
+		assertPublicSurfaceCovered(type, resource, selectedNames, Set.of());
+	}
+
+	/**
+	 * Asserts that the policy forbids every public member of a type except the
+	 * named ones.
+	 *
+	 * @param type          the JDK type
+	 * @param resource      the method list
+	 * @param excludedNames the names allowed on purpose
+	 */
+	private static void assertPublicSurfaceCoveredExcept(Class<?> type, Path resource, Set<String> excludedNames) {
+		assertPublicSurfaceCovered(type, resource, Set.of(), excludedNames);
+	}
+
+	/**
+	 * Asserts that the policy forbids every public member of a type that is
+	 * selected and not excluded.
+	 *
+	 * @param type          the JDK type
+	 * @param resource      the method list
+	 * @param selectedNames the names to check, or none for all
+	 * @param excludedNames the names allowed on purpose
+	 */
+	private static void assertPublicSurfaceCovered(Class<?> type, Path resource, Set<String> selectedNames,
+			Set<String> excludedNames) {
 		Set<String> forbidden = ForbiddenMethodMatcher.effectiveMethods(resource);
 		Stream<Executable> methods = Arrays.stream(type.getDeclaredMethods()).map(method -> (Executable) method);
 		Stream<Executable> constructors = Arrays.stream(type.getDeclaredConstructors())
@@ -103,7 +328,8 @@ class BlacklistParityTest {
 		List<String> surface = Stream.concat(methods, constructors)
 				.filter(member -> Modifier.isPublic(member.getModifiers()))
 				.filter(member -> selectedNames.isEmpty() || selectedNames.contains(member.getName()))
-				.map(BlacklistParityTest::signatureOf).sorted().toList();
+				.filter(member -> !excludedNames.contains(member.getName())).map(BlacklistParityTest::signatureOf)
+				.sorted().toList();
 		assertThat(surface).as("generated JDK %s surface on Java %s", type.getName(), Runtime.version().feature())
 				.isNotEmpty().allMatch(
 						actual -> forbidden.stream()

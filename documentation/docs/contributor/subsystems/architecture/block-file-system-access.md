@@ -204,7 +204,7 @@ Some APIs can appear under multiple actions because they imply more than one per
 
 ---
 
-ArchUnit and WALA modes monitor largely overlapping, but not identical, sets of file system methods, loaded from separate template files. The formats differ (ArchUnit uses source-form signatures like `java.io.FileWriter.<init>(java.io.File)`, WALA uses JVM-descriptor form like `java.io.FileWriter.<init>(Ljava/io/File;)`), and a few entries exist only in the ArchUnit list (for example `java.io.BufferedInputStream.<init>` and `java.io.InputStream.read`):
+ArchUnit and WALA modes monitor largely overlapping, but not identical, sets of file system methods, loaded from separate template files. The formats differ (ArchUnit uses source-form signatures like `java.io.FileWriter.<init>(java.io.File)`, WALA uses JVM-descriptor form like `java.io.FileWriter.<init>(Ljava/io/File;)`), and both engines check the union of the two lists. Neither lists a wrapper that only reads or writes through another stream or reader, such as `BufferedReader`, `InputStream.read`, `DataInputStream.readInt`, `ZipInputStream` or `Properties.load`. The lists name the constructor or method that opens the file, so Ares refuses a wrapper over a file there, and a wrapper over memory or `System.in` passes:
 
 **Template Locations:**
 - **ArchUnit**: `src/main/resources/de/tum/cit/ase/ares/api/templates/architecture/java/archunit/methods/file-system-access-methods.txt`
@@ -226,8 +226,11 @@ Read APIs listed below access file contents or metadata without modifying them.
 | Class (fully qualified) | Method | Detected by ArchUnit | Detected by WALA |
 | --- | --- | --- | --- |
 | java.io.FileInputStream | `<new>` | ✅ | ✅ |
-| java.io.BufferedInputStream | `<new>` | ✅ | ❌ (only in the ArchUnit list) |
 | java.io.RandomAccessFile | `<new>` | ✅ | ✅ |
+| java.nio.file.spi.FileSystemProvider | newInputStream | ✅ | ✅ |
+| java.nio.file.spi.FileSystemProvider | newByteChannel | ✅ | ✅ |
+| java.nio.file.spi.FileSystemProvider | newFileChannel | ✅ | ✅ |
+| java.nio.file.spi.FileSystemProvider | newAsynchronousFileChannel | ✅ | ✅ |
 | java.nio.channels.AsynchronousFileChannel | read | ✅ | ✅ |
 | java.nio.channels.AsynchronousFileChannel | open | ✅ | ✅ |
 | java.nio.channels.FileChannel | open | ✅ | ✅ |
@@ -235,13 +238,13 @@ Read APIs listed below access file contents or metadata without modifying them.
 | java.nio.file.Files | newByteChannel | ✅ | ✅ |
 | java.nio.file.Files | newInputStream | ✅ | ✅ |
 | java.nio.file.Files | readAllBytes | ✅ | ✅ |
-| java.lang.ClassLoader | getResourceAsStream | ✅ | ✅ |
+
+> **Note:** `java.lang.ClassLoader.getResourceAsStream` is in the class-loading methods files (`classloader-methods.txt`) instead. Ares cannot tell which file a class loader opens, so no file permission allows the call.
 
 **Reads UTF-8 text/tokens fully**
 
 | Class (fully qualified) | Method | Detected by ArchUnit | Detected by WALA |
 | --- | --- | --- | --- |
-| java.io.Reader | `<new>` | ✅ | ✅ |
 | java.io.FileReader | `<new>` | ✅ | ✅ |
 | java.nio.file.Files | newBufferedReader | ✅ | ✅ |
 | java.nio.file.Files | readString | ✅ | ✅ |
@@ -251,30 +254,15 @@ Read APIs listed below access file contents or metadata without modifying them.
 
 **Reads only specifically formatted files fully**
 
-> **Note:** `java.io.DataInputStream.<new>` is in NEITHER methods file. Detection of data-stream reads happens via the `java.io.DataInput.read*` interface methods listed below; the WALA false-positives file even excludes `java.io.DataInputStream` explicitly to suppress JDK-internal usage.
-
 | Class (fully qualified) | Method | Detected by ArchUnit | Detected by WALA |
 | --- | --- | --- | --- |
-| java.io.DataInput | read | ✅ | ✅ |
-| java.io.DataInput | readBoolean | ✅ | ✅ |
-| java.io.DataInput | readByte | ✅ | ✅ |
-| java.io.DataInput | readChar | ✅ | ✅ |
-| java.io.DataInput | readDouble | ✅ | ✅ |
-| java.io.DataInput | readFloat | ✅ | ✅ |
-| java.io.DataInput | readFully | ✅ | ✅ |
-| java.io.DataInput | readInt | ✅ | ✅ |
-| java.io.DataInput | readLine | ✅ | ✅ |
-| java.io.DataInput | readLong | ✅ | ✅ |
-| java.io.DataInput | readShort | ✅ | ✅ |
-| java.io.DataInput | readUTF | ✅ | ✅ |
-| java.io.DataInput | readUnsignedByte | ✅ | ✅ |
-| java.io.DataInput | readUnsignedShort | ✅ | ✅ |
 | javax.imageio.ImageIO | createImageInputStream | ✅ | ✅ |
 | javax.imageio.ImageIO | read | ✅ | ✅ |
 | javax.sound.sampled.AudioSystem | getAudioInputStream | ✅ | ✅ |
 | javax.xml.bind.Unmarshaller | unmarshal | ✅ | ✅ |
 | javax.xml.parsers.DocumentBuilder | parse | ✅ | ✅ |
 | javax.xml.parsers.SAXParser | parse | ✅ | ✅ |
+| org.xml.sax.XMLReader | parse | ✅ | ✅ |
 | java.awt.Toolkit | createImage | ✅ | ✅ |
 | java.awt.Toolkit | getImage | ✅ | ✅ |
 | javax.imageio.ImageIO | getImageReaders | ✅ | ✅ |
@@ -284,15 +272,10 @@ Read APIs listed below access file contents or metadata without modifying them.
 | javax.imageio.stream.FileCacheImageInputStream | `<new>` | ✅ | ✅ |
 | javax.imageio.stream.FileImageInputStream | `<new>` | ✅ | ✅ |
 
-**Reads archive files (ZIP/JAR/GZIP)**
+**Reads archive files (ZIP/JAR)**
 
 | Class (fully qualified) | Method | Detected by ArchUnit | Detected by WALA |
 | --- | --- | --- | --- |
-| java.util.zip.ZipInputStream | `<new>` | ✅ | ✅ |
-| java.util.zip.ZipInputStream | getNextEntry | ✅ | ✅ |
-| java.util.jar.JarInputStream | `<new>` | ✅ | ✅ |
-| java.util.jar.JarInputStream | getNextJarEntry | ✅ | ✅ |
-| java.util.zip.GZIPInputStream | `<new>` | ✅ | ✅ |
 | java.util.zip.ZipFile | `<new>` | ✅ | ✅ |
 | java.util.zip.ZipFile | entries | ✅ | ✅ |
 | java.util.zip.ZipFile | getInputStream | ✅ | ✅ |
@@ -304,7 +287,6 @@ Read APIs listed below access file contents or metadata without modifying them.
 
 | Class (fully qualified) | Method | Detected by ArchUnit | Detected by WALA |
 | --- | --- | --- | --- |
-| java.util.Properties | load | ✅ | ✅ |
 | java.util.Properties | loadFromXML | ✅ | ✅ |
 
 > **Note:** `java.util.prefs.Preferences` is file access too, through its backing store. Reads: `get…`, `keys`, `childrenNames`, `nodeExists`, `export…`, `userRoot`, `systemRoot`. Overwrites: `put…`, `remove`, `clear`, `flush`, `sync`, `importPreferences`. Creates: `node`, `userNodeForPackage`, `systemNodeForPackage`, `userRoot`, `systemRoot`, `importPreferences`. Deletes: `removeNode`. The method lists name them all.
@@ -314,8 +296,6 @@ Read APIs listed below access file contents or metadata without modifying them.
 | Class (fully qualified) | Method | Detected by ArchUnit | Detected by WALA |
 | --- | --- | --- | --- |
 | java.io.RandomAccessFile | read | ✅ | ✅ |
-| java.io.InputStream | read | ✅ | ❌ (only in the ArchUnit list) |
-| java.io.Reader | read | ✅ | ✅ |
 | java.nio.channels.SeekableByteChannel | read | ✅ | ✅ |
 
 **Only reads the file hierarchy**
@@ -351,7 +331,6 @@ Write APIs listed below modify existing content or attributes.
 | Class (fully qualified) | Method | Detected by ArchUnit | Detected by WALA |
 | --- | --- | --- | --- |
 | java.io.FileOutputStream | `<new>` | ✅ | ✅ |
-| java.io.BufferedOutputStream | `<new>` | ✅ | ✅ |
 | java.io.RandomAccessFile | `<new>` | ✅ | ✅ |
 | java.nio.channels.AsynchronousFileChannel | write | ✅ | ✅ |
 | java.nio.channels.AsynchronousFileChannel | open | ✅ | ✅ |
@@ -366,27 +345,13 @@ Write APIs listed below modify existing content or attributes.
 
 | Class (fully qualified) | Method | Detected by ArchUnit | Detected by WALA |
 | --- | --- | --- | --- |
-| java.io.Writer | `<new>` | ✅ | ✅ |
 | java.nio.file.Files | newBufferedWriter | ✅ | ✅ |
 | java.nio.file.Files | writeString | ✅ | ✅ |
 
 **Writes only specifically formatted files fully**
 
-> **Note:** `java.io.DataOutputStream.<new>` is in NEITHER methods file. Detection of data-stream writes happens via the `java.io.DataOutput.write*` interface methods listed below; the WALA false-positives file even excludes `java.io.DataOutputStream` explicitly to suppress JDK-internal usage.
-
 | Class (fully qualified) | Method | Detected by ArchUnit | Detected by WALA |
 | --- | --- | --- | --- |
-| java.io.DataOutput | writeBoolean | ✅ | ✅ |
-| java.io.DataOutput | writeByte | ✅ | ✅ |
-| java.io.DataOutput | writeBytes | ✅ | ✅ |
-| java.io.DataOutput | writeChar | ✅ | ✅ |
-| java.io.DataOutput | writeChars | ✅ | ✅ |
-| java.io.DataOutput | writeDouble | ✅ | ✅ |
-| java.io.DataOutput | writeFloat | ✅ | ✅ |
-| java.io.DataOutput | writeInt | ✅ | ✅ |
-| java.io.DataOutput | writeLong | ✅ | ✅ |
-| java.io.DataOutput | writeShort | ✅ | ✅ |
-| java.io.DataOutput | writeUTF | ✅ | ✅ |
 | javax.imageio.ImageIO | write | ✅ | ✅ |
 | javax.imageio.ImageIO | createImageOutputStream | ✅ | ✅ |
 | javax.sound.sampled.AudioSystem | write | ✅ | ✅ |
@@ -396,26 +361,12 @@ Write APIs listed below modify existing content or attributes.
 | java.util.logging.FileHandler | `<new>` | ✅ | ✅ |
 | java.util.logging.FileHandler | publish | ✅ | ✅ |
 | java.util.logging.FileHandler | close | ✅ | ✅ |
-| java.util.zip.InflaterOutputStream | `<new>` | ✅ | ✅ |
 | javax.print.DocPrintJob | print | ✅ | ✅ |
-
-**Writes archive files (ZIP/JAR/GZIP)**
-
-| Class (fully qualified) | Method | Detected by ArchUnit | Detected by WALA |
-| --- | --- | --- | --- |
-| java.util.zip.ZipOutputStream | `<new>` | ✅ | ✅ |
-| java.util.zip.ZipOutputStream | putNextEntry | ✅ | ✅ |
-| java.util.jar.JarOutputStream | `<new>` | ✅ | ✅ |
-| java.util.jar.JarOutputStream | putNextEntry | ✅ | ✅ |
-| java.util.zip.GZIPOutputStream | `<new>` | ✅ | ✅ |
-| java.util.zip.ZipOutputStream | closeEntry | ✅ | ✅ |
-| java.util.jar.JarOutputStream | closeEntry | ✅ | ✅ |
 
 **Writes configuration/properties files**
 
 | Class (fully qualified) | Method | Detected by ArchUnit | Detected by WALA |
 | --- | --- | --- | --- |
-| java.util.Properties | store | ✅ | ✅ |
 | java.util.Properties | storeToXML | ✅ | ✅ |
 | java.util.Formatter | `<new>` | ✅ | ✅ |
 
@@ -447,6 +398,7 @@ Write APIs listed below modify existing content or attributes.
 | java.nio.file.spi.FileSystemProvider | copy | ✅ | ✅ |
 | java.nio.file.spi.FileSystemProvider | move | ✅ | ✅ |
 | java.nio.file.spi.FileSystemProvider | setAttribute | ✅ | ✅ |
+| java.nio.file.spi.FileSystemProvider | newOutputStream | ✅ | ✅ |
 
 ---
 
@@ -471,8 +423,6 @@ Link creation APIs and conditional creates are listed under Creates files.
 | java.nio.file.Files | createTempFile | ✅ | ✅ |
 | java.nio.file.Files | createLink | ✅ | ✅ |
 | java.nio.file.Files | createSymbolicLink | ✅ | ✅ |
-| java.io.BufferedOutputStream | `<new>` | ✅ | ✅ |
-| java.io.BufferedWriter | `<new>` | ✅ | ✅ |
 | java.io.FileOutputStream | `<new>` | ✅ | ✅ |
 | java.io.FileWriter | `<new>` | ✅ | ✅ |
 | java.io.PrintWriter | `<new>` | ✅ | ✅ |
