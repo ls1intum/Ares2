@@ -7,10 +7,8 @@ import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass
 
 import java.io.IOException;
 import java.io.PrintStream;
-import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
@@ -23,6 +21,7 @@ import org.junit.platform.testkit.engine.EngineTestKit;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
+import de.tum.cit.ase.ares.testutilities.ChildJvm;
 import de.tum.cit.ase.ares.testutilities.JavacFixtures;
 
 /**
@@ -135,13 +134,7 @@ class ForeignPackageTest {
 	private static String run(String project, Class<?> fixture, String mode, Path folder)
 			throws IOException, InterruptedException {
 		writeProject(project, mode, folder);
-		List<String> command = new ArrayList<>();
-		command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
-		ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
-				.filter(argument -> argument.startsWith("-javaagent:") || argument.startsWith("-Xbootclasspath/a:")
-						|| argument.startsWith("--add-opens=") || argument.startsWith("--add-exports="))
-				.filter(argument -> !argument.contains("jacoco")).forEach(command::add);
-		command.add("-Duser.language=en");
+		List<String> command = ChildJvm.command();
 		String repository = System.getProperty("maven.repo.local");
 		if (repository != null) {
 			command.add("-Dmaven.repo.local=" + repository);
