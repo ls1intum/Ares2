@@ -92,7 +92,7 @@ an `ArrayList` with a body of its own. The student can pass `new ArrayList<>(tas
 A step added with `thenApplyAsync` or `thenCombineAsync` needs two entries: one for the class of
 its function and one for `java.util.concurrent.CompletableFuture`, the class of the future itself.
 For other steps, such as `thenAcceptAsync` or `handleAsync`, allow the class of their function too,
-because instrumentation may count it.
+because instrumentation can count it.
 
 Under instrumentation a few calls need a further entry, for the class the refusal names:
 
@@ -112,7 +112,7 @@ Give the entry a number at least as high as the number of threads in the pool, a
 adding a second one.
 
 In both runtime modes, a pool class the student wrote that starts a thread for each task needs an
-entry for `java.util.concurrent.FutureTask` when `submit` is used.
+entry for `java.util.concurrent.FutureTask` when the student calls `submit`.
 
 When the student has used up the number of an entry, the refusal says so. `Arrays.parallelSort`,
 `Arrays.parallelPrefix` and `Arrays.parallelSetAll` count as `<implicit-thread-op:parallel>`.
