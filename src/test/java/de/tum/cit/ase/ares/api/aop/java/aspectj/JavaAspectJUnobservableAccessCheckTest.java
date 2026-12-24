@@ -177,6 +177,8 @@ class JavaAspectJUnobservableAccessCheckTest {
 			FILESYSTEM_INTERACTION | java.io.FileInputStream.<init>(java.lang.String) | One<String> r = FileInputStream::new;
 			FILESYSTEM_INTERACTION | java.io.File.delete() | List.of(file).forEach(File::delete);
 			FILESYSTEM_INTERACTION | java.io.File.delete() | List.of(file).stream().filter(File::delete).count();
+			FILESYSTEM_INTERACTION | java.io.File.delete() | Runnable r = () -> { Runnable inner = () -> List.of(file).forEach(File::delete); inner.run(); };
+			FILESYSTEM_INTERACTION | java.io.File.delete() | Object o = new Object() { One<File> field = File::delete; };
 			FILESYSTEM_INTERACTION | java.io.File.mkdir() | One<File> r = File::mkdir;
 			FILESYSTEM_INTERACTION | java.io.FileReader.<init>(java.lang.String) | One<String> r = FileReader::new;
 			FILESYSTEM_INTERACTION | java.io.FileWriter.<init>(java.io.File, java.nio.charset.Charset) | Two<File, Charset> r = FileWriter::new;
@@ -203,8 +205,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 	void aReferenceToACheckedMethodIsRefused(JavaAOPTestCaseSupported area, String reached, String statement)
 			throws IOException {
 		SecurityException refusal = refused(compileStatement(statement), Set.of(area));
-		assertTrue(refusal.getMessage().contains("example.Statement refers to " + reached + " through"),
-				refusal.getMessage());
+		assertTrue(refusal.getMessage().contains(" refers to " + reached + " through"), refusal.getMessage());
 	}
 
 	/**
