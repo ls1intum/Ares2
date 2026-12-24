@@ -3455,7 +3455,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * JDK's files, Maven archives, a temporary file the JDK makes beside an open
 	 * archive, or, with no student code above the JDK, one asked for a checked
 	 * {@code FileSystemView} method, a folder above a permitted path being created,
-	 * a class file or archive while a class loads, or the JDK's stored font list.
+	 * a class file or archive while a class loads or is rewritten, or the JDK's
+	 * stored font list.
 	 *
 	 * @param path              the path asked about
 	 * @param inspectablePaths  the paths the rules name
@@ -3470,7 +3471,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				|| (isStrictAncestorOfAny(path, inspectablePaths)
 						&& isJdkMethodActingWithoutStudentCode(restrictedPackage, CREATE_DIRECTORIES_METHODS))
 				|| ((path.endsWith(".class") || path.endsWith(".jar"))
-						&& isJdkMethodActingWithoutStudentCode(restrictedPackage, CLASS_LOADING_METHODS))
+						&& (isJdkMethodActingWithoutStudentCode(restrictedPackage, CLASS_LOADING_METHODS)
+								|| JavaInstrumentationAdviceAbstractToolbox.isByteBuddyTransformationInProgress()))
 				|| (isJdkMethodActingWithoutStudentCode(restrictedPackage, FONT_LIST_READERS)
 						&& isStrictAncestorOfAny(TRUSTED_FONT_LIST_FOLDER, new String[] { path }));
 	}
