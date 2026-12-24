@@ -318,7 +318,7 @@ public class JavaArchunitTestCase extends JavaArchitectureTestCase {
 			return java.util.Optional.empty();
 		} catch (AssertionError ae) {
 			try {
-				JavaArchitectureTestCase.parseErrorMessage(ae);
+				JavaArchitectureTestCase.parseErrorMessage(ae, getTestClassNames());
 				return java.util.Optional.empty();
 			} catch (SecurityException parsed) {
 				return java.util.Optional.of(parsed);

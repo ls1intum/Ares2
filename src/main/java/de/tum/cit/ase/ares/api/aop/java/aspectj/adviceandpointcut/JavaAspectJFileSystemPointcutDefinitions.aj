@@ -343,7 +343,9 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
             (call(* java.nio.file.spi.FileSystemProvider+.newDirectoryStream(..)));
 
     pointcut fileSystemProviderCreateMethods():
-            call(* java.nio.file.spi.FileSystemProvider+.createDirectory(..));
+            (call(* java.nio.file.spi.FileSystemProvider+.createDirectory(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.createLink(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.createSymbolicLink(..)));
 
     pointcut fileSystemProviderWriteMethods():
             (call(* java.nio.file.spi.FileSystemProvider+.copy(..)) ||

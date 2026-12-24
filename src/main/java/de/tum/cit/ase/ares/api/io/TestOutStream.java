@@ -36,6 +36,13 @@ final class TestOutStream extends OutputStream {
 	 * most three, as UTF-8 needs at most four bytes for one character.
 	 */
 	private byte[] openCharacter = new byte[0];
+
+	/**
+	 * The start of an unfinished character left after the bytes counted last, kept
+	 * as {@link #openCharacter} only when that count is added. Guarded by the
+	 * counter's lock.
+	 */
+	private byte[] countedOpenCharacter = new byte[0];
 	private volatile boolean closed;
 
 	private final ByteArrayOutputStream currentInput;
@@ -63,20 +70,33 @@ final class TestOutStream extends OutputStream {
 	/** Writes all bytes, counting the characters they complete. */
 	@Override
 	public void write(byte[] b) throws IOException {
-		checkCharCount(b, 0, b.length);
-		currentInput.write(b);
-		if (mirror != null) {
-			mirror.write(b);
-		}
+		writeCopy(b, 0, b.length);
 	}
 
 	/** Writes a slice of the bytes, counting the characters it completes. */
 	@Override
 	public void write(byte[] b, int offset, int length) throws IOException {
-		checkCharCount(b, offset, length);
-		currentInput.write(b, offset, length);
+		writeCopy(b, offset, length);
+	}
+
+	/**
+	 * Copies the requested bytes once and then counts, keeps and mirrors only that
+	 * private copy. Another thread may change the caller's array during the write,
+	 * so reading it again after counting could keep bytes that were never counted.
+	 * A closed stream is reported first, then a slice outside the array and a write
+	 * that cannot fit are refused, both before anything is copied.
+	 */
+	private void writeCopy(byte[] bytes, int offset, int length) throws IOException {
+		if (closed) {
+			throw new IOException(localized("output_tester.output_closed")); //$NON-NLS-1$
+		}
+		Objects.checkFromIndexSize(offset, length, bytes.length);
+		refuseWhatCannotFit(bytes, offset, length);
+		byte[] copy = Arrays.copyOfRange(bytes, offset, offset + length);
+		checkCharCount(copy, 0, length);
+		currentInput.write(copy, 0, length);
 		if (mirror != null) {
-			mirror.write(b, offset, length);
+			mirror.write(copy, 0, length);
 		}
 	}
 
@@ -134,6 +154,30 @@ final class TestOutStream extends OutputStream {
 	}
 
 	/**
+	 * Refuses, before the write is copied, one that does not fit. Bytes complete at
+	 * most one character each, so a write with no more bytes than the limit has
+	 * left always fits. Otherwise the caller's bytes are counted where they are,
+	 * and a refusal adds them to the count as any refused write does, so its
+	 * message names the exact total. An accepted write is counted again from its
+	 * copy, since the caller may change the array meanwhile.
+	 */
+	private void refuseWhatCannotFit(byte[] bytes, int offset, int length) {
+		synchronized (counter) {
+			long left = maxChars - charCount.get();
+			if (openCharacter.length + (long) length <= left) {
+				return;
+			}
+			long count = countCompletedCharacters(bytes, offset, length);
+			if (count <= left) {
+				return;
+			}
+			openCharacter = countedOpenCharacter;
+			long totalChars = charCount.addAndGet(count);
+			throw new SecurityException(localized("output_tester.output_maxExceeded", totalChars)); //$NON-NLS-1$
+		}
+	}
+
+	/**
 	 * Adds the characters these bytes complete to the count and returns the new
 	 * total, under the same lock as a reset. Characters count as in
 	 * {@link String#length()}: one beyond the basic range counts two. A byte that
@@ -142,35 +186,82 @@ final class TestOutStream extends OutputStream {
 	 */
 	private long addCompletedCharacters(byte[] bytes, int offset, int length) {
 		synchronized (counter) {
-			ByteBuffer input = withOpenCharacter(bytes, offset, length);
-			CharBuffer output = CharBuffer.allocate(Math.min(DECODE_CHUNK, input.remaining() + 1));
-			long count = 0;
-			CoderResult result;
-			do {
-				result = counter.decode(input, output, false);
-				count += output.position();
-				output.clear();
-				if (result.isError()) {
-					count += result.length();
-					input.position(input.position() + result.length());
-				}
-			} while (!result.isUnderflow());
-			openCharacter = new byte[input.remaining()];
-			input.get(openCharacter);
+			long count = countCompletedCharacters(bytes, offset, length);
+			openCharacter = countedOpenCharacter;
 			return charCount.addAndGet(count);
 		}
+	}
+
+	/**
+	 * Counts the characters these bytes complete after the open start of a
+	 * character, without adding them, and leaves the start they leave open in
+	 * {@link #countedOpenCharacter}. The open start is joined with them one byte at
+	 * a time until none of its bytes is still open, so counting never copies them.
+	 */
+	private long countCompletedCharacters(byte[] bytes, int offset, int length) {
+		synchronized (counter) {
+			byte[] open = openCharacter;
+			CharBuffer output = CharBuffer.allocate((int) Math.min(DECODE_CHUNK, open.length + (long) length + 1));
+			long count = 0;
+			int next = offset;
+			int end = offset + length;
+			while (open.length > 0 && next < end) {
+				ByteBuffer input = withOpenCharacter(open, bytes, next, 1);
+				next++;
+				count += completedCharacters(input, output);
+				if (input.remaining() <= 1) {
+					next -= input.remaining();
+					open = new byte[0];
+				} else {
+					open = remainingOf(input);
+				}
+			}
+			if (open.length == 0) {
+				ByteBuffer input = ByteBuffer.wrap(bytes, next, end - next);
+				count += completedCharacters(input, output);
+				open = remainingOf(input);
+			}
+			countedOpenCharacter = open;
+			return count;
+		}
+	}
+
+	/** The bytes a decoder left unread, the start of a character still open. */
+	private static byte[] remainingOf(ByteBuffer input) {
+		byte[] remaining = new byte[input.remaining()];
+		input.get(remaining);
+		return remaining;
+	}
+
+	/**
+	 * Counts the characters one chunk completes, leaving the start of an unfinished
+	 * character unread in it.
+	 */
+	private long completedCharacters(ByteBuffer input, CharBuffer output) {
+		long count = 0;
+		CoderResult result;
+		do {
+			result = counter.decode(input, output, false);
+			count += output.position();
+			output.clear();
+			if (result.isError()) {
+				count += result.length();
+				input.position(input.position() + result.length());
+			}
+		} while (!result.isUnderflow());
+		return count;
 	}
 
 	/**
 	 * Puts the start of an unfinished character in front of the new bytes, so the
 	 * decoder sees them as one run.
 	 */
-	private ByteBuffer withOpenCharacter(byte[] bytes, int offset, int length) {
-		if (openCharacter.length == 0) {
+	private static ByteBuffer withOpenCharacter(byte[] open, byte[] bytes, int offset, int length) {
+		if (open.length == 0) {
 			return ByteBuffer.wrap(bytes, offset, length);
 		}
-		byte[] joined = Arrays.copyOf(openCharacter, openCharacter.length + length);
-		System.arraycopy(bytes, offset, joined, openCharacter.length, length);
+		byte[] joined = Arrays.copyOf(open, open.length + length);
+		System.arraycopy(bytes, offset, joined, open.length, length);
 		return ByteBuffer.wrap(joined);
 	}
 }

@@ -113,10 +113,13 @@ tasks.withType(Test).configureEach {
     jvmArgumentProviders.add(aresJvmArguments)
 }
 
-// Ares reserved-package build boundary, version 2. Required; see Section 4 of
+// Ares reserved-package build boundary, version 3. Required; see Section 4 of
 // the manual. It gates every Test task as well as check, because
 // check.dependsOn test and not the reverse.
 apply from: 'gradle/AresReservedPackages.gradle'
+
+// Keeps exception details and stacks out of the test task's console log.
+apply from: 'gradle/AresHiddenReports.gradle'
 
 // Ares source-root report, version 1. Needed only by tests that run without a
 // security policy, which then take their exempt test classes from the folders

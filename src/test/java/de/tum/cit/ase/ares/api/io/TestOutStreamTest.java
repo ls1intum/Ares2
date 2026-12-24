@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -13,9 +14,12 @@ import java.io.IOException;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+
+import de.tum.cit.ase.ares.testutilities.ThreadAllocations;
 
 /**
  * Checks the stream that records what a test prints: its output limit, its
@@ -101,6 +105,7 @@ class TestOutStreamTest {
 		assertEquals(localized("output_tester.output_closed"), single.getMessage());
 		assertThrows(IOException.class, () -> stream.write(new byte[] { 'a' }));
 		assertThrows(IOException.class, () -> stream.write(new byte[] { 'a' }, 0, 1));
+		assertThrows(IOException.class, () -> stream.write(new byte[] { 'a' }, 1, 5));
 	}
 
 	/**
@@ -251,6 +256,127 @@ class TestOutStreamTest {
 
 		assertDoesNotThrow(() -> stream.write('a'));
 		assertThrows(SecurityException.class, () -> stream.write('b'));
+	}
+
+	/**
+	 * Both array writes hand the mirror a private copy of the requested slice, not
+	 * the caller's array, and that copy holds the bytes that were counted and kept.
+	 * A thread changing the caller's array during a write therefore cannot make the
+	 * stream keep or mirror bytes it never counted.
+	 */
+	@Test
+	void arrayWritesWorkOnAPrivateCopy() throws IOException {
+		List<byte[]> mirrored = new ArrayList<>();
+		List<String> received = new ArrayList<>();
+		ByteArrayOutputStream mirror = new ByteArrayOutputStream() {
+
+			/** Remembers the array the stream handed over, then records it. */
+			@Override
+			public void write(byte[] bytes, int offset, int length) {
+				mirrored.add(bytes);
+				super.write(bytes, offset, length);
+			}
+		};
+		TestOutStream stream = new TestOutStream(output -> received.add(output.toString()), mirror, 2);
+		byte[] whole = { (byte) 0xE6, (byte) 0x97, (byte) 0xA5 };
+		byte[] slice = { 'x', 'b', 'x' };
+
+		stream.write(whole);
+		stream.write(slice, 1, 1);
+		whole[0] = 'a';
+		slice[1] = 'y';
+		stream.flush();
+
+		assertEquals(2, mirrored.size());
+		assertNotSame(whole, mirrored.get(0));
+		assertNotSame(slice, mirrored.get(1));
+		assertArrayEquals(new byte[] { (byte) 0xE6, (byte) 0x97, (byte) 0xA5 }, mirrored.get(0));
+		assertArrayEquals(new byte[] { 'b' }, mirrored.get(1));
+		assertEquals(List.of("\u65e5b"), received);
+		assertArrayEquals(new byte[] { (byte) 0xE6, (byte) 0x97, (byte) 0xA5, 'b' }, mirror.toByteArray());
+	}
+
+	/**
+	 * A write past the limit is refused before the stream copies it: the refusal
+	 * allocates far less than the write's own size, names the exact total and
+	 * mirrors nothing. That holds far beyond the limit and for a write with fewer
+	 * than four bytes per character over it.
+	 *
+	 * @param limit the stream's limit.
+	 */
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.ValueSource(longs = { 1, 5 * 1024 * 1024 })
+	void aWriteThatCannotFitIsRefusedBeforeItIsCopied(long limit) {
+		ByteArrayOutputStream mirror = new ByteArrayOutputStream();
+		TestOutStream stream = new TestOutStream(output -> {
+		}, mirror, limit);
+		byte[] huge = new byte[16 * 1024 * 1024];
+		Arrays.fill(huge, (byte) 'a');
+		TestOutStream warmUp = new TestOutStream(output -> {
+		}, null, 1);
+		assertThrows(SecurityException.class, () -> warmUp.write(huge, 0, 8));
+		SecurityException[] refused = new SecurityException[1];
+
+		long allocated = ThreadAllocations
+				.allocatedWhile(() -> refused[0] = assertThrows(SecurityException.class, () -> stream.write(huge)));
+
+		assertEquals(localized("output_tester.output_maxExceeded", (long) huge.length), refused[0].getMessage());
+		assertTrue(allocated < huge.length / 16, "the refusal allocated " + allocated + " bytes");
+		assertEquals(0, mirror.size());
+	}
+
+	/**
+	 * A write with more bytes than the limit has left, whose characters still fit,
+	 * is counted exactly, kept and mirrored, and the count goes on from there.
+	 */
+	@Test
+	void aWriteWithMoreBytesThanTheLimitLeftIsTakenWhenItsCharactersFit() throws IOException {
+		List<String> received = new ArrayList<>();
+		ByteArrayOutputStream mirror = new ByteArrayOutputStream();
+		TestOutStream stream = new TestOutStream(output -> received.add(output.toString()), mirror, 5);
+
+		stream.write("\u65e5\u65e5".getBytes(StandardCharsets.UTF_8));
+		stream.write("abc".getBytes(StandardCharsets.UTF_8));
+		stream.flush();
+
+		assertEquals(List.of("\u65e5\u65e5abc"), received);
+		assertEquals("\u65e5\u65e5abc", mirror.toString(StandardCharsets.UTF_8));
+		SecurityException refused = assertThrows(SecurityException.class, () -> stream.write('x'));
+		assertEquals(localized("output_tester.output_maxExceeded", 6L), refused.getMessage());
+	}
+
+	/**
+	 * A character whose bytes fall into two of the chunks the stream counts in
+	 * counts once, and the count goes on from there.
+	 */
+	@Test
+	void aCharacterAcrossTwoCountingChunksCountsOnce() throws IOException {
+		List<String> received = new ArrayList<>();
+		TestOutStream stream = new TestOutStream(output -> received.add(output.toString()), null, 1024);
+		String text = "a".repeat(1023) + "\u65e5";
+
+		stream.write(text.getBytes(StandardCharsets.UTF_8));
+		stream.flush();
+
+		assertEquals(List.of(text), received);
+		SecurityException refused = assertThrows(SecurityException.class, () -> stream.write('x'));
+		assertEquals(localized("output_tester.output_maxExceeded", 1025L), refused.getMessage());
+	}
+
+	/**
+	 * An open start that the next byte shows to be invalid counts one, and the next
+	 * byte then starts a character of its own, as one longer write counts it.
+	 */
+	@Test
+	void anInvalidOpenStartCountsOneAndTheNextByteStartsAnew() throws IOException {
+		TestOutStream stream = new TestOutStream(output -> {
+		}, null, 3);
+
+		stream.write(new byte[] { (byte) 0xE6 });
+		stream.write(new byte[] { (byte) 0xF0, (byte) 0x9F, (byte) 0x98, (byte) 0x80 });
+
+		SecurityException refused = assertThrows(SecurityException.class, () -> stream.write('x'));
+		assertEquals(localized("output_tester.output_maxExceeded", 4L), refused.getMessage());
 	}
 
 	/** An in-memory mirror that remembers whether it was closed. */

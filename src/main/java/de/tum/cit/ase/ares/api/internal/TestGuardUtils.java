@@ -6,7 +6,10 @@ import static org.junit.platform.commons.support.AnnotationSupport.findAnnotatio
 import java.lang.annotation.*;
 import java.lang.reflect.*;
 import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -17,6 +20,7 @@ import org.slf4j.*;
 
 import de.tum.cit.ase.ares.api.*;
 import de.tum.cit.ase.ares.api.context.*;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.VisibilityAndScheduleConfiguration;
 
 /**
  * This class handles public/hidden tests and deadline evaluation.
@@ -36,34 +40,97 @@ public final class TestGuardUtils {
 	private static final Pattern DURATION_PATTERN = Pattern
 			.compile("(?:(?<d>\\d++)d)?\\s*+(?:\\b(?<h>\\d++)h)?\\s*+(?:\\b(?<m>\\d++)m)?", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
 
+	/**
+	 * How a deadline appears in a message: date, time to the second the guard
+	 * compares, with any fraction, the time zone it was given in and the offset
+	 * from UTC it has then, such as
+	 * {@code 2026-12-24 23:59:00 Europe/Berlin (UTC+01:00)}.
+	 */
+	private static final DateTimeFormatter DEADLINE_IN_MESSAGES = new DateTimeFormatterBuilder()
+			.append(DateTimeFormatter.ISO_LOCAL_DATE).appendLiteral(' ').append(DateTimeFormatter.ISO_LOCAL_TIME)
+			.appendLiteral(' ').appendZoneId().appendLiteral(" (UTC").appendOffset("+HH:MM", "+00:00") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+			.appendLiteral(')').toFormatter(Locale.ROOT);
+
+	/**
+	 * The clock hidden tests are scheduled by: the system clock, replaced only by
+	 * Ares's own tests through {@link #useClock(Clock)}.
+	 */
+	private static volatile Clock schedulingClock = Clock.systemDefaultZone();
+
 	private TestGuardUtils() {
 	}
 
 	/**
+	 * The current time as hidden-test scheduling sees it.
+	 *
+	 * @return the current time
+	 */
+	public static ZonedDateTime schedulingTime() {
+		return ZonedDateTime.now(schedulingClock);
+	}
+
+	/**
+	 * Replaces the scheduling clock, so Ares's own tests can move time. It is
+	 * package-private and not part of the API; like every such member, it relies on
+	 * Ares refusing student classes in its own packages.
+	 *
+	 * @param clock the clock to use from now on.
+	 */
+	static void useClock(Clock clock) {
+		schedulingClock = Objects.requireNonNull(clock);
+	}
+
+	/**
+	 * A deadline as messages show it, such as
+	 * {@code 2026-12-24 23:59:00 Europe/Berlin (UTC+01:00)}.
+	 *
+	 * @param deadline the deadline.
+	 * @return the deadline with its time zone
+	 */
+	public static String deadlineInMessages(ZonedDateTime deadline) {
+		return DEADLINE_IN_MESSAGES.format(deadline);
+	}
+
+	/**
 	 * Decides whether a test may run now. A hidden test runs only after its
-	 * deadline, with extensions, or before its activation time. Otherwise, and for
-	 * a public test that names a deadline, it throws a {@link SecurityException}
-	 * with the Ares prefix.
+	 * deadline, with extensions, or before its activation time. Otherwise it throws
+	 * a {@link SecurityException} with the Ares prefix naming the deadline, as it
+	 * does for a public test that names a deadline.
 	 *
 	 * @param context the context of the test
 	 * @throws SecurityException if the test is set up wrongly or a hidden test may
 	 *                           not run yet
 	 */
 	public static void checkForHidden(TestContext context) {
+		checkForHidden(context, schedulingTime());
+	}
+
+	/**
+	 * Decides whether a test may run at the given time, as
+	 * {@link #checkForHidden(TestContext)} does for the current one.
+	 *
+	 * @param context the context of the test
+	 * @param now     the time to decide for
+	 * @throws SecurityException if the test is set up wrongly or a hidden test may
+	 *                           not run at that time
+	 */
+	public static void checkForHidden(TestContext context, ZonedDateTime now) {
+		Optional<VisibilityAndScheduleConfiguration> policy = ConfigurationUtils
+				.findPolicyVisibilityAndSchedule(context);
 		if (hasAnnotationType(context, TestType.HIDDEN)) {
 			if (hasAnnotationType(context, TestType.PUBLIC)) {
 				throw new SecurityException(localized("test_guard.test_cannot_be_public_and_hidden", nameOf(context))); //$NON-NLS-1$
 			}
-			var now = ZonedDateTime.now();
-			var finalDeadline = extractDeadline(context);
+			var finalDeadline = extractDeadline(context, policy);
 			if (now.isAfter(finalDeadline)) {
 				return;
 			}
-			Optional<ZonedDateTime> activationBefore = extractActivationBefore(context);
+			Optional<ZonedDateTime> activationBefore = extractActivationBefore(context, policy);
 			if (activationBefore.map(now::isBefore).orElse(false)) {
 				return;
 			}
-			throw new SecurityException(localized("test_guard.hidden_test_before_deadline_message")); //$NON-NLS-1$
+			throw new SecurityException(localized("test_guard.hidden_test_before_deadline_message", //$NON-NLS-1$
+					deadlineInMessages(finalDeadline)));
 		}
 		if (resolveDeadlineAnnotations(context).hasAnyDeadlineAnnotation()) {
 			throw new SecurityException(localized("test_guard.public_test_cannot_have_deadline", nameOf(context))); //$NON-NLS-1$
@@ -91,6 +158,22 @@ public final class TestGuardUtils {
 
 	public static ResolvedDeadlineAnnotations resolveDeadlineAnnotations(Optional<Class<?>> testClass,
 			Optional<Method> testMethod) {
+		return resolveDeadlineAnnotations(testClass, testMethod, Optional.empty());
+	}
+
+	/**
+	 * Resolves the effective deadline with the policy as the outermost level: a
+	 * method {@code @Deadline} first, then a class one, then the policy's, each
+	 * with the extensions that apply to it. The flags report annotations only, so
+	 * the policy never counts as a deadline annotation on a public test.
+	 *
+	 * @param testClass  the test's class.
+	 * @param testMethod the test's method.
+	 * @param policy     the active policy's hidden-test schedule, if any.
+	 * @return the effective deadline and which annotations were found
+	 */
+	public static ResolvedDeadlineAnnotations resolveDeadlineAnnotations(Optional<Class<?>> testClass,
+			Optional<Method> testMethod, Optional<VisibilityAndScheduleConfiguration> policy) {
 		Optional<ZonedDateTime> methodDeadline = getDeadlineOf(testMethod);
 		Optional<Duration> methodExtension = getExtensionDurationOf(testMethod);
 		Optional<ZonedDateTime> classDeadline = getDeadlineOf(testClass);
@@ -99,7 +182,9 @@ public final class TestGuardUtils {
 		if (methodDeadline.isPresent()) {
 			effectiveDeadline = methodDeadline.map(value -> value.plus(methodExtension.orElse(Duration.ZERO)));
 		} else {
-			effectiveDeadline = classDeadline.map(value -> value.plus(classExtension.orElse(Duration.ZERO)))
+			effectiveDeadline = classDeadline
+					.or(() -> policy.map(VisibilityAndScheduleConfiguration::effectiveDeadline))
+					.map(value -> value.plus(classExtension.orElse(Duration.ZERO)))
 					.map(value -> value.plus(methodExtension.orElse(Duration.ZERO)));
 		}
 		return new ResolvedDeadlineAnnotations(effectiveDeadline, methodDeadline.isPresent(), classDeadline.isPresent(),
@@ -118,7 +203,22 @@ public final class TestGuardUtils {
 	 * @throws SecurityException if the test has no deadline
 	 */
 	public static ZonedDateTime extractDeadline(TestContext context) {
-		var deadline = extractDeadline(context.testClass(), context.testMethod());
+		return extractDeadline(context, ConfigurationUtils.findPolicyVisibilityAndSchedule(context));
+	}
+
+	/**
+	 * The effective deadline of a hidden test, with the policy as the outermost
+	 * level.
+	 *
+	 * @param context the test's context.
+	 * @param policy  the active policy's hidden-test schedule, if any.
+	 * @return the deadline
+	 * @throws SecurityException when no annotation and no policy sets one
+	 */
+	public static ZonedDateTime extractDeadline(TestContext context,
+			Optional<VisibilityAndScheduleConfiguration> policy) {
+		var deadline = resolveDeadlineAnnotations(context.testClass(), context.testMethod(), policy)
+				.effectiveDeadline();
 		if (deadline.isPresent()) {
 			return deadline.get();
 		}
@@ -141,8 +241,22 @@ public final class TestGuardUtils {
 	}
 
 	public static Optional<ZonedDateTime> extractActivationBefore(TestContext context) {
+		return extractActivationBefore(context, ConfigurationUtils.findPolicyVisibilityAndSchedule(context));
+	}
+
+	/**
+	 * The date before which a hidden test always runs: a method
+	 * {@code @ActivateHiddenBefore} first, then a class one, then the policy's.
+	 *
+	 * @param context the test's context.
+	 * @param policy  the active policy's hidden-test schedule, if any.
+	 * @return the date, if any level sets one
+	 */
+	public static Optional<ZonedDateTime> extractActivationBefore(TestContext context,
+			Optional<VisibilityAndScheduleConfiguration> policy) {
 		var methodLevel = getActivationBeforeOf(context.testMethod());
-		return methodLevel.or(() -> getActivationBeforeOf(context.testClass()));
+		return methodLevel.or(() -> getActivationBeforeOf(context.testClass()))
+				.or(() -> policy.flatMap(VisibilityAndScheduleConfiguration::alwaysRunBefore));
 	}
 
 	public static Optional<ZonedDateTime> getDeadlineOf(Optional<? extends AnnotatedElement> element) {

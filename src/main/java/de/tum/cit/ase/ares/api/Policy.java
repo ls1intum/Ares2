@@ -12,6 +12,8 @@ import java.lang.annotation.Target;
 
 import org.apiguardian.api.API;
 
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
+
 /**
  * This annotation is used to specify the security policy that should be used
  * for {@link de.tum.cit.ase.ares.api.jupiter.PublicTest} or
@@ -65,4 +67,16 @@ public @interface Policy {
 	 *         to deactivate Ares security checks.
 	 */
 	boolean activated() default true;
+
+	/**
+	 * Presets this test adds to the policy file named by {@link #value()}, on top
+	 * of the presets the file names itself. Read only when the tests run with Ares
+	 * (postcompile); precompile reads its policy without this annotation. Presets
+	 * without a policy file are refused, since a preset cannot say which code is
+	 * supervised.
+	 *
+	 * @since 2.3.0
+	 * @return the presets; empty by default.
+	 */
+	SecurityPolicyPreset[] presets() default {};
 }
