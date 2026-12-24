@@ -149,7 +149,11 @@ argument source on its own thread and works itself in between, so Ares allows fi
 It interrupts a source that takes longer, and only its test fails.
 The report can then show the interruption first and the timeout below it, as an added failure.
 If the source ignores that, JUnit cannot go on. Ares then ends the test JVM and names the test in the
-build log. The build tool can then lack the results of that test class.
+build log, unless the test is hidden or the source belongs to a class. The build tool can then lack
+the results of that test class.
+
+With such a limit, each step of reading a `@TestFactory` runs on a new thread. A plain `ThreadLocal`
+does not carry over between two elements of the stream.
 
 A shutdown hook has the same ten seconds in every run, after a normal end too.
 
