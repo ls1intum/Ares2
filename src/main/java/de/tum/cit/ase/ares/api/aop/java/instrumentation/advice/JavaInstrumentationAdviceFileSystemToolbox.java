@@ -10,6 +10,8 @@ import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.channels.FileChannel;
 import java.nio.channels.NetworkChannel;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
@@ -23,6 +25,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -355,6 +358,10 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		Path actualPath = target.path();
 		requireTrustedRuntimeType(actualPath);
+		if (target.archive() != null) {
+			return checkIfPathIsForbidden(new FileTarget(actualPath, target.entry()),
+					pathsAllowedForArchive(target.archive(), allowedPathsAsStrings));
+		}
 		if (allowedPathsAsStrings == null || allowedPathsAsStrings.length == 0) {
 			return true;
 		}
@@ -513,7 +520,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		@Nullable
 		Path path = variableToPath(value, true);
-		return path == null ? value : new FileTarget(path, true);
+		return path == null ? value : new FileTarget(path, true, archiveHolding(value));
 	}
 
 	/**
@@ -751,6 +758,13 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				// Path is an interface; a student implementation could run code in
 				// toAbsolutePath(). Only call into trusted JDK path impls.
 				requireTrustedRuntimeType(variableValue);
+				@Nullable
+				FileSystem archive = archiveHolding(variableValue);
+				if (archive != null) {
+					synchronized (HANDLES_CREATED_UNDER_CHECK) {
+						return ARCHIVES_OPENED_UNDER_CHECK.get(archive);
+					}
+				}
 				return ((Path) variableValue).toAbsolutePath();
 			} else if (variableValue instanceof URI uri) {
 				if (!"file".equalsIgnoreCase(uri.getScheme())) {
@@ -822,7 +836,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	private static FileTarget variableToTarget(@Nullable Object variableValue,
 			boolean allowNonExistingPathsToBeConsidered) {
 		Path path = variableToPath(variableValue, allowNonExistingPathsToBeConsidered);
-		return path == null ? null : new FileTarget(path);
+		return path == null ? null : new FileTarget(path, false, archiveHolding(variableValue));
 	}
 	// </editor-fold>
 
@@ -1441,6 +1455,130 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	private static Object handlesPolicy;
 
 	/**
+	 * The archive whose opening Ares allowed on this thread, by its place, and
+	 * whether it did not exist yet, until the opening returns.
+	 */
+	@Nonnull
+	private static final ThreadLocal<Map.Entry<Path, Boolean>> ARCHIVE_BEING_OPENED = new ThreadLocal<>();
+
+	/**
+	 * The ZIP file systems that a checked call opened, held weakly, with the place
+	 * of their archive. A path inside any other file system stays unknown to Ares.
+	 */
+	@Nonnull
+	private static final Map<FileSystem, Path> ARCHIVES_OPENED_UNDER_CHECK = new WeakHashMap<>();
+
+	/**
+	 * Notes the archive that an allowed {@code newFileSystem} call is about to
+	 * open. A link, an archive inside another one, and a call that lets a provider
+	 * or class loader from outside the JDK take part are not noted, so their inside
+	 * stays refused.
+	 *
+	 * @param methodName the called method
+	 * @param parameters its arguments
+	 * @param instance   the provider, or {@code null}
+	 */
+	private static void noteArchiveOpening(@Nonnull String methodName, @Nullable Object[] parameters,
+			@Nullable Object instance) {
+		if (!"newFileSystem".equals(methodName)) {
+			return;
+		}
+		ARCHIVE_BEING_OPENED.remove();
+		if (!(parameterAt(parameters, 0) instanceof Path file) || instance != null && !isFromTheJdk(instance)
+				|| Arrays.stream(parameters).anyMatch(ClassLoader.class::isInstance)) {
+			return;
+		}
+		requireTrustedRuntimeType(file);
+		if (!FileSystems.getDefault().equals(file.getFileSystem()) || Files.isSymbolicLink(file)) {
+			return;
+		}
+		@Nullable
+		Path place = entryPlace(file.toAbsolutePath());
+		if (place != null) {
+			ARCHIVE_BEING_OPENED.set(Map.entry(place, !Files.exists(file, LinkOption.NOFOLLOW_LINKS)));
+		}
+	}
+
+	/**
+	 * Remembers a ZIP file system that a noted opening returned.
+	 *
+	 * @param opened what the call returned, or {@code null}
+	 */
+	private static void rememberArchive(@Nullable Object opened) {
+		Map.Entry<Path, Boolean> noted = ARCHIVE_BEING_OPENED.get();
+		if (noted == null || !isZipFileSystem(opened)) {
+			return;
+		}
+		ARCHIVE_BEING_OPENED.remove();
+		synchronized (HANDLES_CREATED_UNDER_CHECK) {
+			ARCHIVES_OPENED_UNDER_CHECK.put((FileSystem) opened, noted.getKey());
+			if (noted.getValue()) {
+				forgetHandlesOfAnotherPolicy();
+				HANDLES_CREATED_UNDER_CHECK.put(opened, Boolean.TRUE);
+			}
+		}
+	}
+
+	/**
+	 * Returns the ZIP file system a path is in, if a checked call opened it.
+	 *
+	 * @param value the path, of a JDK type
+	 * @return the file system, or {@code null}
+	 */
+	@Nullable
+	private static FileSystem archiveHolding(@Nullable Object value) {
+		if (!(value instanceof Path path) || !isFromTheJdk(value) || !isZipFileSystem(path.getFileSystem())) {
+			return null;
+		}
+		synchronized (HANDLES_CREATED_UNDER_CHECK) {
+			return ARCHIVES_OPENED_UNDER_CHECK.containsKey(path.getFileSystem()) ? path.getFileSystem() : null;
+		}
+	}
+
+	/**
+	 * Returns the paths that decide about the inside of an archive. Reading needs
+	 * the read rule of the archive. Anything else changes the archive, so it needs
+	 * the overwrite rule, or the create rule if the checked opening made it.
+	 *
+	 * @param archive      the ZIP file system
+	 * @param allowedPaths the paths for the action, as for an ordinary file
+	 * @return the paths, or {@code null} if no rule applies
+	 */
+	@Nullable
+	private static String[] pathsAllowedForArchive(@Nonnull FileSystem archive, @Nullable String[] allowedPaths) {
+		@Nullable
+		Object readable = getValueFromSettings("pathsAllowedToBeRead");
+		@Nullable
+		Object executable = getValueFromSettings("pathsAllowedToBeExecuted");
+		if (allowedPaths == readable) {
+			return allowedPaths;
+		}
+		return allowedPaths != null && allowedPaths == executable ? null : pathsAllowedForWriteThrough(archive);
+	}
+
+	/**
+	 * Tells whether an object is the JDK's own ZIP file system.
+	 *
+	 * @param object the object, or {@code null}
+	 * @return whether it is one
+	 */
+	private static boolean isZipFileSystem(@Nullable Object object) {
+		return object instanceof FileSystem && isFromTheJdk(object)
+				&& "jdk.nio.zipfs.ZipFileSystem".equals(object.getClass().getName());
+	}
+
+	/**
+	 * Tells whether a class loader of the JDK defined an object's class.
+	 *
+	 * @param object the object
+	 * @return whether it did
+	 */
+	private static boolean isFromTheJdk(@Nonnull Object object) {
+		ClassLoader loader = object.getClass().getClassLoader();
+		return loader == null || loader == ClassLoader.getPlatformClassLoader();
+	}
+
+	/**
 	 * Notes the file an allowed opening is about to create: the first path argument
 	 * that names nothing yet, not even a link.
 	 *
@@ -1475,13 +1613,14 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	public static void rememberCreatedHandle(@Nullable Object handle, boolean failed) {
 		@Nullable
 		String created = ALLOWED_CREATION.get();
-		if (created == null) {
-			return;
-		}
-		if (!enterAdvice()) {
+		if (created == null && ARCHIVE_BEING_OPENED.get() == null || !enterAdvice()) {
 			return;
 		}
 		try {
+			rememberArchive(handle);
+			if (created == null) {
+				return;
+			}
 			ALLOWED_CREATION.remove();
 			if (failed || !isFileHandle(handle) || !isJdkObject(handle)) {
 				return;
@@ -1570,7 +1709,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * @return whether its opening created the file under a checked create rule
 	 */
 	static boolean isHandleCreatedUnderCheck(@Nullable Object handle) {
-		if (!isJdkObject(handle)) {
+		if (!isJdkObject(handle) && !isZipFileSystem(handle)) {
 			return false;
 		}
 		Object parent = handle instanceof FileChannel ? declaredFieldValue(handle, "parent") : null;
@@ -2473,6 +2612,12 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	private static List<Map.Entry<String, Boolean>> deriveActionChecks(@Nonnull String defaultAction,
 			@Nonnull String declaringTypeName, @Nonnull String methodName, @Nullable Object[] parameters,
 			@Nonnull String[] parameterTypes, @Nullable Object instance) {
+		if ("newFileSystem".equals(methodName)) {
+			FileTarget archive = variableToTarget(parameterAt(parameters, 0), true);
+			return archive == null || Files.exists(archive.path(), LinkOption.NOFOLLOW_LINKS)
+					? List.of(Map.entry("read", false))
+					: List.of(Map.entry("create", true), Map.entry("read", true));
+		}
 		FileChannel.MapMode mapMode = extractMapMode(parameters);
 		if (mapMode != null) {
 			return List.of(Map.entry("READ_ONLY".equals(mapMode.toString()) ? "read" : "overwrite", false));
@@ -3272,6 +3417,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 							methodName);
 			if (fileSystemMethodToCheck == null) {
 				ALLOWED_CREATION.remove();
+				ARCHIVE_BEING_OPENED.remove();
 				return;
 			}
 			if (("java.util.jar.JarFile".equals(declaringTypeName) || "java.util.zip.ZipFile".equals(declaringTypeName))
@@ -3294,6 +3440,10 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 			refuseChangeOfProtectedPath(action, declaringTypeName, methodName, fullMethodSignature, attributes,
 					parameters, instance, fileSystemMethodToCheck, studentCalledMethod);
+			if (isStepOfWritingAnArchive(methodName, parameters)
+					|| isAllowedStepOfCopyingBetweenFileSystems(declaringTypeName, methodName, parameters)) {
+				return;
+			}
 			checkMoveAddsNoAccess(action, declaringTypeName, methodName, parameters, instance, fileSystemMethodToCheck,
 					studentCalledMethod, fullMethodSignature);
 			if (checkLinkSpecialCase(action, declaringTypeName, methodName, parameters, instance,
@@ -3337,6 +3487,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			if (createsAFile) {
 				noteAllowedCreation(parameters, ignoredParameters);
 			}
+			noteArchiveOpening(methodName, parameters, instance);
 		} finally {
 			exitAdvice();
 		}
@@ -3385,7 +3536,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		boolean deletes = "delete".equals(action);
 		if (!deletes && !"create".equals(action)
 				|| !isOwnStepOfJdkMethod(JavaInstrumentationAdviceFileSystemToolbox::isStepOfCopyingAStream,
-						frame -> isMethod(frame, "java.nio.file.Files", "copy"))
+						frame -> isMethod(frame, "java.nio.file.Files", "copy") || isCopyBetweenFileSystems(frame))
 						&& !isOwnStepOfJdkMethod(
 								frame -> STEPS_OF_WRITING_A_PICTURE
 										.contains(frame.getClassName() + "." + frame.getMethodName()),
@@ -3409,6 +3560,37 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
+	 * Tells whether a frame is the JDK method that copies a file from one file
+	 * system to another for {@code Files.copy} or {@code Files.move}. It works on
+	 * the source and target of that call only.
+	 *
+	 * @param frame the frame
+	 * @return {@code true} for that method
+	 */
+	private static boolean isCopyBetweenFileSystems(@Nonnull StackWalker.StackFrame frame) {
+		return isMethod(frame, "java.nio.file.CopyMoveHelper", "copyToForeignTarget");
+	}
+
+	/**
+	 * Tells whether the JDK, having deleted the target of a checked copy between
+	 * two file systems, fills it again from the source's stream. The overwrite rule
+	 * allows that step.
+	 *
+	 * @param declaringTypeName the called method's class
+	 * @param methodName        the called method
+	 * @param parameters        its arguments
+	 * @return {@code true} for a step that needs no further check
+	 */
+	private static boolean isAllowedStepOfCopyingBetweenFileSystems(@Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nullable Object[] parameters) {
+		return "java.nio.file.Files".equals(declaringTypeName) && "copy".equals(methodName)
+				&& isOwnStepOfJdkMethod(frame -> isMethod(frame, "java.nio.file.Files", "copy"),
+						JavaInstrumentationAdviceFileSystemToolbox::isCopyBetweenFileSystems)
+				&& !checkIfPathIsForbidden(variableToTarget(parameterAt(parameters, 1), true),
+						getValueFromSettings("pathsAllowedToBeOverwritten"));
+	}
+
+	/**
 	 * Tells whether a frame is a step of {@code Files.copy} on its target.
 	 *
 	 * @param frame the frame, of a class the JVM loaded itself
@@ -3419,6 +3601,55 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		return STEPS_OF_COPYING_A_STREAM.contains(frame.getMethodName())
 				&& ("java.nio.file.Files".equals(className) || "java.nio.file.spi.FileSystemProvider".equals(className)
 						|| className.startsWith("sun.nio.fs.") && className.endsWith("FileSystemProvider"));
+	}
+
+	/**
+	 * Tells whether the JDK's ZIP file system itself writes back an archive that a
+	 * checked call opened: it makes a temporary file of its own beside the archive,
+	 * deletes the archive and moves that file there. The rules that allow changing
+	 * the inside of the archive allow this too. Any other file is checked.
+	 *
+	 * @param methodName the called method
+	 * @param parameters its arguments
+	 * @return {@code true} for a step that needs no further check
+	 */
+	private static boolean isStepOfWritingAnArchive(@Nonnull String methodName, @Nullable Object[] parameters) {
+		if (parameters == null || !isOwnStepOfZipFileSystem()) {
+			return false;
+		}
+		if ("createTempFile".equals(methodName)) {
+			return parameterAt(parameters, 0) instanceof Path folder
+					&& isChangeableArchive(folder.resolve("zipfstmp.tmp"));
+		}
+		return Arrays.stream(parameters).filter(Path.class::isInstance)
+				.allMatch(file -> isChangeableArchive((Path) file));
+	}
+
+	/**
+	 * Tells whether a file is an archive a checked call opened and the policy lets
+	 * the code change, or is named as the JDK names its temporary files beside one.
+	 *
+	 * @param file the file, of a JDK type
+	 * @return whether it is one
+	 */
+	private static boolean isChangeableArchive(@Nonnull Path file) {
+		requireTrustedRuntimeType(file);
+		@Nullable
+		Path place = entryPlace(file.toAbsolutePath());
+		if (place == null) {
+			return false;
+		}
+		String name = String.valueOf(place.getFileName());
+		boolean temporary = name.startsWith("zipfstmp") && name.endsWith(".tmp");
+		Map<FileSystem, Path> archives;
+		synchronized (HANDLES_CREATED_UNDER_CHECK) {
+			archives = new HashMap<>(ARCHIVES_OPENED_UNDER_CHECK);
+		}
+		return archives.entrySet().stream()
+				.filter(archive -> archive.getValue().equals(place)
+						|| temporary && archive.getValue().resolveSibling(name).equals(place))
+				.anyMatch(archive -> !checkIfPathIsForbidden(new FileTarget(archive.getValue(), true, archive.getKey()),
+						getValueFromSettings("pathsAllowedToBeOverwritten")));
 	}
 
 	/**
