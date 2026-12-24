@@ -3,6 +3,12 @@ package de.tum.cit.ase.ares.api.jupiter;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 
+import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.Parameter;
 import java.lang.reflect.Field;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -77,6 +83,78 @@ class PlainTestsOfTheRunTest {
 		}
 	}
 
+	/** A template class whose Ares test JUnit names only while it runs. */
+	@ParameterizedClass
+	@ValueSource(ints = 1)
+	static class TemplateWithAnAresTest {
+
+		/** The argument. */
+		@Parameter
+		int number;
+
+		/** A test Ares guards. */
+		@PublicTest
+		void guarded() {
+			assertEquals(1, number);
+		}
+	}
+
+	/** A template class whose only Ares test is in a nested class. */
+	@ParameterizedClass
+	@ValueSource(ints = 1)
+	static class TemplateWithANestedAresTest {
+
+		/** The argument. */
+		@Parameter
+		int number;
+
+		/** The nested class. */
+		@Nested
+		class Inner {
+
+			/** A test Ares guards. */
+			@PublicTest
+			void guarded() {
+				assertEquals(1, number);
+			}
+		}
+	}
+
+	/** A template class with a plain test only. */
+	@ParameterizedClass
+	@ValueSource(ints = 1)
+	static class PlainTemplate {
+
+		/** The argument. */
+		@Parameter
+		int number;
+
+		/** A plain test. */
+		@Test
+		void plain() {
+			assertEquals(1, number);
+		}
+	}
+
+	/** A plain class whose nested tests a guarded class inherits. */
+	static class Inherited {
+
+		/** The nested class. */
+		@Nested
+		class Inner {
+
+			/** Guarded only where the class around it is. */
+			@Test
+			void nested() {
+			}
+		}
+	}
+
+	/** Runs the inherited nested tests as Ares tests. */
+	@Public
+	static class GuardedHeir extends Inherited {
+	}
+
 	/** Whether the checks are lifted now. */
 	private static boolean lifted() throws ReflectiveOperationException {
 		Field suspended = JavaAOPTestCaseSettings.class.getDeclaredField("supervisionSuspended");
@@ -142,6 +220,41 @@ class PlainTestsOfTheRunTest {
 	void aTestGuardedThroughAnInterfaceKeepsTheChecks() throws ReflectiveOperationException {
 		start(GuardedByAnInterface.class, "nested()");
 		assertEquals(false, lifted());
+	}
+
+	/**
+	 * A template class keeps the checks if a method or nested class of it is an
+	 * Ares test, although JUnit names those only while it runs the template.
+	 *
+	 * @param template the simple name of the template class
+	 * @param plain    whether it has plain tests only
+	 */
+	@ParameterizedTest
+	@CsvSource({ "TemplateWithAnAresTest, false", "TemplateWithANestedAresTest, false", "PlainTemplate, true" })
+	void aTemplateClassLiftsTheChecksOnlyWithoutAnAresTest(String template, boolean plain)
+			throws ReflectiveOperationException {
+		String name = "PlainTestsOfTheRunTest$" + template;
+		start(Class.forName("de.tum.cit.ase.ares.api.jupiter." + name), name);
+		assertEquals(plain, lifted());
+	}
+
+	/** A nested test counts as guarded by the class it runs in, not its own. */
+	@Test
+	void anInheritedNestedTestIsGuardedByTheClassItRunsIn() throws ReflectiveOperationException {
+		start(GuardedHeir.class, "nested()");
+		assertEquals(false, lifted());
+		start(Inherited.class, "nested()");
+		assertEquals(true, lifted());
+	}
+
+	/** A plain class that ends leaves a test armed since then as it is. */
+	@Test
+	void aPlainClassThatEndsLeavesALaterTestArmed() throws ReflectiveOperationException {
+		TestIdentifier plain = start(Plain.class, "PlainTestsOfTheRunTest$Plain");
+		JavaAOPTestCase.setJavaAdviceSettingValue("supervisionSuspended", false, "ARCHUNIT", "ASPECTJ");
+		JavaAOPTestCase.setJavaAdviceSettingValue("supervisionEndedOnThread", null, "ARCHUNIT", "ASPECTJ");
+		listener.executionFinished(plain, TestExecutionResult.successful());
+		assertEquals(false, JavaAOPTestCaseSettings.isSupervisionEnded());
 	}
 
 	/** A test whose class cannot be loaded, or without a source, is not plain. */
