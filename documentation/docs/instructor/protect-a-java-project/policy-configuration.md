@@ -120,12 +120,16 @@ student code, every test under that policy fails with the reason. A static `@Tem
 fail.
 
 A thread that starts before its test, in a field, a constructor or `@BeforeAll`, keeps the
-allowances of that phase until Ares applies the policy of the next test.
+allowances of that phase until Ares applies the policy of the next test. A set-up without a policy
+runs unrestricted, with one limit. Once an Ares test has run, Ares can refuse a parallel stream or
+another shared thread pool there, because Java reuses threads from before. Put the `@Policy` on the
+class to give such a set-up its own allowances.
 
 Once a test has ended, Ares refuses everything the policy restricts to code the test left running,
 such as a thread or a shutdown hook. Between two tests of a parameterised test, a parameterised
 class or a test factory with a policy, such code gets the allowances of that container instead,
-until the container ends.
+until the container ends. An extension of your own that runs between two of these tests, such as an
+`AfterEachCallback`, gets the allowances of the container as well.
 
 Ares does not guard a later test without `@Public` or `@Hidden`, or one with a deactivated policy.
 It checks nothing while that test runs, on any thread. Code an earlier test left running is then
