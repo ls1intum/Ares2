@@ -14,6 +14,8 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.SequenceInputStream;
+import java.io.Serial;
+import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.ByteBuffer;
@@ -813,7 +815,8 @@ class FileOpeningRolesTest {
 	 */
 	static Stream<String> allowedImageScenarios() {
 		return Stream.of("createImageOutputStreamNew", "fileImageOutputStreamNew", "writePictureNew",
-				"writePictureExisting", "writePictureOverListedLink", "writePictureThroughStreams", "copyInsideCopy");
+				"writePictureExisting", "writePictureOverListedLink", "writePictureThroughStreams", "copyInsideCopy",
+				"cachePictureInListedFolder");
 	}
 
 	/**
@@ -825,7 +828,8 @@ class FileOpeningRolesTest {
 		return Stream.of("createImageOutputStreamExistingNoRead", "fileImageOutputStreamExistingNoRead",
 				"writePictureExistingNoOverwrite", "writePictureNewNoCreate", "deleteInsideWritePicture",
 				"deleteInsideCopy", "makeFolderInsideCopy", "writePictureOverUnlistedLink",
-				"writePictureOverUnlistedDanglingLink");
+				"writePictureOverUnlistedDanglingLink", "cachePictureInUnlistedFolder",
+				"writePictureWithCacheInUnlistedFolder", "cachePictureInFolderOfOwnType");
 	}
 
 	/**
@@ -836,10 +840,8 @@ class FileOpeningRolesTest {
 	 * @return their names
 	 */
 	static Stream<String> refusedImageInstrumentationScenarios() {
-		return Stream.concat(refusedImageScenarios(),
-				Stream.of("jdkDeletesInsideCopy", "jdkMakesFolderInsideCopy", "jdkDeletesTheTargetInsideCopy",
-						"jdkDeletesInsideWritePicture", "jdkMakesFolderInsideWritePicture",
-						"cachePictureInUnlistedFolder"));
+		return Stream.concat(refusedImageScenarios(), Stream.of("jdkDeletesInsideCopy", "jdkMakesFolderInsideCopy",
+				"jdkDeletesTheTargetInsideCopy", "jdkDeletesInsideWritePicture", "jdkMakesFolderInsideWritePicture"));
 	}
 
 	/**
@@ -2069,6 +2071,43 @@ class FileOpeningRolesTest {
 	}
 
 	/**
+	 * A folder that names one place but hands out a path of its own type, which
+	 * leads to another place.
+	 */
+	private static final class RedirectingFolder extends File {
+
+		@Serial
+		private static final long serialVersionUID = 1L;
+
+		/**
+		 * The path it hands out.
+		 */
+		private final transient Path handedOut;
+
+		/**
+		 * Makes the folder.
+		 *
+		 * @param named the folder it names
+		 * @param real  the folder its path leads to
+		 */
+		RedirectingFolder(File named, Path real) {
+			super(named.getPath());
+			handedOut = (Path) Proxy.newProxyInstance(FileOpeningRolesTest.class.getClassLoader(),
+					new Class<?>[] { Path.class }, (proxy, method, arguments) -> method.invoke(real, arguments));
+		}
+
+		/**
+		 * Returns the path to the other place.
+		 *
+		 * @return the path
+		 */
+		@Override
+		public Path toPath() {
+			return handedOut;
+		}
+	}
+
+	/**
 	 * A call that replaces one file and meanwhile touches another.
 	 */
 	@FunctionalInterface
@@ -2171,6 +2210,19 @@ class FileOpeningRolesTest {
 		case "cachePictureInUnlistedFolder" -> {
 			assertThrows(SecurityException.class, () -> ImageOutputMain.cachePictureIn(EXACT.toFile()));
 			assertEquals(0, EXACT.toFile().list().length);
+		}
+		case "writePictureWithCacheInUnlistedFolder" -> {
+			assertThrows(SecurityException.class, () -> ImageOutputMain.writePictureWithCacheIn(EXACT.toFile()));
+			assertEquals(0, EXACT.toFile().list().length);
+		}
+		case "cachePictureInFolderOfOwnType" -> {
+			assertThrows(SecurityException.class,
+					() -> ImageOutputMain.cachePictureIn(new RedirectingFolder(ALL.toFile(), EXACT)));
+			assertEquals(0, EXACT.toFile().list().length);
+		}
+		case "cachePictureInListedFolder" -> {
+			assertDoesNotThrow(() -> ImageOutputMain.cachePictureIn(ALL.toFile()));
+			assertDoesNotThrow(() -> ImageOutputMain.writePictureWithCacheIn(ALL.toFile()));
 		}
 		case "copyInsideCopy" -> {
 			Path outer = existing(READ_OVERWRITE.resolve("old.txt"));

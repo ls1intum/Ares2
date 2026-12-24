@@ -78,6 +78,22 @@ public final class ImageOutputMain {
 	}
 
 	/**
+	 * Names the folder for the JDK's temporary picture files, then writes a picture
+	 * to a stream.
+	 *
+	 * @param folder the folder
+	 * @throws IOException if writing fails
+	 */
+	public static void writePictureWithCacheIn(File folder) throws IOException {
+		try {
+			ImageIO.setCacheDirectory(folder);
+			ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "png", OutputStream.nullOutputStream());
+		} finally {
+			ImageIO.setCacheDirectory(null);
+		}
+	}
+
+	/**
 	 * Copies a given stream into a file, replacing it.
 	 *
 	 * @param input the stream

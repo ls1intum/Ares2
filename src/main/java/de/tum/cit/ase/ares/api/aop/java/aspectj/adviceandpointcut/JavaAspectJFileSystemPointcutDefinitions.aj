@@ -79,6 +79,8 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
 
     pointcut fileCreateMethods():
             (call(* java.io.File+.createNewFile(..)) ||
+                    call(* javax.imageio.ImageIO+.setCacheDirectory(..)) ||
+                    call(javax.imageio.stream.FileCacheImageOutputStream+.new(..)) ||
                     call(* java.io.File+.createTempFile(..)) ||
                     call(* java.io.File+.mkdir(..)) ||
                     call(* java.io.File+.mkdirs(..)) ||
