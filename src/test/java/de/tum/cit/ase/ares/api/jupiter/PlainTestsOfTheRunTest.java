@@ -113,6 +113,19 @@ class PlainTestsOfTheRunTest {
 		assertEquals(false, lifted());
 	}
 
+	/**
+	 * Before an Ares test has ended, a plain class changes nothing, so a test that
+	 * arms the checks itself still meets them.
+	 */
+	@Test
+	void aPlainClassChangesNothingBeforeAnAresTestHasEnded() throws ReflectiveOperationException {
+		JavaAOPTestCaseSettings.reset();
+		TestIdentifier plain = start(Plain.class, "PlainTestsOfTheRunTest$Plain");
+		assertEquals(false, lifted());
+		listener.executionFinished(plain, TestExecutionResult.successful());
+		assertEquals(false, JavaAOPTestCaseSettings.isSupervisionEnded());
+	}
+
 	/** In a mixed class only the plain test lifts the checks. */
 	@Test
 	void aMixedClassStaysCheckedAroundItsPlainTest() throws ReflectiveOperationException {

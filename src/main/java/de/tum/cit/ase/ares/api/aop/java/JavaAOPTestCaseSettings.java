@@ -418,6 +418,16 @@ public final class JavaAOPTestCaseSettings {
 	}
 
 	/**
+	 * Whether a supervised test has ended and nothing was armed or reset since, so
+	 * code older than that end is refused.
+	 *
+	 * @return {@code true} if the end of a test still holds
+	 */
+	public static boolean isSupervisionEnded() {
+		return supervisionEndedOnThread != null;
+	}
+
+	/**
 	 * Lifts every check until {@link #endSupervision()} runs, for a phase Ares does
 	 * not guard.
 	 */
