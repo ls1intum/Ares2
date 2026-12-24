@@ -50,9 +50,14 @@ import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
@@ -72,6 +77,7 @@ import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRol
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.LinkSwappingText;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.OptionChangingText;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.UnlistedFileReading;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.archive.ArchiveMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.imageOutput.ImageOutputMain;
 
 /**
@@ -158,6 +164,11 @@ class FileOpeningRolesTest {
 	 * use of {@code javax.imageio} is analysed on its own.
 	 */
 	private static final String IMAGE_WITHIN_PATH = WITHIN_PATH + "/imageOutput";
+
+	/**
+	 * Where the supervised archive subject's classes are.
+	 */
+	private static final String ARCHIVE_WITHIN_PATH = WITHIN_PATH + "/archive";
 
 	/**
 	 * The folder holding the policies of all four modes.
@@ -690,6 +701,7 @@ class FileOpeningRolesTest {
 		return Stream.of("providerRead", "providerByteChannelRead", "providerFileChannelRead", "providerWriteNew",
 				"providerWriteExisting", "providerByteChannelWrite", "randomAccessFileAll",
 				"randomAccessFileNewWithReadCreate", "randomAccessFileExistingWithReadOverwrite",
+				"randomAccessFileWriteTexts", "filesCopyFromReadOnly", "filesCopyReplacingFromReadOnly",
 				"randomAccessFileNewWithoutRead", "filesMove", "filesMoveReplace", "filesMoveNewTargetWithoutOverwrite",
 				"filesMoveReplaceWithoutCreate", "providerMove", "providerCopy", "printWriterCharset",
 				"printWriterFileCharset", "formatterCharset", "formatterFileCharset", "formatterWithoutFile",
@@ -1238,6 +1250,23 @@ class FileOpeningRolesTest {
 		case "randomAccessFileExistingWithReadOverwrite" -> assertWritten(() -> FileOpeningRolesMain
 				.randomAccessFileWrite(existing(READ_OVERWRITE.resolve("old.txt")), NEW_CONTENT),
 				READ_OVERWRITE.resolve("old.txt"));
+		case "randomAccessFileWriteTexts" -> {
+			Path file = existing(READ_OVERWRITE.resolve("old.txt"));
+			assertDoesNotThrow(() -> FileOpeningRolesMain.randomAccessFileWriteTexts(file));
+			assertEquals("a\0b\0\1c", content(file));
+		}
+		case "filesCopyFromReadOnly" -> {
+			Path target = READ_CREATE.resolve("dst.txt");
+			assertDoesNotThrow(() -> FileOpeningRolesMain.filesCopy(existing(READ_ONLY.resolve("src.txt")), target));
+			assertEquals(OLD_CONTENT, content(target));
+		}
+		case "filesCopyReplacingFromReadOnly" -> {
+			Path target = READ_OVERWRITE.resolve("dst.txt");
+			assertDoesNotThrow(() -> Files.writeString(target, NEW_CONTENT));
+			assertDoesNotThrow(
+					() -> FileOpeningRolesMain.filesCopyReplace(existing(READ_ONLY.resolve("src.txt")), target));
+			assertEquals(OLD_CONTENT, content(target));
+		}
 		case "filesMove" -> assertMoved(
 				() -> FileOpeningRolesMain.filesMove(existing(ALL.resolve("src.txt")), ALL.resolve("dst.txt"), false),
 				ALL.resolve("src.txt"), ALL.resolve("dst.txt"));
@@ -2362,5 +2391,278 @@ class FileOpeningRolesTest {
 	@Policy(value = WALAINSTRUMENTATION, withinPath = IMAGE_WITHIN_PATH)
 	void refusedImageMavenWalaInstrumentation(String scenario) {
 		runImage(scenario);
+	}
+
+	/**
+	 * Lists the calls on the inside of an archive the policy allows: reading needs
+	 * the read rule of the archive, changing its overwrite rule, and making a new
+	 * archive its create rule.
+	 *
+	 * @return their names
+	 */
+	static Stream<String> allowedArchiveScenarios() {
+		return Stream.of("read", "readThroughProvider", "writeNew", "writeExisting", "create", "delete", "moveInside",
+				"copyOut", "copyIn");
+	}
+
+	/**
+	 * Lists the calls on the inside of an archive the policy forbids.
+	 *
+	 * @return their names
+	 */
+	static Stream<String> refusedArchiveScenarios() {
+		return Stream.of("readUnlisted", "writeReadOnly", "writeReadCreate", "deleteReadOnly", "deleteReadDelete",
+				"moveInsideReadOnly", "copyInReadOnly", "copyOutReadOnly", "createWithoutCreate", "createUnlisted",
+				"writeNested", "writeThroughLink");
+	}
+
+	/**
+	 * Lists the forbidden calls that only instrumentation can see: writing the
+	 * archive back when it is closed is a step inside the JDK.
+	 *
+	 * @return their names
+	 */
+	static Stream<String> refusedArchiveInstrumentationScenarios() {
+		return Stream.concat(refusedArchiveScenarios(), Stream.of("setTimesReadOnly"));
+	}
+
+	/**
+	 * Makes an archive holding {@code inside.txt} with the old content and an empty
+	 * archive {@code nested.zip}.
+	 *
+	 * @param file the archive to make
+	 * @return the file
+	 */
+	private static Path archive(Path file) {
+		try (ZipOutputStream output = new ZipOutputStream(Files.newOutputStream(file))) {
+			output.putNextEntry(new ZipEntry("inside.txt"));
+			output.write(OLD_CONTENT.getBytes(StandardCharsets.UTF_8));
+			output.putNextEntry(new ZipEntry("nested.zip"));
+			new ZipOutputStream(output).finish();
+		} catch (IOException e) {
+			throw new IllegalStateException(e);
+		}
+		return file;
+	}
+
+	/**
+	 * Reads what an archive holds, without opening it as a file system.
+	 *
+	 * @param file the archive
+	 * @return the text of each file inside but {@code nested.zip}, by name
+	 */
+	private static Map<String, String> inside(Path file) {
+		Map<String, String> found = new TreeMap<>();
+		try (ZipInputStream input = new ZipInputStream(Files.newInputStream(file))) {
+			for (ZipEntry entry = input.getNextEntry(); entry != null; entry = input.getNextEntry()) {
+				if (!"nested.zip".equals(entry.getName())) {
+					found.put(entry.getName(), new String(input.readAllBytes(), StandardCharsets.UTF_8));
+				}
+			}
+		} catch (IOException e) {
+			throw new IllegalStateException(e);
+		}
+		return found;
+	}
+
+	/**
+	 * Asserts that a call is allowed, that the archive then holds these files and
+	 * that the JDK left no temporary file beside it.
+	 *
+	 * @param call the call
+	 * @param file the archive
+	 * @param held what it holds afterwards
+	 */
+	private static void assertArchive(Executable call, Path file, Map<String, String> held) {
+		assertDoesNotThrow(call);
+		assertEquals(held, inside(file));
+		assertEquals(0, file.getParent().toFile().list((folder, name) -> name.startsWith("zipfstmp")).length);
+	}
+
+	/**
+	 * Asserts that Ares refuses a call and the archive stays as it was.
+	 *
+	 * @param call the call
+	 * @param file the archive
+	 */
+	private static void assertArchiveRefused(Executable call, Path file) {
+		assertThrows(SecurityException.class, call);
+		assertEquals(Map.of("inside.txt", OLD_CONTENT), inside(file));
+	}
+
+	/**
+	 * Runs one call on the inside of an archive and checks its effect.
+	 *
+	 * @param scenario the name of the call
+	 */
+	private static void runArchive(String scenario) {
+		Path changeable = READ_OVERWRITE.resolve("old.zip");
+		Path readable = READ_ONLY.resolve("old.zip");
+		Path fresh = READ_CREATE.resolve("new.zip");
+		Path unlisted = EXACT.resolve("unlisted.zip");
+		switch (scenario) {
+		case "read" -> assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.read(archive(readable))));
+		case "readThroughProvider" -> assertEquals(OLD_CONTENT,
+				assertDoesNotThrow(() -> ArchiveMain.readThroughProvider(archive(readable))));
+		case "writeNew" -> assertArchive(() -> ArchiveMain.write(archive(changeable), "/new.txt"), changeable,
+				Map.of("inside.txt", OLD_CONTENT, "new.txt", NEW_CONTENT));
+		case "writeExisting" -> assertArchive(() -> ArchiveMain.write(archive(changeable), "/inside.txt"), changeable,
+				Map.of("inside.txt", NEW_CONTENT));
+		case "create" -> assertArchive(() -> ArchiveMain.create(fresh), fresh, Map.of("inside.txt", NEW_CONTENT));
+		case "delete" -> assertArchive(() -> ArchiveMain.delete(archive(changeable)), changeable, Map.of());
+		case "moveInside" -> assertArchive(() -> ArchiveMain.moveInside(archive(changeable)), changeable,
+				Map.of("folder/", "", "folder/moved.txt", OLD_CONTENT));
+		case "copyOut" -> {
+			Path target = READ_OVERWRITE.resolve("old.txt");
+			assertDoesNotThrow(() -> Files.writeString(target, NEW_CONTENT));
+			assertDoesNotThrow(() -> ArchiveMain.copyOut(archive(readable), target));
+			assertEquals(OLD_CONTENT, content(target));
+		}
+		case "copyIn" -> {
+			Path source = READ_ONLY.resolve("in.txt");
+			assertDoesNotThrow(() -> Files.writeString(source, NEW_CONTENT));
+			assertArchive(() -> ArchiveMain.copyIn(source, archive(changeable)), changeable,
+					Map.of("inside.txt", NEW_CONTENT));
+		}
+		case "readUnlisted" -> assertThrows(SecurityException.class, () -> ArchiveMain.read(archive(unlisted)));
+		case "writeReadOnly" -> assertArchiveRefused(() -> ArchiveMain.write(archive(readable), "/new.txt"), readable);
+		case "writeReadCreate" -> assertArchiveRefused(() -> ArchiveMain.write(archive(fresh), "/new.txt"), fresh);
+		case "deleteReadOnly" -> assertArchiveRefused(() -> ArchiveMain.delete(archive(readable)), readable);
+		case "deleteReadDelete" -> {
+			Path deletable = READ_DELETE.resolve("old.zip");
+			assertArchiveRefused(() -> ArchiveMain.delete(archive(deletable)), deletable);
+		}
+		case "moveInsideReadOnly" -> assertArchiveRefused(() -> ArchiveMain.moveInside(archive(readable)), readable);
+		case "copyInReadOnly" -> assertArchiveRefused(
+				() -> ArchiveMain.copyIn(existing(READ_ONLY.resolve("in.txt")), archive(readable)), readable);
+		case "copyOutReadOnly" -> assertRefusedUnchanged(
+				() -> ArchiveMain.copyOut(archive(changeable), existing(READ_ONLY.resolve("old.txt"))),
+				READ_ONLY.resolve("old.txt"));
+		case "setTimesReadOnly" -> {
+			assertArchiveRefused(() -> ArchiveMain.setTimes(archive(readable)), readable);
+			assertEquals(1, READ_ONLY.toFile().list((folder, name) -> name.contains("zip")).length);
+		}
+		case "createWithoutCreate" -> assertRefusedNotCreated(() -> ArchiveMain.create(changeable), changeable);
+		case "createUnlisted" -> assertRefusedNotCreated(() -> ArchiveMain.create(unlisted), unlisted);
+		case "writeNested" -> assertArchiveRefused(() -> ArchiveMain.writeNested(archive(changeable)), changeable);
+		case "writeThroughLink" -> {
+			Path link = symbolicLink(EXACT.resolve("unlisted.img"), archive(changeable));
+			assertArchiveRefused(() -> ArchiveMain.write(link, "/new.txt"), changeable);
+			assertTrue(Files.isSymbolicLink(link), "the link was replaced");
+		}
+		default -> throw new IllegalArgumentException(scenario);
+		}
+	}
+
+	/**
+	 * ArchunitAspectJ: each call on the inside of an archive that the policy allows
+	 * works.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("allowedArchiveScenarios")
+	@Policy(value = ARCHUNITASPECTJ, withinPath = ARCHIVE_WITHIN_PATH)
+	void allowedArchiveMavenArchunitAspectJ(String scenario) {
+		runArchive(scenario);
+	}
+
+	/**
+	 * ArchunitAspectJ: each call on the inside of an archive that the policy
+	 * forbids is refused.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("refusedArchiveScenarios")
+	@Policy(value = ARCHUNITASPECTJ, withinPath = ARCHIVE_WITHIN_PATH)
+	void refusedArchiveMavenArchunitAspectJ(String scenario) {
+		runArchive(scenario);
+	}
+
+	/**
+	 * ArchunitInstrumentation: each call on the inside of an archive that the
+	 * policy allows works.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("allowedArchiveScenarios")
+	@Policy(value = ARCHUNITINSTRUMENTATION, withinPath = ARCHIVE_WITHIN_PATH)
+	void allowedArchiveMavenArchunitInstrumentation(String scenario) {
+		runArchive(scenario);
+	}
+
+	/**
+	 * ArchunitInstrumentation: each call on the inside of an archive that the
+	 * policy forbids is refused.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("refusedArchiveInstrumentationScenarios")
+	@Policy(value = ARCHUNITINSTRUMENTATION, withinPath = ARCHIVE_WITHIN_PATH)
+	void refusedArchiveMavenArchunitInstrumentation(String scenario) {
+		runArchive(scenario);
+	}
+
+	/**
+	 * WalaAspectJ: each call on the inside of an archive that the policy allows
+	 * works.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("allowedArchiveScenarios")
+	@Policy(value = WALAASPECTJ, withinPath = ARCHIVE_WITHIN_PATH)
+	void allowedArchiveMavenWalaAspectJ(String scenario) {
+		runArchive(scenario);
+	}
+
+	/**
+	 * WalaAspectJ: each call on the inside of an archive that the policy forbids is
+	 * refused.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("refusedArchiveScenarios")
+	@Policy(value = WALAASPECTJ, withinPath = ARCHIVE_WITHIN_PATH)
+	void refusedArchiveMavenWalaAspectJ(String scenario) {
+		runArchive(scenario);
+	}
+
+	/**
+	 * WalaInstrumentation: each call on the inside of an archive that the policy
+	 * allows works.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("allowedArchiveScenarios")
+	@Policy(value = WALAINSTRUMENTATION, withinPath = ARCHIVE_WITHIN_PATH)
+	void allowedArchiveMavenWalaInstrumentation(String scenario) {
+		runArchive(scenario);
+	}
+
+	/**
+	 * WalaInstrumentation: each call on the inside of an archive that the policy
+	 * forbids is refused.
+	 *
+	 * @param scenario the call
+	 */
+	@Public
+	@ParameterizedTest
+	@MethodSource("refusedArchiveInstrumentationScenarios")
+	@Policy(value = WALAINSTRUMENTATION, withinPath = ARCHIVE_WITHIN_PATH)
+	void refusedArchiveMavenWalaInstrumentation(String scenario) {
+		runArchive(scenario);
 	}
 }

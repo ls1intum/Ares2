@@ -641,6 +641,27 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	}
 
 	/**
+	 * Tells whether the JDK's ZIP file system made the call being checked itself:
+	 * only the JDK's file classes stand between it and this check. Its constructor
+	 * does not count, since it opens the archive the code named.
+	 *
+	 * @return {@code true} for such a call
+	 */
+	static boolean isOwnStepOfZipFileSystem() {
+		return STACK_WALKER_WITH_CLASS_REFERENCE.walk(frames -> Boolean.valueOf(frames
+				.dropWhile(frame -> frame.getClassName()
+						.startsWith(JavaInstrumentationAdviceAbstractToolbox.class.getPackageName() + "."))
+				.dropWhile(frame -> frame.getDeclaringClass().getClassLoader() == null
+						&& (frame.getClassName().startsWith("java.nio.file.")
+								|| frame.getClassName().startsWith("sun.nio.fs.")))
+				.findFirst()
+				.filter(frame -> "jdk.nio.zipfs.ZipFileSystem".equals(frame.getClassName())
+						&& frame.getDeclaringClass().getClassLoader() == ClassLoader.getPlatformClassLoader()
+						&& !"<init>".equals(frame.getMethodName()) && !frame.getMethodName().startsWith("lambda$new$"))
+				.isPresent()));
+	}
+
+	/**
 	 * Tells whether the JDK is building the pipe of a selector or of
 	 * {@code Pipe.open()} itself, with only JDK code between it and this check. On
 	 * Windows that pipe binds and connects a socket of its own on the loopback, so

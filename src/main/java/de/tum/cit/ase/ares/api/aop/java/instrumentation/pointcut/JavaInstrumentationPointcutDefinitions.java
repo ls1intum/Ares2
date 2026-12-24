@@ -510,7 +510,8 @@ public final class JavaInstrumentationPointcutDefinitions {
 			// whether they read, write or create. copy and move are split by side.
 			Map.entry("java.nio.file.spi.FileSystemProvider",
 					List.of("copy", "move", "newAsynchronousFileChannel", "newByteChannel", "newDirectoryStream",
-							"newFileChannel", "newInputStream")),
+							"newFileChannel", "newFileSystem", "newInputStream")),
+			Map.entry("java.nio.file.FileSystems", List.of("newFileSystem")),
 			// A secure directory stream opens, lists and moves files itself; its move is
 			// registered as an overwrite and a delete too, like Files.move.
 			Map.entry("java.nio.file.SecureDirectoryStream", List.of("move", "newByteChannel", "newDirectoryStream")),

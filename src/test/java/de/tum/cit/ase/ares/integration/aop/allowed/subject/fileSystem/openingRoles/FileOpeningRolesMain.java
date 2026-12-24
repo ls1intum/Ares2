@@ -416,6 +416,32 @@ public final class FileOpeningRolesMain {
 	}
 
 	/**
+	 * Writes texts with each text method of a {@code RandomAccessFile}.
+	 *
+	 * @param file the file to write
+	 * @throws IOException if writing fails
+	 */
+	public static void randomAccessFileWriteTexts(Path file) throws IOException {
+		try (RandomAccessFile randomAccessFile = new RandomAccessFile(file.toString(), "rw")) {
+			randomAccessFile.setLength(0);
+			randomAccessFile.writeBytes("a");
+			randomAccessFile.writeChars("b");
+			randomAccessFile.writeUTF("c");
+		}
+	}
+
+	/**
+	 * Copies a file to a new one with {@code Files.copy}.
+	 *
+	 * @param source the file copied
+	 * @param target the new file
+	 * @throws IOException if copying fails
+	 */
+	public static void filesCopy(Path source, Path target) throws IOException {
+		Files.copy(source, target);
+	}
+
+	/**
 	 * Copies a file onto a destination with {@code Files.copy}, replacing what is
 	 * there.
 	 *

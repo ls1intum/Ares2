@@ -1,0 +1,171 @@
+package de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.archive;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributeView;
+import java.nio.file.attribute.FileTime;
+import java.util.Map;
+
+/**
+ * Supervised code that opens a ZIP archive as a file system and works on the
+ * files inside it.
+ */
+public final class ArchiveMain {
+
+	/**
+	 * Hidden constructor of a utility class.
+	 */
+	private ArchiveMain() {
+		throw new UnsupportedOperationException("Utility class");
+	}
+
+	/**
+	 * What the code does with an open archive.
+	 */
+	@FunctionalInterface
+	public interface Work {
+
+		/**
+		 * Works on the archive.
+		 *
+		 * @param archive the open archive
+		 * @throws IOException if it fails
+		 */
+		void on(FileSystem archive) throws IOException;
+	}
+
+	/**
+	 * Opens an archive, works on it and closes it, which writes the changes.
+	 *
+	 * @param file the archive
+	 * @param work what to do with it
+	 * @throws IOException if it fails
+	 */
+	private static void with(Path file, Work work) throws IOException {
+		try (FileSystem archive = FileSystems.newFileSystem(file, Map.of())) {
+			work.on(archive);
+		}
+	}
+
+	/**
+	 * Reads a file inside an archive.
+	 *
+	 * @param file the archive
+	 * @return the text of {@code inside.txt}
+	 * @throws IOException if it fails
+	 */
+	public static String read(Path file) throws IOException {
+		try (FileSystem archive = FileSystems.newFileSystem(file, (ClassLoader) null)) {
+			return Files.readString(archive.getPath("/inside.txt"));
+		}
+	}
+
+	/**
+	 * Writes a file inside an archive, new or in place of an old one.
+	 *
+	 * @param file the archive
+	 * @param name the file inside
+	 * @throws IOException if it fails
+	 */
+	public static void write(Path file, String name) throws IOException {
+		with(file, archive -> Files.writeString(archive.getPath(name), "new"));
+	}
+
+	/**
+	 * Makes a new archive with one file inside.
+	 *
+	 * @param file the archive to make
+	 * @throws IOException if it fails
+	 */
+	public static void create(Path file) throws IOException {
+		try (FileSystem archive = FileSystems.newFileSystem(file, Map.of("create", "true"))) {
+			Files.write(archive.getPath("/inside.txt"), "new".getBytes(StandardCharsets.UTF_8));
+		}
+	}
+
+	/**
+	 * Deletes a file inside an archive.
+	 *
+	 * @param file the archive
+	 * @throws IOException if it fails
+	 */
+	public static void delete(Path file) throws IOException {
+		with(file, archive -> Files.delete(archive.getPath("/inside.txt")));
+	}
+
+	/**
+	 * Makes a folder inside an archive and moves a file there.
+	 *
+	 * @param file the archive
+	 * @throws IOException if it fails
+	 */
+	public static void moveInside(Path file) throws IOException {
+		with(file, archive -> {
+			Files.createDirectory(archive.getPath("/folder"));
+			Files.move(archive.getPath("/inside.txt"), archive.getPath("/folder/moved.txt"));
+		});
+	}
+
+	/**
+	 * Copies a file out of an archive over an existing file.
+	 *
+	 * @param file   the archive
+	 * @param target the file to replace
+	 * @throws IOException if it fails
+	 */
+	public static void copyOut(Path file, Path target) throws IOException {
+		with(file, archive -> Files.copy(archive.getPath("/inside.txt"), target, StandardCopyOption.REPLACE_EXISTING));
+	}
+
+	/**
+	 * Copies a file into an archive, replacing the file inside.
+	 *
+	 * @param source the file
+	 * @param file   the archive
+	 * @throws IOException if it fails
+	 */
+	public static void copyIn(Path source, Path file) throws IOException {
+		with(file, archive -> Files.copy(source, archive.getPath("/inside.txt"), StandardCopyOption.REPLACE_EXISTING));
+	}
+
+	/**
+	 * Opens an archive that lies inside another one and writes into it.
+	 *
+	 * @param file the outer archive, holding {@code nested.zip}
+	 * @throws IOException if it fails
+	 */
+	public static void writeNested(Path file) throws IOException {
+		with(file, archive -> write(archive.getPath("/nested.zip"), "/inside.txt"));
+	}
+
+	/**
+	 * Opens an archive through its provider and reads a file inside.
+	 *
+	 * @param file the archive
+	 * @return the text of {@code inside.txt}
+	 * @throws IOException if it fails
+	 */
+	public static String readThroughProvider(Path file) throws IOException {
+		try (FileSystem known = FileSystems.newFileSystem(file, Map.of());
+				FileSystem archive = known.provider().newFileSystem(file, Map.of())) {
+			return Files.readString(archive.getPath("/inside.txt"));
+		}
+	}
+
+	/**
+	 * Sets the times of a file inside through an attribute view, which makes the
+	 * JDK write the archive again when it is closed.
+	 *
+	 * @param file the archive
+	 * @throws IOException if it fails
+	 */
+	public static void setTimes(Path file) throws IOException {
+		with(file, archive -> Files.getFileAttributeView(archive.getPath("/inside.txt"), BasicFileAttributeView.class)
+				.setTimes(FileTime.fromMillis(0), null, null));
+	}
+}

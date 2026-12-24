@@ -347,7 +347,9 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
     pointcut midiSystemMethods():
             call(* javax.sound.midi.MidiSystem+.getSoundbank(..));
 
-    pointcut fileSystemsReadMethods(): if(false);
+    pointcut fileSystemsReadMethods():
+            (call(* java.nio.file.FileSystems.newFileSystem(java.nio.file.Path, ..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.newFileSystem(java.nio.file.Path, ..)));
 
     pointcut defaultFileSystemExecuteMethods(): if(false);
 

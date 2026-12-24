@@ -9,6 +9,8 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.channels.FileChannel;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
@@ -330,6 +332,10 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		Path actualPath = target.path();
 		requireTrustedRuntimeType(actualPath);
+		if (target.archive() != null) {
+			return checkIfPathIsForbidden(new FileTarget(actualPath, target.entry()),
+					pathsAllowedForArchive(target.archive(), allowedPathsAsStrings));
+		}
 		if (allowedPathsAsStrings == null || allowedPathsAsStrings.length == 0) {
 			return true;
 		}
@@ -488,7 +494,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		@Nullable
 		Path path = variableToPath(value, true);
-		return path == null ? value : new FileTarget(path, true);
+		return path == null ? value : new FileTarget(path, true, archiveHolding(value));
 	}
 
 	/**
@@ -722,6 +728,13 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			} else if (variableValue instanceof Path) {
 				// Path is an interface; only call into trusted JDK path impls.
 				requireTrustedRuntimeType(variableValue);
+				@Nullable
+				FileSystem archive = archiveHolding(variableValue);
+				if (archive != null) {
+					synchronized (HANDLES_CREATED_UNDER_CHECK) {
+						return ARCHIVES_OPENED_UNDER_CHECK.get(archive);
+					}
+				}
 				return ((Path) variableValue).toAbsolutePath();
 			} else if (variableValue instanceof URI uri) {
 				if (!"file".equalsIgnoreCase(uri.getScheme())) {
@@ -800,7 +813,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static FileTarget variableToTarget(@Nullable Object variableValue,
 			boolean allowNonExistingPathsToBeConsidered) {
 		Path path = variableToPath(variableValue, allowNonExistingPathsToBeConsidered);
-		return path == null ? null : new FileTarget(path);
+		return path == null ? null : new FileTarget(path, false, archiveHolding(variableValue));
 	}
 	// </editor-fold>
 
@@ -1413,6 +1426,130 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static Object handlesPolicy;
 
 	/**
+	 * The archive whose opening Ares allowed on this thread, by its place, and
+	 * whether it did not exist yet, until the opening returns.
+	 */
+	@Nonnull
+	private static final ThreadLocal<Map.Entry<Path, Boolean>> ARCHIVE_BEING_OPENED = new ThreadLocal<>();
+
+	/**
+	 * The ZIP file systems that a checked call opened, held weakly, with the place
+	 * of their archive. A path inside any other file system stays unknown to Ares.
+	 */
+	@Nonnull
+	private static final Map<FileSystem, Path> ARCHIVES_OPENED_UNDER_CHECK = new WeakHashMap<>();
+
+	/**
+	 * Notes the archive that an allowed {@code newFileSystem} call is about to open.
+	 * A link, an archive inside another one, and a call that lets a provider or
+	 * class loader from outside the JDK take part are not noted, so their inside
+	 * stays refused.
+	 *
+	 * @param methodName the called method
+	 * @param parameters its arguments
+	 * @param instance   the provider, or {@code null}
+	 */
+	private static void noteArchiveOpening(@Nonnull String methodName, @Nullable Object[] parameters,
+			@Nullable Object instance) {
+		if (!"newFileSystem".equals(methodName)) {
+			return;
+		}
+		ARCHIVE_BEING_OPENED.remove();
+		if (!(parameterAt(parameters, 0) instanceof Path file) || instance != null && !isFromTheJdk(instance)
+				|| Arrays.stream(parameters).anyMatch(ClassLoader.class::isInstance)) {
+			return;
+		}
+		requireTrustedRuntimeType(file);
+		if (!FileSystems.getDefault().equals(file.getFileSystem()) || Files.isSymbolicLink(file)) {
+			return;
+		}
+		@Nullable
+		Path place = entryPlace(file.toAbsolutePath());
+		if (place != null) {
+			ARCHIVE_BEING_OPENED.set(Map.entry(place, !Files.exists(file, LinkOption.NOFOLLOW_LINKS)));
+		}
+	}
+
+	/**
+	 * Remembers a ZIP file system that a noted opening returned.
+	 *
+	 * @param opened what the call returned, or {@code null}
+	 */
+	private static void rememberArchive(@Nullable Object opened) {
+		Map.Entry<Path, Boolean> noted = ARCHIVE_BEING_OPENED.get();
+		if (noted == null || !isZipFileSystem(opened)) {
+			return;
+		}
+		ARCHIVE_BEING_OPENED.remove();
+		synchronized (HANDLES_CREATED_UNDER_CHECK) {
+			ARCHIVES_OPENED_UNDER_CHECK.put((FileSystem) opened, noted.getKey());
+			if (noted.getValue()) {
+				forgetHandlesOfAnotherPolicy();
+				HANDLES_CREATED_UNDER_CHECK.put(opened, Boolean.TRUE);
+			}
+		}
+	}
+
+	/**
+	 * Returns the ZIP file system a path is in, if a checked call opened it.
+	 *
+	 * @param value the path, of a JDK type
+	 * @return the file system, or {@code null}
+	 */
+	@Nullable
+	private static FileSystem archiveHolding(@Nullable Object value) {
+		if (!(value instanceof Path path) || !isFromTheJdk(value) || !isZipFileSystem(path.getFileSystem())) {
+			return null;
+		}
+		synchronized (HANDLES_CREATED_UNDER_CHECK) {
+			return ARCHIVES_OPENED_UNDER_CHECK.containsKey(path.getFileSystem()) ? path.getFileSystem() : null;
+		}
+	}
+
+	/**
+	 * Returns the paths that decide about the inside of an archive. Reading needs
+	 * the read rule of the archive. Anything else changes the archive, so it needs
+	 * the overwrite rule, or the create rule if the checked opening made it.
+	 *
+	 * @param archive      the ZIP file system
+	 * @param allowedPaths the paths for the action, as for an ordinary file
+	 * @return the paths, or {@code null} if no rule applies
+	 */
+	@Nullable
+	private static String[] pathsAllowedForArchive(@Nonnull FileSystem archive, @Nullable String[] allowedPaths) {
+		@Nullable
+		Object readable = getValueFromSettings("pathsAllowedToBeRead");
+		@Nullable
+		Object executable = getValueFromSettings("pathsAllowedToBeExecuted");
+		if (allowedPaths == readable) {
+			return allowedPaths;
+		}
+		return allowedPaths != null && allowedPaths == executable ? null : pathsAllowedForWriteThrough(archive);
+	}
+
+	/**
+	 * Tells whether an object is the JDK's own ZIP file system.
+	 *
+	 * @param object the object, or {@code null}
+	 * @return whether it is one
+	 */
+	private static boolean isZipFileSystem(@Nullable Object object) {
+		return object instanceof FileSystem && isFromTheJdk(object)
+				&& "jdk.nio.zipfs.ZipFileSystem".equals(object.getClass().getName());
+	}
+
+	/**
+	 * Tells whether a class loader of the JDK defined an object's class.
+	 *
+	 * @param object the object
+	 * @return whether it did
+	 */
+	private static boolean isFromTheJdk(@Nonnull Object object) {
+		ClassLoader loader = object.getClass().getClassLoader();
+		return loader == null || loader == ClassLoader.getPlatformClassLoader();
+	}
+
+	/**
 	 * Notes the file an allowed opening is about to create: the first path argument
 	 * that names nothing yet, not even a link.
 	 *
@@ -1447,6 +1584,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	static void rememberCreatedHandle(@Nullable Object handle, boolean failed) {
 		@Nullable
 		String created = ALLOWED_CREATION.get();
+		rememberArchive(handle);
 		if (created == null) {
 			return;
 		}
@@ -1535,7 +1673,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * @return whether its opening created the file under a checked create rule
 	 */
 	static boolean isHandleCreatedUnderCheck(@Nullable Object handle) {
-		if (!isJdkObject(handle)) {
+		if (!isJdkObject(handle) && !isZipFileSystem(handle)) {
 			return false;
 		}
 		Object parent = handle instanceof FileChannel ? declaredFieldValue(handle, "parent") : null;
@@ -2560,6 +2698,12 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static List<Map.Entry<String, Boolean>> deriveActionChecks(@Nonnull String defaultAction,
 			@Nonnull String declaringTypeName, @Nonnull String methodName, @Nullable Object[] parameters,
 			@Nonnull String[] parameterTypes, @Nullable Object instance) {
+		if ("newFileSystem".equals(methodName)) {
+			FileTarget archive = variableToTarget(parameterAt(parameters, 0), true);
+			return archive == null || Files.exists(archive.path(), LinkOption.NOFOLLOW_LINKS)
+					? List.of(Map.entry("read", false))
+					: List.of(Map.entry("create", true), Map.entry("read", true));
+		}
 		FileChannel.MapMode mapMode = extractMapMode(parameters);
 		if (mapMode != null) {
 			return List.of(Map.entry(mapMode == FileChannel.MapMode.READ_ONLY ? "read" : "overwrite", false));
@@ -3049,6 +3193,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				: checkIfCallstackCriteriaIsViolated(restrictedPackage, allowedClasses, declaringTypeName, methodName);
 		if (systemMethodToCheck == null) {
 			ALLOWED_CREATION.remove();
+			ARCHIVE_BEING_OPENED.remove();
 			return;
 		}
 		if (("java.util.jar.JarFile".equals(declaringTypeName) || "java.util.zip.ZipFile".equals(declaringTypeName))
@@ -3220,6 +3365,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if (createsAFile) {
 			noteAllowedCreation(parameters, ignoredParameters);
 		}
+		noteArchiveOpening(methodName, parameters, instance);
 	}
 
 	/**
