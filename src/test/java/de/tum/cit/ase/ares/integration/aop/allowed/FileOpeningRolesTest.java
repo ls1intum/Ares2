@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Toolkit;
 import java.awt.color.ColorSpace;
 import java.awt.color.ICC_Profile;
 import java.awt.image.RenderedImage;
@@ -248,14 +249,17 @@ class FileOpeningRolesTest {
 	private static final String CAT = findOnSearchPath("cat");
 
 	/**
-	 * Starts the JDK's image-stream clean-up thread as the test class. The JDK
-	 * starts it the first time any file image stream is made, which would otherwise
-	 * charge the subject with creating a thread.
+	 * Starts the JDK's threads for pictures as the test class. The JDK starts its
+	 * clean-up thread for image streams the first time any file image stream is
+	 * made, which would otherwise charge the subject with creating a thread. The
+	 * same goes for the threads of the window system, which the first picture
+	 * starts on a computer with a display.
 	 *
 	 * @throws IOException if the warm-up file cannot be written
 	 */
 	@BeforeAll
-	static void startImageStreamCleanUpThread() throws IOException {
+	static void startImageThreads() throws IOException {
+		Assertions.assertNotNull(Toolkit.getDefaultToolkit());
 		Files.createDirectories(FOLDER);
 		Path warmUp = FOLDER.resolve("warm-up.img");
 		new javax.imageio.stream.FileImageOutputStream(warmUp.toFile()).close();
