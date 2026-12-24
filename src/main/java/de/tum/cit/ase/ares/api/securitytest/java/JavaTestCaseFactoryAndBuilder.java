@@ -161,11 +161,12 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 	@Override
 	public void executeTestCases() {
 		javaCreator.requireSupervisedClasses(buildMode);
-		javaCreator.requireScopeToMatchSupervisedPackage(buildMode);
 		if (supervisedScopeWasDerived) {
 			javaProjectScanner.requireDerivedScopeToCoverTheProject(packageName);
 		}
+		javaCreator.requireScopeToMatchSupervisedPackage(buildMode);
 		javaCreator.requireNoProductionClassNamedLikeAnExemptedOne(buildMode);
+		javaCreator.requireNoAddressResolver();
 		javaCreator.requireWovenSupervisedClasses(aopMode);
 		JavaAOPTestCase.setJavaAdviceSettingValue("pathsProtectedFromChange",
 				pathsProtectedFromChange.stream().map(Path::toString).toArray(String[]::new),

@@ -69,6 +69,22 @@ public final class CountedOperationsMain {
 	}
 
 	/**
+	 * Computes values with {@code CompletableFuture.supplyAsync}, one
+	 * {@link CountedSupplier} each, and waits for them.
+	 *
+	 * @param values how many values to compute
+	 * @return the last value
+	 * @throws Exception if a supplier fails or the wait is interrupted
+	 */
+	public static int supplyAsync(int values) throws Exception {
+		int last = 0;
+		for (int i = 0; i < values; i++) {
+			last = CompletableFuture.supplyAsync(new CountedSupplier()).get();
+		}
+		return last;
+	}
+
+	/**
 	 * Sorts a large array with {@code Arrays.parallelSort}.
 	 *
 	 * @return the smallest element after sorting

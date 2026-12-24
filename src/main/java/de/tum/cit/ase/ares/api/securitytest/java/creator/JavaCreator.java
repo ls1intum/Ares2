@@ -323,8 +323,8 @@ public class JavaCreator implements Creator {
 
 	/**
 	 * Refuses a run whose withinPath and supervised package name different classes,
-	 * see {@link SupervisedScopeCheck}. A creator that has read no classes yet
-	 * passes. Run before arming.
+	 * or leave a production class out, see {@link SupervisedScopeCheck}. A creator
+	 * that has read no classes yet passes. Run before arming.
 	 *
 	 * @param buildMode the build mode used when no configuration was discovered
 	 * @throws SecurityException if the scope and the package do not match
@@ -336,6 +336,28 @@ public class JavaCreator implements Creator {
 		SupervisedScopeCheck.requireScopeToMatchPackage(
 				importedSupervisedClasses.stream().map(JavaClass::getName).toList(), Path.of(supervisedClassPath),
 				productionOutputRoot(buildMode), supervisedPackage, exemptedClassNames);
+	}
+
+	/**
+	 * Refuses supervised code that supplies its own address resolver, a
+	 * {@code java.net.spi.InetAddressResolverProvider} or resolver. The JDK would
+	 * then ask the student which address a host name stands for, and the network
+	 * checks compare names and addresses by that answer.
+	 *
+	 * @throws SecurityException naming the resolving class
+	 */
+	public void requireNoAddressResolver() {
+		if (importedSupervisedClasses == null) {
+			return;
+		}
+		for (JavaClass javaClass : importedSupervisedClasses) {
+			if (!exemptedClassNames.contains(javaClass.getName())
+					&& (javaClass.isAssignableTo("java.net.spi.InetAddressResolverProvider")
+							|| javaClass.isAssignableTo("java.net.spi.InetAddressResolver"))) {
+				throw new SecurityException(
+						Messages.localized("security.network.address.resolver", javaClass.getName()));
+			}
+		}
 	}
 
 	/**

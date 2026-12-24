@@ -119,7 +119,7 @@ class MessagesCatalogueTest {
 			"reporting.security.violation.phrase.network.send", "reporting.security.violation.phrase.network.receive",
 			"reporting.security.violation.phrase.command.execute", "reporting.security.violation.phrase.thread.create",
 			"reporting.security.violation.phrase.thread.manipulate",
-			"reporting.security.violation.phrase.import.import");
+			"reporting.security.violation.phrase.import.import", "security.archunit.package.import.test.code");
 
 	/**
 	 * Validator messages, which the policy reader's first line prefixes once for

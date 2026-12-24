@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.function.Executable;
 
 import de.tum.cit.ase.ares.api.Policy;
+import de.tum.cit.ase.ares.api.StrictTimeout;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.CountedOperationsMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.StudentTaskComparator;
@@ -151,6 +152,30 @@ class ThreadCountedOperationsTest {
 	}
 
 	/**
+	 * A supplier run through {@code CompletableFuture.supplyAsync} is allowed by
+	 * the allowance for its class in ArchunitAspectJ and does not wait forever.
+	 *
+	 * @throws Exception if the supplier fails
+	 */
+	@PublicTest
+	@StrictTimeout(60)
+	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = WITHIN_PATH)
+	void supplyAsyncRunsAllowedSupplierMavenArchunitAspectJ() throws Exception {
+		Assertions.assertEquals(42, CountedOperationsMain.supplyAsync(1));
+	}
+
+	/**
+	 * A second supplier exceeds the allowance in ArchunitAspectJ, and the student
+	 * sees the refusal instead of a call that waits forever.
+	 */
+	@PublicTest
+	@StrictTimeout(60)
+	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = WITHIN_PATH)
+	void supplyAsyncRefusesSecondSupplierMavenArchunitAspectJ() {
+		assertRefusedNaming(() -> CountedOperationsMain.supplyAsync(2), "CountedSupplier");
+	}
+
+	/**
 	 * {@code Arrays.parallelSort} is allowed by the parallel token in
 	 * ArchunitAspectJ.
 	 */
@@ -201,6 +226,31 @@ class ThreadCountedOperationsTest {
 	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = WITHIN_PATH)
 	void runAsyncRunsAllowedTaskMavenArchunitInstrumentation() throws Exception {
 		CountedOperationsMain.runAsync();
+	}
+
+	/**
+	 * A supplier run through {@code CompletableFuture.supplyAsync} is allowed by
+	 * the allowance for its class in ArchunitInstrumentation and does not wait
+	 * forever.
+	 *
+	 * @throws Exception if the supplier fails
+	 */
+	@PublicTest
+	@StrictTimeout(60)
+	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = WITHIN_PATH)
+	void supplyAsyncRunsAllowedSupplierMavenArchunitInstrumentation() throws Exception {
+		Assertions.assertEquals(42, CountedOperationsMain.supplyAsync(1));
+	}
+
+	/**
+	 * A second supplier exceeds the allowance in ArchunitInstrumentation, and the
+	 * student sees the refusal instead of a call that waits forever.
+	 */
+	@PublicTest
+	@StrictTimeout(60)
+	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = WITHIN_PATH)
+	void supplyAsyncRefusesSecondSupplierMavenArchunitInstrumentation() {
+		assertRefusedNaming(() -> CountedOperationsMain.supplyAsync(2), "CountedSupplier");
 	}
 
 	/**
@@ -257,6 +307,30 @@ class ThreadCountedOperationsTest {
 	}
 
 	/**
+	 * A supplier run through {@code CompletableFuture.supplyAsync} is allowed by
+	 * the allowance for its class in WalaAspectJ and does not wait forever.
+	 *
+	 * @throws Exception if the supplier fails
+	 */
+	@PublicTest
+	@StrictTimeout(60)
+	@Policy(value = POLICY_WALAASPECTJ, withinPath = WITHIN_PATH)
+	void supplyAsyncRunsAllowedSupplierMavenWalaAspectJ() throws Exception {
+		Assertions.assertEquals(42, CountedOperationsMain.supplyAsync(1));
+	}
+
+	/**
+	 * A second supplier exceeds the allowance in WalaAspectJ, and the student sees
+	 * the refusal instead of a call that waits forever.
+	 */
+	@PublicTest
+	@StrictTimeout(60)
+	@Policy(value = POLICY_WALAASPECTJ, withinPath = WITHIN_PATH)
+	void supplyAsyncRefusesSecondSupplierMavenWalaAspectJ() {
+		assertRefusedNaming(() -> CountedOperationsMain.supplyAsync(2), "CountedSupplier");
+	}
+
+	/**
 	 * {@code Arrays.parallelSort} is allowed by the parallel token in WalaAspectJ.
 	 */
 	@PublicTest
@@ -306,6 +380,30 @@ class ThreadCountedOperationsTest {
 	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = WITHIN_PATH)
 	void runAsyncRunsAllowedTaskMavenWalaInstrumentation() throws Exception {
 		CountedOperationsMain.runAsync();
+	}
+
+	/**
+	 * A supplier run through {@code CompletableFuture.supplyAsync} is allowed by
+	 * the allowance for its class in WalaInstrumentation and does not wait forever.
+	 *
+	 * @throws Exception if the supplier fails
+	 */
+	@PublicTest
+	@StrictTimeout(60)
+	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = WITHIN_PATH)
+	void supplyAsyncRunsAllowedSupplierMavenWalaInstrumentation() throws Exception {
+		Assertions.assertEquals(42, CountedOperationsMain.supplyAsync(1));
+	}
+
+	/**
+	 * A second supplier exceeds the allowance in WalaInstrumentation, and the
+	 * student sees the refusal instead of a call that waits forever.
+	 */
+	@PublicTest
+	@StrictTimeout(60)
+	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = WITHIN_PATH)
+	void supplyAsyncRefusesSecondSupplierMavenWalaInstrumentation() {
+		assertRefusedNaming(() -> CountedOperationsMain.supplyAsync(2), "CountedSupplier");
 	}
 
 	/**

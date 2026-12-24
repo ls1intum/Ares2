@@ -67,6 +67,7 @@ lists every part and the rules for writing a new message.
 | A Gradle file-system watcher (FSEvents) warning at build start | Gradle's native file watching could not start in this environment | A warning only; it does not affect compilation or tests. Pass `--no-watch-fs` to silence it |
 | Policy seems to have no effect | Wrong `withinPath` | Gradle: `classes/java/main/<package/path>`, Maven: `classes/<package/path>` |
 | `Ares found no compiled classes in <folder>` | The `withinPath` or the supervised package names a folder without compiled classes, while the project has compiled classes elsewhere. Ares refuses rather than pass every static check unchecked | Gradle: `classes/java/main/<package/path>`, Maven: `classes/<package/path>` |
+| `The compiled class <class> lies outside the supervised package <package>` | The production output holds a class that the policy does not supervise. Ares refuses rather than let it run unchecked | If the class is yours, move it below the supervised package or choose another way from [Classes outside the supervised package](protect-a-java-project/policy-configuration.md#classes-outside-the-supervised-package) |
 
 ## Symptom table: migrating from Ares 1
 

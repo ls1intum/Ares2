@@ -60,14 +60,17 @@ class SecurityPolicyPresetTest {
 				.hasSize(SecurityPolicyPreset.values().length);
 	}
 
-	/** Only the concurrency preset opens a category. */
+	/** Only the concurrency and EasyMock presets open a category. */
 	@Test
-	void onlyTheConcurrencyPresetOpensACategory() {
+	void onlyTheConcurrencyAndEasyMockPresetsOpenACategory() {
 		assertThat(SecurityPolicyPreset.THREAD_BASED_CONCURRENCY.openedCategories())
 				.containsExactly(OpenedCategory.THREAD_CREATIONS);
+		assertThat(SecurityPolicyPreset.EASYMOCK.openedCategories())
+				.containsExactly(OpenedCategory.FILE_SYSTEM_INTERACTIONS);
 		assertThat(Arrays.stream(SecurityPolicyPreset.values())
-				.filter(preset -> preset != SecurityPolicyPreset.THREAD_BASED_CONCURRENCY))
-						.allMatch(preset -> preset.openedCategories().isEmpty());
+				.filter(preset -> preset != SecurityPolicyPreset.THREAD_BASED_CONCURRENCY
+						&& preset != SecurityPolicyPreset.EASYMOCK))
+								.allMatch(preset -> preset.openedCategories().isEmpty());
 	}
 
 	/** The description key follows the constant name. */
