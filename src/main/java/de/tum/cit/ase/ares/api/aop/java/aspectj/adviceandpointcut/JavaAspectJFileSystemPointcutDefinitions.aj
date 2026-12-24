@@ -8,6 +8,32 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.io.File+.listFiles(..)) ||
                     call(* java.io.File+.listRoots(..)) ||
                     call(* java.io.RandomAccessFile+.read(..)) ||
+                    // These methods open the file they are given inside the JDK, which is not
+                    // woven, so the call itself is checked. Overloads that name no file but a
+                    // type, an algorithm or an open stream are left out or name no path.
+                    call(* com.sun.net.httpserver.SimpleFileServer.createFileHandler(..)) ||
+                    call(* com.sun.net.httpserver.SimpleFileServer.createFileServer(..)) ||
+                    call(* java.awt.color.ICC_Profile.getInstance(java.lang.String)) ||
+                    call(* java.lang.classfile.ClassFile+.parse(..)) ||
+                    call(* java.lang.classfile.ClassFile+.verify(..)) ||
+                    call(* java.net.http.HttpRequest.BodyPublishers.ofFile(..)) ||
+                    call(* java.security.KeyStore.getInstance(java.io.File, ..)) ||
+                    call(* java.security.KeyStore.Builder.newInstance(.., java.io.File, ..)) ||
+                    call(* javax.sound.SoundClip.createSoundClip(..)) ||
+                    call(* javax.sound.midi.MidiSystem.getMidiFileFormat(..)) ||
+                    call(* javax.sound.midi.MidiSystem.getSequence(..)) ||
+                    call(* javax.sound.sampled.AudioSystem.getAudioFileFormat(..)) ||
+                    call(javax.swing.ImageIcon.new(..)) ||
+                    call(* javax.xml.catalog.CatalogManager.catalog(..)) ||
+                    call(* javax.xml.catalog.CatalogManager.catalogResolver(..)) ||
+                    call(javax.xml.transform.stream.StreamSource.new(java.io.File)) ||
+                    call(* javax.xml.transform.stream.StreamSource+.setSystemId(java.io.File)) ||
+                    call(* javax.xml.validation.SchemaFactory+.newSchema(..)) ||
+                    call(* jdk.jfr.Configuration.create(..)) ||
+                    call(* jdk.jfr.consumer.EventStream+.openFile(..)) ||
+                    call(* jdk.jfr.consumer.EventStream+.openRepository(..)) ||
+                    call(jdk.jfr.consumer.RecordingFile.new(..)) ||
+                    call(* jdk.jfr.consumer.RecordingFile.readAllEvents(..)) ||
                     // FileSystemView lists inside the JDK, which is not woven, so the
                     // call itself is checked against the directory it is given.
                     call(* javax.swing.filechooser.FileSystemView+.getFiles(..)) ||
@@ -30,6 +56,7 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.io.File+.setReadable(..)) ||
                     call(* java.io.File+.setWritable(..)) ||
                     call(* java.io.File+.renameTo(..)) ||
+                    call(* javax.swing.plaf.basic.BasicDirectoryModel+.renameFile(..)) ||
                     call(* java.io.DataOutput+.writeBoolean(..)) ||
                     call(* java.io.DataOutput+.writeByte(..)) ||
                     call(* java.io.DataOutput+.writeBytes(..)) ||
@@ -48,8 +75,28 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.nio.file.attribute.UserDefinedFileAttributeView+.write(..)) ||
                     call(* javax.imageio.ImageIO+.write(..)) ||
                     call(* javax.imageio.ImageIO+.createImageOutputStream(..)) ||
+                    call(javax.imageio.stream.FileImageOutputStream+.new(..)) ||
                     call(* javax.print.DocPrintJob+.print(..)) ||
                     call(* javax.sound.sampled.AudioSystem+.write(..)) ||
+                    // These methods write the file or folder they are given inside the JDK, or
+                    // later on another thread, so the call itself is checked.
+                    call(* com.sun.management.HotSpotDiagnosticMXBean+.dumpHeap(..)) ||
+                    call(* com.sun.management.HotSpotDiagnosticMXBean+.dumpThreads(..)) ||
+                    call(* java.awt.color.ICC_Profile+.write(java.lang.String)) ||
+                    call(* java.lang.classfile.ClassFile+.buildModuleTo(..)) ||
+                    call(* java.lang.classfile.ClassFile+.buildTo(..)) ||
+                    call(* java.net.http.HttpResponse.BodyHandlers.ofFile(..)) ||
+                    call(* java.net.http.HttpResponse.BodyHandlers.ofFileDownload(..)) ||
+                    call(* java.net.http.HttpResponse.BodySubscribers.ofFile(..)) ||
+                    call(* javax.sound.midi.MidiSystem.write(..)) ||
+                    call(javax.xml.transform.stream.StreamResult.new(java.io.File)) ||
+                    call(* javax.xml.transform.stream.StreamResult+.setSystemId(java.io.File)) ||
+                    call(* jdk.jfr.Recording+.dump(..)) ||
+                    call(* jdk.jfr.Recording+.setDestination(..)) ||
+                    call(* jdk.jfr.consumer.RecordingFile+.write(..)) ||
+                    call(* jdk.jfr.consumer.RecordingStream+.dump(..)) ||
+                    call(jdk.management.jfr.RemoteRecordingStream.new(..)) ||
+                    call(* jdk.management.jfr.RemoteRecordingStream+.dump(..)) ||
                     call(* javax.xml.transform.Transformer+.transform(..)) ||
                     call(* javax.xml.bind.Marshaller+.marshal(..)) ||
                     call(* java.util.zip.ZipOutputStream+.putNextEntry(..)) ||
@@ -78,6 +125,8 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
 
     pointcut fileCreateMethods():
             (call(* java.io.File+.createNewFile(..)) ||
+                    call(* javax.imageio.ImageIO+.setCacheDirectory(..)) ||
+                    call(javax.imageio.stream.FileCacheImageOutputStream+.new(..)) ||
                     call(* java.io.File+.createTempFile(..)) ||
                     call(* java.io.File+.mkdir(..)) ||
                     call(* java.io.File+.mkdirs(..)) ||
@@ -121,10 +170,73 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
             (call(* java.awt.Desktop+.moveToTrash(..)) ||
                     call(* java.io.File+.delete(..)) ||
                     call(* java.io.File+.deleteOnExit(..)) ||
+                    call(* javax.swing.plaf.basic.BasicDirectoryModel+.renameFile(..)) ||
                     call(* org.apache.commons.io.FileUtils+.forceDelete(..)) ||
                     // Preferences.removeNode removes the node from the backing store, so it is
                     // a delete and is checked against the delete allow-list, not overwrite.
                     call(* java.util.prefs.Preferences+.removeNode(..)));
+
+    // Questions about a file that do not open it. Ares's own AOP code is left out: the
+    // instrumentation classes run on the boot class loader, which cannot see this aspect.
+    pointcut fileInspectMethods():
+            (call(* java.nio.file.Files+.exists(..)) ||
+                    call(* java.nio.file.Files+.notExists(..)) ||
+                    call(* java.nio.file.Files+.isDirectory(..)) ||
+                    call(* java.nio.file.Files+.isRegularFile(..)) ||
+                    call(* java.nio.file.Files+.isSymbolicLink(..)) ||
+                    call(* java.nio.file.Files+.isReadable(..)) ||
+                    call(* java.nio.file.Files+.isWritable(..)) ||
+                    call(* java.nio.file.Files+.isExecutable(..)) ||
+                    call(* java.nio.file.Files+.isHidden(..)) ||
+                    call(* java.nio.file.Files+.isSameFile(..)) ||
+                    call(* java.nio.file.Files+.size(..)) ||
+                    call(* java.nio.file.Files+.getLastModifiedTime(..)) ||
+                    call(* java.nio.file.Files+.getOwner(..)) ||
+                    call(* java.nio.file.Files+.getPosixFilePermissions(..)) ||
+                    call(* java.nio.file.Files+.readAttributes(..)) ||
+                    call(* java.nio.file.Files+.getAttribute(..)) ||
+                    call(* java.nio.file.Files+.getFileAttributeView(..)) ||
+                    call(* java.nio.file.Files+.getFileStore(..)) ||
+                    call(* java.nio.file.Files+.readSymbolicLink(..)) ||
+                    call(* java.nio.file.Path+.toRealPath(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.checkAccess(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.exists(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.readAttributes(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.readAttributesIfExists(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.getFileAttributeView(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.getFileStore(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.isHidden(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.isSameFile(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.readSymbolicLink(..)) ||
+                    call(* java.io.File+.exists(..)) ||
+                    call(* java.io.File+.isFile(..)) ||
+                    call(* java.io.File+.isDirectory(..)) ||
+                    call(* java.io.File+.isHidden(..)) ||
+                    call(* java.io.File+.length(..)) ||
+                    call(* java.io.File+.lastModified(..)) ||
+                    call(* java.io.File+.canRead(..)) ||
+                    call(* java.io.File+.canWrite(..)) ||
+                    call(* java.io.File+.canExecute(..)) ||
+                    call(* java.io.File+.getFreeSpace(..)) ||
+                    call(* java.io.File+.getTotalSpace(..)) ||
+                    call(* java.io.File+.getUsableSpace(..)) ||
+                    // FileSystemView asks these inside the JDK, which is not woven, so the
+                    // call itself is checked against the file it is given.
+                    call(* javax.swing.filechooser.FileSystemView+.isRoot(..)) ||
+                    call(* javax.swing.filechooser.FileSystemView+.isTraversable(..)) ||
+                    call(* javax.swing.filechooser.FileSystemView+.getSystemDisplayName(..)) ||
+                    call(* javax.swing.filechooser.FileSystemView+.getSystemTypeDescription(..)) ||
+                    call(* javax.swing.filechooser.FileSystemView+.getSystemIcon(..)) ||
+                    call(* javax.swing.filechooser.FileSystemView+.isFileSystem(..)) ||
+                    call(* javax.swing.filechooser.FileSystemView+.isHiddenFile(..)) ||
+                    call(* javax.swing.filechooser.FileSystemView+.isFileSystemRoot(..)) ||
+                    call(* javax.swing.filechooser.FileSystemView+.isDrive(..)) ||
+                    call(* javax.swing.filechooser.FileSystemView+.isFloppyDrive(..)) ||
+                    call(* javax.swing.filechooser.FileSystemView+.isComputerNode(..)) ||
+                    call(* javax.swing.filechooser.FileSystemView+.getParentDirectory(..)) ||
+                    call(* javax.swing.filechooser.FileSystemView+.isLink(..)) ||
+                    call(* javax.swing.filechooser.FileSystemView+.getLinkLocation(..)))
+            && !within(de.tum.cit.ase.ares.api.aop..*);
 
     pointcut fileInputStreamInitMethods(): call(java.io.FileInputStream+.new(..));
 
@@ -168,6 +280,7 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.io.DataInput+.readUnsignedByte(..)) ||
                     call(* java.io.DataInput+.readUnsignedShort(..)) ||
                     call(java.io.Reader+.new(..)) ||
+                    call(* java.lang.Class.getResourceAsStream(..)) ||
                     call(* java.lang.ClassLoader+.getResourceAsStream(..)) ||
                     call(* java.nio.file.Files+.find(..)) ||
                     call(* java.nio.file.Files+.list(..)) ||
@@ -176,15 +289,23 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     // checked as READ, not OVERWRITE (I-114/TD-063) - the advice's
                     // checkCopyOrTransferSpecialCase splits each firing to the correct parameter.
                     call(* java.nio.file.Files+.copy(..)) ||
+                    // Also registered in filesWriteMethods() and filesDeleteMethods() below:
+                    // move reads and deletes its source and writes its target, and
+                    // checkCopyOrTransferSpecialCase checks each firing against its own side.
+                    call(* java.nio.file.Files+.move(..)) ||
+                    // A secure directory stream opens, lists and moves files itself; its
+                    // move is registered under write and delete too, like Files.move.
+                    call(* java.nio.file.SecureDirectoryStream+.newByteChannel(..)) ||
+                    call(* java.nio.file.SecureDirectoryStream+.newDirectoryStream(..)) ||
+                    call(* java.nio.file.SecureDirectoryStream+.move(..)) ||
                     call(* java.nio.file.Files+.walk(..)) ||
                     call(* java.nio.file.Files+.walkFileTree(..)) ||
                     call(* java.nio.file.Files+.lines(..)) ||
                     call(* java.nio.file.Files+.newBufferedReader(..)) ||
                     call(* java.nio.file.Files+.newByteChannel(..)) ||
-                    call(* java.nio.file.SecureDirectoryStream+.newByteChannel(..)) ||
-                    call(* java.nio.file.SecureDirectoryStream+.newDirectoryStream(..)) ||
                     call(* java.nio.file.Files+.newDirectoryStream(..)) ||
                     call(* java.nio.file.Files+.newInputStream(..)) ||
+                    call(* java.nio.file.Files+.probeContentType(..)) ||
                     call(* java.nio.file.Files+.readAllBytes(..)) ||
                     call(* java.nio.file.Files+.readAllLines(..)) ||
                     call(* java.nio.file.Files+.readString(..)) ||
@@ -239,9 +360,9 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
     // is determined by the OpenOptions passed to it. The deriveActionChecks() method handles
     // the semantic classification based on the options. Methods like Files.readString() and
     // Files.readAllLines() internally call newByteChannel() with default READ-only options.
-    // Note: Files.move and SecureDirectoryStream.move are included here AND in
-    // filesDeleteMethods because each writes to the destination and deletes the
-    // source. Files.copy does not delete the
+    // Note: Files.move and SecureDirectoryStream.move are included here, in the read
+    // methods and in filesDeleteMethods because each reads and deletes the source and
+    // writes the target. Files.copy does not delete the
     // source, but IS also registered in filesReadMethods above: its source path must be
     // checked as READ, not OVERWRITE (I-114/TD-063) - see checkCopyOrTransferSpecialCase.
     pointcut filesWriteMethods():
@@ -283,8 +404,8 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
             (call(* java.nio.file.Files+.delete(..)) ||
                     call(* java.nio.file.Files+.deleteIfExists(..)) ||
                     call(* java.nio.file.Files+.move(..)) ||
-                    call(* java.nio.file.SecureDirectoryStream+.deleteFile(..)) ||
                     call(* java.nio.file.SecureDirectoryStream+.move(..)) ||
+                    call(* java.nio.file.SecureDirectoryStream+.deleteFile(..)) ||
                     call(* java.nio.file.SecureDirectoryStream+.deleteDirectory(..)));
 
     pointcut fileSystemReadMethods(): if(false);
@@ -319,12 +440,9 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
     // Note: FileChannel.map is intentionally NOT included here. It's in fileChannelReadMethods,
     // and the actual operation is determined by the MapMode parameter. MapMode.READ_ONLY does
     // not modify the file. The deriveActionChecks() method handles semantic classification.
-    // Note: FileChannel.transferFrom was previously not intercepted by either backend at
-    // all (I-114/TD-063). Its receiver (the channel being written TO) is checked as
-    // OVERWRITE here; unlike transferTo it is not also registered in
-    // fileChannelReadMethods, since its src argument is itself a channel and is not
-    // resolvable to a checkable path with the existing machinery - see
-    // checkCopyOrTransferSpecialCase's class-level Javadoc.
+    // Note: FileChannel.transferFrom fires here only. That one firing checks its
+    // receiver for writing and its source channel, a file for reading or a network
+    // peer for receiving - see checkTransferRole.
     pointcut fileChannelWriteMethods():
             (call(* java.nio.channels.AsynchronousFileChannel+.write(..)) ||
                     call(* java.nio.channels.AsynchronousFileChannel+.truncate(..)) ||
@@ -344,12 +462,23 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
     pointcut midiSystemMethods():
             call(* javax.sound.midi.MidiSystem+.getSoundbank(..));
 
-    pointcut fileSystemsReadMethods(): if(false);
+    pointcut fileSystemsReadMethods():
+            (call(* java.nio.file.FileSystems.newFileSystem(java.nio.file.Path, ..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.newFileSystem(java.nio.file.Path, ..)));
 
     pointcut defaultFileSystemExecuteMethods(): if(false);
 
+    // The provider methods that open a file are read here. Their options decide
+    // whether they read, write or create, as for Files.newByteChannel. copy and move
+    // are also registered below; checkCopyOrTransferSpecialCase splits them by side.
     pointcut fileSystemProviderReadMethods():
-            (call(* java.nio.file.spi.FileSystemProvider+.newDirectoryStream(..)));
+            (call(* java.nio.file.spi.FileSystemProvider+.newDirectoryStream(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.newInputStream(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.newByteChannel(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.newFileChannel(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.newAsynchronousFileChannel(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.copy(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.move(..)));
 
     pointcut fileSystemProviderCreateMethods():
             (call(* java.nio.file.spi.FileSystemProvider+.createDirectory(..)) ||
@@ -359,14 +488,38 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
     pointcut fileSystemProviderWriteMethods():
             (call(* java.nio.file.spi.FileSystemProvider+.copy(..)) ||
                     call(* java.nio.file.spi.FileSystemProvider+.move(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.newOutputStream(..)) ||
                     call(* java.nio.file.spi.FileSystemProvider+.setAttribute(..)));
 
     pointcut fileSystemProviderExecuteMethods(): if(false);
 
     pointcut fileSystemProviderDeleteMethods():
-            call(* java.nio.file.spi.FileSystemProvider+.delete(..));
+            (call(* java.nio.file.spi.FileSystemProvider+.delete(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.deleteIfExists(..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.move(..)));
 
-    pointcut scannerInitMethods(): call(java.util.Scanner+.new(..));
+    pointcut processBuilderRedirectReadMethods():
+            (call(* java.lang.ProcessBuilder.redirectInput(java.io.File)) ||
+                    call(* java.lang.ProcessBuilder.Redirect.from(java.io.File)));
+
+    pointcut processBuilderRedirectWriteMethods():
+            (call(* java.lang.ProcessBuilder.redirectOutput(java.io.File)) ||
+                    call(* java.lang.ProcessBuilder.redirectError(java.io.File)) ||
+                    call(* java.lang.ProcessBuilder.Redirect.to(java.io.File)) ||
+                    call(* java.lang.ProcessBuilder.Redirect.appendTo(java.io.File)));
+
+    pointcut scannerInitMethods():
+            (call(java.util.Scanner+.new(java.io.File, ..)) ||
+                    call(java.util.Scanner+.new(java.nio.file.Path, ..)));
+
+    pointcut xmlTextMethods():
+            (call(org.xml.sax.InputSource+.new(java.io.Reader)) ||
+                    call(* org.xml.sax.InputSource+.setCharacterStream(java.io.Reader)) ||
+                    call(javax.xml.transform.stream.StreamSource+.new(java.io.Reader, ..)) ||
+                    call(* javax.xml.transform.stream.StreamSource+.setReader(java.io.Reader)) ||
+                    call(* javax.xml.stream.XMLInputFactory+.createXMLStreamReader(.., java.io.Reader)) ||
+                    call(* javax.xml.stream.XMLInputFactory+.createXMLEventReader(.., java.io.Reader)) ||
+                    call(* org.w3c.dom.ls.LSInput+.setCharacterStream(java.io.Reader)));
 
     pointcut desktopExecuteMethods():
             (call(* java.awt.Desktop+.open(..)) ||

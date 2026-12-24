@@ -55,7 +55,7 @@ class MessagesCatalogueTest {
 
 	/** The raw action names that the advice code translates before reporting. */
 	private static final List<String> ADVICE_ACTIONS = List.of("read", "overwrite", "create", "delete", "execute",
-			"connect", "send", "receive", "manipulate");
+			"inspect", "connect", "send", "receive", "manipulate");
 
 	/** The architecture rules, by the key part after their message key prefix. */
 	private static final List<String> ARCHITECTURE_RULES = List.of("file.system.access", "network.access",
@@ -75,7 +75,8 @@ class MessagesCatalogueTest {
 	 * prefix.
 	 */
 	private static final List<String> PREFIXED_KEYS = List.of("output_tester.output_maxExceeded",
-			"io_tester.parameter_not_provided", "io_tester.manager_creation_failed");
+			"output_tester.error_output_maxExceeded", "io_tester.parameter_not_provided",
+			"io_tester.manager_creation_failed");
 
 	/**
 	 * The reason clauses the advice builds per resource type and inserts after
@@ -96,6 +97,7 @@ class MessagesCatalogueTest {
 	private static final List<String> FRAGMENT_KEYS = List.of("security.advice.called.by",
 			"security.advice.resolved.runtime.declaration", "security.advice.thread.lambda",
 			"security.advice.denial.reason.command.executable.path.not.allowed",
+			"security.advice.denial.reason.host.name.not.allowed",
 			"security.advice.denial.reason.policy.file.protected",
 			"security.advice.denial.reason.directory.relative.path",
 			"security.advice.denial.reason.directory.opened.folder", "reporting.problem_location_hint",

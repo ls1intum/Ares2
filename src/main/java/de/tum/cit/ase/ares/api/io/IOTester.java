@@ -78,7 +78,8 @@ public final class IOTester {
 		// initialize test streams
 		in = new TestInStream(inTester);
 		out = new TestOutStream(outTester, mirrorOutput ? oldOut : null, maxChars);
-		err = new TestOutStream(errTester, mirrorOutput ? oldErr : null, maxChars);
+		err = new TestOutStream(errTester, mirrorOutput ? oldErr : null, maxChars,
+				"output_tester.error_output_maxExceeded"); //$NON-NLS-1$
 	}
 
 	public void install() {

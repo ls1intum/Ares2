@@ -22,6 +22,9 @@ final class TestOutStream extends OutputStream {
 	private final LineAcceptor outputAcceptor;
 	private final OutputStream mirror;
 	private final long maxChars;
+
+	/** The message key for output past the limit, naming the stream. */
+	private final String limitMessageKey;
 	private final java.util.concurrent.atomic.AtomicLong charCount = new java.util.concurrent.atomic.AtomicLong();
 
 	/**
@@ -47,11 +50,18 @@ final class TestOutStream extends OutputStream {
 
 	private final ByteArrayOutputStream currentInput;
 
+	/** Creates the stream for the standard output. */
 	TestOutStream(LineAcceptor outputAcceptor, OutputStream mirror, long maxChars) {
+		this(outputAcceptor, mirror, maxChars, "output_tester.output_maxExceeded"); //$NON-NLS-1$
+	}
+
+	/** Creates the stream whose failure past the limit has the given message. */
+	TestOutStream(LineAcceptor outputAcceptor, OutputStream mirror, long maxChars, String limitMessageKey) {
 		this.mirror = mirror;
 		this.outputAcceptor = outputAcceptor;
 		this.currentInput = new ByteArrayOutputStream();
 		this.maxChars = maxChars;
+		this.limitMessageKey = limitMessageKey;
 	}
 
 	/**
@@ -149,7 +159,7 @@ final class TestOutStream extends OutputStream {
 		Objects.checkFromIndexSize(offset, length, bytes.length);
 		long totalChars = addCompletedCharacters(bytes, offset, length);
 		if (totalChars > maxChars) {
-			throw new SecurityException(localized("output_tester.output_maxExceeded", totalChars)); //$NON-NLS-1$
+			throw new SecurityException(localized(limitMessageKey, totalChars));
 		}
 	}
 
@@ -173,7 +183,7 @@ final class TestOutStream extends OutputStream {
 			}
 			openCharacter = countedOpenCharacter;
 			long totalChars = charCount.addAndGet(count);
-			throw new SecurityException(localized("output_tester.output_maxExceeded", totalChars)); //$NON-NLS-1$
+			throw new SecurityException(localized(limitMessageKey, totalChars));
 		}
 	}
 
