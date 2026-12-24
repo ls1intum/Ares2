@@ -22,7 +22,7 @@ import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
 import de.tum.cit.ase.ares.api.context.TestContext;
 import de.tum.cit.ase.ares.api.internal.TimeoutUtils;
-import de.tum.cit.ase.ares.api.jupiter.JupiterSecurityExtension;
+import de.tum.cit.ase.ares.testutilities.AdviceSettings;
 import de.tum.cit.ase.ares.testutilities.GeneratedStackFrames;
 
 import example.student.InstrumentationSecurityProbe;
@@ -75,7 +75,7 @@ class JavaInstrumentationAdviceThreadSystemToolboxTest {
 		Method reset = JavaAOPTestCaseSettings.class.getDeclaredMethod("reset");
 		reset.setAccessible(true);
 		reset.invoke(null);
-		JupiterSecurityExtension.resetSettingsInBootstrapClassLoader();
+		AdviceSettings.resetInstrumentationCopy();
 	}
 
 	private static void configureInstrumentationMode() {

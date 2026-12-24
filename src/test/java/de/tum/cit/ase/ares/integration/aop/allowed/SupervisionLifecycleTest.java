@@ -7,6 +7,7 @@ import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -16,6 +17,7 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -658,14 +660,23 @@ class SupervisionLifecycleTest {
 		/** The thread each instance starts. */
 		private final SteadyReader ofTheInstance = SteadyReader.begin();
 
+		/** The thread the set-up of each test starts. */
+		private SteadyReader ofTheSetUp;
+
 		/** Starts the thread of the class. */
 		@BeforeAll
 		static void startTheThreadOfTheClass() {
 			ofTheClass = SteadyReader.begin();
 		}
 
+		/** Starts the thread of the set-up. */
+		@BeforeEach
+		void startTheThreadOfTheSetUp() {
+			ofTheSetUp = SteadyReader.begin();
+		}
+
 		/**
-		 * Neither thread was ever refused, up to the first test.
+		 * No thread was ever refused, up to the first test.
 		 *
 		 * @throws InterruptedException if waiting for a thread is interrupted
 		 */
@@ -674,18 +685,35 @@ class SupervisionLifecycleTest {
 		void threadsStartedBeforeTheTestCouldRead() throws InterruptedException {
 			assertEquals("read", ofTheClass.finish());
 			assertEquals("read", ofTheInstance.finish());
+			assertEquals("read", ofTheSetUp.finish());
 		}
 
 		/**
-		 * The thread of the instance was not refused in a repeated test either.
+		 * The threads were not refused in a repeated test either.
 		 *
-		 * @throws InterruptedException if waiting for the thread is interrupted
+		 * @throws InterruptedException if waiting for a thread is interrupted
 		 */
 		@Public
 		@RepeatedTest(2)
 		@Order(2)
-		void threadOfARepeatedTestCouldRead() throws InterruptedException {
+		void threadsOfARepeatedTestCouldRead() throws InterruptedException {
 			assertEquals("read", ofTheInstance.finish());
+			assertEquals("read", ofTheSetUp.finish());
+		}
+
+		/**
+		 * The threads were not refused until a test factory ran either.
+		 *
+		 * @return a test that checks what the threads read
+		 * @throws InterruptedException if waiting for a thread is interrupted
+		 */
+		@Public
+		@TestFactory
+		@Order(3)
+		List<DynamicTest> threadsOfAFactoryCouldRead() throws InterruptedException {
+			List<String> outcomes = List.of(ofTheInstance.finish(), ofTheSetUp.finish());
+			return List.of(DynamicTest.dynamicTest("both threads could read",
+					() -> assertEquals(List.of("read", "read"), outcomes)));
 		}
 	}
 
@@ -758,7 +786,152 @@ class SupervisionLifecycleTest {
 			EarlyThreadWalaAspectJ.class, EarlyThreadWalaInstrumentation.class, OpenSetUpArchunitAspectJ.class,
 			OpenSetUpArchunitInstrumentation.class, OpenSetUpWalaAspectJ.class, OpenSetUpWalaInstrumentation.class })
 	void threadStartedBeforeItsTestIsNotRefused(Class<?> fixture) {
-		assertTestsPass(fixture, 3);
+		assertTestsPass(fixture, 4);
+	}
+
+	/** Its threads start in two set-up methods of a class without a policy. */
+	abstract static class MethodPolicyFixture {
+
+		/** The threads the set-up methods start. */
+		private static final List<SteadyReader> OF_THE_SET_UP = new CopyOnWriteArrayList<>();
+
+		/** Starts a thread. */
+		@BeforeAll
+		static void startAThread() {
+			OF_THE_SET_UP.add(SteadyReader.begin());
+		}
+
+		/** Starts another thread. */
+		@BeforeAll
+		static void startAnotherThread() {
+			OF_THE_SET_UP.add(SteadyReader.begin());
+		}
+
+		/**
+		 * Stops both threads and checks that every read worked.
+		 *
+		 * @throws InterruptedException if waiting for a thread is interrupted
+		 */
+		static void assertThreadsCouldRead() throws InterruptedException {
+			List<String> outcomes = new ArrayList<>();
+			for (SteadyReader reader : OF_THE_SET_UP) {
+				outcomes.add(reader.finish());
+			}
+			OF_THE_SET_UP.clear();
+			assertEquals(List.of("read", "read"), outcomes);
+		}
+	}
+
+	/** The unguarded set-up case under ArchUnit and AspectJ. */
+	@Public
+	static class MethodPolicyArchunitAspectJ extends MethodPolicyFixture {
+
+		/**
+		 * Neither thread was refused.
+		 *
+		 * @throws InterruptedException if waiting for a thread is interrupted
+		 */
+		@Test
+		@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+		void threadsOfTheSetUpCouldRead() throws InterruptedException {
+			assertThreadsCouldRead();
+		}
+	}
+
+	/**
+	 * The same under ArchUnit and AspectJ, with a deactivated policy on the class.
+	 */
+	@Policy(activated = false)
+	@Public
+	static class DeactivatedClassArchunitAspectJ extends MethodPolicyArchunitAspectJ {
+	}
+
+	/** The unguarded set-up case under ArchUnit and instrumentation. */
+	@Public
+	static class MethodPolicyArchunitInstrumentation extends MethodPolicyFixture {
+
+		/**
+		 * Neither thread was refused.
+		 *
+		 * @throws InterruptedException if waiting for a thread is interrupted
+		 */
+		@Test
+		@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+		void threadsOfTheSetUpCouldRead() throws InterruptedException {
+			assertThreadsCouldRead();
+		}
+	}
+
+	/**
+	 * The same under ArchUnit and instrumentation, with a deactivated policy on the
+	 * class.
+	 */
+	@Policy(activated = false)
+	@Public
+	static class DeactivatedClassArchunitInstrumentation extends MethodPolicyArchunitInstrumentation {
+	}
+
+	/** The unguarded set-up case under WALA and AspectJ. */
+	@Public
+	static class MethodPolicyWalaAspectJ extends MethodPolicyFixture {
+
+		/**
+		 * Neither thread was refused.
+		 *
+		 * @throws InterruptedException if waiting for a thread is interrupted
+		 */
+		@Test
+		@Policy(value = POLICIES + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+		void threadsOfTheSetUpCouldRead() throws InterruptedException {
+			assertThreadsCouldRead();
+		}
+	}
+
+	/** The same under WALA and AspectJ, with a deactivated policy on the class. */
+	@Policy(activated = false)
+	@Public
+	static class DeactivatedClassWalaAspectJ extends MethodPolicyWalaAspectJ {
+	}
+
+	/** The unguarded set-up case under WALA and instrumentation. */
+	@Public
+	static class MethodPolicyWalaInstrumentation extends MethodPolicyFixture {
+
+		/**
+		 * Neither thread was refused.
+		 *
+		 * @throws InterruptedException if waiting for a thread is interrupted
+		 */
+		@Test
+		@Policy(value = POLICIES + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+		void threadsOfTheSetUpCouldRead() throws InterruptedException {
+			assertThreadsCouldRead();
+		}
+	}
+
+	/**
+	 * The same under WALA and instrumentation, with a deactivated policy on the
+	 * class.
+	 */
+	@Policy(activated = false)
+	@Public
+	static class DeactivatedClassWalaInstrumentation extends MethodPolicyWalaInstrumentation {
+	}
+
+	/**
+	 * A thread that starts in the set-up of a class without a policy is not refused
+	 * before its test, also when an Ares test ran earlier, as in the second run.
+	 *
+	 * @param fixture the fixture of one mode
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { MethodPolicyArchunitAspectJ.class, MethodPolicyArchunitInstrumentation.class,
+			MethodPolicyWalaAspectJ.class, MethodPolicyWalaInstrumentation.class, DeactivatedClassArchunitAspectJ.class,
+			DeactivatedClassArchunitInstrumentation.class, DeactivatedClassWalaAspectJ.class,
+			DeactivatedClassWalaInstrumentation.class })
+	void threadOfAnUnguardedSetUpIsNotRefused(Class<?> fixture) {
+		assertTestsPass(fixture, 1);
+		assertTestsPass(fixture, 1);
 	}
 
 	/** Its thread outlives its test, and the set-down has no policy. */

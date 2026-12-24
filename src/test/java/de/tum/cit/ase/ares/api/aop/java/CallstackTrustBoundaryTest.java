@@ -15,6 +15,7 @@ import com.foobar.UnrelatedPackageMember;
 
 import de.tum.cit.ase.ares.api.jupiter.JupiterSecurityExtension;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ExemptedClassNests;
+import de.tum.cit.ase.ares.testutilities.AdviceSettings;
 
 import p.TrustedTest;
 import p.TrustedTestEvil;
@@ -40,7 +41,7 @@ class CallstackTrustBoundaryTest {
 		Method reset = JavaAOPTestCaseSettings.class.getDeclaredMethod("reset");
 		reset.setAccessible(true);
 		reset.invoke(null);
-		JupiterSecurityExtension.resetSettingsInBootstrapClassLoader();
+		AdviceSettings.resetInstrumentationCopy();
 	}
 
 	@Test

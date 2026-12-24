@@ -422,6 +422,22 @@ public final class JavaAOPTestCaseSettings {
 	}
 
 	/**
+	 * Allows nothing and suspends nothing for a phase without a policy, as
+	 * {@link #endSupervision()} does. Threads the calling thread created since the
+	 * last end stay unchecked, so one that started in such a phase is not refused
+	 * before its test.
+	 */
+	public static void keepSupervisionEnded() {
+		synchronized (SETTINGS_LOCK) {
+			clearAllowances();
+			JavaAOPTestCaseSettings.supervisionSuspended = false;
+			if (supervisionEndedOnThread != Thread.currentThread()) {
+				pauseSupervision();
+			}
+		}
+	}
+
+	/**
 	 * Lets the calling thread, and each thread it creates from now on, go unchecked
 	 * until the next test is armed. Any other thread keeps the allowances there are
 	 * now, so one that started before its test does not lose them in between. A

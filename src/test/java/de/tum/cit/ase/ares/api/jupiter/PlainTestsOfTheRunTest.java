@@ -86,7 +86,7 @@ class PlainTestsOfTheRunTest {
 	/** A template class whose Ares test JUnit names only while it runs. */
 	@ParameterizedClass
 	@ValueSource(ints = 1)
-	static class TemplateWithAnAresTest {
+	static class GuardedTemplate {
 
 		/** The argument. */
 		@Parameter
@@ -102,7 +102,7 @@ class PlainTestsOfTheRunTest {
 	/** A template class whose only Ares test is in a nested class. */
 	@ParameterizedClass
 	@ValueSource(ints = 1)
-	static class TemplateWithANestedAresTest {
+	static class TemplateGuardedInside {
 
 		/** The argument. */
 		@Parameter
@@ -230,7 +230,7 @@ class PlainTestsOfTheRunTest {
 	 * @param plain    whether it has plain tests only
 	 */
 	@ParameterizedTest
-	@CsvSource({ "TemplateWithAnAresTest, false", "TemplateWithANestedAresTest, false", "PlainTemplate, true" })
+	@CsvSource({ "GuardedTemplate, false", "TemplateGuardedInside, false", "PlainTemplate, true" })
 	void aTemplateClassLiftsTheChecksOnlyWithoutAnAresTest(String template, boolean plain)
 			throws ReflectiveOperationException {
 		String name = "PlainTestsOfTheRunTest$" + template;

@@ -49,6 +49,7 @@ import org.junit.jupiter.api.extension.InvocationInterceptor.Invocation;
 import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
 import org.junit.jupiter.api.extension.TestInstanceFactory;
 import org.junit.jupiter.api.extension.TestInstanceFactoryContext;
+import org.junit.jupiter.api.extension.TestInstancePreConstructCallback;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
@@ -65,6 +66,7 @@ import net.bytebuddy.implementation.MethodCall;
 import net.bytebuddy.implementation.StubMethod;
 
 import de.tum.cit.ase.ares.api.Policy;
+import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent;
 
 class JupiterSecurityExtensionLifecycleTest {
@@ -527,6 +529,32 @@ class JupiterSecurityExtensionLifecycleTest {
 		}
 	}
 
+	/** Records whether the checks are lifted before a test instance is built. */
+	public static class SuspensionProbe implements TestInstancePreConstructCallback {
+		/** Records it. */
+		@Override
+		public void preConstructTestInstance(TestInstanceFactoryContext factoryContext, ExtensionContext context) {
+			OBSERVATIONS.add("before the instance=" + JavaAOPTestCaseSettings.isSupervisionSuspended());
+		}
+	}
+
+	/** Has a set-up under a deactivated policy. */
+	@Policy(activated = false)
+	@ExtendWith({ JupiterSecurityExtension.class, SuspensionProbe.class })
+	static class DeactivatedSetUpFixture {
+		/** Records whether the checks are lifted. */
+		@BeforeAll
+		static void setUp() {
+			OBSERVATIONS.add("set-up=" + JavaAOPTestCaseSettings.isSupervisionSuspended());
+		}
+
+		/** Records whether the checks are lifted. */
+		@Test
+		void test() {
+			OBSERVATIONS.add("test=" + JavaAOPTestCaseSettings.isSupervisionSuspended());
+		}
+	}
+
 	/** Runs one fixture alone with a closed guard and empty records. */
 	private static EngineExecutionResults runFixture(Class<?> fixture) throws ReflectiveOperationException {
 		return runFixture(fixture, Map.of(), null);
@@ -646,6 +674,15 @@ class JupiterSecurityExtensionLifecycleTest {
 		assertEquals(1, runFixture(fixture).containerEvents().failed().count());
 		assertEquals(List.of(), OBSERVATIONS);
 		assertFalse(isGuardArmed());
+	}
+
+	/** A deactivated policy lifts the checks only while its set-up or test runs. */
+	@Test
+	void aDeactivatedPolicyLiftsTheChecksOnlyInItsPhases() throws ReflectiveOperationException {
+		runFixture(DeactivatedSetUpFixture.class);
+
+		assertEquals(List.of("set-up=true", "before the instance=false", "test=true"), OBSERVATIONS);
+		assertFalse(JavaAOPTestCaseSettings.isSupervisionSuspended());
 	}
 
 	/** A test skipped after its constructor leaves no allowance behind. */
