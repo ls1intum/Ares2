@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import de.tum.cit.ase.ares.api.jupiter.JupiterSecurityExtension;
 import java.io.FileDescriptor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -62,10 +63,15 @@ class JavaInstrumentationAdviceNetworkSystemToolboxTest {
 		JavaInstrumentationAdviceAbstractToolbox.localize("security.advice.illegal.network.execution");
 	}
 
+	/**
+	 * Resets both copies of the settings, as a test that ended before in this JVM
+	 * leaves its mark in both.
+	 */
 	private static void resetSettings() throws Exception {
 		Method reset = JavaAOPTestCaseSettings.class.getDeclaredMethod("reset");
 		reset.setAccessible(true);
 		reset.invoke(null);
+		JupiterSecurityExtension.resetSettingsInBootstrapClassLoader();
 	}
 
 	private static void configureInstrumentationMode() {
