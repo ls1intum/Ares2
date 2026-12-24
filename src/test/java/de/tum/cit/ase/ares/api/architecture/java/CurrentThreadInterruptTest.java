@@ -131,7 +131,7 @@ class CurrentThreadInterruptTest {
 
 	/**
 	 * The call-graph pass of WALA alone also refuses a method that interrupts a
-	 * thread it created, beside the accepted call.
+	 * thread it created or got as a subclass, beside the accepted call.
 	 *
 	 * @param body the member of the fixture class
 	 * @throws Exception if the fixture cannot be written or compiled
@@ -139,7 +139,7 @@ class CurrentThreadInterruptTest {
 	@ParameterizedTest
 	@ValueSource(strings = {
 			"public static void call(Object o) { Thread other = new Thread(); Thread.currentThread().interrupt(); other.interrupt(); }",
-			"static class Own extends Thread { } public static void call(Object o) { Own other = new Own(); other.interrupt(); }" })
+			"public static void call(java.util.concurrent.ForkJoinWorkerThread other) { Thread.currentThread().interrupt(); other.interrupt(); }" })
 	void theCallGraphPassRefusesAnotherThread(String body) throws Exception {
 		CallGraph callGraph = callGraphOf(compileFixture(body));
 		assertThatThrownBy(() -> new WalaRule("rule", Set.of(INTERRUPT)).check(callGraph))

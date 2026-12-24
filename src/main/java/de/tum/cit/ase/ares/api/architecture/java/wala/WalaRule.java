@@ -6,12 +6,14 @@ import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 
+import com.ibm.wala.classLoader.CallSiteReference;
 import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.classLoader.IMethod;
 import com.ibm.wala.ipa.callgraph.CGNode;
@@ -19,7 +21,6 @@ import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.ibm.wala.ipa.cha.IClassHierarchy;
 import com.ibm.wala.shrike.shrikeCT.InvalidClassFileException;
 import com.ibm.wala.ssa.SSAAbstractInvokeInstruction;
-import com.ibm.wala.ssa.SSAInstruction;
 import com.ibm.wala.types.ClassLoaderReference;
 import com.ibm.wala.types.TypeName;
 import com.ibm.wala.types.TypeReference;
@@ -523,7 +524,7 @@ public class WalaRule {
 		if (!entryReachable.contains(student)) {
 			return;
 		}
-		if (suffix.size() > 1 && interruptsOnlyTheCurrentThread(student, suffix.get(1))) {
+		if (suffix.size() > 1 && interruptsOnlyTheCurrentThread(cg, student, suffix.get(1))) {
 			return;
 		}
 		List<CGNode> prefix = prefixToEntry(cg, student, allowedClasses);
@@ -539,27 +540,31 @@ public class WalaRule {
 	}
 
 	/**
-	 * Tells whether a call only interrupts the thread that runs it: each
-	 * {@code Thread.interrupt()} in the caller has the result of
-	 * {@code Thread.currentThread()} as its receiver.
+	 * Tells whether a call only interrupts the thread that runs it: every call that
+	 * leads from the caller to {@code Thread.interrupt()} is made on the result of
+	 * {@code Thread.currentThread()}.
 	 *
+	 * @param cg     the call graph
 	 * @param caller the node that makes the call
 	 * @param callee the called node
 	 * @return {@code true} if no other thread can be interrupted
 	 */
-	private static boolean interruptsOnlyTheCurrentThread(CGNode caller, CGNode callee) {
+	private static boolean interruptsOnlyTheCurrentThread(CallGraph cg, CGNode caller, CGNode callee) {
 		if (!isThreadMethod(callee.getMethod().getSignature(), INTERRUPT_METHOD) || caller.getIR() == null) {
 			return false;
 		}
-		for (SSAInstruction instruction : caller.getIR().getInstructions()) {
-			if (instruction instanceof SSAAbstractInvokeInstruction call
-					&& isThreadMethod(call.getDeclaredTarget().getSignature(), INTERRUPT_METHOD)
-					&& !(caller.getDU().getDef(call.getUse(0)) instanceof SSAAbstractInvokeInstruction receiver
-							&& isThreadMethod(receiver.getDeclaredTarget().getSignature(), CURRENT_THREAD_METHOD))) {
-				return false;
+		Iterator<CallSiteReference> sites = cg.getPossibleSites(caller, callee);
+		boolean interrupts = false;
+		while (sites.hasNext()) {
+			for (SSAAbstractInvokeInstruction call : caller.getIR().getCalls(sites.next())) {
+				interrupts = true;
+				if (!(caller.getDU().getDef(call.getUse(0)) instanceof SSAAbstractInvokeInstruction receiver
+						&& isThreadMethod(receiver.getDeclaredTarget().getSignature(), CURRENT_THREAD_METHOD))) {
+					return false;
+				}
 			}
 		}
-		return true;
+		return interrupts;
 	}
 
 	/**

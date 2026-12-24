@@ -4,7 +4,9 @@ package de.tum.cit.ase.ares.api.architecture.java.archunit;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.util.HashSet;
 import java.util.Optional;
+import java.util.Set;
 
 import javax.annotation.Nonnull;
 
@@ -86,7 +88,8 @@ public final class CurrentThreadInterrupt {
 
 	/**
 	 * Tells whether each call of {@code Thread.interrupt()} in a class file
-	 * directly follows a call of {@code Thread.currentThread()}.
+	 * directly follows a call of {@code Thread.currentThread()}, and no call of
+	 * another class can be reported as made by this one.
 	 *
 	 * @param classFile the bytes of a class file
 	 * @return whether no call can interrupt another thread
@@ -94,7 +97,7 @@ public final class CurrentThreadInterrupt {
 	static boolean interruptsOnlyTheCurrentThread(@Nonnull byte[] classFile) {
 		InterruptVisitor visitor = new InterruptVisitor();
 		new ClassReader(classFile).accept(visitor, ClassReader.SKIP_FRAMES | ClassReader.SKIP_DEBUG);
-		return !visitor.interruptsAnotherThread;
+		return !visitor.interruptsAnotherThread && visitor.declaredMethods.containsAll(visitor.compilerNamedCalls);
 	}
 	// </editor-fold>
 
@@ -107,11 +110,47 @@ public final class CurrentThreadInterrupt {
 		/** Whether some call may interrupt a thread other than the current one. */
 		private boolean interruptsAnotherThread;
 
+		/** The name of the class, as class files write it. */
+		private String className;
+
+		/** The methods the class declares, each as owner, name and descriptor. */
+		@Nonnull
+		private final Set<String> declaredMethods = new HashSet<>();
+
+		/**
+		 * The called methods named like the ones a compiler generates. ArchUnit reports
+		 * what such a method does as done by its caller, even from another class.
+		 */
+		@Nonnull
+		private final Set<String> compilerNamedCalls = new HashSet<>();
+
 		/**
 		 * Creates the visitor.
 		 */
 		private InterruptVisitor() {
 			super(ASM_API);
+		}
+
+		/**
+		 * Notes the name of the class.
+		 */
+		@Override
+		public void visit(int version, int access, String name, String signature, String superName,
+				String[] interfaces) {
+			className = name;
+		}
+
+		/**
+		 * Notes a called method if its name looks generated.
+		 *
+		 * @param owner      the class named in the call
+		 * @param name       the name of the method
+		 * @param descriptor its descriptor
+		 */
+		private void noteCall(@Nonnull String owner, @Nonnull String name, @Nonnull String descriptor) {
+			if (name.startsWith("access$") || name.startsWith("lambda$")) { //$NON-NLS-1$ //$NON-NLS-2$
+				compilerNamedCalls.add(owner + '.' + name + descriptor);
+			}
 		}
 
 		/**
@@ -122,6 +161,7 @@ public final class CurrentThreadInterrupt {
 		@Override
 		public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
 				String[] exceptions) {
+			declaredMethods.add(className + '.' + name + descriptor);
 			return new InstructionVisitor(this);
 		}
 	}
@@ -153,6 +193,7 @@ public final class CurrentThreadInterrupt {
 		/** Judges a call of {@code interrupt()} and notes the current thread. */
 		@Override
 		public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean isInterface) {
+			result.noteCall(owner, name, descriptor);
 			boolean ofThread = THREAD_OWNER.equals(owner);
 			if (ofThread && "interrupt".equals(name) && !currentThreadIsNext) { //$NON-NLS-1$
 				result.interruptsAnotherThread = true;
@@ -196,10 +237,15 @@ public final class CurrentThreadInterrupt {
 			currentThreadIsNext = false;
 		}
 
-		/** Ends the memory of the current thread. */
+		/** Notes referenced methods and ends the memory of the current thread. */
 		@Override
 		public void visitInvokeDynamicInsn(String name, String descriptor, Handle bootstrapMethodHandle,
 				Object... bootstrapMethodArguments) {
+			for (Object argument : bootstrapMethodArguments) {
+				if (argument instanceof Handle method) {
+					result.noteCall(method.getOwner(), method.getName(), method.getDesc());
+				}
+			}
 			currentThreadIsNext = false;
 		}
 
