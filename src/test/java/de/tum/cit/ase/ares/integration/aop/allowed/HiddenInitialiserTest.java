@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
@@ -23,6 +24,7 @@ import org.junit.platform.testkit.engine.EngineTestKit;
 import de.tum.cit.ase.ares.api.Deadline;
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.Hidden;
+import de.tum.cit.ase.ares.api.jupiter.HiddenTest;
 import de.tum.cit.ase.ares.api.jupiter.Public;
 
 /**
@@ -131,6 +133,89 @@ class HiddenInitialiserTest {
 	void aPublicInitialiserIsShown() throws ClassNotFoundException {
 		assertEquals(1, run("Shown").testEvents().succeeded().count());
 		assertTrue(output.contains(PRINTED + "Shown"), output);
+	}
+
+	/**
+	 * One hidden test hides what the static initialiser of its public class prints.
+	 * The initialiser runs, since the public test needs it.
+	 *
+	 * @throws ClassNotFoundException if there is no such fixture
+	 */
+	@Test
+	void aHiddenTestBesideAPublicOneHidesTheInitialiser() throws ClassNotFoundException {
+		assertEquals(1, run("Mixed").testEvents().succeeded().count());
+		assertTrue(INITIALISED.contains("Mixed"));
+		assertFalse(output.contains(PRINTED), output);
+	}
+
+	/**
+	 * A hidden nested class waits for its deadline, while the public class around
+	 * it runs. What either initialiser prints is hidden.
+	 *
+	 * @throws ClassNotFoundException if there is no such fixture
+	 */
+	@Test
+	void aHiddenNestedClassWaitsForTheDeadline() throws ClassNotFoundException {
+		assertEquals(1, run("Around").testEvents().succeeded().count());
+		assertTrue(INITIALISED.contains("Around"));
+		assertFalse(INITIALISED.contains("Inside"));
+		assertFalse(output.contains(PRINTED), output);
+	}
+
+	/** Public, with a public test and a hidden one that may not run yet. */
+	@Public
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class Mixed {
+
+		static {
+			print("Mixed");
+		}
+
+		/** Passes. */
+		@Test
+		void shownTest() {
+			assertTrue(true);
+		}
+
+		/** Passes once it may run. */
+		@HiddenTest
+		@Deadline(FUTURE)
+		void hiddenTest() {
+			assertTrue(true);
+		}
+	}
+
+	/** A public class around a hidden one that may not run yet. */
+	@Public
+	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class Around {
+
+		static {
+			print("Around");
+		}
+
+		/** Passes. */
+		@Test
+		void test() {
+			assertTrue(true);
+		}
+
+		/** The hidden class. */
+		@Nested
+		@Hidden
+		@Deadline(FUTURE)
+		class Inside {
+
+			static {
+				print("Inside");
+			}
+
+			/** Passes once it may run. */
+			@Test
+			void test() {
+				assertTrue(true);
+			}
+		}
 	}
 
 	/** Hidden, and may run, under ArchUnit and AspectJ. */
