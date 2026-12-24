@@ -40,6 +40,21 @@ class JavaAspectJCheckedCallsTest {
 		assertTrue(read > 0);
 	}
 
+	/** Two dots in a pointcut stand for any parameters, also beside named ones. */
+	@Test
+	void twoDotsStandForAnyParameters() {
+		List<String> file = List.of("java.io.File");
+		List<String> fileAndText = List.of("java.io.File", "java.lang.String");
+		assertTrue(JavaAspectJCheckedCalls.matches(List.of(".."), List.of()));
+		assertTrue(JavaAspectJCheckedCalls.matches(List.of(".."), fileAndText));
+		assertTrue(JavaAspectJCheckedCalls.matches(List.of("java.io.File", ".."), file));
+		assertTrue(JavaAspectJCheckedCalls.matches(List.of("java.io.File", ".."), fileAndText));
+		assertTrue(JavaAspectJCheckedCalls.matches(List.of("..", "java.lang.String"), fileAndText));
+		assertFalse(JavaAspectJCheckedCalls.matches(List.of("java.lang.String", ".."), fileAndText));
+		assertFalse(JavaAspectJCheckedCalls.matches(List.of("java.io.File", ".."), List.of()));
+		assertFalse(JavaAspectJCheckedCalls.matches(List.of("..", "java.io.File"), fileAndText));
+	}
+
 	/** Parameter types and receiver types a pointcut names are respected. */
 	@Test
 	void parametersAndReceiversOfAPointcutCount() {

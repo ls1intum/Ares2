@@ -9,9 +9,9 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import javax.annotation.Nonnull;
-import javax.annotation.Nullable;
 
 import org.aspectj.lang.annotation.Pointcut;
 
@@ -28,7 +28,7 @@ final class JavaAspectJCheckedCalls {
 
 	/** One {@code call(...)} of a pointcut and the receiver types it asks for. */
 	@Nonnull
-	static final Pattern CALL = Pattern.compile("call\\((?:\\S+ )?([\\w.$]+)\\+?\\.(\\w+)\\(([^)]*)\\)\\)"
+	static final Pattern CALL = Pattern.compile("call\\((?:\\S+ )?([\\w.$]+)\\+?\\.(\\w+)\\(([\\w.$, ]*)\\)\\)"
 			+ "((?: (?:&&|\\|\\|) \\(?target\\([\\w.$+]+\\)\\)?)*)");
 
 	/** One receiver type a pointcut asks for. */
@@ -45,10 +45,11 @@ final class JavaAspectJCheckedCalls {
 	 * @param type           the class whose method, or whose subclass's method, it
 	 *                       is
 	 * @param name           the method name, {@code <init>} for a constructor
-	 * @param parameterTypes the parameter types, {@code null} for any
+	 * @param parameterTypes the parameter types, {@code ..} standing for any number
+	 *                       of any type
 	 * @param targets        the receiver types it asks for, empty for any
 	 */
-	private record CheckedCall(@Nonnull String type, @Nonnull String name, @Nullable List<String> parameterTypes,
+	private record CheckedCall(@Nonnull String type, @Nonnull String name, @Nonnull List<String> parameterTypes,
 			@Nonnull Set<String> targets) {
 	}
 
@@ -122,13 +123,33 @@ final class JavaAspectJCheckedCalls {
 		while (call.find()) {
 			String parameters = call.group(3);
 			calls.add(new CheckedCall(call.group(1), "new".equals(call.group(2)) ? "<init>" : call.group(2),
-					"..".equals(parameters) ? null
-							: Pattern.compile(",").splitAsStream(parameters).map(String::strip)
-									.filter(type -> !type.isEmpty()).toList(),
+					Pattern.compile(",").splitAsStream(parameters).map(String::strip).filter(type -> !type.isEmpty())
+							.toList(),
 					TARGET.matcher(call.group(4)).results().map(target -> target.group(1))
 							.collect(Collectors.toUnmodifiableSet())));
 		}
 		return calls;
+	}
+
+	/**
+	 * Whether the parameter types of a method are those a pointcut names.
+	 *
+	 * @param wanted         the types the pointcut names, {@code ..} standing for
+	 *                       any number of any type
+	 * @param parameterTypes the binary names of the method's parameter types
+	 * @return {@code true} if they are
+	 */
+	static boolean matches(@Nonnull List<String> wanted, @Nonnull List<String> parameterTypes) {
+		int any = wanted.indexOf("..");
+		if (any < 0) {
+			return wanted.equals(parameterTypes);
+		}
+		if (parameterTypes.size() < any || !wanted.subList(0, any).equals(parameterTypes.subList(0, any))) {
+			return false;
+		}
+		List<String> rest = wanted.subList(any + 1, wanted.size());
+		return IntStream.rangeClosed(any, parameterTypes.size())
+				.anyMatch(start -> matches(rest, parameterTypes.subList(start, parameterTypes.size())));
 	}
 
 	/**
@@ -155,7 +176,7 @@ final class JavaAspectJCheckedCalls {
 			@Nonnull Predicate<String> receiver) {
 		return calls.stream()
 				.anyMatch(call -> call.type().equals(typeName) && call.name().equals(name)
-						&& (call.parameterTypes() == null || call.parameterTypes().equals(parameterTypes))
+						&& matches(call.parameterTypes(), parameterTypes)
 						&& (call.targets().isEmpty() || call.targets().stream().anyMatch(receiver)));
 	}
 }
