@@ -6,9 +6,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * Student code that restores the interrupt flag in an error path. The thread
- * rule still refuses it, since a call to {@code interrupt()} cannot be told
- * apart from interrupting a stored foreign thread.
+ * Student code that restores the interrupt flag in an error path, as the usual
+ * handling of an {@link InterruptedException} asks for.
  */
 public final class InterruptCurrentThreadMain {
 

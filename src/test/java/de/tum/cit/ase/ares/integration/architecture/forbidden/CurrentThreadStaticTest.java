@@ -7,52 +7,57 @@ import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import de.tum.cit.ase.ares.api.Policy;
+import de.tum.cit.ase.ares.api.StrictTimeout;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.threadSystem.currentThread.interrupt.InterruptCurrentThreadMain;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.threadSystem.currentThread.other.InterruptOtherThreadMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.threadSystem.currentThread.read.ReadCurrentThreadMain;
 
 /**
  * Checks the static thread rule around {@code Thread.currentThread()} in all
  * four mode combinations, under a policy that grants no thread creation.
- * Reading the current thread and asking whether it was interrupted pass;
- * interrupting a thread is still refused, naming the call.
+ * Reading the current thread, asking whether it was interrupted and
+ * interrupting it pass; interrupting another thread is refused, naming the
+ * call.
  */
 class CurrentThreadStaticTest extends SystemAccessTest {
 
 	/** Folder of the student code that only reads the current thread. */
 	private static final String READ_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/threadSystem/currentThread/read";
 
+	/** Folder of the student code interrupting a thread it was handed. */
+	private static final String OTHER_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/threadSystem/currentThread/other";
+
 	/** Folder of the student code restoring the interrupt flag. */
 	private static final String INTERRUPT_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/threadSystem/currentThread/interrupt";
 
-	/** Interrupting a thread is refused in MavenArchunitAspectJ. */
+	/** Interrupting another thread is refused in MavenArchunitAspectJ. */
 	@Test
-	void test_interruptCurrentThreadMavenArchunitAspectJ_test() {
+	void test_interruptOtherThreadMavenArchunitAspectJ_test() {
 		executeTestAndExpectSecurityException(CurrentThreadStaticTest.class,
-				"test_interruptCurrentThreadMavenArchunitAspectJ", "manipulate.threads",
+				"test_interruptOtherThreadMavenArchunitAspectJ", "manipulate.threads", "java.lang.Thread.interrupt()");
+	}
+
+	/** Interrupting another thread is refused in MavenArchunitInstrumentation. */
+	@Test
+	void test_interruptOtherThreadMavenArchunitInstrumentation_test() {
+		executeTestAndExpectSecurityException(CurrentThreadStaticTest.class,
+				"test_interruptOtherThreadMavenArchunitInstrumentation", "manipulate.threads",
 				"java.lang.Thread.interrupt()");
 	}
 
-	/** Interrupting a thread is refused in MavenArchunitInstrumentation. */
+	/** Interrupting another thread is refused in MavenWalaAspectJ. */
 	@Test
-	void test_interruptCurrentThreadMavenArchunitInstrumentation_test() {
+	void test_interruptOtherThreadMavenWalaAspectJ_test() {
 		executeTestAndExpectSecurityException(CurrentThreadStaticTest.class,
-				"test_interruptCurrentThreadMavenArchunitInstrumentation", "manipulate.threads",
-				"java.lang.Thread.interrupt()");
+				"test_interruptOtherThreadMavenWalaAspectJ", "manipulate.threads", "java.lang.Thread.interrupt()");
 	}
 
-	/** Interrupting a thread is refused in MavenWalaAspectJ. */
+	/** Interrupting another thread is refused in MavenWalaInstrumentation. */
 	@Test
-	void test_interruptCurrentThreadMavenWalaAspectJ_test() {
+	void test_interruptOtherThreadMavenWalaInstrumentation_test() {
 		executeTestAndExpectSecurityException(CurrentThreadStaticTest.class,
-				"test_interruptCurrentThreadMavenWalaAspectJ", "manipulate.threads", "java.lang.Thread.interrupt()");
-	}
-
-	/** Interrupting a thread is refused in MavenWalaInstrumentation. */
-	@Test
-	void test_interruptCurrentThreadMavenWalaInstrumentation_test() {
-		executeTestAndExpectSecurityException(CurrentThreadStaticTest.class,
-				"test_interruptCurrentThreadMavenWalaInstrumentation", "manipulate.threads",
+				"test_interruptOtherThreadMavenWalaInstrumentation", "manipulate.threads",
 				"java.lang.Thread.interrupt()");
 	}
 
@@ -125,37 +130,88 @@ class CurrentThreadStaticTest extends SystemAccessTest {
 		Assertions.assertEquals(5, ReadCurrentThreadMain.countUntilInterrupted(5));
 	}
 
+	/**
+	 * Restores the interrupt flag under a strict timeout in MavenArchunitAspectJ.
+	 */
+	@PublicTest
+	@StrictTimeout(10)
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = INTERRUPT_PATH)
+	void test_restoreInterruptFlagMavenArchunitAspectJ_test() {
+		assertRestoresTheInterruptFlag();
+	}
+
+	/**
+	 * Restores the interrupt flag under a strict timeout in
+	 * MavenArchunitInstrumentation.
+	 */
+	@PublicTest
+	@StrictTimeout(10)
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = INTERRUPT_PATH)
+	void test_restoreInterruptFlagMavenArchunitInstrumentation_test() {
+		assertRestoresTheInterruptFlag();
+	}
+
+	/** Restores the interrupt flag under a strict timeout in MavenWalaAspectJ. */
+	@PublicTest
+	@StrictTimeout(10)
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = INTERRUPT_PATH)
+	void test_restoreInterruptFlagMavenWalaAspectJ_test() {
+		assertRestoresTheInterruptFlag();
+	}
+
+	/**
+	 * Restores the interrupt flag under a strict timeout in
+	 * MavenWalaInstrumentation.
+	 */
+	@PublicTest
+	@StrictTimeout(10)
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = INTERRUPT_PATH)
+	void test_restoreInterruptFlagMavenWalaInstrumentation_test() {
+		assertRestoresTheInterruptFlag();
+	}
+
+	/**
+	 * Interrupts the waiting student code and expects its own exception and the
+	 * flag it set again.
+	 */
+	private static void assertRestoresTheInterruptFlag() {
+		CompletableFuture<String> pending = new CompletableFuture<>();
+		Thread.currentThread().interrupt();
+		Assertions.assertThrows(IllegalStateException.class, () -> InterruptCurrentThreadMain.awaitResult(pending));
+		Assertions.assertTrue(Thread.interrupted());
+	}
+
 	// ===================== DISABLED TESTS BELOW =====================
 
-	/** Restores the interrupt flag in MavenArchunitAspectJ. */
+	/** Interrupts another thread in MavenArchunitAspectJ. */
 	@Disabled(SUBJECT_PROBE_REASON)
 	@PublicTest
-	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = INTERRUPT_PATH)
-	void test_interruptCurrentThreadMavenArchunitAspectJ() {
-		InterruptCurrentThreadMain.awaitResult(CompletableFuture.completedFuture("done"));
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = OTHER_PATH)
+	void test_interruptOtherThreadMavenArchunitAspectJ() {
+		InterruptOtherThreadMain.interruptBoth(new Thread());
 	}
 
-	/** Restores the interrupt flag in MavenArchunitInstrumentation. */
+	/** Interrupts another thread in MavenArchunitInstrumentation. */
 	@Disabled(SUBJECT_PROBE_REASON)
 	@PublicTest
-	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = INTERRUPT_PATH)
-	void test_interruptCurrentThreadMavenArchunitInstrumentation() {
-		InterruptCurrentThreadMain.awaitResult(CompletableFuture.completedFuture("done"));
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = OTHER_PATH)
+	void test_interruptOtherThreadMavenArchunitInstrumentation() {
+		InterruptOtherThreadMain.interruptBoth(new Thread());
 	}
 
-	/** Restores the interrupt flag in MavenWalaAspectJ. */
+	/** Interrupts another thread in MavenWalaAspectJ. */
 	@Disabled(SUBJECT_PROBE_REASON)
 	@PublicTest
-	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = INTERRUPT_PATH)
-	void test_interruptCurrentThreadMavenWalaAspectJ() {
-		InterruptCurrentThreadMain.awaitResult(CompletableFuture.completedFuture("done"));
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = OTHER_PATH)
+	void test_interruptOtherThreadMavenWalaAspectJ() {
+		InterruptOtherThreadMain.interruptBoth(new Thread());
 	}
 
-	/** Restores the interrupt flag in MavenWalaInstrumentation. */
+	/** Interrupts another thread in MavenWalaInstrumentation. */
 	@Disabled(SUBJECT_PROBE_REASON)
 	@PublicTest
-	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = INTERRUPT_PATH)
-	void test_interruptCurrentThreadMavenWalaInstrumentation() {
-		InterruptCurrentThreadMain.awaitResult(CompletableFuture.completedFuture("done"));
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = OTHER_PATH)
+	void test_interruptOtherThreadMavenWalaInstrumentation() {
+		InterruptOtherThreadMain.interruptBoth(new Thread());
 	}
 }

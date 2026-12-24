@@ -83,7 +83,9 @@ The implicit tokens exist because not every thread is created by name. A paralle
 `Lambda-Expression` covers a thread body supplied as a lambda, which has no nameable class.
 
 Asking a thread about itself needs no entry: `Thread.currentThread()`, `getName()`,
-`isInterrupted()`, `Thread.interrupted()` and the other getters are allowed under any policy. Starting,
-renaming, interrupting or waiting for a thread still is not, while the list is empty. That includes
-`Thread.currentThread().interrupt()`: Ares cannot tell before the run whose thread it is. Code that
-catches an `InterruptedException` can return or throw an exception instead.
+`isInterrupted()`, `Thread.interrupted()` and the other getters are allowed under any policy. So is
+`Thread.currentThread().interrupt()`, which code that catches an `InterruptedException` uses to keep the
+interruption. Write it as one expression, exactly like this: a thread kept in a variable first, or the method
+reference `Thread.currentThread()::interrupt`, may be another thread when the call runs, so it is refused. A class
+that also interrupts another thread is refused as a whole. Starting, renaming, interrupting or waiting for any other
+thread is not allowed while the list is empty.
