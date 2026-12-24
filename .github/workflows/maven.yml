@@ -315,7 +315,7 @@ jobs:
           path: target/surefire-reports/
           if-no-files-found: warn
 
-  # Split over four runners because a handful of classes, which start child JVMs and real
+  # Split over five runners because a handful of classes, which start child JVMs and real
   # builds, take nearly all of the time. Test classes and test methods carry `core-shard-<n>`
   # tags, and a method also carries the tag of its class. The expressions form a decision
   # tree: a test runs in the first part whose tag it carries, otherwise in the last, so every
@@ -343,7 +343,10 @@ jobs:
             groups: '!core-shard-1 & !core-shard-2 & core-shard-3'
           - name: part 4
             slug: part-4
-            groups: '!core-shard-1 & !core-shard-2 & !core-shard-3'
+            groups: '!core-shard-1 & !core-shard-2 & !core-shard-3 & core-shard-4'
+          - name: part 5
+            slug: part-5
+            groups: '!core-shard-1 & !core-shard-2 & !core-shard-3 & !core-shard-4'
     permissions:
       contents: read
     steps:
@@ -639,7 +642,10 @@ jobs:
             groups: '!core-shard-1 & !core-shard-2 & core-shard-3'
           - name: part 4
             slug: part-4
-            groups: '!core-shard-1 & !core-shard-2 & !core-shard-3'
+            groups: '!core-shard-1 & !core-shard-2 & !core-shard-3 & core-shard-4'
+          - name: part 5
+            slug: part-5
+            groups: '!core-shard-1 & !core-shard-2 & !core-shard-3 & !core-shard-4'
     permissions:
       contents: read
     defaults:
