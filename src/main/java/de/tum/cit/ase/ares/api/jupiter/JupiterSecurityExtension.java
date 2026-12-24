@@ -86,6 +86,13 @@ public class JupiterSecurityExtension
 	private static final String LOCALES_RESTORER_KEY = "default-locales-restorer";
 	/** Store key for the default locales a template test or factory starts with. */
 	private static final String TEMPLATE_LOCALES_KEY = "template-default-locales";
+	/**
+	 * Store key prefix for the default locales a class or test starts with; the
+	 * context's unique ID completes it.
+	 */
+	private static final String FORMER_LOCALES_KEY = "former-default-locales:";
+	/** Store key for the default locales each dynamic test of a factory gets. */
+	private static final String DYNAMIC_TEST_LOCALES_KEY = "dynamic-test-default-locales";
 	/** The settings class whose two copies hold the armed policy. */
 	private static final String SETTINGS_CLASS_NAME = "de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings";
 	/** JUnit setting that lets tests run in several threads at once. */
@@ -130,12 +137,17 @@ public class JupiterSecurityExtension
 	/**
 	 * Refuses enabled parallel execution before a test instance is built, whether
 	 * by its constructor or by a test instance factory, and reads the class's
-	 * test-behaviour settings before any test code runs. A shared instance is built
-	 * before {@link #beforeAll}, so a failed initialiser is reported here too.
+	 * test-behaviour settings before any test code runs. An instance for one test
+	 * can change the language, so what the test starts with is remembered first. A
+	 * shared instance is built before {@link #beforeAll}, so a failed initialiser
+	 * is reported here too.
 	 */
 	@Override
 	public void preConstructTestInstance(TestInstanceFactoryContext factoryContext, ExtensionContext extensionContext) {
 		refuseParallelExecution(extensionContext);
+		if (extensionContext.getTestMethod().isPresent()) {
+			keepDefaultLocales(extensionContext);
+		}
 		ConfigurationUtils.prepareTestBehavior(JupiterContext.of(extensionContext));
 		reportFailedInitialiser(extensionContext);
 	}
@@ -284,20 +296,28 @@ public class JupiterSecurityExtension
 	/**
 	 * Remembers the default locales when JUnit enters a class or test, and sets
 	 * them again when it has left it, so a language student code chooses does not
-	 * reach later tests. An invocation of a template test starts with those of the
-	 * template, since its argument source may have changed them.
+	 * reach later tests. Only the first call for a context does so, which for a
+	 * test with an instance of its own comes before that is built. An invocation of
+	 * a template test starts with those of the template, since its argument source
+	 * may have changed them.
 	 *
 	 * @param extensionContext the context of the class or test
 	 * @return the locales the context starts with
 	 */
 	private static DefaultLocales keepDefaultLocales(ExtensionContext extensionContext) {
 		ExtensionContext.Store store = extensionContext.getStore(NAMESPACE);
+		String formerKey = FORMER_LOCALES_KEY + extensionContext.getUniqueId();
+		DefaultLocales former = store.get(formerKey, DefaultLocales.class);
+		if (former != null) {
+			return former;
+		}
 		boolean isTest = extensionContext.getTestMethod().isPresent();
 		if (isTest) {
 			Optional.ofNullable(store.get(TEMPLATE_LOCALES_KEY, DefaultLocales.class))
 					.ifPresent(DefaultLocales::restore);
 		}
 		DefaultLocales locales = DefaultLocales.now();
+		store.put(formerKey, locales);
 		store.put(LOCALES_RESTORER_KEY, (AutoCloseable) locales::restore);
 		if (isTest && isContainer(extensionContext)) {
 			store.put(TEMPLATE_LOCALES_KEY, locales);
@@ -470,12 +490,14 @@ public class JupiterSecurityExtension
 	 * tests are executed via {@code EngineTestKit} (e.g., in meta-tests). Lifecycle
 	 * callbacks like {@link BeforeTestExecutionCallback} are reliably called in all
 	 * execution contexts. JUnit builds the dynamic tests of a factory after its
-	 * method returned, so a factory is guarded as a container as well.
+	 * method returned, so a factory is guarded as a container as well, and the
+	 * default locales are remembered for them.
 	 */
 	@Override
 	public void beforeTestExecution(ExtensionContext extensionContext) throws Exception {
 		try {
 			if (isFactory(extensionContext)) {
+				extensionContext.getStore(NAMESPACE).put(DYNAMIC_TEST_LOCALES_KEY, DefaultLocales.now());
 				guardContainer(extensionContext);
 			}
 			prepareSecurityOnce(extensionContext);
@@ -810,13 +832,17 @@ public class JupiterSecurityExtension
 	 * Arms the guard for one invocation, such as a constructor, a lifecycle method
 	 * or a test, and closes it afterwards. A failure is reported as
 	 * {@link JupiterTestGuard#invocationFailure} allows, so setup code follows the
-	 * same rules as the test.
+	 * same rules as the test. A dynamic test gets the default locales its factory
+	 * began with, since code that made the test may have changed them.
 	 */
 	@Override
 	public <T> T interceptGenericInvocation(Invocation<T> invocation, ExtensionContext extensionContext,
 			Optional<ReflectiveInvocationContext<?>> invocationContext) throws Throwable {
-		Optional<DefaultLocales> beforeADynamicTest = invocationContext.isEmpty() ? Optional.of(DefaultLocales.now())
+		Optional<DefaultLocales> ofTheFactory = invocationContext.isEmpty()
+				? Optional.ofNullable(
+						extensionContext.getStore(NAMESPACE).get(DYNAMIC_TEST_LOCALES_KEY, DefaultLocales.class))
 				: Optional.empty();
+		ofTheFactory.ifPresent(DefaultLocales::restore);
 		armForInvocation(extensionContext, invocationContext);
 		T result = null;
 		Throwable failure = null;
@@ -825,7 +851,7 @@ public class JupiterSecurityExtension
 		} catch (Throwable t) {
 			failure = t;
 		} finally {
-			beforeADynamicTest.ifPresent(DefaultLocales::restore);
+			ofTheFactory.ifPresent(DefaultLocales::restore);
 			try {
 				closeSecurityOnce(extensionContext, stateKey(extensionContext),
 						failure == null && isBeforeTheTest(invocationContext));
