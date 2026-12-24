@@ -112,9 +112,9 @@ Some calls do not open a file but ask about it: whether it exists, whether it is
 
 | Class | Calls that ask about a file |
 | --- | --- |
-| `java.nio.file.Files` | `exists`, `notExists`, `isDirectory`, `isRegularFile`, `isSymbolicLink`, `isReadable`, `isWritable`, `isExecutable`, `isHidden`, `isSameFile`, `size`, `getLastModifiedTime`, `getOwner`, `getPosixFilePermissions`, `readAttributes`, `getAttribute`, `getFileAttributeView`, `getFileStore`, `readSymbolicLink` |
+| `java.nio.file.Files` | `exists`, `notExists`, `isDirectory`, `isRegularFile`, `isSymbolicLink`, `isReadable`, `isWritable`, `isExecutable`, `isHidden`, `isSameFile`, `size`, `getLastModifiedTime`, `getOwner`, `getPosixFilePermissions`, `readAttributes`, `getAttribute`, `getFileStore`, `readSymbolicLink` |
 | `java.nio.file.Path` | `toRealPath` |
-| `java.nio.file.spi.FileSystemProvider` | `checkAccess`, `exists`, `readAttributes`, `readAttributesIfExists`, `getFileAttributeView`, `getFileStore`, `isHidden`, `isSameFile`, `readSymbolicLink` |
+| `java.nio.file.spi.FileSystemProvider` | `checkAccess`, `exists`, `readAttributes`, `readAttributesIfExists`, `getFileStore`, `isHidden`, `isSameFile`, `readSymbolicLink` |
 | `java.io.File` | `exists`, `isFile`, `isDirectory`, `isHidden`, `length`, `lastModified`, `canRead`, `canWrite`, `canExecute`, `getFreeSpace`, `getTotalSpace`, `getUsableSpace` |
 | `javax.swing.filechooser.FileSystemView` | `isRoot`, `isTraversable`, `getSystemDisplayName`, `getSystemTypeDescription`, `getSystemIcon`, `isFileSystem`, `isHiddenFile`, `isFileSystemRoot`, `isDrive`, `isFloppyDrive`, `isComputerNode`, `getParentDirectory`, `isLink`, `getLinkLocation` |
 
@@ -127,8 +127,15 @@ With instrumentation, Ares checks the questions the JDK asks while it carries ou
 What this check does not cover:
 
 - With AspectJ, Ares checks only the calls in the student code. Information the JDK collects itself and hands back, such as the attributes `Files.walkFileTree` passes to its visitor or the folder contents of `FileSystemView.getFiles`, does not go through this check.
-- An attribute view from `getFileAttributeView` goes through the check when the code obtains it. Reading attributes from that view later does not, in either backend.
 - `File.getCanonicalPath`, `File.getCanonicalFile` and `Path.toUri` do not go through this check.
+
+### Changing the attributes of a file
+
+Changing the time, the owner or the permissions of a file needs `overwriteAllFiles` for it.
+
+The same goes for taking an attribute view with `getFileAttributeView`, from `Files`, a `FileSystemProvider` or a `SecureDirectoryStream`. A view can change the file, and it does not say which file it belongs to, so Ares checks the call that hands it out. Without that permission, Ares refuses code that only reads through a view too. `Files.readAttributes` reads the attributes without a view and counts as [asking about a file](#asking-about-a-file).
+
+A `SecureDirectoryStream` needs an absolute path here. Ares refuses a relative path, and the view of the stream's own folder, unless an entry `"*"` permits overwriting.
 
 ### What no entry permits
 

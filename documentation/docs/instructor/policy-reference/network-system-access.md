@@ -103,9 +103,11 @@ Implemented by `NetworkPermission` in
   for this.
 - The same entry governs listening. Opening a server socket on a host and port needs
   `openConnections` for them; listening on every interface needs the host `*`. A client socket on a
-  port the system picks contacts no one and needs no entry. A datagram or multicast socket on a port the code
-  chooses listens there, so it needs the entry too. Ares refuses a server socket of a class
-  the submission declares itself, even on an allowed host and port.
+  port the system picks contacts no one and needs no entry. A datagram socket, multicast socket or
+  datagram channel on a port the code chooses listens there, so it needs the entry too. This holds
+  for a port named in the constructor and for one named in a later `bind`. Ares refuses a server socket of a class
+  the submission declares itself, even on an allowed host and port. With AspectJ, Ares refuses a
+  datagram or multicast socket of such a class as well.
 - A `file:` URL on this machine is no connection. With instrumentation, the file permissions decide
   whether the read is allowed. AspectJ cannot see the file behind the URL, so it refuses the URL as a
   connection to an unknown host. A `file:` URL naming another host is a connection in both.
