@@ -34,6 +34,19 @@ import de.tum.cit.ase.ares.testutilities.MessageTemplates;
 @Tag("core-shard-2")
 class JceGeneratedExerciseTest {
 
+	/**
+	 * Selects the Maven configurations, one for each of the four modes. Every test
+	 * adds one Gradle configuration, a different one each time, since the build
+	 * tool changes only how the project's folders are found, whatever the mode.
+	 */
+	static final String MAVEN = "JAVA_USING_MAVEN_.*";
+
+	/**
+	 * Selects the two Maven configurations that enforce with AspectJ, for tests
+	 * that concern AspectJ alone. They add one Gradle configuration as well.
+	 */
+	private static final String MAVEN_ASPECTJ = "JAVA_USING_MAVEN_.*ASPECTJ";
+
 	/** The JVM argument that lets the aspect read the JVM's start-up values. */
 	private static final String START_UP_EXPORT = "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED";
 
@@ -58,7 +71,7 @@ class JceGeneratedExerciseTest {
 	 */
 	@Tag("core-shard-1")
 	@ParameterizedTest
-	@EnumSource(ProgrammingLanguageConfiguration.class)
+	@EnumSource(names = { MAVEN, "JAVA_USING_GRADLE_ARCHUNIT_AND_INSTRUMENTATION" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedExerciseJavaHomeChangeBeforeFirstAdviceDoesNotAuthoriseStudentRead(
 			ProgrammingLanguageConfiguration configuration) throws Exception {
 		Path project = generate(configuration);
@@ -87,7 +100,7 @@ class JceGeneratedExerciseTest {
 	/** Requires real generated JCE setup after the enforcement startup marker. */
 	@Tag("core-shard-1")
 	@ParameterizedTest
-	@EnumSource(ProgrammingLanguageConfiguration.class)
+	@EnumSource(names = { MAVEN, "JAVA_USING_GRADLE_WALA_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedExerciseAllowsJcePolicyReads(ProgrammingLanguageConfiguration configuration) throws Exception {
 		Path project = generate(configuration);
 		String output = launch(configuration, project, "crypto", true, List.of(), List.of());
@@ -110,7 +123,7 @@ class JceGeneratedExerciseTest {
 	 */
 	@Tag("core-shard-1")
 	@ParameterizedTest
-	@EnumSource(ProgrammingLanguageConfiguration.class)
+	@EnumSource(names = { MAVEN, "JAVA_USING_GRADLE_WALA_AND_INSTRUMENTATION" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedExerciseRetainsFilePermissions(ProgrammingLanguageConfiguration configuration) throws Exception {
 		Path project = generate(configuration);
 		String output = launch(configuration, project, "boundary");
@@ -125,7 +138,7 @@ class JceGeneratedExerciseTest {
 	 */
 	@Tag("core-shard-1")
 	@ParameterizedTest
-	@EnumSource(ProgrammingLanguageConfiguration.class)
+	@EnumSource(names = { MAVEN, "JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void regeneratingExercisePreservesBehaviour(ProgrammingLanguageConfiguration configuration) throws Exception {
 		Path project = generate(configuration);
 		Path sources = project.resolve("src/test/java");
@@ -161,7 +174,7 @@ class JceGeneratedExerciseTest {
 	 * a read whose verdict depends on them, and never returns the file.
 	 */
 	@ParameterizedTest
-	@EnumSource(value = ProgrammingLanguageConfiguration.class, names = ".*ASPECTJ", mode = EnumSource.Mode.MATCH_ALL)
+	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJWithoutTheModuleGrantsFailsClosed(ProgrammingLanguageConfiguration configuration)
 			throws Exception {
 		Path project = generate(configuration);
@@ -178,7 +191,7 @@ class JceGeneratedExerciseTest {
 	 * AspectJ exercise read the start-up values, so its denial names the file.
 	 */
 	@ParameterizedTest
-	@EnumSource(value = ProgrammingLanguageConfiguration.class, names = ".*ASPECTJ", mode = EnumSource.Mode.MATCH_ALL)
+	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_WALA_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJNeedsOnlyOneModuleGrant(ProgrammingLanguageConfiguration configuration) throws Exception {
 		Path project = generate(configuration);
 		for (String removed : List.of(START_UP_EXPORT, START_UP_OPENS)) {
@@ -193,7 +206,7 @@ class JceGeneratedExerciseTest {
 	 * temp directory, with both {@code File} and {@code Files}.
 	 */
 	@ParameterizedTest
-	@EnumSource(value = ProgrammingLanguageConfiguration.class, names = ".*ASPECTJ", mode = EnumSource.Mode.MATCH_ALL)
+	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJAllowsTempFilesInTheStartUpDirectory(ProgrammingLanguageConfiguration configuration)
 			throws Exception {
 		Path project = generate(configuration);
@@ -210,7 +223,7 @@ class JceGeneratedExerciseTest {
 	 * its permitted read returns.
 	 */
 	@ParameterizedTest
-	@EnumSource(value = ProgrammingLanguageConfiguration.class, names = ".*ASPECTJ", mode = EnumSource.Mode.MATCH_ALL)
+	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_WALA_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJChecksStudentCodeRunWhileTheJdkPreparesItsTempDirectory(
 			ProgrammingLanguageConfiguration configuration) throws Exception {
 		Path project = generate(configuration);
@@ -228,7 +241,7 @@ class JceGeneratedExerciseTest {
 	 * {@code Files} and permitted directories still work.
 	 */
 	@ParameterizedTest
-	@EnumSource(value = ProgrammingLanguageConfiguration.class, names = ".*ASPECTJ", mode = EnumSource.Mode.MATCH_ALL)
+	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJWithoutTheJavaIoOpeningRefusesOnlyTheDefaultFileTempFile(
 			ProgrammingLanguageConfiguration configuration) throws Exception {
 		Path project = generate(configuration);
@@ -249,7 +262,7 @@ class JceGeneratedExerciseTest {
 	 * directory is the start-up value, is refused without them.
 	 */
 	@ParameterizedTest
-	@EnumSource(value = ProgrammingLanguageConfiguration.class, names = ".*ASPECTJ", mode = EnumSource.Mode.MATCH_ALL)
+	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_WALA_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJAllowsAPermittedDefaultDirectoryWithoutTheModuleGrants(
 			ProgrammingLanguageConfiguration configuration) throws Exception {
 		Path project = generate(configuration);
@@ -268,7 +281,7 @@ class JceGeneratedExerciseTest {
 	 * is not.
 	 */
 	@ParameterizedTest
-	@EnumSource(value = ProgrammingLanguageConfiguration.class, names = ".*ASPECTJ", mode = EnumSource.Mode.MATCH_ALL)
+	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJTrustsOnlyTheStartUpMavenRepository(ProgrammingLanguageConfiguration configuration)
 			throws Exception {
 		Path project = generate(configuration);
@@ -288,7 +301,7 @@ class JceGeneratedExerciseTest {
 	 * not trusted.
 	 */
 	@ParameterizedTest
-	@EnumSource(value = ProgrammingLanguageConfiguration.class, names = ".*ASPECTJ", mode = EnumSource.Mode.MATCH_ALL)
+	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_WALA_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJTrustsOnlyTheStartUpHomeRepository(ProgrammingLanguageConfiguration configuration)
 			throws Exception {
 		Path project = generate(configuration);
@@ -308,7 +321,7 @@ class JceGeneratedExerciseTest {
 	 * rather than write there. Later JDKs keep the start-up directory.
 	 */
 	@ParameterizedTest
-	@EnumSource(value = ProgrammingLanguageConfiguration.class, names = ".*ASPECTJ", mode = EnumSource.Mode.MATCH_ALL)
+	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJRefusesATempDirectoryTheJdkKeptAfterAChange(ProgrammingLanguageConfiguration configuration)
 			throws Exception {
 		Path project = generate(configuration);
@@ -330,7 +343,7 @@ class JceGeneratedExerciseTest {
 	 * one refused, and nothing appears at the new target.
 	 */
 	@ParameterizedTest
-	@EnumSource(value = ProgrammingLanguageConfiguration.class, names = ".*ASPECTJ", mode = EnumSource.Mode.MATCH_ALL)
+	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_WALA_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJRefusesATempLinkMovedAfterStartUp(ProgrammingLanguageConfiguration configuration)
 			throws Exception {
 		Path project = generate(configuration);
@@ -353,7 +366,7 @@ class JceGeneratedExerciseTest {
 	 * a temp file without a directory is refused when they cannot be read.
 	 */
 	@ParameterizedTest
-	@EnumSource(value = ProgrammingLanguageConfiguration.class, names = ".*ASPECTJ", mode = EnumSource.Mode.MATCH_ALL)
+	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJAllowsPermittedTempDirectoriesWithoutTheModuleGrants(
 			ProgrammingLanguageConfiguration configuration) throws Exception {
 		Path project = generate(configuration);
