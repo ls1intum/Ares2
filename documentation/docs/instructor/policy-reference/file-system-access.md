@@ -91,6 +91,7 @@ Some file accesses are part of what ordinary Java code does and carry no risk, s
 | Loads the JDK's trusted certificates, as an encrypted connection does | The certificate file lies inside the Java installation, which is readable anyway. The connection itself still needs a network entry. |
 | Formats numbers, dates or text for a locale, or uses a charset | Their data lies inside the Java installation too. |
 | Creates a temporary file without naming a directory: `File.createTempFile(prefix, suffix)` or `Files.createTempFile(prefix, suffix)` | The file always lands in the default temp directory, which Ares fixes when the tests start. |
+| Reads or writes through a stream or reader that is not a file, for example `new BufferedReader(new InputStreamReader(System.in))`, a `ByteArrayInputStream`, a `DataInputStream` over a permitted socket, a `ZipInputStream` over memory, or `Properties.load` from a `StringReader` | Only opening a file needs an entry. Ares still refuses a wrapper over a file where the code opens the file. |
 
 A temporary file in a directory the code names still needs an entry for that directory, unless the list has an entry and the directory is exactly the default temp directory. A folder inside the temp directory does not count, and `Files.createTempDirectory` needs an entry too.
 
@@ -103,6 +104,8 @@ Ares's own files, such as its messages, need no entry either. Ares reads them it
 [The contributor documentation](/contributor/subsystems/aop/baseline-verification) describes how both enforcement backends verify each of these.
 
 ### What no entry permits
+
+No entry permits reading a class-path resource with `getResourceAsStream`, through a class or a class loader. The class loader chooses the file, so Ares cannot tell which file the call opens.
 
 Ares never lets student code change the policy file its test runs under, even where an entry covers that file, `"*"` included. Ares reads the policy file again before every test, and code that rewrites it chooses the rules of the tests after it, in a later test JVM as well. Ares therefore refuses writing, creating and deleting the policy file, and moving, renaming or deleting any folder above it. Reading the policy file stays allowed, and so does creating its folder again, which already exists. The check follows links and recognises hard links, so Ares refuses writing to the policy file under another name.
 
