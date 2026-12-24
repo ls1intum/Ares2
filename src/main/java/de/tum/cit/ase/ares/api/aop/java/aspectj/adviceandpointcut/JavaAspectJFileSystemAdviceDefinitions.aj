@@ -126,6 +126,15 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			Map.entry("java.util.Scanner.<init>", IgnoreValues.allExcept(0)),
 			// StringReader(String) - the argument is the text it reads, never a path.
 			Map.entry("java.io.StringReader.<init>", IgnoreValues.ALL),
+			// InputStreamReader(InputStream, String charset) and OutputStreamWriter(
+			// OutputStream, String charset) wrap an open stream; the charset name is not a
+			// path.
+			Map.entry("java.io.InputStreamReader.<init>", IgnoreValues.ALL),
+			Map.entry("java.io.OutputStreamWriter.<init>", IgnoreValues.ALL),
+			// Properties.store/storeToXML write to an open stream; the comment and the
+			// charset name are not paths.
+			Map.entry("java.util.Properties.store", IgnoreValues.ALL),
+			Map.entry("java.util.Properties.storeToXML", IgnoreValues.ALL),
 			// FileSystemView.getChild(File dir, String name) and isParent(File dir, File
 			// file) list dir; only dir is checked, the name is not a path and the file is
 			// not listed.
