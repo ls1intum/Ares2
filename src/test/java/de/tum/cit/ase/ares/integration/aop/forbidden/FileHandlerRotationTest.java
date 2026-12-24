@@ -162,6 +162,29 @@ class FileHandlerRotationTest {
 	}
 
 	/**
+	 * Places links in the allowed folder, as test code, to a file outside it, where
+	 * a second handler and its lock file write, or as the folder of a number, and
+	 * opens the first handler. It is refused, as a second one would follow the
+	 * link.
+	 */
+	private static void assertLogThroughLinkLeadingOutRefused(String folder) throws IOException {
+		Path outside = Files
+				.writeString(Path.of(System.getProperty("java.io.tmpdir"), TEMPORARY_LOG + "outside.txt"), ORIGINAL)
+				.toAbsolutePath();
+		for (String link : List.of("run1.log", "run1.log.lck", "run1")) {
+			Path place = Path.of(folder, "rotation", link);
+			Files.createSymbolicLink(place, "run1".equals(link) ? outside.getParent() : outside);
+			String pattern = "run1".equals(link) ? "/rotation/run%u/app.log" : "/rotation/run%u.log";
+			SecurityException refusal = assertThrows(SecurityException.class,
+					() -> FileHandlerMain.openRotating(folder + pattern, 1), link);
+			assertTrue(refusal.getMessage() != null && refusal.getMessage().contains("tried to illegally"),
+					"Unexpected refusal: " + refusal.getMessage());
+			Files.delete(place);
+		}
+		assertEquals(ORIGINAL, Files.readString(outside));
+	}
+
+	/**
 	 * Opens a handler whose pattern lies in the allowed folder as written, but
 	 * starts again at the temporary folder, which the policy does not allow.
 	 */
@@ -269,6 +292,17 @@ class FileHandlerRotationTest {
 	}
 
 	/**
+	 * Opens a log handler beside links that lead out of the allowed folder under
+	 * the names a second handler would take, in the archunit and aspectj
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_aLogNamedLikeALinkLeadingOutIsRefusedMavenArchunitAspectJ() throws IOException {
+		assertLogThroughLinkLeadingOutRefused(ARCHUNIT_ASPECTJ_FOLDER);
+	}
+
+	/**
 	 * Opens a log handler whose pattern leads to the temporary folder, which the
 	 * policy does not allow, in the archunit and aspectj combination, which is
 	 * refused.
@@ -327,6 +361,17 @@ class FileHandlerRotationTest {
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_aLogNamedLikeALinkToALaterPolicyIsRefusedMavenArchunitInstrumentation() throws IOException {
 		assertLogThroughLinkRefused(ARCHUNIT_INSTRUMENTATION_FOLDER);
+	}
+
+	/**
+	 * Opens a log handler beside links that lead out of the allowed folder under
+	 * the names a second handler would take, in the archunit and instrumentation
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_aLogNamedLikeALinkLeadingOutIsRefusedMavenArchunitInstrumentation() throws IOException {
+		assertLogThroughLinkLeadingOutRefused(ARCHUNIT_INSTRUMENTATION_FOLDER);
 	}
 
 	/**
@@ -391,6 +436,17 @@ class FileHandlerRotationTest {
 	}
 
 	/**
+	 * Opens a log handler beside links that lead out of the allowed folder under
+	 * the names a second handler would take, in the wala and aspectj combination,
+	 * which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_aLogNamedLikeALinkLeadingOutIsRefusedMavenWalaAspectJ() throws IOException {
+		assertLogThroughLinkLeadingOutRefused(WALA_ASPECTJ_FOLDER);
+	}
+
+	/**
 	 * Opens a log handler whose pattern leads to the temporary folder, which the
 	 * policy does not allow, in the wala and aspectj combination, which is refused.
 	 */
@@ -448,6 +504,17 @@ class FileHandlerRotationTest {
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_aLogNamedLikeALinkToALaterPolicyIsRefusedMavenWalaInstrumentation() throws IOException {
 		assertLogThroughLinkRefused(WALA_INSTRUMENTATION_FOLDER);
+	}
+
+	/**
+	 * Opens a log handler beside links that lead out of the allowed folder under
+	 * the names a second handler would take, in the wala and instrumentation
+	 * combination, which is refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_aLogNamedLikeALinkLeadingOutIsRefusedMavenWalaInstrumentation() throws IOException {
+		assertLogThroughLinkLeadingOutRefused(WALA_INSTRUMENTATION_FOLDER);
 	}
 
 	/**

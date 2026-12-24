@@ -1035,6 +1035,34 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * A protected file that does not exist yet cannot be created in other letters
+	 * or another Unicode form, nor can a missing folder above it be replaced, as
+	 * many file systems take these for the same name. Names that differ in more
+	 * than that, and an existing file, stay allowed.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void aMissingProtectedFileIsRecognisedInOtherLetters(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		grantEverything();
+		set("pathsProtectedFromChange", new String[] { folder.resolve("rules/l\u00e4ter.yaml").toString() });
+		for (String name : List.of("rules/l\u00e4ter.yaml", "Rules/L\u00c4TER.YAML", "rules/la\u0308ter.yaml")) {
+			assertThat(refusal("overwrite", writeString(directory.resolve(name), "new")).getMessage()).as(name)
+					.contains(protectedFile());
+		}
+		Call delete = method(File.class, "delete", new Class<?>[0], directory.resolve("RULES").toFile());
+		assertThat(refusal("delete", delete).getMessage()).contains(protectedFile());
+		assertAllowed("create", method(File.class, "mkdir", new Class<?>[0], directory.resolve("RULES").toFile()));
+		for (String name : List.of("rules/later.yaml", "rules/l\u00e4ter.yaml/below", "other.yaml")) {
+			assertAllowed("overwrite", writeString(directory.resolve(name), "new"));
+		}
+		Path existing = Files.createDirectories(folder.resolve("RULES")).resolve("other.yaml");
+		assertAllowed("overwrite", writeString(Files.writeString(existing, "old"), "new"));
+	}
+
+	/**
 	 * Where Ares cannot tell whether a file is the protected file under another
 	 * name, as the folder holding the protected file may not be searched, the write
 	 * is refused.
@@ -2240,6 +2268,35 @@ public abstract class FileSystemContract {
 		grantEverything();
 		assertThat(refusal("overwrite", logHandler(loop.resolve("log%g.txt").toString(), 1001)))
 				.hasMessageContaining("log file count");
+	}
+
+	/**
+	 * A link standing under a name that a second log handler takes leads its log
+	 * out of the listed folder, so the folder's rule is not enough. A link that
+	 * stays inside, and one under another name, change nothing.
+	 *
+	 * @param directory the listed folder
+	 * @param outside   a folder no rule lists
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void aLinkNamedLikeALogOfAHigherUniqueNumberIsFollowed(@TempDir Path directory, @TempDir Path outside)
+			throws IOException {
+		Path secret = Files.writeString(outside.resolve("secret.txt"), "secret");
+		Path inside = Files.writeString(directory.resolve("inside.txt"), "inside");
+		grant(directory, "overwrite");
+		Call handler = logHandler(directory.resolve("run%u.log").toString(), 1);
+		link(directory.resolve("run2.log"), inside);
+		link(directory.resolve("other1.log"), secret);
+		assertAllowed("overwrite", handler);
+		for (String name : List.of("run1.log", "run1.log.lck")) {
+			Path leadingOut = link(directory.resolve(name), secret);
+			assertThat(refusal("overwrite", handler)).hasMessageContaining(name);
+			Files.delete(leadingOut);
+		}
+		link(directory.resolve("run1"), outside);
+		assertThat(refusal("overwrite", logHandler(directory.resolve("run%u").resolve("app.log").toString(), 1)))
+				.hasMessageContaining("run1");
 	}
 
 	/**

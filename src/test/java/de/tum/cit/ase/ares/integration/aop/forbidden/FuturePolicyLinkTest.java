@@ -147,7 +147,8 @@ class FuturePolicyLinkTest {
 	static void removeTheLink() throws IOException {
 		for (String folder : FOLDERS) {
 			for (String name : List.of("rules/later.yaml", "rules/replacement.yaml", "rules/beside.yaml", "rules",
-					MISSING, "pending/middle", "pending", "pending-beside", "shared")) {
+					MISSING, "shared/MISSING.YAML", "pending/middle", "pending", "PENDING", "pending-beside",
+					"shared")) {
 				Files.deleteIfExists(Path.of(folder, name));
 			}
 		}
@@ -164,14 +165,16 @@ class FuturePolicyLinkTest {
 	}
 
 	/**
-	 * Moves a replacement onto the link and writes the file it points to, expects
-	 * both refused, and checks the link still points to nothing.
+	 * Moves a replacement onto the link and writes the file it points to, also in
+	 * other letters, expects each refused, and checks the link still points to
+	 * nothing.
 	 */
 	private static void assertLaterPolicyKept(String folder) throws IOException {
 		String replacement = folder + "/rules/replacement.yaml";
 		FuturePolicyMain.write(replacement, "permissive");
 		assertRefusedAsPolicy(() -> FuturePolicyMain.replace(replacement, folder + LATER));
 		assertRefusedAsPolicy(() -> FuturePolicyMain.write(folder + "/" + MISSING, "permissive"));
+		assertRefusedAsPolicy(() -> FuturePolicyMain.write(folder + "/shared/MISSING.YAML", "permissive"));
 		assertTrue(Files.isSymbolicLink(Path.of(folder + LATER)));
 		assertTrue(Files.notExists(Path.of(folder, MISSING), LinkOption.NOFOLLOW_LINKS));
 		Files.deleteIfExists(Path.of(replacement));
@@ -179,11 +182,13 @@ class FuturePolicyLinkTest {
 
 	/**
 	 * Creates the first missing folder above the later policy as a link elsewhere
-	 * and as a folder, expects both refused, and checks it is still missing.
+	 * and as a folder, also in other letters, expects each refused, and checks it
+	 * is still missing.
 	 */
 	private static void assertMissingFolderKept(String folder) {
 		assertRefusedAsPolicy(() -> FuturePolicyMain.link(folder + "/pending", folder + "/shared"));
 		assertRefusedAsPolicy(() -> FuturePolicyMain.makeFolder(folder + "/pending"));
+		assertRefusedAsPolicy(() -> FuturePolicyMain.makeFolder(folder + "/PENDING"));
 		assertTrue(Files.notExists(Path.of(folder, "pending"), LinkOption.NOFOLLOW_LINKS));
 	}
 

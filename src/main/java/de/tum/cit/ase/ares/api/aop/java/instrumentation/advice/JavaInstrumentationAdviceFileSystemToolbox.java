@@ -26,6 +26,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.text.Normalizer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -1036,8 +1037,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	private static void refuseChangeOfProtectedPath(@Nonnull String calledAction,
 			@Nonnull List<Map.Entry<String, Boolean>> effectiveActions, @Nonnull String declaringTypeName,
 			@Nonnull String methodName, @Nonnull String fullMethodSignature, @Nullable Object[] attributes,
-			@Nullable Object[] parameters, @Nullable Object instance,
-			@Nonnull String fileSystemMethodToCheck, @Nullable String studentCalledMethod) {
+			@Nullable Object[] parameters, @Nullable Object instance, @Nonnull String fileSystemMethodToCheck,
+			@Nullable String studentCalledMethod) {
 		@Nullable
 		String action = firstChangingAction(effectiveActions);
 		if (action == null || isPreferencesBackingStore(declaringTypeName)
@@ -1777,11 +1778,11 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	/**
 	 * The files a log handler can write, for the allow-list: each numbered file it
-	 * keeps and its lock file, with the unique number zero, and for each generation
-	 * the folder holding the names a higher unique number gives, as the JDK counts
-	 * that number up while another handler holds the lock. Any other call keeps its
-	 * arguments. A handler keeping more than {@link #MAX_LOG_FILES_CHECKED} files
-	 * is refused.
+	 * keeps and its lock file, with the unique number zero, for each generation the
+	 * folder holding the names a higher unique number gives, as the JDK counts that
+	 * number up while another handler holds the lock, and every link under such a
+	 * name. Any other call keeps its arguments. A handler keeping more than
+	 * {@link #MAX_LOG_FILES_CHECKED} files is refused.
 	 */
 	@Nullable
 	private static Object[] logFilesToCheck(@Nonnull String declaringTypeName, @Nonnull String methodName,
@@ -1798,13 +1799,50 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		@Nonnull
 		String text = template.toString();
 		@Nonnull
-		Object[] files = new Object[2 * count + 1];
+		List<Object> files = new ArrayList<>();
 		for (int generation = 0; generation < count; generation++) {
-			files[generation] = Path.of(logFileName(text, generation));
-			files[count + 1 + generation] = uniqueNumberFolder(text, generation);
+			files.add(Path.of(logFileName(text, generation)));
+			files.add(uniqueNumberFolder(text, generation));
 		}
-		files[count] = Path.of(logFileName(text, 0) + LOG_LOCK_SUFFIX);
-		return files;
+		files.add(Path.of(logFileName(text, 0) + LOG_LOCK_SUFFIX));
+		files.addAll(linksNamedLikeLogFiles(template.toAbsolutePath(), count));
+		return files.toArray();
+	}
+
+	/**
+	 * The links already standing where a log handler could write: a file or lock
+	 * file under any number it can take, and a folder whose name holds a number.
+	 * Writing through one changes the file it leads to, which a rule for the folder
+	 * holding the link does not cover.
+	 *
+	 * @param template the log file name with markers for the numbers, absolute
+	 * @param count    how many files the handler keeps
+	 * @return the links and the folders to check
+	 */
+	@Nonnull
+	private static List<Path> linksNamedLikeLogFiles(@Nonnull Path template, int count) {
+		@Nonnull
+		List<Path> links = new ArrayList<>();
+		@Nullable
+		Path name = template.getFileName();
+		@Nullable
+		Path parent = template.getParent();
+		if (name == null || parent == null) {
+			return links;
+		}
+		for (@Nonnull
+		Path folder : logFolders(template, count)) {
+			if (holdsLogNumber(parent.toString())) {
+				links.add(folder);
+			}
+			for (@Nonnull
+			Path entry : entriesNamedLike(folder, name.toString(), count)) {
+				if (Files.isSymbolicLink(entry)) {
+					links.add(entry);
+				}
+			}
+		}
+		return links;
 	}
 
 	/**
@@ -2012,7 +2050,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			@Nonnull
 			Path protectedRealPath = Path.of(protectedPath);
 			if (protectedRealPath.equals(candidate) || foldersAboveCount && protectedRealPath.startsWith(candidate)
-					|| leadsToAFile && isSameExistingFile(candidate, protectedRealPath)) {
+					|| leadsToAFile && isSameExistingFile(candidate, protectedRealPath)
+					|| isMissingPathInOtherLetters(candidate, protectedRealPath, foldersAboveCount)) {
 				return true;
 			}
 		}
@@ -2032,6 +2071,56 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		} catch (IOException uncomparable) {
 			return true;
 		}
+	}
+
+	/**
+	 * Tells whether a missing path is the protected file, or counts as a folder
+	 * above it, written with other upper and lower case letters or another Unicode
+	 * form. Many file systems take both for one name, and no file is there yet to
+	 * compare. Ares does not ask which kind it is, so such a name is refused
+	 * everywhere.
+	 *
+	 * @param candidate         the resolved path
+	 * @param protectedPath     the protected path
+	 * @param foldersAboveCount whether a folder above the protected path counts
+	 * @return true if only the letters differ, or if that cannot be told
+	 */
+	private static boolean isMissingPathInOtherLetters(@Nonnull Path candidate, @Nonnull Path protectedPath,
+			boolean foldersAboveCount) {
+		@Nullable
+		Path existing = protectedPath;
+		while (existing != null && Files.notExists(existing, LinkOption.NOFOLLOW_LINKS)) {
+			existing = existing.getParent();
+		}
+		if (existing == null || existing.equals(protectedPath) || Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
+			return false;
+		}
+		@Nullable
+		Path realExisting = realPathOrNull(existing);
+		if (realExisting == null) {
+			return true;
+		}
+		int length = candidate.getNameCount() - realExisting.getNameCount();
+		int protectedLength = protectedPath.getNameCount() - existing.getNameCount();
+		if (length < 1 || length > protectedLength || length < protectedLength && !foldersAboveCount
+				|| !candidate.startsWith(realExisting)) {
+			return false;
+		}
+		return sameLetters(candidate.subpath(realExisting.getNameCount(), candidate.getNameCount()),
+				protectedPath.subpath(existing.getNameCount(), existing.getNameCount() + length));
+	}
+
+	/**
+	 * Tells whether two relative paths are the same but for the case of their
+	 * letters and their Unicode form.
+	 *
+	 * @param first  a path
+	 * @param second another path
+	 * @return true if they are
+	 */
+	private static boolean sameLetters(@Nonnull Path first, @Nonnull Path second) {
+		return Normalizer.normalize(first.toString(), Normalizer.Form.NFD)
+				.equalsIgnoreCase(Normalizer.normalize(second.toString(), Normalizer.Form.NFD));
 	}
 
 	/**
