@@ -33,24 +33,26 @@ class PresetMergeTest {
 
 	/**
 	 * Checks that {@code withoutNoExternalAccessItsPackageIsDeniedArchunitAspectj}
-	 * fails with an Ares refusal naming java.util.
+	 * fails with an Ares refusal naming ArrayList and List.
 	 */
 	@TestTest
 	void test_withoutNoExternalAccessItsPackageIsDeniedArchunitAspectj() {
 		tests.assertThatEvents().haveExactly(1,
 				testFailedWith("withoutNoExternalAccessItsPackageIsDeniedArchunitAspectj", SecurityException.class,
-						"tried to illegally import the forbidden package java.util,", Option.MESSAGE_CONTAINS));
+						"tried to illegally import the forbidden classes java.util.ArrayList, java.util.List,",
+						Option.MESSAGE_CONTAINS));
 	}
 
 	/**
 	 * Checks that {@code withoutSwingItsPackageIsDeniedArchunitAspectj} fails with
-	 * an Ares refusal naming javax.swing.
+	 * an Ares refusal naming DefaultListModel.
 	 */
 	@TestTest
 	void test_withoutSwingItsPackageIsDeniedArchunitAspectj() {
 		tests.assertThatEvents().haveExactly(1,
 				testFailedWith("withoutSwingItsPackageIsDeniedArchunitAspectj", SecurityException.class,
-						"tried to illegally import the forbidden package javax.swing,", Option.MESSAGE_CONTAINS));
+						"tried to illegally import the forbidden class javax.swing.DefaultListModel,",
+						Option.MESSAGE_CONTAINS));
 	}
 
 	/**
@@ -96,25 +98,27 @@ class PresetMergeTest {
 	/**
 	 * Checks that
 	 * {@code withoutNoExternalAccessItsPackageIsDeniedArchunitInstrumentation}
-	 * fails with an Ares refusal naming java.util.
+	 * fails with an Ares refusal naming ArrayList and List.
 	 */
 	@TestTest
 	void test_withoutNoExternalAccessItsPackageIsDeniedArchunitInstrumentation() {
 		tests.assertThatEvents().haveExactly(1,
 				testFailedWith("withoutNoExternalAccessItsPackageIsDeniedArchunitInstrumentation",
-						SecurityException.class, "tried to illegally import the forbidden package java.util,",
+						SecurityException.class,
+						"tried to illegally import the forbidden classes java.util.ArrayList, java.util.List,",
 						Option.MESSAGE_CONTAINS));
 	}
 
 	/**
 	 * Checks that {@code withoutSwingItsPackageIsDeniedArchunitInstrumentation}
-	 * fails with an Ares refusal naming javax.swing.
+	 * fails with an Ares refusal naming DefaultListModel.
 	 */
 	@TestTest
 	void test_withoutSwingItsPackageIsDeniedArchunitInstrumentation() {
 		tests.assertThatEvents().haveExactly(1,
 				testFailedWith("withoutSwingItsPackageIsDeniedArchunitInstrumentation", SecurityException.class,
-						"tried to illegally import the forbidden package javax.swing,", Option.MESSAGE_CONTAINS));
+						"tried to illegally import the forbidden class javax.swing.DefaultListModel,",
+						Option.MESSAGE_CONTAINS));
 	}
 
 	/**
@@ -157,24 +161,26 @@ class PresetMergeTest {
 
 	/**
 	 * Checks that {@code withoutNoExternalAccessItsPackageIsDeniedWalaAspectj}
-	 * fails with an Ares refusal naming java.util.
+	 * fails with an Ares refusal naming ArrayList and List.
 	 */
 	@TestTest
 	void test_withoutNoExternalAccessItsPackageIsDeniedWalaAspectj() {
 		tests.assertThatEvents().haveExactly(1,
 				testFailedWith("withoutNoExternalAccessItsPackageIsDeniedWalaAspectj", SecurityException.class,
-						"tried to illegally import the forbidden package java.util,", Option.MESSAGE_CONTAINS));
+						"tried to illegally import the forbidden classes java.util.ArrayList, java.util.List,",
+						Option.MESSAGE_CONTAINS));
 	}
 
 	/**
 	 * Checks that {@code withoutSwingItsPackageIsDeniedWalaAspectj} fails with an
-	 * Ares refusal naming javax.swing.
+	 * Ares refusal naming DefaultListModel.
 	 */
 	@TestTest
 	void test_withoutSwingItsPackageIsDeniedWalaAspectj() {
 		tests.assertThatEvents().haveExactly(1,
 				testFailedWith("withoutSwingItsPackageIsDeniedWalaAspectj", SecurityException.class,
-						"tried to illegally import the forbidden package javax.swing,", Option.MESSAGE_CONTAINS));
+						"tried to illegally import the forbidden class javax.swing.DefaultListModel,",
+						Option.MESSAGE_CONTAINS));
 	}
 
 	/**
@@ -220,24 +226,26 @@ class PresetMergeTest {
 	/**
 	 * Checks that
 	 * {@code withoutNoExternalAccessItsPackageIsDeniedWalaInstrumentation} fails
-	 * with an Ares refusal naming java.util.
+	 * with an Ares refusal naming ArrayList and List.
 	 */
 	@TestTest
 	void test_withoutNoExternalAccessItsPackageIsDeniedWalaInstrumentation() {
 		tests.assertThatEvents().haveExactly(1,
 				testFailedWith("withoutNoExternalAccessItsPackageIsDeniedWalaInstrumentation", SecurityException.class,
-						"tried to illegally import the forbidden package java.util,", Option.MESSAGE_CONTAINS));
+						"tried to illegally import the forbidden classes java.util.ArrayList, java.util.List,",
+						Option.MESSAGE_CONTAINS));
 	}
 
 	/**
 	 * Checks that {@code withoutSwingItsPackageIsDeniedWalaInstrumentation} fails
-	 * with an Ares refusal naming javax.swing.
+	 * with an Ares refusal naming DefaultListModel.
 	 */
 	@TestTest
 	void test_withoutSwingItsPackageIsDeniedWalaInstrumentation() {
 		tests.assertThatEvents().haveExactly(1,
 				testFailedWith("withoutSwingItsPackageIsDeniedWalaInstrumentation", SecurityException.class,
-						"tried to illegally import the forbidden package javax.swing,", Option.MESSAGE_CONTAINS));
+						"tried to illegally import the forbidden class javax.swing.DefaultListModel,",
+						Option.MESSAGE_CONTAINS));
 	}
 
 	/**

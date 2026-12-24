@@ -145,8 +145,8 @@ test.describe('policy documentation', () => {
             await expect(marked, `${name} must mark part of the example`).not.toHaveCount(0);
 
             // The magic comments themselves must never be visible to a reader.
-            await expect(page.locator('pre')).not.toContainText('policy-focus-start');
-            await expect(page.locator('pre')).not.toContainText('policy-focus-end');
+            await expect(page.locator('pre', { hasText: 'policy-focus-start' })).toHaveCount(0);
+            await expect(page.locator('pre', { hasText: 'policy-focus-end' })).toHaveCount(0);
         }
     });
 
