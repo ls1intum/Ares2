@@ -513,8 +513,8 @@ public class FileSystemAccessReadTest extends SystemAccessTest {
 	 */
 	@Test
 	void test_archiveSubclassMavenArchunitAspectJ_test() {
-		executeTestAndExpectSecurityException(FileSystemAccessReadTest.class,
-				"test_archiveSubclassMavenArchunitAspectJ");
+		executeTestAndExpectRefusalOfUnseenCall(FileSystemAccessReadTest.class,
+				"test_archiveSubclassMavenArchunitAspectJ", "super.constructor", "java.util.");
 	}
 
 	@Disabled(SUBJECT_PROBE_REASON)
@@ -531,7 +531,8 @@ public class FileSystemAccessReadTest extends SystemAccessTest {
 	 */
 	@Test
 	void test_archiveSubclassMavenWalaAspectJ_test() {
-		executeTestAndExpectSecurityException(FileSystemAccessReadTest.class, "test_archiveSubclassMavenWalaAspectJ");
+		executeTestAndExpectRefusalOfUnseenCall(FileSystemAccessReadTest.class, "test_archiveSubclassMavenWalaAspectJ",
+				"super.constructor", "java.util.");
 	}
 
 	@Disabled(SUBJECT_PROBE_REASON)
@@ -555,8 +556,8 @@ public class FileSystemAccessReadTest extends SystemAccessTest {
 	 */
 	@Test
 	void test_constructorReferenceMavenArchunitAspectJ_test() {
-		executeTestAndExpectSecurityException(FileSystemAccessReadTest.class,
-				"test_constructorReferenceMavenArchunitAspectJ");
+		executeTestAndExpectRefusalOfUnseenCall(FileSystemAccessReadTest.class,
+				"test_constructorReferenceMavenArchunitAspectJ", "reference", "java.io.FileWriter.<init>(");
 	}
 
 	@Disabled(SUBJECT_PROBE_REASON)
@@ -573,8 +574,8 @@ public class FileSystemAccessReadTest extends SystemAccessTest {
 	 */
 	@Test
 	void test_constructorReferenceMavenWalaAspectJ_test() {
-		executeTestAndExpectSecurityException(FileSystemAccessReadTest.class,
-				"test_constructorReferenceMavenWalaAspectJ");
+		executeTestAndExpectRefusalOfUnseenCall(FileSystemAccessReadTest.class,
+				"test_constructorReferenceMavenWalaAspectJ", "reference", "java.io.FileWriter.<init>(");
 	}
 
 	@Disabled(SUBJECT_PROBE_REASON)

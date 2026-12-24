@@ -93,6 +93,17 @@ class FeedbackLevelPolicyTest {
 	}
 
 	/**
+	 * LOW and MEDIUM also shorten the refusal of code AspectJ could not see, like
+	 * that of any other architecture finding.
+	 */
+	@TestTest
+	void test_unseenCallFollowsTheLevel() {
+		for (String test : List.of("lowUnseenCallArchunit", "mediumUnseenCallWala")) {
+			tests.assertThatEvents().haveExactly(1, testFailedWith(test, SecurityException.class, LOW));
+		}
+	}
+
+	/**
 	 * DEBUG shows the exact package entry and the policy file for a forbidden
 	 * import, in both backends.
 	 */

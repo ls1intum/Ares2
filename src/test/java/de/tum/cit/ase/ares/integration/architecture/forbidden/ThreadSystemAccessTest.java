@@ -1559,8 +1559,8 @@ public class ThreadSystemAccessTest extends SystemAccessTest {
 	 */
 	@Test
 	void test_startThreadThroughMethodReferenceMavenArchunitAspectJ_test() {
-		executeTestAndExpectSecurityException(ThreadSystemAccessTest.class,
-				"test_startThreadThroughMethodReferenceMavenArchunitAspectJ");
+		executeTestAndExpectRefusalOfUnseenCall(ThreadSystemAccessTest.class,
+				"test_startThreadThroughMethodReferenceMavenArchunitAspectJ", "reference", "java.lang.Thread.start()");
 	}
 
 	@Disabled(SUBJECT_PROBE_REASON)
@@ -1577,8 +1577,8 @@ public class ThreadSystemAccessTest extends SystemAccessTest {
 	 */
 	@Test
 	void test_startThreadThroughMethodReferenceMavenWalaAspectJ_test() {
-		executeTestAndExpectSecurityException(ThreadSystemAccessTest.class,
-				"test_startThreadThroughMethodReferenceMavenWalaAspectJ");
+		executeTestAndExpectRefusalOfUnseenCall(ThreadSystemAccessTest.class,
+				"test_startThreadThroughMethodReferenceMavenWalaAspectJ", "reference", "java.lang.Thread.start()");
 	}
 
 	@Disabled(SUBJECT_PROBE_REASON)

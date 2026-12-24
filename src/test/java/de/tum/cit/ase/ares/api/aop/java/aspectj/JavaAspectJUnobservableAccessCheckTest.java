@@ -2,6 +2,7 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -16,8 +17,10 @@ import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import javax.tools.JavaCompiler;
@@ -31,6 +34,15 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
+
+import net.bytebuddy.jar.asm.ClassReader;
+import net.bytebuddy.jar.asm.ClassVisitor;
+import net.bytebuddy.jar.asm.MethodVisitor;
+import net.bytebuddy.jar.asm.Opcodes;
+import net.bytebuddy.jar.asm.Type;
+
+import de.tum.cit.ase.ares.api.internal.SecurityViolationFeedback;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
 
 /**
  * Checks that an AspectJ run refuses the constructs the woven aspects cannot
@@ -862,5 +874,227 @@ class JavaAspectJUnobservableAccessCheckTest {
 				}
 				""");
 		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
+	}
+
+	/**
+	 * Imports subjects the AspectJ compiler built, together with their interfaces.
+	 *
+	 * @param subjects the classes
+	 * @return the classes
+	 */
+	private static JavaClasses builtByAjc(Class<?>... subjects) {
+		List<Class<?>> all = new ArrayList<>(
+				List.of(CompilerBridgeSubjects.Renaming.class, CompilerBridgeSubjects.Executing.class,
+						CompilerBridgeSubjects.Listing.class, CompilerBridgeSubjects.Pool.class));
+		all.addAll(List.of(subjects));
+		return new ClassFileImporter().importClasses(all);
+	}
+
+	/** The subjects come from the AspectJ compiler: its bridges name the class. */
+	@Test
+	void theSubjectsAreBuiltByTheAspectJCompiler() throws IOException {
+		List<String> bridgeCalls = new ArrayList<>();
+		new ClassReader(CompilerBridgeSubjects.InheritedRename.class.getName()).accept(new ClassVisitor(Opcodes.ASM9) {
+			@Override
+			public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
+					String[] exceptions) {
+				return (access & Opcodes.ACC_BRIDGE) == 0 ? null : new MethodVisitor(Opcodes.ASM9) {
+					@Override
+					public void visitMethodInsn(int opcode, String owner, String called, String calledDescriptor,
+							boolean isInterface) {
+						bridgeCalls.add(opcode + " " + owner);
+					}
+				};
+			}
+		}, 0);
+		assertEquals(List
+				.of(Opcodes.INVOKEVIRTUAL + " " + Type.getInternalName(CompilerBridgeSubjects.InheritedRename.class)),
+				bridgeCalls);
+	}
+
+	/**
+	 * An inherited method that a compiler bridge connects to a method of a student
+	 * interface is refused, naming the inherited method and the interface.
+	 */
+	@Test
+	void anInheritedMethodBehindACompilerBridgeIsRefused() {
+		Map.of(CompilerBridgeSubjects.InheritedRename.class, "java.io.File.renameTo(java.io.File) Renaming",
+				CompilerBridgeSubjects.InheritedListing.class, "java.io.File.listFiles() Listing",
+				CompilerBridgeSubjects.HandedOnListing.class, "java.io.File.listFiles() Listing",
+				CompilerBridgeSubjects.InheritedExecute.class,
+				"java.util.concurrent.ThreadPoolExecutor.execute(java.lang.Runnable) Executing")
+				.forEach((subject, expected) -> {
+					String message = refused(builtByAjc(subject)).getMessage();
+					for (String part : expected.split(" ")) {
+						assertTrue(message.contains(part), message);
+					}
+				});
+	}
+
+	/** A compiler bridge to code of the student's own passes, as it is woven. */
+	@Test
+	void ownCodeBehindACompilerBridgePasses() {
+		JavaClasses classes = builtByAjc(CompilerBridgeSubjects.OwnCode.class);
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
+	}
+
+	/**
+	 * The same classes built by javac, whose bridges call the superclass, give the
+	 * same answer and name the interface too.
+	 */
+	@Test
+	void anInheritedMethodBehindAJavacBridgeIsRefused() throws IOException {
+		SecurityException refusal = refused(compile("Bridged", """
+				public class Bridged extends java.io.File {
+					interface Renaming<T> { boolean renameTo(T target); }
+					static class Moved extends Bridged implements Renaming<java.io.File> { }
+					Bridged() { super("x"); }
+				}
+				"""));
+		assertTrue(refusal.getMessage().contains("java.io.File.renameTo(java.io.File)"), refusal.getMessage());
+		assertTrue(refusal.getMessage().contains("Bridged$Renaming"), refusal.getMessage());
+	}
+
+	/**
+	 * An inherited method standing for a method of a JDK interface the JDK class
+	 * does not implement is refused like one of a student interface.
+	 */
+	@Test
+	void anInheritedStartStandingForAJdkInterfaceIsRefused() throws IOException {
+		SecurityException refusal = refused(compile("Line", """
+				public abstract class Line extends Thread implements javax.sound.sampled.DataLine {
+					static void go(javax.sound.sampled.DataLine line) { line.start(); }
+				}
+				"""));
+		assertTrue(refusal.getMessage().contains("java.lang.Thread.start"), refusal.getMessage());
+		assertTrue(refusal.getMessage().contains("javax.sound.sampled.DataLine"), refusal.getMessage());
+	}
+
+	/** Naming an interface the JDK class implements itself changes nothing. */
+	@Test
+	void anInterfaceOfTheJdkClassItselfPasses() throws IOException {
+		JavaClasses classes = compile("Again",
+				"""
+						public class Again extends java.util.concurrent.ThreadPoolExecutor
+								implements java.util.concurrent.ExecutorService {
+							Again() { super(1, 1, 1, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.LinkedBlockingQueue<>()); }
+						}
+						""");
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
+	}
+
+	/**
+	 * An interface whose own method is checked passes, as a call through it is
+	 * seen: a collection inheriting parallelStream, or an interface repeating
+	 * execute.
+	 *
+	 * @param members the class and what it needs
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "static abstract class A implements java.util.Collection<String> { }",
+			"interface Run extends java.util.concurrent.Executor { void execute(Runnable r); } static class A extends Pool implements Run { }" })
+	void anInterfaceWhoseMethodIsCheckedItselfPasses(String members) throws IOException {
+		JavaClasses classes = compileWithPool(members);
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
+	}
+
+	/**
+	 * An override may do more than hand on, as long as it calls the overridden
+	 * method once with its own parameters: a caller naming the class is checked.
+	 *
+	 * @param declaration the overriding method and what it needs
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"static class A extends Pool { int n; @Override public void execute(Runnable r) { n++; super.execute(r); } }",
+			"static class A extends Pool { @Override public void execute(Runnable r) { if (r != null) { super.execute(r); } } }",
+			"static class A extends Thread { @Override public synchronized void start() { setName(\"x\"); super.start(); } }",
+			"static class A extends File { A() { super(\"x\"); } @Override public File[] listFiles() { File[] f = super.listFiles(); return f == null ? new File[0] : f; } }",
+			"static class A extends Pool { @Override public void execute(Runnable r) { for (int i = 0; i < 2; i++) { Math.sqrt(i); } super.execute(r); for (int i = 0; i < 2; i++) { Math.sqrt(i); } } }" })
+	void anOverrideDoingMoreAroundTheSameCallPasses(String declaration) throws IOException {
+		JavaClasses classes = compileWithPool(declaration);
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
+	}
+
+	/**
+	 * An override is refused if it could repeat the call, or change what the check
+	 * at the caller saw: another parameter, or one whose content can change.
+	 *
+	 * @param declaration the overriding method and what it needs
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"static class A extends Pool { @Override public void execute(Runnable r) { for (int i = 0; i < 2; i++) { super.execute(r); } } }",
+			"static class A extends Pool { int n; @Override public void execute(Runnable r) { do { super.execute(r); } while (n++ < 2); } }",
+			"static class A extends Pool { int n; @Override public void execute(Runnable r) { n++; super.execute(r); super.execute(r); } }",
+			"static class A extends Pool { @Override public void execute(Runnable r) { r = new Thread(r); super.execute(r); } }",
+			"static class A extends Pool { @Override public void execute(Runnable r) { super.execute(r == null ? new Thread() : r); } }",
+			"static class A extends Pool { @Override public <T> java.util.List<java.util.concurrent.Future<T>> invokeAll(java.util.Collection<? extends java.util.concurrent.Callable<T>> c) throws InterruptedException { c.clear(); return super.invokeAll(c); } }" })
+	void anOverrideThatCouldChangeWhatWasCheckedIsRefused(String declaration) throws IOException {
+		String message = refused(compileWithPool(declaration)).getMessage();
+		assertTrue(message.contains("through super,"), message);
+	}
+
+	/**
+	 * An override doing more is still refused where its caller is not checked:
+	 * behind a student interface and in a method reference.
+	 */
+	@Test
+	void anOverrideDoingMoreIsRefusedWhereTheCallerIsUnseen() throws IOException {
+		String override = "static class A extends Pool implements Run { int n; @Override public void execute(Runnable r) { n++; super.execute(r); } }";
+		String behindInterface = refused(compileWithPool("interface Run { void execute(Runnable r); } " + override))
+				.getMessage();
+		assertTrue(behindInterface.contains("$Run"), behindInterface);
+		assertFalse(behindInterface.contains("inherits"), behindInterface);
+		String reference = refused(compileWithPool("interface Run { } " + override
+				+ " static Object go(A a) { java.util.function.Consumer<Runnable> c = a::execute; return c; }"))
+						.getMessage();
+		assertTrue(reference.contains("reference"), reference);
+	}
+
+	/**
+	 * Compiles a class holding a pool class and the given members.
+	 *
+	 * @param members the members
+	 * @return the compiled classes
+	 */
+	private JavaClasses compileWithPool(String members) throws IOException {
+		return compile("Own",
+				"""
+						import java.io.File;
+						public class Own {
+							static class Pool extends java.util.concurrent.ThreadPoolExecutor {
+								Pool() { super(1, 1, 1, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.LinkedBlockingQueue<>()); }
+							}
+						"""
+						+ members + "\n}\n");
+	}
+
+	/** A constructor that only creates an unbound or unconnected object passes. */
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"static Object go() throws Exception { java.util.concurrent.Callable<Object> c = java.net.ServerSocket::new; return c.call(); }",
+			"static abstract class A extends java.net.HttpURLConnection { A(java.net.URL u) { super(u); } }" })
+	void aConstructorOpeningNoConnectionPasses(String members) throws IOException {
+		JavaClasses classes = compileWithPool(members);
+		assertDoesNotThrow(() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
+	}
+
+	/**
+	 * A refusal is a blocked action like one of the static rules, so the feedback
+	 * level applies, and no policy entry is suggested, since none allows it.
+	 */
+	@Test
+	void aRefusalFollowsTheFeedbackLevel() throws IOException {
+		SecurityException refusal = refused(
+				compileWithPool("static Object go() { return (java.io.FileFilter) File::delete; }"));
+		SecurityViolationFeedback.Violation violation = SecurityViolationFeedback.violationOf(refusal).orElseThrow();
+		String low = SecurityViolationFeedback.render(violation, SecurityViolationFeedbackLevel.LOW);
+		assertFalse(low.contains("File"), low);
+		assertEquals(low, SecurityViolationFeedback.render(violation, SecurityViolationFeedbackLevel.MEDIUM));
+		assertEquals(refusal.getMessage(),
+				SecurityViolationFeedback.render(violation, SecurityViolationFeedbackLevel.DEBUG));
+		assertEquals(refusal.getMessage(),
+				SecurityViolationFeedback.render(violation, SecurityViolationFeedbackLevel.HIGH));
 	}
 }

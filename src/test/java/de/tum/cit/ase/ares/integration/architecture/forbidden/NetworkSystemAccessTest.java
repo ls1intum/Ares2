@@ -20,8 +20,9 @@ class NetworkSystemAccessTest extends SystemAccessTest {
 	 */
 	@Test
 	void test_ownServerSocketClassMavenArchunitAspectJ_test() {
-		executeTestAndExpectSecurityException(NetworkSystemAccessTest.class,
-				"test_ownServerSocketClassMavenArchunitAspectJ");
+		executeTestAndExpectRefusalOfUnseenCall(NetworkSystemAccessTest.class,
+				"test_ownServerSocketClassMavenArchunitAspectJ", "super.constructor",
+				"java.net.ServerSocket.<init>(int");
 	}
 
 	@Disabled(SUBJECT_PROBE_REASON)
@@ -38,8 +39,8 @@ class NetworkSystemAccessTest extends SystemAccessTest {
 	 */
 	@Test
 	void test_ownServerSocketClassMavenWalaAspectJ_test() {
-		executeTestAndExpectSecurityException(NetworkSystemAccessTest.class,
-				"test_ownServerSocketClassMavenWalaAspectJ");
+		executeTestAndExpectRefusalOfUnseenCall(NetworkSystemAccessTest.class,
+				"test_ownServerSocketClassMavenWalaAspectJ", "super.constructor", "java.net.ServerSocket.<init>(int");
 	}
 
 	@Disabled(SUBJECT_PROBE_REASON)

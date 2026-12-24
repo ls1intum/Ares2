@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
@@ -26,7 +27,6 @@ import com.tngtech.archunit.core.domain.AccessTarget;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.domain.JavaCodeUnitReference;
-import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.domain.Source;
 
@@ -40,6 +40,7 @@ import net.bytebuddy.jar.asm.Type;
 
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSupported;
 import de.tum.cit.ase.ares.api.architecture.java.ForbiddenMethodMatcher;
+import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase;
 import de.tum.cit.ase.ares.api.localization.Messages;
 
 /**
@@ -60,15 +61,16 @@ public final class JavaAspectJUnobservableAccessCheck {
 
 	/**
 	 * Constructors the aspects look at that open nothing: a reader or writer
-	 * without a source, a socket not yet connected, whose connect is a call AspectJ
-	 * checks, a scanner over a text and a formatter writing into memory.
+	 * without a source, a socket or connection whose connect or bind is a call of
+	 * its own that AspectJ checks, a scanner over a text and a formatter writing
+	 * into memory.
 	 */
 	@Nonnull
 	private static final Set<String> INERT_CONSTRUCTORS = Set.of("java.io.Reader.<init>()",
 			"java.io.Reader.<init>(java.lang.Object)", "java.io.Writer.<init>()",
-			"java.io.Writer.<init>(java.lang.Object)", "java.net.Socket.<init>()",
-			"java.util.Scanner.<init>(java.lang.String)", "java.util.Formatter.<init>()",
-			"java.util.Formatter.<init>(java.util.Locale)");
+			"java.io.Writer.<init>(java.lang.Object)", "java.net.Socket.<init>()", "java.net.ServerSocket.<init>()",
+			"java.net.HttpURLConnection.<init>(java.net.URL)", "java.util.Scanner.<init>(java.lang.String)",
+			"java.util.Formatter.<init>()", "java.util.Formatter.<init>(java.util.Locale)");
 
 	/** Readers and writers that work in memory, whatever they are created with. */
 	@Nonnull
@@ -83,6 +85,16 @@ public final class JavaAspectJUnobservableAccessCheck {
 	private static final Set<String> OPEN_STREAMS = Set.of("java.io.InputStream", "java.io.OutputStream",
 			"java.io.PrintStream", "java.io.Reader", "java.io.Writer", "java.lang.Readable", "java.lang.Appendable",
 			"java.nio.channels.ReadableByteChannel");
+
+	/**
+	 * Parameter types whose value cannot change after the caller was checked. Only
+	 * an override with no other parameter may do more than hand on.
+	 */
+	@Nonnull
+	private static final Set<String> FIXED_PARAMETERS = Set.of("boolean", "byte", "char", "short", "int", "long",
+			"float", "double", "java.lang.String", "java.io.File", "java.lang.Runnable",
+			"java.util.concurrent.Callable", "java.util.concurrent.TimeUnit", "java.net.InetAddress",
+			"java.net.SocketAddress");
 
 	/** Prevents creating instances of this utility class. */
 	private JavaAspectJUnobservableAccessCheck() {
@@ -117,10 +129,11 @@ public final class JavaAspectJUnobservableAccessCheck {
 	}
 
 	/**
-	 * Refuses a class that lets a checked method it inherits from a class Ares does
-	 * not supervise stand for a method of a supervised interface. AspectJ checks a
-	 * call by the type the calling code names, so a call through that interface
-	 * would reach that method unchecked.
+	 * Refuses a class that lets a checked method of a class Ares does not supervise
+	 * stand for a method of an interface that class does not implement itself.
+	 * AspectJ checks a call by the type the calling code names, so a call through
+	 * that interface would reach the method unchecked, unless the aspects name the
+	 * interface's method too.
 	 *
 	 * @param javaClass the class to look at
 	 * @param hierarchy the type hierarchy of this run
@@ -132,14 +145,20 @@ public final class JavaAspectJUnobservableAccessCheck {
 		if (javaClass.isInterface()) {
 			return;
 		}
+		List<String> implementedAnyway = hierarchy.ownerAndUnsupervisedSupertypes(javaClass.getName());
 		for (String typeName : hierarchy.ownerAndSupertypes(javaClass.getName())) {
-			for (JavaMethod method : hierarchy.instanceMethodsOfSupervisedInterface(typeName)) {
-				List<String> parameters = method.getRawParameterTypes().stream().map(JavaClass::getName).toList();
-				Optional<String> reached = firstChecked(javaClass.getName(), method.getName(), parameters, hierarchy,
-						checked);
+			if (implementedAnyway.contains(typeName)) {
+				continue;
+			}
+			for (Signature method : hierarchy.instanceMethodsOfInterface(typeName)) {
+				if (firstChecked(typeName, method.name(), method.parameterTypes(), hierarchy, checked).isPresent()) {
+					continue;
+				}
+				Optional<String> reached = firstChecked(javaClass.getName(), method.name(), method.parameterTypes(),
+						hierarchy, checked);
 				if (reached.isPresent()) {
-					throw new SecurityException(Messages.localized("security.aspectj.unobservable.inherited",
-							javaClass.getName(), reached.get(), typeName));
+					throw JavaArchitectureTestCase.unobservableCall(reached.get(), Messages.localized(
+							"security.aspectj.unobservable.inherited", javaClass.getName(), reached.get(), typeName));
 				}
 			}
 		}
@@ -161,8 +180,8 @@ public final class JavaAspectJUnobservableAccessCheck {
 			Optional<String> reached = firstChecked(target.getOwner().getName(), target.getName(), parameters,
 					hierarchy, checked);
 			if (reached.isPresent()) {
-				throw new SecurityException(Messages.localized("security.aspectj.unobservable.reference",
-						javaClass.getName(), reached.get()));
+				throw JavaArchitectureTestCase.unobservableCall(reached.get(), Messages
+						.localized("security.aspectj.unobservable.reference", javaClass.getName(), reached.get()));
 			}
 		}
 	}
@@ -182,7 +201,7 @@ public final class JavaAspectJUnobservableAccessCheck {
 			Optional<String> reached = firstChecked(call.owner(), call.name(), call.parameterTypes(), hierarchy,
 					checked);
 			if (reached.isPresent()) {
-				throw new SecurityException(
+				throw JavaArchitectureTestCase.unobservableCall(reached.get(),
 						Messages.localized(
 								"<init>".equals(call.name()) ? "security.aspectj.unobservable.super.constructor"
 										: "security.aspectj.unobservable.super.call",
@@ -210,9 +229,10 @@ public final class JavaAspectJUnobservableAccessCheck {
 	 * Returns the method or constructor a construct reaches if AspectJ would check
 	 * a direct call of it. The search goes through its class and every type above
 	 * it. A supervised class declaring the method on the way ends it, since that
-	 * code is woven, unless it only hands on through {@code super}. A constructor
-	 * that opens nothing and a call every policy allows need no check, and a method
-	 * the static rules refuse under the very name used here is left to them.
+	 * code is woven, unless it hands on through {@code super}. A bridge method of
+	 * the compiler is followed to the method it calls. A constructor that opens
+	 * nothing and a call every policy allows need no check, and a method the static
+	 * rules refuse under the very name used here is left to them.
 	 *
 	 * @param ownerName      the binary name of the class the code names
 	 * @param name           the method name
@@ -234,6 +254,10 @@ public final class JavaAspectJUnobservableAccessCheck {
 		for (String typeName : typeNames) {
 			if (!constructor && hierarchy.runsOwnCode(typeName, name, parameterTypes)) {
 				return Optional.empty();
+			}
+			Optional<List<String>> bridged = hierarchy.bridgedParameters(typeName, name, parameterTypes);
+			if (bridged.isPresent()) {
+				return firstChecked(ownerName, name, bridged.get(), hierarchy, checked);
 			}
 			if (checked.contains(typeName, name, parameterTypes,
 					receiver -> typeNames.contains(receiver) || !"java.lang.Object".equals(ownerName)
@@ -263,8 +287,8 @@ public final class JavaAspectJUnobservableAccessCheck {
 
 	/**
 	 * Whether a class declares a method or constructor of the given name and
-	 * parameter types itself, with a body. An abstract declaration runs no code of
-	 * its own, so it does not count.
+	 * parameter types itself, with a body. An abstract declaration and a bridge
+	 * method the compiler adds are no code of the student's, so they do not count.
 	 *
 	 * @param javaClass      the class
 	 * @param name           the name, {@code <init>} for a constructor
@@ -275,6 +299,7 @@ public final class JavaAspectJUnobservableAccessCheck {
 			@Nonnull List<String> parameterTypes) {
 		return javaClass.getCodeUnits().stream().anyMatch(unit -> unit.getName().equals(name)
 				&& !unit.getModifiers().contains(JavaModifier.ABSTRACT)
+				&& !unit.getModifiers().contains(JavaModifier.BRIDGE)
 				&& unit.getRawParameterTypes().stream().map(JavaClass::getName).toList().equals(parameterTypes));
 	}
 
@@ -312,17 +337,30 @@ public final class JavaAspectJUnobservableAccessCheck {
 	static ClassCalls callsOf(@Nonnull byte[] classFile) {
 		SuperCallCollector collector = new SuperCallCollector();
 		new ClassReader(classFile).accept(collector, ClassReader.SKIP_FRAMES);
-		return new ClassCalls(List.copyOf(collector.calls), Set.copyOf(collector.handOns));
+		return new ClassCalls(List.copyOf(collector.calls), Set.copyOf(collector.handOns),
+				Map.copyOf(collector.bridges));
 	}
 
 	/**
 	 * What one class file does through {@code super}.
 	 *
 	 * @param superCalls the calls through {@code super} the check looks at
-	 * @param handOns    the methods, as {@link #methodKey}, whose override only
-	 *                   hands on to the overridden method through {@code super}
+	 * @param handOns    the methods, as {@link #methodKey}, whose override hands on
+	 *                   to the overridden method through {@code super}
+	 * @param bridges    the bridge methods of the compiler, as {@link #methodKey},
+	 *                   with the parameter types of the method each one calls
 	 */
-	record ClassCalls(@Nonnull List<SuperCall> superCalls, @Nonnull Set<String> handOns) {
+	record ClassCalls(@Nonnull List<SuperCall> superCalls, @Nonnull Set<String> handOns,
+			@Nonnull Map<String, List<String>> bridges) {
+	}
+
+	/**
+	 * A method an interface declares.
+	 *
+	 * @param name           the method name
+	 * @param parameterTypes the binary names of the parameter types
+	 */
+	private record Signature(@Nonnull String name, @Nonnull List<String> parameterTypes) {
 	}
 
 	/**
@@ -386,21 +424,87 @@ public final class JavaAspectJUnobservableAccessCheck {
 		}
 
 		/**
-		 * Returns the methods a call through a supervised interface can reach on an
-		 * object: its abstract and default methods. Any other type has none here.
+		 * Returns the methods a call through an interface can reach on an object: its
+		 * abstract and default methods. A class has none here.
 		 *
 		 * @param typeName the binary name of the type
-		 * @return the methods, empty unless the type is a supervised interface
+		 * @return the methods, empty unless the type is an interface
+		 * @throws SecurityException if Ares cannot read the type
 		 */
 		@Nonnull
-		List<JavaMethod> instanceMethodsOfSupervisedInterface(@Nonnull String typeName) {
-			if (!classes.contain(typeName) || !classes.get(typeName).isInterface()) {
+		List<Signature> instanceMethodsOfInterface(@Nonnull String typeName) {
+			if (!classes.contain(typeName)) {
+				return readFromClassPath(typeName, Hierarchy::instanceMethodsOfInterface);
+			}
+			if (!classes.get(typeName).isInterface()) {
 				return List.of();
 			}
 			return classes.get(typeName).getMethods().stream()
 					.filter(method -> !method.getModifiers().contains(JavaModifier.STATIC)
 							&& !method.getModifiers().contains(JavaModifier.PRIVATE))
+					.map(method -> new Signature(method.getName(),
+							method.getRawParameterTypes().stream().map(JavaClass::getName).toList()))
 					.toList();
+		}
+
+		/**
+		 * Returns the abstract and default methods of an interface from its class file.
+		 *
+		 * @param classFile the class file
+		 * @return the methods, empty unless it describes an interface
+		 */
+		@Nonnull
+		private static List<Signature> instanceMethodsOfInterface(@Nonnull ClassReader classFile) {
+			List<Signature> methods = new ArrayList<>();
+			if ((classFile.getAccess() & Opcodes.ACC_INTERFACE) != 0) {
+				classFile.accept(new ClassVisitor(Opcodes.ASM9) {
+
+					@Override
+					public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
+							String[] exceptions) {
+						if ((access & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE)) == 0) {
+							methods.add(new Signature(name, parameterTypesOf(descriptor)));
+						}
+						return null;
+					}
+				}, ClassReader.SKIP_CODE);
+			}
+			return methods;
+		}
+
+		/**
+		 * Returns the first class above a supervised class that is not supervised, and
+		 * every type above that one.
+		 *
+		 * @param typeName the binary name of the supervised class
+		 * @return the names
+		 */
+		@Nonnull
+		List<String> ownerAndUnsupervisedSupertypes(@Nonnull String typeName) {
+			String unsupervised = typeName;
+			while (unsupervised != null && classes.contain(unsupervised)) {
+				unsupervised = supertypesOf(unsupervised).superclass();
+			}
+			return unsupervised == null ? List.of() : ownerAndSupertypes(unsupervised);
+		}
+
+		/**
+		 * Returns the parameter types of the method a compiler's bridge method calls,
+		 * if a supervised class has such a bridge and they differ from its own.
+		 *
+		 * @param typeName       the binary name of the class
+		 * @param name           the method name
+		 * @param parameterTypes the binary names of the bridge's parameter types
+		 * @return the parameter types of the method it calls
+		 */
+		@Nonnull
+		Optional<List<String>> bridgedParameters(@Nonnull String typeName, @Nonnull String name,
+				@Nonnull List<String> parameterTypes) {
+			if (!classes.contain(typeName)) {
+				return Optional.empty();
+			}
+			return Optional.ofNullable(callsOf(classes.get(typeName)).bridges().get(methodKey(name, parameterTypes)))
+					.filter(called -> !called.equals(parameterTypes));
 		}
 
 		/**
@@ -484,15 +588,31 @@ public final class JavaAspectJUnobservableAccessCheck {
 			if (typeName.startsWith("[")) {
 				return Supertypes.OF_ARRAY;
 			}
+			return readFromClassPath(typeName, reader -> {
+				String superName = reader.getSuperName();
+				return new Supertypes(superName == null ? null : superName.replace('/', '.'),
+						Arrays.stream(reader.getInterfaces()).map(name -> name.replace('/', '.')).toList());
+			});
+		}
+
+		/**
+		 * Reads something from a class file on the class path, without loading the
+		 * class.
+		 *
+		 * @param typeName the binary name of the class
+		 * @param wanted   reads it from the class file
+		 * @param <T>      its type
+		 * @return what was read
+		 * @throws SecurityException if there is no readable class file
+		 */
+		@Nonnull
+		private static <T> T readFromClassPath(@Nonnull String typeName, @Nonnull Function<ClassReader, T> wanted) {
 			try (InputStream input = openClassFile(typeName.replace('.', '/') + ".class")) {
 				if (input == null) {
 					throw new SecurityException(
 							Messages.localized("security.architecture.class.file.missing", typeName));
 				}
-				ClassReader reader = new ClassReader(input);
-				String superName = reader.getSuperName();
-				return new Supertypes(superName == null ? null : superName.replace('/', '.'),
-						Arrays.stream(reader.getInterfaces()).map(name -> name.replace('/', '.')).toList());
+				return wanted.apply(new ClassReader(input));
 			} catch (SecurityException missing) {
 				throw missing;
 			} catch (IOException | RuntimeException unreadable) {
@@ -538,12 +658,18 @@ public final class JavaAspectJUnobservableAccessCheck {
 		private final List<SuperCall> calls = new ArrayList<>();
 
 		/**
-		 * The overrides found so far that only hand on through super, as method keys:
-		 * their whole body passes the parameters unchanged to the overridden method
-		 * once and returns its result.
+		 * The overrides found so far that hand on through super, as method keys: they
+		 * pass the parameters unchanged to the overridden method, at most once.
 		 */
 		@Nonnull
 		private final Set<String> handOns = new HashSet<>();
+
+		/**
+		 * The bridge methods found so far, as method keys, with the parameter types of
+		 * the method each one calls.
+		 */
+		@Nonnull
+		private final Map<String, List<String>> bridges = new HashMap<>();
 
 		/** The internal name of the class being read. */
 		@Nullable
@@ -568,7 +694,44 @@ public final class JavaAspectJUnobservableAccessCheck {
 		@Override
 		public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
 				String[] exceptions) {
-			return new SuperCallMethodVisitor(name, descriptor);
+			return (access & Opcodes.ACC_BRIDGE) == 0 ? new SuperCallMethodVisitor(name, descriptor)
+					: new BridgeMethodVisitor(name, descriptor);
+		}
+
+		/**
+		 * Records which method a bridge method calls. A compiler adds one where a
+		 * method stands for another with a wider signature. javac calls an inherited
+		 * method there through super, the AspectJ compiler calls it on the class
+		 * itself, and AspectJ weaves neither.
+		 */
+		private final class BridgeMethodVisitor extends MethodVisitor {
+
+			/** The name of the bridge method. */
+			@Nonnull
+			private final String bridgeName;
+
+			/** The descriptor of the bridge method. */
+			@Nonnull
+			private final String bridgeDescriptor;
+
+			/**
+			 * Creates the visitor for one bridge method.
+			 *
+			 * @param bridgeName       the name of the method
+			 * @param bridgeDescriptor the descriptor of the method
+			 */
+			BridgeMethodVisitor(@Nonnull String bridgeName, @Nonnull String bridgeDescriptor) {
+				super(Opcodes.ASM9);
+				this.bridgeName = bridgeName;
+				this.bridgeDescriptor = bridgeDescriptor;
+			}
+
+			@Override
+			public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean isInterface) {
+				if (name.equals(bridgeName)) {
+					bridges.put(methodKey(name, parameterTypesOf(bridgeDescriptor)), parameterTypesOf(descriptor));
+				}
+			}
 		}
 
 		/** Records the calls through {@code super} of one method. */
@@ -604,10 +767,23 @@ public final class JavaAspectJUnobservableAccessCheck {
 
 			/**
 			 * The instructions of the method so far, each written as a short token, so that
-			 * a whole body can be compared with the one of a plain hand-on.
+			 * those before a call can be compared with loading the parameters.
 			 */
 			@Nonnull
 			private final List<String> instructions = new ArrayList<>();
+
+			/** The jump targets before the first call to the overridden method. */
+			@Nonnull
+			private final Set<Label> labelsBeforeCall = new HashSet<>();
+
+			/** Whether the method jumps back over that call, so could repeat it. */
+			private boolean repeatsCall;
+
+			/** Whether the method gives a parameter another value. */
+			private boolean changesParameter;
+
+			/** Whether each call to the overridden method passes the parameters. */
+			private boolean passesParameters = true;
 
 			/**
 			 * The internal names of the classes the method calls itself on through super.
@@ -627,24 +803,59 @@ public final class JavaAspectJUnobservableAccessCheck {
 			}
 
 			/**
-			 * Returns the tokens of a body that only hands on: this and every parameter
-			 * loaded in order, the call through super, and the return.
+			 * Returns the tokens that load this and every parameter in order, as a call
+			 * handing them on does right before it.
 			 *
-			 * @param owner the internal name of the class the call names
 			 * @return the tokens
 			 */
 			@Nonnull
-			private List<String> handOnBody(@Nonnull String owner) {
-				List<String> body = new ArrayList<>();
-				body.add("v" + Opcodes.ALOAD + ":0");
+			private List<String> parameterLoads() {
+				List<String> loads = new ArrayList<>();
+				loads.add("v" + Opcodes.ALOAD + ":0");
 				int slot = 1;
 				for (Type parameter : Type.getArgumentTypes(methodDescriptor)) {
-					body.add("v" + parameter.getOpcode(Opcodes.ILOAD) + ":" + slot);
+					loads.add("v" + parameter.getOpcode(Opcodes.ILOAD) + ":" + slot);
 					slot += parameter.getSize();
 				}
-				body.add("m" + Opcodes.INVOKESPECIAL + ":" + owner + "." + methodName + methodDescriptor);
-				body.add("i" + Type.getReturnType(methodDescriptor).getOpcode(Opcodes.IRETURN));
-				return body;
+				return loads;
+			}
+
+			/**
+			 * Whether the instructions right before the current one load this and every
+			 * parameter in order.
+			 *
+			 * @return {@code true} if they do
+			 */
+			private boolean parametersJustLoaded() {
+				List<String> loads = parameterLoads();
+				int start = instructions.size() - loads.size();
+				return start >= 0 && instructions.subList(start, instructions.size()).equals(loads);
+			}
+
+			/**
+			 * Notes a value stored in a local variable. The first ones hold this and the
+			 * parameters.
+			 *
+			 * @param varIndex the variable
+			 */
+			private void noteStore(int varIndex) {
+				changesParameter |= varIndex < Type.getArgumentsAndReturnSizes(methodDescriptor) >> 2;
+			}
+
+			/**
+			 * Notes the targets of a jump.
+			 *
+			 * @param targets the targets
+			 */
+			private void noteJump(@Nonnull Label... targets) {
+				repeatsCall |= !handOnOwners.isEmpty() && Stream.of(targets).anyMatch(labelsBeforeCall::contains);
+			}
+
+			@Override
+			public void visitLabel(Label label) {
+				if (handOnOwners.isEmpty()) {
+					labelsBeforeCall.add(label);
+				}
 			}
 
 			@Override
@@ -660,6 +871,9 @@ public final class JavaAspectJUnobservableAccessCheck {
 			@Override
 			public void visitVarInsn(int opcode, int varIndex) {
 				instructions.add("v" + opcode + ":" + varIndex);
+				if (opcode >= Opcodes.ISTORE) {
+					noteStore(varIndex);
+				}
 			}
 
 			@Override
@@ -676,6 +890,7 @@ public final class JavaAspectJUnobservableAccessCheck {
 			@Override
 			public void visitJumpInsn(int opcode, Label label) {
 				instructions.add("x" + opcode);
+				noteJump(label);
 			}
 
 			@Override
@@ -686,16 +901,21 @@ public final class JavaAspectJUnobservableAccessCheck {
 			@Override
 			public void visitIincInsn(int varIndex, int increment) {
 				instructions.add("x" + Opcodes.IINC);
+				noteStore(varIndex);
 			}
 
 			@Override
 			public void visitTableSwitchInsn(int min, int max, Label dflt, Label... labels) {
 				instructions.add("x" + Opcodes.TABLESWITCH);
+				noteJump(dflt);
+				noteJump(labels);
 			}
 
 			@Override
 			public void visitLookupSwitchInsn(Label dflt, int[] keys, Label[] labels) {
 				instructions.add("x" + Opcodes.LOOKUPSWITCH);
+				noteJump(dflt);
+				noteJump(labels);
 			}
 
 			@Override
@@ -718,7 +938,8 @@ public final class JavaAspectJUnobservableAccessCheck {
 
 			@Override
 			public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean isInterface) {
-				instructions.add("m" + opcode + ":" + owner + "." + name + descriptor);
+				boolean handsOnParameters = parametersJustLoaded();
+				instructions.add("m" + opcode);
 				if (opcode != Opcodes.INVOKESPECIAL) {
 					return;
 				}
@@ -731,24 +952,29 @@ public final class JavaAspectJUnobservableAccessCheck {
 				}
 				if (isOverrideHandingOn(name, descriptor)) {
 					handOnOwners.add(owner);
+					passesParameters &= handsOnParameters;
 				} else {
 					calls.add(new SuperCall(owner.replace('/', '.'), name, parameterTypesOf(descriptor)));
 				}
 			}
 
 			/**
-			 * Decides, once the whole method is read, whether its calls to the overridden
-			 * method are a plain hand-on. Any other body, such as one that passes other
-			 * values or calls it twice, counts as calls through super.
+			 * Decides, once the whole method is read, whether it hands on: it calls the
+			 * overridden method at one place, with its own parameters. A body doing
+			 * anything else must not be able to repeat that call or change what the check
+			 * at its caller saw. Any other body counts as calls through super.
 			 */
 			@Override
 			public void visitEnd() {
-				if (handOnOwners.size() == 1 && instructions.equals(handOnBody(handOnOwners.get(0)))) {
-					handOns.add(methodKey(methodName, parameterTypesOf(methodDescriptor)));
+				List<String> parameterTypes = parameterTypesOf(methodDescriptor);
+				boolean nothingElse = instructions.size() == parameterLoads().size() + 2;
+				if (handOnOwners.size() == 1 && passesParameters && (nothingElse
+						|| !repeatsCall && !changesParameter && FIXED_PARAMETERS.containsAll(parameterTypes))) {
+					handOns.add(methodKey(methodName, parameterTypes));
 					return;
 				}
-				handOnOwners.forEach(owner -> calls
-						.add(new SuperCall(owner.replace('/', '.'), methodName, parameterTypesOf(methodDescriptor))));
+				handOnOwners.forEach(
+						owner -> calls.add(new SuperCall(owner.replace('/', '.'), methodName, parameterTypes)));
 			}
 
 			/**

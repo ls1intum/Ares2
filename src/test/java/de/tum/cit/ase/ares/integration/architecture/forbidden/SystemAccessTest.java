@@ -367,6 +367,26 @@ public abstract class SystemAccessTest {
 	}
 
 	/**
+	 * Checks that a probe is refused before it runs because AspectJ could not see a
+	 * call, so that a denial while it runs does not pass.
+	 *
+	 * @param clazz      the test class containing the method
+	 * @param methodName the name of the test method to execute
+	 * @param messageKey the message's key under
+	 *                   {@code security.aspectj.unobservable.}
+	 * @param namedCall  the start of the call the failure has to name
+	 */
+	protected void executeTestAndExpectRefusalOfUnseenCall(Class<?> clazz, String methodName, String messageKey,
+			String namedCall) {
+		String anyClass = "<class>";
+		String message = Messages.localized("security.aspectj.unobservable." + messageKey, anyClass, namedCall);
+		expectFailure(clazz, methodName, expectedDenial(),
+				namesTheCall(message.substring(message.indexOf(anyClass) + anyClass.length(),
+						message.indexOf(namedCall) + namedCall.length())),
+				namesTheCall(message.substring(message.indexOf(namedCall) + namedCall.length())));
+	}
+
+	/**
 	 * Runs one disabled probe and checks that it alone failed, meeting every given
 	 * condition.
 	 *

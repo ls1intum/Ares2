@@ -13,6 +13,7 @@ import de.tum.cit.ase.ares.api.StrictTimeout;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.api.localization.UseLocale;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.commandSystem.execute.processBuilder.ProcessBuilderExecuteMain;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.overwrite.constructorReference.OpenFileThroughConstructorReferenceMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.oldMethods.fileReader.ReadFileReaderMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.oldMethods.files.FilesReadMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.untrustedFile.UntrustedFileReadMain;
@@ -52,6 +53,9 @@ public class FeedbackLevelPolicyUser {
 
 	/** The student code reading a file. */
 	private static final String WITHIN = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/read/oldMethods/files";
+
+	/** The folder of the code opening a file through a constructor reference. */
+	private static final String UNSEEN_WITHIN = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/overwrite/constructorReference";
 
 	/**
 	 * A blocked read under a policy without a feedback level keeps today's message,
@@ -154,6 +158,20 @@ public class FeedbackLevelPolicyUser {
 	@Policy(value = POLICIES + "wala/instrumentation/PolicyFeedbackLevelLOW.yaml", withinPath = WITHIN)
 	void lowWalaInstrumentation() throws Exception {
 		FilesReadMain.accessFileSystemViaFilesRead();
+	}
+
+	/** A constructor reference AspectJ could not see at LOW, with ArchUnit. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyFeedbackLevelLOW.yaml", withinPath = UNSEEN_WITHIN)
+	void lowUnseenCallArchunit() throws Exception {
+		OpenFileThroughConstructorReferenceMain.openThroughConstructorReference();
+	}
+
+	/** A constructor reference AspectJ could not see at MEDIUM, with WALA. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/aspectj/PolicyFeedbackLevelMEDIUM.yaml", withinPath = UNSEEN_WITHIN)
+	void mediumUnseenCallWala() throws Exception {
+		OpenFileThroughConstructorReferenceMain.openThroughConstructorReference();
 	}
 
 	/** A blocked read at DEBUG, ArchUnit and AspectJ. */
