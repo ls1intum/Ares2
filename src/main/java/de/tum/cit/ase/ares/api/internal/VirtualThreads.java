@@ -123,7 +123,8 @@ final class VirtualThreads {
 	}
 
 	/**
-	 * Lists the numbers of all threads alive now, virtual and other ones.
+	 * Lists the numbers of all threads alive now, virtual and other ones. Ares
+	 * refuses itself the file when supervised code called it.
 	 *
 	 * @return the numbers, or empty if this JVM cannot tell
 	 */
@@ -146,7 +147,8 @@ final class VirtualThreads {
 				Files.deleteIfExists(file);
 				Files.deleteIfExists(folder);
 			}
-		} catch (@SuppressWarnings("unused") IOException | ReflectiveOperationException unreadable) {
+		} catch (@SuppressWarnings("unused") IOException | ReflectiveOperationException
+				| SecurityException unreadable) {
 			return Optional.empty();
 		}
 	}
