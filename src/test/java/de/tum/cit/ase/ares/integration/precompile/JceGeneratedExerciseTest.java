@@ -35,9 +35,10 @@ import de.tum.cit.ase.ares.testutilities.MessageTemplates;
 class JceGeneratedExerciseTest {
 
 	/**
-	 * Selects the Maven configurations, one for each of the four modes. Every test
-	 * adds one Gradle configuration, a different one each time, since the build
-	 * tool changes only how the project's folders are found, whatever the mode.
+	 * Selects the Maven configurations, one for each of the four modes. Tests add
+	 * one Gradle configuration of their own, since Ares generates the same checks
+	 * for both build tools and only looks for the project's folders in other
+	 * places.
 	 */
 	static final String MAVEN = "JAVA_USING_MAVEN_.*";
 
