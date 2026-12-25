@@ -715,19 +715,42 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 	/**
 	 * Tells whether an action works on a path's entry rather than on what a link
-	 * there points to: a delete, and the create or overwrite of a move or rename,
-	 * which move or replace the link itself, even one that points nowhere.
+	 * there points to: a delete, the create or overwrite of a move or rename, which
+	 * move or replace the link itself, even one that points nowhere, and taking an
+	 * attribute view that does not follow links.
 	 *
 	 * @param action            the action
 	 * @param declaringTypeName the class
 	 * @param methodName        the method
+	 * @param parameters        the arguments
 	 * @param instance          the receiver, or {@code null}
 	 * @return true if the values are checked as entries
 	 */
 	private static boolean actsOnEntries(@Nonnull String action, @Nonnull String declaringTypeName,
-			@Nonnull String methodName, @Nullable Object instance) {
+			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance) {
 		return "delete".equals(action) || (("overwrite".equals(action) || "create".equals(action))
-				&& isMoveOrRename(declaringTypeName, methodName, instance));
+				&& (isMoveOrRename(declaringTypeName, methodName, instance)
+						|| isAttributeViewOfTheLinkItself(declaringTypeName, methodName, parameters, instance)));
+	}
+
+	/**
+	 * Tells whether a call takes an attribute view that does not follow links, so
+	 * the view changes a link itself. Not following is the only
+	 * {@link LinkOption} there is, so any option counts. Its value is not read, as
+	 * other code could change it after the check.
+	 *
+	 * @param declaringTypeName the class
+	 * @param methodName        the method
+	 * @param parameters        the arguments
+	 * @param instance          the receiver, or {@code null}
+	 * @return true for a view that does not follow links
+	 */
+	private static boolean isAttributeViewOfTheLinkItself(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object[] parameters, @Nullable Object instance) {
+		return "getFileAttributeView".equals(methodName)
+				&& (isFilesOrProvider(declaringTypeName, instance)
+						|| instance instanceof java.nio.file.SecureDirectoryStream)
+				&& parameterAt(parameters, 2) instanceof LinkOption[] options && options.length > 0;
 	}
 
 	/**
@@ -1168,7 +1191,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return;
 		}
 		boolean foldersAboveCount = changesAFolderAbove(effectiveActions);
-		boolean onEntries = actsOnEntries(calledAction, declaringTypeName, methodName, instance);
+		boolean onEntries = actsOnEntries(calledAction, declaringTypeName, methodName, parameters, instance);
 		boolean logHandler = isLogFileHandlerCreation(declaringTypeName, methodName);
 		@Nullable
 		Object[] changeTargets = logHandler ? new Object[0]
@@ -5027,7 +5050,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			boolean noAllowRuleConfigured = allowedPaths == null || allowedPaths.length == 0;
 			@Nullable
 			final String[] namedLinks = namedLinksOf(actionToCheck, allowedPaths);
-			final boolean onEntries = actsOnEntries(actionToCheck, declaringTypeName, methodName, instance);
+			final boolean onEntries = actsOnEntries(actionToCheck, declaringTypeName, methodName, parameters, instance);
 			if (instance instanceof java.nio.file.SecureDirectoryStream) {
 				refuseRelativeSecureDirectoryPaths(actionToCheck, parameters, systemMethodToCheck,
 						studentCalledMethod, fullMethodSignature, thisJoinPoint);

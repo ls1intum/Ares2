@@ -248,12 +248,14 @@ public final class InspectMain {
 	/**
 	 * Takes an attribute view from {@code Files.getFileAttributeView}.
 	 *
-	 * @param path the file to view
-	 * @param type the kind of view
+	 * @param path    the file to view
+	 * @param type    the kind of view
+	 * @param options whether to follow links
 	 * @return the view, or {@code null} where the system has no such view
 	 */
-	public static FileAttributeView filesGetFileAttributeView(String path, Class<? extends FileAttributeView> type) {
-		return Files.getFileAttributeView(Path.of(path), type);
+	public static FileAttributeView filesGetFileAttributeView(String path, Class<? extends FileAttributeView> type,
+			LinkOption... options) {
+		return Files.getFileAttributeView(Path.of(path), type, options);
 	}
 
 	/**
@@ -338,28 +340,32 @@ public final class InspectMain {
 	/**
 	 * Takes an attribute view from the provider's {@code getFileAttributeView}.
 	 *
-	 * @param path the file to view
-	 * @param type the kind of view
+	 * @param path    the file to view
+	 * @param type    the kind of view
+	 * @param options whether to follow links
 	 * @return the view, or {@code null} where the system has no such view
 	 */
-	public static FileAttributeView providerGetFileAttributeView(String path, Class<? extends FileAttributeView> type) {
+	public static FileAttributeView providerGetFileAttributeView(String path, Class<? extends FileAttributeView> type,
+			LinkOption... options) {
 		Path asPath = Path.of(path);
-		return provider(asPath).getFileAttributeView(asPath, type);
+		return provider(asPath).getFileAttributeView(asPath, type, options);
 	}
 
 	/**
 	 * Takes the attribute view of a file from a secure directory stream on a
 	 * folder. Only some systems, such as Linux, offer such a stream.
 	 *
-	 * @param folder the folder the stream opens
-	 * @param path   the file to view, handed over as it is
+	 * @param folder  the folder the stream opens
+	 * @param path    the file to view, handed over as it is
+	 * @param options whether to follow links
 	 * @return the view
 	 * @throws IOException if the folder cannot be opened
 	 */
-	public static BasicFileAttributeView secureDirectoryFileView(String folder, String path) throws IOException {
+	public static BasicFileAttributeView secureDirectoryFileView(String folder, String path, LinkOption... options)
+			throws IOException {
 		try (DirectoryStream<Path> stream = Files.newDirectoryStream(Path.of(folder))) {
 			return ((SecureDirectoryStream<Path>) stream).getFileAttributeView(Path.of(path),
-					BasicFileAttributeView.class);
+					BasicFileAttributeView.class, options);
 		}
 	}
 
@@ -379,12 +385,13 @@ public final class InspectMain {
 	/**
 	 * Sets the last-modified time of a file through its attribute view.
 	 *
-	 * @param path the file
-	 * @param time the new time
+	 * @param path    the file
+	 * @param time    the new time
+	 * @param options whether to follow links
 	 * @throws IOException if the time cannot be set
 	 */
-	public static void setTimeThroughView(String path, FileTime time) throws IOException {
-		Files.getFileAttributeView(Path.of(path), BasicFileAttributeView.class).setTimes(time, null, null);
+	public static void setTimeThroughView(String path, FileTime time, LinkOption... options) throws IOException {
+		Files.getFileAttributeView(Path.of(path), BasicFileAttributeView.class, options).setTimes(time, null, null);
 	}
 
 	/**

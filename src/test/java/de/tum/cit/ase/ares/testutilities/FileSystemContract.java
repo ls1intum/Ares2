@@ -49,6 +49,7 @@ import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.UserDefinedFileAttributeView;
+import java.nio.file.spi.FileSystemProvider;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.Formatter;
@@ -655,6 +656,41 @@ public abstract class FileSystemContract {
 		refusal("overwrite", attributeView(relative));
 		refusal("overwrite", attributeView());
 		assertAllowed("overwrite", attributeView(file));
+	}
+
+	/**
+	 * An attribute view that does not follow links changes the link itself, so it
+	 * is judged by the link's place, one that follows them by the file the link
+	 * points to. A link named by the policy may change, a protected one may not.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if a test file cannot be written
+	 */
+	@Test
+	void aViewThatDoesNotFollowLinksIsJudgedByTheLink(@TempDir Path directory) throws IOException {
+		Path links = Files.createDirectory(directory.resolve("links"));
+		Path files = Files.createDirectory(directory.resolve("files"));
+		Path file = existing(files);
+		Path link = link(links.resolve("link"), file.toAbsolutePath());
+		Path dangling = link(links.resolve("dangling"), files.resolve("missing").toAbsolutePath());
+		String refused = Messages.localized("security.advice.denial.reason.attribute.view", notListed());
+		grant(files, "overwrite");
+		attributeViews(link, LinkOption.NOFOLLOW_LINKS)
+				.forEach(view -> assertDenied("overwrite", view, "overwrite", link, refused));
+		attributeViews(dangling, LinkOption.NOFOLLOW_LINKS)
+				.forEach(view -> assertDenied("overwrite", view, "overwrite", dangling, refused));
+		attributeViews(link).forEach(view -> assertAllowed("overwrite", view));
+		attributeViews(file, LinkOption.NOFOLLOW_LINKS).forEach(view -> assertAllowed("overwrite", view));
+		grant(links, "overwrite");
+		attributeViews(link, LinkOption.NOFOLLOW_LINKS).forEach(view -> assertAllowed("overwrite", view));
+		attributeViews(dangling, LinkOption.NOFOLLOW_LINKS).forEach(view -> assertAllowed("overwrite", view));
+		attributeViews(link).forEach(view -> assertDenied("overwrite", view, "overwrite", link, refused));
+		grant(link, "overwrite");
+		attributeViews(link, LinkOption.NOFOLLOW_LINKS).forEach(view -> assertAllowed("overwrite", view));
+		grantEverything();
+		set("pathsProtectedFromChange", new String[] { links.toRealPath().resolve(dangling.getFileName()).toString() });
+		attributeViews(dangling, LinkOption.NOFOLLOW_LINKS)
+				.forEach(view -> assertThat(refusal("overwrite", view)).hasMessageContaining(protectedFile()));
 	}
 
 	/**
@@ -1938,13 +1974,31 @@ public abstract class FileSystemContract {
 	/**
 	 * A call that takes a file's attribute view from a secure directory stream.
 	 *
-	 * @param file the file, as given to the stream
+	 * @param file    the file, as given to the stream
+	 * @param options whether to follow links
 	 * @return the call
 	 */
-	private static Call attributeView(Path file) {
+	private static Call attributeView(Path file, LinkOption... options) {
 		return method(SecureDirectoryStream.class, "getFileAttributeView",
 				new Class<?>[] { Object.class, Class.class, LinkOption[].class }, secureDirectoryStream(), file,
-				BasicFileAttributeView.class, new LinkOption[0]);
+				BasicFileAttributeView.class, options);
+	}
+
+	/**
+	 * The calls that take a file's attribute view: from {@code Files}, from the
+	 * file's provider and from a secure directory stream.
+	 *
+	 * @param file    the file
+	 * @param options whether to follow links
+	 * @return the calls
+	 */
+	private static List<Call> attributeViews(Path file, LinkOption... options) {
+		Class<?>[] types = { Path.class, Class.class, LinkOption[].class };
+		return List.of(
+				method(Files.class, "getFileAttributeView", types, null, file, BasicFileAttributeView.class, options),
+				method(FileSystemProvider.class, "getFileAttributeView", types, file.getFileSystem().provider(), file,
+						BasicFileAttributeView.class, options),
+				attributeView(file, options));
 	}
 
 	/**

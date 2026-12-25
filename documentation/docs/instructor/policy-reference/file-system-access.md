@@ -142,6 +142,8 @@ Changing the time, the owner or the permissions of a file needs `overwriteAllFil
 
 The same goes for taking an attribute view with `getFileAttributeView`, from `Files`, a `FileSystemProvider` or a `SecureDirectoryStream`. A view can change the file, and it does not say which file it belongs to, so Ares checks the call that hands it out. Without that permission, Ares refuses code that only reads through a view too. `Files.readAttributes` reads the attributes without a view and counts as [asking about a file](#asking-about-a-file).
 
+A view of a link belongs to the file the link points to, so Ares checks that file. With `LinkOption.NOFOLLOW_LINKS`, the view belongs to the link itself. Ares then checks the place of the link, and the entry for the file it points to does not count.
+
 A `SecureDirectoryStream` needs an absolute path here. Ares refuses a relative path, and the view of the stream's own folder, even with an entry `"*"`, see [Links and opened folders](#links-and-opened-folders).
 
 ### What no entry permits

@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.net.URL;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.SecureDirectoryStream;
@@ -140,6 +141,12 @@ class FileSystemInspectTest extends SystemAccessTest {
 	private static boolean secureDirectoryStreams;
 
 	/**
+	 * Whether a symbolic link has a time of its own here that a view can set. Found
+	 * out before a policy is armed.
+	 */
+	private static boolean linkTimesCanChange;
+
+	/**
 	 * The folder of the library's files on the class path. The policies name its
 	 * folder {@code named}, and no rule names its folder {@code unnamed}.
 	 */
@@ -247,6 +254,29 @@ class FileSystemInspectTest extends SystemAccessTest {
 	static void lookForSecureDirectoryStreams() throws IOException {
 		try (DirectoryStream<Path> folder = Files.newDirectoryStream(Path.of(InspectMain.BASE))) {
 			secureDirectoryStreams = folder instanceof SecureDirectoryStream;
+		}
+	}
+
+	/**
+	 * Finds out whether a view can set the time of a symbolic link and leave the
+	 * file the link points to as it is.
+	 *
+	 * @param folder a folder to try it in
+	 * @throws IOException if the file cannot be made
+	 */
+	@BeforeAll
+	static void lookForLinkTimes(@TempDir Path folder) throws IOException {
+		Path file = Files.createFile(folder.resolve("file.txt"));
+		Path link = folder.resolve("link");
+		FileTime time = FileTime.from(Instant.parse("2020-01-02T03:04:05Z"));
+		try {
+			Files.createSymbolicLink(link, file);
+			Files.getFileAttributeView(link, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS).setTimes(time,
+					null, null);
+			linkTimesCanChange = time.equals(Files.getLastModifiedTime(link, LinkOption.NOFOLLOW_LINKS))
+					&& !time.equals(Files.getLastModifiedTime(file));
+		} catch (IOException | UnsupportedOperationException unsupported) {
+			linkTimesCanChange = false;
 		}
 	}
 
@@ -439,6 +469,61 @@ class FileSystemInspectTest extends SystemAccessTest {
 						() -> InspectMain.secureDirectoryOwnView(readable), "The folder itself was not refused"),
 				() -> assertNotRefused("An overwritable file",
 						() -> InspectMain.secureDirectoryFileView(readable, overwritable.toString())));
+	}
+
+	/**
+	 * A view that does not follow links changes the link itself, so it needs the
+	 * right for the link's place, whatever holds for the file the link points to. A
+	 * view that follows links needs the right for that file. The last part is
+	 * skipped where a link has no time of its own.
+	 *
+	 * @throws IOException if a time cannot be read or set
+	 */
+	private void assertViewsOfALinkNeedTheRightForTheLink() throws IOException {
+		String readable = InspectMain.BASE + "/readable";
+		Path permitted = Path.of(InspectMain.BASE, "overwritable", "view-link");
+		Path forbidden = Path.of(InspectMain.BASE, "forbidden", "view-link");
+		makeLink(permitted, FORBIDDEN.toAbsolutePath());
+		makeLink(forbidden, Path.of(InspectMain.BASE, "overwritable", "file.txt").toAbsolutePath());
+		String permittedLink = permitted.toString();
+		String forbiddenLink = forbidden.toString();
+		LinkOption noFollow = LinkOption.NOFOLLOW_LINKS;
+		List<Executable> refusals = new ArrayList<>();
+		List<Executable> permissions = new ArrayList<>();
+		for (Class<? extends FileAttributeView> type : VIEW_TYPES) {
+			String view = type.getSimpleName();
+			refusals.add(() -> assertViewRefused("Files, " + view + " of a forbidden link",
+					() -> InspectMain.filesGetFileAttributeView(forbiddenLink, type, noFollow), forbidden));
+			refusals.add(() -> assertViewRefused("FileSystemProvider, " + view + " of a forbidden link",
+					() -> InspectMain.providerGetFileAttributeView(forbiddenLink, type, noFollow), forbidden));
+			refusals.add(() -> assertViewRefused("Files, " + view + " of a forbidden file through a link",
+					() -> InspectMain.filesGetFileAttributeView(permittedLink, type), permitted));
+			permissions.add(() -> assertNotRefused("Files, " + view + " of a permitted link",
+					() -> InspectMain.filesGetFileAttributeView(permittedLink, type, noFollow)));
+			permissions.add(() -> assertNotRefused("FileSystemProvider, " + view + " of a permitted link",
+					() -> InspectMain.providerGetFileAttributeView(permittedLink, type, noFollow)));
+			permissions.add(() -> assertNotRefused("Files, " + view + " of a permitted file through a link",
+					() -> InspectMain.filesGetFileAttributeView(forbiddenLink, type)));
+		}
+		if (secureDirectoryStreams) {
+			refusals.add(() -> assertViewRefused("SecureDirectoryStream, a forbidden link",
+					() -> InspectMain.secureDirectoryFileView(readable, forbidden.toAbsolutePath().toString(),
+							LinkOption.NOFOLLOW_LINKS),
+					forbidden));
+			permissions.add(() -> assertNotRefused("SecureDirectoryStream, a permitted link",
+					() -> InspectMain.secureDirectoryFileView(readable, permitted.toAbsolutePath().toString(),
+							LinkOption.NOFOLLOW_LINKS)));
+		}
+		Assertions.assertAll(refusals.stream());
+		Assertions.assertAll(permissions.stream());
+		Assumptions.assumeTrue(linkTimesCanChange, "A link has no time of its own here");
+		FileTime time = FileTime.from(Instant.parse("2020-01-02T03:04:05Z"));
+		FileTime before = Files.getLastModifiedTime(FORBIDDEN);
+		InspectMain.setTimeThroughView(permitted.toString(), time, LinkOption.NOFOLLOW_LINKS);
+		Assertions.assertEquals(time, Files.getLastModifiedTime(permitted, LinkOption.NOFOLLOW_LINKS),
+				"The view of a permitted link did not set its time");
+		Assertions.assertEquals(before, Files.getLastModifiedTime(FORBIDDEN),
+				"The view of a link changed the file the link points to");
 	}
 
 	/**
@@ -1032,6 +1117,54 @@ class FileSystemInspectTest extends SystemAccessTest {
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_jdkUseOfAttributeViewsMavenWalaInstrumentation() throws IOException {
 		assertWorkTheJdkDoesWithViewsStillWorks();
+	}
+
+	/**
+	 * A view that does not follow links needs the right for the link itself with
+	 * ArchUnit and AspectJ.
+	 *
+	 * @throws IOException if a time cannot be read or set
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_linkViewMavenArchunitAspectJ() throws IOException {
+		assertViewsOfALinkNeedTheRightForTheLink();
+	}
+
+	/**
+	 * A view that does not follow links needs the right for the link itself with
+	 * ArchUnit and instrumentation.
+	 *
+	 * @throws IOException if a time cannot be read or set
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_linkViewMavenArchunitInstrumentation() throws IOException {
+		assertViewsOfALinkNeedTheRightForTheLink();
+	}
+
+	/**
+	 * A view that does not follow links needs the right for the link itself with
+	 * WALA and AspectJ.
+	 *
+	 * @throws IOException if a time cannot be read or set
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_linkViewMavenWalaAspectJ() throws IOException {
+		assertViewsOfALinkNeedTheRightForTheLink();
+	}
+
+	/**
+	 * A view that does not follow links needs the right for the link itself with
+	 * WALA and instrumentation.
+	 *
+	 * @throws IOException if a time cannot be read or set
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_linkViewMavenWalaInstrumentation() throws IOException {
+		assertViewsOfALinkNeedTheRightForTheLink();
 	}
 
 	// </editor-fold>

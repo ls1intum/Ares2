@@ -496,7 +496,7 @@ Write APIs listed below modify existing content or attributes.
 | java.nio.file.spi.FileSystemProvider | move | ✅ | ✅ |
 | java.nio.file.spi.FileSystemProvider | setAttribute | ✅ | ✅ |
 
-> **Note:** An attribute view can change the file and does not reveal which file it belongs to, so both backends check `getFileAttributeView` as an overwrite. Byte Buddy sees the views the Java runtime takes for its own work as well, for example in `Files.getOwner` or a copy with `COPY_ATTRIBUTES`. It checks those as questions about the file, if one of the methods it knows asks for the view and keeps it. `JdkFileOpeningCoverageTest` fails when the Java runtime gains another such method.
+> **Note:** An attribute view can change the file and does not reveal which file it belongs to, so both backends check `getFileAttributeView` as an overwrite. With `NOFOLLOW_LINKS` the view changes a link itself, so `actsOnEntries()` makes them check the place of the link, as for a delete or a move. Byte Buddy sees the views the Java runtime takes for its own work as well, for example in `Files.getOwner` or a copy with `COPY_ATTRIBUTES`. It checks those as questions about the file, if one of the methods it knows asks for the view and keeps it. `JdkFileOpeningCoverageTest` fails when the Java runtime gains another such method.
 
 ---
 
