@@ -851,8 +851,8 @@ class AbandonedRunProcessTest {
 		@Order(1)
 		@StrictTimeout(5)
 		void stopsWhenAsked() throws Exception {
-			ParkedReader.startWaiting(
-					(Executor) Executors.class.getMethod("newVirtualThreadPerTaskExecutor").invoke(null));
+			ParkedReader
+					.startWaiting((Executor) Executors.class.getMethod("newVirtualThreadPerTaskExecutor").invoke(null));
 			Thread.sleep(60_000);
 		}
 

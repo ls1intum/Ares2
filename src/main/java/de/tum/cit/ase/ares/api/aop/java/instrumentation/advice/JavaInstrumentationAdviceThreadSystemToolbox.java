@@ -270,8 +270,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			Object size = readFieldOfExactJdkClass(queue,
 					"java.util.concurrent.ScheduledThreadPoolExecutor$DelayedWorkQueue", "size");
 			if (size == null) {
-				size = readFieldOfExactJdkClass(
-						readFieldOfExactJdkClass(queue, "java.util.concurrent.DelayQueue", "q"),
+				size = readFieldOfExactJdkClass(readFieldOfExactJdkClass(queue, "java.util.concurrent.DelayQueue", "q"),
 						"java.util.PriorityQueue", "size");
 			}
 			return Integer.valueOf(0).equals(size);
