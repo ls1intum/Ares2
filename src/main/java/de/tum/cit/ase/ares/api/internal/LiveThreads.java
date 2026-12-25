@@ -1,12 +1,9 @@
 package de.tum.cit.ase.ares.api.internal;
 
 import java.lang.management.ManagementFactory;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
-import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
@@ -25,10 +22,30 @@ import org.apiguardian.api.API.Status;
 @API(status = Status.INTERNAL)
 public final class LiveThreads {
 
+	/** The class of the threads that run virtual threads. */
+	private static final String CARRIER_THREAD = "jdk.internal.misc.CarrierThread"; //$NON-NLS-1$
+
+	/** The class on the stack of such a thread while it runs a virtual one. */
+	private static final String RUNNING_VIRTUAL_THREAD = "jdk.internal.vm.Continuation"; //$NON-NLS-1$
+
+	/** The class of the threads the JDK makes for itself. */
+	private static final String THREAD_OF_THE_JDK = "jdk.internal.misc.InnocuousThread"; //$NON-NLS-1$
+
+	/** The class of the threads that start the planned tasks of a pool. */
+	private static final String POOL_SCHEDULER = "java.util.concurrent.DelayScheduler"; //$NON-NLS-1$
+
+	/**
+	 * The code that runs the action of a {@code Cleaner}, which can be anyone's.
+	 */
+	private static final String CLEANER = "jdk.internal.ref."; //$NON-NLS-1$
+
+	/** Where the JDK keeps the endless loops it runs for itself. */
+	private static final Set<String> OWN_CODE_OF_THE_JDK = Set.of("java.lang.", "jdk.internal.", "sun.nio.ch."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
 	/** The JDK classes whose waiting threads still have a task to run later. */
 	private static final Set<String> SCHEDULERS = Set.of("java.util.TimerThread", //$NON-NLS-1$
 			"java.util.concurrent.ScheduledThreadPoolExecutor$DelayedWorkQueue", //$NON-NLS-1$
-			"java.util.concurrent.DelayQueue", "java.util.concurrent.DelayScheduler"); //$NON-NLS-1$ //$NON-NLS-2$
+			"java.util.concurrent.DelayQueue", POOL_SCHEDULER); //$NON-NLS-1$
 
 	/** How far apart two looks at the threads are. */
 	private static final long BETWEEN_LOOKS_NANOS = TimeUnit.MILLISECONDS.toNanos(2);
@@ -36,14 +53,8 @@ public final class LiveThreads {
 	/** The threads alive at that moment. */
 	private final Set<Thread> threads;
 
-	/**
-	 * The number of the last thread made before that moment. The JDK gives numbers
-	 * to virtual threads and other ones in the order they are made.
-	 */
-	private final long lastNumber;
-
-	/** The numbers given between two phases, as first and last of each time. */
-	private final List<long[]> numbersBetweenPhases = new ArrayList<>();
+	/** Those of them the JDK shares between tests that had a task then. */
+	private final Set<Thread> busyShared;
 
 	/**
 	 * Keeps the given threads.
@@ -52,7 +63,8 @@ public final class LiveThreads {
 	 */
 	private LiveThreads(Set<Thread> threads) {
 		this.threads = threads;
-		this.lastNumber = nextThreadNumber();
+		this.busyShared = Collections.newSetFromMap(new IdentityHashMap<>());
+		threads.stream().filter(thread -> isShared(thread) && !isIdle(thread)).forEach(busyShared::add);
 	}
 
 	/**
@@ -72,7 +84,6 @@ public final class LiveThreads {
 	 * @param endOfThePhase the moment the last phase of the test ended
 	 */
 	public void addThoseStartedSince(LiveThreads endOfThePhase) {
-		numbersBetweenPhases.add(new long[] { endOfThePhase.lastNumber, nextThreadNumber() });
 		for (Thread thread : alive()) {
 			if (!endOfThePhase.threads.contains(thread)) {
 				threads.add(thread);
@@ -107,7 +118,7 @@ public final class LiveThreads {
 	 * Tells whether a thread that was not alive then may still run code of the
 	 * test. It looks twice and asks whether a thread was made or a waiting one
 	 * worked in between, since a task can hide from a single look by moving from
-	 * thread to thread. In between it lists the virtual threads.
+	 * thread to thread.
 	 *
 	 * @param own the threads Ares started itself, which do not count
 	 * @return whether there is such a thread
@@ -118,7 +129,7 @@ public final class LiveThreads {
 		if (findsNewOnesBut(own, thread -> {
 			work.put(thread, workOf(thread));
 			return false;
-		}) || findsNewVirtualOnes()) {
+		})) {
 			return true;
 		}
 		long secondLook = System.nanoTime() + BETWEEN_LOOKS_NANOS;
@@ -130,12 +141,10 @@ public final class LiveThreads {
 	}
 
 	/**
-	 * Loads what tells how long a thread worked and what lists the virtual threads,
-	 * which takes a while at first.
+	 * Loads what tells how long a thread worked, which takes a while at first.
 	 */
 	static void prepare() {
 		workOf(Thread.currentThread());
-		VirtualThreads.numbersOfAllThreads();
 	}
 
 	/**
@@ -163,20 +172,21 @@ public final class LiveThreads {
 	}
 
 	/**
-	 * Looks once, at virtual threads only if there is a sign of them.
+	 * Looks once. The common pool counts as long as it has something to do, since
+	 * Ares cannot tell whose task that is and its workers are older than the test.
+	 * Virtual threads cannot be listed safely. A thread that carries them counts
+	 * while it works, however old it is, and one that wakes them while it has a
+	 * task it did not have then.
 	 *
 	 * @param own the threads Ares started itself, which do not count
 	 * @return whether there is a new thread
 	 */
 	boolean findsNewOnesBut(Set<Thread> own) {
-		return findsNewOnesBut(own, thread -> false)
-				|| alive().stream().anyMatch(VirtualThreads::areServedBy) && findsNewVirtualOnes();
+		return findsNewOnesBut(own, thread -> false);
 	}
 
 	/**
-	 * Looks once at all threads but the virtual ones. The common pool counts as
-	 * long as it has something to do. Whether that is work of the test cannot be
-	 * told, since the pool may have been busy before and its workers are older.
+	 * Looks once, as {@link #findsNewOnesBut(Set)} does.
 	 *
 	 * @param own       the threads Ares started itself, which do not count
 	 * @param hasWorked whether a thread that waits now worked before
@@ -187,9 +197,10 @@ public final class LiveThreads {
 			return true;
 		}
 		for (Thread thread : alive()) {
-			boolean isNew = !threads.contains(thread) && !own.contains(thread) && !isCommonWorker(thread)
-					&& !VirtualThreads.isServiceThread(thread);
-			if (isNew && (!isIdle(thread) || hasWorked.test(thread)) && thread.isAlive()) {
+			boolean isNew = !threads.contains(thread) && !own.contains(thread) && !isCommonWorker(thread);
+			boolean mayWork = isNew || isCarrier(thread) || isShared(thread) && !busyShared.contains(thread);
+			if (mayWork && !isServiceOfTheJdk(thread) && (!isIdle(thread) || hasWorked.test(thread))
+					&& thread.isAlive()) {
 				return true;
 			}
 		}
@@ -197,49 +208,50 @@ public final class LiveThreads {
 	}
 
 	/**
-	 * Tells whether a virtual thread made since then is alive, by its own number,
-	 * whatever thread carries it. If this JVM cannot list them, one that still
-	 * carries virtual threads counts, since it may carry one of the test.
+	 * Tells whether a thread is one the JDK runs virtual threads on.
 	 *
-	 * @return whether there is one
+	 * @param thread the thread
+	 * @return whether it is one
 	 */
-	private boolean findsNewVirtualOnes() {
-		if (!VirtualThreads.exist()) {
+	private static boolean isCarrier(Thread thread) {
+		return CARRIER_THREAD.equals(thread.getClass().getName());
+	}
+
+	/**
+	 * Tells whether a thread is one the JDK starts once and then uses for every
+	 * test: one it made for itself, such as the one that wakes virtual threads, or
+	 * the scheduler of a pool.
+	 *
+	 * @param thread the thread
+	 * @return whether it is one
+	 */
+	private static boolean isShared(Thread thread) {
+		String type = thread.getClass().getName();
+		return THREAD_OF_THE_JDK.equals(type) || POOL_SCHEDULER.equals(type);
+	}
+
+	/**
+	 * Tells whether a thread runs an endless loop of the JDK for itself, such as
+	 * the one that waits for sockets of virtual threads. It never ends and always
+	 * seems to work. The JDK made the thread, and all code on its stack is the
+	 * JDK's own, so neither a task nor an action given to a {@code Cleaner} is.
+	 *
+	 * @param thread the thread
+	 * @return whether it runs such a loop
+	 */
+	private static boolean isServiceOfTheJdk(Thread thread) {
+		if (!THREAD_OF_THE_JDK.equals(thread.getClass().getName())) {
 			return false;
 		}
-		Set<Thread> others = alive();
-		Optional<Set<Long>> numbers = VirtualThreads.numbersOfAllThreads();
-		if (numbers.isEmpty()) {
-			return others.stream().anyMatch(VirtualThreads::isCarrier);
+		StackTraceElement[] stack = thread.getStackTrace();
+		for (StackTraceElement frame : stack) {
+			String type = frame.getClassName();
+			if (!isOfTheJdk(frame) || type.startsWith(CLEANER)
+					|| OWN_CODE_OF_THE_JDK.stream().noneMatch(type::startsWith)) {
+				return false;
+			}
 		}
-		Set<Long> left = numbers.get();
-		left.removeIf(number -> !isSinceThen(number));
-		others.stream().filter(thread -> thread.getClass().getClassLoader() == null).map(LiveThreads::numberOf)
-				.forEach(left::remove);
-		return !left.isEmpty();
-	}
-
-	/**
-	 * Tells whether a thread was made since then, and not between two phases.
-	 *
-	 * @param number the number of the thread
-	 * @return whether it was
-	 */
-	private boolean isSinceThen(long number) {
-		return number > lastNumber
-				&& numbersBetweenPhases.stream().noneMatch(time -> number > time[0] && number < time[1]);
-	}
-
-	/**
-	 * Tells the number of a thread.
-	 *
-	 * @param thread a thread whose class is one of the JDK, since others can answer
-	 *               with any number
-	 * @return its number
-	 */
-	@SuppressWarnings("deprecation")
-	private static long numberOf(Thread thread) {
-		return thread.getId();
+		return stack.length > 0;
 	}
 
 	/**
@@ -256,8 +268,8 @@ public final class LiveThreads {
 	/**
 	 * Tells whether a thread of the JDK only waits for work, such as the one that
 	 * reaped a process or one of an unused pool. Only code of the JDK may be on its
-	 * stack, and no task may be planned for later. The state is read first, since
-	 * reading the stack of a running thread can take long.
+	 * stack, no virtual thread and no task planned for later. The state is read
+	 * first, since reading the stack of a running thread can take long.
 	 *
 	 * @param thread the thread
 	 * @return whether it is idle
@@ -273,7 +285,8 @@ public final class LiveThreads {
 		StackTraceElement[] stack = thread.getStackTrace();
 		for (StackTraceElement frame : stack) {
 			boolean plansATask = state == Thread.State.TIMED_WAITING && SCHEDULERS.contains(frame.getClassName());
-			if (plansATask || !isOfTheJdk(frame)) {
+			boolean carriesOne = RUNNING_VIRTUAL_THREAD.equals(frame.getClassName());
+			if (plansATask || carriesOne || !isOfTheJdk(frame)) {
 				return false;
 			}
 		}

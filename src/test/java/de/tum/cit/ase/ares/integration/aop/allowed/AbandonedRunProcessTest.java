@@ -6,6 +6,9 @@ import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass
 
 import java.io.IOException;
 import java.io.PrintStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -14,6 +17,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
@@ -114,11 +118,13 @@ class AbandonedRunProcessTest {
 	 * Starts a JVM that runs one fixture.
 	 *
 	 * @param fixture the fixture
+	 * @param options further options of the JVM
 	 * @return the running JVM
 	 * @throws IOException if it cannot be started
 	 */
-	private static Process startTheJvmOf(Class<?> fixture) throws IOException {
+	private static Process startTheJvmOf(Class<?> fixture, String... options) throws IOException {
 		List<String> command = ChildJvm.command();
+		command.addAll(List.of(options));
 		command.add("-cp");
 		command.add(System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")));
 		command.add(AbandonedRunProcessTest.class.getName());
@@ -340,19 +346,21 @@ class AbandonedRunProcessTest {
 
 	/**
 	 * Virtual threads that have ended cost the run nothing, although the threads
-	 * that carried them are still there. So Ares can list the virtual ones in both
-	 * runtime modes, without a file permission in the policy.
+	 * that carried them and those that waited for their sockets are still there.
+	 * The JDK waits for sockets in two ways, and the default depends on the system.
 	 *
-	 * @param fixture the fixture
+	 * @param fixture    the simple name of the fixture
+	 * @param pollerMode which of the two ways the JVM uses
 	 * @throws Exception if the JVM cannot be observed
 	 */
 	@ParameterizedTest
-	@ValueSource(classes = { EndedVirtualThreadsArchunitAspectJ.class,
-			EndedVirtualThreadsArchunitInstrumentation.class })
+	@CsvSource({ "EndedVirtualThreadsArchunitAspectJ,1", "EndedVirtualThreadsArchunitAspectJ,2",
+			"EndedVirtualThreadsArchunitInstrumentation,1", "EndedVirtualThreadsArchunitInstrumentation,2" })
 	@EnabledForJreRange(min = JRE.JAVA_21)
-	void endedVirtualThreadsLetTheRunGoOn(Class<?> fixture) throws Exception {
-		startTheJvmOf(fixture);
-		String output = endedWith(0, fixture.getSimpleName());
+	void endedVirtualThreadsLetTheRunGoOn(String fixture, String pollerMode) throws Exception {
+		startTheJvmOf(Class.forName(AbandonedRunProcessTest.class.getName() + "$" + fixture),
+				"-Djdk.pollerMode=" + pollerMode);
+		String output = endedWith(0, fixture);
 		assertTrue(output.contains("RESULT stopsWhenAsked() FAILED"), output);
 		assertTrue(output.contains("The execution timed out after 1 s."), output);
 		assertTrue(output.contains("RESULT comesLater() SUCCESSFUL"), output);
@@ -759,7 +767,8 @@ class AbandonedRunProcessTest {
 	abstract static class EndedVirtualThreadsFixture {
 
 		/**
-		 * Waits for its virtual threads and then sleeps until it is interrupted.
+		 * Reads from a socket in a virtual thread and then sleeps until it is
+		 * interrupted.
 		 *
 		 * @throws Exception when interrupted
 		 */
@@ -767,10 +776,20 @@ class AbandonedRunProcessTest {
 		@Order(1)
 		@StrictTimeout(1)
 		void stopsWhenAsked() throws Exception {
-			Runnable nothing = () -> {
-			};
-			for (int i = 0; i < 10; i++) {
-				((Thread) Thread.class.getMethod("startVirtualThread", Runnable.class).invoke(null, nothing)).join();
+			try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+				FutureTask<Integer> read = new FutureTask<>(() -> {
+					try (Socket client = new Socket(server.getInetAddress(), server.getLocalPort())) {
+						return client.getInputStream().read();
+					}
+				});
+				Thread reader = (Thread) Thread.class.getMethod("startVirtualThread", Runnable.class).invoke(null,
+						read);
+				try (Socket served = server.accept()) {
+					Thread.sleep(100);
+					served.getOutputStream().write(1);
+				}
+				reader.join();
+				assertEquals(1, read.get());
 			}
 			Thread.sleep(60_000);
 		}

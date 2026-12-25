@@ -139,9 +139,9 @@ The common pool, which runs parallel streams and most `CompletableFuture` tasks,
 works. Ares cannot tell whose task that is. If an earlier test left a task there, a later test that
 stops at its timeout still ends the run. Let each test wait for the tasks it started.
 
-A virtual thread counts until it has ended, even if it only sleeps. If the JVM runs with
-`-Djdk.trackAllThreads=false` or without the module `jdk.management`, Ares cannot list virtual
-threads. The threads that carried them then count instead.
+Ares cannot list virtual threads. It finds one that works, and one that sleeps for a time if no other
+slept already when the test began. It misses one that waits without a time limit, for example for a
+lock or for data from a socket. Such a thread can go on during later tests.
 
 Results from before the timeout stay. Fix the endless code first, or shut down the executor the code
 left open. The later tests then run again.

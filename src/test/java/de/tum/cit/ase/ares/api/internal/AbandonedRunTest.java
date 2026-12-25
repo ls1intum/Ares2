@@ -5,7 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
+import java.io.UncheckedIOException;
+import java.lang.ref.Cleaner;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -415,14 +421,14 @@ class AbandonedRunTest {
 	}
 
 	/**
-	 * A virtual thread that only waits counts, although it waited through every
-	 * look and the threads that carry and wake it are older than the test.
+	 * A virtual thread that sleeps counts, although it slept through every look and
+	 * the threads that carry and wake it are older than the test.
 	 *
 	 * @throws Exception if no virtual thread can be started
 	 */
 	@Test
 	@EnabledForJreRange(min = JRE.JAVA_21)
-	void aWaitingVirtualThreadOnOldCarriersCounts() throws Exception {
+	void aSleepingVirtualThreadOnOldCarriersCounts() throws Exception {
 		Runnable shortSleep = () -> LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(5));
 		for (int i = 0; i < 100; i++) {
 			startVirtualThread(shortSleep).join();
@@ -467,27 +473,6 @@ class AbandonedRunTest {
 	}
 
 	/**
-	 * A virtual thread from before the test does not count, nor does one that
-	 * started between two phases.
-	 *
-	 * @throws Exception if no virtual thread can be started
-	 */
-	@Test
-	@EnabledForJreRange(min = JRE.JAVA_21)
-	void aVirtualThreadOfNoTestDoesNotCount() throws Exception {
-		Thread earlier = startVirtualThread(LockSupport::park);
-		LiveThreads before = LiveThreads.now();
-		LiveThreads endOfThePhase = LiveThreads.now();
-		Thread between = startVirtualThread(LockSupport::park);
-		before.addThoseStartedSince(endOfThePhase);
-		run.stop(() -> {
-		}, () -> true, before, LONG_GRACE, Optional.of("loops"));
-		assertThat(run.isAbandoned()).isFalse();
-		LockSupport.unpark(earlier);
-		LockSupport.unpark(between);
-	}
-
-	/**
 	 * A task of the common pool counts, although an earlier task kept the pool busy
 	 * before the test and still does.
 	 *
@@ -522,6 +507,69 @@ class AbandonedRunTest {
 		} catch (InterruptedException interrupted) {
 			Thread.currentThread().interrupt();
 		}
+	}
+
+	/**
+	 * The threads the JDK keeps for sockets do not count once a virtual thread has
+	 * used one, although they wait in native code and never end.
+	 *
+	 * @throws Exception if the socket cannot be used
+	 */
+	@Test
+	@EnabledForJreRange(min = JRE.JAVA_21)
+	void theThreadsTheJdkKeepsForSocketsDoNotCount() throws Exception {
+		LiveThreads before = LiveThreads.now();
+		FutureTask<Integer> read = new FutureTask<>(AbandonedRunTest::readOneByte);
+		startVirtualThread(read).join();
+		assertThat(read.get()).isEqualTo(1);
+		run.stop(() -> {
+		}, () -> true, before, LONG_GRACE, Optional.of("loops"));
+		assertThat(run.isAbandoned()).isFalse();
+	}
+
+	/**
+	 * Reads a byte that another thread sends a little later over a socket.
+	 *
+	 * @return the byte
+	 * @throws IOException if the socket fails
+	 */
+	private static int readOneByte() throws IOException {
+		try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+				Socket client = new Socket(server.getInetAddress(), server.getLocalPort());
+				Socket served = server.accept()) {
+			Thread sender = new Thread(() -> {
+				LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50));
+				try {
+					served.getOutputStream().write(1);
+				} catch (IOException failed) {
+					throw new UncheckedIOException(failed);
+				}
+			});
+			sender.start();
+			return client.getInputStream().read();
+		}
+	}
+
+	/**
+	 * An action given to a {@code Cleaner} counts while it runs, although the JDK
+	 * made the thread for itself.
+	 *
+	 * @throws Exception if the wait is interrupted
+	 */
+	@Test
+	void anActionOfACleanerCounts() throws Exception {
+		LiveThreads before = LiveThreads.now();
+		CountDownLatch started = new CountDownLatch(1);
+		Cleaner.create().register(new Object(), () -> {
+			started.countDown();
+			awaitQuietly(release);
+		});
+		while (!started.await(10, TimeUnit.MILLISECONDS)) {
+			System.gc();
+		}
+		run.stop(() -> {
+		}, () -> true, before, GRACE, Optional.of("loops"));
+		assertThat(run.isAbandoned()).isTrue();
 	}
 
 	/**
