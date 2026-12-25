@@ -6,6 +6,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InaccessibleObjectException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.net.DatagramSocket;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -93,6 +94,33 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	 */
 	@Nonnull
 	private static final String PIPE_IMPL = "sun.nio.ch.PipeImpl";
+
+	/**
+	 * The JDK classes that open the sockets of its DNS client, the first in newer
+	 * and the second in older versions of the JDK.
+	 */
+	@Nonnull
+	private static final Set<String> DNS_SOCKET_FACTORIES = Set.of("com.sun.jndi.dns.DNSDatagramChannelFactory",
+			"com.sun.jndi.dns.DNSDatagramSocketFactory");
+
+	/**
+	 * The JDK methods that take an attribute view for their own work and keep it to
+	 * themselves, each as class name, a dot and the method name.
+	 */
+	@Nonnull
+	private static final Set<String> JDK_METHODS_KEEPING_AN_ATTRIBUTE_VIEW = Set.of("java.nio.file.Files.getOwner",
+			"java.nio.file.Files.setLastModifiedTime", "java.nio.file.Files.setOwner",
+			"java.nio.file.Files.setPosixFilePermissions", "java.nio.file.CopyMoveHelper.copyToForeignTarget",
+			"jdk.internal.jrtfs.JrtPath.copyToTarget", "jdk.nio.zipfs.ZipFileSystem.getPosixAttributes",
+			"jdk.nio.zipfs.ZipFileSystem.initGroup");
+
+	/**
+	 * The methods of the JDK's file systems in {@code sun.nio.fs} that take an
+	 * attribute view for their own work and keep it to themselves.
+	 */
+	@Nonnull
+	private static final Set<String> FILE_SYSTEM_METHODS_KEEPING_AN_ATTRIBUTE_VIEW = Set.of("readAttributes",
+			"readAttributesIfExists", "setAttribute");
 
 	/**
 	 * The JDK class whose {@code invoke} methods pass a shell-folder task on to
@@ -850,6 +878,150 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	}
 
 	/**
+	 * Tells whether the JDK's DNS client is binding a socket of its own, with only
+	 * the JDK's socket classes between it and this check. It picks a random port
+	 * for that, which the student code neither chooses nor receives from.
+	 *
+	 * @return {@code true} for such a socket
+	 */
+	static boolean isJdkDnsClientBindingItsSocket() {
+		return STACK_WALKER_WITH_CLASS_REFERENCE
+				.walk(frames -> Boolean.valueOf(isJdkDnsClientBinding(frames.iterator())));
+	}
+
+	/**
+	 * Reads a call stack, newest frame first, as the DNS client binding a socket:
+	 * after Ares' own frames, only the JVM's own socket classes, down to the method
+	 * that picks a random port.
+	 *
+	 * @param frames the stack, newest first
+	 * @return {@code true} for exactly that shape
+	 */
+	static boolean isJdkDnsClientBinding(@Nonnull Iterator<StackWalker.StackFrame> frames) {
+		StackWalker.StackFrame frame = nextFrameOutsideAres(frames);
+		while (frame != null && frame.getDeclaringClass().getClassLoader() == null
+				&& (frame.getClassName().startsWith("java.net.") || frame.getClassName().startsWith("sun.nio.ch."))) {
+			frame = frames.hasNext() ? frames.next() : null;
+		}
+		return frame != null && DNS_SOCKET_FACTORIES.contains(frame.getClassName())
+				&& "openRandom".equals(frame.getMethodName()) && jdkModuleName(frame.getDeclaringClass()) != null;
+	}
+
+	/**
+	 * Tells whether the JDK takes the attribute view being checked for its own
+	 * work, such as reading or setting attributes in a call that is checked itself.
+	 * The student code never gets such a view.
+	 *
+	 * @return {@code true} for such a view
+	 */
+	static boolean isJdkTakingAnAttributeViewForItself() {
+		return STACK_WALKER_WITH_CLASS_REFERENCE
+				.walk(frames -> Boolean.valueOf(isJdkTakingAnAttributeView(frames.iterator())));
+	}
+
+	/**
+	 * Reads a call stack, newest frame first, as the JDK taking an attribute view
+	 * for itself: after Ares' own frames, only the JDK's
+	 * {@code getFileAttributeView} methods, and right behind them a JDK method that
+	 * keeps the view.
+	 *
+	 * @param frames the stack, newest first
+	 * @return {@code true} for exactly that shape
+	 */
+	static boolean isJdkTakingAnAttributeView(@Nonnull Iterator<StackWalker.StackFrame> frames) {
+		StackWalker.StackFrame frame = nextFrameOutsideAres(frames);
+		while (frame != null && "getFileAttributeView".equals(frame.getMethodName())
+				&& jdkModuleName(frame.getDeclaringClass()) != null) {
+			frame = frames.hasNext() ? frames.next() : null;
+		}
+		return frame != null && jdkModuleName(frame.getDeclaringClass()) != null
+				&& (JDK_METHODS_KEEPING_AN_ATTRIBUTE_VIEW.contains(frame.getClassName() + "." + frame.getMethodName())
+						|| frame.getClassName().startsWith("sun.nio.fs.")
+								&& FILE_SYSTEM_METHODS_KEEPING_AN_ATTRIBUTE_VIEW.contains(frame.getMethodName()));
+	}
+
+	/**
+	 * Finds the class of the datagram socket the student code is creating, if that
+	 * class comes from outside the JDK.
+	 *
+	 * @param restrictedPackage the package holding the student code
+	 * @param allowedClasses    the exempt classes, or {@code null}
+	 * @return the name of the class and the student method that creates the socket,
+	 *         {@code null} in its place if there is none, or {@code null}
+	 */
+	@Nullable
+	static String[] datagramSocketSubclassBeingCreated(@Nonnull String restrictedPackage,
+			@Nullable String[] allowedClasses) {
+		String[] allowedPackages = getValueFromSettings("allowedListedPackages");
+		return STACK_WALKER_WITH_CLASS_REFERENCE.walk(frames -> datagramSocketSubclassBeingCreated(frames.iterator(),
+				className -> isStudentFrame(className, restrictedPackage)
+						&& !isAllowListed(className, allowedPackages, allowedClasses)));
+	}
+
+	/**
+	 * Reads a call stack, newest frame first, as the creation of a datagram socket
+	 * whose class comes from outside the JDK. The constructors of a socket stand
+	 * together on the stack, the one of its own class last. Only a class of the
+	 * student code counts, or one whose object the student code creates itself: a
+	 * library may create sockets of its own classes.
+	 *
+	 * @param frames    the stack, newest first
+	 * @param isStudent tells whether a class belongs to the student code
+	 * @return the name of the class and the student method that creates the socket,
+	 *         {@code null} in its place if there is none, or {@code null} for any
+	 *         other stack
+	 */
+	@Nullable
+	static String[] datagramSocketSubclassBeingCreated(@Nonnull Iterator<StackWalker.StackFrame> frames,
+			@Nonnull Predicate<String> isStudent) {
+		String created = null;
+		StackWalker.StackFrame frame = nextFrameOutsideAres(frames);
+		while (frame != null && "<init>".equals(frame.getMethodName())
+				&& DatagramSocket.class.isAssignableFrom(frame.getDeclaringClass())) {
+			created = jdkModuleName(frame.getDeclaringClass()) == null ? frame.getClassName() : null;
+			frame = frames.hasNext() ? frames.next() : null;
+		}
+		String creator = frame != null && isStudent.test(frame.getClassName())
+				? frame.getClassName() + "." + frame.getMethodName()
+				: null;
+		return created != null && (creator != null || isStudent.test(created)) ? new String[] { created, creator }
+				: null;
+	}
+
+	/**
+	 * Tells whether the constructor being checked belongs to a datagram socket
+	 * class from outside the JDK. It hands the address on to the JDK's constructor,
+	 * which is checked with the address the socket really binds.
+	 *
+	 * @return {@code true} for such a constructor
+	 */
+	static boolean isDatagramSocketSubclassConstructor() {
+		return STACK_WALKER_WITH_CLASS_REFERENCE.walk(frames -> {
+			StackWalker.StackFrame frame = nextFrameOutsideAres(frames.iterator());
+			return Boolean.valueOf(frame != null && "<init>".equals(frame.getMethodName())
+					&& DatagramSocket.class.isAssignableFrom(frame.getDeclaringClass())
+					&& jdkModuleName(frame.getDeclaringClass()) == null);
+		});
+	}
+
+	/**
+	 * Skips the frames of this check at the top of a call stack.
+	 *
+	 * @param frames the stack, newest first
+	 * @return the first other frame, or {@code null} if there is none
+	 */
+	@Nullable
+	private static StackWalker.StackFrame nextFrameOutsideAres(@Nonnull Iterator<StackWalker.StackFrame> frames) {
+		while (frames.hasNext()) {
+			StackWalker.StackFrame frame = frames.next();
+			if (!frame.getClassName().startsWith(ADVICE_PACKAGE)) {
+				return frame;
+			}
+		}
+		return null;
+	}
+
+	/**
 	 * Names the JDK module of a class the JVM's own class loaders defined.
 	 *
 	 * @param type the class of a frame
@@ -1226,28 +1398,9 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 					restrictedSeen = true;
 				}
 				// First restricted, non-allowed frame is the violation.
-				if (violation == null && inRestricted) {
-					boolean allowed = startsWithAny(className, allowedPackages);
-					// allowedClasses may be null when the per-test settings are only
-					// partially armed: the volatile fields in JavaAOPTestCaseSettings are
-					// written one-by-one, so a class woven on another thread can observe
-					// aopMode/restrictedPackage already set while allowedListedClasses is
-					// still null. Treat null as "nothing allow-listed" (identical to an
-					// empty array), mirroring the null-tolerant allowedPaths handling in
-					// JavaInstrumentationAdviceFileSystemToolbox#checkFileSystemInteractionForAction.
-					if (allowedClasses != null) {
-						for (@Nonnull
-						String allowedClass : allowedClasses) {
-							if (className.equals(allowedClass)) {
-								allowed = true;
-								break;
-							}
-						}
-					}
-					if (!allowed) {
-						violation = className + "." + frame.getMethodName();
-						shownViolation = violation;
-					}
+				if (violation == null && inRestricted && !isAllowListed(className, allowedPackages, allowedClasses)) {
+					violation = className + "." + frame.getMethodName();
+					shownViolation = violation;
 				}
 				if (violation != null && shownCaller != null) {
 					break;
@@ -1275,6 +1428,22 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 
 	/** Part of the name of each method AspectJ makes for an around advice. */
 	private static final String WOVEN_METHOD_INFIX = "_aroundBody";
+
+	/**
+	 * Tells whether the policy exempts a class of the restricted package. The
+	 * classes may be missing while the settings of a test are only partly written;
+	 * then nothing is exempt, as with an empty list.
+	 *
+	 * @param className       the class
+	 * @param allowedPackages the exempt packages, or {@code null}
+	 * @param allowedClasses  the exempt classes, or {@code null}
+	 * @return {@code true} for an exempt class
+	 */
+	private static boolean isAllowListed(@Nonnull String className, @Nullable String[] allowedPackages,
+			@Nullable String[] allowedClasses) {
+		return startsWithAny(className, allowedPackages)
+				|| allowedClasses != null && Arrays.asList(allowedClasses).contains(className);
+	}
 
 	private static boolean startsWithAny(String className, String[] prefixes) {
 		if (prefixes == null) {

@@ -32,7 +32,7 @@ class JavaInstrumentationPipeSetUpTest {
 	 * @param declaringClass the class whose loader and module the frame reports
 	 * @return the frame
 	 */
-	private static StackWalker.StackFrame frame(String className, String methodName, Class<?> declaringClass) {
+	static StackWalker.StackFrame frame(String className, String methodName, Class<?> declaringClass) {
 		return (StackWalker.StackFrame) Proxy.newProxyInstance(StackWalker.StackFrame.class.getClassLoader(),
 				new Class<?>[] { StackWalker.StackFrame.class },
 				(proxy, method, arguments) -> switch (method.getName()) {
@@ -50,7 +50,7 @@ class JavaInstrumentationPipeSetUpTest {
 	 * @param methodName the method
 	 * @return the frame
 	 */
-	private static StackWalker.StackFrame jvm(String className, String methodName) {
+	static StackWalker.StackFrame jvm(String className, String methodName) {
 		return frame(className, methodName, String.class);
 	}
 

@@ -256,13 +256,15 @@ public class TransitivelyAccessesMethodsCondition extends ArchCondition<JavaClas
 
 		/**
 		 * Tells whether an access calls one of the JDK methods the secure baseline
-		 * allows, so it is neither a violation nor followed into the JDK.
+		 * allows, or interrupts only the current thread, so it is neither a violation
+		 * nor followed into the JDK.
 		 *
 		 * @param access access to classify
 		 * @return whether the call is standard-allowed
 		 */
 		private boolean isStandardAllowed(JavaAccess<?> access) {
-			return STANDARD_ALLOWED_CALLS.contains(access.getTarget().getFullName());
+			return STANDARD_ALLOWED_CALLS.contains(access.getTarget().getFullName())
+					|| CurrentThreadInterrupt.isMadeBy(access);
 		}
 
 		/**

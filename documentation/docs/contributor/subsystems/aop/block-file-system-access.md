@@ -484,14 +484,19 @@ Write APIs listed below modify existing content or attributes.
 | java.io.File | setWritable | ✅ | ✅ |
 | java.io.File | renameTo | ✅ | ✅ |
 | java.nio.file.Files | copy | ✅ | ✅ |
+| java.nio.file.Files | getFileAttributeView | ✅ | ✅ |
 | java.nio.file.Files | move | ✅ | ✅ |
 | java.nio.file.Files | setAttribute | ✅ | ✅ |
 | java.nio.file.Files | setLastModifiedTime | ✅ | ✅ |
 | java.nio.file.Files | setOwner | ✅ | ✅ |
 | java.nio.file.Files | setPosixFilePermissions | ✅ | ✅ |
+| java.nio.file.SecureDirectoryStream | getFileAttributeView | ✅ | ✅ |
 | java.nio.file.spi.FileSystemProvider | copy | ✅ | ✅ |
+| java.nio.file.spi.FileSystemProvider | getFileAttributeView | ✅ | ✅ |
 | java.nio.file.spi.FileSystemProvider | move | ✅ | ✅ |
 | java.nio.file.spi.FileSystemProvider | setAttribute | ✅ | ✅ |
+
+> **Note:** An attribute view can change the file and does not reveal which file it belongs to, so both backends check `getFileAttributeView` as an overwrite. With `NOFOLLOW_LINKS` the view changes a link itself, so `actsOnEntries()` makes them check the place of the link, as for a delete or a move. Byte Buddy sees the views the Java runtime takes for its own work as well, for example in `Files.getOwner` or a copy with `COPY_ATTRIBUTES`. It checks those as questions about the file, if one of the methods it knows asks for the view and keeps it. `JdkFileOpeningCoverageTest` fails when the Java runtime gains another such method.
 
 ---
 
@@ -592,7 +597,7 @@ Delete APIs listed below can remove files and empty directories.
 
 > **Note:** Both backends check a process redirect where the code names the file. `ProcessBuilder.redirectOutput`, `redirectError`, `Redirect.to` and `Redirect.appendTo` count as a write: a create for a missing file, an overwrite for an existing one. `redirectInput` and `Redirect.from` count as a read. On Windows the Java runtime opens a redirect file natively when the process starts, so no later check sees it. A file that `Redirect.appendTo` names before it exists is therefore checked only as a create on Windows, even when a later start of the same builder appends to it. The static checks list these methods too, so a policy without any file rule refuses them before the tests run.
 
-> **Note:** A `SecureDirectoryStream` reads a relative path against its own folder, which Ares cannot see. Both backends refuse a relative path given to its `newByteChannel`, `newDirectoryStream`, `move`, `deleteFile` and `deleteDirectory`, unless the policy allows the action for every path. They check an absolute path like any other.
+> **Note:** A `SecureDirectoryStream` reads a relative path against its own folder, which Ares cannot see. Both backends refuse a relative path given to its `newByteChannel`, `newDirectoryStream`, `move`, `deleteFile`, `deleteDirectory` and `getFileAttributeView`, unless the policy allows the action for every path. A call that changes something gets no such exception while there is a policy file to protect. They check an absolute path like any other. The view of the stream's own folder, which `getFileAttributeView` hands out without a path, counts as a relative path too.
 
 ---
 

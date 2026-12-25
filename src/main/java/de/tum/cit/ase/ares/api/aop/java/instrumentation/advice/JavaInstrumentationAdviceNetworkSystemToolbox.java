@@ -324,6 +324,41 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	}
 
 	/**
+	 * Refuses creating a datagram socket of a class from outside the JDK, as with
+	 * AspectJ. Such a class can override what Ares would ask the socket, so Ares
+	 * could not check what the socket does later.
+	 *
+	 * @param restrictedPackage          the package holding the student code
+	 * @param allowedClasses             the exempt classes, or {@code null}
+	 * @param networkSystemMethodToCheck the supervised method making the call
+	 * @throws SecurityException for the constructor of such a class
+	 */
+	private static void refuseDatagramSocketSubclass(@Nonnull String restrictedPackage,
+			@Nullable String[] allowedClasses, @Nonnull String networkSystemMethodToCheck) {
+		String[] created = datagramSocketSubclassBeingCreated(restrictedPackage, allowedClasses);
+		if (created != null) {
+			throw new SecurityException(localize("security.advice.network.datagram.socket.subclass",
+					created[1] == null ? networkSystemMethodToCheck : created[1], describeTypeName(created[0])));
+		}
+	}
+
+	/**
+	 * Tells whether a call binds a datagram socket of a class from outside the JDK.
+	 * The address given to the call is all there is to check: a socket that is not
+	 * bound yet has no peer.
+	 *
+	 * @param declaringTypeName the class of the called method
+	 * @param methodName        the called method
+	 * @param instance          the receiver, or {@code null}
+	 * @return {@code true} for such a call
+	 */
+	private static boolean isLibraryDatagramSocketBinding(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object instance) {
+		return instance instanceof DatagramSocket && jdkModuleName(instance.getClass()) == null
+				&& isDatagramBinding(declaringTypeName, methodName, instance);
+	}
+
+	/**
 	 * Returns the local endpoint a server socket is about to listen on, where the
 	 * call names no address: a constructor given a port, or a bind given
 	 * {@code null}. Without an address the socket listens on every interface.
@@ -331,18 +366,20 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	 * @param declaringTypeName the class of the called method
 	 * @param methodName        the called method
 	 * @param parameters        the call arguments
+	 * @param instance          the receiver, or {@code null}
 	 * @return the endpoint, or {@code null} if the call names one itself or binds
 	 *         nothing
 	 */
 	@Nullable
 	private static NetworkTarget serverBindTarget(@Nonnull String declaringTypeName, @Nonnull String methodName,
-			@Nullable Object[] parameters) {
-		if (!isServerSocketType(declaringTypeName) && !isDatagramSocketConstructor(declaringTypeName, methodName)
-				|| parameters == null || parameters.length == 0) {
+			@Nullable Object[] parameters, @Nullable Object instance) {
+		boolean isDatagramBinding = isDatagramBinding(declaringTypeName, methodName, instance);
+		if (!isServerSocketType(declaringTypeName) && !isDatagramBinding || parameters == null
+				|| parameters.length == 0) {
 			return null;
 		}
 		if ("bind".equals(methodName)) {
-			return parameters[0] == null ? everyInterface(0) : null;
+			return parameters[0] == null && !isDatagramBinding ? everyInterface(0) : null;
 		}
 		if (!"<init>".equals(methodName) || !(parameters[0] instanceof Integer port)) {
 			return null;
@@ -368,15 +405,20 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	}
 
 	/**
-	 * Checks whether a call creates a {@code DatagramSocket} or a
-	 * {@code MulticastSocket}. The port and address of every such constructor are
-	 * where the socket listens, never a peer.
+	 * Checks whether a call binds a datagram socket or channel: a constructor of
+	 * {@code DatagramSocket} or {@code MulticastSocket}, or a later {@code bind}.
+	 * The port and address given to it are where the socket listens, never a peer.
 	 *
 	 * @param declaringTypeName the class of the called method
 	 * @param methodName        the called method
-	 * @return {@code true} for a constructor of one of the two
+	 * @param instance          the receiver, or {@code null}
+	 * @return {@code true} for such a call
 	 */
-	private static boolean isDatagramSocketConstructor(@Nonnull String declaringTypeName, @Nonnull String methodName) {
+	private static boolean isDatagramBinding(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object instance) {
+		if ("bind".equals(methodName)) {
+			return instance instanceof DatagramSocket || instance instanceof DatagramChannel;
+		}
 		return "<init>".equals(methodName) && ("java.net.DatagramSocket".equals(declaringTypeName)
 				|| "java.net.MulticastSocket".equals(declaringTypeName));
 	}
@@ -384,18 +426,20 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	/**
 	 * Checks whether a target is only the local side of a client socket on a port
 	 * the system picks, as {@code new DatagramSocket()} binds. No one can be
-	 * contacted through it, so it is not checked against the allowed peers. Every
-	 * argument of a {@code DatagramSocket} constructor names the local side.
+	 * contacted through it, so it is not checked against the allowed peers. What
+	 * binds a datagram socket or channel always names the local side.
 	 *
 	 * @param declaringTypeName the class of the called method
 	 * @param methodName        the called method
 	 * @param target            the target
+	 * @param instance          the receiver, or {@code null}
 	 * @return {@code true} for such a local binding
 	 */
 	private static boolean isEphemeralClientBind(@Nonnull String declaringTypeName, @Nonnull String methodName,
-			@Nonnull NetworkTarget target) {
-		return !isServerSocketType(declaringTypeName) && target.port() == 0 && target.address() != null
-				&& (target.address().isAnyLocalAddress() || isDatagramSocketConstructor(declaringTypeName, methodName));
+			@Nonnull NetworkTarget target, @Nullable Object instance) {
+		return target.port() == 0 && target.address() != null
+				&& (isDatagramBinding(declaringTypeName, methodName, instance)
+						|| !isServerSocketType(declaringTypeName) && target.address().isAnyLocalAddress());
 	}
 
 	/**
@@ -1343,14 +1387,14 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		@Nonnull
 		final BitSet consumedParameterIndices = new BitSet(hasParameters ? parameters.length : 0);
 		@Nullable
-		NetworkTarget targetFromParameters = serverBindTarget(declaringTypeName, methodName, parameters);
+		NetworkTarget targetFromParameters = serverBindTarget(declaringTypeName, methodName, parameters, instance);
 		if (targetFromParameters != null) {
 			consumedParameterIndices.set(0, parameters.length);
 		} else if (hasParameters) {
 			targetFromParameters = parametersToTarget(parameters, consumedParameterIndices);
 		}
 		if (targetFromParameters != null
-				&& isEphemeralClientBind(declaringTypeName, methodName, targetFromParameters)) {
+				&& isEphemeralClientBind(declaringTypeName, methodName, targetFromParameters, instance)) {
 			targetFromParameters = null;
 		}
 		if (targetFromParameters != null
@@ -1390,6 +1434,9 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 							buildDenialReason("network", action, noAllowRuleConfigured)));
 		}
 		// </editor-fold>
+		if (isLibraryDatagramSocketBinding(declaringTypeName, methodName, instance)) {
+			return;
+		}
 		// <editor-fold desc="Check receiver instance">
 		if (instance instanceof ServerSocket) {
 			requireTrustedRuntimeType(instance);
@@ -1632,7 +1679,7 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		@Nullable
 		final String restrictedPackage = getValueFromSettings("restrictedPackage");
 		if (restrictedPackage == null || restrictedPackage.isEmpty() || isUncheckedOutsideASupervisedTest()
-				|| isJdkPipeSetUpWithoutStudentCode()) {
+				|| isJdkPipeSetUpWithoutStudentCode() || isJdkDnsClientBindingItsSocket()) {
 			return;
 		}
 		@Nullable
@@ -1648,6 +1695,12 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 				: checkIfCallstackCriteriaIsViolated(restrictedPackage, allowedClasses, declaringTypeName, methodName);
 		if (networkSystemMethodToCheck == null) {
 			return;
+		}
+		if ("<init>".equals(methodName)) {
+			refuseDatagramSocketSubclass(restrictedPackage, allowedClasses, networkSystemMethodToCheck);
+			if (isDatagramSocketSubclassConstructor()) {
+				return;
+			}
 		}
 		@Nullable
 		String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);

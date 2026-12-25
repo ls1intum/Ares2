@@ -49,6 +49,7 @@ import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.UserDefinedFileAttributeView;
+import java.nio.file.spi.FileSystemProvider;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.Formatter;
@@ -626,25 +627,70 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * A question to a secure directory stream is judged by an absolute path. A
-	 * relative one is refused, since the check cannot see the stream's folder,
-	 * unless a rule covers every path.
+	 * An attribute view taken from a secure directory stream is judged by an
+	 * absolute path. A relative path, and the view of the stream's own folder, are
+	 * refused, since the check cannot see which folder the stream has open. While
+	 * there is a policy file to protect, not even a rule for every path helps.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException if the test file cannot be written
 	 */
 	@Test
-	void aQuestionToASecureDirectoryStreamNeedsAnAbsolutePath(@TempDir Path directory) throws IOException {
+	void aViewFromASecureDirectoryStreamNeedsAnAbsolutePath(@TempDir Path directory) throws IOException {
 		Path file = existing(directory);
 		Path relative = file.getFileName();
-		grant(directory.resolve("other"), "read");
-		assertDenied("inspect", attributeView(file), "inspect", file, notListed());
 		grant(directory, "read");
-		assertAllowed("inspect", attributeView(file));
-		grant(Path.of("").toAbsolutePath(), "read");
-		assertThat(refusal("inspect", attributeView(relative))).hasMessageContaining(" " + relative + " ");
-		set(settingOf("read"), new String[] { "*" });
-		assertAllowed("inspect", attributeView(relative));
+		assertDenied("overwrite", attributeView(file), "overwrite", file,
+				Messages.localized("security.advice.denial.reason.attribute.view", missingRule("overwrite")));
+		grant(Path.of("").toAbsolutePath(), "overwrite");
+		assertThat(refusal("overwrite", attributeView(relative))).hasMessageContaining(" " + relative + " ")
+				.hasMessageContaining(Messages.localized("security.advice.denial.reason.directory.relative.path"));
+		grant(directory, "overwrite");
+		assertAllowed("overwrite", attributeView(file));
+		assertThat(refusal("overwrite", attributeView()))
+				.hasMessageContaining(Messages.localized("security.advice.denial.reason.directory.opened.folder"));
+		set(settingOf("overwrite"), new String[] { "*" });
+		assertAllowed("overwrite", attributeView(relative));
+		assertAllowed("overwrite", attributeView());
+		set("pathsProtectedFromChange", new String[] { directory.resolve("policy.yaml").toString() });
+		refusal("overwrite", attributeView(relative));
+		refusal("overwrite", attributeView());
+		assertAllowed("overwrite", attributeView(file));
+	}
+
+	/**
+	 * An attribute view that does not follow links changes the link itself, so it
+	 * is judged by the link's place, one that follows them by the file the link
+	 * points to. A link named by the policy may change, a protected one may not.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if a test file cannot be written
+	 */
+	@Test
+	void aViewThatDoesNotFollowLinksIsJudgedByTheLink(@TempDir Path directory) throws IOException {
+		Path links = Files.createDirectory(directory.resolve("links"));
+		Path files = Files.createDirectory(directory.resolve("files"));
+		Path file = existing(files);
+		Path link = link(links.resolve("link"), file.toAbsolutePath());
+		Path dangling = link(links.resolve("dangling"), files.resolve("missing").toAbsolutePath());
+		String refused = Messages.localized("security.advice.denial.reason.attribute.view", notListed());
+		grant(files, "overwrite");
+		attributeViews(link, LinkOption.NOFOLLOW_LINKS)
+				.forEach(view -> assertDenied("overwrite", view, "overwrite", link, refused));
+		attributeViews(dangling, LinkOption.NOFOLLOW_LINKS)
+				.forEach(view -> assertDenied("overwrite", view, "overwrite", dangling, refused));
+		attributeViews(link).forEach(view -> assertAllowed("overwrite", view));
+		attributeViews(file, LinkOption.NOFOLLOW_LINKS).forEach(view -> assertAllowed("overwrite", view));
+		grant(links, "overwrite");
+		attributeViews(link, LinkOption.NOFOLLOW_LINKS).forEach(view -> assertAllowed("overwrite", view));
+		attributeViews(dangling, LinkOption.NOFOLLOW_LINKS).forEach(view -> assertAllowed("overwrite", view));
+		attributeViews(link).forEach(view -> assertDenied("overwrite", view, "overwrite", link, refused));
+		grant(link, "overwrite");
+		attributeViews(link, LinkOption.NOFOLLOW_LINKS).forEach(view -> assertAllowed("overwrite", view));
+		grantEverything();
+		set("pathsProtectedFromChange", new String[] { links.toRealPath().resolve(dangling.getFileName()).toString() });
+		attributeViews(dangling, LinkOption.NOFOLLOW_LINKS)
+				.forEach(view -> assertThat(refusal("overwrite", view)).hasMessageContaining(protectedFile()));
 	}
 
 	/**
@@ -1916,18 +1962,54 @@ public abstract class FileSystemContract {
 	}
 
 	/**
-	 * A question to a secure directory stream for the attribute view of a file. The
-	 * stream is a stand-in, since not every system has one.
+	 * Stands in for a secure directory stream, since not every system has one.
 	 *
-	 * @param file the file, as given to the stream
+	 * @return the stand-in
+	 */
+	private static Object secureDirectoryStream() {
+		return Proxy.newProxyInstance(FileSystemContract.class.getClassLoader(),
+				new Class<?>[] { SecureDirectoryStream.class }, (proxy, called, arguments) -> null);
+	}
+
+	/**
+	 * A call that takes a file's attribute view from a secure directory stream.
+	 *
+	 * @param file    the file, as given to the stream
+	 * @param options whether to follow links
 	 * @return the call
 	 */
-	private static Call attributeView(Path file) {
-		Object stream = Proxy.newProxyInstance(FileSystemContract.class.getClassLoader(),
-				new Class<?>[] { SecureDirectoryStream.class }, (proxy, called, arguments) -> null);
+	private static Call attributeView(Path file, LinkOption... options) {
 		return method(SecureDirectoryStream.class, "getFileAttributeView",
-				new Class<?>[] { Object.class, Class.class, LinkOption[].class }, stream, file,
-				BasicFileAttributeView.class, new LinkOption[0]);
+				new Class<?>[] { Object.class, Class.class, LinkOption[].class }, secureDirectoryStream(), file,
+				BasicFileAttributeView.class, options);
+	}
+
+	/**
+	 * The calls that take a file's attribute view: from {@code Files}, from the
+	 * file's provider and from a secure directory stream.
+	 *
+	 * @param file    the file
+	 * @param options whether to follow links
+	 * @return the calls
+	 */
+	private static List<Call> attributeViews(Path file, LinkOption... options) {
+		Class<?>[] types = { Path.class, Class.class, LinkOption[].class };
+		return List.of(
+				method(Files.class, "getFileAttributeView", types, null, file, BasicFileAttributeView.class, options),
+				method(FileSystemProvider.class, "getFileAttributeView", types, file.getFileSystem().provider(), file,
+						BasicFileAttributeView.class, options),
+				attributeView(file, options));
+	}
+
+	/**
+	 * A call that takes the attribute view of the folder a secure directory stream
+	 * has open.
+	 *
+	 * @return the call
+	 */
+	private static Call attributeView() {
+		return method(SecureDirectoryStream.class, "getFileAttributeView", new Class<?>[] { Class.class },
+				secureDirectoryStream(), BasicFileAttributeView.class);
 	}
 
 	/**

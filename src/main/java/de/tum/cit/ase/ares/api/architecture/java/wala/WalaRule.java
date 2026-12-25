@@ -6,18 +6,21 @@ import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 
+import com.ibm.wala.classLoader.CallSiteReference;
 import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.classLoader.IMethod;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.ibm.wala.ipa.cha.IClassHierarchy;
 import com.ibm.wala.shrike.shrikeCT.InvalidClassFileException;
+import com.ibm.wala.ssa.SSAAbstractInvokeInstruction;
 import com.ibm.wala.types.ClassLoaderReference;
 import com.ibm.wala.types.TypeName;
 import com.ibm.wala.types.TypeReference;
@@ -29,10 +32,17 @@ import com.tngtech.archunit.core.domain.JavaCodeUnit;
 import com.tngtech.archunit.core.domain.JavaMethod;
 
 import de.tum.cit.ase.ares.api.architecture.java.ForbiddenMethodMatcher;
+import de.tum.cit.ase.ares.api.architecture.java.archunit.CurrentThreadInterrupt;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ClassPermission;
 
 public class WalaRule {
+
+	/** The method that interrupts a thread. */
+	private static final String INTERRUPT_METHOD = "java.lang.Thread.interrupt()";
+
+	/** The method that returns the thread running it. */
+	private static final String CURRENT_THREAD_METHOD = "java.lang.Thread.currentThread()";
 
 	final String ruleName;
 	final Set<String> forbiddenMethods;
@@ -133,7 +143,8 @@ public class WalaRule {
 	}
 
 	private boolean isDirectlyForbidden(JavaAccess<?> access, IClassHierarchy classHierarchy) {
-		if (ForbiddenMethodMatcher.isStandardAllowed(access.getTarget().getFullName())) {
+		if (ForbiddenMethodMatcher.isStandardAllowed(access.getTarget().getFullName())
+				|| CurrentThreadInterrupt.isMadeBy(access)) {
 			return false;
 		}
 		Set<String> targets = new HashSet<>();
@@ -533,6 +544,9 @@ public class WalaRule {
 		if (!entryReachable.contains(student)) {
 			return;
 		}
+		if (suffix.size() > 1 && interruptsOnlyTheCurrentThread(cg, student, suffix.get(1))) {
+			return;
+		}
 		List<CGNode> prefix = prefixToEntry(cg, student, allowedClasses);
 		if (prefix == null || prefix.isEmpty()) {
 			return;
@@ -543,6 +557,46 @@ public class WalaRule {
 		if (violation.isPresent()) {
 			throw violation.get();
 		}
+	}
+
+	/**
+	 * Tells whether a call only interrupts the thread that runs it: every call that
+	 * leads from the caller to {@code Thread.interrupt()} is made on the result of
+	 * {@code Thread.currentThread()}.
+	 *
+	 * @param cg     the call graph
+	 * @param caller the node that makes the call
+	 * @param callee the called node
+	 * @return {@code true} if no other thread can be interrupted
+	 */
+	private static boolean interruptsOnlyTheCurrentThread(CallGraph cg, CGNode caller, CGNode callee) {
+		if (!isThreadMethod(callee.getMethod().getSignature(), INTERRUPT_METHOD) || caller.getIR() == null) {
+			return false;
+		}
+		Iterator<CallSiteReference> sites = cg.getPossibleSites(caller, callee);
+		boolean interrupts = false;
+		while (sites.hasNext()) {
+			for (SSAAbstractInvokeInstruction call : caller.getIR().getCalls(sites.next())) {
+				interrupts = true;
+				if (!(caller.getDU().getDef(call.getUse(0)) instanceof SSAAbstractInvokeInstruction receiver
+						&& isThreadMethod(receiver.getDeclaredTarget().getSignature(), CURRENT_THREAD_METHOD))) {
+					return false;
+				}
+			}
+		}
+		return interrupts;
+	}
+
+	/**
+	 * Tells whether a signature in WALA's notation names the given method of
+	 * {@link Thread}.
+	 *
+	 * @param signature the signature
+	 * @param method    the method in ArchUnit's notation
+	 * @return {@code true} if it does
+	 */
+	private static boolean isThreadMethod(String signature, String method) {
+		return method.equals(ForbiddenMethodMatcher.canonicalise(signature));
 	}
 
 	/**
