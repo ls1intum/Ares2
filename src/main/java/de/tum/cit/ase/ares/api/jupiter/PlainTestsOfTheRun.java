@@ -66,13 +66,16 @@ public final class PlainTestsOfTheRun implements TestExecutionListener {
 
 	/**
 	 * Lifts the checks if what starts is plain and nothing plain is around it.
-	 * Before the first Ares test has ended there is nothing to lift.
+	 * Before the first Ares test has ended there is nothing to lift. Inside a plain
+	 * class, it lifts them again if an Ares test that one ran itself ended that.
 	 *
 	 * @param started the test or container that starts
 	 */
 	@Override
 	public void executionStarted(@Nonnull TestIdentifier started) {
-		if (unchecked == null && JavaAOPTestCaseSettings.isSupervisionEnded() && isPlain(started)) {
+		if (unchecked != null) {
+			suspendAgain();
+		} else if (JavaAOPTestCaseSettings.isSupervisionEnded() && isPlain(started)) {
 			unchecked = started.getUniqueId();
 			suspension = JupiterSecurityExtension.suspendSupervisionInBothClassLoaders();
 		}
@@ -80,7 +83,8 @@ public final class PlainTestsOfTheRun implements TestExecutionListener {
 
 	/**
 	 * Checks again after the plain test or class that lifted the checks, unless an
-	 * Ares test of another run in this JVM was armed meanwhile.
+	 * Ares test of another run in this JVM was armed meanwhile. After a test inside
+	 * it, the checks stay lifted, or are lifted again as at a start.
 	 *
 	 * @param finished the test or container that finished
 	 * @param result   how it finished
@@ -90,6 +94,18 @@ public final class PlainTestsOfTheRun implements TestExecutionListener {
 		if (finished.getUniqueId().equals(unchecked)) {
 			unchecked = null;
 			JupiterSecurityExtension.liftSuspension(suspension);
+		} else if (unchecked != null) {
+			suspendAgain();
+		}
+	}
+
+	/**
+	 * Lifts the checks again if an Ares test has ended the suspension, as one that
+	 * a plain test runs itself does. While an Ares test is armed nothing changes.
+	 */
+	private void suspendAgain() {
+		if (JavaAOPTestCaseSettings.isSupervisionEnded() && !JavaAOPTestCaseSettings.isSupervisionSuspended()) {
+			suspension = JupiterSecurityExtension.suspendSupervisionInBothClassLoaders();
 		}
 	}
 

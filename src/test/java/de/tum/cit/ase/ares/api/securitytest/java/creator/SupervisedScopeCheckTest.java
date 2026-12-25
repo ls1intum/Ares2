@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * The withinPath of a policy and its supervised package must name the same
@@ -174,25 +174,56 @@ class SupervisedScopeCheckTest {
 	}
 
 	/**
-	 * Gradle's further output folders are on the class path too, so a class outside
-	 * the supervised package is refused there, and one inside it passes.
+	 * Gradle's further output folders are on the class path too, but Ares analyses
+	 * none of them. So a class there is refused, of the supervised package or not,
+	 * while other files and the output of another source set pass.
 	 *
-	 * @param folder  the output folder
-	 * @param project the project folder
+	 * @param className the class, as a path
+	 * @param folder    the output folder
+	 * @param project   the project folder
 	 * @throws IOException if a file cannot be written
 	 */
 	@ParameterizedTest
-	@ValueSource(strings = { "build/classes/kotlin/main", "build/resources/main" })
-	void classInAFurtherGradleOutputIsRefused(String folder, @TempDir Path project) throws IOException {
+	@CsvSource({ "org/example/Inside, build/classes/kotlin/main", "org/example/Inside, build/resources/main",
+			"org/evil/Evil, build/classes/kotlin/main", "org/evil/Evil, build/resources/main" })
+	void classInAFurtherGradleOutputIsRefused(String className, String folder, @TempDir Path project)
+			throws IOException {
 		Path javaOutput = project.resolve("build/classes/java/main");
 		touch(javaOutput.resolve("org/example/Penguin.class"));
-		touch(project.resolve(folder).resolve("org/example/Inside.class"));
+		touch(project.resolve(folder).resolve("org/example/notes.txt"));
+		touch(project.resolve(folder).resolve("META-INF/exercise.kotlin_module"));
+		touch(project.resolve(folder).resolveSibling("test").resolve("org/example/Other.class"));
+		touch(project.resolve("build/classes/java/integration/org/example/Other.class"));
 		Executable check = () -> SupervisedScopeCheck.requireScopeToMatchPackage(List.of("org.example.Penguin"),
 				javaOutput.resolve("org/example"), javaOutput, "org.example", List.of());
 		assertDoesNotThrow(check);
-		touch(project.resolve(folder).resolve("org/evil/Evil.class"));
+		touch(project.resolve(folder).resolve(className + ".class"));
 		SecurityException refusal = assertThrows(SecurityException.class, check);
-		assertTrue(refusal.getMessage().contains("org.evil.Evil"), refusal.getMessage());
+		assertTrue(refusal.getMessage().contains(className.replace('/', '.')), refusal.getMessage());
+	}
+
+	/**
+	 * A copy of an analysed class in a further output passes, but not one that
+	 * differs, which could run in place of the analysed class. An exempted class
+	 * and Ares' own packages take no part there either.
+	 *
+	 * @param project the project folder
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void onlyAnEqualCopyInAFurtherGradleOutputPasses(@TempDir Path project) throws IOException {
+		Path javaOutput = project.resolve("build/classes/java/main");
+		Path resources = project.resolve("build/resources/main");
+		touch(javaOutput.resolve("org/example/Penguin.class"));
+		touch(resources.resolve("org/example/Penguin.class"));
+		touch(resources.resolve("org/example/PenguinTest.class"));
+		touch(resources.resolve("de/tum/cit/ase/ares/api/Policy.class"));
+		Executable check = () -> SupervisedScopeCheck.requireScopeToMatchPackage(List.of("org.example.Penguin"),
+				javaOutput.resolve("org/example"), javaOutput, "org.example", List.of("org.example.PenguinTest"));
+		assertDoesNotThrow(check);
+		Files.writeString(resources.resolve("org/example/Penguin.class"), "different");
+		SecurityException refusal = assertThrows(SecurityException.class, check);
+		assertTrue(refusal.getMessage().contains("org.example.Penguin"), refusal.getMessage());
 	}
 
 	/** Ares' own packages in the output take no part, as the checks skip them. */

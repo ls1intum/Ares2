@@ -154,6 +154,9 @@ package and module descriptors.
 
 Ares looks in `target/classes` for Maven. For Gradle it looks in the `main` folder of each language
 below `build/classes` and in `build/resources/main`. It does not read the output of other modules.
+Ares analyses the output of Java only. It therefore refuses a class of the supervised package in
+the other folders as well, such as a Kotlin class or a `.class` file among the resources. An exact
+copy of a class in the output of Java is no problem.
 
 Precompile mode does not check this. There you have to make sure yourself that the project holds no
 class outside the supervised package.

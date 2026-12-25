@@ -40,9 +40,8 @@ final class SupervisedScopeCheck {
 	 * Refuses a scope that holds a class outside the supervised package, as after a
 	 * misspelt package, and a production class outside the scope: one of the
 	 * package, as after a withinPath naming a sub-folder or the test output, and
-	 * one of another package, which neither layer would check. The latter also
-	 * counts in Gradle's further output folders, which are on the class path too.
-	 * Exempted classes, descriptors and Ares' own packages are left out.
+	 * one of another package, which neither layer would check. Exempted classes,
+	 * descriptors and Ares' own packages are left out.
 	 *
 	 * @param scopeClassNames      the classes imported from the scope
 	 * @param scope                the folder the scope resolved to
@@ -63,18 +62,58 @@ final class SupervisedScopeCheck {
 					throw new SecurityException(Messages.localized("security.policy.scope.class.outside.package",
 							className, supervisedPackage));
 				});
-		furtherGradleOutputs(productionOutputRoot).stream()
-				.flatMap(output -> classesIn(output, file -> true).filter(name -> isChecked(name, exempted)))
-				.filter(name -> !isInPackage(name, supervisedPackage)).sorted().findFirst().ifPresent(className -> {
-					throw new SecurityException(Messages.localized("security.policy.scope.class.unsupervised",
-							className, supervisedPackage));
-				});
+		furtherGradleOutputs(productionOutputRoot).forEach(
+				output -> requireNoClassOfItsOwn(output, scope, productionOutputRoot, supervisedPackage, exempted));
 		firstClassOutsideScope(scope, productionOutputRoot, exempted).ifPresent(className -> {
 			throw new SecurityException(isInPackage(className, supervisedPackage)
 					? Messages.localized("security.policy.scope.package.class.outside", className, supervisedPackage,
 							scope)
 					: Messages.localized("security.policy.scope.class.unsupervised", className, supervisedPackage));
 		});
+	}
+
+	/**
+	 * Refuses a class in one of Gradle's further output folders, which are on the
+	 * class path too: Ares analyses none of them, nor checks that AspectJ has woven
+	 * their classes. An equal copy of a class in the output of Java passes.
+	 *
+	 * @param output               the further output folder
+	 * @param scope                the folder the scope resolved to
+	 * @param productionOutputRoot the compiled production output of Java
+	 * @param supervisedPackage    the package the runtime checks supervise
+	 * @param exempted             the exempted classes
+	 * @throws SecurityException if the folder holds such a class or is unreadable
+	 */
+	private static void requireNoClassOfItsOwn(@Nonnull Path output, @Nonnull Path scope,
+			@Nonnull Path productionOutputRoot, @Nonnull String supervisedPackage, @Nonnull Set<String> exempted) {
+		Path normalisedScope = BuildToolConfiguration.canonicalise(scope);
+		Path normalisedOutput = BuildToolConfiguration.canonicalise(output);
+		classesIn(output,
+				file -> !file.startsWith(normalisedScope)
+						&& !isCopyOf(productionOutputRoot.resolve(normalisedOutput.relativize(file)), file))
+								.filter(name -> isChecked(name, exempted)).sorted().findFirst().ifPresent(className -> {
+									throw new SecurityException(isInPackage(className, supervisedPackage)
+											? Messages.localized("security.policy.scope.class.further.output",
+													className, supervisedPackage, output)
+											: Messages.localized("security.policy.scope.class.unsupervised", className,
+													supervisedPackage));
+								});
+	}
+
+	/**
+	 * Whether a class file equals the one the output of Java holds, byte by byte.
+	 *
+	 * @param original the place of the class in the output of Java
+	 * @param file     the class file
+	 * @return {@code true} if both exist and are equal
+	 * @throws UncheckedIOException if one cannot be read
+	 */
+	private static boolean isCopyOf(@Nonnull Path original, @Nonnull Path file) {
+		try {
+			return Files.isRegularFile(original) && Files.mismatch(original, file) == -1;
+		} catch (IOException unreadable) {
+			throw new UncheckedIOException(unreadable);
+		}
 	}
 
 	/**
