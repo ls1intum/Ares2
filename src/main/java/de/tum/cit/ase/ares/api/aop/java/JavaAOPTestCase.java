@@ -284,7 +284,8 @@ public class JavaAOPTestCase extends AOPTestCase {
 	 * When {@code loader} is the application classloader, the AspectJ-visible copy
 	 * is targeted. If the requested copy does not exist in this loader (e.g.
 	 * AspectJ-only run with no Byte Buddy injection, or vice versa) the call
-	 * silently returns rather than failing.
+	 * silently returns rather than failing. Once the run is abandoned, no setting
+	 * changes any more.
 	 *
 	 * @param adviceSetting field name to update
 	 * @param value         new value (may be null)
@@ -305,6 +306,8 @@ public class JavaAOPTestCase extends AOPTestCase {
 		}
 		Field field = adviceSettingsClass.getDeclaredField(adviceSetting);
 		field.setAccessible(true);
+		Field abandoned = adviceSettingsClass.getDeclaredField("supervisionAbandoned");
+		abandoned.setAccessible(true);
 		// I-032 (scoped): synchronise each individual field write on the same lock
 		// JavaAOPTestCaseSettings.reset() now uses, so a reset() cannot interleave
 		// with a concurrent settings write. This is a bootstrap-classloader-safe way
@@ -318,7 +321,9 @@ public class JavaAOPTestCase extends AOPTestCase {
 			Method getSettingsLock = adviceSettingsClass.getDeclaredMethod("getSettingsLock");
 			Object lock = getSettingsLock.invoke(null);
 			synchronized (lock) {
-				field.set(null, value);
+				if (!abandoned.getBoolean(null)) {
+					field.set(null, value);
+				}
 			}
 		} catch (NoSuchMethodException | InvocationTargetException reflectionFailure) {
 			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox

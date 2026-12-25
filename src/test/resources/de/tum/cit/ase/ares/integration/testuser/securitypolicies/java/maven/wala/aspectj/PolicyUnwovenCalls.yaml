@@ -42,6 +42,8 @@ regardingTheSupervisedCode:
         withTheseArguments: []
     regardingThreadCreations:
       - createTheFollowingNumberOfThreads: 1
+        ofThisClass: "java.util.TimerThread"
+      - createTheFollowingNumberOfThreads: 1
         ofThisClass: "de.tum.cit.ase.ares.integration.aop.forbidden.subject.unwovenCalls.UnwovenCallsMain$ReferencedThread"
       - createTheFollowingNumberOfThreads: 1
         ofThisClass: "de.tum.cit.ase.ares.integration.aop.forbidden.subject.unwovenCalls.UnwovenCallsMain$OwnThread"

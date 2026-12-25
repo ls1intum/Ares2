@@ -172,7 +172,8 @@ public final class JavaInstrumentationAgent {
 		putToolboxOnBootClassLoader(unsafeFactory);
 		initializeToolboxes();
 		captureTrustedStartupValues();
-		openAddressResolverToBootToolbox(inst);
+		openToBootToolbox(inst, "java.net", JavaInstrumentationAdviceNetworkSystemToolbox.class);
+		openToBootToolbox(inst, "jdk.internal.vm", JavaInstrumentationAdviceThreadSystemToolbox.class);
 		pinBuiltInResolver();
 		java.lang.StackWalker walker = java.lang.StackWalker.getInstance();
 		walker.walk(stream -> stream.limit(1L).count());
@@ -624,24 +625,27 @@ public final class JavaInstrumentationAgent {
 	}
 
 	/**
-	 * Opens {@code java.net} to the network toolbox in the boot class loader, so
-	 * its checks can read which resolver the JVM uses for host names without a JVM
-	 * argument. Without that toolbox nothing is opened, and its checks then refuse
-	 * rules that allow a host only by name.
+	 * Opens a package of the JDK to a toolbox in the boot class loader, without a
+	 * JVM argument. The network checks read in {@code java.net} which resolver the
+	 * JVM uses for host names, and without it refuse rules that allow a host only
+	 * by name. The thread checks list virtual threads through
+	 * {@code jdk.internal.vm}. Without that toolbox nothing is opened.
 	 *
-	 * @param inst the instrumentation instance
+	 * @param inst            the instrumentation instance
+	 * @param packageName     the package of the JDK
+	 * @param originalToolbox the toolbox, whose copy in the boot class loader gets
+	 *                        access
 	 */
-	private static void openAddressResolverToBootToolbox(Instrumentation inst) {
+	private static void openToBootToolbox(Instrumentation inst, String packageName, Class<?> originalToolbox) {
 		Module javaBase = Object.class.getModule();
 		Module toolbox;
 		try {
-			toolbox = Class.forName(JavaInstrumentationAdviceNetworkSystemToolbox.class.getName(), false, null)
-					.getModule();
+			toolbox = Class.forName(originalToolbox.getName(), false, null).getModule();
 		} catch (ClassNotFoundException absent) {
 			return;
 		}
 		if (inst.isModifiableModule(javaBase)) {
-			inst.redefineModule(javaBase, Set.of(), Map.of(), Map.of("java.net", Set.of(toolbox)), Set.of(), Map.of());
+			inst.redefineModule(javaBase, Set.of(), Map.of(), Map.of(packageName, Set.of(toolbox)), Set.of(), Map.of());
 		}
 	}
 
@@ -874,15 +878,18 @@ public final class JavaInstrumentationAgent {
 	 * advice class (resolving it while Mockito injects its dispatcher fails), the
 	 * deepest JDK internals, the stack walking the advice relies on (instrumenting
 	 * it causes a ClassCircularityError), and the agent's own classes. The
-	 * sun.nio.ch channel implementations stay watched on purpose: they implement
-	 * the guarded connect, send and receive methods.
+	 * sun.nio.ch channel implementations and the JDK's HTTP client class stay
+	 * watched on purpose: they implement the guarded connect, send and receive
+	 * methods.
 	 *
 	 * @return The matcher of the ignored classes.
 	 */
 	static ElementMatcher.Junction<TypeDescription> ignoredTypes() {
 		return ElementMatchers.nameStartsWith("net.bytebuddy.")
 				.or(ElementMatchers.nameStartsWith("org.mockito.internal.creation.bytebuddy.MockMethodAdvice"))
-				.or(ElementMatchers.nameStartsWith("jdk.internal."))
+				.or(ElementMatchers.nameStartsWith("jdk.internal.")
+						.and(ElementMatchers
+								.not(ElementMatchers.named(JavaInstrumentationPointcutDefinitions.HTTP_CLIENT_FACADE))))
 				.or(ElementMatchers.nameStartsWith("java.lang.invoke."))
 				.or(ElementMatchers.nameStartsWith("java.lang.reflect."))
 				.or(ElementMatchers.nameStartsWith("java.lang.StackWalker"))

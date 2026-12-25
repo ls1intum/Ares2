@@ -63,6 +63,9 @@ class JavaAspectJCheckedCallsTest {
 		assertFalse(threads.contains("java.lang.Thread", "start", List.of("int"), type -> true));
 		assertTrue(threads.contains("java.lang.Object", "wait", List.of("long", "int"), "java.lang.Thread"::equals));
 		assertFalse(threads.contains("java.lang.Object", "wait", List.of("long", "int"), type -> false));
-		assertFalse(threads.hasName("readString"));
+		assertFalse(threads.hasName("java.nio.file.Files", "readString"));
+		assertTrue(threads.contains("java.util.stream.StreamSupport", "intStream", List.of("int"), type -> false));
+		assertFalse(threads.hasName("java.util.stream.IntStream", "intStream"));
+		assertFalse(threads.contains("java.util.stream.StreamSupport", "<init>", List.of(), type -> true));
 	}
 }

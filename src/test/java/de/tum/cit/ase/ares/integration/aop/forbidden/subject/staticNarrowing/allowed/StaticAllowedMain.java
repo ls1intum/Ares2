@@ -21,9 +21,9 @@ import java.util.logging.ConsoleHandler;
 import java.util.logging.Logger;
 
 /**
- * Supervised code that only uses calls a policy without file and thread
- * allowances still permits: stream wrappers over memory, thread getters, a
- * parallel sort and loggers.
+ * Supervised code that only uses calls the static rules permit under a policy
+ * without file and thread allowances: stream wrappers over memory, thread
+ * getters, loggers and a parallel sort, which Ares checks while it runs.
  */
 public final class StaticAllowedMain {
 
@@ -36,7 +36,7 @@ public final class StaticAllowedMain {
 
 	/**
 	 * Reads and writes through wrappers over memory, loads and stores properties,
-	 * asks the current thread about itself, sorts in parallel and logs one line.
+	 * asks the current thread about itself and logs one line.
 	 *
 	 * @return a summary of what was read, so nothing is optimised away
 	 * @throws IOException never, the streams are in memory
@@ -58,14 +58,23 @@ public final class StaticAllowedMain {
 		properties.store(new StringWriter(), "a comment");
 		int named = new InputStreamReader(new ByteArrayInputStream(bytes), "UTF-8").read();
 		new OutputStreamWriter(new ByteArrayOutputStream(), "UTF-8").write(named);
-		int[] numbers = { 3, 1 };
-		Arrays.parallelSort(numbers);
 		Logger.getAnonymousLogger().addHandler(new ConsoleHandler());
 		Thread current = Thread.currentThread();
 		Logger.getLogger(StaticAllowedMain.class.getName()).info("wrappers used");
 		return first + ":" + rest.length + ":" + character + ":" + fromArray + ":" + properties.getProperty("key") + ":"
 				+ current.getName().isEmpty() + ":" + current.isInterrupted() + ":"
-				+ (current.getState() == Thread.State.RUNNABLE) + ":" + named + ":" + numbers[0] + ":"
+				+ (current.getState() == Thread.State.RUNNABLE) + ":" + named + ":"
 				+ (StaticAllowedMain.class.getClassLoader() != null);
+	}
+
+	/**
+	 * Sorts two numbers in parallel. Java sorts so few on the calling thread.
+	 *
+	 * @return the smaller number
+	 */
+	public static int sortInParallel() {
+		int[] numbers = { 3, 1 };
+		Arrays.parallelSort(numbers);
+		return numbers[0];
 	}
 }

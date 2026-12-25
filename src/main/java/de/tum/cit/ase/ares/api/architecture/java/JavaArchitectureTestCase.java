@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.api.architecture.java;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -494,7 +495,8 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 
 		// Parse the detail line to extract caller and target method info.
 		@Nonnull
-		String detailLine = messageParts[1].trim();
+		String detailLine = Arrays.stream(messageParts).skip(1).filter(line -> !startsInAWovenMethod(line)).findFirst()
+				.orElse(messageParts[1]).trim();
 
 		// Extract the caller (Method/Constructor) and target (accesses/calls) with
 		// fallbacks.
@@ -513,6 +515,10 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 				.matcher(detailLine);
 		if (targetMatcher.find()) {
 			target = targetMatcher.group(1);
+		}
+		List<String> names = angleBracketedNames(detailLine);
+		if (names.size() > 2 && names.get(1).contains(WOVEN_METHOD_INFIX)) {
+			target = names.get(2);
 		}
 
 		if (caller == null || target == null) {
@@ -555,6 +561,22 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 
 		throw AresSecurityViolation.create("architecture", ruleKeyOrName(ruleName), targetResolved, Messages
 				.localized("security.archunit.violation.error", callerResolved, action, targetResolved, parentCaller));
+	}
+
+	/** Part of the name of each method AspectJ makes for an around advice. */
+	private static final String WOVEN_METHOD_INFIX = "_aroundBody";
+
+	/**
+	 * Tells whether a reported line starts in a method AspectJ made for an around
+	 * advice. The student never wrote that method; another line of the report
+	 * starts in the one that calls it.
+	 *
+	 * @param line a line of the report
+	 * @return whether it names no method, or starts in such a method
+	 */
+	private static boolean startsInAWovenMethod(@Nonnull String line) {
+		List<String> names = angleBracketedNames(line);
+		return names.isEmpty() || names.get(0).contains(WOVEN_METHOD_INFIX);
 	}
 
 	/**

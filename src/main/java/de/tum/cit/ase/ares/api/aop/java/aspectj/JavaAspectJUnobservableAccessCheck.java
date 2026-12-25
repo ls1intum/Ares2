@@ -249,7 +249,8 @@ public final class JavaAspectJUnobservableAccessCheck {
 			@Nonnull List<String> parameterTypes, @Nonnull Hierarchy hierarchy,
 			@Nonnull JavaAspectJCheckedCalls checked) {
 		boolean constructor = "<init>".equals(name);
-		if (!checked.hasName(name) || constructor && (hierarchy.runsOwnCode(ownerName, name, parameterTypes)
+		if (!checked.hasName(ownerName, name) || constructor && (hierarchy.runsOwnCode(ownerName, name, parameterTypes)
+				&& !hierarchy.ownerAndSupertypes(ownerName).contains("java.net.DatagramSocket")
 				|| opensNothing(ownerName, parameterTypes))) {
 			return Optional.empty();
 		}

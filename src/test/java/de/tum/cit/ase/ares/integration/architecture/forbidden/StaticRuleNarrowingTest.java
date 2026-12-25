@@ -24,7 +24,8 @@ import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.xml
 
 /**
  * Checks the static rules under a policy without file and thread allowances:
- * stream wrappers over memory, thread getters and loggers pass, while a file
+ * stream wrappers over memory, thread getters and loggers pass, and so does a
+ * parallel sort, which Ares refuses only when it runs. In contrast, a file
  * opened under a wrapper, renaming a thread, switching assertions and a new
  * {@code System.out} are refused with the rule and the call named. Reading a
  * class-path resource through a class or a class loader is refused even where a
@@ -171,6 +172,15 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 
 	// <editor-fold desc="allowed">
 	/**
+	 * Checks that the parallel sort of the allowed subject is refused only when it
+	 * runs. Were it against the static rules, the test would fail before its body.
+	 */
+	private static void assertParallelSortRefusedWhileRunning() {
+		SecurityException refusal = Assertions.assertThrows(SecurityException.class, StaticAllowedMain::sortInParallel);
+		Assertions.assertTrue(refusal.getMessage().contains("<implicit-thread-op:parallel>"), refusal.getMessage());
+	}
+
+	/**
 	 * Stream wrappers over memory, thread getters and a named logger pass the
 	 * static rules in ArchunitAspectJ.
 	 *
@@ -179,7 +189,8 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	@PublicTest
 	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = PATH_ALLOWED)
 	void test_wrappersAndGettersAllowedMavenArchunitAspectJ_test() throws IOException {
-		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:1:true", StaticAllowedMain.useWrappers());
+		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:true", StaticAllowedMain.useWrappers());
+		assertParallelSortRefusedWhileRunning();
 	}
 
 	/**
@@ -191,7 +202,8 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	@PublicTest
 	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = PATH_ALLOWED)
 	void test_wrappersAndGettersAllowedMavenArchunitInstrumentation_test() throws IOException {
-		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:1:true", StaticAllowedMain.useWrappers());
+		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:true", StaticAllowedMain.useWrappers());
+		assertParallelSortRefusedWhileRunning();
 	}
 
 	/**
@@ -203,7 +215,8 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	@PublicTest
 	@Policy(value = POLICY_WALAASPECTJ, withinPath = PATH_ALLOWED)
 	void test_wrappersAndGettersAllowedMavenWalaAspectJ_test() throws IOException {
-		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:1:true", StaticAllowedMain.useWrappers());
+		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:true", StaticAllowedMain.useWrappers());
+		assertParallelSortRefusedWhileRunning();
 	}
 
 	/**
@@ -215,7 +228,8 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	@PublicTest
 	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_ALLOWED)
 	void test_wrappersAndGettersAllowedMavenWalaInstrumentation_test() throws IOException {
-		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:1:true", StaticAllowedMain.useWrappers());
+		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:true", StaticAllowedMain.useWrappers());
+		assertParallelSortRefusedWhileRunning();
 	}
 
 	// </editor-fold>

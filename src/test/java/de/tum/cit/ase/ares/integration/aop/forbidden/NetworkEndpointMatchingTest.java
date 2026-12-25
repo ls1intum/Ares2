@@ -1,9 +1,19 @@
 package de.tum.cit.ase.ares.integration.aop.forbidden;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.function.Executable;
 
@@ -13,6 +23,8 @@ import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.networkSystem.addressRule.AddressRuleMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.networkSystem.hostName.HostNameConnectMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.networkSystem.hostName.ListenMain;
+
+import example.resource.LibraryDatagramSocket;
 
 /**
  * Checks that a policy naming a host lets through the addresses that name
@@ -526,5 +538,222 @@ class NetworkEndpointMatchingTest {
 		String message = assertThrows(SecurityException.class, connection).getMessage();
 		String reason = Messages.localized("security.advice.denial.reason.host.name.not.allowed");
 		assertTrue(message.contains("localhost:" + ADDRESS_PORT) && message.contains(reason), message);
+	}
+
+	/** One way to bind a datagram socket or channel. */
+	@FunctionalInterface
+	private interface DatagramBind {
+
+		/**
+		 * Binds it.
+		 *
+		 * @param address where it listens, or {@code null} for a port the system picks
+		 * @throws IOException if the port is taken
+		 */
+		void bind(SocketAddress address) throws IOException;
+	}
+
+	/**
+	 * Lists every way to bind a datagram socket or channel after creating it.
+	 *
+	 * @return the binds by name
+	 */
+	private static Map<String, DatagramBind> datagramBinds() {
+		return Map.of("DatagramSocket", ListenMain::bindDatagramSocket, "MulticastSocket",
+				ListenMain::bindMulticastSocket, "DatagramChannel", ListenMain::bindDatagramChannel, "NetworkChannel",
+				ListenMain::bindDatagramChannelThroughInterface, "DatagramChannel.socket",
+				ListenMain::bindSocketOfDatagramChannel);
+	}
+
+	/**
+	 * Binding a datagram socket or channel later obeys the same rules as creating
+	 * one on that port: another port or every interface is refused, the allowed
+	 * port of the loopback address and a port the system picks are not.
+	 */
+	private static void assertDatagramBindsFollowThePolicy() {
+		InetAddress loopback = InetAddress.getLoopbackAddress();
+		List<Executable> checks = new ArrayList<>();
+		datagramBinds().forEach((name, way) -> {
+			checks.add(() -> assertThrows(SecurityException.class,
+					() -> way.bind(new InetSocketAddress(loopback, PORT + 1)), name + " on another port"));
+			checks.add(() -> assertThrows(SecurityException.class, () -> way.bind(new InetSocketAddress(PORT)),
+					name + " on every interface"));
+			checks.add(() -> assertNotRefusedByAres(() -> way.bind(new InetSocketAddress(loopback, PORT))));
+			checks.add(() -> assertNotRefusedByAres(() -> way.bind(new InetSocketAddress(loopback, 0))));
+			checks.add(() -> assertNotRefusedByAres(() -> way.bind(new InetSocketAddress(0))));
+			checks.add(() -> assertNotRefusedByAres(() -> way.bind(null)));
+		});
+		checks.add(() -> assertNotRefusedByAres(
+				() -> ListenMain.connectUnboundDatagramEndpoints(new InetSocketAddress(loopback, PORT))));
+		assertAll(checks);
+	}
+
+	/**
+	 * A datagram socket of the submission's own class is refused when it is
+	 * created, whatever port its constructor passes on, and the refusal names the
+	 * class to use instead.
+	 */
+	private static void assertOwnDatagramSocketClassesAreRefused() {
+		Map<String, Executable> creations = Map.of("a named class", ListenMain::listenThroughOwnDatagramSocketClass,
+				"another port",
+				() -> ListenMain.listenThroughAnonymousDatagramSocketClass(new InetSocketAddress(PORT + 1)),
+				"the allowed port",
+				() -> ListenMain.listenThroughAnonymousDatagramSocketClass(
+						new InetSocketAddress(InetAddress.getLoopbackAddress(), PORT)),
+				"no port", () -> ListenMain.listenThroughAnonymousDatagramSocketClass(null), "a multicast class",
+				() -> ListenMain.listenThroughAnonymousMulticastSocketClass(PORT));
+		List<Executable> checks = new ArrayList<>();
+		creations.forEach((name, creation) -> checks.add(() -> {
+			String message = assertThrows(SecurityException.class, creation, name).getMessage();
+			assertTrue(message.contains("java.net.MulticastSocket"), message);
+			assertTrue(message.contains("ListenMain.listenThrough"), message);
+		}));
+		assertAll(checks);
+	}
+
+	/**
+	 * A library the submission calls may create a datagram socket of a class of its
+	 * own, and bind it in its constructor or later. With instrumentation, the port
+	 * it binds needs the entry, unless the system picks it.
+	 */
+	private static void assertALibraryBindsItsOwnDatagramSocketClass() {
+		InetAddress loopback = InetAddress.getLoopbackAddress();
+		Map<String, ListenMain.LibraryCall> ways = Map.of("later", LibraryDatagramSocket::bindLater, "at once",
+				LibraryDatagramSocket::bindAtOnce, "multicast", LibraryDatagramSocket::bindMulticastAtOnce);
+		List<Executable> checks = new ArrayList<>();
+		ways.forEach((name, way) -> {
+			checks.add(() -> assertDoesNotThrow(
+					() -> ListenMain.bindThroughALibrary(way, new InetSocketAddress(loopback, PORT)), name));
+			checks.add(() -> assertDoesNotThrow(
+					() -> ListenMain.bindThroughALibrary(way, new InetSocketAddress(loopback, 0)), name));
+			checks.add(() -> assertThrows(SecurityException.class,
+					() -> ListenMain.bindThroughALibrary(way, new InetSocketAddress(loopback, PORT + 1)), name));
+			checks.add(() -> assertThrows(SecurityException.class,
+					() -> ListenMain.bindThroughALibrary(way, new InetSocketAddress(PORT)), name));
+		});
+		assertAll(checks);
+	}
+
+	/**
+	 * The submission may bind a datagram socket of a class of a library, which the
+	 * library created, to the port the policy names and to one the system picks.
+	 */
+	private static void assertASocketOfALibraryIsBoundByThePolicy() {
+		InetAddress loopback = InetAddress.getLoopbackAddress();
+		assertAll(() -> assertDoesNotThrow(() -> bindSocketOfALibrary(new InetSocketAddress(loopback, PORT))),
+				() -> assertDoesNotThrow(() -> bindSocketOfALibrary(new InetSocketAddress(loopback, 0))),
+				() -> assertThrows(SecurityException.class, () -> bindSocketOfALibrary(new InetSocketAddress(PORT))),
+				() -> assertThrows(SecurityException.class,
+						() -> bindSocketOfALibrary(new InetSocketAddress(loopback, PORT + 1))));
+	}
+
+	/**
+	 * Hands the submission a socket of a library to bind, and closes it.
+	 *
+	 * @param address where it listens
+	 * @throws IOException if the port is taken
+	 */
+	private static void bindSocketOfALibrary(SocketAddress address) throws IOException {
+		try (DatagramSocket socket = LibraryDatagramSocket.unbound()) {
+			ListenMain.bindSocketOfALibrary(socket, address);
+		}
+	}
+
+	/** Binding a datagram socket or channel later obeys the policy. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	void test_datagramBindsFollowThePolicyMavenArchunitAspectJ() {
+		assertDatagramBindsFollowThePolicy();
+	}
+
+	/** The submission binds a socket of a library by the policy. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	void test_aSocketOfALibraryIsBoundByThePolicyMavenArchunitAspectJ() {
+		assertASocketOfALibraryIsBoundByThePolicy();
+	}
+
+	/** A datagram socket of the submission's own class cannot hide its port. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	void test_ownDatagramSocketClassesAreRefusedMavenArchunitAspectJ() {
+		assertOwnDatagramSocketClassesAreRefused();
+	}
+
+	/** Binding a datagram socket or channel later obeys the policy. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	void test_datagramBindsFollowThePolicyMavenArchunitInstrumentation() {
+		assertDatagramBindsFollowThePolicy();
+	}
+
+	/** The submission binds a socket of a library by the policy. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	void test_aSocketOfALibraryIsBoundByThePolicyMavenArchunitInstrumentation() {
+		assertASocketOfALibraryIsBoundByThePolicy();
+	}
+
+	/** A datagram socket of the submission's own class cannot hide its port. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	void test_ownDatagramSocketClassesAreRefusedMavenArchunitInstrumentation() {
+		assertOwnDatagramSocketClassesAreRefused();
+	}
+
+	/** A library may bind a datagram socket of a class of its own. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	void test_aLibraryBindsItsOwnDatagramSocketClassMavenArchunitInstrumentation() {
+		assertALibraryBindsItsOwnDatagramSocketClass();
+	}
+
+	/** Binding a datagram socket or channel later obeys the policy. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	void test_datagramBindsFollowThePolicyMavenWalaAspectJ() {
+		assertDatagramBindsFollowThePolicy();
+	}
+
+	/** The submission binds a socket of a library by the policy. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	void test_aSocketOfALibraryIsBoundByThePolicyMavenWalaAspectJ() {
+		assertASocketOfALibraryIsBoundByThePolicy();
+	}
+
+	/** A datagram socket of the submission's own class cannot hide its port. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	void test_ownDatagramSocketClassesAreRefusedMavenWalaAspectJ() {
+		assertOwnDatagramSocketClassesAreRefused();
+	}
+
+	/** Binding a datagram socket or channel later obeys the policy. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	void test_datagramBindsFollowThePolicyMavenWalaInstrumentation() {
+		assertDatagramBindsFollowThePolicy();
+	}
+
+	/** The submission binds a socket of a library by the policy. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	void test_aSocketOfALibraryIsBoundByThePolicyMavenWalaInstrumentation() {
+		assertASocketOfALibraryIsBoundByThePolicy();
+	}
+
+	/** A datagram socket of the submission's own class cannot hide its port. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	void test_ownDatagramSocketClassesAreRefusedMavenWalaInstrumentation() {
+		assertOwnDatagramSocketClassesAreRefused();
+	}
+
+	/** A library may bind a datagram socket of a class of its own. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
+	void test_aLibraryBindsItsOwnDatagramSocketClassMavenWalaInstrumentation() {
+		assertALibraryBindsItsOwnDatagramSocketClass();
 	}
 }

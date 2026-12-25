@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
 
+import java.net.DatagramSocket;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -20,10 +21,11 @@ final class JavaAspectJRewrittenClasses {
 	static final String SUPER_CALL = "super-call";
 
 	/**
-	 * The kind of join point that stands for the call of an overridden method
-	 * through {@code super} in the method overriding it.
+	 * How the kind of join point starts that stands for the call of a method
+	 * through {@code super} in one of the same name, such as its override. The name
+	 * and parameter types of that one follow.
 	 */
-	static final String OVERRIDDEN_CALL = "overridden-call";
+	static final String OVERRIDDEN_CALL = "overridden-call ";
 
 	/** The prepared classes, each as its class loader's identity and its name. */
 	@Nonnull
@@ -101,6 +103,18 @@ final class JavaAspectJRewrittenClasses {
 	 * @return {@code true} for a constructor of a prepared class
 	 */
 	static boolean isConstructorOf(@Nonnull Signature signature) {
-		return "<init>".equals(signature.getName()) && contains(signature.getDeclaringType());
+		return "<init>".equals(signature.getName()) && checksItsConstruction(signature.getDeclaringType());
+	}
+
+	/**
+	 * Whether the {@code super(...)} call of a prepared class is all there is to
+	 * check when an object of it is created. A datagram socket of an own class
+	 * stays refused, since its methods can give Ares other answers than the JDK.
+	 *
+	 * @param type the class
+	 * @return {@code true} if it is
+	 */
+	static boolean checksItsConstruction(@Nonnull Class<?> type) {
+		return contains(type) && !DatagramSocket.class.isAssignableFrom(type);
 	}
 }

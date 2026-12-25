@@ -109,7 +109,7 @@ public final class JavaAspectJCallCheck {
 		this.owner = owner;
 		this.member = member;
 		this.descriptor = descriptor;
-		boolean overridden = "overridden".equals(form);
+		boolean overridden = form.startsWith("overridden ");
 		this.throughSuper = "super".equals(form) || overridden;
 		boolean constructor = "<init>".equals(member);
 		this.onObject = "object".equals(form) || throughSuper && !constructor;
@@ -119,7 +119,8 @@ public final class JavaAspectJCallCheck {
 		Arrays.fill(names, "");
 		int modifiers = Modifier.PUBLIC | (constructor || onObject ? 0 : Modifier.STATIC);
 		this.call = factory.makeSJP(
-				overridden ? JavaAspectJRewrittenClasses.OVERRIDDEN_CALL
+				overridden
+						? JavaAspectJRewrittenClasses.OVERRIDDEN_CALL + form.substring("overridden ".length())
 						: throughSuper ? JavaAspectJRewrittenClasses.SUPER_CALL
 						: constructor ? JoinPoint.CONSTRUCTOR_CALL : JoinPoint.METHOD_CALL,
 				constructor
@@ -149,7 +150,7 @@ public final class JavaAspectJCallCheck {
 			@Nonnull Class<?> owner, @Nonnull String member, @Nonnull MethodType descriptor, @Nonnull String form)
 			throws ReflectiveOperationException {
 		List<String> parameters = Arrays.stream(descriptor.parameterArray()).map(Class::getName).toList();
-		List<Advice> advice = "<init>".equals(member) && JavaAspectJRewrittenClasses.contains(owner) ? List.of()
+		List<Advice> advice = "<init>".equals(member) && JavaAspectJRewrittenClasses.checksItsConstruction(owner) ? List.of()
 				: AllAdvice.LIST.stream()
 						.filter(candidate -> candidate.calls().matches(owner, member, parameters, receiver -> true))
 						.toList();

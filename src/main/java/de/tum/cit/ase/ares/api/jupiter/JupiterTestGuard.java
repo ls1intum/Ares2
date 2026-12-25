@@ -19,6 +19,7 @@ import org.apiguardian.api.API.Status;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.extension.*;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.platform.commons.support.AnnotationSupport;
 import org.junit.platform.commons.support.ModifierSupport;
 import org.junit.platform.commons.support.ReflectionSupport;
@@ -191,6 +192,32 @@ public final class JupiterTestGuard
 			} catch (Throwable failure) {
 				throw redactHiddenLifecycleFailure(failure);
 			}
+		} finally {
+			capture.close();
+		}
+	}
+
+	/**
+	 * Runs what Ares itself runs for a class before JUnit's shared phases, as
+	 * {@link #proceedWithSharedPhase} runs those: not at all while the shared
+	 * phases are held back, and without output when the class or a test of it is
+	 * hidden. The caller reports a failure.
+	 *
+	 * @param context the class's context
+	 * @param phase   what to run
+	 * @throws Throwable the failure of the phase, unchanged
+	 */
+	static void runBeforeSharedPhases(ExtensionContext context, Executable phase) throws Throwable {
+		if (sharedPhaseDecision(context).isPresent()) {
+			return;
+		}
+		if (!isHidden(context) && !containsHiddenTest(context)) {
+			phase.execute();
+			return;
+		}
+		HiddenOutputCapture capture = HiddenOutputCapture.start();
+		try {
+			phase.execute();
 		} finally {
 			capture.close();
 		}
@@ -490,6 +517,40 @@ public final class JupiterTestGuard
 	static RuntimeException callbackFailure(ExtensionContext context, Throwable failure) {
 		Throwable safe = isHidden(context) ? redactHiddenLifecycleFailure(failure)
 				: ReportingUtils.processBlockedAction(failure, JupiterContext.of(context));
+		if (safe instanceof Error error) {
+			throw error;
+		}
+		return (RuntimeException) safe;
+	}
+
+	/**
+	 * Reports a failure of what Ares runs before a class or container starts: like
+	 * {@link #callbackFailure}, and as the fixed hidden text for a class that runs
+	 * a hidden test, whose report the class's failure replaces.
+	 *
+	 * @param context the context of the class or container.
+	 * @param failure the failure.
+	 * @return the failure to throw instead.
+	 */
+	static RuntimeException containerFailure(ExtensionContext context, Throwable failure) {
+		if (context.getTestMethod().isEmpty() && containsHiddenTest(context)) {
+			return (RuntimeException) redactHiddenLifecycleFailure(failure);
+		}
+		return callbackFailure(context, failure);
+	}
+
+	/**
+	 * Reports a failure of a test class's static initialiser like one of a test's
+	 * constructor, see {@link #invocationFailure}, and as the fixed hidden text for
+	 * a class that runs a hidden test.
+	 *
+	 * @param context the context of the class.
+	 * @param failure the failure.
+	 * @return the failure to throw instead.
+	 */
+	static RuntimeException initialiserFailure(ExtensionContext context, Throwable failure) {
+		Throwable safe = containsHiddenTest(context) ? redactHiddenLifecycleFailure(failure)
+				: invocationFailure(context, failure);
 		if (safe instanceof Error error) {
 			throw error;
 		}

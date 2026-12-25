@@ -1,5 +1,9 @@
 package de.tum.cit.ase.ares.integration.aop.forbidden.subject.unwovenCalls;
 
+import java.net.DatagramSocket;
+import java.net.SocketException;
+import java.util.Timer;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -84,6 +88,21 @@ public final class OverridesMain {
 		}
 	}
 
+	/** Creates a timer of an own class, whose thread starts at once. */
+	public static void createOwnTimer() {
+		new OwnTimer().cancel();
+	}
+
+	/**
+	 * Creates a datagram socket of an own class through a reference.
+	 *
+	 * @throws Exception if the socket cannot be opened
+	 */
+	public static void createOwnDatagramSocket() throws Exception {
+		Callable<DatagramSocket> creation = OwnDatagramSocket::new;
+		creation.call().close();
+	}
+
 	/**
 	 * Returns an executor whose override hands on.
 	 *
@@ -91,6 +110,28 @@ public final class OverridesMain {
 	 */
 	public static ExecutorService handingPool() {
 		return new HandingPool();
+	}
+
+	/** A timer that names its thread through {@code super(...)}. */
+	private static final class OwnTimer extends Timer {
+
+		/** Creates it. */
+		OwnTimer() {
+			super("penguin", true);
+		}
+	}
+
+	/** A datagram socket that takes any free port. */
+	private static final class OwnDatagramSocket extends DatagramSocket {
+
+		/**
+		 * Creates it.
+		 *
+		 * @throws SocketException if it cannot be opened
+		 */
+		OwnDatagramSocket() throws SocketException {
+			super(0);
+		}
 	}
 
 	/** An executor whose override hands on. */

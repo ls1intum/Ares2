@@ -153,6 +153,7 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 		if (supervisedScopeWasDerived) {
 			javaProjectScanner.requireDerivedScopeToCoverTheProject(packageName);
 		}
+		javaCreator.requireScopeToMatchSupervisedPackage(buildMode);
 		javaCreator.requireNoProductionClassNamedLikeAnExemptedOne(buildMode);
 		javaCreator.requireNoAddressResolver();
 		javaCreator.requireWovenSupervisedClasses(aopMode);

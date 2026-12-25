@@ -77,6 +77,11 @@ public final class GeneratedStackFrames {
 							return body.call();
 						}
 
+						/** Named like the method AspectJ moves a checked call into. */
+						public static Object submit_aroundBody1$advice(java.util.concurrent.Callable<?> body) throws Exception {
+							return body.call();
+						}
+
 						/** Registers this class with a backend from its own code, as the generated hook does. */
 						public static void register(Class<?> backend, String prefix) throws Exception {
 							java.lang.reflect.Method register = backend.getDeclaredMethod("registerGeneratedHookLoader", Class.class,
@@ -280,6 +285,14 @@ public final class GeneratedStackFrames {
 				"the generated timeout's own submission must be exempt");
 		Assertions.assertTrue(exempted(copied, loader, nothing, GENERATED_HOOK, "executeWithTimeout",
 				GENERATED_HOOK_FACTORY, "newThread"), "its thread factory's frame must be skipped");
+		Assertions
+				.assertTrue(
+						exempted(copied, loader, GENERATED_PACKAGE, GENERATED_HOOK, "executeWithTimeout",
+								GENERATED_HOOK, "submit_aroundBody1$advice"),
+						"the method AspectJ moves the submission into must be skipped");
+		Assertions.assertFalse(
+				exempted(copied, loader, nothing, GENERATED_HOOK, "call", GENERATED_HOOK, "submit_aroundBody1$advice"),
+				"that method alone must not make another method exempt");
 		Assertions.assertFalse(exempted(copied, plantedLoader, nothing, GENERATED_HOOK, "executeWithTimeout"),
 				"a planted copy loaded from the student's output must not be exempt");
 		Assertions.assertFalse(exempted(copied, forgedLoader, nothing, GENERATED_HOOK, "executeWithTimeout"),
@@ -548,5 +561,63 @@ public final class GeneratedStackFrames {
 			body = () -> inside(from, className, methodName, inner);
 		}
 		return (Boolean) body.call();
+	}
+
+	/**
+	 * Checks that the watchdog's own way to start a thread needs no allowance, and
+	 * that a method of the same name in another class does.
+	 *
+	 * @param backend the checks to ask, in either mode.
+	 * @throws Exception if a call fails
+	 */
+	public static void verifyWatchdogExemption(Class<?> backend) throws Exception {
+		Method check = backend.getDeclaredMethod("isThreadCreationFromAresTimeout", String.class);
+		check.setAccessible(true);
+		AskingThread asking = new AskingThread(check);
+		Method start = Class.forName("de.tum.cit.ase.ares.api.internal.AbandonedRun")
+				.getDeclaredMethod("startOwnThread", Thread.class);
+		start.setAccessible(true);
+		start.invoke(null, asking);
+		Assertions.assertEquals(Boolean.TRUE, asking.answer, "the watchdog's own thread");
+		startOwnThread(asking);
+		Assertions.assertEquals(Boolean.FALSE, asking.answer, "a method of the same name elsewhere");
+	}
+
+	/**
+	 * Has the name of the watchdog's method, but not its class.
+	 *
+	 * @param thread the thread to start.
+	 */
+	private static void startOwnThread(Thread thread) {
+		thread.start();
+	}
+
+	/** A thread that asks the check when it should start, and never runs. */
+	private static final class AskingThread extends Thread {
+
+		/** The check to ask. */
+		private final Method check;
+
+		/** What the check said last. */
+		private Object answer;
+
+		/**
+		 * Creates it.
+		 *
+		 * @param check the check to ask.
+		 */
+		private AskingThread(Method check) {
+			this.check = check;
+		}
+
+		/** Asks the check instead of starting. */
+		@Override
+		public synchronized void start() {
+			try {
+				answer = check.invoke(null, "de.tum.cit.matches.nothing");
+			} catch (ReflectiveOperationException broken) {
+				throw new IllegalStateException(broken);
+			}
+		}
 	}
 }

@@ -144,6 +144,7 @@ class JavaAspectJCallRewriterTest {
 					@Override public void execute(Runnable task) { super.execute(task); }
 					@Override public Future<?> submit(Runnable task) { return super.submit((Runnable) () -> log("other")); }
 					void again(Runnable task) { super.execute(task); }
+					void execute(String name, Runnable task) { super.execute(task); }
 				}
 				static class Marked {
 					static final String MARKER = "Lde/tum/cit/ase/ares/api/aop/java/aspectj/adviceandpointcut/JavaAspectJWoven;";
@@ -322,15 +323,16 @@ class JavaAspectJCallRewriterTest {
 	}
 
 	/**
-	 * Only an override that does more than hand on gets a check in the name of the
-	 * method it overrides.
+	 * An override that only hands on gets no check. One that does more gets it in
+	 * its own name, and so does another method of the same name.
 	 */
 	@ParameterizedTest
 	@EnumSource(Compiler.class)
 	void onlyAnOverrideDoingMoreIsChecked(Compiler compiler) throws Exception {
 		Set<String> checkedOverrides = new HashSet<>();
 		JavaAspectJCallRewriter.rewrite(read(CLASSES.get(compiler), "Shapes$Overriding"), checkedOverrides);
-		assertEquals(Set.of("submit[java.lang.Runnable]"), checkedOverrides);
+		assertEquals(Set.of("submit[java.lang.Runnable]", "execute[java.lang.String, java.lang.Runnable]"),
+				checkedOverrides);
 	}
 
 	/**

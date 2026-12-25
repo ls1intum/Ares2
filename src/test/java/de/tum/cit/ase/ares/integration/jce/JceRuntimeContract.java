@@ -54,6 +54,7 @@ public final class JceRuntimeContract {
 				throw new AssertionError("A denied mutation changed the fixture: " + action);
 			}
 		}
+		requireDenied(() -> JceCryptoSubject.mutate(file, "view"), file, "Files.readAttributes");
 		verifyProvider(file, namespace);
 		verifyClassIdentity(file, namespace);
 		System.out.println("JCE_BOUNDARY_PASSED");
@@ -166,13 +167,21 @@ public final class JceRuntimeContract {
 	 * fixture.
 	 */
 	private static void requireDenied(CheckedOperation operation, Path file) throws Exception {
+		requireDenied(operation, file, "");
+	}
+
+	/**
+	 * Accepts only a filesystem SecurityException naming the operation's actual
+	 * fixture and the given advice.
+	 */
+	private static void requireDenied(CheckedOperation operation, Path file, String advice) throws Exception {
 		try {
 			operation.run();
 		} catch (Exception failure) {
 			Throwable cause = failure;
 			while (cause != null) {
-				if (cause instanceof SecurityException
-						&& cause.getMessage().contains(file.toAbsolutePath().toString())) {
+				if (cause instanceof SecurityException && cause.getMessage().contains(file.toAbsolutePath().toString())
+						&& cause.getMessage().contains(advice)) {
 					return;
 				}
 				cause = cause.getCause();

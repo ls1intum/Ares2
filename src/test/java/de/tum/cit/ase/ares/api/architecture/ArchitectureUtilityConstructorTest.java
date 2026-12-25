@@ -29,6 +29,7 @@ class ArchitectureUtilityConstructorTest {
 			"de.tum.cit.ase.ares.api.architecture.java.wala.ReachabilityChecker",
 			"de.tum.cit.ase.ares.api.architecture.java.wala.WalaPathClassification",
 			"de.tum.cit.ase.ares.api.architecture.java.archunit.TypeAnnotationDependencies",
+			"de.tum.cit.ase.ares.api.architecture.java.archunit.CurrentThreadInterrupt",
 			"de.tum.cit.ase.ares.api.architecture.java.archunit.JavaArchunitTestCaseCollection",
 			"de.tum.cit.ase.ares.api.architecture.java.archunit.JavaArchunitSupervisedClasses" })
 	void refusesToBeInstantiated(String binaryName) throws ReflectiveOperationException {

@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.StringJoiner;
 
@@ -106,16 +107,19 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 
 	/**
 	 * Whether the agent prepared a class. The class is loaded now, before any
-	 * student code runs, but not initialised. Without the agent, for a class loaded
-	 * before it or for one it could not change, the answer is no.
+	 * student code runs, but not initialised, and so is the one it is nested in:
+	 * loaded later, during a transformation, that one would stay as it is. Without
+	 * the agent, for a class loaded before it or for one it could not change, the
+	 * answer is no.
 	 *
 	 * @param className the binary name
 	 * @return {@code true} if its calls are checked while it runs
 	 */
 	public static boolean covers(@Nonnull String className) {
 		try {
-			return JavaAspectJRewrittenClasses
-					.contains(Class.forName(className, false, JavaAspectJCallRewriter.class.getClassLoader()));
+			Class<?> type = Class.forName(className, false, JavaAspectJCallRewriter.class.getClassLoader());
+			Objects.requireNonNull(type.getNestHost());
+			return JavaAspectJRewrittenClasses.contains(type);
 		} catch (ClassNotFoundException | LinkageError notLoaded) {
 			return false;
 		}
@@ -186,7 +190,7 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 	 * @return {@code false} if they never do
 	 */
 	private static boolean mayBeChecked(@Nonnull String owner, @Nonnull String name, @Nonnull String descriptor) {
-		return !owner.startsWith("[") && Checked.CALLS.hasName(name)
+		return !owner.startsWith("[") && Checked.CALLS.hasName(owner.replace('/', '.'), name)
 				&& !("<init>".equals(name) && ("java/lang/Object".equals(owner)
 						|| JavaAspectJUnobservableAccessCheck.opensNothing(owner.replace('/', '.'),
 								JavaAspectJUnobservableAccessCheck.parameterTypesOf(descriptor))));
@@ -526,15 +530,18 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 
 			@Override
 			public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean ofInterface) {
-				boolean ofOverridden = !"<init>".equals(name) && methodKey.equals(name + descriptor);
-				if (opcode == Opcodes.INVOKESPECIAL && isThroughSuper(owner, name) && !(ofOverridden && handsOn)
+				boolean ofSameName = !"<init>".equals(name) && methodName.equals(name);
+				if (opcode == Opcodes.INVOKESPECIAL && isThroughSuper(owner, name)
+						&& !((name + descriptor).equals(methodKey) && handsOn)
 						&& mayBeChecked(owner, name, descriptor)) {
 					changed = true;
-					if (ofOverridden) {
-						checkedOverrides.add(name + JavaAspectJUnobservableAccessCheck.parameterTypesOf(descriptor));
+					String enclosing = methodName + JavaAspectJUnobservableAccessCheck
+							.parameterTypesOf(methodKey.substring(methodName.length()));
+					if (ofSameName) {
+						checkedOverrides.add(enclosing);
 					}
 					visitCheckBefore(new Target(owner, name, descriptor,
-							ofOverridden ? Target.OVERRIDDEN : Target.THROUGH_SUPER));
+							ofSameName ? Target.OVERRIDDEN + enclosing : Target.THROUGH_SUPER));
 				}
 				super.visitMethodInsn(opcode, owner, name, descriptor, ofInterface);
 			}
@@ -630,7 +637,7 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 	 * @param owner      the internal name of the class the call names
 	 * @param name       the method name, {@code <init>} for a constructor
 	 * @param descriptor the method descriptor
-	 * @param form       how it is reached, one of the constants
+	 * @param form       how it is reached, starting with one of the constants
 	 */
 	private record Target(@Nonnull String owner, @Nonnull String name, @Nonnull String descriptor,
 			@Nonnull String form) {
@@ -644,7 +651,10 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 		/** Called through {@code super}, or a {@code super(...)}. */
 		static final String THROUGH_SUPER = "super";
 
-		/** The overridden method, called through {@code super} in its override. */
-		static final String OVERRIDDEN = "overridden";
+		/**
+		 * Called through {@code super} in an override or another method of its name,
+		 * whose name and parameter types follow.
+		 */
+		static final String OVERRIDDEN = "overridden ";
 	}
 }

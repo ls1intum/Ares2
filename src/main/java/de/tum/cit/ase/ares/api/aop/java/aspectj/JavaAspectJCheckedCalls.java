@@ -29,7 +29,7 @@ public final class JavaAspectJCheckedCalls {
 
 	/** One {@code call(...)} of a pointcut and the receiver types it asks for. */
 	@Nonnull
-	static final Pattern CALL = Pattern.compile("call\\((?:\\S+ )?([\\w.$]+)\\+?\\.(\\w+)\\(([\\w.$, ]*)\\)\\)"
+	static final Pattern CALL = Pattern.compile("call\\((?:\\S+ )?([\\w.$]+)\\+?\\.(\\w+|\\*)\\(([\\w.$, ]*)\\)\\)"
 			+ "((?: (?:&&|\\|\\|) \\(?target\\([\\w.$+]+\\)\\)?)*)");
 
 	/** One receiver type a pointcut asks for. */
@@ -49,13 +49,25 @@ public final class JavaAspectJCheckedCalls {
 	 *
 	 * @param type           the class whose method, or whose subclass's method, it
 	 *                       is
-	 * @param name           the method name, {@code <init>} for a constructor
+	 * @param name           the method name, {@code <init>} for a constructor,
+	 *                       {@code *} for every method
 	 * @param parameterTypes the parameter types, {@code ..} standing for any number
 	 *                       of any type
 	 * @param targets        the receiver types it asks for, empty for any
 	 */
 	private record CheckedCall(@Nonnull String type, @Nonnull String name, @Nonnull List<String> parameterTypes,
 			@Nonnull Set<String> targets) {
+
+		/**
+		 * Whether a method called on a type has the name this call asks for.
+		 *
+		 * @param typeName   the binary name of the type
+		 * @param methodName the method name
+		 * @return {@code true} if it has
+		 */
+		boolean names(@Nonnull String typeName, @Nonnull String methodName) {
+			return name.equals(methodName) || "*".equals(name) && type.equals(typeName) && !"<init>".equals(methodName);
+		}
 	}
 
 	/**
@@ -175,13 +187,15 @@ public final class JavaAspectJCheckedCalls {
 	}
 
 	/**
-	 * Whether any checked call has the given method name.
+	 * Whether any checked call has the given method name. A pointcut for every
+	 * method of a type counts for that type alone.
 	 *
-	 * @param name the method name, {@code <init>} for a constructor
+	 * @param typeName the binary name of the class the code names
+	 * @param name     the method name, {@code <init>} for a constructor
 	 * @return {@code true} if one has
 	 */
-	public boolean hasName(@Nonnull String name) {
-		return calls.stream().anyMatch(call -> call.name().equals(name));
+	public boolean hasName(@Nonnull String typeName, @Nonnull String name) {
+		return calls.stream().anyMatch(call -> call.names(typeName, name));
 	}
 
 	/**
@@ -196,10 +210,10 @@ public final class JavaAspectJCheckedCalls {
 	 */
 	public boolean matches(@Nonnull Class<?> owner, @Nonnull String name, @Nonnull List<String> parameterTypes,
 			@Nonnull Predicate<String> receiver) {
-		return hasName(name) && (contains(owner.getName(), name, parameterTypes, receiver)
+		return contains(owner.getName(), name, parameterTypes, receiver)
 				|| owner.getSuperclass() != null && matches(owner.getSuperclass(), name, parameterTypes, receiver)
 				|| Arrays.stream(owner.getInterfaces())
-						.anyMatch(above -> matches(above, name, parameterTypes, receiver)));
+						.anyMatch(above -> matches(above, name, parameterTypes, receiver));
 	}
 
 	/**
@@ -215,7 +229,7 @@ public final class JavaAspectJCheckedCalls {
 	boolean contains(@Nonnull String typeName, @Nonnull String name, @Nonnull List<String> parameterTypes,
 			@Nonnull Predicate<String> receiver) {
 		return calls.stream()
-				.anyMatch(call -> call.type().equals(typeName) && call.name().equals(name)
+				.anyMatch(call -> call.type().equals(typeName) && call.names(typeName, name)
 						&& matches(call.parameterTypes(), parameterTypes)
 						&& (call.targets().isEmpty() || call.targets().stream().anyMatch(receiver)));
 	}

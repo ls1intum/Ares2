@@ -340,6 +340,10 @@ class UnwovenCallsTest {
 	 * instrumentation checks inside the JDK, also below the calls of the JDK.
 	 */
 	private static void overrides() {
+		assertDoesNotThrow(OverridesMain::createOwnTimer);
+		assertRefused("createOwnTimer", "java.util.TimerThread", OverridesMain::createOwnTimer);
+		assertRefused("createOwnDatagramSocket", "a datagram socket of the class",
+				OverridesMain::createOwnDatagramSocket);
 		assertDoesNotThrow(OverridesMain::submitToHandingPool);
 		assertRefused("submitToHandingPool", "SubmittedTask", OverridesMain::submitToHandingPool);
 		assertDoesNotThrow(OverridesMain::runOnHandingPool);
