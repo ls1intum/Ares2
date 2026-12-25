@@ -195,9 +195,9 @@ public final class TimeoutUtils {
 		long timeoutNanos = timeoutNanos(timeout.get());
 		boolean privilegedTimeout = ConfigurationUtils.getNonprivilegedFailureMessage(context).isPresent();
 		Runnable liftTheLimit = run.limit(Math.max(timeoutNanos, 0), terminationGraceNanos);
-		return executeWithTimeout(timeoutNanos, () -> rethrowThrowableSafe(execution), liftTheLimit,
-				worker -> run.stop(worker::interrupt, () -> !worker.isAlive(), before, terminationGraceNanos,
-						nameOf(context)),
+		return executeWithTimeout(
+				timeoutNanos, () -> rethrowThrowableSafe(execution), liftTheLimit, worker -> run.stop(worker::interrupt,
+						() -> !worker.isAlive(), before, terminationGraceNanos, nameOf(context)),
 				() -> generateTimeoutFailure(timeout.get(), privilegedTimeout));
 	}
 
