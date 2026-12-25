@@ -6,20 +6,26 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.unwovenCalls.OverridesMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.unwovenCalls.UnwovenCallsMain;
 
 /**
@@ -179,6 +185,34 @@ class UnwovenCallsTest {
 		threads();
 	}
 
+	/** Overrides that call the overridden method, ArchUnit and AspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyUnwovenCalls.yaml", withinPath = WITHIN)
+	void overridesMavenArchunitAspectJ() throws Exception {
+		overrides();
+	}
+
+	/** Overrides that call the overridden method, WALA and AspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/aspectj/PolicyUnwovenCalls.yaml", withinPath = WITHIN)
+	void overridesMavenWalaAspectJ() throws Exception {
+		overrides();
+	}
+
+	/** A file that appears after the check, ArchUnit and AspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyUnwovenCalls.yaml", withinPath = WITHIN)
+	void fileAppearingMavenArchunitAspectJ() throws Exception {
+		fileAppearing();
+	}
+
+	/** A file that appears after the check, WALA and AspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/aspectj/PolicyUnwovenCalls.yaml", withinPath = WITHIN)
+	void fileAppearingMavenWalaAspectJ() throws Exception {
+		fileAppearing();
+	}
+
 	/** The members a structural test sees stay those the student wrote. */
 	@Test
 	void addedMethodsAreSyntheticAndPrivate() {
@@ -187,7 +221,7 @@ class UnwovenCallsTest {
 		assertFalse(added.isEmpty());
 		assertTrue(
 				added.stream().allMatch(method -> method.isSynthetic() && Modifier.isPrivate(method.getModifiers())));
-		assertEquals(15L, Arrays.stream(UnwovenCallsMain.class.getDeclaredMethods())
+		assertEquals(16L, Arrays.stream(UnwovenCallsMain.class.getDeclaredMethods())
 				.filter(method -> !method.isSynthetic()).count());
 	}
 
@@ -266,6 +300,71 @@ class UnwovenCallsTest {
 		assertRefused("startThroughMethodReference", "ReferencedThread", UnwovenCallsMain::startThroughMethodReference);
 		assertRefused("", "OwnThread", UnwovenCallsMain::startThroughSuper);
 		assertRefused("", "Task", UnwovenCallsMain::executeThroughSuper);
+	}
+
+	/**
+	 * Starts one thread each through overrides, as the policy permits, and a second
+	 * one, which is refused. An override that hands on counts once, whoever calls
+	 * it, and so does one that puts another task in place. AspectJ only:
+	 * instrumentation checks inside the JDK, also below the calls of the JDK.
+	 */
+	private static void overrides() {
+		assertDoesNotThrow(OverridesMain::submitToHandingPool);
+		assertRefused("submitToHandingPool", "SubmittedTask", OverridesMain::submitToHandingPool);
+		assertDoesNotThrow(OverridesMain::runOnHandingPool);
+		assertRefused("runOnHandingPool", "AsyncTask", OverridesMain::runOnHandingPool);
+		assertDoesNotThrow(OverridesMain::executeOnHandingThread);
+		assertRefused("executeOnHandingThread", "FactoryTask", OverridesMain::executeOnHandingThread);
+		assertDoesNotThrow(OverridesMain::executeThroughTwoHandingOverrides);
+		assertRefused("executeThroughTwoHandingOverrides", "HandedTask",
+				OverridesMain::executeThroughTwoHandingOverrides);
+		assertDoesNotThrow(OverridesMain::executeThroughTwoChangingOverrides);
+		assertRefused("", "ChangedTask", OverridesMain::executeThroughTwoChangingOverrides);
+		assertRefused("again", "RepeatedTask", OverridesMain::executeTwicePastAnOverride);
+		ExecutorService pool = OverridesMain.handingPool();
+		try {
+			assertDoesNotThrow(() -> pool.execute(() -> {
+			}));
+		} finally {
+			pool.shutdown();
+		}
+	}
+
+	/**
+	 * Opens a file through a reference where the policy lets the code create it and
+	 * not overwrite it, and another file appears there after the check.
+	 */
+	private static void fileAppearing() throws Exception {
+		assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+		Files.deleteIfExists(CREATED);
+		try {
+			assertRefused("createThroughOptionSetReference", "unwoven-calls-created.txt",
+					() -> UnwovenCallsMain.createThroughOptionSetReference(CREATED.toString(), creating(CREATED)));
+		} finally {
+			Files.deleteIfExists(CREATED);
+		}
+	}
+
+	/**
+	 * Returns an attribute that creates a file when the JDK reads it.
+	 *
+	 * @param file the file
+	 * @return the attribute
+	 */
+	private static FileAttribute<?> creating(Path file) {
+		return new FileAttribute<Object>() {
+
+			@Override
+			public String name() {
+				return "posix:permissions";
+			}
+
+			@Override
+			public Object value() {
+				assertDoesNotThrow(() -> Files.createFile(file));
+				return PosixFilePermissions.fromString("rw-------");
+			}
+		};
 	}
 
 	/**

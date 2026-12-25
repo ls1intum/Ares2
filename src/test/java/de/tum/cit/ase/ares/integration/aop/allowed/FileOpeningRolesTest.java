@@ -3742,6 +3742,9 @@ class FileOpeningRolesTest {
 		Path file = archive(READ_ONLY.resolve("old.zip"));
 		withForeignProvider(() -> assertThrows(SecurityException.class, () -> ArchiveMain.read(file)));
 		assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.read(file)));
+		withForeignProvider(
+				() -> assertThrows(SecurityException.class, () -> ArchiveMain.readThroughReference(file)));
+		assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.readThroughReference(file)));
 	}
 
 	/**
@@ -3773,5 +3776,8 @@ class FileOpeningRolesTest {
 		Path file = archive(READ_ONLY.resolve("old.zip"));
 		withForeignProvider(() -> assertThrows(SecurityException.class, () -> ArchiveMain.read(file)));
 		assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.read(file)));
+		withForeignProvider(
+				() -> assertThrows(SecurityException.class, () -> ArchiveMain.readThroughReference(file)));
+		assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.readThroughReference(file)));
 	}
 }

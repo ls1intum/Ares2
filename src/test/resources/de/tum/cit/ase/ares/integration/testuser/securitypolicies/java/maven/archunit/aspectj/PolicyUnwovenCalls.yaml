@@ -47,6 +47,18 @@ regardingTheSupervisedCode:
         ofThisClass: "de.tum.cit.ase.ares.integration.aop.forbidden.subject.unwovenCalls.UnwovenCallsMain$OwnThread"
       - createTheFollowingNumberOfThreads: 1
         ofThisClass: "de.tum.cit.ase.ares.integration.aop.forbidden.subject.unwovenCalls.UnwovenCallsMain$Task"
+      - createTheFollowingNumberOfThreads: 1
+        ofThisClass: "de.tum.cit.ase.ares.integration.aop.forbidden.subject.unwovenCalls.OverridesMain$SubmittedTask"
+      - createTheFollowingNumberOfThreads: 1
+        ofThisClass: "de.tum.cit.ase.ares.integration.aop.forbidden.subject.unwovenCalls.OverridesMain$AsyncTask"
+      - createTheFollowingNumberOfThreads: 1
+        ofThisClass: "de.tum.cit.ase.ares.integration.aop.forbidden.subject.unwovenCalls.OverridesMain$FactoryTask"
+      - createTheFollowingNumberOfThreads: 1
+        ofThisClass: "de.tum.cit.ase.ares.integration.aop.forbidden.subject.unwovenCalls.OverridesMain$HandedTask"
+      - createTheFollowingNumberOfThreads: 1
+        ofThisClass: "de.tum.cit.ase.ares.integration.aop.forbidden.subject.unwovenCalls.OverridesMain$ChangedTask"
+      - createTheFollowingNumberOfThreads: 1
+        ofThisClass: "de.tum.cit.ase.ares.integration.aop.forbidden.subject.unwovenCalls.OverridesMain$RepeatedTask"
     regardingPackageImports:
       - importTheFollowingPackage: "java.io"
       - importTheFollowingPackage: "java.net"

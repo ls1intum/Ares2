@@ -17,8 +17,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import javax.tools.ToolProvider;
@@ -85,7 +87,7 @@ class JavaAspectJCallRewriterTest {
 		protected Class<?> findClass(String name) throws ClassNotFoundException {
 			try {
 				byte[] classFile = Files.readAllBytes(folder.resolve(name.replace('.', '/') + ".class"));
-				byte[] prepared = prepare ? JavaAspectJCallRewriter.rewrite(classFile) : null;
+				byte[] prepared = prepare ? JavaAspectJCallRewriter.rewrite(classFile, new HashSet<>()) : null;
 				byte[] used = prepared == null ? classFile : prepared;
 				return defineClass(name, used, 0, used.length);
 			} catch (IOException missing) {
@@ -132,6 +134,12 @@ class JavaAspectJCallRewriterTest {
 					Unreachable(String s, boolean b, int k) throws IOException {
 						super(b ? s : "" + new FileReader(switch (k) { default -> { if (true) throw new IllegalStateException(); yield "x"; } }));
 					}
+				}
+				static class Overriding extends ScheduledThreadPoolExecutor {
+					Overriding() { super(1); }
+					@Override public void execute(Runnable task) { super.execute(task); }
+					@Override public Future<?> submit(Runnable task) { return super.submit((Runnable) () -> log("other")); }
+					void again(Runnable task) { super.execute(task); }
 				}
 				static class Marked {
 					static final String MARKER = "Lde/tum/cit/ase/ares/api/aop/java/aspectj/adviceandpointcut/JavaAspectJWoven;";
@@ -271,9 +279,9 @@ class JavaAspectJCallRewriterTest {
 	void onlyClassesWithACheckedCallChange(Compiler compiler) throws Exception {
 		Path classes = CLASSES.get(compiler);
 		for (String name : List.of("Shapes", "Shapes$Late", "Shapes$Chosen", "Shapes$Unreachable", "Shapes$Marked")) {
-			assertNotNull(JavaAspectJCallRewriter.rewrite(read(classes, name)), name);
+			assertNotNull(JavaAspectJCallRewriter.rewrite(read(classes, name), new HashSet<>()), name);
 		}
-		assertNull(JavaAspectJCallRewriter.rewrite(read(classes, "Shapes$Named")));
+		assertNull(JavaAspectJCallRewriter.rewrite(read(classes, "Shapes$Named"), new HashSet<>()));
 		try (Loader loader = new Loader(classes, true)) {
 			Class<?> prepared = loader.loadClass("example.Shapes");
 			assertTrue(Arrays.stream(prepared.getDeclaredMethods())
@@ -281,6 +289,18 @@ class JavaAspectJCallRewriterTest {
 					.allMatch(Method::isSynthetic));
 			assertFalse(JavaAspectJRewrittenClasses.contains(prepared));
 		}
+	}
+
+	/**
+	 * Only an override that does more than hand on gets a check in the name of the
+	 * method it overrides.
+	 */
+	@ParameterizedTest
+	@EnumSource(Compiler.class)
+	void onlyAnOverrideDoingMoreIsChecked(Compiler compiler) throws Exception {
+		Set<String> checkedOverrides = new HashSet<>();
+		JavaAspectJCallRewriter.rewrite(read(CLASSES.get(compiler), "Shapes$Overriding"), checkedOverrides);
+		assertEquals(Set.of("submit[java.lang.Runnable]"), checkedOverrides);
 	}
 
 	/**

@@ -8,8 +8,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.StringJoiner;
 
 import javax.annotation.Nonnull;
@@ -35,7 +37,8 @@ import de.tum.cit.ase.ares.api.aop.java.aspectj.JavaAspectJWeavingCheck;
  * class loads, the agent uses this class to put a check before each checked
  * call through {@code super} and each {@code super(...)}, and to lead each
  * checked method or constructor reference through a hidden method that asks
- * first. Every original instruction stays.
+ * first. An override that only hands on gets no check, since whoever calls it is
+ * checked. Every original instruction stays.
  */
 public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 
@@ -130,8 +133,9 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			return null;
 		}
 		try {
-			byte[] rewritten = rewrite(classFile);
-			JavaAspectJRewrittenClasses.add(loader, className.replace('/', '.'));
+			Set<String> checkedOverrides = new HashSet<>();
+			byte[] rewritten = rewrite(classFile, checkedOverrides);
+			JavaAspectJRewrittenClasses.add(loader, className.replace('/', '.'), checkedOverrides);
 			return rewritten;
 		} catch (RuntimeException | Error unchanged) {
 			return null;
@@ -152,19 +156,23 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 	 * Rewrites one class file. A first pass finds what the second needs to know in
 	 * advance: the free local variables and the serialisable references.
 	 *
-	 * @param classFile the class file
+	 * @param classFile        the class file
+	 * @param checkedOverrides takes the names and parameter types of the overrides
+	 *                         whose call of the overridden method gets a check
 	 * @return the new class file, or {@code null} if nothing had to change
 	 */
 	@Nullable
-	static byte[] rewrite(@Nonnull byte[] classFile) {
+	static byte[] rewrite(@Nonnull byte[] classFile, @Nonnull Set<String> checkedOverrides) {
 		ClassReader reader = new ClassReader(classFile);
-		Rewriting survey = new Rewriting(new ClassWriter(0), new Rewriting(null, null));
+		Set<String> handOns = JavaAspectJUnobservableAccessCheck.overridesHandingOn(classFile);
+		Rewriting survey = new Rewriting(new ClassWriter(0), new Rewriting(null, null, handOns, checkedOverrides),
+				handOns, checkedOverrides);
 		reader.accept(survey, ClassReader.EXPAND_FRAMES);
 		if (!survey.changed) {
 			return null;
 		}
 		ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
-		reader.accept(new Rewriting(writer, survey), ClassReader.EXPAND_FRAMES);
+		reader.accept(new Rewriting(writer, survey, handOns, checkedOverrides), ClassReader.EXPAND_FRAMES);
 		return writer.toByteArray();
 	}
 
@@ -200,6 +208,14 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 		@Nullable
 		private final Rewriting survey;
 
+		/** The overrides of the class that only hand on. */
+		@Nonnull
+		private final Set<String> handOns;
+
+		/** Takes the overrides whose call of the overridden method gets a check. */
+		@Nonnull
+		private final Set<String> checkedOverrides;
+
 		/** The number of local variables of each method, by name and descriptor. */
 		@Nonnull
 		private final Map<String, Integer> localVariables = new HashMap<>();
@@ -232,12 +248,18 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 		/**
 		 * Creates one pass.
 		 *
-		 * @param next   writes the class
-		 * @param survey what the first pass found, empty during that pass
+		 * @param next             writes the class
+		 * @param survey           what the first pass found, empty during that pass
+		 * @param handOns          the overrides of the class that only hand on
+		 * @param checkedOverrides takes the overrides whose call of the overridden
+		 *                         method gets a check
 		 */
-		Rewriting(@Nullable ClassVisitor next, @Nullable Rewriting survey) {
+		Rewriting(@Nullable ClassVisitor next, @Nullable Rewriting survey, @Nonnull Set<String> handOns,
+				@Nonnull Set<String> checkedOverrides) {
 			super(Opcodes.ASM9, next);
 			this.survey = survey;
+			this.handOns = handOns;
+			this.checkedOverrides = checkedOverrides;
 		}
 
 		@Override
@@ -252,8 +274,10 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 		@Override
 		public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
 				String[] exceptions) {
+			boolean handsOn = (access & Opcodes.ACC_BRIDGE) != 0 || handOns.contains(JavaAspectJUnobservableAccessCheck
+					.methodKey(name, JavaAspectJUnobservableAccessCheck.parameterTypesOf(descriptor)));
 			return new MethodRewriting(super.visitMethod(access, name, descriptor, signature, exceptions), name,
-					descriptor);
+					descriptor, handsOn);
 		}
 
 		@Override
@@ -364,7 +388,8 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			method.visitInsn(result.getOpcode(Opcodes.IRETURN));
 			method.visitLabel(failed);
 			method.visitFrame(Opcodes.F_SAME1, 0, null, 1, new Object[] { "java/lang/Throwable" });
-			visitStep(method, "failed", "()V", target);
+			method.visitInsn(Opcodes.DUP);
+			visitStep(method, "failed", "(Ljava/lang/Throwable;)V", target);
 			method.visitInsn(Opcodes.ATHROW);
 			method.visitMaxs(0, 0);
 			method.visitEnd();
@@ -437,6 +462,9 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			@Nonnull
 			private final String methodKey;
 
+			/** Whether the method only hands on to the one it overrides. */
+			private final boolean handsOn;
+
 			/** The objects the method created with new and has not finished yet. */
 			@Nonnull
 			private final JavaAspectJUnfinishedObjects unfinishedObjects = new JavaAspectJUnfinishedObjects();
@@ -447,11 +475,14 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			 * @param next       writes the method
 			 * @param name       the name of the method
 			 * @param descriptor the descriptor of the method
+			 * @param handsOn    whether the method only hands on to the one it overrides
 			 */
-			MethodRewriting(@Nullable MethodVisitor next, @Nonnull String name, @Nonnull String descriptor) {
+			MethodRewriting(@Nullable MethodVisitor next, @Nonnull String name, @Nonnull String descriptor,
+					boolean handsOn) {
 				super(Opcodes.ASM9, next);
 				this.methodName = name;
 				this.methodKey = name + descriptor;
+				this.handsOn = handsOn;
 			}
 
 			@Override
@@ -495,10 +526,15 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 
 			@Override
 			public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean ofInterface) {
-				if (opcode == Opcodes.INVOKESPECIAL && isThroughSuper(owner, name)
+				boolean ofOverridden = !"<init>".equals(name) && methodKey.equals(name + descriptor);
+				if (opcode == Opcodes.INVOKESPECIAL && isThroughSuper(owner, name) && !(ofOverridden && handsOn)
 						&& mayBeChecked(owner, name, descriptor)) {
 					changed = true;
-					visitCheckBefore(owner, name, descriptor);
+					if (ofOverridden) {
+						checkedOverrides.add(name + JavaAspectJUnobservableAccessCheck.parameterTypesOf(descriptor));
+					}
+					visitCheckBefore(new Target(owner, name, descriptor,
+							ofOverridden ? Target.OVERRIDDEN : Target.THROUGH_SUPER));
 				}
 				super.visitMethodInsn(opcode, owner, name, descriptor, ofInterface);
 			}
@@ -522,11 +558,10 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			 * Writes the check before a call whose arguments lie ready. They are kept in
 			 * free local variables meanwhile, so each is evaluated once.
 			 *
-			 * @param owner      the internal name of the class the call names
-			 * @param name       the method name
-			 * @param descriptor the method descriptor
+			 * @param target the called method
 			 */
-			private void visitCheckBefore(@Nonnull String owner, @Nonnull String name, @Nonnull String descriptor) {
+			private void visitCheckBefore(@Nonnull Target target) {
+				String descriptor = target.descriptor();
 				Type[] arguments = Type.getArgumentTypes(descriptor);
 				int[] slots = new int[arguments.length];
 				int free = survey.localVariables.getOrDefault(methodKey, 0);
@@ -536,12 +571,12 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 					super.visitVarInsn(arguments[i].getOpcode(Opcodes.ISTORE), slots[i]);
 				}
 				String checked = descriptor.substring(0, descriptor.indexOf(')') + 1) + "V";
-				if (!"<init>".equals(name)) {
+				if (!"<init>".equals(target.name())) {
 					super.visitVarInsn(Opcodes.ALOAD, 0);
 					checked = "(L" + self + ";" + checked.substring(1);
 				}
 				loadFrom(arguments, slots);
-				visitStep(mv, "check", checked, new Target(owner, name, descriptor, Target.THROUGH_SUPER));
+				visitStep(mv, "check", checked, target);
 				loadFrom(arguments, slots);
 			}
 
@@ -608,5 +643,8 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 
 		/** Called through {@code super}, or a {@code super(...)}. */
 		static final String THROUGH_SUPER = "super";
+
+		/** The overridden method, called through {@code super} in its override. */
+		static final String OVERRIDDEN = "overridden";
 	}
 }

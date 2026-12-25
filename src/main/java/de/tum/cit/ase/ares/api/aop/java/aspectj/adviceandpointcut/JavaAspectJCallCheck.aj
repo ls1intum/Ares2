@@ -43,6 +43,10 @@ public final class JavaAspectJCallCheck {
 	@Nonnull
 	private static final Pattern ADVICE_NUMBER = Pattern.compile("\\$(\\d+)\\$[0-9a-f]+$");
 
+	/** The opening this thread runs with an added {@code CREATE_NEW}. */
+	@Nonnull
+	private static final ThreadLocal<JoinPoint> CREATING = new ThreadLocal<>();
+
 	/** The class the call names. */
 	@Nonnull
 	private final Class<?> owner;
@@ -105,7 +109,8 @@ public final class JavaAspectJCallCheck {
 		this.owner = owner;
 		this.member = member;
 		this.descriptor = descriptor;
-		this.throughSuper = "super".equals(form);
+		boolean overridden = "overridden".equals(form);
+		this.throughSuper = "super".equals(form) || overridden;
 		boolean constructor = "<init>".equals(member);
 		this.onObject = "object".equals(form) || throughSuper && !constructor;
 		this.advice = advice;
@@ -114,7 +119,9 @@ public final class JavaAspectJCallCheck {
 		Arrays.fill(names, "");
 		int modifiers = Modifier.PUBLIC | (constructor || onObject ? 0 : Modifier.STATIC);
 		this.call = factory.makeSJP(
-				throughSuper ? JavaAspectJRewrittenClasses.SUPER_CALL : constructor ? JoinPoint.CONSTRUCTOR_CALL : JoinPoint.METHOD_CALL,
+				overridden ? JavaAspectJRewrittenClasses.OVERRIDDEN_CALL
+						: throughSuper ? JavaAspectJRewrittenClasses.SUPER_CALL
+						: constructor ? JoinPoint.CONSTRUCTOR_CALL : JoinPoint.METHOD_CALL,
 				constructor
 						? factory.makeConstructorSig(modifiers, owner, descriptor.parameterArray(), names, new Class<?>[0])
 						: factory.makeMethodSig(modifiers, member, owner, descriptor.parameterArray(), names,
@@ -352,10 +359,13 @@ public final class JavaAspectJCallCheck {
 		int position = Math.max(descriptor.parameterList().lastIndexOf(java.nio.file.OpenOption[].class),
 				descriptor.parameterList().lastIndexOf(Set.class));
 		Object options = arguments[position];
-		return isEnforcing() && isAboutFiles()
-				&& JavaAspectJFileSystemAdviceDefinitions.needsAtomicCreation(joinPoint, arguments[0], options)
-						? JavaAspectJFileSystemAdviceDefinitions.withCreateNew(options)
-						: options;
+		CREATING.remove();
+		if (!isEnforcing() || !isAboutFiles()
+				|| !JavaAspectJFileSystemAdviceDefinitions.needsAtomicCreation(joinPoint, arguments[0], options)) {
+			return options;
+		}
+		CREATING.set(joinPoint);
+		return JavaAspectJFileSystemAdviceDefinitions.withCreateNew(options);
 	}
 
 	/**
@@ -364,19 +374,26 @@ public final class JavaAspectJCallCheck {
 	 * @param values the returned object
 	 */
 	private void opened(@Nonnull Object[] values) {
+		CREATING.remove();
 		if (isEnforcing() && isAboutFiles()) {
-			JavaAspectJFileSystemAdviceDefinitions.rememberCreatedHandle(values[0], false);
+			JavaAspectJFileSystemAdviceDefinitions.rememberOpened(values[0], onObject);
 		}
 	}
 
 	/**
-	 * Reports that the call threw, as the advice after a direct call does.
+	 * Reports that the call threw, as the advice after a direct call does. An
+	 * opening that found a file which appeared after the check is refused.
 	 *
-	 * @param values nothing
+	 * @param values the exception
 	 */
 	private void failed(@Nonnull Object[] values) {
 		if (isEnforcing() && isAboutFiles()) {
 			JavaAspectJFileSystemAdviceDefinitions.rememberCreatedHandle(null, true);
+			JoinPoint creating = CREATING.get();
+			CREATING.remove();
+			if (creating != null) {
+				JavaAspectJFileSystemAdviceDefinitions.refuseReplacementThroughReference((Throwable) values[0], creating);
+			}
 		}
 	}
 }

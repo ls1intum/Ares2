@@ -1023,12 +1023,13 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	/** How many calls of overrides one thread keeps in mind at a time. */
 	private static final int COUNTED_OVERRIDES_KEPT = 32;
 
-	/** The counted calls on objects of student classes, the latest first. */
+	/** The counted calls that lead to a checked override, the latest first. */
 	@Nonnull
 	private static final ThreadLocal<Deque<CountedOverride>> COUNTED_OVERRIDES = ThreadLocal.withInitial(ArrayDeque::new);
 
 	/**
-	 * A counted call that may run an override handing on through {@code super}.
+	 * A counted call that may run an override with a checked call through
+	 * {@code super}.
 	 *
 	 * @param instance the object
 	 * @param method   the method name and parameter types
@@ -1059,14 +1060,15 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	 */
 	@Nonnull
 	private static String calledMethod(@Nonnull JoinPoint joinPoint) {
-		return joinPoint.getSignature().getName()
-				+ Arrays.toString(((CodeSignature) joinPoint.getSignature()).getParameterTypes());
+		return joinPoint.getSignature().getName() + Arrays
+				.stream(((CodeSignature) joinPoint.getSignature()).getParameterTypes()).map(Class::getName).toList();
 	}
 
 	/**
-	 * Notes that a call on an object of a student class was counted. If its class
-	 * overrides the method and hands on through {@code super}, that call counts and
-	 * this one does not, so that one thread counts once.
+	 * Notes that a counted call reaches an override whose call of the overridden
+	 * method is checked too. That call counts then and this one does not, so that
+	 * one thread counts once. A call through {@code super} starts at the class it
+	 * names, any other one at the class of the object.
 	 *
 	 * @param instance  the object
 	 * @param joinPoint the call
@@ -1074,8 +1076,14 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	 */
 	private static void noteCountOfOverride(@Nullable Object instance, @Nonnull JoinPoint joinPoint,
 			@Nullable Object policy) {
-		if (instance == null || policy == null || COUNTED_NOW.get().isEmpty()
-				|| !JavaAspectJRewrittenClasses.contains(instance.getClass())) {
+		if (instance == null || policy == null || COUNTED_NOW.get().isEmpty()) {
+			return;
+		}
+		boolean throughSuper = JavaAspectJRewrittenClasses.SUPER_CALL.equals(joinPoint.getKind())
+				|| JavaAspectJRewrittenClasses.OVERRIDDEN_CALL.equals(joinPoint.getKind());
+		if (!JavaAspectJRewrittenClasses.hasCheckedOverride(
+				throughSuper ? joinPoint.getSignature().getDeclaringType() : instance.getClass(),
+				calledMethod(joinPoint))) {
 			return;
 		}
 		Deque<CountedOverride> overrides = COUNTED_OVERRIDES.get();
@@ -1244,8 +1252,7 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 				threadClassNames.add(implicitOperationToken);
 			}
 		}
-		boolean throughSuper = JavaAspectJRewrittenClasses.SUPER_CALL.equals(thisJoinPoint.getKind());
-		if (throughSuper) {
+		if (JavaAspectJRewrittenClasses.OVERRIDDEN_CALL.equals(thisJoinPoint.getKind())) {
 			giveBackCountOfOverride(instance, thisJoinPoint, allowedThreadClasses);
 		}
 		COUNTED_NOW.get().clear();
@@ -1258,7 +1265,7 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 						buildDenialReason("thread", action, noAllowRuleConfigured)));
 			}
 		}
-		if (decrementQuota && !throughSuper) {
+		if (decrementQuota) {
 			noteCountOfOverride(instance, thisJoinPoint, allowedThreadClasses);
 		}
 		if (decrementQuota && instance instanceof Thread) {

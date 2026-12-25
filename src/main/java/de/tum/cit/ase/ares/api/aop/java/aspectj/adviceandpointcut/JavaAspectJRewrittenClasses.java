@@ -19,9 +19,22 @@ final class JavaAspectJRewrittenClasses {
 	/** The kind of join point that stands for a call through {@code super}. */
 	static final String SUPER_CALL = "super-call";
 
+	/**
+	 * The kind of join point that stands for the call of an overridden method
+	 * through {@code super} in the method overriding it.
+	 */
+	static final String OVERRIDDEN_CALL = "overridden-call";
+
 	/** The prepared classes, each as its class loader's identity and its name. */
 	@Nonnull
 	private static final Set<String> KEYS = ConcurrentHashMap.newKeySet();
+
+	/**
+	 * The overrides whose call of the overridden method is checked, each as the key
+	 * of its class followed by its name and parameter types.
+	 */
+	@Nonnull
+	private static final Set<String> CHECKED_OVERRIDES = ConcurrentHashMap.newKeySet();
 
 	/** Prevents creating instances of this utility class. */
 	private JavaAspectJRewrittenClasses() {
@@ -42,11 +55,31 @@ final class JavaAspectJRewrittenClasses {
 	/**
 	 * Remembers a class.
 	 *
-	 * @param loader the class loader
-	 * @param name   the binary name
+	 * @param loader           the class loader
+	 * @param name             the binary name
+	 * @param checkedOverrides the names and parameter types of its overrides whose
+	 *                         call of the overridden method is checked
 	 */
-	static void add(@Nullable ClassLoader loader, @Nonnull String name) {
+	static void add(@Nullable ClassLoader loader, @Nonnull String name, @Nonnull Set<String> checkedOverrides) {
+		checkedOverrides.forEach(override -> CHECKED_OVERRIDES.add(key(loader, name) + " " + override));
 		KEYS.add(key(loader, name));
+	}
+
+	/**
+	 * Whether a call can reach an override whose call of the overridden method is
+	 * checked, in a class or in one above it.
+	 *
+	 * @param type   the class
+	 * @param method the name and parameter types of the method
+	 * @return {@code true} if it can
+	 */
+	static boolean hasCheckedOverride(@Nonnull Class<?> type, @Nonnull String method) {
+		for (Class<?> above = type; above != null; above = above.getSuperclass()) {
+			if (CHECKED_OVERRIDES.contains(key(above.getClassLoader(), above.getName()) + " " + method)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

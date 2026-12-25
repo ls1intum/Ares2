@@ -284,7 +284,7 @@ public final class JavaAspectJUnobservableAccessCheck {
 	 * @return the name with its parameter list
 	 */
 	@Nonnull
-	private static String methodKey(@Nonnull String name, @Nonnull List<String> parameterTypes) {
+	public static String methodKey(@Nonnull String name, @Nonnull List<String> parameterTypes) {
 		return name + "(" + String.join(", ", parameterTypes) + ")";
 	}
 
@@ -342,6 +342,19 @@ public final class JavaAspectJUnobservableAccessCheck {
 		new ClassReader(classFile).accept(collector, ClassReader.EXPAND_FRAMES);
 		return new ClassCalls(List.copyOf(collector.calls), Set.copyOf(collector.handOns),
 				Map.copyOf(collector.bridges));
+	}
+
+	/**
+	 * Returns the overrides of a class that only hand on to the method they
+	 * override: whoever calls one is checked with the values the overridden method
+	 * gets.
+	 *
+	 * @param classFile the bytes of the class file
+	 * @return the overrides, as {@link #methodKey}
+	 */
+	@Nonnull
+	public static Set<String> overridesHandingOn(@Nonnull byte[] classFile) {
+		return callsOf(classFile).handOns();
 	}
 
 	/**
