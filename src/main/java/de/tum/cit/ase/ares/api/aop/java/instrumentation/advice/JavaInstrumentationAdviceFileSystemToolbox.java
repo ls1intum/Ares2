@@ -27,6 +27,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileAttribute;
 import java.text.Normalizer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -41,6 +42,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -1151,11 +1153,36 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
+	 * Tells whether a call makes a folder that is already there, itself or through
+	 * a link. Such a call changes nothing, whatever the folder holds.
+	 *
+	 * @param declaringTypeName the class
+	 * @param methodName        the method
+	 * @param parameters        the arguments
+	 * @param instance          the receiver, or {@code null}
+	 * @return true if the folder exists
+	 */
+	private static boolean makesAnExistingFolder(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object[] parameters, @Nullable Object instance) {
+		boolean onFile = "java.io.File".equals(declaringTypeName)
+				&& ("mkdir".equals(methodName) || "mkdirs".equals(methodName));
+		boolean onPath = isFilesOrProvider(declaringTypeName, instance)
+				&& ("createDirectory".equals(methodName) || "createDirectories".equals(methodName));
+		if (!onFile && !onPath) {
+			return false;
+		}
+		@Nullable
+		FileTarget folder = variableToCheckedTarget(onFile ? instance : parameterAt(parameters, 0));
+		return folder != null && folder.path() != null && Files.isDirectory(folder.path());
+	}
+
+	/**
 	 * Refuses a change to a policy file of the test run or the way to it, whatever
 	 * the policy allows, so no test can choose the rules of a later one. For
 	 * overwrite and delete, a folder above the file counts too. Reads and
 	 * executions pass, and so do the Preferences store and new temporary files,
-	 * whose arguments are not the paths they change.
+	 * whose arguments are not the paths they change, and making a folder that
+	 * exists.
 	 */
 	private static void refuseChangeOfProtectedPath(@Nonnull String calledAction,
 			@Nonnull List<Map.Entry<String, Boolean>> effectiveActions, @Nonnull String declaringTypeName,
@@ -1170,7 +1197,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		@Nullable
 		final String[] protectedPaths = getValueFromSettings("pathsProtectedFromChange");
-		if (protectedPaths == null || protectedPaths.length == 0) {
+		if (protectedPaths == null || protectedPaths.length == 0
+				|| makesAnExistingFolder(declaringTypeName, methodName, parameters, instance)) {
 			return;
 		}
 		boolean foldersAboveCount = changesAFolderAbove(effectiveActions);
@@ -3039,6 +3067,303 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			return HANDLES_CREATED_UNDER_CHECK.containsKey(handle)
 					|| isJdkObject(parent) && HANDLES_CREATED_UNDER_CHECK.containsKey(parent);
 		}
+	}
+
+	/**
+	 * One entry for each running call during which the JDK may run code of the
+	 * caller before it opens the file: the create rules the call began under, and
+	 * the file, or {@code null} while every change counts. The entries count for
+	 * every thread, since that code can hand work to another one. A call that never
+	 * ends counts only for its own policy.
+	 */
+	@Nonnull
+	private static final Set<Object[]> OPENINGS_THAT_MAY_RUN_OTHER_CODE = ConcurrentHashMap.newKeySet();
+
+	/**
+	 * Tells whether the JDK can run code from outside the JDK when it asks an
+	 * argument for its content before it opens the file. A text of another class of
+	 * the JDK can stand for a text of the caller.
+	 *
+	 * @param value the argument
+	 * @return whether it can
+	 */
+	private static boolean mayRunOtherCodeWhenAsked(@Nullable Object value) {
+		if (value instanceof Object[] values) {
+			return Arrays.stream(values).anyMatch(JavaInstrumentationAdviceFileSystemToolbox::mayRunOtherCodeWhenAsked);
+		}
+		return value instanceof FileAttribute && !isFromTheJdk(value);
+	}
+
+	/**
+	 * Checks a call that opens or makes a file, and holds that file in place from
+	 * before the check if the JDK may run code of the caller first. A refused call
+	 * holds nothing.
+	 *
+	 * @param action            the file-system action
+	 * @param declaringTypeName the method's class
+	 * @param methodName        the called method
+	 * @param methodSignature   its parameter list
+	 * @param attributes        the receiver's fields
+	 * @param parameters        the call arguments
+	 * @param instance          the receiver, or {@code null}
+	 * @return the entry to release after the call, or {@code null}
+	 * @throws SecurityException if the call is forbidden
+	 */
+	@Nullable
+	public static Object[] checkAndHoldTheTarget(@Nonnull String action, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nonnull String methodSignature, @Nullable Object[] attributes,
+			@Nonnull Object[] parameters, @Nullable Object instance) {
+		boolean isActive = "INSTRUMENTATION".equals(getValueFromSettings("aopMode"));
+		Object[] held = isActive && mayRunOtherCodeWhenAsked(parameters) ? holdTheTargetOf(parameters, instance) : null;
+		boolean allowed = false;
+		try {
+			checkFileSystemInteraction(action, declaringTypeName, methodName, methodSignature, attributes, parameters,
+					instance);
+			allowed = true;
+			return held;
+		} finally {
+			if (!allowed) {
+				releaseTheTarget(held);
+			}
+		}
+	}
+
+	/**
+	 * Ends what {@link #checkAndHoldTheTarget} began.
+	 *
+	 * @param held the entry, or {@code null}
+	 */
+	public static void releaseTheTarget(@Nullable Object[] held) {
+		if (held != null) {
+			OPENINGS_THAT_MAY_RUN_OTHER_CODE.remove(held);
+		}
+	}
+
+	/**
+	 * Tells whether a call can change which file a path leads to: it makes a link,
+	 * or it moves, deletes or replaces an entry of a folder.
+	 *
+	 * @param action     the raw action of the call
+	 * @param methodName the called method's name
+	 * @param parameters the call arguments
+	 * @return whether it can
+	 */
+	private static boolean changesWhereAPathLeads(@Nonnull String action, @Nonnull String methodName,
+			@Nullable Object[] parameters) {
+		if ("delete".equals(action) || Set.of("createSymbolicLink", "createLink", "renameTo").contains(methodName)) {
+			return true;
+		}
+		return "copy".equals(methodName) && parameterAt(parameters, 2) instanceof Object[] options
+				&& (Arrays.asList(options).contains(StandardCopyOption.REPLACE_EXISTING)
+						|| Arrays.asList(options).contains(LinkOption.NOFOLLOW_LINKS));
+	}
+
+	/**
+	 * Holds the file of a call, first against every change, then only against
+	 * changes on the way to it where that way is plain. Holds nothing if this
+	 * fails.
+	 *
+	 * @param parameters the call arguments
+	 * @param instance   the receiver, or {@code null}
+	 * @return the entry to release after the call
+	 */
+	@Nonnull
+	private static Object[] holdTheTargetOf(@Nonnull Object[] parameters, @Nullable Object instance) {
+		Object[] held = { getValueFromSettings("pathsAllowedToBeCreated"), null };
+		OPENINGS_THAT_MAY_RUN_OTHER_CODE.add(held);
+		boolean isHeld = false;
+		try {
+			if (enterAdvice()) {
+				try {
+					held[1] = plainWayToTheTargetOf(filesNamedBy(parameters, instance));
+				} finally {
+					exitAdvice();
+				}
+			}
+			isHeld = true;
+			return held;
+		} finally {
+			if (!isHeld) {
+				releaseTheTarget(held);
+			}
+		}
+	}
+
+	/**
+	 * Returns what a call names files with: files, paths, and open folders, to
+	 * which a relative path beside them belongs.
+	 *
+	 * @param parameters the call arguments, or {@code null}
+	 * @param instance   the receiver, or {@code null}
+	 * @return those among the arguments and the receiver
+	 */
+	@Nonnull
+	private static List<Object> filesNamedBy(@Nullable Object[] parameters, @Nullable Object instance) {
+		List<Object> named = new ArrayList<>(Arrays.asList(parameters == null ? new Object[0] : parameters));
+		named.add(instance);
+		named.removeIf(value -> !(value instanceof File || value instanceof Path
+				|| value instanceof java.nio.file.SecureDirectoryStream));
+		return named;
+	}
+
+	/**
+	 * Returns the only file a call names, if no link and no {@code ..} is on the
+	 * way to it, so that only its own name and the folders above it lead there.
+	 *
+	 * @param files what the call names files with
+	 * @return the file as an absolute path, or {@code null}
+	 */
+	@Nullable
+	private static Path plainWayToTheTargetOf(@Nonnull List<Object> files) {
+		Path file = files.size() == 1 ? plainPath(files.get(0)) : null;
+		Path existing = file;
+		while (existing != null && Files.notExists(existing, LinkOption.NOFOLLOW_LINKS)) {
+			existing = existing.getParent();
+		}
+		return existing != null && existing.equals(realPathOrNull(existing)) ? file : null;
+	}
+
+	/**
+	 * Returns a file of the computer as an absolute path in which no name ends with
+	 * a dot, as {@code ..} does. Windows drops such a dot from a name.
+	 *
+	 * @param value the file, path or open folder
+	 * @return the path, or {@code null} if it is no such path of the JDK
+	 */
+	@Nullable
+	private static Path plainPath(@Nonnull Object value) {
+		if (value instanceof java.nio.file.SecureDirectoryStream || !isFromTheJdk(value)) {
+			return null;
+		}
+		try {
+			Path path = (value instanceof File file ? file.toPath() : (Path) value).toAbsolutePath();
+			return path.getFileSystem() == FileSystems.getDefault()
+					&& !(path + File.separator).contains("." + File.separator) ? path : null;
+		} catch (InvalidPathException unusable) {
+			return null;
+		}
+	}
+
+	/**
+	 * Tells whether two names in one folder can mean the same file. Some disks
+	 * ignore the case of letters and know some letters by two spellings, so names
+	 * with letters outside ASCII count as the same.
+	 *
+	 * @param first  a name
+	 * @param second another name
+	 * @return whether they can
+	 */
+	private static boolean canBeTheSameName(@Nonnull Path first, @Nonnull Path second) {
+		return first.toString().equalsIgnoreCase(second.toString())
+				|| (first.toString() + second).chars().anyMatch(letter -> letter > 127);
+	}
+
+	/**
+	 * Tells whether changing a file or link can make the way to a held file lead
+	 * elsewhere: it is that file or a folder above it, by whatever name. What
+	 * cannot be told counts as yes.
+	 *
+	 * @param changed the changed file or link
+	 * @param file    the held file, its way plain
+	 * @return whether it can
+	 */
+	private static boolean isOnTheWayTo(@Nullable Path changed, @Nonnull Path file) {
+		Path folder = changed == null ? null : changed.getParent();
+		Path name = changed == null ? null : changed.getFileName();
+		if (folder == null || name == null) {
+			return true;
+		}
+		try {
+			Path part = file;
+			Path above = part.getParent();
+			while (above != null) {
+				Path partName = part.getFileName();
+				if (partName == null
+						|| Files.exists(part, LinkOption.NOFOLLOW_LINKS)
+								&& Files.exists(changed, LinkOption.NOFOLLOW_LINKS) && Files.isSameFile(part, changed)
+						|| canBeTheSameName(partName, name) && Files.exists(above) && Files.isSameFile(above, folder)) {
+					return true;
+				}
+				part = above;
+				above = part.getParent();
+			}
+			return false;
+		} catch (IOException unknown) {
+			return true;
+		}
+	}
+
+	/**
+	 * Returns the places a call changes: for a copy only its target, for a symbolic
+	 * link only the new link, for every other call all files it names. The file a
+	 * hard link leads to stays among them although it is not changed, since the
+	 * link gives the code a second way to it.
+	 *
+	 * @param methodName the method
+	 * @param parameters the arguments, or {@code null}
+	 * @param instance   the receiver, or {@code null}
+	 * @return what names those places
+	 */
+	@Nonnull
+	private static List<Object> placesChangedBy(@Nonnull String methodName, @Nullable Object[] parameters,
+			@Nullable Object instance) {
+		return switch (methodName) {
+		case "copy" -> filesNamedBy(new Object[] { parameterAt(parameters, 1) }, null);
+		case "createSymbolicLink" -> filesNamedBy(new Object[] { parameterAt(parameters, 0) }, null);
+		default -> filesNamedBy(parameters, instance);
+		};
+	}
+
+	/**
+	 * Tells whether a change must wait: the JDK is running a call that may run code
+	 * of the caller before it opens a file, the change can make the way to that
+	 * file lead elsewhere, and the policy does not allow the same for every file.
+	 *
+	 * @param methodName the method that makes the change
+	 * @param parameters the arguments of the change
+	 * @param instance   its receiver, or {@code null}
+	 * @return whether it must
+	 */
+	private static boolean changesAHeldWay(@Nonnull String methodName, @Nullable Object[] parameters,
+			@Nullable Object instance) {
+		Object current = getValueFromSettings("pathsAllowedToBeCreated");
+		List<Object[]> held = OPENINGS_THAT_MAY_RUN_OTHER_CODE.stream().filter(entry -> entry[0] == current).toList();
+		if (held.isEmpty() || allowsAllPaths(getValueFromSettings("pathsAllowedToBeCreated"))
+				&& allowsAllPaths(getValueFromSettings("pathsAllowedToBeOverwritten"))
+				&& allowsAllPaths(getValueFromSettings("pathsAllowedToBeRead"))) {
+			return false;
+		}
+		List<Object> changed = placesChangedBy(methodName, parameters, instance);
+		return changed.isEmpty() || held.stream().anyMatch(entry -> !(entry[1] instanceof Path file)
+				|| changed.stream().anyMatch(value -> isOnTheWayTo(plainPath(value), file)));
+	}
+
+	/**
+	 * Refuses a call that changes where a path leads while the JDK may be running
+	 * code of the caller before it opens a file. The file was checked before that
+	 * code ran, so the path must still lead to it.
+	 *
+	 * @param action                  the raw action
+	 * @param methodName              the method
+	 * @param parameters              the call arguments
+	 * @param instance                the receiver, or {@code null}
+	 * @param fileSystemMethodToCheck the calling method
+	 * @param studentCalledMethod     the called method, or {@code null}
+	 * @param fullMethodSignature     the call's signature
+	 */
+	private static void refuseChangeWhileATargetIsHeld(@Nonnull String action, @Nonnull String methodName,
+			@Nullable Object[] parameters, @Nullable Object instance, @Nonnull String fileSystemMethodToCheck,
+			@Nullable String studentCalledMethod, @Nonnull String fullMethodSignature) {
+		if (!changesWhereAPathLeads(action, methodName, parameters)
+				|| !changesAHeldWay(methodName, parameters, instance)) {
+			return;
+		}
+		FileTarget target = variableToTarget(instance instanceof File ? instance : parameterAt(parameters, 0), true);
+		String changed = target == null ? methodName : target.path().toString();
+		throw AresSecurityViolation.create("file", action, changed,
+				localize("security.advice.illegal.file.execution", fileSystemMethodToCheck, localizeAction(action),
+						changed, describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
+						localize("security.advice.denial.reason.target.held")));
 	}
 
 	/**
@@ -4931,6 +5256,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 					fullMethodSignature, studentCalledMethod);
 			refuseChangeOfProtectedPath(action, actionsToValidate, declaringTypeName, methodName, fullMethodSignature,
 					attributes, parameters, instance, fileSystemMethodToCheck, studentCalledMethod);
+			refuseChangeWhileATargetIsHeld(action, methodName, parameters, instance, fileSystemMethodToCheck,
+					studentCalledMethod, fullMethodSignature);
 			if (isStepOfWritingAnArchive(methodName, parameters)
 					|| isAllowedStepOfCopyingBetweenFileSystems(declaringTypeName, methodName, parameters)) {
 				return;

@@ -8,12 +8,14 @@ import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.io.RandomAccessFile;
 import java.io.UnsupportedEncodingException;
+import java.io.Writer;
 import java.nio.ByteBuffer;
 import java.nio.channels.AsynchronousFileChannel;
 import java.nio.channels.FileChannel;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.channels.WritableByteChannel;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.CopyOption;
 import java.nio.file.DirectoryStream;
@@ -27,7 +29,10 @@ import java.nio.file.attribute.FileAttribute;
 import java.nio.file.spi.FileSystemProvider;
 import java.util.EnumSet;
 import java.util.Formatter;
+import java.util.Scanner;
 import java.util.Set;
+
+import javax.swing.plaf.basic.BasicDirectoryModel;
 
 /**
  * Supervised code that opens, moves and copies files through the APIs whose
@@ -165,6 +170,18 @@ public final class FileOpeningRolesMain {
 	 */
 	public static void filesMove(Path source, Path target, boolean replace) throws IOException {
 		Files.move(source, target, copyOptions(replace));
+	}
+
+	/**
+	 * Renames a file or folder through the model of a file chooser.
+	 *
+	 * @param model  the model
+	 * @param source the file or folder to rename
+	 * @param target its new name
+	 * @return whether it was renamed
+	 */
+	public static boolean directoryModelRename(BasicDirectoryModel model, Path source, Path target) {
+		return model.renameFile(source.toFile(), target.toFile());
 	}
 
 	/**
@@ -577,6 +594,21 @@ public final class FileOpeningRolesMain {
 	}
 
 	/**
+	 * Writes text into a file through {@code Files.newBufferedWriter} with a given
+	 * character set.
+	 *
+	 * @param file    the file
+	 * @param charset the character set
+	 * @param text    the text
+	 * @throws IOException if writing fails
+	 */
+	public static void newBufferedWriterWrite(Path file, Charset charset, String text) throws IOException {
+		try (Writer writer = Files.newBufferedWriter(file, charset)) {
+			writer.write(text);
+		}
+	}
+
+	/**
 	 * Opens a file through {@code Files.newByteChannel} with an option set the
 	 * caller may have filled with anything, and closes it again.
 	 *
@@ -590,6 +622,31 @@ public final class FileOpeningRolesMain {
 		try (SeekableByteChannel channel = Files.newByteChannel(file, (Set<? extends OpenOption>) options)) {
 			return channel.isOpen();
 		}
+	}
+
+	/**
+	 * Reads the first line of a file with a {@code Scanner} and a character set.
+	 *
+	 * @param file    the file
+	 * @param charset the character set
+	 * @return the line
+	 * @throws IOException if reading fails
+	 */
+	public static String scannerRead(Path file, Charset charset) throws IOException {
+		try (Scanner scanner = new Scanner(file.toFile(), charset)) {
+			return scanner.nextLine();
+		}
+	}
+
+	/**
+	 * Makes a folder with {@code Files.createDirectory} and an attribute.
+	 *
+	 * @param folder    the folder
+	 * @param attribute the attribute
+	 * @throws IOException if making it fails
+	 */
+	public static void createDirectory(Path folder, FileAttribute<?> attribute) throws IOException {
+		Files.createDirectory(folder, attribute);
 	}
 
 	/**

@@ -44,7 +44,7 @@ public abstract class LinkCreationContract {
 
 	/** The folder all files of a test live in. */
 	@TempDir
-	Path root;
+	protected Path root;
 
 	/**
 	 * Supplies the backend under test.
@@ -677,7 +677,7 @@ public abstract class LinkCreationContract {
 	 * @param create    the places that may be created
 	 * @param overwrite the places that may be overwritten
 	 */
-	private void install(String[] read, String[] create, String[] overwrite) {
+	protected void install(String[] read, String[] create, String[] overwrite) {
 		AOPMode.ASPECTJ.reset();
 		AdviceSettings.set(mode(), "allowedListedClasses", new String[0]);
 		AdviceSettings.set(mode(), "pathsAllowedToBeRead", JavaAOPTestCaseSettings.pinnedPaths(read));
@@ -688,12 +688,22 @@ public abstract class LinkCreationContract {
 	}
 
 	/**
+	 * Lets one place be run, beside what the installed policy grants.
+	 *
+	 * @param place the place
+	 */
+	protected void grantExecution(Path place) {
+		AdviceSettings.set(mode(), "pathsAllowedToBeExecuted",
+				JavaAOPTestCaseSettings.pinnedPaths(new String[] { place.toString() }));
+	}
+
+	/**
 	 * Runs one call through the backend.
 	 *
 	 * @param action the action
 	 * @param call   the call
 	 */
-	private void check(String action, Call call) {
+	protected void check(String action, Call call) {
 		BaselineAdviceProbe.check(mode(), action, call);
 	}
 

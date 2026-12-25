@@ -10,7 +10,7 @@ import java.nio.file.attribute.FileAttribute;
 /**
  * A file attribute the supervised code wrote itself that, when the JDK asks for
  * its value while opening a file, first puts a link to another file where the
- * file is about to be opened.
+ * file is about to be opened, or moves a ready link there.
  */
 public final class LinkSwappingAttribute implements FileAttribute<Object> {
 
@@ -30,7 +30,7 @@ public final class LinkSwappingAttribute implements FileAttribute<Object> {
 	private final Path link;
 
 	/**
-	 * The file the link points to.
+	 * The file the link points to, or a ready link to move.
 	 */
 	private final Path target;
 
@@ -40,7 +40,7 @@ public final class LinkSwappingAttribute implements FileAttribute<Object> {
 	 * @param name   the attribute's name
 	 * @param value  the attribute's value
 	 * @param link   where the link goes
-	 * @param target the file the link points to
+	 * @param target the file the link points to, or a ready link to move
 	 */
 	public LinkSwappingAttribute(String name, Object value, Path link, Path target) {
 		this.name = name;
@@ -60,14 +60,23 @@ public final class LinkSwappingAttribute implements FileAttribute<Object> {
 	}
 
 	/**
-	 * Puts the link in place, once, then returns the value.
+	 * Puts the link in place, once, then returns the value. A folder there is moved
+	 * away first.
 	 *
 	 * @return the value
 	 */
 	@Override
 	public Object value() {
 		try {
-			if (!Files.exists(link, LinkOption.NOFOLLOW_LINKS)) {
+			if (Files.isDirectory(link, LinkOption.NOFOLLOW_LINKS)) {
+				Files.move(link, link.resolveSibling("away"));
+			}
+			if (Files.exists(link, LinkOption.NOFOLLOW_LINKS)) {
+				return value;
+			}
+			if (Files.isSymbolicLink(target)) {
+				Files.move(target, link);
+			} else {
 				Files.createSymbolicLink(link, target.toAbsolutePath());
 			}
 		} catch (IOException e) {

@@ -286,6 +286,23 @@ public class SecurityPolicyYAMLReaderTest {
 			assertThrows(SecurityException.class, () -> reader.readSecurityPolicyFrom(invalidFile));
 		}
 
+		/**
+		 * A policy in UTF-16 is refused when it is read, so no test runs under it and
+		 * the parent it names needs no protection.
+		 */
+		@Test
+		@DisplayName("Should refuse a policy file in UTF-16")
+		void shouldRefuseAPolicyFileInUtf16(@TempDir Path tempDir) throws IOException {
+			Path policy = Files.writeString(tempDir.resolve("utf16.yaml"),
+					Files.readString(Path.of("src/main/resources/ExampleConfiguration.yaml"))
+							+ "\nextendsThePolicyFile: parent.yaml\n",
+					StandardCharsets.UTF_16);
+			SecurityPolicyYAMLReader reader = new SecurityPolicyYAMLReader(new YAMLMapper());
+
+			assertThrows(SecurityException.class, () -> reader.readSecurityPolicyFrom(policy));
+			assertEquals(List.of(), reader.parentFilesNamedBy(policy));
+		}
+
 		@Test
 		@DisplayName("Should throw SecurityException when file is not readable")
 		void shouldThrowSecurityExceptionWhenFileIsNotReadable(@TempDir Path tempDir) throws IOException {

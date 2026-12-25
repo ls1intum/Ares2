@@ -237,7 +237,7 @@ class JavaInstrumentationOpenWithOptionSetMethodAdviceTest {
 					anyString(), anyString(), anyString(), any(), any(), any())).thenAnswer(call -> null);
 			boolean added = JavaInstrumentationOpenWithOptionSetMethodAdvice.onEnter("java.nio.file.Files",
 					"newByteChannel", "(java.nio.file.Path,java.util.Set,[Ljava.nio.file.attribute.FileAttribute;)",
-					null, Path.of("x"), options, arguments);
+					null, Path.of("x"), options, null, arguments);
 			assertThat(added).isFalse();
 			toolbox.verify(() -> JavaInstrumentationAdviceFileSystemToolbox.checkFileSystemInteraction(eq("read"),
 					eq("java.nio.file.Files"), eq("newByteChannel"), anyString(), any(),

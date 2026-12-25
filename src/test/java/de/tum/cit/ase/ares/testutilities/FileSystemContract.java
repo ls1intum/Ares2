@@ -1026,6 +1026,53 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * Making a folder again that holds a protected file, through a protected link
+	 * to it, changes nothing and is allowed. The link itself stays protected, and
+	 * so does a protected link that leads to no folder yet.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
+	 */
+	@Test
+	void anExistingFolderBehindAProtectedLinkMayBeMadeAgain(@TempDir Path directory) throws IOException {
+		Path folder = Files.createDirectory(directory.toRealPath().resolve("real"));
+		Path linked = link(folder.resolveSibling("linked"), folder);
+		Path missing = folder.resolveSibling("missing");
+		Path dangling = link(folder.resolveSibling("dangling"), missing);
+		grantEverything();
+		set("pathsProtectedFromChange", new String[] { existing(folder).toString(), linked.toString(),
+				dangling.toString(), missing.toString() });
+		for (Path made : List.of(folder, linked)) {
+			for (Call call : foldersMade(made)) {
+				assertAllowed("create", call);
+			}
+		}
+		for (Call call : foldersMade(dangling)) {
+			assertThat(refusal("create", call).getMessage()).contains(protectedFile());
+		}
+		assertThat(refusal("create", createFile(linked)).getMessage()).contains(protectedFile());
+		assertThat(refusal("delete", method(File.class, "delete", new Class<?>[0], linked.toFile())).getMessage())
+				.contains(protectedFile());
+	}
+
+	/**
+	 * Every call of the JDK that makes one folder.
+	 *
+	 * @param folder the folder
+	 * @return the calls
+	 */
+	private static List<Call> foldersMade(Path folder) {
+		Class<?>[] types = { Path.class, FileAttribute[].class };
+		FileAttribute<?>[] none = new FileAttribute<?>[0];
+		FileSystemProvider provider = folder.getFileSystem().provider();
+		return List.of(method(Files.class, "createDirectories", types, null, folder, none),
+				method(Files.class, "createDirectory", types, null, folder, none),
+				method(provider.getClass(), "createDirectory", types, provider, folder, none),
+				method(File.class, "mkdir", new Class<?>[0], folder.toFile()),
+				method(File.class, "mkdirs", new Class<?>[0], folder.toFile()));
+	}
+
+	/**
 	 * A path below a link that leads nowhere cannot be resolved, so Ares refuses it
 	 * as it refuses a protected file rather than failing inside the check, while a
 	 * write elsewhere stays allowed.
