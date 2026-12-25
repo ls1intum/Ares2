@@ -92,7 +92,8 @@ public final class NamedFileMain {
 	public static void write(String call, File file, Object content) throws Exception {
 		switch (call) {
 		case "midi" -> MidiSystem.write((Sequence) content, 0, file);
-		case "audio" -> AudioSystem.write((AudioInputStream) content, AudioFileFormat.Type.WAVE, file);
+		case "audio", "audioOfUnknownLength", "audioOfHugeLength" -> AudioSystem.write((AudioInputStream) content,
+				AudioFileFormat.Type.WAVE, file);
 		case "icc" -> ((ICC_Profile) content).write(file.getPath());
 		case "xmlResult" -> TransformerFactory.newInstance().newTransformer().transform((StreamSource) content,
 				new StreamResult(file));
