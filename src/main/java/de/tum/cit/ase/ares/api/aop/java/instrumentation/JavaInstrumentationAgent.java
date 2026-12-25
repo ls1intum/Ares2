@@ -198,8 +198,8 @@ public final class JavaInstrumentationAgent {
 	private static void installAspectJCallRewriter(Instrumentation inst) {
 		try {
 			Class.forName(JavaAOPTestCaseSettings.class.getPackageName()
-					+ ".aspectj.adviceandpointcut.JavaAspectJCallRewriter")
-					.getMethod("install", Instrumentation.class).invoke(null, inst);
+					+ ".aspectj.adviceandpointcut.JavaAspectJCallRewriter").getMethod("install", Instrumentation.class)
+					.invoke(null, inst);
 		} catch (ClassNotFoundException generatedExercise) {
 			return;
 		} catch (ReflectiveOperationException failure) {

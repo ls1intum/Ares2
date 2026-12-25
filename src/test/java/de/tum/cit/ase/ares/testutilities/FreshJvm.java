@@ -30,10 +30,10 @@ public final class FreshJvm {
 	public static String run(Path directory, boolean withAgent, String... arguments) throws Exception {
 		List<String> command = new ArrayList<>();
 		command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
-		ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
-				.filter(argument -> argument.startsWith("-javaagent:")
-						&& (withAgent || !argument.endsWith("-agent.jar")) || argument.startsWith("-Xbootclasspath/a:")
-						|| argument.startsWith("--add-opens=") || argument.startsWith("--add-exports="))
+		ManagementFactory.getRuntimeMXBean().getInputArguments().stream().filter(
+				argument -> argument.startsWith("-javaagent:") && (withAgent || !argument.endsWith("-agent.jar"))
+						|| argument.startsWith("-Xbootclasspath/a:") || argument.startsWith("--add-opens=")
+						|| argument.startsWith("--add-exports="))
 				.forEach(command::add);
 		String repository = System.getProperty("maven.repo.local");
 		if (repository != null) {

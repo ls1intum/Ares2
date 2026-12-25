@@ -249,10 +249,9 @@ class JavaAspectJCallRewriterTest {
 				Map.entry("supertype", "class java.io.FileInputStream|"), Map.entry("varargs", "0|"),
 				Map.entry("options", "true|"), Map.entry("primitives", "4|task;2;MILLISECONDS;"),
 				Map.entry("longs", "0|1;"), Map.entry("branches", ""), Map.entry("interface", "true|"),
-				Map.entry("initialiser", "true|"), Map.entry("null", "null pointer|"),
-				Map.entry("failure", "missing|"), Map.entry("serialisable", "true|"),
-				Map.entry("serialisableBound", "true|"), Map.entry("unreachable", "t|"),
-				Map.entry("ownPrivate", "ownfalse|"));
+				Map.entry("initialiser", "true|"), Map.entry("null", "null pointer|"), Map.entry("failure", "missing|"),
+				Map.entry("serialisable", "true|"), Map.entry("serialisableBound", "true|"),
+				Map.entry("unreachable", "t|"), Map.entry("ownPrivate", "ownfalse|"));
 		return Stream.of(Compiler.values()).flatMap(compiler -> expected.entrySet().stream()
 				.map(shape -> Arguments.of(compiler, shape.getKey(), shape.getValue())));
 	}

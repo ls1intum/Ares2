@@ -37,8 +37,8 @@ import de.tum.cit.ase.ares.api.aop.java.aspectj.JavaAspectJWeavingCheck;
  * class loads, the agent uses this class to put a check before each checked
  * call through {@code super} and each {@code super(...)}, and to lead each
  * checked method or constructor reference through a hidden method that asks
- * first. An override that only hands on gets no check, since whoever calls it is
- * checked. Every original instruction stays.
+ * first. An override that only hands on gets no check, since whoever calls it
+ * is checked. Every original instruction stays.
  */
 public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 
@@ -187,8 +187,8 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 	 */
 	private static boolean mayBeChecked(@Nonnull String owner, @Nonnull String name, @Nonnull String descriptor) {
 		return !owner.startsWith("[") && Checked.CALLS.hasName(name)
-				&& !("<init>".equals(name) && ("java/lang/Object".equals(owner) || JavaAspectJUnobservableAccessCheck
-						.opensNothing(owner.replace('/', '.'),
+				&& !("<init>".equals(name) && ("java/lang/Object".equals(owner)
+						|| JavaAspectJUnobservableAccessCheck.opensNothing(owner.replace('/', '.'),
 								JavaAspectJUnobservableAccessCheck.parameterTypesOf(descriptor))));
 	}
 

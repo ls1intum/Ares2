@@ -1086,7 +1086,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 							}
 						}
 						"""))
-				.getMessage();
+						.getMessage();
 		assertTrue(message.contains("super(...)"), message);
 	}
 
@@ -1095,10 +1095,12 @@ class JavaAspectJUnobservableAccessCheckTest {
 	 * {@code super(...)}, also where the compiler moves it to a variable meanwhile.
 	 */
 	@ParameterizedTest
-	@ValueSource(strings = { "s", "switch (s.length()) { default -> { try { yield s.trim(); } finally { Math.sqrt(2); } } }" })
+	@ValueSource(strings = { "s",
+			"switch (s.length()) { default -> { try { yield s.trim(); } finally { Math.sqrt(2); } } }" })
 	void anObjectCreatedForASuperConstructorIsNoSuperCall(String argument) throws IOException {
-		compileWithPool("static class A extends java.io.FileReader { A(String s) throws java.io.IOException { super(\"\" + new java.io.FileReader("
-				+ argument + ")); } }");
+		compileWithPool(
+				"static class A extends java.io.FileReader { A(String s) throws java.io.IOException { super(\"\" + new java.io.FileReader("
+						+ argument + ")); } }");
 		List<JavaAspectJUnobservableAccessCheck.SuperCall> calls = JavaAspectJUnobservableAccessCheck
 				.callsOf(Files.readAllBytes(tempDir.resolve("classes/example/Own$A.class"))).superCalls();
 		assertEquals(List.of(new JavaAspectJUnobservableAccessCheck.SuperCall("java.io.FileReader", "<init>",
