@@ -64,7 +64,7 @@ public final class LiveThreads {
 	private LiveThreads(Set<Thread> threads) {
 		this.threads = threads;
 		this.busyShared = Collections.newSetFromMap(new IdentityHashMap<>());
-		threads.stream().filter(thread -> isShared(thread) && !isIdle(thread)).forEach(busyShared::add);
+		threads.stream().filter(thread -> isShared(thread) && hasATask(thread)).forEach(busyShared::add);
 	}
 
 	/**
@@ -132,12 +132,19 @@ public final class LiveThreads {
 		})) {
 			return true;
 		}
+		waitForTheSecondLook();
+		return findsNewOnesBut(own, thread -> !Long.valueOf(workOf(thread)).equals(work.get(thread)))
+				|| nextThreadNumber() != earlier + 1;
+	}
+
+	/**
+	 * Waits the time between two looks.
+	 */
+	private static void waitForTheSecondLook() {
 		long secondLook = System.nanoTime() + BETWEEN_LOOKS_NANOS;
 		while (secondLook - System.nanoTime() > 0) {
 			LockSupport.parkNanos(BETWEEN_LOOKS_NANOS);
 		}
-		return findsNewOnesBut(own, thread -> !Long.valueOf(workOf(thread)).equals(work.get(thread)))
-				|| nextThreadNumber() != earlier + 1;
 	}
 
 	/**
@@ -176,12 +183,20 @@ public final class LiveThreads {
 	 * Ares cannot tell whose task that is and its workers are older than the test.
 	 * Virtual threads cannot be listed safely. A thread that carries them counts
 	 * while it works, however old it is, and one that wakes them while it has a
-	 * task it did not have then.
+	 * task it did not have then. That one learns of a sleeping virtual thread a
+	 * moment later, so where the JVM has carriers, Ares looks a second time.
 	 *
 	 * @param own the threads Ares started itself, which do not count
 	 * @return whether there is a new thread
 	 */
 	boolean findsNewOnesBut(Set<Thread> own) {
+		if (findsNewOnesBut(own, thread -> false)) {
+			return true;
+		}
+		if (alive().stream().noneMatch(LiveThreads::isCarrier)) {
+			return false;
+		}
+		waitForTheSecondLook();
 		return findsNewOnesBut(own, thread -> false);
 	}
 
@@ -228,6 +243,25 @@ public final class LiveThreads {
 	private static boolean isShared(Thread thread) {
 		String type = thread.getClass().getName();
 		return THREAD_OF_THE_JDK.equals(type) || POOL_SCHEDULER.equals(type);
+	}
+
+	/**
+	 * Tells whether a shared thread has a task. It also works for a moment after
+	 * its last one. If that counted, Ares would miss a task of the next test, so it
+	 * looks again for a short time.
+	 *
+	 * @param thread the shared thread
+	 * @return whether it has a task
+	 */
+	private static boolean hasATask(Thread thread) {
+		long end = System.nanoTime() + BETWEEN_LOOKS_NANOS;
+		while (!isIdle(thread) && !isServiceOfTheJdk(thread)) {
+			if (end - System.nanoTime() <= 0) {
+				return true;
+			}
+			LockSupport.parkNanos(BETWEEN_LOOKS_NANOS / 20);
+		}
+		return false;
 	}
 
 	/**

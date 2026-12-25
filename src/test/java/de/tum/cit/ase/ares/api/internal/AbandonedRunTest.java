@@ -435,14 +435,17 @@ class AbandonedRunTest {
 		}
 		LiveThreads before = LiveThreads.now();
 		Thread waiting = startVirtualThread(() -> LockSupport.parkNanos(TimeUnit.MINUTES.toNanos(1)));
-		while (waiting.getState() != Thread.State.TIMED_WAITING) {
-			Thread.onSpinWait();
+		try {
+			while (waiting.getState() != Thread.State.TIMED_WAITING) {
+				Thread.onSpinWait();
+			}
+			assertThat(AbandonedRun.endOfAPhase(before)).isEmpty();
+			run.stop(() -> {
+			}, () -> true, before, GRACE, Optional.of("loops"));
+			assertThat(run.isAbandoned()).isTrue();
+		} finally {
+			LockSupport.unpark(waiting);
 		}
-		assertThat(AbandonedRun.endOfAPhase(before)).isEmpty();
-		run.stop(() -> {
-		}, () -> true, before, GRACE, Optional.of("loops"));
-		assertThat(run.isAbandoned()).isTrue();
-		LockSupport.unpark(waiting);
 	}
 
 	/**
