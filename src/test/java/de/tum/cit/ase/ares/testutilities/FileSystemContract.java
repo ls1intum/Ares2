@@ -839,9 +839,9 @@ public abstract class FileSystemContract {
 		Path folder = Files.createDirectories(directory.toRealPath().resolve("outer/inner"));
 		Path other = Files.createDirectory(folder.resolveSibling("other"));
 		Path mount = Path.of("/System/Volumes/Data");
-		Assumptions.assumeTrue(Files.isDirectory(mount.resolve(Path.of("/").relativize(folder))),
+		Assumptions.assumeTrue(Files.isDirectory(mount.resolve(folder.getRoot().relativize(folder))),
 				"this system has no second mount name for the test folder");
-		Path mounted = mount.resolve(Path.of("/").relativize(folder));
+		Path mounted = mount.resolve(folder.getRoot().relativize(folder));
 		protectedPolicy(folder);
 		grantEverything();
 		for (Path above : List.of(mounted, mounted.getParent())) {
