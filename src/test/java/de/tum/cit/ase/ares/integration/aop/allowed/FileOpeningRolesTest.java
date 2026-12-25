@@ -3342,9 +3342,10 @@ class FileOpeningRolesTest {
 				"swapped:audioWithOwnFormat", "swapped:midi", "swapped:serializer", "swappedUnderTwoRules:audio",
 				"swappedUnderTwoRules:audioWithOwnFormat", "swappedUnderTwoRules:midi",
 				"swappedUnderTwoRules:serializer", "movedInUnderTwoRules:audio", "renamedInUnderTwoRules:audio",
-				"copiedInUnderTwoRules:audio", "handedOverUnderTwoRules:audio", "createThenReopen:audioOfUnknownLength",
-				"createThenReopen:audioOfHugeLength", "profileOnUnlistedSearchPath", "profileOnUnlistedClassPath",
-				"missingFileOfABuiltInName", "profileBehindAnUnlistedOne", "profileNowhere");
+				"copiedInUnderTwoRules:audio", "chosenInUnderTwoRules:audio", "handedOverUnderTwoRules:audio",
+				"createThenReopen:audioOfUnknownLength", "createThenReopen:audioOfHugeLength",
+				"profileOnUnlistedSearchPath", "profileOnUnlistedClassPath", "missingFileOfABuiltInName",
+				"profileBehindAnUnlistedOne", "profileNowhere");
 	}
 
 	/**
@@ -3662,6 +3663,7 @@ class FileOpeningRolesTest {
 		case "movedInUnderTwoRules" -> runSwapped(call, ALL, "move");
 		case "renamedInUnderTwoRules" -> runSwapped(call, ALL, "rename");
 		case "copiedInUnderTwoRules" -> runSwapped(call, ALL, "copy");
+		case "chosenInUnderTwoRules" -> runSwapped(call, ALL, "choose");
 		case "handedOverUnderTwoRules" -> runSwapped(call, ALL, "hand over");
 		case "writeWithoutRead" -> assertNamedFileWritten(call, WRITE_NO_READ.resolve("written.hprof"));
 		case "createThenReopen", "reopenWithoutRead" -> {

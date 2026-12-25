@@ -13,6 +13,7 @@ import javax.sound.midi.Sequence;
 import javax.sound.midi.Track;
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioInputStream;
+import javax.swing.plaf.basic.BasicDirectoryModel;
 
 /**
  * Sound the supervised code wrote itself that, when the JDK asks for its
@@ -32,7 +33,8 @@ public final class LinkSwapping {
 
 	/**
 	 * How the link gets there: {@code make}, {@code hand over} to another thread,
-	 * or {@code move}, {@code rename} or {@code copy} for a ready link.
+	 * or {@code move}, {@code rename}, {@code copy} or {@code choose}, the rename
+	 * of a file chooser, for a ready link.
 	 */
 	private final String way;
 
@@ -75,6 +77,7 @@ public final class LinkSwapping {
 			switch (way) {
 			case "move" -> Files.move(target, link);
 			case "rename" -> target.toFile().renameTo(link.toFile());
+			case "choose" -> renameAsAFileChooser();
 			case "hand over" -> handOver();
 			case "copy" -> Files.copy(target, link, LinkOption.NOFOLLOW_LINKS);
 			default -> Files.createSymbolicLink(link, target.toAbsolutePath());
@@ -82,6 +85,18 @@ public final class LinkSwapping {
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
 		}
+	}
+
+	/**
+	 * Puts the ready link in place through the model of a file chooser.
+	 */
+	private void renameAsAFileChooser() {
+		new BasicDirectoryModel(null) {
+			/** Lists nothing. */
+			@Override
+			public void validateFileCache() {
+			}
+		}.renameFile(target.toFile(), link.toFile());
 	}
 
 	/**
