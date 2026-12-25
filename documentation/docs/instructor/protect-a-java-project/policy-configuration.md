@@ -83,7 +83,7 @@ regardingTheSupervisedCode:
 | --- | --- |
 | `thisPolicyFileCompliesToThePolicyVersion` | The policy format the file is written against. A root field rather than a member of `regardingTheSupervisedCode`. Must be exactly `1`; a file that omits it is rejected on load. |
 | `theFollowingProgrammingLanguageConfigurationIsUsed` | Selects the processing pipeline (build system, static analysis tool and dynamic analysis backend). See the table below. |
-| `theSupervisedCodeUsesTheFollowingPackage` | The root package containing all student code to be supervised. |
+| `theSupervisedCodeUsesTheFollowingPackage` | The root package containing all student code to be supervised. It must hold every class below the `withinPath` of `@Policy`, and `withinPath` must hold every compiled student class of this package. Ares refuses a run where the two differ, since one of its two checks then sees nothing. It refuses a compiled class outside this package as well, see [below](#classes-outside-the-supervised-package). |
 | `theMainClassInsideThisPackageIs` | The simple name of the main class of the student code. Ares checks only that it is a valid Java type name, and no check reads it: the call graph starts from every method of the student classes. A name that matches no class therefore changes nothing. |
 | `theFollowingClassesAreTestClasses` | Test classes that execute student code. These are trusted and not sandboxed. Ares sandboxes an unlisted test class, helper class or superclass inside the supervised package like student code, constructor and setup and teardown methods included. |
 | `regardingFileSystemInteractions` | Which paths the student code may interact with, and which operations (read, create, overwrite, execute, delete) are allowed. |
@@ -105,7 +105,74 @@ instance created for that method. A `@BeforeAll`, an `@AfterAll` and an instance
 whole class (`@TestInstance(PER_CLASS)`) run before any method policy is known, so Ares restricts
 them only when the test class itself carries `@Policy`. `@BeforeAll` and `@AfterAll` need
 `@Public` or `@Hidden` on the class as well.
+
+The argument source of a parameterised test, such as a `@MethodSource` method, runs under the
+policy of that test, even for arguments it builds between two invocations. The same holds for
+arguments JUnit closes after an invocation and for the tests a `@TestFactory` stream builds after
+the factory has returned. The argument source of a `@ParameterizedClass` and the static
+initialiser of a test class are class phases: Ares restricts them under the `@Policy` of the
+class when the class carries `@Public` or `@Hidden` as well. The static initialiser escapes this,
+and the time limit of the class, if something initialises the class before Ares sees it. JUnit does so for a class with a static
+`@RegisterExtension` or `@ExtendWith` field, and an extension registered before Ares can too.
+If Ares cannot apply the policy of the class, for example because the static check refuses the
+student code, every test under that policy fails with the reason. A static `@TempDir` or
+`@AutoClose` field can then still make JUnit run the initialiser unrestricted before those tests
+fail.
+
+Ares itself does not run the initialiser of a class whose hidden tests all still wait for their
+deadline. JUnit or other code that uses the class earlier can still run it, for example for such a
+field. Avoid such fields in a hidden test class.
+
+A thread that starts before its test, in a field, a constructor or `@BeforeAll`, keeps the
+allowances of that phase until Ares applies the policy of the next test. A set-up or set-down
+without a policy runs unrestricted, with one limit. Once an Ares test has run, Ares can refuse a
+parallel stream or another shared thread pool there, because Java reuses threads from before. Put
+the `@Policy` on the class to give the set-up and the set-down their own allowances.
+
+Once a test has ended, Ares refuses everything the policy restricts to code the test left running,
+such as a thread or a shutdown hook. Between two tests of a parameterised test, a parameterised
+class or a test factory with a policy, such code gets the allowances of that container instead,
+until the container ends. An extension of your own that runs between two of these tests, such as an
+`AfterEachCallback`, gets the allowances of the container as well.
+
+Ares does not guard a later test without `@Public` or `@Hidden`, or one with a deactivated policy.
+It checks nothing while that test runs, on any thread. Code an earlier test left running is then
+unchecked too, until that test ends. The same holds for a whole class without any Ares test. Such
+code stays refused if every test that runs after student code has an Ares annotation.
 :::
+
+## Classes outside the supervised package
+
+Ares checks the classes of the supervised package only. A class beside it, such as `org.evil.Evil`
+next to `org.example`, runs outside these checks. In Postcompile mode with a policy, Ares therefore
+refuses every test if the compiled production output holds a class outside the supervised package.
+The refusal names the class. Ares refuses a class without a package as well, such as a
+`Scratch.java` a student left in the source folder. Generated sources and further source folders
+count too, since the build compiles them to the same output, and so does a `.class` file you keep
+as a resource. The check leaves out Ares' own packages, the test classes the policy names, and
+package and module descriptors.
+
+Ares looks in `target/classes` for Maven. For Gradle it looks in the `main` folder of each language
+below `build/classes` and in `build/resources/main`. It does not read the output of other modules.
+Ares analyses the output of Java only. Among the resources of a Gradle project, it therefore refuses
+a `.class` file of the supervised package as well. An exact copy of a class in the output of Java is
+no problem.
+
+Precompile mode does not check this. There you have to make sure yourself that the project holds no
+class outside the supervised package.
+
+If your exercise has such a class of your own, choose one of these ways:
+
+- Move it below the supervised package, for example to `org.example.helper`. Ares then supervises
+  it like student code.
+- Name a common parent in `theSupervisedCodeUsesTheFollowingPackage`, for example `org.example` for
+  `org.example.student` and `org.example.helper`, and point `withinPath` to its folder. Ares refuses
+  a parent such as `org` or `com`, which holds the packages of JUnit and other libraries as well.
+- Keep it with the tests, if only the tests use it.
+- Provide it as a library, a dependency of the exercise that students cannot change.
+
+`theFollowingClassesAreTestClasses` is no way out for such a class, because Ares looks for the
+classes listed there in the compiled test output.
 
 ## Supported programming language configurations
 

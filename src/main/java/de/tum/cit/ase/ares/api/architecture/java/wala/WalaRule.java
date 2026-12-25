@@ -28,6 +28,8 @@ import com.ibm.wala.util.collections.Iterator2Iterable;
 import com.tngtech.archunit.core.domain.JavaAccess;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaCodeUnit;
+import com.tngtech.archunit.core.domain.JavaMethod;
 
 import de.tum.cit.ase.ares.api.architecture.java.ForbiddenMethodMatcher;
 import de.tum.cit.ase.ares.api.architecture.java.archunit.CurrentThreadInterrupt;
@@ -320,8 +322,26 @@ public class WalaRule {
 		return null;
 	}
 
+	/**
+	 * Finds the method the student wrote. AspectJ moves a call with an around
+	 * advice into methods of its own, which only that method calls, so the search
+	 * goes from each of them to its caller.
+	 *
+	 * @param origin the method the call is in
+	 * @return the method it was written in, or the last one found
+	 */
+	private static JavaCodeUnit writtenMethod(JavaCodeUnit origin) {
+		Set<JavaCodeUnit> seen = new HashSet<>();
+		JavaCodeUnit current = origin;
+		while (current instanceof JavaMethod woven && woven.getName().contains("_aroundBody") && seen.add(woven)) { //$NON-NLS-1$
+			current = woven.getCallsOfSelf().stream().map(JavaAccess::getOrigin)
+					.filter(caller -> caller.getOwner().equals(woven.getOwner())).findFirst().orElse(woven);
+		}
+		return current;
+	}
+
 	private void throwDirectAccessViolation(JavaAccess<?> access) {
-		String caller = access.getOrigin().getFullName();
+		String caller = writtenMethod(access.getOrigin()).getFullName();
 		String target = access.getTarget().getFullName();
 		String declaringClass = access.getTargetOwner().getSimpleName();
 		throw new AssertionError(Messages.localized("security.architecture.method.call.message", ruleName, caller, //$NON-NLS-1$

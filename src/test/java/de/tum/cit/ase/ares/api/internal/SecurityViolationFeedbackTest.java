@@ -45,6 +45,7 @@ import de.tum.cit.ase.ares.api.TestUtils;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.AresSecurityViolation;
 import de.tum.cit.ase.ares.api.context.TestContext;
 import de.tum.cit.ase.ares.api.context.TestType;
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FilePermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
 import de.tum.cit.ase.ares.api.policy.reader.yaml.SecurityPolicyYAMLReader;
@@ -129,6 +130,22 @@ class SecurityViolationFeedbackTest {
 	@Test
 	void highKeepsTheMessage() {
 		assertThat(SecurityViolationFeedback.render(fileRead(), SecurityViolationFeedbackLevel.HIGH)).isEqualTo(HIGH);
+	}
+
+	/**
+	 * DEBUG says to raise the number of the entry when the message says its limit
+	 * is used up, in English and German.
+	 */
+	@Test
+	void debugSaysToRaiseAUsedUpLimit() {
+		for (Locale locale : List.of(Locale.ENGLISH, Locale.GERMAN)) {
+			Locale.setDefault(locale);
+			String message = "blocked, " + Messages.localized("security.advice.denial.reason.limit.used.up.thread");
+			assertThat(SecurityViolationFeedback.render(
+					new SecurityViolationFeedback.Violation("thread", "create", "example.Task", message),
+					SecurityViolationFeedbackLevel.DEBUG, Optional.of("SecurityPolicy1.yml"))).isEqualTo(
+							SecurityViolationFeedbackTexts.debugLimit(message, Optional.of("SecurityPolicy1.yml")));
+		}
 	}
 
 	/** LOW names neither action, target nor caller. */

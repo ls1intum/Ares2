@@ -171,7 +171,7 @@ class JavaInstrumentationAdviceForwardingTest {
 				Named.of("create thread",
 						new MethodAdvice(JavaInstrumentationAdviceThreadSystemToolbox.class,
 								JavaInstrumentationCreateThreadMethodAdvice::onEnter,
-								JavaInstrumentationAdviceThreadSystemToolbox::checkThreadSystemInteraction,
+								JavaInstrumentationAdviceThreadSystemToolbox::checkThreadSystemInteractionOpeningScope,
 								List.of("create", TYPE, METHOD, SIGNATURE))),
 				Named.of("execute command",
 						new MethodAdvice(JavaInstrumentationAdviceCommandSystemToolbox.class,

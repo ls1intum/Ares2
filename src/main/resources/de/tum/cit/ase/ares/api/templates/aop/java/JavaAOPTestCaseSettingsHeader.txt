@@ -194,6 +194,31 @@ public final class JavaAOPTestCaseSettings {
     private static volatile String frozenDefaultTempDirectory = null;
 
     /**
+     * Read by the shared runtime advice, which a test run ends through this field;
+     * a generated set has no such end, so it stays {@code null} and every thread
+     * is checked.
+     */
+    private static volatile Thread supervisionEndedOnThread = null;
+
+    /**
+     * Read by the shared runtime advice only after a test run ended, which never
+     * happens for a generated set, so it stays {@code null}.
+     */
+    private static volatile Object supervisionEndMark = null;
+
+    /**
+     * Read together with the end mark above; no thread of a generated set carries
+     * one.
+     */
+    private static final InheritableThreadLocal<Object> INHERITED_END_MARK = new InheritableThreadLocal<>();
+
+    /**
+     * Read by the shared runtime advice to lift every check for an unguarded phase;
+     * a generated set has no such phase, so it stays {@code false}.
+     */
+    private static volatile boolean supervisionSuspended = false;
+
+    /**
      * Paths no rule may let supervised code change. Precompile reads no policy file
      * while the tests run, so nothing needs this protection here.
      */

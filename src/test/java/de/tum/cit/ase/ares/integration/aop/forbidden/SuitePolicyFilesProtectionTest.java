@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -12,6 +13,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -19,8 +21,11 @@ import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import de.tum.cit.ase.ares.api.Policy;
+import de.tum.cit.ase.ares.api.jupiter.Public;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.api.localization.UseLocale;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.suitePolicies.SuitePolicyFilesMain;
@@ -369,5 +374,103 @@ class SuitePolicyFilesProtectionTest {
 	@Policy(value = WALA_INSTRUMENTATION_FIRST, withinPath = WITHIN_PATH)
 	void test_rewritingTheParentOfALaterPolicyIsRefusedMavenWalaInstrumentation() throws IOException {
 		assertRewriteOfLaterPolicyRefused(WALA_INSTRUMENTATION_FIRST, WALA_INSTRUMENTATION_FOLDER + PARENT);
+	}
+
+	/**
+	 * Lets student code write the permissive policy over the later one while JUnit
+	 * asks an argument source for the invocations, so before any test method runs.
+	 *
+	 * @param ownPolicy   the policy the argument source runs under
+	 * @param laterPolicy the policy to rewrite
+	 * @return the message of the refusal, or {@code not refused}
+	 */
+	private static Stream<String> rewriteFromAnArgumentSource(String ownPolicy, String laterPolicy) {
+		try {
+			SuitePolicyFilesMain.overwrite(laterPolicy, Files.readString(Path.of(ownPolicy)));
+			return Stream.of("not refused");
+		} catch (SecurityException refusal) {
+			return Stream.of(refusal.getMessage());
+		} catch (IOException failed) {
+			throw new UncheckedIOException(failed);
+		}
+	}
+
+	/** Expects the refusal that names a policy file of the test run. */
+	private static void assertRefusedAsAPolicyFile(String outcome, String laterPolicy) throws IOException {
+		assertTrue(outcome.contains("policy file of the test run"), "Unexpected outcome: " + outcome);
+		assertArrayEquals(ORIGINALS.get(laterPolicy), Files.readAllBytes(Path.of(laterPolicy)));
+	}
+
+	/** Tries the rewrite in the archunit and aspectj combination. */
+	private static Stream<String> rewriteMavenArchunitAspectJ() {
+		return rewriteFromAnArgumentSource(ARCHUNIT_ASPECTJ_FIRST, ARCHUNIT_ASPECTJ_SECOND);
+	}
+
+	/**
+	 * An argument source cannot rewrite the policy of another test either, in the
+	 * archunit and aspectj combination.
+	 */
+	@ParameterizedTest
+	@MethodSource("rewriteMavenArchunitAspectJ")
+	@Public
+	@Order(13)
+	@Policy(value = ARCHUNIT_ASPECTJ_FIRST, withinPath = WITHIN_PATH)
+	void test_rewritingAPolicyFromAnArgumentSourceIsRefusedMavenArchunitAspectJ(String outcome) throws IOException {
+		assertRefusedAsAPolicyFile(outcome, ARCHUNIT_ASPECTJ_SECOND);
+	}
+
+	/** Tries the rewrite in the archunit and instrumentation combination. */
+	private static Stream<String> rewriteMavenArchunitInstrumentation() {
+		return rewriteFromAnArgumentSource(ARCHUNIT_INSTRUMENTATION_FIRST, ARCHUNIT_INSTRUMENTATION_SECOND);
+	}
+
+	/**
+	 * An argument source cannot rewrite the policy of another test either, in the
+	 * archunit and instrumentation combination.
+	 */
+	@ParameterizedTest
+	@MethodSource("rewriteMavenArchunitInstrumentation")
+	@Public
+	@Order(14)
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_FIRST, withinPath = WITHIN_PATH)
+	void test_rewritingAPolicyFromAnArgumentSourceIsRefusedMavenArchunitInstrumentation(String outcome)
+			throws IOException {
+		assertRefusedAsAPolicyFile(outcome, ARCHUNIT_INSTRUMENTATION_SECOND);
+	}
+
+	/** Tries the rewrite in the wala and aspectj combination. */
+	private static Stream<String> rewriteMavenWalaAspectJ() {
+		return rewriteFromAnArgumentSource(WALA_ASPECTJ_FIRST, WALA_ASPECTJ_SECOND);
+	}
+
+	/**
+	 * An argument source cannot rewrite the policy of another test either, in the
+	 * wala and aspectj combination.
+	 */
+	@ParameterizedTest
+	@MethodSource("rewriteMavenWalaAspectJ")
+	@Public
+	@Order(15)
+	@Policy(value = WALA_ASPECTJ_FIRST, withinPath = WITHIN_PATH)
+	void test_rewritingAPolicyFromAnArgumentSourceIsRefusedMavenWalaAspectJ(String outcome) throws IOException {
+		assertRefusedAsAPolicyFile(outcome, WALA_ASPECTJ_SECOND);
+	}
+
+	/** Tries the rewrite in the wala and instrumentation combination. */
+	private static Stream<String> rewriteMavenWalaInstrumentation() {
+		return rewriteFromAnArgumentSource(WALA_INSTRUMENTATION_FIRST, WALA_INSTRUMENTATION_SECOND);
+	}
+
+	/**
+	 * An argument source cannot rewrite the policy of another test either, in the
+	 * wala and instrumentation combination.
+	 */
+	@ParameterizedTest
+	@MethodSource("rewriteMavenWalaInstrumentation")
+	@Public
+	@Order(16)
+	@Policy(value = WALA_INSTRUMENTATION_FIRST, withinPath = WITHIN_PATH)
+	void test_rewritingAPolicyFromAnArgumentSourceIsRefusedMavenWalaInstrumentation(String outcome) throws IOException {
+		assertRefusedAsAPolicyFile(outcome, WALA_INSTRUMENTATION_SECOND);
 	}
 }

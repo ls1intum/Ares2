@@ -1,7 +1,5 @@
 package de.tum.cit.ase.ares.integration.testuser;
 
-import java.util.concurrent.TimeUnit;
-
 import org.junit.jupiter.api.MethodOrderer.MethodName;
 import org.junit.jupiter.api.TestMethodOrder;
 
@@ -13,7 +11,7 @@ import de.tum.cit.ase.ares.integration.testuser.subject.PackageAccessPenguin;
 
 @UseLocale("en")
 @MirrorOutput(MirrorOutputPolicy.DISABLED)
-@StrictTimeout(value = 300, unit = TimeUnit.MILLISECONDS)
+@StrictTimeout(5)
 @TestMethodOrder(MethodName.class)
 @SuppressWarnings("static-method")
 // Scope the STATIC analysis to a benign student-like subtree so the ReservedPackageGuard

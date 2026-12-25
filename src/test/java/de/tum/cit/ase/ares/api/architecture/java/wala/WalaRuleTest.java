@@ -41,6 +41,8 @@ import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.domain.JavaCodeUnit;
 import com.tngtech.archunit.core.domain.JavaMember;
+import com.tngtech.archunit.core.domain.JavaMethod;
+import com.tngtech.archunit.core.domain.JavaMethodCall;
 
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase;
 import de.tum.cit.ase.ares.api.localization.Messages;
@@ -1135,6 +1137,33 @@ class WalaRuleTest {
 				() -> rule.checkDirectAccesses(javaClasses, Set.of()));
 
 		assertThat(err.getMessage()).contains("Method <a.A.run()>");
+	}
+
+	/**
+	 * A forbidden call AspectJ moved into a method of its own is reported in the
+	 * method the student wrote.
+	 */
+	@Test
+	void reportsAWovenDirectAccessInTheWrittenMethod() {
+		JavaAccess<?> access = access("a.A.execute_aroundBody0()", "a.A", "java.io.File.delete()", "java.io.File",
+				Optional.empty());
+		JavaClass owner = access.getOriginOwner();
+		JavaMethod woven = mock(JavaMethod.class);
+		when(woven.getName()).thenReturn("execute_aroundBody0");
+		when(woven.getOwner()).thenReturn(owner);
+		JavaCodeUnit written = mock(JavaCodeUnit.class);
+		when(written.getFullName()).thenReturn("a.A.feed()");
+		when(written.getOwner()).thenReturn(owner);
+		JavaMethodCall call = mock(JavaMethodCall.class);
+		when(call.getOrigin()).thenReturn(written);
+		when(woven.getCallsOfSelf()).thenReturn(Set.of(call));
+		Mockito.doReturn(woven).when(access).getOrigin();
+		JavaClasses javaClasses = classes(access);
+
+		AssertionError err = org.junit.jupiter.api.Assertions.assertThrows(AssertionError.class,
+				() -> new WalaRule("Rule", Set.of("java.io.File.delete()")).checkDirectAccesses(javaClasses, Set.of()));
+
+		assertThat(err.getMessage()).contains("Method <a.A.feed()>").doesNotContain("_aroundBody");
 	}
 
 	/**
