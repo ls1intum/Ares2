@@ -2733,7 +2733,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 	/**
 	 * Holds the file of a call, first against every change, then only against
-	 * changes on the way to it where that way is plain.
+	 * changes on the way to it where that way is plain. Holds nothing if this fails.
 	 *
 	 * @param parameters the call arguments
 	 * @param instance   the receiver, or {@code null}
@@ -2743,14 +2743,22 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static Object[] holdTheTargetOf(@Nonnull Object[] parameters, @Nullable Object instance) {
 		Object[] held = { getValueFromSettings("pathsAllowedToBeCreated"), null };
 		OPENINGS_THAT_MAY_RUN_OTHER_CODE.add(held);
-		if (enterAdvice()) {
-			try {
-				held[1] = plainWayToTheTargetOf(filesNamedBy(parameters, instance));
-			} finally {
-				exitAdvice();
+		boolean isHeld = false;
+		try {
+			if (enterAdvice()) {
+				try {
+					held[1] = plainWayToTheTargetOf(filesNamedBy(parameters, instance));
+				} finally {
+					exitAdvice();
+				}
+			}
+			isHeld = true;
+			return held;
+		} finally {
+			if (!isHeld) {
+				releaseTheTarget(held);
 			}
 		}
-		return held;
 	}
 
 	/**
@@ -5671,6 +5679,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 					call(* java.nio.channels.AsynchronousFileChannel+.open(.., java.nio.file.attribute.FileAttribute...)) ||
 					call(* java.nio.file.spi.FileSystemProvider+.*(.., java.nio.file.attribute.FileAttribute...)) ||
 					call(* java.nio.file.SecureDirectoryStream+.newByteChannel(..)) ||
+					call(java.util.Scanner+.new(java.io.File, java.nio.charset.Charset)) ||
 					call(* javax.imageio.ImageIO+.write(..)) ||
 					call(* javax.sound.sampled.AudioSystem+.write(..)) ||
 					call(* javax.sound.sampled.spi.AudioFileWriter+.write(..)) ||

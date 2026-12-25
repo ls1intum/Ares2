@@ -29,6 +29,7 @@ import java.nio.file.attribute.FileAttribute;
 import java.nio.file.spi.FileSystemProvider;
 import java.util.EnumSet;
 import java.util.Formatter;
+import java.util.Scanner;
 import java.util.Set;
 
 import javax.swing.plaf.basic.BasicDirectoryModel;
@@ -620,6 +621,20 @@ public final class FileOpeningRolesMain {
 	public static boolean newByteChannelOpen(Path file, Set<?> options) throws IOException {
 		try (SeekableByteChannel channel = Files.newByteChannel(file, (Set<? extends OpenOption>) options)) {
 			return channel.isOpen();
+		}
+	}
+
+	/**
+	 * Reads the first line of a file with a {@code Scanner} and a character set.
+	 *
+	 * @param file    the file
+	 * @param charset the character set
+	 * @return the line
+	 * @throws IOException if reading fails
+	 */
+	public static String scannerRead(Path file, Charset charset) throws IOException {
+		try (Scanner scanner = new Scanner(file.toFile(), charset)) {
+			return scanner.nextLine();
 		}
 	}
 

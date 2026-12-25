@@ -870,7 +870,8 @@ class FileOpeningRolesTest {
 				"providerFileChannelUnderTwoRules", "providerAsynchronousFileChannelUnderTwoRules",
 				"fileChannelOpenUnderTwoRules", "asynchronousFileChannelOpenUnderTwoRules",
 				"createDirectoryUnderTwoRules", "newByteChannelInOtherLettersUnderTwoRules",
-				"newByteChannelInMovedFolderUnderTwoRules", "newByteChannelInOtherSpellingUnderTwoRules");
+				"newByteChannelInMovedFolderUnderTwoRules", "scannerUnderTwoRules",
+				"newByteChannelInOtherSpellingUnderTwoRules");
 	}
 
 	/**
@@ -2081,6 +2082,13 @@ class FileOpeningRolesTest {
 					() -> FileOpeningRolesMain.createDirectory(folder.resolve("new"),
 							new LinkSwappingAttribute(attributeName(), attributeValue(ALL), folder, ready)),
 					READ_ONLY.resolve("new"));
+		}
+		case "scannerUnderTwoRules" -> {
+			assumeSymbolicLinks();
+			Path secret = existing(WRITE_NO_READ.resolve("secret.txt"));
+			Path in = ALL.resolve("in.txt");
+			assertRefusedUnchanged(() -> FileOpeningRolesMain.scannerRead(in, new LinkSwappingCharset(in, secret)),
+					secret);
 		}
 		case "newByteChannelInMovedFolderUnderTwoRules" -> {
 			Path victim = existing(READ_CREATE.resolve("victim.txt"));

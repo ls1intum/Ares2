@@ -49,12 +49,13 @@ public final class LinkSwappingCharset extends Charset {
 	}
 
 	/**
-	 * Returns the decoder of UTF-8.
+	 * Puts the link in place, then returns the decoder of UTF-8.
 	 *
 	 * @return the decoder
 	 */
 	@Override
 	public CharsetDecoder newDecoder() {
+		swap();
 		return StandardCharsets.UTF_8.newDecoder();
 	}
 
@@ -65,11 +66,18 @@ public final class LinkSwappingCharset extends Charset {
 	 */
 	@Override
 	public CharsetEncoder newEncoder() {
+		swap();
+		return StandardCharsets.UTF_8.newEncoder();
+	}
+
+	/**
+	 * Puts the link in place.
+	 */
+	private void swap() {
 		try {
 			Files.createSymbolicLink(link, target.toAbsolutePath());
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
 		}
-		return StandardCharsets.UTF_8.newEncoder();
 	}
 }
