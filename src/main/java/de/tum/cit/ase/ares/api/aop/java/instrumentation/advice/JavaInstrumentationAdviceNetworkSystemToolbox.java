@@ -324,6 +324,41 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	}
 
 	/**
+	 * Refuses creating a datagram socket of a class from outside the JDK, as with
+	 * AspectJ. Such a class can override what Ares would ask the socket, so Ares
+	 * could not check what the socket does later.
+	 *
+	 * @param restrictedPackage          the package holding the student code
+	 * @param allowedClasses             the exempt classes, or {@code null}
+	 * @param networkSystemMethodToCheck the supervised method making the call
+	 * @throws SecurityException for the constructor of such a class
+	 */
+	private static void refuseDatagramSocketSubclass(@Nonnull String restrictedPackage,
+			@Nullable String[] allowedClasses, @Nonnull String networkSystemMethodToCheck) {
+		String created = datagramSocketSubclassBeingCreated(restrictedPackage, allowedClasses);
+		if (created != null) {
+			throw new SecurityException(localize("security.advice.network.datagram.socket.subclass",
+					networkSystemMethodToCheck, describeTypeName(created)));
+		}
+	}
+
+	/**
+	 * Tells whether a call binds a datagram socket of a class from outside the JDK.
+	 * Only a library can have created it. The address given to the call is all
+	 * there is to check: a socket that is not bound yet has no peer.
+	 *
+	 * @param declaringTypeName the class of the called method
+	 * @param methodName        the called method
+	 * @param instance          the receiver, or {@code null}
+	 * @return {@code true} for such a call
+	 */
+	private static boolean isLibraryDatagramSocketBinding(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object instance) {
+		return instance instanceof DatagramSocket && jdkModuleName(instance.getClass()) == null
+				&& isDatagramBinding(declaringTypeName, methodName, instance);
+	}
+
+	/**
 	 * Returns the local endpoint a server socket is about to listen on, where the
 	 * call names no address: a constructor given a port, or a bind given
 	 * {@code null}. Without an address the socket listens on every interface.
@@ -1399,6 +1434,9 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 							buildDenialReason("network", action, noAllowRuleConfigured)));
 		}
 		// </editor-fold>
+		if (isLibraryDatagramSocketBinding(declaringTypeName, methodName, instance)) {
+			return;
+		}
 		// <editor-fold desc="Check receiver instance">
 		if (instance instanceof ServerSocket) {
 			requireTrustedRuntimeType(instance);
@@ -1657,6 +1695,9 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 				: checkIfCallstackCriteriaIsViolated(restrictedPackage, allowedClasses, declaringTypeName, methodName);
 		if (networkSystemMethodToCheck == null) {
 			return;
+		}
+		if ("<init>".equals(methodName)) {
+			refuseDatagramSocketSubclass(restrictedPackage, allowedClasses, networkSystemMethodToCheck);
 		}
 		@Nullable
 		String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);

@@ -2,7 +2,6 @@ package de.tum.cit.ase.ares.integration.aop.forbidden;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -23,6 +22,8 @@ import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.networkSystem.addressRule.AddressRuleMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.networkSystem.hostName.HostNameConnectMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.networkSystem.hostName.ListenMain;
+
+import example.resource.LibraryDatagramSocket;
 
 /**
  * Checks that a policy naming a host lets through the addresses that name
@@ -585,37 +586,41 @@ class NetworkEndpointMatchingTest {
 	}
 
 	/**
-	 * A datagram socket of the submission's own class is refused where its
-	 * constructor passes on a port the policy does not allow.
+	 * A datagram socket of the submission's own class is refused when it is
+	 * created, whatever port its constructor passes on, and the refusal names the
+	 * class to use instead.
 	 */
 	private static void assertOwnDatagramSocketClassesAreRefused() {
-		assertAll(
-				() -> assertThrows(SecurityException.class, ListenMain::listenThroughOwnDatagramSocketClass,
-						"a named class"),
-				() -> assertThrows(SecurityException.class,
-						() -> ListenMain.listenThroughAnonymousDatagramSocketClass(new InetSocketAddress(PORT + 1)),
-						"an anonymous class"),
-				() -> assertThrows(SecurityException.class,
-						() -> ListenMain.listenThroughAnonymousMulticastSocketClass(PORT + 1), "a multicast class"));
+		Map<String, Executable> creations = Map.of("a named class", ListenMain::listenThroughOwnDatagramSocketClass,
+				"another port",
+				() -> ListenMain.listenThroughAnonymousDatagramSocketClass(new InetSocketAddress(PORT + 1)),
+				"the allowed port",
+				() -> ListenMain.listenThroughAnonymousDatagramSocketClass(
+						new InetSocketAddress(InetAddress.getLoopbackAddress(), PORT)),
+				"no port", () -> ListenMain.listenThroughAnonymousDatagramSocketClass(null), "a multicast class",
+				() -> ListenMain.listenThroughAnonymousMulticastSocketClass(PORT));
+		List<Executable> checks = new ArrayList<>();
+		creations.forEach((name, creation) -> checks.add(() -> {
+			String message = assertThrows(SecurityException.class, creation, name).getMessage();
+			assertTrue(message.contains("java.net.MulticastSocket"), message);
+		}));
+		assertAll(checks);
 	}
 
 	/**
-	 * With instrumentation, a datagram socket of the submission's own class opens
-	 * on the allowed port, but nothing can be done with it afterwards, since Ares
-	 * does not ask an object of the submission where it is connected.
+	 * A library the submission calls may create a datagram socket of a class of its
+	 * own. With instrumentation, the port it binds needs the entry.
 	 */
-	private static void assertOwnDatagramSocketClassesCanOnlyBeOpened() {
-		SocketAddress allowed = new InetSocketAddress(InetAddress.getLoopbackAddress(), PORT);
-		Map<String, DatagramBind> uses = Map.of("bind", ListenMain::bindOwnDatagramSocketClass, "connect",
-				ListenMain::connectOwnDatagramSocketClass, "send", ListenMain::sendThroughOwnDatagramSocketClass,
-				"receive", ListenMain::receiveThroughOwnDatagramSocketClass);
-		List<Executable> checks = new ArrayList<>();
-		checks.add(() -> assertEquals(PORT, ListenMain.portOfOwnDatagramSocketClass(allowed)));
-		uses.forEach((name, use) -> checks.add(() -> {
-			String message = assertThrows(SecurityException.class, () -> use.bind(allowed), name).getMessage();
-			assertTrue(message.contains("not a JDK type"), message);
-		}));
-		assertAll(checks);
+	private static void assertALibraryBindsItsOwnDatagramSocketClass() {
+		InetAddress loopback = InetAddress.getLoopbackAddress();
+		assertAll(
+				() -> assertDoesNotThrow(() -> ListenMain.bindThroughALibrary(LibraryDatagramSocket::bindLater,
+						new InetSocketAddress(loopback, PORT))),
+				() -> assertDoesNotThrow(() -> ListenMain.bindThroughALibrary(LibraryDatagramSocket::bindLater,
+						new InetSocketAddress(loopback, 0))),
+				() -> assertThrows(SecurityException.class,
+						() -> ListenMain.bindThroughALibrary(LibraryDatagramSocket::bindLater,
+								new InetSocketAddress(loopback, PORT + 1))));
 	}
 
 	/** Binding a datagram socket or channel later obeys the policy. */
@@ -646,11 +651,11 @@ class NetworkEndpointMatchingTest {
 		assertOwnDatagramSocketClassesAreRefused();
 	}
 
-	/** A datagram socket of the submission's own class can only be opened. */
+	/** A library may bind a datagram socket of a class of its own. */
 	@PublicTest
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
-	void test_ownDatagramSocketClassesCanOnlyBeOpenedMavenArchunitInstrumentation() {
-		assertOwnDatagramSocketClassesCanOnlyBeOpened();
+	void test_aLibraryBindsItsOwnDatagramSocketClassMavenArchunitInstrumentation() {
+		assertALibraryBindsItsOwnDatagramSocketClass();
 	}
 
 	/** Binding a datagram socket or channel later obeys the policy. */
@@ -681,10 +686,10 @@ class NetworkEndpointMatchingTest {
 		assertOwnDatagramSocketClassesAreRefused();
 	}
 
-	/** A datagram socket of the submission's own class can only be opened. */
+	/** A library may bind a datagram socket of a class of its own. */
 	@PublicTest
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyLocalhostByName.yaml", withinPath = WITHIN_PATH)
-	void test_ownDatagramSocketClassesCanOnlyBeOpenedMavenWalaInstrumentation() {
-		assertOwnDatagramSocketClassesCanOnlyBeOpened();
+	void test_aLibraryBindsItsOwnDatagramSocketClassMavenWalaInstrumentation() {
+		assertALibraryBindsItsOwnDatagramSocketClass();
 	}
 }

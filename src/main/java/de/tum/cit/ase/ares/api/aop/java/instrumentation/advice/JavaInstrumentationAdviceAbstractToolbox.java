@@ -6,6 +6,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InaccessibleObjectException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.net.DatagramSocket;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -932,6 +933,49 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	}
 
 	/**
+	 * Finds the class of the datagram socket the student code is creating, if that
+	 * class comes from outside the JDK.
+	 *
+	 * @param restrictedPackage the package holding the student code
+	 * @param allowedClasses    the exempt classes, or {@code null}
+	 * @return the name of the class, or {@code null} if there is none
+	 */
+	@Nullable
+	static String datagramSocketSubclassBeingCreated(@Nonnull String restrictedPackage,
+			@Nullable String[] allowedClasses) {
+		String[] allowedPackages = getValueFromSettings("allowedListedPackages");
+		return STACK_WALKER_WITH_CLASS_REFERENCE.walk(frames -> datagramSocketSubclassBeingCreated(frames.iterator(),
+				className -> isStudentFrame(className, restrictedPackage)
+						&& !isAllowListed(className, allowedPackages, allowedClasses)));
+	}
+
+	/**
+	 * Reads a call stack, newest frame first, as the creation of a datagram socket
+	 * whose class comes from outside the JDK. The constructors of a socket stand
+	 * together on the stack, the one of its own class last. Only a class of the
+	 * student code counts, or one whose object the student code creates itself: a
+	 * library may create sockets of its own classes.
+	 *
+	 * @param frames    the stack, newest first
+	 * @param isStudent tells whether a class belongs to the student code
+	 * @return the name of the class, or {@code null} for any other stack
+	 */
+	@Nullable
+	static String datagramSocketSubclassBeingCreated(@Nonnull Iterator<StackWalker.StackFrame> frames,
+			@Nonnull Predicate<String> isStudent) {
+		String created = null;
+		StackWalker.StackFrame frame = nextFrameOutsideAres(frames);
+		while (frame != null && "<init>".equals(frame.getMethodName())
+				&& DatagramSocket.class.isAssignableFrom(frame.getDeclaringClass())) {
+			created = jdkModuleName(frame.getDeclaringClass()) == null ? frame.getClassName() : null;
+			frame = frames.hasNext() ? frames.next() : null;
+		}
+		return created != null && (isStudent.test(created) || frame != null && isStudent.test(frame.getClassName()))
+				? created
+				: null;
+	}
+
+	/**
 	 * Skips the frames of this check at the top of a call stack.
 	 *
 	 * @param frames the stack, newest first
@@ -1307,27 +1351,8 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 					restrictedSeen = true;
 				}
 				// First restricted, non-allowed frame is the violation.
-				if (violation == null && inRestricted) {
-					boolean allowed = startsWithAny(className, allowedPackages);
-					// allowedClasses may be null when the per-test settings are only
-					// partially armed: the volatile fields in JavaAOPTestCaseSettings are
-					// written one-by-one, so a class woven on another thread can observe
-					// aopMode/restrictedPackage already set while allowedListedClasses is
-					// still null. Treat null as "nothing allow-listed" (identical to an
-					// empty array), mirroring the null-tolerant allowedPaths handling in
-					// JavaInstrumentationAdviceFileSystemToolbox#checkFileSystemInteractionForAction.
-					if (allowedClasses != null) {
-						for (@Nonnull
-						String allowedClass : allowedClasses) {
-							if (className.equals(allowedClass)) {
-								allowed = true;
-								break;
-							}
-						}
-					}
-					if (!allowed) {
-						violation = className + "." + frame.getMethodName();
-					}
+				if (violation == null && inRestricted && !isAllowListed(className, allowedPackages, allowedClasses)) {
+					violation = className + "." + frame.getMethodName();
 				}
 				if (violation != null && callerAbove != null) {
 					break;
@@ -1335,6 +1360,22 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 			}
 			return violation == null ? null : new String[] { violation, callerAbove };
 		});
+	}
+
+	/**
+	 * Tells whether the policy exempts a class of the restricted package. The
+	 * classes may be missing while the settings of a test are only partly written;
+	 * then nothing is exempt, as with an empty list.
+	 *
+	 * @param className       the class
+	 * @param allowedPackages the exempt packages, or {@code null}
+	 * @param allowedClasses  the exempt classes, or {@code null}
+	 * @return {@code true} for an exempt class
+	 */
+	private static boolean isAllowListed(@Nonnull String className, @Nullable String[] allowedPackages,
+			@Nullable String[] allowedClasses) {
+		return startsWithAny(className, allowedPackages)
+				|| allowedClasses != null && Arrays.asList(allowedClasses).contains(className);
 	}
 
 	private static boolean startsWithAny(String className, String[] prefixes) {

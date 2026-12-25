@@ -2,18 +2,25 @@ package de.tum.cit.ase.ares.api.aop.java.instrumentation.advice;
 
 import static de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationPipeSetUpTest.frame;
 import static de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationPipeSetUpTest.jvm;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.DatagramSocket;
+import java.net.MulticastSocket;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 
+import example.resource.LibraryDatagramSocket;
+
 /**
  * Checks which call stacks count as the JDK working for itself: taking an
- * attribute view it keeps, and binding the socket of its DNS client. The stacks
- * are built by hand, newest frame first, so these tests run on every system and
- * need no network.
+ * attribute view it keeps, and binding the socket of its DNS client, and which
+ * count as creating a datagram socket of an own class. The stacks are built by
+ * hand, newest frame first, so these tests run on every system and need no
+ * network.
  */
 class JavaInstrumentationJdkOwnStepTest {
 
@@ -101,5 +108,38 @@ class JavaInstrumentationJdkOwnStepTest {
 		assertFalse(isDnsBind(jvm("sun.nio.ch.DatagramChannelImpl", "bind"),
 				jvm("com.sun.jndi.dns.DNSDatagramChannelFactory", "open"), STUDENT));
 		assertFalse(isDnsBind(jvm("sun.nio.ch.DatagramChannelImpl", "bind")));
+	}
+
+	/**
+	 * Reads a hand-made stack as the creation of a datagram socket of a class from
+	 * outside the JDK.
+	 *
+	 * @param frames the stack below Ares' check, newest first
+	 * @return the class the toolbox names
+	 */
+	private static String socketClass(StackWalker.StackFrame... frames) {
+		return JavaInstrumentationAdviceAbstractToolbox.datagramSocketSubclassBeingCreated(
+				Stream.concat(Stream.of(ARES_CHECK), Stream.of(frames)).iterator(),
+				className -> className.startsWith("example.student."));
+	}
+
+	/**
+	 * A datagram socket class counts if the student code declares it or creates its
+	 * object, and not if a library creates one of its own.
+	 */
+	@Test
+	void onlyADatagramSocketClassOfTheStudentCodeCounts() {
+		StackWalker.StackFrame jdk = frame("java.net.DatagramSocket", "<init>", DatagramSocket.class);
+		StackWalker.StackFrame multicast = frame("java.net.MulticastSocket", "<init>", MulticastSocket.class);
+		StackWalker.StackFrame own = frame("example.student.Own", "<init>", LibraryDatagramSocket.class);
+		StackWalker.StackFrame library = frame("example.library.Socket", "<init>", LibraryDatagramSocket.class);
+		StackWalker.StackFrame helper = frame("example.library.Helper", "open", ARES_CHECK.getClass());
+		assertEquals("example.student.Own", socketClass(jdk, multicast, own, STUDENT));
+		assertEquals("example.student.Own", socketClass(jdk, own, helper, STUDENT));
+		assertEquals("example.student.Own", socketClass(jdk, library, own, STUDENT));
+		assertEquals("example.library.Socket", socketClass(jdk, library, STUDENT));
+		assertNull(socketClass(jdk, library, helper, STUDENT));
+		assertNull(socketClass(jdk, multicast, STUDENT));
+		assertNull(socketClass(jdk, helper, own, STUDENT));
 	}
 }
