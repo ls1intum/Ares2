@@ -159,12 +159,14 @@ public final class HandOversMain {
 		}
 	}
 
-	/** A task of a batch. */
+	/**
+	 * A task of a batch. It fails, so the executor always goes on to the next one.
+	 */
 	private static final class BatchTask implements Callable<String> {
 
 		@Override
 		public String call() {
-			return "listed";
+			throw new IllegalStateException("This task finds nothing.");
 		}
 	}
 
