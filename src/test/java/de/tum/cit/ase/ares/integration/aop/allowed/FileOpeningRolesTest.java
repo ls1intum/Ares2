@@ -2924,7 +2924,8 @@ class FileOpeningRolesTest {
 	 * @return the scenario names
 	 */
 	static Stream<String> allowedNamedFileAspectJScenarios() {
-		return Stream.concat(allowedNamedFileScenarios(), allowedXmlFileScenarios());
+		return Stream.concat(allowedNamedFileScenarios(),
+				Stream.concat(allowedXmlFileScenarios(), Stream.of("writeWithoutRead:audioOfUnknownLength")));
 	}
 
 	/**
@@ -2956,6 +2957,17 @@ class FileOpeningRolesTest {
 	static Stream<String> refusedNamedFileAspectJScenarios() {
 		return Stream.concat(refusedNamedFileScenarios(), Stream.of("noCreate:recording", "noCreate:serializerEncoded",
 				"profileInReplacedProperties", "refusalNamesOtherCode"));
+	}
+
+	/**
+	 * Lists the files instrumentation does not let a JDK method open for the code.
+	 * The JDK opens the file of a sound of unknown length a second time to read and
+	 * write, so that call needs the read rule as well.
+	 *
+	 * @return the scenario names
+	 */
+	static Stream<String> refusedNamedFileInstrumentationScenarios() {
+		return Stream.concat(refusedNamedFileScenarios(), Stream.of("reopenWithoutRead:audioOfUnknownLength"));
 	}
 
 	/**
@@ -3185,8 +3197,10 @@ class FileOpeningRolesTest {
 			assertEquals(OLD_CONTENT, content(file));
 		}
 		case "swapped" -> runSwapped(call);
-		case "createThenReopen" -> {
-			Path file = READ_CREATE.resolve("written.hprof");
+		case "writeWithoutRead" -> assertNamedFileWritten(call, WRITE_NO_READ.resolve("written.hprof"));
+		case "createThenReopen", "reopenWithoutRead" -> {
+			Path folder = scenario.startsWith("reopenWithoutRead") ? WRITE_NO_READ : READ_CREATE;
+			Path file = folder.resolve("written.hprof");
 			Object written = writtenBy(call);
 			assertNamedFileRefused(() -> NamedFileMain.write(call, file.toFile(), written));
 		}
@@ -3304,7 +3318,7 @@ class FileOpeningRolesTest {
 	 */
 	@Public
 	@ParameterizedTest
-	@MethodSource("refusedNamedFileScenarios")
+	@MethodSource("refusedNamedFileInstrumentationScenarios")
 	@Policy(value = ARCHUNITINSTRUMENTATION, withinPath = NAMED_FILE_WITHIN_PATH)
 	void refusedNamedFileMavenArchunitInstrumentation(String scenario) throws Exception {
 		runNamedFile(scenario);
@@ -3360,7 +3374,7 @@ class FileOpeningRolesTest {
 	 */
 	@Public
 	@ParameterizedTest
-	@MethodSource("refusedNamedFileScenarios")
+	@MethodSource("refusedNamedFileInstrumentationScenarios")
 	@Policy(value = WALAINSTRUMENTATION, withinPath = NAMED_FILE_WITHIN_PATH)
 	void refusedNamedFileMavenWalaInstrumentation(String scenario) throws Exception {
 		runNamedFile(scenario);

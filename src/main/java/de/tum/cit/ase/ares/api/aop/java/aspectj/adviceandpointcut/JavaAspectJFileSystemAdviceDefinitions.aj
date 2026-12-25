@@ -1420,7 +1420,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 	/**
 	 * The writers that ask their content something before they open the file. The
-	 * others open it first.
+	 * others open it first, or take its name and open it after the call.
 	 */
 	@Nonnull
 	private static final Set<String> CONTENT_READING_WRITERS = Set.of("java.lang.classfile.ClassFile.buildModuleTo",
@@ -1452,7 +1452,10 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	/**
 	 * Tells whether an argument is a sound whose format has a class from outside
 	 * the JDK, or whose length is unknown or very large. The JDK opens the file for
-	 * a sound of unknown length again at the end, to write the length.
+	 * a sound of unknown length again at the end, to write the length. It computes
+	 * the size as an {@code int}, which can overflow to the value for an unknown
+	 * length. The divisor leaves room for the AIFF writer, which can double the
+	 * size, and for the header.
 	 *
 	 * @param value the argument, of a class of the JDK
 	 * @return whether it is
