@@ -43,8 +43,15 @@ through `super`, and `super(...)`. The agent adds the check to these forms as th
 | With the agent | Checked against the policy | Checked against the policy |
 | Without the agent | Checked against the policy | Refused before the tests run, even if the policy permits the operation; the message names the agent |
 
-One form stays refused with the agent too: a class that lets a checked JDK method stand for a method
-of an interface the JDK class does not have. Precompile does not check these forms.
+Two forms stay refused with the agent too:
+
+- A call through `super` in a student's own subclass of `File` or `Socket`, for example `super.list()`.
+  Ares refuses it in every configuration, even if the policy permits the target, because an object of
+  such a class can give a false path or address. The student calls the method on a plain `File` or
+  `Socket` instead.
+- A class that lets a checked JDK method stand for a method of an interface the JDK class does not have.
+
+Precompile does not check references, `super` calls and `super(...)`.
 
 First, add the AspectJ compiler plugin:
 
