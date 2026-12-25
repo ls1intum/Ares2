@@ -612,6 +612,7 @@ public final class JavaInstrumentationPointcutDefinitions {
 							"setAttribute", "setLastModifiedTime", "setOwner", "setPosixFilePermissions", "write",
 							"writeString")),
 			Map.entry("java.nio.file.attribute.UserDefinedFileAttributeView", List.of("write")),
+			Map.entry("java.nio.file.SecureDirectoryStream", List.of("getFileAttributeView", "move")),
 			// Note: "open" is intentionally NOT included here - it's in
 			// METHODS_WHICH_CAN_READ_FILES.
 			// The actual operation is determined by OpenOptions via deriveActionChecks().
@@ -629,7 +630,6 @@ public final class JavaInstrumentationPointcutDefinitions {
 			// The actual operation is determined by OpenOptions via deriveActionChecks().
 			Map.entry("java.nio.file.spi.FileSystemProvider",
 					List.of("copy", "getFileAttributeView", "move", "newOutputStream", "setAttribute")),
-			Map.entry("java.nio.file.SecureDirectoryStream", List.of("getFileAttributeView", "move")),
 			Map.entry("java.lang.ProcessBuilder", List.of("redirectOutput", "redirectError")),
 			Map.entry("java.lang.ProcessBuilder$Redirect", List.of("to", "appendTo")),
 			Map.entry("javax.imageio.stream.FileImageOutputStream", List.of("<init>")),

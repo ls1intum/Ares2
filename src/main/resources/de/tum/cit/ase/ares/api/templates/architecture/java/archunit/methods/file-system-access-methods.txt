@@ -155,6 +155,8 @@ java.nio.file.spi.FileSystemProvider.createSymbolicLink(java.nio.file.Path, java
 java.nio.file.spi.FileSystemProvider.delete(java.nio.file.Path)
 java.nio.file.SecureDirectoryStream.deleteFile(java.lang.Object)
 java.nio.file.SecureDirectoryStream.deleteDirectory(java.lang.Object)
+java.nio.file.SecureDirectoryStream.getFileAttributeView(java.lang.Class)
+java.nio.file.SecureDirectoryStream.getFileAttributeView(java.lang.Object, java.lang.Class, java.nio.file.LinkOption[])
 java.nio.file.SecureDirectoryStream.move(java.lang.Object, java.nio.file.SecureDirectoryStream, java.lang.Object)
 java.nio.file.SecureDirectoryStream.newByteChannel(java.lang.Object, java.util.Set, java.nio.file.attribute.FileAttribute[])
 java.nio.file.SecureDirectoryStream.newDirectoryStream(java.lang.Object, java.nio.file.LinkOption[])

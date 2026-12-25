@@ -434,6 +434,31 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
+	 * A change to a policy file of the test run cannot be allowed, so DEBUG shows
+	 * the report without an entry, while MEDIUM names the file action and LOW shows
+	 * only the fixed text, neither naming the policy file.
+	 *
+	 * @param action the change the policy-file check refused
+	 * @param phrase the MEDIUM phrase key's last part
+	 */
+	@ParameterizedTest
+	@CsvSource({ "overwrite,file.overwrite", "create,file.create", "delete,file.delete" })
+	void aPolicyFileChangeGetsNoHint(String action, String phrase) {
+		SecurityViolationFeedback.Violation protectedFile = new SecurityViolationFeedback.Violation("protected", action,
+				"/exercise/policy.yaml", HIGH);
+		for (Locale locale : List.of(Locale.ENGLISH, Locale.GERMAN)) {
+			Locale.setDefault(locale);
+			assertThat(SecurityViolationFeedback.isAllowable(protectedFile)).isFalse();
+			assertThat(SecurityViolationFeedback.render(protectedFile, SecurityViolationFeedbackLevel.DEBUG,
+					Optional.of("SecurityPolicy1.yml"))).isEqualTo(HIGH);
+			assertThat(SecurityViolationFeedback.render(protectedFile, SecurityViolationFeedbackLevel.MEDIUM))
+					.doesNotContain("/exercise/policy.yaml").isEqualTo(SecurityViolationFeedbackTexts.medium(phrase));
+			assertThat(SecurityViolationFeedback.render(protectedFile, SecurityViolationFeedbackLevel.LOW))
+					.doesNotContain("/exercise/policy.yaml").isEqualTo(SecurityViolationFeedbackTexts.low());
+		}
+	}
+
+	/**
 	 * The runtime-type guard of each backend throws a real violation, which the
 	 * report recognises, while the same text thrown by a student is not one.
 	 *

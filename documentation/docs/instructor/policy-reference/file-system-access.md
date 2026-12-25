@@ -126,7 +126,8 @@ With instrumentation, Ares checks the questions the JDK asks while it carries ou
 
 - `Files.createDirectories` asks about the folders above a permitted path.
 - The JVM looks for a class file or an archive while it loads a class.
-- The JDK looks for its own stored list of fonts or its built-in colour profiles.
+- The JDK looks for its own stored list of fonts.
+- The JDK searches for a colour profile. Ares checks the file the search finds. It refuses a name with `.` or `..` that only the search folders can resolve.
 - A class loader looks up a file on the class path, for example when a library calls `ClassLoader.getResource` or `ResourceBundle.getBundle`. The code learns whether the file is there. Ares refuses opening it unless a file rule names it.
 
 What this check does not cover:
@@ -141,15 +142,27 @@ Changing the time, the owner or the permissions of a file needs `overwriteAllFil
 
 The same goes for taking an attribute view with `getFileAttributeView`, from `Files`, a `FileSystemProvider` or a `SecureDirectoryStream`. A view can change the file, and it does not say which file it belongs to, so Ares checks the call that hands it out. Without that permission, Ares refuses code that only reads through a view too. `Files.readAttributes` reads the attributes without a view and counts as [asking about a file](#asking-about-a-file).
 
-A `SecureDirectoryStream` needs an absolute path here. Ares refuses a relative path, and the view of the stream's own folder, unless an entry `"*"` permits overwriting.
+A `SecureDirectoryStream` needs an absolute path here. Ares refuses a relative path, and the view of the stream's own folder, even with an entry `"*"`, see [Links and opened folders](#links-and-opened-folders).
 
 ### What no entry permits
 
 No entry permits reading a class-path resource with `getResourceAsStream`, through a class or a class loader. The class loader chooses the file, so Ares cannot tell which file the call opens.
 
-Ares never lets student code change the policy file its test runs under, even where an entry covers that file, `"*"` included. Ares reads the policy file again before every test, and code that rewrites it chooses the rules of the tests after it, in a later test JVM as well. Ares therefore refuses writing, creating and deleting the policy file, and moving, renaming or deleting any folder above it. Reading the policy file stays allowed, and so does creating its folder again, which already exists. The check follows links and recognises hard links, so Ares refuses writing to the policy file under another name.
+No entry lets student code change a policy file of the test run through a call Ares checks, even where the entry covers that file, `"*"` included. The one exception is a test under `@Policy(activated = false)`, which runs without any Ares check. A policy file of the test run is any file that a `@Policy` annotation names, not only the file of the running test. The annotation counts on a test method, on a test class, and on every class and interface it inherits from. It counts on a nested test class of any of these, at any depth, and on a class around any of these. The parent files that such a policy names under `extendsThePolicyFile` count as well, as do the parents of those. Ares reads a policy file before each test that uses it, so code that rewrites one chooses the rules of a later test, in this test JVM or a later one. Ares therefore refuses writing, creating and deleting a policy file, changing its times or permissions, taking an attribute view of it, and moving, renaming or deleting any folder above it. Reading a policy file stays allowed, and so does creating a folder that already exists. The check follows links and recognises hard links, so Ares refuses writing to a policy file under another name. Ares refuses creating a symbolic link to a policy file or to a folder above one. It recognises a folder above a policy file under a second mount name as well.
 
-The protection covers the file-system calls Ares watches, as every file rule does. Precompile reads no policy file while the tests run, so it has no such protection and needs none.
+Ares follows a stream, a writer or a file channel to the file it writes to, through the streams and writers of the JDK wrapped around it. Ares refuses copying, transferring or storing properties into one that leads to a policy file, whoever opened it. Ares cannot follow a stream, writer or channel class of the student code or of a library to its file. Ares therefore refuses copying, transferring or storing properties into one, or into a stream of the JDK wrapped around one, even where it leads to no file. The same holds for a writer of `Channels.newWriter`, as the JDK hides where it writes to. Use `Files.newBufferedWriter` instead. The standard output and error stay allowed while Ares captures them, but not once the code replaces them with such a class. With `@MirrorOutput`, Ares copies the captured output to the console it found before it first guarded a test, and accepts that console as it is. Ares follows any other stream it copies to, and refuses where that stream leads to a policy file or is such a class. The JDK's streams and writers in memory, such as `ByteArrayOutputStream` and `StringWriter`, stay allowed. A file stream or file channel of the JDK made on a file descriptor rather than a path, such as the input of a process, names no file Ares can check. Ares refuses copying, transferring or storing properties into one, unless it writes to the standard output or error. Ares does not watch plain writes into a stream, so a stream that test code opens on a policy file and hands to the student code is not protected. Never hand student code a stream on a policy file. A log handler (`java.util.logging.FileHandler`) names its files by a pattern rather than a path, and when it starts afresh it renames each older file to the next number. Ares refuses a log handler whose pattern can give the name of a policy file or of a folder above one, counting every number the handler can put in. The allow-list checks its files where they lie, so `%t` and `%h` lead to the temporary and the home folder. While another handler holds the lock on its files, a handler counts its unique number up and writes under new names. The allow-list therefore needs an entry for the folder that holds those names, not only for the first files. Where a symbolic link already stands under one of those names, Ares checks the place the link leads to as well. A log handler made without arguments takes its pattern from the logging setup, which Ares cannot read before the handler exists, so Ares refuses it.
+
+Ares protects the way to a policy file as well. Where the path in `@Policy` passes a link, or a folder that a `..` leaves again, Ares refuses moving, renaming or deleting that link or folder. Otherwise a different policy could appear under the same path while the real file stays untouched. For a policy file that does not exist yet, Ares protects the place where writing to its path creates it, past every link on the way, and those links as well. It protects every missing folder on that way as well, so code cannot create one as a link elsewhere. Many file systems take `policy.yaml` and `Policy.yaml` for one name. While the policy file or folder is missing, Ares therefore refuses creating it in other upper and lower case letters too, on every file system. A file that already exists under such a name and is not the policy file stays allowed.
+
+Ares learns the policy files before the first student code runs. It reads the test plan JUnit hands over in this test JVM and the class of every test that starts. It reads the test classes that the policy of the running test lists under `theFollowingClassesAreTestClasses` as well. A policy file named only by a test class found in none of these places is unknown, and so unprotected. JUnit hands the test plan to a listener that Ares registers itself. A launcher can deactivate that listener, for example with `junit.platform.execution.listeners.deactivate`. Ares then knows only the policy files of the running test class and of the test classes its policy lists. List every test class in the policy, or run all tests in one test JVM and one test plan with that listener, to protect them all. Ares refuses the test before the student code runs where it could not protect one of these policy files. That happens where it cannot read one of these classes, finds a `@Policy` value that is no valid path, or cannot follow the way to the policy file, as in a loop of links. Every test then shows this refusal, and the test at fault can be a hidden one. The refusal therefore names the running test class at most, never the class or file at fault. Run each test class alone to find it.
+
+The protection covers the file-system calls Ares checks, as every file rule does. With AspectJ, Ares sees the call the student code makes, not every file the Java library opens inside such a call. [The contributor documentation](/contributor/subsystems/aop/block-file-system-access) lists the methods Ares checks in each mode. Precompile reads no policy file while the tests run, so it has no such protection and needs none.
+
+### Links and opened folders
+
+Ares judges a path where the file system takes it. A link that points to a file that does not exist yet counts as that file, since writing through the link creates it there. Ares refuses a link it cannot follow, such as a loop of links.
+
+A secure directory stream (`SecureDirectoryStream`) can name a file relative to the folder it opened. Ares refuses such a relative name, as it cannot tell which folder the stream holds without opening internals of the JDK (`sun.nio.fs`) to the student code too. Only a call that reads can use one, and only where the policy allows reading every path. Name the file by its absolute path instead, and Ares checks it like any other path. For the same reason Ares refuses `getFileAttributeView` without a file name, which changes the opened folder itself, even where the policy allows changing that folder. `getFileAttributeView` on such a stream counts as overwriting the file it names, since the view can change the file's times and permissions.
 
 ## Notes
 
@@ -181,7 +194,17 @@ plain map of the Java library with texts, whole numbers or booleans, such as
 `KeyStore.getInstance(file, password)`, `MidiSystem.write` and `HttpResponse.BodyHandlers.ofFile`.
 Ares checks the file they name: a read needs `readAllFiles`, and a write needs the flag described
 above. [The contributor documentation](/contributor/subsystems/aop/block-file-system-access) lists
-these methods.
+these methods. `ICC_Profile.getInstance(name)` searches the working folder and the folders of the
+system properties `java.iccprofile.path` and `java.class.path`. The entry must cover the file it
+finds.
+
+Some of these writes need `createAllFiles` and `overwriteAllFiles` even for a new file. This holds
+where code of the caller can run before the library opens the file for the last time. In both modes
+it concerns a sound of unknown length, because the library opens its file twice. With
+instrumentation such a sound needs `readAllFiles` as well, because the second opening can read.
+With AspectJ the rule covers `ClassFile.buildTo` and `ClassFile.buildModuleTo` as well, sounds above
+512 MB, and sounds, pieces of music and XML documents whose class is not part of the Java library.
+The refusal names this reason.
 
 `createRestrictive(path)` builds an entry that names a path and grants nothing, which is how a deny-all default is expressed for a path that must still be mentioned.
 

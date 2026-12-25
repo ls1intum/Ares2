@@ -1,15 +1,22 @@
 package de.tum.cit.ase.ares.api.aop.java.instrumentation.advice;
 
 import java.io.File;
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.io.Writer;
 import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.InaccessibleObjectException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.nio.channels.Channel;
 import java.nio.channels.FileChannel;
 import java.nio.channels.NetworkChannel;
+import java.nio.file.DirectoryIteratorException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -20,10 +27,13 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.text.Normalizer;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -36,22 +46,11 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 /**
- * Utility class for Java instrumentation file system security advice.
- * <p>
- * Description: Provides static methods to enforce file system security policies
- * at runtime by checking file system interactions (read, create, overwrite,
- * execute, delete) against allowed paths, call stack criteria, and variable
- * criteria. Uses reflection to interact with test case settings and
- * localisation utilities. Designed to prevent unauthorised file system
- * operations during Java application execution, especially in test and
- * instrumentation scenarios.
- * <p>
- * Design Rationale: Centralizes file system security checks for Java
- * instrumentation advice, ensuring consistent enforcement of security policies.
- * Uses static utility methods and a private constructor to prevent
- * instantiation. Reflection is used to decouple the toolbox from direct
- * dependencies on settings and localization classes, supporting flexible and
- * dynamic test setups.
+ * Checks the file-system calls of supervised code against the policy at run
+ * time, for the instrumentation backend: reading, creating, overwriting,
+ * executing and deleting files. It reads the settings and the messages by
+ * reflection, so it needs no direct link to those classes, and cannot be
+ * instantiated.
  *
  * @since 2.0.0
  * @author Markus Paulsen
@@ -189,11 +188,19 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	private static final String JDK_NESTED_READER_PREFIX = "java.io.Reader$";
 
 	/**
+	 * The DataOutput methods whose only argument is text written into the output,
+	 * never a path, on any class that implements DataOutput. The file written to is
+	 * still checked through the receiver.
+	 */
+	@Nonnull
+	private static final Set<String> DATA_OUTPUT_PAYLOAD_METHODS = Set.of("writeUTF", "writeChars", "writeBytes");
+
+	/**
 	 * Returns which arguments of a call are checked as paths. The exact rule wins;
-	 * no argument of a JDK nested reader's constructor is a path; a receiver whose
-	 * class extends one of {@link #CLASSES_SHARING_ARGUMENT_RULES} falls back to
-	 * that class's rule, found by comparing class names, so no desktop class is
-	 * loaded.
+	 * the text written by a DataOutput is never one; no argument of a JDK nested
+	 * reader's constructor is a path; a receiver whose class extends one of
+	 * {@link #CLASSES_SHARING_ARGUMENT_RULES} falls back to that class's rule,
+	 * found by comparing class names, so no desktop class is loaded.
 	 *
 	 * @param methodKey  the called method as declaring type and name
 	 * @param methodName the called method's name
@@ -211,6 +218,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		IgnoreValues exact = FILE_SYSTEM_IGNORE_PARAMETERS_EXCEPT.get(methodKey);
 		if (exact != null) {
 			return exact;
+		}
+		if (DATA_OUTPUT_PAYLOAD_METHODS.contains(methodName) && implementsByName(instance, "java.io.DataOutput")) {
+			return IgnoreValues.ALL;
 		}
 		if (methodKey.startsWith(JDK_NESTED_READER_PREFIX) && methodKey.endsWith(".<init>")) {
 			return IgnoreValues.ALL;
@@ -249,6 +259,30 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 */
 	@Nonnull
 	private static final String PREFERENCES_BACKING_STORE = "<java.util.prefs backing store>";
+
+	/**
+	 * Stands for a log file's generation number, a character no real path holds.
+	 */
+	private static final char LOG_GENERATION = '\uE000';
+
+	/** Stands for the unique number a log file pattern places with {@code %u}. */
+	private static final char LOG_UNIQUE = '\uE001';
+
+	/**
+	 * Stands for the unique number the JDK adds after a dot where the pattern
+	 * places none, which it leaves out while the number is zero.
+	 */
+	private static final char LOG_UNIQUE_SUFFIX = '\uE002';
+
+	/** What the JDK adds to a log file's name to name its lock file. */
+	@Nonnull
+	private static final String LOG_LOCK_SUFFIX = ".lck";
+
+	/** The most log files a handler may keep for Ares to check each one. */
+	private static final int MAX_LOG_FILES_CHECKED = 1000;
+
+	/** The most streams, writers and channels followed from one destination. */
+	private static final int MAX_WRAPPERS_FOLLOWED = 32;
 
 	/**
 	 * The devices the JDK reads random seed bytes from. A read of one is allowed
@@ -742,70 +776,95 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * not normalised, so {@code ..} stays for the file system to apply after the
 	 * links before it, as the operating system does.
 	 *
-	 * @param variableValue the variable to transform into a Path
-	 * @return the absolute Path, or {@code null} if the value names no local file
-	 * @throws InvalidPathException if transformation fails
-	 * @since 2.0.0
-	 * @author Markus Paulsen
+	 * @param variableValue                       the value to turn into a path
+	 * @param allowNonExistingPathsToBeConsidered unused, as
+	 *                                            {@code checkIfPathIsForbidden}
+	 *                                            decides about missing paths
+	 * @return the absolute path, or null if the value names no local file
 	 */
-	// allowNonExistingPathsToBeConsidered is retained for call-site signature
-	// symmetry
-	// with variableToTarget; existence is now decided uniformly in
-	// checkIfPathIsForbidden.
 	@SuppressWarnings("unused")
 	@Nullable
 	private static Path variableToPath(@Nullable Object variableValue, boolean allowNonExistingPathsToBeConsidered) {
+		@Nullable
+		Path givenPath = variableToGivenPath(variableValue);
+		return givenPath == null ? null : givenPath.toAbsolutePath();
+	}
+
+	/**
+	 * Turns a path, URI, URL, string, file or file channel into the path it names,
+	 * exactly as given: possibly relative and with any {@code ..} still in it. A
+	 * path or file is only used when the JDK implements it, as other code could run
+	 * anything when called. A URI or URL that is no file, an invalid path and any
+	 * other value give {@code null}; an empty string is refused. A path that does
+	 * not exist yet is still returned, so that it is checked too.
+	 */
+	@Nullable
+	private static Path variableToGivenPath(@Nullable Object variableValue) {
 		try {
-			if (variableValue == null) {
-				return null;
-			} else if (variableValue instanceof Path) {
-				// Path is an interface; a student implementation could run code in
-				// toAbsolutePath(). Only call into trusted JDK path impls.
-				requireTrustedRuntimeType(variableValue);
-				@Nullable
-				FileSystem archive = archiveHolding(variableValue);
-				if (archive != null) {
-					synchronized (HANDLES_CREATED_UNDER_CHECK) {
-						return ARCHIVES_OPENED_UNDER_CHECK.get(archive);
-					}
-				}
-				return ((Path) variableValue).toAbsolutePath();
-			} else if (variableValue instanceof URI uri) {
-				if (!"file".equalsIgnoreCase(uri.getScheme())) {
-					return null;
-				}
-				// Return the resolved path even when it does not exist yet: the allow-list
-				// decision (including the non-existing case) is made uniformly in
-				// checkIfPathIsForbidden. Returning null here would silently allow a
-				// non-existing (e.g. TOCTOU) target.
-				return Path.of(uri).toAbsolutePath();
-			} else if (variableValue instanceof URL url) {
-				if (!"file".equalsIgnoreCase(url.getProtocol())) {
-					return null;
-				}
-				return Path.of(url.toURI()).toAbsolutePath();
-			} else if (variableValue instanceof String) {
-				// Empty string is not a valid path
-				if ("".equals(variableValue)) {
-					throw new SecurityException(localize("security.instrumentation.invalid.path", variableValue));
-				}
-				// "/" is the root directory and is a valid path - let it be processed normally
-				return Path.of((String) variableValue).toAbsolutePath();
-			} else if (variableValue instanceof File) {
-				// File is not final; a student subclass could run code in toURI().
-				requireTrustedRuntimeType(variableValue);
-				return Path.of(((File) variableValue).toURI()).toAbsolutePath();
-			} else if (variableValue instanceof FileChannel fileChannel) {
-				requireTrustedRuntimeType(variableValue);
-				return fileChannelPath(fileChannel);
-			} else {
-				return null;
-			}
+			return givenPathOf(variableValue);
 		} catch (InvalidPathException | URISyntaxException ignored) {
 			return null;
 		}
 	}
 
+	/**
+	 * Turns a value into the path it names as {@code variableToGivenPath} does, but
+	 * refuses a string, URI or URL that is no valid path. The check that protects
+	 * the policy files uses it, so such a value is never taken for no path.
+	 */
+	@Nullable
+	private static Path variableToCheckedGivenPath(@Nullable Object variableValue) {
+		try {
+			return givenPathOf(variableValue);
+		} catch (InvalidPathException | URISyntaxException invalid) {
+			throw new SecurityException(localize("security.instrumentation.invalid.path", variableValue), invalid);
+		}
+	}
+
+	/**
+	 * The path a value names, by the rules of {@code variableToGivenPath}, which
+	 * leaves an invalid path to the caller as an exception. A path inside an open
+	 * archive names the archive.
+	 */
+	@Nullable
+	private static Path givenPathOf(@Nullable Object variableValue) throws URISyntaxException {
+		if (variableValue == null) {
+			return null;
+		} else if (variableValue instanceof Path) {
+			requireTrustedRuntimeType(variableValue);
+			@Nullable
+			FileSystem archive = archiveHolding(variableValue);
+			if (archive != null) {
+				synchronized (HANDLES_CREATED_UNDER_CHECK) {
+					return ARCHIVES_OPENED_UNDER_CHECK.get(archive);
+				}
+			}
+			return (Path) variableValue;
+		} else if (variableValue instanceof URI uri) {
+			return "file".equalsIgnoreCase(uri.getScheme()) ? Path.of(uri) : null;
+		} else if (variableValue instanceof URL url) {
+			return "file".equalsIgnoreCase(url.getProtocol()) ? Path.of(url.toURI()) : null;
+		} else if (variableValue instanceof String) {
+			if ("".equals(variableValue)) {
+				throw new SecurityException(localize("security.instrumentation.invalid.path", variableValue));
+			}
+			return Path.of((String) variableValue);
+		} else if (variableValue instanceof File) {
+			requireTrustedRuntimeType(variableValue);
+			return Path.of(((File) variableValue).toURI());
+		} else if (variableValue instanceof FileChannel fileChannel) {
+			requireTrustedRuntimeType(variableValue);
+			return fileChannelPath(fileChannel);
+		} else {
+			return null;
+		}
+	}
+
+	/**
+	 * The path a JDK file channel was opened on, read from its {@code path} field,
+	 * exactly as stored, or {@code null} when the channel has none or it cannot be
+	 * read.
+	 */
 	@Nullable
 	private static Path fileChannelPath(@Nonnull FileChannel fileChannel) {
 		Class<?> currentType = fileChannel.getClass();
@@ -814,7 +873,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				Field pathField = currentType.getDeclaredField("path");
 				pathField.setAccessible(true);
 				Object path = pathField.get(fileChannel);
-				return path instanceof String ? Path.of((String) path).toAbsolutePath() : null;
+				return path instanceof String ? Path.of((String) path) : null;
 			} catch (NoSuchFieldException missing) {
 				currentType = currentType.getSuperclass();
 			} catch (IllegalAccessException | InaccessibleObjectException inaccessible) {
@@ -822,6 +881,22 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Turns a value into a file for the check that protects the policy files, or
+	 * {@code null} if it names none. An invalid path is refused, see
+	 * {@link #variableToCheckedGivenPath}.
+	 *
+	 * @param variableValue the value
+	 * @return the file, its path made absolute, or {@code null}
+	 */
+	@Nullable
+	private static FileTarget variableToCheckedTarget(@Nullable Object variableValue) {
+		@Nullable
+		Path givenPath = variableToCheckedGivenPath(variableValue);
+		return givenPath == null ? null
+				: new FileTarget(givenPath.toAbsolutePath(), false, archiveHolding(variableValue));
 	}
 
 	/**
@@ -972,17 +1047,102 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	// <editor-fold desc="Protected path handling">
 	/**
-	 * Refuses a change to the policy file of the running test, whatever the policy
-	 * allows. Ares reads that file again before every test, so code that changed it
-	 * would choose the rules of the tests after it. For overwrite and delete, a
-	 * folder above the file counts too, so the folder cannot be moved away. Reads
-	 * and executions change nothing and pass.
+	 * Whether the object's class, or a class or interface above it, is the named
+	 * interface. It compares names of classes already loaded, because a type test
+	 * in the code would load the interface here, which can fail while the JVM is
+	 * loading another class.
+	 *
+	 * @param instance      the object, or null
+	 * @param interfaceName the fully qualified name of the interface
+	 * @return whether the object implements it
 	 */
-	private static void refuseChangeOfProtectedPath(@Nonnull String action, @Nonnull String declaringTypeName,
+	private static boolean implementsByName(@Nullable Object instance, @Nonnull String interfaceName) {
+		if (instance == null) {
+			return false;
+		}
+		Deque<Class<?>> types = new ArrayDeque<>();
+		for (Class<?> type = instance.getClass(); type != null; type = type.getSuperclass()) {
+			types.add(type);
+		}
+		while (!types.isEmpty()) {
+			Class<?> type = types.poll();
+			if (interfaceName.equals(type.getName())) {
+				return true;
+			}
+			types.addAll(Arrays.asList(type.getInterfaces()));
+		}
+		return false;
+	}
+
+	/**
+	 * Refuses a call on a secure directory stream that names a file by a relative
+	 * path, or names no file and so acts on the folder the stream holds open. Ares
+	 * cannot read which folder that is, so neither the policy-file protection nor
+	 * the allow-list could tell where the call leads. An absolute path is checked
+	 * as usual, and a call that changes no protected file passes where the policy
+	 * allows its action for every path.
+	 */
+	private static void refuseDirectoryRelativePath(@Nonnull String action,
+			@Nonnull List<Map.Entry<String, Boolean>> effectiveActions, @Nullable Object[] parameters,
+			@Nullable Object instance, @Nonnull String fileSystemMethodToCheck, @Nonnull String fullMethodSignature,
+			@Nullable String studentCalledMethod) {
+		if (parameters == null || !implementsByName(instance, "java.nio.file.SecureDirectoryStream")
+				|| isHarmlessForEveryPath(effectiveActions)) {
+			return;
+		}
+		@Nullable
+		String refusedPath = null;
+		@Nonnull
+		String reasonKey = "security.advice.denial.reason.directory.relative.path";
+		if (parameters.length == 1 && parameters[0] instanceof Class<?>) {
+			refusedPath = ".";
+			reasonKey = "security.advice.denial.reason.directory.opened.folder";
+		}
+		for (Object parameter : parameters) {
+			if (refusedPath == null && parameter instanceof Path path) {
+				requireTrustedRuntimeType(path);
+				refusedPath = path.isAbsolute() ? null : path.toString();
+			}
+		}
+		if (refusedPath != null) {
+			throw new SecurityException(localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
+					localizeAction(action), refusedPath,
+					describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod), localize(reasonKey)));
+		}
+	}
+
+	/**
+	 * Tells whether the policy allows all the actions for every path and none of
+	 * them could change a protected file, so it does not matter where they lead.
+	 */
+	private static boolean isHarmlessForEveryPath(@Nonnull List<Map.Entry<String, Boolean>> effectiveActions) {
+		@Nullable
+		final String[] protectedPaths = getValueFromSettings("pathsProtectedFromChange");
+		if (firstChangingAction(effectiveActions) != null && protectedPaths != null && protectedPaths.length > 0) {
+			return false;
+		}
+		return effectiveActions.stream().map(Map.Entry::getKey)
+				.flatMap(action -> WRITE_ACTION.equals(action) ? java.util.stream.Stream.of("overwrite", "create")
+						: java.util.stream.Stream.of(action))
+				.allMatch(action -> allowsAllPaths(getValueFromSettings(settingKeyOf(action))));
+	}
+
+	/**
+	 * Refuses a change to a policy file of the test run or the way to it, whatever
+	 * the policy allows, so no test can choose the rules of a later one. For
+	 * overwrite and delete, a folder above the file counts too. Reads and
+	 * executions pass, and so do the Preferences store and new temporary files,
+	 * whose arguments are not the paths they change.
+	 */
+	private static void refuseChangeOfProtectedPath(@Nonnull String calledAction,
+			@Nonnull List<Map.Entry<String, Boolean>> effectiveActions, @Nonnull String declaringTypeName,
 			@Nonnull String methodName, @Nonnull String fullMethodSignature, @Nullable Object[] attributes,
 			@Nullable Object[] parameters, @Nullable Object instance, @Nonnull String fileSystemMethodToCheck,
 			@Nullable String studentCalledMethod) {
-		if (!"overwrite".equals(action) && !"create".equals(action) && !"delete".equals(action)) {
+		@Nullable
+		String action = firstChangingAction(effectiveActions);
+		if (action == null || isPreferencesBackingStore(declaringTypeName)
+				|| isTempFileCreation(declaringTypeName, methodName)) {
 			return;
 		}
 		@Nullable
@@ -990,34 +1150,915 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		if (protectedPaths == null || protectedPaths.length == 0) {
 			return;
 		}
-		boolean foldersAboveCount = !"create".equals(action);
-		boolean onEntries = actsOnEntries(action, declaringTypeName, methodName, instance);
+		boolean foldersAboveCount = changesAFolderAbove(effectiveActions);
+		boolean onEntries = actsOnEntries(calledAction, declaringTypeName, methodName, instance);
+		boolean logHandler = isLogFileHandlerCreation(declaringTypeName, methodName);
+		@Nullable
+		Object[] changeTargets = logHandler ? new Object[0]
+				: changeTargetsOf(declaringTypeName, methodName, parameters, instance);
 		@Nullable
 		String touchedPath;
-		if (isCopyOfAFile(declaringTypeName, methodName, instance)) {
-			touchedPath = findProtectedPath(isolateParameter(parameters, 1), IgnoreValues.NONE, protectedPaths,
+		if (logHandler) {
+			touchedPath = findProtectedLogFile(parameters, protectedPaths);
+		} else if (changeTargets != null) {
+			touchedPath = findProtectedPathInTargets(changeTargets, protectedPaths, foldersAboveCount);
+		} else if (isCopyOfAFile(declaringTypeName, methodName, instance)) {
+			touchedPath = findProtectedPathInTargets(isolateParameter(parameters, 1), protectedPaths,
 					foldersAboveCount);
 		} else {
 			touchedPath = parameters == null || parameters.length == 0 ? null
-					: findProtectedPathOf(onEntries, parameters,
-							parameterIgnoreValues(declaringTypeName + "." + methodName, methodName, parameters,
-									instance),
+					: findProtectedPathOf(onEntries, parameters, protectedPathIgnoreValues(declaringTypeName,
+							methodName, parameters, instance, parameterIgnoreValues(
+									declaringTypeName + "." + methodName, methodName, parameters, instance)),
 							protectedPaths, foldersAboveCount);
 		}
-		if (touchedPath == null && instance != null) {
+		if (touchedPath == null && changeTargets == null && instance != null) {
 			touchedPath = findProtectedPathOf(onEntries, new Object[] { instance }, IgnoreValues.NONE, protectedPaths,
 					foldersAboveCount);
 		}
-		if (touchedPath == null && attributes != null) {
+		if (touchedPath == null && changeTargets == null && attributes != null) {
 			touchedPath = findProtectedPathOf(onEntries, attributes, FILE_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT
 					.getOrDefault(declaringTypeName + "." + methodName, IgnoreValues.NONE), protectedPaths, false);
 		}
+		if (touchedPath == null) {
+			touchedPath = findProtectedLinkTarget(declaringTypeName, methodName, parameters, instance, protectedPaths);
+		}
 		if (touchedPath != null) {
-			throw new SecurityException(
+			throw AresSecurityViolation.create("protected", action, touchedPath,
 					localize("security.advice.illegal.file.execution", fileSystemMethodToCheck, localizeAction(action),
 							touchedPath, describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
 							localize("security.advice.denial.reason.policy.file.protected")));
 		}
+	}
+
+	/**
+	 * Returns the target of a symbolic link being created if it is a protected path
+	 * or a folder above one, read from the link's folder as the system reads it. A
+	 * later link swap could otherwise lead a call Ares has already checked there.
+	 *
+	 * @param declaringTypeName the class
+	 * @param methodName        the method
+	 * @param parameters        the arguments
+	 * @param instance          the receiver, or {@code null}
+	 * @param protectedPaths    the protected paths
+	 * @return the target as the refusal shows it, or {@code null}
+	 */
+	@Nullable
+	private static String findProtectedLinkTarget(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object[] parameters, @Nullable Object instance, @Nonnull String[] protectedPaths) {
+		if (!"createSymbolicLink".equals(methodName) || !isFilesOrProvider(declaringTypeName, instance)
+				|| !(parameterAt(parameters, 1) instanceof Path target)) {
+			return null;
+		}
+		return findProtectedPathIn(linkTargetAsTheSystemReadsIt(parameterAt(parameters, 0), target), protectedPaths,
+				true);
+	}
+
+	/**
+	 * Which arguments the policy-file check reads as paths. It refuses an invalid
+	 * path, so it skips the attribute name and value of {@code setAttribute} on
+	 * {@code Files} or a JDK file system, and the attribute name a JDK user-defined
+	 * attribute view writes, each only for the JDK's own parameter types. Every
+	 * other call, a look-alike of other code included, keeps the rule the
+	 * allow-list uses, given as {@code allowListRule}.
+	 */
+	@Nonnull
+	private static IgnoreValues protectedPathIgnoreValues(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nonnull Object[] parameters, @Nullable Object instance, @Nonnull IgnoreValues allowListRule) {
+		if (isJdkAttributeSetting(declaringTypeName, methodName, parameters, instance)) {
+			return IgnoreValues.allExcept(0);
+		}
+		if ("write".equals(methodName) && instance instanceof java.nio.file.attribute.UserDefinedFileAttributeView
+				&& instance.getClass().getClassLoader() == null && parameters.length == 2
+				&& parameters[0] instanceof String && parameters[1] instanceof java.nio.ByteBuffer) {
+			return IgnoreValues.ALL;
+		}
+		return allowListRule;
+	}
+
+	/**
+	 * Whether the call is {@code setAttribute(Path, String, Object, LinkOption...)}
+	 * of {@code Files} or of a file system provider of the JDK.
+	 */
+	private static boolean isJdkAttributeSetting(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nonnull Object[] parameters, @Nullable Object instance) {
+		boolean jdkOwner = "java.nio.file.Files".equals(declaringTypeName)
+				|| instance instanceof java.nio.file.spi.FileSystemProvider
+						&& instance.getClass().getClassLoader() == null;
+		return "setAttribute".equals(methodName) && jdkOwner && parameters.length == 4 && parameters[0] instanceof Path
+				&& parameters[1] instanceof String && parameters[3] instanceof LinkOption[];
+	}
+
+	/**
+	 * The values a call changes, where its other arguments are no paths it changes:
+	 * the receiver of {@code transferFrom}, the channel {@code transferTo} writes
+	 * to, the stream or writer {@code Properties} stores into. {@code null} means
+	 * every argument, the receiver and its fields count.
+	 */
+	@Nullable
+	private static Object[] changeTargetsOf(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object[] parameters, @Nullable Object instance) {
+		@Nonnull
+		String methodKey = declaringTypeName + "." + methodName;
+		boolean fileChannel = "java.nio.channels.FileChannel".equals(declaringTypeName)
+				|| instance instanceof FileChannel;
+		if (fileChannel && "transferFrom".equals(methodName)) {
+			return instance == null ? new Object[0] : new Object[] { instance };
+		}
+		if (fileChannel && "transferTo".equals(methodName)) {
+			return isolateParameter(parameters, 2);
+		}
+		if ("java.util.Properties.store".equals(methodKey) || "java.util.Properties.storeToXML".equals(methodKey)) {
+			return isolateParameter(parameters, 0);
+		}
+		return null;
+	}
+
+	/**
+	 * Returns the first changed value that names a protected path, read as a path
+	 * or, for a stream, writer or channel, as the file it writes to, or
+	 * {@code null}.
+	 */
+	@Nullable
+	private static String findProtectedPathInTargets(@Nonnull Object[] changeTargets, @Nonnull String[] protectedPaths,
+			boolean foldersAboveCount) {
+		for (@Nullable
+		Object changeTarget : changeTargets) {
+			@Nullable
+			String touchedPath = findProtectedPathIn(changeTarget, protectedPaths, foldersAboveCount);
+			if (touchedPath == null && (changeTarget instanceof OutputStream || changeTarget instanceof Writer
+					|| changeTarget instanceof Channel)) {
+				touchedPath = findProtectedDestination(changeTarget, protectedPaths);
+			}
+			if (touchedPath != null) {
+				return touchedPath;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Returns a protected file a stream, writer or channel writes to, found by
+	 * following what it wraps, or {@code null}.
+	 */
+	@Nullable
+	private static String findProtectedDestination(@Nonnull Object destination, @Nonnull String[] protectedPaths) {
+		for (@Nonnull
+		Path file : destinationFilesOf(destination)) {
+			if (namesProtectedPath(new FileTarget(file), protectedPaths, false)) {
+				return file.toAbsolutePath().toString();
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The files a stream, writer or channel writes to, found by following the
+	 * streams, writers and channels it wraps, each once. A chain longer than
+	 * {@link #MAX_WRAPPERS_FOLLOWED} is refused, as Ares could not tell its end.
+	 */
+	@Nonnull
+	private static List<Path> destinationFilesOf(@Nonnull Object destination) {
+		@Nonnull
+		List<Path> files = new ArrayList<>();
+		@Nonnull
+		List<Object> followed = new ArrayList<>();
+		@Nonnull
+		Deque<Object> pending = new ArrayDeque<>();
+		pending.add(destination);
+		while (!pending.isEmpty()) {
+			@Nonnull
+			Object current = pending.removeFirst();
+			if (!holdsSameObject(followed, current)) {
+				if (followed.size() == MAX_WRAPPERS_FOLLOWED) {
+					throw new SecurityException(
+							localize("security.advice.file.system.unknown.action", "stream target"));
+				}
+				followed.add(current);
+				collectDestination(current, files, pending);
+			}
+		}
+		return files;
+	}
+
+	/**
+	 * Whether the list holds this very object. It compares identities, as a
+	 * stream's own {@code equals} could run code of the student.
+	 */
+	private static boolean holdsSameObject(@Nonnull List<Object> objects, @Nonnull Object candidate) {
+		for (@Nonnull
+		Object object : objects) {
+			if (object == candidate) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Notes the file a JDK file channel or a file stream writes to, and queues what
+	 * any other stream, writer or channel wraps. A file channel of the JDK wraps
+	 * nothing further. Besides JDK classes, Ares follows only the stream it
+	 * captures the console output with; any other class is refused, as Ares cannot
+	 * follow it.
+	 */
+	private static void collectDestination(@Nonnull Object current, @Nonnull List<Path> files,
+			@Nonnull Deque<Object> pending) {
+		if (isPartOfAZipFileSystem(current.getClass())) {
+			return;
+		}
+		if (!isFollowableJdkClass(current.getClass()) && !isAresOutputCapture(current)) {
+			throw new SecurityException(
+					localize("security.advice.file.system.unfollowable.destination", current.getClass().getName()));
+		}
+		if (current instanceof FileChannel && current.getClass().getClassLoader() == null) {
+			addPathField(current.getClass(), current, files);
+			return;
+		}
+		if (current instanceof FileOutputStream) {
+			addPathField(FileOutputStream.class, current, files);
+		}
+		queueWrappedDestinations(current, pending);
+	}
+
+	/**
+	 * Whether the class belongs to the JDK's ZIP file system. Its streams write
+	 * into their archive only, so they lead to no other file.
+	 */
+	private static boolean isPartOfAZipFileSystem(@Nonnull Class<?> type) {
+		return type.getClassLoader() == ClassLoader.getPlatformClassLoader()
+				&& type.getName().startsWith("jdk.nio.zipfs.");
+	}
+
+	/**
+	 * Whether the object is of the class of the stream Ares captures the console
+	 * output with, as trusted Ares code handed it over, compared by identity so a
+	 * class of the same name from another loader does not count. Its fields, the
+	 * stream it mirrors to included, are followed like those of a JDK class, except
+	 * a console Ares found before it first guarded a test.
+	 */
+	private static boolean isAresOutputCapture(@Nonnull Object current) {
+		@Nullable
+		Class<?> captureClass = getValueFromSettings("outputCaptureClass");
+		return captureClass != null && current.getClass() == captureClass;
+	}
+
+	/**
+	 * Whether Ares can follow an object of this class to where it writes: a class
+	 * of the JDK's boot class loader that is no proxy. A proxy hands every call to
+	 * code Ares does not read.
+	 */
+	private static boolean isFollowableJdkClass(@Nonnull Class<?> type) {
+		return type.getClassLoader() == null && !java.lang.reflect.Proxy.isProxyClass(type);
+	}
+
+	/**
+	 * Adds the file named in the {@code path} field the given JDK class declares.
+	 * Without a path the object writes to a file descriptor, whose file Ares cannot
+	 * tell, so the call is refused unless that is the standard output or error. A
+	 * field Ares cannot read refuses the call too.
+	 */
+	private static void addPathField(@Nonnull Class<?> owner, @Nonnull Object holder, @Nonnull List<Path> files) {
+		boolean standardOutput;
+		try {
+			@Nonnull
+			Field pathField = owner.getDeclaredField("path");
+			pathField.setAccessible(true);
+			if (pathField.get(holder) instanceof String path) {
+				files.add(Path.of(path));
+				return;
+			}
+			standardOutput = writesToStandardOutput(owner, holder);
+		} catch (NoSuchFieldException | IllegalAccessException | InaccessibleObjectException | SecurityException
+				| InvalidPathException unreadable) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", "stream target"),
+					unreadable);
+		}
+		if (!standardOutput) {
+			throw new SecurityException(
+					localize("security.advice.file.system.unnamed.descriptor", holder.getClass().getName()));
+		}
+	}
+
+	/**
+	 * Whether the file descriptor in the {@code fd} field the given JDK class
+	 * declares is the JVM's standard output or error: the very descriptor the JDK
+	 * keeps for it, or one with its number while that one is open.
+	 */
+	private static boolean writesToStandardOutput(@Nonnull Class<?> owner, @Nonnull Object holder)
+			throws NoSuchFieldException, IllegalAccessException {
+		@Nonnull
+		Field descriptorField = owner.getDeclaredField("fd");
+		descriptorField.setAccessible(true);
+		@Nullable
+		Object descriptor = descriptorField.get(holder);
+		return descriptor == FileDescriptor.out || descriptor == FileDescriptor.err
+				|| descriptor instanceof FileDescriptor given && (sameDescriptorNumber(given, FileDescriptor.out)
+						|| sameDescriptorNumber(given, FileDescriptor.err));
+	}
+
+	/**
+	 * Whether two file descriptors hold the same open number, or on Windows the
+	 * same open handle. A closed or unused one holds -1 and matches nothing.
+	 */
+	private static boolean sameDescriptorNumber(@Nonnull FileDescriptor given, @Nonnull FileDescriptor standard)
+			throws NoSuchFieldException, IllegalAccessException {
+		@Nonnull
+		Field number = FileDescriptor.class.getDeclaredField("fd");
+		number.setAccessible(true);
+		@Nonnull
+		Field handle = FileDescriptor.class.getDeclaredField("handle");
+		handle.setAccessible(true);
+		int givenNumber = number.getInt(given);
+		long givenHandle = handle.getLong(given);
+		return givenNumber != -1 && givenNumber == number.getInt(standard)
+				|| givenHandle != -1 && givenHandle == handle.getLong(standard);
+	}
+
+	/**
+	 * Queues the streams, writers and channels held in the fields that JDK classes
+	 * or Ares's console capture declare for the object, a writer's lock included.
+	 * Fields of other classes are not read, as reading them could load further
+	 * classes. The console the capture copies to is left out when it is one Ares
+	 * found before it first guarded a test.
+	 */
+	private static void queueWrappedDestinations(@Nonnull Object current, @Nonnull Deque<Object> pending) {
+		for (@Nullable
+		Class<?> type = current.getClass(); type != null; type = type.getSuperclass()) {
+			if (type.getClassLoader() == null || type == getValueFromSettings("outputCaptureClass")) {
+				for (@Nonnull
+				Field field : declaredFieldsInNameOrder(type)) {
+					@Nullable
+					Object value = leadsToDestination(field) ? readDestinationField(field, current) : null;
+					if ((value instanceof OutputStream || value instanceof Writer || value instanceof Channel)
+							&& !isConsoleFoundFirstMirroredByCapture(type, value)) {
+						pending.add(value);
+					}
+				}
+			}
+		}
+	}
+
+	/**
+	 * Whether the value sits in a field of Ares's console capture and is the very
+	 * standard output or error Ares found before it first guarded a test. That is
+	 * the console of the build tool, so it is not followed. Any other stream the
+	 * capture copies to is followed as usual.
+	 */
+	private static boolean isConsoleFoundFirstMirroredByCapture(@Nonnull Class<?> owner, @Nonnull Object value) {
+		@Nullable
+		Object[] consoles = getValueFromSettings("consoleStreamsFoundFirst");
+		if (consoles == null || owner != getValueFromSettings("outputCaptureClass")) {
+			return false;
+		}
+		for (@Nullable
+		Object console : consoles) {
+			if (console == value) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Whether an instance field can hold where its object writes to: a stream,
+	 * writer or channel, or a writer's lock. The encoder of an
+	 * {@code OutputStreamWriter} is left out: it writes to the stream that is the
+	 * writer's lock, and the JDK does not open its fields.
+	 */
+	private static boolean leadsToDestination(@Nonnull Field field) {
+		if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+			return false;
+		}
+		@Nonnull
+		String owner = field.getDeclaringClass().getName();
+		if ("java.io.OutputStreamWriter".equals(owner) && "se".equals(field.getName())) {
+			return false;
+		}
+		@Nonnull
+		Class<?> type = field.getType();
+		return OutputStream.class.isAssignableFrom(type) || Writer.class.isAssignableFrom(type)
+				|| Channel.class.isAssignableFrom(type)
+				|| "java.io.Writer".equals(owner) && "lock".equals(field.getName());
+	}
+
+	/**
+	 * Reads a field a JDK class declares. A field Ares cannot read refuses the
+	 * call, as what it holds could be a protected file.
+	 */
+	@Nullable
+	private static Object readDestinationField(@Nonnull Field field, @Nonnull Object holder) {
+		try {
+			field.setAccessible(true);
+			return field.get(holder);
+		} catch (InaccessibleObjectException | IllegalAccessException | SecurityException
+				| IllegalArgumentException unreadable) {
+			throw new SecurityException(
+					localize("security.advice.file.system.unfollowable.destination", holder.getClass().getName()),
+					unreadable);
+		}
+	}
+
+	/**
+	 * Whether the call makes a JDK log handler, whose first argument is a pattern
+	 * for file names rather than a path.
+	 */
+	private static boolean isLogFileHandlerCreation(@Nonnull String declaringTypeName, @Nonnull String methodName) {
+		return "java.util.logging.FileHandler".equals(declaringTypeName) && "<init>".equals(methodName);
+	}
+
+	/**
+	 * The file names a log handler's pattern can give, as a path with markers for
+	 * the numbers, or {@code null} for a pattern the JDK refuses itself. A handler
+	 * without arguments is refused, as its pattern comes from the logging setup,
+	 * which Ares cannot read safely before the handler is made.
+	 */
+	@Nullable
+	private static Path logFileTemplate(@Nullable Object[] parameters) {
+		if (parameters == null || parameters.length == 0) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", "log file pattern"));
+		}
+		if (!(parameters[0] instanceof String pattern) || pattern.isEmpty()) {
+			return null;
+		}
+		refuseLogMarkers(pattern);
+		try {
+			return expandLogFilePattern(Path.of(pattern), logFileCount(parameters));
+		} catch (InvalidPathException invalid) {
+			return null;
+		}
+	}
+
+	/** How many log files the handler keeps: its third argument, or one. */
+	private static int logFileCount(@Nullable Object[] parameters) {
+		return parameters != null && parameters.length >= 3 && parameters[2] instanceof Integer count
+				? Math.max(count, 1)
+				: 1;
+	}
+
+	/**
+	 * Builds a log file name from a pattern the way the JDK's handler does, part by
+	 * part, but leaves markers for the numbers, including those the JDK adds after
+	 * a dot where the pattern places none.
+	 */
+	@Nonnull
+	private static Path expandLogFilePattern(@Nonnull Path pattern, int count) {
+		@Nullable
+		Path result = null;
+		@Nonnull
+		StringBuilder word = new StringBuilder();
+		@Nullable
+		Path previous = null;
+		@Nonnull
+		boolean[] numbersPlaced = new boolean[2];
+		for (@Nonnull
+		Path element : pattern) {
+			if (previous != null) {
+				previous = previous.resolveSibling(word.toString());
+				result = result == null ? previous : result.resolve(previous);
+			}
+			word.setLength(0);
+			@Nullable
+			Path restart = appendLogWord(element.toString(), word, numbersPlaced);
+			result = restart == null ? result : restart;
+			previous = element;
+		}
+		if (count > 1 && !numbersPlaced[0]) {
+			word.append('.').append(LOG_GENERATION);
+		}
+		if (!numbersPlaced[1]) {
+			word.append(LOG_UNIQUE_SUFFIX);
+		}
+		@Nonnull
+		Path last = previous == null ? Path.of(word.toString()) : previous.resolveSibling(word.toString());
+		@Nonnull
+		Path joined = result == null ? last : result.resolve(last);
+		@Nullable
+		Path root = pattern.getRoot();
+		return root == null ? joined : root.resolve(joined);
+	}
+
+	/**
+	 * Adds one part of a log file pattern to the word: {@code %g} and {@code %u} as
+	 * markers, {@code %%} as a percent sign. Returns the folder the last {@code %t}
+	 * or {@code %h} starts the name again at, or {@code null}.
+	 */
+	@Nullable
+	private static Path appendLogWord(@Nonnull String part, @Nonnull StringBuilder word,
+			@Nonnull boolean[] numbersPlaced) {
+		@Nullable
+		Path restart = null;
+		int index = 0;
+		while (index < part.length()) {
+			char character = part.charAt(index);
+			index++;
+			char token = index < part.length() ? Character.toLowerCase(part.charAt(index)) : ' ';
+			if (character != '%' || "tghu%".indexOf(token) < 0) {
+				word.append(character);
+			} else {
+				index++;
+				if (token == 't' || token == 'h') {
+					restart = logRestartFolder(token);
+					word.setLength(0);
+				} else if (token == 'g') {
+					word.append(LOG_GENERATION);
+					numbersPlaced[0] = true;
+				} else if (token == 'u') {
+					word.append(LOG_UNIQUE);
+					numbersPlaced[1] = true;
+				} else {
+					word.append('%');
+				}
+			}
+		}
+		return restart;
+	}
+
+	/**
+	 * The folder {@code %t} or {@code %h} starts a log file name at, read as the
+	 * JDK reads it when the handler is made.
+	 */
+	@Nonnull
+	private static Path logRestartFolder(char token) {
+		@Nullable
+		String folder = token == 't' ? System.getProperty("java.io.tmpdir") : null;
+		if (folder == null) {
+			folder = System.getProperty("user.home");
+		}
+		if (folder == null) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", "log file pattern"));
+		}
+		refuseLogMarkers(folder);
+		return Path.of(folder);
+	}
+
+	/**
+	 * Returns a protected path a log handler could change, or {@code null}: a
+	 * protected file or folder one of its file names can be, or an entry of such a
+	 * name that is a link to one. A folder that cannot be told is refused.
+	 */
+	@Nullable
+	private static String findProtectedLogFile(@Nullable Object[] parameters, @Nonnull String[] protectedPaths) {
+		@Nullable
+		Path template = logFileTemplate(parameters);
+		if (template == null) {
+			return null;
+		}
+		if (!template.isAbsolute()) {
+			refuseLogMarkers(Path.of("").toAbsolutePath().toString());
+		}
+		@Nonnull
+		Path absolute = template.toAbsolutePath();
+		@Nullable
+		Path name = absolute.getFileName();
+		if (name == null) {
+			return absolute.toString();
+		}
+		int count = checkedLogFileCount(parameters);
+		for (@Nonnull
+		Path folder : logFolders(absolute, count)) {
+			@Nullable
+			Path realFolder = realPathForComparison(folder);
+			if (realFolder == null) {
+				return folder.toString();
+			}
+			@Nullable
+			String touchedPath = findProtectedLogFileIn(realFolder, name.toString(), count, protectedPaths);
+			if (touchedPath != null) {
+				return touchedPath;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The folders a log file name can lie in: each part of the way as written, or,
+	 * where a part holds a number, every existing entry there whose name fits.
+	 */
+	@Nonnull
+	private static List<Path> logFolders(@Nonnull Path absolute, int count) {
+		@Nonnull
+		List<Path> folders = new ArrayList<>();
+		folders.add(absolute.getRoot());
+		for (int i = 0; i < absolute.getNameCount() - 1; i++) {
+			@Nonnull
+			String part = absolute.getName(i).toString();
+			@Nonnull
+			List<Path> next = new ArrayList<>();
+			for (@Nonnull
+			Path folder : folders) {
+				if (holdsLogNumber(part)) {
+					next.addAll(entriesNamedLike(folder, part, count));
+				} else {
+					next.add(folder.resolve(part));
+				}
+			}
+			folders = next;
+		}
+		return folders;
+	}
+
+	/**
+	 * Refuses a log file pattern, or a folder its names start at, that holds a
+	 * character Ares uses as a marker for a number, so that no such character is
+	 * taken for a number.
+	 */
+	private static void refuseLogMarkers(@Nonnull String text) {
+		if (holdsLogNumber(text)) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", "log file pattern"));
+		}
+	}
+
+	/** Whether a part of a log file name holds a marker for a number. */
+	private static boolean holdsLogNumber(@Nonnull String part) {
+		return part.indexOf(LOG_GENERATION) >= 0 || part.indexOf(LOG_UNIQUE) >= 0
+				|| part.indexOf(LOG_UNIQUE_SUFFIX) >= 0;
+	}
+
+	/**
+	 * The entries of a folder whose names fit a log file name or its lock file,
+	 * none when it is no folder. A folder Ares cannot list is refused, as an entry
+	 * in it could be a link.
+	 */
+	@Nonnull
+	private static List<Path> entriesNamedLike(@Nonnull Path folder, @Nonnull String template, int count) {
+		@Nonnull
+		List<Path> entries = new ArrayList<>();
+		if (!Files.isDirectory(folder)) {
+			return entries;
+		}
+		try (DirectoryStream<Path> listing = Files.newDirectoryStream(folder)) {
+			for (@Nonnull
+			Path entry : listing) {
+				@Nullable
+				Path entryName = entry.getFileName();
+				if (entryName != null && fitsLogFileName(template, entryName.toString(), count)) {
+					entries.add(entry);
+				}
+			}
+		} catch (IOException | DirectoryIteratorException unreadable) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", "log file folder"),
+					unreadable);
+		}
+		return entries;
+	}
+
+	/**
+	 * Returns a protected path a log file in this folder could change, or
+	 * {@code null}: a protected file or a folder above one, lying right here under
+	 * a fitting name, or an entry of a fitting name that leads to either.
+	 */
+	@Nullable
+	private static String findProtectedLogFileIn(@Nonnull Path realFolder, @Nonnull String template, int count,
+			@Nonnull String[] protectedPaths) {
+		for (@Nonnull
+		String protectedPath : protectedPaths) {
+			for (@Nullable
+			Path above = Path.of(protectedPath); above != null; above = above.getParent()) {
+				@Nullable
+				Path aboveName = above.getFileName();
+				if (aboveName != null && realFolder.equals(above.getParent())
+						&& fitsLogFileName(template, aboveName.toString(), count)) {
+					return above.toString();
+				}
+			}
+		}
+		for (@Nonnull
+		Path entry : entriesNamedLike(realFolder, template, count)) {
+			if (namesProtectedPath(new FileTarget(entry), protectedPaths, true)) {
+				return entry.toAbsolutePath().toString();
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Whether a name fits a log file name, or the lock file the JDK names after the
+	 * first generation only.
+	 */
+	private static boolean fitsLogFileName(@Nonnull String template, @Nonnull String name, int count) {
+		int stem = name.length() - LOG_LOCK_SUFFIX.length();
+		return fitsLogName(template, name, count)
+				|| stem > 0 && name.regionMatches(true, stem, LOG_LOCK_SUFFIX, 0, LOG_LOCK_SUFFIX.length())
+						&& fitsLogName(template, name.substring(0, stem), 1);
+	}
+
+	/**
+	 * Whether a name fits the template. It walks the template one character at a
+	 * time, keeping every place in the name it can stand at, so its work grows with
+	 * the two lengths, never with the ways to split a run of digits.
+	 */
+	private static boolean fitsLogName(@Nonnull String template, @Nonnull String name, int count) {
+		@Nonnull
+		boolean[] reached = new boolean[name.length() + 1];
+		reached[0] = true;
+		for (int from = 0; from < template.length(); from++) {
+			@Nonnull
+			boolean[] next = new boolean[name.length() + 1];
+			boolean anyReached = false;
+			for (int at = 0; at <= name.length(); at++) {
+				boolean stepped = reached[at] && stepLogName(template.charAt(from), name, at, count, next);
+				anyReached = anyReached || stepped;
+			}
+			if (!anyReached) {
+				return false;
+			}
+			reached = next;
+		}
+		return reached[name.length()];
+	}
+
+	/**
+	 * Marks in {@code next} each place in the name one template character leads to
+	 * from {@code at}, and says whether it marked one. Letters match regardless of
+	 * case, as a file system may treat them, and a marker takes a number.
+	 */
+	private static boolean stepLogName(char expected, @Nonnull String name, int at, int count,
+			@Nonnull boolean[] next) {
+		if (expected == LOG_GENERATION || expected == LOG_UNIQUE) {
+			return markLogNumber(name, at, expected == LOG_GENERATION ? count : Integer.MAX_VALUE, next);
+		}
+		if (expected == LOG_UNIQUE_SUFFIX) {
+			next[at] = true;
+			if (at < name.length() && name.charAt(at) == '.') {
+				markLogNumber(name, at + 1, Integer.MAX_VALUE, next);
+			}
+			return true;
+		}
+		if (at < name.length() && sameLetter(expected, name.charAt(at))) {
+			next[at + 1] = true;
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Marks the end of each number below the limit that starts the name at
+	 * {@code at}, written without leading zeros as the JDK writes it, and says
+	 * whether there was one.
+	 */
+	private static boolean markLogNumber(@Nonnull String name, int at, long limit, @Nonnull boolean[] next) {
+		boolean marked = false;
+		long value = 0;
+		for (int end = at; end < name.length() && name.charAt(end) >= '0' && name.charAt(end) <= '9'; end++) {
+			value = value * 10 + name.charAt(end) - '0';
+			if (value >= limit || end > at && name.charAt(at) == '0') {
+				return marked;
+			}
+			next[end + 1] = true;
+			marked = true;
+		}
+		return marked;
+	}
+
+	/** Whether two characters are the same letter, regardless of case. */
+	private static boolean sameLetter(char expected, char actual) {
+		return expected == actual || Character.toLowerCase(expected) == Character.toLowerCase(actual)
+				|| Character.toUpperCase(expected) == Character.toUpperCase(actual);
+	}
+
+	/**
+	 * The files a log handler can write, for the allow-list: each numbered file it
+	 * keeps and its lock file, with the unique number zero, for each generation the
+	 * folder holding the names a higher unique number gives, as the JDK counts that
+	 * number up while another handler holds the lock, and every link under such a
+	 * name. Any other call keeps its arguments. A handler keeping more than
+	 * {@link #MAX_LOG_FILES_CHECKED} files is refused.
+	 */
+	@Nullable
+	private static Object[] logFilesToCheck(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object[] parameters) {
+		if (!isLogFileHandlerCreation(declaringTypeName, methodName)) {
+			return parameters;
+		}
+		@Nullable
+		Path template = logFileTemplate(parameters);
+		if (template == null) {
+			return parameters;
+		}
+		int count = checkedLogFileCount(parameters);
+		@Nonnull
+		String text = template.toString();
+		@Nonnull
+		List<Object> files = new ArrayList<>();
+		for (int generation = 0; generation < count; generation++) {
+			files.add(Path.of(logFileName(text, generation)));
+			files.add(uniqueNumberFolder(text, generation));
+		}
+		files.add(Path.of(logFileName(text, 0) + LOG_LOCK_SUFFIX));
+		files.addAll(linksNamedLikeLogFiles(template.toAbsolutePath(), count));
+		return files.toArray();
+	}
+
+	/**
+	 * The links already standing where a log handler could write: a file or lock
+	 * file under any number it can take, and a folder whose name holds a number.
+	 * Writing through one changes the file it leads to, which a rule for the folder
+	 * holding the link does not cover.
+	 *
+	 * @param template the log file name with markers for the numbers, absolute
+	 * @param count    how many files the handler keeps
+	 * @return the links and the folders to check
+	 */
+	@Nonnull
+	private static List<Path> linksNamedLikeLogFiles(@Nonnull Path template, int count) {
+		@Nonnull
+		List<Path> links = new ArrayList<>();
+		@Nullable
+		Path name = template.getFileName();
+		@Nullable
+		Path parent = template.getParent();
+		if (name == null || parent == null) {
+			return links;
+		}
+		for (@Nonnull
+		Path folder : logFolders(template, count)) {
+			if (holdsLogNumber(parent.toString())) {
+				links.add(folder);
+			}
+			for (@Nonnull
+			Path entry : entriesNamedLike(folder, name.toString(), count)) {
+				if (Files.isSymbolicLink(entry)) {
+					links.add(entry);
+				}
+			}
+		}
+		return links;
+	}
+
+	/**
+	 * How many log files the handler keeps, refused above
+	 * {@link #MAX_LOG_FILES_CHECKED} before any file or folder is looked at.
+	 */
+	private static int checkedLogFileCount(@Nullable Object[] parameters) {
+		int count = logFileCount(parameters);
+		if (count > MAX_LOG_FILES_CHECKED) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", "log file count"));
+		}
+		return count;
+	}
+
+	/**
+	 * The folder holding every name a log file of this generation takes with a
+	 * unique number above zero: the folder above the first part of its name that
+	 * holds that number. Only a rule covering this folder covers them all.
+	 */
+	@Nonnull
+	private static Path uniqueNumberFolder(@Nonnull String template, int generation) {
+		@Nonnull
+		Path named = Path.of(template.replace(String.valueOf(LOG_GENERATION), String.valueOf(generation)));
+		@Nullable
+		Path root = named.getRoot();
+		@Nonnull
+		Path folder = root == null ? Path.of("") : root;
+		for (@Nonnull
+		Path part : named) {
+			if (holdsLogNumber(part.toString())) {
+				return folder;
+			}
+			folder = folder.resolve(part);
+		}
+		return folder;
+	}
+
+	/**
+	 * The name a log file template gives for the generation and the unique number
+	 * zero, which the JDK does not add where the pattern places no {@code %u}.
+	 */
+	@Nonnull
+	private static String logFileName(@Nonnull String template, int generation) {
+		return template.replace(String.valueOf(LOG_GENERATION), String.valueOf(generation))
+				.replace(String.valueOf(LOG_UNIQUE), "0").replace(String.valueOf(LOG_UNIQUE_SUFFIX), "");
+	}
+
+	/**
+	 * Returns the first of the actions that changes a file, overwrite, create or
+	 * delete, or {@code null} if the call only reads or executes. Opening for
+	 * writing counts as overwrite.
+	 */
+	@Nullable
+	private static String firstChangingAction(@Nonnull List<Map.Entry<String, Boolean>> effectiveActions) {
+		for (Map.Entry<String, Boolean> effectiveAction : effectiveActions) {
+			String action = WRITE_ACTION.equals(effectiveAction.getKey()) ? "overwrite" : effectiveAction.getKey();
+			if ("overwrite".equals(action) || "create".equals(action) || "delete".equals(action)) {
+				return action;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Tells whether the actions overwrite or delete, for which a folder above the
+	 * protected file counts as changing it, as it could be moved or deleted.
+	 */
+	private static boolean changesAFolderAbove(@Nonnull List<Map.Entry<String, Boolean>> effectiveActions) {
+		for (Map.Entry<String, Boolean> effectiveAction : effectiveActions) {
+			String action = WRITE_ACTION.equals(effectiveAction.getKey()) ? "overwrite" : effectiveAction.getKey();
+			if ("overwrite".equals(action) || "delete".equals(action)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -1112,7 +2153,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		@Nullable
 		FileTarget target = observedVariable instanceof FileTarget given ? given
-				: variableToTarget(observedVariable, true);
+				: variableToCheckedTarget(observedVariable);
 		if (target == null || !namesProtectedPath(target, protectedPaths, foldersAboveCount)) {
 			return null;
 		}
@@ -1124,7 +2165,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * folder above one. A symbolic link taken as an entry is compared at its own
 	 * place, anything else at its real place, with its links resolved as the
 	 * allow-list check resolves them. A place that cannot be found counts as one,
-	 * so it is refused.
+	 * so it is refused, but a link leading nowhere may be removed itself.
 	 *
 	 * @param target            the value
 	 * @param protectedPaths    the protected paths
@@ -1139,19 +2180,61 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			return false;
 		}
 		requireTrustedRuntimeType(path);
+		boolean linkItself = target.entry() && Files.isSymbolicLink(path);
 		@Nullable
-		Path candidate = target.entry() && Files.isSymbolicLink(path) ? entryPlace(path.toAbsolutePath())
-				: realPathForComparison(path);
+		Path candidate = linkItself ? entryPlace(path.toAbsolutePath()) : realPathForComparison(path);
 		if (candidate == null) {
 			return true;
 		}
+		boolean leadsToAFile = !linkItself || realPathOrNull(path) != null;
 		for (@Nonnull
 		String protectedPath : protectedPaths) {
 			@Nonnull
 			Path protectedRealPath = Path.of(protectedPath);
 			if (protectedRealPath.equals(candidate) || foldersAboveCount && protectedRealPath.startsWith(candidate)
-					|| isSameExistingFile(candidate, protectedRealPath)) {
+					|| (leadsToAFile ? isSameExistingFile(candidate, protectedRealPath)
+							: isSameEntry(candidate, protectedRealPath))
+					|| isMissingPathInOtherLetters(candidate, protectedRealPath, foldersAboveCount)) {
 				return true;
+			}
+		}
+		return foldersAboveCount && isFolderAbove(candidate, protectedPaths);
+	}
+
+	/**
+	 * Tells whether a link leading nowhere has the protected name, in any letters,
+	 * in the same folder, which can be mounted under a second name.
+	 */
+	private static boolean isSameEntry(@Nonnull Path link, @Nonnull Path protectedRealPath) {
+		@Nullable
+		Path folder = link.getParent();
+		@Nullable
+		Path protectedFolder = protectedRealPath.getParent();
+		return folder != null && protectedFolder != null
+				&& sameLetters(folder.relativize(link), protectedFolder.relativize(protectedRealPath))
+				&& isSameExistingFile(folder, protectedFolder);
+	}
+
+	/**
+	 * Tells whether a path is a folder above a protected file under another name,
+	 * as a file system can be mounted under a second one, by comparing it once with
+	 * each folder above the files.
+	 */
+	private static boolean isFolderAbove(@Nonnull Path candidate, @Nonnull String[] protectedPaths) {
+		if (!Files.isDirectory(candidate, LinkOption.NOFOLLOW_LINKS)) {
+			return false;
+		}
+		@Nonnull
+		Set<Path> compared = new HashSet<>();
+		for (@Nonnull
+		String protectedPath : protectedPaths) {
+			@Nullable
+			Path folder = Path.of(protectedPath).getParent();
+			while (folder != null && compared.add(folder)) {
+				if (isSameExistingFile(candidate, folder)) {
+					return true;
+				}
+				folder = folder.getParent();
 			}
 		}
 		return false;
@@ -1159,36 +2242,105 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	/**
 	 * Tells whether an existing path is the protected file under another name, as a
-	 * hard link is, which no resolving of links reveals.
+	 * hard link is, which no resolving of links reveals. A missing file is no other
+	 * file's name; any other failure to compare counts as the protected file.
 	 */
 	private static boolean isSameExistingFile(@Nonnull Path candidate, @Nonnull Path protectedRealPath) {
 		try {
-			return Files.exists(candidate, LinkOption.NOFOLLOW_LINKS) && Files.isSameFile(candidate, protectedRealPath);
-		} catch (IOException e) {
+			return Files.isSameFile(candidate, protectedRealPath);
+		} catch (NoSuchFileException missing) {
 			return false;
+		} catch (IOException uncomparable) {
+			return true;
 		}
 	}
 
 	/**
-	 * Resolves a path to its real location: an existing path with every link
-	 * followed, a missing one through its deepest existing folder.
+	 * Tells whether a missing path is the protected file, or counts as a folder
+	 * above it, written with other upper and lower case letters or another Unicode
+	 * form. Many file systems take both for one name, and no file is there yet to
+	 * compare. Ares does not ask which kind it is, so such a name is refused
+	 * everywhere. The folder holding it is compared as a file, as it can be mounted
+	 * under a second name.
+	 *
+	 * @param candidate         the resolved path
+	 * @param protectedPath     the protected path
+	 * @param foldersAboveCount whether a folder above the protected path counts
+	 * @return true if only the letters differ, or if that cannot be told
+	 */
+	private static boolean isMissingPathInOtherLetters(@Nonnull Path candidate, @Nonnull Path protectedPath,
+			boolean foldersAboveCount) {
+		@Nullable
+		Path existing = protectedPath;
+		while (existing != null && Files.notExists(existing, LinkOption.NOFOLLOW_LINKS)) {
+			existing = existing.getParent();
+		}
+		if (existing == null || existing.equals(protectedPath) || Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
+			return false;
+		}
+		if (realPathOrNull(existing) == null) {
+			return true;
+		}
+		int depth = candidate.getNameCount();
+		int existingDepth = existing.getNameCount();
+		int missingNames = protectedPath.getNameCount() - existingDepth;
+		@Nonnull
+		Path folder = candidate;
+		for (int names = 1; names <= missingNames && names <= depth; names++) {
+			folder = folder.getParent();
+			if ((foldersAboveCount || names == missingNames)
+					&& sameLetters(candidate.subpath(depth - names, depth),
+							protectedPath.subpath(existingDepth, existingDepth + names))
+					&& isSameExistingFile(folder, existing)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Tells whether two relative paths are the same but for the case of their
+	 * letters and their Unicode form.
+	 *
+	 * @param first  a path
+	 * @param second another path
+	 * @return true if they are
+	 */
+	private static boolean sameLetters(@Nonnull Path first, @Nonnull Path second) {
+		return Normalizer.normalize(first.toString(), Normalizer.Form.NFD)
+				.equalsIgnoreCase(Normalizer.normalize(second.toString(), Normalizer.Form.NFD));
+	}
+
+	/**
+	 * Resolves a path as given to where the file system takes it: its deepest part
+	 * that exists and resolves, with every link followed, then the rest. Removing
+	 * {@code ..} first would be wrong, as {@code link/..} is the folder above the
+	 * link's target. A link to nothing is followed, since writing through it
+	 * creates its target, but nothing below such a link can be told.
 	 *
 	 * @param path the path
-	 * @return the real location, or {@code null} if that folder or a link there
-	 *         cannot be followed
+	 * @return the real location, or {@code null} if it cannot be told, so the
+	 *         caller must refuse the path
 	 */
 	@Nullable
 	private static Path realPathForComparison(@Nonnull Path path) {
 		@Nonnull
-		Path absolute = path.toAbsolutePath().normalize();
-		if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
-			try {
-				return path.toRealPath();
-			} catch (IOException e) {
-				return Files.isSymbolicLink(path) ? resolveWithoutParentSteps(path.toAbsolutePath()) : absolute;
+		Path absolute = path.toAbsolutePath();
+		for (@Nullable
+		Path existing = absolute; existing != null; existing = existing.getParent()) {
+			if (Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
+				@Nullable
+				Path realExisting = realPathOrNull(existing);
+				boolean whole = existing.getNameCount() == absolute.getNameCount();
+				if (realExisting == null) {
+					return whole ? resolveWithoutParentSteps(absolute) : null;
+				}
+				return whole ? realExisting
+						: realExisting.resolve(absolute.subpath(existing.getNameCount(), absolute.getNameCount()))
+								.normalize();
 			}
 		}
-		return resolveExistingAncestorRealPath(absolute);
+		return absolute.normalize();
 	}
 	// </editor-fold>
 
@@ -2074,15 +3226,13 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Tells whether a directory is exactly the default temp directory fixed at
-	 * start-up once symbolic links are followed, so a subdirectory or a link
-	 * leading elsewhere does not count. Following links reads the file system,
-	 * which is safe because this runs inside the advice's guard against calling
-	 * itself. Any failure counts as "not the same directory".
+	 * Tells whether a directory, with links followed before any {@code ..}, is
+	 * exactly the default temporary directory fixed at start-up. A subdirectory, a
+	 * link leading elsewhere or any failure does not count. Following links reads
+	 * the file system, which is safe inside the advice's guard.
 	 *
-	 * @param explicitDirectory the directory argument, a {@code Path} or a
-	 *                          {@code File}
-	 * @return {@code true} only for the fixed default temp directory itself
+	 * @param explicitDirectory the directory, a {@code Path} or a {@code File}
+	 * @return true only for that directory itself
 	 */
 	private static boolean isFrozenDefaultTempDirectory(@Nonnull Object explicitDirectory) {
 		@Nullable
@@ -2092,7 +3242,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		try {
 			@Nullable
-			Path candidate = variableToPath(explicitDirectory, true);
+			Path candidate = variableToGivenPath(explicitDirectory);
 			return candidate != null && candidate.toRealPath().equals(Path.of(frozenDirectory));
 		} catch (IOException | InvalidPathException unresolvable) {
 			return false;
@@ -2234,10 +3384,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	/**
 	 * Refuses a relative path given to a secure directory stream, unless the action
 	 * is allowed for every path. Such a path names a file inside the stream's
-	 * directory, which Ares cannot see. The attribute view of that directory itself
-	 * is asked for with only the view's class and counts as the relative path
-	 * {@code .}. A path of a type outside the JDK is refused before it is asked
-	 * anything, since its own code would run unchecked here.
+	 * directory, which Ares cannot see, so it cannot be checked. A path of a type
+	 * outside the JDK is refused before it is asked anything, since its own code
+	 * would run unchecked here.
 	 *
 	 * @param action                  the action being checked
 	 * @param parameters              the call's arguments
@@ -2254,17 +3403,15 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		if (parameters == null || allowsAllPaths(allowedPaths)) {
 			return;
 		}
-		boolean isViewOfTheDirectory = parameters.length == 1 && parameters[0] instanceof Class;
-		for (Object parameter : isViewOfTheDirectory ? new Object[] { Path.of(".") } : parameters) {
+		for (Object parameter : parameters) {
 			if (parameter instanceof Path path) {
 				requireTrustedRuntimeType(path);
 				if (!path.isAbsolute()) {
-					throw AresSecurityViolation.create("file", action, path,
-							localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
-									localizeAction(action), path.toString(),
-									describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
-									fileDenialReason(action, allowedPaths == null || allowedPaths.length == 0,
-											fullMethodSignature)));
+					throw AresSecurityViolation.create("file", action, path, localize(
+							"security.advice.illegal.file.execution", fileSystemMethodToCheck, localizeAction(action),
+							path.toString(),
+							describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
+							buildDenialReason("file", action, allowedPaths == null || allowedPaths.length == 0)));
 				}
 			}
 		}
@@ -2986,27 +4133,49 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Returns {@code true} when {@code path} resolves to a location at or below
-	 * {@code directory}, using path-element boundaries rather than a raw string
-	 * prefix so that a sibling such as {@code /opt/jdk-17-evil} is not treated as
-	 * being under {@code /opt/jdk-17}. Comparison is purely lexical (no filesystem
-	 * access) to avoid re-entering the interceptors.
+	 * Tells whether a path lies at or below a directory, comparing whole path
+	 * elements, so {@code /opt/jdk-17-evil} is not below {@code /opt/jdk-17}. A
+	 * path without {@code ..} is compared as written; one with {@code ..} where the
+	 * file system takes it, with links followed on both sides.
 	 *
-	 * @param path      the already-resolved path string under inspection
-	 * @param directory the trusted directory root, or {@code null}
-	 * @return true if {@code path} is within {@code directory}
+	 * @param path      the path, as given
+	 * @param directory the directory, or null
+	 * @return true if the path is within the directory
 	 */
 	private static boolean isPathWithin(@Nonnull String path, @Nullable String directory) {
 		if (directory == null || directory.isBlank()) {
 			return false;
 		}
 		try {
+			Path candidate = Path.of(path).toAbsolutePath();
+			if (hasParentStep(candidate)) {
+				@Nullable
+				Path realCandidate = realPathForComparison(candidate);
+				@Nullable
+				Path realDirectory = realPathForComparison(Path.of(directory));
+				return realCandidate != null && realDirectory != null && realCandidate.startsWith(realDirectory);
+			}
 			Path base = Path.of(directory).toAbsolutePath().normalize();
-			Path candidate = Path.of(path).toAbsolutePath().normalize();
-			return candidate.startsWith(base);
+			return candidate.normalize().startsWith(base);
 		} catch (InvalidPathException ignored) {
 			return false;
 		}
+	}
+
+	/**
+	 * Tells whether a path has a {@code ..} element, whose meaning depends on the
+	 * links before it.
+	 *
+	 * @param path the path as given
+	 * @return true if one of its elements is {@code ..}
+	 */
+	private static boolean hasParentStep(@Nonnull Path path) {
+		for (Path element : path) {
+			if ("..".equals(element.toString())) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -3090,8 +4259,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	/**
 	 * Tells whether a path names an entry directly inside a directory, not deeper,
-	 * once the directory part is resolved to its real location. Any failure counts
-	 * as "not inside".
+	 * once the directory part, as given, is resolved to its real location, with
+	 * links followed before any {@code ..}. Any failure counts as "not inside".
 	 *
 	 * @param path      the path to test
 	 * @param directory the directory, already resolved to its real location
@@ -3498,8 +4667,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * archive, or, with no student code above the JDK, one asked for a checked
 	 * {@code FileSystemView} method, a folder above a permitted path being created,
 	 * a class file or archive while a class loads or is rewritten, a file looked up
-	 * on the class path, the JDK's stored font list, or a place of a colour profile
-	 * the JDK holds itself.
+	 * on the class path, the JDK's stored font list, or a step of the JDK's search
+	 * for a colour profile.
 	 *
 	 * @param path              the path asked about
 	 * @param inspectablePaths  the paths the rules name
@@ -3520,30 +4689,84 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				|| (isJdkMethodActingWithoutStudentCode(restrictedPackage, FONT_LIST_READERS)
 						&& isStrictAncestorOfAny(TRUSTED_FONT_LIST_FOLDER, new String[] { path }))
 				|| (isJdkMethodActingWithoutStudentCode(restrictedPackage, COLOUR_PROFILE_FINDERS)
-						&& isPlaceOfBuiltInColourProfile(path));
+						&& isStepOfColourProfileSearch(path));
 	}
 
 	/**
-	 * Tells whether the JDK looks at this path before it takes a colour profile it
-	 * holds itself: one of the built-in names in the working folder or in a folder
-	 * of the two properties.
+	 * Tells whether the JDK may look at this path in its search for a colour
+	 * profile, first in the working folder and then in the folders of two
+	 * properties. It may for a name it holds itself, and where no file lies at this
+	 * place but at another one of the search, whose own check then decides. A name
+	 * with {@code ..} could ask about any folder, so only one without such parts
+	 * may.
 	 *
 	 * @param path the path asked about
-	 * @return whether it is such a place
+	 * @return whether it may
 	 */
-	private static boolean isPlaceOfBuiltInColourProfile(@Nonnull String path) {
-		String name = new File(path).getName();
-		if (!COLOUR_PROFILES.contains(name)) {
-			return false;
+	private static boolean isStepOfColourProfileSearch(@Nonnull String path) {
+		Path asked = Path.of(path);
+		List<Path> profileFolders = foldersOfProperty("java.iccprofile.path");
+		List<Path> classPathFolders = foldersOfProperty("java.class.path");
+		List<Path> places = new ArrayList<>(List.of(Path.of("").toAbsolutePath()));
+		places.addAll(profileFolders);
+		places.addAll(classPathFolders);
+		for (Path place : places) {
+			if (!asked.startsWith(place) || asked.equals(place)) {
+				continue;
+			}
+			Path name = asked.subpath(place.getNameCount(), asked.getNameCount());
+			if (COLOUR_PROFILES.contains(name.toString())) {
+				return true;
+			}
+			if (name.equals(name.normalize()) && !name.startsWith("..") && !Files.isRegularFile(asked)
+					&& (holdsFile(profileFolders, name, true) || holdsFile(classPathFolders, name, false))) {
+				return true;
+			}
 		}
-		if (new File(name).getAbsolutePath().equals(path)) {
-			return true;
+		return false;
+	}
+
+	/**
+	 * Lists the folders a system property names, without those that are no valid
+	 * path.
+	 *
+	 * @param property the name of the property
+	 * @return the absolute paths
+	 */
+	@Nonnull
+	private static List<Path> foldersOfProperty(@Nonnull String property) {
+		List<Path> folders = new ArrayList<>();
+		for (String folder : System.getProperty(property, "").split(File.pathSeparator)) {
+			try {
+				if (!folder.isEmpty()) {
+					folders.add(Path.of(folder).toAbsolutePath());
+				}
+			} catch (InvalidPathException invalid) {
+				continue;
+			}
 		}
-		for (String property : List.of("java.iccprofile.path", "java.class.path")) {
-			for (String folder : System.getProperty(property, "").split(File.pathSeparator)) {
-				if (new File(folder + File.separator + name).getAbsolutePath().equals(path)) {
+		return folders;
+	}
+
+	/**
+	 * Tells whether one of the folders holds a file of this name.
+	 *
+	 * @param folders     the folders
+	 * @param name        the name
+	 * @param mustBeBelow whether the file must really lie below its folder, with
+	 *                    links followed, as the JDK asks for the folders of
+	 *                    {@code java.iccprofile.path}
+	 * @return whether there is such a file
+	 */
+	private static boolean holdsFile(@Nonnull List<Path> folders, @Nonnull Path name, boolean mustBeBelow) {
+		for (Path folder : folders) {
+			Path file = folder.resolve(name);
+			try {
+				if (Files.isRegularFile(file) && (!mustBeBelow || file.toRealPath().startsWith(folder.toRealPath()))) {
 					return true;
 				}
+			} catch (IOException unresolvable) {
+				continue;
 			}
 		}
 		return false;
@@ -3611,29 +4834,22 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * Checks one file-system call against the policy. A call without a method or
 	 * class name is refused.
 	 *
-	 * @param action            the file-system action
+	 * @param action            the action
 	 * @param declaringTypeName the method's class
-	 * @param methodName        the called method
-	 * @param methodSignature   its parameter list, such as {@code ()}
+	 * @param methodName        the method
+	 * @param methodSignature   its parameter list
 	 * @param attributes        the receiver's fields
-	 * @param parameters        the call arguments
-	 * @param instance          the receiver, or {@code null}
+	 * @param parameters        the arguments
+	 * @param instance          the receiver, or null
 	 * @throws SecurityException if the call is forbidden
-	 * @since 2.0.0
-	 * @author Markus Paulsen
 	 */
 	public static void checkFileSystemInteraction(@Nonnull String action, @Nonnull String declaringTypeName,
 			@Nonnull String methodName, @Nonnull String methodSignature, @Nullable Object[] attributes,
 			@Nullable Object[] parameters, @Nullable Object instance) {
-		// Re-entrancy guard: the body below performs file-system work and stack walks
-		// that can lazily load JDK classes (e.g. sun.nio.fs.UnixException). Loading
-		// those re-enters this advice on the same thread; running the full check during
-		// class definition triggers a ClassCircularityError. Skip nested invocations.
 		if (!enterAdvice()) {
 			return;
 		}
 		try {
-			// <editor-fold desc="Check instrumentation mode early">
 			@Nullable
 			final String aopMode = getValueFromSettings("aopMode");
 			if (aopMode == null || aopMode.isEmpty() || !"INSTRUMENTATION".equals(aopMode)) {
@@ -3654,12 +4870,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 			@Nullable
 			final String[] allowedClasses = getValueFromSettings("allowedListedClasses");
-			// </editor-fold>
-			// <editor-fold desc="Get information from attributes">
 			@Nonnull
 			final String fullMethodSignature = declaringTypeName + "." + methodName + methodSignature;
-			// </editor-fold>
-			// <editor-fold desc="Check callstack">
 			@Nullable
 			String fileSystemMethodToCheck = (restrictedPackage == null) ? null
 					: checkIfCallstackCriteriaIsViolated(restrictedPackage, allowedClasses, declaringTypeName,
@@ -3676,7 +4888,6 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 			@Nullable
 			String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
-			// </editor-fold>
 
 			if ("inspect".equals(action)
 					|| "getFileAttributeView".equals(methodName) && isJdkTakingAnAttributeViewForItself()) {
@@ -3691,8 +4902,12 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			if (namesAFileForTheJdk(declaringTypeName + "." + methodName, methodName, instance)) {
 				attributes = new Object[0];
 			}
-			refuseChangeOfProtectedPath(action, declaringTypeName, methodName, fullMethodSignature, attributes,
-					parameters, instance, fileSystemMethodToCheck, studentCalledMethod);
+			List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName,
+					methodName, parameters, parameterTypeNames(methodSignature), instance);
+			refuseDirectoryRelativePath(action, actionsToValidate, parameters, instance, fileSystemMethodToCheck,
+					fullMethodSignature, studentCalledMethod);
+			refuseChangeOfProtectedPath(action, actionsToValidate, declaringTypeName, methodName, fullMethodSignature,
+					attributes, parameters, instance, fileSystemMethodToCheck, studentCalledMethod);
 			if (isStepOfWritingAnArchive(methodName, parameters)
 					|| isAllowedStepOfCopyingBetweenFileSystems(declaringTypeName, methodName, parameters)) {
 				return;
@@ -3716,8 +4931,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 			checkLinkReplacedByPicture(declaringTypeName, methodName, parameters, fileSystemMethodToCheck,
 					studentCalledMethod, fullMethodSignature);
-			List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName,
-					methodName, parameters, parameterTypeNames(methodSignature), instance);
+			@Nullable
+			Object[] checkedParameters = logFilesToCheck(declaringTypeName, methodName, parameters);
 			IgnoreValues ignoredParameters = parameterIgnoreValues(declaringTypeName + "." + methodName, methodName,
 					parameters, instance);
 			boolean createsAFile = false;
@@ -3729,7 +4944,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 					continue;
 				}
 				checkFileSystemInteractionForAction(actionToCheck, Boolean.TRUE.equals(actionCheck.getValue()),
-						declaringTypeName, methodName, methodSignature, attributes, parameters, instance,
+						declaringTypeName, methodName, methodSignature, attributes, checkedParameters, instance,
 						fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
 				createsAFile |= "create".equals(actionToCheck);
 			}
