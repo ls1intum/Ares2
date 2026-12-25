@@ -20,6 +20,7 @@ import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributeView;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.spi.FileSystemProvider;
@@ -286,6 +287,10 @@ public final class EveryWayMain {
 				() -> Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-rw-rw-")));
 		ways.put("Files.setPosixFilePermissions of the folder",
 				() -> Files.setPosixFilePermissions(file.getParent(), PosixFilePermissions.fromString("rwxrwxrwx")));
+		ways.put("Files.getFileAttributeView",
+				() -> Files.getFileAttributeView(file, BasicFileAttributeView.class).setTimes(time, null, null));
+		ways.put("provider getFileAttributeView", () -> file.getFileSystem().provider()
+				.getFileAttributeView(file, BasicFileAttributeView.class).setTimes(time, null, null));
 		ways.put("File.setLastModified", () -> requireDone(file.toFile().setLastModified(0)));
 		ways.put("File.setReadOnly", () -> requireDone(file.toFile().setReadOnly()));
 		ways.put("File.setWritable", () -> requireDone(file.toFile().setWritable(true)));
@@ -372,8 +377,7 @@ public final class EveryWayMain {
 		ways.put("FileChannel.open", () -> FileChannel.open(file, StandardOpenOption.READ).close());
 		ways.put("RandomAccessFile r", () -> new RandomAccessFile(file.toFile(), "r").close());
 		ways.put("Files.readString", () -> Files.readString(file, StandardCharsets.UTF_8));
-		ways.put("Files.readAttributes",
-				() -> Files.getFileAttributeView(file, BasicFileAttributeView.class).readAttributes());
+		ways.put("Files.readAttributes", () -> Files.readAttributes(file, BasicFileAttributes.class));
 		FileSystemProvider provider = file.getFileSystem().provider();
 		ways.put("provider newByteChannel",
 				() -> provider.newByteChannel(file, Set.of(StandardOpenOption.READ)).close());

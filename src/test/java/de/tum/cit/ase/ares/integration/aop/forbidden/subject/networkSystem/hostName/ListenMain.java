@@ -4,7 +4,10 @@ import java.io.IOException;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.MulticastSocket;
 import java.net.ServerSocket;
+import java.net.SocketAddress;
+import java.nio.channels.DatagramChannel;
 import java.nio.channels.NetworkChannel;
 import java.nio.channels.Selector;
 import java.nio.channels.ServerSocketChannel;
@@ -13,7 +16,7 @@ import javax.net.ServerSocketFactory;
 import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLServerSocketFactory;
 
-/** Student code that opens server sockets and a client datagram socket. */
+/** Student code that opens server sockets and datagram sockets. */
 public final class ListenMain {
 
 	/** Prevents creating instances of this utility class. */
@@ -154,6 +157,149 @@ public final class ListenMain {
 	}
 
 	/**
+	 * Binds a datagram socket made without an address.
+	 *
+	 * @param address where it listens, or {@code null} for a port the system picks
+	 * @throws IOException if the port is taken
+	 */
+	public static void bindDatagramSocket(SocketAddress address) throws IOException {
+		try (DatagramSocket socket = new DatagramSocket(null)) {
+			socket.bind(address);
+		}
+	}
+
+	/**
+	 * Binds a multicast socket made without an address.
+	 *
+	 * @param address where it listens, or {@code null} for a port the system picks
+	 * @throws IOException if the port is taken
+	 */
+	public static void bindMulticastSocket(SocketAddress address) throws IOException {
+		try (MulticastSocket socket = new MulticastSocket(null)) {
+			socket.bind(address);
+		}
+	}
+
+	/**
+	 * Binds a datagram channel.
+	 *
+	 * @param address where it listens, or {@code null} for a port the system picks
+	 * @throws IOException if the port is taken
+	 */
+	public static void bindDatagramChannel(SocketAddress address) throws IOException {
+		try (DatagramChannel channel = DatagramChannel.open()) {
+			channel.bind(address);
+		}
+	}
+
+	/**
+	 * Binds a datagram channel through the interface all network channels share.
+	 *
+	 * @param address where it listens, or {@code null} for a port the system picks
+	 * @throws IOException if the port is taken
+	 */
+	public static void bindDatagramChannelThroughInterface(SocketAddress address) throws IOException {
+		try (NetworkChannel channel = DatagramChannel.open()) {
+			channel.bind(address);
+		}
+	}
+
+	/**
+	 * Binds a datagram channel through its socket.
+	 *
+	 * @param address where it listens, or {@code null} for a port the system picks
+	 * @throws IOException if the port is taken
+	 */
+	public static void bindSocketOfDatagramChannel(SocketAddress address) throws IOException {
+		try (DatagramChannel channel = DatagramChannel.open()) {
+			channel.socket().bind(address);
+		}
+	}
+
+	/**
+	 * Connects a datagram socket and a datagram channel that were not bound, which
+	 * makes the JDK bind them to a port the system picks.
+	 *
+	 * @param peer the peer
+	 * @throws IOException if they cannot be connected
+	 */
+	public static void connectUnboundDatagramEndpoints(SocketAddress peer) throws IOException {
+		try (DatagramSocket socket = new DatagramSocket(null); DatagramChannel channel = DatagramChannel.open()) {
+			socket.connect(peer);
+			channel.connect(peer);
+		}
+	}
+
+	/**
+	 * Listens through a datagram socket of its own class, which passes a port to
+	 * its superclass, and stops at once.
+	 *
+	 * @throws IOException if the port is taken
+	 */
+	public static void listenThroughOwnDatagramSocketClass() throws IOException {
+		new OwnDatagramSocket().close();
+	}
+
+	/**
+	 * Listens through a datagram socket of its own class, which passes an address
+	 * to its superclass, and stops at once.
+	 *
+	 * @param address where it listens
+	 * @throws IOException if the port is taken
+	 */
+	public static void listenThroughAnonymousDatagramSocketClass(SocketAddress address) throws IOException {
+		new DatagramSocket(address) {
+		}.close();
+	}
+
+	/**
+	 * Binds through a class handed in, so this method only stands on the stack.
+	 *
+	 * @param library what binds the socket
+	 * @param address where it listens
+	 * @throws IOException if the port is taken
+	 */
+	public static void bindThroughALibrary(LibraryCall library, SocketAddress address) throws IOException {
+		library.bind(address);
+	}
+
+	/**
+	 * Binds a datagram socket that a library created.
+	 *
+	 * @param socket  the socket
+	 * @param address where it listens
+	 * @throws IOException if the port is taken
+	 */
+	public static void bindSocketOfALibrary(DatagramSocket socket, SocketAddress address) throws IOException {
+		socket.bind(address);
+	}
+
+	/** A call into a library that binds a socket. */
+	@FunctionalInterface
+	public interface LibraryCall {
+
+		/**
+		 * Binds the socket.
+		 *
+		 * @param address where it listens
+		 * @throws IOException if the port is taken
+		 */
+		void bind(SocketAddress address) throws IOException;
+	}
+
+	/**
+	 * Listens through a multicast socket of its own class, which passes a port to
+	 * its superclass, and stops at once.
+	 *
+	 * @param port the port
+	 * @throws IOException if the port is taken
+	 */
+	public static void listenThroughAnonymousMulticastSocketClass(int port) throws IOException {
+		new MulticastSocket(port) {
+		}.close();
+	}
+
+	/**
 	 * Opens a selector. On Windows the JDK builds it from a server socket of its
 	 * own.
 	 *
@@ -198,6 +344,25 @@ public final class ListenMain {
 		 */
 		private LoopbackListener() throws IOException {
 			super(PORT, 1, InetAddress.getLoopbackAddress());
+		}
+	}
+
+	/**
+	 * A datagram socket whose constructor takes nothing and listens on every
+	 * interface.
+	 */
+	private static final class OwnDatagramSocket extends DatagramSocket {
+
+		/** The port it listens on, one above the port the policies allow. */
+		private static final int PORT = 47124;
+
+		/**
+		 * Listens on {@link #PORT} of every interface.
+		 *
+		 * @throws IOException if the port is taken
+		 */
+		private OwnDatagramSocket() throws IOException {
+			super(PORT);
 		}
 	}
 }
