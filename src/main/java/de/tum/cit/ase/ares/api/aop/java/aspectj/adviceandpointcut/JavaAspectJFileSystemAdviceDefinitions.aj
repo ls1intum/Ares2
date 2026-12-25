@@ -2896,15 +2896,38 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
+	 * Returns the places a call changes: for a copy only its target, for a symbolic
+	 * link only the new link, for every other call all files it names. The file a
+	 * hard link leads to stays among them although it is not changed, since the
+	 * link gives the code a second way to it.
+	 *
+	 * @param methodName the method
+	 * @param parameters the arguments, or {@code null}
+	 * @param instance   the receiver, or {@code null}
+	 * @return what names those places
+	 */
+	@Nonnull
+	private static List<Object> placesChangedBy(@Nonnull String methodName, @Nullable Object[] parameters,
+			@Nullable Object instance) {
+		return switch (methodName) {
+		case "copy" -> filesNamedBy(new Object[] { parameterAt(parameters, 1) }, null);
+		case "createSymbolicLink" -> filesNamedBy(new Object[] { parameterAt(parameters, 0) }, null);
+		default -> filesNamedBy(parameters, instance);
+		};
+	}
+
+	/**
 	 * Tells whether a change must wait: the JDK is running a call that may run code
 	 * of the caller before it opens a file, the change can make the way to that file
 	 * lead elsewhere, and the policy does not allow the same for every file.
 	 *
+	 * @param methodName the method that makes the change
 	 * @param parameters the arguments of the change
 	 * @param instance   its receiver, or {@code null}
 	 * @return whether it must
 	 */
-	private static boolean changesAHeldWay(@Nullable Object[] parameters, @Nullable Object instance) {
+	private static boolean changesAHeldWay(@Nonnull String methodName, @Nullable Object[] parameters,
+			@Nullable Object instance) {
 		Object current = getValueFromSettings("pathsAllowedToBeCreated");
 		List<Object[]> held = OPENINGS_THAT_MAY_RUN_OTHER_CODE.stream().filter(entry -> entry[0] == current).toList();
 		if (held.isEmpty() || allowsAllPaths(getValueFromSettings("pathsAllowedToBeCreated"))
@@ -2912,7 +2935,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				&& allowsAllPaths(getValueFromSettings("pathsAllowedToBeRead"))) {
 			return false;
 		}
-		List<Object> changed = filesNamedBy(parameters, instance);
+		List<Object> changed = placesChangedBy(methodName, parameters, instance);
 		return changed.isEmpty() || held.stream().anyMatch(entry -> !(entry[1] instanceof Path file)
 				|| changed.stream().anyMatch(value -> isOnTheWayTo(plainPath(value), file)));
 	}
@@ -2935,7 +2958,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			@Nullable Object[] parameters, @Nullable Object instance, @Nonnull String systemMethodToCheck,
 			@Nullable String studentCalledMethod, @Nonnull String fullMethodSignature,
 			@Nonnull JoinPoint thisJoinPoint) {
-		if (!changesWhereAPathLeads(action, methodName, parameters) || !changesAHeldWay(parameters, instance)) {
+		if (!changesWhereAPathLeads(action, methodName, parameters)
+				|| !changesAHeldWay(methodName, parameters, instance)) {
 			return;
 		}
 		FileTarget target = variableToTarget(instance instanceof File ? instance : parameterAt(parameters, 0), true);

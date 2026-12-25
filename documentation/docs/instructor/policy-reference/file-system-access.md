@@ -211,7 +211,8 @@ The refusal names this reason.
 A text, a character set, a file attribute, a picture or a sound whose class is not part of the Java
 library can run its own code before the library opens the file. Until that call ends, the supervised
 code cannot make a link there, and cannot move, replace or delete that file or a folder above it, on
-any thread. Where a link is on the way to the file, this holds for every file and folder. A policy
+any thread. It cannot make a hard link to that file either. Copying the file elsewhere stays allowed.
+Where a link is on the way to the file, this holds for every file and folder. A policy
 that lets the code read, overwrite and create every file lifts this. Ares cannot stop a change that
 had passed its own check when the call began, or one by an external program that the policy allows.
 With AspectJ, it cannot stop a change that the Java library makes inside a call, such as the renames

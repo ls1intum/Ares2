@@ -113,6 +113,7 @@ import de.tum.cit.ase.ares.api.jupiter.Public;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.ChangingOptionSet;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.CopyingAttribute;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.FileOpeningRolesMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.FileWritingAttribute;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.HashRecordingChannel;
@@ -825,7 +826,8 @@ class FileOpeningRolesTest {
 				"filesCopyReplacingExactlyListedDanglingLink", "filesMoveReplacingExactlyListedDanglingLink",
 				"secureDirectoryMoveReplacingDanglingLink", "secureDirectoryMoveReplacingExactlyListedDanglingLink",
 				"openingsWithOwnArgumentsThenLink", "openingsOfTheOnlyListedFile",
-				"asynchronousOpeningsOfTheOnlyListedFile", "newByteChannelWhileAnotherLinkMoves");
+				"asynchronousOpeningsOfTheOnlyListedFile", "newByteChannelWhileAnotherLinkMoves",
+				"copyTheFileBeingOpened", "symbolicLinkToTheFileBeingOpened");
 	}
 
 	/**
@@ -875,7 +877,8 @@ class FileOpeningRolesTest {
 				"fileChannelOpenUnderTwoRules", "asynchronousFileChannelOpenUnderTwoRules",
 				"createDirectoryUnderTwoRules", "newByteChannelInOtherLettersUnderTwoRules",
 				"newByteChannelInMovedFolderUnderTwoRules", "scannerUnderTwoRules",
-				"newByteChannelInOtherSpellingUnderTwoRules");
+				"newByteChannelInOtherSpellingUnderTwoRules", "copyOntoTheFileBeingOpened",
+				"hardLinkToTheFileBeingOpened");
 	}
 
 	/**
@@ -1209,6 +1212,35 @@ class FileOpeningRolesTest {
 	 */
 	private static FileAttribute<?> creationAttribute(Path folder) {
 		return new PlainAttribute(attributeName(), attributeValue(folder));
+	}
+
+	/**
+	 * Lets the code write to an existing file while an attribute of its own copies
+	 * that file or makes a link to it, and checks that the file is written.
+	 *
+	 * @param way    what the attribute does
+	 * @param out    the file being opened
+	 * @param target where the copy or the link goes
+	 */
+	private static void writeWhile(String way, Path out, Path target) {
+		assertDoesNotThrow(() -> FileOpeningRolesMain.newByteChannelWrite(out, TRUNCATING_CREATE,
+				new CopyingAttribute(creationAttribute(ALL), way, out, target), NEW_CONTENT));
+		assertEquals(NEW_CONTENT, content(out));
+	}
+
+	/**
+	 * Asserts that Ares refuses what an attribute does while the file is opened,
+	 * because the file is held in place, and that the file keeps its content.
+	 *
+	 * @param out       the existing file being opened
+	 * @param attribute the attribute
+	 */
+	private static void assertRefusedAsHeld(Path out, FileAttribute<?> attribute) {
+		SecurityException refusal = assertThrows(SecurityException.class,
+				() -> FileOpeningRolesMain.newByteChannelWrite(out, TRUNCATING_CREATE, attribute, NEW_CONTENT));
+		assertTrue(refusal.getMessage().contains(Messages.localized("security.advice.denial.reason.target.held")),
+				refusal::getMessage);
+		assertEquals(OLD_CONTENT, content(out));
 	}
 
 	/**
@@ -1587,6 +1619,17 @@ class FileOpeningRolesTest {
 			assertWritten(() -> FileOpeningRolesMain.newByteChannelWrite(out, TRUNCATING_CREATE,
 					linkSwapping(moved, ready), NEW_CONTENT), out);
 			assertTrue(Files.isSymbolicLink(moved));
+		}
+		case "copyTheFileBeingOpened" -> {
+			Path backup = existing(ALL.resolve("backup.txt"));
+			writeWhile("copy", existing(ALL.resolve("out.txt")), backup);
+			assertEquals(OLD_CONTENT, content(backup));
+		}
+		case "symbolicLinkToTheFileBeingOpened" -> {
+			assumeSymbolicLinks();
+			Path link = ALL.resolve("other.lnk");
+			writeWhile("symbolic link", existing(ALL.resolve("out.txt")), link);
+			assertTrue(Files.isSymbolicLink(link));
 		}
 		case "openingsOfTheOnlyListedFile" -> assertTheOnlyListedFileOpensInEveryWay();
 		case "asynchronousOpeningsOfTheOnlyListedFile" -> assertTheOnlyListedFileOpens(
@@ -2280,6 +2323,17 @@ class FileOpeningRolesTest {
 			Path file = listed(READ_ONLY);
 			assertNotEquals(READ_ONLY.getClass(), file.getClass(), "the listing returned no subclass path");
 			assertJdkThreadRefused(() -> FileOpeningRolesMain.asynchronousFileChannelRead(file));
+		}
+		case "copyOntoTheFileBeingOpened" -> {
+			Path out = existing(ALL.resolve("out.txt"));
+			assertRefusedAsHeld(out,
+					new CopyingAttribute(creationAttribute(ALL), "copy", existing(ALL.resolve("other.txt")), out));
+		}
+		case "hardLinkToTheFileBeingOpened" -> {
+			Path out = existing(ALL.resolve("out.txt"));
+			Path link = ALL.resolve("other.txt");
+			assertRefusedAsHeld(out, new CopyingAttribute(creationAttribute(ALL), "link", out, link));
+			assertFalse(Files.exists(link));
 		}
 		case "asynchronousFileChannelOpenAttributeSwappingInALink" -> {
 			assumeSymbolicLinks();
