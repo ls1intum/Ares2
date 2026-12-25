@@ -186,7 +186,7 @@ class FuturePolicyLinkTest {
 	 * is still missing.
 	 */
 	private static void assertMissingFolderKept(String folder) {
-		assertRefusedAsPolicy(() -> FuturePolicyMain.link(folder + "/pending", folder + "/shared"));
+		assertRefusedAsPolicy(() -> FuturePolicyMain.link(folder + "/pending", folder + "/elsewhere"));
 		assertRefusedAsPolicy(() -> FuturePolicyMain.makeFolder(folder + "/pending"));
 		assertRefusedAsPolicy(() -> FuturePolicyMain.makeFolder(folder + "/PENDING"));
 		assertTrue(Files.notExists(Path.of(folder, "pending"), LinkOption.NOFOLLOW_LINKS));
@@ -194,7 +194,8 @@ class FuturePolicyLinkTest {
 
 	/**
 	 * Moves a replacement onto a file beside the link and makes a link beside the
-	 * missing folder, which is allowed.
+	 * missing folder, which is allowed unless the link leads to a folder above a
+	 * policy file.
 	 */
 	private static void assertReplacingBesideAllowed(String folder) throws IOException {
 		String replacement = folder + "/rules/replacement.yaml";
@@ -204,7 +205,8 @@ class FuturePolicyLinkTest {
 		FuturePolicyMain.replace(replacement, beside);
 		assertEquals("new", Files.readString(Path.of(beside)));
 		Files.deleteIfExists(Path.of(beside));
-		FuturePolicyMain.link(folder + "/pending-beside", folder + "/shared");
+		assertRefusedAsPolicy(() -> FuturePolicyMain.link(folder + "/pending-beside", folder + "/shared"));
+		FuturePolicyMain.link(folder + "/pending-beside", folder + "/elsewhere");
 		assertTrue(Files.isSymbolicLink(Path.of(folder, "pending-beside")));
 		Files.deleteIfExists(Path.of(folder, "pending-beside"));
 	}
