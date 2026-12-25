@@ -389,12 +389,133 @@ public final class JavaAOPTestCaseSettings {
 	private static volatile String frozenDefaultTempDirectory = null;
 
 	/**
-	 * Resets every setting to its default, so the advice of an earlier test cannot
-	 * affect a later one in the same JVM. The security extension calls it by
-	 * reflection for a test without a policy or with
-	 * {@code @Policy(activated = false)}. It holds {@link #SETTINGS_LOCK}, as
-	 * setting a value does, so two resets or set-ups cannot interleave field by
-	 * field; code that only reads the settings does not take the lock.
+	 * The thread that ended the last supervised test, or {@code null} while a test
+	 * runs supervised. This thread, which runs JUnit and Ares, goes unchecked after
+	 * a test has ended, and so do the threads it creates from then on. Any other
+	 * thread the test left running, such as a shutdown hook, keeps being checked
+	 * against no allowance at all.
+	 */
+	private static volatile Thread supervisionEndedOnThread = null;
+
+	/**
+	 * Marks the end of the last supervised test, a new object for each end, so a
+	 * thread created after an earlier end is not taken for a later one's.
+	 */
+	private static volatile Object supervisionEndMark = null;
+
+	/**
+	 * The end mark a thread carries: set on the thread that ended a test, and
+	 * inherited by each thread that one creates afterwards.
+	 */
+	private static final InheritableThreadLocal<Object> INHERITED_END_MARK = new InheritableThreadLocal<>();
+
+	/**
+	 * Whether no thread is checked at all, because Ares does not guard what runs
+	 * now: a test whose policy is deactivated, or a plain JUnit test.
+	 */
+	private static volatile boolean supervisionSuspended = false;
+
+	/**
+	 * Ends a supervised test. Every allowance goes, but the package, the test
+	 * classes and the modes stay, so code the test left running is refused from now
+	 * on. The calling thread goes unchecked, see {@link #pauseSupervision()}. The
+	 * package is never cleared here, since a moment without it would check nothing.
+	 */
+	public static void endSupervision() {
+		synchronized (SETTINGS_LOCK) {
+			clearAllowances();
+			liftSuspension();
+		}
+	}
+
+	/**
+	 * Allows nothing and suspends nothing for a phase without a policy, as
+	 * {@link #endSupervision()} does. Threads the calling thread created since the
+	 * last end stay unchecked, so one that started in such a phase is not refused
+	 * before its test.
+	 */
+	public static void keepSupervisionEnded() {
+		synchronized (SETTINGS_LOCK) {
+			clearAllowances();
+			JavaAOPTestCaseSettings.supervisionSuspended = false;
+			if (supervisionEndedOnThread != Thread.currentThread()) {
+				pauseSupervision();
+			}
+		}
+	}
+
+	/**
+	 * Lets the calling thread, and each thread it creates from now on, go unchecked
+	 * until the next test is armed. Any other thread keeps the allowances there are
+	 * now, so one that started before its test does not lose them in between. A
+	 * suspension stays.
+	 */
+	public static void pauseSupervision() {
+		synchronized (SETTINGS_LOCK) {
+			Object endMark = new Object();
+			INHERITED_END_MARK.set(endMark);
+			JavaAOPTestCaseSettings.supervisionEndMark = endMark;
+			JavaAOPTestCaseSettings.supervisionEndedOnThread = Thread.currentThread();
+		}
+	}
+
+	/**
+	 * Ends a suspension without arming a test: other threads get back the
+	 * allowances from before it, which are none after a test has ended.
+	 */
+	public static void liftSuspension() {
+		synchronized (SETTINGS_LOCK) {
+			pauseSupervision();
+			JavaAOPTestCaseSettings.supervisionSuspended = false;
+		}
+	}
+
+	/**
+	 * Lets the calling thread go unchecked instead of the one that ended the last
+	 * test, as when JUnit ran that test on a thread of its own. While a test is
+	 * armed this changes nothing.
+	 */
+	public static void moveExemptionToCallingThread() {
+		synchronized (SETTINGS_LOCK) {
+			if (supervisionEndedOnThread != null && supervisionEndedOnThread != Thread.currentThread()) {
+				pauseSupervision();
+			}
+		}
+	}
+
+	/**
+	 * Whether every check is lifted now, see {@link #suspendSupervision()}.
+	 *
+	 * @return {@code true} while a suspension holds
+	 */
+	public static boolean isSupervisionSuspended() {
+		return supervisionSuspended;
+	}
+
+	/**
+	 * Whether a supervised phase has ended and nothing was armed or reset since, so
+	 * code older than that end is still checked.
+	 *
+	 * @return {@code true} if the end of a test still holds
+	 */
+	public static boolean isSupervisionEnded() {
+		return supervisionEndedOnThread != null;
+	}
+
+	/**
+	 * Lifts every check, for what Ares does not guard, until a test is armed or
+	 * {@link #liftSuspension()} or {@link #endSupervision()} runs.
+	 */
+	public static void suspendSupervision() {
+		supervisionSuspended = true;
+	}
+
+	/**
+	 * Resets every setting to its default, so nothing is checked at all, except the
+	 * frozen temp directory, which holds for the whole JVM. Writers synchronise on
+	 * {@link #SETTINGS_LOCK}, so a reset never interleaves field by field with a
+	 * write of {@code JavaAOPTestCase}; readers do not, so it is not atomic for
+	 * them.
 	 */
 	public static void reset() {
 		synchronized (SETTINGS_LOCK) {
@@ -405,27 +526,38 @@ public final class JavaAOPTestCaseSettings {
 			JavaAOPTestCaseSettings.mainClass = null;
 			JavaAOPTestCaseSettings.allowedListedPackages = null;
 			JavaAOPTestCaseSettings.allowedListedClasses = null;
-			JavaAOPTestCaseSettings.pathsAllowedToBeRead = null;
-			JavaAOPTestCaseSettings.pathsAllowedToBeOverwritten = null;
-			JavaAOPTestCaseSettings.pathsAllowedToBeCreated = null;
-			JavaAOPTestCaseSettings.pathsAllowedToBeExecuted = null;
-			JavaAOPTestCaseSettings.pathsAllowedToBeDeleted = null;
-			JavaAOPTestCaseSettings.linkEntriesAllowedToBeOverwritten = null;
-			JavaAOPTestCaseSettings.linkEntriesAllowedToBeCreated = null;
-			JavaAOPTestCaseSettings.linkEntriesAllowedToBeDeleted = null;
+			clearAllowances();
 			JavaAOPTestCaseSettings.pathsProtectedFromChange = null;
 			JavaAOPTestCaseSettings.outputCaptureClass = null;
 			JavaAOPTestCaseSettings.consoleStreamsFoundFirst = null;
-			JavaAOPTestCaseSettings.hostsAllowedToBeConnectedTo = null;
-			JavaAOPTestCaseSettings.portsAllowedToBeConnectedTo = null;
-			JavaAOPTestCaseSettings.hostsAllowedToBeSentTo = null;
-			JavaAOPTestCaseSettings.portsAllowedToBeSentTo = null;
-			JavaAOPTestCaseSettings.hostsAllowedToBeReceivedFrom = null;
-			JavaAOPTestCaseSettings.portsAllowedToBeReceivedFrom = null;
-			JavaAOPTestCaseSettings.commandsAllowedToBeExecuted = null;
-			JavaAOPTestCaseSettings.argumentsAllowedToBePassed = null;
-			JavaAOPTestCaseSettings.threadClassAllowedToBeCreated = null;
-			JavaAOPTestCaseSettings.threadNumberAllowedToBeCreated = null;
+			JavaAOPTestCaseSettings.supervisionEndedOnThread = null;
+			JavaAOPTestCaseSettings.supervisionEndMark = null;
+			JavaAOPTestCaseSettings.supervisionSuspended = false;
 		}
+	}
+
+	/**
+	 * Removes every allowance of the policy, for files, network, commands and
+	 * threads. The caller holds {@link #SETTINGS_LOCK}.
+	 */
+	private static void clearAllowances() {
+		JavaAOPTestCaseSettings.pathsAllowedToBeRead = null;
+		JavaAOPTestCaseSettings.pathsAllowedToBeOverwritten = null;
+		JavaAOPTestCaseSettings.pathsAllowedToBeCreated = null;
+		JavaAOPTestCaseSettings.pathsAllowedToBeExecuted = null;
+		JavaAOPTestCaseSettings.pathsAllowedToBeDeleted = null;
+		JavaAOPTestCaseSettings.linkEntriesAllowedToBeOverwritten = null;
+		JavaAOPTestCaseSettings.linkEntriesAllowedToBeCreated = null;
+		JavaAOPTestCaseSettings.linkEntriesAllowedToBeDeleted = null;
+		JavaAOPTestCaseSettings.hostsAllowedToBeConnectedTo = null;
+		JavaAOPTestCaseSettings.portsAllowedToBeConnectedTo = null;
+		JavaAOPTestCaseSettings.hostsAllowedToBeSentTo = null;
+		JavaAOPTestCaseSettings.portsAllowedToBeSentTo = null;
+		JavaAOPTestCaseSettings.hostsAllowedToBeReceivedFrom = null;
+		JavaAOPTestCaseSettings.portsAllowedToBeReceivedFrom = null;
+		JavaAOPTestCaseSettings.commandsAllowedToBeExecuted = null;
+		JavaAOPTestCaseSettings.argumentsAllowedToBePassed = null;
+		JavaAOPTestCaseSettings.threadClassAllowedToBeCreated = null;
+		JavaAOPTestCaseSettings.threadNumberAllowedToBeCreated = null;
 	}
 }

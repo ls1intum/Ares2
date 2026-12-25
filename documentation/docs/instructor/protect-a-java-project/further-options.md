@@ -117,6 +117,13 @@ where the annotation is applied.
 Ares 2 is currently localised in German (`de_DE`) and English (`en_US`), where `en_US` is the
 fallback for any other locale.
 
+Student code can call `Locale.setDefault(Locale)` too. In a class with `@Public` or `@Hidden`, or a
+test with an Ares annotation, Ares sets the default locales again once the test has ended. The next
+test starts in the language it had before. In a class with `@Public` or `@Hidden`, that includes a
+change made while JUnit builds the test instance. Each dynamic test starts in the language that was
+set when its `@TestFactory` method returned. A thread that student code left running can still
+change the language afterwards.
+
 See the
 [`LocaleUser`](https://github.com/ls1intum/Ares2/blob/main/src/test/java/de/tum/cit/ase/ares/integration/testuser/LocaleUser.java)
 test for more examples.

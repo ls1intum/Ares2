@@ -39,6 +39,7 @@ import org.junit.jupiter.api.Test;
 
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
+import de.tum.cit.ase.ares.testutilities.AdviceSettings;
 
 import example.student.InstrumentationSecurityProbe;
 
@@ -62,10 +63,15 @@ class JavaInstrumentationAdviceNetworkSystemToolboxTest {
 		JavaInstrumentationAdviceAbstractToolbox.localize("security.advice.illegal.network.execution");
 	}
 
+	/**
+	 * Resets both copies of the settings, as a test that ended before in this JVM
+	 * leaves its mark in both.
+	 */
 	private static void resetSettings() throws Exception {
 		Method reset = JavaAOPTestCaseSettings.class.getDeclaredMethod("reset");
 		reset.setAccessible(true);
 		reset.invoke(null);
+		AdviceSettings.resetInstrumentationCopy();
 	}
 
 	private static void configureInstrumentationMode() {

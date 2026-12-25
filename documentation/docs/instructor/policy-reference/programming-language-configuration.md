@@ -83,6 +83,8 @@ The root version field is implemented by `SecurityPolicy`, everything else by `S
 
 The eight accepted values are the full cross product of the three dimensions: `MAVEN`/`GRADLE` × `ARCHUNIT`/`WALA` (the T. J. Watson Libraries for Analysis) × `ASPECTJ`/`INSTRUMENTATION`. Continuous integration (CI) exercises all four analysis and weaving combinations on every change.
 
+**The package must not hold a library.** Ares refuses a package such as `org` or `com`, since it holds the packages of JUnit and other libraries. Ares could not tell those from student code. Name a package of the exercise, such as `org.example`.
+
 **Omitting the package does not fall back to scanning.** The schema accepts a `null`, so the file loads, and `TestCaseAbstractFactoryAndBuilder` then refuses to set up the run at all, with `security.policy.supervised.package.required`. That is deliberate: a policy is the authoritative statement of what is supervised, and deriving the scope from the project instead would let the supervised code influence the boundary drawn around it. Project discovery is what the [policy-free configuration](../protect-a-java-project/further-options.md) does, and it is the only place it happens.
 
 The main class is different, and it is the one nullable field of the two. It is used to build the call graph, never to decide what is supervised, so scanning for it cannot widen or narrow the boundary. Omitting it is ordinary.

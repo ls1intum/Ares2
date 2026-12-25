@@ -60,6 +60,20 @@ public final class AdviceSettings {
 	}
 
 	/**
+	 * Resets the copy the instrumentation backend reads. Without the Ares agent
+	 * there is no such copy and nothing to reset.
+	 */
+	public static void resetInstrumentationCopy() {
+		try {
+			Class.forName(SETTINGS, false, null).getMethod("reset").invoke(null);
+		} catch (@SuppressWarnings("unused") ClassNotFoundException noAgent) {
+			return;
+		} catch (ReflectiveOperationException broken) {
+			throw new IllegalStateException(broken);
+		}
+	}
+
+	/**
 	 * Remembers one setting in both copies, for a test that changes a setting no
 	 * reset clears. Running the result writes each copy back as it was.
 	 *

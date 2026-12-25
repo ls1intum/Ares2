@@ -1678,8 +1678,8 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		}
 		@Nullable
 		final String restrictedPackage = getValueFromSettings("restrictedPackage");
-		if (restrictedPackage == null || restrictedPackage.isEmpty() || isJdkPipeSetUpWithoutStudentCode()
-				|| isJdkDnsClientBindingItsSocket()) {
+		if (restrictedPackage == null || restrictedPackage.isEmpty() || isUncheckedOutsideASupervisedTest()
+				|| isJdkPipeSetUpWithoutStudentCode() || isJdkDnsClientBindingItsSocket()) {
 			return;
 		}
 		@Nullable

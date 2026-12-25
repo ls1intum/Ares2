@@ -462,6 +462,10 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	@Nonnull
 	static String buildDenialReason(@Nonnull String resourceType, @Nonnull String action,
 			boolean noAllowRuleForAction) {
+		if (noAllowRuleForAction && getValueFromSettings("supervisionEndedOnThread") != null
+				&& getValueFromSettings("pathsAllowedToBeRead") == null) {
+			return localize("security.advice.denial.reason.test.ended");
+		}
 		if (!noAllowRuleForAction) {
 			return localize("security.advice.denial.reason.target.not.allowed." + resourceType);
 		}
@@ -565,7 +569,8 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 
 	/**
 	 * Names the student method that called the blocked operation, in the active
-	 * language, for appending to a violation message.
+	 * language, for appending to a violation message. If the last call-stack check
+	 * found this caller, the note names the one to show for it instead.
 	 *
 	 * @param studentCalledMethod the calling student method, or {@code null} if
 	 *                            unknown
@@ -576,7 +581,10 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 		if (studentCalledMethod == null) {
 			return "";
 		}
-		return " " + localize("security.advice.called.by", studentCalledMethod);
+		String[] inspection = LAST_CALLSTACK_INSPECTION.get();
+		String shown = inspection != null && studentCalledMethod.equals(inspection[1]) ? inspection[2]
+				: studentCalledMethod;
+		return shown == null ? "" : " " + localize("security.advice.called.by", shown);
 	}
 
 	/**
@@ -1182,39 +1190,44 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	}
 
 	/**
-	 * Returns {@code true} only while Ares itself is reading framework support
-	 * files for structural and architecture test setup through one of its trusted
-	 * utilities ({@code ProjectSourcesFinder}, {@code ClassNameScanner},
-	 * {@code FileTools}, {@code CustomCallgraphBuilder}).
-	 * <p>
-	 * The exemption is granted only when the trusted utility was invoked by Ares
-	 * internal code: walking towards the callers, all consecutive trusted-utility
-	 * frames are skipped and the first real initiator above them must be an Ares
-	 * ({@code de.tum.cit.ase.ares.api.*}) frame. Any other initiator (student code,
-	 * an external helper, or a reflection trampoline) is not exempt, which closes
-	 * the bypass where user code could route forbidden file access through e.g.
-	 * {@code FileTools.readFile(...)}, including via the utilities' own internal
-	 * call chains.
+	 * Whether Ares itself reads one of its support files through a trusted utility
+	 * such as {@code FileTools}, for structural and architecture setup. See
+	 * {@link #isTrustedUtilityReadForAres} for the rule.
 	 *
-	 * @return {@code true} if an internal Ares utility is performing the access
+	 * @return {@code true} if an Ares utility performs the access for Ares
 	 */
 	static boolean isProjectSourcesFinderInProgress() {
-		return STACK_WALKER.walk(frames -> {
-			boolean trustedSeen = false;
-			Iterator<StackWalker.StackFrame> iterator = frames.iterator();
-			while (iterator.hasNext()) {
-				String className = iterator.next().getClassName();
-				if (isTrustedSetupUtility(className)) {
-					trustedSeen = true;
-					continue;
-				}
-				if (trustedSeen) {
-					// First non-utility frame above the trusted utilities is the initiator.
-					return className.startsWith("de.tum.cit.ase.ares.api.") ? Boolean.TRUE : Boolean.FALSE;
-				}
+		@Nullable
+		String restrictedPackage = getValueFromSettings("restrictedPackage");
+		return STACK_WALKER.walk(frames -> Boolean.valueOf(isTrustedUtilityReadForAres(
+				frames.map(StackWalker.StackFrame::getClassName).iterator(), restrictedPackage)));
+	}
+
+	/**
+	 * Reads a call stack, newest frame first, as a read by a trusted Ares utility
+	 * that Ares code called: the first frame after the utility frames must be Ares
+	 * code. A student frame before any utility frame means the student is reading,
+	 * so the walk stops there and its cost does not grow with the depth of a
+	 * student recursion.
+	 *
+	 * @param classNames        the class of each frame, newest first
+	 * @param restrictedPackage the package holding the student code
+	 * @return {@code true} for such a read
+	 */
+	static boolean isTrustedUtilityReadForAres(@Nonnull Iterator<String> classNames,
+			@Nullable String restrictedPackage) {
+		boolean trustedSeen = false;
+		while (classNames.hasNext()) {
+			String className = classNames.next();
+			if (isTrustedSetupUtility(className)) {
+				trustedSeen = true;
+			} else if (trustedSeen) {
+				return className.startsWith("de.tum.cit.ase.ares.api.");
+			} else if (isStudentFrame(className, restrictedPackage)) {
+				return false;
 			}
-			return Boolean.FALSE;
-		});
+		}
+		return false;
 	}
 
 	/**
@@ -1285,59 +1298,65 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	// <editor-fold desc="Callstack criteria methods">
 
 	/**
-	 * Checks the current call stack for violations of restricted packages.
-	 * <p>
-	 * Description: First checks if the direct caller of the intercepted method is
-	 * in IGNORE_CALLSTACK (e.g., ClassLoader). If so, the operation is allowed.
-	 * Otherwise, examines the stack trace to find the first element whose class
-	 * name starts with the restricted package but is not in the allowed classes
-	 * list, skipping any classes in the ignore list.
+	 * Finds the first student frame on the call stack that is not an allowed class,
+	 * skipping the frames in {@link #IGNORE_CALLSTACK}. Nothing is checked on a
+	 * thread {@link #isUncheckedOutsideASupervisedTest} lets pass.
 	 *
-	 * @param restrictedPackage the prefix of restricted package names
-	 * @param allowedClasses    the array of allowed class name prefixes
-	 * @param declaringTypeName the class name of the intercepted method
-	 * @param methodName        the name of the intercepted method
-	 * @return the fully qualified method name that violates criteria, or null if
-	 *         none
-	 * @since 2.0.0
-	 * @author Markus Paulsen
+	 * @param restrictedPackage the package holding the student code
+	 * @param allowedClasses    the classes allowed by exact name
+	 * @param declaringTypeName the class of the intercepted method
+	 * @param methodName        the intercepted method
+	 * @return the student method found, or {@code null} for none
 	 */
 	@Nullable
 	static String checkIfCallstackCriteriaIsViolated(String restrictedPackage, String[] allowedClasses,
 			String declaringTypeName, String methodName) {
-		// Stream the stack lazily so the walk stops once both the violation and the
-		// caller above the first restricted frame are known (or the stack is
-		// exhausted).
-		// Skip ignorable frames (Ares internals, class loading, reflection trampolines)
-		// to prevent reflective dispatch from bypassing the check simply because
-		// jdk.internal.reflect.* appears as an intermediate caller.
-		// Inspect once and cache the matching frame plus the first non-ignored caller
-		// directly above it so the companion findFirstMethodOutsideOfRestrictedPackage
-		// call that immediately follows can read from the thread-local cache instead
-		// of walking the stack a second time.
+		if (isUncheckedOutsideASupervisedTest()) {
+			CALLSTACK_INSPECTION_CACHE.remove();
+			return null;
+		}
 		String[] allowedPackages = getValueFromSettings("allowedListedPackages");
 		String[] inspection = inspectCallstackOnce(restrictedPackage, allowedPackages, allowedClasses);
+		LAST_CALLSTACK_INSPECTION.set(inspection);
 		if (inspection != null) {
 			CALLSTACK_INSPECTION_CACHE.set(inspection);
 		} else {
-			// Avoid leaving a stale per-thread entry behind when there is no violation.
 			CALLSTACK_INSPECTION_CACHE.remove();
 		}
 		return inspection == null ? null : inspection[0];
 	}
 
 	/**
-	 * Walks the stack once and returns both the first restricted-package frame that
-	 * violates the allowed-class list (the violation) and the first non-ignored
-	 * caller directly above the first restricted-package frame (the student-called
-	 * method). The caller is computed relative to the first restricted frame,
-	 * independently of the allowed-class check, so it matches the result of
-	 * findFirstMethodOutsideOfRestrictedPackage's standalone walk even when an
-	 * allow-listed class lies inside the restricted package. Returns null when no
-	 * restricted frame is found, otherwise a two-element array {violationFqn,
-	 * callerAboveFqn} (callerAboveFqn may be null when no non-ignored caller exists
-	 * above the first restricted frame). Combining the two walks halves the
-	 * per-interception stack-walk cost on hot paths.
+	 * Whether the current thread goes unchecked outside a supervised test: every
+	 * thread while Ares guards nothing, such as during a deactivated policy, and
+	 * the thread that ended the last test, which runs JUnit and Ares, with each
+	 * thread it created since, until the next test is armed. Every other thread
+	 * stays checked.
+	 *
+	 * @return {@code true} if the current thread is not checked
+	 */
+	static boolean isUncheckedOutsideASupervisedTest() {
+		if (Boolean.TRUE.equals(getValueFromSettings("supervisionSuspended"))) {
+			return true;
+		}
+		Thread endedOnThread = getValueFromSettings("supervisionEndedOnThread");
+		if (endedOnThread == null) {
+			return false;
+		}
+		InheritableThreadLocal<Object> inheritedEndMark = getValueFromSettings("INHERITED_END_MARK");
+		Object endMark = getValueFromSettings("supervisionEndMark");
+		return endedOnThread == Thread.currentThread() || endMark != null && inheritedEndMark.get() == endMark;
+	}
+
+	/**
+	 * Walks the stack once. It finds the first student frame that is no allowed
+	 * class, and the first frame above the first student frame, allowed or not, as
+	 * {@link #findFirstMethodOutsideOfRestrictedPackage} does. A message names
+	 * other frames if AspectJ made the ones found.
+	 *
+	 * @return {@code null} if no frame is refused, otherwise the student method to
+	 *         name, the caller to check and the caller to name, where a caller is
+	 *         {@code null} if there is none
 	 */
 	@Nullable
 	private static String[] inspectCallstackOnce(String restrictedPackage, String[] allowedPackages,
@@ -1347,6 +1366,8 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 			String violation = null;
 			boolean restrictedSeen = false;
 			String callerAbove = null;
+			String shownViolation = null;
+			String shownCaller = null;
 			while (iterator.hasNext()) {
 				StackWalker.StackFrame frame = iterator.next();
 				String className = frame.getClassName();
@@ -1361,6 +1382,11 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 				if (ignorable) {
 					continue;
 				}
+				if (shownViolation != null && shownCaller == null && isWovenFrameOf(className, shownViolation)) {
+					shownViolation = className + "." + frame.getMethodName();
+				} else if (restrictedSeen && shownCaller == null) {
+					shownCaller = className + "." + frame.getMethodName();
+				}
 				boolean inRestricted = className.startsWith(restrictedPackage);
 				// First non-ignored frame above the first restricted frame is the
 				// student-called method; computed independently of the allowed-class
@@ -1374,14 +1400,34 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 				// First restricted, non-allowed frame is the violation.
 				if (violation == null && inRestricted && !isAllowListed(className, allowedPackages, allowedClasses)) {
 					violation = className + "." + frame.getMethodName();
+					shownViolation = violation;
 				}
-				if (violation != null && callerAbove != null) {
+				if (violation != null && shownCaller != null) {
 					break;
 				}
 			}
-			return violation == null ? null : new String[] { violation, callerAbove };
+			return violation == null ? null : new String[] { shownViolation, callerAbove, shownCaller };
 		});
 	}
+
+	/**
+	 * Tells whether a frame found so far is a method AspectJ made for an around
+	 * advice in the given class. The next frame of that class is then nearer to the
+	 * method the student wrote, so a refusal names that one. Only the names in the
+	 * message change. Every check uses the caller found without this step.
+	 *
+	 * @param className the class of the next frame
+	 * @param found     the class and method of the frame found so far
+	 * @return whether the next frame is the one to name
+	 */
+	private static boolean isWovenFrameOf(@Nonnull String className, @Nonnull String found) {
+		int methodStart = found.lastIndexOf('.') + 1;
+		return found.startsWith(className + ".") && methodStart == className.length() + 1
+				&& found.indexOf(WOVEN_METHOD_INFIX, methodStart) >= 0;
+	}
+
+	/** Part of the name of each method AspectJ makes for an around advice. */
+	private static final String WOVEN_METHOD_INFIX = "_aroundBody";
 
 	/**
 	 * Tells whether the policy exempts a class of the restricted package. The
@@ -1423,6 +1469,13 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	 */
 	@Nonnull
 	private static final ThreadLocal<String[]> CALLSTACK_INSPECTION_CACHE = new ThreadLocal<>();
+
+	/**
+	 * What the last call-stack check of each thread found. Only
+	 * {@link #describeCaller} reads it, to name the caller in a message.
+	 */
+	@Nonnull
+	private static final ThreadLocal<String[]> LAST_CALLSTACK_INSPECTION = new ThreadLocal<>();
 
 	/**
 	 * Per-thread re-entrancy guard for the instrumentation advice. The advice's own

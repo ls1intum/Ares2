@@ -100,7 +100,7 @@ class MessagesCatalogueTest {
 			"security.advice.denial.reason.command.executable.path.not.allowed",
 			"security.advice.denial.reason.host.name.not.allowed",
 			"security.advice.denial.reason.other.code.before.writing.file",
-			"security.advice.denial.reason.policy.file.protected",
+			"security.advice.denial.reason.policy.file.protected", "security.advice.denial.reason.test.ended",
 			"security.advice.denial.reason.directory.relative.path",
 			"security.advice.denial.reason.directory.opened.folder", "reporting.problem_location_hint",
 			"security.gradle.sourceroots.detail.version", "security.gradle.sourceroots.detail.missing",
