@@ -25,6 +25,7 @@ import java.util.concurrent.ExecutorService;
 
 import javax.tools.ToolProvider;
 
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
@@ -62,6 +63,16 @@ class UnwovenCallsTest {
 
 	/** The file the policies let the code create and not overwrite. */
 	private static final Path CREATED = Path.of("target/unwoven-calls-created.txt");
+
+	/**
+	 * Restores the permitted file, which an earlier allowed delete test may remove.
+	 */
+	@BeforeAll
+	static void restoreReadFixture() throws IOException {
+		if (Files.notExists(Path.of(FOLDER + PERMITTED))) {
+			Files.createFile(Path.of(FOLDER + PERMITTED));
+		}
+	}
 
 	/**
 	 * Student code for javac, which keeps a reference to a method with variable
