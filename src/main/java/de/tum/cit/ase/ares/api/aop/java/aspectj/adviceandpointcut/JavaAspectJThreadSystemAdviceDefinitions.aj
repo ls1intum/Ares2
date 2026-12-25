@@ -10,6 +10,10 @@ import java.lang.reflect.Method;
 import java.lang.ref.Reference;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
@@ -28,6 +32,7 @@ import javax.annotation.Nullable;
 import javax.annotation.Nonnull;
 
 import org.aspectj.lang.JoinPoint;
+import org.aspectj.lang.reflect.CodeSignature;
 //</editor-fold>
 
 @SuppressWarnings("AopLanguageInspection")
@@ -559,6 +564,9 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		}
 		// Use atomic check-and-decrement to prevent race conditions
 		boolean successfullyDecremented = checkAndDecrementSettingsArrayValue("threadNumberAllowedToBeCreated", index);
+		if (successfullyDecremented) {
+			COUNTED_NOW.get().add(index);
+		}
 		return !successfullyDecremented;
 	}
 
@@ -1008,6 +1016,97 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		}
 	}
 
+	/** The positions of the thread numbers the running check has lowered. */
+	@Nonnull
+	private static final ThreadLocal<List<Integer>> COUNTED_NOW = ThreadLocal.withInitial(ArrayList::new);
+
+	/** How many calls of overrides one thread keeps in mind at a time. */
+	private static final int COUNTED_OVERRIDES_KEPT = 32;
+
+	/** The counted calls on objects of student classes, the latest first. */
+	@Nonnull
+	private static final ThreadLocal<Deque<CountedOverride>> COUNTED_OVERRIDES = ThreadLocal.withInitial(ArrayDeque::new);
+
+	/**
+	 * A counted call that may run an override handing on through {@code super}.
+	 *
+	 * @param instance the object
+	 * @param method   the method name and parameter types
+	 * @param policy   the thread classes of the policy it was counted under
+	 * @param counted  the positions of the lowered thread numbers
+	 */
+	private record CountedOverride(@Nonnull Object instance, @Nonnull String method, @Nonnull Object policy,
+			@Nonnull List<Integer> counted) {
+
+		/**
+		 * Whether this is the call that led to the given one through {@code super}.
+		 *
+		 * @param instance the object
+		 * @param method   the method name and parameter types
+		 * @param policy   the thread classes of the current policy
+		 * @return {@code true} if it is
+		 */
+		boolean ledTo(@Nullable Object instance, @Nonnull String method, @Nullable Object policy) {
+			return this.instance == instance && this.method.equals(method) && this.policy == policy;
+		}
+	}
+
+	/**
+	 * Returns the name and parameter types of the called method.
+	 *
+	 * @param joinPoint the call
+	 * @return the name with the types
+	 */
+	@Nonnull
+	private static String calledMethod(@Nonnull JoinPoint joinPoint) {
+		return joinPoint.getSignature().getName()
+				+ Arrays.toString(((CodeSignature) joinPoint.getSignature()).getParameterTypes());
+	}
+
+	/**
+	 * Notes that a call on an object of a student class was counted. If its class
+	 * overrides the method and hands on through {@code super}, that call counts and
+	 * this one does not, so that one thread counts once.
+	 *
+	 * @param instance  the object
+	 * @param joinPoint the call
+	 * @param policy    the thread classes of the current policy
+	 */
+	private static void noteCountOfOverride(@Nullable Object instance, @Nonnull JoinPoint joinPoint,
+			@Nullable Object policy) {
+		if (instance == null || policy == null || COUNTED_NOW.get().isEmpty()
+				|| !JavaAspectJRewrittenClasses.contains(instance.getClass())) {
+			return;
+		}
+		Deque<CountedOverride> overrides = COUNTED_OVERRIDES.get();
+		overrides.push(new CountedOverride(instance, calledMethod(joinPoint), policy, List.copyOf(COUNTED_NOW.get())));
+		if (overrides.size() > COUNTED_OVERRIDES_KEPT) {
+			overrides.removeLast();
+		}
+	}
+
+	/**
+	 * Gives back, once, what the call of an override was counted as, right before
+	 * the call through {@code super} it leads to is counted.
+	 *
+	 * @param instance  the object
+	 * @param joinPoint the call through {@code super}
+	 * @param policy    the thread classes of the current policy
+	 */
+	private static void giveBackCountOfOverride(@Nullable Object instance, @Nonnull JoinPoint joinPoint,
+			@Nullable Object policy) {
+		String method = calledMethod(joinPoint);
+		Iterator<CountedOverride> overrides = COUNTED_OVERRIDES.get().iterator();
+		while (overrides.hasNext()) {
+			CountedOverride override = overrides.next();
+			if (override.ledTo(instance, method, policy)) {
+				overrides.remove();
+				override.counted().forEach(index -> giveBackSettingsArrayValue("threadNumberAllowedToBeCreated", index));
+				return;
+			}
+		}
+	}
+
 	/**
 	 * Performs the thread check behind {@link #checkThreadSystemInteraction}, which calls it
 	 * only for the outermost advice on a thread. Throws a {@link SecurityException}
@@ -1145,6 +1244,11 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 				threadClassNames.add(implicitOperationToken);
 			}
 		}
+		boolean throughSuper = JavaAspectJRewrittenClasses.SUPER_CALL.equals(thisJoinPoint.getKind());
+		if (throughSuper) {
+			giveBackCountOfOverride(instance, thisJoinPoint, allowedThreadClasses);
+		}
+		COUNTED_NOW.get().clear();
 		for (String threadClassName : threadClassNames) {
 			if (checkIfThreadIsForbidden(new ThreadTarget(threadClassName), allowedThreadClasses, allowedThreadNumbers, decrementQuota)) {
 				throw AresSecurityViolation.create("thread", action, threadClassName, localize(
@@ -1153,6 +1257,9 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 						describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
 						buildDenialReason("thread", action, noAllowRuleConfigured)));
 			}
+		}
+		if (decrementQuota && !throughSuper) {
+			noteCountOfOverride(instance, thisJoinPoint, allowedThreadClasses);
 		}
 		if (decrementQuota && instance instanceof Thread) {
 			String resolvedThreadClass = variableToClassname(instance);

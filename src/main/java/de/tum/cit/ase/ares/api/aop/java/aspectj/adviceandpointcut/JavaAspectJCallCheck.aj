@@ -1,0 +1,382 @@
+package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
+
+import java.lang.invoke.CallSite;
+import java.lang.invoke.ConstantCallSite;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
+import java.lang.invoke.SerializedLambda;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+
+import org.aspectj.lang.JoinPoint;
+import org.aspectj.lang.annotation.Before;
+import org.aspectj.runtime.reflect.Factory;
+
+import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSupported;
+import de.tum.cit.ase.ares.api.aop.java.aspectj.JavaAspectJCheckedCalls;
+
+/**
+ * Asks the Ares aspects about a call AspectJ could not weave, with the values
+ * the called method is about to get. {@link JavaAspectJCallRewriter} links these
+ * steps into the student's class. The class stands in an .aj file because it
+ * calls the aspects, which only the AspectJ compiler can read.
+ */
+public final class JavaAspectJCallCheck {
+
+	/** The name of a pointcut in the text of an advice. */
+	@Nonnull
+	private static final Pattern POINTCUT_NAME = Pattern.compile("(\\w+)\\(\\)");
+
+	/** The number in the name of the method holding an advice, its source order. */
+	@Nonnull
+	private static final Pattern ADVICE_NUMBER = Pattern.compile("\\$(\\d+)\\$[0-9a-f]+$");
+
+	/** The class the call names. */
+	@Nonnull
+	private final Class<?> owner;
+
+	/** The name of the called method, {@code <init>} for a constructor. */
+	@Nonnull
+	private final String member;
+
+	/** The types of the called method. */
+	@Nonnull
+	private final MethodType descriptor;
+
+	/** Whether the first value is the object the method is called on. */
+	private final boolean onObject;
+
+	/** Whether the call goes through {@code super}. */
+	private final boolean throughSuper;
+
+	/** The advice that may apply. */
+	@Nonnull
+	private final List<Advice> advice;
+
+	/** The description of the call for the aspects. */
+	@Nonnull
+	private final JoinPoint.StaticPart call;
+
+	/**
+	 * One advice of an Ares aspect that runs before a call.
+	 *
+	 * @param area        the area its aspect protects
+	 * @param aspectClass the class of the aspect
+	 * @param method      the method holding it
+	 * @param calls       the calls it applies to
+	 */
+	private record Advice(@Nonnull JavaAOPTestCaseSupported area, @Nonnull Class<?> aspectClass, @Nonnull Method method,
+			@Nonnull JavaAspectJCheckedCalls calls) {
+	}
+
+	/** Holds every advice, read when the first check is linked. */
+	private static final class AllAdvice {
+
+		/** Every advice, by area and in source order. */
+		@Nonnull
+		private static final List<Advice> LIST = Arrays.stream(JavaAOPTestCaseSupported.values())
+				.flatMap(area -> adviceOf(area).stream()).toList();
+	}
+
+	/**
+	 * Creates the check of one call.
+	 *
+	 * @param caller     the class making the call
+	 * @param owner      the class the call names
+	 * @param member     the name of the called method
+	 * @param descriptor the types of the called method
+	 * @param form       how it is reached
+	 * @param advice     the advice that may apply
+	 */
+	private JavaAspectJCallCheck(@Nonnull Class<?> caller, @Nonnull Class<?> owner,
+			@Nonnull String member, @Nonnull MethodType descriptor, @Nonnull String form, @Nonnull List<Advice> advice) {
+		this.owner = owner;
+		this.member = member;
+		this.descriptor = descriptor;
+		this.throughSuper = "super".equals(form);
+		boolean constructor = "<init>".equals(member);
+		this.onObject = "object".equals(form) || throughSuper && !constructor;
+		this.advice = advice;
+		Factory factory = new Factory(caller.getSimpleName() + ".java", caller);
+		String[] names = new String[descriptor.parameterCount()];
+		Arrays.fill(names, "");
+		int modifiers = Modifier.PUBLIC | (constructor || onObject ? 0 : Modifier.STATIC);
+		this.call = factory.makeSJP(
+				throughSuper ? JavaAspectJRewrittenClasses.SUPER_CALL : constructor ? JoinPoint.CONSTRUCTOR_CALL : JoinPoint.METHOD_CALL,
+				constructor
+						? factory.makeConstructorSig(modifiers, owner, descriptor.parameterArray(), names, new Class<?>[0])
+						: factory.makeMethodSig(modifiers, member, owner, descriptor.parameterArray(), names,
+								new Class<?>[0], descriptor.returnType()),
+				0);
+	}
+
+	/**
+	 * Links one step into a prepared class: {@code check} asks the aspects,
+	 * {@code copyOptions} and {@code openOptions} keep the options of an opening as
+	 * they were checked, {@code opened} and {@code failed} report how it ended.
+	 *
+	 * @param caller     the class making the call
+	 * @param step       the step
+	 * @param type       the types of the step
+	 * @param owner      the class the call names
+	 * @param member     the name of the called method
+	 * @param descriptor the types of the called method
+	 * @param form       how it is reached
+	 * @return the linked step
+	 * @throws ReflectiveOperationException never, the steps are methods of this class
+	 */
+	@Nonnull
+	public static CallSite link(@Nonnull MethodHandles.Lookup caller, @Nonnull String step, @Nonnull MethodType type,
+			@Nonnull Class<?> owner, @Nonnull String member, @Nonnull MethodType descriptor, @Nonnull String form)
+			throws ReflectiveOperationException {
+		List<String> parameters = Arrays.stream(descriptor.parameterArray()).map(Class::getName).toList();
+		List<Advice> advice = "<init>".equals(member) && JavaAspectJRewrittenClasses.contains(owner) ? List.of()
+				: AllAdvice.LIST.stream()
+						.filter(candidate -> candidate.calls().matches(owner, member, parameters, receiver -> true))
+						.toList();
+		if (advice.isEmpty()) {
+			return new ConstantCallSite(step.endsWith("Options") ? unchangedOptions(type) : MethodHandles.empty(type));
+		}
+		JavaAspectJCallCheck check = new JavaAspectJCallCheck(caller.lookupClass(), owner, member, descriptor, form,
+				advice);
+		MethodHandle handle = MethodHandles.lookup()
+				.findVirtual(JavaAspectJCallCheck.class, step,
+						MethodType.methodType(step.endsWith("Options") ? Object.class : void.class, Object[].class))
+				.bindTo(check);
+		return new ConstantCallSite(handle.asCollector(Object[].class, type.parameterCount()).asType(type));
+	}
+
+	/**
+	 * Returns the step that leaves the options as they are.
+	 *
+	 * @param type the types of the step
+	 * @return the step
+	 */
+	@Nonnull
+	private static MethodHandle unchangedOptions(@Nonnull MethodType type) {
+		int options = type.parameterList().lastIndexOf(type.returnType());
+		return MethodHandles.permuteArguments(MethodHandles.identity(type.returnType()), type, options);
+	}
+
+	/**
+	 * Links the step that gives a serialised reference its original names back.
+	 *
+	 * @param caller  the class holding the references
+	 * @param step    the step
+	 * @param type    the types of the step
+	 * @param entries the hidden methods and what each stands for
+	 * @return the linked step
+	 * @throws ReflectiveOperationException never, the step is a method of this class
+	 */
+	@Nonnull
+	public static CallSite linkRestore(@Nonnull MethodHandles.Lookup caller, @Nonnull String step,
+			@Nonnull MethodType type, @Nonnull String entries) throws ReflectiveOperationException {
+		MethodHandle handle = MethodHandles.lookup().findStatic(JavaAspectJCallCheck.class, step, MethodType
+				.methodType(SerializedLambda.class, Class.class, String.class, SerializedLambda.class));
+		return new ConstantCallSite(MethodHandles.insertArguments(handle, 0, caller.lookupClass(), entries));
+	}
+
+	/**
+	 * Gives a serialised reference to a hidden method the names of the method the
+	 * student wrote, which the code of the compiler looks for.
+	 *
+	 * @param holder     the class holding the reference
+	 * @param entries    the hidden methods and what each stands for
+	 * @param serialised the serialised reference
+	 * @return the reference with its original names
+	 */
+	@Nonnull
+	private static SerializedLambda restore(@Nonnull Class<?> holder, @Nonnull String entries,
+			@Nonnull SerializedLambda serialised) {
+		for (String entry : entries.split("\n")) {
+			String[] parts = entry.split(" ");
+			if (parts[0].equals(serialised.getImplMethodName())) {
+				Object[] captured = new Object[serialised.getCapturedArgCount()];
+				Arrays.setAll(captured, serialised::getCapturedArg);
+				return new SerializedLambda(holder, serialised.getFunctionalInterfaceClass(),
+						serialised.getFunctionalInterfaceMethodName(),
+						serialised.getFunctionalInterfaceMethodSignature(), Integer.parseInt(parts[1]), parts[2],
+						parts[3], parts[4], serialised.getInstantiatedMethodType(), captured);
+			}
+		}
+		return serialised;
+	}
+
+	/**
+	 * Reads the advice of one area from its aspect. The AspectJ compiler keeps the
+	 * pointcuts of each advice in an annotation.
+	 *
+	 * @param area the area
+	 * @return its advice in source order
+	 */
+	@Nonnull
+	private static List<Advice> adviceOf(@Nonnull JavaAOPTestCaseSupported area) {
+		Class<?> aspectClass = switch (area) {
+		case FILESYSTEM_INTERACTION -> JavaAspectJFileSystemAdviceDefinitions.class;
+		case NETWORK_CONNECTION -> JavaAspectJNetworkSystemAdviceDefinitions.class;
+		case COMMAND_EXECUTION -> JavaAspectJCommandSystemAdviceDefinitions.class;
+		case THREAD_CREATION -> JavaAspectJThreadSystemAdviceDefinitions.class;
+		};
+		List<Advice> advice = new ArrayList<>();
+		for (Method method : aspectClass.getDeclaredMethods()) {
+			Before annotation = method.getAnnotation(Before.class);
+			if (annotation != null) {
+				Set<String> pointcuts = new HashSet<>();
+				POINTCUT_NAME.matcher(annotation.value()).results().forEach(name -> pointcuts.add(name.group(1)));
+				advice.add(new Advice(area, aspectClass, method, JavaAspectJCheckedCalls.ofPointcuts(area, pointcuts)));
+			}
+		}
+		advice.sort(Comparator.comparingInt(candidate -> numberOf(candidate.method())));
+		return advice;
+	}
+
+	/**
+	 * Returns the place of an advice among those of its aspect.
+	 *
+	 * @param method the method holding the advice
+	 * @return its number
+	 */
+	private static int numberOf(@Nonnull Method method) {
+		Matcher number = ADVICE_NUMBER.matcher(method.getName());
+		return number.find() ? Integer.parseInt(number.group(1)) : Integer.MAX_VALUE;
+	}
+
+	/**
+	 * Describes the call to the aspects.
+	 *
+	 * @param values the object, if any, and the arguments
+	 * @return the description
+	 */
+	@Nonnull
+	private JoinPoint joinPoint(@Nonnull Object[] values) {
+		return Factory.makeJP(call, null, onObject ? values[0] : null,
+				onObject ? Arrays.copyOfRange(values, 1, values.length) : values);
+	}
+
+	/**
+	 * Whether Ares enforces a policy with AspectJ now. In any other run the prepared
+	 * class behaves as if it were unchanged.
+	 *
+	 * @return {@code true} if it does
+	 */
+	private static boolean isEnforcing() {
+		return "ASPECTJ".equals(JavaAspectJAbstractAdviceDefinitions.getValueFromSettings("aopMode"));
+	}
+
+	/**
+	 * Whether an advice of the file area applies.
+	 *
+	 * @return {@code true} if one does
+	 */
+	private boolean isAboutFiles() {
+		return advice.stream().anyMatch(candidate -> candidate.area() == JavaAOPTestCaseSupported.FILESYSTEM_INTERACTION);
+	}
+
+	/**
+	 * Asks every advice a direct call would run.
+	 *
+	 * @param values the object, if any, and the arguments
+	 * @throws Throwable the refusal
+	 */
+	private void check(@Nonnull Object[] values) throws Throwable {
+		if (!isEnforcing()) {
+			return;
+		}
+		JoinPoint joinPoint = joinPoint(values);
+		List<String> parameters = Arrays.stream(descriptor.parameterArray()).map(Class::getName).toList();
+		for (Advice candidate : advice) {
+			if (candidate.calls().matches(owner, member, parameters,
+					receiver -> isInstance(receiver, joinPoint.getTarget()))) {
+				MethodHandles.Lookup lookup = MethodHandles.publicLookup();
+				Object instance = lookup
+						.findStatic(candidate.aspectClass(), "aspectOf", MethodType.methodType(candidate.aspectClass())).invoke();
+				lookup.unreflect(candidate.method()).invoke(instance, joinPoint);
+			}
+		}
+		if (throughSuper && isAboutFiles()) {
+			JavaAspectJFileSystemAdviceDefinitions.rememberCreatedHandle(null, true);
+		}
+	}
+
+	/**
+	 * Whether an object is of the type a pointcut asks for.
+	 *
+	 * @param typeName the binary name of the type
+	 * @param object   the object
+	 * @return {@code true} if it is
+	 */
+	private static boolean isInstance(@Nonnull String typeName, @Nullable Object object) {
+		try {
+			return Class.forName(typeName, false, ClassLoader.getPlatformClassLoader()).isInstance(object);
+		} catch (ClassNotFoundException unknown) {
+			return true;
+		}
+	}
+
+	/**
+	 * Copies the options of an opening, so that the check and the JDK see the same.
+	 *
+	 * @param values the options
+	 * @return the copy
+	 */
+	@Nullable
+	private Object copyOptions(@Nonnull Object[] values) {
+		return isEnforcing() && isAboutFiles() ? JavaAspectJFileSystemAdviceDefinitions.optionSnapshot(values[0])
+				: values[0];
+	}
+
+	/**
+	 * Adds {@code CREATE_NEW} to the checked options where the policy lets the code
+	 * create the file but not overwrite it. The JDK then refuses a file that
+	 * appeared after the check.
+	 *
+	 * @param values the object, if any, and the arguments
+	 * @return the options to open with
+	 */
+	@Nullable
+	private Object openOptions(@Nonnull Object[] values) {
+		JoinPoint joinPoint = joinPoint(values);
+		Object[] arguments = joinPoint.getArgs();
+		int position = Math.max(descriptor.parameterList().lastIndexOf(java.nio.file.OpenOption[].class),
+				descriptor.parameterList().lastIndexOf(Set.class));
+		Object options = arguments[position];
+		return isEnforcing() && isAboutFiles()
+				&& JavaAspectJFileSystemAdviceDefinitions.needsAtomicCreation(joinPoint, arguments[0], options)
+						? JavaAspectJFileSystemAdviceDefinitions.withCreateNew(options)
+						: options;
+	}
+
+	/**
+	 * Reports what the call returned, as the advice after a direct call does.
+	 *
+	 * @param values the returned object
+	 */
+	private void opened(@Nonnull Object[] values) {
+		if (isEnforcing() && isAboutFiles()) {
+			JavaAspectJFileSystemAdviceDefinitions.rememberCreatedHandle(values[0], false);
+		}
+	}
+
+	/**
+	 * Reports that the call threw, as the advice after a direct call does.
+	 *
+	 * @param values nothing
+	 */
+	private void failed(@Nonnull Object[] values) {
+		if (isEnforcing() && isAboutFiles()) {
+			JavaAspectJFileSystemAdviceDefinitions.rememberCreatedHandle(null, true);
+		}
+	}
+}

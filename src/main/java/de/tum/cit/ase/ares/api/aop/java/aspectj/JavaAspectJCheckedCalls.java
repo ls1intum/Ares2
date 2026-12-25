@@ -2,6 +2,7 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
@@ -24,7 +25,7 @@ import de.tum.cit.ase.ares.api.localization.Messages;
  * pointcut in an annotation, so a pointcut added to an aspect counts here
  * without a second list to maintain.
  */
-final class JavaAspectJCheckedCalls {
+public final class JavaAspectJCheckedCalls {
 
 	/** One {@code call(...)} of a pointcut and the receiver types it asks for. */
 	@Nonnull
@@ -34,6 +35,10 @@ final class JavaAspectJCheckedCalls {
 	/** One receiver type a pointcut asks for. */
 	@Nonnull
 	private static final Pattern TARGET = Pattern.compile("target\\(([\\w.$]+)\\+?\\)");
+
+	/** The name of the method the AspectJ compiler keeps a pointcut in. */
+	@Nonnull
+	private static final Pattern POINTCUT_METHOD = Pattern.compile("^ajc\\$pointcut\\$+(\\w+)\\$[0-9a-f]+$");
 
 	/** The calls checked in the chosen areas. */
 	@Nonnull
@@ -70,20 +75,37 @@ final class JavaAspectJCheckedCalls {
 	 * @throws SecurityException if the pointcuts of an area cannot be read
 	 */
 	@Nonnull
-	static JavaAspectJCheckedCalls of(@Nonnull Collection<JavaAOPTestCaseSupported> areas) {
-		return new JavaAspectJCheckedCalls(areas.stream().flatMap(area -> callsOf(area).stream()).toList());
+	public static JavaAspectJCheckedCalls of(@Nonnull Collection<JavaAOPTestCaseSupported> areas) {
+		return new JavaAspectJCheckedCalls(
+				areas.stream().flatMap(area -> callsOf(area, any -> true).stream()).toList());
+	}
+
+	/**
+	 * Reads the calls some pointcuts of one area name.
+	 *
+	 * @param area      the area
+	 * @param pointcuts the names of the pointcuts
+	 * @return the checked calls
+	 * @throws SecurityException if the pointcuts cannot be read
+	 */
+	@Nonnull
+	public static JavaAspectJCheckedCalls ofPointcuts(@Nonnull JavaAOPTestCaseSupported area,
+			@Nonnull Set<String> pointcuts) {
+		return new JavaAspectJCheckedCalls(callsOf(area, pointcuts::contains));
 	}
 
 	/**
 	 * Reads the calls the aspect of one area checks. An aspect without a readable
 	 * call would leave the area unprotected, so it refuses the run.
 	 *
-	 * @param area the area
+	 * @param area   the area
+	 * @param wanted tells by its name whether to read a pointcut
 	 * @return its checked calls
 	 * @throws SecurityException if there are none
 	 */
 	@Nonnull
-	private static List<CheckedCall> callsOf(@Nonnull JavaAOPTestCaseSupported area) {
+	private static List<CheckedCall> callsOf(@Nonnull JavaAOPTestCaseSupported area,
+			@Nonnull Predicate<String> wanted) {
 		String aspectName = JavaAspectJCheckedCalls.class.getPackageName() + ".adviceandpointcut.JavaAspectJ"
 				+ switch (area) {
 				case FILESYSTEM_INTERACTION -> "FileSystem";
@@ -96,7 +118,7 @@ final class JavaAspectJCheckedCalls {
 			Class<?> aspect = Class.forName(aspectName, false, JavaAspectJCheckedCalls.class.getClassLoader());
 			for (Method method : aspect.getDeclaredMethods()) {
 				Pointcut pointcut = method.getAnnotation(Pointcut.class);
-				if (pointcut != null) {
+				if (pointcut != null && wanted.test(POINTCUT_METHOD.matcher(method.getName()).replaceFirst("$1"))) {
 					calls.addAll(callsIn(pointcut.value()));
 				}
 			}
@@ -158,8 +180,26 @@ final class JavaAspectJCheckedCalls {
 	 * @param name the method name, {@code <init>} for a constructor
 	 * @return {@code true} if one has
 	 */
-	boolean hasName(@Nonnull String name) {
+	public boolean hasName(@Nonnull String name) {
 		return calls.stream().anyMatch(call -> call.name().equals(name));
+	}
+
+	/**
+	 * Whether a pointcut names a method of a loaded class or of any type above it.
+	 *
+	 * @param owner          the class a call names
+	 * @param name           the method name, {@code <init>} for a constructor
+	 * @param parameterTypes the binary names of the parameter types
+	 * @param receiver       tells whether the object it is called on is of the
+	 *                       given type
+	 * @return {@code true} if a direct call would be checked
+	 */
+	public boolean matches(@Nonnull Class<?> owner, @Nonnull String name, @Nonnull List<String> parameterTypes,
+			@Nonnull Predicate<String> receiver) {
+		return hasName(name) && (contains(owner.getName(), name, parameterTypes, receiver)
+				|| owner.getSuperclass() != null && matches(owner.getSuperclass(), name, parameterTypes, receiver)
+				|| Arrays.stream(owner.getInterfaces())
+						.anyMatch(above -> matches(above, name, parameterTypes, receiver)));
 	}
 
 	/**

@@ -68,8 +68,9 @@ The same class compares the constants the backends duplicate:
   test code beneath it, asks for. On a feature release other than 17, 21 and 25, instrumentation
   keeps the check at the public `loadLibrary` methods and refuses the JDK's own first loads too, see
   [the execute operations](block-file-system-access.md#26-what-are-the-monitored-execute-operations).
-- **A thread started through a method reference.** Refused on instrumentation while the code runs,
-  and under AspectJ before the tests run, because AspectJ cannot see the call; the reason is in
+- **A thread started through a method reference.** Refused on both back ends while the code runs.
+  Under AspectJ the agent adds the check, and without the agent Ares refuses the reference before
+  the tests run; the reason is in
   [section 3 of the weaknesses page](aspectj-vs-instrumentation-weaknesses.md#3-indirect-reflective-and-library-mediated-calls-escape).
 
 ## Removed name-based exemptions

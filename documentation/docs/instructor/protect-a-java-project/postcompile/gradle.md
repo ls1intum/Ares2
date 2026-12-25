@@ -32,13 +32,19 @@ Blockquoted tips (marked `>`) in the setup steps below describe optional configu
 skipped on a first setup. Everything not in a blockquote is required.
 :::
 
-**The agent is required only for configurations ending in `_INSTRUMENTATION`.** It enforces the
-policy by rewriting Java classes as they load. A configuration ending in `_ASPECTJ` enforces the
-same policy through aspects that `ajc` weaves in at compile time. Ares leaves the agent's checks
-idle in that mode, so there the agent only adds start-up time to every test run. For an
-`_ASPECTJ` configuration, leave out the `aresAgent` configuration and dependency, the `agentJar`
-property with its `from(...)` line, and the `-javaagent` argument. Keep everything else, including
-`-Xbootclasspath/a:` and the module access flags.
+**Attach the agent for every configuration.** A configuration ending in `_INSTRUMENTATION` enforces
+the policy only through the agent, which rewrites Java classes as they load. A configuration ending
+in `_ASPECTJ` enforces it through aspects that `ajc` weaves in at compile time. These aspects cannot
+see three forms of a call: a method or constructor reference such as `Files::readString`, a call
+through `super`, and `super(...)`. The agent adds the check to these forms as the student classes load.
+
+| `_ASPECTJ` configuration | Direct calls and lambdas | References, `super` and `super(...)` to an operation Ares checks |
+| --- | --- | --- |
+| With the agent | Checked against the policy | Checked against the policy |
+| Without the agent | Checked against the policy | Refused before the tests run, even if the policy permits the operation; the message names the agent |
+
+One form stays refused with the agent too: a class that lets a checked JDK method stand for a method
+of an interface the JDK class does not have. Precompile does not check these forms.
 
 First, add the AspectJ compiler plugin:
 
@@ -198,7 +204,7 @@ tasks.withType(Test).configureEach {
 - **Why an argument provider rather than `jvmArgs`.** Writing `jvmArgs += ["-javaagent:${configurations.aresAgent.singleFile}"]` looks simpler, but the string is evaluated while Gradle is *configuring* the build. That resolves the dependency even when you run an unrelated task, it fails the whole build if resolution fails, and it is incompatible with the configuration cache. A `CommandLineArgumentProvider` declares the JARs as task inputs and computes the arguments when the test task runs. The `@InputFiles` annotations are what let Gradle track them for the configuration and build caches.
 - **Why `singleFile` is safe here.** Both configurations are `transitive = false` with exactly one dependency each, so each resolves to exactly one file. No file-name matching is involved, so there is no way to pick up the wrong JAR.
 - `useJUnitPlatform()`: enables JUnit 5 (Jupiter) test discovery.
-- `-javaagent:...`: loads the Ares agent before any user code runs, which is what the instrumentation enforcement path relies on. Only `_INSTRUMENTATION` configurations need it.
+- `-javaagent:...`: loads the Ares agent before any user code runs, which is what the instrumentation enforcement path relies on. `_ASPECTJ` configurations need it to check method references, `super` calls and `super(...)`.
 - `-Xbootclasspath/a:...`: appends the AspectJ **runtime** JAR to the bootstrap classpath, so woven bytecode can resolve AspectJ runtime types at the bootstrap class-loader level.
 - `tasks.withType(Test).configureEach`: applies to every test task, including custom ones, rather than only the default `test` task.
 - **JVM module access flags.** All listed packages must be opened for Ares to introspect intercepted Java Development Kit (JDK) objects and instrument bytecode. The list mirrors the `jvm.module.access.args` property in the Ares `pom.xml`:
@@ -498,9 +504,9 @@ Prove enforcement with the paired controls from the two controls above, then bre
 - Remove the `aspect` dependency (Gradle) or `<aspectLibraries>` (Maven) from an exercise whose configuration ends in `_ASPECTJ`. Every test must now fail with a message naming a supervised class that lacks the Ares aspects.
 - Add a class in `de.tum.cit.ase.ares.api` to the student sources. The build must fail with the reserved-package diagnostic.
 
-Each break must be made in the mode that depends **only** on the removed component. Removing `-javaagent` from an AspectJ exercise changes nothing, because the aspects were woven at compile time and still enforce the policy.
+Each break must be made in the mode that depends **only** on the removed component. Removing `-javaagent` from an AspectJ exercise leaves direct calls checked, because the aspects were woven at compile time. Ares then refuses student code that reaches a checked operation through a method reference, `super` or `super(...)`.
 
-> **What happens without the agent?** Ares's **static analysis** (ArchUnit/WALA) still works, and **AspectJ enforcement** still works, because those aspects are woven at compile time. Only the **ByteBuddy instrumentation** path is inactive, since it relies on the agent to transform classes at load time. If you use an `INSTRUMENTATION` configuration, students could then bypass runtime restrictions, so always ensure the agent is loaded.
+> **What happens without the agent?** Ares's **static analysis** (ArchUnit/WALA) still works, and **AspectJ enforcement** still works, because those aspects are woven at compile time. AspectJ then refuses each method reference, `super` call and `super(...)` that reaches a checked operation, because it cannot check them alone. The **ByteBuddy instrumentation** path is inactive, since it relies on the agent to transform classes at load time. If you use an `INSTRUMENTATION` configuration, students could then bypass runtime restrictions, so always ensure the agent is loaded.
 
 ## Appendix: complete `build.gradle`
 

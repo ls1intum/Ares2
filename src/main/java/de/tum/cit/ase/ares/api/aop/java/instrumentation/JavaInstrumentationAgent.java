@@ -32,6 +32,7 @@ import net.bytebuddy.matcher.ElementMatchers;
 import net.bytebuddy.utility.JavaModule;
 
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
+import de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJCallRewriter;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.AresSecurityViolation;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.CommandTarget;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.FileTarget;
@@ -179,6 +180,7 @@ public final class JavaInstrumentationAgent {
 		java.nio.file.Files.exists(java.nio.file.Path.of("."));
 		preloadPlatformClass("sun.nio.fs.UnixException");
 		preloadPlatformClass("sun.nio.fs.WindowsException");
+		JavaAspectJCallRewriter.install(inst);
 
 		if (isPolicyCompiledIn()) {
 			installTransformersOnce();

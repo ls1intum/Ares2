@@ -194,6 +194,8 @@ class JavaAspectJUnobservableAccessCheckTest {
 			java.net.ServerSocket.bind(java.net.SocketAddress) | Do<SocketAddress> r = new ServerSocket()::bind;
 			java.nio.channels.NetworkChannel.bind(java.net.SocketAddress) | Do<SocketAddress> r = ServerSocketChannel.open()::bind;
 			java.nio.channels.NetworkChannel.bind(java.net.SocketAddress) | Two<NetworkChannel, SocketAddress> r = NetworkChannel::bind;
+			java.io.File.exists() | One<File> r = File::exists;
+			java.nio.file.Files.size(java.nio.file.Path) | One<Path> r = Files::size;
 			java.lang.Thread.start() | List.of(thread).forEach(Thread::start);
 			java.lang.Thread.start() | Runnable r = (Runnable & Serializable) thread::start;
 			java.util.concurrent.Executor.execute(java.lang.Runnable) | Do<Runnable> r = ((Executor) pool)::execute;
@@ -216,8 +218,8 @@ class JavaAspectJUnobservableAccessCheckTest {
 			"Do<Thread> r = Thread::join;", "One<Thread> r = Thread::getName;", "None r = Thread::currentThread;",
 			"Runnable r = thread::interrupt;", "Runnable r = pool::shutdown;",
 			"None r = Executors::newCachedThreadPool;", "One<Runnable> r = Executors::callable;",
-			"One<String> r = File::new;", "One<File> r = File::getName;", "One<File> r = File::exists;",
-			"One<Path> r = Path::getFileName;", "One<Path> r = Files::isReadable;", "One<Path> r = Files::size;",
+			"One<String> r = File::new;", "One<File> r = File::getName;", "One<File> r = File::getParent;",
+			"One<Path> r = Path::getFileName;", "One<Path> r = Path::toFile;", "One<Path> r = Path::getParent;",
 			"Two<String, String> r = File::createTempFile;", "One<Reader> r = BufferedReader::new;",
 			"One<Writer> r = BufferedWriter::new;", "One<InputStream> r = InputStreamReader::new;",
 			"One<InputStream> r = BufferedInputStream::new;", "One<InputStream> r = GZIPInputStream::new;",

@@ -4707,7 +4707,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		// thread, causing unbounded recursion (and ClassCircularityError during class
 		// loading). Skip nested invocations (trusted Ares internals); enforce only the
 		// outermost one.
-		if (isAdviceInProgress()) {
+		if (isAdviceInProgress() || JavaAspectJRewrittenClasses.isConstructorOf(thisJoinPoint.getSignature())) {
 			return;
 		}
 		initialiseJdkFileTempDirectoryBeforeTheGuard(thisJoinPoint);

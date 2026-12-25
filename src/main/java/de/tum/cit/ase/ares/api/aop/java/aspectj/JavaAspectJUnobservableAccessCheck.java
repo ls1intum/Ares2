@@ -39,6 +39,7 @@ import net.bytebuddy.jar.asm.Opcodes;
 import net.bytebuddy.jar.asm.Type;
 
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSupported;
+import de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJCallRewriter;
 import de.tum.cit.ase.ares.api.architecture.java.ForbiddenMethodMatcher;
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase;
 import de.tum.cit.ase.ares.api.localization.Messages;
@@ -48,7 +49,9 @@ import de.tum.cit.ase.ares.api.localization.Messages;
  * woven aspects cannot see: a method or constructor reference, a call through
  * {@code super}, and a constructor reached through {@code super(...)}. AspectJ
  * checks only calls it finds in the student's compiled code, so these would run
- * unchecked once the policy grants anything in that area.
+ * unchecked once the policy grants anything in that area. A class the agent
+ * prepared with {@link JavaAspectJCallRewriter} checks them while it runs, so
+ * there they are accepted.
  */
 public final class JavaAspectJUnobservableAccessCheck {
 
@@ -179,7 +182,7 @@ public final class JavaAspectJUnobservableAccessCheck {
 			List<String> parameters = target.getRawParameterTypes().stream().map(JavaClass::getName).toList();
 			Optional<String> reached = firstChecked(target.getOwner().getName(), target.getName(), parameters,
 					hierarchy, checked);
-			if (reached.isPresent()) {
+			if (reached.isPresent() && !JavaAspectJCallRewriter.covers(javaClass.getName())) {
 				throw JavaArchitectureTestCase.unobservableCall(reached.get(), Messages
 						.localized("security.aspectj.unobservable.reference", javaClass.getName(), reached.get()));
 			}
@@ -200,7 +203,7 @@ public final class JavaAspectJUnobservableAccessCheck {
 		for (SuperCall call : hierarchy.callsOf(javaClass).superCalls()) {
 			Optional<String> reached = firstChecked(call.owner(), call.name(), call.parameterTypes(), hierarchy,
 					checked);
-			if (reached.isPresent()) {
+			if (reached.isPresent() && !JavaAspectJCallRewriter.covers(javaClass.getName())) {
 				throw JavaArchitectureTestCase.unobservableCall(reached.get(),
 						Messages.localized(
 								"<init>".equals(call.name()) ? "security.aspectj.unobservable.super.constructor"
@@ -219,7 +222,7 @@ public final class JavaAspectJUnobservableAccessCheck {
 	 * @param parameterTypes the binary names of the parameter types
 	 * @return {@code true} if reaching it needs no check
 	 */
-	private static boolean opensNothing(@Nonnull String ownerName, @Nonnull List<String> parameterTypes) {
+	public static boolean opensNothing(@Nonnull String ownerName, @Nonnull List<String> parameterTypes) {
 		return INERT_CONSTRUCTORS.contains(ownerName + "." + methodKey("<init>", parameterTypes))
 				|| IN_MEMORY.contains(ownerName) || !parameterTypes.isEmpty()
 						&& OPEN_STREAMS.contains(parameterTypes.get(0)) && !parameterTypes.contains("java.io.File");
@@ -1003,7 +1006,7 @@ public final class JavaAspectJUnobservableAccessCheck {
 	 * @return the names
 	 */
 	@Nonnull
-	private static List<String> parameterTypesOf(@Nonnull String descriptor) {
+	public static List<String> parameterTypesOf(@Nonnull String descriptor) {
 		List<String> names = new ArrayList<>();
 		for (Type type : Type.getArgumentTypes(descriptor)) {
 			names.add(type.getSort() == Type.ARRAY ? type.getDescriptor().replace('/', '.') : type.getClassName());

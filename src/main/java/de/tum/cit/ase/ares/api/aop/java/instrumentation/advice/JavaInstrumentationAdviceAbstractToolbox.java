@@ -1155,6 +1155,33 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	}
 
 	/**
+	 * How the name of a method starts that the agent adds to a woven class to check
+	 * a method reference. The name of the student's method and a number follow.
+	 */
+	@Nonnull
+	private static final String REFERENCE_METHOD_PREFIX = "lambda$ares$";
+
+	/**
+	 * Returns the student's method a reference stands in, from the name of the
+	 * method the agent added for it. A refusal names that one if nothing else of
+	 * the student's code is on the call stack.
+	 *
+	 * @param addedMethod the name of the added method
+	 * @return the name of the student's method
+	 */
+	@Nonnull
+	private static String methodHoldingReference(@Nonnull String addedMethod) {
+		int end = addedMethod.lastIndexOf('$');
+		String holder = end <= REFERENCE_METHOD_PREFIX.length() ? addedMethod
+				: addedMethod.substring(REFERENCE_METHOD_PREFIX.length(), end);
+		return switch (holder) {
+		case "new" -> "<init>";
+		case "static" -> "<clinit>";
+		default -> holder;
+		};
+	}
+
+	/**
 	 * Walks the stack once and returns both the first restricted-package frame that
 	 * violates the allowed-class list (the violation) and the first non-ignored
 	 * caller directly above the first restricted-package frame (the student-called
@@ -1173,6 +1200,7 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 		return STACK_WALKER.walk(frames -> {
 			Iterator<StackWalker.StackFrame> iterator = frames.iterator();
 			String violation = null;
+			String violationInReference = null;
 			boolean restrictedSeen = false;
 			String callerAbove = null;
 			while (iterator.hasNext()) {
@@ -1190,13 +1218,14 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 					continue;
 				}
 				boolean inRestricted = className.startsWith(restrictedPackage);
+				boolean inReference = frame.getMethodName().startsWith(REFERENCE_METHOD_PREFIX);
 				// First non-ignored frame above the first restricted frame is the
 				// student-called method; computed independently of the allowed-class
 				// check so it matches findFirstMethodOutsideOfRestrictedPackage.
-				if (restrictedSeen && callerAbove == null) {
+				if (restrictedSeen && callerAbove == null && !inReference) {
 					callerAbove = className + "." + frame.getMethodName();
 				}
-				if (!restrictedSeen && inRestricted) {
+				if (!restrictedSeen && inRestricted && !inReference) {
 					restrictedSeen = true;
 				}
 				// First restricted, non-allowed frame is the violation.
@@ -1218,7 +1247,9 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 							}
 						}
 					}
-					if (!allowed) {
+					if (!allowed && inReference) {
+						violationInReference = className + "." + methodHoldingReference(frame.getMethodName());
+					} else if (!allowed) {
 						violation = className + "." + frame.getMethodName();
 					}
 				}
@@ -1226,7 +1257,8 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 					break;
 				}
 			}
-			return violation == null ? null : new String[] { violation, callerAbove };
+			String found = violation == null ? violationInReference : violation;
+			return found == null ? null : new String[] { found, callerAbove };
 		});
 	}
 

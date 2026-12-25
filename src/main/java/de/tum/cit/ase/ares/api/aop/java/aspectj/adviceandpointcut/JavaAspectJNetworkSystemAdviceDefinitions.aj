@@ -213,9 +213,10 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	}
 
 	/**
-	 * Refuses creating a server socket whose class comes from outside the JDK. Its
-	 * constructor hands the port to the JDK's through {@code super(...)}, which
-	 * AspectJ does not intercept, so the port it listens on could not be checked.
+	 * Refuses creating a server socket whose class comes from outside the JDK and
+	 * was not prepared by the agent. Its constructor hands the port to the JDK's
+	 * through {@code super(...)}, which AspectJ does not intercept, so the port it
+	 * listens on could not be checked.
 	 *
 	 * @param thisJoinPoint              the intercepted call
 	 * @param networkSystemMethodToCheck the supervised method making the call
@@ -1433,7 +1434,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		// woven and re-enters this advice on the same thread, causing unbounded
 		// recursion (and ClassCircularityError during class loading). Skip nested
 		// invocations (trusted Ares internals); enforce only the outermost one.
-		if (!enterAdvice()) {
+		if (JavaAspectJRewrittenClasses.isConstructorOf(thisJoinPoint.getSignature()) || !enterAdvice()) {
 			return;
 		}
 		try {
