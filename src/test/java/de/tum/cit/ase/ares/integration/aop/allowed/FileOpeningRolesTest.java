@@ -86,6 +86,7 @@ import javax.sound.sampled.AudioFileFormat;
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
+import javax.swing.plaf.basic.BasicDirectoryModel;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.transform.TransformerException;
 import javax.xml.transform.stream.StreamSource;
@@ -749,6 +750,20 @@ class FileOpeningRolesTest {
 	}
 
 	/**
+	 * A file chooser's model that lists no folder, so it needs no file chooser.
+	 *
+	 * @return the model
+	 */
+	private static BasicDirectoryModel directoryModel() {
+		return new BasicDirectoryModel(null) {
+			/** Lists nothing. */
+			@Override
+			public void validateFileCache() {
+			}
+		};
+	}
+
+	/**
 	 * Asserts that a move took a link itself: the link now lies at the target, not
 	 * at its old place, and the missing file it points to was not made.
 	 *
@@ -787,19 +802,20 @@ class FileOpeningRolesTest {
 				"randomAccessFileNewWithReadCreate", "randomAccessFileExistingWithReadOverwrite",
 				"randomAccessFileWriteTexts", "filesCopyFromReadOnly", "filesCopyReplacingFromReadOnly",
 				"randomAccessFileNewWithoutRead", "filesMove", "filesMoveReplace", "filesMoveNewTargetWithoutOverwrite",
-				"filesMoveReplaceWithoutCreate", "providerMove", "providerCopy", "printWriterCharset",
-				"printWriterFileCharset", "formatterCharset", "formatterFileCharset", "formatterWithoutFile",
-				"providerSymbolicLink", "providerHardLink", "providerDeleteIfExists", "secureDirectoryReadAbsolute",
-				"secureDirectoryMove", "secureDirectoryList", "transferToFile", "transferFromFile",
-				"transferFromIntoOwnNewFile", "fileOutputStreamNewWithReadCreate", "deleteDanglingLinkWithDelete",
-				"filesCopyReplacingDanglingLink", "filesMoveReplacingDanglingLink", "writeStringNewWithReadCreate",
-				"redirectToNew", "redirectAppendToExisting", "redirectFromReadable", "processBuilderRedirectOutput",
-				"processBuilderRedirectInput", "newByteChannelNewWithAttribute", "secureDirectoryNewWithAttribute",
-				"providerByteChannelNewWithAttribute", "providerFileChannelNewWithAttribute",
-				"providerAsynchronousFileChannelNewWithAttribute", "newByteChannelFromTrustedCodeUnderPolicy",
-				"fileChannelOpenNewWithAttribute", "asynchronousFileChannelOpenNewWithAttribute",
-				"newByteChannelNullOptionSet", "asynchronousFileChannelReadListed", "filesMoveDanglingLink",
-				"secureDirectoryMoveDanglingLink", "providerMoveDanglingLink", "filesMoveExactlyListedDanglingLink",
+				"filesMoveReplaceWithoutCreate", "directoryModelRename", "providerMove", "providerCopy",
+				"printWriterCharset", "printWriterFileCharset", "formatterCharset", "formatterFileCharset",
+				"formatterWithoutFile", "providerSymbolicLink", "providerHardLink", "providerDeleteIfExists",
+				"secureDirectoryReadAbsolute", "secureDirectoryMove", "secureDirectoryList", "transferToFile",
+				"transferFromFile", "transferFromIntoOwnNewFile", "fileOutputStreamNewWithReadCreate",
+				"deleteDanglingLinkWithDelete", "filesCopyReplacingDanglingLink", "filesMoveReplacingDanglingLink",
+				"writeStringNewWithReadCreate", "redirectToNew", "redirectAppendToExisting", "redirectFromReadable",
+				"processBuilderRedirectOutput", "processBuilderRedirectInput", "newByteChannelNewWithAttribute",
+				"secureDirectoryNewWithAttribute", "providerByteChannelNewWithAttribute",
+				"providerFileChannelNewWithAttribute", "providerAsynchronousFileChannelNewWithAttribute",
+				"newByteChannelFromTrustedCodeUnderPolicy", "fileChannelOpenNewWithAttribute",
+				"asynchronousFileChannelOpenNewWithAttribute", "newByteChannelNullOptionSet",
+				"asynchronousFileChannelReadListed", "filesMoveDanglingLink", "secureDirectoryMoveDanglingLink",
+				"providerMoveDanglingLink", "filesMoveExactlyListedDanglingLink",
 				"providerMoveExactlyListedDanglingLink", "secureDirectoryMoveExactlyListedDanglingLink",
 				"deleteExactlyListedDanglingLink", "deleteExactlyListedDanglingLinkAbsolute",
 				"deleteListedLinkThroughLinkedParent", "deleteListedLinkThroughRealParent",
@@ -819,7 +835,8 @@ class FileOpeningRolesTest {
 				"providerByteChannelWriteReadOnly", "randomAccessFileUnreadable", "randomAccessFileReadOnly",
 				"randomAccessFileNewWithoutCreate", "randomAccessFileExistingWithoutOverwrite",
 				"filesMoveUnreadableSource", "filesMoveWithoutDelete", "filesMoveNewTargetWithoutCreate",
-				"filesMoveReplaceWithoutOverwrite", "providerMoveUnreadableSource", "providerCopyUnreadableSource",
+				"filesMoveReplaceWithoutOverwrite", "directoryModelRenameUnreadableSource",
+				"directoryModelRenameUnreadableFolder", "providerMoveUnreadableSource", "providerCopyUnreadableSource",
 				"printWriterCharsetReadOnly", "formatterCharsetReadOnly", "newInputStreamDeleteOnCloseUnreadable",
 				"providerSymbolicLinkReadOnly", "providerHardLinkReadOnly", "providerDeleteIfExistsReadOnly",
 				"secureDirectoryReadUnreadable", "secureDirectoryReadRelative", "secureDirectoryMoveUnreadableSource",
@@ -1439,6 +1456,10 @@ class FileOpeningRolesTest {
 							READ_OVERWRITE.resolve("dst.txt"), true),
 					READ_DELETE.resolve("src.txt"), READ_OVERWRITE.resolve("dst.txt"));
 		}
+		case "directoryModelRename" -> assertMoved(
+				() -> assertTrue(FileOpeningRolesMain.directoryModelRename(directoryModel(),
+						existing(ALL.resolve("src.txt")), ALL.resolve("dst.txt"))),
+				ALL.resolve("src.txt"), ALL.resolve("dst.txt"));
 		case "providerMove" -> assertMoved(() -> FileOpeningRolesMain.providerMove(existing(ALL.resolve("src.txt")),
 				ALL.resolve("dst.txt"), false), ALL.resolve("src.txt"), ALL.resolve("dst.txt"));
 		case "providerCopy" -> {
@@ -1734,6 +1755,16 @@ class FileOpeningRolesTest {
 							READ_CREATE.resolve("dst.txt"), true),
 					READ_DELETE.resolve("src.txt"), READ_CREATE.resolve("dst.txt"));
 			assertEquals(OLD_CONTENT, content(READ_CREATE.resolve("dst.txt")));
+		}
+		case "directoryModelRenameUnreadableSource" -> assertRefusedKeepsBoth(
+				() -> FileOpeningRolesMain.directoryModelRename(directoryModel(),
+						existing(WRITE_NO_READ.resolve("secret.txt")), ALL.resolve("shown.txt")),
+				WRITE_NO_READ.resolve("secret.txt"), ALL.resolve("shown.txt"));
+		case "directoryModelRenameUnreadableFolder" -> {
+			Path secret = WRITE_NO_READ.resolve("folder/secret.txt");
+			secret.getParent().toFile().mkdirs();
+			assertRefusedKeepsBoth(() -> FileOpeningRolesMain.directoryModelRename(directoryModel(),
+					existing(secret).getParent(), ALL.resolve("shown")), secret, ALL.resolve("shown/secret.txt"));
 		}
 		case "providerMoveUnreadableSource" -> assertRefusedKeepsBoth(
 				() -> FileOpeningRolesMain.providerMove(existing(WRITE_NO_READ.resolve("secret.txt")),

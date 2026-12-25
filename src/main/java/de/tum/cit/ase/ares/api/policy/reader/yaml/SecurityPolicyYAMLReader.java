@@ -1,7 +1,6 @@
 package de.tum.cit.ase.ares.api.policy.reader.yaml;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -145,16 +144,27 @@ public class SecurityPolicyYAMLReader extends SecurityPolicyReader {
 			@Nonnull List<SecurityPolicyPreset> annotationPresets) {
 		Path path = Objects.requireNonNull(securityPolicyPath, "The security policy path must not be null");
 		Objects.requireNonNull(annotationPresets, "annotationPresets must not be null");
-		Path effectiveProjectRoot = projectRootPath;
-		if (effectiveProjectRoot == null) {
-			Path absolutePolicyPath = path.toAbsolutePath().normalize();
-			effectiveProjectRoot = Objects.requireNonNullElse(absolutePolicyPath.getParent(), absolutePolicyPath);
-		}
-		Path projectRoot = effectiveProjectRoot;
+		Path projectRoot = projectRootFor(path);
 		Path leaf = leafPath(path);
 		SecurityPolicy policy = readOneFile(leaf, projectRoot);
 		return SecurityPolicyComposer.compose(leaf, policy, annotationPresets,
 				parent -> readOneFile(parent, projectRoot), objectMapper);
+	}
+
+	/**
+	 * The folder {@code ${PROJECT_ROOT}} stands for in a policy file and its
+	 * parents.
+	 *
+	 * @param path the policy file as named
+	 * @return the project root given, or else the folder of the file
+	 */
+	@Nonnull
+	private Path projectRootFor(@Nonnull Path path) {
+		if (projectRootPath != null) {
+			return projectRootPath;
+		}
+		Path absolutePolicyPath = path.toAbsolutePath().normalize();
+		return Objects.requireNonNullElse(absolutePolicyPath.getParent(), absolutePolicyPath);
 	}
 
 	/**
@@ -170,12 +180,13 @@ public class SecurityPolicyYAMLReader extends SecurityPolicyReader {
 	public List<Path> parentFilesNamedBy(@Nonnull Path securityPolicyPath) {
 		Set<Path> seen = new LinkedHashSet<>();
 		List<Path> parents = new ArrayList<>();
+		Path projectRoot = projectRootFor(securityPolicyPath);
 		Path current = securityPolicyPath;
 		while (current != null) {
 			Path parent = null;
 			try {
 				Path real = current.toRealPath();
-				String written = seen.add(real) ? parentNamedIn(real) : null;
+				String written = seen.add(real) ? parentNamedIn(real, projectRoot) : null;
 				parent = written == null || Path.of(written).isAbsolute() ? null : real.resolveSibling(written);
 			} catch (IOException | SecurityException | InvalidPathException unreadable) {
 				return parents;
@@ -189,21 +200,18 @@ public class SecurityPolicyYAMLReader extends SecurityPolicyReader {
 	}
 
 	/**
-	 * Reads which parent a policy file names, without checking the rest of it. Only
-	 * a file holding the name of that field is parsed.
+	 * Reads which parent a policy file names, without checking the rest of it. It
+	 * parses the file as {@link #readOneFile} does, so both find the same parent in
+	 * every encoding and spelling YAML allows.
 	 *
-	 * @param path the policy file
+	 * @param path        the policy file
+	 * @param projectRoot the folder {@code ${PROJECT_ROOT}} stands for
 	 * @return the parent as written, or null if it names none
 	 * @throws IOException if the file cannot be read or parsed
 	 */
 	@Nullable
-	private String parentNamedIn(@Nonnull Path path) throws IOException {
-		String text = Files.readString(path);
-		if (!text.contains(PARENT_FIELD)) {
-			return null;
-		}
-		JsonNode root = objectMapper.readTree(text);
-		JsonNode parent = root == null ? null : root.get(PARENT_FIELD);
+	private String parentNamedIn(@Nonnull Path path, @Nonnull Path projectRoot) throws IOException {
+		JsonNode parent = readTree(path, projectRoot).get(PARENT_FIELD);
 		return parent == null || !parent.isTextual() ? null : parent.textValue();
 	}
 
@@ -227,6 +235,19 @@ public class SecurityPolicyYAMLReader extends SecurityPolicyReader {
 	}
 
 	/**
+	 * Parses one policy file and expands its placeholders.
+	 *
+	 * @param path        the policy file
+	 * @param projectRoot the folder {@code ${PROJECT_ROOT}} stands for
+	 * @return the file as a tree
+	 * @throws IOException if the file cannot be read or parsed
+	 */
+	@Nonnull
+	private JsonNode readTree(@Nonnull Path path, @Nonnull Path projectRoot) throws IOException {
+		return FileTools.readYamlTree(FileTools.readFile(path), objectMapper, projectRoot);
+	}
+
+	/**
 	 * Reads, checks and binds one policy file, without its parents or presets.
 	 *
 	 * @param path        the policy file.
@@ -237,7 +258,7 @@ public class SecurityPolicyYAMLReader extends SecurityPolicyReader {
 	@Nonnull
 	private SecurityPolicy readOneFile(@Nonnull Path path, @Nonnull Path projectRoot) {
 		try {
-			JsonNode root = FileTools.readYamlTree(FileTools.readFile(path), objectMapper, projectRoot);
+			JsonNode root = readTree(path, projectRoot);
 			SecurityPolicySchemaValidator.validate(root);
 			SecurityPolicy policy = objectMapper.treeToValue(root, SecurityPolicy.class);
 			if (policy == null) {

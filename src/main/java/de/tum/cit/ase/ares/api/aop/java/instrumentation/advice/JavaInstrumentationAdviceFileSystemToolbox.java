@@ -1130,11 +1130,36 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
+	 * Tells whether a call makes a folder that is already there, itself or through
+	 * a link. Such a call changes nothing, whatever the folder holds.
+	 *
+	 * @param declaringTypeName the class
+	 * @param methodName        the method
+	 * @param parameters        the arguments
+	 * @param instance          the receiver, or {@code null}
+	 * @return true if the folder exists
+	 */
+	private static boolean makesAnExistingFolder(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object[] parameters, @Nullable Object instance) {
+		boolean onFile = "java.io.File".equals(declaringTypeName)
+				&& ("mkdir".equals(methodName) || "mkdirs".equals(methodName));
+		boolean onPath = isFilesOrProvider(declaringTypeName, instance)
+				&& ("createDirectory".equals(methodName) || "createDirectories".equals(methodName));
+		if (!onFile && !onPath) {
+			return false;
+		}
+		@Nullable
+		FileTarget folder = variableToCheckedTarget(onFile ? instance : parameterAt(parameters, 0));
+		return folder != null && folder.path() != null && Files.isDirectory(folder.path());
+	}
+
+	/**
 	 * Refuses a change to a policy file of the test run or the way to it, whatever
 	 * the policy allows, so no test can choose the rules of a later one. For
 	 * overwrite and delete, a folder above the file counts too. Reads and
 	 * executions pass, and so do the Preferences store and new temporary files,
-	 * whose arguments are not the paths they change.
+	 * whose arguments are not the paths they change, and making a folder that
+	 * exists.
 	 */
 	private static void refuseChangeOfProtectedPath(@Nonnull String calledAction,
 			@Nonnull List<Map.Entry<String, Boolean>> effectiveActions, @Nonnull String declaringTypeName,
@@ -1144,7 +1169,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		@Nullable
 		String action = firstChangingAction(effectiveActions);
 		if (action == null || isPreferencesBackingStore(declaringTypeName)
-				|| isTempFileCreation(declaringTypeName, methodName)) {
+				|| isTempFileCreation(declaringTypeName, methodName)
+				|| makesAnExistingFolder(declaringTypeName, methodName, parameters, instance)) {
 			return;
 		}
 		@Nullable
