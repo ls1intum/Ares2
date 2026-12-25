@@ -582,8 +582,7 @@ public class JupiterSecurityExtension
 	 * when it names no file or a test method has none. A blank one that hides a
 	 * farther policy file is refused before anything is read. A deactivated policy
 	 * suspends every check. A class phase without a policy only keeps supervision
-	 * ended, so code a guarded test left running stays refused. An armed policy is
-	 * kept in the store.
+	 * ended, so code a guarded test left running stays refused.
 	 *
 	 * @param extensionContext the context of the class or test.
 	 * @throws SecurityException if the policy file or the code folder is unusable.
@@ -729,11 +728,11 @@ public class JupiterSecurityExtension
 	/**
 	 * Arms the innermost armed container around a context again, after a test in it
 	 * or the container's own phase has ended. A container that itself ends looks
-	 * for the one around it. The settings the container was prepared with are
-	 * published again, without reading its policy or checking the compiled classes
-	 * a second time. A container whose policy is deactivated suspends the checks
-	 * again only after a phase that armed no policy either, so code an active test
-	 * left running stays refused. An abandoned run arms nothing again.
+	 * for the one around it. The container's settings are published again, without
+	 * reading its policy or checking the compiled classes a second time. If its
+	 * policy is deactivated, the checks are suspended again only after a phase that
+	 * armed no policy either, so code an active test left running stays refused. An
+	 * abandoned run arms nothing again.
 	 */
 	private void rearmEnclosingContainer(ExtensionContext extensionContext, String closedKey) {
 		if (AbandonedRun.isThisJvmAbandoned()) {
