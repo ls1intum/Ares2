@@ -71,6 +71,20 @@ public final class ArchiveMain {
 	}
 
 	/**
+	 * Asks how large a file inside an archive is, if it exists.
+	 *
+	 * @param file the archive
+	 * @return the size of {@code inside.txt}, or -1 if it does not exist
+	 * @throws IOException if it fails
+	 */
+	public static long size(Path file) throws IOException {
+		try (FileSystem archive = FileSystems.newFileSystem(file, Map.of())) {
+			Path inside = archive.getPath("/inside.txt");
+			return Files.exists(inside) ? Files.size(inside) : -1;
+		}
+	}
+
+	/**
 	 * Reads a file inside an archive opened with settings.
 	 *
 	 * @param file     the archive

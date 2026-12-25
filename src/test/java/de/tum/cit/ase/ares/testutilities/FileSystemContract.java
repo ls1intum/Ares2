@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.awt.Toolkit;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.FileWriter;
@@ -27,8 +28,10 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.FileAttribute;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -179,6 +182,16 @@ public abstract class FileSystemContract {
 	@BeforeAll
 	static void warmMessages() {
 		Messages.localized("security.advice.illegal.file.execution");
+	}
+
+	/**
+	 * Starts the threads of the window system before the first test. On a computer
+	 * with a display, the first use of a file chooser view starts them, which would
+	 * otherwise count as threads that test leaves behind.
+	 */
+	@BeforeAll
+	static void startWindowSystem() {
+		assertThat(Toolkit.getDefaultToolkit()).isNotNull();
 	}
 
 	/** Starts every test with the backend under test enforcing and no file rule. */
@@ -592,6 +605,28 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * A question to a secure directory stream is judged by an absolute path. A
+	 * relative one is refused, since the check cannot see the stream's folder,
+	 * unless a rule covers every path.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void aQuestionToASecureDirectoryStreamNeedsAnAbsolutePath(@TempDir Path directory) throws IOException {
+		Path file = existing(directory);
+		Path relative = file.getFileName();
+		grant(directory.resolve("other"), "read");
+		assertDenied("inspect", attributeView(file), "inspect", file, notListed());
+		grant(directory, "read");
+		assertAllowed("inspect", attributeView(file));
+		grant(Path.of("").toAbsolutePath(), "read");
+		assertThat(refusal("inspect", attributeView(relative))).hasMessageContaining(" " + relative + " ");
+		set(settingOf("read"), new String[] { "*" });
+		assertAllowed("inspect", attributeView(relative));
+	}
+
+	/**
 	 * Deleting a file through its {@code File} object asks the delete list.
 	 *
 	 * @param directory the test folder
@@ -701,9 +736,9 @@ public abstract class FileSystemContract {
 	/** An action the file check does not know is refused. */
 	@Test
 	void anUnknownActionIsRefused() {
-		SecurityException refused = refusal("inspect", read(Path.class, Path.of("unused.txt").toAbsolutePath()));
+		SecurityException refused = refusal("rename", read(Path.class, Path.of("unused.txt").toAbsolutePath()));
 		assertThat(refused.getMessage())
-				.isEqualTo(Messages.localized("security.advice.file.system.unknown.action", "inspect"));
+				.isEqualTo(Messages.localized("security.advice.file.system.unknown.action", "rename"));
 	}
 
 	/**
@@ -1211,6 +1246,21 @@ public abstract class FileSystemContract {
 	private static Call byteChannel(Path path, OpenOption... options) {
 		return method(Files.class, "newByteChannel", new Class<?>[] { Path.class, OpenOption[].class }, null, path,
 				options);
+	}
+
+	/**
+	 * A question to a secure directory stream for the attribute view of a file. The
+	 * stream is a stand-in, since not every system has one.
+	 *
+	 * @param file the file, as given to the stream
+	 * @return the call
+	 */
+	private static Call attributeView(Path file) {
+		Object stream = Proxy.newProxyInstance(FileSystemContract.class.getClassLoader(),
+				new Class<?>[] { SecureDirectoryStream.class }, (proxy, called, arguments) -> null);
+		return method(SecureDirectoryStream.class, "getFileAttributeView",
+				new Class<?>[] { Object.class, Class.class, LinkOption[].class }, stream, file,
+				BasicFileAttributeView.class, new LinkOption[0]);
 	}
 
 	/**

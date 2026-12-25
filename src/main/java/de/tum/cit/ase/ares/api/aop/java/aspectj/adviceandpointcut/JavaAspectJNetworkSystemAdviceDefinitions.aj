@@ -112,6 +112,32 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	}
 
 	/**
+	 * Says why a network target was denied. A host given as a name is not checked
+	 * by its address, since the JDK looks the name up again when it connects. If
+	 * the policy names an address on that port, the reason says that the host
+	 * itself needs an entry.
+	 *
+	 * @param target        the denied target
+	 * @param action        the action
+	 * @param allowedHosts  the allowed hosts
+	 * @param allowedPorts  the allowed ports
+	 * @param noAllowRule   whether no rule allows the action at all
+	 * @return the reason clause
+	 */
+	@Nonnull
+	private static String targetDenialReason(@Nonnull NetworkTarget target, @Nonnull String action,
+			@Nullable String[] allowedHosts, @Nullable int[] allowedPorts, boolean noAllowRule) {
+		if (!noAllowRule && target.address() == null && isHostName(target.host())) {
+			for (int i = 0; i < allowedHosts.length; i++) {
+				if (portMatches(target.port(), allowedPorts[i]) && isAddressLiteral(allowedHosts[i].trim())) {
+					return localize("security.advice.denial.reason.host.name.not.allowed");
+				}
+			}
+		}
+		return buildDenialReason("network", action, noAllowRule);
+	}
+
+	/**
 	 * Checks whether an allowed host is a host name, which only a resolver turns
 	 * into addresses, rather than an address, the wildcard or nothing.
 	 *
@@ -224,7 +250,8 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	@Nullable
 	private static NetworkTarget serverBindTarget(@Nonnull String declaringTypeName, @Nonnull String methodName,
 			@Nullable Object[] parameters) {
-		if (!isServerSocketType(declaringTypeName) || parameters == null || parameters.length == 0) {
+		if (!isServerSocketType(declaringTypeName) && !isDatagramSocketConstructor(declaringTypeName, methodName)
+				|| parameters == null || parameters.length == 0) {
 			return null;
 		}
 		if ("bind".equals(methodName)) {
@@ -255,17 +282,35 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	}
 
 	/**
-	 * Checks whether a target is only the local side of a client socket on a port
-	 * the system picks, as {@code new DatagramSocket()} binds. No one can be
-	 * contacted through it, so it is not checked against the allowed peers.
+	 * Checks whether a call creates a {@code DatagramSocket} or a
+	 * {@code MulticastSocket}. The port and address of every such constructor are
+	 * where the socket listens, never a peer.
 	 *
 	 * @param declaringTypeName the class of the called method
+	 * @param methodName        the called method
+	 * @return {@code true} for a constructor of one of the two
+	 */
+	private static boolean isDatagramSocketConstructor(@Nonnull String declaringTypeName, @Nonnull String methodName) {
+		return "<init>".equals(methodName) && ("java.net.DatagramSocket".equals(declaringTypeName)
+				|| "java.net.MulticastSocket".equals(declaringTypeName));
+	}
+
+	/**
+	 * Checks whether a target is only the local side of a client socket on a port
+	 * the system picks, as {@code new DatagramSocket()} binds. No one can be
+	 * contacted through it, so it is not checked against the allowed peers. Every
+	 * argument of a {@code DatagramSocket} constructor names the local side.
+	 *
+	 * @param declaringTypeName the class of the called method
+	 * @param methodName        the called method
 	 * @param target            the target
 	 * @return {@code true} for such a local binding
 	 */
-	private static boolean isEphemeralClientBind(@Nonnull String declaringTypeName, @Nonnull NetworkTarget target) {
+	private static boolean isEphemeralClientBind(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nonnull NetworkTarget target) {
 		return !isServerSocketType(declaringTypeName) && target.port() == 0 && target.address() != null
-				&& target.address().isAnyLocalAddress();
+				&& (target.address().isAnyLocalAddress()
+						|| isDatagramSocketConstructor(declaringTypeName, methodName));
 	}
 
 	/**
@@ -1178,7 +1223,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		} else if (hasParameters) {
 			targetFromParameters = parametersToTarget(parameters, consumedParameterIndices);
 		}
-		if (targetFromParameters != null && isEphemeralClientBind(declaringTypeName, targetFromParameters)) {
+		if (targetFromParameters != null && isEphemeralClientBind(declaringTypeName, methodName, targetFromParameters)) {
 			targetFromParameters = null;
 		}
 		if (targetFromParameters != null && checkIfNetworkIsForbidden(targetFromParameters, allowedHosts, allowedPorts)) {
@@ -1189,7 +1234,8 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 					targetFromParameters.toDisplayString(),
 					describeDeniedCall(thisJoinPoint, fullMethodSignature)
 							+ describeCaller(studentCalledMethod),
-							buildDenialReason("network", action, noAllowRuleConfigured)
+							targetDenialReason(targetFromParameters, action, allowedHosts, allowedPorts,
+									noAllowRuleConfigured)
 			));
 		}
 		// Mask out indices already consumed by parametersToTarget so the per-parameter

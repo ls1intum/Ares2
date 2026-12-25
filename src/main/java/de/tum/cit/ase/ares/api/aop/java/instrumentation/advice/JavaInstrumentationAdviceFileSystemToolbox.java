@@ -23,6 +23,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -157,15 +158,27 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			// file) list dir; only dir is checked, the name is not a path and the file is
 			// not listed.
 			Map.entry("javax.swing.filechooser.FileSystemView.getChild", IgnoreValues.allExcept(0)),
-			Map.entry("javax.swing.filechooser.FileSystemView.isParent", IgnoreValues.allExcept(0)));
+			Map.entry("javax.swing.filechooser.FileSystemView.isParent", IgnoreValues.allExcept(0)),
+			// getSystemIcon(File, int, int): only the file, the two sizes are not paths
+			Map.entry("javax.swing.filechooser.FileSystemView.getSystemIcon", IgnoreValues.allExcept(0)),
+			// readAttributes, getAttribute, getFileAttributeView: the path first, then
+			// only an attribute name such as "basic:size", a class or link options
+			Map.entry("java.nio.file.Files.readAttributes", IgnoreValues.allExcept(0)),
+			Map.entry("java.nio.file.Files.getAttribute", IgnoreValues.allExcept(0)),
+			Map.entry("java.nio.file.Files.getFileAttributeView", IgnoreValues.allExcept(0)),
+			Map.entry("java.nio.file.spi.FileSystemProvider.readAttributes", IgnoreValues.allExcept(0)),
+			Map.entry("java.nio.file.spi.FileSystemProvider.readAttributesIfExists", IgnoreValues.allExcept(0)),
+			Map.entry("java.nio.file.spi.FileSystemProvider.getFileAttributeView", IgnoreValues.allExcept(0)));
 
 	/**
-	 * The JDK class whose subclasses share its argument rules. A call on a subclass
-	 * of it, a student's own included, that has no rule of its own is read with the
-	 * rule of the method it inherits, so a child name is never taken for a path.
+	 * The JDK classes whose subclasses share their argument rules. A call on a
+	 * subclass of one, a student's own included, that has no rule of its own is
+	 * read with the rule of the method it inherits, so an attribute or child name
+	 * is never taken for a path.
 	 */
 	@Nonnull
-	private static final String FILE_SYSTEM_VIEW = "javax.swing.filechooser.FileSystemView";
+	private static final List<String> CLASSES_SHARING_ARGUMENT_RULES = List.of("javax.swing.filechooser.FileSystemView",
+			"java.nio.file.spi.FileSystemProvider");
 
 	/**
 	 * The prefix of the JDK's own nested readers, such as the one
@@ -178,8 +191,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	/**
 	 * Returns which arguments of a call are checked as paths. The exact rule wins;
 	 * no argument of a JDK nested reader's constructor is a path; a receiver whose
-	 * class extends FileSystemView falls back to that class's rule, found by
-	 * comparing class names, so no desktop class is loaded.
+	 * class extends one of {@link #CLASSES_SHARING_ARGUMENT_RULES} falls back to
+	 * that class's rule, found by comparing class names, so no desktop class is
+	 * loaded.
 	 *
 	 * @param methodKey  the called method as declaring type and name
 	 * @param methodName the called method's name
@@ -201,27 +215,29 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		if (methodKey.startsWith(JDK_NESTED_READER_PREFIX) && methodKey.endsWith(".<init>")) {
 			return IgnoreValues.ALL;
 		}
-		if (instance == null || !extendsFileSystemView(instance.getClass())) {
+		@Nullable
+		String sharingClass = instance == null ? null : classSharingArgumentRules(instance.getClass());
+		if (sharingClass == null) {
 			return IgnoreValues.NONE;
 		}
-		return FILE_SYSTEM_IGNORE_PARAMETERS_EXCEPT.getOrDefault(FILE_SYSTEM_VIEW + "." + methodName,
-				IgnoreValues.NONE);
+		return FILE_SYSTEM_IGNORE_PARAMETERS_EXCEPT.getOrDefault(sharingClass + "." + methodName, IgnoreValues.NONE);
 	}
 
 	/**
-	 * Tells whether a class is FileSystemView or extends it, by name, walking up
-	 * the superclasses.
+	 * Names the class of {@link #CLASSES_SHARING_ARGUMENT_RULES} a class is or
+	 * extends, by name, walking up the superclasses.
 	 *
 	 * @param type the receiver's class
-	 * @return whether FileSystemView is among its classes
+	 * @return that class's name, or {@code null} if it extends none of them
 	 */
-	private static boolean extendsFileSystemView(@Nonnull Class<?> type) {
+	@Nullable
+	private static String classSharingArgumentRules(@Nonnull Class<?> type) {
 		for (Class<?> current = type; current != null; current = current.getSuperclass()) {
-			if (FILE_SYSTEM_VIEW.equals(current.getName())) {
-				return true;
+			if (CLASSES_SHARING_ARGUMENT_RULES.contains(current.getName())) {
+				return current.getName();
 			}
 		}
-		return false;
+		return null;
 	}
 
 	private static final Set<String> NATIVE_LIBRARY_SUFFIXES = Set.of(".dylib", ".jnilib", ".so", ".dll");
@@ -2214,7 +2230,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			@Nonnull String fileSystemMethodToCheck, @Nullable String studentCalledMethod,
 			@Nonnull String fullMethodSignature) {
 		@Nullable
-		String[] allowedPaths = getValueFromSettings(settingKeyOf(action));
+		String[] allowedPaths = "inspect".equals(action) ? inspectablePaths()
+				: getValueFromSettings(settingKeyOf(action));
 		if (parameters == null || allowsAllPaths(allowedPaths)) {
 			return;
 		}
@@ -3215,7 +3232,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			boolean isJdkTempFileCreation = isJdkTempFileCreation(action, declaringTypeName, methodName, instance,
 					pathIllegallyInteractedThroughParameter);
 			if (!isClassLoaderAccess && !isSystemJarRead && !isExemptSystemFileAccess && !isJarResourceRead
-					&& !isEntropySourceRead && !isJdkTempFileCreation) {
+					&& !isEntropySourceRead && !isJdkTempFileCreation
+					&& !isJdkMimeTableRead(action, pathIllegallyInteractedThroughParameter)) {
 				throw AresSecurityViolation.create("file", action, pathIllegallyInteractedThroughParameter,
 						localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
 								localizeAction(messageAction), pathIllegallyInteractedThroughParameter,
@@ -3244,6 +3262,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 
 			if (!isInternalAllowed && isEntropySourceRead(action, pathIllegallyInteractedThroughReceiver)) {
+				isInternalAllowed = true;
+			}
+			if (!isInternalAllowed && isJdkMimeTableRead(action, pathIllegallyInteractedThroughReceiver)) {
 				isInternalAllowed = true;
 			}
 
@@ -3286,6 +3307,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			if (!isInternalAllowed && isEntropySourceRead(action, pathIllegallyInteractedThroughAttribute)) {
 				isInternalAllowed = true;
 			}
+			if (!isInternalAllowed && isJdkMimeTableRead(action, pathIllegallyInteractedThroughAttribute)) {
+				isInternalAllowed = true;
+			}
 
 			if (!isInternalAllowed) {
 				throw AresSecurityViolation.create("file", action, pathIllegallyInteractedThroughAttribute,
@@ -3294,6 +3318,304 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 								describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
 								buildDenialReason("file", action, noAllowRuleConfigured)));
 			}
+		}
+	}
+
+	/**
+	 * The settings holding the paths each file rule permits. A question about a
+	 * file is permitted below any of them, whichever action the rule permits.
+	 */
+	@Nonnull
+	private static final List<String> FILE_RULE_SETTINGS = List.of("pathsAllowedToBeRead",
+			"pathsAllowedToBeOverwritten", "pathsAllowedToBeCreated", "pathsAllowedToBeExecuted",
+			"pathsAllowedToBeDeleted");
+
+	/**
+	 * The JDK method that reads the table of file types behind
+	 * {@code Files.probeContentType}.
+	 */
+	@Nonnull
+	private static final Set<String> MIME_TABLE_READERS = Set.of("sun.nio.fs.MimeTypesFileTypeDetector.loadMimeTypes");
+
+	/**
+	 * Tells whether the JDK reads its own table of file types, such as
+	 * {@code ~/.mime.types}, to answer {@code Files.probeContentType}. The JDK
+	 * fixes that path when it starts; the student code learns only which type a
+	 * file ending stands for.
+	 *
+	 * @param action the action
+	 * @param path   the path read
+	 * @return whether this is that read
+	 */
+	private static boolean isJdkMimeTableRead(@Nonnull String action, @Nonnull String path) {
+		return "read".equals(action) && path.endsWith("mime.types")
+				&& isJdkMethodActingWithoutStudentCode(getValueFromSettings("restrictedPackage"), MIME_TABLE_READERS);
+	}
+
+	/**
+	 * The JDK method that asks about the folders above the one it creates.
+	 */
+	@Nonnull
+	private static final Set<String> CREATE_DIRECTORIES_METHODS = Set.of("java.nio.file.Files.createDirectories");
+
+	/**
+	 * The JDK methods that look for a class to load it. While one of them runs, the
+	 * JVM asks whether class files and archives exist.
+	 */
+	@Nonnull
+	private static final Set<String> CLASS_LOADING_METHODS = Set.of("java.lang.ClassLoader.loadClass",
+			"jdk.internal.loader.BuiltinClassLoader.loadClassOrNull",
+			"jdk.internal.loader.BuiltinClassLoader.findClassOnClassPathOrNull");
+
+	/**
+	 * The JDK methods that look a file up on the application's class path, for one
+	 * hit or for all. Only the JDK's own class loaders run them, so a class loader
+	 * the code builds for another folder does not count.
+	 */
+	@Nonnull
+	private static final Set<String> CLASS_PATH_LOOKUPS = Set.of(
+			"jdk.internal.loader.BuiltinClassLoader.findResourceOnClassPath",
+			"jdk.internal.loader.BuiltinClassLoader$1.hasNext");
+
+	/**
+	 * The JDK method that asks on Linux whether the JDK has stored its list of
+	 * fonts, when a program draws or measures text for the first time.
+	 */
+	@Nonnull
+	private static final Set<String> FONT_LIST_READERS = Set.of("sun.font.FcFontConfiguration.readFcInfo");
+
+	/**
+	 * The JDK method that looks for the file of a colour profile.
+	 */
+	@Nonnull
+	private static final Set<String> COLOUR_PROFILE_FINDERS = Set.of("java.awt.color.ICC_Profile.getProfileFile");
+
+	/**
+	 * The names of the colour profiles the JDK holds itself.
+	 */
+	@Nonnull
+	private static final Set<String> COLOUR_PROFILES = Set.of("CIEXYZ.pf", "GRAY.pf", "LINEAR_RGB.pf", "PYCC.pf",
+			"sRGB.pf");
+
+	/**
+	 * The folder in which the JDK stores its list of fonts, taken when this class
+	 * loads, before student code runs, so changing {@code user.home} later does not
+	 * move it.
+	 */
+	@Nonnull
+	private static final String TRUSTED_FONT_LIST_FOLDER = System.getProperty("user.home", "") + "/.java/fonts";
+
+	/**
+	 * Collects every path any file rule of the policy names.
+	 *
+	 * @return the paths, empty when the policy has no file rule
+	 */
+	@Nonnull
+	private static String[] inspectablePaths() {
+		List<String> paths = new ArrayList<>();
+		for (String setting : FILE_RULE_SETTINGS) {
+			@Nullable
+			String[] permitted = getValueFromSettings(setting);
+			if (permitted != null) {
+				Collections.addAll(paths, permitted);
+			}
+		}
+		return paths.toArray(new String[0]);
+	}
+
+	/**
+	 * Checks a question about a file, such as whether it exists, against every path
+	 * a file rule names. Each argument and the receiver are checked on their own,
+	 * so a permitted one cannot hide a forbidden one, and a path inside an open
+	 * archive by the archive. A question another Ares check asks is not judged at
+	 * all, so a rule entry that names no valid path cannot replace that check's own
+	 * answer.
+	 *
+	 * @param declaringTypeName       the class
+	 * @param methodName              the method
+	 * @param parameters              the arguments
+	 * @param instance                the receiver
+	 * @param restrictedPackage       the student package
+	 * @param fileSystemMethodToCheck the student method
+	 * @param studentCalledMethod     its callee
+	 * @param fullMethodSignature     the signature
+	 */
+	private static void checkInspection(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object[] parameters, @Nullable Object instance, @Nonnull String restrictedPackage,
+			@Nonnull String fileSystemMethodToCheck, @Nullable String studentCalledMethod,
+			@Nonnull String fullMethodSignature) {
+		if (isAnotherAresCheckAsking(restrictedPackage)) {
+			return;
+		}
+		if (instance instanceof java.nio.file.SecureDirectoryStream) {
+			refuseRelativeSecureDirectoryPaths("inspect", parameters, fileSystemMethodToCheck, studentCalledMethod,
+					fullMethodSignature);
+		}
+		String[] inspectablePaths = inspectablePaths();
+		List<Object> observed = new ArrayList<>();
+		if (parameters != null) {
+			Collections.addAll(observed, filterVariables(parameters,
+					parameterIgnoreValues(declaringTypeName + "." + methodName, methodName, parameters, instance)));
+		}
+		if (instance != null) {
+			observed.add(instance);
+		}
+		for (Object variable : observed) {
+			@Nullable
+			Object asked = archiveHolding(variable) == null ? variable : variableToPath(variable, true);
+			@Nullable
+			String violation = extractViolationPath(asked, inspectablePaths, false);
+			if (violation != null && !isExemptInspection(violation, inspectablePaths, restrictedPackage)) {
+				throw AresSecurityViolation.create("file", "inspect", violation,
+						localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
+								localizeAction("inspect"), violation,
+								describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
+								buildDenialReason("file", "inspect", inspectablePaths.length == 0)));
+			}
+		}
+	}
+
+	/**
+	 * Tells whether a question about a path no rule names is still allowed: the
+	 * JDK's files, Maven archives, a temporary file the JDK makes beside an open
+	 * archive, or, with no student code above the JDK, one asked for a checked
+	 * {@code FileSystemView} method, a folder above a permitted path being created,
+	 * a class file or archive while a class loads or is rewritten, a file looked up
+	 * on the class path, the JDK's stored font list, or a step of the JDK's search
+	 * for a colour profile.
+	 *
+	 * @param path              the path asked about
+	 * @param inspectablePaths  the paths the rules name
+	 * @param restrictedPackage the student package
+	 * @return whether it is allowed
+	 */
+	private static boolean isExemptInspection(@Nonnull String path, @Nonnull String[] inspectablePaths,
+			@Nonnull String restrictedPackage) {
+		return isPathWithin(path, TRUSTED_JAVA_HOME) || isSystemJarReadExempt(path)
+				|| isCheckedFileSystemViewAskingWithoutStudentCode()
+				|| isOwnStepOfZipFileSystem() && isChangeableArchive(Path.of(path))
+				|| (isStrictAncestorOfAny(path, inspectablePaths)
+						&& isJdkMethodActingWithoutStudentCode(restrictedPackage, CREATE_DIRECTORIES_METHODS))
+				|| ((path.endsWith(".class") || path.endsWith(".jar"))
+						&& (isJdkMethodActingWithoutStudentCode(restrictedPackage, CLASS_LOADING_METHODS)
+								|| JavaInstrumentationAdviceAbstractToolbox.isByteBuddyTransformationInProgress()))
+				|| isJdkMethodActingWithoutStudentCode(restrictedPackage, CLASS_PATH_LOOKUPS)
+				|| (isJdkMethodActingWithoutStudentCode(restrictedPackage, FONT_LIST_READERS)
+						&& isStrictAncestorOfAny(TRUSTED_FONT_LIST_FOLDER, new String[] { path }))
+				|| (isJdkMethodActingWithoutStudentCode(restrictedPackage, COLOUR_PROFILE_FINDERS)
+						&& isStepOfColourProfileSearch(path));
+	}
+
+	/**
+	 * Tells whether the JDK may look at this path in its search for a colour
+	 * profile, first in the working folder and then in the folders of two
+	 * properties. It may for a name it holds itself, and where no file lies at this
+	 * place but at another one of the search, whose own check then decides. A name
+	 * with {@code ..} could ask about any folder, so only one without such parts
+	 * may.
+	 *
+	 * @param path the path asked about
+	 * @return whether it may
+	 */
+	private static boolean isStepOfColourProfileSearch(@Nonnull String path) {
+		Path asked = Path.of(path);
+		List<Path> profileFolders = foldersOfProperty("java.iccprofile.path");
+		List<Path> classPathFolders = foldersOfProperty("java.class.path");
+		List<Path> places = new ArrayList<>(List.of(Path.of("").toAbsolutePath()));
+		places.addAll(profileFolders);
+		places.addAll(classPathFolders);
+		for (Path place : places) {
+			if (!asked.startsWith(place) || asked.equals(place)) {
+				continue;
+			}
+			Path name = asked.subpath(place.getNameCount(), asked.getNameCount());
+			if (COLOUR_PROFILES.contains(name.toString())) {
+				return true;
+			}
+			if (name.equals(name.normalize()) && !name.startsWith("..") && !Files.isRegularFile(asked)
+					&& (holdsFile(profileFolders, name, true) || holdsFile(classPathFolders, name, false))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Lists the folders a system property names, without those that are no valid
+	 * path.
+	 *
+	 * @param property the name of the property
+	 * @return the absolute paths
+	 */
+	@Nonnull
+	private static List<Path> foldersOfProperty(@Nonnull String property) {
+		List<Path> folders = new ArrayList<>();
+		for (String folder : System.getProperty(property, "").split(File.pathSeparator)) {
+			try {
+				if (!folder.isEmpty()) {
+					folders.add(Path.of(folder).toAbsolutePath());
+				}
+			} catch (InvalidPathException invalid) {
+				continue;
+			}
+		}
+		return folders;
+	}
+
+	/**
+	 * Tells whether one of the folders holds a file of this name.
+	 *
+	 * @param folders     the folders
+	 * @param name        the name
+	 * @param mustBeBelow whether the file must really lie below its folder, with
+	 *                    links followed, as the JDK asks for the folders of
+	 *                    {@code java.iccprofile.path}
+	 * @return whether there is such a file
+	 */
+	private static boolean holdsFile(@Nonnull List<Path> folders, @Nonnull Path name, boolean mustBeBelow) {
+		for (Path folder : folders) {
+			Path file = folder.resolve(name);
+			try {
+				if (Files.isRegularFile(file) && (!mustBeBelow || file.toRealPath().startsWith(folder.toRealPath()))) {
+					return true;
+				}
+			} catch (IOException unresolvable) {
+				continue;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Tells whether a path is a folder above one of the given paths, after links in
+	 * both are followed.
+	 *
+	 * @param path  the path asked about
+	 * @param paths the paths a file rule names
+	 * @return whether it lies strictly above one of them
+	 */
+	private static boolean isStrictAncestorOfAny(@Nonnull String path, @Nonnull String[] paths) {
+		try {
+			@Nullable
+			Path candidate = resolveExistingAncestorRealPath(Path.of(path).toAbsolutePath());
+			if (candidate == null) {
+				return false;
+			}
+			for (String permitted : paths) {
+				@Nullable
+				Path permittedPath = variableToPath(permitted, true);
+				if (permittedPath == null) {
+					continue;
+				}
+				@Nullable
+				Path resolved = resolveExistingAncestorRealPath(permittedPath);
+				if (resolved != null && !resolved.equals(candidate) && resolved.startsWith(candidate)) {
+					return true;
+				}
+			}
+			return false;
+		} catch (InvalidPathException invalid) {
+			return false;
 		}
 	}
 
@@ -3393,6 +3715,11 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
 			// </editor-fold>
 
+			if ("inspect".equals(action)) {
+				checkInspection(declaringTypeName, methodName, parameters, instance, restrictedPackage,
+						fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+				return;
+			}
 			if ("getResourceAsStream".equals(methodName)) {
 				instance = null;
 				attributes = new Object[0];
