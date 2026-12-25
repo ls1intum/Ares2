@@ -485,6 +485,47 @@ class SupervisionLifecycleTest {
 		}
 	}
 
+	/** A class without any Ares test, whose first test runs Ares tests itself. */
+	@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+	static class PlainFixtureWithANestedRun {
+
+		/** The Ares tests to run. */
+		private static Class<?> nested;
+
+		/** Runs the Ares tests, as an instructor's test of a test does. */
+		@Test
+		@Order(1)
+		void plainTestRunsAresTests() {
+			assertBothTestsPass(nested);
+		}
+
+		/**
+		 * The next plain test may read on a worker older than the nested run.
+		 *
+		 * @throws Exception if the read fails in another way
+		 */
+		@Test
+		@Order(2)
+		void laterPlainTestReadsOnAnEarlierWorker() throws Exception {
+			assertEquals("read", readOnTheEarlierWorker());
+		}
+	}
+
+	/**
+	 * A plain test that runs Ares tests itself does not leave later plain tests of
+	 * its class restricted, on a worker thread that is older than the nested run.
+	 *
+	 * @param fixture the Ares tests of one mode
+	 * @throws Exception if the pool cannot be started
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { ProviderArchunitAspectJ.class, ProviderArchunitInstrumentation.class,
+			ProviderWalaAspectJ.class, ProviderWalaInstrumentation.class })
+	void plainTestAfterANestedRunRunsWithoutRestrictions(Class<?> fixture) throws Exception {
+		PlainFixtureWithANestedRun.nested = fixture;
+		assertRunsWithoutRestrictions(fixture, PlainFixtureWithANestedRun.class);
+	}
+
 	/**
 	 * After an Ares test, plain JUnit tests run with no restrictions in the same
 	 * JVM, on a worker thread that is older than the end of the Ares test too, and
@@ -499,12 +540,24 @@ class SupervisionLifecycleTest {
 	@ValueSource(classes = { MixedArchunitAspectJ.class, MixedArchunitInstrumentation.class, MixedWalaAspectJ.class,
 			MixedWalaInstrumentation.class })
 	void plainTestAfterASupervisedOneRunsWithoutRestrictions(Class<?> fixture) throws Exception {
+		assertRunsWithoutRestrictions(fixture, PlainFixture.class);
+	}
+
+	/**
+	 * Runs two fixtures through the JUnit launcher, with a worker thread that is
+	 * older than both, and checks that their four tests passed.
+	 *
+	 * @param supervised the fixture that runs first, with Ares tests
+	 * @param plain      the fixture without Ares tests
+	 * @throws Exception if the pool cannot be started
+	 */
+	private static void assertRunsWithoutRestrictions(Class<?> supervised, Class<?> plain) throws Exception {
 		earlierPool = Executors.newSingleThreadExecutor();
 		try {
 			earlierPool.submit(() -> "started").get();
 			SummaryGeneratingListener results = new SummaryGeneratingListener();
 			LauncherFactory.create().execute(LauncherDiscoveryRequestBuilder.request()
-					.selectors(selectClass(fixture), selectClass(PlainFixture.class)).build(), results);
+					.selectors(selectClass(supervised), selectClass(plain)).build(), results);
 			assertEquals(List.of(),
 					results.getSummary().getFailures().stream().map(
 							failure -> failure.getTestIdentifier().getDisplayName() + ": " + failure.getException())

@@ -257,6 +257,38 @@ class PlainTestsOfTheRunTest {
 		assertEquals(false, JavaAOPTestCaseSettings.isSupervisionEnded());
 	}
 
+	/**
+	 * An Ares test that a plain test runs itself ends the suspension of the plain
+	 * class around it. The next test of that class lifts the checks again, and so
+	 * does the end of the test for a set-down.
+	 */
+	@Test
+	void aPlainClassLiftsTheChecksAgainAfterANestedAresTest() throws ReflectiveOperationException {
+		TestIdentifier plain = start(Plain.class, "PlainTestsOfTheRunTest$Plain");
+		TestIdentifier test = start(Plain.class, "plain()");
+		JupiterSecurityExtension.endSupervisionInBothClassLoaders();
+		assertEquals(false, lifted());
+		listener.executionFinished(test, TestExecutionResult.successful());
+		assertEquals(true, lifted());
+		JupiterSecurityExtension.endSupervisionInBothClassLoaders();
+		listener.executionStarted(test);
+		assertEquals(true, lifted());
+		listener.executionFinished(plain, TestExecutionResult.successful());
+		assertEquals(false, lifted());
+	}
+
+	/**
+	 * While another run has a test armed, a plain class does not lift its checks.
+	 */
+	@Test
+	void aPlainClassDoesNotLiftTheChecksOfAnArmedTest() throws ReflectiveOperationException {
+		start(Plain.class, "PlainTestsOfTheRunTest$Plain");
+		JavaAOPTestCase.setJavaAdviceSettingValue("supervisionSuspended", false, "ARCHUNIT", "ASPECTJ");
+		JavaAOPTestCase.setJavaAdviceSettingValue("supervisionEndedOnThread", null, "ARCHUNIT", "ASPECTJ");
+		start(Plain.class, "plain()");
+		assertEquals(false, lifted());
+	}
+
 	/** A test whose class cannot be loaded, or without a source, is not plain. */
 	@Test
 	void aTestThatCannotBeReadKeepsTheChecks() throws ReflectiveOperationException {

@@ -143,7 +143,14 @@ Java Development Kit (JDK) executor the student built and handed to
 own code starts. The network policy still decides which hosts and ports the client reaches.
 
 Asking a thread about itself needs no entry. These calls are allowed under any policy:
-`Thread.currentThread()`, `getName()`, `getId()`, `threadId()`, `getPriority()`, `getState()`,
-`isAlive()`, `isDaemon()`, `isInterrupted()` and `isVirtual()`. While the list is empty, Ares
-refuses starting, renaming, interrupting or waiting for a thread, as well as the getters
-for the stack trace, the thread group, the context class loader and the exception handlers.
+`Thread.currentThread()`, `Thread.interrupted()`, `getName()`, `getId()`, `threadId()`,
+`getPriority()`, `getState()`, `isAlive()`, `isDaemon()`, `isInterrupted()` and `isVirtual()`.
+While the list is empty, Ares refuses starting, renaming, interrupting or waiting for a thread,
+as well as the getters for the stack trace, the thread group, the context class loader and the
+exception handlers.
+
+One interruption needs no entry: `Thread.currentThread().interrupt()`, which code that catches an
+`InterruptedException` uses to keep the interruption. Write it as one expression, exactly like this.
+Ares refuses a thread kept in a variable first and the method reference
+`Thread.currentThread()::interrupt`, because either can be another thread when the call runs. Ares
+refuses the accepted call too in a class that interrupts another thread elsewhere.
