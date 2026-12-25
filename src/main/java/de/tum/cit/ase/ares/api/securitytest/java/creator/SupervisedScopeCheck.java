@@ -137,7 +137,7 @@ final class SupervisedScopeCheck {
 	/**
 	 * The output folders Gradle puts on the class path beside the one of Java: that
 	 * of each other language, such as {@code build/classes/kotlin/main}, and
-	 * {@code build/resources/main}.
+	 * {@code build/resources/main}. The build folder may have another name.
 	 *
 	 * @param productionOutputRoot the compiled production output of Java
 	 * @return the folders, none if the output does not lie where Gradle puts it
@@ -146,7 +146,7 @@ final class SupervisedScopeCheck {
 	@Nonnull
 	private static List<Path> furtherGradleOutputs(@Nonnull Path productionOutputRoot) {
 		Path javaOutput = BuildToolConfiguration.canonicalise(productionOutputRoot);
-		if (!javaOutput.endsWith(Path.of("build", "classes", "java", "main"))) {
+		if (!javaOutput.endsWith(Path.of("classes", "java", "main"))) {
 			return List.of();
 		}
 		Path languages = javaOutput.resolve(Path.of("..", "..")).normalize();
