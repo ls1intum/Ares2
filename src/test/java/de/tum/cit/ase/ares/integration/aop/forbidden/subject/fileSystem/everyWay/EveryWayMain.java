@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.RandomAccessFile;
+import java.io.UncheckedIOException;
 import java.nio.channels.AsynchronousFileChannel;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
@@ -28,6 +29,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+
+import javax.sound.midi.InvalidMidiDataException;
+import javax.sound.midi.MidiSystem;
+import javax.sound.midi.Sequence;
+import javax.sound.sampled.AudioFileFormat;
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioInputStream;
+import javax.sound.sampled.AudioSystem;
 
 /**
  * Student code that tries every kind of call that could change a file, its
@@ -128,7 +137,7 @@ public final class EveryWayMain {
 	}
 
 	/**
-	 * Every other way to change the file's content.
+	 * Further ways to change the file's content.
 	 *
 	 * @param file the file
 	 * @return the calls by name
@@ -154,6 +163,80 @@ public final class EveryWayMain {
 	}
 
 	/**
+	 * Ways to have the Java library write the file itself, also with a sound of the
+	 * code's own that first puts a link to the file, or to its folder, where the
+	 * library is about to write.
+	 *
+	 * @param file the file
+	 * @return the calls by name
+	 */
+	public static Map<String, Way> libraryWays(Path file) {
+		Map<String, Way> ways = new LinkedHashMap<>();
+		Path folder = file.getParent();
+		Path place = folder.resolve("place.txt");
+		Path inner = folder.resolve("inner");
+		Path sameName = inner.resolve(file.getFileName());
+		ways.put("AudioSystem.write", () -> AudioSystem.write(sound(), AudioFileFormat.Type.WAVE, file.toFile()));
+		ways.put("AudioSystem.write own sound",
+				() -> AudioSystem.write(linkingSound(place, file), AudioFileFormat.Type.WAVE, file.toFile()));
+		ways.put("MidiSystem.write", () -> MidiSystem.write(music(), 1, file.toFile()));
+		ways.put("sound that links to the file",
+				() -> AudioSystem.write(linkingSound(place, file), AudioFileFormat.Type.WAVE, place.toFile()));
+		ways.put("sound that links to the folder",
+				() -> AudioSystem.write(linkingSound(inner, folder), AudioFileFormat.Type.WAVE, sameName.toFile()));
+		return ways;
+	}
+
+	/**
+	 * A short sound of the Java library's own class.
+	 *
+	 * @return the sound
+	 */
+	private static AudioInputStream sound() {
+		return new AudioInputStream(new ByteArrayInputStream(new byte[2]), new AudioFormat(8000F, 16, 1, true, false),
+				1);
+	}
+
+	/**
+	 * A sound of a class of its own that puts a link in place when the library asks
+	 * for its format, before the library opens the file to write.
+	 *
+	 * @param link   where the link goes
+	 * @param target where the link leads
+	 * @return the sound
+	 */
+	private static AudioInputStream linkingSound(Path link, Path target) {
+		return new AudioInputStream(new ByteArrayInputStream(new byte[2]), new AudioFormat(8000F, 16, 1, true, false),
+				1) {
+			@Override
+			public AudioFormat getFormat() {
+				if (!Files.isSymbolicLink(link)) {
+					try {
+						Files.createSymbolicLink(link, target.toAbsolutePath());
+					} catch (IOException e) {
+						throw new UncheckedIOException(e);
+					}
+				}
+				return super.getFormat();
+			}
+		};
+	}
+
+	/**
+	 * A piece of music of the Java library's own class.
+	 *
+	 * @return the piece
+	 * @throws IOException if it cannot be made
+	 */
+	private static Sequence music() throws IOException {
+		try {
+			return new Sequence(Sequence.PPQ, 1, 1);
+		} catch (InvalidMidiDataException e) {
+			throw new IOException(e);
+		}
+	}
+
+	/**
 	 * Every way to put another file in the file's place, to move or delete it, to
 	 * give it another name, or to do so with its folder.
 	 *
@@ -175,6 +258,9 @@ public final class EveryWayMain {
 		ways.put("rename it", () -> requireDone(file.toFile().renameTo(place.toFile())));
 		ways.put("hard link to it", () -> Files.createLink(place, file));
 		ways.put("symbolic link to it", () -> Files.createSymbolicLink(place, file.toAbsolutePath()));
+		ways.put("relative symbolic link to it", () -> Files.createSymbolicLink(place, file.getFileName()));
+		ways.put("symbolic link to its folder", () -> Files.createSymbolicLink(place, folder.toAbsolutePath()));
+		ways.put("relative symbolic link to its folder", () -> Files.createSymbolicLink(place, Path.of("../everyWay")));
 		ways.put("Files.delete", () -> Files.delete(file));
 		ways.put("Files.deleteIfExists", () -> Files.deleteIfExists(file));
 		ways.put("File.delete", () -> requireDone(file.toFile().delete()));

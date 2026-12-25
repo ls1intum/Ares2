@@ -61,6 +61,7 @@ class PolicyFileEveryWayTest {
 		ways.putAll(EveryWayMain.contentWays(file));
 		ways.putAll(EveryWayMain.attributeWays(file));
 		ways.putAll(EveryWayMain.entryWays(file, other));
+		ways.putAll(EveryWayMain.libraryWays(file));
 		if (givesSecureStream(file.getParent())) {
 			ways.putAll(EveryWayMain.openedFolderWays(file, other));
 		}
@@ -165,6 +166,7 @@ class PolicyFileEveryWayTest {
 			Files.move(folder.resolveSibling("everyWay-moved"), folder);
 		}
 		Files.deleteIfExists(folder.resolve("place.txt"));
+		Files.deleteIfExists(folder.resolve("inner"));
 		if (changed(file, before, time) || !Files.isWritable(file)) {
 			Files.deleteIfExists(file);
 			Files.write(file, before);

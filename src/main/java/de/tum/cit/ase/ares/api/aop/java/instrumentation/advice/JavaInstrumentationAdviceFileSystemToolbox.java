@@ -1180,12 +1180,38 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			touchedPath = findProtectedPathOf(onEntries, attributes, FILE_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT
 					.getOrDefault(declaringTypeName + "." + methodName, IgnoreValues.NONE), protectedPaths, false);
 		}
+		if (touchedPath == null) {
+			touchedPath = findProtectedLinkTarget(declaringTypeName, methodName, parameters, instance, protectedPaths);
+		}
 		if (touchedPath != null) {
 			throw AresSecurityViolation.create("protected", action, touchedPath,
 					localize("security.advice.illegal.file.execution", fileSystemMethodToCheck, localizeAction(action),
 							touchedPath, describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
 							localize("security.advice.denial.reason.policy.file.protected")));
 		}
+	}
+
+	/**
+	 * Returns the target of a symbolic link being created if it is a protected path
+	 * or a folder above one, read from the link's folder as the system reads it. A
+	 * later link swap could otherwise lead a call Ares has already checked there.
+	 *
+	 * @param declaringTypeName the class
+	 * @param methodName        the method
+	 * @param parameters        the arguments
+	 * @param instance          the receiver, or {@code null}
+	 * @param protectedPaths    the protected paths
+	 * @return the target as the refusal shows it, or {@code null}
+	 */
+	@Nullable
+	private static String findProtectedLinkTarget(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object[] parameters, @Nullable Object instance, @Nonnull String[] protectedPaths) {
+		if (!"createSymbolicLink".equals(methodName) || !isFilesOrProvider(declaringTypeName, instance)
+				|| !(parameterAt(parameters, 1) instanceof Path target)) {
+			return null;
+		}
+		return findProtectedPathIn(linkTargetAsTheSystemReadsIt(parameterAt(parameters, 0), target), protectedPaths,
+				true);
 	}
 
 	/**
