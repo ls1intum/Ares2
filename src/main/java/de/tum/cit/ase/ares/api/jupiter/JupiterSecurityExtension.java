@@ -820,8 +820,8 @@ public class JupiterSecurityExtension
 	 * Arms the guard for one invocation, such as a constructor, a lifecycle method
 	 * or a test, and closes it afterwards. A failure is reported as
 	 * {@link JupiterTestGuard#invocationFailure} allows, so setup code follows the
-	 * same rules as the test. A dynamic test gets the default locales its factory
-	 * began with, since code that made the test may have changed them.
+	 * same rules as the test. A dynamic test gets the default locales from when
+	 * its factory returned, since code that made the test may have changed them.
 	 */
 	@Override
 	public <T> T interceptGenericInvocation(Invocation<T> invocation, ExtensionContext extensionContext,
