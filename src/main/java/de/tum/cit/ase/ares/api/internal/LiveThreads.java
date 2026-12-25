@@ -1,8 +1,10 @@
 package de.tum.cit.ase.ares.api.internal;
 
 import java.lang.management.ManagementFactory;
+import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ForkJoinPool;
@@ -49,6 +51,12 @@ public final class LiveThreads {
 			"java.util.concurrent.ScheduledThreadPoolExecutor$DelayedWorkQueue", //$NON-NLS-1$
 			"java.util.concurrent.DelayQueue", POOL_SCHEDULER); //$NON-NLS-1$
 
+	/** The class of virtual threads. */
+	private static final String VIRTUAL_THREAD = "java.lang.VirtualThread"; //$NON-NLS-1$
+
+	/** Lists the virtual threads, or {@code null} without the agent. */
+	private static final Method VIRTUAL_THREADS = findTheListOfVirtualThreads();
+
 	/** How far apart two looks at the threads are. */
 	private static final long BETWEEN_LOOKS_NANOS = TimeUnit.MILLISECONDS.toNanos(2);
 
@@ -94,6 +102,35 @@ public final class LiveThreads {
 	}
 
 	/**
+	 * Finds the method that lists the virtual threads. Only the copy of its class
+	 * that the agent gave to the JVM itself may read them, in every mode.
+	 *
+	 * @return the method, or {@code null} without the agent
+	 */
+	private static Method findTheListOfVirtualThreads() {
+		try {
+			return Class.forName(JavaInstrumentationAdviceThreadSystemToolbox.class.getName(), true, null)
+					.getMethod("virtualThreads"); //$NON-NLS-1$
+		} catch (ReflectiveOperationException withoutTheAgent) {
+			return null;
+		}
+	}
+
+	/**
+	 * Lists the virtual threads alive now.
+	 *
+	 * @return the threads, none if this JVM cannot list them
+	 */
+	@SuppressWarnings("unchecked")
+	private static List<Thread> virtualOnes() {
+		try {
+			return VIRTUAL_THREADS == null ? List.of() : (List<Thread>) VIRTUAL_THREADS.invoke(null);
+		} catch (ReflectiveOperationException notKept) {
+			return List.of();
+		}
+	}
+
+	/**
 	 * Lists the threads alive now.
 	 *
 	 * @return the threads
@@ -113,6 +150,7 @@ public final class LiveThreads {
 		for (int i = 0; i < count; i++) {
 			alive.add(found[i]);
 		}
+		alive.addAll(virtualOnes());
 		return alive;
 	}
 
@@ -183,10 +221,11 @@ public final class LiveThreads {
 	/**
 	 * Looks once. The common pool counts as long as it has something to do, since
 	 * Ares cannot tell whose task that is and its workers are older than the test.
-	 * Virtual threads cannot be listed safely. A thread that carries them counts
-	 * while it works, however old it is, and one that wakes them while it has a
-	 * task it did not have then. That one learns of a sleeping virtual thread a
-	 * moment later, so where the JVM has carriers, Ares looks a second time.
+	 * A new virtual thread counts as any other thread. Without the agent, none can
+	 * be listed. So a thread that carries them counts while it works, however old
+	 * it is, and one that wakes them while it has a task it did not have then. That
+	 * one learns of a sleeping virtual thread a moment later, so where the JVM has
+	 * carriers, Ares looks a second time.
 	 *
 	 * @param own the threads Ares started itself, which do not count
 	 * @return whether there is a new thread
@@ -322,7 +361,8 @@ public final class LiveThreads {
 		for (StackTraceElement frame : stack) {
 			boolean plansATask = state == Thread.State.TIMED_WAITING && SCHEDULERS.contains(frame.getClassName())
 					&& !JavaInstrumentationAdviceThreadSystemToolbox.hasNoPlannedTask(thread);
-			boolean carriesOne = RUNNING_VIRTUAL_THREAD.equals(frame.getClassName());
+			boolean carriesOne = RUNNING_VIRTUAL_THREAD.equals(frame.getClassName())
+					&& !VIRTUAL_THREAD.equals(thread.getClass().getName());
 			if (plansATask || carriesOne || !isOfTheJdk(frame)) {
 				return false;
 			}

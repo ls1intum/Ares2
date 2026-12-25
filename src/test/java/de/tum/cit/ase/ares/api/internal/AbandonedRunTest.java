@@ -26,9 +26,11 @@ import java.util.concurrent.Delayed;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -522,33 +524,90 @@ class AbandonedRunTest {
 	}
 
 	/**
-	 * A known limit: Ares does not see a virtual thread that waits without a time
-	 * limit, since no other thread has a task for it.
+	 * A virtual thread that waits without a time limit counts, although no other
+	 * thread has a task for it.
 	 *
 	 * @throws Exception if no virtual thread can be started
 	 */
 	@Test
 	@EnabledForJreRange(min = JRE.JAVA_21)
-	void aVirtualThreadThatWaitsWithoutALimitIsMissed() throws Exception {
+	void aVirtualThreadThatWaitsWithoutALimitCounts() throws Exception {
 		LiveThreads before = LiveThreads.now();
 		Thread waiting = startVirtualThread(() -> awaitQuietly(release));
 		awaitState(waiting, Thread.State.WAITING);
+		assertThat(AbandonedRun.endOfAPhase(before)).isEmpty();
 		run.stop(() -> {
-		}, () -> true, before, LONG_GRACE, Optional.of("loops"));
-		assertThat(run.isAbandoned()).isFalse();
+		}, () -> true, before, GRACE, Optional.of("loops"));
+		assertThat(run.isAbandoned()).isTrue();
 		assertThat(waiting.isAlive()).isTrue();
 	}
 
 	/**
-	 * A known limit: Ares does not see a sleeping virtual thread if another one
-	 * already slept before the test, since the same thread wakes both. Before Java
-	 * 25 there can be several that wake them.
+	 * A virtual thread of a pool counts while its task waits, and no longer once
+	 * the pool only waits for work.
+	 *
+	 * @throws Exception if the pool cannot work
+	 */
+	@Test
+	@EnabledForJreRange(min = JRE.JAVA_21)
+	void aPoolOfVirtualThreadsCountsWhileATaskWaits() throws Exception {
+		LiveThreads before = LiveThreads.now();
+		ExecutorService pool = Executors.newFixedThreadPool(2, virtualThreadFactory());
+		try {
+			CountDownLatch endOfTheTask = new CountDownLatch(1);
+			Future<?> task = pool.submit(() -> awaitQuietly(endOfTheTask));
+			assertThat(AbandonedRun.endOfAPhase(before)).isEmpty();
+			endOfTheTask.countDown();
+			task.get(10, TimeUnit.SECONDS);
+			run.stop(() -> {
+			}, () -> true, before, LONG_GRACE, Optional.of("loops"));
+			assertThat(run.isAbandoned()).isFalse();
+		} finally {
+			pool.shutdownNow();
+		}
+	}
+
+	/**
+	 * A task that waits in an executor with one virtual thread per task counts.
 	 *
 	 * @throws Exception if no virtual thread can be started
 	 */
 	@Test
-	@EnabledForJreRange(min = JRE.JAVA_25)
-	void aSleepingVirtualThreadBesideAnOlderOneIsMissed() throws Exception {
+	@EnabledForJreRange(min = JRE.JAVA_21)
+	void aWaitingTaskWithAVirtualThreadOfItsOwnCounts() throws Exception {
+		LiveThreads before = LiveThreads.now();
+		ExecutorService pool = (ExecutorService) Executors.class.getMethod("newVirtualThreadPerTaskExecutor")
+				.invoke(null);
+		pool.execute(() -> awaitQuietly(release));
+		pool.shutdown();
+		run.stop(() -> {
+		}, () -> true, before, GRACE, Optional.of("loops"));
+		assertThat(run.isAbandoned()).isTrue();
+	}
+
+	/**
+	 * A virtual thread that waited before the test does not count.
+	 *
+	 * @throws Exception if no virtual thread can be started
+	 */
+	@Test
+	@EnabledForJreRange(min = JRE.JAVA_21)
+	void anOlderVirtualThreadThatWaitsDoesNotCount() throws Exception {
+		awaitState(startVirtualThread(() -> awaitQuietly(release)), Thread.State.WAITING);
+		run.stop(() -> {
+		}, () -> true, LiveThreads.now(), LONG_GRACE, Optional.of("loops"));
+		assertThat(run.isAbandoned()).isFalse();
+	}
+
+	/**
+	 * A sleeping virtual thread counts, although another one already slept before
+	 * the test and the same thread wakes both.
+	 *
+	 * @throws Exception if no virtual thread can be started
+	 */
+	@Test
+	@EnabledForJreRange(min = JRE.JAVA_21)
+	void aSleepingVirtualThreadBesideAnOlderOneCounts() throws Exception {
 		Runnable longSleep = () -> LockSupport.parkNanos(TimeUnit.MINUTES.toNanos(1));
 		Thread older = startVirtualThread(longSleep);
 		awaitState(older, Thread.State.TIMED_WAITING);
@@ -558,13 +617,24 @@ class AbandonedRunTest {
 		try {
 			awaitState(waiting, Thread.State.TIMED_WAITING);
 			run.stop(() -> {
-			}, () -> true, before, LONG_GRACE, Optional.of("loops"));
-			assertThat(run.isAbandoned()).isFalse();
-			assertThat(waiting.isAlive()).isTrue();
+			}, () -> true, before, GRACE, Optional.of("loops"));
+			assertThat(run.isAbandoned()).isTrue();
 		} finally {
 			LockSupport.unpark(older);
 			LockSupport.unpark(waiting);
 		}
+	}
+
+	/**
+	 * Returns a factory of virtual threads. Ares compiles for Java 17, which has
+	 * none, so this calls the JDK by reflection.
+	 *
+	 * @return the factory
+	 * @throws ReflectiveOperationException if the JDK has no virtual threads
+	 */
+	private static ThreadFactory virtualThreadFactory() throws ReflectiveOperationException {
+		Object builder = Thread.class.getMethod("ofVirtual").invoke(null);
+		return (ThreadFactory) Class.forName("java.lang.Thread$Builder").getMethod("factory").invoke(builder);
 	}
 
 	/**

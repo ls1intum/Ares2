@@ -17,6 +17,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -57,6 +59,7 @@ import de.tum.cit.ase.ares.api.jupiter.HiddenTest;
 import de.tum.cit.ase.ares.api.jupiter.Public;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.lifecycle.EndlessReader;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.lifecycle.ParkedReader;
 import de.tum.cit.ase.ares.testutilities.ChildJvm;
 
 /**
@@ -364,6 +367,27 @@ class AbandonedRunProcessTest {
 		assertTrue(output.contains("RESULT stopsWhenAsked() FAILED"), output);
 		assertTrue(output.contains("The execution timed out after 1 s."), output);
 		assertTrue(output.contains("RESULT comesLater() SUCCESSFUL"), output);
+	}
+
+	/**
+	 * A virtual thread that waits without a time limit ends the run, although the
+	 * test itself stopped, since it could go on during a later test.
+	 *
+	 * @param fixture the simple name of the fixture
+	 * @throws Exception if the JVM cannot be observed
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "ParkedVirtualThreadArchunitAspectJ", "ParkedVirtualThreadArchunitInstrumentation",
+			"ParkedVirtualThreadWalaAspectJ", "ParkedVirtualThreadWalaInstrumentation" })
+	@EnabledForJreRange(min = JRE.JAVA_21)
+	void aParkedVirtualThreadEndsTheRun(String fixture) throws Exception {
+		startTheJvmOf(Class.forName(AbandonedRunProcessTest.class.getName() + "$" + fixture));
+		String output = endedByAres(fixture);
+		assertTrue(output.contains("RESULT stopsWhenAsked() FAILED"), output);
+		assertTrue(output.contains("The execution timed out after 5 s."), output);
+		assertTrue(output.contains("RESULT comesLater() FAILED"), output);
+		assertTrue(output.contains("the code of the earlier test stopsWhenAsked did not stop after its timeout"),
+				output);
 	}
 
 	/**
@@ -810,6 +834,54 @@ class AbandonedRunProcessTest {
 	/** The virtual threads under ArchUnit and instrumentation. */
 	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
 	static class EndedVirtualThreadsArchunitInstrumentation extends EndedVirtualThreadsFixture {
+	}
+
+	/** Leaves a virtual thread waiting, and stops when Ares asks it to. */
+	@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+	@Public
+	abstract static class ParkedVirtualThreadFixture {
+
+		/**
+		 * Lets the student code start a virtual thread and sleeps until it is
+		 * interrupted.
+		 *
+		 * @throws Exception when interrupted
+		 */
+		@Test
+		@Order(1)
+		@StrictTimeout(5)
+		void stopsWhenAsked() throws Exception {
+			ParkedReader.startWaiting(
+					(Executor) Executors.class.getMethod("newVirtualThreadPerTaskExecutor").invoke(null));
+			Thread.sleep(60_000);
+		}
+
+		/** Must not run, because the virtual thread still waits. */
+		@Test
+		@Order(2)
+		void comesLater() {
+			assertEquals("not run", EndlessReader.outcome());
+		}
+	}
+
+	/** The waiting virtual thread under ArchUnit and AspectJ. */
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class ParkedVirtualThreadArchunitAspectJ extends ParkedVirtualThreadFixture {
+	}
+
+	/** The waiting virtual thread under ArchUnit and instrumentation. */
+	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class ParkedVirtualThreadArchunitInstrumentation extends ParkedVirtualThreadFixture {
+	}
+
+	/** The waiting virtual thread under WALA and AspectJ. */
+	@Policy(value = POLICIES + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class ParkedVirtualThreadWalaAspectJ extends ParkedVirtualThreadFixture {
+	}
+
+	/** The waiting virtual thread under WALA and instrumentation. */
+	@Policy(value = POLICIES + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class ParkedVirtualThreadWalaInstrumentation extends ParkedVirtualThreadFixture {
 	}
 
 	/** Has a test during which the whole JVM is stopped for a while. */

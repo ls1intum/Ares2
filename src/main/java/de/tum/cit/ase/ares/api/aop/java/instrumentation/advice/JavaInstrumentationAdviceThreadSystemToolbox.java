@@ -23,6 +23,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -222,6 +223,32 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		Object continuation = readField(thread.getClass().getDeclaredField("cont"), thread);
 		Object body = readField(continuation.getClass().getSuperclass().getDeclaredField("target"), continuation);
 		return readField(body.getClass().getDeclaredField("val$task"), body);
+	}
+
+	/**
+	 * Lists the virtual threads alive now, as the JDK keeps them, including those
+	 * that wait. Only the copy of this class on the boot class loader may ask for
+	 * them, and only where the agent is attached. It takes no lock and stops no
+	 * thread.
+	 *
+	 * @return the virtual threads
+	 * @throws ReflectiveOperationException if this JDK keeps no such list
+	 */
+	@Nonnull
+	public static List<Thread> virtualThreads() throws ReflectiveOperationException {
+		Class<?> container = Class.forName("jdk.internal.vm.ThreadContainer");
+		Method threads = container.getMethod("threads");
+		Method children = container.getMethod("children");
+		List<Thread> found = new ArrayList<>();
+		Deque<Object> open = new ArrayDeque<>();
+		open.add(Class.forName("jdk.internal.vm.ThreadContainers").getMethod("root").invoke(null));
+		while (!open.isEmpty()) {
+			Object next = open.poll();
+			((Stream<?>) threads.invoke(next)).filter(JavaInstrumentationAdviceThreadSystemToolbox::isJdkVirtualThread)
+					.forEach(thread -> found.add((Thread) thread));
+			((Stream<?>) children.invoke(next)).forEach(open::add);
+		}
+		return found;
 	}
 
 	/**
