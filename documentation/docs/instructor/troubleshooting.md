@@ -141,10 +141,10 @@ stops at its timeout still ends the run. Let each test wait for the tasks it sta
 
 Ares cannot list virtual threads. It finds one that works, and one that sleeps for a time if no other
 slept already when the test began. It misses one that waits without a time limit, for example for a
-lock or for data from a socket. Such a thread can go on during later tests. Ares also cannot tell
-which test started a virtual thread. If one from an earlier test or a `@BeforeAll` method still
-works, a later test that stops at its timeout still ends the run. Let the code that starts virtual
-threads wait for them.
+lock or for data from a socket. Such a thread can go on during later tests. Ares cannot tell which
+test started a virtual thread. If one from an earlier test or a `@BeforeAll` method still works, a
+later test that stops at its timeout still ends the run. Let the code that starts virtual threads
+wait for them.
 
 If a test leaves many threads that are still ending, 50 ms can be too short. A policy of version 2 can
 set a longer time with `theGracePeriodIs`, next to `theStrictTimeoutIs` in
