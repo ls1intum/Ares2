@@ -8,6 +8,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
@@ -194,12 +195,10 @@ public final class TimeoutUtils {
 		long timeoutNanos = timeoutNanos(timeout.get());
 		boolean privilegedTimeout = ConfigurationUtils.getNonprivilegedFailureMessage(context).isPresent();
 		Runnable liftTheLimit = run.limit(Math.max(timeoutNanos, 0), terminationGraceNanos);
-		try {
-			return executeWithTimeout(timeoutNanos, () -> rethrowThrowableSafe(execution), liftTheLimit, worker -> run
-					.stop(worker::interrupt, () -> !worker.isAlive(), before, terminationGraceNanos, nameOf(context)));
-		} catch (@SuppressWarnings("unused") TimeoutException ex) {
-			throw generateTimeoutFailure(timeout.get(), privilegedTimeout);
-		}
+		return executeWithTimeout(timeoutNanos, () -> rethrowThrowableSafe(execution), liftTheLimit,
+				worker -> run.stop(worker::interrupt, () -> !worker.isAlive(), before, terminationGraceNanos,
+						nameOf(context)),
+				() -> generateTimeoutFailure(timeout.get(), privilegedTimeout));
 	}
 
 	/**
@@ -303,11 +302,13 @@ public final class TimeoutUtils {
 	 *                     start. It is not called when stopping fails, so the limit
 	 *                     then ends the JVM.
 	 * @param stop         stops the worker.
+	 * @param late         builds the failure of an action that ran past the
+	 *                     timeout.
 	 * @return whatever the action returned.
-	 * @throws Throwable whatever the action threw, or a {@link TimeoutException}.
+	 * @throws Throwable whatever the action threw, or the failure above.
 	 */
 	private static <T> T executeWithTimeout(long timeoutNanos, Callable<T> action, Runnable liftTheLimit,
-			Consumer<Thread> stop) throws Throwable { // NOSONAR
+			Consumer<Thread> stop, Supplier<SecurityException> late) throws Throwable { // NOSONAR
 		var future = new FutureTask<>(action);
 		Thread worker;
 		try {
@@ -331,7 +332,7 @@ public final class TimeoutUtils {
 		} catch (Throwable unfinished) {
 			stop.accept(worker);
 			liftTheLimit.run();
-			throw unfinished;
+			throw unfinished instanceof TimeoutException ? late.get() : unfinished;
 		}
 	}
 

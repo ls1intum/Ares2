@@ -12,6 +12,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
@@ -128,6 +129,24 @@ class TimeoutUtilsTest {
 		} finally {
 			releaseWorker.set(true);
 		}
+	}
+
+	/**
+	 * A {@link TimeoutException} the test throws itself is not taken for its strict
+	 * timeout.
+	 *
+	 * @throws Exception if the context cannot be built
+	 */
+	@Test
+	void ownTimeoutExceptionIsNotTheStrictTimeout() throws Exception {
+		TimeoutException own = new TimeoutException("no answer"); //$NON-NLS-1$
+		TestContext context = contextFor("generousStrictTimeoutTarget"); //$NON-NLS-1$
+
+		Throwable thrown = assertThrows(Exception.class, () -> TimeoutUtils.performTimeoutExecution(() -> {
+			throw own;
+		}, context, GRACE_PERIOD, LiveThreads.now(), run));
+
+		assertThat(thrown).isSameAs(own);
 	}
 
 	/**
