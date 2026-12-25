@@ -733,9 +733,12 @@ public class JupiterSecurityExtension
 	 * published again, without reading its policy or checking the compiled classes
 	 * a second time. A container whose policy is deactivated suspends the checks
 	 * again only after a phase that armed no policy either, so code an active test
-	 * left running stays refused.
+	 * left running stays refused. An abandoned run arms nothing again.
 	 */
 	private void rearmEnclosingContainer(ExtensionContext extensionContext, String closedKey) {
+		if (AbandonedRun.isThisJvmAbandoned()) {
+			return;
+		}
 		enclosingArmedContainer(extensionContext, closedKey)
 				.filter(container -> armsAPolicy(container.context()) || !armsAPolicy(extensionContext))
 				.ifPresent(container -> container.prepared().ifPresentOrElse(

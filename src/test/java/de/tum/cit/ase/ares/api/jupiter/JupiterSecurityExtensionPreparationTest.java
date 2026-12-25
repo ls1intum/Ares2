@@ -31,6 +31,7 @@ import org.mockito.Mockito;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceAbstractToolbox;
+import de.tum.cit.ase.ares.api.internal.AbandonedRun;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
 
 /**
@@ -173,7 +174,7 @@ class JupiterSecurityExtensionPreparationTest {
 	 */
 	@Test
 	void theContainerOfARepeatedTestIsPreparedOnce() {
-		assertContainerIsPreparedOnce(RepeatedFixture.class, 0, 7, 6);
+		assertContainerIsPreparedOnce(RepeatedFixture.class, 0, 7, 6, Integer.MAX_VALUE);
 	}
 
 	/**
@@ -184,7 +185,17 @@ class JupiterSecurityExtensionPreparationTest {
 	 */
 	@Test
 	void theContainerOfAFactoryIsPreparedOnce() {
-		assertContainerIsPreparedOnce(FactoryFixture.class, 1, 5, 4);
+		assertContainerIsPreparedOnce(FactoryFixture.class, 1, 5, 4, Integer.MAX_VALUE);
+	}
+
+	/**
+	 * Once a test that ran out of time left code running, no container is armed
+	 * again, so that code gets no permission back. Here this happens while the
+	 * first constructor runs.
+	 */
+	@Test
+	void noContainerIsArmedAgainOnceTheRunIsAbandoned() {
+		assertContainerIsPreparedOnce(RepeatedFixture.class, 0, 2, 0, 2);
 	}
 
 	/** A blank policy path is refused with its own message. */
@@ -277,9 +288,11 @@ class JupiterSecurityExtensionPreparationTest {
 	 * @param container      the position of the container's policy among them
 	 * @param preparations   the expected number of policies prepared
 	 * @param publishedAgain how often the container's settings are published again
+	 * @param abandonedAfter the number of policies prepared before the run is
+	 *                       abandoned
 	 */
 	private static void assertContainerIsPreparedOnce(Class<?> fixture, int container, int preparations,
-			int publishedAgain) {
+			int publishedAgain, int abandonedAfter) {
 		List<SecurityPolicyReaderAndDirector> prepared = new ArrayList<>();
 		SecurityPolicyReaderAndDirector.Builder builder = mock(SecurityPolicyReaderAndDirector.Builder.class,
 				RETURNS_SELF);
@@ -291,8 +304,10 @@ class JupiterSecurityExtensionPreparationTest {
 			return director;
 		});
 		try (MockedStatic<SecurityPolicyReaderAndDirector> reader = Mockito
-				.mockStatic(SecurityPolicyReaderAndDirector.class)) {
+				.mockStatic(SecurityPolicyReaderAndDirector.class);
+				MockedStatic<AbandonedRun> run = Mockito.mockStatic(AbandonedRun.class)) {
 			reader.when(SecurityPolicyReaderAndDirector::builder).thenReturn(builder);
+			run.when(AbandonedRun::isThisJvmAbandoned).thenAnswer(call -> prepared.size() >= abandonedAfter);
 
 			EngineTestKit.engine("junit-jupiter").selectors(selectClass(fixture)).execute().allEvents()
 					.assertStatistics(statistics -> statistics.failed(0));
