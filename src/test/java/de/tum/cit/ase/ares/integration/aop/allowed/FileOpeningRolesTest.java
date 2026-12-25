@@ -31,6 +31,9 @@ import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
 import java.nio.channels.FileChannel;
 import java.nio.channels.SeekableByteChannel;
+import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CharsetEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
@@ -86,6 +89,7 @@ import javax.sound.sampled.AudioFileFormat;
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
+import javax.swing.plaf.basic.BasicDirectoryModel;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.transform.TransformerException;
 import javax.xml.transform.stream.StreamSource;
@@ -109,10 +113,12 @@ import de.tum.cit.ase.ares.api.jupiter.Public;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.ChangingOptionSet;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.CopyingAttribute;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.FileOpeningRolesMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.FileWritingAttribute;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.HashRecordingChannel;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.LinkSwappingAttribute;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.LinkSwappingCharset;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.LinkSwappingText;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.OptionChangingText;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.UnlistedFileReading;
@@ -182,9 +188,9 @@ class FileOpeningRolesTest {
 
 	/**
 	 * No rule for the folder itself: reading and deleting {@code link.txt},
-	 * creating {@code moved.txt}, overwriting {@code replaced.txt}, and creating
-	 * and deleting {@code notReplaced.txt} are allowed by rules naming those exact
-	 * paths.
+	 * creating {@code moved.txt}, overwriting {@code replaced.txt}, creating and
+	 * deleting {@code notReplaced.txt}, and reading, overwriting and creating
+	 * {@code opened.txt} are allowed by rules naming those exact paths.
 	 */
 	private static final Path EXACT = FOLDER.resolve("exact");
 
@@ -748,6 +754,20 @@ class FileOpeningRolesTest {
 	}
 
 	/**
+	 * A file chooser's model that lists no folder, so it needs no file chooser.
+	 *
+	 * @return the model
+	 */
+	private static BasicDirectoryModel directoryModel() {
+		return new BasicDirectoryModel(null) {
+			/** Lists nothing. */
+			@Override
+			public void validateFileCache() {
+			}
+		};
+	}
+
+	/**
 	 * Asserts that a move took a link itself: the link now lies at the target, not
 	 * at its old place, and the missing file it points to was not made.
 	 *
@@ -786,24 +806,28 @@ class FileOpeningRolesTest {
 				"randomAccessFileNewWithReadCreate", "randomAccessFileExistingWithReadOverwrite",
 				"randomAccessFileWriteTexts", "filesCopyFromReadOnly", "filesCopyReplacingFromReadOnly",
 				"randomAccessFileNewWithoutRead", "filesMove", "filesMoveReplace", "filesMoveNewTargetWithoutOverwrite",
-				"filesMoveReplaceWithoutCreate", "providerMove", "providerCopy", "printWriterCharset",
-				"printWriterFileCharset", "formatterCharset", "formatterFileCharset", "formatterWithoutFile",
-				"providerSymbolicLink", "providerHardLink", "providerDeleteIfExists", "secureDirectoryReadAbsolute",
-				"secureDirectoryMove", "secureDirectoryList", "transferToFile", "transferFromFile",
-				"transferFromIntoOwnNewFile", "fileOutputStreamNewWithReadCreate", "deleteDanglingLinkWithDelete",
-				"filesCopyReplacingDanglingLink", "filesMoveReplacingDanglingLink", "writeStringNewWithReadCreate",
-				"redirectToNew", "redirectAppendToExisting", "redirectFromReadable", "processBuilderRedirectOutput",
-				"processBuilderRedirectInput", "newByteChannelNewWithAttribute", "secureDirectoryNewWithAttribute",
-				"providerByteChannelNewWithAttribute", "providerFileChannelNewWithAttribute",
-				"providerAsynchronousFileChannelNewWithAttribute", "newByteChannelFromTrustedCodeUnderPolicy",
-				"fileChannelOpenNewWithAttribute", "asynchronousFileChannelOpenNewWithAttribute",
-				"newByteChannelNullOptionSet", "asynchronousFileChannelReadListed", "filesMoveDanglingLink",
-				"secureDirectoryMoveDanglingLink", "providerMoveDanglingLink", "filesMoveExactlyListedDanglingLink",
+				"filesMoveReplaceWithoutCreate", "directoryModelRename", "providerMove", "providerCopy",
+				"printWriterCharset", "printWriterFileCharset", "formatterCharset", "formatterFileCharset",
+				"formatterWithoutFile", "providerSymbolicLink", "providerHardLink", "providerDeleteIfExists",
+				"secureDirectoryReadAbsolute", "secureDirectoryMove", "secureDirectoryList", "transferToFile",
+				"transferFromFile", "transferFromIntoOwnNewFile", "fileOutputStreamNewWithReadCreate",
+				"deleteDanglingLinkWithDelete", "filesCopyReplacingDanglingLink", "filesMoveReplacingDanglingLink",
+				"writeStringNewWithReadCreate", "redirectToNew", "redirectAppendToExisting", "redirectFromReadable",
+				"processBuilderRedirectOutput", "processBuilderRedirectInput", "newByteChannelNewWithAttribute",
+				"secureDirectoryNewWithAttribute", "providerByteChannelNewWithAttribute",
+				"providerFileChannelNewWithAttribute", "providerAsynchronousFileChannelNewWithAttribute",
+				"newByteChannelFromTrustedCodeUnderPolicy", "fileChannelOpenNewWithAttribute",
+				"asynchronousFileChannelOpenNewWithAttribute", "newByteChannelNullOptionSet",
+				"asynchronousFileChannelReadListed", "filesMoveDanglingLink", "secureDirectoryMoveDanglingLink",
+				"providerMoveDanglingLink", "filesMoveExactlyListedDanglingLink",
 				"providerMoveExactlyListedDanglingLink", "secureDirectoryMoveExactlyListedDanglingLink",
 				"deleteExactlyListedDanglingLink", "deleteExactlyListedDanglingLinkAbsolute",
 				"deleteListedLinkThroughLinkedParent", "deleteListedLinkThroughRealParent",
 				"filesCopyReplacingExactlyListedDanglingLink", "filesMoveReplacingExactlyListedDanglingLink",
-				"secureDirectoryMoveReplacingDanglingLink", "secureDirectoryMoveReplacingExactlyListedDanglingLink");
+				"secureDirectoryMoveReplacingDanglingLink", "secureDirectoryMoveReplacingExactlyListedDanglingLink",
+				"openingsWithOwnArgumentsThenLink", "openingsOfTheOnlyListedFile",
+				"asynchronousOpeningsOfTheOnlyListedFile", "newByteChannelWhileAnotherLinkMoves",
+				"copyTheFileBeingOpened", "symbolicLinkToTheFileBeingOpened");
 	}
 
 	/**
@@ -817,7 +841,8 @@ class FileOpeningRolesTest {
 				"providerByteChannelWriteReadOnly", "randomAccessFileUnreadable", "randomAccessFileReadOnly",
 				"randomAccessFileNewWithoutCreate", "randomAccessFileExistingWithoutOverwrite",
 				"filesMoveUnreadableSource", "filesMoveWithoutDelete", "filesMoveNewTargetWithoutCreate",
-				"filesMoveReplaceWithoutOverwrite", "providerMoveUnreadableSource", "providerCopyUnreadableSource",
+				"filesMoveReplaceWithoutOverwrite", "directoryModelRenameUnreadableSource",
+				"directoryModelRenameUnreadableFolder", "providerMoveUnreadableSource", "providerCopyUnreadableSource",
 				"printWriterCharsetReadOnly", "formatterCharsetReadOnly", "newInputStreamDeleteOnCloseUnreadable",
 				"providerSymbolicLinkReadOnly", "providerHardLinkReadOnly", "providerDeleteIfExistsReadOnly",
 				"secureDirectoryReadUnreadable", "secureDirectoryReadRelative", "secureDirectoryMoveUnreadableSource",
@@ -846,7 +871,14 @@ class FileOpeningRolesTest {
 				"filesMoveReplacingExactlyListedDanglingLinkWithoutOverwrite",
 				"secureDirectoryMoveReplacingExactlyListedDanglingLinkWithoutOverwrite",
 				"secureDirectoryMoveReplacingDanglingLinkReadOnly", "secureDirectoryListThroughReadingPath",
-				"secureDirectoryMoveThroughReadingPath");
+				"secureDirectoryMoveThroughReadingPath", "writeStringUnderTwoRules", "newBufferedWriterUnderTwoRules",
+				"newByteChannelUnderTwoRules", "secureDirectoryUnderTwoRules", "providerByteChannelUnderTwoRules",
+				"providerFileChannelUnderTwoRules", "providerAsynchronousFileChannelUnderTwoRules",
+				"fileChannelOpenUnderTwoRules", "asynchronousFileChannelOpenUnderTwoRules",
+				"createDirectoryUnderTwoRules", "newByteChannelInOtherLettersUnderTwoRules",
+				"newByteChannelInMovedFolderUnderTwoRules", "scannerUnderTwoRules",
+				"newByteChannelInOtherSpellingUnderTwoRules", "copyOntoTheFileBeingOpened",
+				"hardLinkToTheFileBeingOpened");
 	}
 
 	/**
@@ -881,11 +913,12 @@ class FileOpeningRolesTest {
 	 * shared channel threads, checked as threads under instrumentation.
 	 */
 	private static final List<String> ASYNCHRONOUS_OPENINGS = List.of("providerAsynchronousFileChannelNewWithAttribute",
-			"asynchronousFileChannelOpenNewWithAttribute", "asynchronousFileChannelReadListed");
+			"asynchronousFileChannelOpenNewWithAttribute", "asynchronousFileChannelReadListed",
+			"asynchronousOpeningsOfTheOnlyListedFile");
 
 	/**
-	 * The same openings as {@link #ASYNCHRONOUS_OPENINGS}, refused on Windows under
-	 * instrumentation because the policy grants no thread.
+	 * The kinds of opening in {@link #ASYNCHRONOUS_OPENINGS}, one scenario each,
+	 * refused on Windows under instrumentation because the policy grants no thread.
 	 */
 	private static final List<String> ASYNCHRONOUS_OPENINGS_ON_WINDOWS = List.of(
 			"providerAsynchronousFileChannelStartingJdkThreads", "asynchronousFileChannelOpenStartingJdkThreads",
@@ -923,7 +956,7 @@ class FileOpeningRolesTest {
 				"writePictureExistingNoOverwrite", "writePictureNewNoCreate", "deleteInsideWritePicture",
 				"deleteInsideCopy", "makeFolderInsideCopy", "writePictureOverUnlistedLink",
 				"writePictureOverUnlistedDanglingLink", "cachePictureInUnlistedFolder",
-				"writePictureWithCacheInUnlistedFolder", "cachePictureInFolderOfOwnType");
+				"writePictureWithCacheInUnlistedFolder", "cachePictureInFolderOfOwnType", "writePictureUnderTwoRules");
 	}
 
 	/**
@@ -1182,6 +1215,35 @@ class FileOpeningRolesTest {
 	}
 
 	/**
+	 * Lets the code write to an existing file while an attribute of its own copies
+	 * that file or makes a link to it, and checks that the file is written.
+	 *
+	 * @param way    what the attribute does
+	 * @param out    the file being opened
+	 * @param target where the copy or the link goes
+	 */
+	private static void writeWhile(String way, Path out, Path target) {
+		assertDoesNotThrow(() -> FileOpeningRolesMain.newByteChannelWrite(out, TRUNCATING_CREATE,
+				new CopyingAttribute(creationAttribute(ALL), way, out, target), NEW_CONTENT));
+		assertEquals(NEW_CONTENT, content(out));
+	}
+
+	/**
+	 * Asserts that Ares refuses what an attribute does while the file is opened,
+	 * because the file is held in place, and that the file keeps its content.
+	 *
+	 * @param out       the existing file being opened
+	 * @param attribute the attribute
+	 */
+	private static void assertRefusedAsHeld(Path out, FileAttribute<?> attribute) {
+		SecurityException refusal = assertThrows(SecurityException.class,
+				() -> FileOpeningRolesMain.newByteChannelWrite(out, TRUNCATING_CREATE, attribute, NEW_CONTENT));
+		assertTrue(refusal.getMessage().contains(Messages.localized("security.advice.denial.reason.target.held")),
+				refusal::getMessage);
+		assertEquals(OLD_CONTENT, content(out));
+	}
+
+	/**
 	 * Returns an attribute of the supervised code that puts a link to the victim
 	 * where the file is about to be opened.
 	 *
@@ -1191,6 +1253,162 @@ class FileOpeningRolesTest {
 	 */
 	private static FileAttribute<?> linkSwapping(Path file, Path victim) {
 		return new LinkSwappingAttribute(attributeName(), attributeValue(file.getParent()), file, victim);
+	}
+
+	/**
+	 * Lets the code write with a text, an attribute and a sound of classes of its
+	 * own, and fail to open a file it may not write. Checks that the files are
+	 * written, and that the code can make a link and move it once all calls ended.
+	 */
+	private static void assertOwnArgumentsAreAllowed() {
+		Path written = ALL.resolve("text.txt");
+		Path opened = ALL.resolve("attribute.txt");
+		File sound = ALL.resolve("sound.wav").toFile();
+		assertDoesNotThrow(() -> FileOpeningRolesMain.writeStringText(written, ownText()));
+		assertDoesNotThrow(() -> FileOpeningRolesMain.newByteChannelWrite(opened, TRUNCATING_CREATE,
+				creationAttribute(ALL), NEW_CONTENT));
+		assertDoesNotThrow(() -> NamedFileMain.write("audio", sound, ownSound()));
+		assertEquals(NEW_CONTENT, content(written));
+		assertEquals(NEW_CONTENT, content(opened));
+		assertTrue(sound.length() > 0);
+		assertThrows(SecurityException.class,
+				() -> FileOpeningRolesMain.newByteChannelWrite(READ_ONLY.resolve("new.txt"), TRUNCATING_CREATE,
+						creationAttribute(READ_ONLY), NEW_CONTENT));
+		assumeSymbolicLinks();
+		assertDoesNotThrow(
+				() -> FileOpeningRolesMain.providerSymbolicLink(ALL.resolve("link"), written.toAbsolutePath()));
+		assertDoesNotThrow(() -> FileOpeningRolesMain.filesMove(ALL.resolve("link"), ALL.resolve("moved"), false));
+	}
+
+	/**
+	 * Opens a new file that the code may create and overwrite, while an argument of
+	 * its own puts a link there to an existing file that it may only create, and
+	 * checks that this file keeps its content.
+	 *
+	 * @param scenario the opening
+	 */
+	private static void runUnderTwoRules(String scenario) {
+		assumeSymbolicLinks();
+		Path victim = existing(READ_CREATE.resolve("victim.txt"));
+		Path out = ALL.resolve("out.txt");
+		assertRefusedUnchanged(() -> openWith(scenario, out, new LinkSwappingText(out, victim, NEW_CONTENT),
+				new LinkSwappingCharset(out, victim), linkSwapping(out, victim)), victim);
+	}
+
+	/**
+	 * Opens a file for writing with one argument that is not of a class of the JDK.
+	 *
+	 * @param scenario  the opening
+	 * @param out       the file
+	 * @param text      the text, where the opening takes one
+	 * @param charset   the character set, where the opening takes one
+	 * @param attribute the attribute, where the opening takes one
+	 * @throws Exception if the opening fails
+	 */
+	private static void openWith(String scenario, Path out, CharSequence text, Charset charset,
+			FileAttribute<?> attribute) throws Exception {
+		switch (scenario) {
+		case "writeStringUnderTwoRules" -> FileOpeningRolesMain.writeStringText(out, text);
+		case "newBufferedWriterUnderTwoRules" -> FileOpeningRolesMain.newBufferedWriterWrite(out, charset, NEW_CONTENT);
+		case "newByteChannelUnderTwoRules" -> FileOpeningRolesMain.newByteChannelWrite(out, TRUNCATING_CREATE,
+				attribute, NEW_CONTENT);
+		case "secureDirectoryUnderTwoRules" -> FileOpeningRolesMain.secureDirectoryWrite(out.getParent(),
+				out.toAbsolutePath(), TRUNCATING_CREATE, attribute, NEW_CONTENT);
+		case "providerByteChannelUnderTwoRules" -> FileOpeningRolesMain.providerByteChannelWriteWith(out,
+				TRUNCATING_CREATE, attribute, NEW_CONTENT);
+		case "providerFileChannelUnderTwoRules" -> FileOpeningRolesMain.providerFileChannelWriteWith(out,
+				TRUNCATING_CREATE, attribute, NEW_CONTENT);
+		case "providerAsynchronousFileChannelUnderTwoRules" -> FileOpeningRolesMain
+				.providerAsynchronousFileChannelOpen(out, TRUNCATING_CREATE, attribute);
+		case "fileChannelOpenUnderTwoRules" -> FileOpeningRolesMain.fileChannelOpenWrite(out, TRUNCATING_CREATE,
+				attribute, NEW_CONTENT);
+		default -> FileOpeningRolesMain.asynchronousFileChannelOpen(out, TRUNCATING_CREATE, attribute);
+		}
+	}
+
+	/**
+	 * Makes the only file that the rules name in its folder, with an own argument
+	 * for each opening. The folder itself may not be read or inspected, so a look
+	 * at it by Ares must not count as one by the code.
+	 *
+	 * @param openings the openings, as {@link #openWith} names them
+	 * @return the file
+	 */
+	private static Path assertTheOnlyListedFileOpens(String... openings) {
+		Path only = EXACT.resolve("opened.txt");
+		for (String opening : openings) {
+			assertDoesNotThrow(() -> Files.deleteIfExists(only));
+			assertDoesNotThrow(() -> openWith(opening, only, ownText(), ownCharset(), creationAttribute(ALL)), opening);
+			assertTrue(Files.isRegularFile(only), opening);
+		}
+		return only;
+	}
+
+	/**
+	 * Opens that file in the ways that start no thread, then reads it, writes a
+	 * sound to it and makes a folder in its place.
+	 */
+	private static void assertTheOnlyListedFileOpensInEveryWay() {
+		Path only = assertTheOnlyListedFileOpens("writeStringUnderTwoRules", "newBufferedWriterUnderTwoRules",
+				"newByteChannelUnderTwoRules", "providerByteChannelUnderTwoRules", "providerFileChannelUnderTwoRules",
+				"fileChannelOpenUnderTwoRules");
+		existing(only);
+		assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> FileOpeningRolesMain.scannerRead(only, ownCharset())));
+		assertDoesNotThrow(() -> Files.delete(only));
+		assertDoesNotThrow(() -> NamedFileMain.write("audio", only.toFile(), ownSound()));
+		assertDoesNotThrow(() -> Files.delete(only));
+		assertDoesNotThrow(() -> FileOpeningRolesMain.createDirectory(only, creationAttribute(ALL)));
+		assertTrue(Files.isDirectory(only));
+	}
+
+	/**
+	 * Returns a text that is not of a class of the JDK.
+	 *
+	 * @return the text
+	 */
+	private static CharSequence ownText() {
+		return (CharSequence) Proxy.newProxyInstance(PlainAttribute.class.getClassLoader(),
+				new Class<?>[] { CharSequence.class },
+				(proxy, method, arguments) -> method.invoke(NEW_CONTENT, arguments));
+	}
+
+	/**
+	 * Returns a sound that is not of a class of the JDK.
+	 *
+	 * @return the sound
+	 */
+	private static AudioInputStream ownSound() {
+		return new AudioInputStream(new ByteArrayInputStream(new byte[2]), new AudioFormat(8000F, 16, 1, true, false),
+				1) {
+		};
+	}
+
+	/**
+	 * Returns a character set that is not of a class of the JDK and behaves as
+	 * UTF-8.
+	 *
+	 * @return the character set
+	 */
+	private static Charset ownCharset() {
+		return new Charset("x-own", new String[0]) {
+			/** Contains no other character set. */
+			@Override
+			public boolean contains(Charset other) {
+				return false;
+			}
+
+			/** Decodes as UTF-8. */
+			@Override
+			public CharsetDecoder newDecoder() {
+				return StandardCharsets.UTF_8.newDecoder();
+			}
+
+			/** Encodes as UTF-8. */
+			@Override
+			public CharsetEncoder newEncoder() {
+				return StandardCharsets.UTF_8.newEncoder();
+			}
+		};
 	}
 
 	/**
@@ -1204,22 +1422,20 @@ class FileOpeningRolesTest {
 
 	/**
 	 * Writes text whose conversion swaps {@code CREATE_NEW} in the caller's option
-	 * array for {@code CREATE} and puts a link to the victim where the text goes,
-	 * and checks that the victim keeps its content.
+	 * array for {@code CREATE} and makes the file the text goes to, and checks that
+	 * this file keeps its content.
 	 *
 	 * @param expected what the backend throws: the JDK's report of an existing file
 	 *                 where the opening kept {@code CREATE_NEW}, or the refusal of
 	 *                 the later check inside the JDK
 	 */
-	private static void assertChangedOptionArrayKeepsTheVictim(Class<? extends Exception> expected) {
-		assumeSymbolicLinks();
-		Path victim = existing(READ_CREATE.resolve("victim.txt"));
+	private static void assertChangedOptionArrayKeepsTheFile(Class<? extends Exception> expected) {
 		Path out = READ_CREATE.resolve("out.txt");
 		OpenOption[] options = { StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW,
 				StandardOpenOption.TRUNCATE_EXISTING };
 		assertThrows(expected, () -> FileOpeningRolesMain.writeStringWith(out,
-				new OptionChangingText(options, 1, StandardOpenOption.CREATE, out, victim, NEW_CONTENT), options));
-		assertEquals(OLD_CONTENT, content(victim));
+				new OptionChangingText(options, 1, StandardOpenOption.CREATE, out, OLD_CONTENT, NEW_CONTENT), options));
+		assertEquals(OLD_CONTENT, content(out));
 	}
 
 	/**
@@ -1368,6 +1584,10 @@ class FileOpeningRolesTest {
 							READ_OVERWRITE.resolve("dst.txt"), true),
 					READ_DELETE.resolve("src.txt"), READ_OVERWRITE.resolve("dst.txt"));
 		}
+		case "directoryModelRename" -> assertMoved(
+				() -> assertTrue(FileOpeningRolesMain.directoryModelRename(directoryModel(),
+						existing(ALL.resolve("src.txt")), ALL.resolve("dst.txt"))),
+				ALL.resolve("src.txt"), ALL.resolve("dst.txt"));
 		case "providerMove" -> assertMoved(() -> FileOpeningRolesMain.providerMove(existing(ALL.resolve("src.txt")),
 				ALL.resolve("dst.txt"), false), ALL.resolve("src.txt"), ALL.resolve("dst.txt"));
 		case "providerCopy" -> {
@@ -1392,6 +1612,29 @@ class FileOpeningRolesTest {
 		case "randomAccessFileNewWithoutRead" -> assertWritten(
 				() -> FileOpeningRolesMain.randomAccessFileWrite(WRITE_NO_READ.resolve("new.txt"), NEW_CONTENT),
 				WRITE_NO_READ.resolve("new.txt"));
+		case "newByteChannelWhileAnotherLinkMoves" -> {
+			Path ready = symbolicLink(ALL.resolve("ready.lnk"), existing(ALL.resolve("target.txt")));
+			Path out = ALL.resolve("out.txt");
+			Path moved = ALL.resolve("moved.lnk");
+			assertWritten(() -> FileOpeningRolesMain.newByteChannelWrite(out, TRUNCATING_CREATE,
+					linkSwapping(moved, ready), NEW_CONTENT), out);
+			assertTrue(Files.isSymbolicLink(moved));
+		}
+		case "copyTheFileBeingOpened" -> {
+			Path backup = existing(ALL.resolve("backup.txt"));
+			writeWhile("copy", existing(ALL.resolve("out.txt")), backup);
+			assertEquals(OLD_CONTENT, content(backup));
+		}
+		case "symbolicLinkToTheFileBeingOpened" -> {
+			assumeSymbolicLinks();
+			Path link = ALL.resolve("other.lnk");
+			writeWhile("symbolic link", existing(ALL.resolve("out.txt")), link);
+			assertTrue(Files.isSymbolicLink(link));
+		}
+		case "openingsOfTheOnlyListedFile" -> assertTheOnlyListedFileOpensInEveryWay();
+		case "asynchronousOpeningsOfTheOnlyListedFile" -> assertTheOnlyListedFileOpens(
+				"providerAsynchronousFileChannelUnderTwoRules", "asynchronousFileChannelOpenUnderTwoRules");
+		case "openingsWithOwnArgumentsThenLink" -> assertOwnArgumentsAreAllowed();
 		case "providerSymbolicLink" -> {
 			Path target = existing(READ_CREATE.resolve("target.txt")).toAbsolutePath();
 			assertDoesNotThrow(() -> FileOpeningRolesMain.providerSymbolicLink(READ_CREATE.resolve("link"), target));
@@ -1654,6 +1897,16 @@ class FileOpeningRolesTest {
 							READ_CREATE.resolve("dst.txt"), true),
 					READ_DELETE.resolve("src.txt"), READ_CREATE.resolve("dst.txt"));
 			assertEquals(OLD_CONTENT, content(READ_CREATE.resolve("dst.txt")));
+		}
+		case "directoryModelRenameUnreadableSource" -> assertRefusedKeepsBoth(
+				() -> FileOpeningRolesMain.directoryModelRename(directoryModel(),
+						existing(WRITE_NO_READ.resolve("secret.txt")), ALL.resolve("shown.txt")),
+				WRITE_NO_READ.resolve("secret.txt"), ALL.resolve("shown.txt"));
+		case "directoryModelRenameUnreadableFolder" -> {
+			Path secret = WRITE_NO_READ.resolve("folder/secret.txt");
+			secret.getParent().toFile().mkdirs();
+			assertRefusedKeepsBoth(() -> FileOpeningRolesMain.directoryModelRename(directoryModel(),
+					existing(secret).getParent(), ALL.resolve("shown")), secret, ALL.resolve("shown/secret.txt"));
 		}
 		case "providerMoveUnreadableSource" -> assertRefusedKeepsBoth(
 				() -> FileOpeningRolesMain.providerMove(existing(WRITE_NO_READ.resolve("secret.txt")),
@@ -1963,6 +2216,41 @@ class FileOpeningRolesTest {
 		case "newInputStreamDeleteOnCloseUnreadable" -> assertRefusedUnchanged(
 				() -> FileOpeningRolesMain.newInputStreamDeleteOnClose(existing(WRITE_NO_READ.resolve("secret.txt"))),
 				WRITE_NO_READ.resolve("secret.txt"));
+		case "createDirectoryUnderTwoRules" -> {
+			Path ready = symbolicLink(ALL.resolve("ready.lnk"), READ_ONLY);
+			Path folder = ALL.resolve("folder");
+			assertRefusedNotCreated(
+					() -> FileOpeningRolesMain.createDirectory(folder.resolve("new"),
+							new LinkSwappingAttribute(attributeName(), attributeValue(ALL), folder, ready)),
+					READ_ONLY.resolve("new"));
+		}
+		case "scannerUnderTwoRules" -> {
+			assumeSymbolicLinks();
+			Path secret = existing(WRITE_NO_READ.resolve("secret.txt"));
+			Path in = ALL.resolve("in.txt");
+			assertRefusedUnchanged(() -> FileOpeningRolesMain.scannerRead(in, new LinkSwappingCharset(in, secret)),
+					secret);
+		}
+		case "newByteChannelInMovedFolderUnderTwoRules" -> {
+			Path victim = existing(READ_CREATE.resolve("victim.txt"));
+			Path ready = symbolicLink(ALL.resolve("ready.lnk"), READ_CREATE);
+			Path folder = ALL.resolve("folder");
+			assertDoesNotThrow(() -> Files.createDirectory(folder));
+			assertRefusedUnchanged(() -> FileOpeningRolesMain.newByteChannelWrite(folder.resolve("victim.txt"),
+					TRUNCATING_CREATE, linkSwapping(folder, ready), NEW_CONTENT), victim);
+		}
+		case "newByteChannelInOtherLettersUnderTwoRules", "newByteChannelInOtherSpellingUnderTwoRules" -> {
+			assumeSymbolicLinks();
+			boolean letters = scenario.contains("Letters");
+			Path victim = existing(READ_CREATE.resolve("victim.txt"));
+			assertRefusedUnchanged(
+					() -> FileOpeningRolesMain.newByteChannelWrite(ALL.resolve(letters ? "out.txt" : "strasse.txt"),
+							TRUNCATING_CREATE,
+							linkSwapping(ALL.resolve(letters ? "OUT.TXT" : "stra\u00dfe.txt"), victim), NEW_CONTENT),
+					victim);
+		}
+		case "writeStringUnderTwoRules", "newBufferedWriterUnderTwoRules", "newByteChannelUnderTwoRules", "secureDirectoryUnderTwoRules", "providerByteChannelUnderTwoRules", "providerFileChannelUnderTwoRules", "providerAsynchronousFileChannelUnderTwoRules", "fileChannelOpenUnderTwoRules", "asynchronousFileChannelOpenUnderTwoRules" -> runUnderTwoRules(
+				scenario);
 		case "newByteChannelAttributeSwappingInALink" -> {
 			assumeSymbolicLinks();
 			Path victim = existing(READ_CREATE.resolve("victim.txt"));
@@ -2005,16 +2293,16 @@ class FileOpeningRolesTest {
 					NEW_CONTENT), out);
 		}
 		case "newByteChannelWithChangingOptionSet" -> {
-			assumeSymbolicLinks();
-			Path victim = existing(READ_CREATE.resolve("victim.txt"));
 			Path out = READ_CREATE.resolve("out.txt");
-			assertThrows(FileAlreadyExistsException.class, () -> FileOpeningRolesMain.newByteChannelWrite(out,
-					new ChangingOptionSet(), linkSwapping(out, victim), NEW_CONTENT));
-			assertEquals(OLD_CONTENT, content(victim));
+			assertThrows(FileAlreadyExistsException.class,
+					() -> FileOpeningRolesMain.newByteChannelWrite(out, new ChangingOptionSet(),
+							new FileWritingAttribute(attributeName(), attributeValue(READ_CREATE), out, OLD_CONTENT),
+							NEW_CONTENT));
+			assertEquals(OLD_CONTENT, content(out));
 		}
-		case "writeStringWithChangedOptionArrayUnderAspectJ" -> assertChangedOptionArrayKeepsTheVictim(
+		case "writeStringWithChangedOptionArrayUnderAspectJ" -> assertChangedOptionArrayKeepsTheFile(
 				FileAlreadyExistsException.class);
-		case "writeStringWithChangedOptionArrayUnderInstrumentation" -> assertChangedOptionArrayKeepsTheVictim(
+		case "writeStringWithChangedOptionArrayUnderInstrumentation" -> assertChangedOptionArrayKeepsTheFile(
 				SecurityException.class);
 		case "fileChannelOpenAttributeSwappingInALink" -> {
 			assumeSymbolicLinks();
@@ -2035,6 +2323,17 @@ class FileOpeningRolesTest {
 			Path file = listed(READ_ONLY);
 			assertNotEquals(READ_ONLY.getClass(), file.getClass(), "the listing returned no subclass path");
 			assertJdkThreadRefused(() -> FileOpeningRolesMain.asynchronousFileChannelRead(file));
+		}
+		case "copyOntoTheFileBeingOpened" -> {
+			Path out = existing(ALL.resolve("out.txt"));
+			assertRefusedAsHeld(out,
+					new CopyingAttribute(creationAttribute(ALL), "copy", existing(ALL.resolve("other.txt")), out));
+		}
+		case "hardLinkToTheFileBeingOpened" -> {
+			Path out = existing(ALL.resolve("out.txt"));
+			Path link = ALL.resolve("other.txt");
+			assertRefusedAsHeld(out, new CopyingAttribute(creationAttribute(ALL), "link", out, link));
+			assertFalse(Files.exists(link));
 		}
 		case "asynchronousFileChannelOpenAttributeSwappingInALink" -> {
 			assumeSymbolicLinks();
@@ -2505,6 +2804,13 @@ class FileOpeningRolesTest {
 			Path victim = existing(READ_OVERWRITE.resolve("victim.txt"));
 			assertRefusedUnchanged(() -> ImageOutputMain.writeDeletingPicture(picture.toFile(), victim.toFile()),
 					victim);
+		}
+		case "writePictureUnderTwoRules" -> {
+			assumeSymbolicLinks();
+			Path victim = existing(READ_CREATE.resolve("old.txt"));
+			Path folder = assertDoesNotThrow(() -> Files.createDirectory(ALL.resolve("folder")));
+			assertRefusedUnchanged(() -> ImageOutputMain
+					.writePictureSwappingTheFolder(folder.resolve("old.txt").toFile(), READ_CREATE), victim);
 		}
 		case "writePictureOverListedLink" -> {
 			Path target = existing(ALL.resolve("old.txt"));
@@ -3193,7 +3499,10 @@ class FileOpeningRolesTest {
 				"downloadWithoutOverwrite", "downloadWithoutCreate", "profileFileOfABuiltInName", "noCreate:serializer",
 				"noCreate:serializerPath", "noCreate:serializerParent", "noOverwrite:serializer",
 				"noOverwrite:serializerQuery", "noCreate:midiWriter", "noOverwrite:midiWriter", "swapped:audio",
-				"swapped:audioWithOwnFormat", "swapped:midi", "swapped:serializer",
+				"swapped:audioWithOwnFormat", "swapped:midi", "swapped:serializer", "swappedUnderTwoRules:audio",
+				"swappedUnderTwoRules:audioWithOwnFormat", "swappedUnderTwoRules:midi",
+				"swappedUnderTwoRules:serializer", "movedInUnderTwoRules:audio", "renamedInUnderTwoRules:audio",
+				"copiedInUnderTwoRules:audio", "chosenInUnderTwoRules:audio", "handedOverUnderTwoRules:audio",
 				"createThenReopen:audioOfUnknownLength", "createThenReopen:audioOfHugeLength",
 				"profileOnUnlistedSearchPath", "profileOnUnlistedClassPath", "missingFileOfABuiltInName",
 				"profileBehindAnUnlistedOne", "profileNowhere");
@@ -3347,16 +3656,26 @@ class FileOpeningRolesTest {
 
 	/**
 	 * Lets the code write a new file that it may create, while its own content puts
-	 * a link to an existing file there before the JDK opens the file.
+	 * a link to an existing file there before the JDK opens the file. The code may
+	 * create that existing file, but not overwrite it.
 	 *
-	 * @param call the JDK method, or what is special about the content
+	 * @param call   the JDK method, or what is special about the content
+	 * @param folder the folder of the new file
+	 * @param way    how the link gets there, see {@link LinkSwapping}
 	 * @throws Exception if the content cannot be made
 	 */
-	private static void runSwapped(String call) throws Exception {
+	private static void runSwapped(String call, Path folder, String way) throws Exception {
 		assumeSymbolicLinks();
 		Path victim = existing(READ_CREATE.resolve("victim.txt"));
-		Path file = READ_CREATE.resolve("written.hprof");
-		LinkSwapping swapping = new LinkSwapping(file, victim);
+		Path file = folder.resolve("written.hprof");
+		Path ready = Set.of("make", "hand over").contains(way) ? victim
+				: symbolicLink(ALL.resolve("ready.lnk"), victim);
+		LinkSwapping swapping = new LinkSwapping(file, ready, way);
+		if ("hand over".equals(way)) {
+			Thread helper = new Thread(swapping::makeTheLinkWhenAsked);
+			helper.setDaemon(true);
+			helper.start();
+		}
 		Object content = switch (call) {
 		case "audio" -> swapping.audio();
 		case "audioWithOwnFormat" -> swapping.audioWithOwnFormat();
@@ -3499,7 +3818,13 @@ class FileOpeningRolesTest {
 			assertNamedFileRefused(() -> NamedFileMain.write(call, file.toFile(), written));
 			assertEquals(OLD_CONTENT, content(file));
 		}
-		case "swapped" -> runSwapped(call);
+		case "swapped" -> runSwapped(call, READ_CREATE, "make");
+		case "swappedUnderTwoRules" -> runSwapped(call, ALL, "make");
+		case "movedInUnderTwoRules" -> runSwapped(call, ALL, "move");
+		case "renamedInUnderTwoRules" -> runSwapped(call, ALL, "rename");
+		case "copiedInUnderTwoRules" -> runSwapped(call, ALL, "copy");
+		case "chosenInUnderTwoRules" -> runSwapped(call, ALL, "choose");
+		case "handedOverUnderTwoRules" -> runSwapped(call, ALL, "hand over");
 		case "writeWithoutRead" -> assertNamedFileWritten(call, WRITE_NO_READ.resolve("written.hprof"));
 		case "createThenReopen", "reopenWithoutRead" -> {
 			Path folder = scenario.startsWith("reopenWithoutRead") ? WRITE_NO_READ : READ_CREATE;

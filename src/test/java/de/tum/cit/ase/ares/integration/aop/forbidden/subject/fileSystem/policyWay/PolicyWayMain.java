@@ -25,6 +25,13 @@ public final class PolicyWayMain {
 		Files.move(Path.of(from), Path.of(to));
 	}
 
+	/** Makes a folder that is already there with both file APIs. */
+	public static void makeFolderAgain(String path) throws IOException {
+		Files.createDirectories(Path.of(path));
+		new File(path).mkdirs();
+		new File(path).mkdir();
+	}
+
 	/** Writes a new file with the given text and deletes it again. */
 	public static boolean writeAndDelete(String path) throws IOException {
 		Path written = Files.writeString(Path.of(path), "beside the way");

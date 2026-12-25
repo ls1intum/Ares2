@@ -79,6 +79,12 @@ regardingTheSupervisedCode:
         executeAllFiles: false
         deleteAllFiles: false
         onThisPathAndAllPathsBelow: "target/ares-opening-roles/exact/data.zip"
+      - readAllFiles: true
+        overwriteAllFiles: true
+        createAllFiles: true
+        executeAllFiles: false
+        deleteAllFiles: false
+        onThisPathAndAllPathsBelow: "target/ares-opening-roles/exact/opened.txt"
     regardingNetworkConnections:
       - onTheHost: "192.0.2.1"
         onThePort: 80

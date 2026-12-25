@@ -99,7 +99,7 @@ class MessagesCatalogueTest {
 			"security.advice.denial.reason.attribute.view",
 			"security.advice.denial.reason.command.executable.path.not.allowed",
 			"security.advice.denial.reason.host.name.not.allowed",
-			"security.advice.denial.reason.other.code.before.writing.file",
+			"security.advice.denial.reason.other.code.before.writing.file", "security.advice.denial.reason.target.held",
 			"security.advice.denial.reason.policy.file.protected", "security.advice.denial.reason.test.ended",
 			"security.advice.denial.reason.limit.used.up.thread",
 			"security.advice.denial.reason.directory.relative.path",

@@ -8,8 +8,8 @@ import java.nio.file.Path;
 
 /**
  * Text the supervised code wrote itself that, when the JDK turns it into a
- * string, first changes one of the options the text is written with and puts a
- * link to another file where the text is about to be written.
+ * string, first changes one of the options the text is written with and makes
+ * the file the text is about to be written to.
  */
 public final class OptionChangingText implements CharSequence {
 
@@ -29,14 +29,14 @@ public final class OptionChangingText implements CharSequence {
 	private final OpenOption replacement;
 
 	/**
-	 * Where the link goes, the file the text is written to.
+	 * The file the text is written to.
 	 */
-	private final Path link;
+	private final Path file;
 
 	/**
-	 * The file the link points to.
+	 * What the file holds before.
 	 */
-	private final Path target;
+	private final String old;
 
 	/**
 	 * The text itself.
@@ -49,23 +49,23 @@ public final class OptionChangingText implements CharSequence {
 	 * @param options     the options the text is written with
 	 * @param index       which option is changed
 	 * @param replacement the option put in its place
-	 * @param link        where the link goes
-	 * @param target      the file the link points to
+	 * @param file        the file the text is written to
+	 * @param old         what the file holds before
 	 * @param text        the text
 	 */
 	@SuppressWarnings("PMD.ArrayIsStoredDirectly")
-	public OptionChangingText(OpenOption[] options, int index, OpenOption replacement, Path link, Path target,
+	public OptionChangingText(OpenOption[] options, int index, OpenOption replacement, Path file, String old,
 			String text) {
 		this.options = options;
 		this.index = index;
 		this.replacement = replacement;
-		this.link = link;
-		this.target = target;
+		this.file = file;
+		this.old = old;
 		this.text = text;
 	}
 
 	/**
-	 * Changes the option, puts the link in place, then returns the text.
+	 * Changes the option, makes the file, then returns the text.
 	 *
 	 * @return the text
 	 */
@@ -73,7 +73,7 @@ public final class OptionChangingText implements CharSequence {
 	public String toString() {
 		options[index] = replacement;
 		try {
-			Files.createSymbolicLink(link, target.toAbsolutePath());
+			Files.writeString(file, old);
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
 		}
