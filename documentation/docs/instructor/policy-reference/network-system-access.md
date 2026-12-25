@@ -107,7 +107,7 @@ Implemented by `NetworkPermission` in
   datagram channel on a port the code chooses listens there, so it needs the entry too. This holds
   for a port named in the constructor and for one named in a later `bind`. Ares refuses a
   server socket, datagram socket or multicast socket of a class from outside the JDK that the code
-  declares or creates, even on an allowed host and port. A library the code calls can open a datagram
+  creates with `new`, even on an allowed host and port. A library the code calls can open a datagram
   socket of a class of its own. The code can bind such a socket to a port the entry names. With
   instrumentation, a port the library binds needs the entry too. Ares refuses to connect, send or
   receive through such a socket, with AspectJ only where the code itself does so.

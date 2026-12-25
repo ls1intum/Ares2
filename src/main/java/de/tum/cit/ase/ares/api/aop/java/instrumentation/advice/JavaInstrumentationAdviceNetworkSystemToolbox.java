@@ -344,8 +344,8 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 
 	/**
 	 * Tells whether a call binds a datagram socket of a class from outside the JDK.
-	 * Only a library can have created it. The address given to the call is all
-	 * there is to check: a socket that is not bound yet has no peer.
+	 * The address given to the call is all there is to check: a socket that is not
+	 * bound yet has no peer.
 	 *
 	 * @param declaringTypeName the class of the called method
 	 * @param methodName        the called method
