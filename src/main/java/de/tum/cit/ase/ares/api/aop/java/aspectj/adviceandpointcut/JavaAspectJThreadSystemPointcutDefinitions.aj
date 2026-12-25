@@ -63,8 +63,8 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
 
     // The pool calls that hand over a batch of tasks: checked on a copy, which the pool then runs.
     pointcut taskBatchCalls(): (
-            call(* java.util.concurrent.ExecutorService+.invokeAll(..)) ||
-            call(* java.util.concurrent.ExecutorService+.invokeAny(..))
+            call(* java.util.concurrent.ExecutorService+.invokeAll(java.util.Collection, ..)) ||
+            call(* java.util.concurrent.ExecutorService+.invokeAny(java.util.Collection, ..))
             ) && !within(de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationThreadSystemCallSite);
 
     // The pool calls that hand over one task: the task stays validated for the call.

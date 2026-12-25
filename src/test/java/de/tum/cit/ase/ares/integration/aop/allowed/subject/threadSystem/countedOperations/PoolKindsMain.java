@@ -36,6 +36,22 @@ public final class PoolKindsMain {
 	}
 
 	/**
+	 * Hands one {@link CountedCall} to the {@code invokeAll} for lists that
+	 * {@link ExecutingPool} adds.
+	 *
+	 * @return how many tasks ran
+	 * @throws InterruptedException if the wait is interrupted
+	 */
+	public static int invokeAllForLists() throws InterruptedException {
+		ExecutingPool pool = new ExecutingPool();
+		try {
+			return pool.invokeAll(batch(1)).size();
+		} finally {
+			pool.shutdown();
+		}
+	}
+
+	/**
 	 * Hands a batch of {@link CountedCall}s to {@code invokeAny}.
 	 *
 	 * @param pool  the pool, shut down afterwards
