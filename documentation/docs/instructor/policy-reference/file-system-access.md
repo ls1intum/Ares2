@@ -128,7 +128,7 @@ With instrumentation, Ares checks the questions the JDK asks while it carries ou
 - `Files.createDirectories` asks about the folders above a permitted path.
 - The JVM looks for a class file or an archive while it loads a class.
 - The JDK looks for its own stored list of fonts.
-- The JDK searches for a colour profile it holds itself, or for one in a file an entry names.
+- The JDK searches for a colour profile. Ares checks the file the search finds. It refuses a name with `.` or `..` that only the search folders can resolve.
 - A class loader looks up a file on the class path, for example when a library calls `ClassLoader.getResource` or `ResourceBundle.getBundle`. The code learns whether the file is there. Ares refuses opening it unless a file rule names it.
 
 What this check does not cover:
