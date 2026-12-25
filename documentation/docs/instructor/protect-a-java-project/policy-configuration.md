@@ -152,11 +152,11 @@ count too, since the build compiles them to the same output, and so does a `.cla
 as a resource. The check leaves out Ares' own packages, the test classes the policy names, and
 package and module descriptors.
 
-Ares looks in `target/classes` for Maven. For Gradle it looks in the `main` folder of each language
-below `build/classes` and in `build/resources/main`. It does not read the output of other modules.
-Ares analyses the output of Java only. It therefore refuses a class of the supervised package in
-the other folders as well, such as a Kotlin class or a `.class` file among the resources. An exact
-copy of a class in the output of Java is no problem.
+Ares looks in `target/classes` for Maven. For Gradle it looks in `build/classes/java/main` and in
+`build/resources/main`. It does not read the output of other modules or of other languages, such as
+`build/classes/kotlin/main`. Among the resources of a Gradle project, Ares refuses a `.class` file
+of the supervised package as well, since it analyses the output of Java only. An exact copy of a
+class in the output of Java is no problem.
 
 Precompile mode does not check this. There you have to make sure yourself that the project holds no
 class outside the supervised package.

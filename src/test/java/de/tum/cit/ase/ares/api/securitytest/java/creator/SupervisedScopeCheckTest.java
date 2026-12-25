@@ -174,28 +174,27 @@ class SupervisedScopeCheckTest {
 	}
 
 	/**
-	 * Gradle's further output folders are on the class path too, but Ares analyses
-	 * none of them. So a class there is refused, of the supervised package or not,
-	 * while other files and the output of another source set pass. The build folder
-	 * may have another name.
+	 * Gradle's resources are on the class path too, but Ares does not analyse them.
+	 * So a class there is refused, of the supervised package or not, while other
+	 * files, the output of another source set and that of another language pass.
+	 * The build folder may have another name.
 	 *
 	 * @param className the class, as a path
 	 * @param build     the build folder
-	 * @param folder    the output folder in it
 	 * @param project   the project folder
 	 * @throws IOException if a file cannot be written
 	 */
 	@ParameterizedTest
-	@CsvSource({ "org/example/Inside, build, classes/kotlin/main", "org/example/Inside, build, resources/main",
-			"org/evil/Evil, build, classes/kotlin/main", "org/evil/Evil, build, resources/main",
-			"org/example/Inside, out, classes/kotlin/main", "org/evil/Evil, out, resources/main" })
-	void classInAFurtherGradleOutputIsRefused(String className, String build, String folder, @TempDir Path project)
+	@CsvSource({ "org/example/Inside, build", "org/evil/Evil, build", "org/example/Inside, out", "org/evil/Evil, out" })
+	void classAmongTheGradleResourcesIsRefused(String className, String build, @TempDir Path project)
 			throws IOException {
 		Path javaOutput = project.resolve(build).resolve("classes/java/main");
-		Path output = project.resolve(build).resolve(folder);
+		Path output = project.resolve(build).resolve("resources/main");
+		Path kotlinOutput = project.resolve(build).resolve("classes/kotlin/main");
 		touch(javaOutput.resolve("org/example/Penguin.class"));
 		touch(output.resolve("org/example/notes.txt"));
-		touch(output.resolve("META-INF/exercise.kotlin_module"));
+		touch(kotlinOutput.resolve("META-INF/exercise.kotlin_module"));
+		touch(kotlinOutput.resolve(className + ".class"));
 		touch(output.resolveSibling("test").resolve("org/example/Other.class"));
 		touch(javaOutput.resolveSibling("integration").resolve("org/example/Other.class"));
 		Executable check = () -> SupervisedScopeCheck.requireScopeToMatchPackage(List.of("org.example.Penguin"),
@@ -207,7 +206,7 @@ class SupervisedScopeCheckTest {
 	}
 
 	/**
-	 * A copy of an analysed class in a further output passes, but not one that
+	 * A copy of an analysed class among the resources passes, but not one that
 	 * differs, which could run in place of the analysed class. An exempted class
 	 * and Ares' own packages take no part there either.
 	 *
@@ -215,7 +214,7 @@ class SupervisedScopeCheckTest {
 	 * @throws IOException if a file cannot be written
 	 */
 	@Test
-	void onlyAnEqualCopyInAFurtherGradleOutputPasses(@TempDir Path project) throws IOException {
+	void onlyAnEqualCopyAmongTheGradleResourcesPasses(@TempDir Path project) throws IOException {
 		Path javaOutput = project.resolve("build/classes/java/main");
 		Path resources = project.resolve("build/resources/main");
 		touch(javaOutput.resolve("org/example/Penguin.class"));

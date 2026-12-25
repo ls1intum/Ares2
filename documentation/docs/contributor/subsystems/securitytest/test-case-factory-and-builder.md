@@ -530,7 +530,7 @@ Step 1 is skipped entirely when the discovered source roots are not known to be 
 > - a class file under `META-INF/versions`;
 > - an output root that exists but cannot be read.
 >
-> The importer never reads `module-info.class`, so the check does not count it. This runs on the policy-free path only. With a policy, `SupervisedScopeCheck` refuses a class outside the pinned package in the same output, wherever `withinPath` may point. In Gradle's further output folders it refuses every class, including one of the pinned package, unless it equals the one in the output of Java. It leaves only Ares' own packages and exempted classes out. Only `executeTestCases()` calls it, so Precompile does not check this.
+> The importer never reads `module-info.class`, so the check does not count it. This runs on the policy-free path only. With a policy, `SupervisedScopeCheck` refuses a class outside the pinned package in the same output, wherever `withinPath` may point. In Gradle's `build/resources/main` it refuses every class, including one of the pinned package, unless it equals the one in the output of Java. It does not read the output of another language, such as `build/classes/kotlin/main`. It leaves only Ares' own packages and exempted classes out. Only `executeTestCases()` calls it, so Precompile does not check this.
 >
 > **An output root holding nothing passes, with a warning, and so does one holding only `package-info` or `module-info`.** There is then no supervisable class, so enforcement is vacuous rather than mis-scoped, and an exercise whose supervised package is still empty must not fail for being empty. That log line is the only signal, and a suite that analyses nothing reports success.
 >
