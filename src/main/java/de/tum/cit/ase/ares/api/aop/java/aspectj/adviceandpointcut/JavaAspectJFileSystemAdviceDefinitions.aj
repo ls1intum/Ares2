@@ -2840,17 +2840,25 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * @return whether it can
 	 */
 	private static boolean isOnTheWayTo(@Nullable Path changed, @Nonnull Path file) {
-		if (changed == null || changed.getParent() == null) {
+		Path folder = changed == null ? null : changed.getParent();
+		Path name = changed == null ? null : changed.getFileName();
+		if (folder == null || name == null) {
 			return true;
 		}
 		try {
-			for (Path part = file; part.getParent() != null; part = part.getParent()) {
-				if (Files.exists(part, LinkOption.NOFOLLOW_LINKS) && Files.exists(changed, LinkOption.NOFOLLOW_LINKS)
-						&& Files.isSameFile(part, changed)
-						|| canBeTheSameName(part.getFileName(), changed.getFileName()) && Files.exists(part.getParent())
-								&& Files.isSameFile(part.getParent(), changed.getParent())) {
+			Path part = file;
+			Path above = part.getParent();
+			while (above != null) {
+				Path partName = part.getFileName();
+				if (partName == null
+						|| Files.exists(part, LinkOption.NOFOLLOW_LINKS)
+								&& Files.exists(changed, LinkOption.NOFOLLOW_LINKS) && Files.isSameFile(part, changed)
+						|| canBeTheSameName(partName, name) && Files.exists(above)
+								&& Files.isSameFile(above, folder)) {
 					return true;
 				}
+				part = above;
+				above = part.getParent();
 			}
 			return false;
 		} catch (IOException unknown) {
