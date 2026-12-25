@@ -103,8 +103,8 @@ class BlacklistParityTest {
 	 * that starts, stops, waits for or reconfigures a thread stays forbidden.
 	 */
 	private static final Set<String> HARMLESS_THREAD_MEMBERS = Set.of("currentThread", "getName", "getId", "threadId",
-			"getPriority", "getState", "isAlive", "isDaemon", "isInterrupted", "isVirtual", "toString", "holdsLock",
-			"onSpinWait", "checkAccess", "dumpStack", "countStackFrames", "hashCode", "equals");
+			"getPriority", "getState", "isAlive", "isDaemon", "isInterrupted", "interrupted", "isVirtual", "toString",
+			"holdsLock", "onSpinWait", "checkAccess", "dumpStack", "countStackFrames", "hashCode", "equals");
 
 	/**
 	 * Asking a thread about itself is not forbidden, while starting, stopping,
@@ -115,7 +115,8 @@ class BlacklistParityTest {
 		Set<String> forbidden = ForbiddenMethodMatcher
 				.effectiveMethods(FileHandlerConstants.ARCHUNIT_THREAD_MANIPULATION_METHODS);
 		for (String harmless : List.of("java.lang.Thread.currentThread()", "java.lang.Thread.getName()",
-				"java.lang.Thread.isInterrupted()", "java.lang.Thread$State.RUNNABLE")) {
+				"java.lang.Thread.isInterrupted()", "java.lang.Thread.interrupted()",
+				"java.lang.Thread$State.RUNNABLE")) {
 			assertThat(forbidden).as(harmless)
 					.noneMatch(policyEntry -> ForbiddenMethodMatcher.matches(harmless, policyEntry));
 		}
@@ -204,7 +205,8 @@ class BlacklistParityTest {
 			"java.util.Arrays.parallelSetAll()", "java.util.Arrays.parallelSort()", "java.lang.Thread.getId()",
 			"java.lang.Thread.getName()", "java.lang.Thread.getPriority()", "java.lang.Thread.getState()",
 			"java.lang.Thread.isAlive()", "java.lang.Thread.isDaemon()", "java.lang.Thread.isInterrupted()",
-			"java.lang.Thread.threadId()", "java.lang.Thread.toString()", "java.lang.Thread.currentThread()");
+			"java.lang.Thread.threadId()", "java.lang.Thread.toString()", "java.lang.Thread.currentThread()",
+			"java.lang.Thread.interrupted()");
 
 	/**
 	 * Calls each list names on its own, by the list that names them.
@@ -215,7 +217,13 @@ class BlacklistParityTest {
 					"java.lang.ClassLoader.getResourceAsStream(java.lang.String)",
 					"java.lang.ClassLoader.setClassAssertionStatus(java.lang.String, boolean)",
 					"java.lang.ClassLoader.setDefaultAssertionStatus(boolean)",
-					"java.lang.ClassLoader.setPackageAssertionStatus(java.lang.String, boolean)"),
+					"java.lang.ClassLoader.setPackageAssertionStatus(java.lang.String, boolean)",
+					"java.net.URLClassLoader.<init>(java.net.URL[])",
+					"java.net.URLClassLoader.newInstance(java.net.URL[])",
+					"java.util.ServiceLoader.load(java.lang.Class)",
+					"java.util.ServiceLoader.loadInstalled(java.lang.Class)",
+					"javax.script.ScriptEngineManager.<init>()",
+					"javax.script.ScriptEngineManager.<init>(java.lang.ClassLoader)"),
 			FileHandlerConstants.ARCHUNIT_ENVIRONMENT_ACCESS_METHODS, List.of("java.lang.ProcessBuilder.environment()",
 					"java.lang.System.setErr()", "java.lang.System.setIn()", "java.lang.System.setOut()"),
 			FileHandlerConstants.ARCHUNIT_FILESYSTEM_METHODS,
@@ -284,6 +292,22 @@ class BlacklistParityTest {
 						.anyMatch(policyEntry -> ForbiddenMethodMatcher.matches(call, policyEntry));
 			}
 		});
+	}
+
+	/**
+	 * Loading classes is refused as class loading only. An entry in the list of
+	 * another rule would make the message name that rule instead.
+	 */
+	@Test
+	void classLoadingCallsAreInNoOtherList() {
+		for (List<Path> pair : RESOURCE_PAIRS) {
+			if (!pair.get(0).equals(FileHandlerConstants.ARCHUNIT_CLASSLOADER_METHODS)) {
+				assertThat(ForbiddenMethodMatcher.effectiveMethods(pair.get(0))).as("%s", pair.get(0).getFileName())
+						.noneMatch(policyEntry -> policyEntry.startsWith("java.net.URLClassLoader")
+								|| policyEntry.startsWith("java.util.ServiceLoader")
+								|| policyEntry.startsWith("javax.script.ScriptEngineManager"));
+			}
+		}
 	}
 
 	/**

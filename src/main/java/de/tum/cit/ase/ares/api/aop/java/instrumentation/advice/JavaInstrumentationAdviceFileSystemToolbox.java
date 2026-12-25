@@ -671,19 +671,42 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	/**
 	 * Tells whether an action works on a path's entry rather than on what a link
-	 * there points to: a delete, and the create or overwrite of a move or rename,
-	 * which move or replace the link itself, even one that points nowhere.
+	 * there points to: a delete, the create or overwrite of a move or rename, which
+	 * move or replace the link itself, even one that points nowhere, and taking an
+	 * attribute view that does not follow links.
 	 *
 	 * @param action            the action
 	 * @param declaringTypeName the class
 	 * @param methodName        the method
+	 * @param parameters        the arguments
 	 * @param instance          the receiver, or {@code null}
 	 * @return true if the values are checked as entries
 	 */
 	private static boolean actsOnEntries(@Nonnull String action, @Nonnull String declaringTypeName,
-			@Nonnull String methodName, @Nullable Object instance) {
+			@Nonnull String methodName, @Nullable Object[] parameters, @Nullable Object instance) {
 		return "delete".equals(action) || (("overwrite".equals(action) || "create".equals(action))
-				&& isMoveOrRename(declaringTypeName, methodName, instance));
+				&& (isMoveOrRename(declaringTypeName, methodName, instance)
+						|| isAttributeViewOfTheLinkItself(declaringTypeName, methodName, parameters, instance)));
+	}
+
+	/**
+	 * Tells whether a call takes an attribute view that does not follow links, so
+	 * the view changes a link itself. Not following is the only {@link LinkOption}
+	 * there is, so any option counts. Its value is not read, as other code could
+	 * change it after the check.
+	 *
+	 * @param declaringTypeName the class
+	 * @param methodName        the method
+	 * @param parameters        the arguments
+	 * @param instance          the receiver, or {@code null}
+	 * @return true for a view that does not follow links
+	 */
+	private static boolean isAttributeViewOfTheLinkItself(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object[] parameters, @Nullable Object instance) {
+		return "getFileAttributeView".equals(methodName)
+				&& (isFilesOrProvider(declaringTypeName, instance)
+						|| instance instanceof java.nio.file.SecureDirectoryStream)
+				&& parameterAt(parameters, 2) instanceof LinkOption[] options && options.length > 0;
 	}
 
 	/**
@@ -1179,7 +1202,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			return;
 		}
 		boolean foldersAboveCount = changesAFolderAbove(effectiveActions);
-		boolean onEntries = actsOnEntries(calledAction, declaringTypeName, methodName, instance);
+		boolean onEntries = actsOnEntries(calledAction, declaringTypeName, methodName, parameters, instance);
 		boolean logHandler = isLogFileHandlerCreation(declaringTypeName, methodName);
 		@Nullable
 		Object[] changeTargets = logHandler ? new Object[0]
@@ -3663,6 +3686,25 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
+	 * Gives the reason a file access is refused. For an attribute view it adds how
+	 * to read attributes without one, since the refusal names overwriting even to
+	 * code that only reads.
+	 *
+	 * @param action              the refused action
+	 * @param noAllowRule         whether no rule allows the action at all
+	 * @param fullMethodSignature the called method's signature
+	 * @return the reason clause
+	 */
+	@Nonnull
+	private static String fileDenialReason(@Nonnull String action, boolean noAllowRule,
+			@Nonnull String fullMethodSignature) {
+		String reason = buildDenialReason("file", action, noAllowRule);
+		return fullMethodSignature.contains(".getFileAttributeView(")
+				? localize("security.advice.denial.reason.attribute.view", reason)
+				: reason;
+	}
+
+	/**
 	 * Refuses a relative path given to a secure directory stream, unless the action
 	 * is allowed for every path. Such a path names a file inside the stream's
 	 * directory, which Ares cannot see, so it cannot be checked. A path of a type
@@ -3680,8 +3722,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			@Nonnull String fileSystemMethodToCheck, @Nullable String studentCalledMethod,
 			@Nonnull String fullMethodSignature) {
 		@Nullable
-		String[] allowedPaths = "inspect".equals(action) ? inspectablePaths()
-				: getValueFromSettings(settingKeyOf(action));
+		String[] allowedPaths = getValueFromSettings(settingKeyOf(action));
 		if (parameters == null || allowsAllPaths(allowedPaths)) {
 			return;
 		}
@@ -4683,8 +4724,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		@Nullable
 		String pathIllegallyInteractedThroughParameter = (parameters == null || parameters.length == 0) ? null
-				: checkValuesOfAction(actsOnEntries(action, declaringTypeName, methodName, instance), namedLinks,
-						parameters, allowedPaths,
+				: checkValuesOfAction(actsOnEntries(action, declaringTypeName, methodName, parameters, instance),
+						namedLinks, parameters, allowedPaths,
 						parameterIgnoreValues(declaringTypeName + "." + methodName, methodName, parameters, instance),
 						allowNonExistingPathsToBeConsidered);
 		String messageAction = action;
@@ -4710,13 +4751,13 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 						localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
 								localizeAction(messageAction), pathIllegallyInteractedThroughParameter,
 								describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
-								buildDenialReason("file", action, noAllowRuleConfigured)));
+								fileDenialReason(action, noAllowRuleConfigured, fullMethodSignature)));
 			}
 		}
 		@Nullable
 		String pathIllegallyInteractedThroughReceiver = instance == null ? null
-				: checkValuesOfAction(actsOnEntries(action, declaringTypeName, methodName, instance), namedLinks,
-						new Object[] { instance }, allowedPaths, IgnoreValues.NONE,
+				: checkValuesOfAction(actsOnEntries(action, declaringTypeName, methodName, parameters, instance),
+						namedLinks, new Object[] { instance }, allowedPaths, IgnoreValues.NONE,
 						allowNonExistingPathsToBeConsidered);
 		if (pathIllegallyInteractedThroughReceiver != null) {
 			boolean isInternalAllowed = pathIllegallyInteractedThroughReceiver.endsWith(".class")
@@ -4750,8 +4791,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		@Nullable
 		String pathIllegallyInteractedThroughAttribute = (attributes == null || attributes.length == 0) ? null
-				: checkValuesOfAction(actsOnEntries(action, declaringTypeName, methodName, instance), namedLinks,
-						attributes, allowedPaths, FILE_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT
+				: checkValuesOfAction(actsOnEntries(action, declaringTypeName, methodName, parameters, instance),
+						namedLinks, attributes, allowedPaths, FILE_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT
 								.getOrDefault(declaringTypeName + "." + methodName, IgnoreValues.NONE),
 						allowNonExistingPathsToBeConsidered);
 		if (pathIllegallyInteractedThroughAttribute != null) {
@@ -4918,10 +4959,6 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			@Nonnull String fullMethodSignature) {
 		if (isAnotherAresCheckAsking(restrictedPackage)) {
 			return;
-		}
-		if (instance instanceof java.nio.file.SecureDirectoryStream) {
-			refuseRelativeSecureDirectoryPaths("inspect", parameters, fileSystemMethodToCheck, studentCalledMethod,
-					fullMethodSignature);
 		}
 		String[] inspectablePaths = inspectablePaths();
 		List<Object> observed = new ArrayList<>();
@@ -5175,7 +5212,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			@Nullable
 			String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
 
-			if ("inspect".equals(action)) {
+			if ("inspect".equals(action)
+					|| "getFileAttributeView".equals(methodName) && isJdkTakingAnAttributeViewForItself()) {
 				checkInspection(declaringTypeName, methodName, parameters, instance, restrictedPackage,
 						fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
 				return;
