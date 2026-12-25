@@ -497,7 +497,6 @@ public class JupiterSecurityExtension
 	public void beforeTestExecution(ExtensionContext extensionContext) throws Exception {
 		try {
 			if (isFactory(extensionContext)) {
-				extensionContext.getStore(NAMESPACE).put(DYNAMIC_TEST_LOCALES_KEY, DefaultLocales.now());
 				guardContainer(extensionContext);
 			}
 			prepareSecurityOnce(extensionContext);
@@ -832,8 +831,8 @@ public class JupiterSecurityExtension
 	 * Arms the guard for one invocation, such as a constructor, a lifecycle method
 	 * or a test, and closes it afterwards. A failure is reported as
 	 * {@link JupiterTestGuard#invocationFailure} allows, so setup code follows the
-	 * same rules as the test. A dynamic test gets the default locales its factory
-	 * began with, since code that made the test may have changed them.
+	 * same rules as the test. A dynamic test gets the default locales from when its
+	 * factory returned, since code that made the test may have changed them.
 	 */
 	@Override
 	public <T> T interceptGenericInvocation(Invocation<T> invocation, ExtensionContext extensionContext,
@@ -865,7 +864,24 @@ public class JupiterSecurityExtension
 		if (failure != null) {
 			throw reportedFailure(extensionContext, invocationContext, failure);
 		}
+		if (isFactoryMethod(extensionContext, invocationContext)) {
+			extensionContext.getStore(NAMESPACE).put(DYNAMIC_TEST_LOCALES_KEY, DefaultLocales.now());
+		}
 		return result;
+	}
+
+	/**
+	 * Tells whether JUnit calls the factory method itself, not a method around it
+	 * or one of its dynamic tests.
+	 *
+	 * @param extensionContext  the context JUnit called with
+	 * @param invocationContext the called method, or empty for a dynamic test
+	 * @return whether it is the factory method
+	 */
+	private static boolean isFactoryMethod(ExtensionContext extensionContext,
+			Optional<ReflectiveInvocationContext<?>> invocationContext) {
+		return isFactory(extensionContext) && invocationContext.map(ReflectiveInvocationContext::getExecutable)
+				.equals(extensionContext.getTestMethod());
 	}
 
 	/**
