@@ -825,7 +825,7 @@ class FileOpeningRolesTest {
 				"filesCopyReplacingExactlyListedDanglingLink", "filesMoveReplacingExactlyListedDanglingLink",
 				"secureDirectoryMoveReplacingDanglingLink", "secureDirectoryMoveReplacingExactlyListedDanglingLink",
 				"openingsWithOwnArgumentsThenLink", "openingsOfTheOnlyListedFile",
-				"newByteChannelWhileAnotherLinkMoves");
+				"asynchronousOpeningsOfTheOnlyListedFile", "newByteChannelWhileAnotherLinkMoves");
 	}
 
 	/**
@@ -910,11 +910,12 @@ class FileOpeningRolesTest {
 	 * shared channel threads, checked as threads under instrumentation.
 	 */
 	private static final List<String> ASYNCHRONOUS_OPENINGS = List.of("providerAsynchronousFileChannelNewWithAttribute",
-			"asynchronousFileChannelOpenNewWithAttribute", "asynchronousFileChannelReadListed");
+			"asynchronousFileChannelOpenNewWithAttribute", "asynchronousFileChannelReadListed",
+			"asynchronousOpeningsOfTheOnlyListedFile");
 
 	/**
-	 * The same openings as {@link #ASYNCHRONOUS_OPENINGS}, refused on Windows under
-	 * instrumentation because the policy grants no thread.
+	 * The kinds of opening in {@link #ASYNCHRONOUS_OPENINGS}, one scenario each,
+	 * refused on Windows under instrumentation because the policy grants no thread.
 	 */
 	private static final List<String> ASYNCHRONOUS_OPENINGS_ON_WINDOWS = List.of(
 			"providerAsynchronousFileChannelStartingJdkThreads", "asynchronousFileChannelOpenStartingJdkThreads",
@@ -1294,27 +1295,37 @@ class FileOpeningRolesTest {
 	}
 
 	/**
-	 * Opens the only file that the rules name in its folder, with an own argument
+	 * Makes the only file that the rules name in its folder, with an own argument
 	 * for each opening. The folder itself may not be read or inspected, so a look
 	 * at it by Ares must not count as one by the code.
+	 *
+	 * @param openings the openings, as {@link #openWith} names them
+	 * @return the file
 	 */
-	private static void assertTheOnlyListedFileOpens() {
+	private static Path assertTheOnlyListedFileOpens(String... openings) {
 		Path only = EXACT.resolve("opened.txt");
-		FileAttribute<?> attribute = creationAttribute(ALL);
-		for (String opening : List.of("writeStringUnderTwoRules", "newBufferedWriterUnderTwoRules",
-				"newByteChannelUnderTwoRules", "providerByteChannelUnderTwoRules", "providerFileChannelUnderTwoRules",
-				"providerAsynchronousFileChannelUnderTwoRules", "fileChannelOpenUnderTwoRules",
-				"asynchronousFileChannelOpenUnderTwoRules")) {
+		for (String opening : openings) {
 			assertDoesNotThrow(() -> Files.deleteIfExists(only));
-			assertDoesNotThrow(() -> openWith(opening, only, ownText(), ownCharset(), attribute), opening);
+			assertDoesNotThrow(() -> openWith(opening, only, ownText(), ownCharset(), creationAttribute(ALL)), opening);
 			assertTrue(Files.isRegularFile(only), opening);
 		}
+		return only;
+	}
+
+	/**
+	 * Opens that file in the ways that start no thread, then reads it, writes a
+	 * sound to it and makes a folder in its place.
+	 */
+	private static void assertTheOnlyListedFileOpensInEveryWay() {
+		Path only = assertTheOnlyListedFileOpens("writeStringUnderTwoRules", "newBufferedWriterUnderTwoRules",
+				"newByteChannelUnderTwoRules", "providerByteChannelUnderTwoRules", "providerFileChannelUnderTwoRules",
+				"fileChannelOpenUnderTwoRules");
 		existing(only);
 		assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> FileOpeningRolesMain.scannerRead(only, ownCharset())));
 		assertDoesNotThrow(() -> Files.delete(only));
 		assertDoesNotThrow(() -> NamedFileMain.write("audio", only.toFile(), ownSound()));
 		assertDoesNotThrow(() -> Files.delete(only));
-		assertDoesNotThrow(() -> FileOpeningRolesMain.createDirectory(only, attribute));
+		assertDoesNotThrow(() -> FileOpeningRolesMain.createDirectory(only, creationAttribute(ALL)));
 		assertTrue(Files.isDirectory(only));
 	}
 
@@ -1577,7 +1588,9 @@ class FileOpeningRolesTest {
 					linkSwapping(moved, ready), NEW_CONTENT), out);
 			assertTrue(Files.isSymbolicLink(moved));
 		}
-		case "openingsOfTheOnlyListedFile" -> assertTheOnlyListedFileOpens();
+		case "openingsOfTheOnlyListedFile" -> assertTheOnlyListedFileOpensInEveryWay();
+		case "asynchronousOpeningsOfTheOnlyListedFile" -> assertTheOnlyListedFileOpens(
+				"providerAsynchronousFileChannelUnderTwoRules", "asynchronousFileChannelOpenUnderTwoRules");
 		case "openingsWithOwnArgumentsThenLink" -> assertOwnArgumentsAreAllowed();
 		case "providerSymbolicLink" -> {
 			Path target = existing(READ_CREATE.resolve("target.txt")).toAbsolutePath();
