@@ -235,7 +235,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 * @throws ReflectiveOperationException if this JDK keeps no such list
 	 */
 	@Nonnull
-	private static List<Thread> virtualThreads() throws ReflectiveOperationException {
+	static List<Thread> virtualThreads() throws ReflectiveOperationException {
 		Class<?> container = Class.forName("jdk.internal.vm.ThreadContainer");
 		Method threads = container.getMethod("threads");
 		Method children = container.getMethod("children");
