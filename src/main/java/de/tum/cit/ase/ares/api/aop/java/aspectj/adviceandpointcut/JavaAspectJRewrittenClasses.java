@@ -8,6 +8,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 import org.aspectj.lang.Signature;
+import org.aspectj.lang.reflect.ConstructorSignature;
 
 /**
  * Remembers the woven classes the agent prepared while they loaded. In such a
@@ -103,7 +104,7 @@ final class JavaAspectJRewrittenClasses {
 	 * @return {@code true} for a constructor of a prepared class
 	 */
 	static boolean isConstructorOf(@Nonnull Signature signature) {
-		return "<init>".equals(signature.getName()) && checksItsConstruction(signature.getDeclaringType());
+		return signature instanceof ConstructorSignature && checksItsConstruction(signature.getDeclaringType());
 	}
 
 	/**

@@ -31,6 +31,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.unwovenCalls.HandOversMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.unwovenCalls.OverridesMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.unwovenCalls.UnwovenCallsMain;
 
@@ -230,6 +231,20 @@ class UnwovenCallsTest {
 		overrides();
 	}
 
+	/** Tasks an executor wraps or exchanges, ArchUnit and AspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyUnwovenCalls.yaml", withinPath = WITHIN)
+	void handOversMavenArchunitAspectJ() {
+		handOvers();
+	}
+
+	/** Tasks an executor wraps or exchanges, WALA and AspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/aspectj/PolicyUnwovenCalls.yaml", withinPath = WITHIN)
+	void handOversMavenWalaAspectJ() {
+		handOvers();
+	}
+
 	/** A file that appears after the check, ArchUnit and AspectJ. */
 	@PublicTest
 	@Policy(value = POLICIES + "archunit/aspectj/PolicyUnwovenCalls.yaml", withinPath = WITHIN)
@@ -363,6 +378,21 @@ class UnwovenCallsTest {
 		} finally {
 			pool.shutdown();
 		}
+	}
+
+	/**
+	 * Hands tasks to executors of the student. A batch stays the one that was
+	 * checked, and a task counts once although the executor wraps it itself. The
+	 * policy permits two tasks for each. AspectJ only: with instrumentation the
+	 * call is no different from a direct one.
+	 */
+	private static void handOvers() {
+		assertRefused("", "tasks", HandOversMain::invokeAnyThroughReference);
+		assertRefused("", "tasks", HandOversMain::invokeAllThroughSuper);
+		assertFalse(HandOversMain.hasUnlistedRun());
+		assertDoesNotThrow(HandOversMain::submitThroughReference);
+		assertDoesNotThrow(HandOversMain::submitThroughSuper);
+		assertRefused("submitThroughReference", "WrappedTask", HandOversMain::submitThroughReference);
 	}
 
 	/**

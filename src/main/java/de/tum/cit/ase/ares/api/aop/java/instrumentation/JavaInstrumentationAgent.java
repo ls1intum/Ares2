@@ -9,6 +9,7 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -250,6 +251,7 @@ public final class JavaInstrumentationAgent {
 					throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
 							.localize("security.instrumentation.agent.not.attached"));
 				}
+				loadNestHosts(currentInstrumentation);
 				callWeaveRecord(bootWeaveRecord(), "open");
 				installAgentBuilder(currentInstrumentation, currentFactory, guardedPointcuts());
 				installThreadCallSiteBuilder(currentInstrumentation, currentFactory);
@@ -267,6 +269,19 @@ public final class JavaInstrumentationAgent {
 			}
 			activated = true;
 		}
+	}
+
+	/**
+	 * Loads the class each loaded class is nested in. Byte Buddy asks for it while
+	 * it transforms the nested one, and the JVM offers a class loaded at that
+	 * moment to no transformer, so it would miss the preparation for AspectJ
+	 * policies.
+	 *
+	 * @param inst The instrumentation instance.
+	 */
+	private static void loadNestHosts(Instrumentation inst) {
+		Arrays.stream(inst.getAllLoadedClasses()).filter(type -> type.getClassLoader() != null)
+				.forEach(Class::getNestHost);
 	}
 
 	/**

@@ -1697,9 +1697,10 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	 * @param method   the method name and parameter types
 	 * @param policy   the thread classes of the policy it was counted under
 	 * @param counted  the positions of the lowered thread numbers
+	 * @param tasks    the tasks validated for the call, or {@code null}
 	 */
 	private record CountedOverride(@Nonnull Object instance, @Nonnull String method, @Nonnull Object policy,
-			@Nonnull List<Integer> counted) {
+			@Nonnull List<Integer> counted, @Nullable IdentityHashMap<Object, int[]> tasks) {
 
 		/**
 		 * Whether this is the call that led to the given one through {@code super}.
@@ -1728,16 +1729,18 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 
 	/**
 	 * Notes that a counted call reaches a method, such as an override, whose call of
-	 * one of the same name through {@code super} is checked too. That call counts then and this one does not, so that
-	 * one thread counts once. A call through {@code super} starts at the class it
-	 * names, any other one at the class of the object.
+	 * one of the same name through {@code super} is checked too. That call counts
+	 * then and this one does not, so that one thread counts once. A call through
+	 * {@code super} starts at the class it names, any other one at the class of the
+	 * object.
 	 *
 	 * @param instance  the object
 	 * @param joinPoint the call
 	 * @param policy    the thread classes of the current policy
+	 * @param tasks     the tasks validated for the call, or {@code null}
 	 */
 	private static void noteCountOfOverride(@Nullable Object instance, @Nonnull JoinPoint joinPoint,
-			@Nullable Object policy) {
+			@Nullable Object policy, @Nullable IdentityHashMap<Object, int[]> tasks) {
 		if (instance == null || policy == null || COUNTED_NOW.get().isEmpty()) {
 			return;
 		}
@@ -1749,7 +1752,8 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 			return;
 		}
 		Deque<CountedOverride> overrides = COUNTED_OVERRIDES.get();
-		overrides.push(new CountedOverride(instance, calledMethod(joinPoint), policy, List.copyOf(COUNTED_NOW.get())));
+		overrides.push(new CountedOverride(instance, calledMethod(joinPoint), policy, List.copyOf(COUNTED_NOW.get()),
+				tasks));
 		if (overrides.size() > COUNTED_OVERRIDES_KEPT) {
 			overrides.removeLast();
 		}
@@ -1757,7 +1761,8 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 
 	/**
 	 * Gives back, once, what the call of an override was counted as, right before
-	 * the call through {@code super} it leads to is counted.
+	 * the call through {@code super} it leads to is counted. Its tasks count as
+	 * validated no longer, so a hook of the pool cannot hand them on uncounted.
 	 *
 	 * @param instance  the object
 	 * @param joinPoint the call through {@code super}
@@ -1772,6 +1777,9 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 			if (override.ledTo(instance, method, policy)) {
 				overrides.remove();
 				override.counted().forEach(index -> giveBackSettingsArrayValue("threadNumberAllowedToBeCreated", index));
+				if (override.tasks() != null) {
+					override.tasks().clear();
+				}
 				return;
 			}
 		}
@@ -1949,11 +1957,13 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 								noAllowRuleConfigured)));
 			}
 		}
+		IdentityHashMap<Object, int[]> validated = outcome == null ? null
+				: validatedTasks(parameters, taskCollectionOperation);
 		if (decrementQuota) {
-			noteCountOfOverride(instance, thisJoinPoint, allowedThreadClasses);
+			noteCountOfOverride(instance, thisJoinPoint, allowedThreadClasses, validated);
 		}
 		if (outcome != null) {
-			outcome[0] = validatedTasks(parameters, taskCollectionOperation);
+			outcome[0] = validated;
 		}
 		if (decrementQuota && instance instanceof Thread) {
 			String resolvedThreadClass = variableToClassname(instance);

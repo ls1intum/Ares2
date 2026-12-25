@@ -11,7 +11,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.StringJoiner;
 
@@ -84,6 +83,10 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 	@Nonnull
 	private static final String OPTION_SET = "Ljava/util/Set;";
 
+	/** The descriptor of a collection, which holds the tasks of a batch. */
+	@Nonnull
+	private static final String BATCH = "Ljava/util/Collection;";
+
 	/** Creates the transformer. */
 	JavaAspectJCallRewriter() {
 	}
@@ -107,19 +110,16 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 
 	/**
 	 * Whether the agent prepared a class. The class is loaded now, before any
-	 * student code runs, but not initialised, and so is the one it is nested in:
-	 * loaded later, during a transformation, that one would stay as it is. Without
-	 * the agent, for a class loaded before it or for one it could not change, the
-	 * answer is no.
+	 * student code runs, but not initialised. Without the agent, for a class loaded
+	 * before it or for one it could not change, the answer is no.
 	 *
 	 * @param className the binary name
 	 * @return {@code true} if its calls are checked while it runs
 	 */
 	public static boolean covers(@Nonnull String className) {
 		try {
-			Class<?> type = Class.forName(className, false, JavaAspectJCallRewriter.class.getClassLoader());
-			Objects.requireNonNull(type.getNestHost());
-			return JavaAspectJRewrittenClasses.contains(type);
+			return JavaAspectJRewrittenClasses
+					.contains(Class.forName(className, false, JavaAspectJCallRewriter.class.getClassLoader()));
 		} catch (ClassNotFoundException | LinkageError notLoaded) {
 			return false;
 		}
@@ -196,6 +196,18 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 								JavaAspectJUnobservableAccessCheck.parameterTypesOf(descriptor))));
 	}
 
+	/**
+	 * Whether a call may hand tasks to a pool, by its name alone.
+	 *
+	 * @param owner      the internal name of the class the call names
+	 * @param name       the method name
+	 * @param descriptor the method descriptor
+	 * @return {@code false} if it never does
+	 */
+	private static boolean mayHandOver(@Nonnull String owner, @Nonnull String name, @Nonnull String descriptor) {
+		return !descriptor.startsWith("()") && Checked.HAND_OVERS.hasName(owner.replace('/', '.'), name);
+	}
+
 	/** Holds the checked calls, read when the agent starts. */
 	private static final class Checked {
 
@@ -203,6 +215,11 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 		@Nonnull
 		private static final JavaAspectJCheckedCalls CALLS = JavaAspectJCheckedCalls
 				.of(EnumSet.allOf(JavaAOPTestCaseSupported.class));
+
+		/** The calls that hand tasks to a pool. */
+		@Nonnull
+		private static final JavaAspectJCheckedCalls HAND_OVERS = JavaAspectJCheckedCalls
+				.ofPointcuts(JavaAOPTestCaseSupported.THREAD_CREATION, Set.of("taskBatchCalls", "taskHandingCalls"));
 	}
 
 	/** Rewrites one class while ASM reads it. */
@@ -329,11 +346,28 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			for (int i = 0; i < captured.length; i++) {
 				parameters.set(i, captured[i]);
 			}
-			Type result = creates ? Type.getObjectType(reference.getOwner()) : Type.getReturnType(reference.getDesc());
+			return addHiddenMethod(reference, new Target(reference.getOwner(), reference.getName(), reference.getDesc(),
+					onObject ? Target.ON_OBJECT : Target.WITHOUT_OBJECT), parameters, enclosingName);
+		}
+
+		/**
+		 * Adds a hidden method that makes a checked call.
+		 *
+		 * @param reference     what it calls
+		 * @param target        the checked method
+		 * @param parameters    its parameter types, the receiver first
+		 * @param enclosingName the name of the method it is for
+		 * @return the reference to the hidden method
+		 */
+		@Nonnull
+		private Handle addHiddenMethod(@Nonnull Handle reference, @Nonnull Target target,
+				@Nonnull List<Type> parameters, @Nonnull String enclosingName) {
+			Type result = reference.getTag() == Opcodes.H_NEWINVOKESPECIAL ? Type.getObjectType(reference.getOwner())
+					: Type.getReturnType(reference.getDesc());
 			String descriptor = Type.getMethodDescriptor(result, parameters.toArray(new Type[0]));
 			String name = HIDDEN_METHOD_PREFIX + enclosingName.replace("<init>", "new").replace("<clinit>", "static")
 					+ "$" + hiddenMethods.size();
-			hiddenMethods.add(() -> writeHiddenMethod(name, descriptor, reference, parameters, result));
+			hiddenMethods.add(() -> writeHiddenMethod(name, descriptor, reference, target, parameters, result));
 			return new Handle(Opcodes.H_INVOKESTATIC, self, name, descriptor, isInterface);
 		}
 
@@ -343,17 +377,14 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 		 *
 		 * @param name       its name
 		 * @param descriptor its descriptor
-		 * @param reference  the original reference
+		 * @param reference  what it calls
+		 * @param target     the checked method
 		 * @param parameters its parameter types, the receiver first
 		 * @param result     its return type
 		 */
 		private void writeHiddenMethod(@Nonnull String name, @Nonnull String descriptor, @Nonnull Handle reference,
-				@Nonnull List<Type> parameters, @Nonnull Type result) {
-			boolean onObject = reference.getTag() == Opcodes.H_INVOKEVIRTUAL
-					|| reference.getTag() == Opcodes.H_INVOKEINTERFACE;
+				@Nonnull Target target, @Nonnull List<Type> parameters, @Nonnull Type result) {
 			boolean creates = reference.getTag() == Opcodes.H_NEWINVOKESPECIAL;
-			Target target = new Target(reference.getOwner(), reference.getName(), reference.getDesc(),
-					onObject ? Target.ON_OBJECT : Target.WITHOUT_OBJECT);
 			MethodVisitor method = super.visitMethod(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC,
 					name, descriptor, null, null);
 			method.visitCode();
@@ -372,6 +403,16 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 				visitStep(method, "openOptions", arguments + parameters.get(options).getDescriptor(), target);
 				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, options));
 			}
+			boolean handsOver = !creates && reference.getTag() != Opcodes.H_INVOKESTATIC
+					&& mayHandOver(reference.getOwner(), reference.getName(), reference.getDesc());
+			if (handsOver) {
+				boolean batch = reference.getDesc().startsWith("(" + BATCH);
+				load(method, parameters);
+				visitStep(method, "handOver", arguments + (batch ? parameters.get(1).getDescriptor() : "V"), target);
+				if (batch) {
+					method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, 1));
+				}
+			}
 			Label start = new Label();
 			Label end = new Label();
 			Label failed = new Label();
@@ -385,6 +426,9 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			method.visitMethodInsn(opcodeOf(reference), reference.getOwner(), reference.getName(), reference.getDesc(),
 					reference.isInterface());
 			method.visitLabel(end);
+			if (handsOver) {
+				visitStep(method, "finished", "()V", target);
+			}
 			if (result.getSort() == Type.OBJECT) {
 				method.visitInsn(Opcodes.DUP);
 				visitStep(method, "opened", "(Ljava/lang/Object;)V", target);
@@ -392,6 +436,9 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			method.visitInsn(result.getOpcode(Opcodes.IRETURN));
 			method.visitLabel(failed);
 			method.visitFrame(Opcodes.F_SAME1, 0, null, 1, new Object[] { "java/lang/Throwable" });
+			if (handsOver) {
+				visitStep(method, "finished", "()V", target);
+			}
 			method.visitInsn(Opcodes.DUP);
 			visitStep(method, "failed", "(Ljava/lang/Throwable;)V", target);
 			method.visitInsn(Opcodes.ATHROW);
@@ -540,8 +587,19 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 					if (ofSameName) {
 						checkedOverrides.add(enclosing);
 					}
-					visitCheckBefore(new Target(owner, name, descriptor,
-							ofSameName ? Target.OVERRIDDEN + enclosing : Target.THROUGH_SUPER));
+					Target target = new Target(owner, name, descriptor,
+							ofSameName ? Target.OVERRIDDEN + enclosing : Target.THROUGH_SUPER);
+					if (mayHandOver(owner, name, descriptor)) {
+						List<Type> parameters = new ArrayList<>(List.of(Type.getObjectType(self)));
+						parameters.addAll(Arrays.asList(Type.getArgumentTypes(descriptor)));
+						Handle hidden = addHiddenMethod(
+								new Handle(Opcodes.H_INVOKESPECIAL, owner, name, descriptor, ofInterface), target,
+								parameters, methodName);
+						super.visitMethodInsn(Opcodes.INVOKESTATIC, self, hidden.getName(), hidden.getDesc(),
+								isInterface);
+						return;
+					}
+					visitCheckBefore(target);
 				}
 				super.visitMethodInsn(opcode, owner, name, descriptor, ofInterface);
 			}

@@ -86,7 +86,9 @@ layer AspectJ did not weave escapes enforcement:
   in Postcompile: while a woven class loads, `JavaAspectJCallRewriter` puts a
   check before each such call, and `JavaAspectJCallCheck` asks the same aspects
   that a direct call would. A reference is led through a private synthetic method
-  named `lambda$ares$...`; a refusal names the student's own method instead.
+  named `lambda$ares$...`; a refusal names the student's own method instead. A
+  `super` call that hands tasks to a pool gets such a method too, so its tasks
+  stay the checked ones until the call ends.
 - A class that the agent did not prepare, because the agent is missing, started
   too late or could not change the class, keeps these calls unchecked. Ares
   refuses such code before the tests run (`JavaAspectJUnobservableAccessCheck`).

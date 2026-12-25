@@ -8,9 +8,12 @@ import java.lang.invoke.MethodType;
 import java.lang.invoke.SerializedLambda;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -47,6 +50,10 @@ public final class JavaAspectJCallCheck {
 	@Nonnull
 	private static final ThreadLocal<JoinPoint> CREATING = new ThreadLocal<>();
 
+	/** Whether each running hand-over of this thread opened a scope, newest first. */
+	@Nonnull
+	private static final ThreadLocal<Deque<Boolean>> HAND_OVERS = ThreadLocal.withInitial(ArrayDeque::new);
+
 	/** The class the call names. */
 	@Nonnull
 	private final Class<?> owner;
@@ -64,6 +71,12 @@ public final class JavaAspectJCallCheck {
 
 	/** Whether the call goes through {@code super}. */
 	private final boolean throughSuper;
+
+	/** Whether the call hands a pool a batch of tasks. */
+	private final boolean handsOverBatch;
+
+	/** Whether the call hands a pool one task. */
+	private final boolean handsOverTask;
 
 	/** The advice that may apply. */
 	@Nonnull
@@ -92,6 +105,16 @@ public final class JavaAspectJCallCheck {
 		@Nonnull
 		private static final List<Advice> LIST = Arrays.stream(JavaAOPTestCaseSupported.values())
 				.flatMap(area -> adviceOf(area).stream()).toList();
+
+		/** The pool calls that hand over a batch of tasks. */
+		@Nonnull
+		private static final JavaAspectJCheckedCalls BATCHES = JavaAspectJCheckedCalls
+				.ofPointcuts(JavaAOPTestCaseSupported.THREAD_CREATION, Set.of("taskBatchCalls"));
+
+		/** The pool calls that hand over one task. */
+		@Nonnull
+		private static final JavaAspectJCheckedCalls SINGLE_TASKS = JavaAspectJCheckedCalls
+				.ofPointcuts(JavaAOPTestCaseSupported.THREAD_CREATION, Set.of("taskHandingCalls"));
 	}
 
 	/**
@@ -114,6 +137,11 @@ public final class JavaAspectJCallCheck {
 		boolean constructor = "<init>".equals(member);
 		this.onObject = "object".equals(form) || throughSuper && !constructor;
 		this.advice = advice;
+		List<String> parameters = Arrays.stream(descriptor.parameterArray()).map(Class::getName).toList();
+		this.handsOverBatch = onObject && !parameters.isEmpty()
+				&& AllAdvice.BATCHES.matches(owner, member, parameters, receiver -> true);
+		this.handsOverTask = onObject && !parameters.isEmpty()
+				&& AllAdvice.SINGLE_TASKS.matches(owner, member, parameters, receiver -> true);
 		Factory factory = new Factory(caller.getSimpleName() + ".java", caller);
 		String[] names = new String[descriptor.parameterCount()];
 		Arrays.fill(names, "");
@@ -134,6 +162,8 @@ public final class JavaAspectJCallCheck {
 	 * Links one step into a prepared class: {@code check} asks the aspects,
 	 * {@code copyOptions} and {@code openOptions} keep the options of an opening as
 	 * they were checked, {@code opened} and {@code failed} report how it ended.
+	 * {@code handOver} and {@code finished} stand around a call that hands tasks to
+	 * a pool.
 	 *
 	 * @param caller     the class making the call
 	 * @param step       the step
@@ -155,27 +185,30 @@ public final class JavaAspectJCallCheck {
 						.filter(candidate -> candidate.calls().matches(owner, member, parameters, receiver -> true))
 						.toList();
 		if (advice.isEmpty()) {
-			return new ConstantCallSite(step.endsWith("Options") ? unchangedOptions(type) : MethodHandles.empty(type));
+			return new ConstantCallSite(
+					type.returnType() == void.class ? MethodHandles.empty(type) : unchanged(type));
 		}
 		JavaAspectJCallCheck check = new JavaAspectJCallCheck(caller.lookupClass(), owner, member, descriptor, form,
 				advice);
 		MethodHandle handle = MethodHandles.lookup()
 				.findVirtual(JavaAspectJCallCheck.class, step,
-						MethodType.methodType(step.endsWith("Options") ? Object.class : void.class, Object[].class))
+						MethodType.methodType(
+								step.endsWith("Options") || "handOver".equals(step) ? Object.class : void.class,
+								Object[].class))
 				.bindTo(check);
 		return new ConstantCallSite(handle.asCollector(Object[].class, type.parameterCount()).asType(type));
 	}
 
 	/**
-	 * Returns the step that leaves the options as they are.
+	 * Returns the step that leaves the options or tasks as they are.
 	 *
 	 * @param type the types of the step
 	 * @return the step
 	 */
 	@Nonnull
-	private static MethodHandle unchangedOptions(@Nonnull MethodType type) {
-		int options = type.parameterList().lastIndexOf(type.returnType());
-		return MethodHandles.permuteArguments(MethodHandles.identity(type.returnType()), type, options);
+	private static MethodHandle unchanged(@Nonnull MethodType type) {
+		int position = type.parameterList().lastIndexOf(type.returnType());
+		return MethodHandles.permuteArguments(MethodHandles.identity(type.returnType()), type, position);
 	}
 
 	/**
@@ -293,7 +326,8 @@ public final class JavaAspectJCallCheck {
 	}
 
 	/**
-	 * Asks every advice a direct call would run.
+	 * Asks every advice a direct call would run before it. Handing over tasks is
+	 * checked in {@link #handOver}.
 	 *
 	 * @param values the object, if any, and the arguments
 	 * @throws Throwable the refusal
@@ -305,7 +339,8 @@ public final class JavaAspectJCallCheck {
 		JoinPoint joinPoint = joinPoint(values);
 		List<String> parameters = Arrays.stream(descriptor.parameterArray()).map(Class::getName).toList();
 		for (Advice candidate : advice) {
-			if (candidate.calls().matches(owner, member, parameters,
+			if ((!handsOverBatch && !handsOverTask || candidate.area() != JavaAOPTestCaseSupported.THREAD_CREATION)
+					&& candidate.calls().matches(owner, member, parameters,
 					receiver -> isInstance(receiver, joinPoint.getTarget()))) {
 				MethodHandles.Lookup lookup = MethodHandles.publicLookup();
 				Object instance = lookup
@@ -315,6 +350,40 @@ public final class JavaAspectJCallCheck {
 		}
 		if (throughSuper && isAboutFiles()) {
 			JavaAspectJFileSystemAdviceDefinitions.rememberCreatedHandle(null, true);
+		}
+	}
+
+	/**
+	 * Checks the tasks a call hands to a pool and keeps them validated until
+	 * {@link #finished}, as the advice around a direct call does.
+	 *
+	 * @param values the object, if any, and the arguments
+	 * @return the first argument, a batch guarded against changes
+	 */
+	@Nullable
+	private Object handOver(@Nonnull Object[] values) {
+		Object given = values[onObject ? 1 : 0];
+		Object handedOver = given;
+		boolean opened = false;
+		if (isEnforcing() && handsOverBatch) {
+			handedOver = JavaAspectJThreadSystemAdviceDefinitions.aspectOf().checkTaskBatch(joinPoint(values),
+					(Collection<?>) given);
+			opened = handedOver != given;
+		} else if (isEnforcing() && handsOverTask) {
+			opened = JavaAspectJThreadSystemAdviceDefinitions.aspectOf().checkSingleTaskHandOver(joinPoint(values));
+		}
+		HAND_OVERS.get().push(opened);
+		return handedOver;
+	}
+
+	/**
+	 * Ends what {@link #handOver} began, when the call returned or threw.
+	 *
+	 * @param values nothing
+	 */
+	private void finished(@Nonnull Object[] values) {
+		if (HAND_OVERS.get().pop()) {
+			JavaAspectJThreadSystemAdviceDefinitions.closeTaskScope();
 		}
 	}
 

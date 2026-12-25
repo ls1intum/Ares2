@@ -41,6 +41,10 @@ regardingTheSupervisedCode:
       - executeTheCommand: "src/test/java/de/tum/cit/ase/ares/integration/aop/forbidden/subject/nottrusted.txt"
         withTheseArguments: []
     regardingThreadCreations:
+      - createTheFollowingNumberOfThreads: 4
+        ofThisClass: "de.tum.cit.ase.ares.integration.aop.forbidden.subject.unwovenCalls.HandOversMain$BatchTask"
+      - createTheFollowingNumberOfThreads: 2
+        ofThisClass: "de.tum.cit.ase.ares.integration.aop.forbidden.subject.unwovenCalls.HandOversMain$WrappedTask"
       - createTheFollowingNumberOfThreads: 1
         ofThisClass: "java.util.TimerThread"
       - createTheFollowingNumberOfThreads: 1
