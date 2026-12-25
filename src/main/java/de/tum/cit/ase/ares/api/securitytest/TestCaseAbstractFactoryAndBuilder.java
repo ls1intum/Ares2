@@ -28,18 +28,9 @@ import de.tum.cit.ase.ares.api.securitytest.java.projectScanner.ProjectScanner;
 import de.tum.cit.ase.ares.api.securitytest.java.writer.Writer;
 
 /**
- * Security test case factory and builder.
- * <p>
- * Description: Factory and builder interface for producing and executing
- * security test cases in any programming language. This interface combines
- * elements of the Abstract Factory and Builder design patterns to generate,
- * configure, and execute security test cases. Implementations are responsible
- * for creating security test case instances, writing them to files, and
- * executing them according to a specified security policy.
- * <p>
- * Design Rationale: Using a combined factory and builder approach provides
- * flexibility in test case creation and execution, while promoting modular
- * design and adherence to the Single Responsibility Principle.
+ * Creates, writes and runs the security test cases a policy implies, for any
+ * programming language. It combines the Abstract Factory and Builder patterns;
+ * each language provides its own implementation.
  *
  * @since 2.0.0
  * @author Markus Paulsen
@@ -171,8 +162,8 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 
 	/**
 	 * Files that supervised code may not change while the tests run, whatever the
-	 * policy allows: the policy file this run was read from. Empty when no policy
-	 * file was read.
+	 * policy allows: every policy file of the test run, and the links and folders
+	 * on the way to each. Empty when no policy file is known.
 	 */
 	@Nonnull
 	protected List<Path> pathsProtectedFromChange = List.of();

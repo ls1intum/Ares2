@@ -116,15 +116,16 @@ public final class SecurityViolationFeedback {
 	/**
 	 * Whether a policy entry could allow the action. An argument Ares refused to
 	 * inspect, a student type it cannot read without running student code, cannot
-	 * be allowed. Neither can a fixed architecture rule such as reflection, which
-	 * no resource entry switches off, or an import of test code. None gets a hint.
+	 * be allowed. Neither can a change to a policy file of the test run, a fixed
+	 * architecture rule such as reflection, which no resource entry switches off,
+	 * or an import of test code. None gets a hint.
 	 *
 	 * @param violation the violation.
 	 * @return true when a hint can name an entry
 	 */
 	static boolean isAllowable(Violation violation) {
-		return !UNINSPECTABLE.equals(violation.kind()) && !TEST_CODE_IMPORT.equals(violation.action())
-				&& !isFixedProhibition(violation);
+		return !UNINSPECTABLE.equals(violation.kind()) && !PROTECTED.equals(violation.kind())
+				&& !TEST_CODE_IMPORT.equals(violation.action()) && !isFixedProhibition(violation);
 	}
 
 	/**
@@ -146,6 +147,12 @@ public final class SecurityViolationFeedback {
 
 	/** Separates the classes an import finding names as its target. */
 	private static final String CLASS_SEPARATOR = ", ";
+
+	/**
+	 * The kind Ares's file checks give a change to a policy file of the test run,
+	 * which no entry can allow.
+	 */
+	private static final String PROTECTED = "protected";
 
 	/**
 	 * The target an import finding names when the analysis could not tell the
@@ -197,12 +204,16 @@ public final class SecurityViolationFeedback {
 
 	/**
 	 * Returns the kind of resource an action reached for. An architecture finding
-	 * carries its rule key, such as {@code file.system.access}, or {@code import}.
+	 * carries its rule key, such as {@code file.system.access}, or {@code import};
+	 * a change to a policy file is a file action.
 	 *
 	 * @param violation the violation.
 	 * @return file, network, command, thread, import or other.
 	 */
 	static String kindOf(Violation violation) {
+		if (PROTECTED.equals(violation.kind())) {
+			return "file";
+		}
 		return "architecture".equals(violation.kind()) ? kindFromAction(violation.action()) : violation.kind();
 	}
 
@@ -233,7 +244,7 @@ public final class SecurityViolationFeedback {
 	private static Optional<String> operationOf(Violation violation) {
 		String action = violation.action().toLowerCase(java.util.Locale.ROOT);
 		return switch (violation.kind()) {
-		case "file" -> Optional.of(fileOperationOf(action));
+		case "file", PROTECTED -> Optional.of(fileOperationOf(action));
 		case "network" -> switch (action) {
 			case "connect" -> Optional.of("open");
 			case "send", "receive" -> Optional.of(action);
@@ -574,7 +585,8 @@ public final class SecurityViolationFeedback {
 	/**
 	 * A blocked action, read from its violation.
 	 *
-	 * @param kind    file, network, command, thread or architecture.
+	 * @param kind    file, network, command, thread, architecture, uninspectable or
+	 *                protected.
 	 * @param action  what was attempted; for an architecture finding, its rule key.
 	 * @param target  what the action targeted.
 	 * @param message the full message.

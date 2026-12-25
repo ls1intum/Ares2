@@ -18,6 +18,7 @@ import net.bytebuddy.implementation.Implementation;
 import net.bytebuddy.implementation.bytecode.assign.Assigner;
 import net.bytebuddy.jar.asm.MethodVisitor;
 import net.bytebuddy.matcher.ElementMatcher;
+import net.bytebuddy.matcher.ElementMatchers;
 import net.bytebuddy.pool.TypePool;
 import net.bytebuddy.utility.JavaModule;
 
@@ -34,8 +35,10 @@ import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentati
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationExecuteCommandMethodAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationExecutePathConstructorAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationExecutePathMethodAdvice;
+import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationInspectPathMethodAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationLibraryLoadWeaveRecord;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationLoadLibraryMethodAdvice;
+import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationOpenWithOptionSetMethodAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationOverwritePathConstructorAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationOverwritePathMethodAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationReadPathConstructorAdvice;
@@ -224,9 +227,11 @@ public final class JavaInstrumentationBindingDefinitions {
 			TypeDescription typeDescription, ClassLoader classLoader, JavaModule javaModule,
 			ProtectionDomain protectionDomain) {
 		try {
-			return createMethodBinding(builder, typeDescription,
-					JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_READ_FILES,
-					JavaInstrumentationReadPathMethodAdvice.class);
+			ElementMatcher<? super MethodDescription> matcher = ElementMatchers
+					.not(JavaInstrumentationPointcutDefinitions.getOpenWithOptionSetMatcher())
+					.and(JavaInstrumentationPointcutDefinitions.getMethodsMatcher(typeDescription,
+							JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_READ_FILES));
+			return builder.visit(resolvedAdvice(JavaInstrumentationReadPathMethodAdvice.class).on(matcher));
 		} catch (Exception e) {
 			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
 					.localize("security.instrumentation.read.method.binding.error"), e);
@@ -243,6 +248,32 @@ public final class JavaInstrumentationBindingDefinitions {
 		} catch (Exception e) {
 			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
 					.localize("security.instrumentation.read.constructor.binding.error"), e);
+		}
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="Inspect Path">
+	/**
+	 * Creates the binding that checks the methods asking about a file without
+	 * opening it, such as whether it exists.
+	 *
+	 * @param builder          the builder the binding is added to
+	 * @param typeDescription  the class whose methods are rewritten
+	 * @param classLoader      its class loader
+	 * @param javaModule       its module, unused
+	 * @param protectionDomain its protection domain, unused
+	 * @return the builder with the binding
+	 */
+	public static DynamicType.Builder<?> createInspectPathMethodBinding(DynamicType.Builder<?> builder,
+			TypeDescription typeDescription, ClassLoader classLoader, JavaModule javaModule,
+			ProtectionDomain protectionDomain) {
+		try {
+			return createMethodBinding(builder, typeDescription,
+					JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_INSPECT_FILES,
+					JavaInstrumentationInspectPathMethodAdvice.class);
+		} catch (Exception e) {
+			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
+					.localize("security.instrumentation.inspect.method.binding.error"), e);
 		}
 	}
 	// </editor-fold>
@@ -436,6 +467,31 @@ public final class JavaInstrumentationBindingDefinitions {
 					instrumentedMethod.getDescriptor(), loaderIsBoot);
 			return advice.wrap(instrumentedType, instrumentedMethod, methodVisitor, implementationContext, typePool,
 					writerFlags, readerFlags);
+		}
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="Open with an option set">
+	/**
+	 * Puts the option-set check into the JDK methods that open a file with their
+	 * options as a set. These methods take it in place of the read check.
+	 *
+	 * @param builder          the type builder
+	 * @param typeDescription  the type being transformed
+	 * @param classLoader      ignored
+	 * @param javaModule       ignored
+	 * @param protectionDomain ignored
+	 * @return the builder with the binding
+	 */
+	public static DynamicType.Builder<?> createOpenWithOptionSetMethodBinding(DynamicType.Builder<?> builder,
+			TypeDescription typeDescription, ClassLoader classLoader, JavaModule javaModule,
+			ProtectionDomain protectionDomain) {
+		try {
+			return builder.visit(resolvedAdvice(JavaInstrumentationOpenWithOptionSetMethodAdvice.class)
+					.on(JavaInstrumentationPointcutDefinitions.getOpenWithOptionSetMatcher()));
+		} catch (Exception e) {
+			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
+					.localize("security.instrumentation.read.method.binding.error"), e);
 		}
 	}
 	// </editor-fold>

@@ -594,7 +594,10 @@ public class JupiterSecurityExtension
 					.orElse(List.of());
 			SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(policyPath)
 					.projectFolderPath(Path.of("").toAbsolutePath()).withinPath(withinPath)
-					.annotationPresets(annotationPresets).build().createTestCases().executeTestCases();
+					.annotationPresets(annotationPresets)
+					.otherPolicyFilePaths(
+							testClasses -> PolicyFilesOfTheRun.namedWith(extensionContext.getTestClass(), testClasses))
+					.build().createTestCases().executeTestCases();
 		} else if (hasDeactivatedPolicy(extensionContext)) {
 			suspendSupervisionInBothClassLoaders();
 		} else {

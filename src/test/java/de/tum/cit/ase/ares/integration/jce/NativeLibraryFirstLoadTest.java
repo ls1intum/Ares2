@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.File;
 import java.nio.file.Path;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -16,7 +17,12 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.ProgrammingLanguageCon
  * Proves in fresh JVMs, in instrumentation mode, that the JDK may load its own
  * native library the first time student code needs it, and that Ares decides
  * that load during the student's use, before the library is loaded.
+ * <p>
+ * Tagged for the part of the core integration jobs in maven.yml whose tests
+ * never activate a policy in their own JVM, since that slows every class loader
+ * opened later.
  */
+@Tag("core-shard-4")
 class NativeLibraryFirstLoadTest {
 
 	/** Marker the child prints right before the student's first use. */

@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.api.aop.java.instrumentation.advice;
 
+import java.nio.file.FileSystem;
 import java.nio.file.Path;
 
 import javax.annotation.Nonnull;
@@ -11,13 +12,15 @@ import javax.annotation.Nullable;
  * than on where it points. The agent loads it on its own, so it is a top-level
  * class.
  *
- * @param path  the path, or {@code null}
- * @param entry whether the last name is taken as an entry, its link not
- *              followed
+ * @param path    the path, or {@code null}
+ * @param entry   whether the last name is taken as an entry, its link not
+ *                followed
+ * @param archive the open archive whose inside the code named, in which case
+ *                the path is the archive itself, or {@code null}
  * @since 2.0.0
  * @author Markus Paulsen
  */
-public record FileTarget(@Nullable Path path, boolean entry) {
+public record FileTarget(@Nullable Path path, boolean entry, @Nullable FileSystem archive) {
 
 	/**
 	 * A target whose links are all followed.
@@ -26,6 +29,16 @@ public record FileTarget(@Nullable Path path, boolean entry) {
 	 */
 	public FileTarget(@Nullable Path path) {
 		this(path, false);
+	}
+
+	/**
+	 * A target outside any open archive.
+	 *
+	 * @param path  the path, or {@code null}
+	 * @param entry whether the last name is taken as an entry
+	 */
+	public FileTarget(@Nullable Path path, boolean entry) {
+		this(path, entry, null);
 	}
 
 	/**

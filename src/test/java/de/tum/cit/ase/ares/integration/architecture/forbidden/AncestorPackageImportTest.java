@@ -93,7 +93,7 @@ public class AncestorPackageImportTest {
 
 	/**
 	 * A call-graph violation by an Ares test class, as the rule words it: the class
-	 * and method, then that it tried something.
+	 * and method with its parameter types, then that it tried something.
 	 */
 	private static final Pattern UNRELATED_VIOLATION = Pattern.compile(
 			"Student-Code;[^)]*\\): de\\.tum\\.cit\\.ase\\.ares\\.integration\\.[\\w.]+\\([^)]*\\) (tried|hat versucht)");

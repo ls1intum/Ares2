@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -130,13 +131,38 @@ public class SecurityPolicyReaderAndDirectorTest {
 
 				new SecurityPolicyReaderAndDirector(securityPolicyFilePath, projectFolderPath).createTestCases();
 
-				verify(mockFactoryAndBuilder).protectFromChange(List.of(securityPolicyFilePath.toRealPath()));
+				verify(mockFactoryAndBuilder).protectFromChange(PolicyFileWay.pathsOnTheWayTo(securityPolicyFilePath));
+			}
+		}
+
+		/**
+		 * The policy files of the other tests of the run are protected too, after the
+		 * policy file read.
+		 */
+		@Test
+		@DisplayName("Should also protect the policy files of the other tests")
+		void shouldAlsoProtectThePolicyFilesOfTheOtherTests() throws Exception {
+			Path other = Files.writeString(tempDir.resolve("other-policy.yaml"), "other");
+			try (MockedStatic<SecurityPolicyReader> readerMock = mockStatic(SecurityPolicyReader.class);
+					MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+				stubReaderAndDirectorChain(readerMock, directorMock);
+				readerMock.when(() -> SecurityPolicyReader.selectSecurityPolicyReader(other, projectFolderPath))
+						.thenReturn(mockSecurityPolicyReader);
+
+				SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(securityPolicyFilePath)
+						.projectFolderPath(projectFolderPath).otherPolicyFilePaths(testClasses -> List.of(other))
+						.build().createTestCases();
+
+				List<Path> expected = new java.util.ArrayList<>(PolicyFileWay.pathsOnTheWayTo(securityPolicyFilePath));
+				PolicyFileWay.pathsOnTheWayTo(other).stream().filter(path -> !expected.contains(path))
+						.forEach(expected::add);
+				verify(mockFactoryAndBuilder).protectFromChange(expected);
 			}
 		}
 
 		/**
 		 * Every policy file the reader composed the policy from, parents included, is
-		 * protected under its real path, the policy file first.
+		 * protected under its real path, the policy file and the way to it first.
 		 */
 		@Test
 		@DisplayName("Should protect every file of the parent chain")
@@ -151,8 +177,67 @@ public class SecurityPolicyReaderAndDirectorTest {
 
 				new SecurityPolicyReaderAndDirector(securityPolicyFilePath, projectFolderPath).createTestCases();
 
-				verify(mockFactoryAndBuilder)
-						.protectFromChange(List.of(securityPolicyFilePath.toRealPath(), parent.toRealPath()));
+				List<Path> expected = new ArrayList<>(PolicyFileWay.pathsOnTheWayTo(securityPolicyFilePath));
+				expected.add(parent.toRealPath());
+				verify(mockFactoryAndBuilder).protectFromChange(expected);
+			}
+		}
+
+		/**
+		 * The parents of this test's policy and of another test's policy are protected
+		 * together with the links their names pass, even a parent that does not exist
+		 * yet. A policy that cannot be read ends its own chain only.
+		 */
+		@Test
+		@DisplayName("Should protect the way to every parent, also for the policies of the other tests")
+		void shouldProtectTheWayToEveryParent() throws Exception {
+			String head = "thisPolicyFileCompliesToThePolicyVersion: 1\n";
+			Path folder = tempDir.toRealPath();
+			Path parent = Files.writeString(folder.resolve("parent.yaml"), head);
+			Path link = Files.createSymbolicLink(folder.resolve("link.yaml"), parent);
+			Files.writeString(securityPolicyFilePath, head + "extendsThePolicyFile: link.yaml\n");
+			Path other = Files.writeString(folder.resolve("other.yaml"), head + "extendsThePolicyFile: middle.yaml\n");
+			Path middle = Files.writeString(folder.resolve("middle.yaml"), head + "extendsThePolicyFile: later.yaml\n");
+			Path broken = Files.writeString(folder.resolve("broken.yaml"), "extendsThePolicyFile: [");
+			Path unknown = Files.writeString(folder.resolve("policy.txt"), "extendsThePolicyFile: parent.yaml");
+			Path loop = Files.writeString(folder.resolve("loop.yaml"), "extendsThePolicyFile: loop.yaml");
+			Path own = folder.resolve(securityPolicyFilePath.getFileName());
+			try (MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+				directorMock.when(() -> SecurityPolicyDirector.selectSecurityPolicyDirector(any()))
+						.thenReturn(mockSecurityPolicyDirector);
+				when(mockSecurityPolicyDirector.createTestCases(any(), any(), any())).thenReturn(mockFactoryAndBuilder);
+
+				SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(null)
+						.projectFolderPath(projectFolderPath)
+						.otherPolicyFilePaths(testClasses -> List.of(own, other, broken, unknown, loop)).build()
+						.createTestCases();
+
+				verify(mockFactoryAndBuilder).protectFromChange(
+						List.of(own, parent, link, other, middle, folder.resolve("later.yaml"), broken, unknown, loop));
+			}
+		}
+
+		/**
+		 * A policy of another test that lies behind a loop of links refuses the run
+		 * without naming its path or a cause, as that test may be hidden.
+		 */
+		@Test
+		@DisplayName("Should refuse an unreachable policy file of another test without naming it")
+		void shouldRefuseAnUnreachablePolicyOfAnotherTestWithoutNamingIt() throws Exception {
+			Path loop = Files.createSymbolicLink(tempDir.resolve("loop"), tempDir.resolve("loop"));
+			try (MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+				directorMock.when(() -> SecurityPolicyDirector.selectSecurityPolicyDirector(any()))
+						.thenReturn(mockSecurityPolicyDirector);
+				when(mockSecurityPolicyDirector.createTestCases(any(), any(), any())).thenReturn(mockFactoryAndBuilder);
+				SecurityPolicyReaderAndDirector director = SecurityPolicyReaderAndDirector.builder()
+						.securityPolicyFilePath(null).projectFolderPath(projectFolderPath)
+						.otherPolicyFilePaths(testClasses -> List.of(loop.resolve("secret.yaml"))).build();
+
+				SecurityException refusal = assertThrows(SecurityException.class, director::createTestCases);
+
+				assertEquals(de.tum.cit.ase.ares.api.localization.Messages.localized("security.policy.run.unreadable"),
+						refusal.getMessage());
+				assertNull(refusal.getCause());
 			}
 		}
 
