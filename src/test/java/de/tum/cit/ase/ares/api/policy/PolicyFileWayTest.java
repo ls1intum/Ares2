@@ -8,6 +8,9 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
@@ -105,7 +108,7 @@ class PolicyFileWayTest {
 		Path first = link(folder.resolve("first"), folder.resolve("second"));
 		link(folder.resolve("second"), first);
 		Path other = first.resolve("policy.yaml");
-		assertThatThrownBy(() -> PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(other))
+		assertThatThrownBy(() -> PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(other, new HashSet<>()))
 				.isInstanceOf(SecurityException.class)
 				.hasMessage(Messages.localized("security.policy.reader.path.unresolvable", other))
 				.hasCauseInstanceOf(IOException.class);
@@ -122,7 +125,7 @@ class PolicyFileWayTest {
 	void anUnwalkableWayToThePolicyOfAnotherTestIsRefused(@TempDir Path directory) throws IOException {
 		Path file = Files.writeString(directory.toRealPath().resolve("file.txt"), "x");
 		Path other = file.resolve("policy.yaml");
-		assertThatThrownBy(() -> PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(other))
+		assertThatThrownBy(() -> PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(other, new HashSet<>()))
 				.isInstanceOf(SecurityException.class)
 				.hasMessage(Messages.localized("security.policy.reader.path.unresolvable", other));
 	}
@@ -144,7 +147,7 @@ class PolicyFileWayTest {
 		}
 		Path entry = jar.resolve("config").resolve("policy.yaml");
 		assertThat(PolicyFileWay.pathsOnTheWayTo(entry)).containsExactly(jar);
-		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(entry)).containsExactly(jar);
+		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(entry, new HashSet<>())).containsExactly(jar);
 		assertThat(FileTools.readYamlTree(FileTools.readFile(entry), new YAMLMapper(), directory).get("name").asText())
 				.isEqualTo("inside");
 	}
@@ -169,7 +172,7 @@ class PolicyFileWayTest {
 		assertThat(FileTools.readYamlTree(FileTools.readFile(named), new YAMLMapper(), folder).get("name").asText())
 				.isEqualTo("linked");
 		assertThat(PolicyFileWay.pathsOnTheWayTo(named).get(0)).isEqualTo(linked);
-		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(named).get(0)).isEqualTo(linked);
+		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(named, new HashSet<>()).get(0)).isEqualTo(linked);
 	}
 
 	/**
@@ -184,8 +187,9 @@ class PolicyFileWayTest {
 	void aMissingPolicyIsProtectedWhereItWouldBe(@TempDir Path directory) throws IOException {
 		Path folder = directory.toRealPath();
 		Path missing = folder.resolve("missing");
-		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(missing.resolve("middle").resolve("policy.yaml")))
-				.containsExactly(missing.resolve("middle").resolve("policy.yaml"), missing, missing.resolve("middle"));
+		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(missing.resolve("middle").resolve("policy.yaml"),
+				new HashSet<>())).containsExactly(missing.resolve("middle").resolve("policy.yaml"), missing,
+						missing.resolve("middle"));
 	}
 
 	/**
@@ -201,10 +205,9 @@ class PolicyFileWayTest {
 		Path shared = Files.createDirectories(folder.resolve("shared"));
 		Path rules = link(folder.resolve("rules"), shared);
 		Path pending = shared.resolve("pending");
-		assertThat(PolicyFileWay
-				.pathsOnTheWayToOrWhereItWouldBe(rules.resolve("pending").resolve("middle").resolve("later.yaml")))
-						.containsExactly(pending.resolve("middle").resolve("later.yaml"), rules, pending,
-								pending.resolve("middle"));
+		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(
+				rules.resolve("pending").resolve("middle").resolve("later.yaml"), new HashSet<>())).containsExactly(
+						pending.resolve("middle").resolve("later.yaml"), rules, pending, pending.resolve("middle"));
 	}
 
 	/**
@@ -220,10 +223,84 @@ class PolicyFileWayTest {
 		Path folder = directory.toRealPath();
 		Path missing = Files.createDirectories(folder.resolve("shared")).resolve("missing.yaml");
 		Path dangling = link(Files.createDirectories(folder.resolve("rules")).resolve("later.yaml"), missing);
-		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(dangling)).containsExactly(missing, dangling);
-		assertThat(PolicyFileWay
-				.pathsOnTheWayToOrWhereItWouldBe(dangling.resolveSibling("..").resolve("rules").resolve("later.yaml")))
+		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(dangling, new HashSet<>())).containsExactly(missing,
+				dangling);
+		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(
+				dangling.resolveSibling("..").resolve("rules").resolve("later.yaml"), new HashSet<>()))
 						.containsExactly(missing, dangling);
+	}
+
+	/**
+	 * Sharing the passed folders between the policy files of one search protects
+	 * the same paths as asking about each file alone, for plain, linked, missing
+	 * and {@code ..} ways through the same folders, in either order.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the files cannot be made
+	 */
+	@Test
+	void sharingThePassedFoldersProtectsTheSamePaths(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path real = Files.createDirectories(folder.resolve("real").resolve("inner"));
+		Path policy = Files.writeString(real.resolve("policy.yaml"), "x");
+		Path linkedFolder = link(real.resolve("linked"), folder.resolve("real"));
+		Path linkedFile = link(real.resolve("alias.yaml"), policy);
+		Path dangling = link(real.resolve("dangling.yaml"), real.resolve("gone").resolve("later.yaml"));
+		List<Path> ways = List.of(policy, real.resolve("missing.yaml"), linkedFile, dangling,
+				linkedFolder.resolve("inner").resolve("policy.yaml"), linkedFolder.resolve("inner").resolve("new.yaml"),
+				real.resolve("..").resolve("inner").resolve("policy.yaml"), real.resolve("gone").resolve("later.yaml"));
+		Set<String> forwards = new HashSet<>();
+		Set<String> backwards = new HashSet<>();
+		for (int index = 0; index < ways.size(); index++) {
+			Path first = ways.get(index);
+			Path last = ways.get(ways.size() - 1 - index);
+			assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(first, forwards))
+					.isEqualTo(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(first, new HashSet<>()));
+			assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(last, backwards))
+					.isEqualTo(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(last, new HashSet<>()));
+		}
+	}
+
+	/**
+	 * A folder passed once is not asked about again in the same search. If it is
+	 * replaced by a link meanwhile, it is still protected, and so is the real file.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the files cannot be made
+	 */
+	@Test
+	void aPassedFolderIsAskedAboutOncePerSearch(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path shared = Files.createDirectories(folder.resolve("shared"));
+		Path policy = Files.writeString(shared.resolve("policy.yaml"), "x");
+		Set<String> search = new HashSet<>();
+		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(policy, search)).containsExactly(policy);
+		Path moved = Files.move(shared, folder.resolve("moved"));
+		link(shared, moved);
+		Path movedPolicy = moved.resolve("policy.yaml");
+		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(policy, search)).containsExactly(movedPolicy, shared,
+				policy);
+		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(policy, new HashSet<>())).containsExactly(movedPolicy,
+				shared);
+	}
+
+	/**
+	 * The policy file itself is asked about each time, also in the same search, so
+	 * one deleted or replaced by a link meanwhile is still protected.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the files cannot be made
+	 */
+	@Test
+	void thePolicyFileItselfIsAskedAboutEachTime(@TempDir Path directory) throws IOException {
+		Path folder = directory.toRealPath();
+		Path policy = Files.writeString(folder.resolve("policy.yaml"), "x");
+		Set<String> search = new HashSet<>();
+		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(policy, search)).containsExactly(policy);
+		Path moved = Files.move(policy, folder.resolve("moved.yaml"));
+		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(policy, search)).containsExactly(policy);
+		link(policy, moved);
+		assertThat(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(policy, search)).containsExactly(moved, policy);
 	}
 
 	/**

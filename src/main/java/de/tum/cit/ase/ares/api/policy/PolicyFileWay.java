@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
@@ -53,9 +54,24 @@ final class PolicyFileWay {
 	 */
 	@Nonnull
 	static List<Path> pathsOnTheWayTo(@Nonnull Path policyPath) throws IOException {
+		return pathsOnTheWayTo(policyPath, new HashSet<>());
+	}
+
+	/**
+	 * Lists the same paths as {@link #pathsOnTheWayTo(Path)}, without asking again
+	 * about folders that an earlier way of the same search has passed.
+	 *
+	 * @param policyPath   the policy file as the test names it
+	 * @param knownFolders the folders passed so far that are no links, extended
+	 * @return the paths to protect, the real location first
+	 * @throws IOException if a part of the way cannot be resolved
+	 */
+	@Nonnull
+	private static List<Path> pathsOnTheWayTo(@Nonnull Path policyPath, @Nonnull Set<String> knownFolders)
+			throws IOException {
 		@Nonnull
 		Path opened = FileTools.fileOpenedToRead(policyPath);
-		return walk(opened.toAbsolutePath(), opened.toRealPath());
+		return walk(opened.toAbsolutePath(), opened.toRealPath(), knownFolders);
 	}
 
 	/**
@@ -63,18 +79,23 @@ final class PolicyFileWay {
 	 * {@link #pathsOnTheWayTo(Path)}. Where that file does not exist yet, the place
 	 * it would be created at comes first, past any link on the way, then the links
 	 * and folders met.
+	 * <p>
+	 * The policy files of a run mostly share their folders, so the caller passes
+	 * one set to all calls of one search. A later search needs a new set, as code
+	 * may have replaced a folder by then.
 	 *
-	 * @param policyPath the policy file as the other test names it
+	 * @param policyPath   the policy file as the other test names it
+	 * @param knownFolders the folders passed so far that are no links, extended
 	 * @return the paths to protect, never empty
 	 * @throws SecurityException if the way cannot be walked, as for the policy file
 	 *                           of the running test
 	 */
 	@Nonnull
-	static List<Path> pathsOnTheWayToOrWhereItWouldBe(@Nonnull Path policyPath) {
+	static List<Path> pathsOnTheWayToOrWhereItWouldBe(@Nonnull Path policyPath, @Nonnull Set<String> knownFolders) {
 		try {
-			return pathsOnTheWayTo(policyPath);
+			return pathsOnTheWayTo(policyPath, knownFolders);
 		} catch (NoSuchFileException missing) {
-			return wayToWhereItWouldBe(policyPath);
+			return wayToWhereItWouldBe(policyPath, knownFolders);
 		} catch (IOException | SecurityException | InvalidPathException unresolvable) {
 			throw unresolvable(policyPath, unresolvable);
 		}
@@ -83,14 +104,15 @@ final class PolicyFileWay {
 	/**
 	 * Lists the paths to protect for a policy file that does not exist.
 	 *
-	 * @param policyPath the missing policy file
+	 * @param policyPath   the missing policy file
+	 * @param knownFolders the folders passed so far that are no links, extended
 	 * @return the paths to protect, never empty
 	 * @throws SecurityException if the way cannot be walked
 	 */
 	@Nonnull
-	private static List<Path> wayToWhereItWouldBe(@Nonnull Path policyPath) {
+	private static List<Path> wayToWhereItWouldBe(@Nonnull Path policyPath, @Nonnull Set<String> knownFolders) {
 		try {
-			return walk(FileTools.fileOpenedToRead(policyPath).toAbsolutePath(), null);
+			return walk(FileTools.fileOpenedToRead(policyPath).toAbsolutePath(), null, knownFolders);
 		} catch (IOException | SecurityException | InvalidPathException unresolvable) {
 			throw unresolvable(policyPath, unresolvable);
 		}
@@ -113,15 +135,17 @@ final class PolicyFileWay {
 	 * Walks a path part by part, following links, and lists its end first, then the
 	 * links met, the missing parts, and the folders passed above none of these.
 	 * Without a real location, it stops at the first missing part; the last part
-	 * below it is the end.
+	 * below it is the end. The last part is always asked about afresh.
 	 *
-	 * @param absolute the policy file as an absolute path
-	 * @param real     its real location, or {@code null} if it is missing
+	 * @param absolute     the policy file as an absolute path
+	 * @param real         its real location, or {@code null} if it is missing
+	 * @param knownFolders the folders passed so far that are no links, extended
 	 * @return the paths to protect, the end first
 	 * @throws IOException if a part of the way cannot be resolved
 	 */
 	@Nonnull
-	private static List<Path> walk(@Nonnull Path absolute, @Nullable Path real) throws IOException {
+	private static List<Path> walk(@Nonnull Path absolute, @Nullable Path real, @Nonnull Set<String> knownFolders)
+			throws IOException {
 		@Nullable
 		Path end = real;
 		@Nonnull
@@ -139,9 +163,10 @@ final class PolicyFileWay {
 		while (current != null && !pending.isEmpty()) {
 			@Nonnull
 			Path name = pending.removeFirst();
+			boolean known = !pending.isEmpty() && knownFolders.contains(current.resolve(name).toString());
 			if ("..".equals(name.toString())) {
 				current = current.getParent() == null ? current : current.getParent();
-			} else if (Files.isSymbolicLink(current.resolve(name))) {
+			} else if (!known && Files.isSymbolicLink(current.resolve(name))) {
 				@Nonnull
 				Path link = current.resolve(name);
 				if (++linksFollowed > MAX_LINKS_FOLLOWED) {
@@ -152,12 +177,15 @@ final class PolicyFileWay {
 				Path target = Files.readSymbolicLink(link);
 				current = target.isAbsolute() ? target.getRoot() : current;
 				addInFront(pending, target);
-			} else if (real == null && Files.notExists(current.resolve(name), LinkOption.NOFOLLOW_LINKS)) {
+			} else if (!known && real == null && Files.notExists(current.resolve(name), LinkOption.NOFOLLOW_LINKS)) {
 				missingParts.addAll(missingFrom(current.resolve(name), pending));
 				end = missingParts.get(missingParts.size() - 1);
 				break;
 			} else if (!".".equals(name.toString())) {
-				current = folderOnTheWay(current.resolve(name), real, passedFolders);
+				@Nonnull
+				Path folder = current.resolve(name);
+				current = folderOnTheWay(folder, real, passedFolders);
+				knownFolders.add(folder.toString());
 			}
 		}
 		@Nonnull
