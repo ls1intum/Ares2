@@ -26,7 +26,8 @@ public final class JavaInstrumentationOpenWithOptionSetMethodAdvice {
 	/**
 	 * Runs before the opening: copies the options, adds {@code CREATE_NEW} where
 	 * only creating is allowed, gives the JDK the copy and checks the call with the
-	 * standard options of that copy.
+	 * standard options of that copy. An attribute of the code's own runs before the
+	 * JDK opens the file, so the file is then held in place until the call ends.
 	 *
 	 * @param declaringTypeName the class
 	 * @param methodName        the method
@@ -34,6 +35,8 @@ public final class JavaInstrumentationOpenWithOptionSetMethodAdvice {
 	 * @param instance          receiver, or {@code null}
 	 * @param path              the file, the first argument
 	 * @param options           the option set, replaced by the copy
+	 * @param held              the entry that holds the file in place, or
+	 *                          {@code null}
 	 * @param parameters        all arguments as the call made them
 	 * @return whether {@code CREATE_NEW} was added
 	 * @throws SecurityException if forbidden
@@ -43,27 +46,29 @@ public final class JavaInstrumentationOpenWithOptionSetMethodAdvice {
 			@Advice.Origin("#s") String methodSignature, @Advice.This(optional = true) Object instance,
 			@Advice.Argument(value = 0, typing = Assigner.Typing.DYNAMIC) Object path,
 			@Advice.Argument(value = 1, readOnly = false, typing = Assigner.Typing.DYNAMIC) Object options,
-			@Advice.AllArguments Object... parameters) {
+			@Advice.Local("held") Object[] held, @Advice.AllArguments Object... parameters) {
 		Set<Object> snapshot = JavaInstrumentationAdviceFileSystemToolbox.snapshotOfOpenOptions(options);
 		boolean createNewAdded = JavaInstrumentationAdviceFileSystemToolbox.addCreateNewWhereOnlyCreationIsAllowed(path,
 				snapshot, declaringTypeName, methodName);
 		options = snapshot;
-		JavaInstrumentationAdviceFileSystemToolbox.checkFileSystemInteraction("read", declaringTypeName, methodName,
+		held = JavaInstrumentationAdviceFileSystemToolbox.checkAndHoldTheTarget("read", declaringTypeName, methodName,
 				methodSignature, JavaInstrumentationAdviceFileSystemToolbox.receiverAttributes(instance),
 				JavaInstrumentationAdviceFileSystemToolbox.withStandardOpenOptions(parameters, snapshot), instance);
 		return createNewAdded;
 	}
 
 	/**
-	 * Runs after the opening. Remembers the handle it returned if Ares allowed it
-	 * to create its file, and turns the JDK's report of an existing file into the
-	 * overwrite refusal where Ares added {@code CREATE_NEW}.
+	 * Runs after the opening. Releases the file, remembers the handle it returned
+	 * if Ares allowed it to create its file, and turns the JDK's report of an
+	 * existing file into the overwrite refusal where Ares added {@code CREATE_NEW}.
 	 *
 	 * @param createNewAdded    whether {@code CREATE_NEW} was added
 	 * @param declaringTypeName the class
 	 * @param methodName        the method
 	 * @param methodSignature   its parameter types
 	 * @param path              the file, the first argument
+	 * @param held              the entry that holds the file in place, or
+	 *                          {@code null}
 	 * @param returned          the value the method returned, or {@code null}
 	 * @param thrown            what the method threw, or {@code null}
 	 */
@@ -71,8 +76,9 @@ public final class JavaInstrumentationOpenWithOptionSetMethodAdvice {
 	public static void onExit(@Advice.Enter boolean createNewAdded, @Advice.Origin("#t") String declaringTypeName,
 			@Advice.Origin("#m") String methodName, @Advice.Origin("#s") String methodSignature,
 			@Advice.Argument(value = 0, typing = Assigner.Typing.DYNAMIC) Object path,
-			@Advice.Return(typing = Assigner.Typing.DYNAMIC) Object returned,
+			@Advice.Local("held") Object[] held, @Advice.Return(typing = Assigner.Typing.DYNAMIC) Object returned,
 			@Advice.Thrown(readOnly = false) Throwable thrown) {
+		JavaInstrumentationAdviceFileSystemToolbox.releaseTheTarget(held);
 		JavaInstrumentationAdviceFileSystemToolbox.rememberCreatedHandle(returned, thrown != null);
 		if (createNewAdded && thrown != null) {
 			thrown = JavaInstrumentationAdviceFileSystemToolbox.replacementRefusalOr(thrown, path, declaringTypeName,

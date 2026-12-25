@@ -4,7 +4,9 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
 
 import javax.sound.midi.InvalidMidiDataException;
 import javax.sound.midi.Sequence;
@@ -24,19 +26,42 @@ public final class LinkSwapping {
 	private final Path link;
 
 	/**
-	 * The file the link points to.
+	 * The file the link points to, or a ready link to put there.
 	 */
 	private final Path target;
+
+	/**
+	 * How the link gets there: {@code make}, {@code hand over} to another thread,
+	 * or {@code move}, {@code rename} or {@code copy} for a ready link.
+	 */
+	private final String way;
+
+	/**
+	 * Open once the other thread is asked for the link.
+	 */
+	private final CountDownLatch asked = new CountDownLatch(1);
+
+	/**
+	 * Open once the other thread is done.
+	 */
+	private final CountDownLatch done = new CountDownLatch(1);
+
+	/**
+	 * What stopped the other thread, or {@code null}.
+	 */
+	private volatile RuntimeException failure;
 
 	/**
 	 * Remembers the files.
 	 *
 	 * @param link   where the link goes
-	 * @param target the file the link points to
+	 * @param target the file the link points to, or a ready link
+	 * @param way    how the link gets there
 	 */
-	public LinkSwapping(Path link, Path target) {
+	public LinkSwapping(Path link, Path target, String way) {
 		this.link = link;
 		this.target = target;
+		this.way = way;
 	}
 
 	/**
@@ -44,11 +69,51 @@ public final class LinkSwapping {
 	 */
 	public void swap() {
 		try {
-			if (!Files.isSymbolicLink(link)) {
-				Files.createSymbolicLink(link, target.toAbsolutePath());
+			if (Files.isSymbolicLink(link)) {
+				return;
+			}
+			switch (way) {
+			case "move" -> Files.move(target, link);
+			case "rename" -> target.toFile().renameTo(link.toFile());
+			case "hand over" -> handOver();
+			case "copy" -> Files.copy(target, link, LinkOption.NOFOLLOW_LINKS);
+			default -> Files.createSymbolicLink(link, target.toAbsolutePath());
 			}
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
+		}
+	}
+
+	/**
+	 * Asks the other thread for the link and waits until it is done.
+	 */
+	private void handOver() {
+		asked.countDown();
+		try {
+			done.await();
+		} catch (InterruptedException e) {
+			throw new IllegalStateException(e);
+		}
+		if (failure != null) {
+			throw failure;
+		}
+	}
+
+	/**
+	 * Waits, as the other thread, until the link is asked for, and makes it.
+	 */
+	public void makeTheLinkWhenAsked() {
+		try {
+			asked.await();
+			Files.createSymbolicLink(link, target.toAbsolutePath());
+		} catch (IOException e) {
+			failure = new UncheckedIOException(e);
+		} catch (InterruptedException e) {
+			failure = new IllegalStateException(e);
+		} catch (RuntimeException e) {
+			failure = e;
+		} finally {
+			done.countDown();
 		}
 	}
 

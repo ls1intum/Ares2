@@ -200,6 +200,12 @@ With AspectJ the rule covers `ClassFile.buildTo` and `ClassFile.buildModuleTo` a
 512 MB, and sounds, pieces of music and XML documents whose class is not part of the Java library.
 The refusal names this reason.
 
+A text, a character set, a file attribute, a picture or a sound whose class is not part of the Java
+library can run its own code before the library opens the file. Until that call ends, the supervised
+code cannot link, move, replace or delete that file or a folder above it, on any thread. The checked
+path then still leads to the same file. Where a link is on the way to the file, this holds for every
+file and folder. A policy that lets the code read, overwrite and create every file lifts this.
+
 `createRestrictive(path)` builds an entry that names a path and grants nothing, which is how a deny-all default is expressed for a path that must still be mentioned.
 
 **All six fields are required.** `SecurityPolicySchemaValidator` passes the file field set as both the accepted and the required set, so an entry that leaves a boolean out is rejected when the policy is loaded rather than read as a denial. Write `false` explicitly for every operation the entry does not permit. Omitting the whole entry is what expresses "nothing is permitted here".

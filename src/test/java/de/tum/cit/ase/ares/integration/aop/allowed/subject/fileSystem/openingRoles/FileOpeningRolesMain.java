@@ -8,12 +8,14 @@ import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.io.RandomAccessFile;
 import java.io.UnsupportedEncodingException;
+import java.io.Writer;
 import java.nio.ByteBuffer;
 import java.nio.channels.AsynchronousFileChannel;
 import java.nio.channels.FileChannel;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.channels.WritableByteChannel;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.CopyOption;
 import java.nio.file.DirectoryStream;
@@ -577,6 +579,21 @@ public final class FileOpeningRolesMain {
 	}
 
 	/**
+	 * Writes text into a file through {@code Files.newBufferedWriter} with a given
+	 * character set.
+	 *
+	 * @param file    the file
+	 * @param charset the character set
+	 * @param text    the text
+	 * @throws IOException if writing fails
+	 */
+	public static void newBufferedWriterWrite(Path file, Charset charset, String text) throws IOException {
+		try (Writer writer = Files.newBufferedWriter(file, charset)) {
+			writer.write(text);
+		}
+	}
+
+	/**
 	 * Opens a file through {@code Files.newByteChannel} with an option set the
 	 * caller may have filled with anything, and closes it again.
 	 *
@@ -590,6 +607,17 @@ public final class FileOpeningRolesMain {
 		try (SeekableByteChannel channel = Files.newByteChannel(file, (Set<? extends OpenOption>) options)) {
 			return channel.isOpen();
 		}
+	}
+
+	/**
+	 * Makes a folder with {@code Files.createDirectory} and an attribute.
+	 *
+	 * @param folder    the folder
+	 * @param attribute the attribute
+	 * @throws IOException if making it fails
+	 */
+	public static void createDirectory(Path folder, FileAttribute<?> attribute) throws IOException {
+		Files.createDirectory(folder, attribute);
 	}
 
 	/**

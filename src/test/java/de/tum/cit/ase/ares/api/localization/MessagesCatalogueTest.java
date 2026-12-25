@@ -98,7 +98,7 @@ class MessagesCatalogueTest {
 			"security.advice.resolved.runtime.declaration", "security.advice.thread.lambda",
 			"security.advice.denial.reason.command.executable.path.not.allowed",
 			"security.advice.denial.reason.host.name.not.allowed",
-			"security.advice.denial.reason.other.code.before.writing.file",
+			"security.advice.denial.reason.other.code.before.writing.file", "security.advice.denial.reason.target.held",
 			"security.advice.denial.reason.policy.file.protected",
 			"security.advice.denial.reason.directory.relative.path",
 			"security.advice.denial.reason.directory.opened.folder", "reporting.problem_location_hint",

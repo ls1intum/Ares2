@@ -8,6 +8,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -154,6 +155,33 @@ public final class ImageOutputMain {
 			public int getWidth() {
 				victim.delete();
 				return super.getWidth();
+			}
+		}, "png", file);
+	}
+
+	/**
+	 * Writes a picture whose own code, when {@code ImageIO.write} asks for its
+	 * type, moves the folder of the file away and puts a link to another folder
+	 * there.
+	 *
+	 * @param file  the file to write
+	 * @param other the other folder
+	 * @throws IOException if writing fails
+	 */
+	public static void writePictureSwappingTheFolder(File file, Path other) throws IOException {
+		Path folder = file.toPath().getParent();
+		ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB) {
+			@Override
+			public int getType() {
+				try {
+					if (!Files.isSymbolicLink(folder)) {
+						Files.move(folder, folder.resolveSibling("moved"));
+						Files.createSymbolicLink(folder, other.toAbsolutePath());
+					}
+				} catch (IOException e) {
+					throw new UncheckedIOException(e);
+				}
+				return super.getType();
 			}
 		}, "png", file);
 	}

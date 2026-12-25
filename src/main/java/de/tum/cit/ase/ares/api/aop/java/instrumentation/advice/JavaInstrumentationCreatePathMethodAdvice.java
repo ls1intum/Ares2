@@ -31,13 +31,15 @@ public final class JavaInstrumentationCreatePathMethodAdvice {
 	 * @param methodName        the method
 	 * @param methodSignature   for messages
 	 * @param instance          receiver, or {@code null}
+	 * @param held              the entry that holds the file in place, or
+	 *                          {@code null}
 	 * @param parameters        arguments
 	 * @throws SecurityException if forbidden
 	 */
 	@Advice.OnMethodEnter
 	public static void onEnter(@Advice.Origin("#t") String declaringTypeName, @Advice.Origin("#m") String methodName,
 			@Advice.Origin("#s") String methodSignature, @Advice.This(optional = true) Object instance,
-			@Advice.AllArguments Object... parameters) {
+			@Advice.Local("held") Object[] held, @Advice.AllArguments Object... parameters) {
 		final Field[] fields = instance != null
 				? JavaInstrumentationAdviceAbstractToolbox.declaredFieldsInNameOrder(instance.getClass())
 				: new Field[0];
@@ -56,21 +58,23 @@ public final class JavaInstrumentationCreatePathMethodAdvice {
 				}
 			}
 		}
-		JavaInstrumentationAdviceFileSystemToolbox.checkFileSystemInteraction("create", declaringTypeName, methodName,
+		held = JavaInstrumentationAdviceFileSystemToolbox.checkAndHoldTheTarget("create", declaringTypeName, methodName,
 				methodSignature, attributes, parameters, instance);
 	}
 
 	/**
-	 * Called when the method ends. Remembers the handle it returned if Ares allowed
-	 * the call to create the file that handle has open; a call that threw grants
-	 * nothing.
+	 * Called when the method ends. Releases the file. Remembers the handle it
+	 * returned if Ares allowed the call to create the file that handle has open; a
+	 * call that threw grants nothing.
 	 *
+	 * @param held     the entry that holds the file in place, or {@code null}
 	 * @param returned the value the method returned, or {@code null}
 	 * @param thrown   what the method threw, or {@code null}
 	 */
 	@Advice.OnMethodExit(onThrowable = Throwable.class)
-	public static void onExit(@Advice.Return(typing = Assigner.Typing.DYNAMIC) Object returned,
-			@Advice.Thrown Throwable thrown) {
+	public static void onExit(@Advice.Local("held") Object[] held,
+			@Advice.Return(typing = Assigner.Typing.DYNAMIC) Object returned, @Advice.Thrown Throwable thrown) {
+		JavaInstrumentationAdviceFileSystemToolbox.releaseTheTarget(held);
 		JavaInstrumentationAdviceFileSystemToolbox.rememberCreatedHandle(returned, thrown != null);
 	}
 }
