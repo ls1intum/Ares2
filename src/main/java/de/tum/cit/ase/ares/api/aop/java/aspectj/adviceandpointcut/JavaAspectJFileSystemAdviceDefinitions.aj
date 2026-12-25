@@ -2657,8 +2657,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * Returns the file the JDK's XML serializer opens for a text address, a plain
 	 * name or a {@code file:} address. The JDK writes a space as {@code %20}, never
 	 * decodes, and drops what follows a {@code ?} or {@code #}. Where the text could
-	 * be read in another way, the root of the file system stands for it, so only a
-	 * policy that allows every file allows the call.
+	 * be read in another way, the root of the file system stands for it. The policy
+	 * file lies below that root, so no policy allows such a call.
 	 *
 	 * @param address      the address
 	 * @param readByTheJdk whether the serializer is one of the JDK
