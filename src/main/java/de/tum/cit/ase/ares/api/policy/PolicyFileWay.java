@@ -59,10 +59,11 @@ final class PolicyFileWay {
 
 	/**
 	 * Lists the same paths as {@link #pathsOnTheWayTo(Path)}, without asking again
-	 * about folders that an earlier way of the same search has passed.
+	 * whether a folder that an earlier way of the same search has passed is a link.
 	 *
 	 * @param policyPath   the policy file as the test names it
-	 * @param knownFolders the folders passed so far that are no links, extended
+	 * @param knownFolders the folders and files met so far that are no links,
+	 *                     extended
 	 * @return the paths to protect, the real location first
 	 * @throws IOException if a part of the way cannot be resolved
 	 */
@@ -85,7 +86,8 @@ final class PolicyFileWay {
 	 * may have replaced a folder by then.
 	 *
 	 * @param policyPath   the policy file as the other test names it
-	 * @param knownFolders the folders passed so far that are no links, extended
+	 * @param knownFolders the folders and files met so far that are no links,
+	 *                     extended
 	 * @return the paths to protect, never empty
 	 * @throws SecurityException if the way cannot be walked, as for the policy file
 	 *                           of the running test
@@ -105,7 +107,8 @@ final class PolicyFileWay {
 	 * Lists the paths to protect for a policy file that does not exist.
 	 *
 	 * @param policyPath   the missing policy file
-	 * @param knownFolders the folders passed so far that are no links, extended
+	 * @param knownFolders the folders and files met so far that are no links,
+	 *                     extended
 	 * @return the paths to protect, never empty
 	 * @throws SecurityException if the way cannot be walked
 	 */
@@ -139,7 +142,8 @@ final class PolicyFileWay {
 	 *
 	 * @param absolute     the policy file as an absolute path
 	 * @param real         its real location, or {@code null} if it is missing
-	 * @param knownFolders the folders passed so far that are no links, extended
+	 * @param knownFolders the folders and files met so far that are no links,
+	 *                     extended
 	 * @return the paths to protect, the end first
 	 * @throws IOException if a part of the way cannot be resolved
 	 */

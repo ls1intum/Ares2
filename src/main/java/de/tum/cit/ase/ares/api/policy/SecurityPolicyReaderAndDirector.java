@@ -247,7 +247,8 @@ public class SecurityPolicyReaderAndDirector {
 	 * @param other                    the policy file, as the other test names it
 	 * @param projectRoot              the project folder
 	 * @param pathsProtectedFromChange where to add the paths
-	 * @param knownFolders             the folders already passed that are no links
+	 * @param knownFolders             the folders and files already met that are no
+	 *                                 links
 	 * @return whether every way could be followed
 	 */
 	private static boolean protectPolicyOfAnotherTest(@Nonnull Path other, @Nonnull Path projectRoot,
