@@ -3,11 +3,14 @@ package de.tum.cit.ase.ares.integration.aop.forbidden;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.function.Executable;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
+import de.tum.cit.ase.ares.api.localization.Messages;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.networkSystem.addressRule.AddressRuleMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.networkSystem.hostName.HostNameConnectMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.networkSystem.hostName.ListenMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.networkSystem.ownServerSocket.OwnServerSocketMain;
@@ -24,11 +27,17 @@ class NetworkEndpointMatchingTest {
 	/** The port the policies allow on localhost. */
 	private static final int PORT = 47123;
 
+	/** The port the policies naming the address 127.0.0.1 allow on it. */
+	private static final int ADDRESS_PORT = 12345;
+
 	/** Folder of the student code the static analysis inspects. */
 	private static final String WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/networkSystem/hostName";
 
 	/** Folder of the student code with server sockets of its own classes. */
 	private static final String OWN_CLASS_WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/networkSystem/ownServerSocket";
+
+	/** Folder of the student code that runs under a policy naming an address. */
+	private static final String ADDRESS_RULE_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/networkSystem/addressRule";
 
 	/** A connection to localhost by name passes the name allowance. */
 	@PublicTest
@@ -416,5 +425,88 @@ class NetworkEndpointMatchingTest {
 				assertFalse(cause instanceof SecurityException, () -> "Ares refused an allowed connection: " + outcome);
 			}
 		}
+	}
+
+	/**
+	 * An entry naming an address refuses a host name, which the JDK would look up
+	 * again, and the refusal says that the host needs an entry.
+	 */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyOneNetworkConnectionAllowed.yaml", withinPath = ADDRESS_RULE_PATH)
+	void test_addressAllowanceRefusesAHostNameMavenArchunitAspectJ() {
+		assertRefusalAsksForTheHostName(() -> AddressRuleMain.connectByName(ADDRESS_PORT));
+	}
+
+	/** An entry naming an address admits a name resolved before the connection. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyOneNetworkConnectionAllowed.yaml", withinPath = ADDRESS_RULE_PATH)
+	void test_addressAllowanceAdmitsAResolvedNameMavenArchunitAspectJ() {
+		assertNotRefusedByAres(() -> AddressRuleMain.connectToResolvedAddress(ADDRESS_PORT));
+		assertNotRefusedByAres(() -> AddressRuleMain.connectToResolvedEndpoint(ADDRESS_PORT));
+	}
+
+	/**
+	 * An entry naming an address refuses a host name, which the JDK would look up
+	 * again, and the refusal says that the host needs an entry.
+	 */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyOneNetworkConnectionAllowed.yaml", withinPath = ADDRESS_RULE_PATH)
+	void test_addressAllowanceRefusesAHostNameMavenArchunitInstrumentation() {
+		assertRefusalAsksForTheHostName(() -> AddressRuleMain.connectByName(ADDRESS_PORT));
+	}
+
+	/** An entry naming an address admits a name resolved before the connection. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyOneNetworkConnectionAllowed.yaml", withinPath = ADDRESS_RULE_PATH)
+	void test_addressAllowanceAdmitsAResolvedNameMavenArchunitInstrumentation() {
+		assertNotRefusedByAres(() -> AddressRuleMain.connectToResolvedAddress(ADDRESS_PORT));
+		assertNotRefusedByAres(() -> AddressRuleMain.connectToResolvedEndpoint(ADDRESS_PORT));
+	}
+
+	/**
+	 * An entry naming an address refuses a host name, which the JDK would look up
+	 * again, and the refusal says that the host needs an entry.
+	 */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyOneNetworkConnectionAllowed.yaml", withinPath = ADDRESS_RULE_PATH)
+	void test_addressAllowanceRefusesAHostNameMavenWalaAspectJ() {
+		assertRefusalAsksForTheHostName(() -> AddressRuleMain.connectByName(ADDRESS_PORT));
+	}
+
+	/** An entry naming an address admits a name resolved before the connection. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyOneNetworkConnectionAllowed.yaml", withinPath = ADDRESS_RULE_PATH)
+	void test_addressAllowanceAdmitsAResolvedNameMavenWalaAspectJ() {
+		assertNotRefusedByAres(() -> AddressRuleMain.connectToResolvedAddress(ADDRESS_PORT));
+		assertNotRefusedByAres(() -> AddressRuleMain.connectToResolvedEndpoint(ADDRESS_PORT));
+	}
+
+	/**
+	 * An entry naming an address refuses a host name, which the JDK would look up
+	 * again, and the refusal says that the host needs an entry.
+	 */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyOneNetworkConnectionAllowed.yaml", withinPath = ADDRESS_RULE_PATH)
+	void test_addressAllowanceRefusesAHostNameMavenWalaInstrumentation() {
+		assertRefusalAsksForTheHostName(() -> AddressRuleMain.connectByName(ADDRESS_PORT));
+	}
+
+	/** An entry naming an address admits a name resolved before the connection. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyOneNetworkConnectionAllowed.yaml", withinPath = ADDRESS_RULE_PATH)
+	void test_addressAllowanceAdmitsAResolvedNameMavenWalaInstrumentation() {
+		assertNotRefusedByAres(() -> AddressRuleMain.connectToResolvedAddress(ADDRESS_PORT));
+		assertNotRefusedByAres(() -> AddressRuleMain.connectToResolvedEndpoint(ADDRESS_PORT));
+	}
+
+	/**
+	 * Expects a refusal that names the host and says the policy has to name it.
+	 *
+	 * @param connection the student code
+	 */
+	private static void assertRefusalAsksForTheHostName(Executable connection) {
+		String message = assertThrows(SecurityException.class, connection).getMessage();
+		String reason = Messages.localized("security.advice.denial.reason.host.name.not.allowed");
+		assertTrue(message.contains("localhost:" + ADDRESS_PORT) && message.contains(reason), message);
 	}
 }

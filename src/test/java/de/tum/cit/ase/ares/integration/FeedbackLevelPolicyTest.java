@@ -81,6 +81,20 @@ class FeedbackLevelPolicyTest {
 	}
 
 	/**
+	 * A change to the policy file, which no rule may allow, shows only the LOW text
+	 * at LOW, in every mode, rather than the full refusal naming the policy file.
+	 * Every body started, so the runtime check refused the change.
+	 */
+	@TestTest
+	void test_policyFileChangeFollowsTheLevel() {
+		for (String name : List.of("policyFileLowArchunitAspectj", "policyFileLowArchunitInstrumentation",
+				"policyFileLowWalaAspectj", "policyFileLowWalaInstrumentation")) {
+			tests.assertThatEvents().haveExactly(1, testFailedWith(name, SecurityException.class, LOW));
+			assertTrue(FeedbackLevelPolicyUser.started(name), () -> name + " never reached its body");
+		}
+	}
+
+	/**
 	 * MEDIUM shows LOW's sentence for a read the architecture check finds, in every
 	 * mode, since the action of a finding is not known.
 	 */

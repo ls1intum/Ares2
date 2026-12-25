@@ -98,7 +98,18 @@
     "gradle": true,
     "args": [
       "-Pintegration-core-tests",
-      "-Dgroups=!core-shard-1 & !core-shard-2 & !core-shard-3",
+      "-Dgroups=!core-shard-1 & !core-shard-2 & !core-shard-3 & core-shard-4",
+      "-DfailIfNoTests=true"
+    ]
+  },
+  {
+    "group": "core-integration",
+    "slug": "core-integration-part-5",
+    "name": "Core integration tests, part 5",
+    "gradle": true,
+    "args": [
+      "-Pintegration-core-tests",
+      "-Dgroups=!core-shard-1 & !core-shard-2 & !core-shard-3 & !core-shard-4",
       "-DfailIfNoTests=true"
     ]
   }

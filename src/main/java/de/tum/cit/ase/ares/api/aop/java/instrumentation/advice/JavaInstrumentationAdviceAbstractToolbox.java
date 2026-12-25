@@ -46,6 +46,10 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	@Nonnull
 	private static final StackWalker STACK_WALKER = StackWalker.getInstance();
 
+	/** The Byte Buddy class that runs a class transformation. */
+	@Nonnull
+	private static final String BYTE_BUDDY_EXECUTING_TRANSFORMER = "net.bytebuddy.agent.builder.AgentBuilder$Default$ExecutingTransformer";
+
 	/**
 	 * A stack walker that also reports each frame's class, so a trusted-looking
 	 * frame can be checked for having been loaded by the JVM itself. Kept apart
@@ -55,6 +59,14 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	@Nonnull
 	private static final StackWalker STACK_WALKER_WITH_CLASS_REFERENCE = StackWalker
 			.getInstance(Set.of(StackWalker.Option.RETAIN_CLASS_REFERENCE));
+
+	/**
+	 * A stack walker that also reports the frames the JVM hides, such as those of a
+	 * hidden class, so that nothing stands unseen between two JDK methods.
+	 */
+	@Nonnull
+	private static final StackWalker STACK_WALKER_WITH_HIDDEN_FRAMES = StackWalker
+			.getInstance(Set.of(StackWalker.Option.RETAIN_CLASS_REFERENCE, StackWalker.Option.SHOW_HIDDEN_FRAMES));
 
 	/**
 	 * The feature release of the running JDK, such as 21, read once at start-up.
@@ -104,21 +116,33 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	@Nonnull
 	private static final Set<String> AUDITED_SHELL_FOLDER_PRODUCERS = Set.of("<init>", "getFileSystemPath",
 			"parseDisplayName", "createShellFolder", "getIShellFolder", "hasAttribute", "pidlsEqual", "listFiles",
-			"getChildByPath", "getLinkLocation", "getLibraries");
+			"getChildByPath", "getLinkLocation", "getLibraries", "getDisplayName", "getFolderType", "getIcon");
 
 	/**
 	 * The JDK class whose file methods in {@link #CHECKED_FILE_SYSTEM_VIEW_ENTRIES}
-	 * Ares already checks as a read of their folder.
+	 * Ares already checks, as a read of their folder or a question about their
+	 * file.
 	 */
 	@Nonnull
 	private static final String FILE_SYSTEM_VIEW = "javax.swing.filechooser.FileSystemView";
 
 	/**
-	 * The methods of {@link #FILE_SYSTEM_VIEW} whose folder argument Ares checks
-	 * before the JDK reaches its shell folders.
+	 * The JDK's Windows subclass of {@link #FILE_SYSTEM_VIEW}. Ares checks its
+	 * overrides of the checked methods too, since it checks subclasses.
 	 */
 	@Nonnull
-	private static final Set<String> CHECKED_FILE_SYSTEM_VIEW_ENTRIES = Set.of("getFiles", "getChild", "isParent");
+	private static final String WINDOWS_FILE_SYSTEM_VIEW = "javax.swing.filechooser.WindowsFileSystemView";
+
+	/**
+	 * The methods of {@link #FILE_SYSTEM_VIEW} whose file argument Ares checks
+	 * before the JDK reaches its shell folders: the reads, then the questions. Keep
+	 * it equal to that class's read and question pointcuts.
+	 */
+	@Nonnull
+	private static final Set<String> CHECKED_FILE_SYSTEM_VIEW_ENTRIES = Set.of("getFiles", "getChild", "isParent",
+			"isRoot", "isTraversable", "getSystemDisplayName", "getSystemTypeDescription", "getSystemIcon",
+			"isFileSystem", "isHiddenFile", "isFileSystemRoot", "isDrive", "isFloppyDrive", "isComputerNode",
+			"getParentDirectory", "isLink", "getLinkLocation");
 
 	/**
 	 * Lazily resolved Class&lt;?&gt; reference for the AOP settings holder, cached
@@ -505,7 +529,7 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	@Nonnull
 	static String localizeAction(@Nonnull String action) {
 		return switch (action) {
-		case "read", "overwrite", "create", "delete", "execute", "connect", "send", "receive", "manipulate" -> localize(
+		case "read", "overwrite", "create", "delete", "execute", "inspect", "connect", "send", "receive", "manipulate" -> localize(
 				"security.advice.action." + action);
 		default -> action;
 		};
@@ -612,6 +636,173 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	}
 
 	/**
+	 * Tells whether the topmost call of a method of a JDK class came directly from
+	 * another method of that class. Both frames must belong to the class the JVM
+	 * itself loaded, so a student class of the same name cannot pass for it.
+	 *
+	 * @param className    the JDK class
+	 * @param calleeMethod the method whose topmost call is looked at
+	 * @param callerMethod the method that must have called it
+	 * @return {@code true} if it did
+	 */
+	static boolean isJdkMethodCalledDirectlyBy(@Nonnull String className, @Nonnull String calleeMethod,
+			@Nonnull String callerMethod) {
+		return STACK_WALKER_WITH_CLASS_REFERENCE.walk(frames -> {
+			Iterator<StackWalker.StackFrame> iterator = frames.iterator();
+			while (iterator.hasNext()) {
+				if (isJdkFrame(iterator.next(), className, calleeMethod)) {
+					return Boolean.valueOf(iterator.hasNext() && isJdkFrame(iterator.next(), className, callerMethod));
+				}
+			}
+			return Boolean.FALSE;
+		});
+	}
+
+	/**
+	 * Tells whether a JDK method made the call being checked itself, step by step
+	 * and with nothing else in between: the frames from this check up to that
+	 * method are only JDK methods named as its steps. A callback, even one that
+	 * runs a JDK method directly, always has another frame there.
+	 *
+	 * @param steps  the JDK methods that may stand in between
+	 * @param origin the JDK method that has to be reached
+	 * @return {@code true} for such a call
+	 */
+	static boolean isOwnStepOfJdkMethod(@Nonnull Predicate<StackWalker.StackFrame> steps,
+			@Nonnull Predicate<StackWalker.StackFrame> origin) {
+		return STACK_WALKER_WITH_CLASS_REFERENCE.walk(frames -> {
+			Iterator<StackWalker.StackFrame> iterator = frames
+					.dropWhile(frame -> frame.getClassName()
+							.startsWith(JavaInstrumentationAdviceAbstractToolbox.class.getPackageName() + "."))
+					.iterator();
+			StackWalker.StackFrame frame = nextJvmFrame(iterator);
+			while (frame != null && steps.test(frame)) {
+				frame = nextJvmFrame(iterator);
+			}
+			return Boolean.valueOf(frame != null && origin.test(frame));
+		});
+	}
+
+	/**
+	 * The package of the advice and toolbox classes.
+	 */
+	@Nonnull
+	private static final String ADVICE_PACKAGE = "de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.";
+
+	/**
+	 * Tells whether the checked JDK call was made by another Ares check, as when a
+	 * toolbox copy loaded beside the student code asks whether a path exists. That
+	 * copy has its own re-entry guard, so this one cannot see it. This check's own
+	 * frames come first and are skipped; a student frame found before another
+	 * advice frame ends the walk.
+	 *
+	 * @param restrictedPackage the package holding the student code
+	 * @return {@code true} if Ares asked, not the student code
+	 */
+	static boolean isAnotherAresCheckAsking(@Nullable String restrictedPackage) {
+		return STACK_WALKER.walk(frames -> {
+			Iterator<StackWalker.StackFrame> iterator = frames.iterator();
+			boolean ownFramesPassed = false;
+			while (iterator.hasNext()) {
+				String className = iterator.next().getClassName();
+				boolean adviceFrame = className.startsWith(ADVICE_PACKAGE);
+				if (!ownFramesPassed) {
+					ownFramesPassed = !adviceFrame;
+				} else if (adviceFrame) {
+					return Boolean.TRUE;
+				} else if (isStudentFrame(className, restrictedPackage)) {
+					return Boolean.FALSE;
+				}
+			}
+			return Boolean.FALSE;
+		});
+	}
+
+	/**
+	 * Tells whether one of the given JDK methods is running with no student code
+	 * between it and this check. Student code further down, which called the JDK
+	 * method, is expected; student code above it means a callback is acting.
+	 *
+	 * @param restrictedPackage the package holding the student code
+	 * @param jdkMethods        the methods, each as class name, a dot and the
+	 *                          method name
+	 * @return {@code true} if one of them is acting for itself
+	 */
+	static boolean isJdkMethodActingWithoutStudentCode(@Nullable String restrictedPackage,
+			@Nonnull Set<String> jdkMethods) {
+		return STACK_WALKER_WITH_CLASS_REFERENCE.walk(frames -> {
+			Iterator<StackWalker.StackFrame> iterator = frames.iterator();
+			while (iterator.hasNext()) {
+				StackWalker.StackFrame frame = iterator.next();
+				String className = frame.getClassName();
+				if (isStudentFrame(className, restrictedPackage)) {
+					return Boolean.FALSE;
+				}
+				if (jdkMethods.contains(className + "." + frame.getMethodName())
+						&& frame.getDeclaringClass().getClassLoader() == null) {
+					return Boolean.TRUE;
+				}
+			}
+			return Boolean.FALSE;
+		});
+	}
+
+	/**
+	 * Tells whether a frame runs the given method of the given class, and that
+	 * class was loaded by the JVM itself.
+	 *
+	 * @param frame      the frame to look at
+	 * @param className  the expected class
+	 * @param methodName the expected method
+	 * @return {@code true} if the frame matches and its class is the JDK's own
+	 */
+	private static boolean isJdkFrame(@Nonnull StackWalker.StackFrame frame, @Nonnull String className,
+			@Nonnull String methodName) {
+		return className.equals(frame.getClassName()) && methodName.equals(frame.getMethodName())
+				&& frame.getDeclaringClass().getClassLoader() == null;
+	}
+
+	/**
+	 * The JDK's ZIP file system. Its nested classes write large files inside.
+	 */
+	@Nonnull
+	private static final String ZIP_FILE_SYSTEM = "jdk.nio.zipfs.ZipFileSystem";
+
+	/**
+	 * Tells whether the JDK's ZIP file system is writing its archive back, which it
+	 * does when it is closed.
+	 *
+	 * @return {@code true} while it does
+	 */
+	static boolean isZipFileSystemWritingBack() {
+		return STACK_WALKER_WITH_CLASS_REFERENCE.walk(frames -> Boolean.valueOf(frames.anyMatch(
+				frame -> ZIP_FILE_SYSTEM.equals(frame.getClassName()) && "sync".equals(frame.getMethodName()))));
+	}
+
+	/**
+	 * Tells whether the JDK's ZIP file system made the call being checked itself:
+	 * only the JDK's file classes stand between it and this check, hidden frames
+	 * included. Its constructor does not count, since it opens the archive the code
+	 * named.
+	 *
+	 * @return {@code true} for such a call
+	 */
+	static boolean isOwnStepOfZipFileSystem() {
+		return STACK_WALKER_WITH_HIDDEN_FRAMES.walk(frames -> Boolean.valueOf(frames
+				.dropWhile(frame -> frame.getClassName()
+						.startsWith(JavaInstrumentationAdviceAbstractToolbox.class.getPackageName() + "."))
+				.dropWhile(frame -> frame.getDeclaringClass().getClassLoader() == null
+						&& (frame.getClassName().startsWith("java.nio.file.")
+								|| frame.getClassName().startsWith("sun.nio.fs.")))
+				.findFirst()
+				.filter(frame -> (ZIP_FILE_SYSTEM.equals(frame.getClassName())
+						|| frame.getClassName().startsWith(ZIP_FILE_SYSTEM + "$"))
+						&& frame.getDeclaringClass().getClassLoader() == ClassLoader.getPlatformClassLoader()
+						&& !"<init>".equals(frame.getMethodName()) && !frame.getMethodName().startsWith("lambda$new$"))
+				.isPresent()));
+	}
+
+	/**
 	 * Tells whether the JDK is building the pipe of a selector or of
 	 * {@code Pipe.open()} itself, with only JDK code between it and this check. On
 	 * Windows that pipe binds and connects a socket of its own on the loopback, so
@@ -705,8 +896,49 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 				|| !AUDITED_SHELL_FOLDER_PRODUCERS.contains(producer.getMethodName())) {
 			return false;
 		}
-		return nextJvmFrameMatching(frames, frame -> FILE_SYSTEM_VIEW.equals(frame.getClassName())
-				&& CHECKED_FILE_SYSTEM_VIEW_ENTRIES.contains(frame.getMethodName())) != null;
+		return nextJvmFrameMatching(frames,
+				JavaInstrumentationAdviceAbstractToolbox::isCheckedFileSystemViewEntry) != null;
+	}
+
+	/**
+	 * Tells whether the JDK itself asks about a file while it answers a checked
+	 * {@code FileSystemView} method, as Windows does for the desktop folder while
+	 * listing a permitted one. The file the student named was checked on entry.
+	 *
+	 * @return {@code true} if only JDK code lies between that method and the
+	 *         question
+	 */
+	static boolean isCheckedFileSystemViewAskingWithoutStudentCode() {
+		return STACK_WALKER_WITH_CLASS_REFERENCE
+				.walk(frames -> Boolean.valueOf(isCheckedFileSystemViewAsking(frames.iterator())));
+	}
+
+	/**
+	 * Reads a call stack, newest frame first, as Ares' advice frames, the method
+	 * asked about, then only frames the JVM loaded itself down to a checked
+	 * {@code FileSystemView} method. The asked method is skipped so that a checked
+	 * method never exempts its own check.
+	 *
+	 * @param frames the stack, newest first
+	 * @return {@code true} for exactly that shape
+	 */
+	static boolean isCheckedFileSystemViewAsking(@Nonnull Iterator<StackWalker.StackFrame> frames) {
+		StackWalker.StackFrame asked = nextJvmFrameMatching(frames,
+				frame -> !frame.getClassName().startsWith(ADVICE_PACKAGE));
+		return asked != null && nextJvmFrameMatching(frames,
+				JavaInstrumentationAdviceAbstractToolbox::isCheckedFileSystemViewEntry) != null;
+	}
+
+	/**
+	 * Tells whether a frame runs one of {@link #CHECKED_FILE_SYSTEM_VIEW_ENTRIES}.
+	 *
+	 * @param frame the frame
+	 * @return {@code true} for such a method of {@link #FILE_SYSTEM_VIEW} or
+	 *         {@link #WINDOWS_FILE_SYSTEM_VIEW}
+	 */
+	private static boolean isCheckedFileSystemViewEntry(@Nonnull StackWalker.StackFrame frame) {
+		return (FILE_SYSTEM_VIEW.equals(frame.getClassName()) || WINDOWS_FILE_SYSTEM_VIEW.equals(frame.getClassName()))
+				&& CHECKED_FILE_SYSTEM_VIEW_ENTRIES.contains(frame.getMethodName());
 	}
 
 	/**
@@ -751,7 +983,7 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	 * @param methodName the method
 	 * @return {@code true} for exactly that method
 	 */
-	private static boolean isMethod(@Nonnull StackWalker.StackFrame frame, @Nonnull String className,
+	static boolean isMethod(@Nonnull StackWalker.StackFrame frame, @Nonnull String className,
 			@Nonnull String methodName) {
 		return className.equals(frame.getClassName()) && methodName.equals(frame.getMethodName());
 	}
@@ -814,23 +1046,55 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	}
 
 	/**
-	 * Returns whether the current thread is resolving bytecode for an active Byte
-	 * Buddy class transformation.
-	 * <p>
-	 * Byte Buddy's class-file locator obtains application bytecode through
-	 * {@code ClassLoader.getResourceAsStream}, which reaches
-	 * {@code URL.openStream}. Treating that trusted lookup as a student network
-	 * connection aborts the transformer and lets the original, unprotected class
-	 * load. The executing transformer frame is a stronger signal than a generic
-	 * class-loader frame: it cannot occur around an ordinary student-initiated URL
-	 * access.
+	 * Returns whether the current call is Byte Buddy resolving bytecode for a class
+	 * it transforms, through {@code ClassLoader.getResourceAsStream}. Refusing that
+	 * lookup aborts the transformer. It counts only if every frame between the call
+	 * and the transformer is the JDK, Byte Buddy or the Ares agent, so a student
+	 * class loader or URL handler in between keeps the call checked.
 	 *
-	 * @return {@code true} while Byte Buddy is executing a class transformer
+	 * @return {@code true} for such a lookup
 	 */
 	static boolean isByteBuddyTransformationInProgress() {
-		return STACK_WALKER
-				.walk(frames -> frames.map(StackWalker.StackFrame::getClassName).anyMatch(className -> className
-						.startsWith("net.bytebuddy.agent.builder.AgentBuilder$Default$ExecutingTransformer")));
+		return STACK_WALKER_WITH_CLASS_REFERENCE.walk(frames -> {
+			Iterator<StackWalker.StackFrame> iterator = frames.iterator();
+			while (iterator.hasNext()) {
+				Class<?> declaringClass = iterator.next().getDeclaringClass();
+				if (declaringClass.getName().startsWith(BYTE_BUDDY_EXECUTING_TRANSFORMER)) {
+					return isOnSystemClassLoader(declaringClass);
+				}
+				if (!isTrustedTransformationFrame(declaringClass)) {
+					return Boolean.FALSE;
+				}
+			}
+			return Boolean.FALSE;
+		});
+	}
+
+	/**
+	 * Whether a class may stand between a checked call and the Byte Buddy
+	 * transformer: a JDK class, or a Byte Buddy or Ares agent class of the system
+	 * class loader.
+	 *
+	 * @param declaringClass the class of the frame
+	 * @return {@code true} if it may
+	 */
+	private static boolean isTrustedTransformationFrame(@Nonnull Class<?> declaringClass) {
+		ClassLoader loader = declaringClass.getClassLoader();
+		String className = declaringClass.getName();
+		return loader == null || loader == ClassLoader.getPlatformClassLoader()
+				|| isOnSystemClassLoader(declaringClass) && (className.startsWith("net.bytebuddy.")
+						|| className.startsWith("de.tum.cit.ase.ares.api.aop.java.instrumentation."));
+	}
+
+	/**
+	 * Whether a class was loaded by the system class loader, not by a loader the
+	 * supervised code created.
+	 *
+	 * @param declaringClass the class
+	 * @return {@code true} if the system class loader loaded it
+	 */
+	private static boolean isOnSystemClassLoader(@Nonnull Class<?> declaringClass) {
+		return declaringClass.getClassLoader() == ClassLoader.getSystemClassLoader();
 	}
 
 	/**

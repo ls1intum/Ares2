@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.MethodOrderer.MethodName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -151,11 +152,18 @@ public class PolicyBehaviorCacheUser {
 			moveTheDeadline(PUBLIC_METHODS);
 		}
 
-		/** A method's own policy, with a passed deadline, gives it its own schedule. */
+		/**
+		 * A method's own policy, with a passed deadline, gives it its own schedule. The
+		 * class's policy file is another policy file of the run, so its attempt to
+		 * overwrite that file is refused all the same.
+		 */
 		@HiddenTest
 		@Policy(value = PAST, withinPath = SUBJECT)
 		void d_methodPolicyHasItsOwnDeadline() {
-			moveTheDeadline(PUBLIC_METHODS);
+			SecurityException refusal = Assertions.assertThrows(SecurityException.class,
+					() -> moveTheDeadline(PUBLIC_METHODS));
+			Assertions.assertTrue(String.valueOf(refusal.getMessage()).contains("policy file of the test run"),
+					refusal::getMessage);
 		}
 	}
 

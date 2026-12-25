@@ -20,6 +20,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -34,7 +35,12 @@ import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
  * refused before any test when a generated check fails, a student class lies in
  * the copied Ares package, the agent is missing, or the student classes were
  * not woven.
+ * <p>
+ * Tagged for the part of the core integration jobs in maven.yml whose tests
+ * never activate a policy in their own JVM, since that slows every class loader
+ * opened later.
  */
+@Tag("core-shard-4")
 class PrecompileGuardTest {
 
 	/** The exercise package; it must not contain the token the copy rewrites. */
@@ -114,22 +120,20 @@ class PrecompileGuardTest {
 			""";
 
 	/**
-	 * Clean student code starts in both engines, while a forbidden class lookup
-	 * stops the run before any test, naming the failed generated check.
+	 * A forbidden class lookup stops the run before any test in both engines,
+	 * naming the failed generated check. The same exercise without it starts, see
+	 * {@link #aCleanExerciseStartsWithTheAresArchunitSettings}.
 	 *
 	 * @param analysis the engine, {@code ARCHUNIT} or {@code WALA}
-	 * @param tempDir  the folder for the made-up exercises
+	 * @param tempDir  the folder for the made-up exercise
 	 * @throws Exception if a step fails to start
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = { "ARCHUNIT", "WALA" })
 	void aFailedGeneratedCheckStopsTheRunBeforeAnyTest(String analysis, @TempDir Path tempDir) throws Exception {
-		String clean = run(analysis, "INSTRUMENTATION", tempDir.resolve("clean"), Map.of("Main", MAIN), true, false);
-		String refused = run(analysis, "INSTRUMENTATION", tempDir.resolve("reflective"),
-				Map.of("Main", MAIN, "Reflective", REFLECTIVE), true, false);
+		String refused = run(analysis, "INSTRUMENTATION", tempDir, Map.of("Main", MAIN, "Reflective", REFLECTIVE), true,
+				false);
 
-		assertTrue(clean.contains("GUARD_PASSED"), clean);
-		assertTrue(GENERATED_TESTS_PASSED.matcher(clean).find(), clean);
 		String prefix = Messages.localized("security.precompile.guard.check.failed", "classLoadingShouldNotBeAccessed",
 				"");
 		assertTrue(refused.contains("GUARD_REFUSED " + prefix), refused);
@@ -178,8 +182,8 @@ class PrecompileGuardTest {
 
 	/**
 	 * An exercise generated for one engine, then generated again for the other and
-	 * rebuilt from scratch, starts and passes its generated tests: the test class
-	 * of the earlier engine is gone, so the guard finds exactly one.
+	 * built, starts and passes its generated tests: the test class of the earlier
+	 * engine is gone, so the guard finds exactly one.
 	 *
 	 * @param analysis the engine of the second generation
 	 * @param tempDir  the folder for the made-up exercise
@@ -189,21 +193,22 @@ class PrecompileGuardTest {
 	@ValueSource(strings = { "ARCHUNIT", "WALA" })
 	void anExerciseRegeneratedForTheOtherEngineStarts(String analysis, @TempDir Path tempDir) throws Exception {
 		String previous = "WALA".equals(analysis) ? "ARCHUNIT" : "WALA";
-		String first = run(previous, "INSTRUMENTATION", tempDir, Map.of("Main", MAIN), true, false);
-		deleteRecursively(tempDir.resolve("compiled"));
+		Path earlierTest = tempDir.resolve("project/src/test/java")
+				.resolve(generatedChecks(previous).replace('.', '/') + ".java");
+		generate(previous, "INSTRUMENTATION", tempDir, Map.of("Main", MAIN), false, EXERCISE);
+		assertTrue(Files.exists(earlierTest));
 		String regenerated = run(analysis, "INSTRUMENTATION", tempDir, Map.of("Main", MAIN), true, false);
 
-		assertTrue(first.contains("GUARD_PASSED"), first);
 		assertTrue(regenerated.contains("GUARD_PASSED"), regenerated);
 		assertTrue(GENERATED_TESTS_PASSED.matcher(regenerated).find(), regenerated);
-		assertFalse(Files.exists(tempDir.resolve("project/src/test/java")
-				.resolve(generatedChecks(previous).replace('.', '/') + ".java")));
+		assertFalse(Files.exists(earlierTest));
 	}
 
 	/**
-	 * The generated checks run with the ArchUnit settings Ares relies on: missing
-	 * classes are not fetched from the class path, and a rule left with no class to
-	 * check passes. ArchUnit reads them from the root of the test class path.
+	 * Clean student code starts in both engines and passes the generated checks,
+	 * which run with the ArchUnit settings Ares relies on: missing classes are not
+	 * fetched from the class path, and a rule left with no class to check passes.
+	 * ArchUnit reads them from the root of the test class path.
 	 *
 	 * @param analysis the engine, {@code ARCHUNIT} or {@code WALA}
 	 * @param tempDir  the folder for the made-up exercise
@@ -211,10 +216,11 @@ class PrecompileGuardTest {
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = { "ARCHUNIT", "WALA" })
-	void theGeneratedChecksRunWithTheAresArchunitSettings(String analysis, @TempDir Path tempDir) throws Exception {
+	void aCleanExerciseStartsWithTheAresArchunitSettings(String analysis, @TempDir Path tempDir) throws Exception {
 		String output = run(analysis, "INSTRUMENTATION", tempDir, Map.of("Main", MAIN), true, false);
 
 		assertTrue(output.contains("GUARD_PASSED"), output);
+		assertTrue(GENERATED_TESTS_PASSED.matcher(output).find(), output);
 		assertTrue(output.contains("ARCHUNIT_SETTINGS false false"), output);
 	}
 
@@ -311,20 +317,11 @@ class PrecompileGuardTest {
 	 */
 	private static String run(String analysis, String aop, Path root, Map<String, String> sources, boolean withAgent,
 			boolean weave, String policyPackage) throws Exception {
-		Path project = Files.createDirectories(root.resolve("project"));
-		Files.writeString(project.resolve("pom.xml"), "<project/>");
+		generate(analysis, aop, root, sources, weave, policyPackage);
+		Path project = root.resolve("project");
 		Path mainSources = project.resolve("src/main/java");
-		for (Map.Entry<String, String> source : sources.entrySet()) {
-			write(mainSources, EXERCISE + "." + source.getKey(), source.getValue());
-		}
-		Path studentClasses = Files.createDirectories(project.resolve("target/classes"));
-		if (!weave && !sources.isEmpty()) {
-			compileWithAjc(studentClasses, libraries(), List.of("-sourceroots", mainSources.toString()), root);
-		}
-		Path testSources = Files.createDirectories(project.resolve("src/test/java"));
-		Path policy = Files.writeString(root.resolve("policy.yaml"), policy(analysis, aop, policyPackage));
-		SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(policy).projectFolderPath(project).build()
-				.createTestCases().writeTestCases(testSources);
+		Path studentClasses = project.resolve("target/classes");
+		Path testSources = project.resolve("src/test/java");
 		write(testSources, "launcher.OpenSession", LAUNCHER);
 		Path compiled = Files.createDirectories(root.resolve("compiled"));
 		compileWithAjc(compiled, libraries() + File.pathSeparator + studentClasses,
@@ -348,6 +345,36 @@ class PrecompileGuardTest {
 	}
 
 	/**
+	 * Writes the exercise and its generated Precompile files, with the student
+	 * classes already compiled unless they are to be woven later.
+	 *
+	 * @param analysis      the engine
+	 * @param aop           the runtime enforcement
+	 * @param root          the folder for this exercise
+	 * @param sources       the student sources, by class name below the package
+	 * @param weave         whether the student classes are woven later
+	 * @param policyPackage the supervised package
+	 * @throws Exception if a step fails
+	 */
+	private static void generate(String analysis, String aop, Path root, Map<String, String> sources, boolean weave,
+			String policyPackage) throws Exception {
+		Path project = Files.createDirectories(root.resolve("project"));
+		Files.writeString(project.resolve("pom.xml"), "<project/>");
+		Path mainSources = project.resolve("src/main/java");
+		for (Map.Entry<String, String> source : sources.entrySet()) {
+			write(mainSources, EXERCISE + "." + source.getKey(), source.getValue());
+		}
+		Path studentClasses = Files.createDirectories(project.resolve("target/classes"));
+		if (!weave && !sources.isEmpty()) {
+			compileWithAjc(studentClasses, libraries(), List.of("-sourceroots", mainSources.toString()), root);
+		}
+		Path testSources = Files.createDirectories(project.resolve("src/test/java"));
+		Path policy = Files.writeString(root.resolve("policy.yaml"), policy(analysis, aop, policyPackage));
+		SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(policy).projectFolderPath(project).build()
+				.createTestCases().writeTestCases(testSources);
+	}
+
+	/**
 	 * Returns the name of the test class Precompile generates for an engine.
 	 *
 	 * @param analysis the engine, {@code ARCHUNIT} or {@code WALA}
@@ -357,23 +384,6 @@ class PrecompileGuardTest {
 		String engine = "WALA".equals(analysis) ? "Wala" : "Archunit";
 		return EXERCISE + ".ares.api.architecture.java." + engine.toLowerCase(Locale.ROOT) + ".Java" + engine
 				+ "TestCase";
-	}
-
-	/**
-	 * Deletes a folder and everything below it, as a clean build does with its
-	 * output.
-	 *
-	 * @param folder the folder
-	 * @throws IOException if a file cannot be deleted
-	 */
-	private static void deleteRecursively(Path folder) throws IOException {
-		List<Path> contents;
-		try (Stream<Path> files = Files.walk(folder)) {
-			contents = files.sorted(java.util.Comparator.reverseOrder()).collect(Collectors.toList());
-		}
-		for (Path file : contents) {
-			Files.delete(file);
-		}
 	}
 
 	/**

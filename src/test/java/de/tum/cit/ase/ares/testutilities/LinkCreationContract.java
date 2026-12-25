@@ -783,7 +783,7 @@ public abstract class LinkCreationContract {
 	 */
 	private static Call deleteOnCloseWrite(Path file) {
 		return new Call(Files.class, "writeString",
-				"(Ljava/nio/file/Path;Ljava/lang/CharSequence;[Ljava/nio/file/OpenOption;)",
+				"(java.nio.file.Path,java.lang.CharSequence,[Ljava.nio.file.OpenOption;)",
 				new Class<?>[] { Path.class, CharSequence.class, OpenOption[].class },
 				new Object[] { file, "", new OpenOption[] { StandardOpenOption.DELETE_ON_CLOSE } }, null);
 	}
