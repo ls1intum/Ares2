@@ -3503,62 +3503,84 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				|| (isJdkMethodActingWithoutStudentCode(restrictedPackage, FONT_LIST_READERS)
 						&& isStrictAncestorOfAny(TRUSTED_FONT_LIST_FOLDER, new String[] { path }))
 				|| (isJdkMethodActingWithoutStudentCode(restrictedPackage, COLOUR_PROFILE_FINDERS)
-						&& isStepOfColourProfileSearch(path, inspectablePaths));
+						&& isStepOfColourProfileSearch(path));
 	}
 
 	/**
 	 * Tells whether the JDK may look at this path in its search for a colour
 	 * profile, first in the working folder and then in the folders of two
 	 * properties. It may for a name it holds itself, and where no file lies at this
-	 * place and the search ends at a file a rule names.
+	 * place but at another one of the search, whose own check then decides. A name
+	 * with {@code ..} could ask about any folder, so only one without such parts
+	 * may.
 	 *
-	 * @param path             the path asked about
-	 * @param inspectablePaths the paths the rules name
+	 * @param path the path asked about
 	 * @return whether it may
 	 */
-	private static boolean isStepOfColourProfileSearch(@Nonnull String path, @Nonnull String[] inspectablePaths) {
-		List<String> folders = new ArrayList<>(List.of(""));
-		for (String property : List.of("java.iccprofile.path", "java.class.path")) {
-			for (String folder : System.getProperty(property, "").split(File.pathSeparator)) {
-				if (!folder.isEmpty()) {
-					folders.add(folder);
-				}
+	private static boolean isStepOfColourProfileSearch(@Nonnull String path) {
+		Path asked = Path.of(path);
+		List<Path> profileFolders = foldersOfProperty("java.iccprofile.path");
+		List<Path> classPathFolders = foldersOfProperty("java.class.path");
+		List<Path> places = new ArrayList<>(List.of(Path.of("").toAbsolutePath()));
+		places.addAll(profileFolders);
+		places.addAll(classPathFolders);
+		for (Path place : places) {
+			if (!asked.startsWith(place) || asked.equals(place)) {
+				continue;
+			}
+			Path name = asked.subpath(place.getNameCount(), asked.getNameCount());
+			if (COLOUR_PROFILES.contains(name.toString())) {
+				return true;
+			}
+			if (name.equals(name.normalize()) && !name.startsWith("..") && !Files.isRegularFile(asked)
+					&& (holdsFile(profileFolders, name, true) || holdsFile(classPathFolders, name, false))) {
+				return true;
 			}
 		}
-		try {
-			Path asked = Path.of(path);
-			for (String folder : folders) {
-				Path place = Path.of(folder).toAbsolutePath();
-				if (!asked.startsWith(place) || asked.equals(place)) {
-					continue;
-				}
-				String name = place.relativize(asked).toString();
-				if (COLOUR_PROFILES.contains(name)
-						|| (!Files.isRegularFile(asked) && endsAtNamedFile(name, folders, inspectablePaths))) {
-					return true;
-				}
-			}
-			return false;
-		} catch (InvalidPathException invalid) {
-			return false;
-		}
+		return false;
 	}
 
 	/**
-	 * Tells whether the first file of a name in the given folders is one a rule
-	 * names.
+	 * Lists the folders a system property names, without those that are no valid
+	 * path.
 	 *
-	 * @param name             the name, which may start with folders of its own
-	 * @param folders          the folders in the order of the search
-	 * @param inspectablePaths the paths the rules name
-	 * @return whether there is a file and a rule names it
+	 * @param property the name of the property
+	 * @return the absolute paths
 	 */
-	private static boolean endsAtNamedFile(@Nonnull String name, @Nonnull List<String> folders,
-			@Nonnull String[] inspectablePaths) {
-		for (String folder : folders) {
-			Path candidate = Path.of(folder, name).toAbsolutePath();
-			if (Files.isRegularFile(candidate)) {
-				return extractViolationPath(candidate, inspectablePaths, false) == null;
+	@Nonnull
+	private static List<Path> foldersOfProperty(@Nonnull String property) {
+		List<Path> folders = new ArrayList<>();
+		for (String folder : System.getProperty(property, "").split(File.pathSeparator)) {
+			try {
+				if (!folder.isEmpty()) {
+					folders.add(Path.of(folder).toAbsolutePath());
+				}
+			} catch (InvalidPathException invalid) {
+				continue;
+			}
+		}
+		return folders;
+	}
+
+	/**
+	 * Tells whether one of the folders holds a file of this name.
+	 *
+	 * @param folders     the folders
+	 * @param name        the name
+	 * @param mustBeBelow whether the file must really lie below its folder, with
+	 *                    links followed, as the JDK asks for the folders of
+	 *                    {@code java.iccprofile.path}
+	 * @return whether there is such a file
+	 */
+	private static boolean holdsFile(@Nonnull List<Path> folders, @Nonnull Path name, boolean mustBeBelow) {
+		for (Path folder : folders) {
+			Path file = folder.resolve(name);
+			try {
+				if (Files.isRegularFile(file) && (!mustBeBelow || file.toRealPath().startsWith(folder.toRealPath()))) {
+					return true;
+				}
+			} catch (IOException unresolvable) {
+				continue;
 			}
 		}
 		return false;

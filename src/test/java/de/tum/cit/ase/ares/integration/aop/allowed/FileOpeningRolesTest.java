@@ -3152,7 +3152,8 @@ class FileOpeningRolesTest {
 				"overwrite:httpSubscriber", "appendToExisting", "downloadNew", "download", "read:xmlSource",
 				"create:xmlResult", "overwrite:xmlResult", "create:serializer", "create:serializerPath",
 				"create:serializerParent", "serializerSpace", "overwrite:serializer", "create:midiWriter",
-				"overwrite:midiWriter", "builtInProfiles", "overwrite:audioOfUnknownLength", "profileOnSearchPath");
+				"overwrite:midiWriter", "builtInProfiles", "overwrite:audioOfUnknownLength", "profileOnSearchPath",
+				"profileBehindASkippedLink", "profileBehindAnInvalidFolder");
 	}
 
 	/**
@@ -3211,12 +3212,14 @@ class FileOpeningRolesTest {
 	/**
 	 * Lists the files instrumentation does not let a JDK method open for the code.
 	 * The JDK opens the file of a sound of unknown length a second time to read and
-	 * write, so that call needs the read rule as well.
+	 * write, so that call needs the read rule as well. A profile name with
+	 * {@code ..} is not searched for, since it could ask about any folder.
 	 *
 	 * @return the scenario names
 	 */
 	static Stream<String> refusedNamedFileInstrumentationScenarios() {
-		return Stream.concat(refusedNamedFileScenarios(), Stream.of("reopenWithoutRead:audioOfUnknownLength"));
+		return Stream.concat(refusedNamedFileScenarios(),
+				Stream.of("reopenWithoutRead:audioOfUnknownLength", "profileBesideAFolder"));
 	}
 
 	/**
@@ -3412,29 +3415,52 @@ class FileOpeningRolesTest {
 	}
 
 	/**
-	 * Lets the code open a colour profile by a bare name whose search does not end
-	 * at a file the policy names: there is none, or one in an earlier folder no
-	 * rule names hides the permitted one.
+	 * Lets the code open a colour profile whose search passes a folder no rule
+	 * names, before one with a permitted file. The JDK skips a link that leads out
+	 * of the folder and a folder that is no valid path. A file in the first folder
+	 * ends the search, and the refusal names it, but not for a name with
+	 * {@code ..}.
 	 *
-	 * @param isHidden whether there are such files
+	 * @param scenario what lies in the first folder
 	 * @throws Exception if the profiles cannot be made
 	 */
-	private static void runProfileNotFoundByRule(boolean isHidden) throws Exception {
+	private static void runSearchPastUnlistedFolder(String scenario) throws Exception {
+		boolean isBeside = "profileBesideAFolder".equals(scenario);
+		String property = isBeside ? "java.class.path" : "java.iccprofile.path";
 		Path unlisted = Files.createDirectories(FOLDER.resolve("unlisted"));
-		Path name = Path.of("hidden.pf");
-		if (isHidden) {
-			readableBy("iccProfile", unlisted.resolve(name));
-			readableBy("iccProfile", READ_ONLY.resolve(name));
+		Path first = Files.createDirectories(unlisted.resolve("first"));
+		String folder = first.toString();
+		Path name = Path.of(isBeside ? "../hidden.pf" : "hidden.pf");
+		switch (scenario) {
+		case "profileBehindAnUnlistedOne" -> readableBy("iccProfile", first.resolve(name));
+		case "profileBehindASkippedLink" -> symbolicLink(first.resolve(name),
+				readableBy("iccProfile", unlisted.resolve("target.pf")));
+		case "profileBehindAnInvalidFolder" -> folder += "\0";
+		case "profileBesideAFolder" -> readableBy("iccProfile", unlisted.resolve("hidden.pf"));
+		default -> Files.deleteIfExists(READ_ONLY.resolve(name));
 		}
-		String before = System.getProperty("java.iccprofile.path");
+		if (!"profileNowhere".equals(scenario)) {
+			readableBy("iccProfile", READ_ONLY.resolve("hidden.pf"));
+		}
+		String before = System.getProperty(property);
 		try {
-			System.setProperty("java.iccprofile.path", unlisted + File.pathSeparator + READ_ONLY);
-			assertNamedFileRefused(() -> NamedFileMain.read("iccProfile", name.toFile(), PASSWORD.clone()));
+			System.setProperty(property,
+					folder + File.pathSeparator + READ_ONLY + (before == null ? "" : File.pathSeparator + before));
+			Executable read = () -> NamedFileMain.read("iccProfile", name.toFile(), PASSWORD.clone());
+			if (allowedNamedFileScenarios().anyMatch(scenario::equals)) {
+				assertDoesNotThrow(read);
+				assertDoesNotThrow(() -> NamedFileMain.read("iccProfile", new File("sRGB.pf"), PASSWORD.clone()));
+			} else {
+				String refusal = assertThrows(SecurityException.class, read).getMessage();
+				assertEquals("profileBehindAnUnlistedOne".equals(scenario),
+						refusal.contains(first.resolve(name).toString()), refusal);
+				assertFalse(refusal.contains(unlisted.resolve("hidden.pf").toString()), refusal);
+			}
 		} finally {
 			if (before == null) {
-				System.clearProperty("java.iccprofile.path");
+				System.clearProperty(property);
 			} else {
-				System.setProperty("java.iccprofile.path", before);
+				System.setProperty(property, before);
 			}
 		}
 	}
@@ -3500,8 +3526,8 @@ class FileOpeningRolesTest {
 						name);
 			}
 		}
-		case "profileBehindAnUnlistedOne", "profileNowhere" -> runProfileNotFoundByRule(
-				"profileBehindAnUnlistedOne".equals(scenario));
+		case "profileBehindAnUnlistedOne", "profileNowhere", "profileBesideAFolder", "profileBehindASkippedLink", "profileBehindAnInvalidFolder" -> runSearchPastUnlistedFolder(
+				scenario);
 		case "missingFileOfABuiltInName" -> assertNamedFileRefused(
 				() -> NamedFileMain.read("iccProfile", FOLDER.resolve("sRGB.pf").toFile(), PASSWORD.clone()));
 		case "profileFileOfABuiltInName" -> {
