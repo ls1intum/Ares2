@@ -67,6 +67,7 @@ lists every part and the rules for writing a new message.
 | A Gradle file-system watcher (FSEvents) warning at build start | Gradle's native file watching could not start in this environment | A warning only; it does not affect compilation or tests. Pass `--no-watch-fs` to silence it |
 | Policy seems to have no effect | Wrong `withinPath` | Gradle: `classes/java/main/<package/path>`, Maven: `classes/<package/path>` |
 | `Ares found no compiled classes in <folder>` | The `withinPath` or the supervised package names a folder without compiled classes, while the project has compiled classes elsewhere. Ares refuses rather than pass every static check unchecked | Gradle: `classes/java/main/<package/path>`, Maven: `classes/<package/path>` |
+| `Ares could not find every policy file of this test run`, often on every test | Ares cannot read a test class, for example because a library it needs is missing. Or a `@Policy` value is no valid path, or leads into a loop of links. Ares could then not protect that policy file from changes. The message does not name the class or file at fault, because the test it belongs to can be hidden | Run each test class alone. The one that still fails is at fault, or its policy lists the one at fault. Correct its `@Policy` value or its test dependencies |
 
 ## Symptom table: migrating from Ares 1
 

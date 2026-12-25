@@ -693,11 +693,12 @@ jobs:
   #
   # `selector` holds the class patterns, with `{0}` for the AOP method suffixes and `{1}` for
   # the architecture ones. WALA + instrumentation is the slowest combination on Windows, so
-  # its four patterns are divided between three rows. The forbidden AOP pattern is split
-  # again: the second row selects the `FileSystem*Test` classes, and the third row takes the
-  # rest by excluding exactly that pattern with `!`. Together the rows select the classes of
-  # the ArchUnit + AspectJ row, so every class still runs once; CoreShardPartitionTest checks
-  # that the rows still add up.
+  # its four patterns are divided between four rows. Both AOP patterns are split again: the
+  # row "file opening roles" selects only `FileOpeningRolesTest`, by far the longest class,
+  # and the row "forbidden file system" only the `FileSystem*Test` classes. The rows
+  # "allowed and architecture" and "forbidden other" take the rest by excluding exactly these
+  # patterns with `!`. Together the rows select the classes of the ArchUnit + AspectJ row, so
+  # every class still runs once; CoreShardPartitionTest checks that the rows still add up.
   windows-enforcement-integration-tests:
     name: Windows Enforcement Integration Tests (${{ matrix.name }})
     needs: windows-build
@@ -717,7 +718,13 @@ jobs:
             slug: wala-instrumentation-allowed-architecture
             method-suffixes: '*MavenWalaInstrumentation+*_wala_instrumentation'
             architecture-method-suffixes: '*MavenWalaInstrumentation_test'
-            selector: 'de.tum.cit.ase.ares.integration.aop.allowed.*Test#{0},de.tum.cit.ase.ares.integration.aop.allowed.FileSystemAccessTest$*#{0},de.tum.cit.ase.ares.integration.architecture.forbidden.*Test#{1}'
+            selector: 'de.tum.cit.ase.ares.integration.aop.allowed.*Test#{0},!de.tum.cit.ase.ares.integration.aop.allowed.FileOpeningRolesTest,de.tum.cit.ase.ares.integration.aop.allowed.FileSystemAccessTest$*#{0},de.tum.cit.ase.ares.integration.architecture.forbidden.*Test#{1}'
+            reuse-forks: 'true'
+          - name: WALA + instrumentation, file opening roles
+            slug: wala-instrumentation-file-opening-roles
+            method-suffixes: '*MavenWalaInstrumentation+*_wala_instrumentation'
+            architecture-method-suffixes: '*MavenWalaInstrumentation_test'
+            selector: 'de.tum.cit.ase.ares.integration.aop.allowed.FileOpeningRolesTest#{0}'
             reuse-forks: 'true'
           - name: WALA + instrumentation, forbidden file system
             slug: wala-instrumentation-forbidden-file-system

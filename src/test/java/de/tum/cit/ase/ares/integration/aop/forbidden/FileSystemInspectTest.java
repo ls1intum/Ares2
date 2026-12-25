@@ -168,10 +168,6 @@ class FileSystemInspectTest extends SystemAccessTest {
 		inspections.put("Files.getFileAttributeView", InspectMain::filesGetFileAttributeView);
 		inspections.put("Files.getFileStore", InspectMain::filesGetFileStore);
 		inspections.put("Files.readSymbolicLink", InspectMain::filesReadSymbolicLink);
-		if (secureDirectoryStreams) {
-			inspections.put("SecureDirectoryStream.getFileAttributeView",
-					path -> InspectMain.secureDirectoryGetFileAttributeView(Path.of(path).toAbsolutePath().toString()));
-		}
 		inspections.put("Path.toRealPath", InspectMain::pathToRealPath);
 		inspections.put("Path.toRealPath(NOFOLLOW_LINKS)", InspectMain::pathToRealPathWithoutFollowingLinks);
 		inspections.put("FileSystemProvider.checkAccess", InspectMain::providerCheckAccess);
@@ -295,8 +291,22 @@ class FileSystemInspectTest extends SystemAccessTest {
 	}
 
 	/**
+	 * Expects a secure directory stream to refuse the attribute view of a file. The
+	 * view can change the file, so the refusal can name either action.
+	 *
+	 * @param given        the path handed to the stream
+	 * @param expectedPath the path the refusal must name
+	 */
+	private static void assertViewRefused(Path given, Path expectedPath) {
+		SecurityException refusal = Assertions.assertThrows(SecurityException.class,
+				() -> InspectMain.secureDirectoryGetFileAttributeView(given.toString()));
+		Assertions.assertTrue(refusal.getMessage().contains(expectedPath.toString()), refusal.getMessage());
+	}
+
+	/**
 	 * Every question about a file in a permitted folder is answered, whichever file
-	 * action the folder is permitted for.
+	 * action the folder is permitted for. The view of a secure directory stream can
+	 * change the file, so it needs the permission to overwrite.
 	 */
 	private void assertPermittedPathsAnswered() {
 		List<Executable> checks = new ArrayList<>();
@@ -313,6 +323,13 @@ class FileSystemInspectTest extends SystemAccessTest {
 				.filesIsSameFile(InspectMain.READABLE_FILE, InspectMain.BASE + "/deletable/file.txt")));
 		checks.add(() -> assertNotRefused("FileSystemProvider.isSameFile within permitted folders", () -> InspectMain
 				.providerIsSameFile(InspectMain.READABLE_FILE, InspectMain.BASE + "/deletable/file.txt")));
+		if (secureDirectoryStreams) {
+			Path overwritable = Path.of(InspectMain.BASE, "overwritable", "file.txt").toAbsolutePath();
+			Path readable = Path.of(InspectMain.READABLE_FILE);
+			checks.add(() -> assertNotRefused("SecureDirectoryStream.getFileAttributeView",
+					() -> InspectMain.secureDirectoryGetFileAttributeView(overwritable.toString())));
+			checks.add(() -> assertViewRefused(readable.toAbsolutePath(), readable));
+		}
 		Assertions.assertAll(checks.stream());
 	}
 
@@ -345,8 +362,8 @@ class FileSystemInspectTest extends SystemAccessTest {
 				FORBIDDEN));
 		if (secureDirectoryStreams) {
 			Path relative = Path.of("..", "forbidden", FORBIDDEN.getFileName().toString());
-			checks.add(() -> assertInspectionRefused("SecureDirectoryStream.getFileAttributeView, relative",
-					() -> InspectMain.secureDirectoryGetFileAttributeView(relative.toString()), relative));
+			checks.add(() -> assertViewRefused(relative, relative));
+			checks.add(() -> assertViewRefused(FORBIDDEN.toAbsolutePath(), FORBIDDEN));
 		}
 		checks.add(() -> Assertions.assertThrows(SecurityException.class,
 				() -> InspectMain.studentFileExists(InspectMain.FORBIDDEN_FILE),

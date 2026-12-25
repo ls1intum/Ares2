@@ -790,16 +790,15 @@ class FileOpeningRolesTest {
 				"printWriterFileCharset", "formatterCharset", "formatterFileCharset", "formatterWithoutFile",
 				"providerSymbolicLink", "providerHardLink", "providerDeleteIfExists", "secureDirectoryReadAbsolute",
 				"secureDirectoryMove", "secureDirectoryList", "transferToFile", "transferFromFile",
-				"transferFromIntoOwnNewFile", "fileOutputStreamNewWithReadCreate", "transferToStudentChannelUnhashed",
-				"deleteDanglingLinkWithDelete", "filesCopyReplacingDanglingLink", "filesMoveReplacingDanglingLink",
-				"writeStringNewWithReadCreate", "redirectToNew", "redirectAppendToExisting", "redirectFromReadable",
-				"processBuilderRedirectOutput", "processBuilderRedirectInput", "newByteChannelNewWithAttribute",
-				"secureDirectoryNewWithAttribute", "providerByteChannelNewWithAttribute",
-				"providerFileChannelNewWithAttribute", "providerAsynchronousFileChannelNewWithAttribute",
-				"newByteChannelFromTrustedCodeUnderPolicy", "fileChannelOpenNewWithAttribute",
-				"asynchronousFileChannelOpenNewWithAttribute", "newByteChannelNullOptionSet",
-				"asynchronousFileChannelReadListed", "filesMoveDanglingLink", "secureDirectoryMoveDanglingLink",
-				"providerMoveDanglingLink", "filesMoveExactlyListedDanglingLink",
+				"transferFromIntoOwnNewFile", "fileOutputStreamNewWithReadCreate", "deleteDanglingLinkWithDelete",
+				"filesCopyReplacingDanglingLink", "filesMoveReplacingDanglingLink", "writeStringNewWithReadCreate",
+				"redirectToNew", "redirectAppendToExisting", "redirectFromReadable", "processBuilderRedirectOutput",
+				"processBuilderRedirectInput", "newByteChannelNewWithAttribute", "secureDirectoryNewWithAttribute",
+				"providerByteChannelNewWithAttribute", "providerFileChannelNewWithAttribute",
+				"providerAsynchronousFileChannelNewWithAttribute", "newByteChannelFromTrustedCodeUnderPolicy",
+				"fileChannelOpenNewWithAttribute", "asynchronousFileChannelOpenNewWithAttribute",
+				"newByteChannelNullOptionSet", "asynchronousFileChannelReadListed", "filesMoveDanglingLink",
+				"secureDirectoryMoveDanglingLink", "providerMoveDanglingLink", "filesMoveExactlyListedDanglingLink",
 				"providerMoveExactlyListedDanglingLink", "secureDirectoryMoveExactlyListedDanglingLink",
 				"deleteExactlyListedDanglingLink", "deleteExactlyListedDanglingLinkAbsolute",
 				"deleteListedLinkThroughLinkedParent", "deleteListedLinkThroughRealParent",
@@ -823,10 +822,10 @@ class FileOpeningRolesTest {
 				"providerSymbolicLinkReadOnly", "providerHardLinkReadOnly", "providerDeleteIfExistsReadOnly",
 				"secureDirectoryReadUnreadable", "secureDirectoryReadRelative", "secureDirectoryMoveUnreadableSource",
 				"secureDirectoryListUnreadable", "transferToUnreadableSource", "transferToReadOnlyTarget",
-				"transferToDatagram", "transferFromUnreadableSource", "transferFromDatagram",
-				"transferFromSuppliedExistingWithoutOverwrite", "transferToSuppliedExistingWithoutOverwrite",
-				"transferFromIntoReplacementOfCreatedFile", "transferFromAfterFailedCreation",
-				"fileOutputStreamThroughDanglingLink", "writeStringSwappingInALink",
+				"transferToDatagram", "transferToStudentChannelUnhashed", "transferFromUnreadableSource",
+				"transferFromDatagram", "transferFromSuppliedExistingWithoutOverwrite",
+				"transferToSuppliedExistingWithoutOverwrite", "transferFromIntoReplacementOfCreatedFile",
+				"transferFromAfterFailedCreation", "fileOutputStreamThroughDanglingLink", "writeStringSwappingInALink",
 				"filesCopyReplacingDanglingLinkReadOnly", "filesMoveReplacingDanglingLinkReadOnly",
 				"redirectToReadOnly", "redirectAppendToReadOnly", "redirectFromUnreadable",
 				"processBuilderRedirectOutputReadOnly", "processBuilderRedirectInputUnreadable",
@@ -1442,16 +1441,6 @@ class FileOpeningRolesTest {
 			});
 			assertEquals(OLD_CONTENT, content(READ_CREATE.resolve("new.txt")));
 		}
-		case "transferToStudentChannelUnhashed" -> {
-			Path source = existing(READ_ONLY.resolve("in.txt"));
-			HashRecordingChannel.forget();
-			assertDoesNotThrow(() -> {
-				try (FileChannel in = openForReading(source)) {
-					FileOpeningRolesMain.transferTo(in, new HashRecordingChannel());
-				}
-			});
-			assertFalse(HashRecordingChannel.wasHashed(), "Ares asked the student's channel for its hash code");
-		}
 		case "deleteDanglingLinkWithDelete" -> {
 			Path link = danglingLink(READ_DELETE.resolve("link.txt"), FOLDER.resolve("outside.txt"));
 			assertTrue(assertDoesNotThrow(() -> FileOpeningRolesMain.providerDeleteIfExists(link)));
@@ -1807,6 +1796,17 @@ class FileOpeningRolesTest {
 					FileOpeningRolesMain.transferTo(in, out);
 				}
 			});
+		}
+		case "transferToStudentChannelUnhashed" -> {
+			Path source = existing(READ_ONLY.resolve("in.txt"));
+			HashRecordingChannel.forget();
+			SecurityException refusal = assertThrows(SecurityException.class, () -> {
+				try (FileChannel in = openForReading(source)) {
+					FileOpeningRolesMain.transferTo(in, new HashRecordingChannel());
+				}
+			});
+			assertTrue(refusal.getMessage().contains(HashRecordingChannel.class.getName()), refusal.getMessage());
+			assertFalse(HashRecordingChannel.wasHashed(), "Ares asked the student's channel for its hash code");
 		}
 		case "transferFromUnreadableSource" -> {
 			Path source = existing(WRITE_NO_READ.resolve("secret.txt"));

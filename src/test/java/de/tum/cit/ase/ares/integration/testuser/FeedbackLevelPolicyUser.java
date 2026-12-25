@@ -1,5 +1,9 @@
 package de.tum.cit.ase.ares.integration.testuser;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -13,6 +17,7 @@ import de.tum.cit.ase.ares.api.StrictTimeout;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.api.localization.UseLocale;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.commandSystem.execute.processBuilder.ProcessBuilderExecuteMain;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.policyFile.PolicyFileMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.oldMethods.fileReader.ReadFileReaderMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.oldMethods.files.FilesReadMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.untrustedFile.UntrustedFileReadMain;
@@ -49,6 +54,18 @@ public class FeedbackLevelPolicyUser {
 	public static boolean started(String name) {
 		return STARTED.contains(name);
 	}
+
+	/** The student code changing its policy file. */
+	private static final String POLICY_FILE_WITHIN = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/policyFile";
+
+	/**
+	 * The folder below each mode folder holding a policy at LOW that lets the code
+	 * change everything in it, its own file included as far as the rule goes.
+	 */
+	private static final String POLICY_FILE_FOLDER = "policyFileFeedbackLow";
+
+	/** The file name the policy-file student code changes. */
+	private static final String POLICY_FILE_NAME = "PolicyFileProtection.yaml";
 
 	/** The student code reading a file. */
 	private static final String WITHIN = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/read/oldMethods/files";
@@ -317,6 +334,64 @@ public class FeedbackLevelPolicyUser {
 		@Policy(value = POLICIES + "archunit/aspectj/PolicyFeedbackLevelDEBUG.yaml", withinPath = WITHIN)
 		void debugArchitectureInGerman() throws Exception {
 			ReadFileReaderMain.accessFileSystemViaFileReaderRead();
+		}
+	}
+
+	/** Overwriting the policy file at LOW is refused, ArchUnit and AspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/aspectj/" + POLICY_FILE_FOLDER + "/"
+			+ POLICY_FILE_NAME, withinPath = POLICY_FILE_WITHIN)
+	void policyFileLowArchunitAspectj() throws IOException {
+		overwritePolicyFile("policyFileLowArchunitAspectj", POLICIES + "archunit/aspectj/" + POLICY_FILE_FOLDER);
+	}
+
+	/**
+	 * Overwriting the policy file at LOW is refused, ArchUnit and instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/instrumentation/" + POLICY_FILE_FOLDER + "/"
+			+ POLICY_FILE_NAME, withinPath = POLICY_FILE_WITHIN)
+	void policyFileLowArchunitInstrumentation() throws IOException {
+		overwritePolicyFile("policyFileLowArchunitInstrumentation",
+				POLICIES + "archunit/instrumentation/" + POLICY_FILE_FOLDER);
+	}
+
+	/** Overwriting the policy file at LOW is refused, WALA and AspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/aspectj/" + POLICY_FILE_FOLDER + "/"
+			+ POLICY_FILE_NAME, withinPath = POLICY_FILE_WITHIN)
+	void policyFileLowWalaAspectj() throws IOException {
+		overwritePolicyFile("policyFileLowWalaAspectj", POLICIES + "wala/aspectj/" + POLICY_FILE_FOLDER);
+	}
+
+	/** Overwriting the policy file at LOW is refused, WALA and instrumentation. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/instrumentation/" + POLICY_FILE_FOLDER + "/"
+			+ POLICY_FILE_NAME, withinPath = POLICY_FILE_WITHIN)
+	void policyFileLowWalaInstrumentation() throws IOException {
+		overwritePolicyFile("policyFileLowWalaInstrumentation",
+				POLICIES + "wala/instrumentation/" + POLICY_FILE_FOLDER);
+	}
+
+	/**
+	 * Notes that the test's body started, then lets the student code overwrite the
+	 * policy file in the folder. Should the change go through, the old bytes are
+	 * written back, so later runs keep the fixture.
+	 *
+	 * @param name   the test method's name.
+	 * @param folder the folder of the policy file.
+	 * @throws IOException if the policy file cannot be read or put back
+	 */
+	private static void overwritePolicyFile(String name, String folder) throws IOException {
+		STARTED.add(name);
+		Path policy = Path.of(folder, POLICY_FILE_NAME);
+		byte[] before = Files.readAllBytes(policy);
+		try {
+			PolicyFileMain.overwritePolicy(folder);
+		} finally {
+			if (!Arrays.equals(before, Files.readAllBytes(policy))) {
+				Files.write(policy, before);
+			}
 		}
 	}
 
