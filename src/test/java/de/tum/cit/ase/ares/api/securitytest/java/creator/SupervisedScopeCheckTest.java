@@ -174,27 +174,30 @@ class SupervisedScopeCheckTest {
 	}
 
 	/**
-	 * Gradle's resources are on the class path too, but Ares does not analyse them.
-	 * So a class there is refused, of the supervised package or not, while other
-	 * files, the output of another source set and that of another language pass.
-	 * The build folder may have another name.
+	 * Gradle's further output folders are on the class path too. A class outside
+	 * the supervised package is refused in each, one of the package only among the
+	 * resources, while other files and the output of another source set pass. The
+	 * build folder may have another name.
 	 *
 	 * @param className the class, as a path
 	 * @param build     the build folder
+	 * @param folder    the output folder in it
 	 * @param project   the project folder
 	 * @throws IOException if a file cannot be written
 	 */
 	@ParameterizedTest
-	@CsvSource({ "org/example/Inside, build", "org/evil/Evil, build", "org/example/Inside, out", "org/evil/Evil, out" })
-	void classAmongTheGradleResourcesIsRefused(String className, String build, @TempDir Path project)
+	@CsvSource({ "org/example/Inside, build, resources/main", "org/evil/Evil, build, resources/main",
+			"org/evil/Evil, build, classes/kotlin/main", "org/example/Inside, out, resources/main",
+			"org/evil/Evil, out, classes/groovy/main" })
+	void classInAFurtherGradleOutputIsRefused(String className, String build, String folder, @TempDir Path project)
 			throws IOException {
 		Path javaOutput = project.resolve(build).resolve("classes/java/main");
-		Path output = project.resolve(build).resolve("resources/main");
+		Path output = project.resolve(build).resolve(folder);
 		Path kotlinOutput = project.resolve(build).resolve("classes/kotlin/main");
 		touch(javaOutput.resolve("org/example/Penguin.class"));
 		touch(output.resolve("org/example/notes.txt"));
 		touch(kotlinOutput.resolve("META-INF/exercise.kotlin_module"));
-		touch(kotlinOutput.resolve(className + ".class"));
+		touch(kotlinOutput.resolve("org/example/KotlinReader.class"));
 		touch(output.resolveSibling("test").resolve("org/example/Other.class"));
 		touch(javaOutput.resolveSibling("integration").resolve("org/example/Other.class"));
 		Executable check = () -> SupervisedScopeCheck.requireScopeToMatchPackage(List.of("org.example.Penguin"),

@@ -5,6 +5,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -61,8 +62,8 @@ final class SupervisedScopeCheck {
 					throw new SecurityException(Messages.localized("security.policy.scope.class.outside.package",
 							className, supervisedPackage));
 				});
-		gradleResources(productionOutputRoot).ifPresent(resources -> requireNoClassOfItsOwn(resources, scope,
-				productionOutputRoot, supervisedPackage, exempted));
+		furtherGradleOutputs(productionOutputRoot).forEach(
+				output -> requireNoClassOfItsOwn(output, scope, productionOutputRoot, supervisedPackage, exempted));
 		firstClassOutsideScope(scope, productionOutputRoot, exempted).ifPresent(className -> {
 			throw new SecurityException(isInPackage(className, supervisedPackage)
 					? Messages.localized("security.policy.scope.package.class.outside", className, supervisedPackage,
@@ -72,11 +73,12 @@ final class SupervisedScopeCheck {
 	}
 
 	/**
-	 * Refuses a class among Gradle's resources, which are on the class path too: it
-	 * has no source code in the build, and Ares does not analyse it. An equal copy
-	 * of a class in the output of Java passes.
+	 * Refuses a class in one of Gradle's further output folders, which are on the
+	 * class path too: in each one outside the supervised package, and among the
+	 * resources, which hold no source code, one of the package as well. An equal
+	 * copy of a class in the output of Java passes.
 	 *
-	 * @param output               the folder of the resources
+	 * @param output               the further output folder
 	 * @param scope                the folder the scope resolved to
 	 * @param productionOutputRoot the compiled production output of Java
 	 * @param supervisedPackage    the package the runtime checks supervise
@@ -87,10 +89,13 @@ final class SupervisedScopeCheck {
 			@Nonnull Path productionOutputRoot, @Nonnull String supervisedPackage, @Nonnull Set<String> exempted) {
 		Path normalisedScope = BuildToolConfiguration.canonicalise(scope);
 		Path normalisedOutput = BuildToolConfiguration.canonicalise(output);
+		boolean holdsResources = output.endsWith(Path.of("resources", "main"));
 		classesIn(output,
 				file -> !file.startsWith(normalisedScope)
 						&& !isCopyOf(productionOutputRoot.resolve(normalisedOutput.relativize(file)), file))
-								.filter(name -> isChecked(name, exempted)).sorted().findFirst().ifPresent(className -> {
+								.filter(name -> isChecked(name, exempted)
+										&& (holdsResources || !isInPackage(name, supervisedPackage)))
+								.sorted().findFirst().ifPresent(className -> {
 									throw new SecurityException(isInPackage(className, supervisedPackage)
 											? Messages.localized("security.policy.scope.class.further.output",
 													className, supervisedPackage, output)
@@ -134,18 +139,32 @@ final class SupervisedScopeCheck {
 	}
 
 	/**
-	 * The folder Gradle copies the resources to, {@code build/resources/main},
-	 * which is on the class path too. The build folder may have another name.
+	 * The output folders Gradle puts on the class path beside the one of Java: that
+	 * of each other language, such as {@code build/classes/kotlin/main}, and
+	 * {@code build/resources/main}. The build folder may have another name.
 	 *
 	 * @param productionOutputRoot the compiled production output of Java
-	 * @return the folder, or empty if the output does not lie where Gradle puts it
+	 * @return the folders, none if the output does not lie where Gradle puts it
+	 * @throws SecurityException if the folder of the languages cannot be read
 	 */
 	@Nonnull
-	private static Optional<Path> gradleResources(@Nonnull Path productionOutputRoot) {
+	private static List<Path> furtherGradleOutputs(@Nonnull Path productionOutputRoot) {
 		Path javaOutput = BuildToolConfiguration.canonicalise(productionOutputRoot);
-		return javaOutput.endsWith(Path.of("classes", "java", "main"))
-				? Optional.of(javaOutput.resolve(Path.of("..", "..", "..", "resources", "main")).normalize())
-				: Optional.empty();
+		if (!javaOutput.endsWith(Path.of("classes", "java", "main"))) {
+			return List.of();
+		}
+		Path languages = javaOutput.resolve(Path.of("..", "..")).normalize();
+		Path resources = languages.resolve(Path.of("..", "resources", "main")).normalize();
+		if (!Files.isDirectory(languages)) {
+			return List.of(resources);
+		}
+		try (Stream<Path> folders = Files.list(languages)) {
+			return Stream.concat(folders.map(language -> language.resolve("main")), Stream.of(resources))
+					.filter(output -> !output.equals(javaOutput)).toList();
+		} catch (IOException | UncheckedIOException unreadable) {
+			throw new SecurityException(Messages.localized("security.scope.output.unreadable", languages.toString()),
+					unreadable);
+		}
 	}
 
 	/**
