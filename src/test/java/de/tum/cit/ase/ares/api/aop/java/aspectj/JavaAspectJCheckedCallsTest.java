@@ -55,6 +55,21 @@ class JavaAspectJCheckedCallsTest {
 		assertFalse(JavaAspectJCheckedCalls.matches(List.of("..", "java.io.File"), fileAndText));
 	}
 
+	/**
+	 * A pointcut that names a variable number of arguments covers the method taking
+	 * them as an array.
+	 */
+	@Test
+	void variableArgumentsOfAPointcutAreAnArray() {
+		JavaAspectJCheckedCalls held = JavaAspectJCheckedCalls
+				.ofPointcuts(JavaAOPTestCaseSupported.FILESYSTEM_INTERACTION, Set.of("openingsThatMayRunOtherCode"));
+		assertTrue(held.contains("java.nio.file.Files", "newByteChannel",
+				List.of("java.nio.file.Path", "java.util.Set", "[Ljava.nio.file.attribute.FileAttribute;"),
+				type -> false));
+		assertFalse(held.contains("java.nio.file.Files", "newByteChannel",
+				List.of("java.nio.file.Path", "[Ljava.nio.file.OpenOption;"), type -> true));
+	}
+
 	/** Parameter types and receiver types a pointcut names are respected. */
 	@Test
 	void parametersAndReceiversOfAPointcutCount() {

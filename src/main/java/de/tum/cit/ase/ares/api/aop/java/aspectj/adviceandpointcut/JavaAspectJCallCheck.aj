@@ -54,6 +54,14 @@ public final class JavaAspectJCallCheck {
 	@Nonnull
 	private static final ThreadLocal<Deque<Boolean>> HAND_OVERS = ThreadLocal.withInitial(ArrayDeque::new);
 
+	/** What each running opening of this thread holds in place, newest first. */
+	@Nonnull
+	private static final ThreadLocal<Deque<Object[]>> HELD = ThreadLocal.withInitial(ArrayDeque::new);
+
+	/** Stands for an opening that holds nothing. */
+	@Nonnull
+	private static final Object[] NOTHING_HELD = {};
+
 	/** The class the call names. */
 	@Nonnull
 	private final Class<?> owner;
@@ -77,6 +85,12 @@ public final class JavaAspectJCallCheck {
 
 	/** Whether the call hands a pool one task. */
 	private final boolean handsOverTask;
+
+	/**
+	 * Whether the JDK may run code of the caller before it opens the file, and the
+	 * call goes through a reference.
+	 */
+	private final boolean mayRunOtherCode;
 
 	/** The advice that may apply. */
 	@Nonnull
@@ -115,6 +129,11 @@ public final class JavaAspectJCallCheck {
 		@Nonnull
 		private static final JavaAspectJCheckedCalls SINGLE_TASKS = JavaAspectJCheckedCalls
 				.ofPointcuts(JavaAOPTestCaseSupported.THREAD_CREATION, Set.of("taskHandingCalls"));
+
+		/** The openings during which the JDK may run code of the caller. */
+		@Nonnull
+		private static final JavaAspectJCheckedCalls HOLDING = JavaAspectJCheckedCalls.ofPointcuts(
+				JavaAOPTestCaseSupported.FILESYSTEM_INTERACTION, Set.of("openingsThatMayRunOtherCode"));
 	}
 
 	/**
@@ -142,6 +161,7 @@ public final class JavaAspectJCallCheck {
 				&& AllAdvice.BATCHES.matches(owner, member, parameters, receiver -> true);
 		this.handsOverTask = onObject && !parameters.isEmpty()
 				&& AllAdvice.SINGLE_TASKS.matches(owner, member, parameters, receiver -> true);
+		this.mayRunOtherCode = !throughSuper && AllAdvice.HOLDING.matches(owner, member, parameters, receiver -> true);
 		Factory factory = new Factory(caller.getSimpleName() + ".java", caller);
 		String[] names = new String[descriptor.parameterCount()];
 		Arrays.fill(names, "");
@@ -162,8 +182,8 @@ public final class JavaAspectJCallCheck {
 	 * Links one step into a prepared class: {@code check} asks the aspects,
 	 * {@code copyOptions} and {@code openOptions} keep the options of an opening as
 	 * they were checked, {@code opened} and {@code failed} report how it ended.
-	 * {@code handOver} and {@code finished} stand around a call that hands tasks to
-	 * a pool.
+	 * {@code release} ends what {@code check} holds. {@code handOver} and
+	 * {@code finished} stand around a call that hands tasks to a pool.
 	 *
 	 * @param caller     the class making the call
 	 * @param step       the step
@@ -328,13 +348,50 @@ public final class JavaAspectJCallCheck {
 	}
 
 	/**
+	 * Holds the file in place where a direct call would, until {@link #release}, and
+	 * asks the advice.
+	 *
+	 * @param values the object, if any, and the arguments
+	 * @throws Throwable the refusal
+	 */
+	private void check(@Nonnull Object[] values) throws Throwable {
+		if (!mayRunOtherCode) {
+			askAdvice(values);
+			return;
+		}
+		Object[] held = JavaAspectJFileSystemAdviceDefinitions.holdTheTarget(joinPoint(values));
+		HELD.get().push(held == null ? NOTHING_HELD : held);
+		boolean permitted = false;
+		try {
+			askAdvice(values);
+			permitted = true;
+		} finally {
+			if (!permitted) {
+				release(values);
+			}
+		}
+	}
+
+	/**
+	 * Ends what {@link #check} holds, when the call returned or threw or was
+	 * refused.
+	 *
+	 * @param values not used
+	 */
+	private void release(@Nonnull Object[] values) {
+		if (mayRunOtherCode) {
+			JavaAspectJFileSystemAdviceDefinitions.releaseTheTarget(HELD.get().pop());
+		}
+	}
+
+	/**
 	 * Asks every advice a direct call would run before it. Handing over tasks is
 	 * checked in {@link #handOver}.
 	 *
 	 * @param values the object, if any, and the arguments
 	 * @throws Throwable the refusal
 	 */
-	private void check(@Nonnull Object[] values) throws Throwable {
+	private void askAdvice(@Nonnull Object[] values) throws Throwable {
 		if (!isEnforcing()) {
 			return;
 		}

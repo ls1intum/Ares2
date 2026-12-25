@@ -398,11 +398,6 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			String arguments = descriptor.substring(0, descriptor.indexOf(')') + 1);
 			load(method, parameters);
 			visitStep(method, "check", arguments + "V", target);
-			if (options >= 0) {
-				load(method, parameters);
-				visitStep(method, "openOptions", arguments + parameters.get(options).getDescriptor(), target);
-				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, options));
-			}
 			boolean handsOver = !creates && reference.getTag() != Opcodes.H_INVOKESTATIC
 					&& mayHandOver(reference.getOwner(), reference.getName(), reference.getDesc());
 			if (handsOver) {
@@ -418,6 +413,11 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			Label failed = new Label();
 			method.visitTryCatchBlock(start, end, failed, null);
 			method.visitLabel(start);
+			if (options >= 0) {
+				load(method, parameters);
+				visitStep(method, "openOptions", arguments + parameters.get(options).getDescriptor(), target);
+				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, options));
+			}
 			if (creates) {
 				method.visitTypeInsn(Opcodes.NEW, reference.getOwner());
 				method.visitInsn(Opcodes.DUP);
@@ -426,6 +426,7 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			method.visitMethodInsn(opcodeOf(reference), reference.getOwner(), reference.getName(), reference.getDesc(),
 					reference.isInterface());
 			method.visitLabel(end);
+			visitStep(method, "release", "()V", target);
 			if (handsOver) {
 				visitStep(method, "finished", "()V", target);
 			}
@@ -436,6 +437,7 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			method.visitInsn(result.getOpcode(Opcodes.IRETURN));
 			method.visitLabel(failed);
 			method.visitFrame(Opcodes.F_SAME1, 0, null, 1, new Object[] { "java/lang/Throwable" });
+			visitStep(method, "release", "()V", target);
 			if (handsOver) {
 				visitStep(method, "finished", "()V", target);
 			}

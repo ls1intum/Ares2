@@ -5779,21 +5779,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * held before it is checked.
 	 */
 	Object around():
-			call(* java.nio.file.Files.*(.., java.lang.CharSequence, ..)) ||
-					call(* java.nio.file.Files.*(.., java.nio.charset.Charset, ..)) ||
-					call(* java.nio.file.Files.*(.., java.nio.file.attribute.FileAttribute...)) ||
-					call(* java.nio.channels.FileChannel+.open(.., java.nio.file.attribute.FileAttribute...)) ||
-					call(* java.nio.channels.AsynchronousFileChannel+.open(.., java.nio.file.attribute.FileAttribute...)) ||
-					call(* java.nio.file.spi.FileSystemProvider+.*(.., java.nio.file.attribute.FileAttribute...)) ||
-					call(* java.nio.file.SecureDirectoryStream+.newByteChannel(..)) ||
-					call(java.util.Scanner+.new(java.io.File, java.nio.charset.Charset)) ||
-					call(* javax.imageio.ImageIO+.write(..)) ||
-					call(* javax.sound.sampled.AudioSystem+.write(..)) ||
-					call(* javax.sound.sampled.spi.AudioFileWriter+.write(..)) ||
-					call(* javax.sound.midi.MidiSystem.write(..)) ||
-					call(* java.lang.classfile.ClassFile+.buildModuleTo(..)) ||
-					call(* java.lang.classfile.ClassFile+.buildTo(..)) ||
-					call(* org.w3c.dom.ls.LSSerializer+.writeToURI(..)) {
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.openingsThatMayRunOtherCode() {
 		Object[] held = holdTheTarget(thisJoinPoint);
 		try {
 			return proceed();

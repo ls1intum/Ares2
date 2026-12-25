@@ -52,7 +52,7 @@ public final class JavaAspectJCheckedCalls {
 	 * @param name           the method name, {@code <init>} for a constructor,
 	 *                       {@code *} for every method
 	 * @param parameterTypes the parameter types, {@code ..} standing for any number
-	 *                       of any type
+	 *                       of any type, variable arguments as an array
 	 * @param targets        the receiver types it asks for, empty for any
 	 */
 	private record CheckedCall(@Nonnull String type, @Nonnull String name, @Nonnull List<String> parameterTypes,
@@ -158,7 +158,7 @@ public final class JavaAspectJCheckedCalls {
 			String parameters = call.group(3);
 			calls.add(new CheckedCall(call.group(1), "new".equals(call.group(2)) ? "<init>" : call.group(2),
 					Pattern.compile(",").splitAsStream(parameters).map(String::strip).filter(type -> !type.isEmpty())
-							.toList(),
+							.map(type -> type.endsWith("...") ? "[L" + type.replace("...", ";") : type).toList(),
 					TARGET.matcher(call.group(4)).results().map(target -> target.group(1))
 							.collect(Collectors.toUnmodifiableSet())));
 		}

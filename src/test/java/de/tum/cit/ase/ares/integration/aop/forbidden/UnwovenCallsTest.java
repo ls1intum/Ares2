@@ -484,12 +484,18 @@ class UnwovenCallsTest {
 	}
 
 	/**
-	 * Expects that Ares lets a connection through. Nothing listens there, so the
-	 * system refuses it.
+	 * Expects that Ares lets a connection through. The system refuses it, unless a
+	 * program happens to listen there.
 	 *
 	 * @param call the student code
 	 */
 	private static void assertNotRefused(Executable call) {
-		assertThrows(java.net.ConnectException.class, call);
+		try {
+			call.execute();
+		} catch (java.net.ConnectException nothingListens) {
+			assertFalse(nothingListens.getMessage().isEmpty());
+		} catch (Throwable refused) {
+			fail(refused);
+		}
 	}
 }
