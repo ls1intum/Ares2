@@ -146,6 +146,12 @@ class JavaAspectJCallRewriterTest {
 					void again(Runnable task) { super.execute(task); }
 					void execute(String name, Runnable task) { super.execute(task); }
 				}
+				static class Planner {
+					String schedule(Collection<String> pending, Collection<String> done) { return pending + "/" + done; }
+				}
+				static class LaterPlanner extends Planner {
+					String plan(Collection<String> pending, Collection<String> done) { return super.schedule(pending, done); }
+				}
 				static class Marked {
 					static final String MARKER = "Lde/tum/cit/ase/ares/api/aop/java/aspectj/adviceandpointcut/JavaAspectJWoven;";
 					private String[] list() { return new String[] { "own" }; }
@@ -170,6 +176,7 @@ class JavaAspectJCallRewriterTest {
 					case "branches" -> { try (Reader a = new Chosen(true, file.toString(), "x"); Reader b = new Chosen(false, "y", file.toString())) { yield a.read() + b.read(); } }
 					case "unreachable" -> { try (Reader a = (Reader) Class.forName("example.Unreachable").getConstructors()[0].newInstance(file.toString(), true, 0)) { yield (char) a.read(); } }
 					case "ownPrivate" -> new Marked().name();
+					case "ownCollections" -> { BiFunction<Collection<String>, Collection<String>, String> r = new Planner()::schedule; yield r.apply(List.of("a"), List.of("b")) + new LaterPlanner().plan(List.of("c"), List.of("d")); }
 					case "interface" -> new Named().names(file.toFile());
 					case "initialiser" -> CONSTANT.apply(file.toFile()) == null;
 					case "null" -> { Function<File, String[]> r = File::list; try { yield r.apply(null); } catch (NullPointerException e) { yield "null pointer"; } }
@@ -271,7 +278,8 @@ class JavaAspectJCallRewriterTest {
 				Map.entry("longs", "0|1;"), Map.entry("branches", ""), Map.entry("interface", "true|"),
 				Map.entry("initialiser", "true|"), Map.entry("null", "null pointer|"), Map.entry("failure", "missing|"),
 				Map.entry("serialisable", "true|"), Map.entry("serialisableBound", "true|"),
-				Map.entry("unreachable", "t|"), Map.entry("ownPrivate", "ownfalse|"));
+				Map.entry("unreachable", "t|"), Map.entry("ownPrivate", "ownfalse|"),
+				Map.entry("ownCollections", "[a]/[b][c]/[d]|"));
 		return Stream.of(Compiler.values())
 				.flatMap(compiler -> expected.entrySet().stream()
 						.filter(shape -> compiler == Compiler.JAVAC || !"unreachable".equals(shape.getKey()))

@@ -186,7 +186,7 @@ public final class JavaAspectJCallCheck {
 						.toList();
 		if (advice.isEmpty()) {
 			return new ConstantCallSite(
-					type.returnType() == void.class ? MethodHandles.empty(type) : unchanged(type));
+					type.returnType() == void.class ? MethodHandles.empty(type) : unchanged(step, type));
 		}
 		JavaAspectJCallCheck check = new JavaAspectJCallCheck(caller.lookupClass(), owner, member, descriptor, form,
 				advice);
@@ -200,14 +200,16 @@ public final class JavaAspectJCallCheck {
 	}
 
 	/**
-	 * Returns the step that leaves the options or tasks as they are.
+	 * Returns the step that leaves the options or tasks as they are. The options are
+	 * the last value of their type, the tasks the first one after the object.
 	 *
+	 * @param step the step
 	 * @param type the types of the step
 	 * @return the step
 	 */
 	@Nonnull
-	private static MethodHandle unchanged(@Nonnull MethodType type) {
-		int position = type.parameterList().lastIndexOf(type.returnType());
+	private static MethodHandle unchanged(@Nonnull String step, @Nonnull MethodType type) {
+		int position = "handOver".equals(step) ? 1 : type.parameterList().lastIndexOf(type.returnType());
 		return MethodHandles.permuteArguments(MethodHandles.identity(type.returnType()), type, position);
 	}
 
