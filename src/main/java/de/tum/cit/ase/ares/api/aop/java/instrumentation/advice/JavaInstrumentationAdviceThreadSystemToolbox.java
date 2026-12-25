@@ -347,10 +347,11 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			"java.util.concurrent.ThreadPerTaskExecutor.invokeAll");
 
 	/**
-	 * The methods for one task a pool of the supervised code may override and pass
-	 * on to the method it overrides.
+	 * The methods that take tasks and that a pool of the supervised code may
+	 * override and pass on to the method it overrides.
 	 */
-	private static final Set<String> OVERRIDABLE_TASK_OPERATIONS = Set.of("execute", "submit");
+	private static final Set<String> OVERRIDABLE_TASK_OPERATIONS = Set.of("execute", "submit", "invokeAll",
+			"invokeAny");
 
 	/**
 	 * The pool methods through which a subclass could give the JDK another task
@@ -553,7 +554,8 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			return false;
 		}
 		if (callsTheOverriddenOperation(scope, declaringTypeName, methodName, instance)) {
-			return passesOnAValidatedTask(scope, parameters, outcome);
+			return TASK_COLLECTION_OPERATIONS.contains(methodName) ? passesOnAValidatedBatch(scope, parameters, outcome)
+					: passesOnAValidatedTask(scope, parameters, outcome);
 		}
 		boolean ownExecute = "execute".equals(methodName) && !isJdkClassName(declaringTypeName);
 		if (!isInsideCountedThreadOperation(ownExecute)) {
@@ -593,6 +595,40 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			outcome[OUTCOME_VALIDATED] = validatedTasks(new Object[] { task }, false);
 		}
 		return task != null;
+	}
+
+	/**
+	 * Uses up one hand-over of each task of the batch an operation is given as its
+	 * first argument and lets that operation hand each on once. A batch that is no
+	 * plain JDK collection, or that holds any other task, uses up nothing, so the
+	 * operation is checked as a whole.
+	 *
+	 * @param scope      the counted operation scope
+	 * @param parameters the operation's arguments, or {@code null}
+	 * @param outcome    receives the tasks, or {@code null}
+	 * @return whether every task was validated and not yet handed over as often
+	 */
+	@SuppressWarnings("unchecked")
+	private static boolean passesOnAValidatedBatch(@Nonnull Object[] scope, @Nullable Object[] parameters,
+			@Nullable Object[] outcome) {
+		if (parameters == null || parameters.length == 0 || !(parameters[0] instanceof Collection<?> batch)
+				|| !isPlainCollection(batch)) {
+			return false;
+		}
+		List<Object> handedOver = new ArrayList<>();
+		for (Object given : new ArrayList<Object>(batch)) {
+			Object task = consumeHandOver(scope, given);
+			if (task == null) {
+				IdentityHashMap<Object, int[]> remaining = (IdentityHashMap<Object, int[]>) scope[SCOPE_REMAINING];
+				handedOver.forEach(taken -> remaining.get(taken)[0]++);
+				return false;
+			}
+			handedOver.add(task);
+		}
+		if (outcome != null) {
+			outcome[OUTCOME_VALIDATED] = validatedTasks(new Object[] { handedOver }, true);
+		}
+		return true;
 	}
 
 	/**
@@ -916,8 +952,8 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 
 	/**
 	 * Opens the scope of a counted operation whose check passed or which was
-	 * exempt, so the JDK's work inside it is judged against that scope. An
-	 * {@code execute} or {@code submit} of a pool the supervised code wrote gets
+	 * exempt, so the JDK's work inside it is judged against that scope. One of
+	 * {@link #OVERRIDABLE_TASK_OPERATIONS} of a pool the supervised code wrote gets
 	 * one as well, for the call to the method it overrides.
 	 *
 	 * @param declaringTypeName the class of the operation

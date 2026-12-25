@@ -1,7 +1,9 @@
 package de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -52,5 +54,45 @@ public final class ExecutingPool extends ThreadPoolExecutor {
 	 */
 	public <T> List<Future<T>> invokeAll(List<? extends Callable<T>> tasks) throws InterruptedException {
 		return super.invokeAll(tasks);
+	}
+
+	/**
+	 * Runs a collection of tasks as the JDK does.
+	 *
+	 * @param <T>   the result type
+	 * @param tasks the tasks
+	 * @return their futures
+	 * @throws InterruptedException if the wait is interrupted
+	 */
+	@Override
+	public <T> List<Future<T>> invokeAll(Collection<? extends Callable<T>> tasks) throws InterruptedException {
+		return super.invokeAll(tasks);
+	}
+
+	/**
+	 * Runs a list of tasks until one finishes, as the JDK does.
+	 *
+	 * @param <T>   the result type
+	 * @param tasks the tasks
+	 * @return the result of one of them
+	 * @throws InterruptedException if the wait is interrupted
+	 * @throws ExecutionException   if no task finishes
+	 */
+	public <T> T invokeAny(List<? extends Callable<T>> tasks) throws InterruptedException, ExecutionException {
+		return super.invokeAny(tasks);
+	}
+
+	/**
+	 * Runs a collection of tasks until one finishes, as the JDK does.
+	 *
+	 * @param <T>   the result type
+	 * @param tasks the tasks
+	 * @return the result of one of them
+	 * @throws InterruptedException if the wait is interrupted
+	 * @throws ExecutionException   if no task finishes
+	 */
+	@Override
+	public <T> T invokeAny(Collection<? extends Callable<T>> tasks) throws InterruptedException, ExecutionException {
+		return super.invokeAny(tasks);
 	}
 }

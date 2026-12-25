@@ -13,12 +13,16 @@ import org.junit.jupiter.api.function.Executable;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.BatchChangingPool;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.BatchForwardingPool;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.CountedCall;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.CountedTask;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.ExecutingPool;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.InlinePool;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.PoolKindsMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.RepeatingPool;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.ReplacingPool;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.UnlistedCall;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.UnlistedTask;
 
 /**
@@ -187,15 +191,80 @@ class ThreadPoolKindsTest {
 	}
 
 	/**
-	 * A pool the student wrote may have an {@code invokeAll} for lists of its own
-	 * in ArchunitAspectJ.
+	 * A pool the student wrote may have an {@code invokeAll} for lists of its own:
+	 * three tasks run and a fourth is refused in ArchunitAspectJ.
 	 *
 	 * @throws Exception if a pool fails
 	 */
 	@PublicTest
 	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
 	void ownPoolTakesAListInItsOwnInvokeAllMavenArchunitAspectJ() throws Exception {
-		Assertions.assertEquals(1, PoolKindsMain.invokeAllForLists());
+		Assertions.assertEquals(3, PoolKindsMain.invokeAllForLists(3));
+		assertRefused(() -> PoolKindsMain.invokeAllForLists(1), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote may have an {@code invokeAny} for lists of its own:
+	 * it takes three tasks and refuses a fourth in ArchunitAspectJ.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolTakesAListInItsOwnInvokeAnyMavenArchunitAspectJ() throws Exception {
+		Assertions.assertEquals(1, PoolKindsMain.invokeAnyForLists(3));
+		assertRefused(() -> PoolKindsMain.invokeAnyForLists(1), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote that overrides {@code invokeAll} runs a batch of
+	 * three tasks and refuses a fourth in ArchunitAspectJ.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolCountsEachTaskOfABatchOnceMavenArchunitAspectJ() throws Exception {
+		Assertions.assertEquals(3, PoolKindsMain.invokeAll(new ExecutingPool(), 3));
+		assertRefused(() -> PoolKindsMain.invokeAll(new ExecutingPool(), 1), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote that overrides {@code invokeAny} takes three tasks
+	 * and refuses a fourth in ArchunitAspectJ.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolCountsEachTaskOfInvokeAnyOnceMavenArchunitAspectJ() throws Exception {
+		Assertions.assertEquals(1, PoolKindsMain.invokeAny(new ExecutingPool(), 3));
+		assertRefused(() -> PoolKindsMain.invokeAny(new ExecutingPool(), 1), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote may pass the tasks of a batch on in a list of its
+	 * own: three run and a fourth is refused in ArchunitAspectJ.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolPassingACopyOnCountsEachTaskOnceMavenArchunitAspectJ() throws Exception {
+		Assertions.assertEquals(3, PoolKindsMain.invokeAll(new BatchChangingPool(true, null, 1), 3));
+		assertRefused(() -> PoolKindsMain.invokeAll(new BatchChangingPool(true, null, 1), 1), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote that hands a batch to another pool uses an allowance
+	 * for each of the two in ArchunitAspectJ.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void batchHandedToAnotherPoolCountsForBothMavenArchunitAspectJ() throws Exception {
+		assertRefused(() -> PoolKindsMain.invokeAll(new BatchForwardingPool(), 2), "CountedCall");
 	}
 
 	/**
@@ -315,15 +384,135 @@ class ThreadPoolKindsTest {
 	}
 
 	/**
-	 * A pool the student wrote may have an {@code invokeAll} for lists of its own
-	 * in ArchunitInstrumentation.
+	 * A pool the student wrote may have an {@code invokeAll} for lists of its own:
+	 * three tasks run and a fourth is refused in ArchunitInstrumentation.
 	 *
 	 * @throws Exception if a pool fails
 	 */
 	@PublicTest
 	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
 	void ownPoolTakesAListInItsOwnInvokeAllMavenArchunitInstrumentation() throws Exception {
-		Assertions.assertEquals(1, PoolKindsMain.invokeAllForLists());
+		Assertions.assertEquals(3, PoolKindsMain.invokeAllForLists(3));
+		assertRefused(() -> PoolKindsMain.invokeAllForLists(1), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote may have an {@code invokeAny} for lists of its own:
+	 * it takes three tasks and refuses a fourth in ArchunitInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolTakesAListInItsOwnInvokeAnyMavenArchunitInstrumentation() throws Exception {
+		Assertions.assertEquals(1, PoolKindsMain.invokeAnyForLists(3));
+		assertRefused(() -> PoolKindsMain.invokeAnyForLists(1), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote that overrides {@code invokeAll} runs a batch of
+	 * three tasks and refuses a fourth in ArchunitInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolCountsEachTaskOfABatchOnceMavenArchunitInstrumentation() throws Exception {
+		Assertions.assertEquals(3, PoolKindsMain.invokeAll(new ExecutingPool(), 3));
+		assertRefused(() -> PoolKindsMain.invokeAll(new ExecutingPool(), 1), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote that overrides {@code invokeAny} takes three tasks
+	 * and refuses a fourth in ArchunitInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolCountsEachTaskOfInvokeAnyOnceMavenArchunitInstrumentation() throws Exception {
+		Assertions.assertEquals(1, PoolKindsMain.invokeAny(new ExecutingPool(), 3));
+		assertRefused(() -> PoolKindsMain.invokeAny(new ExecutingPool(), 1), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote may pass the tasks of a batch on in a list of its
+	 * own: three run and a fourth is refused in ArchunitInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolPassingACopyOnCountsEachTaskOnceMavenArchunitInstrumentation() throws Exception {
+		Assertions.assertEquals(3, PoolKindsMain.invokeAll(new BatchChangingPool(true, null, 1), 3));
+		assertRefused(() -> PoolKindsMain.invokeAll(new BatchChangingPool(true, null, 1), 1), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote that hands a batch to another pool uses an allowance
+	 * for each of the two in ArchunitInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void batchHandedToAnotherPoolCountsForBothMavenArchunitInstrumentation() throws Exception {
+		assertRefused(() -> PoolKindsMain.invokeAll(new BatchForwardingPool(), 2), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote that adds a task no entry names to a batch is
+	 * refused in ArchunitInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolAddingATaskToABatchIsRefusedMavenArchunitInstrumentation() throws Exception {
+		assertRefused(() -> PoolKindsMain.invokeAll(new BatchChangingPool(true, new UnlistedCall(), 1), 1),
+				"UnlistedCall");
+		assertRefused(() -> PoolKindsMain.invokeAny(new BatchChangingPool(true, new UnlistedCall(), 1), 1),
+				"UnlistedCall");
+	}
+
+	/**
+	 * A pool the student wrote that adds a fourth task to a batch of three is
+	 * refused in ArchunitInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolAddingAFourthTaskIsRefusedMavenArchunitInstrumentation() throws Exception {
+		assertRefused(() -> PoolKindsMain.invokeAll(new BatchChangingPool(true, new CountedCall(), 1), 3),
+				"CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote that runs another batch than the one it was given is
+	 * refused in ArchunitInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolRunningAnotherBatchIsRefusedMavenArchunitInstrumentation() throws Exception {
+		assertRefused(() -> PoolKindsMain.invokeAll(new BatchChangingPool(false, new UnlistedCall(), 1), 1),
+				"UnlistedCall");
+		assertRefused(() -> PoolKindsMain.invokeAny(new BatchChangingPool(false, new UnlistedCall(), 1), 1),
+				"UnlistedCall");
+	}
+
+	/**
+	 * A pool the student wrote that runs a batch twice uses two allowances for each
+	 * of its tasks in ArchunitInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolRunningABatchTwiceCountsItTwiceMavenArchunitInstrumentation() throws Exception {
+		assertRefused(() -> PoolKindsMain.invokeAll(new BatchChangingPool(true, null, 2), 2), "CountedCall");
 	}
 
 	/**
@@ -476,15 +665,80 @@ class ThreadPoolKindsTest {
 	}
 
 	/**
-	 * A pool the student wrote may have an {@code invokeAll} for lists of its own
-	 * in WalaAspectJ.
+	 * A pool the student wrote may have an {@code invokeAll} for lists of its own:
+	 * three tasks run and a fourth is refused in WalaAspectJ.
 	 *
 	 * @throws Exception if a pool fails
 	 */
 	@PublicTest
 	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
 	void ownPoolTakesAListInItsOwnInvokeAllMavenWalaAspectJ() throws Exception {
-		Assertions.assertEquals(1, PoolKindsMain.invokeAllForLists());
+		Assertions.assertEquals(3, PoolKindsMain.invokeAllForLists(3));
+		assertRefused(() -> PoolKindsMain.invokeAllForLists(1), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote may have an {@code invokeAny} for lists of its own:
+	 * it takes three tasks and refuses a fourth in WalaAspectJ.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolTakesAListInItsOwnInvokeAnyMavenWalaAspectJ() throws Exception {
+		Assertions.assertEquals(1, PoolKindsMain.invokeAnyForLists(3));
+		assertRefused(() -> PoolKindsMain.invokeAnyForLists(1), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote that overrides {@code invokeAll} runs a batch of
+	 * three tasks and refuses a fourth in WalaAspectJ.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolCountsEachTaskOfABatchOnceMavenWalaAspectJ() throws Exception {
+		Assertions.assertEquals(3, PoolKindsMain.invokeAll(new ExecutingPool(), 3));
+		assertRefused(() -> PoolKindsMain.invokeAll(new ExecutingPool(), 1), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote that overrides {@code invokeAny} takes three tasks
+	 * and refuses a fourth in WalaAspectJ.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolCountsEachTaskOfInvokeAnyOnceMavenWalaAspectJ() throws Exception {
+		Assertions.assertEquals(1, PoolKindsMain.invokeAny(new ExecutingPool(), 3));
+		assertRefused(() -> PoolKindsMain.invokeAny(new ExecutingPool(), 1), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote may pass the tasks of a batch on in a list of its
+	 * own: three run and a fourth is refused in WalaAspectJ.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolPassingACopyOnCountsEachTaskOnceMavenWalaAspectJ() throws Exception {
+		Assertions.assertEquals(3, PoolKindsMain.invokeAll(new BatchChangingPool(true, null, 1), 3));
+		assertRefused(() -> PoolKindsMain.invokeAll(new BatchChangingPool(true, null, 1), 1), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote that hands a batch to another pool uses an allowance
+	 * for each of the two in WalaAspectJ.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void batchHandedToAnotherPoolCountsForBothMavenWalaAspectJ() throws Exception {
+		assertRefused(() -> PoolKindsMain.invokeAll(new BatchForwardingPool(), 2), "CountedCall");
 	}
 
 	/**
@@ -604,15 +858,135 @@ class ThreadPoolKindsTest {
 	}
 
 	/**
-	 * A pool the student wrote may have an {@code invokeAll} for lists of its own
-	 * in WalaInstrumentation.
+	 * A pool the student wrote may have an {@code invokeAll} for lists of its own:
+	 * three tasks run and a fourth is refused in WalaInstrumentation.
 	 *
 	 * @throws Exception if a pool fails
 	 */
 	@PublicTest
 	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
 	void ownPoolTakesAListInItsOwnInvokeAllMavenWalaInstrumentation() throws Exception {
-		Assertions.assertEquals(1, PoolKindsMain.invokeAllForLists());
+		Assertions.assertEquals(3, PoolKindsMain.invokeAllForLists(3));
+		assertRefused(() -> PoolKindsMain.invokeAllForLists(1), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote may have an {@code invokeAny} for lists of its own:
+	 * it takes three tasks and refuses a fourth in WalaInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolTakesAListInItsOwnInvokeAnyMavenWalaInstrumentation() throws Exception {
+		Assertions.assertEquals(1, PoolKindsMain.invokeAnyForLists(3));
+		assertRefused(() -> PoolKindsMain.invokeAnyForLists(1), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote that overrides {@code invokeAll} runs a batch of
+	 * three tasks and refuses a fourth in WalaInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolCountsEachTaskOfABatchOnceMavenWalaInstrumentation() throws Exception {
+		Assertions.assertEquals(3, PoolKindsMain.invokeAll(new ExecutingPool(), 3));
+		assertRefused(() -> PoolKindsMain.invokeAll(new ExecutingPool(), 1), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote that overrides {@code invokeAny} takes three tasks
+	 * and refuses a fourth in WalaInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolCountsEachTaskOfInvokeAnyOnceMavenWalaInstrumentation() throws Exception {
+		Assertions.assertEquals(1, PoolKindsMain.invokeAny(new ExecutingPool(), 3));
+		assertRefused(() -> PoolKindsMain.invokeAny(new ExecutingPool(), 1), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote may pass the tasks of a batch on in a list of its
+	 * own: three run and a fourth is refused in WalaInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolPassingACopyOnCountsEachTaskOnceMavenWalaInstrumentation() throws Exception {
+		Assertions.assertEquals(3, PoolKindsMain.invokeAll(new BatchChangingPool(true, null, 1), 3));
+		assertRefused(() -> PoolKindsMain.invokeAll(new BatchChangingPool(true, null, 1), 1), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote that hands a batch to another pool uses an allowance
+	 * for each of the two in WalaInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void batchHandedToAnotherPoolCountsForBothMavenWalaInstrumentation() throws Exception {
+		assertRefused(() -> PoolKindsMain.invokeAll(new BatchForwardingPool(), 2), "CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote that adds a task no entry names to a batch is
+	 * refused in WalaInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolAddingATaskToABatchIsRefusedMavenWalaInstrumentation() throws Exception {
+		assertRefused(() -> PoolKindsMain.invokeAll(new BatchChangingPool(true, new UnlistedCall(), 1), 1),
+				"UnlistedCall");
+		assertRefused(() -> PoolKindsMain.invokeAny(new BatchChangingPool(true, new UnlistedCall(), 1), 1),
+				"UnlistedCall");
+	}
+
+	/**
+	 * A pool the student wrote that adds a fourth task to a batch of three is
+	 * refused in WalaInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolAddingAFourthTaskIsRefusedMavenWalaInstrumentation() throws Exception {
+		assertRefused(() -> PoolKindsMain.invokeAll(new BatchChangingPool(true, new CountedCall(), 1), 3),
+				"CountedCall");
+	}
+
+	/**
+	 * A pool the student wrote that runs another batch than the one it was given is
+	 * refused in WalaInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolRunningAnotherBatchIsRefusedMavenWalaInstrumentation() throws Exception {
+		assertRefused(() -> PoolKindsMain.invokeAll(new BatchChangingPool(false, new UnlistedCall(), 1), 1),
+				"UnlistedCall");
+		assertRefused(() -> PoolKindsMain.invokeAny(new BatchChangingPool(false, new UnlistedCall(), 1), 1),
+				"UnlistedCall");
+	}
+
+	/**
+	 * A pool the student wrote that runs a batch twice uses two allowances for each
+	 * of its tasks in WalaInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolRunningABatchTwiceCountsItTwiceMavenWalaInstrumentation() throws Exception {
+		assertRefused(() -> PoolKindsMain.invokeAll(new BatchChangingPool(true, null, 2), 2), "CountedCall");
 	}
 
 	/**
