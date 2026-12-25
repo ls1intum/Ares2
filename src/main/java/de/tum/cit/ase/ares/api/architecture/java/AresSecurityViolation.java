@@ -16,7 +16,10 @@ public final class AresSecurityViolation extends SecurityException {
 	/** Serialisation version. */
 	private static final long serialVersionUID = 1L;
 
-	/** What was reached for: file, network, command, thread or architecture. */
+	/**
+	 * What was reached for: file, network, command, thread or architecture, or
+	 * uninspectable or protected where no policy entry can allow the action.
+	 */
 	private final String kind;
 
 	/** What was attempted, such as read or create. */
@@ -72,7 +75,8 @@ public final class AresSecurityViolation extends SecurityException {
 	/**
 	 * Returns what was reached for.
 	 *
-	 * @return file, network, command, thread or architecture.
+	 * @return file, network, command, thread, architecture, uninspectable or
+	 *         protected.
 	 */
 	public String kind() {
 		return kind;

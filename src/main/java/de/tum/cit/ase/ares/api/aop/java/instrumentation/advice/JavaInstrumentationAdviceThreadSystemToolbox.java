@@ -2069,7 +2069,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		}
 		try {
 			checkThreadSystemInteractionImpl(action, declaringTypeName, methodName, methodSignature, attributes,
-					parameters, instance, null);
+					parameters, instance, null, null);
 		} finally {
 			exitAdvice();
 		}
@@ -2099,7 +2099,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		try {
 			Object[] outcome = new Object[2];
 			checkThreadSystemInteractionImpl(action, declaringTypeName, methodName, methodSignature, attributes,
-					parameters, instance, outcome);
+					parameters, instance, outcome, null);
 			return openCountedOperationScope(declaringTypeName, methodName, instance, outcome);
 		} finally {
 			exitAdvice();
@@ -2107,23 +2107,42 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	}
 
 	/**
-	 * Performs the thread check behind {@link #checkThreadSystemInteraction} for
-	 * the outermost advice on a thread; throws a {@link SecurityException} if the
-	 * policy forbids it.
+	 * Checks a thread the JDK will start for a file method, before the call.
+	 * Without a grant, Ares refuses before a JDK class is set up. A grant can still
+	 * fail a later thread check and break that class. This check uses no quota. The
+	 * caller holds the advice guard.
 	 *
-	 * @param action            the raw action
-	 * @param declaringTypeName the method's class
-	 * @param methodName        its name
+	 * @param threadClassName   the class of the thread's task
+	 * @param declaringTypeName the file method's class
+	 * @param methodName        the file method
 	 * @param methodSignature   its signature
-	 * @param attributes        receiver fields, or {@code null}
-	 * @param parameters        call arguments, or {@code null}
-	 * @param instance          the receiver, or {@code null}
-	 * @param outcome           receives whether the call was exempt and which tasks
-	 *                          were validated, or {@code null}
+	 * @throws SecurityException if the policy forbids that thread
+	 */
+	static void checkThreadTheJdkStartsFor(@Nonnull String threadClassName, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nonnull String methodSignature) {
+		checkThreadSystemInteractionImpl("create", declaringTypeName, methodName, methodSignature, null, null, null,
+				null, threadClassName);
+	}
+
+	/**
+	 * Performs the thread check behind {@link #checkThreadSystemInteraction}.
+	 *
+	 * @param action             the raw action
+	 * @param declaringTypeName  the method's class
+	 * @param methodName         its name
+	 * @param methodSignature    its signature
+	 * @param attributes         receiver fields, or {@code null}
+	 * @param parameters         call arguments, or {@code null}
+	 * @param instance           the receiver, or {@code null}
+	 * @param outcome            receives whether the call was exempt and which
+	 *                           tasks were validated, or {@code null}
+	 * @param threadTheJdkStarts the task class of a thread the JDK will start, or
+	 *                           {@code null} to find the threads in the arguments
 	 */
 	private static void checkThreadSystemInteractionImpl(@Nonnull String action, @Nonnull String declaringTypeName,
 			@Nonnull String methodName, @Nonnull String methodSignature, @Nullable Object[] attributes,
-			@Nullable Object[] parameters, @Nullable Object instance, @Nullable Object[] outcome) {
+			@Nullable Object[] parameters, @Nullable Object instance, @Nullable Object[] outcome,
+			@Nullable String threadTheJdkStarts) {
 		// <editor-fold desc="Get information from settings">
 		@Nullable
 		final String aopMode = getValueFromSettings("aopMode");
@@ -2189,7 +2208,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		boolean noAllowRuleConfigured = threadClassAllowedToBeCreated == null
 				|| threadClassAllowedToBeCreated.length == 0 || threadNumberAllowedToBeCreated == null
 				|| threadNumberAllowedToBeCreated.length == 0;
-		boolean decrementQuota = !"manipulate".equals(action);
+		boolean decrementQuota = threadTheJdkStarts == null && !"manipulate".equals(action);
 		// </editor-fold>
 		// <editor-fold desc="Check thread targets (quota counted once per distinct
 		// class, and per task of a batch)">
@@ -2207,6 +2226,9 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		// per-method ignore filtering applies here.
 		@Nonnull
 		Set<String> threadClassNames = new LinkedHashSet<>();
+		if (threadTheJdkStarts != null) {
+			threadClassNames.add(threadTheJdkStarts);
+		}
 		String recordedThreadClass = !decrementQuota && instance instanceof Thread
 				? JavaInstrumentationThreadSystemCallSite.getRecordedThreadClass((Thread) instance)
 				: null;

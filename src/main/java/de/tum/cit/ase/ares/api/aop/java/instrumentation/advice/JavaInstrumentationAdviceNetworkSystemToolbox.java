@@ -78,6 +78,20 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	private static final Map<String, IgnoreValues> NETWORK_SYSTEM_IGNORE_PARAMETERS_EXCEPT = Map.ofEntries();
 
 	/**
+	 * The datagram channel class whose connect empties its receive queue through
+	 * its own receive method.
+	 */
+	@Nonnull
+	private static final String DATAGRAM_CHANNEL_IMPL = "sun.nio.ch.DatagramChannelImpl";
+
+	/**
+	 * The parameter list of the private receive method that a datagram channel's
+	 * connect calls to throw away datagrams that arrived before it connected.
+	 */
+	@Nonnull
+	private static final String CONNECT_FLUSH_RECEIVE_SIGNATURE = "(java.nio.ByteBuffer,boolean)";
+
+	/**
 	 * The first Java release in which code can replace the resolver that turns host
 	 * names into addresses; before it only the JDK's own exists.
 	 */
@@ -146,6 +160,32 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 			throw new SecurityException(localize(resolverRefusal, target.toDisplayString()));
 		}
 		return true;
+	}
+
+	/**
+	 * Says why a network target was denied. A host given as a name is not checked
+	 * by its address, since the JDK looks the name up again when it connects. If
+	 * the policy names an address on that port, the reason says that the host
+	 * itself needs an entry.
+	 *
+	 * @param target       the denied target
+	 * @param action       the action
+	 * @param allowedHosts the allowed hosts
+	 * @param allowedPorts the allowed ports
+	 * @param noAllowRule  whether no rule allows the action at all
+	 * @return the reason clause
+	 */
+	@Nonnull
+	private static String targetDenialReason(@Nonnull NetworkTarget target, @Nonnull String action,
+			@Nullable String[] allowedHosts, @Nullable int[] allowedPorts, boolean noAllowRule) {
+		if (!noAllowRule && target.address() == null && isHostName(target.host())) {
+			for (int i = 0; i < allowedHosts.length; i++) {
+				if (portMatches(target.port(), allowedPorts[i]) && isAddressLiteral(allowedHosts[i].trim())) {
+					return localize("security.advice.denial.reason.host.name.not.allowed");
+				}
+			}
+		}
+		return buildDenialReason("network", action, noAllowRule);
 	}
 
 	/**
@@ -297,7 +337,8 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	@Nullable
 	private static NetworkTarget serverBindTarget(@Nonnull String declaringTypeName, @Nonnull String methodName,
 			@Nullable Object[] parameters) {
-		if (!isServerSocketType(declaringTypeName) || parameters == null || parameters.length == 0) {
+		if (!isServerSocketType(declaringTypeName) && !isDatagramSocketConstructor(declaringTypeName, methodName)
+				|| parameters == null || parameters.length == 0) {
 			return null;
 		}
 		if ("bind".equals(methodName)) {
@@ -327,17 +368,34 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	}
 
 	/**
-	 * Checks whether a target is only the local side of a client socket on a port
-	 * the system picks, as {@code new DatagramSocket()} binds. No one can be
-	 * contacted through it, so it is not checked against the allowed peers.
+	 * Checks whether a call creates a {@code DatagramSocket} or a
+	 * {@code MulticastSocket}. The port and address of every such constructor are
+	 * where the socket listens, never a peer.
 	 *
 	 * @param declaringTypeName the class of the called method
+	 * @param methodName        the called method
+	 * @return {@code true} for a constructor of one of the two
+	 */
+	private static boolean isDatagramSocketConstructor(@Nonnull String declaringTypeName, @Nonnull String methodName) {
+		return "<init>".equals(methodName) && ("java.net.DatagramSocket".equals(declaringTypeName)
+				|| "java.net.MulticastSocket".equals(declaringTypeName));
+	}
+
+	/**
+	 * Checks whether a target is only the local side of a client socket on a port
+	 * the system picks, as {@code new DatagramSocket()} binds. No one can be
+	 * contacted through it, so it is not checked against the allowed peers. Every
+	 * argument of a {@code DatagramSocket} constructor names the local side.
+	 *
+	 * @param declaringTypeName the class of the called method
+	 * @param methodName        the called method
 	 * @param target            the target
 	 * @return {@code true} for such a local binding
 	 */
-	private static boolean isEphemeralClientBind(@Nonnull String declaringTypeName, @Nonnull NetworkTarget target) {
+	private static boolean isEphemeralClientBind(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nonnull NetworkTarget target) {
 		return !isServerSocketType(declaringTypeName) && target.port() == 0 && target.address() != null
-				&& target.address().isAnyLocalAddress();
+				&& (target.address().isAnyLocalAddress() || isDatagramSocketConstructor(declaringTypeName, methodName));
 	}
 
 	/**
@@ -1291,7 +1349,8 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		} else if (hasParameters) {
 			targetFromParameters = parametersToTarget(parameters, consumedParameterIndices);
 		}
-		if (targetFromParameters != null && isEphemeralClientBind(declaringTypeName, targetFromParameters)) {
+		if (targetFromParameters != null
+				&& isEphemeralClientBind(declaringTypeName, methodName, targetFromParameters)) {
 			targetFromParameters = null;
 		}
 		if (targetFromParameters != null
@@ -1300,7 +1359,8 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 					localize("security.advice.illegal.network.execution", networkSystemMethodToCheck,
 							localizeAction(action), targetFromParameters.toDisplayString(),
 							describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
-							buildDenialReason("network", action, noAllowRuleConfigured)));
+							targetDenialReason(targetFromParameters, action, allowedHosts, allowedPorts,
+									noAllowRuleConfigured)));
 		}
 		// Mask out indices already consumed by parametersToTarget so the per-parameter
 		// scan does not re-resolve the same host (or local-bind host) as a port=-1
@@ -1520,6 +1580,36 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 				parameters, instance);
 	}
 
+	/**
+	 * Tells whether this call is the receive a datagram channel's connect makes to
+	 * throw away datagrams that arrived before it connected. That receive hands
+	 * nothing to the student, and the connect itself is checked as a connect.
+	 *
+	 * @param declaringTypeName the class of the intercepted method
+	 * @param methodName        the intercepted method
+	 * @param methodSignature   the parameter list of the intercepted method
+	 * @return {@code true} for the receive inside a datagram channel's connect
+	 */
+	private static boolean isDatagramConnectDiscardingStaleDatagrams(@Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nonnull String methodSignature) {
+		return DATAGRAM_CHANNEL_IMPL.equals(declaringTypeName) && "receive".equals(methodName)
+				&& CONNECT_FLUSH_RECEIVE_SIGNATURE.equals(methodSignature)
+				&& isJdkMethodCalledDirectlyBy(DATAGRAM_CHANNEL_IMPL, "receive", "connect");
+	}
+
+	/**
+	 * Checks one network call, unless the JDK makes it for its own purposes: while
+	 * Byte Buddy rewrites a class, or while a datagram channel's connect throws
+	 * away old datagrams. Each action the call performs is checked on its own.
+	 *
+	 * @param action            the action, such as "send"
+	 * @param declaringTypeName the method's class
+	 * @param methodName        the method
+	 * @param methodSignature   its parameter list
+	 * @param attributes        the receiver's fields
+	 * @param parameters        the arguments
+	 * @param instance          the receiver
+	 */
 	private static void checkNetworkSystemInteractionImpl(@Nonnull String action, @Nonnull String declaringTypeName,
 			@Nonnull String methodName, @Nonnull String methodSignature, @Nullable Object[] attributes,
 			@Nullable Object[] parameters, @Nullable Object instance) {
@@ -1528,6 +1618,9 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		// class-resource loading, not a student network connection. Blocking it aborts
 		// the transformation and leaves the class unprotected.
 		if (isByteBuddyTransformationInProgress()) {
+			return;
+		}
+		if (isDatagramConnectDiscardingStaleDatagrams(declaringTypeName, methodName, methodSignature)) {
 			return;
 		}
 		// <editor-fold desc="Get information from settings">
