@@ -357,6 +357,15 @@ public class SecurityPolicyReaderAndDirector {
 				"createTestCases() must be called before executeTestCases()").executeTestCases();
 		return this;
 	}
+
+	/**
+	 * Publishes the settings of the test cases again, as
+	 * {@link TestCaseAbstractFactoryAndBuilder#publishSettingsAgain()} does.
+	 */
+	public void publishSettingsAgain() {
+		Objects.requireNonNull(this.securityTestCaseFactoryAndBuilder,
+				"createTestCases() must be called before publishSettingsAgain()").publishSettingsAgain();
+	}
 	// </editor-fold>
 
 	// <editor-fold desc="Accessor">

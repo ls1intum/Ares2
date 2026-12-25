@@ -53,6 +53,9 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 	 */
 	@Nonnull
 	private final JavaCreator javaCreator;
+
+	/** Whether the test cases were executed to their end. */
+	private boolean executed;
 	// </editor-fold>
 
 	// <editor-fold desc="Constructor">
@@ -157,6 +160,34 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 		javaCreator.requireNoProductionClassNamedLikeAnExemptedOne(buildMode);
 		javaCreator.requireNoAddressResolver();
 		javaCreator.requireWovenSupervisedClasses(aopMode);
+		publishSettings(this.architectureTestCases.stream()
+				.map(architectureTestCase -> (JavaArchitectureTestCase) architectureTestCase).toList());
+		executed = true;
+	}
+
+	/**
+	 * {@inheritDoc}
+	 * <p>
+	 * It leaves out the checks of the compiled classes. Each kind of thread may be
+	 * created as often as at first again.
+	 *
+	 * @throws IllegalStateException if the test cases were not executed to their
+	 *                               end, so nothing was checked yet
+	 */
+	@Override
+	public void publishSettingsAgain() {
+		if (!executed) {
+			throw new IllegalStateException("executeTestCases() must succeed before publishSettingsAgain()");
+		}
+		publishSettings(List.of());
+	}
+
+	/**
+	 * Runs the given architecture checks and publishes the settings.
+	 *
+	 * @param architectureChecks the architecture test cases to execute
+	 */
+	private void publishSettings(@Nonnull List<JavaArchitectureTestCase> architectureChecks) {
 		JavaAOPTestCase.setJavaAdviceSettingValue("pathsProtectedFromChange",
 				pathsProtectedFromChange.stream().map(Path::toString).toArray(String[]::new),
 				architectureMode.toString(), aopMode.toString());
@@ -165,9 +196,7 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 		JavaAOPTestCase.setJavaAdviceSettingValue("consoleStreamsFoundFirst", IOTester.consoleStreamsFoundFirst(),
 				architectureMode.toString(), aopMode.toString());
 		executer.executeTestCases(buildMode, architectureMode, aopMode, essentialPackages, essentialClasses,
-				javaCreator.exemptedClassNames(), packageName, mainClassInPackageName,
-				this.architectureTestCases.stream()
-						.map(architectureTestCase -> (JavaArchitectureTestCase) architectureTestCase).toList(),
+				javaCreator.exemptedClassNames(), packageName, mainClassInPackageName, architectureChecks,
 				this.aopTestCases.stream().map(aopTestCase -> (JavaAOPTestCase) aopTestCase).toList());
 	}
 	// </editor-fold>

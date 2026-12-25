@@ -2,19 +2,30 @@ package de.tum.cit.ase.ares.api.jupiter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Method;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 
+import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.platform.testkit.engine.EngineTestKit;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
@@ -51,6 +62,26 @@ class JupiterSecurityExtensionPreparationTest {
 		/** Is active and names the folder of the compiled code, but no file. */
 		@Policy(withinPath = "classes/example")
 		void withoutFile() {
+		}
+	}
+
+	/** Has a test that runs three times. */
+	@ExtendWith(JupiterSecurityExtension.class)
+	static class RepeatedFixture {
+		/** Does nothing. */
+		@RepeatedTest(3)
+		void repeated() {
+		}
+	}
+
+	/** Has a factory of two tests. */
+	@ExtendWith(JupiterSecurityExtension.class)
+	static class FactoryFixture {
+		/** Builds two tests that do nothing. */
+		@TestFactory
+		Stream<DynamicTest> factory() {
+			return Stream.of("first", "second").map(name -> DynamicTest.dynamicTest(name, () -> {
+			}));
 		}
 	}
 
@@ -133,6 +164,27 @@ class JupiterSecurityExtensionPreparationTest {
 
 			reader.verify(SecurityPolicyReaderAndDirector::builder, never());
 		}
+	}
+
+	/**
+	 * The container of a repeated test is prepared once. Each of the three
+	 * constructors and tests is prepared for itself, and what the container was
+	 * prepared with is only published again after each.
+	 */
+	@Test
+	void theContainerOfARepeatedTestIsPreparedOnce() {
+		assertContainerIsPreparedOnce(RepeatedFixture.class, 0, 7, 6);
+	}
+
+	/**
+	 * The container of a factory is prepared once, after the constructor. The
+	 * factory method and its two tests are prepared for themselves. The container's
+	 * settings are only published again: when the method returned, when its phase
+	 * ended, and after each of the two tests.
+	 */
+	@Test
+	void theContainerOfAFactoryIsPreparedOnce() {
+		assertContainerIsPreparedOnce(FactoryFixture.class, 1, 5, 4);
 	}
 
 	/** A blank policy path is refused with its own message. */
@@ -218,6 +270,40 @@ class JupiterSecurityExtensionPreparationTest {
 	}
 
 	/**
+	 * Runs a fixture with stand-ins for every policy prepared, and checks how many
+	 * were and that only the one of the container is published again.
+	 *
+	 * @param fixture        the class to run
+	 * @param container      the position of the container's policy among them
+	 * @param preparations   the expected number of policies prepared
+	 * @param publishedAgain how often the container's settings are published again
+	 */
+	private static void assertContainerIsPreparedOnce(Class<?> fixture, int container, int preparations,
+			int publishedAgain) {
+		List<SecurityPolicyReaderAndDirector> prepared = new ArrayList<>();
+		SecurityPolicyReaderAndDirector.Builder builder = mock(SecurityPolicyReaderAndDirector.Builder.class,
+				RETURNS_SELF);
+		when(builder.build()).thenAnswer(call -> {
+			SecurityPolicyReaderAndDirector director = mock(SecurityPolicyReaderAndDirector.class);
+			when(director.createTestCases()).thenReturn(director);
+			when(director.executeTestCases()).thenReturn(director);
+			prepared.add(director);
+			return director;
+		});
+		try (MockedStatic<SecurityPolicyReaderAndDirector> reader = Mockito
+				.mockStatic(SecurityPolicyReaderAndDirector.class)) {
+			reader.when(SecurityPolicyReaderAndDirector::builder).thenReturn(builder);
+
+			EngineTestKit.engine("junit-jupiter").selectors(selectClass(fixture)).execute().allEvents()
+					.assertStatistics(statistics -> statistics.failed(0));
+		}
+		assertEquals(preparations, prepared.size());
+		for (SecurityPolicyReaderAndDirector director : prepared) {
+			verify(director, times(director == prepared.get(container) ? publishedAgain : 0)).publishSettingsAgain();
+		}
+	}
+
+	/**
 	 * Checks that a step is refused with exactly the given message.
 	 *
 	 * @param step    the step
@@ -264,6 +350,7 @@ class JupiterSecurityExtensionPreparationTest {
 		when(context.getTestClass()).thenReturn(Optional.of(testClass));
 		when(context.getTestMethod()).thenReturn(Optional.ofNullable(testMethod));
 		when(context.getParent()).thenReturn(Optional.empty());
+		when(context.getStore(any())).thenReturn(mock(ExtensionContext.Store.class));
 		return context;
 	}
 }

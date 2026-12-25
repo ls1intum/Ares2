@@ -71,6 +71,11 @@ public class JupiterSecurityExtension
 	 */
 	private static final String ARMED_CONTAINER_KEY = "armed-container";
 	/**
+	 * Store key prefix for the policy last prepared for a context; the context's
+	 * unique ID completes it.
+	 */
+	private static final String PREPARED_POLICY_KEY = "prepared-policy:";
+	/**
 	 * Store key prefix for the guard state while a class with a policy is
 	 * initialised; the class context's unique ID completes it.
 	 */
@@ -105,9 +110,10 @@ public class JupiterSecurityExtension
 	 * holds that can be closed, and a context can, so the context is not stored
 	 * itself.
 	 *
-	 * @param context the armed container
+	 * @param context  the armed container
+	 * @param prepared the policy prepared for it, or empty if it armed none
 	 */
-	private record ArmedContainer(ExtensionContext context) {
+	private record ArmedContainer(ExtensionContext context, Optional<SecurityPolicyReaderAndDirector> prepared) {
 	}
 
 	/** How far the guard of one context is. */
@@ -273,7 +279,8 @@ public class JupiterSecurityExtension
 		}
 		prepareSecurityOnce(extensionContext, containerKey(extensionContext));
 		ExtensionContext.Store store = extensionContext.getStore(NAMESPACE);
-		store.put(ARMED_CONTAINER_KEY, new ArmedContainer(extensionContext));
+		store.put(ARMED_CONTAINER_KEY, new ArmedContainer(extensionContext, Optional.ofNullable(store
+				.get(PREPARED_POLICY_KEY + extensionContext.getUniqueId(), SecurityPolicyReaderAndDirector.class))));
 		store.put(TEMPLATE_CLOSER_KEY,
 				(AutoCloseable) () -> closeSecurityOnce(extensionContext, containerKey(extensionContext)));
 	}
@@ -575,7 +582,8 @@ public class JupiterSecurityExtension
 	 * when it names no file or a test method has none. A blank one that hides a
 	 * farther policy file is refused before anything is read. A deactivated policy
 	 * suspends every check. A class phase without a policy only keeps supervision
-	 * ended, so code a guarded test left running stays refused.
+	 * ended, so code a guarded test left running stays refused. An armed policy is
+	 * kept in the store.
 	 *
 	 * @param extensionContext the context of the class or test.
 	 * @throws SecurityException if the policy file or the code folder is unusable.
@@ -592,12 +600,13 @@ public class JupiterSecurityExtension
 					.map(JupiterSecurityExtension::testAndGetPolicyWithinPath).orElse(Path.of(""));
 			List<SecurityPolicyPreset> annotationPresets = policyOpt.map(ConfigurationUtils::annotationPresetsOf)
 					.orElse(List.of());
-			SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(policyPath)
-					.projectFolderPath(Path.of("").toAbsolutePath()).withinPath(withinPath)
-					.annotationPresets(annotationPresets)
+			SecurityPolicyReaderAndDirector prepared = SecurityPolicyReaderAndDirector.builder()
+					.securityPolicyFilePath(policyPath).projectFolderPath(Path.of("").toAbsolutePath())
+					.withinPath(withinPath).annotationPresets(annotationPresets)
 					.otherPolicyFilePaths(
 							testClasses -> PolicyFilesOfTheRun.namedWith(extensionContext.getTestClass(), testClasses))
 					.build().createTestCases().executeTestCases();
+			extensionContext.getStore(NAMESPACE).put(PREPARED_POLICY_KEY + extensionContext.getUniqueId(), prepared);
 		} else if (hasDeactivatedPolicy(extensionContext)) {
 			suspendSupervisionInBothClassLoaders();
 		} else {
@@ -699,7 +708,7 @@ public class JupiterSecurityExtension
 	private static boolean isOneOfSeveral(ExtensionContext extensionContext, String stateKey) {
 		Optional<Method> testMethod = JupiterContext.of(extensionContext).testMethod();
 		return testMethod.isPresent() && armsAPolicy(extensionContext)
-				&& enclosingArmedContainer(extensionContext, stateKey)
+				&& enclosingArmedContainer(extensionContext, stateKey).map(ArmedContainer::context)
 						.filter(container -> !container.equals(extensionContext)).map(ExtensionContext::getTestMethod)
 						.filter(testMethod::equals).isPresent();
 	}
@@ -720,14 +729,18 @@ public class JupiterSecurityExtension
 	/**
 	 * Arms the innermost armed container around a context again, after a test in it
 	 * or the container's own phase has ended. A container that itself ends looks
-	 * for the one around it. A container whose policy is deactivated suspends the
-	 * checks again only after a phase that armed no policy either, so code an
-	 * active test left running stays refused.
+	 * for the one around it. The settings the container was prepared with are
+	 * published again, without reading its policy or checking the compiled classes
+	 * a second time. A container whose policy is deactivated suspends the checks
+	 * again only after a phase that armed no policy either, so code an active test
+	 * left running stays refused.
 	 */
 	private void rearmEnclosingContainer(ExtensionContext extensionContext, String closedKey) {
 		enclosingArmedContainer(extensionContext, closedKey)
-				.filter(container -> armsAPolicy(container) || !armsAPolicy(extensionContext))
-				.ifPresent(this::prepareSecurity);
+				.filter(container -> armsAPolicy(container.context()) || !armsAPolicy(extensionContext))
+				.ifPresent(container -> container.prepared().ifPresentOrElse(
+						SecurityPolicyReaderAndDirector::publishSettingsAgain,
+						() -> prepareSecurity(container.context())));
 	}
 
 	/**
@@ -736,16 +749,16 @@ public class JupiterSecurityExtension
 	 *
 	 * @param extensionContext the context of the guard
 	 * @param stateKey         the store key of its state
-	 * @return the context of the armed container, if any
+	 * @return the armed container, if any
 	 */
-	private static Optional<ExtensionContext> enclosingArmedContainer(ExtensionContext extensionContext,
+	private static Optional<ArmedContainer> enclosingArmedContainer(ExtensionContext extensionContext,
 			String stateKey) {
 		Optional<ExtensionContext> searchFrom = stateKey.equals(containerKey(extensionContext))
 				? extensionContext.getParent()
 				: Optional.of(extensionContext);
 		return searchFrom.map(context -> context.getStore(NAMESPACE).get(ARMED_CONTAINER_KEY, ArmedContainer.class))
-				.map(ArmedContainer::context).filter(container -> container.getStore(NAMESPACE)
-						.get(containerKey(container), LifecycleState.class) == LifecycleState.PREPARED);
+				.filter(container -> container.context().getStore(NAMESPACE).get(containerKey(container.context()),
+						LifecycleState.class) == LifecycleState.PREPARED);
 	}
 
 	/**
