@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations;
 
+import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -38,5 +39,18 @@ public final class ExecutingPool extends ThreadPoolExecutor {
 	@Override
 	public <T> Future<T> submit(Callable<T> task) {
 		return super.submit(task);
+	}
+
+	/**
+	 * Runs a list of tasks as the JDK does. The JDK's own method takes any
+	 * collection, so this is a further one of the same name.
+	 *
+	 * @param <T>   the result type
+	 * @param tasks the tasks
+	 * @return their futures
+	 * @throws InterruptedException if the wait is interrupted
+	 */
+	public <T> List<Future<T>> invokeAll(List<? extends Callable<T>> tasks) throws InterruptedException {
+		return super.invokeAll(tasks);
 	}
 }

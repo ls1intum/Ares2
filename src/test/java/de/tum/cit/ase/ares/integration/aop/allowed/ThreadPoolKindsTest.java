@@ -187,6 +187,18 @@ class ThreadPoolKindsTest {
 	}
 
 	/**
+	 * A pool the student wrote may have an {@code invokeAll} for lists of its own
+	 * in ArchunitAspectJ.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolTakesAListInItsOwnInvokeAllMavenArchunitAspectJ() throws Exception {
+		Assertions.assertEquals(1, PoolKindsMain.invokeAllForLists());
+	}
+
+	/**
 	 * A pool the student wrote that runs tasks at once takes three tasks and
 	 * refuses a fourth in ArchunitAspectJ.
 	 *
@@ -300,6 +312,18 @@ class ThreadPoolKindsTest {
 	void ownPoolCountsAnExecutedTaskOnceMavenArchunitInstrumentation() {
 		Assertions.assertEquals(3, PoolKindsMain.execute(new ExecutingPool(), 3));
 		assertRefused(() -> PoolKindsMain.execute(new ExecutingPool(), 1), "CountedTask");
+	}
+
+	/**
+	 * A pool the student wrote may have an {@code invokeAll} for lists of its own
+	 * in ArchunitInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolTakesAListInItsOwnInvokeAllMavenArchunitInstrumentation() throws Exception {
+		Assertions.assertEquals(1, PoolKindsMain.invokeAllForLists());
 	}
 
 	/**
@@ -452,6 +476,18 @@ class ThreadPoolKindsTest {
 	}
 
 	/**
+	 * A pool the student wrote may have an {@code invokeAll} for lists of its own
+	 * in WalaAspectJ.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolTakesAListInItsOwnInvokeAllMavenWalaAspectJ() throws Exception {
+		Assertions.assertEquals(1, PoolKindsMain.invokeAllForLists());
+	}
+
+	/**
 	 * A pool the student wrote that runs tasks at once takes three tasks and
 	 * refuses a fourth in WalaAspectJ.
 	 *
@@ -565,6 +601,18 @@ class ThreadPoolKindsTest {
 	void ownPoolCountsAnExecutedTaskOnceMavenWalaInstrumentation() {
 		Assertions.assertEquals(3, PoolKindsMain.execute(new ExecutingPool(), 3));
 		assertRefused(() -> PoolKindsMain.execute(new ExecutingPool(), 1), "CountedTask");
+	}
+
+	/**
+	 * A pool the student wrote may have an {@code invokeAll} for lists of its own
+	 * in WalaInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolTakesAListInItsOwnInvokeAllMavenWalaInstrumentation() throws Exception {
+		Assertions.assertEquals(1, PoolKindsMain.invokeAllForLists());
 	}
 
 	/**
