@@ -490,7 +490,6 @@ public class JupiterSecurityExtension
 	public void beforeTestExecution(ExtensionContext extensionContext) throws Exception {
 		try {
 			if (isFactory(extensionContext)) {
-				extensionContext.getStore(NAMESPACE).put(DYNAMIC_TEST_LOCALES_KEY, DefaultLocales.now());
 				guardContainer(extensionContext);
 			}
 			prepareSecurityOnce(extensionContext);
@@ -854,7 +853,24 @@ public class JupiterSecurityExtension
 		if (failure != null) {
 			throw reportedFailure(extensionContext, invocationContext, failure);
 		}
+		if (isFactoryMethod(extensionContext, invocationContext)) {
+			extensionContext.getStore(NAMESPACE).put(DYNAMIC_TEST_LOCALES_KEY, DefaultLocales.now());
+		}
 		return result;
+	}
+
+	/**
+	 * Tells whether JUnit calls the factory method itself, not a method around it
+	 * or one of its dynamic tests.
+	 *
+	 * @param extensionContext  the context JUnit called with
+	 * @param invocationContext the called method, or empty for a dynamic test
+	 * @return whether it is the factory method
+	 */
+	private static boolean isFactoryMethod(ExtensionContext extensionContext,
+			Optional<ReflectiveInvocationContext<?>> invocationContext) {
+		return isFactory(extensionContext) && invocationContext.map(ReflectiveInvocationContext::getExecutable)
+				.equals(extensionContext.getTestMethod());
 	}
 
 	/**

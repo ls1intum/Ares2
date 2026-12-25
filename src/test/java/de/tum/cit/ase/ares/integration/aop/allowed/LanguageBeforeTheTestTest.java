@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Nested;
@@ -73,7 +74,8 @@ class LanguageBeforeTheTestTest {
 
 	/**
 	 * Only the test whose instance changed the language runs in it. All later ones,
-	 * and what follows the class, have the former language.
+	 * and what follows the class, have the former language. A language the
+	 * instructor sets for a test is kept for that test.
 	 *
 	 * @param fixture    the simple name of the fixture
 	 * @param successful how many of its tests pass
@@ -83,7 +85,8 @@ class LanguageBeforeTheTestTest {
 	@ParameterizedTest
 	@CsvSource({ "ArchunitAspectJ,2,0", "ArchunitInstrumentation,2,0", "WalaAspectJ,2,0", "WalaInstrumentation,2,0",
 			"AnnotatedMethods,2,0", "Outer,2,0", "Repeated,3,0", "ParameterisedClass,2,0", "SharedInstance,2,0",
-			"FailingConstructor,1,1", "Dynamic,4,0" })
+			"FailingConstructor,1,1", "Dynamic,4,0", "FactorySetsTheLanguage,2,0", "SetBeforeTheFactory,2,0",
+			"ConstructorSetsTheLanguage,2,0" })
 	void aChangeBeforeTheTestEndsWithIt(String fixture, int successful, int failed) throws ClassNotFoundException {
 		Locale general = Locale.getDefault();
 		Locale display = Locale.getDefault(Locale.Category.DISPLAY);
@@ -322,6 +325,75 @@ class LanguageBeforeTheTestTest {
 		@Order(2)
 		void startsInTheLanguageOfTheClass() {
 			assertLanguage(Locale.GERMAN);
+		}
+	}
+
+	/** The instructor's factory sets a language itself. */
+	@Public
+	@UseLocale("de")
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class FactorySetsTheLanguage {
+
+		/**
+		 * Sets the language of its tests.
+		 *
+		 * @return two tests, of which the first changes the language
+		 */
+		@TestFactory
+		Stream<DynamicTest> bothStartInTheLanguageTheFactorySet() {
+			Locale.setDefault(Locale.FRANCE);
+			return Stream.of(1, 2).map(number -> DynamicTest.dynamicTest("test " + number, () -> {
+				assertLanguage(Locale.FRANCE);
+				LanguageChanger.chooseItalian();
+			}));
+		}
+	}
+
+	/** The instructor sets a language before the factory runs. */
+	@Public
+	@UseLocale("de")
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class SetBeforeTheFactory {
+
+		/** Sets the language of the test. */
+		@BeforeEach
+		void chooseFrench() {
+			Locale.setDefault(Locale.FRANCE);
+		}
+
+		/**
+		 * Runs in that language, as its tests do.
+		 *
+		 * @return two tests
+		 */
+		@TestFactory
+		Stream<DynamicTest> allStartInThatLanguage() {
+			assertLanguage(Locale.FRANCE);
+			return Stream.of(1, 2)
+					.map(number -> DynamicTest.dynamicTest("test " + number, () -> assertLanguage(Locale.FRANCE)));
+		}
+	}
+
+	/** The instructor's constructor sets a language. */
+	@Public
+	@UseLocale("de")
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class ConstructorSetsTheLanguage {
+
+		/** Sets the language of the test. */
+		ConstructorSetsTheLanguage() {
+			Locale.setDefault(Locale.FRANCE);
+		}
+
+		/**
+		 * Runs in that language each time.
+		 *
+		 * @param argument the argument
+		 */
+		@ParameterizedTest
+		@ValueSource(ints = { 1, 2 })
+		void test(int argument) {
+			assertLanguage(Locale.FRANCE);
 		}
 	}
 }
