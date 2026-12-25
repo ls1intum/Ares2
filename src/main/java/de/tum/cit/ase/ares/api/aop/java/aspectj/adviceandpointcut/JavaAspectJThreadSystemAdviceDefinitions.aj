@@ -204,6 +204,10 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 			while (iterator.hasNext()) {
 				java.lang.StackWalker.StackFrame frame = iterator.next();
 				String className = frame.getClassName();
+				if ("de.tum.cit.ase.ares.api.internal.AbandonedRun".equals(className)
+						&& "startOwnThread".equals(frame.getMethodName())) {
+					return Boolean.TRUE;
+				}
 				if ("de.tum.cit.ase.ares.api.internal.TimeoutUtils".equals(className)
 						&& !frame.getMethodName().contains("_aroundBody")) {
 					return Boolean.valueOf("executeWithTimeout".equals(frame.getMethodName()));
