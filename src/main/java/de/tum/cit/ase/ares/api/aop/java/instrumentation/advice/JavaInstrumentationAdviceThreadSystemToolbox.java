@@ -2189,7 +2189,8 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 				|| isWorkerOfAnAllowedParallelStream(instance, threadClassAllowedToBeCreated)) {
 			return;
 		}
-		if (takeCountedOperationExemption(declaringTypeName, methodName, parameters, instance, outcome)) {
+		if (threadTheJdkStarts == null
+				&& takeCountedOperationExemption(declaringTypeName, methodName, parameters, instance, outcome)) {
 			if (outcome != null) {
 				outcome[OUTCOME_EXEMPTED] = Boolean.TRUE;
 			}

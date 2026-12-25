@@ -10,6 +10,8 @@ import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Method;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Deque;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
@@ -297,6 +299,58 @@ class JavaInstrumentationAdviceThreadSystemToolboxTest {
 						"org.ares.api.exercise.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceThreadSystemToolbox"));
 		org.junit.jupiter.api.Assertions.assertEquals("de.tum.cit.ase.", JavaInstrumentationAdviceThreadSystemToolbox
 				.copiedChecksPrefix(JavaInstrumentationAdviceThreadSystemToolbox.class.getName()));
+	}
+
+	/**
+	 * A thread the JDK will start for a file method belongs to no counted task.
+	 * Ares refuses it early inside a counted operation too, where the operation
+	 * calls the file method itself. Only the check on Windows asks for such a
+	 * thread, so this test asks directly.
+	 *
+	 * @throws Exception if the settings cannot be reset
+	 */
+	@Test
+	void aThreadTheJdkStartsIsRefusedInsideACountedOperation() throws Exception {
+		try {
+			resetSettings();
+			assertTrue(InstrumentationSecurityProbe.askAsStudent(() -> {
+				int[] refused = new int[1];
+				Arrays.parallelSetAll(refused, index -> refusesAThreadTheJdkStarts() ? 1 : 0);
+				return refused[0] == 1;
+			}));
+		} finally {
+			resetSettings();
+		}
+	}
+
+	/**
+	 * Asks for a thread the JDK will start, without any thread allowance and as if
+	 * the check of {@code Arrays.parallelSetAll} had passed before.
+	 *
+	 * @return whether Ares refuses the thread
+	 */
+	@SuppressWarnings("unchecked")
+	private static boolean refusesAThreadTheJdkStarts() {
+		Deque<Object[]> scopes;
+		try {
+			Method scopesOfThisThread = JavaInstrumentationAdviceThreadSystemToolbox.class
+					.getDeclaredMethod("countedOperationScopes");
+			scopesOfThisThread.setAccessible(true);
+			scopes = (Deque<Object[]>) scopesOfThisThread.invoke(null);
+		} catch (ReflectiveOperationException e) {
+			throw new IllegalStateException(e);
+		}
+		configureInstrumentationMode();
+		scopes.push(new Object[] { true, false, null, false, null, "java.util.Arrays.parallelSetAll" });
+		try {
+			JavaInstrumentationAdviceThreadSystemToolbox.checkThreadTheJdkStartsFor("sun.nio.ch.Iocp$EventHandlerTask",
+					"java.nio.channels.AsynchronousFileChannel", "open", "");
+			return false;
+		} catch (SecurityException refused) {
+			return true;
+		} finally {
+			scopes.pop();
+		}
 	}
 
 	/**
