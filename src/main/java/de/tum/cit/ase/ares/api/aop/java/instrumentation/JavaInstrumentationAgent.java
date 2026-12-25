@@ -32,7 +32,6 @@ import net.bytebuddy.matcher.ElementMatchers;
 import net.bytebuddy.utility.JavaModule;
 
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
-import de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJCallRewriter;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.AresSecurityViolation;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.CommandTarget;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.FileTarget;
@@ -180,11 +179,32 @@ public final class JavaInstrumentationAgent {
 		java.nio.file.Files.exists(java.nio.file.Path.of("."));
 		preloadPlatformClass("sun.nio.fs.UnixException");
 		preloadPlatformClass("sun.nio.fs.WindowsException");
-		JavaAspectJCallRewriter.install(inst);
+		installAspectJCallRewriter(inst);
 
 		if (isPolicyCompiledIn()) {
 			installTransformersOnce();
 			registerCompiledRestrictedPackage();
+		}
+	}
+
+	/**
+	 * Installs the preparation of woven classes for AspectJ policies. The copy of
+	 * this class in a generated exercise comes without that preparation, so it is
+	 * looked up by name and left out there.
+	 *
+	 * @param inst The instrumentation instance.
+	 * @throws SecurityException if it is there but cannot be installed
+	 */
+	private static void installAspectJCallRewriter(Instrumentation inst) {
+		try {
+			Class.forName(JavaAOPTestCaseSettings.class.getPackageName()
+					+ ".aspectj.adviceandpointcut.JavaAspectJCallRewriter")
+					.getMethod("install", Instrumentation.class).invoke(null, inst);
+		} catch (ClassNotFoundException generatedExercise) {
+			return;
+		} catch (ReflectiveOperationException failure) {
+			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
+					.localize("security.instrumentation.agent.installation.error", "woven classes"), failure);
 		}
 	}
 
