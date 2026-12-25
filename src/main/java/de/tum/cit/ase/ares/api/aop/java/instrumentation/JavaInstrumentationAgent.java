@@ -533,6 +533,8 @@ public final class JavaInstrumentationAgent {
 		return List.of(
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_READ_FILES,
 						JavaInstrumentationBindingDefinitions::createReadPathMethodBinding),
+				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_OPEN_WITH_AN_OPTION_SET,
+						JavaInstrumentationBindingDefinitions::createOpenWithOptionSetMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_OVERWRITE_FILES,
 						JavaInstrumentationBindingDefinitions::createOverwritePathMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_CREATE_FILES,
@@ -543,6 +545,8 @@ public final class JavaInstrumentationAgent {
 						JavaInstrumentationBindingDefinitions::createLoadLibrary0MethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_DELETE_FILES,
 						JavaInstrumentationBindingDefinitions::createDeletePathMethodBinding),
+				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_INSPECT_FILES,
+						JavaInstrumentationBindingDefinitions::createInspectPathMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_CREATE_THREADS,
 						JavaInstrumentationBindingDefinitions::createCreateThreadMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_EXECUTE_COMMANDS,

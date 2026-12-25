@@ -137,6 +137,31 @@ public final class AdviceSettings {
 	}
 
 	/**
+	 * Keeps the JVM's own copy of the instrumentation checks quiet on this thread
+	 * while a test calls the application's copy. An active agent lets the JVM's
+	 * copy watch the JDK calls the other one makes for its answer, such as listing
+	 * a folder, and refuse them, as it cannot see that a check is running.
+	 *
+	 * @return the action that lets the JVM's copy check again
+	 */
+	public static Runnable pauseJvmCopy() {
+		Class<?> jvmCopy;
+		try {
+			jvmCopy = Class.forName(JavaInstrumentationAdviceAbstractToolbox.class.getName(), true, null);
+		} catch (ClassNotFoundException missing) {
+			throw new IllegalStateException(missing);
+		}
+		if (jvmCopy == JavaInstrumentationAdviceAbstractToolbox.class) {
+			return () -> {
+			};
+		}
+		if (!AdviceSettings.<Boolean>call(jvmCopy, "enterAdvice", new Class<?>[0])) {
+			throw new IllegalStateException("a check was already running on this thread");
+		}
+		return () -> call(jvmCopy, "exitAdvice", new Class<?>[0]);
+	}
+
+	/**
 	 * Runs an action as if a check of the given backend were already running on
 	 * this thread. The backends check only the outermost call, so a check the
 	 * action starts is skipped; the mark is removed afterwards, also on failure.

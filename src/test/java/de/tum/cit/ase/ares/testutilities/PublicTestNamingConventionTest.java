@@ -20,8 +20,9 @@ import org.junit.jupiter.api.Test;
  * {@code @PublicTest} whose name does not end in {@code Test.java} is never run
  * by Surefire, which is how {@code FileSystemAccessReadTestOld.java} went
  * unnoticed. Such a file passes only if another test runs it, through
- * {@code @UserBased(Name.class)} or a JUnit launcher's {@code selectClass}. A
- * plain text scan, kept simple on purpose.
+ * {@code @UserBased(Name.class)}, a JUnit launcher's {@code selectClass} or
+ * {@code PresetFirstUseTest.runAlone}. A plain text scan, kept simple on
+ * purpose.
  *
  * @since 2.0.0
  * @author Markus Paulsen
@@ -55,7 +56,7 @@ class PublicTestNamingConventionTest {
 
 		assertTrue(offendingFiles.isEmpty(),
 				() -> "The following files use @PublicTest but their filename does not end in 'Test.java' "
-						+ "and no test runs them via @UserBased(...) or a launcher's selectClass(...), so they silently never run "
+						+ "and no test runs them via @UserBased(...) or a launcher's selectClass(...) or runAlone(...), so they silently never run "
 						+ "(see I-111/TD-060 - this is exactly how FileSystemAccessReadTestOld.java went "
 						+ "undiscovered): " + offendingFiles);
 	}
@@ -63,9 +64,11 @@ class PublicTestNamingConventionTest {
 	/**
 	 * Tells whether a test source hands the class to a JUnit launcher by name, as
 	 * the fork probes do, through {@code selectClass(Name.class)}, a nested class
-	 * {@code selectClass(Name.Nested.class)} or {@code selectClass("pkg.Name")}.
-	 * Such a class runs in that launcher's JVM, so it must not end in {@code Test},
-	 * or Surefire would run it a second time.
+	 * {@code selectClass(Name.Nested.class)}, {@code selectClass("pkg.Name")},
+	 * {@code selectMethod(Name.class, ...)} or
+	 * {@code PresetFirstUseTest.runAlone(Name.class, ...)}. Such a class runs in
+	 * that launcher's JVM, so it must not end in {@code Test}, or Surefire would
+	 * run it a second time.
 	 *
 	 * @param sources         every test source, concatenated
 	 * @param simpleClassName the class's simple name
@@ -75,7 +78,9 @@ class PublicTestNamingConventionTest {
 		return Pattern.compile("selectClass\\(" + Pattern.quote(simpleClassName) + "(?:\\.\\w+)*\\.class\\)")
 				.matcher(sources).find()
 				|| Pattern.compile("selectClass\\(\"(?:[\\w$]+\\.)*" + Pattern.quote(simpleClassName) + "\"\\)")
-						.matcher(sources).find();
+						.matcher(sources).find()
+				|| sources.contains("selectMethod(" + simpleClassName + ".class,")
+				|| sources.contains("PresetFirstUseTest.runAlone(" + simpleClassName + ".class,");
 	}
 
 	private static String concatenateSources(List<Path> paths) {

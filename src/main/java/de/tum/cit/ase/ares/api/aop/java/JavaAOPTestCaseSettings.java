@@ -308,11 +308,27 @@ public final class JavaAOPTestCaseSettings {
 
 	/**
 	 * Paths that no rule may let supervised code overwrite, create or delete,
-	 * whatever the policy allows: the policy file of the running test. For
-	 * overwrite and delete the folders above it count too, so the folder cannot be
-	 * moved away. {@code null} or empty protects nothing.
+	 * whatever the policy allows: every policy file of the test run, and the links
+	 * and folders on the way to each. For overwrite and delete the folders above
+	 * them count too, so no folder can be moved away. {@code null} or empty
+	 * protects nothing.
 	 */
 	private static volatile String[] pathsProtectedFromChange = null;
+
+	/**
+	 * The class of the stream Ares captures the console output with, as trusted
+	 * Ares code loaded it. The policy-file protection follows a stream of exactly
+	 * this class although it is no JDK class; {@code null} follows none.
+	 */
+	private static volatile Class<?> outputCaptureClass = null;
+
+	/**
+	 * The standard output and error as Ares found them before it first guarded a
+	 * test in this JVM. Where the console capture copies to one of these very
+	 * objects, the policy-file protection accepts it without following it;
+	 * {@code null} accepts none.
+	 */
+	private static volatile Object[] consoleStreamsFoundFirst = null;
 
 	/**
 	 * Hosts that are allowed to be connected to.
@@ -512,6 +528,8 @@ public final class JavaAOPTestCaseSettings {
 			JavaAOPTestCaseSettings.allowedListedClasses = null;
 			clearAllowances();
 			JavaAOPTestCaseSettings.pathsProtectedFromChange = null;
+			JavaAOPTestCaseSettings.outputCaptureClass = null;
+			JavaAOPTestCaseSettings.consoleStreamsFoundFirst = null;
 			JavaAOPTestCaseSettings.supervisionEndedOnThread = null;
 			JavaAOPTestCaseSettings.supervisionEndMark = null;
 			JavaAOPTestCaseSettings.supervisionSuspended = false;

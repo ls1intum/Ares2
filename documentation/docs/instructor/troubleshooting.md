@@ -68,6 +68,7 @@ lists every part and the rules for writing a new message.
 | Policy seems to have no effect | Wrong `withinPath` | Gradle: `classes/java/main/<package/path>`, Maven: `classes/<package/path>` |
 | `Ares found no compiled classes in <folder>` | The `withinPath` or the supervised package names a folder without compiled classes, while the project has compiled classes elsewhere. Ares refuses rather than pass every static check unchecked | Gradle: `classes/java/main/<package/path>`, Maven: `classes/<package/path>` |
 | `The compiled class <class> lies outside the supervised package <package>` | The production output holds a class that the policy does not supervise. Ares refuses rather than let it run unchecked | If the class is yours, move it below the supervised package or choose another way from [Classes outside the supervised package](protect-a-java-project/policy-configuration.md#classes-outside-the-supervised-package) |
+| `Ares could not find every policy file of this test run`, often on every test | Ares cannot read a test class, for example because a library it needs is missing. Or a `@Policy` value is no valid path, or leads into a loop of links. Ares could then not protect that policy file from changes. The message does not name the class or file at fault, because the test it belongs to can be hidden | Run each test class alone. The one that still fails is at fault, or its policy lists the one at fault. Correct its `@Policy` value or its test dependencies |
 
 ## Symptom table: migrating from Ares 1
 

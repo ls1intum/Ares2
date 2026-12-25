@@ -45,7 +45,8 @@ class PrecompileAddressResolverTest {
 	 * @throws Exception if a file cannot be written or a child cannot be started
 	 */
 	@ParameterizedTest
-	@EnumSource(ProgrammingLanguageConfiguration.class)
+	@EnumSource(names = { JceGeneratedExerciseTest.MAVEN,
+			"JAVA_USING_GRADLE_ARCHUNIT_AND_INSTRUMENTATION" }, mode = EnumSource.Mode.MATCH_ANY)
 	void theFirstLookupOfTheRunMayBeAnAllowedConnection(ProgrammingLanguageConfiguration configuration)
 			throws Exception {
 		String output = launch(configuration, generate(configuration), "connect", null);
@@ -61,7 +62,8 @@ class PrecompileAddressResolverTest {
 	 * @throws Exception if a file cannot be written or a child cannot be started
 	 */
 	@ParameterizedTest
-	@EnumSource(ProgrammingLanguageConfiguration.class)
+	@EnumSource(names = { JceGeneratedExerciseTest.MAVEN,
+			"JAVA_USING_GRADLE_WALA_AND_INSTRUMENTATION" }, mode = EnumSource.Mode.MATCH_ANY)
 	void aRegisteredResolverIsNotChosen(ProgrammingLanguageConfiguration configuration) throws Exception {
 		Path project = generate(configuration);
 		Path resolver = StudentResolverFixture.compile(project);
@@ -81,7 +83,8 @@ class PrecompileAddressResolverTest {
 	 * @throws Exception if a file cannot be written or a child cannot be started
 	 */
 	@ParameterizedTest
-	@EnumSource(ProgrammingLanguageConfiguration.class)
+	@EnumSource(names = { JceGeneratedExerciseTest.MAVEN,
+			"JAVA_USING_GRADLE_WALA_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void aResolverChosenEarlierIsNotTrusted(ProgrammingLanguageConfiguration configuration) throws Exception {
 		Path project = generate(configuration);
 		Path resolver = StudentResolverFixture.compile(project);

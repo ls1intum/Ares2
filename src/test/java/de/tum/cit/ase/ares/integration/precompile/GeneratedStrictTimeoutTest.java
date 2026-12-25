@@ -14,6 +14,7 @@ import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -30,7 +31,12 @@ import de.tum.cit.ase.ares.testutilities.GeneratedCodeRuns;
  * runs show every timed invocation stopping at the policy's limit, a worker
  * ignoring interruption halts its own JVM, and copying keeps the timeout's
  * thread exemption.
+ * <p>
+ * Tagged for the part of the core integration jobs in maven.yml whose tests
+ * never activate a policy in their own JVM, since that slows every class loader
+ * opened later.
  */
+@Tag("core-shard-4")
 class GeneratedStrictTimeoutTest {
 
 	/** The generated JUnit interceptor's sentinel test. */
