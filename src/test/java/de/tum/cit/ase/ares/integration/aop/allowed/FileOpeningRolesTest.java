@@ -31,6 +31,9 @@ import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
 import java.nio.channels.FileChannel;
 import java.nio.channels.SeekableByteChannel;
+import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CharsetEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
@@ -184,9 +187,9 @@ class FileOpeningRolesTest {
 
 	/**
 	 * No rule for the folder itself: reading and deleting {@code link.txt},
-	 * creating {@code moved.txt}, overwriting {@code replaced.txt}, and creating
-	 * and deleting {@code notReplaced.txt} are allowed by rules naming those exact
-	 * paths.
+	 * creating {@code moved.txt}, overwriting {@code replaced.txt}, creating and
+	 * deleting {@code notReplaced.txt}, and reading, overwriting and creating
+	 * {@code opened.txt} are allowed by rules naming those exact paths.
 	 */
 	private static final Path EXACT = FOLDER.resolve("exact");
 
@@ -821,7 +824,8 @@ class FileOpeningRolesTest {
 				"deleteListedLinkThroughLinkedParent", "deleteListedLinkThroughRealParent",
 				"filesCopyReplacingExactlyListedDanglingLink", "filesMoveReplacingExactlyListedDanglingLink",
 				"secureDirectoryMoveReplacingDanglingLink", "secureDirectoryMoveReplacingExactlyListedDanglingLink",
-				"openingsWithOwnArgumentsThenLink", "newByteChannelWhileAnotherLinkMoves");
+				"openingsWithOwnArgumentsThenLink", "openingsOfTheOnlyListedFile",
+				"newByteChannelWhileAnotherLinkMoves");
 	}
 
 	/**
@@ -1224,19 +1228,13 @@ class FileOpeningRolesTest {
 	 * written, and that the code can make a link and move it once all calls ended.
 	 */
 	private static void assertOwnArgumentsAreAllowed() {
-		CharSequence text = (CharSequence) Proxy.newProxyInstance(PlainAttribute.class.getClassLoader(),
-				new Class<?>[] { CharSequence.class },
-				(proxy, method, arguments) -> method.invoke(NEW_CONTENT, arguments));
 		Path written = ALL.resolve("text.txt");
 		Path opened = ALL.resolve("attribute.txt");
 		File sound = ALL.resolve("sound.wav").toFile();
-		assertDoesNotThrow(() -> FileOpeningRolesMain.writeStringText(written, text));
+		assertDoesNotThrow(() -> FileOpeningRolesMain.writeStringText(written, ownText()));
 		assertDoesNotThrow(() -> FileOpeningRolesMain.newByteChannelWrite(opened, TRUNCATING_CREATE,
 				creationAttribute(ALL), NEW_CONTENT));
-		assertDoesNotThrow(
-				() -> NamedFileMain.write("audio", sound, new AudioInputStream(new ByteArrayInputStream(new byte[2]),
-						new AudioFormat(8000F, 16, 1, true, false), 1) {
-				}));
+		assertDoesNotThrow(() -> NamedFileMain.write("audio", sound, ownSound()));
 		assertEquals(NEW_CONTENT, content(written));
 		assertEquals(NEW_CONTENT, content(opened));
 		assertTrue(sound.length() > 0);
@@ -1260,28 +1258,114 @@ class FileOpeningRolesTest {
 		assumeSymbolicLinks();
 		Path victim = existing(READ_CREATE.resolve("victim.txt"));
 		Path out = ALL.resolve("out.txt");
-		FileAttribute<?> attribute = linkSwapping(out, victim);
-		assertRefusedUnchanged(() -> {
-			switch (scenario) {
-			case "writeStringUnderTwoRules" -> FileOpeningRolesMain.writeStringText(out,
-					new LinkSwappingText(out, victim, NEW_CONTENT));
-			case "newBufferedWriterUnderTwoRules" -> FileOpeningRolesMain.newBufferedWriterWrite(out,
-					new LinkSwappingCharset(out, victim), NEW_CONTENT);
-			case "newByteChannelUnderTwoRules" -> FileOpeningRolesMain.newByteChannelWrite(out, TRUNCATING_CREATE,
-					attribute, NEW_CONTENT);
-			case "secureDirectoryUnderTwoRules" -> FileOpeningRolesMain.secureDirectoryWrite(ALL, out.toAbsolutePath(),
-					TRUNCATING_CREATE, attribute, NEW_CONTENT);
-			case "providerByteChannelUnderTwoRules" -> FileOpeningRolesMain.providerByteChannelWriteWith(out,
-					TRUNCATING_CREATE, attribute, NEW_CONTENT);
-			case "providerFileChannelUnderTwoRules" -> FileOpeningRolesMain.providerFileChannelWriteWith(out,
-					TRUNCATING_CREATE, attribute, NEW_CONTENT);
-			case "providerAsynchronousFileChannelUnderTwoRules" -> FileOpeningRolesMain
-					.providerAsynchronousFileChannelOpen(out, TRUNCATING_CREATE, attribute);
-			case "fileChannelOpenUnderTwoRules" -> FileOpeningRolesMain.fileChannelOpenWrite(out, TRUNCATING_CREATE,
-					attribute, NEW_CONTENT);
-			default -> FileOpeningRolesMain.asynchronousFileChannelOpen(out, TRUNCATING_CREATE, attribute);
+		assertRefusedUnchanged(() -> openWith(scenario, out, new LinkSwappingText(out, victim, NEW_CONTENT),
+				new LinkSwappingCharset(out, victim), linkSwapping(out, victim)), victim);
+	}
+
+	/**
+	 * Opens a file for writing with one argument that is not of a class of the JDK.
+	 *
+	 * @param scenario  the opening
+	 * @param out       the file
+	 * @param text      the text, where the opening takes one
+	 * @param charset   the character set, where the opening takes one
+	 * @param attribute the attribute, where the opening takes one
+	 * @throws Exception if the opening fails
+	 */
+	private static void openWith(String scenario, Path out, CharSequence text, Charset charset,
+			FileAttribute<?> attribute) throws Exception {
+		switch (scenario) {
+		case "writeStringUnderTwoRules" -> FileOpeningRolesMain.writeStringText(out, text);
+		case "newBufferedWriterUnderTwoRules" -> FileOpeningRolesMain.newBufferedWriterWrite(out, charset, NEW_CONTENT);
+		case "newByteChannelUnderTwoRules" -> FileOpeningRolesMain.newByteChannelWrite(out, TRUNCATING_CREATE,
+				attribute, NEW_CONTENT);
+		case "secureDirectoryUnderTwoRules" -> FileOpeningRolesMain.secureDirectoryWrite(out.getParent(),
+				out.toAbsolutePath(), TRUNCATING_CREATE, attribute, NEW_CONTENT);
+		case "providerByteChannelUnderTwoRules" -> FileOpeningRolesMain.providerByteChannelWriteWith(out,
+				TRUNCATING_CREATE, attribute, NEW_CONTENT);
+		case "providerFileChannelUnderTwoRules" -> FileOpeningRolesMain.providerFileChannelWriteWith(out,
+				TRUNCATING_CREATE, attribute, NEW_CONTENT);
+		case "providerAsynchronousFileChannelUnderTwoRules" -> FileOpeningRolesMain
+				.providerAsynchronousFileChannelOpen(out, TRUNCATING_CREATE, attribute);
+		case "fileChannelOpenUnderTwoRules" -> FileOpeningRolesMain.fileChannelOpenWrite(out, TRUNCATING_CREATE,
+				attribute, NEW_CONTENT);
+		default -> FileOpeningRolesMain.asynchronousFileChannelOpen(out, TRUNCATING_CREATE, attribute);
+		}
+	}
+
+	/**
+	 * Opens the only file that the rules name in its folder, with an own argument
+	 * for each opening. The folder itself may not be read or inspected, so a look
+	 * at it by Ares must not count as one by the code.
+	 */
+	private static void assertTheOnlyListedFileOpens() {
+		Path only = EXACT.resolve("opened.txt");
+		FileAttribute<?> attribute = creationAttribute(ALL);
+		for (String opening : List.of("writeStringUnderTwoRules", "newBufferedWriterUnderTwoRules",
+				"newByteChannelUnderTwoRules", "providerByteChannelUnderTwoRules", "providerFileChannelUnderTwoRules",
+				"providerAsynchronousFileChannelUnderTwoRules", "fileChannelOpenUnderTwoRules",
+				"asynchronousFileChannelOpenUnderTwoRules")) {
+			assertDoesNotThrow(() -> Files.deleteIfExists(only));
+			assertDoesNotThrow(() -> openWith(opening, only, ownText(), ownCharset(), attribute), opening);
+			assertTrue(Files.isRegularFile(only), opening);
+		}
+		existing(only);
+		assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> FileOpeningRolesMain.scannerRead(only, ownCharset())));
+		assertDoesNotThrow(() -> Files.delete(only));
+		assertDoesNotThrow(() -> NamedFileMain.write("audio", only.toFile(), ownSound()));
+		assertDoesNotThrow(() -> Files.delete(only));
+		assertDoesNotThrow(() -> FileOpeningRolesMain.createDirectory(only, attribute));
+		assertTrue(Files.isDirectory(only));
+	}
+
+	/**
+	 * Returns a text that is not of a class of the JDK.
+	 *
+	 * @return the text
+	 */
+	private static CharSequence ownText() {
+		return (CharSequence) Proxy.newProxyInstance(PlainAttribute.class.getClassLoader(),
+				new Class<?>[] { CharSequence.class },
+				(proxy, method, arguments) -> method.invoke(NEW_CONTENT, arguments));
+	}
+
+	/**
+	 * Returns a sound that is not of a class of the JDK.
+	 *
+	 * @return the sound
+	 */
+	private static AudioInputStream ownSound() {
+		return new AudioInputStream(new ByteArrayInputStream(new byte[2]), new AudioFormat(8000F, 16, 1, true, false),
+				1) {
+		};
+	}
+
+	/**
+	 * Returns a character set that is not of a class of the JDK and behaves as
+	 * UTF-8.
+	 *
+	 * @return the character set
+	 */
+	private static Charset ownCharset() {
+		return new Charset("x-own", new String[0]) {
+			/** Contains no other character set. */
+			@Override
+			public boolean contains(Charset other) {
+				return false;
 			}
-		}, victim);
+
+			/** Decodes as UTF-8. */
+			@Override
+			public CharsetDecoder newDecoder() {
+				return StandardCharsets.UTF_8.newDecoder();
+			}
+
+			/** Encodes as UTF-8. */
+			@Override
+			public CharsetEncoder newEncoder() {
+				return StandardCharsets.UTF_8.newEncoder();
+			}
+		};
 	}
 
 	/**
@@ -1493,6 +1577,7 @@ class FileOpeningRolesTest {
 					linkSwapping(moved, ready), NEW_CONTENT), out);
 			assertTrue(Files.isSymbolicLink(moved));
 		}
+		case "openingsOfTheOnlyListedFile" -> assertTheOnlyListedFileOpens();
 		case "openingsWithOwnArgumentsThenLink" -> assertOwnArgumentsAreAllowed();
 		case "providerSymbolicLink" -> {
 			Path target = existing(READ_CREATE.resolve("target.txt")).toAbsolutePath();

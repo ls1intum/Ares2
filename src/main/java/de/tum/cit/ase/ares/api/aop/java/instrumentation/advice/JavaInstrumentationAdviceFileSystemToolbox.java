@@ -3113,7 +3113,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	public static Object[] checkAndHoldTheTarget(@Nonnull String action, @Nonnull String declaringTypeName,
 			@Nonnull String methodName, @Nonnull String methodSignature, @Nullable Object[] attributes,
 			@Nonnull Object[] parameters, @Nullable Object instance) {
-		Object[] held = mayRunOtherCodeWhenAsked(parameters) ? holdTheTargetOf(parameters, instance) : null;
+		boolean isActive = "INSTRUMENTATION".equals(getValueFromSettings("aopMode"));
+		Object[] held = isActive && mayRunOtherCodeWhenAsked(parameters) ? holdTheTargetOf(parameters, instance) : null;
 		boolean allowed = false;
 		try {
 			checkFileSystemInteraction(action, declaringTypeName, methodName, methodSignature, attributes, parameters,

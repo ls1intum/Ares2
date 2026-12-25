@@ -2707,13 +2707,19 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 	/**
 	 * Begins to hold the file of a call in place if the JDK may run code of the
-	 * caller before it opens that file.
+	 * caller before it opens that file. It does nothing unless Ares enforces a
+	 * policy with AspectJ: this code is woven into the caller's class in every
+	 * mode, and the instrumentation would take its look at the files for the
+	 * caller's.
 	 *
 	 * @param joinPoint the intercepted call
 	 * @return the entry to release after the call, or {@code null}
 	 */
 	@Nullable
 	static Object[] holdTheTarget(@Nonnull JoinPoint joinPoint) {
+		if (!"ASPECTJ".equals(getValueFromSettings("aopMode"))) {
+			return null;
+		}
 		String methodName = joinPoint.getSignature().getName();
 		Object[] parameters = joinPoint.getArgs();
 		if (!mayRunOtherCodeWhenAsked(parameters) && !mayRunOtherCodeBeforeWriting(
