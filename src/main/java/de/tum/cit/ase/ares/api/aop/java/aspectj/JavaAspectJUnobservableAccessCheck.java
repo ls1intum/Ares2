@@ -339,7 +339,7 @@ public final class JavaAspectJUnobservableAccessCheck {
 	@Nonnull
 	static ClassCalls callsOf(@Nonnull byte[] classFile) {
 		SuperCallCollector collector = new SuperCallCollector();
-		new ClassReader(classFile).accept(collector, ClassReader.SKIP_FRAMES);
+		new ClassReader(classFile).accept(collector, ClassReader.EXPAND_FRAMES);
 		return new ClassCalls(List.copyOf(collector.calls), Set.copyOf(collector.handOns),
 				Map.copyOf(collector.bridges));
 	}
@@ -748,13 +748,9 @@ public final class JavaAspectJUnobservableAccessCheck {
 			@Nonnull
 			private final String methodDescriptor;
 
-			/**
-			 * The classes the method created with new whose constructor has not run yet,
-			 * the latest first. javac calls each such constructor before the one of an
-			 * enclosing new, so the latest is the one a constructor call builds.
-			 */
+			/** The objects the method created with new and has not finished yet. */
 			@Nonnull
-			private final Deque<String> pendingCreations = new ArrayDeque<>();
+			private final JavaAspectJUnfinishedObjects unfinishedObjects = new JavaAspectJUnfinishedObjects();
 
 			/**
 			 * Creates the visitor for one method.
@@ -855,7 +851,13 @@ public final class JavaAspectJUnobservableAccessCheck {
 			}
 
 			@Override
+			public void visitFrame(int type, int numLocal, Object[] local, int numStack, Object[] stack) {
+				unfinishedObjects.noteFrame(Arrays.copyOf(local, numLocal), Arrays.copyOf(stack, numStack));
+			}
+
+			@Override
 			public void visitLabel(Label label) {
+				unfinishedObjects.noteLabel(label);
 				if (handOnOwners.isEmpty()) {
 					labelsBeforeCall.add(label);
 				}
@@ -935,7 +937,7 @@ public final class JavaAspectJUnobservableAccessCheck {
 			public void visitTypeInsn(int opcode, String type) {
 				instructions.add("x" + opcode);
 				if (opcode == Opcodes.NEW) {
-					pendingCreations.push(type);
+					unfinishedObjects.noteNew(type);
 				}
 			}
 
@@ -982,15 +984,13 @@ public final class JavaAspectJUnobservableAccessCheck {
 
 			/**
 			 * Records a superclass constructor called on the object being built. A call
-			 * building the latest object created with new is not one.
+			 * finishing an object created with new is not one.
 			 *
 			 * @param owner      the internal name of the constructor's class
 			 * @param descriptor the constructor's descriptor
 			 */
 			private void recordConstructorCall(@Nonnull String owner, @Nonnull String descriptor) {
-				if (owner.equals(pendingCreations.peek())) {
-					pendingCreations.pop();
-				} else if ("<init>".equals(methodName) && owner.equals(superName)) {
+				if (!unfinishedObjects.finish(owner) && "<init>".equals(methodName) && owner.equals(superName)) {
 					calls.add(new SuperCall(owner.replace('/', '.'), "<init>", parameterTypesOf(descriptor)));
 				}
 			}

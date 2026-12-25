@@ -4,10 +4,8 @@ import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.nio.charset.StandardCharsets;
 import java.security.ProtectionDomain;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Deque;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
@@ -28,6 +26,7 @@ import net.bytebuddy.jar.asm.Type;
 
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSupported;
 import de.tum.cit.ase.ares.api.aop.java.aspectj.JavaAspectJCheckedCalls;
+import de.tum.cit.ase.ares.api.aop.java.aspectj.JavaAspectJUnfinishedObjects;
 import de.tum.cit.ase.ares.api.aop.java.aspectj.JavaAspectJUnobservableAccessCheck;
 import de.tum.cit.ase.ares.api.aop.java.aspectj.JavaAspectJWeavingCheck;
 
@@ -82,15 +81,23 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 	private static final String OPTION_SET = "Ljava/util/Set;";
 
 	/** Creates the transformer. */
-	private JavaAspectJCallRewriter() {
+	JavaAspectJCallRewriter() {
 	}
 
 	/**
-	 * Prepares every woven class loaded from now on.
+	 * Prepares every woven class loaded from now on. The checked calls are read
+	 * first: the JVM offers a class that loads during a transformation to no
+	 * transformer, so preparing a class must load none itself. If they cannot be
+	 * read, no class can be prepared.
 	 *
 	 * @param instrumentation the agent's handle to the JVM
 	 */
 	public static void install(@Nonnull Instrumentation instrumentation) {
+		try {
+			mayBeChecked("java/io/FileReader", "<init>", "(Ljava/lang/String;)V");
+		} catch (SecurityException | LinkageError unreadable) {
+			return;
+		}
 		instrumentation.addTransformer(new JavaAspectJCallRewriter());
 	}
 
@@ -152,18 +159,18 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 	static byte[] rewrite(@Nonnull byte[] classFile) {
 		ClassReader reader = new ClassReader(classFile);
 		Rewriting survey = new Rewriting(new ClassWriter(0), new Rewriting(null, null));
-		reader.accept(survey, 0);
+		reader.accept(survey, ClassReader.EXPAND_FRAMES);
 		if (!survey.changed) {
 			return null;
 		}
 		ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
-		reader.accept(new Rewriting(writer, survey), 0);
+		reader.accept(new Rewriting(writer, survey), ClassReader.EXPAND_FRAMES);
 		return writer.toByteArray();
 	}
 
 	/**
-	 * Whether the aspects may check a call. A method of the JDK is looked up here.
-	 * Any other class is not loaded yet, so the check decides when it is linked.
+	 * Whether the aspects may check a call, by its name alone. The class it names
+	 * must not be loaded here, so the check decides about it when it is linked.
 	 *
 	 * @param owner      the internal name of the class the call names
 	 * @param name       the method name
@@ -171,21 +178,13 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 	 * @return {@code false} if they never do
 	 */
 	private static boolean mayBeChecked(@Nonnull String owner, @Nonnull String name, @Nonnull String descriptor) {
-		List<String> parameters = JavaAspectJUnobservableAccessCheck.parameterTypesOf(descriptor);
-		if (owner.startsWith("[") || !Checked.CALLS.hasName(name) || "<init>".equals(name)
-				&& JavaAspectJUnobservableAccessCheck.opensNothing(owner.replace('/', '.'), parameters)) {
-			return false;
-		}
-		try {
-			return Checked.CALLS.matches(
-					Class.forName(owner.replace('/', '.'), false, ClassLoader.getPlatformClassLoader()), name,
-					parameters, receiver -> true);
-		} catch (ClassNotFoundException notOfTheJdk) {
-			return true;
-		}
+		return !owner.startsWith("[") && Checked.CALLS.hasName(name)
+				&& !("<init>".equals(name) && ("java/lang/Object".equals(owner) || JavaAspectJUnobservableAccessCheck
+						.opensNothing(owner.replace('/', '.'),
+								JavaAspectJUnobservableAccessCheck.parameterTypesOf(descriptor))));
 	}
 
-	/** Holds the checked calls, read when the first woven class loads. */
+	/** Holds the checked calls, read when the agent starts. */
 	private static final class Checked {
 
 		/** The calls the aspects check in any area. */
@@ -438,12 +437,9 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			@Nonnull
 			private final String methodKey;
 
-			/**
-			 * The classes the method created with new whose constructor has not run yet,
-			 * the latest first.
-			 */
+			/** The objects the method created with new and has not finished yet. */
 			@Nonnull
-			private final Deque<String> pendingCreations = new ArrayDeque<>();
+			private final JavaAspectJUnfinishedObjects unfinishedObjects = new JavaAspectJUnfinishedObjects();
 
 			/**
 			 * Creates the visitor for one method.
@@ -472,9 +468,21 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			}
 
 			@Override
+			public void visitLabel(Label label) {
+				unfinishedObjects.noteLabel(label);
+				super.visitLabel(label);
+			}
+
+			@Override
+			public void visitFrame(int type, int numLocal, Object[] local, int numStack, Object[] stack) {
+				unfinishedObjects.noteFrame(Arrays.copyOf(local, numLocal), Arrays.copyOf(stack, numStack));
+				super.visitFrame(type, numLocal, local, numStack, stack);
+			}
+
+			@Override
 			public void visitTypeInsn(int opcode, String type) {
 				if (opcode == Opcodes.NEW) {
-					pendingCreations.push(type);
+					unfinishedObjects.noteNew(type);
 				}
 				super.visitTypeInsn(opcode, type);
 			}
@@ -507,11 +515,7 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 				if (!"<init>".equals(name)) {
 					return !owner.equals(self);
 				}
-				if (owner.equals(pendingCreations.peek())) {
-					pendingCreations.pop();
-					return false;
-				}
-				return "<init>".equals(methodName) && owner.equals(superName);
+				return !unfinishedObjects.finish(owner) && "<init>".equals(methodName) && owner.equals(superName);
 			}
 
 			/**
@@ -553,10 +557,21 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 				}
 			}
 
+			/**
+			 * Whether a reference is to a private method of the class itself, as the
+			 * AspectJ compiler writes it. That method is woven, so it needs no check.
+			 *
+			 * @param reference the reference
+			 * @return {@code true} if it is
+			 */
+			private boolean isOwnPrivateMethod(@Nonnull Handle reference) {
+				return reference.getTag() == Opcodes.H_INVOKESPECIAL && reference.getOwner().equals(self);
+			}
+
 			@Override
 			public void visitInvokeDynamicInsn(String name, String descriptor, Handle bootstrap, Object... arguments) {
 				if (!bootstrap.getOwner().equals("java/lang/invoke/LambdaMetafactory")
-						|| !(arguments[1] instanceof Handle reference)
+						|| !(arguments[1] instanceof Handle reference) || isOwnPrivateMethod(reference)
 						|| !mayBeChecked(reference.getOwner(), reference.getName(), reference.getDesc())) {
 					super.visitInvokeDynamicInsn(name, descriptor, bootstrap, arguments);
 					return;

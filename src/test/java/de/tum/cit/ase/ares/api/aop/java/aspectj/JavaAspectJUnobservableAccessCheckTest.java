@@ -1072,6 +1072,39 @@ class JavaAspectJUnobservableAccessCheckTest {
 						+ members + "\n}\n");
 	}
 
+	/**
+	 * A {@code super(...)} is found behind a new of the same class whose
+	 * constructor call is unreachable, so the compiler left it out.
+	 */
+	@Test
+	void aSuperConstructorBehindAnUnreachableCreationIsRefused() throws IOException {
+		String message = refused(compileWithPool(
+				"""
+						static class A extends java.io.FileReader {
+							A(String s, boolean b, int k) throws java.io.IOException {
+								super(b ? s : "" + new java.io.FileReader(switch (k) { default -> { if (true) throw new RuntimeException(); yield "x"; } }));
+							}
+						}
+						"""))
+				.getMessage();
+		assertTrue(message.contains("super(...)"), message);
+	}
+
+	/**
+	 * An object of the superclass created for {@code super(...)} is no call of
+	 * {@code super(...)}, also where the compiler moves it to a variable meanwhile.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "s", "switch (s.length()) { default -> { try { yield s.trim(); } finally { Math.sqrt(2); } } }" })
+	void anObjectCreatedForASuperConstructorIsNoSuperCall(String argument) throws IOException {
+		compileWithPool("static class A extends java.io.FileReader { A(String s) throws java.io.IOException { super(\"\" + new java.io.FileReader("
+				+ argument + ")); } }");
+		List<JavaAspectJUnobservableAccessCheck.SuperCall> calls = JavaAspectJUnobservableAccessCheck
+				.callsOf(Files.readAllBytes(tempDir.resolve("classes/example/Own$A.class"))).superCalls();
+		assertEquals(List.of(new JavaAspectJUnobservableAccessCheck.SuperCall("java.io.FileReader", "<init>",
+				List.of("java.lang.String"))), calls);
+	}
+
 	/** A constructor that only creates an unbound or unconnected object passes. */
 	@ParameterizedTest
 	@ValueSource(strings = {

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.net.URL;
@@ -15,22 +16,47 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
 
 import javax.tools.ToolProvider;
 
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /**
- * Checks that a class the agent prepared behaves as the class javac wrote: each
- * argument is evaluated once and in order, and every reference gives the same
- * result. No policy is active here, so nothing is refused.
+ * Checks that a class the agent prepared behaves as the class the compiler
+ * wrote, javac's as well as the AspectJ compiler's: each argument is evaluated
+ * once and in order, and every reference gives the same result. No policy is
+ * active here, so nothing is refused.
  */
 class JavaAspectJCallRewriterTest {
 
+	/** A compiler a build can use. */
+	private enum Compiler {
+
+		/** The one of the JDK. */
+		JAVAC,
+
+		/** The one of AspectJ, which the Maven build uses. */
+		AJC
+	}
+
 	/** A folder for the compiled classes. */
+	@TempDir
+	static Path compiled;
+
+	/** The folder with the classes of each compiler. */
+	private static final Map<Compiler, Path> CLASSES = new EnumMap<>(Compiler.class);
+
+	/** A folder for the files a test uses. */
 	@TempDir
 	Path tempDir;
 
@@ -102,6 +128,16 @@ class JavaAspectJCallRewriterTest {
 						latch.await(); f.cancel(true); return latch.getCount();
 					}
 				}
+				static class Unreachable extends FileReader {
+					Unreachable(String s, boolean b, int k) throws IOException {
+						super(b ? s : "" + new FileReader(switch (k) { default -> { if (true) throw new IllegalStateException(); yield "x"; } }));
+					}
+				}
+				static class Marked {
+					static final String MARKER = "Lde/tum/cit/ase/ares/api/aop/java/aspectj/adviceandpointcut/JavaAspectJWoven;";
+					private String[] list() { return new String[] { "own" }; }
+					String name() { Supplier<String[]> own = this::list; Function<File, String[]> other = File::list; return own.get()[0] + (other == null); }
+				}
 				static Object roundTrip(Object o) throws Exception {
 					ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 					try (ObjectOutputStream out = new ObjectOutputStream(bytes)) { out.writeObject(o); }
@@ -119,6 +155,8 @@ class JavaAspectJCallRewriterTest {
 				case "primitives" -> { try (Closer c = new Closer(new Late())) { yield ((Late) c.pool()).later(() -> "done").toString().length(); } }
 					case "longs" -> { try (Closer c = new Closer(new Every())) { yield ((Every) c.pool()).twice(new CountDownLatch(2)); } }
 					case "branches" -> { try (Reader a = new Chosen(true, file.toString(), "x"); Reader b = new Chosen(false, "y", file.toString())) { yield a.read() + b.read(); } }
+					case "unreachable" -> { try (Reader a = new Unreachable(file.toString(), true, 0)) { yield (char) a.read(); } }
+					case "ownPrivate" -> new Marked().name();
 					case "interface" -> new Named().names(file.toFile());
 					case "initialiser" -> CONSTANT.apply(file.toFile()) == null;
 					case "null" -> { Function<File, String[]> r = File::list; try { yield r.apply(null); } catch (NullPointerException e) { yield "null pointer"; } }
@@ -133,21 +171,47 @@ class JavaAspectJCallRewriterTest {
 			}
 			""";
 
-	/**
-	 * Compiles the members and returns the folder.
-	 *
-	 * @return the folder with the classes
-	 */
-	private Path compile() throws IOException {
-		Path source = tempDir.resolve("src/example/Shapes.java");
-		Files.createDirectories(source.getParent());
+	/** Compiles the members with each compiler. */
+	@BeforeAll
+	static void compile() throws Exception {
+		Path source = Files.createDirectories(compiled.resolve("src/example")).resolve("Shapes.java");
 		Files.writeString(source, MEMBERS, StandardCharsets.UTF_8);
-		Path classes = Files.createDirectories(tempDir.resolve("classes"));
+		Path javac = Files.createDirectories(compiled.resolve("javac"));
 		ByteArrayOutputStream messages = new ByteArrayOutputStream();
 		int exitCode = ToolProvider.getSystemJavaCompiler().run(null, messages, messages, "-nowarn", "-d",
-				classes.toString(), source.toString());
+				javac.toString(), source.toString());
 		assertEquals(0, exitCode, messages.toString(StandardCharsets.UTF_8));
-		return classes;
+		CLASSES.put(Compiler.JAVAC, javac);
+		Path ajc = Files.createDirectories(compiled.resolve("ajc"));
+		Path log = compiled.resolve("ajc.log");
+		Process child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-cp",
+				ajcJar().toString(), "org.aspectj.tools.ajc.Main", "-17", "-nowarn", "-d", ajc.toString(), "-classpath",
+				classPath(), source.toString()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+		assertEquals(0, child.waitFor(), Files.readString(log));
+		CLASSES.put(Compiler.AJC, ajc);
+	}
+
+	/**
+	 * Returns the class path of this test.
+	 *
+	 * @return the class path
+	 */
+	private static String classPath() {
+		return System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+	}
+
+	/**
+	 * Finds the AspectJ compiler of the version this build runs with, next to its
+	 * runtime in the local Maven repository.
+	 *
+	 * @return its JAR
+	 */
+	private static Path ajcJar() {
+		Path runtime = Arrays.stream(classPath().split(File.pathSeparator)).map(Path::of)
+				.filter(jar -> jar.getFileName().toString().startsWith("aspectjrt-")).findFirst().orElseThrow();
+		Path version = runtime.getParent().getFileName();
+		return runtime.getParent().resolveSibling(Path.of("..", "aspectjtools", version.toString())).normalize()
+				.resolve("aspectjtools-" + version + ".jar");
 	}
 
 	/**
@@ -166,27 +230,50 @@ class JavaAspectJCallRewriterTest {
 		}
 	}
 
+	/**
+	 * Lists every shape with what it returns and logs, for each compiler.
+	 *
+	 * @return the compiler, the shape and the expected text
+	 */
+	private static Stream<Arguments> shapes() {
+		Map<String, String> expected = Map.ofEntries(Map.entry("static", "text|"), Map.entry("unbound", "true|"),
+				Map.entry("bound", "true|"), Map.entry("constructor", "t|"),
+				Map.entry("supertype", "class java.io.FileInputStream|"), Map.entry("varargs", "0|"),
+				Map.entry("options", "true|"), Map.entry("primitives", "4|task;2;MILLISECONDS;"),
+				Map.entry("longs", "0|1;"), Map.entry("branches", ""), Map.entry("interface", "true|"),
+				Map.entry("initialiser", "true|"), Map.entry("null", "null pointer|"),
+				Map.entry("failure", "missing|"), Map.entry("serialisable", "true|"),
+				Map.entry("serialisableBound", "true|"), Map.entry("unreachable", "t|"),
+				Map.entry("ownPrivate", "ownfalse|"));
+		return Stream.of(Compiler.values()).flatMap(compiler -> expected.entrySet().stream()
+				.map(shape -> Arguments.of(compiler, shape.getKey(), shape.getValue())));
+	}
+
 	/** Every shape gives the same result and the same order of evaluation. */
 	@ParameterizedTest
-	@CsvSource({ "static, text|", "unbound, true|", "bound, true|", "constructor, t|",
-			"supertype, class java.io.FileInputStream|", "varargs, 0|", "options, true|",
-			"primitives, 4|task;2;MILLISECONDS;", "longs, 0|1;", "branches,", "interface, true|", "initialiser, true|",
-			"null, null pointer|", "failure, missing|", "serialisable, true|", "serialisableBound, true|" })
-	void aPreparedClassBehavesAsBefore(String shape, String expected) throws Exception {
-		Path classes = compile();
+	@MethodSource("shapes")
+	void aPreparedClassBehavesAsBefore(Compiler compiler, String shape, String expected) throws Exception {
+		Path classes = CLASSES.get(compiler);
 		String before = run(classes, shape, false);
 		assertEquals(before, run(classes, shape, true));
-		if (expected != null) {
+		if (!expected.isEmpty()) {
 			assertEquals(expected, before);
 		}
 	}
 
-	/** The added methods are hidden, and a class without a checked call stays. */
-	@Test
-	void onlyClassesWithACheckedCallChange() throws Exception {
-		Path classes = compile();
-		assertNotNull(JavaAspectJCallRewriter.rewrite(Files.readAllBytes(classes.resolve("example/Shapes.class"))));
-		assertNull(JavaAspectJCallRewriter.rewrite(Files.readAllBytes(classes.resolve("example/Shapes$Named.class"))));
+	/**
+	 * The added methods are hidden. A class with a checked call changes, also where
+	 * the compiler left an unreachable new before {@code super(...)} or wrote a
+	 * reference to a private method beside it. A class without one stays.
+	 */
+	@ParameterizedTest
+	@EnumSource(Compiler.class)
+	void onlyClassesWithACheckedCallChange(Compiler compiler) throws Exception {
+		Path classes = CLASSES.get(compiler);
+		for (String name : List.of("Shapes", "Shapes$Late", "Shapes$Chosen", "Shapes$Unreachable", "Shapes$Marked")) {
+			assertNotNull(JavaAspectJCallRewriter.rewrite(read(classes, name)), name);
+		}
+		assertNull(JavaAspectJCallRewriter.rewrite(read(classes, "Shapes$Named")));
 		try (Loader loader = new Loader(classes, true)) {
 			Class<?> prepared = loader.loadClass("example.Shapes");
 			assertTrue(Arrays.stream(prepared.getDeclaredMethods())
@@ -194,6 +281,53 @@ class JavaAspectJCallRewriterTest {
 					.allMatch(Method::isSynthetic));
 			assertFalse(JavaAspectJRewrittenClasses.contains(prepared));
 		}
+	}
+
+	/**
+	 * The transformer prepares and remembers a woven class only. If it fails on
+	 * one, that class stays as it is and is not remembered, so a policy refuses it.
+	 */
+	@ParameterizedTest
+	@EnumSource(Compiler.class)
+	void aClassTheTransformerFailsOnIsNotCovered(Compiler compiler) throws Exception {
+		Path classes = CLASSES.get(compiler);
+		JavaAspectJCallRewriter transformer = new JavaAspectJCallRewriter();
+		try (Loader loader = new Loader(classes, false)) {
+			Class<?> marked = loader.loadClass("example.Shapes$Marked");
+			byte[] classFile = read(classes, "Shapes$Marked");
+			String name = "example/Shapes$Marked";
+			assertTrue(new String(classFile, StandardCharsets.ISO_8859_1).contains("JavaAspectJWoven;"));
+			assertNull(transformer.transform(loader, name, null, null, unreadable(classFile)));
+			assertFalse(JavaAspectJRewrittenClasses.contains(marked));
+			assertNull(transformer.transform(null, name, null, null, classFile));
+			assertNull(transformer.transform(loader, "example/Shapes", null, null, read(classes, "Shapes$Late")));
+			assertFalse(JavaAspectJRewrittenClasses.contains(loader.loadClass("example.Shapes")));
+			assertNotNull(transformer.transform(loader, name, null, null, classFile));
+			assertTrue(JavaAspectJRewrittenClasses.contains(marked));
+		}
+	}
+
+	/**
+	 * Gives a class file a version no JVM has, so it cannot be read.
+	 *
+	 * @param classFile the class file
+	 * @return the damaged one
+	 */
+	private static byte[] unreadable(byte[] classFile) {
+		byte[] damaged = classFile.clone();
+		damaged[6] = Byte.MAX_VALUE;
+		return damaged;
+	}
+
+	/**
+	 * Reads one class file.
+	 *
+	 * @param classes the folder with the classes
+	 * @param name    the class name in package {@code example}
+	 * @return the class file
+	 */
+	private static byte[] read(Path classes, String name) throws IOException {
+		return Files.readAllBytes(classes.resolve("example/" + name + ".class"));
 	}
 
 	/**

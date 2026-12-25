@@ -1,15 +1,11 @@
 package de.tum.cit.ase.ares.integration;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectMethod;
 
-import java.lang.management.ManagementFactory;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -20,6 +16,7 @@ import org.junit.platform.launcher.core.LauncherFactory;
 import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
 
 import de.tum.cit.ase.ares.integration.testuser.PresetEvidenceUser;
+import de.tum.cit.ase.ares.testutilities.FreshJvm;
 
 /**
  * Runs a preset's evidence as the first thing in a fresh JVM, as in an
@@ -72,30 +69,9 @@ class PresetFirstUseTest {
 	 * @throws Exception if the JVM cannot be started or does not end
 	 */
 	static String runAlone(Class<?> evidence, String method, Path directory, String... options) throws Exception {
-		List<String> command = new ArrayList<>();
-		command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
-		ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
-				.filter(argument -> argument.startsWith("-javaagent:") || argument.startsWith("-Xbootclasspath/a:")
-						|| argument.startsWith("--add-opens=") || argument.startsWith("--add-exports="))
-				.forEach(command::add);
-		String repository = System.getProperty("maven.repo.local");
-		if (repository != null) {
-			command.add("-Dmaven.repo.local=" + repository);
-		}
-		command.addAll(List.of(options));
-		command.addAll(
-				List.of("-cp", System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")),
-						PresetFirstUseTest.class.getName(), evidence.getName(), method));
-		Path log = directory.resolve("run.log");
-		Process child = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile()).start();
-		try {
-			assertTrue(child.waitFor(3, TimeUnit.MINUTES), () -> "the fresh JVM did not end: " + log);
-			String output = Files.readString(log);
-			assertEquals(0, child.exitValue(), output);
-			return output;
-		} finally {
-			child.destroyForcibly();
-		}
+		List<String> arguments = new ArrayList<>(List.of(options));
+		arguments.addAll(List.of(PresetFirstUseTest.class.getName(), evidence.getName(), method));
+		return FreshJvm.run(directory, true, arguments.toArray(new String[0]));
 	}
 
 	/**
