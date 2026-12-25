@@ -232,12 +232,39 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		if (!isDatagramSocket && !ServerSocket.class.isAssignableFrom(type)) {
 			return;
 		}
-		ClassLoader loader = type.getClassLoader();
-		if (loader != null && loader != ClassLoader.getPlatformClassLoader()) {
+		if (isFromOutsideTheJdk(type)) {
 			throw new SecurityException(localize(isDatagramSocket ? "security.advice.network.datagram.socket.subclass"
 					: "security.advice.network.server.socket.subclass",
 					networkSystemMethodToCheck, describeTypeName(type.getName())));
 		}
+	}
+
+	/**
+	 * Tells whether neither the JVM's boot loader nor its platform loader defined a
+	 * class.
+	 *
+	 * @param type the class
+	 * @return {@code true} for a class from outside the JDK
+	 */
+	private static boolean isFromOutsideTheJdk(@Nonnull Class<?> type) {
+		ClassLoader loader = type.getClassLoader();
+		return loader != null && loader != ClassLoader.getPlatformClassLoader();
+	}
+
+	/**
+	 * Tells whether a call binds a datagram socket of a class from outside the JDK.
+	 * Only a library can have created it. The address given to the call is all
+	 * there is to check: a socket that is not bound yet has no peer.
+	 *
+	 * @param declaringTypeName the class of the called method
+	 * @param methodName        the called method
+	 * @param instance          the receiver, or {@code null}
+	 * @return {@code true} for such a call
+	 */
+	private static boolean isLibraryDatagramSocketBinding(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object instance) {
+		return instance instanceof DatagramSocket && isFromOutsideTheJdk(instance.getClass())
+				&& isDatagramBinding(declaringTypeName, methodName, instance);
 	}
 
 	/**
@@ -1283,6 +1310,9 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 			));
 		}
 		// </editor-fold>
+		if (isLibraryDatagramSocketBinding(declaringTypeName, methodName, instance)) {
+			return;
+		}
 		// <editor-fold desc="Check receiver instance">
 		@Nullable
 		String networkIllegallyInteractedThroughReceiver = instance == null ? null

@@ -263,6 +263,17 @@ public final class ListenMain {
 		library.bind(address);
 	}
 
+	/**
+	 * Binds a datagram socket that a library created.
+	 *
+	 * @param socket  the socket
+	 * @param address where it listens
+	 * @throws IOException if the port is taken
+	 */
+	public static void bindSocketOfALibrary(DatagramSocket socket, SocketAddress address) throws IOException {
+		socket.bind(address);
+	}
+
 	/** A call into a library that binds a socket. */
 	@FunctionalInterface
 	public interface LibraryCall {

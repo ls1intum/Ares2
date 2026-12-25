@@ -938,10 +938,11 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	 *
 	 * @param restrictedPackage the package holding the student code
 	 * @param allowedClasses    the exempt classes, or {@code null}
-	 * @return the name of the class, or {@code null} if there is none
+	 * @return the name of the class and the student method that creates the socket,
+	 *         {@code null} in its place if there is none, or {@code null}
 	 */
 	@Nullable
-	static String datagramSocketSubclassBeingCreated(@Nonnull String restrictedPackage,
+	static String[] datagramSocketSubclassBeingCreated(@Nonnull String restrictedPackage,
 			@Nullable String[] allowedClasses) {
 		String[] allowedPackages = getValueFromSettings("allowedListedPackages");
 		return STACK_WALKER_WITH_CLASS_REFERENCE.walk(frames -> datagramSocketSubclassBeingCreated(frames.iterator(),
@@ -958,10 +959,12 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	 *
 	 * @param frames    the stack, newest first
 	 * @param isStudent tells whether a class belongs to the student code
-	 * @return the name of the class, or {@code null} for any other stack
+	 * @return the name of the class and the student method that creates the socket,
+	 *         {@code null} in its place if there is none, or {@code null} for any
+	 *         other stack
 	 */
 	@Nullable
-	static String datagramSocketSubclassBeingCreated(@Nonnull Iterator<StackWalker.StackFrame> frames,
+	static String[] datagramSocketSubclassBeingCreated(@Nonnull Iterator<StackWalker.StackFrame> frames,
 			@Nonnull Predicate<String> isStudent) {
 		String created = null;
 		StackWalker.StackFrame frame = nextFrameOutsideAres(frames);
@@ -970,9 +973,27 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 			created = jdkModuleName(frame.getDeclaringClass()) == null ? frame.getClassName() : null;
 			frame = frames.hasNext() ? frames.next() : null;
 		}
-		return created != null && (isStudent.test(created) || frame != null && isStudent.test(frame.getClassName()))
-				? created
+		String creator = frame != null && isStudent.test(frame.getClassName())
+				? frame.getClassName() + "." + frame.getMethodName()
 				: null;
+		return created != null && (creator != null || isStudent.test(created)) ? new String[] { created, creator }
+				: null;
+	}
+
+	/**
+	 * Tells whether the constructor being checked belongs to a datagram socket
+	 * class from outside the JDK. It hands the address on to the JDK's constructor,
+	 * which is checked with the address the socket really binds.
+	 *
+	 * @return {@code true} for such a constructor
+	 */
+	static boolean isDatagramSocketSubclassConstructor() {
+		return STACK_WALKER_WITH_CLASS_REFERENCE.walk(frames -> {
+			StackWalker.StackFrame frame = nextFrameOutsideAres(frames.iterator());
+			return Boolean.valueOf(frame != null && "<init>".equals(frame.getMethodName())
+					&& DatagramSocket.class.isAssignableFrom(frame.getDeclaringClass())
+					&& jdkModuleName(frame.getDeclaringClass()) == null);
+		});
 	}
 
 	/**

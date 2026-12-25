@@ -106,10 +106,11 @@ Implemented by `NetworkPermission` in
   port the system picks contacts no one and needs no entry. A datagram socket, multicast socket or
   datagram channel on a port the code chooses listens there, so it needs the entry too. This holds
   for a port named in the constructor and for one named in a later `bind`. Ares refuses a
-  server socket, datagram socket or multicast socket of a class the submission declares itself, even
-  on an allowed host and port. A library the submission calls can open a datagram socket of a class
-  of its own. With instrumentation, its port needs the entry, and Ares refuses to connect, send or
-  receive through it.
+  server socket, datagram socket or multicast socket of a class from outside the JDK that the code
+  declares or creates, even on an allowed host and port. A library the code calls can open a datagram
+  socket of a class of its own. The code can bind such a socket to a port the entry names. With
+  instrumentation, a port the library binds needs the entry too. Ares refuses to connect, send or
+  receive through such a socket, with AspectJ only where the code itself does so.
 - A `file:` URL on this machine is no connection. With instrumentation, the file permissions decide
   whether the read is allowed. AspectJ cannot see the file behind the URL, so it refuses the URL as a
   connection to an unknown host. A `file:` URL naming another host is a connection in both.

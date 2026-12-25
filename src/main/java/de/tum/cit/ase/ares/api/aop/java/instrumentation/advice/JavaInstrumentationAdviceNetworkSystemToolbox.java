@@ -335,10 +335,10 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	 */
 	private static void refuseDatagramSocketSubclass(@Nonnull String restrictedPackage,
 			@Nullable String[] allowedClasses, @Nonnull String networkSystemMethodToCheck) {
-		String created = datagramSocketSubclassBeingCreated(restrictedPackage, allowedClasses);
+		String[] created = datagramSocketSubclassBeingCreated(restrictedPackage, allowedClasses);
 		if (created != null) {
 			throw new SecurityException(localize("security.advice.network.datagram.socket.subclass",
-					networkSystemMethodToCheck, describeTypeName(created)));
+					created[1] == null ? networkSystemMethodToCheck : created[1], describeTypeName(created[0])));
 		}
 	}
 
@@ -1698,6 +1698,9 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		}
 		if ("<init>".equals(methodName)) {
 			refuseDatagramSocketSubclass(restrictedPackage, allowedClasses, networkSystemMethodToCheck);
+			if (isDatagramSocketSubclassConstructor()) {
+				return;
+			}
 		}
 		@Nullable
 		String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);

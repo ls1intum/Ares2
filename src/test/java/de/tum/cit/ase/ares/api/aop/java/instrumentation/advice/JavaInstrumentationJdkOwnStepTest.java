@@ -115,12 +115,14 @@ class JavaInstrumentationJdkOwnStepTest {
 	 * outside the JDK.
 	 *
 	 * @param frames the stack below Ares' check, newest first
-	 * @return the class the toolbox names
+	 * @return the class the toolbox names, and the student method it names as the
+	 *         creator, if any
 	 */
 	private static String socketClass(StackWalker.StackFrame... frames) {
-		return JavaInstrumentationAdviceAbstractToolbox.datagramSocketSubclassBeingCreated(
+		String[] found = JavaInstrumentationAdviceAbstractToolbox.datagramSocketSubclassBeingCreated(
 				Stream.concat(Stream.of(ARES_CHECK), Stream.of(frames)).iterator(),
 				className -> className.startsWith("example.student."));
+		return found == null ? null : found[0] + (found[1] == null ? "" : " by " + found[1]);
 	}
 
 	/**
@@ -134,10 +136,11 @@ class JavaInstrumentationJdkOwnStepTest {
 		StackWalker.StackFrame own = frame("example.student.Own", "<init>", LibraryDatagramSocket.class);
 		StackWalker.StackFrame library = frame("example.library.Socket", "<init>", LibraryDatagramSocket.class);
 		StackWalker.StackFrame helper = frame("example.library.Helper", "open", ARES_CHECK.getClass());
-		assertEquals("example.student.Own", socketClass(jdk, multicast, own, STUDENT));
+		String byStudent = " by " + STUDENT.getClassName() + "." + STUDENT.getMethodName();
+		assertEquals("example.student.Own" + byStudent, socketClass(jdk, multicast, own, STUDENT));
 		assertEquals("example.student.Own", socketClass(jdk, own, helper, STUDENT));
-		assertEquals("example.student.Own", socketClass(jdk, library, own, STUDENT));
-		assertEquals("example.library.Socket", socketClass(jdk, library, STUDENT));
+		assertEquals("example.student.Own" + byStudent, socketClass(jdk, library, own, STUDENT));
+		assertEquals("example.library.Socket" + byStudent, socketClass(jdk, library, STUDENT));
 		assertNull(socketClass(jdk, library, helper, STUDENT));
 		assertNull(socketClass(jdk, multicast, STUDENT));
 		assertNull(socketClass(jdk, helper, own, STUDENT));
