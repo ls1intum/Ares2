@@ -3194,7 +3194,8 @@ class FileOpeningRolesTest {
 				"noOverwrite:serializerQuery", "noCreate:midiWriter", "noOverwrite:midiWriter", "swapped:audio",
 				"swapped:audioWithOwnFormat", "swapped:midi", "swapped:serializer",
 				"createThenReopen:audioOfUnknownLength", "createThenReopen:audioOfHugeLength",
-				"profileOnUnlistedSearchPath", "profileOnUnlistedClassPath", "missingFileOfABuiltInName");
+				"profileOnUnlistedSearchPath", "profileOnUnlistedClassPath", "missingFileOfABuiltInName",
+				"profileBehindAnUnlistedOne", "profileNowhere");
 	}
 
 	/**
@@ -3411,6 +3412,34 @@ class FileOpeningRolesTest {
 	}
 
 	/**
+	 * Lets the code open a colour profile by a bare name whose search does not end
+	 * at a file the policy names: there is none, or one in an earlier folder no
+	 * rule names hides the permitted one.
+	 *
+	 * @param isHidden whether there are such files
+	 * @throws Exception if the profiles cannot be made
+	 */
+	private static void runProfileNotFoundByRule(boolean isHidden) throws Exception {
+		Path unlisted = Files.createDirectories(FOLDER.resolve("unlisted"));
+		Path name = Path.of("hidden.pf");
+		if (isHidden) {
+			readableBy("iccProfile", unlisted.resolve(name));
+			readableBy("iccProfile", READ_ONLY.resolve(name));
+		}
+		String before = System.getProperty("java.iccprofile.path");
+		try {
+			System.setProperty("java.iccprofile.path", unlisted + File.pathSeparator + READ_ONLY);
+			assertNamedFileRefused(() -> NamedFileMain.read("iccProfile", name.toFile(), PASSWORD.clone()));
+		} finally {
+			if (before == null) {
+				System.clearProperty("java.iccprofile.path");
+			} else {
+				System.setProperty("java.iccprofile.path", before);
+			}
+		}
+	}
+
+	/**
 	 * Lets the JDK open one named file for the code and checks the outcome.
 	 *
 	 * @param scenario what the policy allows on the file and the JDK method, or a
@@ -3471,6 +3500,8 @@ class FileOpeningRolesTest {
 						name);
 			}
 		}
+		case "profileBehindAnUnlistedOne", "profileNowhere" -> runProfileNotFoundByRule(
+				"profileBehindAnUnlistedOne".equals(scenario));
 		case "missingFileOfABuiltInName" -> assertNamedFileRefused(
 				() -> NamedFileMain.read("iccProfile", FOLDER.resolve("sRGB.pf").toFile(), PASSWORD.clone()));
 		case "profileFileOfABuiltInName" -> {

@@ -3481,8 +3481,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * archive, or, with no student code above the JDK, one asked for a checked
 	 * {@code FileSystemView} method, a folder above a permitted path being created,
 	 * a class file or archive while a class loads or is rewritten, a file looked up
-	 * on the class path, the JDK's stored font list, or a place of a colour profile
-	 * the JDK holds itself.
+	 * on the class path, the JDK's stored font list, or a step of the JDK's search
+	 * for a colour profile.
 	 *
 	 * @param path              the path asked about
 	 * @param inspectablePaths  the paths the rules name
@@ -3503,30 +3503,62 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				|| (isJdkMethodActingWithoutStudentCode(restrictedPackage, FONT_LIST_READERS)
 						&& isStrictAncestorOfAny(TRUSTED_FONT_LIST_FOLDER, new String[] { path }))
 				|| (isJdkMethodActingWithoutStudentCode(restrictedPackage, COLOUR_PROFILE_FINDERS)
-						&& isPlaceOfBuiltInColourProfile(path));
+						&& isStepOfColourProfileSearch(path, inspectablePaths));
 	}
 
 	/**
-	 * Tells whether the JDK looks at this path before it takes a colour profile it
-	 * holds itself: one of the built-in names in the working folder or in a folder
-	 * of the two properties.
+	 * Tells whether the JDK may look at this path in its search for a colour
+	 * profile, first in the working folder and then in the folders of two
+	 * properties. It may for a name it holds itself, and where no file lies at this
+	 * place and the search ends at a file a rule names.
 	 *
-	 * @param path the path asked about
-	 * @return whether it is such a place
+	 * @param path             the path asked about
+	 * @param inspectablePaths the paths the rules name
+	 * @return whether it may
 	 */
-	private static boolean isPlaceOfBuiltInColourProfile(@Nonnull String path) {
-		String name = new File(path).getName();
-		if (!COLOUR_PROFILES.contains(name)) {
-			return false;
-		}
-		if (new File(name).getAbsolutePath().equals(path)) {
-			return true;
-		}
+	private static boolean isStepOfColourProfileSearch(@Nonnull String path, @Nonnull String[] inspectablePaths) {
+		List<String> folders = new ArrayList<>(List.of(""));
 		for (String property : List.of("java.iccprofile.path", "java.class.path")) {
 			for (String folder : System.getProperty(property, "").split(File.pathSeparator)) {
-				if (new File(folder + File.separator + name).getAbsolutePath().equals(path)) {
+				if (!folder.isEmpty()) {
+					folders.add(folder);
+				}
+			}
+		}
+		try {
+			Path asked = Path.of(path);
+			for (String folder : folders) {
+				Path place = Path.of(folder).toAbsolutePath();
+				if (!asked.startsWith(place) || asked.equals(place)) {
+					continue;
+				}
+				String name = place.relativize(asked).toString();
+				if (COLOUR_PROFILES.contains(name)
+						|| (!Files.isRegularFile(asked) && endsAtNamedFile(name, folders, inspectablePaths))) {
 					return true;
 				}
+			}
+			return false;
+		} catch (InvalidPathException invalid) {
+			return false;
+		}
+	}
+
+	/**
+	 * Tells whether the first file of a name in the given folders is one a rule
+	 * names.
+	 *
+	 * @param name             the name, which may start with folders of its own
+	 * @param folders          the folders in the order of the search
+	 * @param inspectablePaths the paths the rules name
+	 * @return whether there is a file and a rule names it
+	 */
+	private static boolean endsAtNamedFile(@Nonnull String name, @Nonnull List<String> folders,
+			@Nonnull String[] inspectablePaths) {
+		for (String folder : folders) {
+			Path candidate = Path.of(folder, name).toAbsolutePath();
+			if (Files.isRegularFile(candidate)) {
+				return extractViolationPath(candidate, inspectablePaths, false) == null;
 			}
 		}
 		return false;
