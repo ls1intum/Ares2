@@ -14,6 +14,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.MockitoAnnotations;
@@ -214,6 +216,39 @@ public class SecurityPolicyReaderAndDirectorTest {
 
 				verify(mockFactoryAndBuilder).protectFromChange(
 						List.of(own, parent, link, other, middle, folder.resolve("later.yaml"), broken, unknown, loop));
+			}
+		}
+
+		/**
+		 * The parent of another test's policy is found also where the name of the field
+		 * is written with an escaped letter, as the loading of that policy finds it.
+		 * The link its name passes is protected too.
+		 *
+		 * @param field how the field is written
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = { "extendsThePolicyFile", "\"extends\\u0054hePolicyFile\"",
+				"\"extends\\x54hePolicyFile\"" })
+		@DisplayName("Should find the parent of another policy in every spelling of the field")
+		void shouldFindTheParentInEverySpellingOfTheField(String field) throws Exception {
+			String policy = Files.readString(Path.of("src/main/resources/ExampleConfiguration.yaml"));
+			Path folder = tempDir.toRealPath();
+			Path parent = Files.writeString(folder.resolve("parent.yaml"), policy);
+			Path link = Files.createSymbolicLink(folder.resolve("link.yaml"), parent);
+			Path other = Files.writeString(folder.resolve("other.yaml"), policy + "\n" + field + ": link.yaml\n");
+
+			assertEquals(List.of(other, parent), SecurityPolicyReader.selectSecurityPolicyReader(other, folder)
+					.readComposedSecurityPolicyFrom(other, List.of()).policyFiles());
+			try (MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+				directorMock.when(() -> SecurityPolicyDirector.selectSecurityPolicyDirector(any()))
+						.thenReturn(mockSecurityPolicyDirector);
+				when(mockSecurityPolicyDirector.createTestCases(any(), any(), any())).thenReturn(mockFactoryAndBuilder);
+
+				SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(null)
+						.projectFolderPath(projectFolderPath).otherPolicyFilePaths(testClasses -> List.of(other))
+						.build().createTestCases();
+
+				verify(mockFactoryAndBuilder).protectFromChange(List.of(other, parent, link));
 			}
 		}
 

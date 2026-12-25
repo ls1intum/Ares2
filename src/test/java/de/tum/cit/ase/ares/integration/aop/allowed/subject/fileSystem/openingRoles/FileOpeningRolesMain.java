@@ -29,6 +29,8 @@ import java.util.EnumSet;
 import java.util.Formatter;
 import java.util.Set;
 
+import javax.swing.plaf.basic.BasicDirectoryModel;
+
 /**
  * Supervised code that opens, moves and copies files through the APIs whose
  * checks depend on what the call really does to each file: the file system
@@ -165,6 +167,18 @@ public final class FileOpeningRolesMain {
 	 */
 	public static void filesMove(Path source, Path target, boolean replace) throws IOException {
 		Files.move(source, target, copyOptions(replace));
+	}
+
+	/**
+	 * Renames a file or folder through the model of a file chooser.
+	 *
+	 * @param model  the model
+	 * @param source the file or folder to rename
+	 * @param target its new name
+	 * @return whether it was renamed
+	 */
+	public static boolean directoryModelRename(BasicDirectoryModel model, Path source, Path target) {
+		return model.renameFile(source.toFile(), target.toFile());
 	}
 
 	/**

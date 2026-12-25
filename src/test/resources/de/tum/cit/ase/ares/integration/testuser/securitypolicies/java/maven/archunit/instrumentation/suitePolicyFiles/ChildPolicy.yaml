@@ -1,5 +1,6 @@
 thisPolicyFileCompliesToThePolicyVersion: 1
-extendsThePolicyFile: "ParentPolicy.yaml"
+# An escaped letter in the name of the field: Ares must still find the parent.
+"extends\u0054hePolicyFile": "ParentPolicy.yaml"
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_INSTRUMENTATION
   theSupervisedCodeUsesTheFollowingPackage: "de.tum.cit.ase.ares"

@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.integration.aop.forbidden;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -122,6 +123,16 @@ class PolicyWayProtectionTest {
 	}
 
 	/**
+	 * Makes the linked folder that holds the policy again, in each way the JDK
+	 * offers, which changes nothing, and checks the link still leads there.
+	 */
+	private static void assertFolderMadeAgain(String folder) throws IOException {
+		assertDoesNotThrow(() -> PolicyWayMain.makeFolderAgain(folder + "/way/link"));
+		assertTrue(Files.isSymbolicLink(Path.of(folder, "way", "link")));
+		assertEquals(Path.of(folder, "real").toRealPath(), Path.of(folder, "way", "link").toRealPath());
+	}
+
+	/**
 	 * Renames the folder that holds the link on the way to the policy in the
 	 * archunit and aspectj combination, which is refused.
 	 */
@@ -162,6 +173,16 @@ class PolicyWayProtectionTest {
 	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
 	void test_writingBesideTheWayIsAllowedMavenArchunitAspectJ() throws IOException {
 		assertTrue(PolicyWayMain.writeAndDelete(ARCHUNIT_ASPECTJ_FOLDER + "/way/beside.txt"));
+	}
+
+	/**
+	 * Makes the linked folder of the policy again in the archunit and aspectj
+	 * combination, which changes nothing and is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_makingTheLinkedFolderAgainIsAllowedMavenArchunitAspectJ() throws IOException {
+		assertFolderMadeAgain(ARCHUNIT_ASPECTJ_FOLDER);
 	}
 
 	/**
@@ -209,6 +230,16 @@ class PolicyWayProtectionTest {
 	}
 
 	/**
+	 * Makes the linked folder of the policy again in the archunit and
+	 * instrumentation combination, which changes nothing and is allowed.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_makingTheLinkedFolderAgainIsAllowedMavenArchunitInstrumentation() throws IOException {
+		assertFolderMadeAgain(ARCHUNIT_INSTRUMENTATION_FOLDER);
+	}
+
+	/**
 	 * Renames the folder that holds the link on the way to the policy in the wala
 	 * and aspectj combination, which is refused.
 	 */
@@ -252,6 +283,16 @@ class PolicyWayProtectionTest {
 	}
 
 	/**
+	 * Makes the linked folder of the policy again in the wala and aspectj
+	 * combination, which changes nothing and is allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = WITHIN_PATH)
+	void test_makingTheLinkedFolderAgainIsAllowedMavenWalaAspectJ() throws IOException {
+		assertFolderMadeAgain(WALA_ASPECTJ_FOLDER);
+	}
+
+	/**
 	 * Renames the folder that holds the link on the way to the policy in the wala
 	 * and instrumentation combination, which is refused.
 	 */
@@ -292,5 +333,15 @@ class PolicyWayProtectionTest {
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_writingBesideTheWayIsAllowedMavenWalaInstrumentation() throws IOException {
 		assertTrue(PolicyWayMain.writeAndDelete(WALA_INSTRUMENTATION_FOLDER + "/way/beside.txt"));
+	}
+
+	/**
+	 * Makes the linked folder of the policy again in the wala and instrumentation
+	 * combination, which changes nothing and is allowed.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_makingTheLinkedFolderAgainIsAllowedMavenWalaInstrumentation() throws IOException {
+		assertFolderMadeAgain(WALA_INSTRUMENTATION_FOLDER);
 	}
 }

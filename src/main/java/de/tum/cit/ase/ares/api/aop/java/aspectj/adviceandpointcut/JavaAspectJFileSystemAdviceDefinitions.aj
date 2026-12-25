@@ -731,8 +731,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Tells whether a call is {@code Files.move}, {@code File.renameTo}, or the
-	 * {@code move} of a file system provider or a secure directory stream.
+	 * Tells whether a call is {@code Files.move}, {@code File.renameTo}, the rename
+	 * of a file chooser's model, or the {@code move} of a file system provider or a
+	 * secure directory stream.
 	 *
 	 * @param declaringTypeName the class
 	 * @param methodName        the method
@@ -743,7 +744,30 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			@Nullable Object instance) {
 		return ("move".equals(methodName) && (isFilesOrProvider(declaringTypeName, instance)
 				|| instance instanceof java.nio.file.SecureDirectoryStream))
-				|| ("renameTo".equals(methodName) && "java.io.File".equals(declaringTypeName));
+				|| ("renameTo".equals(methodName) && "java.io.File".equals(declaringTypeName))
+				|| isDirectoryModelRename(declaringTypeName, methodName, instance);
+	}
+
+	/**
+	 * The method that renames a file for a file chooser. It does so inside the JDK,
+	 * which AspectJ does not weave, so the call itself is checked.
+	 */
+	@Nonnull
+	private static final Set<String> DIRECTORY_MODEL_RENAMES = Set
+			.of("javax.swing.plaf.basic.BasicDirectoryModel.renameFile");
+
+	/**
+	 * Tells whether a call is {@code BasicDirectoryModel.renameFile}, also through
+	 * a class of its own.
+	 *
+	 * @param declaringTypeName the class
+	 * @param methodName        the method
+	 * @param instance          the receiver, or {@code null}
+	 * @return true for that rename
+	 */
+	private static boolean isDirectoryModelRename(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object instance) {
+		return isAmong(DIRECTORY_MODEL_RENAMES, declaringTypeName + "." + methodName, methodName, instance);
 	}
 
 	/**
@@ -1144,11 +1168,36 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
+	 * Tells whether a call makes a folder that is already there, itself or through
+	 * a link. Such a call changes nothing, whatever the folder holds.
+	 *
+	 * @param declaringTypeName the class
+	 * @param methodName        the method
+	 * @param parameters        the arguments
+	 * @param instance          the receiver, or {@code null}
+	 * @return true if the folder exists
+	 */
+	private static boolean makesAnExistingFolder(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object[] parameters, @Nullable Object instance) {
+		boolean onFile = "java.io.File".equals(declaringTypeName)
+				&& ("mkdir".equals(methodName) || "mkdirs".equals(methodName));
+		boolean onPath = isFilesOrProvider(declaringTypeName, instance)
+				&& ("createDirectory".equals(methodName) || "createDirectories".equals(methodName));
+		if (!onFile && !onPath) {
+			return false;
+		}
+		@Nullable
+		FileTarget folder = variableToCheckedTarget(onFile ? instance : parameterAt(parameters, 0));
+		return folder != null && folder.path() != null && Files.isDirectory(folder.path());
+	}
+
+	/**
 	 * Refuses a change to a policy file of the test run or the way to it,
 	 * whatever the policy allows, so no test can choose the rules of a later one.
 	 * For overwrite and delete, a folder above the file counts too. Reads and
 	 * executions pass, and so do the Preferences store and new temporary files,
-	 * whose arguments are not the paths they change.
+	 * whose arguments are not the paths they change, and making a folder that
+	 * exists.
 	 */
 	private static void refuseChangeOfProtectedPath(@Nonnull String calledAction,
 			@Nonnull List<Map.Entry<String, Boolean>> effectiveActions, @Nonnull String declaringTypeName,
@@ -1159,7 +1208,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		@Nullable
 		String action = firstChangingAction(effectiveActions);
 		if (action == null || isPreferencesBackingStore(declaringTypeName)
-				|| isTempFileCreation(declaringTypeName, methodName)) {
+				|| isTempFileCreation(declaringTypeName, methodName)
+				|| makesAnExistingFolder(declaringTypeName, methodName, parameters, instance)) {
 			return;
 		}
 		@Nullable
@@ -3925,7 +3975,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return;
 		}
 		boolean secureDirectory = instance instanceof java.nio.file.SecureDirectoryStream;
-		if ("move".equals(methodName) && (secureDirectory || isFilesOrProvider(declaringTypeName, instance))) {
+		if (isDirectoryModelRename(declaringTypeName, methodName, instance)
+				|| "move".equals(methodName) && (secureDirectory || isFilesOrProvider(declaringTypeName, instance))) {
 			if (secureDirectory) {
 				refuseRelativeNamesThatMayAddAccess(parameters, methodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
 			}
