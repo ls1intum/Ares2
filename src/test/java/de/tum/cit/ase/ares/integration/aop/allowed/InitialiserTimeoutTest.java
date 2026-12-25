@@ -90,14 +90,15 @@ class InitialiserTimeoutTest {
 	}
 
 	/**
-	 * Runs one fixture and prints that its run ended.
+	 * Runs one fixture and then waits, so that only Ares can end the JVM.
 	 *
 	 * @param arguments the class name of the fixture
 	 * @throws ClassNotFoundException if there is no such fixture
+	 * @throws InterruptedException   if the wait is interrupted
 	 */
-	public static void main(String[] arguments) throws ClassNotFoundException {
+	public static void main(String[] arguments) throws ClassNotFoundException, InterruptedException {
 		run(Class.forName(arguments[0], false, InitialiserTimeoutTest.class.getClassLoader()));
-		System.exit(0);
+		Thread.sleep(Long.MAX_VALUE);
 	}
 
 	/**

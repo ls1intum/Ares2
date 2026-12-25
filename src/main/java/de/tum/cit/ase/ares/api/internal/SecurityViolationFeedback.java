@@ -162,7 +162,8 @@ public final class SecurityViolationFeedback {
 
 	/**
 	 * Returns the DEBUG hint: the permission, its target, the policy and the entry
-	 * to paste, or only the category when no single entry allows the action.
+	 * to paste, or only the category when no single entry allows the action. For a
+	 * thread whose entry has no number left, it says to raise that number.
 	 *
 	 * @param violation  the violation.
 	 * @param policyFile the name of the policy file, if known.
@@ -171,6 +172,10 @@ public final class SecurityViolationFeedback {
 	private static String hintOf(Violation violation, Optional<String> policyFile) {
 		String policy = policyFile.map(name -> localized("reporting.security.violation.policy.named", name))
 				.orElseGet(() -> localized("reporting.security.violation.policy.unnamed"));
+		if ("thread".equals(violation.kind())
+				&& violation.message().contains(localized("security.advice.denial.reason.limit.used.up.thread"))) {
+			return localized("reporting.security.violation.hint.limit", categoryOf(violation), policy);
+		}
 		Optional<String> entry = entryOf(violation);
 		Optional<String> permission = permissionOf(violation);
 		if (entry.isEmpty() || permission.isEmpty()) {

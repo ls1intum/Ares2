@@ -1355,7 +1355,7 @@ final class FailureReportingSources {
 						Throwable full = fullViolation(violation);
 						String report = String.valueOf(full.getMessage());
 						rendered = new SecurityException("uninspectable".equals(kind) || "protected".equals(kind) ? report
-								: report + System.lineSeparator() + hintOf(kind, action, target));
+								: report + System.lineSeparator() + hintOf(kind, action, target, report));
 						rendered.setStackTrace(full.getStackTrace());
 					} else {
 						String phrase = "LOW".equals(@SETTINGS@.@LEVEL@) ? null
@@ -1377,10 +1377,15 @@ final class FailureReportingSources {
 
 				/**
 				 * The DEBUG hint: the permission, the target and the entry to paste, or only the
-				 * category when no single entry allows exactly the action.
+				 * category when no single entry allows exactly the action. For a thread whose entry
+				 * has no number left, it says to raise that number.
 				 */
-				private static String hintOf(String kind, String action, String target) {
+				private static String hintOf(String kind, String action, String target, String report) {
 					String policy = policyName();
+					if ("thread".equals(kind)
+							&& report.contains(@MESSAGES@.localized("security.advice.denial.reason.limit.used.up.thread"))) {
+						return @MESSAGES@.localized("reporting.security.violation.hint.limit", categoryOf(kind), policy);
+					}
 					String operation = operationOf(kind, action);
 					String entry = operation == null || !isExactTarget(kind, target) ? null : entryOf(kind, operation, target);
 					if (entry == null) {

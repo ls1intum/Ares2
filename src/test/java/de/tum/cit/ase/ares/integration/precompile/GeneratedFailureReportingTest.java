@@ -23,6 +23,7 @@ import org.junit.platform.testkit.engine.EngineExecutionResults;
 import org.junit.platform.testkit.engine.Event;
 
 import de.tum.cit.ase.ares.api.internal.SecurityViolationFeedbackTexts;
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.PolicyValueValidator;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
 import de.tum.cit.ase.ares.testutilities.GeneratedCodeRuns;
@@ -1127,6 +1128,20 @@ class GeneratedFailureReportingTest {
 							SecurityViolationFeedbackTexts.lines("- onThisPathAndAllPathsBelow: \"/secret/path\"",
 									"  readAllFiles: true", "  overwriteAllFiles: false", "  createAllFiles: false",
 									"  executeAllFiles: false", "  deleteAllFiles: false"))));
+		}
+
+		/**
+		 * At DEBUG, a thread whose entry has no number left gets the hint to raise that
+		 * number.
+		 *
+		 * @throws Exception if the generated hook cannot be loaded
+		 */
+		@Test
+		void debugSaysToRaiseAUsedUpLimit() throws Exception {
+			String reason = inEnglish(() -> Messages.localized("security.advice.denial.reason.limit.used.up.thread"));
+			assertThat(renderedAtDebug(new Blocked("thread", "create", "example.Task because " + reason)))
+					.endsWith(inEnglish(() -> SecurityViolationFeedbackTexts.debugLimit("",
+							java.util.Optional.of("SecurityPolicy.yaml"))));
 		}
 
 		/**

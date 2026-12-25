@@ -27,6 +27,7 @@ import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent;
 import de.tum.cit.ase.ares.api.context.TestContextUtils;
+import de.tum.cit.ase.ares.api.internal.AbandonedRun;
 import de.tum.cit.ase.ares.api.internal.ConfigurationUtils;
 import de.tum.cit.ase.ares.api.internal.TimeoutUtils;
 import de.tum.cit.ase.ares.api.localization.UseLocale;
@@ -166,6 +167,10 @@ public class JupiterSecurityExtension
 	@Override
 	public ConditionEvaluationResult evaluateExecutionCondition(ExtensionContext extensionContext) {
 		DefaultLocales former = keepDefaultLocales(extensionContext);
+		AbandonedRun.watchThisJvm();
+		if (AbandonedRun.isThisJvmAbandoned()) {
+			return ConditionEvaluationResult.enabled("Ares fails each test, since an earlier one still runs");
+		}
 		if (extensionContext.getTestMethod().isEmpty() && !isContainer(extensionContext)) {
 			inItsLanguage(extensionContext, former, () -> {
 				try {
@@ -219,12 +224,14 @@ public class JupiterSecurityExtension
 	/**
 	 * Arms the guard for a template and initialises a template class. What fails
 	 * here is shown as the policy's feedback settings and the tests' visibility
-	 * allow.
+	 * allow. Once the run is abandoned, even a template without a policy is
+	 * refused.
 	 *
 	 * @param extensionContext the context of the template test or class
 	 */
 	private void guardTemplate(ExtensionContext extensionContext) {
 		inItsLanguage(extensionContext, DefaultLocales.now(), () -> {
+			AbandonedRun.refuseLaterTestsInThisJvm();
 			try {
 				guardContainer(extensionContext);
 			} catch (RuntimeException | Error failure) {
@@ -514,6 +521,7 @@ public class JupiterSecurityExtension
 	 * anything else.
 	 */
 	private void prepareSecurityOnce(ExtensionContext extensionContext, String stateKey) {
+		AbandonedRun.refuseLaterTestsInThisJvm();
 		refuseParallelExecution(extensionContext);
 		ConfigurationUtils.prepareTestBehavior(JupiterContext.of(extensionContext));
 		ExtensionContext.Store store = extensionContext.getStore(NAMESPACE);
@@ -573,6 +581,9 @@ public class JupiterSecurityExtension
 	 * @throws SecurityException if the policy file or the code folder is unusable.
 	 */
 	void prepareSecurity(ExtensionContext extensionContext) {
+		if (AbandonedRun.isThisJvmAbandoned()) {
+			return;
+		}
 		Optional<Policy> policyOpt = ConfigurationUtils.findPolicy(JupiterContext.of(extensionContext));
 		if (armsAPolicy(extensionContext)) {
 			Path policyPath = policyOpt.filter(p -> !p.value().isBlank())

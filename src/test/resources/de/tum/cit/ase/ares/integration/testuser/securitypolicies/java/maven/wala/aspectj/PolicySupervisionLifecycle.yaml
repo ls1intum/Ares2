@@ -4,6 +4,7 @@ regardingTheSupervisedCode:
   theSupervisedCodeUsesTheFollowingPackage: "de.tum.cit.ase.ares"
   theMainClassInsideThisPackageIs: "Main"
   theFollowingClassesAreTestClasses:
+    - "de.tum.cit.ase.ares.integration.aop.allowed.AbandonedRunProcessTest"
     - "de.tum.cit.ase.ares.integration.aop.allowed.SupervisionLifecycleTest"
     - "de.tum.cit.ase.ares.integration.aop.allowed.SupervisionJupiterPhasesTest"
   theFollowingResourceAccessesArePermitted:
@@ -21,6 +22,8 @@ regardingTheSupervisedCode:
         ofThisClass: "de.tum.cit.ase.ares.integration.aop.allowed.subject.lifecycle.LingeringReader"
       - createTheFollowingNumberOfThreads: 1
         ofThisClass: "de.tum.cit.ase.ares.integration.aop.allowed.subject.lifecycle.SteadyReader"
+      - createTheFollowingNumberOfThreads: 1
+        ofThisClass: "de.tum.cit.ase.ares.integration.aop.allowed.subject.lifecycle.ParkedReader"
     regardingPackageImports:
       - importTheFollowingPackage: "java.nio.file"
       - importTheFollowingPackage: "java.util"

@@ -120,6 +120,72 @@ and whether the supervised package was shadowed.
 
 Version gate, unknown fields, and values the enforcement layers cannot honour.
 
+## Many tests fail after one test timed out
+
+Java cannot stop code that ignores its interruption, such as an endless loop. When such code still
+runs after `@StrictTimeout` and a grace period of 50 ms, Ares gives up the test run. The same happens
+when a thread the test started still works, or waits to run a task later:
+
+- The test itself fails with its timeout.
+- Every later test fails with "This test did not run, because the code of the earlier test … did not
+  stop after its timeout." The message leaves the name out when the earlier test is hidden, or when
+  Ares was only reading a failure.
+- The code left behind loses every permission its policy gave. Without an active policy, it keeps
+  what it had.
+- Ares asks the test JVM to end after ten seconds, with exit code 124.
+
+An open `java.net.http.HttpClient` counts as working, even if the test never used it. With JUnit's
+own `@Timeout` on the same test, Ares can end the run although the test stopped.
+
+The common pool, which runs parallel streams and most `CompletableFuture` tasks, counts as long as it
+works. Ares cannot tell whose task that is. If an earlier test left a task there, a later test that
+stops at its timeout still ends the run. Let each test wait for the tasks it started.
+
+A virtual thread the test started counts too, even while it waits. Ares lists virtual threads with
+the help of its agent, so keep the agent in the build, and do not set `jdk.trackAllThreads` to
+`false`. Otherwise Ares misses a virtual thread that waits without a time limit, and it can then go
+on during later tests. Ares does not notice a virtual thread that waits with only code of Java
+itself, such as `Thread.startVirtualThread(latch::await)`. An older virtual thread, from an earlier
+test or a `@BeforeAll` method, counts while it works. A later test that stops at its timeout then
+still ends the run. Let the code that starts virtual threads wait for them.
+
+If a test leaves many threads that are still ending, 50 ms can be too short. A policy of version 2 can
+set a longer time with `theGracePeriodIs`, next to `theStrictTimeoutIs` in
+`regardingTheStrictTimeoutForTheTestCases`.
+
+Results from before the timeout stay. Fix the endless code first, or shut down the executor the code
+left open. The later tests then run again.
+
+Ares guards `@BeforeAll` methods and the constructors of enclosing classes only when its annotations
+are on the class. With the annotations on the methods alone, Ares misses a thread such a constructor
+started. A `@BeforeAll` method still runs in a later class, Ares refuses what it does, and that class
+shows the message about the refused action instead.
+
+The static initialiser of a test class with an active `@Policy`, the argument source of a
+parameterised test and each step of reading a `@TestFactory` get the same limit. JUnit reads an
+argument source on its own thread and works itself in between, so Ares allows five seconds more there.
+It interrupts a source that takes longer, and only its test fails.
+The report can then show the interruption first and the timeout below it, as an added failure.
+If the source ignores that, JUnit cannot go on. Ares then ends the test JVM and names the test in the
+build log, unless the test is hidden or the source belongs to a class. The build tool can then lack
+the results of that test class.
+
+With such a limit, each step of reading a `@TestFactory` runs on a new thread. A plain `ThreadLocal`
+does not carry over between two elements of the stream.
+
+A shutdown hook has the same ten seconds in every run, after a normal end too.
+
+Ares sets no limit for an argument converter, a parameter resolver or a callback of another
+extension. An argument source that gives one argument after another without end has none either,
+since each step of it is quick. A static initialiser has none when only a method carries `@StrictTimeout`,
+or when JUnit initialises the class before Ares sees it. JUnit does so for a static
+`@RegisterExtension` field, and for a static `@TempDir` field when the Ares annotations are on the
+methods only. Put `@StrictTimeout`, `@Policy` and `@Public` on the class and avoid such fields.
+
+A test without `@StrictTimeout` has no time limit. Give the build a limit of its own as well, such
+as `forkedProcessTimeoutInSeconds` in Maven Surefire or `timeout` of Gradle's `test` task. It is the
+last resort when the whole JVM hangs.
+
 ## Timeouts do not fire
 
 Policy resource limits are generated but not dispatched in Postcompile. `@StrictTimeout` is the
@@ -129,8 +195,9 @@ mechanism that applies there.
 
 `@StrictTimeout` first interrupts student code that runs too long. Some code ignores the
 interruption, such as a loop that never calls a blocking method. Java offers no safe way to stop
-such code, so Ares ends the whole test JVM, and Maven or Gradle reports a crashed fork without any
-test results. This holds for Postcompile and Precompile.
+such code, so Ares ends the test JVM, and Maven or Gradle reports a crashed fork. In Precompile, this
+happens at once and leaves no test results. In Postcompile, the results come first, see
+[Many tests fail after one test timed out](#many-tests-fail-after-one-test-timed-out).
 
 ## Notes
 
