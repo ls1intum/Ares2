@@ -436,15 +436,94 @@ class AbandonedRunTest {
 		LiveThreads before = LiveThreads.now();
 		Thread waiting = startVirtualThread(() -> LockSupport.parkNanos(TimeUnit.MINUTES.toNanos(1)));
 		try {
-			while (waiting.getState() != Thread.State.TIMED_WAITING) {
-				Thread.onSpinWait();
-			}
+			awaitState(waiting, Thread.State.TIMED_WAITING);
 			assertThat(AbandonedRun.endOfAPhase(before)).isEmpty();
 			run.stop(() -> {
 			}, () -> true, before, GRACE, Optional.of("loops"));
 			assertThat(run.isAbandoned()).isTrue();
 		} finally {
 			LockSupport.unpark(waiting);
+		}
+	}
+
+	/**
+	 * A virtual thread from before the test counts as long as it works, since Ares
+	 * cannot tell which test started it.
+	 *
+	 * @throws Exception if no virtual thread can be started
+	 */
+	@Test
+	@EnabledForJreRange(min = JRE.JAVA_21)
+	void anOlderVirtualThreadThatWorksCounts() throws Exception {
+		CountDownLatch started = new CountDownLatch(1);
+		startVirtualThread(() -> {
+			started.countDown();
+			while (release.getCount() > 0) {
+				Thread.onSpinWait();
+			}
+		});
+		assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
+		LiveThreads before = LiveThreads.now();
+		run.stop(() -> {
+		}, () -> true, before, GRACE, Optional.of("loops"));
+		assertThat(run.isAbandoned()).isTrue();
+	}
+
+	/**
+	 * A known limit: Ares does not see a virtual thread that waits without a time
+	 * limit, since no other thread has a task for it.
+	 *
+	 * @throws Exception if no virtual thread can be started
+	 */
+	@Test
+	@EnabledForJreRange(min = JRE.JAVA_21)
+	void aVirtualThreadThatWaitsWithoutALimitIsMissed() throws Exception {
+		LiveThreads before = LiveThreads.now();
+		Thread waiting = startVirtualThread(() -> awaitQuietly(release));
+		awaitState(waiting, Thread.State.WAITING);
+		run.stop(() -> {
+		}, () -> true, before, LONG_GRACE, Optional.of("loops"));
+		assertThat(run.isAbandoned()).isFalse();
+		assertThat(waiting.isAlive()).isTrue();
+	}
+
+	/**
+	 * A known limit: Ares does not see a sleeping virtual thread if another one
+	 * already slept before the test, since the same thread wakes both. Before Java
+	 * 25 there can be several that wake them.
+	 *
+	 * @throws Exception if no virtual thread can be started
+	 */
+	@Test
+	@EnabledForJreRange(min = JRE.JAVA_25)
+	void aSleepingVirtualThreadBesideAnOlderOneIsMissed() throws Exception {
+		Runnable longSleep = () -> LockSupport.parkNanos(TimeUnit.MINUTES.toNanos(1));
+		Thread older = startVirtualThread(longSleep);
+		awaitState(older, Thread.State.TIMED_WAITING);
+		LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50));
+		LiveThreads before = LiveThreads.now();
+		Thread waiting = startVirtualThread(longSleep);
+		try {
+			awaitState(waiting, Thread.State.TIMED_WAITING);
+			run.stop(() -> {
+			}, () -> true, before, LONG_GRACE, Optional.of("loops"));
+			assertThat(run.isAbandoned()).isFalse();
+			assertThat(waiting.isAlive()).isTrue();
+		} finally {
+			LockSupport.unpark(older);
+			LockSupport.unpark(waiting);
+		}
+	}
+
+	/**
+	 * Waits until a thread has a state.
+	 *
+	 * @param thread the thread
+	 * @param state  the state
+	 */
+	private static void awaitState(Thread thread, Thread.State state) {
+		while (thread.getState() != state) {
+			Thread.onSpinWait();
 		}
 	}
 

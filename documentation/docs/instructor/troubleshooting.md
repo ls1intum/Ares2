@@ -121,7 +121,7 @@ Version gate, unknown fields, and values the enforcement layers cannot honour.
 ## Many tests fail after one test timed out
 
 Java cannot stop code that ignores its interruption, such as an endless loop. When such code still
-runs after `@StrictTimeout` and a short grace period, Ares gives up the test run. The same happens
+runs after `@StrictTimeout` and a grace period of 50 ms, Ares gives up the test run. The same happens
 when a thread the test started still works, or waits to run a task later:
 
 - The test itself fails with its timeout.
@@ -141,7 +141,14 @@ stops at its timeout still ends the run. Let each test wait for the tasks it sta
 
 Ares cannot list virtual threads. It finds one that works, and one that sleeps for a time if no other
 slept already when the test began. It misses one that waits without a time limit, for example for a
-lock or for data from a socket. Such a thread can go on during later tests.
+lock or for data from a socket. Such a thread can go on during later tests. Ares also cannot tell
+which test started a virtual thread. If one from an earlier test or a `@BeforeAll` method still
+works, a later test that stops at its timeout still ends the run. Let the code that starts virtual
+threads wait for them.
+
+If a test leaves many threads that are still ending, 50 ms can be too short. A policy of version 2 can
+set a longer time with `theGracePeriodIs`, next to `theStrictTimeoutIs` in
+`regardingTheStrictTimeoutForTheTestCases`.
 
 Results from before the timeout stay. Fix the endless code first, or shut down the executor the code
 left open. The later tests then run again.
