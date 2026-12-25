@@ -98,7 +98,8 @@ layer AspectJ did not weave escapes enforcement:
   override that does more than that must not take a parameter whose content can
   change, such as a list. Ares refuses an override whose parameter types differ
   from those of the `super` method, for example `submit(String)` handing on to
-  `submit(Object)`.
+  `submit(Object)`. A class the agent prepared gets no second check in an
+  override that only hands on.
 - AspectJ checks a call by the type the code names. Ares therefore refuses a
   class that lets a checked method stand for a method of an interface the
   library class does not have, also with the agent.

@@ -42,6 +42,7 @@ through `super`, and `super(...)`. The agent adds the check to these forms as th
 | --- | --- | --- |
 | With the agent | Checked against the policy | Checked against the policy |
 | Without the agent | Checked against the policy | Refused before the tests run, even if the policy permits the operation; the message names the agent |
+| With or without the agent, on an object of the student's own subclass of `File` or `Socket` | Refused | Refused |
 
 Two forms stay refused with the agent too:
 
@@ -50,6 +51,10 @@ Two forms stay refused with the agent too:
   such a class can give a false path or address. The student calls the method on a plain `File` or
   `Socket` instead.
 - A class that lets a checked JDK method stand for a method of an interface the JDK class does not have.
+
+An override that gives `super` another task than it got, for example `super.execute(new Task(r))`,
+counts as a thread of its own if the JDK calls the override, for example inside `submit`. Permit one
+more thread for it.
 
 Precompile does not check references, `super` calls and `super(...)`.
 
