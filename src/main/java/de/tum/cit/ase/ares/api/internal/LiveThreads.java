@@ -14,6 +14,8 @@ import java.util.function.Predicate;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 
+import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceThreadSystemToolbox;
+
 /**
  * The threads that were alive at one moment, so that Ares can tell later which
  * ones a test started. Threads are told apart by identity, never by name or
@@ -318,7 +320,8 @@ public final class LiveThreads {
 		}
 		StackTraceElement[] stack = thread.getStackTrace();
 		for (StackTraceElement frame : stack) {
-			boolean plansATask = state == Thread.State.TIMED_WAITING && SCHEDULERS.contains(frame.getClassName());
+			boolean plansATask = state == Thread.State.TIMED_WAITING && SCHEDULERS.contains(frame.getClassName())
+					&& !JavaInstrumentationAdviceThreadSystemToolbox.hasNoPlannedTask(thread);
 			boolean carriesOne = RUNNING_VIRTUAL_THREAD.equals(frame.getClassName());
 			if (plansATask || carriesOne || !isOfTheJdk(frame)) {
 				return false;

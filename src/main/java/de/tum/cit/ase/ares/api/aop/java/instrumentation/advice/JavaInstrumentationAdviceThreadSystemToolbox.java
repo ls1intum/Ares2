@@ -19,6 +19,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.ForkJoinWorkerThread;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -221,6 +222,35 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		Object continuation = readField(thread.getClass().getDeclaredField("cont"), thread);
 		Object body = readField(continuation.getClass().getSuperclass().getDeclaredField("target"), continuation);
 		return readField(body.getClass().getDeclaredField("val$task"), body);
+	}
+
+	/**
+	 * Tells whether a thread belongs to a pool that runs planned tasks and has none
+	 * now, so a wait with a time limit is only the wait for a new one. The size is
+	 * read from the field, since asking the queue takes a lock that code of a task
+	 * may hold.
+	 *
+	 * @param worker the thread
+	 * @return whether it is a thread of such a pool with an empty queue
+	 */
+	public static boolean hasNoPlannedTask(@Nonnull Thread worker) {
+		Object pool = readFieldOfExactJdkClass(taskOrNull(worker), POOL_WORKER_TASK_CLASS, "this$0");
+		if (pool == null) {
+			return false;
+		}
+		try {
+			Object queue = readField(ThreadPoolExecutor.class.getDeclaredField("workQueue"), pool);
+			Object size = readFieldOfExactJdkClass(queue,
+					"java.util.concurrent.ScheduledThreadPoolExecutor$DelayedWorkQueue", "size");
+			if (size == null) {
+				size = readFieldOfExactJdkClass(
+						readFieldOfExactJdkClass(queue, "java.util.concurrent.DelayQueue", "q"),
+						"java.util.PriorityQueue", "size");
+			}
+			return Integer.valueOf(0).equals(size);
+		} catch (NoSuchFieldException | SecurityException unreadable) {
+			return false;
+		}
 	}
 
 	/**

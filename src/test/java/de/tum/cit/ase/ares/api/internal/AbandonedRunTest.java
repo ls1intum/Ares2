@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.DelayQueue;
@@ -27,6 +28,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -288,6 +291,55 @@ class AbandonedRunTest {
 			run.stop(() -> {
 			}, () -> true, before, GRACE, Optional.of("loops"));
 			assertThat(run.isAbandoned()).isTrue();
+		} finally {
+			pool.shutdownNow();
+		}
+	}
+
+	/**
+	 * A scheduled pool without a task does not count, although its idle thread
+	 * waits with a time limit. With a planned task it does.
+	 *
+	 * @throws Exception if the pool cannot work
+	 */
+	@Test
+	void anIdleScheduledPoolThatEndsLaterDoesNotCount() throws Exception {
+		LiveThreads before = LiveThreads.now();
+		ScheduledThreadPoolExecutor pool = new ScheduledThreadPoolExecutor(1);
+		pool.setKeepAliveTime(1, TimeUnit.HOURS);
+		pool.allowCoreThreadTimeOut(true);
+		try {
+			pool.submit(() -> {
+			}).get(10, TimeUnit.SECONDS);
+			run.stop(() -> {
+			}, () -> true, before, LONG_GRACE, Optional.of("loops"));
+			assertThat(run.isAbandoned()).isFalse();
+			pool.schedule(() -> {
+			}, 2, TimeUnit.HOURS);
+			run.stop(() -> {
+			}, () -> true, before, GRACE, Optional.of("loops"));
+			assertThat(run.isAbandoned()).isTrue();
+		} finally {
+			pool.shutdownNow();
+		}
+	}
+
+	/**
+	 * A pool on an empty delay queue does not count either, although its idle
+	 * thread waits with a time limit.
+	 */
+	@Test
+	@SuppressWarnings({ "unchecked", "rawtypes" })
+	void anIdlePoolOnADelayQueueDoesNotCount() {
+		LiveThreads before = LiveThreads.now();
+		ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 1, TimeUnit.HOURS, (BlockingQueue) new DelayQueue<>());
+		pool.allowCoreThreadTimeOut(true);
+		try {
+			pool.execute(() -> {
+			});
+			run.stop(() -> {
+			}, () -> true, before, LONG_GRACE, Optional.of("loops"));
+			assertThat(run.isAbandoned()).isFalse();
 		} finally {
 			pool.shutdownNow();
 		}
