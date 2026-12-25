@@ -200,7 +200,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static IgnoreValues parameterIgnoreValues(@Nonnull String methodKey, @Nonnull String methodName,
 			@Nullable Object[] parameters, @Nullable Object instance) {
 		if (namesAFileForTheJdk(methodKey, methodName, instance)) {
-			return isBuiltInColourProfile(methodKey, parameters) ? IgnoreValues.ALL : onlyTheNamedFile(parameters);
+			return onlyTheNamedFile(parameters);
 		}
 		@Nullable
 		IgnoreValues exact = FILE_SYSTEM_IGNORE_PARAMETERS_EXCEPT.get(methodKey);
@@ -1433,6 +1433,59 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
+	 * The writers that ask their content something before they open the file. The
+	 * others open it first, or take its name and open it after the call.
+	 */
+	@Nonnull
+	private static final Set<String> CONTENT_READING_WRITERS = Set.of("java.lang.classfile.ClassFile.buildModuleTo",
+			"java.lang.classfile.ClassFile.buildTo", "javax.sound.midi.MidiSystem.write",
+			"javax.sound.sampled.AudioSystem.write", "javax.sound.sampled.spi.AudioFileWriter.write",
+			"org.w3c.dom.ls.LSSerializer.writeToURI");
+
+	/**
+	 * Tells whether code from outside the JDK can run inside a call before the JDK
+	 * opens the file to write, or opens it a second time. That code can put another
+	 * file there after the check, so the call needs the overwrite rule even for a
+	 * new file.
+	 *
+	 * @param methodKey  the called method as declaring type and name
+	 * @param methodName the called method's name
+	 * @param parameters the call arguments
+	 * @param instance   the receiver, or {@code null}
+	 * @return whether it can
+	 */
+	private static boolean mayRunOtherCodeBeforeWriting(@Nonnull String methodKey, @Nonnull String methodName,
+			@Nullable Object[] parameters, @Nullable Object instance) {
+		if (parameters == null || !isAmong(CONTENT_READING_WRITERS, methodKey, methodName, instance)) {
+			return false;
+		}
+		return methodKey.startsWith("java.lang.classfile.ClassFile") || Arrays.stream(parameters)
+				.anyMatch(value -> value != null && (!isFromTheJdk(value) || isUnusualSound(value)));
+	}
+
+	/**
+	 * Tells whether an argument is a sound whose format has a class from outside
+	 * the JDK, or whose length is unknown or very large. The JDK opens the file for
+	 * a sound of unknown length again at the end, to write the length. It computes
+	 * the size as an {@code int}, which can overflow to the value for an unknown
+	 * length. The divisor leaves room for the AIFF writer, which can double the
+	 * size, and for the header.
+	 *
+	 * @param value the argument, of a class of the JDK
+	 * @return whether it is
+	 */
+	private static boolean isUnusualSound(@Nonnull Object value) {
+		if (!(value instanceof javax.sound.sampled.AudioInputStream sound)) {
+			return false;
+		}
+		int frameSize = sound.getFormat().getClass() == javax.sound.sampled.AudioFormat.class
+				? sound.getFormat().getFrameSize()
+				: 0;
+		return frameSize <= 0 || sound.getFrameLength() < 0
+				|| sound.getFrameLength() > Integer.MAX_VALUE / 4 / frameSize;
+	}
+
+	/**
 	 * Returns the arguments of a call with a file in place of the text that names
 	 * it, for the methods whose text is not their first argument.
 	 *
@@ -1445,6 +1498,14 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	@Nonnull
 	private static Object[] withNamedFile(@Nonnull String methodKey, @Nonnull String methodName,
 			@Nonnull Object[] parameters, @Nullable Object instance) {
+		if ("java.awt.color.ICC_Profile.getInstance".equals(methodKey)
+				&& parameterAt(parameters, 0) instanceof String profile) {
+			File found = colourProfileFile(profile);
+			if (found == null && COLOUR_PROFILES.contains(profile)) {
+				return new Object[0];
+			}
+			return found == null ? parameters : new Object[] { found };
+		}
 		if (!(parameterAt(parameters, 1) instanceof String name)) {
 			return parameters;
 		}
@@ -1489,28 +1550,58 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Tells whether a call asks for a colour profile that the JDK holds itself. The
-	 * JDK looks for a file of that name first, in the working folder and in the
-	 * folders of two properties.
-	 *
-	 * @param methodKey  the called method as declaring type and name
-	 * @param parameters the call arguments
-	 * @return whether the name leads to no file
+	 * The table of the system properties when this aspect was first used. The code
+	 * can put a table of its own in its place, which then answers the JDK.
 	 */
-	private static boolean isBuiltInColourProfile(@Nonnull String methodKey, @Nullable Object[] parameters) {
-		if (!"java.awt.color.ICC_Profile.getInstance".equals(methodKey)
-				|| !(parameterAt(parameters, 0) instanceof String name) || !COLOUR_PROFILES.contains(name)
-				|| new File(name).isFile()) {
-			return false;
+	@Nonnull
+	private static final Object SYSTEM_PROPERTIES = System.getProperties();
+
+	/**
+	 * Returns the file the JDK reads a colour profile from: the named one, or else
+	 * the first of that name below the folders of {@code java.iccprofile.path} and
+	 * then of {@code java.class.path}. Where the table of the properties was
+	 * replaced, the root of the file system stands for it, so only a policy that
+	 * allows every file allows the call.
+	 *
+	 * @param name the name given to the JDK
+	 * @return the file, or {@code null} if the JDK finds none
+	 */
+	@Nullable
+	private static File colourProfileFile(@Nonnull String name) {
+		File named = new File(name);
+		if (named.isAbsolute() || named.isFile()) {
+			return named;
+		}
+		if (System.getProperties() != SYSTEM_PROPERTIES) {
+			return new File(File.separator).getAbsoluteFile();
 		}
 		for (String property : List.of("java.iccprofile.path", "java.class.path")) {
 			for (String folder : System.getProperty(property, "").split(File.pathSeparator)) {
-				if (new File(folder + File.separator + name).isFile()) {
-					return false;
+				File candidate = new File(folder + File.separator + name);
+				if (!folder.isEmpty() && candidate.isFile()
+						&& ("java.class.path".equals(property) || isBelow(candidate, folder))) {
+					return candidate;
 				}
 			}
 		}
-		return true;
+		return null;
+	}
+
+	/**
+	 * Tells whether a file really lies below a folder, with links followed, as the
+	 * JDK asks for a colour profile.
+	 *
+	 * @param file   the file
+	 * @param folder the folder
+	 * @return whether it does
+	 */
+	private static boolean isBelow(@Nonnull File file, @Nonnull String folder) {
+		try {
+			String real = new File(folder).getCanonicalPath();
+			return file.getCanonicalPath().startsWith(real.endsWith(File.separator) ? real : real + File.separator);
+		} catch (IOException unresolvable) {
+			return false;
+		}
 	}
 
 	/**
@@ -1888,14 +1979,16 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Tells whether a class loader of the JDK defined an object's class.
+	 * Tells whether a class loader of the JDK defined an object's class, and the
+	 * class is no proxy, which runs the code of whoever made it.
 	 *
 	 * @param object the object
 	 * @return whether it did
 	 */
 	private static boolean isFromTheJdk(@Nonnull Object object) {
 		ClassLoader loader = object.getClass().getClassLoader();
-		return loader == null || loader == ClassLoader.getPlatformClassLoader();
+		return (loader == null || loader == ClassLoader.getPlatformClassLoader())
+				&& !java.lang.reflect.Proxy.isProxyClass(object.getClass());
 	}
 
 	/**
@@ -3661,6 +3754,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			instance = null;
 			attributes = new Object[0];
 		}
+		boolean mayRunOtherCode = mayRunOtherCodeBeforeWriting(declaringTypeName + "." + methodName, methodName,
+				parameters, instance);
 		if (namesAFileForTheJdk(declaringTypeName + "." + methodName, methodName, instance)) {
 			attributes = new Object[0];
 			parameters = withNamedFile(declaringTypeName + "." + methodName, methodName, parameters, instance);
@@ -3706,6 +3801,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				fullMethodSignature, thisJoinPoint);
 		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName, methodName,
 				parameters, parameterTypeNames(thisJoinPoint.getSignature()), instance);
+		if (mayRunOtherCode) {
+			actionsToValidate = List.of(Map.entry(WRITE_ACTION, true), Map.entry("overwrite", true));
+		}
 		@Nonnull
 		IgnoreValues ignoredParameters = parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature),
 				methodName, parameters, instance);
@@ -3757,7 +3855,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 							illegallyInteractedThroughParameter,
 							describeDeniedCall(thisJoinPoint, fullMethodSignature)
 									+ describeCaller(studentCalledMethod),
-									buildDenialReason("file", actionToCheck, noAllowRuleConfigured)));
+									mayRunOtherCode && "overwrite".equals(actionCheck.getKey())
+											? localize("security.advice.denial.reason.other.code.before.writing.file")
+											: buildDenialReason("file", actionToCheck, noAllowRuleConfigured)));
 				}
 			}
 			@Nullable

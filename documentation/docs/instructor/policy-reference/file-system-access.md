@@ -175,7 +175,17 @@ plain map of the Java library with texts, whole numbers or booleans, such as
 `KeyStore.getInstance(file, password)`, `MidiSystem.write` and `HttpResponse.BodyHandlers.ofFile`.
 Ares checks the file they name: a read needs `readAllFiles`, and a write needs the flag described
 above. [The contributor documentation](/contributor/subsystems/aop/block-file-system-access) lists
-these methods.
+these methods. `ICC_Profile.getInstance(name)` searches the working folder and the folders of the
+system properties `java.iccprofile.path` and `java.class.path`. The entry must cover the file it
+finds.
+
+Some of these writes need `createAllFiles` and `overwriteAllFiles` even for a new file. This holds
+where code of the caller can run before the library opens the file for the last time. In both modes
+it concerns a sound of unknown length, because the library opens its file twice. With
+instrumentation such a sound needs `readAllFiles` as well, because the second opening can read.
+With AspectJ the rule covers `ClassFile.buildTo` and `ClassFile.buildModuleTo` as well, sounds above
+512 MB, and sounds, pieces of music and XML documents whose class is not part of the Java library.
+The refusal names this reason.
 
 `createRestrictive(path)` builds an entry that names a path and grants nothing, which is how a deny-all default is expressed for a path that must still be mentioned.
 

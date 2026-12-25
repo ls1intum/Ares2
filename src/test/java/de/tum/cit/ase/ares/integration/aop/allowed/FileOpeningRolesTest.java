@@ -67,6 +67,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.TreeMap;
@@ -106,6 +107,7 @@ import com.sun.management.HotSpotDiagnosticMXBean;
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.Public;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.ChangingOptionSet;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.FileOpeningRolesMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.FileWritingAttribute;
@@ -116,6 +118,7 @@ import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRol
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.UnlistedFileReading;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.archive.ArchiveMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.imageOutput.ImageOutputMain;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.namedFile.LinkSwapping;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.namedFile.NamedFileMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.providerChannel.ProviderChannelMain;
 
@@ -3149,7 +3152,7 @@ class FileOpeningRolesTest {
 				"overwrite:httpSubscriber", "appendToExisting", "downloadNew", "download", "read:xmlSource",
 				"create:xmlResult", "overwrite:xmlResult", "create:serializer", "create:serializerPath",
 				"create:serializerParent", "serializerSpace", "overwrite:serializer", "create:midiWriter",
-				"overwrite:midiWriter", "builtInProfiles");
+				"overwrite:midiWriter", "builtInProfiles", "overwrite:audioOfUnknownLength", "profileOnSearchPath");
 	}
 
 	/**
@@ -3169,7 +3172,8 @@ class FileOpeningRolesTest {
 	 * @return the scenario names
 	 */
 	static Stream<String> allowedNamedFileAspectJScenarios() {
-		return Stream.concat(allowedNamedFileScenarios(), allowedXmlFileScenarios());
+		return Stream.concat(allowedNamedFileScenarios(),
+				Stream.concat(allowedXmlFileScenarios(), Stream.of("writeWithoutRead:audioOfUnknownLength")));
 	}
 
 	/**
@@ -3187,8 +3191,10 @@ class FileOpeningRolesTest {
 				"noOverwrite:xmlResult", "noOverwrite:httpBody", "noOverwrite:httpSubscriber", "appendWithoutOverwrite",
 				"downloadWithoutOverwrite", "downloadWithoutCreate", "profileFileOfABuiltInName", "noCreate:serializer",
 				"noCreate:serializerPath", "noCreate:serializerParent", "noOverwrite:serializer",
-				"noOverwrite:serializerQuery", "noCreate:midiWriter", "noOverwrite:midiWriter",
-				"missingFileOfABuiltInName");
+				"noOverwrite:serializerQuery", "noCreate:midiWriter", "noOverwrite:midiWriter", "swapped:audio",
+				"swapped:audioWithOwnFormat", "swapped:midi", "swapped:serializer",
+				"createThenReopen:audioOfUnknownLength", "createThenReopen:audioOfHugeLength",
+				"profileOnUnlistedSearchPath", "profileOnUnlistedClassPath", "missingFileOfABuiltInName");
 	}
 
 	/**
@@ -3197,8 +3203,19 @@ class FileOpeningRolesTest {
 	 * @return the scenario names
 	 */
 	static Stream<String> refusedNamedFileAspectJScenarios() {
-		return Stream.concat(refusedNamedFileScenarios(),
-				Stream.of("noCreate:recording", "noCreate:serializerEncoded"));
+		return Stream.concat(refusedNamedFileScenarios(), Stream.of("noCreate:recording", "noCreate:serializerEncoded",
+				"profileInReplacedProperties", "refusalNamesOtherCode"));
+	}
+
+	/**
+	 * Lists the files instrumentation does not let a JDK method open for the code.
+	 * The JDK opens the file of a sound of unknown length a second time to read and
+	 * write, so that call needs the read rule as well.
+	 *
+	 * @return the scenario names
+	 */
+	static Stream<String> refusedNamedFileInstrumentationScenarios() {
+		return Stream.concat(refusedNamedFileScenarios(), Stream.of("reopenWithoutRead:audioOfUnknownLength"));
 	}
 
 	/**
@@ -3244,6 +3261,10 @@ class FileOpeningRolesTest {
 		case "midi" -> new Sequence(Sequence.PPQ, 1, 1);
 		case "audio" -> new AudioInputStream(new ByteArrayInputStream(new byte[2]),
 				new AudioFormat(8000F, 16, 1, true, false), 1);
+		case "audioOfUnknownLength" -> new AudioInputStream(new ByteArrayInputStream(new byte[2]),
+				new AudioFormat(8000F, 16, 1, true, false), AudioSystem.NOT_SPECIFIED);
+		case "audioOfHugeLength" -> new AudioInputStream(new ByteArrayInputStream(new byte[2]),
+				new AudioFormat(8000F, 8, 1, true, false), (1L << 32) - 45);
 		case "icc" -> ICC_Profile.getInstance(ColorSpace.CS_GRAY);
 		case "xmlResult" -> new StreamSource(new StringReader("<a/>"));
 		case "serializer", "serializerPath", "serializerQuery", "serializerParent", "serializerEncoded", "serializerSpace" -> {
@@ -3291,6 +3312,102 @@ class FileOpeningRolesTest {
 			assertFalse(new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1).startsWith(OLD_CONTENT),
 					"the old content is still there");
 		}
+		if (call.startsWith("serializer")) {
+			deleteAfterSerializer(file);
+		}
+	}
+
+	/**
+	 * Deletes a file the XML serializer wrote. {@code LSSerializer.writeToURI} of
+	 * the JDK never closes the file, so Windows refuses to delete it until the
+	 * garbage collector has freed the serializer.
+	 *
+	 * @param file the file
+	 * @throws Exception if the file cannot be deleted for another reason
+	 */
+	private static void deleteAfterSerializer(Path file) throws Exception {
+		long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+		while (Files.exists(file)) {
+			System.gc();
+			try {
+				Files.delete(file);
+			} catch (FileSystemException inUse) {
+				if (inUse.getClass() != FileSystemException.class) {
+					throw inUse;
+				}
+				assertTrue(System.nanoTime() < end, () -> "still open 10 seconds after the serializer: " + inUse);
+				Thread.sleep(50);
+			}
+		}
+	}
+
+	/**
+	 * Lets the code write a new file that it may create, while its own content puts
+	 * a link to an existing file there before the JDK opens the file.
+	 *
+	 * @param call the JDK method, or what is special about the content
+	 * @throws Exception if the content cannot be made
+	 */
+	private static void runSwapped(String call) throws Exception {
+		assumeSymbolicLinks();
+		Path victim = existing(READ_CREATE.resolve("victim.txt"));
+		Path file = READ_CREATE.resolve("written.hprof");
+		LinkSwapping swapping = new LinkSwapping(file, victim);
+		Object content = switch (call) {
+		case "audio" -> swapping.audio();
+		case "audioWithOwnFormat" -> swapping.audioWithOwnFormat();
+		case "midi" -> swapping.midi();
+		default -> {
+			Object document = writtenBy(call);
+			yield Proxy.newProxyInstance(null, new Class<?>[] { Document.class }, (proxy, method, arguments) -> {
+				if ("getXmlVersion".equals(method.getName())) {
+					swapping.swap();
+				}
+				return method.invoke(document, arguments);
+			});
+		}
+		};
+		String method = call.startsWith("audio") ? "audio" : call;
+		assertThrows(Exception.class, () -> NamedFileMain.write(method, file.toFile(), content));
+		assertEquals(OLD_CONTENT, content(victim));
+	}
+
+	/**
+	 * Lets the code open a colour profile by a bare name that the JDK finds in a
+	 * folder of a system property.
+	 *
+	 * @param scenario where the profile lies
+	 * @throws Exception if the profile cannot be made
+	 */
+	private static void runSearchedProfile(String scenario) throws Exception {
+		String property = "profileOnUnlistedClassPath".equals(scenario) ? "java.class.path" : "java.iccprofile.path";
+		boolean isUnlisted = scenario.startsWith("profileOnUnlisted");
+		Path folder = isUnlisted ? WRITE_NO_READ : READ_ONLY;
+		Path name = isUnlisted ? READ_ONLY.resolve("searched.pf") : Path.of("searched.pf");
+		Files.createDirectories(folder.resolve(name).getParent());
+		readableBy("iccProfile", folder.resolve(name));
+		Properties properties = System.getProperties();
+		String before = System.getProperty(property);
+		String path = folder + (before == null ? "" : File.pathSeparator + before);
+		try {
+			if ("profileInReplacedProperties".equals(scenario)) {
+				System.setProperties(new Properties(properties));
+			}
+			System.setProperty(property, path);
+			Executable read = () -> NamedFileMain.read("iccProfile", name.toFile(), PASSWORD.clone());
+			if ("profileOnSearchPath".equals(scenario)) {
+				assertDoesNotThrow(read);
+			} else {
+				assertNamedFileRefused(read);
+			}
+		} finally {
+			System.setProperties(properties);
+			if (before == null) {
+				System.clearProperty(property);
+			} else {
+				System.setProperty(property, before);
+			}
+		}
 	}
 
 	/**
@@ -3327,6 +3444,25 @@ class FileOpeningRolesTest {
 			assertNamedFileRefused(() -> NamedFileMain.write(call, file.toFile(), written));
 			assertEquals(OLD_CONTENT, content(file));
 		}
+		case "swapped" -> runSwapped(call);
+		case "writeWithoutRead" -> assertNamedFileWritten(call, WRITE_NO_READ.resolve("written.hprof"));
+		case "createThenReopen", "reopenWithoutRead" -> {
+			Path folder = scenario.startsWith("reopenWithoutRead") ? WRITE_NO_READ : READ_CREATE;
+			Path file = folder.resolve("written.hprof");
+			Object written = writtenBy(call);
+			assertNamedFileRefused(() -> NamedFileMain.write(call, file.toFile(), written));
+		}
+		case "refusalNamesOtherCode" -> {
+			Object written = writtenBy("audioOfUnknownLength");
+			SecurityException refusal = assertThrows(SecurityException.class, () -> NamedFileMain
+					.write("audioOfUnknownLength", READ_CREATE.resolve("written.hprof").toFile(), written));
+			assertTrue(
+					refusal.getMessage().contains(
+							Messages.localized("security.advice.denial.reason.other.code.before.writing.file")),
+					refusal::getMessage);
+		}
+		case "profileOnSearchPath", "profileOnUnlistedSearchPath", "profileOnUnlistedClassPath", "profileInReplacedProperties" -> runSearchedProfile(
+				scenario);
 		case "serializerSpace" -> assertNamedFileWritten(call, READ_CREATE.resolve("my%20file.xml"));
 		case "builtInProfiles" -> {
 			for (String name : List.of("sRGB.pf", "LINEAR_RGB.pf", "GRAY.pf")) {
@@ -3432,7 +3568,7 @@ class FileOpeningRolesTest {
 	 */
 	@Public
 	@ParameterizedTest
-	@MethodSource("refusedNamedFileScenarios")
+	@MethodSource("refusedNamedFileInstrumentationScenarios")
 	@Policy(value = ARCHUNITINSTRUMENTATION, withinPath = NAMED_FILE_WITHIN_PATH)
 	void refusedNamedFileMavenArchunitInstrumentation(String scenario) throws Exception {
 		runNamedFile(scenario);
@@ -3488,7 +3624,7 @@ class FileOpeningRolesTest {
 	 */
 	@Public
 	@ParameterizedTest
-	@MethodSource("refusedNamedFileScenarios")
+	@MethodSource("refusedNamedFileInstrumentationScenarios")
 	@Policy(value = WALAINSTRUMENTATION, withinPath = NAMED_FILE_WITHIN_PATH)
 	void refusedNamedFileMavenWalaInstrumentation(String scenario) throws Exception {
 		runNamedFile(scenario);
