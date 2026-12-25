@@ -3,6 +3,7 @@ package de.tum.cit.ase.ares.api.policy;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
@@ -210,8 +211,10 @@ public class SecurityPolicyReaderAndDirector {
 		securityPolicyDirector = SecurityPolicyDirector.selectSecurityPolicyDirector(securityPolicy);
 		this.securityTestCaseFactoryAndBuilder = securityPolicyDirector.createTestCases(securityPolicy, projectRoot,
 				withinPath);
+		@Nonnull
+		Set<String> knownFolders = new HashSet<>();
 		for (Path other : otherPolicyFilePaths.apply(listedTestClasses(securityPolicy))) {
-			if (!protectPolicyOfAnotherTest(other, projectRoot, pathsProtectedFromChange)) {
+			if (!protectPolicyOfAnotherTest(other, projectRoot, pathsProtectedFromChange, knownFolders)) {
 				throw new SecurityException(Messages.localized("security.policy.run.unreadable"));
 			}
 		}
@@ -244,14 +247,15 @@ public class SecurityPolicyReaderAndDirector {
 	 * @param other                    the policy file, as the other test names it
 	 * @param projectRoot              the project folder
 	 * @param pathsProtectedFromChange where to add the paths
+	 * @param knownFolders             the folders already passed that are no links
 	 * @return whether every way could be followed
 	 */
 	private static boolean protectPolicyOfAnotherTest(@Nonnull Path other, @Nonnull Path projectRoot,
-			@Nonnull Set<Path> pathsProtectedFromChange) {
+			@Nonnull Set<Path> pathsProtectedFromChange, @Nonnull Set<String> knownFolders) {
 		try {
-			pathsProtectedFromChange.addAll(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(other));
-			parentsOfAnotherPolicy(other, projectRoot).forEach(
-					parent -> pathsProtectedFromChange.addAll(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(parent)));
+			pathsProtectedFromChange.addAll(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(other, knownFolders));
+			parentsOfAnotherPolicy(other, projectRoot).forEach(parent -> pathsProtectedFromChange
+					.addAll(PolicyFileWay.pathsOnTheWayToOrWhereItWouldBe(parent, knownFolders)));
 			return true;
 		} catch (SecurityException unresolvable) {
 			return false;
