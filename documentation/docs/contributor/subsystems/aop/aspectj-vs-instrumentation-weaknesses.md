@@ -85,7 +85,7 @@ layer AspectJ did not weave escapes enforcement:
   reached through `super(...)` are not woven either. The agent closes this gap
   in Postcompile: while a woven class loads, `JavaAspectJCallRewriter` puts a
   check before each such call, and `JavaAspectJCallCheck` asks the same aspects
-  that a direct call would. A reference is led through a private synthetic method
+  that a direct call does. A reference is led through a private synthetic method
   named `lambda$ares$...`; a refusal names the student's own method instead. A
   `super` call that hands tasks to a pool gets such a method too, so its tasks
   stay the checked ones until the call ends.
@@ -104,7 +104,7 @@ layer AspectJ did not weave escapes enforcement:
   override that only hands on.
 - AspectJ checks a call by the type the code names. Ares therefore refuses a
   class that lets a checked method stand for a method of an interface the
-  library class does not have, also with the agent.
+  library class does not have, even with the agent.
 - `Object` declares `notify`, `notifyAll` and `wait`, and most compilers name
   `Object` in `thread::notifyAll` and in `super.notifyAll()`. Ares cannot tell
   there that the object is a thread, so AspectJ checks only the direct call.

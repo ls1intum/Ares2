@@ -50,10 +50,10 @@ Two forms stay refused with the agent too:
   Ares refuses it in every configuration, even if the policy permits the target, because an object of
   such a class can give a false path or address. The student calls the method on a plain `File` or
   `Socket` instead.
-- A class that lets a checked JDK method stand for a method of an interface the JDK class does not have.
+- A class that lets a checked method of Java stand for a method of an interface the Java class does not have.
 
 An override that gives `super` another task than it got, for example `super.execute(new Task(r))`,
-counts as a thread of its own if the JDK calls the override, for example inside `submit`. Permit one
+counts as a thread of its own if Java calls the override, for example inside `submit`. Permit one
 more thread for it.
 
 Precompile does not check references, `super` calls and `super(...)`.
