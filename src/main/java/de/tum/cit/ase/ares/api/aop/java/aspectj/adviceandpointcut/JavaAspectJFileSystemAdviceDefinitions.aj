@@ -1208,13 +1208,13 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		@Nullable
 		String action = firstChangingAction(effectiveActions);
 		if (action == null || isPreferencesBackingStore(declaringTypeName)
-				|| isTempFileCreation(declaringTypeName, methodName)
-				|| makesAnExistingFolder(declaringTypeName, methodName, parameters, instance)) {
+				|| isTempFileCreation(declaringTypeName, methodName)) {
 			return;
 		}
 		@Nullable
 		final String[] protectedPaths = getValueFromSettings("pathsProtectedFromChange");
-		if (protectedPaths == null || protectedPaths.length == 0) {
+		if (protectedPaths == null || protectedPaths.length == 0
+				|| makesAnExistingFolder(declaringTypeName, methodName, parameters, instance)) {
 			return;
 		}
 		boolean foldersAboveCount = changesAFolderAbove(effectiveActions);
