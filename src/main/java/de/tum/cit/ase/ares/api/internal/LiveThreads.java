@@ -109,8 +109,10 @@ public final class LiveThreads {
 	 */
 	private static Method findTheListOfVirtualThreads() {
 		try {
-			return Class.forName(JavaInstrumentationAdviceThreadSystemToolbox.class.getName(), true, null)
-					.getMethod("virtualThreads"); //$NON-NLS-1$
+			Method list = Class.forName(JavaInstrumentationAdviceThreadSystemToolbox.class.getName(), true, null)
+					.getDeclaredMethod("virtualThreads"); //$NON-NLS-1$
+			list.setAccessible(true);
+			return list;
 		} catch (ReflectiveOperationException withoutTheAgent) {
 			return null;
 		}

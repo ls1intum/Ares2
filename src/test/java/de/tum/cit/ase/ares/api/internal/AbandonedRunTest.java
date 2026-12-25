@@ -42,6 +42,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledForJreRange;
 import org.junit.jupiter.api.condition.JRE;
 
+import de.tum.cit.ase.ares.testutilities.ChildJvm;
+
 /**
  * Checks when a run is abandoned, what later tests are told, and when the JVM
  * would end. Ending it is only recorded here.
@@ -345,6 +347,27 @@ class AbandonedRunTest {
 		} finally {
 			pool.shutdownNow();
 		}
+	}
+
+	/**
+	 * An exercise need not open the packages of the JDK. Ares then still tells an
+	 * empty pool from one with one or many planned tasks, and does not harm the
+	 * JVM. A JVM of its own checks this, since this one has them opened.
+	 *
+	 * @throws Exception if the JVM cannot be observed
+	 */
+	@Test
+	void plannedTasksAreFoundWithoutOpenedPackages() throws Exception {
+		List<String> command = ChildJvm.command();
+		command.removeIf(argument -> argument.startsWith("--add-"));
+		command.add("-cp");
+		command.add(System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")));
+		command.add(PoolsWithoutOpenedPackages.class.getName());
+		Process jvm = new ProcessBuilder(command).redirectErrorStream(true).start();
+		String output = new String(jvm.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+		assertThat(jvm.waitFor()).as(output).isZero();
+		assertThat(output).contains("scheduled empty: false", "scheduled 1: true", "scheduled 1000: true",
+				"delayed empty: false", "delayed 1: true", "delayed 1000: true");
 	}
 
 	/** Threads that start each other and end at once are found. */
@@ -812,5 +835,84 @@ class AbandonedRunTest {
 			assertThat(run.endOfPhase(before)).isEmpty();
 		}
 		assertThat(System.nanoTime() - start).isLessThan(TimeUnit.SECONDS.toNanos(2));
+	}
+
+	/** Prints whether Ares counts the thread of a pool that waits with a limit. */
+	static final class PoolsWithoutOpenedPackages {
+
+		/** Prevents creating instances of this program. */
+		private PoolsWithoutOpenedPackages() {
+		}
+
+		/**
+		 * Looks at both kinds of pools.
+		 *
+		 * @param arguments unused
+		 * @throws Exception if a pool cannot work
+		 */
+		@SuppressWarnings({ "unchecked", "rawtypes" })
+		public static void main(String[] arguments) throws Exception {
+			ScheduledThreadPoolExecutor scheduled = new ScheduledThreadPoolExecutor(1);
+			look("scheduled", scheduled, () -> scheduled.schedule(() -> {
+			}, 2, TimeUnit.HOURS));
+			BlockingQueue queue = new DelayQueue<PlannedTask>();
+			ThreadPoolExecutor delayed = new ThreadPoolExecutor(1, 1, 1, TimeUnit.HOURS, queue);
+			look("delayed", delayed, () -> queue.add(new PlannedTask()));
+		}
+
+		/**
+		 * Looks at one pool while it is empty, with one task and with many. Its thread
+		 * is a daemon, so a failure ends the JVM.
+		 *
+		 * @param kind what to print
+		 * @param pool the pool
+		 * @param plan plans one task
+		 * @throws Exception if the pool cannot work
+		 */
+		private static void look(String kind, ThreadPoolExecutor pool, Runnable plan) throws Exception {
+			LiveThreads before = LiveThreads.now();
+			pool.setThreadFactory(work -> {
+				Thread thread = new Thread(work);
+				thread.setDaemon(true);
+				return thread;
+			});
+			pool.setKeepAliveTime(1, TimeUnit.HOURS);
+			pool.allowCoreThreadTimeOut(true);
+			CompletableFuture<Thread> worker = new CompletableFuture<>();
+			pool.execute(() -> worker.complete(Thread.currentThread()));
+			for (int planned = 0; planned <= 1000; planned++) {
+				if (planned > 0) {
+					plan.run();
+				}
+				if (planned == 0 || planned == 1 || planned == 1000) {
+					awaitState(worker.get(), Thread.State.TIMED_WAITING);
+					System.out.println(
+							kind + " " + (planned == 0 ? "empty" : planned) + ": " + before.findsNewOnesBut(Set.of()));
+				}
+			}
+			pool.shutdownNow();
+			worker.get().join();
+		}
+	}
+
+	/** A task for a pool on a delay queue, due in two hours. */
+	private static final class PlannedTask implements Delayed, Runnable {
+
+		/** {@inheritDoc} */
+		@Override
+		public long getDelay(TimeUnit unit) {
+			return unit.convert(2, TimeUnit.HOURS);
+		}
+
+		/** {@inheritDoc} */
+		@Override
+		public int compareTo(Delayed other) {
+			return 0;
+		}
+
+		/** Does nothing, since it is never due. */
+		@Override
+		public void run() {
+		}
 	}
 }

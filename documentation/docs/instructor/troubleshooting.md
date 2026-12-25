@@ -139,12 +139,13 @@ The common pool, which runs parallel streams and most `CompletableFuture` tasks,
 works. Ares cannot tell whose task that is. If an earlier test left a task there, a later test that
 stops at its timeout still ends the run. Let each test wait for the tasks it started.
 
-A virtual thread the test started counts too, even while it waits. Ares lists virtual threads with the
-help of its agent, so keep the agent in the build, and do not set `jdk.trackAllThreads` to `false`.
-Otherwise Ares misses a virtual thread that waits without a time limit, and it can then go on during
-later tests. An older virtual thread, from an earlier test or a `@BeforeAll` method, counts while it
-works. A later test that stops at its timeout then still ends the run. Let the code that starts
-virtual threads wait for them.
+A virtual thread the test started counts too, even while it waits. Ares lists virtual threads with
+the help of its agent, so keep the agent in the build, and do not set `jdk.trackAllThreads` to
+`false`. Otherwise Ares misses a virtual thread that waits without a time limit, and it can then go
+on during later tests. Ares does not notice a virtual thread that runs only code of the JDK, such as
+`Thread.startVirtualThread(latch::await)`. An older virtual thread, from an earlier test or a
+`@BeforeAll` method, counts while it works. A later test that stops at its timeout then still ends
+the run. Let the code that starts virtual threads wait for them.
 
 If a test leaves many threads that are still ending, 50 ms can be too short. A policy of version 2 can
 set a longer time with `theGracePeriodIs`, next to `theStrictTimeoutIs` in

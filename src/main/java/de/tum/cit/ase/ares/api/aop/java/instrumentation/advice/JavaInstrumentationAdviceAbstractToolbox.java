@@ -1266,14 +1266,19 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 
 	/**
 	 * Reads a field through {@code sun.misc.Unsafe}, for a JDK field the module
-	 * system keeps closed to reflection.
+	 * system keeps closed to reflection. It can only read an object: a number read
+	 * as one would crash the JVM.
 	 *
 	 * @param owner the object
 	 * @param field the field
-	 * @return the value, or {@code null} if {@code Unsafe} cannot read it either
+	 * @return the value, or {@code null} for a primitive field or if {@code Unsafe}
+	 *         cannot read it either
 	 */
 	@Nullable
 	private static Object readFieldThroughUnsafe(@Nonnull Object owner, @Nonnull Field field) {
+		if (field.getType().isPrimitive()) {
+			return null;
+		}
 		try {
 			Class<?> unsafeClass = Class.forName("sun.misc.Unsafe");
 			Field theUnsafe = unsafeClass.getDeclaredField("theUnsafe");

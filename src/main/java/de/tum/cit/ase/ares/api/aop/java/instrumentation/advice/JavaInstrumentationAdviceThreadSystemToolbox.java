@@ -235,7 +235,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 * @throws ReflectiveOperationException if this JDK keeps no such list
 	 */
 	@Nonnull
-	public static List<Thread> virtualThreads() throws ReflectiveOperationException {
+	private static List<Thread> virtualThreads() throws ReflectiveOperationException {
 		Class<?> container = Class.forName("jdk.internal.vm.ThreadContainer");
 		Method threads = container.getMethod("threads");
 		Method children = container.getMethod("children");
@@ -253,9 +253,9 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 
 	/**
 	 * Tells whether a thread belongs to a pool that runs planned tasks and has none
-	 * now, so a wait with a time limit is only the wait for a new one. The size is
-	 * read from the field, since asking the queue takes a lock that code of a task
-	 * may hold.
+	 * now, so a wait with a time limit is only the wait for a new one. The queue
+	 * keeps its next task first in an array. Ares reads that array, since asking
+	 * the queue takes a lock that code of a task may hold.
 	 *
 	 * @param worker the thread
 	 * @return whether it is a thread of such a pool with an empty queue
@@ -267,13 +267,14 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		}
 		try {
 			Object queue = readField(ThreadPoolExecutor.class.getDeclaredField("workQueue"), pool);
-			Object size = readFieldOfExactJdkClass(queue,
-					"java.util.concurrent.ScheduledThreadPoolExecutor$DelayedWorkQueue", "size");
-			if (size == null) {
-				size = readFieldOfExactJdkClass(readFieldOfExactJdkClass(queue, "java.util.concurrent.DelayQueue", "q"),
-						"java.util.PriorityQueue", "size");
+			Object planned = readFieldOfExactJdkClass(queue,
+					"java.util.concurrent.ScheduledThreadPoolExecutor$DelayedWorkQueue", "queue");
+			if (planned == null) {
+				planned = readFieldOfExactJdkClass(
+						readFieldOfExactJdkClass(queue, "java.util.concurrent.DelayQueue", "q"),
+						"java.util.PriorityQueue", "queue");
 			}
-			return Integer.valueOf(0).equals(size);
+			return planned instanceof Object[] tasks && tasks[0] == null;
 		} catch (NoSuchFieldException | SecurityException unreadable) {
 			return false;
 		}
