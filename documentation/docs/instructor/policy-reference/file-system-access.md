@@ -99,7 +99,7 @@ Ares takes the temp directory from the values the Java Virtual Machine (JVM) sta
 
 `java.util.prefs.Preferences` counts as file access, but its backing store has no path to name, so only an entry `"*"` for the action concerned permits it.
 
-An XML parser counts as reading a file, even when the document is in memory: `DocumentBuilder`, `SAXParser` and `XMLReader` need an entry with `readAllFiles: true`. With AspectJ, a document held in a string needs that entry for the project folder, `"${PROJECT_ROOT}"`, or for `"*"`.
+An XML parser counts as reading a file, even when the document is in memory: `DocumentBuilder`, `SAXParser` and `XMLReader` need an entry with `readAllFiles: true`. With AspectJ, a document held in a string needs that entry for the project folder, `"${PROJECT_ROOT}"`, or for `"*"`. With instrumentation, Ares refuses an XML catalogue opened with `CatalogManager`, even under an entry for that file.
 
 Ares's own files, such as its messages, need no entry either. Ares reads them itself, not on behalf of the student code, so no rule about their names is needed. A file that merely has the same name as one of Ares's files gets the same check as any other.
 
@@ -114,6 +114,46 @@ Ares never lets student code change the policy file its test runs under, even wh
 The protection covers the file-system calls Ares watches, as every file rule does. Precompile reads no policy file while the tests run, so it has no such protection and needs none.
 
 ## Notes
+
+**Writing a file needs one flag, chosen by whether the file exists.** Opening a file for
+writing needs `createAllFiles` when the file does not exist yet and `overwriteAllFiles` when it
+does. That holds for every way of writing, from `Files.writeString` and `FileWriter` to
+`FileChannel.open` with `CREATE` and `RandomAccessFile` in mode `"rw"`. `createAllFiles` alone therefore lets the code write a new
+file with its content, and `overwriteAllFiles` alone lets it replace an existing file but not
+make one. `CREATE_NEW` always needs `createAllFiles`, and writing without `CREATE` always needs
+`overwriteAllFiles`. A later write through a file that is already open, such as
+`FileChannel.write`, needs `overwriteAllFiles`. `createAllFiles` is enough only where the code
+created the file through an opening that Ares checked, and only through what that opening
+returned. A channel the test class opened still needs `overwriteAllFiles`. With instrumentation,
+Ares checks a write or truncate through an open channel only where the code opens the channel and in
+transfers, not at each call. Ares refuses a write through a link that points to a missing file,
+while a copy or move with `REPLACE_EXISTING` replaces such a link under `overwriteAllFiles`.
+
+**An entry for a ZIP or JAR file covers what is inside.** Code can open an archive with
+`FileSystems.newFileSystem(path, env)` and use the usual file methods on the paths in it. Reading
+inside needs `readAllFiles` for the archive. Any change inside needs `overwriteAllFiles`, and making
+a new archive needs `createAllFiles` and `readAllFiles`. Ares refuses the inside of an archive that
+the code opened through a `URI`, a class loader, a link or another archive.
+With AspectJ, Ares refuses the inside of every archive while the class path holds a file system
+provider from outside the Java library. With AspectJ, the settings of the opening must be a
+plain map of the Java library with texts, whole numbers or booleans, such as
+`Map.of("create", "true")`.
+
+**The entries cover some Java library methods that open a file by themselves.** Examples are
+`KeyStore.getInstance(file, password)`, `MidiSystem.write` and `HttpResponse.BodyHandlers.ofFile`.
+Ares checks the file they name: a read needs `readAllFiles`, and a write needs the flag described
+above. [The contributor documentation](/contributor/subsystems/aop/block-file-system-access) lists
+these methods. `ICC_Profile.getInstance(name)` searches the working folder and the folders of the
+system properties `java.iccprofile.path` and `java.class.path`. The entry must cover the file it
+finds.
+
+Some of these writes need `createAllFiles` and `overwriteAllFiles` even for a new file. This holds
+where code of the caller can run before the library opens the file for the last time. In both modes
+it concerns a sound of unknown length, because the library opens its file twice. With
+instrumentation such a sound needs `readAllFiles` as well, because the second opening can read.
+With AspectJ the rule covers `ClassFile.buildTo` and `ClassFile.buildModuleTo` as well, sounds above
+512 MB, and sounds, pieces of music and XML documents whose class is not part of the Java library.
+The refusal names this reason.
 
 `createRestrictive(path)` builds an entry that names a path and grants nothing, which is how a deny-all default is expressed for a path that must still be mentioned.
 
