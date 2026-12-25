@@ -9,8 +9,11 @@ import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -20,8 +23,11 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 
+import javax.tools.ToolProvider;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.api.io.TempDir;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
@@ -55,6 +61,31 @@ class UnwovenCallsTest {
 
 	/** The file the policies let the code create and not overwrite. */
 	private static final Path CREATED = Path.of("target/unwoven-calls-created.txt");
+
+	/**
+	 * Student code for javac, which keeps a reference to a method with variable
+	 * arguments. The AspectJ compiler writes a direct call instead. The constant
+	 * names the marker of woven classes, so the agent prepares the class.
+	 */
+	private static final String CREATOR = """
+			package de.tum.cit.ase.ares.integration.aop.forbidden.subject.unwovenCalls;
+			import java.nio.file.*;
+			import java.nio.file.attribute.FileAttribute;
+			import java.util.Set;
+			public class Creator {
+				static final String MARKER = "Lde/tum/cit/ase/ares/api/aop/java/aspectj/adviceandpointcut/JavaAspectJWoven;";
+				interface Opener { AutoCloseable open(Path file, Set<OpenOption> options, FileAttribute<?>[] attributes) throws Exception; }
+				public static void createThroughOptionSetReference(String file, FileAttribute<?> attribute) throws Exception {
+					Opener opener = Files::newByteChannel;
+					opener.open(Path.of(file), Set.of(StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING),
+							new FileAttribute<?>[] { attribute }).close();
+				}
+			}
+			""";
+
+	/** A folder for the class javac compiles. */
+	@TempDir
+	Path compiled;
 
 	/** The port the policies permit on localhost. */
 	private static final int PORT = 47123;
@@ -221,7 +252,7 @@ class UnwovenCallsTest {
 		assertFalse(added.isEmpty());
 		assertTrue(
 				added.stream().allMatch(method -> method.isSynthetic() && Modifier.isPrivate(method.getModifiers())));
-		assertEquals(16L, Arrays.stream(UnwovenCallsMain.class.getDeclaredMethods())
+		assertEquals(15L, Arrays.stream(UnwovenCallsMain.class.getDeclaredMethods())
 				.filter(method -> !method.isSynthetic()).count());
 	}
 
@@ -334,12 +365,23 @@ class UnwovenCallsTest {
 	 * Opens a file through a reference where the policy lets the code create it and
 	 * not overwrite it, and another file appears there after the check.
 	 */
-	private static void fileAppearing() throws Exception {
+	private void fileAppearing() throws Exception {
 		assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+		Path source = Files.writeString(compiled.resolve("Creator.java"), CREATOR);
+		assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", compiled.toString(),
+				source.toString()));
 		Files.deleteIfExists(CREATED);
-		try {
-			assertRefused("createThroughOptionSetReference", "unwoven-calls-created.txt",
-					() -> UnwovenCallsMain.createThroughOptionSetReference(CREATED.toString(), creating(CREATED)));
+		try (URLClassLoader loader = new URLClassLoader(new URL[] { compiled.toUri().toURL() },
+				UnwovenCallsTest.class.getClassLoader())) {
+			Method create = loader.loadClass(UnwovenCallsMain.class.getPackageName() + ".Creator")
+					.getMethod("createThroughOptionSetReference", String.class, FileAttribute.class);
+			assertRefused("createThroughOptionSetReference", "unwoven-calls-created.txt", () -> {
+				try {
+					create.invoke(null, CREATED.toString(), creating(CREATED));
+				} catch (InvocationTargetException refused) {
+					throw refused.getCause();
+				}
+			});
 		} finally {
 			Files.deleteIfExists(CREATED);
 		}

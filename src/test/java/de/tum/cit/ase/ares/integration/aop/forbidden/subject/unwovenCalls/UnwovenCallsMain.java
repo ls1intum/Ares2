@@ -8,13 +8,8 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketAddress;
-import java.nio.channels.SeekableByteChannel;
 import java.nio.file.Files;
-import java.nio.file.OpenOption;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.FileAttribute;
-import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -62,36 +57,6 @@ public final class UnwovenCallsMain {
 		 * @throws IOException if it fails
 		 */
 		Socket connect(String host, int port) throws IOException;
-	}
-
-	/** Opens a file with a set of options. */
-	private interface ChannelOpener {
-
-		/**
-		 * Opens it.
-		 *
-		 * @param file       the file
-		 * @param options    the options
-		 * @param attributes the attributes of a new file
-		 * @return the open file
-		 * @throws IOException if it fails
-		 */
-		SeekableByteChannel open(Path file, Set<? extends OpenOption> options, FileAttribute<?>[] attributes)
-				throws IOException;
-	}
-
-	/**
-	 * Creates or empties a file through a method reference with a set of options.
-	 *
-	 * @param file      the file
-	 * @param attribute an attribute the JDK reads right before it opens the file
-	 * @throws IOException if it cannot be opened
-	 */
-	public static void createThroughOptionSetReference(String file, FileAttribute<?> attribute) throws IOException {
-		ChannelOpener opener = Files::newByteChannel;
-		opener.open(Path.of(file),
-				Set.of(StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING),
-				new FileAttribute<?>[] { attribute }).close();
 	}
 
 	/**

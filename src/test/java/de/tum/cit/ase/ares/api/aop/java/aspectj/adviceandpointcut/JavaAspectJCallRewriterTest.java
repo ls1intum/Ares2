@@ -71,16 +71,21 @@ class JavaAspectJCallRewriterTest {
 		/** Whether to prepare the classes. */
 		private final boolean prepare;
 
+		/** Whether to hide the marker from the agent this JVM runs with. */
+		private final boolean hideMarker;
+
 		/**
 		 * Creates the loader.
 		 *
-		 * @param folder  the folder
-		 * @param prepare whether to prepare the classes
+		 * @param folder     the folder
+		 * @param prepare    whether to prepare the classes
+		 * @param hideMarker whether to hide the marker from the agent of this JVM
 		 */
-		Loader(Path folder, boolean prepare) {
+		Loader(Path folder, boolean prepare, boolean hideMarker) {
 			super(new URL[0], JavaAspectJCallRewriterTest.class.getClassLoader());
 			this.folder = folder;
 			this.prepare = prepare;
+			this.hideMarker = hideMarker;
 		}
 
 		@Override
@@ -89,6 +94,10 @@ class JavaAspectJCallRewriterTest {
 				byte[] classFile = Files.readAllBytes(folder.resolve(name.replace('.', '/') + ".class"));
 				byte[] prepared = prepare ? JavaAspectJCallRewriter.rewrite(classFile, new HashSet<>()) : null;
 				byte[] used = prepared == null ? classFile : prepared;
+				if (hideMarker) {
+					used = new String(used, StandardCharsets.ISO_8859_1)
+							.replace("JavaAspectJWoven;", "JavaAspectJOther;").getBytes(StandardCharsets.ISO_8859_1);
+				}
 				return defineClass(name, used, 0, used.length);
 			} catch (IOException missing) {
 				throw new ClassNotFoundException(name, missing);
@@ -130,11 +139,6 @@ class JavaAspectJCallRewriterTest {
 						latch.await(); f.cancel(true); return latch.getCount();
 					}
 				}
-				static class Unreachable extends FileReader {
-					Unreachable(String s, boolean b, int k) throws IOException {
-						super(b ? s : "" + new FileReader(switch (k) { default -> { if (true) throw new IllegalStateException(); yield "x"; } }));
-					}
-				}
 				static class Overriding extends ScheduledThreadPoolExecutor {
 					Overriding() { super(1); }
 					@Override public void execute(Runnable task) { super.execute(task); }
@@ -163,7 +167,7 @@ class JavaAspectJCallRewriterTest {
 				case "primitives" -> { try (Closer c = new Closer(new Late())) { yield ((Late) c.pool()).later(() -> "done").toString().length(); } }
 					case "longs" -> { try (Closer c = new Closer(new Every())) { yield ((Every) c.pool()).twice(new CountDownLatch(2)); } }
 					case "branches" -> { try (Reader a = new Chosen(true, file.toString(), "x"); Reader b = new Chosen(false, "y", file.toString())) { yield a.read() + b.read(); } }
-					case "unreachable" -> { try (Reader a = new Unreachable(file.toString(), true, 0)) { yield (char) a.read(); } }
+					case "unreachable" -> { try (Reader a = (Reader) Class.forName("example.Unreachable").getConstructors()[0].newInstance(file.toString(), true, 0)) { yield (char) a.read(); } }
 					case "ownPrivate" -> new Marked().name();
 					case "interface" -> new Named().names(file.toFile());
 					case "initialiser" -> CONSTANT.apply(file.toFile()) == null;
@@ -179,15 +183,30 @@ class JavaAspectJCallRewriterTest {
 			}
 			""";
 
+	/**
+	 * A class for javac alone: the AspectJ compiler fails on it. javac leaves a new
+	 * without its unreachable constructor call before {@code super(...)}.
+	 */
+	private static final String UNREACHABLE = """
+			package example;
+			import java.io.*;
+			public class Unreachable extends FileReader {
+				public Unreachable(String s, boolean b, int k) throws IOException {
+					super(b ? s : "" + new FileReader(switch (k) { default -> { if (true) throw new IllegalStateException(); yield "x"; } }));
+				}
+			}
+			""";
+
 	/** Compiles the members with each compiler. */
 	@BeforeAll
 	static void compile() throws Exception {
 		Path source = Files.createDirectories(compiled.resolve("src/example")).resolve("Shapes.java");
 		Files.writeString(source, MEMBERS, StandardCharsets.UTF_8);
+		Path other = Files.writeString(source.resolveSibling("Unreachable.java"), UNREACHABLE, StandardCharsets.UTF_8);
 		Path javac = Files.createDirectories(compiled.resolve("javac"));
 		ByteArrayOutputStream messages = new ByteArrayOutputStream();
 		int exitCode = ToolProvider.getSystemJavaCompiler().run(null, messages, messages, "-nowarn", "-d",
-				javac.toString(), source.toString());
+				javac.toString(), source.toString(), other.toString());
 		assertEquals(0, exitCode, messages.toString(StandardCharsets.UTF_8));
 		CLASSES.put(Compiler.JAVAC, javac);
 		Path ajc = Files.createDirectories(compiled.resolve("ajc"));
@@ -232,7 +251,7 @@ class JavaAspectJCallRewriterTest {
 	 */
 	private String run(Path classes, String shape, boolean prepare) throws Exception {
 		Path file = Files.writeString(Files.createDirectories(tempDir.resolve("data")).resolve("file.txt"), "text");
-		try (Loader loader = new Loader(classes, prepare)) {
+		try (Loader loader = new Loader(classes, prepare, false)) {
 			Method go = loader.loadClass("example.Shapes").getMethod("go", String.class, Path.class);
 			return (String) go.invoke(null, shape, file);
 		}
@@ -252,8 +271,10 @@ class JavaAspectJCallRewriterTest {
 				Map.entry("initialiser", "true|"), Map.entry("null", "null pointer|"), Map.entry("failure", "missing|"),
 				Map.entry("serialisable", "true|"), Map.entry("serialisableBound", "true|"),
 				Map.entry("unreachable", "t|"), Map.entry("ownPrivate", "ownfalse|"));
-		return Stream.of(Compiler.values()).flatMap(compiler -> expected.entrySet().stream()
-				.map(shape -> Arguments.of(compiler, shape.getKey(), shape.getValue())));
+		return Stream.of(Compiler.values())
+				.flatMap(compiler -> expected.entrySet().stream()
+						.filter(shape -> compiler == Compiler.JAVAC || !"unreachable".equals(shape.getKey()))
+						.map(shape -> Arguments.of(compiler, shape.getKey(), shape.getValue())));
 	}
 
 	/** Every shape gives the same result and the same order of evaluation. */
@@ -270,24 +291,34 @@ class JavaAspectJCallRewriterTest {
 
 	/**
 	 * The added methods are hidden. A class with a checked call changes, also where
-	 * the compiler left an unreachable new before {@code super(...)} or wrote a
-	 * reference to a private method beside it. A class without one stays.
+	 * the compiler wrote a reference to a private method beside it. A class without
+	 * one stays.
 	 */
 	@ParameterizedTest
 	@EnumSource(Compiler.class)
 	void onlyClassesWithACheckedCallChange(Compiler compiler) throws Exception {
 		Path classes = CLASSES.get(compiler);
-		for (String name : List.of("Shapes", "Shapes$Late", "Shapes$Chosen", "Shapes$Unreachable", "Shapes$Marked")) {
+		for (String name : List.of("Shapes", "Shapes$Late", "Shapes$Chosen", "Shapes$Marked")) {
 			assertNotNull(JavaAspectJCallRewriter.rewrite(read(classes, name), new HashSet<>()), name);
 		}
 		assertNull(JavaAspectJCallRewriter.rewrite(read(classes, "Shapes$Named"), new HashSet<>()));
-		try (Loader loader = new Loader(classes, true)) {
+		try (Loader loader = new Loader(classes, true, false)) {
 			Class<?> prepared = loader.loadClass("example.Shapes");
 			assertTrue(Arrays.stream(prepared.getDeclaredMethods())
 					.filter(method -> method.getName().startsWith(JavaAspectJCallRewriter.HIDDEN_METHOD_PREFIX))
 					.allMatch(Method::isSynthetic));
 			assertFalse(JavaAspectJRewrittenClasses.contains(prepared));
 		}
+	}
+
+	/**
+	 * A {@code super(...)} behind an unreachable creation of the same class gets
+	 * its check.
+	 */
+	@Test
+	void aSuperConstructorBehindAnUnreachableCreationIsChecked() throws Exception {
+		assertNotNull(
+				JavaAspectJCallRewriter.rewrite(read(CLASSES.get(Compiler.JAVAC), "Unreachable"), new HashSet<>()));
 	}
 
 	/**
@@ -311,7 +342,7 @@ class JavaAspectJCallRewriterTest {
 	void aClassTheTransformerFailsOnIsNotCovered(Compiler compiler) throws Exception {
 		Path classes = CLASSES.get(compiler);
 		JavaAspectJCallRewriter transformer = new JavaAspectJCallRewriter();
-		try (Loader loader = new Loader(classes, false)) {
+		try (Loader loader = new Loader(classes, false, true)) {
 			Class<?> marked = loader.loadClass("example.Shapes$Marked");
 			byte[] classFile = read(classes, "Shapes$Marked");
 			String name = "example/Shapes$Marked";
