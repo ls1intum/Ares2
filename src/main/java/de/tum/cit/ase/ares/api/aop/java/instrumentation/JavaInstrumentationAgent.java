@@ -999,7 +999,8 @@ public final class JavaInstrumentationAgent {
 
 	/**
 	 * Rewrites every call to {@code Thread.start()} into a call to the given
-	 * replacement, leaving a record's generated methods alone.
+	 * replacement, leaving a record's generated methods alone. A call through
+	 * {@code super} stays: the replacement would call the override again.
 	 *
 	 * @param replacement the method each call is redirected to
 	 * @return the rewrite, applied to every method of a class
@@ -1008,7 +1009,8 @@ public final class JavaInstrumentationAgent {
 		net.bytebuddy.matcher.ElementMatcher.Junction<MethodDescription> matcher = ElementMatchers
 				.isDeclaredBy(Thread.class).and(ElementMatchers.named("start")).and(ElementMatchers.takesArguments(0));
 		return new net.bytebuddy.asm.AsmVisitorWrapper.ForDeclaredMethods().invokable(ElementMatchers.any(),
-				new RecordMethodsPassThrough(MemberSubstitution.relaxed().method(matcher).replaceWith(replacement)));
+				new RecordMethodsPassThrough(
+						MemberSubstitution.relaxed().method(matcher).onVirtualCall().replaceWith(replacement)));
 	}
 
 	/**

@@ -28,6 +28,11 @@ final class JavaAspectJRewrittenClasses {
 	 */
 	static final String OVERRIDDEN_CALL = "overridden-call ";
 
+	/**
+	 * Stands among the overrides of a class for a {@code super()} without values.
+	 */
+	static final String EMPTY_SUPER = "<init>()";
+
 	/** The prepared classes, each as its class loader's identity and its name. */
 	@Nonnull
 	private static final Set<String> KEYS = ConcurrentHashMap.newKeySet();
@@ -105,6 +110,18 @@ final class JavaAspectJRewrittenClasses {
 	 */
 	static boolean isConstructorOf(@Nonnull Signature signature) {
 		return signature instanceof ConstructorSignature && checksItsConstruction(signature.getDeclaringType());
+	}
+
+	/**
+	 * Like {@link #isConstructorOf}, for files. A class that hands no values to
+	 * {@code super()} leaves nothing to check there, so the file given to its own
+	 * constructor is checked instead.
+	 *
+	 * @param signature the signature of the intercepted call
+	 * @return {@code true} if the call needs no check of its own
+	 */
+	static boolean handsFilesToSuper(@Nonnull Signature signature) {
+		return isConstructorOf(signature) && !hasCheckedOverride(signature.getDeclaringType(), EMPTY_SUPER);
 	}
 
 	/**
