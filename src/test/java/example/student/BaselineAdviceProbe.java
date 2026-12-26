@@ -12,6 +12,7 @@ import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemAdviceDefinitions;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceAbstractToolbox;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceFileSystemToolbox;
+import de.tum.cit.ase.ares.testutilities.AdviceSettings;
 
 /**
  * Enters the real file-system check of either backend from a supervised frame,
@@ -42,7 +43,8 @@ public final class BaselineAdviceProbe {
 	 * Runs one call through the check of the given backend. On instrumentation an
 	 * execute call enters where the execute advice does, so a public
 	 * {@code loadLibrary} call meets the same choice to defer; the descriptor is
-	 * handed over as both signature and descriptor.
+	 * handed over as both signature and descriptor. Any other call pauses the JVM's
+	 * own copy of the checks, see {@link AdviceSettings#pauseJvmCopy()}.
 	 *
 	 * @param mode   the backend
 	 * @param action the file-system action the call performs
@@ -55,8 +57,14 @@ public final class BaselineAdviceProbe {
 					call.descriptor(), call.descriptor(), fieldsOf(call.instance()), call.parameters(),
 					call.instance());
 		} else if (mode == AOPMode.INSTRUMENTATION) {
-			JavaInstrumentationAdviceFileSystemToolbox.checkFileSystemInteraction(action, call.owner().getName(),
-					call.method(), call.descriptor(), fieldsOf(call.instance()), call.parameters(), call.instance());
+			Runnable resumeJvmCopy = AdviceSettings.pauseJvmCopy();
+			try {
+				JavaInstrumentationAdviceFileSystemToolbox.checkFileSystemInteraction(action, call.owner().getName(),
+						call.method(), call.descriptor(), fieldsOf(call.instance()), call.parameters(),
+						call.instance());
+			} finally {
+				resumeJvmCopy.run();
+			}
 		} else {
 			JavaAspectJFileSystemAdviceDefinitions.aspectOf().checkFileSystemInteraction(action, joinPointOf(call));
 		}

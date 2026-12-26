@@ -28,18 +28,9 @@ import de.tum.cit.ase.ares.api.securitytest.java.projectScanner.ProjectScanner;
 import de.tum.cit.ase.ares.api.securitytest.java.writer.Writer;
 
 /**
- * Security test case factory and builder.
- * <p>
- * Description: Factory and builder interface for producing and executing
- * security test cases in any programming language. This interface combines
- * elements of the Abstract Factory and Builder design patterns to generate,
- * configure, and execute security test cases. Implementations are responsible
- * for creating security test case instances, writing them to files, and
- * executing them according to a specified security policy.
- * <p>
- * Design Rationale: Using a combined factory and builder approach provides
- * flexibility in test case creation and execution, while promoting modular
- * design and adherence to the Single Responsibility Principle.
+ * Creates, writes and runs the security test cases a policy implies, for any
+ * programming language. It combines the Abstract Factory and Builder patterns;
+ * each language provides its own implementation.
  *
  * @since 2.0.0
  * @author Markus Paulsen
@@ -171,8 +162,8 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 
 	/**
 	 * Files that supervised code may not change while the tests run, whatever the
-	 * policy allows: the policy file this run was read from. Empty when no policy
-	 * file was read.
+	 * policy allows: every policy file of the test run, and the links and folders
+	 * on the way to each. Empty when no policy file is known.
 	 */
 	@Nonnull
 	protected List<Path> pathsProtectedFromChange = List.of();
@@ -304,6 +295,9 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 		// prefix, or the supervised code would be trusted by name and bypass every
 		// check. Fail closed before any analysis or execution.
 		ReservedPackageGuard.validatePackage(this.packageName);
+		if (!this.supervisedScopeWasDerived) {
+			ReservedPackageGuard.validateNoLibraryBelow(this.packageName);
+		}
 		// </editor-fold>
 
 		// <editor-fold desc="Test Case Creation">
@@ -375,6 +369,34 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 	 * @author Markus Paulsen
 	 */
 	public abstract void executeTestCases();
+
+	/**
+	 * Tells, read afresh, whether the created test cases and the verdict of their
+	 * analysis still apply, because nothing they depend on besides the policy has
+	 * changed. This factory cannot tell, so it answers {@code false}.
+	 *
+	 * @return whether the test cases may be armed again without analysis
+	 */
+	public boolean analysisStillApplies() {
+		return false;
+	}
+
+	/**
+	 * Installs the security settings again for test cases whose analysis already
+	 * passed with unchanged inputs. This factory analyses again.
+	 */
+	public void rearmTestCases() {
+		executeTestCases();
+	}
+
+	/**
+	 * Publishes the settings of test cases that were executed before, for a phase
+	 * the same policy guards. Unless a factory can leave out the checks that came
+	 * before, this executes the test cases again.
+	 */
+	public void publishSettingsAgain() {
+		executeTestCases();
+	}
 
 	/**
 	 * Names the files that supervised code may not change while the tests run, even

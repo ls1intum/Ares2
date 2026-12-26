@@ -45,6 +45,7 @@ import de.tum.cit.ase.ares.api.TestUtils;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.AresSecurityViolation;
 import de.tum.cit.ase.ares.api.context.TestContext;
 import de.tum.cit.ase.ares.api.context.TestType;
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FilePermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
 import de.tum.cit.ase.ares.api.policy.reader.yaml.SecurityPolicyYAMLReader;
@@ -129,6 +130,22 @@ class SecurityViolationFeedbackTest {
 	@Test
 	void highKeepsTheMessage() {
 		assertThat(SecurityViolationFeedback.render(fileRead(), SecurityViolationFeedbackLevel.HIGH)).isEqualTo(HIGH);
+	}
+
+	/**
+	 * DEBUG says to raise the number of the entry when the message says its limit
+	 * is used up, in English and German.
+	 */
+	@Test
+	void debugSaysToRaiseAUsedUpLimit() {
+		for (Locale locale : List.of(Locale.ENGLISH, Locale.GERMAN)) {
+			Locale.setDefault(locale);
+			String message = "blocked, " + Messages.localized("security.advice.denial.reason.limit.used.up.thread");
+			assertThat(SecurityViolationFeedback.render(
+					new SecurityViolationFeedback.Violation("thread", "create", "example.Task", message),
+					SecurityViolationFeedbackLevel.DEBUG, Optional.of("SecurityPolicy1.yml"))).isEqualTo(
+							SecurityViolationFeedbackTexts.debugLimit(message, Optional.of("SecurityPolicy1.yml")));
+		}
 	}
 
 	/** LOW names neither action, target nor caller. */
@@ -257,17 +274,41 @@ class SecurityViolationFeedbackTest {
 		}
 	}
 
-	/** A forbidden import names the refused package. */
+	/** A forbidden import gets one entry for every refused class. */
 	@Test
-	void aForbiddenImportGetsAPackageEntry() {
+	void aForbiddenImportGetsAnEntryPerClass() {
 		Locale.setDefault(Locale.ENGLISH);
 		SecurityViolationFeedback.Violation finding = new SecurityViolationFeedback.Violation("architecture", "import",
-				"java.net", HIGH);
+				"java.util.ArrayList, java.util.Map$Entry", HIGH);
 		assertThat(SecurityViolationFeedback.render(finding, SecurityViolationFeedbackLevel.DEBUG))
-				.isEqualTo(SecurityViolationFeedbackTexts.debug(HIGH, "import", "java.net", Optional.empty(),
-						SecurityViolationFeedbackTexts.lines("- importTheFollowingPackage: \"java.net\"")));
+				.isEqualTo(SecurityViolationFeedbackTexts.debug(HIGH, "import",
+						"java.util.ArrayList, java.util.Map$Entry", Optional.empty(),
+						SecurityViolationFeedbackTexts.lines("- importTheFollowingPackage: \"java.util.ArrayList\"",
+								"- importTheFollowingPackage: \"java.util.Map$Entry\"")));
 		assertThat(SecurityViolationFeedback.render(finding, SecurityViolationFeedbackLevel.MEDIUM))
 				.isEqualTo(SecurityViolationFeedbackTexts.low());
+	}
+
+	/**
+	 * A class whose name the policy reader would refuse gets the category hint, not
+	 * an entry, also beside a class it would accept.
+	 */
+	@Test
+	void anImportTheReaderWouldRefuseGetsTheCategoryHint() {
+		Locale.setDefault(Locale.ENGLISH);
+		SecurityViolationFeedback.Violation finding = new SecurityViolationFeedback.Violation("architecture", "import",
+				"java.util.List, org.example.not-a-name", HIGH);
+		assertThat(SecurityViolationFeedback.render(finding, SecurityViolationFeedbackLevel.DEBUG)).isEqualTo(
+				SecurityViolationFeedbackTexts.debugCategory(HIGH, "regardingPackageImports", Optional.empty()));
+	}
+
+	/** An import of test code gets no hint, since no entry can permit it. */
+	@Test
+	void anImportOfTestCodeGetsNoHint() {
+		SecurityViolationFeedback.Violation finding = new SecurityViolationFeedback.Violation("architecture",
+				"import.test.code", "org.example.PenguinTest", HIGH);
+		assertThat(SecurityViolationFeedback.isAllowable(finding)).isFalse();
+		assertThat(SecurityViolationFeedback.render(finding, SecurityViolationFeedbackLevel.DEBUG)).isEqualTo(HIGH);
 	}
 
 	/**
@@ -410,6 +451,31 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
+	 * A change to a policy file of the test run cannot be allowed, so DEBUG shows
+	 * the report without an entry, while MEDIUM names the file action and LOW shows
+	 * only the fixed text, neither naming the policy file.
+	 *
+	 * @param action the change the policy-file check refused
+	 * @param phrase the MEDIUM phrase key's last part
+	 */
+	@ParameterizedTest
+	@CsvSource({ "overwrite,file.overwrite", "create,file.create", "delete,file.delete" })
+	void aPolicyFileChangeGetsNoHint(String action, String phrase) {
+		SecurityViolationFeedback.Violation protectedFile = new SecurityViolationFeedback.Violation("protected", action,
+				"/exercise/policy.yaml", HIGH);
+		for (Locale locale : List.of(Locale.ENGLISH, Locale.GERMAN)) {
+			Locale.setDefault(locale);
+			assertThat(SecurityViolationFeedback.isAllowable(protectedFile)).isFalse();
+			assertThat(SecurityViolationFeedback.render(protectedFile, SecurityViolationFeedbackLevel.DEBUG,
+					Optional.of("SecurityPolicy1.yml"))).isEqualTo(HIGH);
+			assertThat(SecurityViolationFeedback.render(protectedFile, SecurityViolationFeedbackLevel.MEDIUM))
+					.doesNotContain("/exercise/policy.yaml").isEqualTo(SecurityViolationFeedbackTexts.medium(phrase));
+			assertThat(SecurityViolationFeedback.render(protectedFile, SecurityViolationFeedbackLevel.LOW))
+					.doesNotContain("/exercise/policy.yaml").isEqualTo(SecurityViolationFeedbackTexts.low());
+		}
+	}
+
+	/**
 	 * The runtime-type guard of each backend throws a real violation, which the
 	 * report recognises, while the same text thrown by a student is not one.
 	 *
@@ -535,15 +601,20 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
-	 * The DEBUG import entry reads back and allows the blocked package and the
-	 * packages below it, as every package permission does, but not a package that
-	 * merely starts with the same letters.
+	 * The DEBUG import entries read back and name the blocked classes, and a
+	 * package entry allows that package and those below it, but not one that merely
+	 * starts with the same letters.
 	 *
 	 * @param tempDir where the policy is written.
 	 * @throws Exception if the policy cannot be written or the check not reached
 	 */
 	@Test
-	void theDebugImportEntryAllowsThatPackageAndThoseBelowIt(@TempDir Path tempDir) throws Exception {
+	void theDebugImportEntriesAreReadBack(@TempDir Path tempDir) throws Exception {
+		var classes = readBack(Files.createDirectory(tempDir.resolve("classes")), "regardingPackageImports",
+				new SecurityViolationFeedback.Violation("architecture", "import",
+						"java.util.ArrayList, java.util.Map$Entry", HIGH)).regardingPackageImports();
+		assertThat(classes).extracting("importTheFollowingPackage").containsExactly("java.util.ArrayList",
+				"java.util.Map$Entry");
 		var permission = readBack(tempDir, "regardingPackageImports",
 				new SecurityViolationFeedback.Violation("architecture", "import", "java.net", HIGH))
 						.regardingPackageImports().get(0);

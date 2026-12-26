@@ -47,6 +47,24 @@ public class JavaArchitectureTestCaseTest {
 				"Exception message should include extracted identifier from the first line");
 	}
 
+	/**
+	 * The refusal names the method the student wrote, not the method AspectJ made
+	 * for an around advice, also when the report lists that one first.
+	 */
+	@Test
+	void theRefusalNamesTheWrittenMethodNotTheWovenOne() {
+		AssertionError error = new AssertionError("Rule 'Manipulates threads' was violated (2 times):\n"
+				+ "Method <a.A.execute_aroundBody0(java.lang.Runnable)> accesses <java.util.concurrent.Executor.execute(java.lang.Runnable)>\n"
+				+ "Method <a.A.feed()> calls method <a.A.execute_aroundBody1$advice(java.lang.Runnable)> in (A.java:3) transitively accesses <java.util.concurrent.Executor.execute(java.lang.Runnable)> by [a.A.execute_aroundBody1$advice(java.lang.Runnable)->a.A.execute_aroundBody0(java.lang.Runnable)]");
+
+		SecurityException thrown = assertThrows(SecurityException.class,
+				() -> JavaArchitectureTestCase.parseErrorMessage(error));
+
+		assertTrue(thrown.getMessage().contains("a.A.feed()"), thrown::getMessage);
+		assertTrue(thrown.getMessage().contains("java.util.concurrent.Executor.execute"), thrown::getMessage);
+		assertFalse(thrown.getMessage().contains("_aroundBody"), thrown::getMessage);
+	}
+
 	@Test
 	void testWriteArchitectureTestCase_invalidMode_throwsSecurityException() {
 		// Create a minimal JavaArchitectureTestCase using builder, with null
@@ -93,7 +111,7 @@ public class JavaArchitectureTestCaseTest {
 	}
 
 	/**
-	 * A forbidden package import is reported as a blocked action, with the package
+	 * A forbidden import is reported as a blocked action, with the forbidden class
 	 * as its target, so the feedback level applies to it as to every other one.
 	 */
 	@Test
@@ -105,7 +123,7 @@ public class JavaArchitectureTestCaseTest {
 				() -> JavaArchitectureTestCase.parseErrorMessage(error));
 		AresSecurityViolation violation = assertInstanceOf(AresSecurityViolation.class, thrown);
 		assertEquals("import", violation.action());
-		assertEquals("java.io", violation.target());
+		assertEquals("java.io.File", violation.target());
 	}
 
 	/**
@@ -123,17 +141,28 @@ public class JavaArchitectureTestCaseTest {
 		AresSecurityViolation rebuilt = assertInstanceOf(AresSecurityViolation.class,
 				JavaArchitectureTestCase.violationFromMessage(cached));
 		assertEquals("import", rebuilt.action());
-		assertEquals("java.io", rebuilt.target());
+		assertEquals("java.io.File", rebuilt.target());
 		assertEquals(thrown.getMessage(), rebuilt.getMessage());
 		assertTrue(JavaArchitectureTestCase.cachedFormOf(new SecurityException("call graph failed")).isEmpty());
 	}
 
 	/**
-	 * Two forbidden packages imported by one class are both named, together with
+	 * Only the AspectJ check gets a blocked action for a call it could not see; any
+	 * other caller gets a plain exception with the message.
+	 */
+	@Test
+	void anUnobservableCallOfAnotherCallerIsAPlainException() {
+		SecurityException created = JavaArchitectureTestCase.unobservableCall("java.io.File.delete()", "text");
+		assertEquals(SecurityException.class, created.getClass());
+		assertEquals("text", created.getMessage());
+	}
+
+	/**
+	 * Two forbidden classes imported by one class are both named, together with
 	 * that class.
 	 */
 	@Test
-	void testParseErrorMessage_withPackageImportViolation_extractsForbiddenPackages() {
+	void testParseErrorMessage_withPackageImportViolation_extractsForbiddenClasses() {
 		String message = "Architecture Violation [Priority: MEDIUM] - Rule 'Imports forbidden packages' was violated (2 times):\n"
 				+ "Class <com.example.Test> depends on <java.io.File> in (Test.java:0)\n"
 				+ "Class <com.example.Test> depends on <java.nio.file.Path> in (Test.java:0)";
@@ -142,17 +171,17 @@ public class JavaArchitectureTestCaseTest {
 				() -> JavaArchitectureTestCase.parseErrorMessage(error),
 				"parseErrorMessage should throw SecurityException for package import violations");
 		assertEquals(Messages.localized("security.archunit.package.import.violation.plural", "com.example.Test",
-				"java.io, java.nio.file"), thrown.getMessage());
+				"java.io.File, java.nio.file.Path"), thrown.getMessage());
 	}
 
 	/**
-	 * An import report naming no package is passed on whole rather than as a
-	 * refusal naming a made-up package.
+	 * An import report naming no imported class is passed on whole rather than as a
+	 * refusal naming a made-up one.
 	 */
 	@Test
-	void testParseErrorMessage_withPackageImportViolationNamingNoPackage_passesTheReportOn() {
+	void testParseErrorMessage_withPackageImportViolationNamingNoClass_passesTheReportOn() {
 		String message = "Architecture Violation [Priority: MEDIUM] - Rule 'Imports forbidden packages' was violated (1 times):\n"
-				+ "Class <com.example.Test> depends on <Unnamed> in (Test.java:0)";
+				+ "Class <com.example.Test> depends on something in (Test.java:0)";
 		SecurityException thrown = assertThrows(SecurityException.class,
 				() -> JavaArchitectureTestCase.parseErrorMessage(new AssertionError(message)));
 		assertEquals(Messages.localized("security.archunit.illegal.execution", message), thrown.getMessage());
@@ -336,10 +365,42 @@ public class JavaArchitectureTestCaseTest {
 	}
 
 	/**
-	 * A dependency on a package without a class segment names that whole package.
+	 * Bytecode allows brackets and commas inside a class name, where the report no
+	 * longer shows which part is the class. Such a name is shown whole, and leaves
+	 * no target a hint could offer.
 	 */
 	@Test
-	void namesAPackageWithoutAClassSegment() {
+	void showsAnUnusualNameWholeAndOffersNoTarget() {
+		AresSecurityViolation bracket = importRefusalOf(
+				"Method <com.example.Test.m()> calls method <foreign.Odd(Name.m(int, java.lang.String)> in (Test.java:3)");
+		AresSecurityViolation constructor = importRefusalOf(
+				"Method <com.example.Test.m()> calls constructor <foreign.Plain$Inner.<init>(int)> in (Test.java:3)");
+		AresSecurityViolation comma = importRefusalOf(
+				"Field <com.example.Test.f> has type <foreign.A, B> in (Test.java:0)");
+
+		AresSecurityViolation parameter = importRefusalOf(
+				"Method <com.example.Test.m()> calls method <foreign.Plain.m(other.Odd(Name)> in (Test.java:3)");
+
+		AresSecurityViolation field = importRefusalOf(
+				"Method <com.example.Test.m()> gets field <foreign.Odd(Name.VALUE> in (Test.java:3)");
+
+		assertEquals("unknown package", field.target());
+		assertTrue(field.getMessage().contains("foreign.Odd(Name"), field.getMessage());
+		assertEquals("unknown package", bracket.target());
+		assertTrue(bracket.getMessage().contains("foreign.Odd(Name.m("), bracket.getMessage());
+		assertEquals("unknown package", parameter.target());
+		assertTrue(parameter.getMessage().contains("foreign.Plain.m(other.Odd(Name)"), parameter.getMessage());
+		assertEquals("foreign.Plain$Inner", constructor.target());
+		assertEquals("unknown package", comma.target());
+		assertTrue(comma.getMessage().contains("foreign.A, B"), comma.getMessage());
+	}
+
+	/**
+	 * A class whose name starts in lower case is named like any other, since the
+	 * wording of the line, not the letter case, tells a class from a member.
+	 */
+	@Test
+	void namesAClassInLowerCase() {
 		String rule = Messages.localized("security.architecture.package.import");
 		String message = "Architecture Violation [Priority: MEDIUM] - Rule '" + rule + "' was violated (1 times):\n"
 				+ "Class <a.B> depends on <a.b.c> in (B.java:0)";
@@ -403,7 +464,8 @@ public class JavaArchitectureTestCaseTest {
 				+ "Class <com.example.Test> > depends on <java.io.File> in (Test.java:0)";
 		SecurityException thrown = assertThrows(SecurityException.class,
 				() -> JavaArchitectureTestCase.parseErrorMessage(new AssertionError(message)));
-		assertEquals(Messages.localized("security.archunit.package.import.violation", "com.example.Test", "java.io"),
+		assertEquals(
+				Messages.localized("security.archunit.package.import.violation", "com.example.Test", "java.io.File"),
 				thrown.getMessage());
 	}
 
@@ -427,11 +489,11 @@ public class JavaArchitectureTestCaseTest {
 	}
 
 	/**
-	 * A dependency on an array type names the package of the array's element type,
-	 * not the JVM's array notation.
+	 * A dependency on an array type names the array's element type, not the JVM's
+	 * array notation.
 	 */
 	@Test
-	void namesThePackageOfAnArrayElementType() {
+	void namesTheElementTypeOfAnArray() {
 		String rule = Messages.localized("security.architecture.package.import");
 		String message = "Architecture Violation [Priority: MEDIUM] - Rule '" + rule + "' was violated (1 times):\n"
 				+ "Method <a.B.m([Ljava.io.File;)> has parameter of type <[Ljava.io.File;> in (B.java:0)";
@@ -439,7 +501,48 @@ public class JavaArchitectureTestCaseTest {
 		SecurityException thrown = assertThrows(SecurityException.class,
 				() -> JavaArchitectureTestCase.parseErrorMessage(new AssertionError(message)));
 
-		assertEquals(Messages.localized("security.archunit.package.import.violation", "a.B", "java.io"),
+		assertEquals(Messages.localized("security.archunit.package.import.violation", "a.B", "java.io.File"),
 				thrown.getMessage());
+	}
+
+	/**
+	 * An annotated parameter is reported with its type before its method. The
+	 * refusal names the class of the method, not the package of that type.
+	 */
+	@Test
+	void namesTheClassOfAnAnnotatedParameter() {
+		AresSecurityViolation refusal = importRefusalOf(
+				"Parameter <java.lang.String> of method <com.example.Test.m(java.lang.String)> is annotated with <foreign.Mark> in (Test.java:0)");
+
+		assertEquals(
+				Messages.localized("security.archunit.package.import.violation", "com.example.Test", "foreign.Mark"),
+				refusal.getMessage());
+	}
+
+	/**
+	 * An interface that extends a forbidden one is reported with its own name. The
+	 * refusal names that interface, not its package.
+	 */
+	@Test
+	void namesAnInterfaceThatExtendsAForbiddenOne() {
+		AresSecurityViolation refusal = importRefusalOf(
+				"Interface <com.example.Test> extends interface <foreign.Mark> in (Test.java:0)");
+
+		assertEquals(
+				Messages.localized("security.archunit.package.import.violation", "com.example.Test", "foreign.Mark"),
+				refusal.getMessage());
+	}
+
+	/**
+	 * Has an import report of one line parsed.
+	 *
+	 * @param line the report line
+	 * @return the refusal
+	 */
+	private static AresSecurityViolation importRefusalOf(String line) {
+		String message = "Architecture Violation [Priority: MEDIUM] - Rule '"
+				+ Messages.localized("security.architecture.package.import") + "' was violated (1 times):\n" + line;
+		return assertThrows(AresSecurityViolation.class,
+				() -> JavaArchitectureTestCase.parseErrorMessage(new AssertionError(message)));
 	}
 }

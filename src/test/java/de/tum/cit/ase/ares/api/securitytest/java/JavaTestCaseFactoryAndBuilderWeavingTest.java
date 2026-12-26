@@ -3,6 +3,8 @@ package de.tum.cit.ase.ares.api.securitytest.java;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -80,6 +82,41 @@ class JavaTestCaseFactoryAndBuilderWeavingTest {
 		InOrder order = inOrder(creator, executer);
 		order.verify(creator).requireWovenSupervisedClasses(aopMode);
 		order.verify(executer).executeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(),
+				anyList(), anyList());
+	}
+
+	/**
+	 * Publishing the settings again repeats no check of the compiled classes and
+	 * hands the executer no architecture test case.
+	 *
+	 * @param aopMode the runtime enforcement under test
+	 */
+	@ParameterizedTest
+	@EnumSource(AOPMode.class)
+	void publishingAgainRepeatsNoCheck(AOPMode aopMode) {
+		JavaTestCaseFactoryAndBuilder factory = factoryFor(aopMode);
+		factory.executeTestCases();
+		clearInvocations(creator, executer);
+		factory.publishSettingsAgain();
+		verify(creator, never()).requireSupervisedClasses(any());
+		verify(creator, never()).requireWovenSupervisedClasses(any());
+		verify(executer).executeTestCases(any(), any(), eq(aopMode), anyList(), anyList(), anyList(), any(), any(),
+				eq(List.of()), anyList());
+	}
+
+	/**
+	 * Settings whose checks failed cannot be published again.
+	 *
+	 * @param aopMode the runtime enforcement under test
+	 */
+	@ParameterizedTest
+	@EnumSource(AOPMode.class)
+	void settingsWhoseChecksFailedAreNotPublishedAgain(AOPMode aopMode) {
+		JavaTestCaseFactoryAndBuilder factory = factoryFor(aopMode);
+		doThrow(new SecurityException("not woven")).when(creator).requireWovenSupervisedClasses(aopMode);
+		assertThrows(SecurityException.class, factory::executeTestCases);
+		assertThrows(IllegalStateException.class, factory::publishSettingsAgain);
+		verify(executer, never()).executeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(),
 				anyList(), anyList());
 	}
 

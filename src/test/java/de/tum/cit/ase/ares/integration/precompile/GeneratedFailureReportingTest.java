@@ -16,12 +16,14 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.platform.testkit.engine.EngineExecutionResults;
 import org.junit.platform.testkit.engine.Event;
 
 import de.tum.cit.ase.ares.api.internal.SecurityViolationFeedbackTexts;
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.PolicyValueValidator;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
 import de.tum.cit.ase.ares.testutilities.GeneratedCodeRuns;
@@ -30,7 +32,12 @@ import de.tum.cit.ase.ares.testutilities.GeneratedCodeRuns;
  * Runs the failure reporting a precompile run generates, end to end: the real
  * generator writes it into a project, the generated sources are compiled with
  * fixture tests, and nested JUnit runs show what a student would see.
+ * <p>
+ * Tagged for the part of the core integration jobs in maven.yml whose tests
+ * never activate a policy in their own JVM, since that slows every class loader
+ * opened later.
  */
+@Tag("core-shard-4")
 class GeneratedFailureReportingTest {
 
 	/** The message the policy sets for a failing test. */
@@ -1124,6 +1131,20 @@ class GeneratedFailureReportingTest {
 		}
 
 		/**
+		 * At DEBUG, a thread whose entry has no number left gets the hint to raise that
+		 * number.
+		 *
+		 * @throws Exception if the generated hook cannot be loaded
+		 */
+		@Test
+		void debugSaysToRaiseAUsedUpLimit() throws Exception {
+			String reason = inEnglish(() -> Messages.localized("security.advice.denial.reason.limit.used.up.thread"));
+			assertThat(renderedAtDebug(new Blocked("thread", "create", "example.Task because " + reason)))
+					.endsWith(inEnglish(() -> SecurityViolationFeedbackTexts.debugLimit("",
+							java.util.Optional.of("SecurityPolicy.yaml"))));
+		}
+
+		/**
 		 * At DEBUG, a target no single entry can name exactly gets only the category: a
 		 * command with arguments, whose boundaries the target text lost (one argument
 		 * holding a space reads as two), a target that is the wildcard {@code *}, port
@@ -1172,6 +1193,21 @@ class GeneratedFailureReportingTest {
 							"Main.run tried to illegally execute /bin/date but was blocked by Ares.", "execute",
 							"/bin/date", java.util.Optional.of("SecurityPolicy.yaml"), SecurityViolationFeedbackTexts
 									.lines("- executeTheCommand: \"/bin/date\"", "  withTheseArguments: []"))));
+		}
+
+		/**
+		 * A change to a policy file of the test run, which no entry can allow, gets no
+		 * allow hint at DEBUG, while privileged-only reporting at HIGH names only the
+		 * file action, as for any blocked file action.
+		 *
+		 * @throws Exception if the generated hook cannot be loaded
+		 */
+		@Test
+		void aPolicyFileChangeGetsNoHint() throws Exception {
+			assertThat(renderedAtDebug(new Blocked("protected", "overwrite", "/x/policy.yaml")))
+					.isEqualTo("Main.run tried to illegally overwrite /x/policy.yaml but was blocked by Ares.");
+			assertThat(inEnglish(() -> renderedBy(full, new Blocked("protected", "delete", "/x/policy.yaml"))))
+					.isEqualTo(inEnglish(() -> SecurityViolationFeedbackTexts.medium("file.delete")));
 		}
 
 		/**

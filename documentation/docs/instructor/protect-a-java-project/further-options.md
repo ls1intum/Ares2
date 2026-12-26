@@ -117,6 +117,13 @@ where the annotation is applied.
 Ares 2 is currently localised in German (`de_DE`) and English (`en_US`), where `en_US` is the
 fallback for any other locale.
 
+Student code can call `Locale.setDefault(Locale)` too. In a class with `@Public` or `@Hidden`, or a
+test with an Ares annotation, Ares sets the default locales again once the test has ended. The next
+test starts in the language it had before. In a class with `@Public` or `@Hidden`, that includes a
+change made while JUnit builds the test instance. Each dynamic test starts in the language that was
+set when its `@TestFactory` method returned. A thread that student code left running can still
+change the language afterwards.
+
 See the
 [`LocaleUser`](https://github.com/ls1intum/Ares2/blob/main/src/test/java/de/tum/cit/ase/ares/integration/testuser/LocaleUser.java)
 test for more examples.
@@ -154,7 +161,7 @@ Two further points apply whether or not a policy is present:
 
 The policy-free path **fixes the analysis and enforcement modes**: it always uses ArchUnit for static analysis and AspectJ for the runtime layer, and it discovers the build tool from the project itself. Two consequences follow:
 
-1. The ByteBuddy agent is not the enforcing mechanism here. The AspectJ weaving configured in [the Gradle walkthrough](./postcompile/gradle.md) or [the Maven walkthrough](./postcompile/maven.md) is what enforces at runtime. Without the weaving, Ares refuses the project, as it refuses an instrumentation exercise whose agent is missing. Every test then fails with a message naming a class that lacks the Ares aspects.
+1. The ByteBuddy agent is not the enforcing mechanism here, but attach it: without it, Ares refuses method references, `super` calls and `super(...)` to an operation it checks. The AspectJ weaving configured in [the Gradle walkthrough](./postcompile/gradle.md) or [the Maven walkthrough](./postcompile/maven.md) is what enforces at runtime. Without the weaving, Ares refuses the project, as it refuses an instrumentation exercise whose agent is missing. Every test then fails with a message naming a class that lacks the Ares aspects.
 2. Discovery has to succeed first, and it can fail. With no policy there is no explicitly selected build tool, so a project containing both a `pom.xml` and a `build.gradle` is rejected as ambiguous, and one containing neither is rejected as unsupported. Either failure happens **before** any enforcement is configured, so the restrictive configuration described above never takes effect in those cases; the build fails instead. See the [troubleshooting table](../troubleshooting.md).
 
 A minimal test that runs under this configuration:

@@ -8,10 +8,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import javax.xml.parsers.DocumentBuilderFactory;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.w3c.dom.Element;
@@ -25,6 +27,15 @@ class HiddenFeedbackReportArtifactsTest {
 
 	/** JUnit release used by the exercise report probes. */
 	private static final String JUNIT_VERSION = "6.1.3";
+
+	/** What Maven or Gradle prints when a download from a repository fails. */
+	private static final List<String> DOWNLOAD_FAILURES = List.of("Could not transfer artifact", "Could not GET '",
+			"Could not HEAD '");
+
+	/** The causes of a failed download that mean the repository is unreachable. */
+	private static final List<String> OUTAGE_CAUSES = List.of("timed out", "Connection refused", "Connection reset",
+			"No route to host", "UnknownHostException", "terminated the handshake", "status code: 429",
+			"status code 429", "status code: 5", "status code 5");
 
 	/** The fixed text of a failed hidden test. */
 	private static final String HIDDEN_FAILURE = "Ares Security Error (Reason: Student-Code; Stage: Execution): Hidden test failed.";
@@ -101,6 +112,7 @@ class HiddenFeedbackReportArtifactsTest {
 		String output = run(List.of(Path.of("examples/ares-exercise-gradle", launcher("gradlew", "gradlew.bat"))
 				.toAbsolutePath().toString(), "--no-daemon", "-p", project.toString(), "test"), project);
 		Path xml = project.resolve("build/test-results/test/TEST-org.example.HiddenFeedbackArtifactFixtureTest.xml");
+		requireReport(xml, output);
 		assertOpaqueFailure(xml);
 		assertThat(Files.readString(xml)).contains("VISIBLE_PUBLIC_REPORT", "PUBLIC_STDOUT", "PUBLIC_STDERR")
 				.doesNotContain("SECRET_HIDDEN");
@@ -127,6 +139,7 @@ class HiddenFeedbackReportArtifactsTest {
 						.formatted(JUNIT_VERSION));
 		String output = run(List.of(launcher("mvn", "mvn.cmd"), "-q", "test"), project);
 		Path xml = project.resolve("target/surefire-reports/TEST-org.example.HiddenFeedbackArtifactFixtureTest.xml");
+		requireReport(xml, output);
 		assertOpaqueFailure(xml);
 		assertThat(Files.readString(xml)).contains("VISIBLE_PUBLIC_REPORT", "PUBLIC_STDOUT", "PUBLIC_STDERR")
 				.doesNotContain("SECRET_HIDDEN");
@@ -166,6 +179,60 @@ class HiddenFeedbackReportArtifactsTest {
 		} finally {
 			Files.deleteIfExists(log);
 		}
+	}
+
+	/**
+	 * Requires the probe to have written its report. A probe that could not reach
+	 * the repository skips the test, as a missing external service does; any other
+	 * missing report fails it with the probe's output, which is otherwise lost with
+	 * its log.
+	 */
+	private static void requireReport(Path xml, String output) {
+		if (Files.exists(xml)) {
+			return;
+		}
+		Assumptions.assumeFalse(repositoryWasUnreachable(output),
+				() -> "The probe could not reach the repository:\n" + output);
+		throw new AssertionError("The probe wrote no report " + xml + ":\n" + output);
+	}
+
+	/**
+	 * Tells whether a build failed to download because the repository could not be
+	 * reached or was overloaded, rather than for a cause that lasts, such as a
+	 * missing artefact, a refused login or a wrong checksum. The cause stands on
+	 * the line of the failure, or on the next one, where Gradle prints it.
+	 */
+	static boolean repositoryWasUnreachable(String output) {
+		List<String> lines = output.lines().toList();
+		return IntStream.range(0, lines.size())
+				.anyMatch(index -> DOWNLOAD_FAILURES.stream().anyMatch(lines.get(index)::contains)
+						&& OUTAGE_CAUSES.stream().anyMatch(
+								String.join("\n", lines.subList(index, Math.min(index + 2, lines.size())))::contains));
+	}
+
+	/** Only an unreachable or overloaded repository counts as an outage. */
+	@Test
+	void onlyAnUnreachableRepositorySkipsTheProbe() {
+		assertThat(repositoryWasUnreachable(
+				"[ERROR] Could not transfer artifact a:b:pom:1 from/to central (https://repo.maven.apache.org/maven2): Connect to repo.maven.apache.org:443 failed: Connection refused"))
+						.isTrue();
+		assertThat(repositoryWasUnreachable(
+				"   > Could not GET 'https://repo.maven.apache.org/maven2/a/b/1/b-1.pom'. Received status code 429 from server: Too Many Requests"))
+						.isTrue();
+		assertThat(repositoryWasUnreachable(
+				"[ERROR] Could not transfer artifact a:b:pom:1 from/to central (https://repo.maven.apache.org/maven2): status code: 521, reason phrase: Web Server Is Down (521)"))
+						.isTrue();
+		assertThat(repositoryWasUnreachable(
+				"   > Could not GET 'https://repo.maven.apache.org/maven2/a/b/1/b-1.pom'.\n      > Connect to repo.maven.apache.org:443 failed: Connect timed out"))
+						.isTrue();
+		assertThat(repositoryWasUnreachable(
+				"[ERROR] Could not transfer artifact a:b:pom:1 from/to central (https://repo.maven.apache.org/maven2): status code: 401, reason phrase: Unauthorized (401)"))
+						.isFalse();
+		assertThat(repositoryWasUnreachable(
+				"[ERROR] Could not transfer artifact a:b:jar:1 from/to central (https://repo.maven.apache.org/maven2): Checksum validation failed"))
+						.isFalse();
+		assertThat(repositoryWasUnreachable("   > Could not find a:b:1.")).isFalse();
+		assertThat(repositoryWasUnreachable("[ERROR] Connection refused while compiling")).isFalse();
 	}
 
 	/** Finds a generated Gradle page for the named test. */

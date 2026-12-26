@@ -54,6 +54,7 @@ public final class JceRuntimeContract {
 				throw new AssertionError("A denied mutation changed the fixture: " + action);
 			}
 		}
+		requireDenied(() -> JceCryptoSubject.mutate(file, "view"), file, "Files.readAttributes");
 		verifyProvider(file, namespace);
 		verifyClassIdentity(file, namespace);
 		System.out.println("JCE_BOUNDARY_PASSED");
@@ -106,8 +107,8 @@ public final class JceRuntimeContract {
 	}
 
 	/**
-	 * Grants only fixture reads in every real settings copy, then restores them
-	 * under their locks.
+	 * Grants only fixture reads in every real settings copy, pinned to their real
+	 * place as installing a policy pins them, then restores them under their locks.
 	 */
 	private static void permitReads(String namespace, Path allowed, CheckedOperation operation) throws Exception {
 		Map<Field, Object> saved = new LinkedHashMap<>();
@@ -118,7 +119,8 @@ public final class JceRuntimeContract {
 				Object lock = settings.getMethod("getSettingsLock").invoke(null);
 				synchronized (lock) {
 					saved.put(paths, paths.get(null));
-					paths.set(null, new String[] { allowed.toAbsolutePath().toString() });
+					paths.set(null, settings.getMethod("pinnedPaths", String[].class).invoke(null,
+							(Object) new String[] { allowed.toAbsolutePath().toString() }));
 				}
 			}
 			operation.run();
@@ -165,13 +167,21 @@ public final class JceRuntimeContract {
 	 * fixture.
 	 */
 	private static void requireDenied(CheckedOperation operation, Path file) throws Exception {
+		requireDenied(operation, file, "");
+	}
+
+	/**
+	 * Accepts only a filesystem SecurityException naming the operation's actual
+	 * fixture and the given advice.
+	 */
+	private static void requireDenied(CheckedOperation operation, Path file, String advice) throws Exception {
 		try {
 			operation.run();
 		} catch (Exception failure) {
 			Throwable cause = failure;
 			while (cause != null) {
-				if (cause instanceof SecurityException
-						&& cause.getMessage().contains(file.toAbsolutePath().toString())) {
+				if (cause instanceof SecurityException && cause.getMessage().contains(file.toAbsolutePath().toString())
+						&& cause.getMessage().contains(advice)) {
 					return;
 				}
 				cause = cause.getCause();

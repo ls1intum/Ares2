@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -13,11 +14,16 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.MockitoAnnotations;
 
 import de.tum.cit.ase.ares.api.policy.director.SecurityPolicyDirector;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
+import de.tum.cit.ase.ares.api.policy.reader.ComposedSecurityPolicy;
 import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicyReader;
 import de.tum.cit.ase.ares.api.securitytest.TestCaseAbstractFactoryAndBuilder;
 
@@ -128,8 +134,178 @@ public class SecurityPolicyReaderAndDirectorTest {
 
 				new SecurityPolicyReaderAndDirector(securityPolicyFilePath, projectFolderPath).createTestCases();
 
-				verify(mockFactoryAndBuilder).protectFromChange(List.of(securityPolicyFilePath.toRealPath()));
+				verify(mockFactoryAndBuilder).protectFromChange(PolicyFileWay.pathsOnTheWayTo(securityPolicyFilePath));
 			}
+		}
+
+		/**
+		 * The policy files of the other tests of the run are protected too, after the
+		 * policy file read.
+		 */
+		@Test
+		@DisplayName("Should also protect the policy files of the other tests")
+		void shouldAlsoProtectThePolicyFilesOfTheOtherTests() throws Exception {
+			Path other = Files.writeString(tempDir.resolve("other-policy.yaml"), "other");
+			try (MockedStatic<SecurityPolicyReader> readerMock = mockStatic(SecurityPolicyReader.class);
+					MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+				stubReaderAndDirectorChain(readerMock, directorMock);
+				readerMock.when(() -> SecurityPolicyReader.selectSecurityPolicyReader(other, projectFolderPath))
+						.thenReturn(mockSecurityPolicyReader);
+
+				SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(securityPolicyFilePath)
+						.projectFolderPath(projectFolderPath).otherPolicyFilePaths(testClasses -> List.of(other))
+						.build().createTestCases();
+
+				List<Path> expected = new java.util.ArrayList<>(PolicyFileWay.pathsOnTheWayTo(securityPolicyFilePath));
+				PolicyFileWay.pathsOnTheWayTo(other).stream().filter(path -> !expected.contains(path))
+						.forEach(expected::add);
+				verify(mockFactoryAndBuilder).protectFromChange(expected);
+			}
+		}
+
+		/**
+		 * Every policy file the reader composed the policy from, parents included, is
+		 * protected under its real path, the policy file and the way to it first.
+		 */
+		@Test
+		@DisplayName("Should protect every file of the parent chain")
+		void shouldProtectEveryFileOfTheParentChain() throws Exception {
+			Path parent = Files.createFile(tempDir.resolve("parent.yaml"));
+			try (MockedStatic<SecurityPolicyReader> readerMock = mockStatic(SecurityPolicyReader.class);
+					MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+				stubReaderAndDirectorChain(readerMock, directorMock);
+				when(mockSecurityPolicyReader.readComposedSecurityPolicyFrom(securityPolicyFilePath, List.of()))
+						.thenReturn(new ComposedSecurityPolicy(mockSecurityPolicy,
+								List.of(securityPolicyFilePath.toRealPath(), parent.toRealPath())));
+
+				new SecurityPolicyReaderAndDirector(securityPolicyFilePath, projectFolderPath).createTestCases();
+
+				List<Path> expected = new ArrayList<>(PolicyFileWay.pathsOnTheWayTo(securityPolicyFilePath));
+				expected.add(parent.toRealPath());
+				verify(mockFactoryAndBuilder).protectFromChange(expected);
+			}
+		}
+
+		/**
+		 * The parents of this test's policy and of another test's policy are protected
+		 * together with the links their names pass, even a parent that does not exist
+		 * yet. A policy that cannot be read ends its own chain only.
+		 */
+		@Test
+		@DisplayName("Should protect the way to every parent, also for the policies of the other tests")
+		void shouldProtectTheWayToEveryParent() throws Exception {
+			String head = "thisPolicyFileCompliesToThePolicyVersion: 1\n";
+			Path folder = tempDir.toRealPath();
+			Path parent = Files.writeString(folder.resolve("parent.yaml"), head);
+			Path link = Files.createSymbolicLink(folder.resolve("link.yaml"), parent);
+			Files.writeString(securityPolicyFilePath, head + "extendsThePolicyFile: link.yaml\n");
+			Path other = Files.writeString(folder.resolve("other.yaml"), head + "extendsThePolicyFile: middle.yaml\n");
+			Path middle = Files.writeString(folder.resolve("middle.yaml"), head + "extendsThePolicyFile: later.yaml\n");
+			Path broken = Files.writeString(folder.resolve("broken.yaml"), "extendsThePolicyFile: [");
+			Path unknown = Files.writeString(folder.resolve("policy.txt"), "extendsThePolicyFile: parent.yaml");
+			Path loop = Files.writeString(folder.resolve("loop.yaml"), "extendsThePolicyFile: loop.yaml");
+			Path own = folder.resolve(securityPolicyFilePath.getFileName());
+			try (MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+				directorMock.when(() -> SecurityPolicyDirector.selectSecurityPolicyDirector(any()))
+						.thenReturn(mockSecurityPolicyDirector);
+				when(mockSecurityPolicyDirector.createTestCases(any(), any(), any())).thenReturn(mockFactoryAndBuilder);
+
+				SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(null)
+						.projectFolderPath(projectFolderPath)
+						.otherPolicyFilePaths(testClasses -> List.of(own, other, broken, unknown, loop)).build()
+						.createTestCases();
+
+				verify(mockFactoryAndBuilder).protectFromChange(
+						List.of(own, parent, link, other, middle, folder.resolve("later.yaml"), broken, unknown, loop));
+			}
+		}
+
+		/**
+		 * The parent of another test's policy is found also where the name of the field
+		 * is written with an escaped letter, as the loading of that policy finds it.
+		 * The link its name passes is protected too.
+		 *
+		 * @param field how the field is written
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = { "extendsThePolicyFile", "\"extends\\u0054hePolicyFile\"",
+				"\"extends\\x54hePolicyFile\"" })
+		@DisplayName("Should find the parent of another policy in every spelling of the field")
+		void shouldFindTheParentInEverySpellingOfTheField(String field) throws Exception {
+			String policy = Files.readString(Path.of("src/main/resources/ExampleConfiguration.yaml"));
+			Path folder = tempDir.toRealPath();
+			Path parent = Files.writeString(folder.resolve("parent.yaml"), policy);
+			Path link = Files.createSymbolicLink(folder.resolve("link.yaml"), parent);
+			Path other = Files.writeString(folder.resolve("other.yaml"), policy + "\n" + field + ": link.yaml\n");
+
+			assertEquals(List.of(other, parent), SecurityPolicyReader.selectSecurityPolicyReader(other, folder)
+					.readComposedSecurityPolicyFrom(other, List.of()).policyFiles());
+			try (MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+				directorMock.when(() -> SecurityPolicyDirector.selectSecurityPolicyDirector(any()))
+						.thenReturn(mockSecurityPolicyDirector);
+				when(mockSecurityPolicyDirector.createTestCases(any(), any(), any())).thenReturn(mockFactoryAndBuilder);
+
+				SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(null)
+						.projectFolderPath(projectFolderPath).otherPolicyFilePaths(testClasses -> List.of(other))
+						.build().createTestCases();
+
+				verify(mockFactoryAndBuilder).protectFromChange(List.of(other, parent, link));
+			}
+		}
+
+		/**
+		 * A policy of another test that lies behind a loop of links refuses the run
+		 * without naming its path or a cause, as that test may be hidden.
+		 */
+		@Test
+		@DisplayName("Should refuse an unreachable policy file of another test without naming it")
+		void shouldRefuseAnUnreachablePolicyOfAnotherTestWithoutNamingIt() throws Exception {
+			Path loop = Files.createSymbolicLink(tempDir.resolve("loop"), tempDir.resolve("loop"));
+			try (MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+				directorMock.when(() -> SecurityPolicyDirector.selectSecurityPolicyDirector(any()))
+						.thenReturn(mockSecurityPolicyDirector);
+				when(mockSecurityPolicyDirector.createTestCases(any(), any(), any())).thenReturn(mockFactoryAndBuilder);
+				SecurityPolicyReaderAndDirector director = SecurityPolicyReaderAndDirector.builder()
+						.securityPolicyFilePath(null).projectFolderPath(projectFolderPath)
+						.otherPolicyFilePaths(testClasses -> List.of(loop.resolve("secret.yaml"))).build();
+
+				SecurityException refusal = assertThrows(SecurityException.class, director::createTestCases);
+
+				assertEquals(de.tum.cit.ase.ares.api.localization.Messages.localized("security.policy.run.unreadable"),
+						refusal.getMessage());
+				assertNull(refusal.getCause());
+			}
+		}
+
+		/** The presets of the test's annotation reach the reader. */
+		@Test
+		@DisplayName("Should pass the annotation presets to the reader")
+		void shouldPassTheAnnotationPresetsToTheReader() {
+			List<SecurityPolicyPreset> presets = List.of(SecurityPolicyPreset.SWING);
+			try (MockedStatic<SecurityPolicyReader> readerMock = mockStatic(SecurityPolicyReader.class);
+					MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+				stubReaderAndDirectorChain(readerMock, directorMock);
+				when(mockSecurityPolicyReader.readComposedSecurityPolicyFrom(securityPolicyFilePath, presets))
+						.thenReturn(new ComposedSecurityPolicy(mockSecurityPolicy, List.of(securityPolicyFilePath)));
+
+				SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(securityPolicyFilePath)
+						.projectFolderPath(projectFolderPath).annotationPresets(presets).build().createTestCases();
+
+				verify(mockSecurityPolicyReader).readComposedSecurityPolicyFrom(securityPolicyFilePath, presets);
+			}
+		}
+
+		/** Presets cannot stand without a policy file naming the supervised code. */
+		@Test
+		@DisplayName("Should refuse annotation presets without a policy file")
+		void shouldRefuseAnnotationPresetsWithoutAPolicyFile() {
+			List<SecurityPolicyPreset> presets = List.of(SecurityPolicyPreset.SWING);
+
+			SecurityException refusal = assertThrows(SecurityException.class,
+					() -> new SecurityPolicyReaderAndDirector(null, projectFolderPath, Path.of(""), presets));
+
+			assertEquals(de.tum.cit.ase.ares.api.localization.Messages
+					.localized("security.policy.annotation.presets.without.file", presets), refusal.getMessage());
 		}
 
 		/** A policy file whose real location cannot be found stops the run. */
@@ -162,7 +338,7 @@ public class SecurityPolicyReaderAndDirectorTest {
 				// Assert
 				assertNotNull(result);
 				assertSame(instance, result);
-				verify(mockSecurityPolicyReader).readSecurityPolicyFrom(securityPolicyFilePath);
+				verify(mockSecurityPolicyReader).readComposedSecurityPolicyFrom(securityPolicyFilePath, List.of());
 				verify(mockSecurityPolicyDirector).createTestCases(mockSecurityPolicy, projectFolderPath, Path.of(""));
 			}
 		}
@@ -389,6 +565,240 @@ public class SecurityPolicyReaderAndDirectorTest {
 	}
 
 	/**
+	 * A policy file rewritten between two reads is read afresh, an unchanged one is
+	 * handed out again, and dropping the kept policy changes no result.
+	 *
+	 * @throws Exception if the policy cannot be written or the cache not reached
+	 */
+	@Test
+	@DisplayName("Should read a rewritten policy file afresh and reuse an unchanged one")
+	void shouldReadARewrittenPolicyFileAfresh() throws Exception {
+		try (MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+			stubDirectorForAnyPolicy(directorMock);
+			Files.writeString(securityPolicyFilePath, policyNaming("TestClass1"));
+			SecurityPolicy first = readThroughTheDirector();
+			SecurityPolicy unchanged = readThroughTheDirector();
+			Files.writeString(securityPolicyFilePath, policyNaming("TestClass2"));
+			SecurityPolicy rewritten = readThroughTheDirector();
+
+			assertSame(first, unchanged);
+			assertEquals(List.of("TestClass2"),
+					rewritten.regardingTheSupervisedCode().theFollowingClassesAreTestClasses());
+
+			readPolicies().clear();
+			SecurityPolicy reread = readThroughTheDirector();
+			assertNotSame(rewritten, reread);
+			assertEquals(rewritten, reread);
+		}
+	}
+
+	/**
+	 * A system property a placeholder expands to is part of what a kept policy
+	 * depends on, so a changed value is read afresh.
+	 *
+	 * @throws Exception if the policy cannot be written
+	 */
+	@Test
+	@DisplayName("Should read a policy afresh when a placeholder's property changed")
+	void shouldReadAPolicyAfreshWhenAPlaceholderChanged() throws Exception {
+		String userHome = System.getProperty("user.home");
+		try (MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+			stubDirectorForAnyPolicy(directorMock);
+			Files.writeString(securityPolicyFilePath, policyNaming("${user.home}"));
+			System.setProperty("user.home", "FirstHome");
+			SecurityPolicy first = readThroughTheDirector();
+			System.setProperty("user.home", "SecondHome");
+			SecurityPolicy second = readThroughTheDirector();
+
+			assertEquals(List.of("FirstHome"), first.regardingTheSupervisedCode().theFollowingClassesAreTestClasses());
+			assertEquals(List.of("SecondHome"),
+					second.regardingTheSupervisedCode().theFollowingClassesAreTestClasses());
+		} finally {
+			System.setProperty("user.home", userHome);
+		}
+	}
+
+	/**
+	 * Created test cases apply again only while the policy file holds the content
+	 * they were read from and the factory reports its own input unchanged; arming
+	 * again is left to the factory.
+	 *
+	 * @throws Exception if the policy cannot be written
+	 */
+	@Test
+	@DisplayName("Should reuse test cases only while the policy and the factory's input are unchanged")
+	void shouldReuseTestCasesOnlyWhileTheirInputIsUnchanged() throws Exception {
+		try (MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+			stubDirectorForAnyPolicy(directorMock);
+			Files.writeString(securityPolicyFilePath, policyNaming("ReuseTest"));
+			SecurityPolicyReaderAndDirector instance = new SecurityPolicyReaderAndDirector(securityPolicyFilePath,
+					projectFolderPath).createTestCases();
+			when(mockFactoryAndBuilder.analysisStillApplies()).thenReturn(true);
+			assertTrue(instance.analysisStillApplies());
+
+			when(mockFactoryAndBuilder.analysisStillApplies()).thenReturn(false);
+			assertFalse(instance.analysisStillApplies());
+
+			when(mockFactoryAndBuilder.analysisStillApplies()).thenReturn(true);
+			Files.writeString(securityPolicyFilePath, policyNaming("ReuseTestChanged"));
+			assertFalse(instance.analysisStillApplies());
+
+			instance.rearmTestCases();
+			verify(mockFactoryAndBuilder).rearmTestCases();
+		}
+	}
+
+	/**
+	 * A later creation that does not finish leaves nothing to reuse: neither when
+	 * reading its policy fails and the file then holds the earlier content again,
+	 * nor when its policy was read but creating its test cases failed.
+	 *
+	 * @throws Exception if the policy cannot be written
+	 */
+	@Test
+	@DisplayName("Should not reuse test cases once a later creation on the same instance failed")
+	void shouldNotReuseTestCasesOnceALaterCreationFailed() throws Exception {
+		try (MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+			stubDirectorForAnyPolicy(directorMock);
+			Files.writeString(securityPolicyFilePath, policyNaming("FirstCreation"));
+			SecurityPolicyReaderAndDirector instance = new SecurityPolicyReaderAndDirector(securityPolicyFilePath,
+					projectFolderPath).createTestCases();
+			when(mockFactoryAndBuilder.analysisStillApplies()).thenReturn(true);
+			assertTrue(instance.analysisStillApplies());
+
+			Files.writeString(securityPolicyFilePath, "not: [a policy");
+			assertThrows(RuntimeException.class, instance::createTestCases);
+			Files.writeString(securityPolicyFilePath, policyNaming("FirstCreation"));
+			assertFalse(instance.analysisStillApplies());
+
+			instance.createTestCases();
+			assertTrue(instance.analysisStillApplies());
+			Files.writeString(securityPolicyFilePath, policyNaming("SecondCreation"));
+			when(mockSecurityPolicyDirector.createTestCases(any(), eq(projectFolderPath), eq(Path.of(""))))
+					.thenThrow(new SecurityException("creating the test cases failed"));
+			assertThrows(SecurityException.class, instance::createTestCases);
+			assertFalse(instance.analysisStillApplies());
+		}
+	}
+
+	/**
+	 * A changed parent file ends the reuse although the policy file itself is
+	 * unchanged, and so does another policy file of the run to protect.
+	 *
+	 * @throws Exception if a policy cannot be written
+	 */
+	@Test
+	@DisplayName("Should not reuse test cases once a parent or another policy file of the run changed")
+	void shouldNotReuseTestCasesOnceAParentOrAnotherPolicyFileChanged() throws Exception {
+		Path folder = securityPolicyFilePath.toAbsolutePath().getParent();
+		Path parent = folder.resolve("ParentPolicy.yaml");
+		Path otherPolicy = folder.resolve("OtherPolicy.yaml");
+		java.util.List<Path> others = new java.util.ArrayList<>();
+		try (MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+			stubDirectorForAnyPolicy(directorMock);
+			Files.writeString(parent, policyNaming("ParentTest").replace("Version: 1", "Version: 2"));
+			Files.writeString(otherPolicy, policyNaming("OtherTest"));
+			Files.writeString(securityPolicyFilePath, policyNaming("ChildTest").replace("Version: 1", "Version: 2")
+					+ "extendsThePolicyFile: \"ParentPolicy.yaml\"\n");
+			SecurityPolicyReaderAndDirector instance = SecurityPolicyReaderAndDirector.builder()
+					.securityPolicyFilePath(securityPolicyFilePath).projectFolderPath(projectFolderPath)
+					.withinPath(Path.of("")).otherPolicyFilePaths(testClasses -> others).build().createTestCases();
+			when(mockFactoryAndBuilder.analysisStillApplies()).thenReturn(true);
+			assertTrue(instance.analysisStillApplies());
+
+			others.add(otherPolicy);
+			assertFalse(instance.analysisStillApplies());
+			others.clear();
+			assertTrue(instance.analysisStillApplies());
+
+			Files.writeString(parent, policyNaming("ChangedParentTest").replace("Version: 1", "Version: 2"));
+			assertFalse(instance.analysisStillApplies());
+		} finally {
+			Files.deleteIfExists(parent);
+			Files.deleteIfExists(otherPolicy);
+		}
+	}
+
+	/** Test cases created without a policy file are never reused. */
+	@Test
+	@DisplayName("Should never reuse test cases created without a policy file")
+	void shouldNeverReuseTestCasesWithoutAPolicyFile() {
+		try (MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+			directorMock.when(() -> SecurityPolicyDirector.selectSecurityPolicyDirector(null))
+					.thenReturn(mockSecurityPolicyDirector);
+			when(mockSecurityPolicyDirector.createTestCases(null, projectFolderPath, Path.of("")))
+					.thenReturn(mockFactoryAndBuilder);
+			when(mockFactoryAndBuilder.analysisStillApplies()).thenReturn(true);
+			assertFalse(new SecurityPolicyReaderAndDirector(null, projectFolderPath).createTestCases()
+					.analysisStillApplies());
+		}
+	}
+
+	/**
+	 * Lets the director accept any policy for the project folder set up before each
+	 * test.
+	 *
+	 * @param directorMock the static mock of the director selection
+	 */
+	private void stubDirectorForAnyPolicy(MockedStatic<SecurityPolicyDirector> directorMock) {
+		directorMock.when(() -> SecurityPolicyDirector.selectSecurityPolicyDirector(any()))
+				.thenReturn(mockSecurityPolicyDirector);
+		when(mockSecurityPolicyDirector.createTestCases(any(), eq(projectFolderPath), eq(Path.of(""))))
+				.thenReturn(mockFactoryAndBuilder);
+	}
+
+	/**
+	 * Creates test cases from the policy file with the real reader and returns the
+	 * policy the director was given.
+	 *
+	 * @return the policy read
+	 */
+	private SecurityPolicy readThroughTheDirector() {
+		new SecurityPolicyReaderAndDirector(securityPolicyFilePath, projectFolderPath).createTestCases();
+		ArgumentCaptor<SecurityPolicy> policy = ArgumentCaptor.forClass(SecurityPolicy.class);
+		verify(mockSecurityPolicyDirector, atLeastOnce()).createTestCases(policy.capture(), eq(projectFolderPath),
+				eq(Path.of("")));
+		return policy.getValue();
+	}
+
+	/**
+	 * Returns the kept policies.
+	 *
+	 * @return the cache
+	 * @throws ReflectiveOperationException if the field cannot be read
+	 */
+	private static java.util.Map<?, ?> readPolicies() throws ReflectiveOperationException {
+		java.lang.reflect.Field cache = de.tum.cit.ase.ares.api.policy.reader.yaml.SecurityPolicyYAMLReader.class
+				.getDeclaredField("READ_POLICIES");
+		cache.setAccessible(true);
+		return (java.util.Map<?, ?>) cache.get(null);
+	}
+
+	/**
+	 * Builds a minimal policy naming one test class.
+	 *
+	 * @param testClass the test class's name
+	 * @return the policy's text
+	 */
+	private static String policyNaming(String testClass) {
+		return """
+				thisPolicyFileCompliesToThePolicyVersion: 1
+				regardingTheSupervisedCode:
+				  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
+				  theSupervisedCodeUsesTheFollowingPackage: "com.example"
+				  theMainClassInsideThisPackageIs: "Main"
+				  theFollowingClassesAreTestClasses: ["%s"]
+				  theFollowingResourceAccessesArePermitted:
+				    regardingFileSystemInteractions: []
+				    regardingNetworkConnections: []
+				    regardingCommandExecutions: []
+				    regardingThreadCreations: []
+				    regardingPackageImports: []
+				    regardingTimeouts: []
+				""".formatted(testClass);
+	}
+
+	/**
 	 * Stubs the reader and the director for the project folder set up before each
 	 * test, with the director stubbed for an empty {@code withinPath}.
 	 */
@@ -405,7 +815,8 @@ public class SecurityPolicyReaderAndDirectorTest {
 			MockedStatic<SecurityPolicyDirector> directorMock, Path projectFolder) {
 		readerMock.when(() -> SecurityPolicyReader.selectSecurityPolicyReader(securityPolicyFilePath, projectFolder))
 				.thenReturn(mockSecurityPolicyReader);
-		when(mockSecurityPolicyReader.readSecurityPolicyFrom(securityPolicyFilePath)).thenReturn(mockSecurityPolicy);
+		when(mockSecurityPolicyReader.readComposedSecurityPolicyFrom(securityPolicyFilePath, List.of()))
+				.thenReturn(new ComposedSecurityPolicy(mockSecurityPolicy, List.of(securityPolicyFilePath)));
 		directorMock.when(() -> SecurityPolicyDirector.selectSecurityPolicyDirector(mockSecurityPolicy))
 				.thenReturn(mockSecurityPolicyDirector);
 		when(mockSecurityPolicyDirector.createTestCases(mockSecurityPolicy, projectFolder, Path.of("")))

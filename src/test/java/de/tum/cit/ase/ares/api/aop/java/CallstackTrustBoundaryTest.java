@@ -14,6 +14,7 @@ import com.foo.AllowedPackageMember;
 import com.foobar.UnrelatedPackageMember;
 
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ExemptedClassNests;
+import de.tum.cit.ase.ares.testutilities.AdviceSettings;
 
 import p.TrustedTest;
 import p.TrustedTestEvil;
@@ -31,10 +32,15 @@ import p.TrustedTestEvil;
  */
 class CallstackTrustBoundaryTest {
 
+	/**
+	 * Resets both copies of the settings, as a test that ended before in this JVM
+	 * leaves its mark in both.
+	 */
 	private static void resetSettings() throws Exception {
 		Method reset = JavaAOPTestCaseSettings.class.getDeclaredMethod("reset");
 		reset.setAccessible(true);
 		reset.invoke(null);
+		AdviceSettings.resetInstrumentationCopy();
 	}
 
 	@Test

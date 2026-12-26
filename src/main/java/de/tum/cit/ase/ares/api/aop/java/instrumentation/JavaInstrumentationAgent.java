@@ -5,8 +5,11 @@ import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Field;
 import java.lang.reflect.InaccessibleObjectException;
 import java.lang.reflect.Method;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -170,15 +173,40 @@ public final class JavaInstrumentationAgent {
 		putToolboxOnBootClassLoader(unsafeFactory);
 		initializeToolboxes();
 		captureTrustedStartupValues();
+		openToBootToolbox(inst, "java.net", JavaInstrumentationAdviceNetworkSystemToolbox.class);
+		openToBootToolbox(inst, "jdk.internal.vm", JavaInstrumentationAdviceThreadSystemToolbox.class);
+		pinBuiltInResolver();
 		java.lang.StackWalker walker = java.lang.StackWalker.getInstance();
 		walker.walk(stream -> stream.limit(1L).count());
 		java.nio.file.Files.exists(java.nio.file.Path.of("."));
 		preloadPlatformClass("sun.nio.fs.UnixException");
 		preloadPlatformClass("sun.nio.fs.WindowsException");
+		installAspectJCallRewriter(inst);
 
 		if (isPolicyCompiledIn()) {
 			installTransformersOnce();
 			registerCompiledRestrictedPackage();
+		}
+	}
+
+	/**
+	 * Installs the preparation of woven classes for AspectJ policies. The copy of
+	 * this class in a generated exercise comes without that preparation, so it is
+	 * looked up by name and left out there.
+	 *
+	 * @param inst The instrumentation instance.
+	 * @throws SecurityException if it is there but cannot be installed
+	 */
+	private static void installAspectJCallRewriter(Instrumentation inst) {
+		try {
+			Class.forName(JavaAOPTestCaseSettings.class.getPackageName()
+					+ ".aspectj.adviceandpointcut.JavaAspectJCallRewriter").getMethod("install", Instrumentation.class)
+					.invoke(null, inst);
+		} catch (ClassNotFoundException generatedExercise) {
+			return;
+		} catch (ReflectiveOperationException failure) {
+			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
+					.localize("security.instrumentation.agent.installation.error", "woven classes"), failure);
 		}
 	}
 
@@ -223,6 +251,7 @@ public final class JavaInstrumentationAgent {
 					throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
 							.localize("security.instrumentation.agent.not.attached"));
 				}
+				loadNestHosts(currentInstrumentation);
 				callWeaveRecord(bootWeaveRecord(), "open");
 				installAgentBuilder(currentInstrumentation, currentFactory, guardedPointcuts());
 				installThreadCallSiteBuilder(currentInstrumentation, currentFactory);
@@ -240,6 +269,19 @@ public final class JavaInstrumentationAgent {
 			}
 			activated = true;
 		}
+	}
+
+	/**
+	 * Loads the class each loaded class is nested in. Byte Buddy asks for it while
+	 * it transforms the nested one, and the JVM offers a class loaded at that
+	 * moment to no transformer, so it would miss the preparation for AspectJ
+	 * policies.
+	 *
+	 * @param inst The instrumentation instance.
+	 */
+	private static void loadNestHosts(Instrumentation inst) {
+		Arrays.stream(inst.getAllLoadedClasses()).filter(type -> type.getClassLoader() != null)
+				.forEach(Class::getNestHost);
 	}
 
 	/**
@@ -529,6 +571,8 @@ public final class JavaInstrumentationAgent {
 		return List.of(
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_READ_FILES,
 						JavaInstrumentationBindingDefinitions::createReadPathMethodBinding),
+				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_OPEN_WITH_AN_OPTION_SET,
+						JavaInstrumentationBindingDefinitions::createOpenWithOptionSetMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_OVERWRITE_FILES,
 						JavaInstrumentationBindingDefinitions::createOverwritePathMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_CREATE_FILES,
@@ -539,6 +583,8 @@ public final class JavaInstrumentationAgent {
 						JavaInstrumentationBindingDefinitions::createLoadLibrary0MethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_DELETE_FILES,
 						JavaInstrumentationBindingDefinitions::createDeletePathMethodBinding),
+				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_INSPECT_FILES,
+						JavaInstrumentationBindingDefinitions::createInspectPathMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_CREATE_THREADS,
 						JavaInstrumentationBindingDefinitions::createCreateThreadMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_EXECUTE_COMMANDS,
@@ -590,6 +636,54 @@ public final class JavaInstrumentationAgent {
 				throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
 						.localize("security.instrumentation.agent.toolbox.installation.failed", toolbox.getName()), e);
 			}
+		}
+	}
+
+	/**
+	 * Opens a package of the JDK to a toolbox in the boot class loader, without a
+	 * JVM argument. The network checks read in {@code java.net} which resolver the
+	 * JVM uses for host names, and without it refuse rules that allow a host only
+	 * by name. The thread checks list virtual threads through
+	 * {@code jdk.internal.vm}. Without that toolbox nothing is opened.
+	 *
+	 * @param inst            the instrumentation instance
+	 * @param packageName     the package of the JDK
+	 * @param originalToolbox the toolbox, whose copy in the boot class loader gets
+	 *                        access
+	 */
+	private static void openToBootToolbox(Instrumentation inst, String packageName, Class<?> originalToolbox) {
+		Module javaBase = Object.class.getModule();
+		Module toolbox;
+		try {
+			toolbox = Class.forName(originalToolbox.getName(), false, null).getModule();
+		} catch (ClassNotFoundException absent) {
+			return;
+		}
+		if (inst.isModifiableModule(javaBase)) {
+			inst.redefineModule(javaBase, Set.of(), Map.of(), Map.of(packageName, Set.of(toolbox)), Set.of(), Map.of());
+		}
+	}
+
+	/**
+	 * Makes the JVM choose the JDK's own resolver for host names, unless it chose
+	 * one before. It asks for a name while the platform class loader, which shows
+	 * no resolver from outside the JDK, is the context loader. On a thread of a
+	 * subclass of {@code Thread}, whose methods could run other code, it does
+	 * nothing.
+	 */
+	public static void pinBuiltInResolver() {
+		Thread thread = Thread.currentThread();
+		if (thread.getClass() != Thread.class) {
+			return;
+		}
+		ClassLoader original = thread.getContextClassLoader();
+		thread.setContextClassLoader(ClassLoader.getPlatformClassLoader());
+		try {
+			InetAddress.getAllByName("localhost");
+		} catch (UnknownHostException unresolved) {
+			return;
+		} finally {
+			thread.setContextClassLoader(original);
 		}
 	}
 
@@ -799,15 +893,18 @@ public final class JavaInstrumentationAgent {
 	 * advice class (resolving it while Mockito injects its dispatcher fails), the
 	 * deepest JDK internals, the stack walking the advice relies on (instrumenting
 	 * it causes a ClassCircularityError), and the agent's own classes. The
-	 * sun.nio.ch channel implementations stay watched on purpose: they implement
-	 * the guarded connect, send and receive methods.
+	 * sun.nio.ch channel implementations and the JDK's HTTP client class stay
+	 * watched on purpose: they implement the guarded connect, send and receive
+	 * methods.
 	 *
 	 * @return The matcher of the ignored classes.
 	 */
 	static ElementMatcher.Junction<TypeDescription> ignoredTypes() {
 		return ElementMatchers.nameStartsWith("net.bytebuddy.")
 				.or(ElementMatchers.nameStartsWith("org.mockito.internal.creation.bytebuddy.MockMethodAdvice"))
-				.or(ElementMatchers.nameStartsWith("jdk.internal."))
+				.or(ElementMatchers.nameStartsWith("jdk.internal.")
+						.and(ElementMatchers
+								.not(ElementMatchers.named(JavaInstrumentationPointcutDefinitions.HTTP_CLIENT_FACADE))))
 				.or(ElementMatchers.nameStartsWith("java.lang.invoke."))
 				.or(ElementMatchers.nameStartsWith("java.lang.reflect."))
 				.or(ElementMatchers.nameStartsWith("java.lang.StackWalker"))
@@ -902,7 +999,8 @@ public final class JavaInstrumentationAgent {
 
 	/**
 	 * Rewrites every call to {@code Thread.start()} into a call to the given
-	 * replacement, leaving a record's generated methods alone.
+	 * replacement, leaving a record's generated methods alone. A call through
+	 * {@code super} stays: the replacement would call the override again.
 	 *
 	 * @param replacement the method each call is redirected to
 	 * @return the rewrite, applied to every method of a class
@@ -911,7 +1009,8 @@ public final class JavaInstrumentationAgent {
 		net.bytebuddy.matcher.ElementMatcher.Junction<MethodDescription> matcher = ElementMatchers
 				.isDeclaredBy(Thread.class).and(ElementMatchers.named("start")).and(ElementMatchers.takesArguments(0));
 		return new net.bytebuddy.asm.AsmVisitorWrapper.ForDeclaredMethods().invokable(ElementMatchers.any(),
-				new RecordMethodsPassThrough(MemberSubstitution.relaxed().method(matcher).replaceWith(replacement)));
+				new RecordMethodsPassThrough(
+						MemberSubstitution.relaxed().method(matcher).onVirtualCall().replaceWith(replacement)));
 	}
 
 	/**

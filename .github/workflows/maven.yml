@@ -14,6 +14,19 @@ on:
 
 permissions: {}
 
+# The files whose contents name the Maven cache. The first three are what setup-java
+# hashes by default. The two tests start Maven builds of their own whose plugins the Ares
+# build never asks for; the Build jobs fill the cache with them, so a change to what those
+# builds fetch must give a new cache. Every workflow that restores this cache lists the same
+# files, which MavenCachePathsTest checks, since a different list silently misses the cache.
+env:
+  MAVEN_CACHE_PATHS: |
+    **/pom.xml
+    **/.mvn/wrapper/maven-wrapper.properties
+    **/.mvn/extensions.xml
+    **/src/test/java/de/tum/cit/ase/ares/integration/precompile/JceConsumerBuildTest.java
+    **/src/test/java/de/tum/cit/ase/ares/integration/HiddenFeedbackReportArtifactsTest.java
+
 concurrency:
   group: maven-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -22,7 +35,7 @@ jobs:
   # The mandatory gate, and it answers one question only: does the project build. Whether
   # the code is written the way this repository writes code is the static analysis job's
   # question. Everything else waits on this one, so a broken build costs one job rather
-  # than four. When no saved Maven cache matches, it also runs one test, the PMD and CPD
+  # than four. When no saved Maven cache matches, it also runs a few tests, the PMD and CPD
   # reports and Spotless to fill the cache, and a failure there stops the later jobs too.
   build:
     name: Build
@@ -46,6 +59,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-dependency-path: ${{ env.MAVEN_CACHE_PATHS }}
 
       # Checkstyle, PMD, CPD and SpotBugs are bound to package in the POM, so they would
       # run here as well and repeat what the static analysis job is for. The profile turns
@@ -80,6 +94,21 @@ jobs:
         if: steps.setup-java.outputs.cache-hit != 'true'
         run: mvn -B -ntp -q org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate -Dexpression=project.version -DforceStdout
 
+      # The two tests below start Maven builds of their own, with plugins the Ares build never
+      # asks for, and the core integration jobs would fetch those from Maven Central on every
+      # run. They also build through the Gradle wrapper, hence its restore. Changing what they
+      # fetch without changing a file listed in MAVEN_CACHE_PATHS needs a new cache by hand.
+      - name: Restore the Gradle wrapper distribution
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/wrapper/dists
+          key: ${{ runner.os }}-gradle-wrapper-${{ hashFiles('examples/ares-exercise-gradle/gradle/wrapper/gradle-wrapper.properties') }}
+
+      - name: Fill the Maven cache with what the tests' own Maven builds fetch
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: mvn -B -ntp test -Pintegration-core-tests -DfailIfNoTests=true '-Dtest=JceConsumerBuildTest#policyFreePostcompileArmsOnlyWhatTheOutputConfirms,HiddenFeedbackReportArtifactsTest'
+
   static-analysis:
     name: Static Code Analysis
     needs: build
@@ -99,6 +128,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-dependency-path: ${{ env.MAVEN_CACHE_PATHS }}
           cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # SpotBugs reads class files, and PMD needs them on its auxiliary classpath to tell a
@@ -163,6 +193,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-dependency-path: ${{ env.MAVEN_CACHE_PATHS }}
           cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       - name: Unit tests
@@ -245,6 +276,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-dependency-path: ${{ env.MAVEN_CACHE_PATHS }}
           cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # Method-level selection starts only the classes belonging to this mode. All
@@ -283,7 +315,7 @@ jobs:
           path: target/surefire-reports/
           if-no-files-found: warn
 
-  # Split over four runners because a handful of classes, which start child JVMs and real
+  # Split over five runners because a handful of classes, which start child JVMs and real
   # builds, take nearly all of the time. Test classes and test methods carry `core-shard-<n>`
   # tags, and a method also carries the tag of its class. The expressions form a decision
   # tree: a test runs in the first part whose tag it carries, otherwise in the last, so every
@@ -311,7 +343,10 @@ jobs:
             groups: '!core-shard-1 & !core-shard-2 & core-shard-3'
           - name: part 4
             slug: part-4
-            groups: '!core-shard-1 & !core-shard-2 & !core-shard-3'
+            groups: '!core-shard-1 & !core-shard-2 & !core-shard-3 & core-shard-4'
+          - name: part 5
+            slug: part-5
+            groups: '!core-shard-1 & !core-shard-2 & !core-shard-3 & !core-shard-4'
     permissions:
       contents: read
     steps:
@@ -326,6 +361,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-dependency-path: ${{ env.MAVEN_CACHE_PATHS }}
           cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # JceConsumerBuildTest runs real builds through the Gradle wrapper, which would otherwise
@@ -400,6 +436,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-dependency-path: ${{ env.MAVEN_CACHE_PATHS }}
           cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # Every artefact contains a file called jacoco.exec, so they must land in
@@ -510,6 +547,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-dependency-path: ${{ env.MAVEN_CACHE_PATHS }}
 
       - name: Build
         run: mvn clean package -DskipTests -Pwithout-quality-gates
@@ -527,6 +565,18 @@ jobs:
       - name: Fill the Maven cache with the plugin the Examples workflow reads the version with
         if: steps.setup-java.outputs.cache-hit != 'true'
         run: mvn -B -ntp -q org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate '-Dexpression=project.version' -DforceStdout
+
+      # The tests' own Maven builds, as in Build; see there.
+      - name: Restore the Gradle wrapper distribution
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/wrapper/dists
+          key: ${{ runner.os }}-gradle-wrapper-${{ hashFiles('examples/ares-exercise-gradle/gradle/wrapper/gradle-wrapper.properties') }}
+
+      - name: Fill the Maven cache with what the tests' own Maven builds fetch
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: mvn -B -ntp test '-Pintegration-core-tests' '-DfailIfNoTests=true' '-Dtest=JceConsumerBuildTest#policyFreePostcompileArmsOnlyWhatTheOutputConfirms,HiddenFeedbackReportArtifactsTest'
 
   # The `unit-tests` job on Windows, without the coverage profile, so the coverage report
   # stays a Linux figure.
@@ -552,6 +602,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-dependency-path: ${{ env.MAVEN_CACHE_PATHS }}
           cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       - name: Unit tests
@@ -591,7 +642,10 @@ jobs:
             groups: '!core-shard-1 & !core-shard-2 & core-shard-3'
           - name: part 4
             slug: part-4
-            groups: '!core-shard-1 & !core-shard-2 & !core-shard-3'
+            groups: '!core-shard-1 & !core-shard-2 & !core-shard-3 & core-shard-4'
+          - name: part 5
+            slug: part-5
+            groups: '!core-shard-1 & !core-shard-2 & !core-shard-3 & !core-shard-4'
     permissions:
       contents: read
     defaults:
@@ -609,6 +663,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-dependency-path: ${{ env.MAVEN_CACHE_PATHS }}
           cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # As in the `core-integration-tests` job: JceConsumerBuildTest runs real builds through
@@ -638,11 +693,12 @@ jobs:
   #
   # `selector` holds the class patterns, with `{0}` for the AOP method suffixes and `{1}` for
   # the architecture ones. WALA + instrumentation is the slowest combination on Windows, so
-  # its four patterns are divided between three rows. The forbidden AOP pattern is split
-  # again: the second row selects the `FileSystem*Test` classes, and the third row takes the
-  # rest by excluding exactly that pattern with `!`. Together the rows select the classes of
-  # the ArchUnit + AspectJ row, so every class still runs once; CoreShardPartitionTest checks
-  # that the rows still add up.
+  # its four patterns are divided between four rows. Both AOP patterns are split again: the
+  # row "file opening roles" selects only `FileOpeningRolesTest`, by far the longest class,
+  # and the row "forbidden file system" only the `FileSystem*Test` classes. The rows
+  # "allowed and architecture" and "forbidden other" take the rest by excluding exactly these
+  # patterns with `!`. Together the rows select the classes of the ArchUnit + AspectJ row, so
+  # every class still runs once; CoreShardPartitionTest checks that the rows still add up.
   windows-enforcement-integration-tests:
     name: Windows Enforcement Integration Tests (${{ matrix.name }})
     needs: windows-build
@@ -662,7 +718,13 @@ jobs:
             slug: wala-instrumentation-allowed-architecture
             method-suffixes: '*MavenWalaInstrumentation+*_wala_instrumentation'
             architecture-method-suffixes: '*MavenWalaInstrumentation_test'
-            selector: 'de.tum.cit.ase.ares.integration.aop.allowed.*Test#{0},de.tum.cit.ase.ares.integration.aop.allowed.FileSystemAccessTest$*#{0},de.tum.cit.ase.ares.integration.architecture.forbidden.*Test#{1}'
+            selector: 'de.tum.cit.ase.ares.integration.aop.allowed.*Test#{0},!de.tum.cit.ase.ares.integration.aop.allowed.FileOpeningRolesTest,de.tum.cit.ase.ares.integration.aop.allowed.FileSystemAccessTest$*#{0},de.tum.cit.ase.ares.integration.architecture.forbidden.*Test#{1}'
+            reuse-forks: 'true'
+          - name: WALA + instrumentation, file opening roles
+            slug: wala-instrumentation-file-opening-roles
+            method-suffixes: '*MavenWalaInstrumentation+*_wala_instrumentation'
+            architecture-method-suffixes: '*MavenWalaInstrumentation_test'
+            selector: 'de.tum.cit.ase.ares.integration.aop.allowed.FileOpeningRolesTest#{0}'
             reuse-forks: 'true'
           - name: WALA + instrumentation, forbidden file system
             slug: wala-instrumentation-forbidden-file-system
@@ -693,6 +755,7 @@ jobs:
           java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
           cache: 'maven'
+          cache-dependency-path: ${{ env.MAVEN_CACHE_PATHS }}
           cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
       # The suffixes and the class patterns are those of the matching entries of the

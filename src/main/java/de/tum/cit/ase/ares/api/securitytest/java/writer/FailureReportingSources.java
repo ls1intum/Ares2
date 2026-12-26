@@ -1354,11 +1354,12 @@ final class FailureReportingSources {
 					if ("DEBUG".equals(@SETTINGS@.@LEVEL@) && !@SETTINGS@.@ENABLED@) {
 						Throwable full = fullViolation(violation);
 						String report = String.valueOf(full.getMessage());
-						rendered = new SecurityException("uninspectable".equals(kind) ? report
-								: report + System.lineSeparator() + hintOf(kind, action, target));
+						rendered = new SecurityException("uninspectable".equals(kind) || "protected".equals(kind) ? report
+								: report + System.lineSeparator() + hintOf(kind, action, target, report));
 						rendered.setStackTrace(full.getStackTrace());
 					} else {
-						String phrase = "LOW".equals(@SETTINGS@.@LEVEL@) ? null : phraseOf(kind, operationOf(kind, action));
+						String phrase = "LOW".equals(@SETTINGS@.@LEVEL@) ? null
+								: phraseOf("protected".equals(kind) ? "file" : kind, operationOf(kind, action));
 						rendered = new SecurityException(phrase == null
 								? @MESSAGES@.localized("reporting.security.violation.low")
 								: @MESSAGES@.localized("reporting.security.violation.medium", @MESSAGES@.localized(phrase)));
@@ -1376,10 +1377,15 @@ final class FailureReportingSources {
 
 				/**
 				 * The DEBUG hint: the permission, the target and the entry to paste, or only the
-				 * category when no single entry allows exactly the action.
+				 * category when no single entry allows exactly the action. For a thread whose entry
+				 * has no number left, it says to raise that number.
 				 */
-				private static String hintOf(String kind, String action, String target) {
+				private static String hintOf(String kind, String action, String target, String report) {
 					String policy = policyName();
+					if ("thread".equals(kind)
+							&& report.contains(@MESSAGES@.localized("security.advice.denial.reason.limit.used.up.thread"))) {
+						return @MESSAGES@.localized("reporting.security.violation.hint.limit", categoryOf(kind), policy);
+					}
 					String operation = operationOf(kind, action);
 					String entry = operation == null || !isExactTarget(kind, target) ? null : entryOf(kind, operation, target);
 					if (entry == null) {
@@ -1393,7 +1399,7 @@ final class FailureReportingSources {
 				private static String operationOf(String kind, String action) {
 					String lower = action.toLowerCase(java.util.Locale.ROOT);
 					return switch (kind) {
-					case "file" -> lower.contains("delete") ? "delete"
+					case "file", "protected" -> lower.contains("delete") ? "delete"
 							: lower.contains("execute") ? "execute"
 									: lower.contains("create") ? "create"
 											: lower.contains("write") ? "overwrite" : "read";

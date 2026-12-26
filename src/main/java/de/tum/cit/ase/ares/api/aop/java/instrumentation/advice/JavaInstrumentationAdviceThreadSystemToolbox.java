@@ -5,6 +5,12 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InaccessibleObjectException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -12,9 +18,12 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ForkJoinTask;
+import java.util.concurrent.ForkJoinWorkerThread;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -92,6 +101,193 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	@Nonnull
 	private static final String IMPLICIT_THREAD_OPERATION_PREFIX = "<implicit-thread-op:";
 
+	/**
+	 * The class whose parallel array operations run on the common fork-join pool.
+	 */
+	private static final String ARRAYS_CLASS = "java.util.Arrays";
+
+	/**
+	 * The JDK collections that hold their own elements, so iterating one runs no
+	 * other code. Ares searches only these for tasks: any other collection, such as
+	 * a wrapper from {@code Collections.unmodifiableList}, a {@code subList} or a
+	 * {@code TreeSet}, whose range views compare with the comparator of the
+	 * supervised code, could hand the iteration to that code while the check is in
+	 * progress.
+	 */
+	private static final Set<String> PLAIN_COLLECTION_CLASSES = Set.of("java.util.ArrayList", "java.util.LinkedList",
+			"java.util.ArrayDeque", "java.util.Vector", "java.util.PriorityQueue", "java.util.HashSet",
+			"java.util.LinkedHashSet", "java.util.Arrays$ArrayList", "java.util.ImmutableCollections$List12",
+			"java.util.ImmutableCollections$ListN", "java.util.ImmutableCollections$Set12",
+			"java.util.ImmutableCollections$SetN", "java.util.Collections$EmptyList", "java.util.Collections$EmptySet",
+			"java.util.Collections$SingletonList", "java.util.Collections$SingletonSet",
+			"java.util.concurrent.CopyOnWriteArrayList", "java.util.concurrent.CopyOnWriteArraySet",
+			"java.util.concurrent.ConcurrentLinkedQueue", "java.util.concurrent.ConcurrentLinkedDeque",
+			"java.util.concurrent.ArrayBlockingQueue", "java.util.concurrent.LinkedBlockingQueue",
+			"java.util.concurrent.LinkedBlockingDeque");
+
+	/**
+	 * Tells whether a collection is one of {@link #PLAIN_COLLECTION_CLASSES}, by
+	 * its exact class, which the JVM's own class loader defined.
+	 *
+	 * @param collection the collection
+	 * @return whether iterating it runs only that JDK class
+	 */
+	private static boolean isPlainCollection(@Nonnull Object collection) {
+		Class<?> type = collection.getClass();
+		return type.getClassLoader() == null && PLAIN_COLLECTION_CLASSES.contains(type.getName());
+	}
+
+	/**
+	 * The pool methods that take a collection of tasks to run. Only their arguments
+	 * are read as a collection of tasks, each task counting once; in other calls
+	 * only a plain list is searched, so a set such as the result value of
+	 * {@code submit} stays a plain value.
+	 */
+	private static final Set<String> TASK_COLLECTION_OPERATIONS = Set.of("invokeAll", "invokeAny");
+
+	/**
+	 * The class whose methods make a stream from a {@code Spliterator}. With their
+	 * last argument {@code true} the stream runs in parallel, which counts as the
+	 * {@code <implicit-thread-op:parallel>} operation; otherwise they start no
+	 * thread.
+	 */
+	private static final String STREAM_SUPPORT_CLASS = "java.util.stream.StreamSupport";
+
+	/**
+	 * Tells whether a call makes a stream without starting a thread: through
+	 * {@link #STREAM_SUPPORT_CLASS} a sequential one, or through {@code concat} one
+	 * of two streams of the JDK. If such a stream is parallel, it was checked when
+	 * it became so. A stream class of the supervised code could claim to be
+	 * parallel, so joining one is checked.
+	 *
+	 * @param declaringTypeName the method's class
+	 * @param methodName        its name
+	 * @param parameters        the call arguments, or {@code null}
+	 * @return whether the call needs no check
+	 */
+	private static boolean makesAStreamWithoutThreads(@Nullable String declaringTypeName, @Nullable String methodName,
+			@Nullable Object[] parameters) {
+		if (declaringTypeName == null || !declaringTypeName.startsWith("java.util.stream.")) {
+			return false;
+		}
+		if ("concat".equals(methodName)) {
+			for (Object stream : parameters == null ? new Object[0] : parameters) {
+				if (stream != null && !isStreamOfTheJdk(stream.getClass())) {
+					return false;
+				}
+			}
+			return true;
+		}
+		return STREAM_SUPPORT_CLASS.equals(declaringTypeName) && (parameters == null || parameters.length == 0
+				|| !Boolean.TRUE.equals(parameters[parameters.length - 1]));
+	}
+
+	/**
+	 * Tells whether a class is one of the JDK's own streams. A proxy class runs
+	 * code of whoever made it, even if it is in the JDK's package.
+	 *
+	 * @param type the class of a stream
+	 * @return whether the JDK wrote it
+	 */
+	private static boolean isStreamOfTheJdk(@Nonnull Class<?> type) {
+		return type.getClassLoader() == null && "java.util.stream".equals(type.getPackageName())
+				&& !java.lang.reflect.Proxy.isProxyClass(type);
+	}
+
+	/**
+	 * Tells whether a thread is a virtual thread of the JDK, matched by its exact
+	 * class, since Java 17 knows none.
+	 *
+	 * @param thread the thread
+	 * @return whether it is one
+	 */
+	private static boolean isJdkVirtualThread(@Nullable Object thread) {
+		return thread != null && thread.getClass().getClassLoader() == null
+				&& VIRTUAL_THREAD_CLASS.equals(thread.getClass().getName());
+	}
+
+	/** The JDK's class of virtual threads. */
+	private static final String VIRTUAL_THREAD_CLASS = "java.lang.VirtualThread";
+
+	/**
+	 * Reads the task of a virtual thread, which keeps it inside its continuation
+	 * rather than where a platform thread does.
+	 *
+	 * @param thread the virtual thread
+	 * @return its task
+	 * @throws NoSuchFieldException if this JDK keeps the task elsewhere
+	 * @throws SecurityException    if a field cannot be read
+	 */
+	@Nullable
+	private static Object readVirtualThreadTask(@Nonnull Thread thread) throws NoSuchFieldException {
+		Object continuation = readField(thread.getClass().getDeclaredField("cont"), thread);
+		Object body = readField(continuation.getClass().getSuperclass().getDeclaredField("target"), continuation);
+		return readField(body.getClass().getDeclaredField("val$task"), body);
+	}
+
+	/**
+	 * Lists the virtual threads alive now, as the JDK keeps them, including those
+	 * that wait. Only the copy of this class on the boot class loader may ask for
+	 * them, and only where the agent is attached. It takes no lock and stops no
+	 * thread.
+	 *
+	 * @return the virtual threads
+	 * @throws ReflectiveOperationException if this JDK keeps no such list
+	 */
+	@Nonnull
+	static List<Thread> virtualThreads() throws ReflectiveOperationException {
+		Class<?> container = Class.forName("jdk.internal.vm.ThreadContainer");
+		Method threads = container.getMethod("threads");
+		Method children = container.getMethod("children");
+		List<Thread> found = new ArrayList<>();
+		Deque<Object> open = new ArrayDeque<>();
+		open.add(Class.forName("jdk.internal.vm.ThreadContainers").getMethod("root").invoke(null));
+		while (!open.isEmpty()) {
+			Object next = open.poll();
+			((Stream<?>) threads.invoke(next)).filter(JavaInstrumentationAdviceThreadSystemToolbox::isJdkVirtualThread)
+					.forEach(thread -> found.add((Thread) thread));
+			((Stream<?>) children.invoke(next)).forEach(open::add);
+		}
+		return found;
+	}
+
+	/**
+	 * Tells whether a thread belongs to a pool that runs planned tasks and has none
+	 * now, so a wait with a time limit is only the wait for a new one. The queue
+	 * keeps its next task first in an array. Ares reads that array, since asking
+	 * the queue takes a lock that code of a task may hold.
+	 *
+	 * @param worker the thread
+	 * @return whether it is a thread of such a pool with an empty queue
+	 */
+	public static boolean hasNoPlannedTask(@Nonnull Thread worker) {
+		Object pool = readFieldOfExactJdkClass(taskOrNull(worker), POOL_WORKER_TASK_CLASS, "this$0");
+		if (pool == null) {
+			return false;
+		}
+		try {
+			Object queue = readField(ThreadPoolExecutor.class.getDeclaredField("workQueue"), pool);
+			Object planned = readFieldOfExactJdkClass(queue,
+					"java.util.concurrent.ScheduledThreadPoolExecutor$DelayedWorkQueue", "queue");
+			if (planned == null) {
+				planned = readFieldOfExactJdkClass(
+						readFieldOfExactJdkClass(queue, "java.util.concurrent.DelayQueue", "q"),
+						"java.util.PriorityQueue", "queue");
+			}
+			return planned instanceof Object[] tasks && tasks[0] == null;
+		} catch (NoSuchFieldException | SecurityException unreadable) {
+			return false;
+		}
+	}
+
+	/**
+	 * The {@code Arrays} methods that may run on several threads. They count as the
+	 * {@code <implicit-thread-op:parallel>} operation, like
+	 * {@code Stream.parallel}, so a policy allows them with the same token.
+	 */
+	private static final Set<String> PARALLEL_ARRAY_OPERATIONS = Set.of("parallelSort", "parallelPrefix",
+			"parallelSetAll");
+
 	// </editor-fold>
 
 	// <editor-fold desc="Constructor">
@@ -148,11 +344,822 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	}
 
 	/**
+	 * The thread operations, as class and method, whose own check counts the task
+	 * the code hands over. A thread the JDK starts while running one of them only
+	 * runs that task, so it is not counted a second time. AspectJ sees only these
+	 * calls, so both modes count the same thing.
+	 */
+	private static final Set<String> COUNTED_THREAD_OPERATIONS = Set.of(
+			"java.util.concurrent.AbstractExecutorService.submit",
+			"java.util.concurrent.AbstractExecutorService.invokeAll",
+			"java.util.concurrent.AbstractExecutorService.invokeAny", "java.util.concurrent.ThreadPoolExecutor.execute",
+			"java.util.concurrent.ThreadPoolExecutor.submit",
+			"java.util.concurrent.ScheduledThreadPoolExecutor.execute",
+			"java.util.concurrent.ScheduledThreadPoolExecutor.submit",
+			"java.util.concurrent.ScheduledThreadPoolExecutor.schedule",
+			"java.util.concurrent.ScheduledThreadPoolExecutor.scheduleAtFixedRate",
+			"java.util.concurrent.ScheduledThreadPoolExecutor.scheduleWithFixedDelay",
+			"java.util.concurrent.ForkJoinPool.execute", "java.util.concurrent.ForkJoinPool.submit",
+			"java.util.concurrent.ForkJoinPool.invokeAll", "java.util.concurrent.ForkJoinPool.invokeAny",
+			"java.util.concurrent.CompletableFuture.runAsync", "java.util.concurrent.CompletableFuture.supplyAsync",
+			"java.util.concurrent.CompletableFuture.thenApplyAsync",
+			"java.util.concurrent.CompletableFuture.thenCombineAsync",
+			"java.util.concurrent.Executors$DelegatedExecutorService.submit",
+			"java.util.concurrent.Executors$DelegatedExecutorService.invokeAll",
+			"java.util.concurrent.Executors$DelegatedExecutorService.invokeAny",
+			"java.util.concurrent.Executors$DelegatedExecutorService.execute",
+			"java.util.concurrent.ExecutorCompletionService.submit", "java.util.concurrent.SubmissionPublisher.submit",
+			"java.util.concurrent.SubmissionPublisher.offer", "java.util.Arrays.parallelSort",
+			"java.util.Arrays.parallelPrefix", "java.util.Arrays.parallelSetAll",
+			"java.util.concurrent.CompletableFuture$ThreadPerTaskExecutor.execute",
+			"java.lang.ThreadBuilders$PlatformThreadBuilder.start",
+			"java.lang.ThreadBuilders$VirtualThreadBuilder.start", "java.lang.Thread.startVirtualThread",
+			"java.util.concurrent.ThreadPerTaskExecutor.submit", "java.util.concurrent.ThreadPerTaskExecutor.execute",
+			"java.util.concurrent.ThreadPerTaskExecutor.invokeAll");
+
+	/**
+	 * The counted operations that wrap each task they are given in a JDK future and
+	 * hand that future to {@code execute}. Inside one of them, such a future passes
+	 * only if it wraps a task the operation's check validated, each validated task
+	 * as often as it was validated.
+	 */
+	private static final Set<String> WRAPPING_THREAD_OPERATIONS = Set.of(
+			"java.util.concurrent.AbstractExecutorService.submit",
+			"java.util.concurrent.AbstractExecutorService.invokeAll",
+			"java.util.concurrent.AbstractExecutorService.invokeAny",
+			"java.util.concurrent.Executors$DelegatedExecutorService.submit",
+			"java.util.concurrent.Executors$DelegatedExecutorService.invokeAll",
+			"java.util.concurrent.Executors$DelegatedExecutorService.invokeAny",
+			"java.util.concurrent.ExecutorCompletionService.submit");
+
+	/**
+	 * The counted operations that start one thread for each task and give it that
+	 * task itself, not a worker of a pool. Inside one of them, a plain thread
+	 * passes only if its task is one the operation's check validated.
+	 */
+	private static final Set<String> THREAD_PER_TASK_OPERATIONS = Set.of(
+			"java.util.concurrent.CompletableFuture$ThreadPerTaskExecutor.execute",
+			"java.lang.ThreadBuilders$PlatformThreadBuilder.start", "java.util.concurrent.ThreadPerTaskExecutor.submit",
+			"java.util.concurrent.ThreadPerTaskExecutor.execute",
+			"java.util.concurrent.ThreadPerTaskExecutor.invokeAll");
+
+	/**
+	 * The methods that take tasks and that a pool of the supervised code may
+	 * override and pass on to the method it overrides.
+	 */
+	private static final Set<String> OVERRIDABLE_TASK_OPERATIONS = Set.of("execute", "submit", "invokeAll",
+			"invokeAny");
+
+	/**
+	 * The pool methods through which a subclass could give the JDK another task
+	 * than the one it was handed. Inside a counted operation of a pool the
+	 * supervised code wrote that overrides one of them, nothing is exempt from its
+	 * own check.
+	 */
+	private static final Set<String> TASK_SUBSTITUTING_HOOKS = Set.of("newTaskFor", "decorateTask");
+
+	/**
+	 * The task a {@code ThreadPoolExecutor} gives each thread it asks its thread
+	 * factory for.
+	 */
+	private static final String POOL_WORKER_TASK_CLASS = "java.util.concurrent.ThreadPoolExecutor$Worker";
+
+	/**
+	 * The prefix of the JDK's own {@code CompletableFuture} steps, which it runs on
+	 * a thread of its own when the common pool has too few threads.
+	 */
+	private static final String COMPLETABLE_FUTURE_STEP_PREFIX = "java.util.concurrent.CompletableFuture$";
+
+	/**
+	 * Index, in a counted operation scope, of whether no pool on the way overrides
+	 * a task substituting hook. A scope is an array, not a class of its own, since
+	 * the agent places only this class's own code where the JDK can reach it.
+	 */
+	private static final int SCOPE_HOOKS_INTACT = 0;
+
+	/**
+	 * Index, in a counted operation scope, of whether the operation hands its tasks
+	 * to {@code execute} in JDK futures.
+	 */
+	private static final int SCOPE_WRAPS_TASKS = 1;
+
+	/**
+	 * Index, in a counted operation scope, of the validated tasks by identity, with
+	 * how often each may still be handed over, or {@code null} for none.
+	 */
+	private static final int SCOPE_REMAINING = 2;
+
+	/**
+	 * Index, in a counted operation scope, of whether the operation starts one
+	 * thread for each task.
+	 */
+	private static final int SCOPE_STARTS_A_THREAD_PER_TASK = 3;
+
+	/**
+	 * Index, in a counted operation scope, of the pool of the supervised code whose
+	 * overriding method opened it, or {@code null} for an operation of the JDK.
+	 */
+	private static final int SCOPE_OWN_POOL = 4;
+
+	/**
+	 * Index, in a counted operation scope, of the operation, as class and method.
+	 */
+	private static final int SCOPE_OPERATION = 5;
+
+	/** Index, in a check outcome, of whether the call was exempt. */
+	private static final int OUTCOME_EXEMPTED = 0;
+
+	/**
+	 * Index, in a check outcome, of the tasks the check validated, or {@code null}.
+	 */
+	private static final int OUTCOME_VALIDATED = 1;
+
+	/**
+	 * The counted operations this thread is in, newest first, each opened when its
+	 * check passed or when it was exempt as part of an enclosing one, and closed
+	 * when it returns or throws.
+	 */
+	private static final ThreadLocal<Deque<Object[]>> COUNTED_OPERATION_SCOPES = ThreadLocal
+			.withInitial(ArrayDeque::new);
+
+	/**
+	 * The scopes every copy of this class uses, or {@code null} until they are
+	 * found: those of the copy on the boot class loader.
+	 */
+	private static volatile ThreadLocal<Deque<Object[]>> sharedScopes = null;
+
+	/**
+	 * Returns the counted operations this thread is in. The JDK's methods use the
+	 * copy of this class on the boot class loader, while a pool the supervised code
+	 * wrote may use another one, and both have to see the same scopes.
+	 *
+	 * @return the scopes, newest first
+	 */
+	@SuppressWarnings("unchecked")
+	private static Deque<Object[]> countedOperationScopes() {
+		ThreadLocal<Deque<Object[]>> shared = sharedScopes;
+		if (shared == null) {
+			try {
+				Field scopes = Class.forName(JavaInstrumentationAdviceThreadSystemToolbox.class.getName(), true, null)
+						.getDeclaredField("COUNTED_OPERATION_SCOPES");
+				scopes.setAccessible(true);
+				shared = (ThreadLocal<Deque<Object[]>>) scopes.get(null);
+				sharedScopes = shared;
+			} catch (ReflectiveOperationException noAgent) {
+				return COUNTED_OPERATION_SCOPES.get();
+			}
+		}
+		return shared.get();
+	}
+
+	/**
+	 * Uses up one hand-over of a validated task of a scope.
+	 *
+	 * @param scope the counted operation scope
+	 * @param task  the task handed over
+	 * @return whether it was validated and not yet handed over as often
+	 */
+	@SuppressWarnings("unchecked")
+	private static boolean consumeExactHandOver(@Nonnull Object[] scope, @Nullable Object task) {
+		IdentityHashMap<Object, int[]> remaining = (IdentityHashMap<Object, int[]>) scope[SCOPE_REMAINING];
+		int[] count = remaining == null || task == null ? null : remaining.get(task);
+		if (count == null || count[0] == 0) {
+			return false;
+		}
+		count[0]--;
+		return true;
+	}
+
+	/**
+	 * Uses up one hand-over of the task a value is or wraps. Each layer is looked
+	 * at, from the outside in, since the code may itself hand over a value of a
+	 * class the JDK also wraps with, such as a {@code FutureTask}.
+	 *
+	 * @param scope the counted operation scope
+	 * @param value the value handed over
+	 * @return the validated task, or {@code null} if there is none left
+	 */
+	@Nullable
+	private static Object consumeHandOver(@Nonnull Object[] scope, @Nullable Object value) {
+		Object layer = value;
+		while (layer != null) {
+			if (consumeExactHandOver(scope, layer)) {
+				return layer;
+			}
+			Object inner = unwrapJdkTaskWrapper(layer);
+			if (inner == layer) {
+				return null;
+			}
+			layer = inner;
+		}
+		return null;
+	}
+
+	/**
+	 * Tells whether the JDK reached this thread operation while running another one
+	 * whose check already counted the code's task. Only JDK methods between this
+	 * operation and the first supervised or other non-JDK method count, so a thread
+	 * that supervised code starts itself, even from a callback, is still checked.
+	 *
+	 * @param ownOperation whether this operation is itself a method of the
+	 *                     supervised code, such as an {@code execute} of its own
+	 *                     pool, which the JDK then has to have called directly
+	 * @return whether an enclosing counted operation exists
+	 */
+	private static boolean isInsideCountedThreadOperation(boolean ownOperation) {
+		return java.lang.StackWalker.getInstance().walk(frames -> {
+			java.util.Iterator<java.lang.StackWalker.StackFrame> iterator = frames.iterator();
+			boolean operationFrameSeen = false;
+			while (iterator.hasNext()) {
+				java.lang.StackWalker.StackFrame frame = iterator.next();
+				String className = frame.getClassName();
+				if (!operationFrameSeen && className.startsWith("de.tum.cit.ase.ares.api.")) {
+					continue;
+				}
+				if (!isJdkClassName(className) && (operationFrameSeen || !ownOperation)) {
+					return Boolean.FALSE;
+				}
+				if (operationFrameSeen && COUNTED_THREAD_OPERATIONS.contains(className + "." + frame.getMethodName())) {
+					return Boolean.TRUE;
+				}
+				operationFrameSeen = true;
+			}
+			return Boolean.FALSE;
+		});
+	}
+
+	/**
+	 * Tells whether this thread operation is part of a counted operation whose own
+	 * check counted the task, so it is not counted again. It never is under a pool
+	 * that overrides a task substituting hook, nor for a thread a pool's thread
+	 * factory may have replaced. A task handed to {@code execute} by a wrapping
+	 * operation, or to a pool the supervised code wrote, passes only for a
+	 * validated task, which this uses up.
+	 *
+	 * @param declaringTypeName the class of the operation
+	 * @param methodName        its name
+	 * @param parameters        its arguments, or {@code null}
+	 * @param instance          the receiver, or {@code null}
+	 * @param outcome           receives the task whose hand-over was used up, which
+	 *                          the operation may hand on once, or {@code null}
+	 * @return whether the operation needs no check of its own
+	 */
+	private static boolean takeCountedOperationExemption(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object[] parameters, @Nullable Object instance, @Nullable Object[] outcome) {
+		Object[] scope = countedOperationScopes().peek();
+		if (scope == null || !Boolean.TRUE.equals(scope[SCOPE_HOOKS_INTACT])) {
+			return false;
+		}
+		if (callsTheOverriddenOperation(scope, declaringTypeName, methodName, instance)) {
+			return TASK_COLLECTION_OPERATIONS.contains(methodName) ? passesOnAValidatedBatch(scope, parameters, outcome)
+					: passesOnAValidatedTask(scope, parameters, outcome);
+		}
+		boolean ownExecute = "execute".equals(methodName) && !isJdkClassName(declaringTypeName);
+		if (!isInsideCountedThreadOperation(ownExecute)) {
+			return false;
+		}
+		if (isJdkVirtualThread(instance)) {
+			Object task = taskOrNull((Thread) instance);
+			return isPoolWorkerTask(task) || consumeHandOver(scope, task) != null;
+		}
+		if (instance instanceof Thread thread && !runsOnlyPoolWork(thread)) {
+			boolean runsAValidatedTask = Boolean.TRUE.equals(scope[SCOPE_STARTS_A_THREAD_PER_TASK])
+					&& thread.getClass() == Thread.class && consumeHandOver(scope, taskOrNull(thread)) != null;
+			if (runsAValidatedTask) {
+				JavaInstrumentationThreadSystemCallSite.recordAllowedThread(thread, variableToClassname(thread));
+			}
+			return runsAValidatedTask;
+		}
+		if (ownExecute || Boolean.TRUE.equals(scope[SCOPE_WRAPS_TASKS]) && "execute".equals(methodName)) {
+			return passesOnAValidatedTask(scope, parameters, outcome);
+		}
+		return true;
+	}
+
+	/**
+	 * Uses up one hand-over of the task an operation is given as its first argument
+	 * and lets that operation hand it on once.
+	 *
+	 * @param scope      the counted operation scope
+	 * @param parameters the operation's arguments, or {@code null}
+	 * @param outcome    receives the task, or {@code null}
+	 * @return whether the task was validated and not yet handed over as often
+	 */
+	private static boolean passesOnAValidatedTask(@Nonnull Object[] scope, @Nullable Object[] parameters,
+			@Nullable Object[] outcome) {
+		Object task = parameters == null || parameters.length == 0 ? null : consumeHandOver(scope, parameters[0]);
+		if (task != null && outcome != null) {
+			outcome[OUTCOME_VALIDATED] = validatedTasks(new Object[] { task }, false);
+		}
+		return task != null;
+	}
+
+	/**
+	 * Uses up one hand-over of each task of the batch an operation is given as its
+	 * first argument and lets that operation hand each on once. A batch that is no
+	 * plain JDK collection, or that holds any other task, uses up nothing, so the
+	 * operation is checked as a whole.
+	 *
+	 * @param scope      the counted operation scope
+	 * @param parameters the operation's arguments, or {@code null}
+	 * @param outcome    receives the tasks, or {@code null}
+	 * @return whether every task was validated and not yet handed over as often
+	 */
+	@SuppressWarnings("unchecked")
+	private static boolean passesOnAValidatedBatch(@Nonnull Object[] scope, @Nullable Object[] parameters,
+			@Nullable Object[] outcome) {
+		if (parameters == null || parameters.length == 0 || !(parameters[0] instanceof Collection<?> batch)
+				|| !isPlainCollection(batch)) {
+			return false;
+		}
+		List<Object> handedOver = new ArrayList<>();
+		for (Object given : new ArrayList<Object>(batch)) {
+			Object task = consumeHandOver(scope, given);
+			if (task == null) {
+				IdentityHashMap<Object, int[]> remaining = (IdentityHashMap<Object, int[]>) scope[SCOPE_REMAINING];
+				handedOver.forEach(taken -> remaining.get(taken)[0]++);
+				return false;
+			}
+			handedOver.add(task);
+		}
+		if (outcome != null) {
+			outcome[OUTCOME_VALIDATED] = validatedTasks(new Object[] { handedOver }, true);
+		}
+		return true;
+	}
+
+	/**
+	 * Tells whether a method of a pool the supervised code wrote calls the method
+	 * of the same name it overrides, on the same pool. AspectJ does not see such a
+	 * call through {@code super}, and the task was already counted.
+	 *
+	 * @param scope             the newest counted operation scope
+	 * @param declaringTypeName the class of the operation called
+	 * @param methodName        its name
+	 * @param instance          the receiver, or {@code null}
+	 * @return whether it is such a call
+	 */
+	private static boolean callsTheOverriddenOperation(@Nonnull Object[] scope, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nullable Object instance) {
+		String overriding = (String) scope[SCOPE_OPERATION];
+		return instance != null && scope[SCOPE_OWN_POOL] == instance && overriding.endsWith("." + methodName)
+				&& !(declaringTypeName + "." + methodName).equals(overriding);
+	}
+
+	/**
+	 * Tells whether a task is the JDK's own worker of a {@code ThreadPoolExecutor},
+	 * which runs only tasks handed to its pool.
+	 *
+	 * @param task the task, or {@code null}
+	 * @return whether it is one
+	 */
+	private static boolean isPoolWorkerTask(@Nullable Object task) {
+		return task != null && task.getClass().getClassLoader() == null
+				&& POOL_WORKER_TASK_CLASS.equals(task.getClass().getName());
+	}
+
+	/**
+	 * Reads the task of a thread, or {@code null} when it cannot be read, so the
+	 * thread is then checked on its own.
+	 *
+	 * @param thread the thread
+	 * @return its task, or {@code null}
+	 */
+	@Nullable
+	private static Object taskOrNull(@Nonnull Thread thread) {
+		try {
+			return readThreadTask(thread);
+		} catch (SecurityException unreadable) {
+			return null;
+		}
+	}
+
+	/**
+	 * Tells whether the JDK's own virtual thread code reached this operation, with
+	 * only JDK code between: it sets up the threads that carry virtual threads or
+	 * wait for the network for them, passes a start on, or hands a started or woken
+	 * virtual thread to a carrier. The operation itself is not looked at, so a
+	 * start is still checked once, and what runs on such a thread is no such code.
+	 *
+	 * @return whether the JDK only runs virtual threads that were checked
+	 */
+	private static boolean isInsideVirtualThreadCode() {
+		return CLASS_STACK_WALKER.walk(frames -> Boolean.valueOf(isBelowJdkFramesOnly(frames.iterator(), true,
+				frame -> runsVirtualThreads(frame.getClassName()) && !"run".equals(frame.getMethodName()))));
+	}
+
+	/**
+	 * Tells whether a class is one the JDK runs virtual threads with: the threads
+	 * themselves, the ones that carry them, and the ones that wait for the network
+	 * for them.
+	 *
+	 * @param className the name of a class of the JDK
+	 * @return whether it is one
+	 */
+	private static boolean runsVirtualThreads(@Nonnull String className) {
+		return VIRTUAL_THREAD_CLASS.equals(className) || "jdk.internal.misc.CarrierThread".equals(className)
+				|| className.startsWith("sun.nio.ch.Poller");
+	}
+
+	/**
+	 * The allowed thread classes of the running test when it last took a parallel
+	 * operation, compared by identity: each test gets an array of its own, and
+	 * using up an allowance replaces only the array of the numbers.
+	 */
+	private static volatile String[] allowancesOfAParallelOperation = null;
+
+	/**
+	 * Tells whether the JDK starts a worker of a fork-join pool, one without a task
+	 * of its own, to evaluate a stream, with only JDK code between, after the
+	 * policy allowed the running test a parallel operation. That operation was
+	 * counted, so its workers are not.
+	 *
+	 * @param instance             the receiver, or {@code null}
+	 * @param allowedThreadClasses the current thread allowances, or {@code null}
+	 * @return whether it is such a worker
+	 */
+	private static boolean isWorkerOfAnAllowedParallelStream(@Nullable Object instance,
+			@Nullable String[] allowedThreadClasses) {
+		return allowedThreadClasses != null && allowedThreadClasses == allowancesOfAParallelOperation
+				&& instance instanceof ForkJoinWorkerThread worker && runsOnlyPoolWork(worker)
+				&& CLASS_STACK_WALKER.walk(frames -> Boolean.valueOf(isBelowJdkFramesOnly(frames.iterator(), false,
+						frame -> "java.util.stream.AbstractPipeline".equals(frame.getClassName()))));
+	}
+
+	/**
+	 * Tells whether the JDK itself called this parallel operation from another one,
+	 * from {@code concat}, or while it evaluates a parallel stream, as to sort it.
+	 * Only the direct caller counts, since the JDK may also call a method the
+	 * supervised code handed it. That operation was checked, so this one is not.
+	 *
+	 * @return whether this operation is part of one that was checked
+	 */
+	private static boolean isPartOfAParallelOperation() {
+		return CLASS_STACK_WALKER.walk(frames -> frames
+				.dropWhile(frame -> frame.getClassName().startsWith("de.tum.cit.ase.ares.api.")).skip(1).findFirst()
+				.filter(JavaInstrumentationAdviceThreadSystemToolbox::isParallelOperation).isPresent());
+	}
+
+	/**
+	 * Tells whether a frame is a JDK method that makes a stream parallel, joins two
+	 * streams or evaluates a step of a parallel stream.
+	 *
+	 * @param frame the frame
+	 * @return whether it is one
+	 */
+	private static boolean isParallelOperation(@Nonnull java.lang.StackWalker.StackFrame frame) {
+		if (jdkModuleName(frame.getDeclaringClass()) == null) {
+			return false;
+		}
+		return switch (frame.getMethodName()) {
+		case "parallelStream" -> java.util.Collection.class.isAssignableFrom(frame.getDeclaringClass());
+		case "parallel", "concat", "opEvaluateParallel", "opEvaluateParallelLazy" -> java.util.stream.BaseStream.class
+				.isAssignableFrom(frame.getDeclaringClass());
+		default -> false;
+		};
+	}
+
+	/**
+	 * Reads a call stack, newest frame first: after Ares' own frames, JDK frames
+	 * only, up to one that matches. Any other frame first means {@code false}.
+	 *
+	 * @param frames        the stack, newest first
+	 * @param skipOperation whether the first JDK frame, the operation itself, is
+	 *                      passed over
+	 * @param wanted        the frame looked for
+	 * @return {@code true} for exactly that shape
+	 */
+	static boolean isBelowJdkFramesOnly(@Nonnull java.util.Iterator<java.lang.StackWalker.StackFrame> frames,
+			boolean skipOperation, @Nonnull java.util.function.Predicate<java.lang.StackWalker.StackFrame> wanted) {
+		boolean jdkFrameSeen = false;
+		while (frames.hasNext()) {
+			java.lang.StackWalker.StackFrame frame = frames.next();
+			if (!jdkFrameSeen && frame.getClassName().startsWith("de.tum.cit.ase.ares.api.")) {
+				continue;
+			}
+			if (jdkModuleName(frame.getDeclaringClass()) == null) {
+				return false;
+			}
+			if ((jdkFrameSeen || !skipOperation) && wanted.test(frame)) {
+				return true;
+			}
+			jdkFrameSeen = true;
+		}
+		return false;
+	}
+
+	/**
+	 * Tells whether a thread a pool starts runs only the pool's own work, since a
+	 * thread factory, which the supervised code may write, can return any thread.
+	 * It must be the JDK's own fork-join worker without a task, or a plain
+	 * {@code Thread} whose task is a JDK class: the {@code ThreadPoolExecutor}
+	 * worker, which runs only tasks handed to its pool, matched exactly, or a
+	 * {@code CompletableFuture} step, matched by its name prefix, which runs once.
+	 *
+	 * @param thread the thread about to start
+	 * @return whether it runs nothing but what the pool was handed
+	 */
+	private static boolean runsOnlyPoolWork(@Nonnull Thread thread) {
+		if (thread.getClass().getClassLoader() != null) {
+			return false;
+		}
+		try {
+			Object task = readThreadTask(thread);
+			if (task == null) {
+				return thread instanceof ForkJoinWorkerThread;
+			}
+			return thread.getClass() == Thread.class
+					&& (isPoolWorkerTask(task) || task.getClass().getClassLoader() == null
+							&& task.getClass().getName().startsWith(COMPLETABLE_FUTURE_STEP_PREFIX));
+		} catch (SecurityException unreadable) {
+			return false;
+		}
+	}
+
+	/**
+	 * Tells whether a pool overrides none of {@link #TASK_SUBSTITUTING_HOOKS} in a
+	 * class the supervised code or another non-JDK loader defined, read from the
+	 * declared methods without running any of its code.
+	 *
+	 * @param instance the pool, or {@code null}
+	 * @return whether its task wrapping is the JDK's own
+	 */
+	private static boolean hasIntactHooks(@Nullable Object instance) {
+		for (Class<?> type = instance == null ? null : instance.getClass(); type != null
+				&& type.getClassLoader() != null; type = type.getSuperclass()) {
+			for (Method method : type.getDeclaredMethods()) {
+				if (TASK_SUBSTITUTING_HOOKS.contains(method.getName())) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * The classes the JDK wraps a task in, each with the field that holds the task.
+	 */
+	private static final java.util.Map<String, String> JDK_TASK_WRAPPERS = java.util.Map.of(
+			"java.util.concurrent.ThreadPerTaskExecutor$TaskRunner", "task",
+			"java.util.concurrent.ExecutorCompletionService$QueueingFuture", "task", "java.util.concurrent.FutureTask",
+			"callable", "java.util.concurrent.Executors$RunnableAdapter", "task",
+			"java.util.concurrent.CompletableFuture$AsyncSupply", "fn",
+			"java.util.concurrent.CompletableFuture$AsyncRun", "fn", "java.util.concurrent.CompletableFuture$UniApply",
+			"fn", "java.util.concurrent.CompletableFuture$BiApply", "fn");
+
+	/**
+	 * Removes one of the JDK's own wrappers around a task. Each is matched by its
+	 * exact class and read without running any code of the value.
+	 *
+	 * @param value the value handed to the pool
+	 * @return the value inside the wrapper, or the value itself if it is none
+	 */
+	@Nullable
+	private static Object unwrapJdkTaskWrapper(@Nonnull Object value) {
+		if (value.getClass().getClassLoader() != null) {
+			return value;
+		}
+		String className = value.getClass().getName();
+		if (THREAD_BOUND_FUTURE_CLASS.equals(className)) {
+			return unwrapThreadBoundFuture(value);
+		}
+		String fieldName = JDK_TASK_WRAPPERS.get(className);
+		return fieldName == null ? value : readFieldOfExactJdkClass(value, className, fieldName);
+	}
+
+	/**
+	 * Reads the task inside the future a pool with one thread per task makes, which
+	 * keeps it in the field it inherits from {@code FutureTask}.
+	 *
+	 * @param value the future
+	 * @return the task, or the future itself if it cannot be read
+	 */
+	@Nullable
+	private static Object unwrapThreadBoundFuture(@Nonnull Object value) {
+		try {
+			return readField(java.util.concurrent.FutureTask.class.getDeclaredField("callable"), value);
+		} catch (NoSuchFieldException | SecurityException unreadable) {
+			return value;
+		}
+	}
+
+	/**
+	 * The future a pool with one thread per task makes for each task.
+	 */
+	private static final String THREAD_BOUND_FUTURE_CLASS = "java.util.concurrent.ThreadPerTaskExecutor$ThreadBoundFuture";
+
+	/**
+	 * Copies each plain JDK collection among the arguments of {@code invokeAll} or
+	 * {@code invokeAny} once, so the classes, the allowances and the tasks recorded
+	 * for the call all come from the same reading, even if another thread changes
+	 * the collection meanwhile. Any other argument is kept as it is.
+	 *
+	 * @param parameters the arguments, or {@code null}
+	 * @return the arguments with each plain collection replaced by its copy
+	 */
+	@Nullable
+	static Object[] snapshotTaskCollections(@Nullable Object[] parameters) {
+		if (parameters == null) {
+			return null;
+		}
+		Object[] snapshot = parameters.clone();
+		for (int i = 0; i < snapshot.length; i++) {
+			if (snapshot[i] instanceof Collection<?> tasks && isPlainCollection(tasks)) {
+				snapshot[i] = new ArrayList<Object>(tasks);
+			}
+		}
+		return snapshot;
+	}
+
+	/**
+	 * Counts the tasks a check validated, by identity: the entries of the copies of
+	 * the collections given to {@code invokeAll} or {@code invokeAny} that the
+	 * check read, or else each argument that is itself a task.
+	 *
+	 * @param parameters              the arguments
+	 * @param taskCollectionOperation whether the call is {@code invokeAll} or
+	 *                                {@code invokeAny}
+	 * @return each validated task with how often it was validated
+	 */
+	@Nonnull
+	static IdentityHashMap<Object, int[]> validatedTasks(@Nullable Object[] parameters,
+			boolean taskCollectionOperation) {
+		IdentityHashMap<Object, int[]> validated = new IdentityHashMap<>();
+		for (Object parameter : parameters == null ? new Object[0] : parameters) {
+			if (taskCollectionOperation && parameter instanceof Collection<?> tasks && isPlainCollection(tasks)) {
+				tasks.forEach(task -> countValidated(validated, task));
+			} else if (!taskCollectionOperation && variableToClassname(parameter) != null) {
+				countValidated(validated, parameter);
+			}
+		}
+		return validated;
+	}
+
+	/**
+	 * Adds one validated occurrence of a task.
+	 *
+	 * @param validated the validated tasks so far
+	 * @param task      the task
+	 */
+	private static void countValidated(@Nonnull IdentityHashMap<Object, int[]> validated, @Nullable Object task) {
+		if (task != null) {
+			validated.computeIfAbsent(task, ignored -> new int[1])[0]++;
+		}
+	}
+
+	/**
+	 * Opens the scope of a counted operation whose check passed or which was
+	 * exempt, so the JDK's work inside it is judged against that scope. One of
+	 * {@link #OVERRIDABLE_TASK_OPERATIONS} of a pool the supervised code wrote gets
+	 * one as well, for the call to the method it overrides.
+	 *
+	 * @param declaringTypeName the class of the operation
+	 * @param methodName        its name
+	 * @param instance          the receiver, or {@code null}
+	 * @param outcome           what the check found out, indexed by
+	 *                          {@code OUTCOME_*}
+	 * @return whether a scope was opened, which the call's end must close
+	 */
+	private static boolean openCountedOperationScope(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object instance, @Nonnull Object[] outcome) {
+		String operation = declaringTypeName + "." + methodName;
+		boolean exempted = Boolean.TRUE.equals(outcome[OUTCOME_EXEMPTED]);
+		boolean ownPool = instance instanceof java.util.concurrent.Executor && !isJdkClassName(declaringTypeName)
+				&& OVERRIDABLE_TASK_OPERATIONS.contains(methodName);
+		if (!ownPool && !COUNTED_THREAD_OPERATIONS.contains(operation)
+				|| !exempted && outcome[OUTCOME_VALIDATED] == null) {
+			return false;
+		}
+		Deque<Object[]> scopes = countedOperationScopes();
+		Object[] parent = scopes.peek();
+		boolean inherits = exempted && parent != null;
+		boolean hooksIntact = hasIntactHooks(instance)
+				&& (!inherits || Boolean.TRUE.equals(parent[SCOPE_HOOKS_INTACT]));
+		scopes.push(new Object[] { hooksIntact, WRAPPING_THREAD_OPERATIONS.contains(operation),
+				inherits && outcome[OUTCOME_VALIDATED] == null ? parent[SCOPE_REMAINING] : outcome[OUTCOME_VALIDATED],
+				THREAD_PER_TASK_OPERATIONS.contains(operation), ownPool ? instance : null, operation });
+		return true;
+	}
+
+	/**
+	 * Closes the newest counted operation scope of this thread, when its call
+	 * returns or throws.
+	 */
+	public static void closeCountedOperationScope() {
+		countedOperationScopes().poll();
+	}
+
+	/**
+	 * The JDK module of {@code java.net.http.HttpClient} and its implementation.
+	 */
+	private static final String HTTP_CLIENT_MODULE = "java.net.http";
+
+	/**
+	 * The thread class a new {@code HttpClient} counts as. Each client starts one
+	 * selector thread of its own when it is built, so building one counts as one
+	 * thread of this class, as in the AspectJ backend.
+	 */
+	private static final String HTTP_CLIENT_CLASS = "java.net.http.HttpClient";
+
+	/**
+	 * Tells whether a thread belongs to the JDK's {@code HttpClient} itself, such
+	 * as the selector thread every client starts when it is built.
+	 *
+	 * @param instance the receiver of the thread operation
+	 * @return whether it is such a thread
+	 */
+	private static boolean isHttpClientOwnThread(@Nullable Object instance) {
+		return instance instanceof Thread && HTTP_CLIENT_MODULE.equals(jdkModuleName(instance.getClass()));
+	}
+
+	/**
+	 * Reports the class of each frame, so its module and class loader can be read,
+	 * which code outside the JDK cannot fake the way it can a class name.
+	 */
+	private static final StackWalker CLASS_STACK_WALKER = StackWalker
+			.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+
+	/**
+	 * Tells whether the JDK's {@code HttpClient} hands a task over or starts a
+	 * thread itself, with only JDK code between it and this check, such as a task
+	 * for its pool. AspectJ does not see these, so neither mode counts them; the
+	 * caller still counts the selector thread, as the client's creation. Student
+	 * code in between, such as a student executor, means {@code false}.
+	 *
+	 * @return whether the HTTP client itself acts
+	 */
+	private static boolean isHttpClientOwnThreadOperation() {
+		return CLASS_STACK_WALKER.walk(frames -> {
+			java.util.Iterator<java.lang.StackWalker.StackFrame> iterator = frames.iterator();
+			boolean jdkFrameSeen = false;
+			while (iterator.hasNext()) {
+				java.lang.StackWalker.StackFrame frame = iterator.next();
+				if (!jdkFrameSeen && frame.getClassName().startsWith("de.tum.cit.ase.ares.api.")) {
+					continue;
+				}
+				String moduleName = jdkModuleName(frame.getDeclaringClass());
+				if (HTTP_CLIENT_MODULE.equals(moduleName)) {
+					return Boolean.TRUE;
+				}
+				if (moduleName == null) {
+					return Boolean.FALSE;
+				}
+				jdkFrameSeen = true;
+			}
+			return Boolean.FALSE;
+		});
+	}
+
+	/**
+	 * The JDK class that starts one clean-up thread for image streams and native
+	 * graphics resources the first time any of them is made.
+	 */
+	private static final String JDK_IMAGE_DISPOSER_CLASS = "sun.java2d.Disposer";
+
+	/**
+	 * Tells whether the JDK sets up its image clean-up thread, with only JDK code
+	 * between that set-up and this check. The first {@code ImageIO} or image stream
+	 * a student makes triggers it, but the thread is the JDK's own. Student code in
+	 * between means {@code false}.
+	 *
+	 * @return whether the JDK's image clean-up set-up acts
+	 */
+	private static boolean isJdkImageDisposerSetUp() {
+		return CLASS_STACK_WALKER.walk(frames -> Boolean.valueOf(isJdkImageDisposerSetUp(frames.iterator())));
+	}
+
+	/**
+	 * Reads a call stack, newest frame first, as the JDK's image clean-up set-up:
+	 * after Ares' own frames, JDK frames only, up to a frame of
+	 * {@code sun.java2d.Disposer}. Any other frame first means {@code false}.
+	 *
+	 * @param frames the stack, newest first
+	 * @return {@code true} for exactly that shape
+	 */
+	static boolean isJdkImageDisposerSetUp(@Nonnull java.util.Iterator<java.lang.StackWalker.StackFrame> frames) {
+		return isBelowJdkFramesOnly(frames, false, frame -> JDK_IMAGE_DISPOSER_CLASS.equals(frame.getClassName()));
+	}
+
+	/**
+	 * Tells whether a class name belongs to the JDK.
+	 *
+	 * @param className the binary class name
+	 * @return whether it is in a JDK package
+	 */
+	private static boolean isJdkClassName(@Nonnull String className) {
+		return className.startsWith("java.") || className.startsWith("javax.") || className.startsWith("jdk.")
+				|| className.startsWith("sun.") || className.startsWith("com.sun.");
+	}
+
+	/**
 	 * Whether Ares's own timeout or failure reporting created this thread. The
 	 * newest matching frame decides: {@code TimeoutUtils} (checked before other
 	 * Ares frames are skipped) and the exact generated timeout grant it only in
 	 * {@code executeWithTimeout}, the exact generated failure reporting only in
-	 * {@code bounded}; a student frame or the end of the stack refuses it.
+	 * {@code bounded}; a student frame or the end of the stack refuses it. Ares's
+	 * own frames are never student code, even when a broad restricted package
+	 * covers them, as in Ares's own tests, so they are passed over to reach the
+	 * frame that decides.
 	 *
 	 * @param restrictedPackage the restricted (student) package prefix
 	 * @return {@code true} if Ares's timeout created the thread
@@ -180,7 +1187,12 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			while (iterator.hasNext()) {
 				java.lang.StackWalker.StackFrame frame = iterator.next();
 				String className = frame.getClassName();
-				if ("de.tum.cit.ase.ares.api.internal.TimeoutUtils".equals(className)) {
+				if ("de.tum.cit.ase.ares.api.internal.AbandonedRun".equals(className)
+						&& "startOwnThread".equals(frame.getMethodName())) {
+					return Boolean.TRUE;
+				}
+				if ("de.tum.cit.ase.ares.api.internal.TimeoutUtils".equals(className)
+						&& !frame.getMethodName().contains("_aroundBody")) {
 					return Boolean.valueOf("executeWithTimeout".equals(frame.getMethodName()));
 				}
 				String hook = generatedHookOf(className);
@@ -188,16 +1200,11 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 					if (!isTheGeneratedHook(frame.getDeclaringClass(), hook, copiedChecksPrefix, trustedLoader)) {
 						return Boolean.FALSE;
 					}
-					if (hook.equals(className)) {
+					if (hook.equals(className) && !frame.getMethodName().contains("_aroundBody")) {
 						return Boolean.valueOf(workerMethodOf(hook).equals(frame.getMethodName()));
 					}
 					continue;
 				}
-				// Ares's own infrastructure frames (this advice, internals) are never student
-				// code, even when restrictedPackage is a broad prefix that nominally covers
-				// them (e.g. the "de.tum.cit.ase" scope Ares' own self-tests run under).
-				// Skipping them lets the walk reach the TimeoutUtils frame that legitimately
-				// owns this @StrictTimeout worker.
 				if (className.startsWith("de.tum.cit.ase.ares.api.")) {
 					continue;
 				}
@@ -436,13 +1443,30 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		return false;
 	}
 
+	/**
+	 * Names the policy entry an operation counts as that starts threads for no task
+	 * of its own: a parallel stream, a parallel array operation or a publisher.
+	 *
+	 * @param declaringTypeName the method's class, or {@code null}
+	 * @param methodName        its name, or {@code null}
+	 * @return the entry, or {@code null} for any other operation
+	 */
 	@Nullable
 	private static String implicitThreadOperationToken(@Nullable String declaringTypeName,
 			@Nullable String methodName) {
 		if (methodName == null) {
 			return null;
 		}
+		if (STREAM_SUPPORT_CLASS.equals(declaringTypeName)) {
+			return IMPLICIT_THREAD_OPERATION_PREFIX + "parallel>";
+		}
+		if (ARRAYS_CLASS.equals(declaringTypeName)) {
+			return PARALLEL_ARRAY_OPERATIONS.contains(methodName) ? IMPLICIT_THREAD_OPERATION_PREFIX + "parallel>"
+					: null;
+		}
 		switch (methodName) {
+		case "concat":
+			return IMPLICIT_THREAD_OPERATION_PREFIX + "parallel>";
 		case "parallelStream":
 		case "parallel":
 			return IMPLICIT_THREAD_OPERATION_PREFIX + methodName + ">";
@@ -457,7 +1481,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	}
 
 	private static boolean isImmediateCallerWithinRestrictedPackage(@Nullable String restrictedPackage) {
-		if (restrictedPackage == null || restrictedPackage.isEmpty()) {
+		if (restrictedPackage == null || restrictedPackage.isEmpty() || isUncheckedOutsideASupervisedTest()) {
 			return false;
 		}
 		return java.lang.StackWalker.getInstance().walk(frames -> frames
@@ -687,7 +1711,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 				return null;
 			}
 			@Nonnull
-			Class<?> taskClass = taskValue.getClass();
+			Class<?> taskClass = countedTaskClass(taskValue);
 			return isReallyLambda(taskClass) ? "Lambda-Expression" : taskClass.getName();
 		} catch (NoSuchFieldException e) {
 			throw new SecurityException(localize("security.advice.thread.task.reflection.error", threadFieldHolder), e);
@@ -715,7 +1739,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 				return null;
 			}
 			@Nonnull
-			Class<?> taskClass = taskValue.getClass();
+			Class<?> taskClass = countedTaskClass(taskValue);
 			return isReallyLambda(taskClass) ? "Lambda-Expression" : taskClass.getName();
 		} catch (ClassNotFoundException e) {
 			// sun.misc.Unsafe not available (restricted JVM or future Java version)
@@ -725,6 +1749,45 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		} catch (InvocationTargetException | NoSuchMethodException e) {
 			throw new SecurityException(localize("security.advice.transform.path.unexpected.error"), e);
 		}
+	}
+
+	/**
+	 * Returns the class a task counts by: its own, or, for one of the JDK's
+	 * {@code CompletableFuture} steps, the class of the function the step runs, so
+	 * the policy names the class the supervised code wrote. A step without such a
+	 * function counts by its own class.
+	 *
+	 * @param task the task
+	 * @return the class to look up in the policy
+	 */
+	@Nonnull
+	private static Class<?> countedTaskClass(@Nonnull Object task) {
+		String className = task.getClass().getName();
+		Object function = className.startsWith(COMPLETABLE_FUTURE_STEP_PREFIX)
+				? readFieldOfExactJdkClass(task, className, "fn")
+				: null;
+		return function == null ? task.getClass() : function.getClass();
+	}
+
+	/**
+	 * Builds the reason of a refused thread. When an entry of the policy covers the
+	 * thread, only its number can have refused it, so the reason says that its
+	 * limit is used up instead of that no entry exists.
+	 *
+	 * @param threadClassName       the refused thread class
+	 * @param action                the raw action
+	 * @param allowedThreadClasses  the classes the policy allows
+	 * @param allowedThreadNumbers  how many more of each it allows
+	 * @param noAllowRuleConfigured whether the policy has no entry for threads
+	 * @return the reason
+	 */
+	@Nonnull
+	private static String denialReasonOf(@Nonnull String threadClassName, @Nonnull String action,
+			@Nullable String[] allowedThreadClasses, @Nullable int[] allowedThreadNumbers,
+			boolean noAllowRuleConfigured) {
+		return checkIfThreadIsForbidden(new ThreadTarget(threadClassName), allowedThreadClasses, allowedThreadNumbers,
+				false) ? buildDenialReason("thread", action, noAllowRuleConfigured)
+						: localize("security.advice.denial.reason.limit.used.up.thread");
 	}
 
 	/**
@@ -765,7 +1828,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		if (task == null) {
 			return null;
 		}
-		Class<?> taskClass = task.getClass();
+		Class<?> taskClass = countedTaskClass(task);
 		return isReallyLambda(taskClass) ? "Lambda-Expression" : taskClass.getName();
 	}
 
@@ -783,6 +1846,9 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	private static Object readThreadTask(@Nonnull Thread thread) {
 		// Modern layout: Thread.holder.task.
 		try {
+			if (isJdkVirtualThread(thread)) {
+				return readVirtualThreadTask(thread);
+			}
 			Field holderField = Thread.class.getDeclaredField("holder");
 			Object holder = readField(holderField, thread);
 			if (holder != null) {
@@ -866,7 +1932,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 					|| variableValue instanceof Supplier<?> || variableValue instanceof Function<?, ?>
 					|| variableValue instanceof BiFunction<?, ?, ?> || variableValue instanceof CompletionStage<?>) {
 				@Nonnull
-				Class<?> variableClass = variableValue.getClass();
+				Class<?> variableClass = countedTaskClass(variableValue);
 				return isReallyLambda(variableClass) ? "Lambda-Expression" : variableClass.getName();
 			} else {
 				return null;
@@ -889,32 +1955,81 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	// <editor-fold desc="Violation analysis">
 
 	/**
-	 * Collects the resolved thread-class names from a variable, recursing into
-	 * arrays and Lists. Used to de-duplicate candidates across parameters, the
-	 * receiver, and attributes so the thread-number quota is consumed at most once
-	 * per distinct class per interception.
+	 * Lists each distinct thread class once, and a class among the tasks of
+	 * {@code invokeAll} or {@code invokeAny} once per such task, so every task of a
+	 * batch uses one allowance of its class.
 	 *
-	 * @param observedVariable the variable to resolve
-	 * @param out              the accumulator of distinct class names
+	 * @param distinct        the distinct classes found
+	 * @param taskOccurrences the class of each task in the batch, repeats included
+	 * @return the classes to check, in order
 	 */
-	private static void collectThreadClassNames(@Nullable Object observedVariable, @Nonnull Set<String> out) {
+	private static List<String> withEachTaskOccurrence(@Nonnull Set<String> distinct,
+			@Nonnull List<String> taskOccurrences) {
+		List<String> checked = new ArrayList<>();
+		for (String className : distinct) {
+			int occurrences = Math.max(1, Collections.frequency(taskOccurrences, className));
+			for (int i = 0; i < occurrences; i++) {
+				checked.add(className);
+			}
+		}
+		return checked;
+	}
+
+	/**
+	 * Collects the thread-class names a value resolves to. A value that is itself a
+	 * task counts as one and is not searched further, even if it is a list or set;
+	 * arrays and plain JDK lists are searched for tasks, any other list is skipped.
+	 *
+	 * @param observedVariable the value to resolve
+	 * @param out              the class names found so far, one per task in a batch
+	 */
+	private static void collectThreadClassNames(@Nullable Object observedVariable, @Nonnull Collection<String> out) {
 		if (observedVariable == null || observedVariable instanceof byte[] || observedVariable instanceof Byte[]) {
 			return;
-		} else if (observedVariable.getClass().isArray()) {
+		}
+		if (observedVariable.getClass().isArray()) {
 			for (int i = 0; i < Array.getLength(observedVariable); i++) {
 				collectThreadClassNames(Array.get(observedVariable, i), out);
 			}
-		} else if (observedVariable instanceof List<?>) {
-			// List is an interface; only iterate trusted JDK lists.
-			requireTrustedRuntimeType(observedVariable);
-			for (Object element : (List<?>) observedVariable) {
+			return;
+		}
+		String className = variableToClassname(observedVariable);
+		if (className != null) {
+			out.add(className);
+			return;
+		}
+		if (observedVariable instanceof List<?> list && isPlainCollection(list)) {
+			for (Object element : list) {
 				collectThreadClassNames(element, out);
 			}
-		} else {
-			String className = variableToClassname(observedVariable);
-			if (className != null) {
-				out.add(className);
-			}
+		}
+	}
+
+	/**
+	 * Collects the tasks of one argument of {@code invokeAll} or {@code invokeAny},
+	 * one entry per task. A collection of tasks is read only if it is a plain JDK
+	 * collection, and refused otherwise, since iterating it could run code of the
+	 * supervised code while the check is in progress; each task in it counts by its
+	 * own class.
+	 *
+	 * @param argument the argument
+	 * @param out      the class of each task found so far
+	 * @param caller   the supervised method that made the call, for the refusal
+	 * @param call     the call, for the refusal
+	 */
+	private static void collectTaskBatch(@Nullable Object argument, @Nonnull Collection<String> out,
+			@Nonnull String caller, @Nonnull String call) {
+		if (!(argument instanceof Collection<?> tasks)) {
+			collectThreadClassNames(argument, out);
+			return;
+		}
+		if (!isPlainCollection(tasks)) {
+			String collection = tasks.getClass().getName();
+			throw AresSecurityViolation.create(UNINSPECTABLE, "inspect", collection,
+					localize("security.advice.thread.collection.not.plain", caller, call, collection));
+		}
+		for (Object task : tasks) {
+			collectThreadClassNames(task, out);
 		}
 	}
 	// </editor-fold>
@@ -954,28 +2069,80 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		}
 		try {
 			checkThreadSystemInteractionImpl(action, declaringTypeName, methodName, methodSignature, attributes,
-					parameters, instance);
+					parameters, instance, null, null);
 		} finally {
 			exitAdvice();
 		}
 	}
 
 	/**
-	 * Performs the thread check behind {@link #checkThreadSystemInteraction} for
-	 * the outermost advice on a thread; throws a {@link SecurityException} if the
-	 * policy forbids it.
+	 * Runs {@link #checkThreadSystemInteraction} and, when the call is a counted
+	 * operation that may go ahead, opens its scope for the JDK's work inside it,
+	 * which {@link #closeCountedOperationScope()} closes.
 	 *
-	 * @param action            the raw action
+	 * @param action            the thread system action being performed
 	 * @param declaringTypeName the method's class
 	 * @param methodName        its name
 	 * @param methodSignature   its signature
 	 * @param attributes        receiver fields, or {@code null}
 	 * @param parameters        call arguments, or {@code null}
 	 * @param instance          the receiver, or {@code null}
+	 * @return whether a scope was opened, so the call's end must close it
+	 * @throws SecurityException if the policy forbids the call
+	 */
+	public static boolean checkThreadSystemInteractionOpeningScope(@Nonnull String action,
+			@Nonnull String declaringTypeName, @Nonnull String methodName, @Nonnull String methodSignature,
+			@Nullable Object[] attributes, @Nullable Object[] parameters, @Nullable Object instance) {
+		if (makesAStreamWithoutThreads(declaringTypeName, methodName, parameters) || !enterAdvice()) {
+			return false;
+		}
+		try {
+			Object[] outcome = new Object[2];
+			checkThreadSystemInteractionImpl(action, declaringTypeName, methodName, methodSignature, attributes,
+					parameters, instance, outcome, null);
+			return openCountedOperationScope(declaringTypeName, methodName, instance, outcome);
+		} finally {
+			exitAdvice();
+		}
+	}
+
+	/**
+	 * Checks a thread the JDK will start for a file method, before the call.
+	 * Without a grant, Ares refuses before a JDK class is set up. A grant can still
+	 * fail a later thread check and break that class. This check uses no quota. The
+	 * caller holds the advice guard.
+	 *
+	 * @param threadClassName   the class of the thread's task
+	 * @param declaringTypeName the file method's class
+	 * @param methodName        the file method
+	 * @param methodSignature   its signature
+	 * @throws SecurityException if the policy forbids that thread
+	 */
+	static void checkThreadTheJdkStartsFor(@Nonnull String threadClassName, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nonnull String methodSignature) {
+		checkThreadSystemInteractionImpl("create", declaringTypeName, methodName, methodSignature, null, null, null,
+				null, threadClassName);
+	}
+
+	/**
+	 * Performs the thread check behind {@link #checkThreadSystemInteraction}.
+	 *
+	 * @param action             the raw action
+	 * @param declaringTypeName  the method's class
+	 * @param methodName         its name
+	 * @param methodSignature    its signature
+	 * @param attributes         receiver fields, or {@code null}
+	 * @param parameters         call arguments, or {@code null}
+	 * @param instance           the receiver, or {@code null}
+	 * @param outcome            receives whether the call was exempt and which
+	 *                           tasks were validated, or {@code null}
+	 * @param threadTheJdkStarts the task class of a thread the JDK will start, or
+	 *                           {@code null} to find the threads in the arguments
 	 */
 	private static void checkThreadSystemInteractionImpl(@Nonnull String action, @Nonnull String declaringTypeName,
 			@Nonnull String methodName, @Nonnull String methodSignature, @Nullable Object[] attributes,
-			@Nullable Object[] parameters, @Nullable Object instance) {
+			@Nullable Object[] parameters, @Nullable Object instance, @Nullable Object[] outcome,
+			@Nullable String threadTheJdkStarts) {
 		// <editor-fold desc="Get information from settings">
 		@Nullable
 		final String aopMode = getValueFromSettings("aopMode");
@@ -984,7 +2151,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		}
 		@Nullable
 		final String restrictedPackage = getValueFromSettings("restrictedPackage");
-		if (restrictedPackage == null || restrictedPackage.isEmpty()) {
+		if (restrictedPackage == null || restrictedPackage.isEmpty() || isUncheckedOutsideASupervisedTest()) {
 			return;
 		}
 		@Nullable
@@ -1016,7 +2183,17 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		// subsystem
 		// because the Command/Execute subsystem will check these operations.
 		if (isThreadCreationFromCommandExecution() || isThreadCreationFromAresTimeout(restrictedPackage)
-				|| isJdkShellFolderHandOffWithoutStudentCode()) {
+				|| isJdkShellFolderHandOffWithoutStudentCode()
+				|| isHttpClientOwnThreadOperation() && !isHttpClientOwnThread(instance) || isJdkImageDisposerSetUp()
+				|| isInsideVirtualThreadCode()
+				|| isWorkerOfAnAllowedParallelStream(instance, threadClassAllowedToBeCreated)) {
+			return;
+		}
+		if (threadTheJdkStarts == null
+				&& takeCountedOperationExemption(declaringTypeName, methodName, parameters, instance, outcome)) {
+			if (outcome != null) {
+				outcome[OUTCOME_EXEMPTED] = Boolean.TRUE;
+			}
 			return;
 		}
 		// </editor-fold>
@@ -1032,10 +2209,10 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		boolean noAllowRuleConfigured = threadClassAllowedToBeCreated == null
 				|| threadClassAllowedToBeCreated.length == 0 || threadNumberAllowedToBeCreated == null
 				|| threadNumberAllowedToBeCreated.length == 0;
-		boolean decrementQuota = !"manipulate".equals(action);
+		boolean decrementQuota = threadTheJdkStarts == null && !"manipulate".equals(action);
 		// </editor-fold>
 		// <editor-fold desc="Check thread targets (quota counted once per distinct
-		// class)">
+		// class, and per task of a batch)">
 		// Resolve every thread-class candidate from the parameters, the receiver, and
 		// the
 		// receiver's attributes into a single de-duplicated set, then check each
@@ -1050,32 +2227,50 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		// per-method ignore filtering applies here.
 		@Nonnull
 		Set<String> threadClassNames = new LinkedHashSet<>();
+		if (threadTheJdkStarts != null) {
+			threadClassNames.add(threadTheJdkStarts);
+		}
 		String recordedThreadClass = !decrementQuota && instance instanceof Thread
 				? JavaInstrumentationThreadSystemCallSite.getRecordedThreadClass((Thread) instance)
 				: null;
-		if (parameters != null) {
-			for (Object parameter : parameters) {
-				collectThreadClassNames(parameter, threadClassNames);
+		String implicitToken = implicitThreadOperationToken(declaringTypeName, methodName);
+		boolean parallelOperation = ARRAYS_CLASS.equals(declaringTypeName)
+				|| implicitToken != null && implicitToken.startsWith(IMPLICIT_THREAD_OPERATION_PREFIX + "parallel");
+		boolean taskCollectionOperation = TASK_COLLECTION_OPERATIONS.contains(methodName);
+		List<String> taskOccurrences = new ArrayList<>();
+		Object[] checkedParameters = taskCollectionOperation ? snapshotTaskCollections(parameters) : parameters;
+		if (checkedParameters != null && !parallelOperation) {
+			for (Object parameter : checkedParameters) {
+				if (taskCollectionOperation) {
+					collectTaskBatch(parameter, taskOccurrences, threadSystemMethodToCheck,
+							describeSignature(fullMethodSignature));
+				} else {
+					collectThreadClassNames(parameter, threadClassNames);
+				}
 			}
 		}
+		threadClassNames.addAll(taskOccurrences);
 		if (recordedThreadClass != null) {
 			threadClassNames.add(recordedThreadClass);
-		} else {
+		} else if (!parallelOperation) {
 			collectThreadClassNames(instance, threadClassNames);
 		}
-		if (attributes != null) {
+		if (attributes != null && !parallelOperation && !isJdkVirtualThread(instance)) {
 			for (Object attribute : attributes) {
 				collectThreadClassNames(attribute, threadClassNames);
 			}
 		}
-		if (threadClassNames.isEmpty()) {
-			@Nullable
-			String implicitOperationToken = implicitThreadOperationToken(declaringTypeName, methodName);
-			if (implicitOperationToken != null && isImmediateCallerWithinRestrictedPackage(restrictedPackage)) {
-				threadClassNames.add(implicitOperationToken);
-			}
+		if (isHttpClientOwnThread(instance)) {
+			threadClassNames.clear();
+			threadClassNames.add(HTTP_CLIENT_CLASS);
 		}
-		for (String threadClassName : threadClassNames) {
+		if (threadClassNames.isEmpty() && implicitToken != null && !isPartOfAParallelOperation()
+				&& isImmediateCallerWithinRestrictedPackage(restrictedPackage)) {
+			threadClassNames.add(implicitToken);
+		}
+		boolean takesAParallelOperation = threadClassNames.contains(IMPLICIT_THREAD_OPERATION_PREFIX + "parallel>")
+				|| threadClassNames.contains(IMPLICIT_THREAD_OPERATION_PREFIX + "parallelStream>");
+		for (String threadClassName : withEachTaskOccurrence(threadClassNames, taskOccurrences)) {
 			if (checkIfThreadIsForbidden(new ThreadTarget(threadClassName), threadClassAllowedToBeCreated,
 					threadNumberAllowedToBeCreated, decrementQuota)) {
 				throw AresSecurityViolation.create("thread", action, threadClassName,
@@ -1083,8 +2278,15 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 								localizeAction(action),
 								describeThreadTarget(threadClassName, threadSystemMethodToCheck),
 								describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
-								buildDenialReason("thread", action, noAllowRuleConfigured)));
+								denialReasonOf(threadClassName, action, threadClassAllowedToBeCreated,
+										threadNumberAllowedToBeCreated, noAllowRuleConfigured)));
 			}
+		}
+		if (takesAParallelOperation) {
+			allowancesOfAParallelOperation = threadClassAllowedToBeCreated;
+		}
+		if (outcome != null) {
+			outcome[OUTCOME_VALIDATED] = validatedTasks(checkedParameters, taskCollectionOperation);
 		}
 		if (decrementQuota && instance instanceof Thread) {
 			JavaInstrumentationThreadSystemCallSite.recordAllowedThread((Thread) instance,

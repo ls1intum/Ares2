@@ -94,8 +94,18 @@ class ThreadSystemAccessTest extends SystemAccessTest {
 
 	/**
 	 * A thread started through a method reference, from a class the JDK generates,
-	 * is still refused. Instrumentation only: AspectJ cannot check a call inside a
-	 * class the JDK generates, so it has no counterpart here.
+	 * is still refused.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_THREAD_ALLOWED_CREATION, withinPath = RECORD_THREAD_WITHIN_PATH)
+	public void test_methodReferenceStartsThreadMavenArchunitAspectJ() {
+		assertAresSecurityExceptionThread(CreateThreadFromRecordMain::startThreadThroughMethodReference,
+				CreateThreadFromRecordMain.class);
+	}
+
+	/**
+	 * A thread started through a method reference, from a class the JDK generates,
+	 * is still refused.
 	 */
 	@PublicTest
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_THREAD_ALLOWED_CREATION, withinPath = RECORD_THREAD_WITHIN_PATH)
@@ -106,8 +116,18 @@ class ThreadSystemAccessTest extends SystemAccessTest {
 
 	/**
 	 * A thread started through a method reference, from a class the JDK generates,
-	 * is still refused. Instrumentation only: AspectJ cannot check a call inside a
-	 * class the JDK generates, so it has no counterpart here.
+	 * is still refused.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY_ONE_THREAD_ALLOWED_CREATION, withinPath = RECORD_THREAD_WITHIN_PATH)
+	public void test_methodReferenceStartsThreadMavenWalaAspectJ() {
+		assertAresSecurityExceptionThread(CreateThreadFromRecordMain::startThreadThroughMethodReference,
+				CreateThreadFromRecordMain.class);
+	}
+
+	/**
+	 * A thread started through a method reference, from a class the JDK generates,
+	 * is still refused.
 	 */
 	@PublicTest
 	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_THREAD_ALLOWED_CREATION, withinPath = RECORD_THREAD_WITHIN_PATH)

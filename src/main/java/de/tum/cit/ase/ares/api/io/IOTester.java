@@ -9,6 +9,8 @@ import java.util.List;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 
+import de.tum.cit.ase.ares.api.internal.AbandonedRun;
+
 /**
  * Class for testing console input and output of programs.
  * <p>
@@ -38,6 +40,12 @@ public final class IOTester {
 	 * cannot be taken by student code.
 	 */
 	private static final Object INSTALLATION_LOCK = new Object();
+
+	/**
+	 * The standard output and error as {@link #consoleStreamsFoundFirst()} first
+	 * found them, kept for the rest of the JVM; {@code null} until then.
+	 */
+	private static PrintStream[] consoleStreamsFoundFirst;
 
 	private final InputStream oldIn;
 	private final PrintStream oldOut;
@@ -72,7 +80,8 @@ public final class IOTester {
 		// initialize test streams
 		in = new TestInStream(inTester);
 		out = new TestOutStream(outTester, mirrorOutput ? oldOut : null, maxChars);
-		err = new TestOutStream(errTester, mirrorOutput ? oldErr : null, maxChars);
+		err = new TestOutStream(errTester, mirrorOutput ? oldErr : null, maxChars,
+				"output_tester.error_output_maxExceeded"); //$NON-NLS-1$
 	}
 
 	public void install() {
@@ -100,8 +109,8 @@ public final class IOTester {
 			}
 			// set original streams
 			System.setIn(oldIn);
-			System.setOut(oldOut);
-			System.setErr(oldErr);
+			System.setOut(AbandonedRun.streamAfterATest(oldOut));
+			System.setErr(AbandonedRun.streamAfterATest(oldErr));
 
 			isInstalled = false;
 		}
@@ -226,6 +235,34 @@ public final class IOTester {
 	 */
 	public OutputTester err() {
 		return getErrTester();
+	}
+
+	/**
+	 * The class of the stream that captures the console output while an
+	 * {@code IOTester} is installed, for Ares to recognise it.
+	 *
+	 * @return the class of the capture stream
+	 */
+	@API(status = Status.INTERNAL)
+	public static Class<? extends OutputStream> captureStreamClass() {
+		return TestOutStream.class;
+	}
+
+	/**
+	 * Returns the standard output and error as found on the first call in this JVM,
+	 * and the same two streams on every later call. Ares calls it before it first
+	 * guards a test, so no student code has replaced them yet.
+	 *
+	 * @return a copy holding the standard output, then the standard error
+	 */
+	@API(status = Status.INTERNAL)
+	public static PrintStream[] consoleStreamsFoundFirst() {
+		synchronized (INSTALLATION_LOCK) {
+			if (consoleStreamsFoundFirst == null) {
+				consoleStreamsFoundFirst = new PrintStream[] { System.out, System.err };
+			}
+			return consoleStreamsFoundFirst.clone();
+		}
 	}
 
 	public static boolean isInstalled() {

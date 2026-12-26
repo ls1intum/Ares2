@@ -40,7 +40,7 @@ import org.junit.jupiter.api.Test;
 import net.bytebuddy.dynamic.loading.ClassInjector.UsingUnsafe.Factory;
 
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationLibraryLoadWeaveRecord;
-import de.tum.cit.ase.ares.api.jupiter.JupiterSecurityExtension;
+import de.tum.cit.ase.ares.testutilities.AdviceSettings;
 
 /**
  * Checks the deferred activation of the agent: the transformers are installed
@@ -139,7 +139,7 @@ class JavaInstrumentationAgentActivationTest {
 			registerCompiledRestrictedPackage().invoke(null);
 			assertEquals(expected, Set.copyOf(callSitePackages()));
 		} finally {
-			JupiterSecurityExtension.resetSettingsInBootstrapClassLoader();
+			AdviceSettings.resetInstrumentationCopy();
 		}
 	}
 
@@ -163,7 +163,7 @@ class JavaInstrumentationAgentActivationTest {
 				assertEquals(before, Set.copyOf(callSitePackages()));
 			}
 		} finally {
-			JupiterSecurityExtension.resetSettingsInBootstrapClassLoader();
+			AdviceSettings.resetInstrumentationCopy();
 		}
 	}
 
@@ -186,7 +186,7 @@ class JavaInstrumentationAgentActivationTest {
 				assertEquals(before, Set.copyOf(callSitePackages()));
 			}
 		} finally {
-			JupiterSecurityExtension.resetSettingsInBootstrapClassLoader();
+			AdviceSettings.resetInstrumentationCopy();
 		}
 	}
 
@@ -288,12 +288,12 @@ class JavaInstrumentationAgentActivationTest {
 				.getDeclaredField("aopMode");
 		aopMode.setAccessible(true);
 		try {
-			JupiterSecurityExtension.resetSettingsInBootstrapClassLoader();
+			AdviceSettings.resetInstrumentationCopy();
 			assertFalse((Boolean) decision.invoke(null));
 			aopMode.set(null, "INSTRUMENTATION");
 			assertTrue((Boolean) decision.invoke(null));
 		} finally {
-			JupiterSecurityExtension.resetSettingsInBootstrapClassLoader();
+			AdviceSettings.resetInstrumentationCopy();
 		}
 	}
 

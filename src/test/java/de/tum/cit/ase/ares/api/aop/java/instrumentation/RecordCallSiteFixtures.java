@@ -45,6 +45,15 @@ public final class RecordCallSiteFixtures {
 		}
 	}
 
+	/** A thread that overrides its start and hands on to {@code super}. */
+	public static final class HandingOnThread extends Thread {
+
+		@Override
+		public synchronized void start() {
+			super.start();
+		}
+	}
+
 	/**
 	 * Stands in for {@code Thread.start()} and only counts the call.
 	 *

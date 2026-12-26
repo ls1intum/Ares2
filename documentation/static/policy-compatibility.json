@@ -1,5 +1,5 @@
 {
-  "description": "Which policy-format versions and test-behaviour keys each Ares release accepts. Generated pages and PolicyCompatibilityManifestTest read this file; add a row in the version-bump commit of every release.",
+  "description": "Which policy-format versions and test-behaviour keys, and from 2.3.0 on, which preset composition keys and bundled presets, each Ares release accepts. Generated pages and PolicyCompatibilityManifestTest read this file; add a row in the version-bump commit of every release.",
   "releases": [
     {
       "version": "2.2.1",
@@ -42,6 +42,27 @@
         "theFollowingTestBehaviorIsConfigured.regardingTheVisibilityAndScheduleOfTheTestCases.testsNotListedHereAreHidden",
         "theFollowingTestBehaviorIsConfigured.regardingTheVisibilityAndScheduleOfTheTestCases.theFollowingTestsAreHidden",
         "theFollowingTestBehaviorIsConfigured.regardingTheVisibilityAndScheduleOfTheTestCases.theFollowingTestsArePublic"
+      ],
+      "compositionKeys": [
+        "basedOnTheFollowingPresets",
+        "extendsThePolicyFile"
+      ],
+      "presets": [
+        "NO_EXTERNAL_ACCESS",
+        "THREAD_BASED_CONCURRENCY",
+        "SPECIFIC_FILE_READS",
+        "CHECKER_FRAMEWORK",
+        "JAVAFX",
+        "LIBGDX",
+        "SWING",
+        "SPRING",
+        "EASYMOCK",
+        "MOCKITO",
+        "ACTIVEMQ",
+        "JUNIT",
+        "GUICE",
+        "UNIREST",
+        "APACHE_COMMONS"
       ]
     }
   ]

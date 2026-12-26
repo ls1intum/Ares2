@@ -1,0 +1,23 @@
+package de.tum.cit.ase.ares.integration.aop.forbidden.subject.foreignPackage.exit.student;
+
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.foreignPackage.exit.outside.Outside;
+
+/**
+ * Student code in the supervised package that has a class of another package
+ * end the JVM.
+ */
+public final class Student {
+
+	/** Prevents instances of this utility class. */
+	private Student() {
+	}
+
+	/**
+	 * Lets the class of the other package do what the policy forbids.
+	 *
+	 * @return what that class reports
+	 */
+	public static String run() {
+		return Outside.exit();
+	}
+}

@@ -81,6 +81,20 @@ class FeedbackLevelPolicyTest {
 	}
 
 	/**
+	 * A change to the policy file, which no rule may allow, shows only the LOW text
+	 * at LOW, in every mode, rather than the full refusal naming the policy file.
+	 * Every body started, so the runtime check refused the change.
+	 */
+	@TestTest
+	void test_policyFileChangeFollowsTheLevel() {
+		for (String name : List.of("policyFileLowArchunitAspectj", "policyFileLowArchunitInstrumentation",
+				"policyFileLowWalaAspectj", "policyFileLowWalaInstrumentation")) {
+			tests.assertThatEvents().haveExactly(1, testFailedWith(name, SecurityException.class, LOW));
+			assertTrue(FeedbackLevelPolicyUser.started(name), () -> name + " never reached its body");
+		}
+	}
+
+	/**
 	 * MEDIUM shows LOW's sentence for a read the architecture check finds, in every
 	 * mode, since the action of a finding is not known.
 	 */
@@ -101,8 +115,7 @@ class FeedbackLevelPolicyTest {
 		for (String test : new String[] { "debugImportAspectj", "debugImportInstrumentation" }) {
 			tests.assertThatEvents().haveExactly(1,
 					testFailedWith(test, SecurityException.class,
-							"Allow it by granting the import permission on java.nio.channels in the security policy "
-									+ "PolicyFeedbackLevelDebugImport.yaml as:",
+							"java.util.stream.Stream in the security policy PolicyFeedbackLevelDebugImport.yaml as:",
 							Option.MESSAGE_CONTAINS));
 		}
 	}
