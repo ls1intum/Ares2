@@ -9,8 +9,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
@@ -106,23 +108,54 @@ public record ReservedBuildOutput(@Nonnull String boundaryVersion, @Nonnull List
 	 * Lists, sorted, the files below an output folder the boundary rejects. A
 	 * missing folder holds none; a link leading nowhere is refused. Links are
 	 * followed, as the compiler and tests follow them, and files are named through
-	 * the link.
+	 * the link. A folder reached twice is refused, so links cannot make the scan
+	 * grow without bound.
 	 *
 	 * @param outputFolder the output folder
 	 * @return the rejected files, relative, with forward slashes
 	 * @throws UncheckedIOException if the folder cannot be read, or a link leads
-	 *                              nowhere or in a circle
+	 *                              nowhere, in a circle or to a folder reached
+	 *                              twice
 	 */
 	@Nonnull
 	public List<String> rejectedIn(@Nonnull Path outputFolder) {
 		if (!Files.isDirectory(followable(outputFolder))) {
 			return List.of();
 		}
+		Set<Path> visitedFolders = new HashSet<>();
 		try (Stream<Path> files = Files.walk(outputFolder, FileVisitOption.FOLLOW_LINKS)) {
-			return files
-					.map(ReservedBuildOutput::followable).filter(Files::isRegularFile).map(file -> outputFolder
-							.relativize(file).toString().replace(file.getFileSystem().getSeparator(), "/"))
+			return files.map(ReservedBuildOutput::followable).map(file -> visitedOnce(file, visitedFolders))
+					.filter(Files::isRegularFile).map(file -> outputFolder.relativize(file).toString()
+							.replace(file.getFileSystem().getSeparator(), "/"))
 					.filter(this::rejects).sorted().toList();
+		} catch (IOException exception) {
+			throw new UncheckedIOException(exception);
+		}
+	}
+
+	/**
+	 * Returns a path of the scan unchanged, refusing a folder whose real location
+	 * the scan already reached by another path, since links that alias folders
+	 * could otherwise make the walk grow exponentially.
+	 *
+	 * @param file    a path below the output folder
+	 * @param visited the real locations of the folders reached so far
+	 * @return the path
+	 * @throws UncheckedIOException if the folder was reached before, or cannot be
+	 *                              resolved
+	 */
+	@Nonnull
+	private static Path visitedOnce(@Nonnull Path file, @Nonnull Set<Path> visited) {
+		if (!Files.isDirectory(file)) {
+			return file;
+		}
+		try {
+			Path real = file.toRealPath();
+			if (!visited.add(real)) {
+				throw new UncheckedIOException(
+						new IOException("The folder " + real + " is reached twice, through " + file));
+			}
+			return file;
 		} catch (IOException exception) {
 			throw new UncheckedIOException(exception);
 		}

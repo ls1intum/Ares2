@@ -22,11 +22,15 @@ import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.ClassTemplate;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.api.TestTemplate;
 import org.junit.jupiter.api.extension.*;
+import org.junit.platform.commons.annotation.Testable;
 import org.junit.platform.commons.function.Try;
 import org.junit.platform.commons.support.AnnotationSupport;
+import org.junit.platform.commons.support.HierarchyTraversalMode;
+import org.junit.platform.commons.support.ReflectionSupport;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
@@ -471,15 +475,37 @@ public class JupiterSecurityExtension
 	}
 
 	/**
-	 * Whether a build plugin supervises the run and names a standard policy, which
-	 * then holds wherever no {@code @Policy} applies, as a {@code @Policy} would.
+	 * Whether a build plugin supervises the run and a plugin policy holds where no
+	 * {@code @Policy} applies: the named standard policy, or, without one, the
+	 * built-in policy for a class phase whose class has a test without a
+	 * {@code @Policy} of its own, since that test runs under it anyway.
 	 *
 	 * @param extensionContext the context of the class or test
-	 * @return whether the exercise's standard policy applies
+	 * @return whether the exercise's standard or built-in policy applies
 	 */
 	private static boolean hasStandardPolicy(ExtensionContext extensionContext) {
 		AresAutoInjectionSettings settings = AresAutoInjectionSettings.of(extensionContext);
-		return settings.supervising() && !settings.standardPolicy().isBlank();
+		return settings.supervising() && (!settings.standardPolicy().isBlank()
+				|| extensionContext.getTestMethod().isEmpty() && extensionContext.getTestClass()
+						.filter(JupiterSecurityExtension::hasATestWithoutItsOwnPolicy).isPresent());
+	}
+
+	/**
+	 * Whether a class, or a {@code @Nested} class inside it, has a test that no
+	 * {@code @Policy} of its own, of its class or of a nested class covers.
+	 *
+	 * @param testClass the class
+	 * @return whether such a test exists
+	 */
+	static boolean hasATestWithoutItsOwnPolicy(Class<?> testClass) {
+		if (AnnotationSupport.isAnnotated(testClass, Policy.class)) {
+			return false;
+		}
+		return AnnotationSupport.findAnnotatedMethods(testClass, Testable.class, HierarchyTraversalMode.TOP_DOWN)
+				.stream().anyMatch(method -> !AnnotationSupport.isAnnotated(method, Policy.class))
+				|| ReflectionSupport
+						.findNestedClasses(testClass, nested -> AnnotationSupport.isAnnotated(nested, Nested.class))
+						.stream().anyMatch(JupiterSecurityExtension::hasATestWithoutItsOwnPolicy);
 	}
 
 	/**
@@ -1003,12 +1029,13 @@ public class JupiterSecurityExtension
 
 	/**
 	 * Fails closed when JUnit parallel execution is enabled, read as JUnit reads
-	 * it. The policy is one setting for the whole JVM, so a test that ends could
-	 * lift it while another test still runs student code.
+	 * it, unless a build plugin switched Ares off. The policy is one setting for
+	 * the whole JVM, so a test that ends could lift it while another test still
+	 * runs student code.
 	 */
 	private static void refuseParallelExecution(ExtensionContext extensionContext) {
 		if (extensionContext.getConfigurationParameter(PARALLEL_EXECUTION_ENABLED_KEY, Boolean::parseBoolean)
-				.orElse(false)) {
+				.orElse(false) && !AresAutoInjectionSettings.of(extensionContext).switchedOff()) {
 			throw new SecurityException(localize("security.policy.parallel.execution.refused"));
 		}
 	}

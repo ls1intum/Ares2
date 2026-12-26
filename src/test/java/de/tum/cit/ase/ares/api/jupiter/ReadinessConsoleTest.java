@@ -273,9 +273,9 @@ class ReadinessConsoleTest {
 		List<String> documented = examples.results()
 				.map(result -> result.group().replaceAll("aresVersion=\\S+", "aresVersion=VERSION")).toList();
 		List<String> printed = List
-				.of(ReadinessConsole.configuredLine("GRADLE"), ReadinessConsole.disabledLine("MAVEN"),
+				.of(ReadinessConsole.configuredLine("BUILD_TOOL"), ReadinessConsole.disabledLine("BUILD_TOOL"),
 						ReadinessConsole.initializedLine(null, Path.of("").toAbsolutePath(),
-								"JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ"),
+								"JAVA_USING_BUILD_TOOL_ARCHUNIT_AND_ASPECTJ"),
 						ReadinessConsole.failedLine(ReadinessConsole.FailureCode.POLICY_UNREADABLE,
 								"The following policy file path does not exist: /exercise/test/Policy.yaml"))
 				.stream().map(line -> line.replaceAll("aresVersion=\\S+", "aresVersion=VERSION")).toList();

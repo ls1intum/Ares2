@@ -32,6 +32,7 @@ import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.extension.TestInstanceFactoryContext;
+import org.junit.jupiter.api.extension.TestInstancePostProcessor;
 import org.junit.jupiter.api.extension.TestInstancePreConstructCallback;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.Parameter;
@@ -456,6 +457,103 @@ class AresAutoInjectionExtensionTest {
 	}
 
 	/**
+	 * A plain test that notes how often the console delegate was made when its test
+	 * object was built.
+	 */
+	static class EarlyIOFixture {
+		/** The extension under test, making its console delegate through a counter. */
+		@RegisterExtension
+		static final AresAutoInjectionExtension EXTENSION = countingExtension();
+
+		/** How often the console delegate was made when this object was built. */
+		final int madeAtConstruction = IO_MADE.get();
+
+		/** Checks the console delegate existed before the test object. */
+		@Test
+		void test() {
+			assertEquals(1, madeAtConstruction);
+		}
+	}
+
+	/**
+	 * A test whose extension field a post-processor registered after Ares fills
+	 * with an I/O extension, which JUnit then registers.
+	 */
+	static class LateFilledFieldFixture {
+		/** The extension under test. */
+		@RegisterExtension
+		static final AresAutoInjectionExtension EXTENSION = recordingExtension();
+
+		/** Puts an I/O extension into the field after Ares saw the test object. */
+		@RegisterExtension
+		static final TestInstancePostProcessor FILLER = (instance,
+				context) -> ((LateFilledFieldFixture) instance).field = new JupiterIOExtension();
+
+		/** The field, holding an extension that does nothing until filled. */
+		@RegisterExtension
+		Extension field = (BeforeEachCallback) context -> {
+		};
+
+		/**
+		 * A test that gets the console tester from the test's own I/O extension only.
+		 *
+		 * @param tester the console tester
+		 */
+		@Test
+		void test(IOTester tester) {
+			assertTrue(tester != null);
+		}
+	}
+
+	/**
+	 * A test whose static extension field first holds an unrelated extension, which
+	 * JUnit registers, and is then given an I/O extension that JUnit never
+	 * registers.
+	 */
+	static class ReplacedStaticFieldFixture {
+		/** The extension under test. */
+		@RegisterExtension
+		static final AresAutoInjectionExtension EXTENSION = recordingExtension();
+
+		/** The field, holding an extension that does nothing when JUnit reads it. */
+		@RegisterExtension
+		static Extension field = doingNothing();
+
+		/** Puts an I/O extension into the field after JUnit registered the first. */
+		@BeforeEach
+		void replace() {
+			field = new JupiterIOExtension();
+		}
+
+		/** Puts the first extension back for a later run. */
+		@AfterAll
+		static void restore() {
+			field = doingNothing();
+		}
+
+		/**
+		 * An extension that does nothing.
+		 *
+		 * @return the extension
+		 */
+		private static Extension doingNothing() {
+			return (BeforeEachCallback) context -> {
+			};
+		}
+
+		/**
+		 * A test that needs the console tester only the auto-injected I/O part
+		 * provides.
+		 *
+		 * @param tester the console tester
+		 */
+		@Test
+		void test(IOTester tester) {
+			assertTrue(tester != null);
+		}
+	}
+
+	/**
 	 * A class carrying an Ares annotation, which JUnit does not apply to its static
 	 * nested class.
 	 */
@@ -574,6 +672,38 @@ class AresAutoInjectionExtensionTest {
 	@Test
 	void aFieldValueChangedLaterDoesNotCount() {
 		AutoInjectionRun.run(active(), selectClass(ReplacedFieldFixture.class)).testEvents()
+				.assertStatistics(statistics -> statistics.failed(0).succeeded(1));
+	}
+
+	/**
+	 * An extension value a post-processor registered after Ares puts into a field
+	 * counts, since JUnit registers instance fields only after every
+	 * post-processor, so the console tester is not provided twice.
+	 */
+	@Test
+	void aFieldValueFilledByALaterPostProcessorCounts() {
+		AutoInjectionRun.run(active(), selectClass(LateFilledFieldFixture.class)).testEvents()
+				.assertStatistics(statistics -> statistics.failed(0).succeeded(1));
+	}
+
+	/**
+	 * What JUnit registered from a static field counts, not a value put into it
+	 * later, so the auto-injected I/O part still provides the console tester.
+	 */
+	@Test
+	void aStaticFieldValueChangedLaterDoesNotCount() {
+		AutoInjectionRun.run(active(), selectClass(ReplacedStaticFieldFixture.class)).testEvents()
+				.assertStatistics(statistics -> statistics.failed(0).succeeded(1));
+	}
+
+	/**
+	 * The console delegate is made before the first test object is built, so a
+	 * stream the object keeps from its constructor is Ares's.
+	 */
+	@Test
+	void makesTheConsoleDelegateBeforeTheTestObject() {
+		IO_MADE.set(0);
+		AutoInjectionRun.run(active(), selectClass(EarlyIOFixture.class)).testEvents()
 				.assertStatistics(statistics -> statistics.failed(0).succeeded(1));
 	}
 

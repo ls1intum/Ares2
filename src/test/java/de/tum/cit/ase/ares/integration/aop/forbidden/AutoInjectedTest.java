@@ -55,6 +55,8 @@ class AutoInjectedTest extends SystemAccessTest {
 
 	/** The folder the student code under test lies in. */
 	private static final String FILE_DELETE_WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/delete/fileDelete";
+	/** JUnit's setting that runs tests in parallel. */
+	private static final String PARALLEL_EXECUTION = "junit.jupiter.execution.parallel.enabled";
 	/** A policy file that does not exist. */
 	private static final String MISSING_POLICY = "does/not/exist/Policy.yaml";
 	/** The file the student code tries to delete. */
@@ -159,6 +161,68 @@ class AutoInjectedTest extends SystemAccessTest {
 		@Test
 		void test() {
 			assertTrue(Files.exists(NOT_TRUSTED_FILE_PATH));
+		}
+	}
+
+	/**
+	 * A class whose class set-up calls the student's code, with one test under its
+	 * own policy and one under none.
+	 */
+	static class MixedClassSetupFixture {
+		/** Calls the student code before the class. */
+		@BeforeAll
+		static void setUpClass() {
+			FileDeleteMain.accessFileSystemViaFileDelete();
+		}
+
+		/** A test under its own policy. */
+		@Test
+		@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILE_DELETE_WITHIN_PATH)
+		void annotated() {
+			assertTrue(Files.exists(NOT_TRUSTED_FILE_PATH));
+		}
+
+		/** A test under no policy of its own. */
+		@Test
+		void plain() {
+			assertTrue(Files.exists(NOT_TRUSTED_FILE_PATH));
+		}
+	}
+
+	/** A class with a class set-up whose every test carries its own policy. */
+	static class AllOwnPolicyFixture {
+		/** A class set-up that calls nothing. */
+		@BeforeAll
+		static void setUpClass() {
+			assertTrue(true);
+		}
+
+		/** A test under its own policy. */
+		@Test
+		@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILE_DELETE_WITHIN_PATH)
+		void annotated() {
+			assertTrue(true);
+		}
+	}
+
+	/** A hidden test whose deadline has not passed. */
+	static class HiddenBeforeDeadlineFixture {
+		/** A hidden test before its deadline. */
+		@HiddenTest
+		@Deadline("2999-01-01 00:00")
+		@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILE_DELETE_WITHIN_PATH)
+		void hidden() {
+			assertTrue(true);
+		}
+	}
+
+	/** An annotated test that needs nothing Ares checks. */
+	static class ParallelFixture {
+		/** A public test under its own policy. */
+		@PublicTest
+		@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILE_DELETE_WITHIN_PATH)
+		void plain() {
+			assertTrue(true);
 		}
 	}
 
@@ -492,6 +556,76 @@ class AutoInjectedTest extends SystemAccessTest {
 				.haveAtLeastOne(event(finishedWithFailure(instanceOf(SecurityException.class))));
 		results.testEvents().assertStatistics(statistics -> statistics.succeeded(0));
 		assertTrue(Files.exists(NOT_TRUSTED_FILE_PATH), "the forbidden delete must not have happened");
+	}
+
+	/**
+	 * Without a standard policy, the class set-up of a class with a test under no
+	 * policy of its own runs under the built-in policy, under ArchUnit and AspectJ.
+	 */
+	@Test
+	void classSetupFollowsTheBuiltInPolicy_archunit_aspectj() {
+		EngineExecutionResults results = AutoInjectionRun.run(active(), selectClass(ClassSetupFixture.class));
+		results.allEvents().assertThatEvents()
+				.haveAtLeastOne(event(finishedWithFailure(instanceOf(SecurityException.class))));
+		results.testEvents().assertStatistics(statistics -> statistics.succeeded(0));
+		assertTrue(Files.exists(NOT_TRUSTED_FILE_PATH), "the forbidden delete must not have happened");
+	}
+
+	/**
+	 * The class set-up of a class with one test under its own policy and one under
+	 * none is guarded, under ArchUnit and AspectJ.
+	 */
+	@Test
+	void classSetupOfAMixedClassIsGuarded_archunit_aspectj() {
+		EngineExecutionResults results = AutoInjectionRun.run(active(), selectClass(MixedClassSetupFixture.class));
+		results.allEvents().assertThatEvents()
+				.haveAtLeastOne(event(finishedWithFailure(instanceOf(SecurityException.class))));
+		results.testEvents().assertStatistics(statistics -> statistics.succeeded(0));
+		assertTrue(Files.exists(NOT_TRUSTED_FILE_PATH), "the forbidden delete must not have happened");
+	}
+
+	/**
+	 * A class whose every test carries its own policy arms no built-in policy for
+	 * its class phases, so one readiness line is printed, under ArchUnit and
+	 * AspectJ.
+	 */
+	@Test
+	void classWhoseTestsAllCarryAPolicyPrintsOneReadinessLine_archunit_aspectj() {
+		AutoInjectionRun.ConsoleRun run = AutoInjectionRun.runCapturingConsole(active(),
+				selectClass(AllOwnPolicyFixture.class));
+		run.results().testEvents().assertStatistics(statistics -> statistics.started(1).succeeded(1));
+		assertEquals(1, run.readinessLines().size(), run.readinessLines().toString());
+		assertEquals(1, linesWith(run, "INITIALIZED").size(), run.readinessLines().toString());
+	}
+
+	/**
+	 * A hidden test before its deadline runs like any other once the exercise
+	 * switches Ares off, and is held back while Ares runs.
+	 */
+	@Test
+	void switchedOffExerciseRunsAHiddenTestBeforeItsDeadline() {
+		Map<String, String> parameters = active();
+		parameters.put(AresAutoInjectionSettings.ENABLED, "false");
+		AutoInjectionRun.run(parameters, selectClass(HiddenBeforeDeadlineFixture.class)).testEvents()
+				.assertStatistics(statistics -> statistics.started(1).succeeded(1));
+		AutoInjectionRun.run(active(), selectClass(HiddenBeforeDeadlineFixture.class)).testEvents()
+				.assertStatistics(statistics -> statistics.succeeded(0));
+	}
+
+	/**
+	 * Parallel execution is refused while Ares runs and allowed once the exercise
+	 * switches Ares off.
+	 */
+	@Test
+	void switchedOffExerciseDoesNotRefuseParallelExecution() {
+		Map<String, String> parameters = active();
+		parameters.put(PARALLEL_EXECUTION, "true");
+		AutoInjectionRun.run(parameters, selectClass(ParallelFixture.class)).testEvents().assertThatEvents()
+				.haveExactly(1, event(finishedWithFailure(instanceOf(SecurityException.class),
+						message(Messages.localized("security.policy.parallel.execution.refused")))));
+		parameters.put(AresAutoInjectionSettings.ENABLED, "false");
+		AutoInjectionRun.run(parameters, selectClass(ParallelFixture.class)).testEvents()
+				.assertStatistics(statistics -> statistics.started(1).succeeded(1));
 	}
 
 	/**

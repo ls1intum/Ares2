@@ -3,6 +3,7 @@ package de.tum.cit.ase.ares.api.securitytest;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -10,6 +11,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -578,6 +580,29 @@ class ReservedPackageBuildBoundaryTest {
 			Files.delete(broken);
 			link(Files.createDirectories(output.resolve("org")).resolve("loop"), output);
 			assertThrows(UncheckedIOException.class, () -> boundary.rejectedIn(output));
+		}
+
+		/**
+		 * Folders that links make reachable along many paths fail the scan at the first
+		 * folder reached twice, instead of being walked once per path, which grows
+		 * exponentially with the depth of the aliases.
+		 *
+		 * @param elsewhere a folder outside the output folder
+		 * @throws Exception if the folders or links cannot be made
+		 */
+		@Test
+		void refusesAFolderReachedTwiceThroughLinks(@TempDir Path elsewhere) throws Exception {
+			ReservedBuildOutput boundary = ReservedBuildOutput.parse(PACKAGES, RESOURCES);
+			Path level = Files.createDirectories(elsewhere.resolve("level30"));
+			for (int depth = 29; depth >= 0; depth--) {
+				Path above = Files.createDirectories(elsewhere.resolve("level" + depth));
+				link(above.resolve("left"), level);
+				link(above.resolve("right"), level);
+				level = above;
+			}
+			link(output.resolve("aliases"), level);
+			assertTimeoutPreemptively(Duration.ofSeconds(20),
+					() -> assertThrows(UncheckedIOException.class, () -> boundary.rejectedIn(output)));
 		}
 
 		/**

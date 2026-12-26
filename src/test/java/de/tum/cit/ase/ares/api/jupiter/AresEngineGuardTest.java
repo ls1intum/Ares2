@@ -37,6 +37,9 @@ class AresEngineGuardTest {
 	/** The id of an engine Ares does not supervise. */
 	private static final String OTHER_ENGINE = "junit-vintage";
 
+	/** The id of ArchUnit's engine, which Ares brings with it. */
+	private static final String ARCHUNIT_ENGINE = "archunit";
+
 	/**
 	 * The id of the stand-in engine in the launcher runs; JUnit reserves the JUnit
 	 * 4 engine's id.
@@ -105,11 +108,35 @@ class AresEngineGuardTest {
 		during(guard, request("true"), () -> assertDoesNotThrow(() -> guard.apply(testOf("junit-jupiter"))));
 	}
 
-	/** An ArchUnit test is accepted. */
+	/**
+	 * An ArchUnit test is refused, with the message in both languages, since its
+	 * conditions may call student code outside Ares's supervision.
+	 */
 	@Test
-	void archunitEngineIsAccepted() {
+	void archunitTestIsRefusedInBothLanguages() {
 		AresEngineGuard guard = new AresEngineGuard();
-		during(guard, request("true"), () -> assertDoesNotThrow(() -> guard.apply(testOf("archunit"))));
+		during(guard, request("true"),
+				() -> LocalizedRefusal.assertInBothLanguages(JUnitException.class,
+						() -> guard.apply(testOf(ARCHUNIT_ENGINE)), "security.autoinjection.engine.unsupported",
+						ARCHUNIT_ENGINE));
+	}
+
+	/**
+	 * The ArchUnit engine Ares brings, left without tests, is accepted, so its mere
+	 * presence on the class path does not stop the run.
+	 */
+	@Test
+	void emptyArchunitEngineIsAccepted() {
+		AresEngineGuard guard = new AresEngineGuard();
+		EngineDescriptor root = new EngineDescriptor(UniqueId.forEngine(ARCHUNIT_ENGINE), ARCHUNIT_ENGINE);
+		during(guard, request("true"), () -> assertDoesNotThrow(() -> guard.apply(root)));
+	}
+
+	/** Switched off, an ArchUnit test is accepted, as if Ares were not there. */
+	@Test
+	void switchedOffAcceptsAnArchunitTest() {
+		AresEngineGuard guard = new AresEngineGuard();
+		during(guard, request("true", "false"), () -> assertDoesNotThrow(() -> guard.apply(testOf(ARCHUNIT_ENGINE))));
 	}
 
 	/** A test of another engine is refused, with the message in both languages. */
