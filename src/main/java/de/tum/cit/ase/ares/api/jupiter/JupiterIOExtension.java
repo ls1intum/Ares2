@@ -31,7 +31,7 @@ public class JupiterIOExtension
 	 * code keeps from then on writes into the capture of the running test.
 	 */
 	public JupiterIOExtension() {
-		PermanentConsoleStreams.install();
+		PermanentConsoleStreams.create();
 	}
 
 	/**

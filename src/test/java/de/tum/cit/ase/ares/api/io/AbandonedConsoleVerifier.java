@@ -23,6 +23,7 @@ final class AbandonedConsoleVerifier {
 	 * @param arguments not used
 	 */
 	public static void main(String[] arguments) {
+		PrintStream console = System.out;
 		PermanentConsoleStreams.install();
 		PrintStream stored = System.out;
 		stored.println("before the end");
@@ -36,6 +37,7 @@ final class AbandonedConsoleVerifier {
 		stored.println(MARKER);
 		System.out.println(MARKER);
 		System.err.println(MARKER);
+		System.setOut(console);
 		IOTester.installNew(true, 1_000);
 		stored.println(MARKER);
 		IOTester.uninstallCurrent();

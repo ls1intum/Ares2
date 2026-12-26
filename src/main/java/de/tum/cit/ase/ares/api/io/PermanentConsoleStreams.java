@@ -12,8 +12,8 @@ import de.tum.cit.ase.ares.api.security.SecurityConstants;
  * at its first call and keeps for good. A test's capture only switches where
  * they write to, so a reference to them kept at any time writes into the
  * capture of the test running when it is used. Other software may set
- * {@code System.out} to something else in between; Ares takes that as the new
- * console and sets the permanent stream back at its next installation.
+ * {@code System.out} to something else in between; Ares then uses that stream
+ * as the console while a test runs and sets it back afterwards.
  */
 @API(status = Status.INTERNAL)
 public final class PermanentConsoleStreams {
@@ -35,12 +35,24 @@ public final class PermanentConsoleStreams {
 	}
 
 	/**
+	 * Makes the permanent streams {@code System.out} and {@code System.err} if they
+	 * do not exist yet. A stream other software set since then stays in place.
+	 */
+	public static void create() {
+		synchronized (LOCK) {
+			if (out == null) {
+				install();
+			}
+		}
+	}
+
+	/**
 	 * Makes the permanent streams {@code System.out} and {@code System.err}. The
 	 * first call takes the streams in place as the console. A later call takes a
-	 * stream that replaced a permanent one as its new console, such as a launcher
-	 * capturing the output for its report, and then sets the permanent streams
-	 * back. Text such a console writes back into a permanent stream at once, on the
-	 * same thread, goes to the fallback console of that stream.
+	 * stream that replaced a permanent one, such as a launcher capturing the output
+	 * for its report, as the console until {@link #restore()}, unless the run was
+	 * abandoned. Text such a console writes back into a permanent stream at once,
+	 * on the same thread, goes to the fallback console of that stream.
 	 */
 	public static void install() {
 		synchronized (LOCK) {
@@ -48,27 +60,39 @@ public final class PermanentConsoleStreams {
 				keepLoggingOnTheConsole();
 				out = new SwitchablePrintStream(System.out);
 				err = new SwitchablePrintStream(System.err);
-			} else {
+			} else if (!discarding) {
 				takeAsConsole(out, System.out);
 				takeAsConsole(err, System.err);
 			}
-			restore();
+			set(out, err);
 		}
 	}
 
 	/**
-	 * Sets the permanent streams back as {@code System.out} and {@code System.err}
-	 * if something replaced them, without taking the replacement as the console.
-	 * Used when a test ends, so a stream the test set does not outlive it.
+	 * Sets {@code System.out} and {@code System.err} back to what they were before
+	 * {@link #install()}: the stream of other software it took as the console, or
+	 * else the permanent stream. Used when a test ends, so a stream the test set
+	 * does not outlive it and one set around the tests can be taken away again.
 	 */
 	static void restore() {
 		synchronized (LOCK) {
-			if (System.out != out) {
-				System.setOut(out);
-			}
-			if (System.err != err) {
-				System.setErr(err);
-			}
+			set(out.handConsoleBack(), err.handConsoleBack());
+		}
+	}
+
+	/**
+	 * Sets {@code System.out} and {@code System.err} where they differ from the
+	 * given streams.
+	 *
+	 * @param newOut the standard output
+	 * @param newErr the error output
+	 */
+	private static void set(PrintStream newOut, PrintStream newErr) {
+		if (System.out != newOut) {
+			System.setOut(newOut);
+		}
+		if (System.err != newErr) {
+			System.setErr(newErr);
 		}
 	}
 
@@ -160,7 +184,7 @@ public final class PermanentConsoleStreams {
 	 * while a hidden test runs, so a stored reference shows nothing of it either.
 	 *
 	 * @param sink where the output goes meanwhile
-	 * @return the action that puts the consoles and the permanent streams back
+	 * @return the action that puts the consoles and the streams in place back
 	 */
 	public static Runnable redirectConsoleTo(PrintStream sink) {
 		synchronized (LOCK) {
@@ -173,7 +197,7 @@ public final class PermanentConsoleStreams {
 
 	/**
 	 * Puts the consoles from before a redirection back, unless the run was
-	 * abandoned meanwhile, and sets the permanent streams back.
+	 * abandoned meanwhile, and sets the streams back as {@link #restore()} does.
 	 *
 	 * @param previousOut the consoles of the standard output
 	 * @param previousErr the consoles of the error output

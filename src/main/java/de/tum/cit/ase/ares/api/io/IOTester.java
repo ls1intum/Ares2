@@ -114,8 +114,8 @@ public final class IOTester {
 
 	/**
 	 * Takes this tester away: puts the previous {@code System.in} back, makes the
-	 * permanent output streams write to the console again, and sets them back as
-	 * {@code System.out} and {@code System.err} if the test replaced them.
+	 * permanent output streams write to the console again, and sets
+	 * {@code System.out} and {@code System.err} back to what they were before.
 	 *
 	 * @throws IllegalStateException if this is not the current tester in place
 	 */

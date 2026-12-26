@@ -13,10 +13,11 @@ import java.util.function.Consumer;
  * The stream Ares keeps as {@code System.out} or {@code System.err} for good.
  * It passes everything to its current target: the console between tests, the
  * capture of the running test during one. A reference to it kept earlier
- * therefore writes where {@code System.out} writes now. It encodes text as
- * UTF-8 and formats text itself. Closing it never closes the console. Text that
- * comes back into it on the same thread while it passes text on goes to the
- * fallback console.
+ * therefore writes where {@code System.out} writes now. It encodes bytes of its
+ * own as UTF-8, like a capture, while a console it passes text on to keeps its
+ * own encoding, and it formats text itself. Closing it never closes the
+ * console. Text that comes back into it on the same thread while it passes text
+ * on goes to the fallback console.
  */
 final class SwitchablePrintStream extends PrintStream {
 
@@ -114,6 +115,21 @@ final class SwitchablePrintStream extends PrintStream {
 	 */
 	void adopt(PrintStream newConsole) {
 		putConsolesBack(new Consoles(newConsole, consoles.fallback()));
+	}
+
+	/**
+	 * Gives a console taken with {@link #adopt(PrintStream)} back and uses the
+	 * fallback console instead.
+	 *
+	 * @return the stream taken from other software, or this stream if there is none
+	 */
+	PrintStream handConsoleBack() {
+		Consoles current = consoles;
+		if (current.console() == current.fallback()) {
+			return this;
+		}
+		replaceConsole(current.fallback());
+		return current.console();
 	}
 
 	/**

@@ -71,6 +71,27 @@ class HiddenOutputCaptureTest {
 		assertEquals(before, System.out);
 	}
 
+	/** A stream other software set before the phase is in place again after it. */
+	@Test
+	void aStreamSetBeforeThePhaseIsBackAfterIt() {
+		PrintStream before = System.out;
+		ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+		PrintStream temporary = new PrintStream(buffer, true, StandardCharsets.UTF_8);
+		System.setOut(temporary);
+		try {
+			try (HiddenOutputCapture ignored = HiddenOutputCapture.start()) {
+				System.out.print("hidden");
+				printMirrored("hidden");
+			}
+			assertEquals(temporary, System.out);
+			System.out.print("visible");
+		} finally {
+			System.setOut(before);
+		}
+
+		assertEquals("visible", buffer.toString(StandardCharsets.UTF_8));
+	}
+
 	/**
 	 * Prints in a capture that also writes to the console.
 	 *

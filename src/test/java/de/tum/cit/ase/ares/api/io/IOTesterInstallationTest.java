@@ -177,10 +177,48 @@ class IOTesterInstallationTest {
 		permanentOut.print("abc\n");
 		IOTester.uninstallCurrent();
 
-		assertSame(permanentOut, System.out);
-		assertSame(replacement, PermanentConsoleStreams.consoleOut());
+		assertSame(replacement, System.out);
 		assertEquals("abc", tester.out().getOutputAsString());
 		assertEquals("between abc\n", console.toString(StandardCharsets.UTF_8));
+	}
+
+	/**
+	 * A stream set only for a while around some tests is the console during them,
+	 * is back in place after each, and gets nothing once the stream before it was
+	 * put back.
+	 */
+	@Test
+	void aStreamSetForAWhileIsTheConsoleOnlyMeanwhile() {
+		ByteArrayOutputStream console = new ByteArrayOutputStream();
+		PermanentConsoleStreams.replaceConsole(new PrintStream(console, true, StandardCharsets.UTF_8), consoleErr);
+		ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+		PrintStream temporary = new PrintStream(buffer, true, StandardCharsets.UTF_8);
+		PrintStream before = System.out;
+		System.setOut(temporary);
+		PermanentConsoleStreams.create();
+		assertSame(temporary, System.out);
+		printMirrored("first ");
+		assertSame(temporary, System.out);
+		printMirrored("second ");
+		System.out.print("plain");
+
+		System.setOut(before);
+		printMirrored("later ");
+		System.out.print("last");
+
+		assertEquals("first second plain", buffer.toString(StandardCharsets.UTF_8));
+		assertEquals("later last", console.toString(StandardCharsets.UTF_8));
+	}
+
+	/**
+	 * Prints in a capture that also writes to the console.
+	 *
+	 * @param text the text
+	 */
+	private static void printMirrored(String text) {
+		IOTester.installNew(true, 1_000);
+		System.out.print(text);
+		IOTester.uninstallCurrent();
 	}
 
 	/** A second checker cannot be installed while one is installed. */
