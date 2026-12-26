@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.securitytest;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -47,7 +48,10 @@ public final class TrustedTestClassResolver {
 		return List.copyOf(names);
 	}
 
-	/** Lists the top-level class names below one folder, after resolving links. */
+	/**
+	 * Lists the top-level class names below one folder, after resolving links. A
+	 * folder that cannot be read, at the top or further down, refuses the run.
+	 */
 	private static List<String> classNamesIn(Path directory) {
 		if (!Files.isDirectory(directory)) {
 			return List.of();
@@ -61,7 +65,7 @@ public final class TrustedTestClassResolver {
 						.forEach(file -> names.add(binaryNameOf(file)));
 				return names;
 			}
-		} catch (IOException exception) {
+		} catch (IOException | UncheckedIOException exception) {
 			throw new SecurityException(Messages.localized("security.autoinjection.test.classes.unreadable", directory),
 					exception);
 		}

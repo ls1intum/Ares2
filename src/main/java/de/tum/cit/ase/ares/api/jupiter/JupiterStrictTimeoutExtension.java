@@ -181,6 +181,18 @@ public class JupiterStrictTimeoutExtension implements UnifiedInvocationIntercept
 	}
 
 	/**
+	 * Tells whether Ares limits what JUnit runs between the invocations of the
+	 * innermost template around a context, so a test can check that a build plugin
+	 * which switched Ares off leaves none.
+	 *
+	 * @param extensionContext the context
+	 * @return whether there is such a limit
+	 */
+	static boolean limitsBetweenInvocations(ExtensionContext extensionContext) {
+		return betweenInvocations(extensionContext).isPresent();
+	}
+
+	/**
 	 * Finds the limit of the innermost template around a context.
 	 *
 	 * @param extensionContext the context

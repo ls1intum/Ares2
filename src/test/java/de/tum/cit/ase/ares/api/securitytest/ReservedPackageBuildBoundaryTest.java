@@ -299,6 +299,48 @@ class ReservedPackageBuildBoundaryTest {
 		}
 	}
 
+	/**
+	 * The resource list shipped for the build plugins names exactly the reserved
+	 * resources both snippets reject, in order, and the boundary version of the
+	 * code.
+	 *
+	 * @throws Exception if the list cannot be read
+	 */
+	@Test
+	void theShippedResourceListNamesExactlyTheReservedResources() throws Exception {
+		List<String> lines = Files.readAllLines(ROOT.resolve("ReservedResourcePatterns.txt"));
+		assertEquals(RESERVED_RESOURCE_PATTERNS,
+				lines.stream().map(String::strip).filter(line -> !line.isEmpty() && !line.startsWith("#")).toList(),
+				"ReservedResourcePatterns.txt must list exactly the reserved resources of both snippets");
+		assertTrue(
+				lines.contains("# boundary-version=" + WalaPathClassification.RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION),
+				"ReservedResourcePatterns.txt must name the boundary version of the code");
+	}
+
+	/**
+	 * The boundary the build plugins read from the shipped lists rejects exactly
+	 * what both snippets reject: every reserved package and resource in any case,
+	 * and no ordinary file.
+	 */
+	@Test
+	void thePluginsBoundaryRejectsWhatBothSnippetsReject() {
+		ReservedBuildOutput boundary = ReservedBuildOutput.shipped();
+		assertEquals(WalaPathClassification.RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION, boundary.boundaryVersion());
+		for (String rejected : concat(REJECTED_RESOURCES, REJECTED_PACKAGE_PATHS)) {
+			assertTrue(boundary.rejects(rejected), () -> "The plugins do not reject " + rejected);
+		}
+		for (String accepted : concat(ACCEPTED_RESOURCES, ACCEPTED_PACKAGE_PATHS)) {
+			assertFalse(boundary.rejects(accepted), () -> "The plugins reject the ordinary file " + accepted);
+		}
+	}
+
+	/** Joins two lists. */
+	private static List<String> concat(List<String> first, List<String> second) {
+		List<String> joined = new ArrayList<>(first);
+		joined.addAll(second);
+		return joined;
+	}
+
 	@Test
 	void bothFixturesNameTheSameBoundaryVersion() throws Exception {
 		String version = WalaPathClassification.RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION;

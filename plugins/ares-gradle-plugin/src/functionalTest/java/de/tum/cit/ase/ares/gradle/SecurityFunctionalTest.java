@@ -61,15 +61,28 @@ class SecurityFunctionalTest {
 	}
 
 	/**
-	 * G-S2 control: with the check bypassed, the plugin's settings still win over
-	 * the file.
+	 * G-S2 control: with the check bypassed, Ares refuses the run when JUnit opens
+	 * it, so no test runs with the student's file in force.
 	 */
 	@Test
-	void pluginSettingsWinOverTheStudentFile() {
+	void runtimeRefusesTheStudentFileWhenTheBoundaryIsBypassed() {
 		Fixture fixture = new Fixture(folder).write("src/main/resources/junit-platform.properties",
 				"junit.jupiter.extensions.autodetection.enabled=false\n").line(BYPASS_BOUNDARY);
-		fixture.fail("test");
-		assertTrue(Fixture.blocked(fixture.report("test", Keys.TEST_CLASS), "readsForbidden()"));
+		refusedAtRuntime(fixture);
+	}
+
+	/**
+	 * G-S2: a Logback, Mockito or JaCoCo setting, an ArchUnit ignore list or a
+	 * module descriptor in the student code fails the build, as the shipped
+	 * snippet's boundary version 3 does.
+	 *
+	 * @param path where the student puts the file, below the resources
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "logback-test.xml", "mockito-extensions/org.mockito.plugins.MockMaker",
+			"jacoco-agent.properties", "archunit_ignore_patterns.txt", "data/module-info.class" })
+	void frameworkFileIsRefused(String path) {
+		refusedByBoundary(new Fixture(folder).write("src/main/resources/" + path, "x\n").fail("test"));
 	}
 
 	/** G-S3: a class in a reserved Ares package fails the build. */
@@ -92,12 +105,23 @@ class SecurityFunctionalTest {
 	/** G-S4 control: with the check bypassed, Ares itself refuses the run. */
 	@Test
 	void runtimeRefusesAresSettingInStudentFile() {
-		Fixture fixture = new Fixture(folder)
-				.write("src/main/resources/junit-platform.properties", Keys.ENABLED + "=false\n").line(BYPASS_BOUNDARY);
-		fixture.fail("test");
-		String report = fixture.report("test", Keys.TEST_CLASS);
-		assertTrue(report.contains("on the test class path sets an Ares setting"), report);
-		assertTrue(!Fixture.passed(report, "readsForbidden()"), report);
+		refusedAtRuntime(
+				new Fixture(folder).write("src/main/resources/junit-platform.properties", Keys.ENABLED + "=false\n")
+						.line(BYPASS_BOUNDARY));
+	}
+
+	/**
+	 * Asserts that the test task fails because Ares refuses the student's framework
+	 * file when JUnit opens the run, before any test runs.
+	 *
+	 * @param fixture the fixture, with the boundary bypassed
+	 */
+	private static void refusedAtRuntime(Fixture fixture) {
+		BuildResult result = fixture.fail("test");
+		assertEquals(TaskOutcome.FAILED, result.task(":test").getOutcome());
+		assertTrue(result.getOutput().contains("The compiled submission contains junit-platform.properties"),
+				result.getOutput());
+		assertTrue(!fixture.exists("build/test-results/test/TEST-" + Keys.TEST_CLASS + ".xml"), result.getOutput());
 	}
 
 	/**

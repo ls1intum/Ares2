@@ -182,7 +182,7 @@ describes. This setting needs policy version 2.
 
 Ares trusts a number of runtime identities **by name**, including its own `de.tum.cit.ase.ares.api` package and the platform namespaces. If a student can put a class into one of those packages, that class inherits the trust and every other check can be walked around. The build must therefore refuse to compile student output into a reserved package. The plugin does this with the task `verifyAresReservedPackages`, which no setting switches off.
 
-The [Enforcement Model](/contributor/subsystems/policy/enforcement-model) specifies this boundary and calls it a deployment prerequisite, not an optional Ares runtime feature. The plugin reads the shipped prefix list; a manual setup copies the shipped snippets rather than writing its own.
+The [Enforcement Model](/contributor/subsystems/policy/enforcement-model) specifies this boundary and calls it a deployment prerequisite, not an optional Ares runtime feature. The plugin reads the shipped prefix and resource lists, so it rejects exactly what the shipped snippets reject. A manual setup copies the shipped snippets rather than writing its own.
 
 Copy them from the repository, not from the Ares JAR. The JAR of Ares 2.2.2 holds an older Maven
 snippet and no Gradle snippet. They live at
@@ -191,6 +191,7 @@ snippet and no Gradle snippet. They live at
 - `GradleReservedPackages.gradle`
 - `MavenReservedPackages.xml`
 - `ReservedPackagePrefixes.txt` (the machine-readable prefix list)
+- `ReservedResourcePatterns.txt` (the machine-readable list of reserved files)
 
 Two versions are pinned. `RESERVED_PACKAGE_PREFIX_VERSION = 4` is the prefix data. `RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION = 3` is the build-side contract that enforces it. The plugin carries both. A manual setup and its continuous integration (CI) must pin both.
 
