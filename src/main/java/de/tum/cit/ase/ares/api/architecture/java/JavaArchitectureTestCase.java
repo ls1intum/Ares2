@@ -351,6 +351,23 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 				&& caller.getClassLoader() == JavaArchitectureTestCase.class.getClassLoader();
 	}
 
+	/**
+	 * Creates the exception for a call the runtime checks could not see, which the
+	 * AspectJ check refuses before the tests. The feedback level applies to it, and
+	 * no policy entry is suggested, since none allows such a call.
+	 *
+	 * @param reached the method the call reaches.
+	 * @param message the full message.
+	 * @return the exception to throw; a plain one for any caller but that check.
+	 */
+	public static SecurityException unobservableCall(@Nonnull String reached, @Nonnull String message) {
+		Class<?> caller = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass();
+		return caller.getPackageName().equals("de.tum.cit.ase.ares.api.aop.java.aspectj")
+				&& caller.getClassLoader() == JavaArchitectureTestCase.class.getClassLoader()
+						? AresSecurityViolation.create("architecture", "unobservable", reached, message)
+						: new SecurityException(message);
+	}
+
 	/** Separates the action, the target and the message of a cached violation. */
 	private static final char CACHED_FIELD_SEPARATOR = '\u0000';
 

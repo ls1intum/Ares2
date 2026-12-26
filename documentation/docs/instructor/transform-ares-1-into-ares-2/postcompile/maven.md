@@ -404,7 +404,7 @@ Two details decide whether this proves anything:
 A correct run is therefore **green** and contains an asserted rejection. Then break the setup deliberately and confirm each break is detected:
 
 - Remove the `aspect` dependency (Gradle) or `<aspectLibraries>` (Maven) from an `_ASPECTJ` exercise. Every test must now fail with a message naming a supervised class that lacks the Ares aspects.
-- Remove `-javaagent` from an `_INSTRUMENTATION` exercise. Every test must now fail with a message that the Ares instrumentation agent is not attached. Removing it from an `_ASPECTJ` exercise correctly changes nothing, because the aspects were woven at compile time.
+- Remove `-javaagent` from an `_INSTRUMENTATION` exercise. Every test must now fail with a message that the Ares instrumentation agent is not attached. Removing it from an `_ASPECTJ` exercise leaves direct calls checked, because the aspects were woven at compile time, and makes Ares refuse method references, `super` calls and `super(...)` to an operation it checks.
 - Add a class declaring `package de.tum.cit.ase.ares.api;` to the student sources. The build must fail with the reserved-package diagnostic.
 
 :::note[`adviceDidNotMatch` warnings are expected]

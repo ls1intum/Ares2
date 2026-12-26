@@ -3564,6 +3564,22 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
+	 * Remembers what an opening returned, see {@link #rememberCreatedHandle}. A
+	 * call that names no provider asks them all, so with one from outside the JDK
+	 * the archive is not remembered.
+	 *
+	 * @param result     what the call returned
+	 * @param withObject whether it was called on an object, such as a provider
+	 */
+	static void rememberOpened(@Nullable Object result, boolean withObject) {
+		if (result instanceof FileSystem && !withObject
+				&& isAnyFromOutsideTheJdk(java.nio.file.spi.FileSystemProvider.installedProviders())) {
+			ARCHIVE_BEING_OPENED.remove();
+		}
+		rememberCreatedHandle(result, false);
+	}
+
+	/**
 	 * Tells whether an object is a handle a file can be written through: a file
 	 * channel, an asynchronous one, a {@code RandomAccessFile} or a
 	 * {@code FileOutputStream}, whose channel shares its file.
@@ -5098,7 +5114,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		// thread, causing unbounded recursion (and ClassCircularityError during class
 		// loading). Skip nested invocations (trusted Ares internals); enforce only the
 		// outermost one.
-		if (isAdviceInProgress()) {
+		if (isAdviceInProgress() || JavaAspectJRewrittenClasses.handsFilesToSuper(thisJoinPoint.getSignature())) {
 			return;
 		}
 		initialiseJdkFileTempDirectoryBeforeTheGuard(thisJoinPoint);
@@ -5634,7 +5650,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	static RuntimeException replacementRefusal(@Nonnull Throwable thrown, @Nullable Object path,
 			@Nonnull JoinPoint joinPoint, @Nonnull JoinPoint.StaticPart caller) {
 		if (thrown instanceof java.nio.file.FileAlreadyExistsException) {
-			return refusedReplacement(path, joinPoint, caller);
+			return refusedReplacement(path, joinPoint,
+					caller.getSignature().getDeclaringTypeName() + "." + caller.getSignature().getName());
 		}
 		throw JavaAspectJFileSystemAdviceDefinitions.<RuntimeException>rethrow(thrown);
 	}
@@ -5729,16 +5746,31 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 */
 	@Nonnull
 	static SecurityException refusedReplacement(@Nullable Object path, @Nonnull JoinPoint joinPoint,
-			@Nonnull JoinPoint.StaticPart caller) {
+			@Nonnull String caller) {
 		@Nullable
 		String[] overwrite = getValueFromSettings("pathsAllowedToBeOverwritten");
 		FileTarget target = variableToTarget(path, true);
 		String fullMethodSignature = formatSignature(joinPoint.getSignature());
 		return AresSecurityViolation.create("file", "overwrite", target == null ? path : target.path(), localize("security.advice.illegal.file.execution",
-				caller.getSignature().getDeclaringTypeName() + "." + caller.getSignature().getName(),
-				localizeAction("overwrite"), target == null ? String.valueOf(path) : target.path().toString(),
+				caller, localizeAction("overwrite"), target == null ? String.valueOf(path) : target.path().toString(),
 				describeDeniedCall(joinPoint, fullMethodSignature) + describeCaller(null),
 				buildDenialReason("file", "overwrite", overwrite == null || overwrite.length == 0)));
+	}
+
+	/**
+	 * Refuses an opening through a method reference that ran with an added
+	 * {@code CREATE_NEW} and found the file already there.
+	 *
+	 * @param thrown    what the opening threw
+	 * @param joinPoint the call of the referenced method
+	 */
+	static void refuseReplacementThroughReference(@Nonnull Throwable thrown, @Nonnull JoinPoint joinPoint) {
+		if (thrown instanceof java.nio.file.FileAlreadyExistsException) {
+			String caller = checkIfCallstackCriteriaIsViolated(getValueFromSettings("restrictedPackage"),
+					getValueFromSettings("allowedListedClasses"), joinPoint.getSignature().getDeclaringTypeName(),
+					joinPoint.getSignature().getName());
+			throw refusedReplacement(joinPoint.getArgs()[0], joinPoint, String.valueOf(caller));
+		}
 	}
 
 	/**
@@ -5747,21 +5779,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * held before it is checked.
 	 */
 	Object around():
-			call(* java.nio.file.Files.*(.., java.lang.CharSequence, ..)) ||
-					call(* java.nio.file.Files.*(.., java.nio.charset.Charset, ..)) ||
-					call(* java.nio.file.Files.*(.., java.nio.file.attribute.FileAttribute...)) ||
-					call(* java.nio.channels.FileChannel+.open(.., java.nio.file.attribute.FileAttribute...)) ||
-					call(* java.nio.channels.AsynchronousFileChannel+.open(.., java.nio.file.attribute.FileAttribute...)) ||
-					call(* java.nio.file.spi.FileSystemProvider+.*(.., java.nio.file.attribute.FileAttribute...)) ||
-					call(* java.nio.file.SecureDirectoryStream+.newByteChannel(..)) ||
-					call(java.util.Scanner+.new(java.io.File, java.nio.charset.Charset)) ||
-					call(* javax.imageio.ImageIO+.write(..)) ||
-					call(* javax.sound.sampled.AudioSystem+.write(..)) ||
-					call(* javax.sound.sampled.spi.AudioFileWriter+.write(..)) ||
-					call(* javax.sound.midi.MidiSystem.write(..)) ||
-					call(* java.lang.classfile.ClassFile+.buildModuleTo(..)) ||
-					call(* java.lang.classfile.ClassFile+.buildTo(..)) ||
-					call(* org.w3c.dom.ls.LSSerializer+.writeToURI(..)) {
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.openingsThatMayRunOtherCode() {
 		Object[] held = holdTheTarget(thisJoinPoint);
 		try {
 			return proceed();
@@ -5931,11 +5949,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * Ares allowed the call to create the file that handle has open.
 	 */
 	after() returning(Object result): fileOpeningCalls() {
-		if (result instanceof FileSystem && thisJoinPoint.getTarget() == null
-				&& isAnyFromOutsideTheJdk(java.nio.file.spi.FileSystemProvider.installedProviders())) {
-			ARCHIVE_BEING_OPENED.remove();
-		}
-		rememberCreatedHandle(result, false);
+		rememberOpened(result, thisJoinPoint.getTarget() != null);
 	}
 
 	/**

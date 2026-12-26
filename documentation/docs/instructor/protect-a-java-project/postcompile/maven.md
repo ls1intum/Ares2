@@ -31,12 +31,31 @@ Blockquoted tips (marked `>`) in the setup steps below describe optional configu
 skipped on a first setup. Everything not in a blockquote is required.
 :::
 
-**The agent is required only for configurations ending in `_INSTRUMENTATION`.** It enforces the
-policy by rewriting Java classes as they load. A configuration ending in `_ASPECTJ` enforces the
-same policy through aspects that `ajc` weaves in at compile time. Ares leaves the agent's checks
-idle in that mode, so there the agent only adds start-up time to every test run. For an
-`_ASPECTJ` configuration, leave out the copy of `ares-agent.jar` and the `-javaagent` argument.
-Keep everything else, including `-Xbootclasspath/a:` and the module access flags.
+**Attach the agent for every configuration.** A configuration ending in `_INSTRUMENTATION` enforces
+the policy only through the agent, which rewrites Java classes as they load. A configuration ending
+in `_ASPECTJ` enforces it through aspects that `ajc` weaves in at compile time. These aspects cannot
+see three forms of a call: a method or constructor reference such as `Files::readString`, a call
+through `super`, and `super(...)`. The agent adds the check to these forms as the student classes load.
+
+| `_ASPECTJ` configuration | Direct calls and lambdas | References, `super` and `super(...)` to an operation Ares checks |
+| --- | --- | --- |
+| With the agent | Checked against the policy | Checked against the policy |
+| Without the agent | Checked against the policy | Refused before the tests run, even if the policy permits the operation; the message names the agent |
+| With or without the agent, on an object of the student's own subclass of `File` or `Socket` | Refused | Refused |
+
+Two forms stay refused with the agent too:
+
+- A call through `super` in a student's own subclass of `File` or `Socket`, for example `super.list()`.
+  Ares refuses it in every configuration, even if the policy permits the target, because an object of
+  such a class can give a false path or address. The student calls the method on a plain `File` or
+  `Socket` instead.
+- A class that lets a checked method of Java stand for a method of an interface the Java class does not have.
+
+An override that gives `super` another task than it got, for example `super.execute(new Task(r))`,
+counts as a thread of its own if Java calls the override, for example inside `submit`. Permit one
+more thread for it.
+
+Precompile does not check references, `super` calls and `super(...)`.
 
 There is no repository step for Maven: the super-POM already defines Central at `https://repo.maven.apache.org/maven2`, so re-declaring it adds nothing and can conflict with an organisational mirror.
 
@@ -389,9 +408,9 @@ Prove enforcement with the paired controls from the two controls above, then bre
 - Remove the `aspect` dependency (Gradle) or `<aspectLibraries>` (Maven) from an exercise whose configuration ends in `_ASPECTJ`. Every test must now fail with a message naming a supervised class that lacks the Ares aspects.
 - Add a class in `de.tum.cit.ase.ares.api` to the student sources. The build must fail with the reserved-package diagnostic.
 
-Each break must be made in the mode that depends **only** on the removed component. Removing `-javaagent` from an AspectJ exercise changes nothing, because the aspects were woven at compile time and still enforce the policy.
+Each break must be made in the mode that depends **only** on the removed component. Removing `-javaagent` from an AspectJ exercise leaves direct calls checked, because the aspects were woven at compile time. Ares then refuses student code that reaches a checked operation through a method reference, `super` or `super(...)`.
 
-> **What happens without the agent?** Ares's **static analysis** (ArchUnit/WALA) still works, and **AspectJ enforcement** still works, because those aspects are woven at compile time. Only the **ByteBuddy instrumentation** path is inactive, since it relies on the agent to transform classes at load time. If you use an `INSTRUMENTATION` configuration, students could then bypass runtime restrictions, so always ensure the agent is loaded.
+> **What happens without the agent?** Ares's **static analysis** (ArchUnit/WALA) still works, and **AspectJ enforcement** still works, because those aspects are woven at compile time. AspectJ then refuses each method reference, `super` call and `super(...)` that reaches a checked operation, because it cannot check them alone. The **ByteBuddy instrumentation** path is inactive, since it relies on the agent to transform classes at load time. If you use an `INSTRUMENTATION` configuration, students could then bypass runtime restrictions, so always ensure the agent is loaded.
 
 ## Appendix: complete `pom.xml`
 

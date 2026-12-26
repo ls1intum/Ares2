@@ -9,6 +9,7 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -180,10 +181,32 @@ public final class JavaInstrumentationAgent {
 		java.nio.file.Files.exists(java.nio.file.Path.of("."));
 		preloadPlatformClass("sun.nio.fs.UnixException");
 		preloadPlatformClass("sun.nio.fs.WindowsException");
+		installAspectJCallRewriter(inst);
 
 		if (isPolicyCompiledIn()) {
 			installTransformersOnce();
 			registerCompiledRestrictedPackage();
+		}
+	}
+
+	/**
+	 * Installs the preparation of woven classes for AspectJ policies. The copy of
+	 * this class in a generated exercise comes without that preparation, so it is
+	 * looked up by name and left out there.
+	 *
+	 * @param inst The instrumentation instance.
+	 * @throws SecurityException if it is there but cannot be installed
+	 */
+	private static void installAspectJCallRewriter(Instrumentation inst) {
+		try {
+			Class.forName(JavaAOPTestCaseSettings.class.getPackageName()
+					+ ".aspectj.adviceandpointcut.JavaAspectJCallRewriter").getMethod("install", Instrumentation.class)
+					.invoke(null, inst);
+		} catch (ClassNotFoundException generatedExercise) {
+			return;
+		} catch (ReflectiveOperationException failure) {
+			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
+					.localize("security.instrumentation.agent.installation.error", "woven classes"), failure);
 		}
 	}
 
@@ -228,6 +251,7 @@ public final class JavaInstrumentationAgent {
 					throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
 							.localize("security.instrumentation.agent.not.attached"));
 				}
+				loadNestHosts(currentInstrumentation);
 				callWeaveRecord(bootWeaveRecord(), "open");
 				installAgentBuilder(currentInstrumentation, currentFactory, guardedPointcuts());
 				installThreadCallSiteBuilder(currentInstrumentation, currentFactory);
@@ -245,6 +269,19 @@ public final class JavaInstrumentationAgent {
 			}
 			activated = true;
 		}
+	}
+
+	/**
+	 * Loads the class each loaded class is nested in. Byte Buddy asks for it while
+	 * it transforms the nested one, and the JVM offers a class loaded at that
+	 * moment to no transformer, so it would miss the preparation for AspectJ
+	 * policies.
+	 *
+	 * @param inst The instrumentation instance.
+	 */
+	private static void loadNestHosts(Instrumentation inst) {
+		Arrays.stream(inst.getAllLoadedClasses()).filter(type -> type.getClassLoader() != null)
+				.forEach(Class::getNestHost);
 	}
 
 	/**
@@ -962,7 +999,8 @@ public final class JavaInstrumentationAgent {
 
 	/**
 	 * Rewrites every call to {@code Thread.start()} into a call to the given
-	 * replacement, leaving a record's generated methods alone.
+	 * replacement, leaving a record's generated methods alone. A call through
+	 * {@code super} stays: the replacement would call the override again.
 	 *
 	 * @param replacement the method each call is redirected to
 	 * @return the rewrite, applied to every method of a class
@@ -971,7 +1009,8 @@ public final class JavaInstrumentationAgent {
 		net.bytebuddy.matcher.ElementMatcher.Junction<MethodDescription> matcher = ElementMatchers
 				.isDeclaredBy(Thread.class).and(ElementMatchers.named("start")).and(ElementMatchers.takesArguments(0));
 		return new net.bytebuddy.asm.AsmVisitorWrapper.ForDeclaredMethods().invokable(ElementMatchers.any(),
-				new RecordMethodsPassThrough(MemberSubstitution.relaxed().method(matcher).replaceWith(replacement)));
+				new RecordMethodsPassThrough(
+						MemberSubstitution.relaxed().method(matcher).onVirtualCall().replaceWith(replacement)));
 	}
 
 	/**

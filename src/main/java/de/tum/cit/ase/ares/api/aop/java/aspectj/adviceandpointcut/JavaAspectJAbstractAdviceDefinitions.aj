@@ -291,6 +291,26 @@ public abstract aspect JavaAspectJAbstractAdviceDefinitions {
 	}
 
 	/**
+	 * Raises one number of an array setting by one again, in one step with the
+	 * check in {@link #checkAndDecrementSettingsArrayValue}.
+	 *
+	 * @param settingsArray the name of the array field in settings
+	 * @param position      the position of the number
+	 */
+	static void giveBackSettingsArrayValue(@Nonnull String settingsArray, int position) {
+		synchronized (getSettingsLock()) {
+			@Nullable
+			int[] array = getValueFromSettings(settingsArray);
+			if (array != null && position < array.length) {
+				@Nonnull
+				int[] clone = array.clone();
+				clone[position]++;
+				setValueToSettings(settingsArray, clone);
+			}
+		}
+	}
+
+	/**
 	 * Retrieves a localised message based on a key and optional arguments.
 	 * <p>
 	 * Description: Attempts to fetch a localized string from the Messages class
@@ -604,6 +624,33 @@ public abstract aspect JavaAspectJAbstractAdviceDefinitions {
 	}
 
 	/**
+	 * How the name of a method starts that the agent adds to a woven class to check
+	 * a method reference. The name of the student's method and a number follow.
+	 */
+	@Nonnull
+	private static final String REFERENCE_METHOD_PREFIX = "lambda$ares$";
+
+	/**
+	 * Returns the student's method a reference stands in, from the name of the
+	 * method the agent added for it. A refusal names that one if nothing else of the
+	 * student's code is on the call stack.
+	 *
+	 * @param addedMethod the name of the added method
+	 * @return the name of the student's method
+	 */
+	@Nonnull
+	private static String methodHoldingReference(@Nonnull String addedMethod) {
+		int end = addedMethod.lastIndexOf('$');
+		String holder = end <= REFERENCE_METHOD_PREFIX.length() ? addedMethod
+				: addedMethod.substring(REFERENCE_METHOD_PREFIX.length(), end);
+		return switch (holder) {
+		case "new" -> "<init>";
+		case "static" -> "<clinit>";
+		default -> holder;
+		};
+	}
+
+	/**
 	 * Whether the current thread goes unchecked outside a supervised test: every
 	 * thread while Ares guards nothing, such as during a deactivated policy, and
 	 * the thread that ended the last test, which runs JUnit and Ares, with each
@@ -644,6 +691,7 @@ public abstract aspect JavaAspectJAbstractAdviceDefinitions {
 		return STACK_WALKER.walk(frames -> {
 			Iterator<StackWalker.StackFrame> iterator = frames.iterator();
 			String violation = null;
+			String violationInReference = null;
 			boolean restrictedSeen = false;
 			String callerAbove = null;
 			String shownViolation = null;
@@ -662,19 +710,20 @@ public abstract aspect JavaAspectJAbstractAdviceDefinitions {
 				if (ignorable) {
 					continue;
 				}
+				boolean inReference = frame.getMethodName().startsWith(REFERENCE_METHOD_PREFIX);
 				if (shownViolation != null && shownCaller == null && isWovenFrameOf(className, shownViolation)) {
 					shownViolation = className + "." + frame.getMethodName();
-				} else if (restrictedSeen && shownCaller == null) {
+				} else if (restrictedSeen && shownCaller == null && !inReference) {
 					shownCaller = className + "." + frame.getMethodName();
 				}
 				boolean inRestricted = className.startsWith(restrictedPackage);
 				// First non-ignored frame above the first restricted frame is the
 				// student-called method; computed independently of the allowed-class
 				// check so it matches findFirstMethodOutsideOfRestrictedPackage.
-				if (restrictedSeen && callerAbove == null) {
+				if (restrictedSeen && callerAbove == null && !inReference) {
 					callerAbove = className + "." + frame.getMethodName();
 				}
-				if (!restrictedSeen && inRestricted) {
+				if (!restrictedSeen && inRestricted && !inReference) {
 					restrictedSeen = true;
 				}
 				// First restricted, non-allowed frame is the violation.
@@ -687,7 +736,9 @@ public abstract aspect JavaAspectJAbstractAdviceDefinitions {
 								break;
 							}
 						}
-					if (!allowed) {
+					if (!allowed && inReference) {
+						violationInReference = className + "." + methodHoldingReference(frame.getMethodName());
+					} else if (!allowed) {
 						violation = className + "." + frame.getMethodName();
 						shownViolation = violation;
 					}
@@ -696,7 +747,8 @@ public abstract aspect JavaAspectJAbstractAdviceDefinitions {
 					break;
 				}
 			}
-			return violation == null ? null : new String[] { shownViolation, callerAbove, shownCaller };
+			return violation == null && violationInReference == null ? null
+					: new String[] { violation == null ? violationInReference : shownViolation, callerAbove, shownCaller };
 		});
 	}
 
