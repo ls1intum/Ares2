@@ -137,10 +137,11 @@ any other form fails the test with "does not match the regular expression".
   data-structure exercise whose own `add` creates that class reports recursion. The name rules
   below often keep `excludeMethods` from naming such a method, so check that exercise with a
   functional test instead.
-- A method reference such as `this::f` whose type the parser cannot tell counts for every overload
-  of `f`, whatever its parameters. The method that holds the reference is left out if others fit,
-  since a reference to an overload is common in honest code. A method that has overloads and calls
-  itself only through such a reference is therefore not found.
+- A method reference such as `this::f` counts for the overload of `f` that fits the type written
+  around it, as in an assignment, a cast or a `return`. Where that type is not written, for example
+  in `Map.of("f", this::f)`, the reference counts for every overload except the method that holds
+  it, since a reference to an overload is common in honest code. A method that calls itself only
+  through such a reference is therefore not found if it has overloads.
 - `startingWithMethod` and `excludeMethods` reject a name with a parameter of a primitive type such
   as `int`, and a name with more than one parameter. Neither of them can therefore name
   `fib(int)` today. Use them for methods without parameters or with one parameter of a reference

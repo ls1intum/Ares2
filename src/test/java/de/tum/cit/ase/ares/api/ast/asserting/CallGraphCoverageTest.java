@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import com.github.javaparser.ParserConfiguration;
@@ -361,6 +362,8 @@ class CallGraphCoverageTest {
 			"static IntUnaryOperator u; static int f(int n) { return n; }"
 					+ " void f() { new Object() { void go() { u = A::f; } }; }",
 			"IntUnaryOperator u; int f(int n) { return n; } void f() { u = this::f; }",
+			"IntUnaryOperator u; int f(int n) { return n; } int f(String s) { u = this::f; return u.applyAsInt(1); }",
+			"static ToIntFunction<A> u; int f() { return 1; } static int f(String s) { u = A::f; return 0; }",
 			"static int by(A a, A b) { return 0; } int v() { return 1; } static List<A> by(List<A> l, boolean d) {"
 					+ " Comparator<A> c = d ? A::by : Comparator.comparing(A::v); l.sort(c); return l; }",
 			"static int add(int a, int b) { return a + b; } static int add(int[] n) {"
@@ -374,6 +377,31 @@ class CallGraphCoverageTest {
 		write("A.java", "class A {\n" + body + "\n}\n");
 
 		assertNoRecursion();
+	}
+
+	/**
+	 * A reference to the method or constructor that holds it counts although there
+	 * are others of the name, where the code around it tells the interface.
+	 *
+	 * @param body      the body of a class {@code A}
+	 * @param recursive the one that calls itself
+	 * @throws IOException if a file cannot be written
+	 */
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = {
+			"int f(String s) { return 0; } int f(int n) { u = this::f; return u.applyAsInt(n - 1); } | p.A.f(int)",
+			"int f(String s) { return 0; } int f(int n) { u = n > 1 ? (this::f) : null; return 0; } | p.A.f(int)",
+			"int f() { return 0; } int f(int n) { var g = (IntUnaryOperator) this::f; return 0; } | p.A.f(int)",
+			"Object f(String s) { return s; } IntFunction<Object> f(int n) { return this::f; } | p.A.f(int)",
+			"int f(int n) { var g = (IntUnaryOperator) this::f; return 0; } | p.A.f(int)",
+			"static int f() { return 0; } static int f(int n) { var g = (IntUnaryOperator) A::f; return 0; } | p.A.f(int)",
+			"int f(String s) { return 0; } int f() { v = A::f; return v.applyAsInt(this); } | p.A.f()",
+			"A(String s) { } A(int n) { w = A::new; w.apply(n - 1); } | p.A.A(int)" })
+	void seesRecursionThroughAReferenceAmongOverloads(String body, String recursive) throws IOException {
+		write("A.java",
+				"class A {\nIntUnaryOperator u; ToIntFunction<A> v; static IntFunction<A> w;\n" + body + "\n}\n");
+
+		assertRecursion(recursive);
 	}
 
 	/**

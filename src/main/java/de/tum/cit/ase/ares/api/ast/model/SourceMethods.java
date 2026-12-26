@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 
 /**
  * The methods declared in the checked files, by name and number of parameters,
@@ -87,9 +88,10 @@ final class SourceMethods {
 		try {
 			String declaringType = declaration.findAncestor(TypeDeclaration.class)
 					.flatMap(type -> ((TypeDeclaration<?>) type).getFullyQualifiedName()).orElse("");
+			ResolvedMethodDeclaration resolved = declaration.resolve();
 			return Optional.of(new Method(declaration.getNameAsString(), declaration.getParameters().size(),
 					declaration.getParameters().stream().anyMatch(parameter -> parameter.isVarArgs()), declaringType,
-					declaration.resolve().getQualifiedSignature()));
+					resolved.getQualifiedSignature(), resolved));
 		} catch (RuntimeException e) {
 			LOG.debug("Left out a method whose declaration cannot be resolved: {}", declaration.getNameAsString(), e); //$NON-NLS-1$
 			return Optional.empty();
@@ -110,6 +112,17 @@ final class SourceMethods {
 				.filter(method -> takes(method.parameters(), method.varargs(), arguments))
 				.filter(method -> declaringTypes == null || declaringTypes.contains(method.declaringType()))
 				.map(Method::signature).toList();
+	}
+
+	/**
+	 * The declarations of the methods with the given signatures.
+	 *
+	 * @param signatures the qualified signatures, as {@link #matching} gives them
+	 * @return the resolved declarations
+	 */
+	List<ResolvedMethodDeclaration> declarations(List<String> signatures) {
+		return methods().stream().filter(method -> signatures.contains(method.signature())).map(Method::declaration)
+				.toList();
 	}
 
 	/**
@@ -136,7 +149,9 @@ final class SourceMethods {
 	 *                      the empty text for a method of a local class
 	 * @param signature     its qualified signature, the name of its node in the
 	 *                      call graph
+	 * @param declaration   its resolved declaration
 	 */
-	private record Method(String name, int parameters, boolean varargs, String declaringType, String signature) {
+	private record Method(String name, int parameters, boolean varargs, String declaringType, String signature,
+			ResolvedMethodDeclaration declaration) {
 	}
 }

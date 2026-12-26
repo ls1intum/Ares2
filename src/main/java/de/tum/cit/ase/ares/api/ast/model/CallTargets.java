@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.api.ast.model;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -22,15 +23,24 @@ import com.github.javaparser.ast.body.FieldDeclaration;
 import com.github.javaparser.ast.body.InitializerDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
+import com.github.javaparser.ast.body.VariableDeclarator;
+import com.github.javaparser.ast.expr.AssignExpr;
+import com.github.javaparser.ast.expr.CastExpr;
+import com.github.javaparser.ast.expr.ConditionalExpr;
+import com.github.javaparser.ast.expr.EnclosedExpr;
 import com.github.javaparser.ast.expr.Expression;
+import com.github.javaparser.ast.expr.LambdaExpr;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.expr.MethodReferenceExpr;
 import com.github.javaparser.ast.expr.ObjectCreationExpr;
 import com.github.javaparser.ast.expr.TypeExpr;
 import com.github.javaparser.ast.stmt.ExplicitConstructorInvocationStmt;
+import com.github.javaparser.ast.stmt.ReturnStmt;
 import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.ResolvedConstructorDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedMethodLikeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import com.github.javaparser.resolution.logic.FunctionalInterfaceLogic;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
@@ -143,7 +153,8 @@ final class CallTargets {
 
 	/**
 	 * The method or constructors a method reference stands for. A reference to an
-	 * array constructor reaches no source code.
+	 * array constructor reaches no source code. The parser reads the cast in
+	 * {@code (T) this::f} as one of {@code this}, so it is taken off the receiver.
 	 *
 	 * @param reference the method reference
 	 * @return the qualified signatures
@@ -161,13 +172,43 @@ final class CallTargets {
 		try {
 			return List.of(reference.resolve().getQualifiedSignature());
 		} catch (RuntimeException | StackOverflowError e) {
-			return withoutTheEnclosingOne(
-					byName(reference.getIdentifier(), -1, Optional.of(reference.getScope()), reference), reference);
+			Expression receiver = reference.getScope() instanceof CastExpr cast ? cast.getExpression()
+					: reference.getScope();
+			List<String> named = byName(reference.getIdentifier(), -1, Optional.of(receiver), reference);
+			List<Optional<ResolvedType>> arguments = argumentTypesOf(reference);
+			List<String> fitting = arguments == null ? List.of()
+					: methodsAccepting(sourceMethods.declarations(named), arguments, receiver);
+			return fitting.isEmpty() ? withoutTheEnclosingOne(named, reference) : fitting;
 		}
 	}
 
 	/**
-	 * The possible targets of a reference the parser cannot resolve, without the
+	 * The methods a method reference may stand for when it is called with the given
+	 * arguments. After a type name, as in {@code A::f}, a method that is not static
+	 * takes the first argument as its receiver.
+	 *
+	 * @param methods   the methods of the name
+	 * @param arguments the argument types, each empty if unknown
+	 * @param scope     what stands before the {@code ::}
+	 * @return the qualified signatures
+	 */
+	private static List<String> methodsAccepting(List<ResolvedMethodDeclaration> methods,
+			List<Optional<ResolvedType>> arguments, Expression scope) {
+		if (!(scope instanceof TypeExpr type) || typesOf(scope).isEmpty()) {
+			return accepting(methods, arguments);
+		}
+		Map<Boolean, List<ResolvedMethodDeclaration>> byStatic = methods.stream()
+				.collect(Collectors.partitioningBy(ResolvedMethodDeclaration::isStatic));
+		List<String> targets = new ArrayList<>(accepting(byStatic.get(true), arguments));
+		if (!arguments.isEmpty() && arguments.get(0).map(first -> looseFit(type.getType().resolve(), first))
+				.orElse(Fit.MAYBE) != Fit.NO) {
+			targets.addAll(accepting(byStatic.get(false), arguments.subList(1, arguments.size())));
+		}
+		return targets;
+	}
+
+	/**
+	 * The possible targets of a reference whose interface is unknown, without the
 	 * method or constructor that holds the reference if others fit as well. Naming
 	 * an overload of the same name is common, so counting the enclosing one too
 	 * would report honest code as recursive.
@@ -389,8 +430,7 @@ final class CallTargets {
 
 	/**
 	 * The reachable constructors of a type, implicit ones included, that may take
-	 * the arguments. Java's phases are tried in turn; the first that surely takes
-	 * some gives its most specific ones, but an unsure phase gives all that may.
+	 * the arguments, as {@link #accepting} picks them.
 	 *
 	 * @param type      the resolved type
 	 * @param arguments the argument types, each empty if unknown, or null for any
@@ -401,10 +441,22 @@ final class CallTargets {
 			List<Optional<ResolvedType>> arguments, Site site) {
 		List<ResolvedConstructorDeclaration> reachable = type.getConstructors().stream()
 				.filter(constructor -> site == null || site.reaches(constructor)).toList();
-		if (arguments == null) {
-			return signatures(reachable);
-		}
-		List<ResolvedConstructorDeclaration> candidates = reachable.stream()
+		return arguments == null ? signatures(reachable) : accepting(reachable, arguments);
+	}
+
+	/**
+	 * The methods or constructors that may take the arguments. Java's phases are
+	 * tried in turn; the first that surely takes some gives its most specific ones,
+	 * but an unsure phase gives all that may.
+	 *
+	 * @param <T>       methods or constructors
+	 * @param reachable the ones to choose from
+	 * @param arguments the argument types, each empty if unknown
+	 * @return the qualified signatures
+	 */
+	private static <T extends ResolvedMethodLikeDeclaration> List<String> accepting(List<T> reachable,
+			List<Optional<ResolvedType>> arguments) {
+		List<T> candidates = reachable.stream()
 				.filter(constructor -> SourceMethods.takes(constructor.getNumberOfParams(),
 						constructor.hasVariadicParameter(), arguments.size()))
 				.filter(constructor -> accepts(constructor, arguments)).toList();
@@ -415,8 +467,8 @@ final class CallTargets {
 			if (fits.contains(Fit.MAYBE)) {
 				return signatures(candidates);
 			}
-			List<ResolvedConstructorDeclaration> sure = IntStream.range(0, reachable.size())
-					.filter(index -> fits.get(index) == Fit.YES).mapToObj(reachable::get).toList();
+			List<T> sure = IntStream.range(0, reachable.size()).filter(index -> fits.get(index) == Fit.YES)
+					.mapToObj(reachable::get).toList();
 			if (!sure.isEmpty()) {
 				return signatures(mostSpecific(sure, arguments.size(), phase == VARARGS_PHASE));
 			}
@@ -425,26 +477,27 @@ final class CallTargets {
 	}
 
 	/**
-	 * The qualified signatures of constructors.
+	 * The qualified signatures of methods or constructors.
 	 *
-	 * @param constructors the constructors
+	 * @param constructors the methods or constructors
 	 * @return their qualified signatures
 	 */
-	private static List<String> signatures(List<ResolvedConstructorDeclaration> constructors) {
-		return constructors.stream().map(ResolvedConstructorDeclaration::getQualifiedSignature).toList();
+	private static List<String> signatures(List<? extends ResolvedMethodLikeDeclaration> constructors) {
+		return constructors.stream().map(ResolvedMethodLikeDeclaration::getQualifiedSignature).toList();
 	}
 
 	/**
-	 * The constructors no other one of the list is more specific than, as Java's
-	 * choice among constructors that all take the arguments.
+	 * The methods or constructors no other one of the list is more specific than,
+	 * as Java's choice among those that all take the arguments.
 	 *
-	 * @param constructors the constructors that take the arguments
+	 * @param <T>          methods or constructors
+	 * @param constructors the ones that take the arguments
 	 * @param arguments    the number of arguments
 	 * @param expanded     whether they take them with varargs expanded
 	 * @return the most specific ones
 	 */
-	private static List<ResolvedConstructorDeclaration> mostSpecific(List<ResolvedConstructorDeclaration> constructors,
-			int arguments, boolean expanded) {
+	private static <T extends ResolvedMethodLikeDeclaration> List<T> mostSpecific(List<T> constructors, int arguments,
+			boolean expanded) {
 		return constructors.stream()
 				.filter(constructor -> constructors.stream().noneMatch(
 						other -> other != constructor && moreSpecific(other, constructor, arguments, expanded)
@@ -463,7 +516,7 @@ final class CallTargets {
 	 * @param expanded  whether both take the arguments with varargs expanded
 	 * @return true if the first is at least as specific
 	 */
-	private static boolean moreSpecific(ResolvedConstructorDeclaration first, ResolvedConstructorDeclaration second,
+	private static boolean moreSpecific(ResolvedMethodLikeDeclaration first, ResolvedMethodLikeDeclaration second,
 			int arguments, boolean expanded) {
 		int places = expanded ? Math.max(Math.max(first.getNumberOfParams(), second.getNumberOfParams()), arguments)
 				: first.getNumberOfParams();
@@ -487,7 +540,7 @@ final class CallTargets {
 	 * @param expanded    whether varargs are expanded
 	 * @return the parameter type
 	 */
-	private static ResolvedType parameterAt(ResolvedConstructorDeclaration constructor, int index, boolean expanded) {
+	private static ResolvedType parameterAt(ResolvedMethodLikeDeclaration constructor, int index, boolean expanded) {
 		int last = constructor.getNumberOfParams() - 1;
 		if (expanded && index >= last) {
 			return constructor.getParam(last).getType().asArrayType().getComponentType();
@@ -504,7 +557,7 @@ final class CallTargets {
 	 * @param arguments   the argument types, each empty if unknown
 	 * @return whether the arguments may fit
 	 */
-	private static boolean accepts(ResolvedConstructorDeclaration constructor, List<Optional<ResolvedType>> arguments) {
+	private static boolean accepts(ResolvedMethodLikeDeclaration constructor, List<Optional<ResolvedType>> arguments) {
 		int fixed = constructor.hasVariadicParameter() ? constructor.getNumberOfParams() - 1
 				: constructor.getNumberOfParams();
 		return IntStream.range(0, Math.min(fixed, arguments.size())).allMatch(index -> {
@@ -529,7 +582,7 @@ final class CallTargets {
 	 * @param phase       1, 2 or 3
 	 * @return whether it takes them in that phase
 	 */
-	private static Fit applicable(ResolvedConstructorDeclaration constructor, List<Optional<ResolvedType>> arguments,
+	private static Fit applicable(ResolvedMethodLikeDeclaration constructor, List<Optional<ResolvedType>> arguments,
 			int phase) {
 		int parameters = constructor.getNumberOfParams();
 		boolean expanded = phase == VARARGS_PHASE;
@@ -553,7 +606,7 @@ final class CallTargets {
 	 * @param phase       1, 2 or 3
 	 * @return whether it fits
 	 */
-	private static Fit argumentFit(ResolvedConstructorDeclaration constructor, Optional<ResolvedType> argument,
+	private static Fit argumentFit(ResolvedMethodLikeDeclaration constructor, Optional<ResolvedType> argument,
 			int index, int phase) {
 		if (argument.isEmpty()) {
 			return Fit.MAYBE;
@@ -667,15 +720,15 @@ final class CallTargets {
 	}
 
 	/**
-	 * The parameter types of the method of the interface a constructor reference is
-	 * turned into, such as none for a {@code Supplier}, or null if unknown.
+	 * The parameter types of the method of the interface a reference is turned
+	 * into, such as none for a {@code Supplier}, or null if unknown.
 	 *
-	 * @param reference the constructor reference
-	 * @return the argument types the constructor is called with, or null for any
+	 * @param reference the method or constructor reference
+	 * @return the argument types it is called with, or null for any
 	 */
 	private static List<Optional<ResolvedType>> argumentTypesOf(MethodReferenceExpr reference) {
 		try {
-			ResolvedType target = reference.calculateResolvedType();
+			ResolvedType target = writtenTarget(reference).orElseGet(reference::calculateResolvedType);
 			return FunctionalInterfaceLogic.getFunctionalMethod(target)
 					.map(method -> method.getParamTypes().stream().map(
 							type -> withoutWildcard(target.asReferenceType().useThisTypeParametersOnTheGivenType(type)))
@@ -684,6 +737,43 @@ final class CallTargets {
 		} catch (RuntimeException | StackOverflowError e) {
 			return null;
 		}
+	}
+
+	/**
+	 * The type the code around a reference turns it into, where it is written
+	 * there: the type of the variable it is assigned to, of a cast or of the method
+	 * that returns it, also through brackets and {@code ? :}.
+	 *
+	 * @param reference the method or constructor reference
+	 * @return the type, or empty if it is not written there
+	 */
+	private static Optional<ResolvedType> writtenTarget(MethodReferenceExpr reference) {
+		Node around = reference.getParentNode().orElse(null);
+		while (around instanceof EnclosedExpr || around instanceof ConditionalExpr) {
+			around = around.getParentNode().orElse(null);
+		}
+		if (reference.getScope() instanceof CastExpr cast) {
+			return Optional.of(cast.getType().resolve());
+		}
+		if (around instanceof AssignExpr assignment) {
+			return Optional.of(assignment.getTarget().calculateResolvedType());
+		}
+		if (around instanceof CastExpr cast) {
+			return Optional.of(cast.getType().resolve());
+		}
+		if (around instanceof VariableDeclarator variable && !variable.getType().isVarType()) {
+			return Optional.of(variable.getType().resolve());
+		}
+		if (around instanceof ReturnStmt) {
+			Node returning = around.getParentNode().orElse(null);
+			while (returning != null && !(returning instanceof LambdaExpr)
+					&& !(returning instanceof MethodDeclaration)) {
+				returning = returning.getParentNode().orElse(null);
+			}
+			return returning instanceof MethodDeclaration method ? Optional.of(method.getType().resolve())
+					: Optional.empty();
+		}
+		return Optional.empty();
 	}
 
 	/**
