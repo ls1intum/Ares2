@@ -1,0 +1,190 @@
+package de.tum.cit.ase.ares.api.jupiter;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtensionContext;
+import org.junit.jupiter.api.io.TempDir;
+
+import de.tum.cit.ase.ares.testutilities.AutoInjectionRun;
+import de.tum.cit.ase.ares.testutilities.MockStores;
+
+class ReadinessConsoleTest {
+
+	/** The documentation page that shows the readiness lines. */
+	private static final Path AUTO_INJECTION_PAGE = Path
+			.of("documentation/docs/instructor/protect-a-java-project/auto-injection.md");
+
+	@TempDir
+	Path projectDirectory;
+
+	private static ExtensionContext run() {
+		return run(Map.of());
+	}
+
+	private static ExtensionContext run(Map<String, String> parameters) {
+		ExtensionContext root = mock(ExtensionContext.class);
+		when(root.getRoot()).thenReturn(root);
+		ExtensionContext.Store store = MockStores.workingStore();
+		when(root.getStore(any())).thenReturn(store);
+		when(root.getConfigurationParameter(anyString()))
+				.thenAnswer(call -> Optional.ofNullable(parameters.get(call.<String>getArgument(0))));
+		return root;
+	}
+
+	private static List<String> lines(ByteArrayOutputStream output) {
+		return output.toString(StandardCharsets.UTF_8).lines().toList();
+	}
+
+	private static PrintStream streamOn(ByteArrayOutputStream output) {
+		return new PrintStream(output, true, StandardCharsets.UTF_8);
+	}
+
+	@Test
+	void pluginLinesHaveTheV1Shape() {
+		assertTrue(ReadinessConsole.configuredLine("GRADLE")
+				.matches("\\[Ares\\] readiness v1 CONFIGURED buildTool=GRADLE aresVersion=\\S+"));
+		assertTrue(ReadinessConsole.disabledLine("MAVEN")
+				.matches("\\[Ares\\] readiness v1 DISABLED buildTool=MAVEN aresVersion=\\S+"));
+	}
+
+	@Test
+	void initializedLineNamesThePolicyItsHashAndTheModes() throws IOException {
+		Path policy = Files.writeString(projectDirectory.resolve("my policy%.yaml"), "x");
+		String line = ReadinessConsole.initializedLine(policy, projectDirectory,
+				"JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ");
+		assertTrue(line.matches("\\[Ares\\] readiness v1 INITIALIZED policy=my%20policy%25\\.yaml sha256="
+				+ "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+				+ " configuration=JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ aresVersion=\\S+"), line);
+	}
+
+	@Test
+	void builtInPolicyIsShownAsDefault() {
+		String line = ReadinessConsole.initializedLine(null, projectDirectory, "JAVA_USING_MAVEN_WALA_AND_ASPECTJ");
+		assertTrue(line.startsWith(ReadinessConsole.PREFIX + "INITIALIZED policy=default sha256=- "), line);
+	}
+
+	@Test
+	void failedLineKeepsTheMessageReadableOnOneLine() {
+		String line = ReadinessConsole.failedLine(ReadinessConsole.FailureCode.POLICY_UNREADABLE,
+				"Die Richtlinie fehlt:\n  Pr\u00fcfung 100%\r\nnicht m\u00f6glich");
+		assertTrue(line.matches("\\[Ares\\] readiness v1 FAILED code=POLICY_UNREADABLE aresVersion=\\S+ message=.*"),
+				line);
+		assertTrue(line.endsWith(" message=Die Richtlinie fehlt:   Pr\u00fcfung 100% nicht m\u00f6glich"), line);
+		assertEquals(1, line.lines().count());
+		assertTrue(ReadinessConsole.failedLine(ReadinessConsole.FailureCode.BACKEND_UNAVAILABLE, null)
+				.endsWith(" message=-"));
+	}
+
+	@Test
+	void noLineCarriesWorkflow() throws IOException {
+		Path policy = Files.writeString(projectDirectory.resolve("Policy.yaml"), "x");
+		List<String> lines = List.of(ReadinessConsole.configuredLine("MAVEN"), ReadinessConsole.disabledLine("GRADLE"),
+				ReadinessConsole.initializedLine(policy, projectDirectory,
+						"JAVA_USING_GRADLE_WALA_AND_INSTRUMENTATION"),
+				ReadinessConsole.failedLine(ReadinessConsole.FailureCode.BACKEND_UNAVAILABLE, "broken"));
+		assertTrue(lines.stream().noneMatch(line -> line.contains("workflow=")), lines.toString());
+	}
+
+	@Test
+	void eachLineIsPrintedOncePerRun() {
+		ByteArrayOutputStream output = new ByteArrayOutputStream();
+		ExtensionContext run = run();
+		ReadinessConsole.keepConsole(run, streamOn(output));
+		String first = ReadinessConsole.initializedLine(null, projectDirectory, "A");
+		String second = ReadinessConsole.initializedLine(null, projectDirectory, "B");
+		String failed = ReadinessConsole.failedLine(ReadinessConsole.FailureCode.POLICY_UNREADABLE, "broken");
+		ReadinessConsole.print(run, first);
+		ReadinessConsole.print(run, first);
+		ReadinessConsole.print(run, second);
+		ReadinessConsole.print(run, failed);
+		assertEquals(List.of(first, second, failed), lines(output));
+	}
+
+	@Test
+	void eachRunPrintsItsOwnLines() {
+		ByteArrayOutputStream firstOutput = new ByteArrayOutputStream();
+		ByteArrayOutputStream secondOutput = new ByteArrayOutputStream();
+		ExtensionContext firstRun = run();
+		ExtensionContext secondRun = run();
+		ReadinessConsole.keepConsole(firstRun, streamOn(firstOutput));
+		ReadinessConsole.keepConsole(secondRun, streamOn(secondOutput));
+		String line = ReadinessConsole.disabledLine("GRADLE");
+		ReadinessConsole.print(firstRun, line);
+		ReadinessConsole.print(secondRun, line);
+		assertEquals(List.of(line), lines(firstOutput));
+		assertEquals(List.of(line), lines(secondOutput));
+	}
+
+	@Test
+	void theKeptConsoleIgnoresALaterReplacedSystemOut() {
+		ByteArrayOutputStream kept = new ByteArrayOutputStream();
+		ByteArrayOutputStream later = new ByteArrayOutputStream();
+		ByteArrayOutputStream ignored = new ByteArrayOutputStream();
+		ExtensionContext run = run();
+		ReadinessConsole.keepConsole(run, streamOn(kept));
+		ReadinessConsole.keepConsole(run, streamOn(ignored));
+		PrintStream original = System.out;
+		try {
+			System.setOut(streamOn(later));
+			ReadinessConsole.print(run, ReadinessConsole.disabledLine("MAVEN"));
+		} finally {
+			System.setOut(original);
+		}
+		assertEquals(1, lines(kept).size());
+		assertEquals(List.of(), lines(later));
+		assertEquals(List.of(), lines(ignored));
+	}
+
+	@Test
+	void theExtensionKeepsTheConsoleItWasCreatedWith() {
+		ByteArrayOutputStream atCreation = new ByteArrayOutputStream();
+		ByteArrayOutputStream beforeFirstCallback = new ByteArrayOutputStream();
+		ExtensionContext run = run(AutoInjectionRun.activeParameters(projectDirectory.toString()));
+		PrintStream original = System.out;
+		try {
+			System.setOut(streamOn(atCreation));
+			AresAutoInjectionExtension extension = new AresAutoInjectionExtension();
+			System.setOut(streamOn(beforeFirstCallback));
+			extension.getTestInstantiationExtensionContextScope(run);
+			ReadinessConsole.print(run, ReadinessConsole.disabledLine("GRADLE"));
+		} finally {
+			System.setOut(original);
+		}
+		assertEquals(1, lines(atCreation).size());
+		assertEquals(List.of(), lines(beforeFirstCallback));
+	}
+
+	@Test
+	void theDocumentationExamplesAreWhatTheFormattersPrint() throws IOException {
+		String page = Files.readString(AUTO_INJECTION_PAGE);
+		Matcher examples = Pattern.compile("(?m)^\\[Ares\\] readiness v1 .*$").matcher(page);
+		List<String> documented = examples.results()
+				.map(result -> result.group().replaceAll("aresVersion=\\S+", "aresVersion=VERSION")).toList();
+		List<String> printed = List
+				.of(ReadinessConsole.configuredLine("GRADLE"), ReadinessConsole.disabledLine("MAVEN"),
+						ReadinessConsole.initializedLine(null, Path.of("").toAbsolutePath(),
+								"JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ"),
+						ReadinessConsole.failedLine(ReadinessConsole.FailureCode.POLICY_UNREADABLE,
+								"The following policy file path does not exist: /exercise/test/Policy.yaml"))
+				.stream().map(line -> line.replaceAll("aresVersion=\\S+", "aresVersion=VERSION")).toList();
+		assertEquals(printed, documented);
+	}
+}

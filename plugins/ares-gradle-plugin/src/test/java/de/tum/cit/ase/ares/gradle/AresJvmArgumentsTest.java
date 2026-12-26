@@ -1,0 +1,68 @@
+package de.tum.cit.ase.ares.gradle;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.gradle.api.Project;
+import org.gradle.testfixtures.ProjectBuilder;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Checks the JVM arguments the plugin adds to a test run. */
+class AresJvmArgumentsTest {
+
+	/** A folder for the stand-in agent and runtime JARs. */
+	@TempDir
+	Path folder;
+
+	/**
+	 * The JVM arguments the plugin builds for a test run.
+	 *
+	 * @param agent whether the agent is switched on
+	 * @return the arguments
+	 * @throws IOException if the stand-in JARs cannot be written
+	 */
+	private List<String> arguments(boolean agent) throws IOException {
+		Project project = ProjectBuilder.builder().withProjectDir(folder.toFile()).build();
+		AresJvmArguments provider = project.getObjects().newInstance(AresJvmArguments.class);
+		provider.getAgentJar().from(Files.createFile(folder.resolve("ares-2.2.2-agent.jar")).toFile());
+		provider.getAspectjRuntimeJar().from(Files.createFile(folder.resolve("aspectjrt.jar")).toFile());
+		provider.getAgentEnabled().set(agent);
+		List<String> arguments = new ArrayList<>();
+		provider.asArguments().forEach(arguments::add);
+		return arguments;
+	}
+
+	/**
+	 * The arguments equal the ones the manual setup on the documentation page
+	 * lists.
+	 *
+	 * @throws IOException if the stand-in JARs cannot be written
+	 */
+	@Test
+	void argumentsMatchTheManualSetup() throws IOException {
+		List<String> expected = new ArrayList<>();
+		expected.add("-javaagent:" + folder.resolve("ares-2.2.2-agent.jar").toAbsolutePath());
+		expected.add("-Xbootclasspath/a:" + folder.resolve("aspectjrt.jar").toAbsolutePath());
+		expected.addAll(AresJvmArguments.MODULE_ARGUMENTS);
+		assertEquals(expected, arguments(true));
+		assertEquals(34, AresJvmArguments.MODULE_ARGUMENTS.size());
+	}
+
+	/**
+	 * With the agent switched off, no {@code -javaagent} argument is built.
+	 *
+	 * @throws IOException if the stand-in JARs cannot be written
+	 */
+	@Test
+	void noAgentWhenTheAgentIsSwitchedOff() throws IOException {
+		List<String> arguments = arguments(false);
+		assertEquals("-Xbootclasspath/a:" + folder.resolve("aspectjrt.jar").toAbsolutePath(), arguments.get(0));
+		assertEquals(AresJvmArguments.MODULE_ARGUMENTS.size() + 1, arguments.size());
+	}
+}

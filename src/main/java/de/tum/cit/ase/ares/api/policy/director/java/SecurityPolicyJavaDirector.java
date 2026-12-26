@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.policy.director.java;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Objects;
 
 import javax.annotation.Nonnull;
@@ -97,12 +98,13 @@ public class SecurityPolicyJavaDirector extends SecurityPolicyDirector {
 	private TestCaseAbstractFactoryAndBuilder generateFactoryAndBuilder(@Nullable BuildMode buildMode,
 			@Nullable ArchitectureMode architectureMode, @Nullable AOPMode aopMode,
 			@Nullable SecurityPolicy securityPolicy, @Nullable Path projectPath, @Nonnull JavaCreator effectiveCreator,
-			@Nonnull JavaProjectScanner scanner, @Nonnull JavaWriter effectiveWriter) {
+			@Nonnull JavaProjectScanner scanner, @Nonnull JavaWriter effectiveWriter,
+			@Nonnull List<String> additionalTestClasses) {
 		return JavaTestCaseFactoryAndBuilder.builder().creator(effectiveCreator).writer(effectiveWriter)
 				.executer((JavaExecuter) executer).essentialDataReader(essentialDataReader).projectScanner(scanner)
 				.essentialPackagesPath(essentialPackagesPath).essentialClassesPath(essentialClassesPath)
 				.buildMode(buildMode).architectureMode(architectureMode).aopMode(aopMode).securityPolicy(securityPolicy)
-				.projectPath(projectPath).build();
+				.projectPath(projectPath).additionalTestClasses(additionalTestClasses).build();
 	}
 
 	/**
@@ -139,6 +141,17 @@ public class SecurityPolicyJavaDirector extends SecurityPolicyDirector {
 	@Nonnull
 	public TestCaseAbstractFactoryAndBuilder createTestCases(@Nullable SecurityPolicy securityPolicy,
 			@Nullable Path projectRootPath, @Nonnull Path withinPath) {
+		return createTestCases(securityPolicy, projectRootPath, withinPath, List.of());
+	}
+
+	/**
+	 * Creates the test cases for the policy, also exempting the given test class
+	 * names, which a build plugin found in the test output folders.
+	 */
+	@Override
+	@Nonnull
+	public TestCaseAbstractFactoryAndBuilder createTestCases(@Nullable SecurityPolicy securityPolicy,
+			@Nullable Path projectRootPath, @Nonnull Path withinPath, @Nonnull List<String> additionalTestClasses) {
 		Path root = projectRootPath == null ? Path.of("").toAbsolutePath() : projectRootPath;
 		BuildMode selectedMode = securityPolicy == null ? null : buildModeOf(securityPolicy);
 		BuildToolConfiguration configuration = ProjectSourcesFinder.discover(root, selectedMode);
@@ -156,7 +169,7 @@ public class SecurityPolicyJavaDirector extends SecurityPolicyDirector {
 				"writer.withBuildConfiguration must not return null");
 		if (securityPolicy == null) {
 			return generateFactoryAndBuilder(configuration.buildMode(), ArchitectureMode.ARCHUNIT, AOPMode.ASPECTJ,
-					null, withinPath, configuredCreator, configuredScanner, configuredWriter);
+					null, withinPath, configuredCreator, configuredScanner, configuredWriter, additionalTestClasses);
 		}
 		@Nonnull
 		ProgrammingLanguageConfiguration config = Objects.requireNonNull(
@@ -164,26 +177,28 @@ public class SecurityPolicyJavaDirector extends SecurityPolicyDirector {
 		return switch (config) {
 		case JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ -> generateFactoryAndBuilder(BuildMode.MAVEN,
 				ArchitectureMode.ARCHUNIT, AOPMode.ASPECTJ, securityPolicy, withinPath, configuredCreator,
-				configuredScanner, configuredWriter);
+				configuredScanner, configuredWriter, additionalTestClasses);
 		case JAVA_USING_MAVEN_ARCHUNIT_AND_INSTRUMENTATION -> generateFactoryAndBuilder(BuildMode.MAVEN,
 				ArchitectureMode.ARCHUNIT, AOPMode.INSTRUMENTATION, securityPolicy, withinPath, configuredCreator,
-				configuredScanner, configuredWriter);
+				configuredScanner, configuredWriter, additionalTestClasses);
 		case JAVA_USING_MAVEN_WALA_AND_ASPECTJ -> generateFactoryAndBuilder(BuildMode.MAVEN, ArchitectureMode.WALA,
-				AOPMode.ASPECTJ, securityPolicy, withinPath, configuredCreator, configuredScanner, configuredWriter);
+				AOPMode.ASPECTJ, securityPolicy, withinPath, configuredCreator, configuredScanner, configuredWriter,
+				additionalTestClasses);
 		case JAVA_USING_MAVEN_WALA_AND_INSTRUMENTATION -> generateFactoryAndBuilder(BuildMode.MAVEN,
 				ArchitectureMode.WALA, AOPMode.INSTRUMENTATION, securityPolicy, withinPath, configuredCreator,
-				configuredScanner, configuredWriter);
+				configuredScanner, configuredWriter, additionalTestClasses);
 		case JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ -> generateFactoryAndBuilder(BuildMode.GRADLE,
 				ArchitectureMode.ARCHUNIT, AOPMode.ASPECTJ, securityPolicy, withinPath, configuredCreator,
-				configuredScanner, configuredWriter);
+				configuredScanner, configuredWriter, additionalTestClasses);
 		case JAVA_USING_GRADLE_ARCHUNIT_AND_INSTRUMENTATION -> generateFactoryAndBuilder(BuildMode.GRADLE,
 				ArchitectureMode.ARCHUNIT, AOPMode.INSTRUMENTATION, securityPolicy, withinPath, configuredCreator,
-				configuredScanner, configuredWriter);
+				configuredScanner, configuredWriter, additionalTestClasses);
 		case JAVA_USING_GRADLE_WALA_AND_ASPECTJ -> generateFactoryAndBuilder(BuildMode.GRADLE, ArchitectureMode.WALA,
-				AOPMode.ASPECTJ, securityPolicy, withinPath, configuredCreator, configuredScanner, configuredWriter);
+				AOPMode.ASPECTJ, securityPolicy, withinPath, configuredCreator, configuredScanner, configuredWriter,
+				additionalTestClasses);
 		case JAVA_USING_GRADLE_WALA_AND_INSTRUMENTATION -> generateFactoryAndBuilder(BuildMode.GRADLE,
 				ArchitectureMode.WALA, AOPMode.INSTRUMENTATION, securityPolicy, withinPath, configuredCreator,
-				configuredScanner, configuredWriter);
+				configuredScanner, configuredWriter, additionalTestClasses);
 		};
 	}
 

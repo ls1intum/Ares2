@@ -642,6 +642,8 @@
 						<configuration>
 							<archive>
 								<manifestEntries>
+									<!-- Printed as aresVersion in the readiness lines. -->
+									<Implementation-Version>${project.version}</Implementation-Version>
 									<Sealed>true</Sealed>
 									<Premain-Class>de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent</Premain-Class>
 									<Can-Redefine-Classes>true</Can-Redefine-Classes>

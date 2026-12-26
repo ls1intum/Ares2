@@ -163,6 +163,9 @@ public final class JupiterTestGuard
 	@Override
 	public <T> T interceptGenericInvocation(Invocation<T> invocation, ExtensionContext extensionContext,
 			Optional<ReflectiveInvocationContext<?>> invocationContext) throws Throwable {
+		if (AresAutoInjectionSettings.of(extensionContext).switchedOff()) {
+			return invocation.proceed();
+		}
 		JupiterContext jupiterContext = JupiterContext.of(extensionContext);
 		checkForHidden(jupiterContext, decisionTime(extensionContext));
 		return doProceedAndPostProcess(invocation, jupiterContext);

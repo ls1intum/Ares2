@@ -1,0 +1,284 @@
+package de.tum.cit.ase.ares.api.jupiter;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.util.Optional;
+
+import org.junit.jupiter.api.Test;
+import org.junit.platform.commons.JUnitException;
+import org.junit.platform.engine.ConfigurationParameters;
+import org.junit.platform.engine.EngineDiscoveryRequest;
+import org.junit.platform.engine.ExecutionRequest;
+import org.junit.platform.engine.TestDescriptor;
+import org.junit.platform.engine.TestEngine;
+import org.junit.platform.engine.UniqueId;
+import org.junit.platform.engine.discovery.DiscoverySelectors;
+import org.junit.platform.engine.support.descriptor.AbstractTestDescriptor;
+import org.junit.platform.engine.support.descriptor.EngineDescriptor;
+import org.junit.platform.launcher.LauncherDiscoveryRequest;
+import org.junit.platform.launcher.TestPlan;
+import org.junit.platform.launcher.core.LauncherConfig;
+import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
+import org.junit.platform.launcher.core.LauncherFactory;
+
+import de.tum.cit.ase.ares.testutilities.LocalizedRefusal;
+
+/**
+ * Tests that the engine guard refuses a test another engine found once
+ * auto-injection is on, and accepts an engine that found nothing.
+ */
+class AresEngineGuardTest {
+
+	/** The id of an engine Ares does not supervise. */
+	private static final String OTHER_ENGINE = "junit-vintage";
+
+	/**
+	 * The id of the stand-in engine in the launcher runs; JUnit reserves the JUnit
+	 * 4 engine's id.
+	 */
+	private static final String STAND_IN_ENGINE = "ares-stand-in";
+
+	/**
+	 * A discovery request with the given activation key and no off switch.
+	 *
+	 * @param active the activation key, or null
+	 * @return the request
+	 */
+	private static LauncherDiscoveryRequest request(String active) {
+		return request(active, null);
+	}
+
+	/**
+	 * A discovery request with the given activation key and off switch.
+	 *
+	 * @param active  the activation key, or null
+	 * @param enabled the off switch, or null
+	 * @return the request
+	 */
+	private static LauncherDiscoveryRequest request(String active, String enabled) {
+		ConfigurationParameters parameters = mock(ConfigurationParameters.class);
+		when(parameters.get(AresAutoInjectionSettings.ACTIVE)).thenReturn(Optional.ofNullable(active));
+		when(parameters.get(AresAutoInjectionSettings.ENABLED)).thenReturn(Optional.ofNullable(enabled));
+		LauncherDiscoveryRequest request = mock(LauncherDiscoveryRequest.class);
+		when(request.getConfigurationParameters()).thenReturn(parameters);
+		return request;
+	}
+
+	/**
+	 * A discovered test of the given engine.
+	 *
+	 * @param engine the engine's id
+	 * @return the test
+	 */
+	private static TestDescriptor testOf(String engine) {
+		TestDescriptor descriptor = mock(TestDescriptor.class);
+		when(descriptor.getUniqueId()).thenReturn(UniqueId.forEngine(engine).append("test", "one"));
+		when(descriptor.isTest()).thenReturn(true);
+		return descriptor;
+	}
+
+	/**
+	 * Runs a discovery with the guard active, then ends it.
+	 *
+	 * @param guard     the guard
+	 * @param request   the discovery request
+	 * @param discovery what happens during the discovery
+	 */
+	private static void during(AresEngineGuard guard, LauncherDiscoveryRequest request, Runnable discovery) {
+		guard.launcherDiscoveryStarted(request);
+		try {
+			discovery.run();
+		} finally {
+			guard.launcherDiscoveryFinished(request);
+		}
+	}
+
+	/** A Jupiter test is accepted. */
+	@Test
+	void jupiterAloneIsAccepted() {
+		AresEngineGuard guard = new AresEngineGuard();
+		during(guard, request("true"), () -> assertDoesNotThrow(() -> guard.apply(testOf("junit-jupiter"))));
+	}
+
+	/** An ArchUnit test is accepted. */
+	@Test
+	void archunitEngineIsAccepted() {
+		AresEngineGuard guard = new AresEngineGuard();
+		during(guard, request("true"), () -> assertDoesNotThrow(() -> guard.apply(testOf("archunit"))));
+	}
+
+	/** A test of another engine is refused, with the message in both languages. */
+	@Test
+	void anotherEnginesTestIsRefusedInBothLanguages() {
+		AresEngineGuard guard = new AresEngineGuard();
+		during(guard, request("true"), () -> LocalizedRefusal.assertInBothLanguages(JUnitException.class,
+				() -> guard.apply(testOf(OTHER_ENGINE)), "security.autoinjection.engine.unsupported", OTHER_ENGINE));
+	}
+
+	/** Without the plugin, every engine's tests are accepted. */
+	@Test
+	void withoutThePluginEveryEngineIsAccepted() {
+		AresEngineGuard guard = new AresEngineGuard();
+		during(guard, request(null), () -> assertDoesNotThrow(() -> guard.apply(testOf(OTHER_ENGINE))));
+	}
+
+	/** The activation ends with its discovery. */
+	@Test
+	void activationEndsWithItsDiscovery() {
+		AresEngineGuard guard = new AresEngineGuard();
+		during(guard, request("true"), () -> {
+		});
+		assertDoesNotThrow(() -> guard.apply(testOf(OTHER_ENGINE)));
+	}
+
+	/** Switched off, every engine's tests are accepted. */
+	@Test
+	void switchedOffAcceptsEveryEngine() {
+		AresEngineGuard guard = new AresEngineGuard();
+		during(guard, request("true", "false"), () -> assertDoesNotThrow(() -> guard.apply(testOf(OTHER_ENGINE))));
+	}
+
+	/** A missing off switch means on, so another engine's test is still refused. */
+	@Test
+	void missingSwitchStillRefuses() {
+		AresEngineGuard guard = new AresEngineGuard();
+		during(guard, request("true", null), () -> LocalizedRefusal.assertInBothLanguages(JUnitException.class,
+				() -> guard.apply(testOf(OTHER_ENGINE)), "security.autoinjection.engine.unsupported", OTHER_ENGINE));
+	}
+
+	/** A switch that is neither true nor false is refused. */
+	@Test
+	void malformedSwitchIsRefused() {
+		AresEngineGuard guard = new AresEngineGuard();
+		LocalizedRefusal.assertInBothLanguages(SecurityException.class,
+				() -> guard.launcherDiscoveryStarted(request("true", "flase")),
+				"security.autoinjection.setting.invalid", AresAutoInjectionSettings.ENABLED, "flase");
+	}
+
+	/** Switched on explicitly, another engine's test is refused. */
+	@Test
+	void switchedOnStillRefuses() {
+		AresEngineGuard guard = new AresEngineGuard();
+		during(guard, request("true", "true"), () -> LocalizedRefusal.assertInBothLanguages(JUnitException.class,
+				() -> guard.apply(testOf(OTHER_ENGINE)), "security.autoinjection.engine.unsupported", OTHER_ENGINE));
+	}
+
+	/** Without the plugin, the off switch is not even read. */
+	@Test
+	void withoutThePluginTheSwitchIsNotRead() {
+		AresEngineGuard guard = new AresEngineGuard();
+		during(guard, request(null, "flase"), () -> assertDoesNotThrow(() -> guard.apply(testOf(OTHER_ENGINE))));
+	}
+
+	/**
+	 * Through the real launcher, which finds the guard on its own: an engine that
+	 * found nothing, as the JUnit 4 engine Surefire adds, does not stop the run.
+	 */
+	@Test
+	void anEngineThatFoundNothingIsAcceptedByTheLauncher() {
+		TestPlan plan = LauncherFactory.create(launcher(new StandInEngine(false))).discover(activeRequest());
+		assertEquals(0, plan.countTestIdentifiers(identifier -> identifier.isTest()));
+	}
+
+	/**
+	 * Through the real launcher, an engine that found a test stops the discovery.
+	 */
+	@Test
+	void anEngineThatFoundATestStopsTheLauncher() {
+		JUnitException refusal = assertThrows(JUnitException.class,
+				() -> LauncherFactory.create(launcher(new StandInEngine(true))).discover(activeRequest()));
+		assertTrue(String.valueOf(refusal.getMessage()).contains(STAND_IN_ENGINE)
+				|| String.valueOf(refusal.getCause()).contains(STAND_IN_ENGINE), String.valueOf(refusal));
+	}
+
+	/**
+	 * A launcher with only the stand-in engine, and the guard registered the way
+	 * JUnit finds it in a test run.
+	 *
+	 * @param engine the stand-in engine
+	 * @return the launcher's configuration
+	 */
+	private static LauncherConfig launcher(TestEngine engine) {
+		return LauncherConfig.builder().enableTestEngineAutoRegistration(false).addTestEngines(engine).build();
+	}
+
+	/**
+	 * A discovery request with auto-injection on, as the build plugins send it.
+	 *
+	 * @return the request
+	 */
+	private static LauncherDiscoveryRequest activeRequest() {
+		return LauncherDiscoveryRequestBuilder.request().selectors(DiscoverySelectors.selectPackage("org.example"))
+				.configurationParameter(AresAutoInjectionSettings.ACTIVE, "true")
+				.configurationParameter(AresAutoInjectionSettings.ENABLED, "true").build();
+	}
+
+	/**
+	 * An engine standing in for JUnit 4's, which finds either nothing or one test.
+	 */
+	private static final class StandInEngine implements TestEngine {
+
+		/** Whether the engine finds a test. */
+		private final boolean findsATest;
+
+		/**
+		 * Creates the engine.
+		 *
+		 * @param findsATest whether it finds a test
+		 */
+		StandInEngine(boolean findsATest) {
+			this.findsATest = findsATest;
+		}
+
+		/**
+		 * The engine's id.
+		 *
+		 * @return the id
+		 */
+		@Override
+		public String getId() {
+			return STAND_IN_ENGINE;
+		}
+
+		/**
+		 * Finds nothing or one test.
+		 *
+		 * @param request  the discovery request
+		 * @param uniqueId the engine's id
+		 * @return the engine's tree
+		 */
+		@Override
+		public TestDescriptor discover(EngineDiscoveryRequest request, UniqueId uniqueId) {
+			EngineDescriptor root = new EngineDescriptor(uniqueId, STAND_IN_ENGINE);
+			if (findsATest) {
+				root.addChild(new AbstractTestDescriptor(uniqueId.append("test", "one"), "one") {
+					/**
+					 * Marks the descriptor as a test.
+					 *
+					 * @return the type
+					 */
+					@Override
+					public Type getType() {
+						return Type.TEST;
+					}
+				});
+			}
+			return root;
+		}
+
+		/**
+		 * Runs nothing; the tests only discover.
+		 *
+		 * @param request the execution request
+		 */
+		@Override
+		public void execute(ExecutionRequest request) {
+			throw new UnsupportedOperationException("The stand-in engine only discovers");
+		}
+	}
+}
