@@ -175,24 +175,28 @@ class PolicyPathResolverTest {
 
 	/**
 	 * A policy path stepping out of a link with {@code ..} selects the file the
-	 * file system names, the one beside the link's target, and not the file a
-	 * purely textual tidy-up would name.
+	 * file system opens for it: the one beside the link's target where the system
+	 * follows the link first, as Linux and macOS do, and the textual one where it
+	 * removes the step first, as Windows does. Both files exist with different
+	 * contents, so the file opened tells which one the system names.
 	 *
 	 * @throws IOException if the folders, files or link cannot be made
 	 */
 	@Test
 	void aPathSteppingOutOfALinkSelectsTheFileTheFileSystemNames() throws IOException {
 		Path target = Files.createDirectories(projectDirectory.resolve("alternate/sub"));
-		Path named = Files.writeString(projectDirectory.resolve("alternate/Later.yaml"), "named");
-		Files.writeString(projectDirectory.resolve("Later.yaml"), "textual");
+		Path beside = Files.writeString(projectDirectory.resolve("alternate/Later.yaml"), "beside");
+		Path textual = Files.writeString(projectDirectory.resolve("Later.yaml"), "textual");
 		try {
 			Files.createSymbolicLink(projectDirectory.resolve("link"), target);
 		} catch (UnsupportedOperationException | FileSystemException unsupported) {
 			assumeTrue(false, "symbolic links are not available: " + unsupported.getMessage());
 		}
-		assertEquals(named.toRealPath(),
+		Path opened = "beside".equals(Files.readString(projectDirectory.resolve("link/../Later.yaml"))) ? beside
+				: textual;
+		assertEquals(opened.toRealPath(),
 				PolicyPathResolver.existingPolicyFile("link/../Later.yaml", settings("")).toRealPath());
-		assertEquals(named.toRealPath(),
+		assertEquals(opened.toRealPath(),
 				PolicyPathResolver.followingLinks(projectDirectory.resolve("link/../Later.yaml")));
 	}
 

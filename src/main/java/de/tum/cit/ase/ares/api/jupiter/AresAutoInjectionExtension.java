@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -38,6 +39,7 @@ import org.junit.jupiter.api.extension.ParameterResolver;
 import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.extension.TestInstanceFactoryContext;
+import org.junit.jupiter.api.extension.TestInstancePostProcessor;
 import org.junit.jupiter.api.extension.TestInstancePreConstructCallback;
 import org.junit.jupiter.api.extension.TestInstances;
 import org.junit.jupiter.api.extension.TestInstantiationAwareExtension;
@@ -57,10 +59,14 @@ import de.tum.cit.ase.ares.api.io.PermanentConsoleStreams;
  */
 @API(status = Status.INTERNAL)
 public class AresAutoInjectionExtension implements InvocationInterceptor, TestInstantiationAwareExtension,
-		TestInstancePreConstructCallback, BeforeAllCallback, ExecutionCondition, TestTemplateInvocationContextProvider,
-		ClassTemplateInvocationContextProvider, BeforeClassTemplateInvocationCallback,
-		AfterClassTemplateInvocationCallback, BeforeEachCallback, AfterEachCallback, BeforeTestExecutionCallback,
-		AfterTestExecutionCallback, ParameterResolver {
+		TestInstancePreConstructCallback, TestInstancePostProcessor, BeforeAllCallback, ExecutionCondition,
+		TestTemplateInvocationContextProvider, ClassTemplateInvocationContextProvider,
+		BeforeClassTemplateInvocationCallback, AfterClassTemplateInvocationCallback, BeforeEachCallback,
+		AfterEachCallback, BeforeTestExecutionCallback, AfterTestExecutionCallback, ParameterResolver {
+
+	/** Namespace of the extension values each test instance's fields held. */
+	private static final ExtensionContext.Namespace FIELD_VALUES = ExtensionContext.Namespace
+			.create(AresAutoInjectionExtension.class);
 
 	/**
 	 * Makes the delegate that captures and mirrors console output, as
@@ -133,6 +139,21 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 	public void preConstructTestInstance(TestInstanceFactoryContext factoryContext, ExtensionContext extensionContext) {
 		if (runs(JupiterSecurityExtension.class, extensionContext)) {
 			securityExtension.preConstructTestInstance(factoryContext, extensionContext);
+		}
+	}
+
+	/**
+	 * Remembers which extensions the new test instance's {@code @RegisterExtension}
+	 * fields hold. JUnit registers those values just before this runs, and a later
+	 * change to a field does not change what JUnit registered.
+	 */
+	@Override
+	public void postProcessTestInstance(Object testInstance, ExtensionContext extensionContext) {
+		if (AresAutoInjectionSettings.of(extensionContext).supervising()) {
+			extensionContext
+					.getStore(FIELD_VALUES).computeIfAbsent(InstanceFieldValues.class,
+							type -> new InstanceFieldValues(), InstanceFieldValues.class)
+					.remember(testInstance, instanceFieldValueTypes(testInstance));
 		}
 	}
 
@@ -536,8 +557,10 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 
 	/**
 	 * Adds what the class, and for an inner class its enclosing classes, register
-	 * through {@code @RegisterExtension} fields: each field's declared type and,
-	 * where the field can be read already, the type of its value.
+	 * through {@code @RegisterExtension} fields: a static field's declared type and
+	 * value, and an instance field's declared type and the value JUnit registered,
+	 * but only once a test instance holding it exists, since JUnit registers it
+	 * only then.
 	 */
 	private static void addFieldRegistrations(Class<?> testClass, ExtensionContext extensionContext,
 			Set<Class<?>> registered) {
@@ -545,10 +568,31 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 				.orElse(List.of());
 		for (Class<?> type = testClass; type != null; type = enclosingClassOfInner(type)) {
 			for (Field field : AnnotationSupport.findAnnotatedFields(type, RegisterExtension.class)) {
-				registered.add(field.getType());
-				valuesOf(field, instances).forEach(value -> registered.add(value.getClass()));
+				if (Modifier.isStatic(field.getModifiers())) {
+					registered.add(field.getType());
+					ReflectionSupport.tryToReadFieldValue(field, null).toOptional()
+							.ifPresent(value -> registered.add(value.getClass()));
+				} else if (instances.stream().anyMatch(field.getDeclaringClass()::isInstance)) {
+					registered.add(field.getType());
+				}
 			}
 		}
+		InstanceFieldValues remembered = extensionContext.getStore(FIELD_VALUES).get(InstanceFieldValues.class,
+				InstanceFieldValues.class);
+		if (remembered != null) {
+			instances.forEach(instance -> registered.addAll(remembered.typesOf(instance)));
+		}
+	}
+
+	/**
+	 * The classes of the values in a test instance's {@code @RegisterExtension}
+	 * instance fields.
+	 */
+	private static List<Class<?>> instanceFieldValueTypes(Object testInstance) {
+		return AnnotationSupport.findAnnotatedFields(testInstance.getClass(), RegisterExtension.class).stream()
+				.filter(field -> !Modifier.isStatic(field.getModifiers()))
+				.map(field -> ReflectionSupport.tryToReadFieldValue(field, testInstance).toOptional())
+				.flatMap(Optional::stream).<Class<?>>map(Object::getClass).toList();
 	}
 
 	/**
@@ -560,14 +604,38 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 	}
 
 	/**
-	 * The values of a field that can be read now: a static field's value, and an
-	 * instance field's value in each test instance that has it.
+	 * The extension classes each test instance's fields held when JUnit registered
+	 * them, found by the instance itself rather than by equality.
 	 */
-	private static List<Object> valuesOf(Field field, List<Object> instances) {
-		Stream<Object> holders = Modifier.isStatic(field.getModifiers()) ? Stream.of((Object) null)
-				: instances.stream().filter(field.getDeclaringClass()::isInstance);
-		return holders.map(holder -> ReflectionSupport.tryToReadFieldValue(field, holder).toOptional())
-				.flatMap(Optional::stream).toList();
+	private static final class InstanceFieldValues {
+
+		/** One entry per test instance seen. */
+		private final List<Remembered> entries = new CopyOnWriteArrayList<>();
+
+		/** Creates an empty record. */
+		InstanceFieldValues() {
+			super();
+		}
+
+		/** Records the classes one test instance's fields hold. */
+		void remember(Object instance, List<Class<?>> types) {
+			entries.add(new Remembered(instance, types));
+		}
+
+		/** The classes recorded for exactly this instance, none if it was not seen. */
+		List<Class<?>> typesOf(Object instance) {
+			return entries.stream().filter(entry -> entry.instance() == instance)
+					.flatMap(entry -> entry.types().stream()).toList();
+		}
+
+		/**
+		 * One test instance and the classes its fields held.
+		 *
+		 * @param instance the test instance
+		 * @param types    the classes of its extension field values
+		 */
+		private record Remembered(Object instance, List<Class<?>> types) {
+		}
 	}
 
 	/** Runs a call without a result, for interceptions of {@code Void} methods. */

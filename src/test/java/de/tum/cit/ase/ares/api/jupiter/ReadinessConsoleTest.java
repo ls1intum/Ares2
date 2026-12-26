@@ -91,7 +91,7 @@ class ReadinessConsoleTest {
 				.matches("\\[Ares\\] readiness v1 DISABLED buildTool=MAVEN aresVersion=\\S+"));
 	}
 
-	/** Initialized line names the policy, its hash and the modes. */
+	/** The initialised line names the policy, its hash and the modes. */
 	@Test
 	void initializedLineNamesThePolicyItsHashAndTheModes() throws IOException {
 		Path policy = Files.writeString(projectDirectory.resolve("my policy%.yaml"), "x");

@@ -24,12 +24,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.api.TestInfo;
 import org.junit.jupiter.api.TestReporter;
+import org.junit.jupiter.api.extension.BeforeEachCallback;
 import org.junit.jupiter.api.extension.ConditionEvaluationResult;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.Extension;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.extension.TestInstanceFactoryContext;
+import org.junit.jupiter.api.extension.TestInstancePreConstructCallback;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
@@ -37,6 +40,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import de.tum.cit.ase.ares.api.WithIOManager;
+import de.tum.cit.ase.ares.api.io.IOTester;
 import de.tum.cit.ase.ares.testutilities.AutoInjectionRun;
 import de.tum.cit.ase.ares.testutilities.AutoInjectionRun.NoisyIOManager;
 
@@ -338,6 +342,102 @@ class AresAutoInjectionExtensionTest {
 		}
 	}
 
+	/**
+	 * A test that registers its own security extension in an instance field, which
+	 * JUnit registers only after building the test object.
+	 */
+	static class OwnSecurityInstanceFieldFixture {
+		/** The extension under test. */
+		@RegisterExtension
+		static final AresAutoInjectionExtension EXTENSION = recordingExtension();
+
+		/**
+		 * Records whether the test's own security extension counts as registered before
+		 * the test object exists and before each test.
+		 */
+		@RegisterExtension
+		static final RegistrationRecorder RECORDER = new RegistrationRecorder();
+
+		/** The test's own security extension. */
+		@RegisterExtension
+		final OwnSecurityExtension own = new OwnSecurityExtension();
+
+		/** A plain test. */
+		@Test
+		void test() {
+		}
+	}
+
+	/**
+	 * Whether the test's own security extension counted as registered, by phase.
+	 */
+	private static final List<String> REGISTRATION_PHASES = new CopyOnWriteArrayList<>();
+
+	/**
+	 * Records, before the test object exists and before each test, whether the
+	 * test's own security extension counts as registered.
+	 */
+	static class RegistrationRecorder implements TestInstancePreConstructCallback, BeforeEachCallback {
+		/**
+		 * Records the phase before the test object exists.
+		 *
+		 * @param factoryContext the factory context
+		 * @param context        the context
+		 */
+		@Override
+		public void preConstructTestInstance(TestInstanceFactoryContext factoryContext, ExtensionContext context) {
+			record("before construction", context);
+		}
+
+		/**
+		 * Records the phase before each test.
+		 *
+		 * @param context the context
+		 */
+		@Override
+		public void beforeEach(ExtensionContext context) {
+			record("before each", context);
+		}
+
+		/** Records whether the own extension counts in the given phase. */
+		private static void record(String phase, ExtensionContext context) {
+			REGISTRATION_PHASES.add(phase + ": " + AresAutoInjectionExtension.registeredAresExtensions(context)
+					.contains(OwnSecurityExtension.class));
+		}
+	}
+
+	/**
+	 * A test whose extension field first holds an unrelated extension, which JUnit
+	 * registers, and is then given an I/O extension that JUnit never registers.
+	 */
+	static class ReplacedFieldFixture {
+		/** The extension under test. */
+		@RegisterExtension
+		static final AresAutoInjectionExtension EXTENSION = recordingExtension();
+
+		/** The field, holding an extension that does nothing when JUnit reads it. */
+		@RegisterExtension
+		Extension field = (BeforeEachCallback) context -> {
+		};
+
+		/** Puts an I/O extension into the field after JUnit registered the first. */
+		@BeforeEach
+		void replace() {
+			field = new JupiterIOExtension();
+		}
+
+		/**
+		 * A test that needs the console tester only the auto-injected I/O part
+		 * provides.
+		 *
+		 * @param tester the console tester
+		 */
+		@Test
+		void test(IOTester tester) {
+			assertTrue(tester != null);
+		}
+	}
+
 	/** How often the console delegate of {@link LazyIOFixture} was made. */
 	private static final AtomicInteger IO_MADE = new AtomicInteger();
 
@@ -398,6 +498,7 @@ class AresAutoInjectionExtensionTest {
 	void clear() {
 		AUTO_PREPARED.clear();
 		OWN_PREPARED.clear();
+		REGISTRATION_PHASES.clear();
 		TIMEOUT_EVENTS.clear();
 		NoisyIOManager.BUILT.set(0);
 	}
@@ -450,6 +551,30 @@ class AresAutoInjectionExtensionTest {
 	void standsDownWhereTheTestRegistersTheIOExtensionInAField() {
 		AutoInjectionRun.run(active(), selectClass(OwnIOFieldFixture.class), selectClass(OwnIOValueFixture.class))
 				.testEvents().assertStatistics(statistics -> statistics.failed(0).succeeded(2));
+	}
+
+	/**
+	 * A security extension in an instance field supervises only what follows the
+	 * test object's creation, so the auto-injected one still guards the
+	 * constructor, and the test's own one takes over afterwards.
+	 */
+	@Test
+	void anInstanceFieldDoesNotStandDownTheGuardOfTheConstructor() {
+		AutoInjectionRun.run(active(), selectClass(OwnSecurityInstanceFieldFixture.class)).testEvents()
+				.assertStatistics(statistics -> statistics.failed(0).succeeded(1));
+		assertEquals(List.of("before construction: false", "before each: true"), REGISTRATION_PHASES);
+		assertFalse(AUTO_PREPARED.isEmpty(), "the constructor ran unguarded");
+		assertFalse(OWN_PREPARED.isEmpty(), "the test's own extension never ran");
+	}
+
+	/**
+	 * What JUnit registered from a field counts, not a value put into the field
+	 * later, so the auto-injected I/O part still provides the console tester.
+	 */
+	@Test
+	void aFieldValueChangedLaterDoesNotCount() {
+		AutoInjectionRun.run(active(), selectClass(ReplacedFieldFixture.class)).testEvents()
+				.assertStatistics(statistics -> statistics.failed(0).succeeded(1));
 	}
 
 	/** Inert without activation parameter. */

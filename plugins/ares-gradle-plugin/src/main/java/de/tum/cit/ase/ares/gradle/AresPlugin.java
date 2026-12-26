@@ -2,8 +2,6 @@ package de.tum.cit.ase.ares.gradle;
 
 import java.io.File;
 import java.nio.file.Path;
-import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -113,8 +111,7 @@ public class AresPlugin implements Plugin<Project> {
 			TaskProvider<VerifyAresReservedPackagesTask> boundary, TaskProvider<CheckAresPolicyTask> policyCheck) {
 		refuseManualDependencies(project);
 		AresSettings settings = AresSettings.read(aresProperties(project), policyFolders(project));
-		Set<Dependency> own = Collections.newSetFromMap(new IdentityHashMap<>());
-		own.add(project.getDependencies().add("testImplementation", aresCoordinates(versions, "")));
+		addAresToEveryTestSourceSet(project, aresCoordinates(versions, ""));
 		project.getTasks().withType(Test.class)
 				.configureEach(test -> test.doFirst(new ReadinessActions.RefuseManualAgent()));
 		if (!settings.enabled()) {
@@ -136,6 +133,21 @@ public class AresPlugin implements Plugin<Project> {
 		project.getTasks().named("check").configure(check -> check.dependsOn(boundary));
 		project.getTasks().withType(Test.class).configureEach(
 				test -> configureSupervisedTest(project, settings, jvmArguments, test, List.of(boundary, policyCheck)));
+	}
+
+	/**
+	 * Adds Ares to every source set but the main one, including a test suite that
+	 * does not inherit the default test configuration, since the plugin supervises
+	 * every test task and each needs Ares and what it depends on.
+	 *
+	 * @param project     the project
+	 * @param coordinates the ares artefact
+	 */
+	private static void addAresToEveryTestSourceSet(Project project, String coordinates) {
+		project.getExtensions().getByType(SourceSetContainer.class)
+				.matching(sourceSet -> !SourceSet.MAIN_SOURCE_SET_NAME.equals(sourceSet.getName()))
+				.configureEach(sourceSet -> project.getDependencies()
+						.add(sourceSet.getImplementationConfigurationName(), coordinates));
 	}
 
 	/**

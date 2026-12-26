@@ -225,6 +225,33 @@ class WiringFunctionalTest {
 								""".formatted(name);
 	}
 
+	/**
+	 * A test suite of its own, which does not inherit the default test
+	 * configuration, still gets Ares and everything it needs: under an
+	 * instrumentation policy with the weaver switched off, the suite's tests start,
+	 * its own test class is exempt, and the student's forbidden read fails.
+	 */
+	@Test
+	void anIndependentTestSuiteGetsAresItself() {
+		Fixture fixture = new Fixture(folder).policy("JAVA_USING_GRADLE_ARCHUNIT_AND_INSTRUMENTATION")
+				.setting(Keys.WEAVER, "false")
+				.write("src/integrationTest/java/org/example/IntegrationTest.java", sequentialTest("IntegrationTest"))
+				.line("""
+						testing {
+						    suites {
+						        integrationTest(JvmTestSuite) {
+						            useJUnitJupiter()
+						        }
+						    }
+						}
+						dependencies { integrationTestImplementation sourceSets.main.output }
+						""");
+		fixture.fail("integrationTest");
+		String report = fixture.report("integrationTest", "org.example.IntegrationTest");
+		assertTrue(Fixture.passed(report, "testClassItselfMayReadSecret()"), report);
+		assertTrue(Fixture.blocked(report, "studentCodeMayNot()"), report);
+	}
+
 	/** {@code gradle check} runs the reserved-package check as well. */
 	@Test
 	void theBoundaryAlsoGatesCheck() {
