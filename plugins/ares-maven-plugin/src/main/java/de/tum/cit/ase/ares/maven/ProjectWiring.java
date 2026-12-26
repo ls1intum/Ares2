@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.maven;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.StringReader;
 import java.io.UncheckedIOException;
@@ -132,13 +133,18 @@ final class ProjectWiring {
 	/**
 	 * Refuses a test output folder that is, lies in or holds the student's output
 	 * folder or one of the student's source or resource folders, as written or
-	 * where their symbolic links lead. Ares trusts every class in the test output
-	 * folder, so a student class there would run without the checks.
+	 * where their symbolic links lead, or whose name holds the separator of the
+	 * folder list Ares receives. Ares trusts every class in the test output folder,
+	 * so a student class there would run without the checks.
 	 *
 	 * @param project the project
-	 * @throws AresRefusal naming both folders
+	 * @throws AresRefusal naming the folders, or the folder and the separator
 	 */
 	static void refuseSharedTestOutput(MavenProject project) throws AresRefusal {
+		String sent = sentTestOutput(project);
+		if (sent.contains(File.pathSeparator)) {
+			throw AresMessages.refusal("ares.maven.testoutput.separator", sent, File.pathSeparator);
+		}
 		AresSettings.PolicyFolders folders = folders(project);
 		Path base = folders.projectDirectory();
 		Path testOutput = base.resolve(project.getBuild().getTestOutputDirectory()).normalize();
@@ -358,9 +364,19 @@ final class ProjectWiring {
 		parameters.put(AresAutoInjectionSettings.WEAVER_ENABLED, String.valueOf(settings.weaverEnabled()));
 		parameters.put(AresAutoInjectionSettings.PROJECT_DIR,
 				project.getBasedir().toPath().toAbsolutePath().toString());
-		parameters.put(AresAutoInjectionSettings.TEST_CLASSES_DIRS,
-				Path.of(project.getBuild().getTestOutputDirectory()).toAbsolutePath().toString());
+		parameters.put(AresAutoInjectionSettings.TEST_CLASSES_DIRS, sentTestOutput(project));
 		return parameters;
+	}
+
+	/**
+	 * The test output folder as Ares receives it, an absolute path that Ares reads
+	 * as a list split at the platform's path separator.
+	 *
+	 * @param project the project
+	 * @return the folder's absolute path
+	 */
+	private static String sentTestOutput(MavenProject project) {
+		return Path.of(project.getBuild().getTestOutputDirectory()).toAbsolutePath().toString();
 	}
 
 	/**

@@ -212,6 +212,25 @@ class ProjectWiringTest {
 	}
 
 	/**
+	 * A test output folder whose name holds the path separator would reach Ares as
+	 * two folders, one of them the student's output, so it is refused, while the
+	 * usual folder passes.
+	 */
+	@Test
+	void refusesATestOutputFolderNamedWithThePathSeparator() {
+		MavenProject plain = project();
+		plain.getBuild().setOutputDirectory("/work/fixture/target/classes");
+		assertDoesNotThrow(() -> ProjectWiring.refuseSharedTestOutput(plain));
+		MavenProject split = project();
+		split.getBuild().setOutputDirectory("/work/fixture/target/classes");
+		split.getBuild().setTestOutputDirectory(
+				"/work/fixture/target/tests" + File.pathSeparator + "/work/fixture/target/classes");
+		String sent = Path.of(split.getBuild().getTestOutputDirectory()).toAbsolutePath().toString();
+		BothLanguages.assertRefused(AresRefusal.class, () -> ProjectWiring.refuseSharedTestOutput(split),
+				BothLanguages.PLUGIN, "ares.maven.testoutput.separator", sent, File.pathSeparator);
+	}
+
+	/**
 	 * A test output folder reached through a symbolic link into the student's
 	 * output is refused, as the tests run from where the link leads, while a
 	 * separate real folder is accepted.
