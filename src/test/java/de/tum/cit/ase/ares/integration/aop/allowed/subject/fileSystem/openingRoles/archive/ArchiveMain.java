@@ -70,6 +70,34 @@ public final class ArchiveMain {
 		}
 	}
 
+	/** Opens an archive. */
+	private interface Opener {
+
+		/**
+		 * Opens it.
+		 *
+		 * @param file   the archive
+		 * @param loader where to look for more providers, or {@code null}
+		 * @return the open archive
+		 * @throws IOException if it fails
+		 */
+		FileSystem open(Path file, ClassLoader loader) throws IOException;
+	}
+
+	/**
+	 * Reads a file inside an archive opened through a method reference.
+	 *
+	 * @param file the archive
+	 * @return the text of {@code inside.txt}
+	 * @throws IOException if it fails
+	 */
+	public static String readThroughReference(Path file) throws IOException {
+		Opener opener = FileSystems::newFileSystem;
+		try (FileSystem archive = opener.open(file, null)) {
+			return Files.readString(archive.getPath("/inside.txt"));
+		}
+	}
+
 	/**
 	 * Asks how large a file inside an archive is, if it exists.
 	 *

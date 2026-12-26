@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -24,9 +25,12 @@ import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.AOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSupported;
+import de.tum.cit.ase.ares.api.aop.java.aspectj.JavaAspectJUnobservableAccessCheck;
 import de.tum.cit.ase.ares.api.aop.java.aspectj.JavaAspectJWeavingCheck;
 import de.tum.cit.ase.ares.api.architecture.ArchitectureMode;
 import de.tum.cit.ase.ares.api.architecture.ArchitectureTestCase;
+import de.tum.cit.ase.ares.api.architecture.java.FileHandlerConstants;
+import de.tum.cit.ase.ares.api.architecture.java.ForbiddenMethodMatcher;
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase;
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCaseSupported;
 import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildMode;
@@ -108,6 +112,13 @@ public class JavaCreator implements Creator {
 	 */
 	@Nullable
 	private JavaClasses importedSupervisedClasses;
+
+	/**
+	 * The areas the policy grants nothing in, whose static rule refuses every
+	 * listed method; filled while test cases are created.
+	 */
+	@Nonnull
+	private Set<JavaAOPTestCaseSupported> areasRefusedStatically = EnumSet.noneOf(JavaAOPTestCaseSupported.class);
 	private final BuildToolConfiguration buildConfiguration;
 
 	public JavaCreator() {
@@ -377,6 +388,41 @@ public class JavaCreator implements Creator {
 	}
 
 	/**
+	 * Refuses an AspectJ run in which supervised code reaches a checked method in a
+	 * way AspectJ cannot see: a method reference, a call through {@code super}, or
+	 * a constructor reached through {@code super(...)}. What the static rule of an
+	 * area refuses itself is left to it.
+	 *
+	 * @param aopMode the selected runtime enforcement
+	 * @throws SecurityException naming the class and the method it reaches
+	 */
+	public void requireObservableUnderAspectJ(@Nonnull AOPMode aopMode) {
+		if (aopMode != AOPMode.ASPECTJ || importedSupervisedClasses == null) {
+			return;
+		}
+		JavaAspectJUnobservableAccessCheck.requireObservable(importedSupervisedClasses, exemptedClassNames,
+				areasRefusedStatically.stream().map(JavaCreator::methodListOf)
+						.flatMap(list -> ForbiddenMethodMatcher.effectiveMethods(list).stream())
+						.collect(Collectors.toUnmodifiableSet()));
+	}
+
+	/**
+	 * Returns the list of methods the static rule of an area refuses.
+	 *
+	 * @param area the area
+	 * @return the path of its method list
+	 */
+	@Nonnull
+	private static Path methodListOf(@Nonnull JavaAOPTestCaseSupported area) {
+		return switch (area) {
+		case FILESYSTEM_INTERACTION -> FileHandlerConstants.ARCHUNIT_FILESYSTEM_METHODS;
+		case NETWORK_CONNECTION -> FileHandlerConstants.ARCHUNIT_NETWORK_METHODS;
+		case COMMAND_EXECUTION -> FileHandlerConstants.ARCHUNIT_COMMAND_EXECUTION_METHODS;
+		case THREAD_CREATION -> FileHandlerConstants.ARCHUNIT_THREAD_MANIPULATION_METHODS;
+		};
+	}
+
+	/**
 	 * The outputs an empty scope is measured against: always the production output,
 	 * and the test output too when the scope lies in it. A production scope never
 	 * looks at the test output, which holds the instructor's tests even while the
@@ -505,6 +551,7 @@ public class JavaCreator implements Creator {
 		case THREAD_CREATION -> resourceAccesses::regardingThreadCreations;
 		};
 		if (resourceAccessSupplier.get().isEmpty()) {
+			areasRefusedStatically.add(supported);
 			javaArchitectureTestCases.add(JavaArchitectureTestCase.builder().supervisedPackage(supervisedPackage)
 					.supervisedScopeWasDerived(supervisedScopeWasDerived)
 					// The architecture test case checks for the following aspect. Map the AOP
@@ -629,6 +676,7 @@ public class JavaCreator implements Creator {
 			@Nonnull JavaClasses classes, @Nonnull Supplier<CallGraph> callGraphSupplier,
 			@Nonnull Set<PackagePermission> allowedPackages, @Nonnull Set<ClassPermission> allowedClasses,
 			@Nonnull ResourceAccesses resourceAccesses) {
+		areasRefusedStatically = EnumSet.noneOf(JavaAOPTestCaseSupported.class);
 		javaAOPTestCases.addAll(JavaAOPTestCaseSupported
 				// The choice of using FILESYSTEM_INTERACTION was taken randomly for getting an
 				// instance of JavaAOPTestCaseSupported (otherwise we cannot operate over an

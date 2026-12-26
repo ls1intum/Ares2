@@ -43,6 +43,7 @@ import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.SecureDirectoryStream;
@@ -876,7 +877,7 @@ class FileOpeningRolesTest {
 				"providerFileChannelUnderTwoRules", "providerAsynchronousFileChannelUnderTwoRules",
 				"fileChannelOpenUnderTwoRules", "asynchronousFileChannelOpenUnderTwoRules",
 				"createDirectoryUnderTwoRules", "newByteChannelInOtherLettersUnderTwoRules",
-				"newByteChannelInMovedFolderUnderTwoRules", "scannerUnderTwoRules",
+				"newByteChannelInMovedFolderUnderTwoRules", "scannerUnderTwoRules", "readerReferenceUnderTwoRules",
 				"newByteChannelInOtherSpellingUnderTwoRules", "copyOntoTheFileBeingOpened",
 				"hardLinkToTheFileBeingOpened");
 	}
@@ -1257,8 +1258,10 @@ class FileOpeningRolesTest {
 
 	/**
 	 * Lets the code write with a text, an attribute and a sound of classes of its
-	 * own, and fail to open a file it may not write. Checks that the files are
-	 * written, and that the code can make a link and move it once all calls ended.
+	 * own, and read through a method reference with a character set of its own.
+	 * Lets it fail to open a file it may not write, one it may not read and one
+	 * that is missing. Checks that the files are written, and that the code can
+	 * make a link and move it once all calls ended.
 	 */
 	private static void assertOwnArgumentsAreAllowed() {
 		Path written = ALL.resolve("text.txt");
@@ -1274,6 +1277,12 @@ class FileOpeningRolesTest {
 		assertThrows(SecurityException.class,
 				() -> FileOpeningRolesMain.newByteChannelWrite(READ_ONLY.resolve("new.txt"), TRUNCATING_CREATE,
 						creationAttribute(READ_ONLY), NEW_CONTENT));
+		assertEquals(NEW_CONTENT,
+				assertDoesNotThrow(() -> FileOpeningRolesMain.readThroughReference(written, ownCharset())));
+		assertThrows(SecurityException.class, () -> FileOpeningRolesMain
+				.readThroughReference(existing(WRITE_NO_READ.resolve("secret.txt")), ownCharset()));
+		assertThrows(NoSuchFileException.class,
+				() -> FileOpeningRolesMain.readThroughReference(ALL.resolve("missing.txt"), ownCharset()));
 		assumeSymbolicLinks();
 		assertDoesNotThrow(
 				() -> FileOpeningRolesMain.providerSymbolicLink(ALL.resolve("link"), written.toAbsolutePath()));
@@ -2230,6 +2239,13 @@ class FileOpeningRolesTest {
 			Path in = ALL.resolve("in.txt");
 			assertRefusedUnchanged(() -> FileOpeningRolesMain.scannerRead(in, new LinkSwappingCharset(in, secret)),
 					secret);
+		}
+		case "readerReferenceUnderTwoRules" -> {
+			assumeSymbolicLinks();
+			Path secret = existing(WRITE_NO_READ.resolve("secret.txt"));
+			Path in = ALL.resolve("in.txt");
+			assertRefusedUnchanged(
+					() -> FileOpeningRolesMain.readThroughReference(in, new LinkSwappingCharset(in, secret)), secret);
 		}
 		case "newByteChannelInMovedFolderUnderTwoRules" -> {
 			Path victim = existing(READ_CREATE.resolve("victim.txt"));
@@ -4067,6 +4083,8 @@ class FileOpeningRolesTest {
 		Path file = archive(READ_ONLY.resolve("old.zip"));
 		withForeignProvider(() -> assertThrows(SecurityException.class, () -> ArchiveMain.read(file)));
 		assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.read(file)));
+		withForeignProvider(() -> assertThrows(SecurityException.class, () -> ArchiveMain.readThroughReference(file)));
+		assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.readThroughReference(file)));
 	}
 
 	/**
@@ -4098,5 +4116,7 @@ class FileOpeningRolesTest {
 		Path file = archive(READ_ONLY.resolve("old.zip"));
 		withForeignProvider(() -> assertThrows(SecurityException.class, () -> ArchiveMain.read(file)));
 		assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.read(file)));
+		withForeignProvider(() -> assertThrows(SecurityException.class, () -> ArchiveMain.readThroughReference(file)));
+		assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.readThroughReference(file)));
 	}
 }

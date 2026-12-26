@@ -160,6 +160,7 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 		javaCreator.requireNoProductionClassNamedLikeAnExemptedOne(buildMode);
 		javaCreator.requireNoAddressResolver();
 		javaCreator.requireWovenSupervisedClasses(aopMode);
+		javaCreator.requireObservableUnderAspectJ(aopMode);
 		publishSettings(this.architectureTestCases.stream()
 				.map(architectureTestCase -> (JavaArchitectureTestCase) architectureTestCase).toList());
 		executed = true;

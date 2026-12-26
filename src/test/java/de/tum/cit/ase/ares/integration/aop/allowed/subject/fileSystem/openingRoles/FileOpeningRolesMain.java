@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -635,6 +636,36 @@ public final class FileOpeningRolesMain {
 	public static String scannerRead(Path file, Charset charset) throws IOException {
 		try (Scanner scanner = new Scanner(file.toFile(), charset)) {
 			return scanner.nextLine();
+		}
+	}
+
+	/** Opens a file for reading with a character set. */
+	private interface ReaderOpening {
+
+		/**
+		 * Opens it.
+		 *
+		 * @param file    the file
+		 * @param charset the character set
+		 * @return the reader
+		 * @throws IOException if opening fails
+		 */
+		BufferedReader open(Path file, Charset charset) throws IOException;
+	}
+
+	/**
+	 * Reads the first line of a file with a reference to
+	 * {@code Files.newBufferedReader}.
+	 *
+	 * @param file    the file
+	 * @param charset the character set
+	 * @return the line
+	 * @throws IOException if reading fails
+	 */
+	public static String readThroughReference(Path file, Charset charset) throws IOException {
+		ReaderOpening opening = Files::newBufferedReader;
+		try (BufferedReader reader = opening.open(file, charset)) {
+			return reader.readLine();
 		}
 	}
 

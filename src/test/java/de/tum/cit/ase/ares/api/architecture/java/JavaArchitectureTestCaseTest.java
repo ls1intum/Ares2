@@ -147,6 +147,17 @@ public class JavaArchitectureTestCaseTest {
 	}
 
 	/**
+	 * Only the AspectJ check gets a blocked action for a call it could not see; any
+	 * other caller gets a plain exception with the message.
+	 */
+	@Test
+	void anUnobservableCallOfAnotherCallerIsAPlainException() {
+		SecurityException created = JavaArchitectureTestCase.unobservableCall("java.io.File.delete()", "text");
+		assertEquals(SecurityException.class, created.getClass());
+		assertEquals("text", created.getMessage());
+	}
+
+	/**
 	 * Two forbidden classes imported by one class are both named, together with
 	 * that class.
 	 */
