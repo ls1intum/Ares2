@@ -1,14 +1,19 @@
 package de.tum.cit.ase.ares.api.ast.model;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import org.apiguardian.api.API;
 import org.slf4j.Logger;
@@ -25,6 +30,8 @@ import com.github.javaparser.ast.body.InitializerDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.body.VariableDeclarator;
+import com.github.javaparser.ast.expr.ArrayCreationExpr;
+import com.github.javaparser.ast.expr.ArrayInitializerExpr;
 import com.github.javaparser.ast.expr.AssignExpr;
 import com.github.javaparser.ast.expr.CastExpr;
 import com.github.javaparser.ast.expr.ConditionalExpr;
@@ -36,19 +43,26 @@ import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.expr.MethodReferenceExpr;
 import com.github.javaparser.ast.expr.NameExpr;
 import com.github.javaparser.ast.expr.ObjectCreationExpr;
+import com.github.javaparser.ast.expr.SwitchExpr;
 import com.github.javaparser.ast.expr.TypeExpr;
+import com.github.javaparser.ast.nodeTypes.NodeWithArguments;
 import com.github.javaparser.ast.stmt.ExplicitConstructorInvocationStmt;
+import com.github.javaparser.ast.stmt.ExpressionStmt;
 import com.github.javaparser.ast.stmt.ReturnStmt;
+import com.github.javaparser.ast.stmt.SwitchEntry;
+import com.github.javaparser.ast.stmt.YieldStmt;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.ast.type.ReferenceType;
 import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.resolution.TypeSolver;
+import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.ResolvedConstructorDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedMethodLikeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import com.github.javaparser.resolution.logic.FunctionalInterfaceLogic;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
+import com.github.javaparser.resolution.types.ResolvedArrayType;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
@@ -159,7 +173,8 @@ final class CallTargets {
 	/**
 	 * The method or constructors a method reference stands for. A reference to an
 	 * array constructor reaches no source code. The parser reads the cast in
-	 * {@code (T) this::f} as one of {@code this}, so it is taken off the receiver.
+	 * {@code (T) this::f} as one of {@code this}, so it is taken off the receiver,
+	 * and it takes a reference a lambda returns for one the method returns.
 	 *
 	 * @param reference the method reference
 	 * @return the qualified signatures
@@ -171,21 +186,27 @@ final class CallTargets {
 				return List.of();
 			}
 			List<Optional<ResolvedType>> arguments = argumentTypesOf(reference);
-			List<String> constructors = constructorsOf(typeExpr.getType(), arguments, new Site(reference, false));
-			return arguments == null ? withoutTheEnclosingOne(constructors, reference, 1) : constructors;
+			return constructorsOf(typeExpr.getType(), arguments, new Site(reference, false));
 		}
 		try {
+			if (lambdaReturning(reference).isPresent()) {
+				throw new UnsolvedSymbolException(reference.getIdentifier());
+			}
 			return List.of(reference.resolve().getQualifiedSignature());
 		} catch (RuntimeException | StackOverflowError e) {
 			Expression receiver = reference.getScope() instanceof CastExpr cast ? cast.getExpression()
 					: reference.getScope();
 			List<String> named = byName(reference.getIdentifier(), -1, Optional.of(receiver), reference);
 			List<Optional<ResolvedType>> arguments = argumentTypesOf(reference);
-			List<String> fitting = arguments == null ? List.of()
-					: methodsAccepting(reachable(sourceMethods.declarations(named), reference), arguments, receiver);
-			boolean receiverKnown = typesOf(receiver).isPresent();
-			return receiverKnown && !fitting.isEmpty() ? fitting
-					: withoutTheEnclosingOne(named, reference, receiverKnown ? 1 : 0);
+			List<ResolvedMethodDeclaration> methods = reachable(sourceMethods.declarations(named), reference);
+			List<String> fitting = arguments == null ? named : methodsAccepting(methods, arguments, receiver);
+			if (arguments != null && fitting.isEmpty()) {
+				fitting = methodsAccepting(methods, Collections.nCopies(arguments.size(), Optional.empty()), receiver);
+			}
+			if (typesOf(receiver).isEmpty()) {
+				return withoutTheEnclosingOnes(named, reference);
+			}
+			return fitting.isEmpty() ? named : fitting;
 		}
 	}
 
@@ -229,21 +250,15 @@ final class CallTargets {
 	}
 
 	/**
-	 * The possible targets of a reference, without the method or constructor that
-	 * holds the reference if there are more of them than given. Naming another
-	 * method of the same name is common, so counting the enclosing one too would
-	 * report honest code as recursive.
+	 * The methods of the name of a reference on an object of unknown type, without
+	 * those that hold the reference. That object is rarely the one the method runs
+	 * on, so counting them would report honest code as recursive.
 	 *
-	 * @param targets   the qualified signatures the reference may stand for
+	 * @param targets   the qualified signatures of the methods of the name
 	 * @param reference the method reference
-	 * @param sure      up to how many targets are all kept: 1, or 0 if the receiver
-	 *                  is unknown and even the only one is a guess
 	 * @return the qualified signatures to count
 	 */
-	private static List<String> withoutTheEnclosingOne(List<String> targets, MethodReferenceExpr reference, int sure) {
-		if (targets.size() <= sure) {
-			return targets;
-		}
+	private static List<String> withoutTheEnclosingOnes(List<String> targets, MethodReferenceExpr reference) {
 		Set<String> enclosing = enclosingSignatures(reference);
 		return targets.stream().filter(target -> !enclosing.contains(target)).toList();
 	}
@@ -751,14 +766,60 @@ final class CallTargets {
 	 * @param reference the method or constructor reference
 	 * @return the argument types it is called with, or null for any
 	 */
-	private static List<Optional<ResolvedType>> argumentTypesOf(MethodReferenceExpr reference) {
+	private List<Optional<ResolvedType>> argumentTypesOf(MethodReferenceExpr reference) {
+		Stream<Supplier<Optional<ResolvedType>>> targets = Stream.of(() -> writtenTarget(reference),
+				() -> lambdaReturning(reference).isPresent() ? Optional.empty()
+						: Optional.of(reference.calculateResolvedType()),
+				() -> targetInContainer(reference), () -> targetInConstructor(reference),
+				() -> targetInMethod(reference));
+		Set<String> declaring = typeVariableOwners(reference);
+		return targets.map(target -> argumentTypesOf(target, declaring)).filter(Objects::nonNull).findFirst()
+				.orElse(null);
+	}
+
+	/**
+	 * The classes, methods and constructors around a node, whose type variables are
+	 * known there.
+	 *
+	 * @param node the node
+	 * @return their qualified names or signatures
+	 */
+	private static Set<String> typeVariableOwners(Node node) {
+		Set<String> owners = new LinkedHashSet<>();
+		Optional<Node> current = node.getParentNode();
+		while (current.isPresent()) {
+			try {
+				if (current.get() instanceof TypeDeclaration<?> type) {
+					owners.add(type.resolve().getQualifiedName());
+				} else if (current.get() instanceof MethodDeclaration method) {
+					owners.add(method.resolve().getQualifiedSignature());
+				} else if (current.get() instanceof ConstructorDeclaration constructor) {
+					owners.add(constructor.resolve().getQualifiedSignature());
+				}
+			} catch (RuntimeException | StackOverflowError e) {
+				LOG.debug("Left out the type variables of an unresolved declaration", e); //$NON-NLS-1$
+			}
+			current = current.get().getParentNode();
+		}
+		return owners;
+	}
+
+	/**
+	 * The parameter types of the method of an interface.
+	 *
+	 * @param target finds the interface
+	 * @param owners what declares the type variables known at the reference
+	 * @return the parameter types, each empty if unknown, or null if there is no
+	 *         such interface
+	 */
+	private static List<Optional<ResolvedType>> argumentTypesOf(Supplier<Optional<ResolvedType>> target,
+			Set<String> owners) {
 		try {
-			ResolvedType target = writtenTarget(reference).orElseGet(reference::calculateResolvedType);
-			return FunctionalInterfaceLogic.getFunctionalMethod(target)
+			ResolvedType found = target.get().orElseThrow();
+			return FunctionalInterfaceLogic.getFunctionalMethod(found)
 					.map(method -> method.getParamTypes().stream()
 							.map(type -> withoutWildcard(
-									target.asReferenceType().useThisTypeParametersOnTheGivenType(type),
-									method.getDeclaration().declaringType().getQualifiedName()))
+									found.asReferenceType().useThisTypeParametersOnTheGivenType(type), owners))
 							.toList())
 					.orElse(null);
 		} catch (RuntimeException | StackOverflowError e) {
@@ -767,40 +828,193 @@ final class CallTargets {
 	}
 
 	/**
-	 * The type the code around a reference turns it into, where it is written
-	 * there: the type of the variable it is assigned to, of a cast or of the method
-	 * that returns it, also through brackets and {@code ? :}.
+	 * The type the code around an expression turns it into, where it is written
+	 * there: the type of the variable it is assigned to, of a cast, of the elements
+	 * of an array or of what the method or lambda around it returns, also through
+	 * brackets, {@code ? :} and {@code switch}.
 	 *
-	 * @param reference the method or constructor reference
+	 * @param expression the expression, such as a method reference
 	 * @return the type, or empty if it is not written there
 	 */
-	private static Optional<ResolvedType> writtenTarget(MethodReferenceExpr reference) {
-		Node around = reference.getParentNode().orElse(null);
-		while (around instanceof EnclosedExpr || around instanceof ConditionalExpr) {
-			around = around.getParentNode().orElse(null);
-		}
-		if (reference.getScope() instanceof CastExpr cast) {
+	private static Optional<ResolvedType> writtenTarget(Expression expression) {
+		if (expression instanceof MethodReferenceExpr reference && reference.getScope() instanceof CastExpr cast) {
 			return castTarget(cast.getType());
 		}
+		Node around = aroundValue(expression);
 		if (around instanceof AssignExpr assignment) {
 			return Optional.of(assignment.getTarget().calculateResolvedType());
 		}
 		if (around instanceof CastExpr cast) {
 			return castTarget(cast.getType());
 		}
-		if (around instanceof VariableDeclarator variable && !variable.getType().isVarType()) {
-			return Optional.of(variable.getType().resolve());
+		if (around instanceof VariableDeclarator variable) {
+			return variable.getType().isVarType() ? Optional.empty() : Optional.of(variable.getType().resolve());
 		}
-		if (around instanceof ReturnStmt) {
-			Node returning = around.getParentNode().orElse(null);
-			while (returning != null && !(returning instanceof LambdaExpr)
-					&& !(returning instanceof MethodDeclaration)) {
-				returning = returning.getParentNode().orElse(null);
+		if (around instanceof ArrayCreationExpr creation) {
+			ResolvedType type = creation.getElementType().resolve();
+			for (int level = 0; level < creation.getLevels().size(); level++) {
+				type = new ResolvedArrayType(type);
 			}
-			return returning instanceof MethodDeclaration method ? Optional.of(method.getType().resolve())
-					: Optional.empty();
+			return Optional.of(type);
 		}
-		return Optional.empty();
+		if (around instanceof ArrayInitializerExpr array) {
+			return writtenTarget(array).map(type -> type.asArrayType().getComponentType());
+		}
+		Optional<LambdaExpr> lambda = lambdaReturning(expression);
+		if (lambda.isPresent()) {
+			return writtenTarget(lambda.get()).flatMap(type -> FunctionalInterfaceLogic.getFunctionalMethod(type)
+					.map(method -> type.asReferenceType().useThisTypeParametersOnTheGivenType(method.returnType())));
+		}
+		return around instanceof ReturnStmt
+				? around.findAncestor(MethodDeclaration.class).map(method -> method.getType().resolve())
+				: Optional.empty();
+	}
+
+	/**
+	 * The node that uses the value of an expression, past brackets, {@code ? :} and
+	 * {@code switch}, which only hand it on.
+	 *
+	 * @param expression the expression
+	 * @return the node, or null if there is none
+	 */
+	private static Node aroundValue(Expression expression) {
+		Node around = expression.getParentNode().orElse(null);
+		while (around != null) {
+			Node parent = around.getParentNode().orElse(null);
+			if (around instanceof YieldStmt) {
+				around = around.findAncestor(SwitchExpr.class).orElse(null);
+			} else if (around instanceof ExpressionStmt && parent instanceof SwitchEntry) {
+				around = parent;
+			} else if (!(around instanceof EnclosedExpr || around instanceof ConditionalExpr
+					|| around instanceof SwitchEntry || around instanceof SwitchExpr)) {
+				return around;
+			} else {
+				around = parent;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The lambda an expression is the result of.
+	 *
+	 * @param expression the expression
+	 * @return the lambda, or empty if the expression is no result of one
+	 */
+	private static Optional<LambdaExpr> lambdaReturning(Expression expression) {
+		Node around = aroundValue(expression);
+		if (around instanceof ExpressionStmt) {
+			return around.getParentNode().filter(LambdaExpr.class::isInstance).map(LambdaExpr.class::cast);
+		}
+		if (!(around instanceof ReturnStmt)) {
+			return Optional.empty();
+		}
+		Node returning = around;
+		while (returning != null && !(returning instanceof LambdaExpr) && !(returning instanceof MethodDeclaration)) {
+			returning = returning.getParentNode().orElse(null);
+		}
+		return Optional.ofNullable(returning).filter(LambdaExpr.class::isInstance).map(LambdaExpr.class::cast);
+	}
+
+	/**
+	 * The interface a container is declared to hold, for an expression handed to a
+	 * library method that builds it, as in {@code Map.of("f", this::f)} for a
+	 * {@code Map<String, IntUnaryOperator>}.
+	 *
+	 * @param expression the argument
+	 * @return the only interface with one method among the type arguments of the
+	 *         container, or empty
+	 */
+	private Optional<ResolvedType> targetInContainer(Expression expression) {
+		if (!(aroundValue(expression) instanceof MethodCallExpr call)
+				|| !sourceMethods.matching(call.getNameAsString(), -1, null).isEmpty()) {
+			return Optional.empty();
+		}
+		Optional<ResolvedType> outer = targetInContainer(call);
+		if (outer.isPresent()) {
+			return outer;
+		}
+		List<ResolvedType> held = writtenTarget(call).filter(ResolvedType::isReferenceType)
+				.filter(type -> FunctionalInterfaceLogic.getFunctionalMethod(type).isEmpty())
+				.map(type -> type.asReferenceType().typeParametersValues()).orElse(List.of()).stream()
+				.filter(type -> FunctionalInterfaceLogic.getFunctionalMethod(type).isPresent()).toList();
+		return held.size() == 1 ? Optional.of(held.get(0)) : Optional.empty();
+	}
+
+	/**
+	 * The interface a constructor takes, for an expression handed to it in
+	 * {@code new}, {@code this(...)} or {@code super(...)}.
+	 *
+	 * @param expression the argument
+	 * @return the only interface with one method the constructors with that many
+	 *         parameters take there, or empty
+	 */
+	private static Optional<ResolvedType> targetInConstructor(Expression expression) {
+		Node around = aroundValue(expression);
+		if (!(around instanceof NodeWithArguments<?> call)) {
+			return Optional.empty();
+		}
+		ResolvedReferenceType created;
+		if (around instanceof ObjectCreationExpr creation) {
+			created = creation.getType().resolve().asReferenceType();
+		} else if (around instanceof ExplicitConstructorInvocationStmt invocation && !invocation.isThis()) {
+			created = invocation.findAncestor(ClassOrInterfaceDeclaration.class).orElseThrow().getExtendedTypes().get(0)
+					.resolve().asReferenceType();
+		} else if (around instanceof ExplicitConstructorInvocationStmt invocation) {
+			created = new ReferenceTypeImpl(
+					((TypeDeclaration<?>) invocation.findAncestor(TypeDeclaration.class).orElseThrow()).resolve());
+		} else {
+			return Optional.empty();
+		}
+		return onlyInterface(created, created.getTypeDeclaration().orElseThrow().getConstructors(), call, expression);
+	}
+
+	/**
+	 * The interface a method of an object takes, for an argument whose call the
+	 * parser cannot work out, as on a {@code Collection<? extends E>}.
+	 *
+	 * @param expression the argument
+	 * @return the only interface with one method the methods of that name and with
+	 *         that many parameters take there, or empty
+	 */
+	private static Optional<ResolvedType> targetInMethod(Expression expression) {
+		if (!(aroundValue(expression) instanceof MethodCallExpr call) || call.getScope().isEmpty()) {
+			return Optional.empty();
+		}
+		ResolvedReferenceType receiver = call.getScope().get().calculateResolvedType().asReferenceType();
+		return Stream.concat(Stream.of(receiver), receiver.getAllAncestors().stream())
+				.map(type -> onlyInterface(type,
+						type.getTypeDeclaration().orElseThrow().getDeclaredMethods().stream()
+								.filter(method -> method.getName().equals(call.getNameAsString())).toList(),
+						call, expression))
+				.flatMap(Optional::stream).findFirst();
+	}
+
+	/**
+	 * The interface with one method that constructors or methods take at the place
+	 * of an argument.
+	 *
+	 * @param declaring  the type that declares them
+	 * @param candidates the constructors or methods
+	 * @param call       the call
+	 * @param expression the argument, or a part of it
+	 * @return the interface, or empty if there is none or more than one
+	 */
+	private static Optional<ResolvedType> onlyInterface(ResolvedReferenceType declaring,
+			Collection<? extends ResolvedMethodLikeDeclaration> candidates, NodeWithArguments<?> call,
+			Expression expression) {
+		NodeList<Expression> arguments = call.getArguments();
+		int place = IntStream.range(0, arguments.size())
+				.filter(index -> arguments.get(index) == expression || arguments.get(index).isAncestorOf(expression))
+				.findFirst().orElseThrow();
+		Map<String, ResolvedType> interfaces = candidates.stream()
+				.filter(candidate -> SourceMethods.takes(candidate.getNumberOfParams(),
+						candidate.hasVariadicParameter(), arguments.size()))
+				.map(candidate -> parameterAt(candidate, place, candidate.hasVariadicParameter()))
+				.map(declaring::useThisTypeParametersOnTheGivenType)
+				.filter(type -> FunctionalInterfaceLogic.getFunctionalMethod(type).isPresent())
+				.collect(Collectors.toMap(ResolvedType::describe, type -> type, (first, second) -> first));
+		return interfaces.size() == 1 ? interfaces.values().stream().findFirst() : Optional.empty();
 	}
 
 	/**
@@ -820,21 +1034,22 @@ final class CallTargets {
 
 	/**
 	 * A parameter type of a functional interface with a wildcard replaced by its
-	 * bound, or empty for an unbounded wildcard or a type variable of the interface
-	 * left open, whose type is unknown.
+	 * bound, or empty for an unbounded wildcard or a type variable declared
+	 * elsewhere, whose type is unknown.
 	 *
-	 * @param type          the parameter type
-	 * @param interfaceName the full name of the interface
+	 * @param type   the parameter type
+	 * @param owners what declares the type variables known at the reference
 	 * @return the type to match arguments against, or empty
 	 */
-	private static Optional<ResolvedType> withoutWildcard(ResolvedType type, String interfaceName) {
-		if (type.isTypeVariable() && interfaceName.equals(type.asTypeParameter().getContainerQualifiedName())) {
+	private static Optional<ResolvedType> withoutWildcard(ResolvedType type, Set<String> owners) {
+		if (type.isTypeVariable() && !owners.contains(type.asTypeParameter().getContainerQualifiedName())) {
 			return Optional.empty();
 		}
 		if (!type.isWildcard()) {
 			return Optional.of(type);
 		}
-		return type.asWildcard().isBounded() ? Optional.of(type.asWildcard().getBoundedType()) : Optional.empty();
+		return type.asWildcard().isBounded() ? withoutWildcard(type.asWildcard().getBoundedType(), owners)
+				: Optional.empty();
 	}
 
 	/**

@@ -370,7 +370,13 @@ class CallGraphCoverageTest {
 					+ " Map<String, IntBinaryOperator> m = Map.of(\"+\", A::add); return m.get(\"+\").applyAsInt(n[0], 1); }",
 			"int f(int n) { return n; } Supplier<IntUnaryOperator> f() { return () -> this::f; }",
 			"A(int n) { } A(boolean b) { IntFunction<A> f = b ? A::new : i -> null; }",
-			"A(int n) { } A(int n, int m) { } Map<String, IntFunction<A>> all = Map.of(\"a\", A::new);",
+			"A(int n) { } A(int n, int m) { } static Map<String, IntFunction<A>> all = Map.of(\"a\", A::new);",
+			"int f(int n) { return n; } Supplier<IntUnaryOperator> f() { return () -> { return this::f; }; }",
+			"int f(int n) { return n; } void f() { IntUnaryOperator[] a = { this::f }; a[0].applyAsInt(1); }",
+			"void f(Integer n) { } void f(Collection<? extends Integer> c) { c.forEach(this::f); }",
+			"static class Q { Q(IntUnaryOperator g) { } } int f(int n) { return n; } void f(String s) { new Q(this::f); }",
+			"int f(int n) { return n; } void f(String s) { IntUnaryOperator g = switch (s) { case \"a\" -> this::f;"
+					+ " default -> { yield this::f; } }; g.applyAsInt(1); }",
 			"int f(int n) { return n; } A() { var g = (IntUnaryOperator) this::f; g.applyAsInt(1); }",
 			"int f(int n) { return n; } { var g = (IntUnaryOperator) this::f; g.applyAsInt(1); }" })
 	void acceptsAReferenceToAnOverload(String body) throws IOException {
@@ -423,6 +429,10 @@ class CallGraphCoverageTest {
 			"int f() { return 0; } int f(int n) { var g = (IntUnaryOperator & java.io.Serializable) this::f; return 0; } | p.A.f(int)",
 			"A a; int f(String s) { return 0; } int f(int n) { u = a::f; return u.applyAsInt(n - 1); } | p.A.f(int)",
 			"int f(String s) { return 0; } int f() { v = A::f; return v.applyAsInt(this); } | p.A.f()",
+			"A(int n) { } A(int n, int m) { } Map<String, IntFunction<A>> all = Map.of(\"a\", A::new); | p.A.A(int)",
+			"int f(String s) { return 0; } int f(int n) { Map<String, IntUnaryOperator> m = Map.of(\"f\", this::f); return 0; } | p.A.f(int)",
+			"int f(String s) { return 0; } int f(int n) { var m = Map.of(\"f\", this::f); return 0; } | p.A.f(int)",
+			"int f(String s) { return 0; } int f(int n) { IntUnaryOperator[] a = { this::f }; return 0; } | p.A.f(int)",
 			"A(String s) { } A(int n) { w = A::new; w.apply(n - 1); } | p.A.A(int)" })
 	void seesRecursionThroughAReferenceAmongOverloads(String body, String recursive) throws IOException {
 		write("A.java",
