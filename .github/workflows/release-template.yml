@@ -47,11 +47,17 @@ jobs:
       # verbatim. It is therefore passed through the environment and read with System.getenv,
       # never interpolated into the shell with ${{ }}, which would be a script injection sink.
       #
-      # An absent or empty body is handled by the checker itself, which reports that the
-      # release has no description rather than failing on it.
+      # A manual start carries no release, so it reads the notes of the latest one. An empty
+      # body fails the check.
       #
       # Run in single-file source-code mode, so there is no build step and no artefact.
       - name: Check the release notes against the template
         env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_BODY: ${{ github.event.release.body }}
-        run: java .github/scripts/CheckReleaseTemplate.java
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = workflow_dispatch ]; then
+            RELEASE_BODY="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.body // ""')"
+            export RELEASE_BODY
+          fi
+          java .github/scripts/CheckReleaseTemplate.java

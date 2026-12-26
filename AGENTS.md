@@ -211,7 +211,7 @@ newer, so it needs no build step and adds no language to the repository.
 Read it as an alarm rather than a gate: the event fires once the release is already public,
 and GitHub offers no event for a release while it is still a draft, so the workflow cannot
 stop malformed notes from being published. It makes them visible immediately, and the command
-above is what actually prevents them.
+above is what actually prevents them. Started by hand, it checks the latest published release.
 
 **Changing the template is two edits, not one.** The required headings and the phrases that
 answer a section live in `SECTIONS` at the top of `.github/scripts/CheckReleaseTemplate.java`,
