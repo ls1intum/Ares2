@@ -143,11 +143,11 @@ class JavaInstrumentationAdviceForwardingTest {
 	 */
 	static Stream<Named<MethodAdvice>> methodAdvices() {
 		return Stream.of(
-				Named.of("create path",
-						new MethodAdvice(JavaInstrumentationAdviceFileSystemToolbox.class,
-								JavaInstrumentationCreatePathMethodAdvice::onEnter,
-								JavaInstrumentationAdviceFileSystemToolbox::checkFileSystemInteraction,
-								List.of("create", TYPE, METHOD, SIGNATURE))),
+				Named.of("create path", new MethodAdvice(JavaInstrumentationAdviceFileSystemToolbox.class,
+						(type, method, signature, instance, arguments) -> JavaInstrumentationCreatePathMethodAdvice
+								.onEnter(type, method, signature, instance, null, arguments),
+						JavaInstrumentationAdviceFileSystemToolbox::checkAndHoldTheTarget,
+						List.of("create", TYPE, METHOD, SIGNATURE))),
 				Named.of("read path",
 						new MethodAdvice(JavaInstrumentationAdviceFileSystemToolbox.class,
 								JavaInstrumentationReadPathMethodAdvice::onEnter,
@@ -171,7 +171,7 @@ class JavaInstrumentationAdviceForwardingTest {
 				Named.of("create thread",
 						new MethodAdvice(JavaInstrumentationAdviceThreadSystemToolbox.class,
 								JavaInstrumentationCreateThreadMethodAdvice::onEnter,
-								JavaInstrumentationAdviceThreadSystemToolbox::checkThreadSystemInteraction,
+								JavaInstrumentationAdviceThreadSystemToolbox::checkThreadSystemInteractionOpeningScope,
 								List.of("create", TYPE, METHOD, SIGNATURE))),
 				Named.of("execute command",
 						new MethodAdvice(JavaInstrumentationAdviceCommandSystemToolbox.class,

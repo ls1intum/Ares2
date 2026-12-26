@@ -42,6 +42,14 @@ public final class JavaInstrumentationPointcutDefinitions {
 	// <editor-fold desc="Tools">
 
 	/**
+	 * The JDK class every {@code HttpClient} the JDK builds is, inside
+	 * {@code jdk.internal}. It is the one class there that is matched, so a request
+	 * is checked where the student sends it; the client may connect on a thread of
+	 * its own pool, with no student code left to check.
+	 */
+	public static final String HTTP_CLIENT_FACADE = "jdk.internal.net.http.HttpClientFacade";
+
+	/**
 	 * Creates a type matcher that selects exactly the classes (and their subtypes)
 	 * named in the given pointcut map.
 	 * <p>
@@ -90,17 +98,15 @@ public final class JavaInstrumentationPointcutDefinitions {
 		ElementMatcher.Junction<TypeDescription> matcher = new SuperTypeNameMatcher(Set.of(targets), perTargetMatcher);
 
 		// Exclude internal JVM implementation classes that have different method
-		// signatures
-		// than the public API (FileChannel.open dispatches into
-		// sun.nio.ch.FileChannelImpl.open
-		// with extra OpenOption arguments). For NIO socket / datagram / async channels
-		// the
-		// abstract method is implemented by sun.nio.ch.*ChannelImpl with the SAME
-		// signature,
-		// so those impls must remain instrumentable to catch instance-method calls.
-		matcher = matcher.and(ElementMatchers.not(ElementMatchers.nameStartsWith("sun.nio.ch.FileChannelImpl"))
-				.and(ElementMatchers.not(ElementMatchers.nameStartsWith("sun.nio.ch.AsynchronousFileChannelImpl")))
-				.and(ElementMatchers.not(ElementMatchers.nameStartsWith("jdk.internal."))));
+		// signatures than the public API. sun.nio.ch.FileChannelImpl stays watched
+		// for its transfers only, see IGNORED_METHODS_BY_CLASS. For NIO socket /
+		// datagram / async channels the abstract method is implemented by
+		// sun.nio.ch.*ChannelImpl with the SAME signature, so those impls must remain
+		// instrumentable to catch instance-method calls.
+		matcher = matcher
+				.and(ElementMatchers.not(ElementMatchers.nameStartsWith("sun.nio.ch.AsynchronousFileChannelImpl"))
+						.and(ElementMatchers.not(ElementMatchers.nameStartsWith("jdk.internal."))
+								.or(ElementMatchers.named(HTTP_CLIENT_FACADE))));
 
 		return matcher;
 	}
@@ -370,7 +376,11 @@ public final class JavaInstrumentationPointcutDefinitions {
 			// self-interception during class and JAR loading in instrumentation mode.
 			Map.entry("java.io.RandomAccessFile", List.of("read", "readFully")),
 			Map.entry("java.util.zip.InflaterInputStream", List.of("read")),
-			Map.entry("java.util.zip.ZipFile$ZipFileInputStream", List.of("read")));
+			Map.entry("java.util.zip.ZipFile$ZipFileInputStream", List.of("read")),
+			// The JDK's file channel is watched for transferTo and transferFrom only: its
+			// open has other arguments than FileChannel.open, and reading and writing
+			// through it count as checked when the channel was opened.
+			Map.entry("sun.nio.ch.FileChannelImpl", List.of("map", "open", "read", "truncate", "write")));
 
 	/**
 	 * Creates a method matcher for the given type description and pointcut map.
@@ -492,10 +502,12 @@ public final class JavaInstrumentationPointcutDefinitions {
 			// source path must be checked as READ, not OVERWRITE (I-114/TD-063) - the
 			// advice's
 			// checkCopyOrTransferSpecialCase splits each firing to the correct parameter.
+			// "move" is also registered as an overwrite and a delete: it reads and deletes
+			// its source and writes its target, and each firing checks its own side.
 			Map.entry("java.nio.file.Files",
-					List.of("copy", "find", "lines", "list", "mismatch", "newBufferedReader", "newByteChannel",
+					List.of("copy", "find", "lines", "list", "mismatch", "move", "newBufferedReader", "newByteChannel",
 							"newDirectoryStream", "newInputStream", "readAllBytes", "readAllLines", "readString",
-							"walk", "walkFileTree")),
+							"probeContentType", "walk", "walkFileTree")),
 			// Note: "transferTo" is also registered in METHODS_WHICH_CAN_OVERWRITE_FILES
 			// below:
 			// the receiver (the channel being read FROM) must be checked as READ - see
@@ -503,11 +515,29 @@ public final class JavaInstrumentationPointcutDefinitions {
 			Map.entry("java.nio.channels.FileChannel", List.of("map", "open", "transferTo")),
 			Map.entry("java.nio.channels.AsynchronousFileChannel", List.of("open", "read")),
 			Map.entry("java.nio.channels.SeekableByteChannel", List.of("read")),
-			Map.entry("java.nio.file.spi.FileSystemProvider", List.of("newDirectoryStream")),
+			// The provider methods that open a file are read here; their options decide
+			// whether they read, write or create. copy and move are split by side.
+			Map.entry("java.nio.file.spi.FileSystemProvider",
+					List.of("copy", "move", "newAsynchronousFileChannel", "newByteChannel", "newDirectoryStream",
+							"newFileChannel", "newFileSystem", "newInputStream")),
+			Map.entry("java.nio.file.FileSystems", List.of("newFileSystem")),
+			// A secure directory stream opens, lists and moves files itself; its move is
+			// registered as an overwrite and a delete too, like Files.move.
+			Map.entry("java.nio.file.SecureDirectoryStream", List.of("move", "newByteChannel", "newDirectoryStream")),
+			// A process redirect names the file at the student's call; on Windows the JDK
+			// opens it natively when the process starts, so nothing else sees it.
+			Map.entry("java.lang.ProcessBuilder", List.of("redirectInput")),
+			Map.entry("java.lang.ProcessBuilder$Redirect", List.of("from")),
 			// java.lang
 			Map.entry("java.lang.ClassLoader", List.of("getResourceAsStream")),
 			// java.net.URL.openStream is a network fetch, not a file read; it is bound to
 			// the network connect/receive pointcuts below, not here.
+			// These name a file that the JDK opens later on another thread, where the
+			// supervised code is no longer on the stack. Every other method that opens a
+			// file inside the JDK is seen at that inner opening.
+			Map.entry("java.net.http.HttpRequest$BodyPublishers", List.of("ofFile")),
+			Map.entry("com.sun.net.httpserver.SimpleFileServer", List.of("createFileHandler", "createFileServer")),
+			Map.entry("jdk.jfr.consumer.EventStream", List.of("openRepository")),
 			// java.awt
 			Map.entry("java.awt.Toolkit", List.of("createImage", "getImage")),
 			Map.entry("java.awt.Font", List.of("createFont", "createFonts")),
@@ -584,31 +614,39 @@ public final class JavaInstrumentationPointcutDefinitions {
 			// Methods like Files.readString() and Files.readAllLines() internally call
 			// newByteChannel()
 			// with default READ-only options.
+			// getFileAttributeView: a view can change the file and does not say which file
+			// it is of.
 			Map.entry("java.nio.file.Files",
-					List.of("copy", "move", "newBufferedWriter", "newOutputStream", "setAttribute",
-							"setLastModifiedTime", "setOwner", "setPosixFilePermissions", "write", "writeString")),
+					List.of("copy", "getFileAttributeView", "move", "newBufferedWriter", "newOutputStream",
+							"setAttribute", "setLastModifiedTime", "setOwner", "setPosixFilePermissions", "write",
+							"writeString")),
 			Map.entry("java.nio.file.attribute.UserDefinedFileAttributeView", List.of("write")),
+			Map.entry("java.nio.file.SecureDirectoryStream", List.of("getFileAttributeView", "move")),
 			// Note: "open" is intentionally NOT included here - it's in
 			// METHODS_WHICH_CAN_READ_FILES.
 			// The actual operation is determined by OpenOptions via deriveActionChecks().
 			// Note: "map" is intentionally NOT included here - it's in
 			// METHODS_WHICH_CAN_READ_FILES.
 			// The actual operation is determined by MapMode via deriveActionChecks().
-			// Note: FileChannel.transferFrom was previously not intercepted by either
-			// backend
-			// at all (I-114/TD-063). Its receiver (the channel being written TO) is checked
-			// as
-			// OVERWRITE; unlike transferTo it is not also registered in
-			// METHODS_WHICH_CAN_READ_FILES, since its src argument is itself a channel and
-			// is
-			// not resolvable to a checkable path with the existing machinery - see
-			// checkCopyOrTransferSpecialCase's class-level Javadoc.
+			// Note: FileChannel.transferFrom is registered here only. That one firing
+			// checks
+			// its receiver for writing and its source channel, a file for reading or a
+			// network peer for receiving - see checkTransferRole.
 			Map.entry("java.nio.channels.FileChannel", List.of("truncate", "write", "transferTo", "transferFrom")),
 			Map.entry("java.nio.channels.AsynchronousFileChannel", List.of("truncate", "write")),
 			// Note: newByteChannel is intentionally NOT included here - it's in
 			// METHODS_WHICH_CAN_READ_FILES.
 			// The actual operation is determined by OpenOptions via deriveActionChecks().
-			Map.entry("java.nio.file.spi.FileSystemProvider", List.of("copy", "move", "setAttribute")),
+			Map.entry("java.nio.file.spi.FileSystemProvider",
+					List.of("copy", "getFileAttributeView", "move", "newOutputStream", "setAttribute")),
+			Map.entry("java.lang.ProcessBuilder", List.of("redirectOutput", "redirectError")),
+			Map.entry("java.lang.ProcessBuilder$Redirect", List.of("to", "appendTo")),
+			Map.entry("javax.imageio.stream.FileImageOutputStream", List.of("<init>")),
+			// These name a file that the JDK writes later on another thread or natively, so
+			// no inner opening is seen.
+			Map.entry("com.sun.management.HotSpotDiagnosticMXBean", List.of("dumpHeap", "dumpThreads")),
+			Map.entry("java.net.http.HttpResponse$BodyHandlers", List.of("ofFile", "ofFileDownload")),
+			Map.entry("java.net.http.HttpResponse$BodySubscribers", List.of("ofFile")),
 			// javax.print
 			Map.entry("javax.print.DocPrintJob", List.of("print")),
 			// javax.imageio
@@ -675,12 +713,39 @@ public final class JavaInstrumentationPointcutDefinitions {
 			Map.entry("java.io.File", List.of("delete", "deleteOnExit")),
 			// java.nio
 			Map.entry("java.nio.file.Files", List.of("delete", "deleteIfExists", "move")),
-			Map.entry("java.nio.file.spi.FileSystemProvider", List.of("delete")),
-			Map.entry("java.nio.file.SecureDirectoryStream", List.of("deleteFile", "deleteDirectory")),
+			Map.entry("java.nio.file.spi.FileSystemProvider", List.of("delete", "deleteIfExists", "move")),
+			Map.entry("java.nio.file.SecureDirectoryStream", List.of("deleteFile", "deleteDirectory", "move")),
 			// Preferences.removeNode removes the node from the backing store, so it is a
 			// delete and is checked against the delete allow-list, not overwrite.
 			Map.entry("java.util.prefs.Preferences", List.of("removeNode")),
 			Map.entry("org.apache.commons.io.FileUtils", List.of("forceDelete")));
+	// </editor-fold>
+
+	// <editor-fold desc="Inspect Path">
+	/**
+	 * Methods that answer a question about a file without opening it, such as
+	 * whether it exists or how large it is. A question is permitted below any path
+	 * a file rule names, whichever action that rule permits.
+	 */
+	public static final Map<String, List<String>> METHODS_WHICH_CAN_INSPECT_FILES = Map
+			.ofEntries(
+					Map.entry("java.nio.file.Files",
+							List.of("exists", "notExists", "isDirectory", "isRegularFile", "isSymbolicLink",
+									"isReadable", "isWritable", "isExecutable", "isHidden", "isSameFile", "size",
+									"getLastModifiedTime", "getOwner", "getPosixFilePermissions", "readAttributes",
+									"getAttribute", "getFileStore", "readSymbolicLink")),
+					Map.entry("java.nio.file.Path", List.of("toRealPath")),
+					Map.entry("java.nio.file.spi.FileSystemProvider",
+							List.of("checkAccess", "exists", "readAttributes", "readAttributesIfExists", "getFileStore",
+									"isHidden", "isSameFile", "readSymbolicLink")),
+					Map.entry("java.io.File",
+							List.of("exists", "isFile", "isDirectory", "isHidden", "length", "lastModified", "canRead",
+									"canWrite", "canExecute", "getFreeSpace", "getTotalSpace", "getUsableSpace")),
+					Map.entry("javax.swing.filechooser.FileSystemView",
+							List.of("isRoot", "isTraversable", "getSystemDisplayName", "getSystemTypeDescription",
+									"getSystemIcon", "isFileSystem", "isHiddenFile", "isFileSystemRoot", "isDrive",
+									"isFloppyDrive", "isComputerNode", "getParentDirectory", "isLink",
+									"getLinkLocation")));
 	// </editor-fold>
 
 	// <editor-fold desc="Create Path">
@@ -718,7 +783,83 @@ public final class JavaInstrumentationPointcutDefinitions {
 			Map.entry("java.util.prefs.Preferences",
 					List.of("node", "userNodeForPackage", "systemNodeForPackage", "importPreferences", "userRoot",
 							"systemRoot")),
-			Map.entry("java.nio.file.spi.FileSystemProvider", List.of("createDirectory")));
+			Map.entry("java.nio.file.spi.FileSystemProvider",
+					List.of("createDirectory", "createLink", "createSymbolicLink")));
+	// </editor-fold>
+
+	// <editor-fold desc="Open with an option set">
+	/**
+	 * The classes whose methods open a file with their options as a set. Only the
+	 * classes are chosen through this map; the methods are chosen by
+	 * {@link #getOpenWithOptionSetMatcher()}.
+	 */
+	public static final Map<String, List<String>> METHODS_WHICH_OPEN_WITH_AN_OPTION_SET = Map.ofEntries(
+			Map.entry("java.nio.file.Files", List.of("newByteChannel")),
+			Map.entry("java.nio.channels.FileChannel", List.of("open")),
+			Map.entry("java.nio.channels.AsynchronousFileChannel", List.of("open")),
+			Map.entry("java.nio.file.spi.FileSystemProvider",
+					List.of("newAsynchronousFileChannel", "newByteChannel", "newFileChannel")),
+			Map.entry("java.nio.file.SecureDirectoryStream", List.of("newByteChannel")));
+
+	/**
+	 * Selects the methods that open a file with their options as a set, by name and
+	 * parameter types, in the class that declares them or in any implementation: a
+	 * path first, the option set second, the attributes last, with an executor
+	 * before them for asynchronous channels, returning the channel the API names.
+	 * Bridges and abstract methods are left out, so each opening is advised once,
+	 * where it runs.
+	 *
+	 * @return the matcher of those methods
+	 */
+	public static ElementMatcher.Junction<MethodDescription> getOpenWithOptionSetMatcher() {
+		return opensWithAnOptionSet("java.nio.file.Files", "newByteChannel", false,
+				java.nio.channels.SeekableByteChannel.class)
+						.or(opensWithAnOptionSet("java.nio.channels.FileChannel", "open", false,
+								java.nio.channels.FileChannel.class))
+						.or(opensWithAnOptionSet("java.nio.channels.AsynchronousFileChannel", "open", true,
+								java.nio.channels.AsynchronousFileChannel.class))
+						.or(opensWithAnOptionSet("java.nio.file.spi.FileSystemProvider", "newByteChannel", false,
+								java.nio.channels.SeekableByteChannel.class))
+						.or(opensWithAnOptionSet("java.nio.file.spi.FileSystemProvider", "newFileChannel", false,
+								java.nio.channels.FileChannel.class))
+						.or(opensWithAnOptionSet("java.nio.file.spi.FileSystemProvider", "newAsynchronousFileChannel",
+								true, java.nio.channels.AsynchronousFileChannel.class))
+						.or(opensWithAnOptionSet("java.nio.file.SecureDirectoryStream", "newByteChannel", false,
+								java.nio.channels.SeekableByteChannel.class));
+	}
+
+	/**
+	 * Selects one opening with an option set by its owner, name and parameter
+	 * types. The path may be declared as {@code Path} or, in a secure directory
+	 * stream, as its type variable's {@code Object}.
+	 *
+	 * @param owner         the class or interface that declares the opening
+	 * @param name          the method name
+	 * @param takesExecutor whether an executor comes before the attributes
+	 * @param returned      the channel type the opening returns, or a subtype
+	 * @return the matcher of that opening and its implementations
+	 */
+	private static ElementMatcher.Junction<MethodDescription> opensWithAnOptionSet(String owner, String name,
+			boolean takesExecutor, Class<?> returned) {
+		ElementMatcher.Junction<TypeDescription> ownerOrImplementation = ElementMatchers.<TypeDescription>named(owner)
+				.or(ElementMatchers.hasSuperType(ElementMatchers.named(owner)));
+		int attributes = takesExecutor ? 3 : 2;
+		ElementMatcher.Junction<MethodDescription> matcher = ElementMatchers.<MethodDescription>named(name)
+				.and(ElementMatchers.isDeclaredBy(ownerOrImplementation))
+				.and(ElementMatchers.not(ElementMatchers.isBridge()))
+				.and(ElementMatchers.not(ElementMatchers.isAbstract()))
+				.and(ElementMatchers.takesArguments(attributes + 1))
+				.and(ElementMatchers.takesArgument(0,
+						ElementMatchers.<TypeDescription>is(java.nio.file.Path.class)
+								.or(ElementMatchers.is(Object.class))))
+				.and(ElementMatchers.takesArgument(1, java.util.Set.class))
+				.and(ElementMatchers.returns(ElementMatchers.isSubTypeOf(returned)))
+				.and(ElementMatchers.takesArgument(attributes, java.nio.file.attribute.FileAttribute[].class));
+		if (takesExecutor) {
+			matcher = matcher.and(ElementMatchers.takesArgument(2, java.util.concurrent.ExecutorService.class));
+		}
+		return matcher;
+	}
 	// </editor-fold>
 
 	// <editor-fold desc="Create Thread">
@@ -741,7 +882,10 @@ public final class JavaInstrumentationPointcutDefinitions {
 			Map.entry("java.lang.ThreadGroup", List.of("newThread")),
 			// java.util
 			Map.entry("java.util.Collection", List.of("parallelStream")),
-			Map.entry("java.util.stream.Stream", List.of("parallel")),
+			Map.entry("java.util.stream.Stream", List.of("parallel", "concat")),
+			Map.entry("java.util.stream.IntStream", List.of("concat")),
+			Map.entry("java.util.stream.LongStream", List.of("concat")),
+			Map.entry("java.util.stream.DoubleStream", List.of("concat")),
 			Map.entry("java.util.stream.BaseStream", List.of("parallel")),
 			Map.entry("java.util.concurrent.Executor", List.of("execute")),
 			Map.entry("java.util.concurrent.ExecutorService", List.of("submit", "invokeAll", "invokeAny", "execute")),
@@ -759,7 +903,13 @@ public final class JavaInstrumentationPointcutDefinitions {
 					List.of("submit", "invokeAll", "invokeAny")),
 			Map.entry("java.util.concurrent.Executors$DefaultThreadFactory", List.of("newThread")),
 			Map.entry("java.util.concurrent.ExecutorCompletionService", List.of("submit")),
-			Map.entry("java.util.concurrent.SubmissionPublisher", List.of("submit", "offer")));
+			Map.entry("java.util.concurrent.SubmissionPublisher", List.of("submit", "offer")),
+			// The parallel array operations run on the common fork-join pool, so they
+			// count as the implicit parallel operation, as in the AspectJ backend.
+			Map.entry("java.util.Arrays", List.of("parallelSort", "parallelPrefix", "parallelSetAll")),
+			// A stream made here can be parallel from the start, without a call of
+			// parallel() or parallelStream().
+			Map.entry("java.util.stream.StreamSupport", List.of("stream", "intStream", "longStream", "doubleStream")));
 	// </editor-fold>
 
 	// <editor-fold desc="Execute command">
@@ -780,9 +930,14 @@ public final class JavaInstrumentationPointcutDefinitions {
 	 */
 	public static final Map<String, List<String>> METHODS_WHICH_CAN_CONNECT_TO_NETWORK = Map.ofEntries(
 			Map.entry("java.net.Socket", List.of("connect", "<init>")),
-			Map.entry("java.net.DatagramSocket", List.of("connect", "<init>")),
+			// A server socket opens a port others connect to, so binding one needs the
+			// same allowance as connecting to that host and port.
+			Map.entry("java.net.ServerSocket", List.of("bind")),
+			Map.entry("sun.nio.ch.ServerSocketChannelImpl", List.of("bind")),
+			Map.entry("sun.nio.ch.AsynchronousServerSocketChannelImpl", List.of("bind")),
+			Map.entry("java.net.DatagramSocket", List.of("bind", "connect", "<init>")),
 			Map.entry("java.net.NetMulticastSocket", List.of("connect", "connectInternal", "<init>")),
-			Map.entry("java.nio.channels.DatagramChannel", List.of("connect", "<init>", "open")),
+			Map.entry("java.nio.channels.DatagramChannel", List.of("bind", "connect", "<init>", "open")),
 			Map.entry("sun.nio.ch.DatagramChannelImpl", List.of("connect", "<init>")),
 			Map.entry("java.nio.channels.SocketChannel", List.of("connect", "<init>", "open")),
 			Map.entry("sun.nio.ch.SocketChannelImpl", List.of("connect", "<init>")),
@@ -815,8 +970,8 @@ public final class JavaInstrumentationPointcutDefinitions {
 			Map.entry("java.net.Socket", List.of("getOutputStream")),
 			Map.entry("java.net.DatagramSocket", List.of("send")),
 			Map.entry("java.net.NetMulticastSocket", List.of("send")),
-			Map.entry("java.nio.channels.DatagramChannel", List.of("send")),
-			Map.entry("sun.nio.ch.DatagramChannelImpl", List.of("send")),
+			Map.entry("java.nio.channels.DatagramChannel", List.of("send", "write")),
+			Map.entry("sun.nio.ch.DatagramChannelImpl", List.of("send", "write")),
 			Map.entry("java.net.http.HttpClient", List.of("send", "sendAsync")),
 			Map.entry("java.net.URLConnection", List.of("getOutputStream")),
 			Map.entry("java.net.HttpURLConnection", List.of("getOutputStream")));
@@ -829,8 +984,8 @@ public final class JavaInstrumentationPointcutDefinitions {
 	public static final Map<String, List<String>> METHODS_WHICH_CAN_RECEIVE_FROM_NETWORK = Map.ofEntries(
 			Map.entry("java.net.DatagramSocket", List.of("receive")),
 			Map.entry("java.net.NetMulticastSocket", List.of("receive")),
-			Map.entry("java.nio.channels.DatagramChannel", List.of("receive")),
-			Map.entry("sun.nio.ch.DatagramChannelImpl", List.of("receive")),
+			Map.entry("java.nio.channels.DatagramChannel", List.of("receive", "read")),
+			Map.entry("sun.nio.ch.DatagramChannelImpl", List.of("receive", "read")),
 			Map.entry("java.net.Socket", List.of("getInputStream")),
 			Map.entry("java.net.URLConnection", List.of("getInputStream")),
 			Map.entry("java.net.HttpURLConnection", List.of("getInputStream")));

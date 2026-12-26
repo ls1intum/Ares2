@@ -81,6 +81,15 @@ class ReservedPackageGuardTest {
 		}
 	}
 
+	/** The package precompile writes its own code into is reserved too. */
+	@Test
+	void rejectsTheGeneratedPackage() {
+		assertThat(ReservedPackageGuard.reservedPrefixOf("de.tum.cit.ase.ares.generated.Fake"))
+				.isEqualTo("de.tum.cit.ase.ares.generated.");
+		assertThatThrownBy(() -> ReservedPackageGuard.validatePackage("de.tum.cit.ase.ares.generated"))
+				.isInstanceOf(SecurityException.class);
+	}
+
 	@Test
 	void allowsLegitimateAndHarnessPackages() {
 		// The harness subjects and the pinned package must NOT be reserved.
@@ -219,6 +228,24 @@ class ReservedPackageGuardTest {
 	void reservedPrefixOfAcceptsATrailingDot() {
 		assertThat(ReservedPackageGuard.reservedPrefixOf("jdk.")).isNotNull()
 				.isEqualTo(ReservedPackageGuard.reservedPrefixOf("jdk"));
+	}
+
+	/**
+	 * A supervised package a policy names may lie above Ares' own packages, but not
+	 * above those of a library, whose frames would count as student code.
+	 */
+	@Test
+	void validateNoLibraryBelowRefusesOnlyALibrary() {
+		assertThatThrownBy(() -> ReservedPackageGuard.validateNoLibraryBelow("org"))
+				.isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("security.policy.package.above.library", "org", "org.aspectj"));
+		assertThatThrownBy(() -> ReservedPackageGuard.validateNoLibraryBelow("com"))
+				.isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("security.policy.package.above.library", "com", "com.sun"));
+		for (String allowed : Arrays.asList(null, "", "org.example", "organisation", "de", "de.tum.cit",
+				"de.tum.cit.ase.ares")) {
+			assertThatCode(() -> ReservedPackageGuard.validateNoLibraryBelow(allowed)).doesNotThrowAnyException();
+		}
 	}
 
 	/**

@@ -130,7 +130,7 @@ Access is **BLOCKED** 🔴 when **ALL** conditions are true:
 
 ## 2. Ares Monitors Thread Methods
 
-Each analysis mode loads its forbidden thread methods from its own template file. The two lists overlap in their core (Thread.start, executors, parallel streams) but differ substantially in size and content: the ArchUnit list contains **378 entries**, the WALA list contains **90 entries** (see [Section 3](#3-monitored-thread-system-methods)).
+Each analysis mode loads its forbidden thread methods from its own template file. The two lists overlap in their core (Thread.start, executors, parallel streams) but differ substantially in size and content: the ArchUnit list contains **373 entries**, the WALA list contains **91 entries** (see [Section 3](#3-monitored-thread-system-methods)).
 
 **Template Locations:**
 - **ArchUnit**: `src/main/resources/de/tum/cit/ase/ares/api/templates/architecture/java/archunit/methods/thread-manipulation-methods.txt`
@@ -303,8 +303,8 @@ With classification:
 Each mode loads its forbidden methods from its own template file:
 
 **Template Locations:**
-- **ArchUnit**: `src/main/resources/de/tum/cit/ase/ares/api/templates/architecture/java/archunit/methods/thread-manipulation-methods.txt` (378 entries)
-- **WALA**: `src/main/resources/de/tum/cit/ase/ares/api/templates/architecture/java/wala/methods/thread-manipulation-methods.txt` (90 entries)
+- **ArchUnit**: `src/main/resources/de/tum/cit/ase/ares/api/templates/architecture/java/archunit/methods/thread-manipulation-methods.txt` (373 entries)
+- **WALA**: `src/main/resources/de/tum/cit/ase/ares/api/templates/architecture/java/wala/methods/thread-manipulation-methods.txt` (91 entries)
 
 The lists are **not identical**: the WALA list is a focused set of thread creation and manipulation entry points, while the ArchUnit list covers a large number of thread-adjacent JDK APIs (see the grouped overview in [3.2](#32-thread-system---create-operations-without-parameters)). The entries below are annotated where they are present in only one of the two files.
 
@@ -412,10 +412,10 @@ The lists are **not identical**: the WALA list is a focused set of thread creati
 **java.util.stream.BaseStream:**
 - `BaseStream.parallel()`
 
-**Further ArchUnit-only coverage (grouped overview of the 378-entry list):**
+**Further ArchUnit-only coverage (grouped overview of the 373-entry list):**
 
 The ArchUnit list goes far beyond thread *creation* and flags thread *manipulation* and thread-adjacent APIs:
-- **Thread lifecycle and interrogation**: `Thread.sleep(...)`, `Thread.join(...)`, `Thread.yield()`, `Thread.interrupt()` / `interrupted()` / `isInterrupted()`, `Thread.isAlive()`, `Thread.run()`, priority/daemon/name setters and getters, `Thread.getAllStackTraces()`, `Object.wait(long)`
+- **Thread lifecycle**: `Thread.sleep(...)`, `Thread.join(...)`, `Thread.yield()`, `Thread.interrupt()`, `Thread.run()`, `Thread.ofPlatform()` / `ofVirtual()`, priority/daemon/name setters, `Thread.getStackTrace()` / `getAllStackTraces()`, `Object.wait(long)`. Getters that only read one thread's state, such as `getName()`, `isAlive()` and `isInterrupted()`, are not listed, and neither is `Thread.interrupted()`. `Thread.interrupt()` stays listed, but `CurrentThreadInterrupt` lets `Thread.currentThread().interrupt()` pass in both engines: in the class file the two calls follow each other directly, so no other thread can be meant. A stored thread, a method reference and `super.interrupt()` stay refused
 - **ThreadGroup manipulation**: constructors, `interrupt()`, `enumerate(...)`, `setMaxPriority(...)`, `list()`, ...
 - **ThreadLocal**: `ThreadLocal.get()` / `set(Object)` / `remove()`, `ThreadLocalRandom.current()`
 - **Locks and synchronisers**: `LockSupport.park*` / `unpark(...)`, `AbstractQueuedSynchronizer` / `AbstractQueuedLongSynchronizer` (incl. their `ConditionObject.await*` methods), `StampedLock`, `ReentrantLock.toString()`
@@ -689,6 +689,8 @@ List<DefaultEntrypoint> customEntryPoints = ReachabilityChecker
     .collect(Collectors.toCollection(ArrayList::new));
 ```
 
+A Precompile test analyses the whole run-time class path, and its first entry names no package. The generated call therefore passes the supervised package as well, as in `buildCallGraph(classPath, "org.example")`. That narrows the entry points to `Lorg/example/` and its subpackages. Without the package, every method of every library on the class path is an entry point, and a library's own forbidden call fails plain student code.
+
 Entry-point lists are cached per (class hierarchy, classpath) in a bounded LRU.
 
 **Entry Point Representation:**
@@ -889,7 +891,7 @@ String testCode = testCase.writeArchitectureTestCase("WALA", "");
 public void threadSystemShouldNotBeAccessed() {
     callGraph = new de.tum.cit.ase.ares.api.architecture.java.wala.CustomCallgraphBuilder(
             System.getProperty("java.class.path"))
-        .buildCallGraph(System.getProperty("java.class.path"));
+        .buildCallGraph(System.getProperty("java.class.path"), "org.example");
     JavaWalaTestCaseCollection.NO_CLASS_MUST_CREATE_THREADS.check(callGraph);
 }
 ```

@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Formattable;
+import java.util.IllegalFormatConversionException;
 import java.util.List;
 import java.util.Locale;
 
@@ -48,6 +49,29 @@ class SwitchablePrintStreamTest {
 	 */
 	private static String text(ByteArrayOutputStream bytes) {
 		return bytes.toString(StandardCharsets.UTF_8);
+	}
+
+	/**
+	 * Text formatted before a failure still reaches the target, as it does with a
+	 * plain print stream, and the failure is thrown on.
+	 */
+	@Test
+	void textBeforeAFormattingFailureReachesTheTarget() {
+		assertThrows(IllegalFormatConversionException.class, () -> stream.printf("prefix %d", "text"));
+
+		assertEquals("prefix ", text(console));
+	}
+
+	/**
+	 * Text formatted before a failure counts against the output limit, so going
+	 * over the limit is what the caller sees.
+	 */
+	@Test
+	void textBeforeAFormattingFailureCountsAgainstTheLimit() {
+		stream.switchTo(new PrintStream(new TestOutStream(output -> {
+		}, null, 3), true, StandardCharsets.UTF_8));
+
+		assertThrows(SecurityException.class, () -> stream.printf("prefix %d", "text"));
 	}
 
 	/**

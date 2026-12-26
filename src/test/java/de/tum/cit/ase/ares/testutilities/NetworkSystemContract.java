@@ -11,6 +11,7 @@ import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.MulticastSocket;
 import java.net.Socket;
 import java.net.SocketAddress;
 import java.net.URI;
@@ -20,9 +21,11 @@ import java.net.UnixDomainSocketAddress;
 import java.net.UnknownHostException;
 import java.net.http.HttpRequest;
 import java.nio.channels.DatagramChannel;
+import java.nio.channels.NetworkChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.file.Path;
 import java.util.BitSet;
+import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -75,6 +78,12 @@ public abstract class NetworkSystemContract {
 
 	/** Key of the reason given when no rule admits the target. */
 	private static final String NOT_ALLOWED = "security.advice.denial.reason.target.not.allowed.network";
+
+	/**
+	 * Key of the reason given when the code names a host and a rule names an
+	 * address on that port.
+	 */
+	private static final String HOST_NEEDS_ENTRY = "security.advice.denial.reason.host.name.not.allowed";
 
 	/**
 	 * Builds an address from its bytes, without a host name and without a lookup.
@@ -285,7 +294,6 @@ public abstract class NetworkSystemContract {
 		ipv6LoopbackBytes[15] = 1;
 		String ipv6Loopback = address(ipv6LoopbackBytes).getHostAddress();
 		return Stream.of(Arguments.of(URI.create("http://evil.example.org/path"), "evil.example.org:80"),
-				Arguments.of(URI.create("https://evil.example.org/path"), "evil.example.org:443"),
 				Arguments.of(URI.create("http://evil.example.org:8080/"), "evil.example.org:8080"),
 				Arguments.of(URI.create("ftp://evil.example.org/"), "evil.example.org:-1"),
 				Arguments.of(URI.create("//evil.example.org/path"), "evil.example.org:-1"),
@@ -312,6 +320,19 @@ public abstract class NetworkSystemContract {
 		allow(new String[] { ALLOWED_ADDRESS }, new int[] { 443 });
 		assertRefused(call("connect", Socket.class, "connect", new Class<?>[] { argument.getClass() }, null, argument),
 				shown, NOT_ALLOWED);
+	}
+
+	/**
+	 * A web address without a port gets the port of its scheme. An address allowed
+	 * on that port does not cover a host name, and the reason says so, while an
+	 * address the code names itself gets the usual reason.
+	 */
+	@Test
+	void anAllowedAddressDoesNotCoverAHostNameOnItsPort() {
+		allow(new String[] { ALLOWED_ADDRESS }, new int[] { 443 });
+		assertRefused(call("connect", Socket.class, "connect", new Class<?>[] { URI.class }, null,
+				URI.create("https://evil.example.org/path")), "evil.example.org:443", HOST_NEEDS_ENTRY);
+		assertRefused(connectTo(new InetSocketAddress(LOOPBACK, 443)), LOOPBACK_TEXT + ":443", NOT_ALLOWED);
 	}
 
 	/** A host and a port given as two arguments are read as one target. */
@@ -852,5 +873,35 @@ public abstract class NetworkSystemContract {
 		assertThatThrownBy(connectTo(other)).isInstanceOf(SecurityException.class);
 		set("aopMode", "");
 		assertThatCode(connectTo(other)).doesNotThrowAnyException();
+	}
+
+	/**
+	 * Binding a datagram socket or channel is judged by where it will listen, also
+	 * through the interface all network channels share. A port the system picks, on
+	 * any address, passes even without a rule.
+	 *
+	 * @throws IOException if an endpoint cannot be opened
+	 */
+	@Test
+	void aDatagramBindIsJudgedByWhereItListens() throws IOException {
+		Class<?>[] types = { SocketAddress.class };
+		try (DatagramSocket socket = new DatagramSocket(null);
+				MulticastSocket multicast = new MulticastSocket(null);
+				DatagramChannel channel = DatagramChannel.open()) {
+			Map<Class<?>, Object> receivers = Map.of(DatagramSocket.class, socket, MulticastSocket.class, multicast,
+					DatagramChannel.class, channel, NetworkChannel.class, channel);
+			receivers.forEach((owner, receiver) -> {
+				allow(new String[] { LOOPBACK_TEXT }, new int[] { 12345 });
+				assertRefused(call("connect", owner, "bind", types, receiver, new InetSocketAddress(LOOPBACK, 12346)),
+						LOOPBACK_TEXT + ":12346", NOT_ALLOWED);
+				assertThatCode(call("connect", owner, "bind", types, receiver, new InetSocketAddress(LOOPBACK, 12345)))
+						.doesNotThrowAnyException();
+				allow(new String[0], new int[0]);
+				assertThatCode(call("connect", owner, "bind", types, receiver, new InetSocketAddress(LOOPBACK, 0)))
+						.doesNotThrowAnyException();
+				assertThatCode(call("connect", owner, "bind", types, receiver, new Object[] { null }))
+						.doesNotThrowAnyException();
+			});
+		}
 	}
 }

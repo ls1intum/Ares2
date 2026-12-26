@@ -73,4 +73,16 @@ class PermanentConsoleProcessTest {
 
 		assertThat(output).contains(LoggingConsoleVerifier.MARKER);
 	}
+
+	/**
+	 * Once a run is abandoned, nothing printed later reaches the console: not
+	 * through a stored reference, not after the capture ended, and not after a
+	 * hidden phase that was running puts the console back.
+	 */
+	@Test
+	void anAbandonedRunPrintsNothingMore() throws IOException, InterruptedException {
+		String output = runInFreshProcess(AbandonedConsoleVerifier.class);
+
+		assertThat(output).contains("before the end").doesNotContain(AbandonedConsoleVerifier.MARKER);
+	}
 }

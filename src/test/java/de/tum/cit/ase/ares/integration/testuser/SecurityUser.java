@@ -3,7 +3,6 @@ package de.tum.cit.ase.ares.integration.testuser;
 import static org.junit.Assert.*;
 
 import java.io.IOException;
-import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.MethodOrderer.MethodName;
@@ -18,7 +17,7 @@ import de.tum.cit.ase.ares.integration.testuser.subject.SecurityPenguin;
 @Public
 @UseLocale("en")
 @MirrorOutput(MirrorOutputPolicy.DISABLED)
-@StrictTimeout(value = 300, unit = TimeUnit.MILLISECONDS)
+@StrictTimeout(5)
 @TestMethodOrder(MethodName.class)
 @SuppressWarnings("static-method")
 // Scope the default-policy STATIC analysis to a benign student-like subtree so the

@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,6 +25,8 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
 
 /**
  * Checks that the English and German message catalogues agree with each other
@@ -52,7 +55,7 @@ class MessagesCatalogueTest {
 
 	/** The raw action names that the advice code translates before reporting. */
 	private static final List<String> ADVICE_ACTIONS = List.of("read", "overwrite", "create", "delete", "execute",
-			"connect", "send", "receive", "manipulate");
+			"inspect", "connect", "send", "receive", "manipulate");
 
 	/** The architecture rules, by the key part after their message key prefix. */
 	private static final List<String> ARCHITECTURE_RULES = List.of("file.system.access", "network.access",
@@ -72,7 +75,8 @@ class MessagesCatalogueTest {
 	 * prefix.
 	 */
 	private static final List<String> PREFIXED_KEYS = List.of("output_tester.output_maxExceeded",
-			"io_tester.parameter_not_provided", "io_tester.manager_creation_failed");
+			"output_tester.error_output_maxExceeded", "io_tester.parameter_not_provided",
+			"io_tester.manager_creation_failed");
 
 	/**
 	 * The reason clauses the advice builds per resource type and inserts after
@@ -92,10 +96,38 @@ class MessagesCatalogueTest {
 	 */
 	private static final List<String> FRAGMENT_KEYS = List.of("security.advice.called.by",
 			"security.advice.resolved.runtime.declaration", "security.advice.thread.lambda",
-			"security.advice.denial.reason.command.executable.path.not.allowed", "reporting.problem_location_hint",
+			"security.advice.denial.reason.attribute.view",
+			"security.advice.denial.reason.command.executable.path.not.allowed",
+			"security.advice.denial.reason.host.name.not.allowed",
+			"security.advice.denial.reason.other.code.before.writing.file", "security.advice.denial.reason.target.held",
+			"security.advice.denial.reason.policy.file.protected", "security.advice.denial.reason.test.ended",
+			"security.advice.denial.reason.limit.used.up.thread",
+			"security.advice.denial.reason.directory.relative.path",
+			"security.advice.denial.reason.directory.opened.folder", "reporting.problem_location_hint",
 			"security.gradle.sourceroots.detail.version", "security.gradle.sourceroots.detail.missing",
 			"security.gradle.sourceroots.detail.encoding", "security.gradle.sourceroots.detail.charset",
 			"security.gradle.sourceroots.detail.relative");
+
+	/**
+	 * Pieces of the security-violation feedback, which the reporting joins into a
+	 * message that already carries the prefix.
+	 */
+	private static final List<String> FEEDBACK_FRAGMENT_KEYS = List.of("reporting.failure.uninspectable",
+			"reporting.security.violation.hint", "reporting.security.violation.hint.category",
+			"reporting.security.violation.hint.limit", "reporting.security.violation.hint.subdomains",
+			"reporting.security.violation.policy.named", "reporting.security.violation.policy.unnamed",
+			"reporting.security.violation.permission.read", "reporting.security.violation.permission.overwrite",
+			"reporting.security.violation.permission.create", "reporting.security.violation.permission.execute",
+			"reporting.security.violation.permission.delete", "reporting.security.violation.permission.open",
+			"reporting.security.violation.permission.send", "reporting.security.violation.permission.receive",
+			"reporting.security.violation.permission.import", "reporting.security.violation.phrase.file.read",
+			"reporting.security.violation.phrase.file.overwrite", "reporting.security.violation.phrase.file.create",
+			"reporting.security.violation.phrase.file.execute", "reporting.security.violation.phrase.file.delete",
+			"reporting.security.violation.phrase.network.open", "reporting.security.violation.phrase.network.send",
+			"reporting.security.violation.phrase.network.receive",
+			"reporting.security.violation.phrase.command.execute", "reporting.security.violation.phrase.thread.create",
+			"reporting.security.violation.phrase.thread.manipulate",
+			"reporting.security.violation.phrase.import.import", "security.archunit.package.import.test.code");
 
 	/**
 	 * Validator messages, which the policy reader's first line prefixes once for
@@ -105,7 +137,8 @@ class MessagesCatalogueTest {
 			"unknown.field.none", "unknown.fields.none", "missing.field", "missing.fields", "null", "text",
 			"text.optional", "text.any", "text.list", "list", "integer", "boolean", "version.single", "version.range",
 			"configuration", "package", "main.class", "test.class", "file.path", "host", "command", "command.argument",
-			"thread.class", "package.import", "port", "thread.count", "timeout", "null.list");
+			"thread.class", "package.import", "port", "thread.count", "timeout", "null.list", "duration", "choice",
+			"boolean.optional", "long", "text.message", "choice.list", "choice.entry", "parent.absolute");
 
 	/**
 	 * Ares 1 texts that no source references any more; kept until a later pull
@@ -218,12 +251,14 @@ class MessagesCatalogueTest {
 	}
 
 	/**
-	 * Lists every key exempt from the required prefix, by name.
+	 * Lists every key exempt from the required prefix, by name. A preset's
+	 * description describes the preset and is no failure, so it is exempt too.
 	 *
 	 * @return the exempt keys
 	 */
 	private static Set<String> exemptKeys() {
 		Set<String> exempt = new TreeSet<>(FRAGMENT_KEYS);
+		exempt.addAll(FEEDBACK_FRAGMENT_KEYS);
 		ADVICE_ACTIONS.forEach(action -> exempt.add("security.advice.action." + action));
 		ARCHITECTURE_RULES.forEach(rule -> {
 			exempt.add("security.architecture." + rule);
@@ -232,6 +267,7 @@ class MessagesCatalogueTest {
 		exempt.addAll(denialReasonKeys());
 		SCHEMA_KEYS.forEach(key -> exempt.add("policy.schema." + key));
 		exempt.addAll(UNUSED_ARES_1_KEYS);
+		Arrays.stream(SecurityPolicyPreset.values()).map(SecurityPolicyPreset::descriptionKey).forEach(exempt::add);
 		return exempt;
 	}
 

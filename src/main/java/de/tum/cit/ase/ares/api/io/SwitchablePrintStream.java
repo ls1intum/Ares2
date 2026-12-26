@@ -20,24 +20,33 @@ import java.util.function.Consumer;
  */
 final class SwitchablePrintStream extends PrintStream {
 
-	/** The stream written to when no test captures the output. */
-	private volatile PrintStream console;
+	/**
+	 * The streams written to when no test captures the output. They are held apart
+	 * from the target, since the policy-file protection follows each stream in a
+	 * field of this class, and only the target is written to by a direct call.
+	 */
+	private volatile Consoles consoles;
 
 	/** The stream everything is written to right now. */
 	private volatile PrintStream target;
-
-	/**
-	 * The console for text that comes back into this stream while it passes text
-	 * on. It is the first console or one a test set, never one taken over from
-	 * other software, since such a stream may write back here.
-	 */
-	private volatile PrintStream fallback;
 
 	/**
 	 * How deep the current thread is in passing text on: 0 not at all, 1 to the
 	 * target, 2 to the fallback console.
 	 */
 	private final ThreadLocal<int[]> depth = ThreadLocal.withInitial(() -> new int[1]);
+
+	/**
+	 * The streams written to when no test captures the output.
+	 *
+	 * @param console  the stream written to between tests
+	 * @param fallback the console for text that comes back into this stream while
+	 *                 it passes text on: the first console or one Ares set, never
+	 *                 one taken over from other software, since such a stream may
+	 *                 write back here
+	 */
+	record Consoles(PrintStream console, PrintStream fallback) {
+	}
 
 	/**
 	 * Creates the stream with the console as its target.
@@ -47,9 +56,8 @@ final class SwitchablePrintStream extends PrintStream {
 	SwitchablePrintStream(PrintStream console) {
 		super(new Forwarder(), false, StandardCharsets.UTF_8);
 		((Forwarder) out).owner = this;
-		this.console = console;
+		this.consoles = new Consoles(console, console);
 		this.target = console;
-		this.fallback = console;
 	}
 
 	/**
@@ -58,19 +66,43 @@ final class SwitchablePrintStream extends PrintStream {
 	 * @return the console
 	 */
 	PrintStream console() {
-		return console;
+		return consoles.console();
 	}
 
 	/**
-	 * Replaces the console and the fallback console. Only tests use this, to read
-	 * what reaches the console; if the old console is the target, the new one
-	 * becomes the target.
+	 * Replaces the console and the fallback console. If the old console is the
+	 * target, the new one becomes the target.
 	 *
 	 * @param newConsole the new console
 	 */
 	void replaceConsole(PrintStream newConsole) {
-		adopt(newConsole);
-		fallback = newConsole;
+		putConsolesBack(new Consoles(newConsole, newConsole));
+	}
+
+	/**
+	 * Replaces the console and the fallback console, as
+	 * {@link #replaceConsole(PrintStream)} does.
+	 *
+	 * @param newConsole the new console
+	 * @return the consoles from before
+	 */
+	Consoles redirectConsole(PrintStream newConsole) {
+		Consoles previous = consoles;
+		replaceConsole(newConsole);
+		return previous;
+	}
+
+	/**
+	 * Uses the given consoles from now on. If the old console is the target, the
+	 * new one becomes the target.
+	 *
+	 * @param newConsoles the consoles to use
+	 */
+	void putConsolesBack(Consoles newConsoles) {
+		if (target == consoles.console()) {
+			target = newConsoles.console();
+		}
+		consoles = newConsoles;
 	}
 
 	/**
@@ -81,10 +113,7 @@ final class SwitchablePrintStream extends PrintStream {
 	 * @param newConsole the new console
 	 */
 	void adopt(PrintStream newConsole) {
-		if (target == console) {
-			target = newConsole;
-		}
-		console = newConsole;
+		putConsolesBack(new Consoles(newConsole, consoles.fallback()));
 	}
 
 	/**
@@ -107,7 +136,7 @@ final class SwitchablePrintStream extends PrintStream {
 
 	/** Makes the console the target again. */
 	void switchToConsole() {
-		target = console;
+		target = consoles.console();
 	}
 
 	/**
@@ -124,7 +153,7 @@ final class SwitchablePrintStream extends PrintStream {
 		if (level[0] > 1) {
 			return;
 		}
-		PrintStream destination = level[0] == 0 ? target : fallback;
+		PrintStream destination = level[0] == 0 ? target : consoles.fallback();
 		level[0]++;
 		try {
 			action.accept(destination);
@@ -179,7 +208,8 @@ final class SwitchablePrintStream extends PrintStream {
 	 * @param destination the stream to close
 	 */
 	private void closeUnlessConsole(PrintStream destination) {
-		if (destination == console || destination == fallback) {
+		Consoles current = consoles;
+		if (destination == current.console() || destination == current.fallback()) {
 			destination.flush();
 		} else {
 			destination.close();
@@ -327,19 +357,19 @@ final class SwitchablePrintStream extends PrintStream {
 	 * written as a whole without holding a lock while code that formats itself
 	 * runs. A longer text is passed on in parts once the buffer would hold
 	 * {@link FormatBuffer#CAPACITY} characters, so an output limit stops endless
-	 * formatting. Such code gets only the buffer, never a stream, and closing its
-	 * formatter does not stop later formatting.
+	 * formatting. Text formatted before a failure is passed on too. Such code gets
+	 * only the buffer, never a stream, and closing its formatter does not stop
+	 * later formatting.
 	 */
 	@Override
 	public PrintStream format(Locale l, String format, Object... args) {
 		FormatBuffer buffer = new FormatBuffer(this);
-		String rest;
 		try {
 			new Formatter(buffer, l).format(format, args);
 		} finally {
-			rest = buffer.end();
+			String rest = buffer.end();
+			pass(destination -> destination.print(rest));
 		}
-		pass(destination -> destination.print(rest));
 		return this;
 	}
 
@@ -480,7 +510,7 @@ final class SwitchablePrintStream extends PrintStream {
 	 * current target, so a method of a newer Java version that is not forwarded
 	 * above still ends up there.
 	 */
-	private static final class Forwarder extends OutputStream {
+	static final class Forwarder extends OutputStream {
 
 		/** The print stream whose target is written to, set right after creation. */
 		private SwitchablePrintStream owner;

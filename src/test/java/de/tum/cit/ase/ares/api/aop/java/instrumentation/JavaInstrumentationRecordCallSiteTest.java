@@ -59,6 +59,19 @@ class JavaInstrumentationRecordCallSiteTest {
 	}
 
 	/**
+	 * {@code super.start()} in an override stays as it is and starts the thread.
+	 * The stand-in would call the override again without end.
+	 */
+	@Test
+	void aStartThroughSuperStays() throws ReflectiveOperationException, InterruptedException {
+		Thread thread = (Thread) rewritten(RecordCallSiteFixtures.HandingOnThread.class).getConstructor().newInstance();
+		thread.start();
+		thread.join();
+		assertThat(RecordCallSiteFixtures.STARTS).hasValue(0);
+		assertThat(thread.getState()).isEqualTo(Thread.State.TERMINATED);
+	}
+
+	/**
 	 * Every other dynamic call is rewritten exactly as the plain substitution
 	 * rewrites it: the bytes are identical.
 	 */

@@ -1,31 +1,44 @@
 package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
 
+import java.nio.file.FileSystem;
 import java.nio.file.Path;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 /**
- * Internal value type representing a resolved file system target.
- * <p>
- * Description: Wraps a nullable {@link Path} instance. Used throughout the
- * aspect as the canonical representation of a file system endpoint, regardless
- * of whether it originated from a {@link Path}, a {@link java.io.File}, a
- * {@link java.net.URI}, a {@link java.net.URL}, or a {@link String}.
- * <p>
- * Design Rationale: Kept as its own top-level type (rather than a record nested
- * inside {@link JavaAspectJFileSystemAdviceDefinitions}) to mirror the
- * structure of the instrumentation backend's
- * {@code de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.FileTarget}.
- * It is package-private because only the same-package aspect references it; the
- * instrumentation counterpart is {@code public} solely because its agent
- * injects it across packages, a constraint that does not apply to AspectJ
- * weaving.
+ * A file the checks look at: a path, and whether only its own entry counts, as
+ * for a delete or the new name of a move, which act on a link itself rather
+ * than on where it points. It mirrors the instrumentation backend's FileTarget.
  *
+ * @param path    the path, or {@code null}
+ * @param entry   whether the last name is taken as an entry, its link not
+ *                followed
+ * @param archive the open archive whose inside the code named, in which case
+ *                the path is the archive itself, or {@code null}
  * @since 2.0.0
  * @author Markus Paulsen
  */
-record FileTarget(@Nullable Path path) {
+record FileTarget(@Nullable Path path, boolean entry, @Nullable FileSystem archive) {
+
+	/**
+	 * A target whose links are all followed.
+	 *
+	 * @param path the path, or {@code null}
+	 */
+	FileTarget(@Nullable Path path) {
+		this(path, false);
+	}
+
+	/**
+	 * A target outside any open archive.
+	 *
+	 * @param path  the path, or {@code null}
+	 * @param entry whether the last name is taken as an entry
+	 */
+	FileTarget(@Nullable Path path, boolean entry) {
+		this(path, entry, null);
+	}
 
 	/**
 	 * Returns a human-readable string representation of this file target.

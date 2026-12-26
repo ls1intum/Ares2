@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.api.aop.java;
 
+import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
@@ -260,5 +261,71 @@ public class JavaAOPTestCaseSettingsTest {
 
 		Assertions.assertFalse(failed.get(),
 				() -> "Concurrent reset()/setJavaAdviceSettingValue calls must not throw, but: " + firstFailure.get());
+	}
+
+	/**
+	 * Once the run is abandoned, nothing is allowed, and no reset, suspension, end
+	 * of a test or late policy changes that.
+	 *
+	 * @throws ReflectiveOperationException if a field cannot be read
+	 */
+	@Test
+	void anAbandonedRunStaysChecked() throws ReflectiveOperationException {
+		Field abandoned = settingsField("supervisionAbandoned");
+		Field restrictedPackage = settingsField("restrictedPackage");
+		try {
+			restrictedPackage.set(null, "org.example");
+			for (Field allowance : allowances()) {
+				allowance.set(null, Array.newInstance(allowance.getType().getComponentType(), 1));
+			}
+			JavaAOPTestCaseSettings.abandonSupervision();
+			JavaAOPTestCaseSettings.reset();
+			JavaAOPTestCaseSettings.suspendSupervision();
+			JavaAOPTestCaseSettings.endSupervision();
+			JavaAOPTestCaseSettings.pauseSupervision();
+			JavaAOPTestCaseSettings.liftSuspension();
+			JavaAOPTestCaseSettings.moveExemptionToCallingThread();
+			JavaAOPTestCase.setJavaAdviceSettingValue("pathsAllowedToBeRead", new String[] { "notes.txt" }, "ARCHUNIT",
+					"ASPECTJ");
+			for (Field allowance : allowances()) {
+				Assertions.assertNull(allowance.get(null), allowance.getName());
+			}
+			Assertions.assertEquals("org.example", restrictedPackage.get(null));
+			Assertions.assertEquals(Boolean.FALSE, settingsField("supervisionSuspended").get(null));
+			Assertions.assertNull(settingsField("supervisionEndedOnThread").get(null));
+		} finally {
+			abandoned.set(null, false);
+			JavaAOPTestCaseSettings.reset();
+		}
+	}
+
+	/**
+	 * Lists every setting that allows something.
+	 *
+	 * @return their fields
+	 */
+	private static List<Field> allowances() {
+		List<Field> found = new ArrayList<>();
+		for (Field field : JavaAOPTestCaseSettings.class.getDeclaredFields()) {
+			if (field.getName().contains("AllowedToBe") && field.getType().isArray()) {
+				field.setAccessible(true);
+				found.add(field);
+			}
+		}
+		Assertions.assertFalse(found.isEmpty());
+		return found;
+	}
+
+	/**
+	 * Opens a field of the settings.
+	 *
+	 * @param name its name
+	 * @return the field
+	 * @throws NoSuchFieldException if there is none
+	 */
+	private static Field settingsField(String name) throws NoSuchFieldException {
+		Field field = JavaAOPTestCaseSettings.class.getDeclaredField(name);
+		field.setAccessible(true);
+		return field;
 	}
 }

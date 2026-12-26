@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.api.policy.reader.yaml;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -8,19 +9,27 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.spy;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
+import java.time.Duration;
+import java.time.ZonedDateTime;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -41,17 +50,27 @@ import com.fasterxml.jackson.core.io.ContentReference;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
+import com.fasterxml.jackson.databind.exc.MismatchedInputException;
 import com.fasterxml.jackson.databind.exc.ValueInstantiationException;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 
 import de.tum.cit.ase.ares.api.AresConstants;
+import de.tum.cit.ase.ares.api.MirrorOutput;
 import de.tum.cit.ase.ares.api.localization.AdviceActionWording;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.InputOutputManagerKind;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.PackagePermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ProgrammingLanguageConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ResourceAccesses;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ThreadPermission;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.VisibilityAndScheduleConfiguration;
+import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicyReader;
+import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicySchemaValidator;
 
 @DisplayName("SecurityPolicyYAMLReader Tests")
 public class SecurityPolicyYAMLReaderTest {
@@ -63,6 +82,47 @@ public class SecurityPolicyYAMLReaderTest {
 	void setUp() {
 		yamlMapper = new YAMLMapper();
 		reader = new SecurityPolicyYAMLReader(yamlMapper);
+	}
+
+	/**
+	 * A reader with a mapper of the caller's reads a file afresh every time, since
+	 * that mapper may bind it differently, while the reader Ares selects hands out
+	 * the policy it read from the same content and names the file in a refusal.
+	 *
+	 * @param tempDir a folder for the policy file
+	 * @throws IOException if the file cannot be written
+	 */
+	@Test
+	@DisplayName("Should reuse a read policy only with the reader's own mapper")
+	void shouldReuseAReadPolicyOnlyWithItsOwnMapper(@TempDir Path tempDir) throws IOException {
+		Path policyFile = tempDir.resolve("security-policy.yaml");
+		Files.writeString(policyFile, """
+				thisPolicyFileCompliesToThePolicyVersion: 1
+				regardingTheSupervisedCode:
+				  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
+				  theSupervisedCodeUsesTheFollowingPackage: "com.example"
+				  theMainClassInsideThisPackageIs: "Main"
+				  theFollowingClassesAreTestClasses: ["ReadOnce"]
+				  theFollowingResourceAccessesArePermitted:
+				    regardingFileSystemInteractions: []
+				    regardingNetworkConnections: []
+				    regardingCommandExecutions: []
+				    regardingThreadCreations: []
+				    regardingPackageImports: []
+				    regardingTimeouts: []
+				""");
+		SecurityPolicyYAMLReader reusing = SecurityPolicyYAMLReader.reusingReadPolicies(tempDir);
+
+		SecurityPolicy first = reusing.readSecurityPolicyFrom(policyFile);
+		assertSame(first, SecurityPolicyYAMLReader.reusingReadPolicies(tempDir).readSecurityPolicyFrom(policyFile));
+		SecurityPolicy ownMapper = reader.readSecurityPolicyFrom(policyFile);
+		assertNotSame(ownMapper, reader.readSecurityPolicyFrom(policyFile));
+		assertEquals(first, ownMapper);
+
+		Files.writeString(policyFile, "not: a policy");
+		SecurityException refused = assertThrows(SecurityException.class,
+				() -> reusing.readSecurityPolicyFrom(policyFile));
+		assertTrue(refused.getMessage().contains(policyFile.toRealPath().toString()), refused.getMessage());
 	}
 
 	@Nested
@@ -145,7 +205,7 @@ public class SecurityPolicyYAMLReaderTest {
 		 * refusal Ares gives for them.
 		 */
 		private static final Set<String> DELIBERATELY_BROKEN_POLICIES = Set
-				.of("PolicyFailureMessageShapeMisspelledField.yaml");
+				.of("PolicyFailureMessageShapeMisspelledField.yaml", "PolicyUnknownPreset.yaml");
 
 		@Test
 		void shouldReadEveryCheckedInSecurityPolicy() throws IOException {
@@ -267,6 +327,23 @@ public class SecurityPolicyYAMLReaderTest {
 			assertThrows(SecurityException.class, () -> reader.readSecurityPolicyFrom(invalidFile));
 		}
 
+		/**
+		 * A policy in UTF-16 is refused when it is read, so no test runs under it and
+		 * the parent it names needs no protection.
+		 */
+		@Test
+		@DisplayName("Should refuse a policy file in UTF-16")
+		void shouldRefuseAPolicyFileInUtf16(@TempDir Path tempDir) throws IOException {
+			Path policy = Files.writeString(tempDir.resolve("utf16.yaml"),
+					Files.readString(Path.of("src/main/resources/ExampleConfiguration.yaml"))
+							+ "\nextendsThePolicyFile: parent.yaml\n",
+					StandardCharsets.UTF_16);
+			SecurityPolicyYAMLReader reader = new SecurityPolicyYAMLReader(new YAMLMapper());
+
+			assertThrows(SecurityException.class, () -> reader.readSecurityPolicyFrom(policy));
+			assertEquals(List.of(), reader.parentFilesNamedBy(policy));
+		}
+
 		@Test
 		@DisplayName("Should throw SecurityException when file is not readable")
 		void shouldThrowSecurityExceptionWhenFileIsNotReadable(@TempDir Path tempDir) throws IOException {
@@ -297,7 +374,7 @@ public class SecurityPolicyYAMLReaderTest {
 			Files.writeString(nullPolicy, "null\n");
 			SecurityException failure = assertThrows(SecurityException.class,
 					() -> reader.readSecurityPolicyFrom(nullPolicy));
-			assertTrue(failure.getMessage().contains(nullPolicy.toString()));
+			assertTrue(failure.getMessage().contains(nullPolicy.toRealPath().toString()));
 			assertNotNull(failure.getCause());
 		}
 
@@ -451,65 +528,386 @@ public class SecurityPolicyYAMLReaderTest {
 		}
 	}
 
+	/** Reading and validating {@code theFollowingTestBehaviorIsConfigured}. */
 	@Nested
 	@DisplayName("theFollowingTestBehaviorIsConfigured Tests")
 	class TestBehaviorConfigurationTests {
 
+		/**
+		 * A policy without {@code theFollowingTestBehaviorIsConfigured} has no
+		 * behaviour configuration.
+		 *
+		 * @param tempDir the folder for the policy file.
+		 * @throws IOException if the policy file cannot be written
+		 */
 		@Test
 		@DisplayName("Should parse a policy without the behavioural wrapper exactly as before")
 		void wrapperAbsentParsesAsBefore(@TempDir Path tempDir) throws IOException {
-			Path policyFile = tempDir.resolve("no-behavior.yaml");
-			Files.writeString(policyFile, minimalPolicy());
-
-			SecurityPolicy policy = reader.readSecurityPolicyFrom(policyFile);
-
-			assertNull(policy.regardingTheSupervisedCode().theFollowingTestBehaviorIsConfigured());
+			assertNull(
+					read(tempDir, minimalPolicy()).regardingTheSupervisedCode().theFollowingTestBehaviorIsConfigured());
 		}
 
+		/**
+		 * An empty wrapper, as 2.2.1 accepted it, sets neither category.
+		 *
+		 * @param tempDir the folder for the policy file.
+		 * @throws IOException if the policy file cannot be written
+		 */
 		@Test
-		@DisplayName("Should parse the wrapper present but empty")
-		void wrapperPresentButEmptyParses(@TempDir Path tempDir) throws IOException {
-			Path policyFile = tempDir.resolve("empty-behavior.yaml");
-			Files.writeString(policyFile,
-					minimalPolicy().stripTrailing() + "\n  theFollowingTestBehaviorIsConfigured: {}\n");
-
-			SecurityPolicy policy = reader.readSecurityPolicyFrom(policyFile);
-
-			assertNotNull(policy.regardingTheSupervisedCode().theFollowingTestBehaviorIsConfigured());
+		@DisplayName("Should parse the wrapper with no category, as released in 2.2.1")
+		void emptyWrapperParses(@TempDir Path tempDir) throws IOException {
+			TestBehaviorConfiguration behavior = read(tempDir,
+					minimalPolicy().stripTrailing() + "\n  theFollowingTestBehaviorIsConfigured: {}\n")
+							.regardingTheSupervisedCode().theFollowingTestBehaviorIsConfigured();
+			assertNull(behavior.regardingTheStrictTimeoutForTheTestCases());
+			assertNull(behavior.regardingTheOutputOfTheTestCases());
+			assertNull(behavior.regardingTheFailureFeedbackForTheTestCases());
+			assertNull(behavior.regardingTheVisibilityAndScheduleOfTheTestCases());
 		}
 
+		/**
+		 * Both categories are read with every field.
+		 *
+		 * @param tempDir the folder for the policy file.
+		 * @throws IOException if the policy file cannot be written
+		 */
 		@Test
-		@DisplayName("Should reject an unknown behavioural category name")
-		void unknownBehaviouralCategoryIsRejected(@TempDir Path tempDir) throws IOException {
-			Path policyFile = tempDir.resolve("privileged-unknown-category.yaml");
-			Files.writeString(policyFile, minimalPolicy().stripTrailing() + """
+		@DisplayName("Should parse all four categories with every field")
+		void allFourCategoriesParse(@TempDir Path tempDir) throws IOException {
+			TestBehaviorConfiguration behavior = behavior(tempDir, """
 
-					  theFollowingTestBehaviorIsConfigured:
-					    regardingSomeUnknownFeature:
-					      enabled: true
+					    regardingTheStrictTimeoutForTheTestCases:
+					      theStrictTimeoutIs: "2 SECONDS"
+					      theGracePeriodIs: "500 MILLISECONDS"
+					    regardingTheOutputOfTheTestCases:
+					      theOutputIsMirrored: true
+					      theMaximumNumberOfOutputCharactersIs: 1000
+					      theInputAndOutputAreManagedBy: IO_TESTER
+					    regardingTheFailureFeedbackForTheTestCases:
+					      onlyPrivilegedExceptionsAreReported: true
+					      theFailureMessageForOtherExceptionsIs: "Nope."
+					      theSecurityViolationFeedbackLevelIs: DEBUG
+					    regardingTheVisibilityAndScheduleOfTheTestCases:
+					      theDeadlineIs: "2000-01-01 00:00 UTC"
+					      theDeadlineIsExtendedBy: "36 HOURS"
+					      theHiddenTestsAreRunBefore: "1990-01-01 00:00 UTC"
+					      testsNotListedHereAreHidden: false
+					      theFollowingTestsAreHidden: ["org.example.A#m"]
+					      theFollowingTestsArePublic: ["org.example.B"]
 					""");
-
-			assertThrows(SecurityException.class, () -> reader.readSecurityPolicyFrom(policyFile));
+			assertEquals(Duration.ofSeconds(2), behavior.regardingTheStrictTimeoutForTheTestCases().timeout());
+			assertEquals(Optional.of(Duration.ofMillis(500)),
+					behavior.regardingTheStrictTimeoutForTheTestCases().terminationGrace());
+			assertTrue(behavior.regardingTheOutputOfTheTestCases().mirrored());
+			assertEquals(1000, behavior.regardingTheOutputOfTheTestCases().maximumCharacterCount());
+			assertEquals(InputOutputManagerKind.IO_TESTER, behavior.regardingTheOutputOfTheTestCases().managerKind());
+			assertTrue(behavior.regardingTheFailureFeedbackForTheTestCases().privilegedOnly());
+			assertEquals("Nope.",
+					behavior.regardingTheFailureFeedbackForTheTestCases().theFailureMessageForOtherExceptionsIs());
+			assertEquals(SecurityViolationFeedbackLevel.DEBUG,
+					behavior.regardingTheFailureFeedbackForTheTestCases().feedbackLevel());
+			assertEquals(List.of("org.example.A#m"),
+					behavior.regardingTheVisibilityAndScheduleOfTheTestCases().theFollowingTestsAreHidden());
 		}
 
+		/**
+		 * An empty output category and a failure-feedback category with a blank message
+		 * give the defaults: no mirroring, the IO tester's limit, the IO tester, no
+		 * privileged-only reporting, the default message and HIGH.
+		 *
+		 * @param tempDir the folder for the policy file.
+		 * @throws IOException if the policy file cannot be written
+		 */
 		@Test
-		@DisplayName("Should reject a malformed (non-object) behavioural wrapper")
-		void malformedWrapperTypeIsRejected(@TempDir Path tempDir) throws IOException {
-			Path policyFile = tempDir.resolve("privileged-malformed-wrapper.yaml");
-			Files.writeString(policyFile,
-					minimalPolicy().stripTrailing() + "\n  theFollowingTestBehaviorIsConfigured: \"not-an-object\"\n");
+		@DisplayName("Should default every optional field to today's behaviour")
+		void emptyOptionalCategoriesDefault(@TempDir Path tempDir) throws IOException {
+			TestBehaviorConfiguration behavior = behavior(tempDir, """
 
-			assertThrows(SecurityException.class, () -> reader.readSecurityPolicyFrom(policyFile));
+					    regardingTheOutputOfTheTestCases: {}
+					    regardingTheFailureFeedbackForTheTestCases:
+					      theFailureMessageForOtherExceptionsIs: "  "
+					""");
+			assertFalse(behavior.regardingTheOutputOfTheTestCases().mirrored());
+			assertEquals(MirrorOutput.DEFAULT_MAX_STD_OUT,
+					behavior.regardingTheOutputOfTheTestCases().maximumCharacterCount());
+			assertEquals(InputOutputManagerKind.IO_TESTER, behavior.regardingTheOutputOfTheTestCases().managerKind());
+			assertFalse(behavior.regardingTheFailureFeedbackForTheTestCases().privilegedOnly());
+			assertEquals("Test failed.",
+					behavior.regardingTheFailureFeedbackForTheTestCases().theFailureMessageForOtherExceptionsIs());
+			assertEquals(SecurityViolationFeedbackLevel.HIGH,
+					behavior.regardingTheFailureFeedbackForTheTestCases().feedbackLevel());
 		}
 
-		@Test
-		@DisplayName("Should reject an explicit null wrapper, distinct from the wrapper being absent")
-		void explicitNullWrapperIsRejected(@TempDir Path tempDir) throws IOException {
-			Path policyFile = tempDir.resolve("privileged-null-wrapper.yaml");
+		/**
+		 * Every malformed section is refused when the policy is read.
+		 *
+		 * @param description what is wrong with the section.
+		 * @param section     the section's YAML.
+		 * @param tempDir     the folder for the policy file.
+		 * @throws IOException if the policy file cannot be written
+		 */
+		@ParameterizedTest(name = "[{index}] {0}")
+		@DisplayName("Should reject every malformed test-behaviour section")
+		@CsvSource(delimiter = '|', value = { "wrapper not an object | []", "wrapper explicit null | null",
+				"unknown category | { regardingSomethingElse: {} }",
+				"category explicit null | { regardingTheOutputOfTheTestCases: null }",
+				"field explicit null | { regardingTheOutputOfTheTestCases: { theOutputIsMirrored: null } }",
+				"strict timeout explicit null | { regardingTheStrictTimeoutForTheTestCases: null }",
+				"strict timeout field explicit null | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1 SECONDS', theGracePeriodIs: null } }",
+				"strict timeout missing timeout | { regardingTheStrictTimeoutForTheTestCases: { theGracePeriodIs: '1 SECONDS' } }",
+				"strict timeout not a duration | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: 'soon' } }",
+				"strict timeout a number | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: 2 } }",
+				"strict timeout zero | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '0 SECONDS' } }",
+				"strict timeout units out of order | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1s 1m' } }",
+				"strict timeout repeated unit | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1s 2s' } }",
+				"strict timeout old format | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '2s' } }",
+				"strict timeout lower-case unit | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '2 seconds' } }",
+				"strict timeout two amounts | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1 DAYS 12 HOURS' } }",
+				"grace above one day | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1 SECONDS', theGracePeriodIs: '2 DAYS' } }",
+				"mirroring not a boolean | { regardingTheOutputOfTheTestCases: { theOutputIsMirrored: 'yes' } }",
+				"limit not a number | { regardingTheOutputOfTheTestCases: { theMaximumNumberOfOutputCharactersIs: 'many' } }",
+				"limit zero | { regardingTheOutputOfTheTestCases: { theMaximumNumberOfOutputCharactersIs: 0 } }",
+				"unknown manager | { regardingTheOutputOfTheTestCases: { theInputAndOutputAreManagedBy: OTHER } }",
+				"custom without class | { regardingTheOutputOfTheTestCases: { theInputAndOutputAreManagedBy: CUSTOM } }",
+				"class without custom | { regardingTheOutputOfTheTestCases: { theCustomInputAndOutputManagerIs: 'org.example.M' } }",
+				"none with mirroring | { regardingTheOutputOfTheTestCases: { theInputAndOutputAreManagedBy: NONE, theOutputIsMirrored: false } }",
+				"failure feedback explicit null | { regardingTheFailureFeedbackForTheTestCases: null }",
+				"failure feedback field explicit null | { regardingTheFailureFeedbackForTheTestCases: { onlyPrivilegedExceptionsAreReported: null } }",
+				"privileged not a boolean | { regardingTheFailureFeedbackForTheTestCases: { onlyPrivilegedExceptionsAreReported: 1 } }",
+				"message not text | { regardingTheFailureFeedbackForTheTestCases: { theFailureMessageForOtherExceptionsIs: 1 } }",
+				"unknown level | { regardingTheFailureFeedbackForTheTestCases: { theSecurityViolationFeedbackLevelIs: LOUD } }",
+				"visibility without deadline | { regardingTheVisibilityAndScheduleOfTheTestCases: { testsNotListedHereAreHidden: false } }",
+				"visibility without switch | { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC' } }",
+				"extension not a duration | { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: false, theDeadlineIsExtendedBy: 'later' } }",
+				"hidden list not a list | { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: false, theFollowingTestsAreHidden: 'org.example.A' } }" })
+		void malformedSectionsAreRejected(String description, String section, @TempDir Path tempDir)
+				throws IOException {
+			Path policyFile = tempDir.resolve("malformed.yaml");
 			Files.writeString(policyFile,
-					minimalPolicy().stripTrailing() + "\n  theFollowingTestBehaviorIsConfigured: null\n");
+					minimalPolicy(2).stripTrailing() + "\n  theFollowingTestBehaviorIsConfigured: " + section + "\n");
+			assertThrows(SecurityException.class, () -> reader.readSecurityPolicyFrom(policyFile), description);
+		}
 
-			assertThrows(SecurityException.class, () -> reader.readSecurityPolicyFrom(policyFile));
+		/**
+		 * Every field of the category is read into the record.
+		 *
+		 * @param tempDir where the policy is written.
+		 * @throws IOException if the policy cannot be written.
+		 */
+		@Test
+		@DisplayName("Should parse the visibility category with every field")
+		void theVisibilityCategoryParses(@TempDir Path tempDir) throws IOException {
+			TestBehaviorConfiguration behavior = behavior(tempDir, """
+
+					    regardingTheVisibilityAndScheduleOfTheTestCases:
+					      theDeadlineIs: "2000-01-01 00:00 UTC"
+					      theDeadlineIsExtendedBy: "36 HOURS"
+					      theHiddenTestsAreRunBefore: "1990-01-01 00:00 UTC"
+					      testsNotListedHereAreHidden: false
+					      theFollowingTestsAreHidden: ["org.example.A#m"]
+					      theFollowingTestsArePublic: ["org.example.B"]
+					""");
+			VisibilityAndScheduleConfiguration visibility = behavior.regardingTheVisibilityAndScheduleOfTheTestCases();
+			assertEquals(ZonedDateTime.parse("2000-01-02T12:00Z[UTC]"), visibility.effectiveDeadline());
+			assertEquals(Optional.of(Duration.ofHours(36)), visibility.extension());
+			assertEquals(Optional.of(ZonedDateTime.parse("1990-01-01T00:00Z[UTC]")), visibility.alwaysRunBefore());
+			assertEquals(Boolean.FALSE, visibility.testsNotListedHereAreHidden());
+			assertEquals(List.of("org.example.A#m"), visibility.theFollowingTestsAreHidden());
+			assertEquals(List.of("org.example.B"), visibility.theFollowingTestsArePublic());
+		}
+
+		/**
+		 * Every malformed section is refused when the policy is read, naming the
+		 * offending field or key.
+		 *
+		 * @param description the case.
+		 * @param section     the section text.
+		 * @param named       the field or key the refusal names.
+		 * @param tempDir     where the policy is written.
+		 * @throws IOException if the policy cannot be written.
+		 */
+		@ParameterizedTest(name = "[{index}] {0}")
+		@DisplayName("Should reject every malformed visibility section, naming the offender")
+		@CsvSource(delimiter = '|', value = { "wrapper not an object | [] | theFollowingTestBehaviorIsConfigured",
+				"wrapper explicit null | null | theFollowingTestBehaviorIsConfigured",
+				"unknown category | { regardingSomethingElse: {} } | regardingSomethingElse",
+				"category explicit null | { regardingTheVisibilityAndScheduleOfTheTestCases: null } | regardingTheVisibilityAndScheduleOfTheTestCases",
+				"field explicit null | { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: null } } | testsNotListedHereAreHidden",
+				"visibility without deadline | { regardingTheVisibilityAndScheduleOfTheTestCases: { testsNotListedHereAreHidden: false } } | theDeadlineIs",
+				"visibility without switch | { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC' } } | testsNotListedHereAreHidden",
+				"extension not a duration | { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: false, theDeadlineIsExtendedBy: 'later' } } | theDeadlineIsExtendedBy",
+				"hidden list not a list | { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: false, theFollowingTestsAreHidden: 'org.example.A' } } | theFollowingTestsAreHidden" })
+		void malformedVisibilitySectionsAreRejected(String description, String section, String named,
+				@TempDir Path tempDir) throws IOException {
+			Path policyFile = tempDir.resolve("malformed.yaml");
+			Files.writeString(policyFile,
+					minimalPolicy(2).stripTrailing() + "\n  theFollowingTestBehaviorIsConfigured: " + section + "\n");
+			assertRefusalNames(policyFile, named);
+		}
+
+		/**
+		 * A quoted visibility switch is refused as a required true or false, without
+		 * suggesting to leave out a field the category requires.
+		 *
+		 * @param tempDir where the policy is written.
+		 * @throws IOException if the policy cannot be written.
+		 */
+		@Test
+		@DisplayName("Should refuse a quoted visibility switch as required")
+		void aQuotedVisibilitySwitchIsRefusedAsRequired(@TempDir Path tempDir) throws IOException {
+			Path policyFile = tempDir.resolve("switch.yaml");
+			Files.writeString(policyFile, minimalPolicy(2).stripTrailing()
+					+ "\n  theFollowingTestBehaviorIsConfigured: { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: 'true' } }\n");
+			Locale displayLocale = Locale.getDefault(Locale.Category.DISPLAY);
+			try {
+				Locale.setDefault(Locale.Category.DISPLAY, Locale.ENGLISH);
+				String refusal = assertThrows(SecurityException.class, () -> reader.readSecurityPolicyFrom(policyFile))
+						.getMessage();
+				assertTrue(refusal.contains("testsNotListedHereAreHidden")
+						&& refusal.contains("written without quotes.") && !refusal.contains("left out"), refusal);
+			} finally {
+				Locale.setDefault(Locale.Category.DISPLAY, displayLocale);
+			}
+		}
+
+		/**
+		 * A date the policy cannot use is refused with a first line naming its field,
+		 * not only the inner parser's text: one that is not a date, and one the clocks
+		 * skip or repeat in its time zone.
+		 *
+		 * @param field   the date's field.
+		 * @param value   the date.
+		 * @param tempDir where the policy is written.
+		 * @throws IOException if the policy cannot be written.
+		 */
+		@ParameterizedTest(name = "[{index}] {0} = {1}")
+		@DisplayName("Should name the field of a date it cannot use")
+		@CsvSource(delimiter = '|', value = { "theDeadlineIs | 2000-13-01 00:00 UTC",
+				"theHiddenTestsAreRunBefore | 2000-13-01 00:00 UTC", "theDeadlineIs | 2026-03-29 02:30 Europe/Berlin",
+				"theHiddenTestsAreRunBefore | 2026-10-25 02:30 Europe/Berlin" })
+		void anUnusableDateNamesItsField(String field, String value, @TempDir Path tempDir) throws IOException {
+			String deadline = "theDeadlineIs".equals(field) ? value : "2000-01-01 00:00 UTC";
+			String before = "theHiddenTestsAreRunBefore".equals(field) ? ", theHiddenTestsAreRunBefore: '" + value + "'"
+					: "";
+			Path policyFile = tempDir.resolve("date.yaml");
+			Files.writeString(policyFile, minimalPolicy(2).stripTrailing()
+					+ "\n  theFollowingTestBehaviorIsConfigured: { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '"
+					+ deadline + "', testsNotListedHereAreHidden: false" + before + " } }\n");
+			Locale displayLocale = Locale.getDefault(Locale.Category.DISPLAY);
+			try {
+				Locale.setDefault(Locale.Category.DISPLAY, Locale.ENGLISH);
+				SecurityException refused = assertThrows(SecurityException.class,
+						() -> reader.readSecurityPolicyFrom(policyFile));
+				assertTrue(
+						refused.getMessage().lines().findFirst().orElseThrow()
+								.contains("regardingTheVisibilityAndScheduleOfTheTestCases." + field + " is"),
+						refused::getMessage);
+			} finally {
+				Locale.setDefault(Locale.Category.DISPLAY, displayLocale);
+			}
+		}
+
+		/**
+		 * Category names that were never released are refused.
+		 *
+		 * @param category the old category name.
+		 * @param body     the category's YAML.
+		 * @param tempDir  the folder for the policy file.
+		 * @throws IOException if the policy file cannot be written
+		 */
+		@ParameterizedTest(name = "[{index}] {0}")
+		@DisplayName("Should reject the unreleased keys the separate pull requests used")
+		@CsvSource(delimiter = '|', value = { "regardingStrictTimeouts | { theStrictTimeoutIs: '1 SECONDS' }",
+				"regardingOutputMirroring | { theOutputIsMirrored: true }",
+				"regardingPrivilegedExceptions | { onlyPrivilegedExceptionsAreReported: true }",
+				"regardingHiddenTests | { theDeadlineIs: '2000-01-01 00:00 UTC', unlistedTestsAreHidden: false }" })
+		void oldCategoryKeysAreRejected(String category, String body, @TempDir Path tempDir) throws IOException {
+			Path policyFile = tempDir.resolve("old.yaml");
+			Files.writeString(policyFile, minimalPolicy(2).stripTrailing()
+					+ "\n  theFollowingTestBehaviorIsConfigured: { " + category + ": " + body + " }\n");
+			assertRefusalNames(policyFile, category);
+		}
+
+		/**
+		 * A field name from an earlier draft of the format is refused, naming it.
+		 *
+		 * @param field   the old field name.
+		 * @param section the section using it.
+		 * @param tempDir where the policy is written.
+		 * @throws IOException if the policy cannot be written.
+		 */
+		@ParameterizedTest(name = "[{index}] {0}")
+		@DisplayName("Should reject the unreleased field names inside the new categories")
+		@CsvSource(delimiter = '|', value = {
+				"theTimeUnitIs | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1 SECONDS', theTimeUnitIs: SECONDS } }",
+				"theTerminationGraceUnitIs | { regardingTheStrictTimeoutForTheTestCases: { theStrictTimeoutIs: '1 SECONDS', theTerminationGraceUnitIs: SECONDS } }",
+				"theMaximumCharacterCountIs | { regardingTheOutputOfTheTestCases: { theMaximumCharacterCountIs: 5 } }",
+				"theFailureMessageIs | { regardingTheFailureFeedbackForTheTestCases: { theFailureMessageIs: 'x' } }",
+				"unlistedTestsAreHidden | { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: false, unlistedTestsAreHidden: false } }",
+				"hiddenTestsAlwaysRunBefore | { regardingTheVisibilityAndScheduleOfTheTestCases: { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: false, hiddenTestsAlwaysRunBefore: '1990-01-01 00:00 UTC' } }" })
+		void oldFieldNamesAreRejected(String field, String section, @TempDir Path tempDir) throws IOException {
+			Path policyFile = tempDir.resolve("old-field.yaml");
+			Files.writeString(policyFile,
+					minimalPolicy(2).stripTrailing() + "\n  theFollowingTestBehaviorIsConfigured: " + section + "\n");
+			assertRefusalNames(policyFile, field);
+		}
+
+		/**
+		 * Asserts that reading a policy is refused as a policy error and that the
+		 * refusal, or one of its causes, names the field or key.
+		 *
+		 * @param policyFile the policy.
+		 * @param named      the field or key.
+		 */
+		private void assertRefusalNames(Path policyFile, String named) {
+			SecurityException refused = assertThrows(SecurityException.class,
+					() -> reader.readSecurityPolicyFrom(policyFile));
+			assertTrue(
+					Stream.iterate((Throwable) refused, java.util.Objects::nonNull, Throwable::getCause)
+							.map(Throwable::getMessage).anyMatch(text -> text != null && text.contains(named)),
+					() -> "no cause names " + named + ": " + refused);
+		}
+
+		/**
+		 * A version 1 policy file that sets a test-behaviour category is refused, and
+		 * the refusal the instructor sees names the version it needs.
+		 *
+		 * @param category the category's policy key.
+		 * @param body     the category's YAML.
+		 * @param tempDir  the folder for the policy file.
+		 * @throws IOException if the policy file cannot be written
+		 */
+		@ParameterizedTest(name = "[{index}] {0}")
+		@DisplayName("Should refuse a test-behaviour category in a version 1 policy")
+		@CsvSource(delimiter = '|', value = {
+				"regardingTheStrictTimeoutForTheTestCases | { theStrictTimeoutIs: '2 SECONDS' }",
+				"regardingTheOutputOfTheTestCases | {}", "regardingTheFailureFeedbackForTheTestCases | {}",
+				"regardingTheVisibilityAndScheduleOfTheTestCases | { theDeadlineIs: '2000-01-01 00:00 UTC', testsNotListedHereAreHidden: false }" })
+		void aVersionOneFileRefusesTheCategory(String category, String body, @TempDir Path tempDir) throws IOException {
+			Path policyFile = tempDir.resolve("version-one.yaml");
+			Files.writeString(policyFile, minimalPolicy().stripTrailing()
+					+ "\n  theFollowingTestBehaviorIsConfigured: { " + category + ": " + body + " }\n");
+			SecurityException failure = assertThrows(SecurityException.class,
+					() -> reader.readSecurityPolicyFrom(policyFile));
+			String expected = Messages.localized("policy.version.test.behavior", 1, category,
+					AresConstants.TEST_BEHAVIOR_POLICY_VERSION);
+			assertTrue(Stream.iterate((Throwable) failure, Objects::nonNull, Throwable::getCause)
+					.map(Throwable::getMessage).anyMatch(message -> message != null && message.contains(expected)),
+					"the refusal names the version: " + expected);
+		}
+
+		/** Reads a policy text from a temporary file. */
+		private SecurityPolicy read(Path tempDir, String text) throws IOException {
+			Path policyFile = tempDir.resolve("policy.yaml");
+			Files.writeString(policyFile, text);
+			return reader.readSecurityPolicyFrom(policyFile);
+		}
+
+		/** Reads the test behaviour of the minimal policy with the given section. */
+		private TestBehaviorConfiguration behavior(Path tempDir, String section) throws IOException {
+			return read(tempDir,
+					minimalPolicy(2).stripTrailing() + "\n  theFollowingTestBehaviorIsConfigured: " + section + "\n")
+							.regardingTheSupervisedCode().theFollowingTestBehaviorIsConfigured();
 		}
 	}
 
@@ -587,15 +985,16 @@ public class SecurityPolicyYAMLReaderTest {
 		}
 
 		/**
-		 * Writes a policy file.
+		 * Writes a policy file and returns its real path, the one the reader names in
+		 * its messages (on Windows a temporary folder may be given in short form).
 		 *
 		 * @param folder  where to write it.
 		 * @param content the YAML text.
-		 * @return the file.
+		 * @return the file's real path.
 		 * @throws IOException if it cannot be written.
 		 */
 		private Path policy(Path folder, String content) throws IOException {
-			return Files.writeString(folder.resolve("policy.yaml"), content);
+			return Files.writeString(folder.resolve("policy.yaml"), content).toRealPath();
 		}
 
 		@Test
@@ -1132,9 +1531,12 @@ public class SecurityPolicyYAMLReaderTest {
 		};
 	}
 
-	private static String minimalPolicy() {
-		return """
-				thisPolicyFileCompliesToThePolicyVersion: 1
+	@Nested
+	@DisplayName("Preset and parent file keys")
+	class PresetTests {
+
+		/** Everything of a minimal policy below its version line. */
+		private static final String BODY = """
 				regardingTheSupervisedCode:
 				  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
 				  theFollowingClassesAreTestClasses: []
@@ -1146,5 +1548,248 @@ public class SecurityPolicyYAMLReaderTest {
 				    regardingPackageImports: []
 				    regardingTimeouts: []
 				""";
+
+		/**
+		 * Writes a minimal policy with extra top-level lines and reads it.
+		 *
+		 * @param tempDir  the folder to write it in.
+		 * @param topLevel the extra top-level lines.
+		 * @return the policy as read.
+		 * @throws IOException if the file cannot be written.
+		 */
+		private SecurityPolicy read(Path tempDir, String topLevel) throws IOException {
+			Path policyFile = tempDir.resolve("policy.yaml");
+			Files.writeString(policyFile, "thisPolicyFileCompliesToThePolicyVersion: 1\n" + topLevel + BODY);
+			return reader.readSecurityPolicyFrom(policyFile);
+		}
+
+		/**
+		 * The message of the refusal that reading such a policy throws.
+		 *
+		 * @param tempDir  the folder to write it in.
+		 * @param topLevel the extra top-level lines.
+		 * @return the message.
+		 */
+		private String rejection(Path tempDir, String topLevel) {
+			return assertThrows(SecurityException.class, () -> read(tempDir, topLevel)).getMessage();
+		}
+
+		/** Should accept an empty preset list and leave the policy unchanged. */
+		@Test
+		@DisplayName("Should accept an empty preset list and leave the policy unchanged")
+		void shouldAcceptAnEmptyPresetList(@TempDir Path tempDir) throws IOException {
+			SecurityPolicy policy = read(tempDir, "basedOnTheFollowingPresets: []\n");
+
+			assertTrue(policy.basedOnTheFollowingPresets().isEmpty());
+			assertTrue(policy.regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
+					.regardingPackageImports().isEmpty());
+		}
+
+		/** Should merge every listed preset into the read policy. */
+		@Test
+		@DisplayName("Should merge every listed preset into the read policy")
+		void shouldMergeEveryListedPreset(@TempDir Path tempDir) throws IOException {
+			SecurityPolicy policy = read(tempDir, "basedOnTheFollowingPresets: [MOCKITO, JUNIT]\n");
+
+			assertEquals(List.of(SecurityPolicyPreset.MOCKITO, SecurityPolicyPreset.JUNIT),
+					policy.basedOnTheFollowingPresets());
+			assertEquals(List.of(new PackagePermission("org.mockito"), new PackagePermission("org.junit.jupiter.api")),
+					policy.regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
+							.regardingPackageImports());
+		}
+
+		/** Should default to no preset and no parent when the keys are absent. */
+		@Test
+		@DisplayName("Should default to no preset and no parent when the keys are absent")
+		void shouldNotRequireEitherKey(@TempDir Path tempDir) throws IOException {
+			Path policyFile = tempDir.resolve("no-preset.yaml");
+			Files.writeString(policyFile, minimalPolicy());
+
+			SecurityPolicy policy = reader.readSecurityPolicyFrom(policyFile);
+
+			assertTrue(policy.basedOnTheFollowingPresets().isEmpty());
+			assertNull(policy.extendsThePolicyFile());
+		}
+
+		/** Should reject an unknown preset name, naming the entry. */
+		@Test
+		@DisplayName("Should reject an unknown preset name, naming the entry")
+		void shouldRejectAnUnknownPresetName(@TempDir Path tempDir) {
+			assertThat(rejection(tempDir, "basedOnTheFollowingPresets: [MOCKITO, DOES_NOT_EXIST]\n"))
+					.contains("basedOnTheFollowingPresets[1]").contains("DOES_NOT_EXIST");
+		}
+
+		/** Should reject an explicit null preset list. */
+		@Test
+		@DisplayName("Should reject an explicit null preset list")
+		void shouldRejectANullPresetList(@TempDir Path tempDir) {
+			assertThat(rejection(tempDir, "basedOnTheFollowingPresets: null\n"))
+					.contains(Messages.localized("policy.schema.null.list", "basedOnTheFollowingPresets"));
+		}
+
+		/** Should reject a single preset name written without a list. */
+		@Test
+		@DisplayName("Should reject a single preset name written without a list")
+		void shouldRejectAPresetNameThatIsNoList(@TempDir Path tempDir) {
+			assertThat(rejection(tempDir, "basedOnTheFollowingPresets: MOCKITO\n"))
+					.contains("basedOnTheFollowingPresets").contains("MOCKITO");
+		}
+
+		/** Should reject the unreleased singular key as unknown. */
+		@Test
+		@DisplayName("Should reject the unreleased singular key as unknown")
+		void shouldRejectTheSingularKey(@TempDir Path tempDir) {
+			assertThat(rejection(tempDir, "basedOnTheFollowingPreset: MOCKITO\n"))
+					.contains(Messages.localized("policy.schema.unknown.field",
+							Messages.localized("policy.schema.root"), "basedOnTheFollowingPreset",
+							"basedOnTheFollowingPresets, extendsThePolicyFile, regardingTheSupervisedCode, "
+									+ "thisPolicyFileCompliesToThePolicyVersion"));
+		}
+
+		/** Should reject a blank parent file. */
+		@Test
+		@DisplayName("Should reject a blank parent file")
+		void shouldRejectABlankParentFile(@TempDir Path tempDir) {
+			assertThat(rejection(tempDir, "extendsThePolicyFile: \"  \"\n")).contains("extendsThePolicyFile");
+		}
+
+		/** Should reject an absolute parent file. */
+		@Test
+		@DisplayName("Should reject an absolute parent file")
+		void shouldRejectAnAbsoluteParentFile(@TempDir Path tempDir) {
+			assertThat(rejection(tempDir, "extendsThePolicyFile: \"/etc/policy.yaml\"\n")).contains(Messages
+					.localized("policy.schema.parent.absolute", "extendsThePolicyFile", "\"/etc/policy.yaml\""));
+		}
+
+		/**
+		 * Reads a standalone policy stored as an entry of a JAR, which has no real
+		 * path, and checks that the composed result names the path as given.
+		 */
+		@Test
+		@DisplayName("Should still read a standalone policy from a JAR entry")
+		void shouldReadAStandalonePolicyFromAJarEntry(@TempDir Path tempDir) throws IOException {
+			Path jar = tempDir.resolve("fixture.jar");
+			try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+				out.putNextEntry(new JarEntry("policy.yaml"));
+				out.write(minimalPolicy().getBytes(StandardCharsets.UTF_8));
+				out.closeEntry();
+			}
+			Path entry = jar.resolve("policy.yaml");
+
+			assertNotNull(reader.readSecurityPolicyFrom(entry));
+			assertEquals(List.of(entry), reader.readComposedSecurityPolicyFrom(entry, List.of()).policyFiles());
+		}
+
+		/**
+		 * Reads a policy stored as an entry of a JAR that names a parent stored next to
+		 * it, and checks that the parent is refused, since an entry has no folder on
+		 * disk to look the parent up in.
+		 */
+		@Test
+		@DisplayName("Should refuse a parent named by a policy in a JAR entry")
+		void shouldRefuseAParentNamedByAPolicyInAJarEntry(@TempDir Path tempDir) throws IOException {
+			Path jar = tempDir.resolve("fixture.jar");
+			try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+				out.putNextEntry(new JarEntry("policy.yaml"));
+				out.write(("thisPolicyFileCompliesToThePolicyVersion: 1\nextendsThePolicyFile: \"base.yaml\"\n" + BODY)
+						.getBytes(StandardCharsets.UTF_8));
+				out.closeEntry();
+				out.putNextEntry(new JarEntry("base.yaml"));
+				out.write(minimalPolicy().getBytes(StandardCharsets.UTF_8));
+				out.closeEntry();
+			}
+			Path entry = jar.resolve("policy.yaml");
+
+			SecurityException refusal = assertThrows(SecurityException.class,
+					() -> reader.readComposedSecurityPolicyFrom(entry, List.of()));
+			assertEquals(Messages.localized("security.policy.parent.missing", "base.yaml", entry),
+					refusal.getMessage());
+		}
+
+		/**
+		 * Reads a policy through a link and checks that the file listed for protection
+		 * is the file the link pointed at when it was read.
+		 */
+		@Test
+		@DisplayName("Should list the real file it read when the policy is named through a link")
+		void shouldListTheRealFileReadThroughALink(@TempDir Path tempDir) throws IOException {
+			Path target = tempDir.resolve("target.yaml");
+			Files.writeString(target, minimalPolicy());
+			Path link = tempDir.resolve("link.yaml");
+			try {
+				Files.createSymbolicLink(link, target);
+			} catch (UnsupportedOperationException | IOException unsupported) {
+				Assumptions.abort("symbolic links are not supported here");
+			}
+
+			assertEquals(List.of(target.toRealPath()),
+					reader.readComposedSecurityPolicyFrom(link, List.of()).policyFiles());
+		}
+
+		/**
+		 * Checks that the default composed read, for a format without composition,
+		 * reads the policy and lists its real path rather than the name it was given.
+		 */
+		@Test
+		@DisplayName("Should list the real path from the default composed read")
+		void shouldListTheRealPathFromTheDefaultComposedRead(@TempDir Path tempDir) throws IOException {
+			Files.createDirectories(tempDir.resolve("sub"));
+			Path policyFile = tempDir.resolve("policy.yaml");
+			Files.writeString(policyFile, minimalPolicy());
+			SecurityPolicyReader plain = new SecurityPolicyReader(yamlMapper) {
+				/**
+				 * Hands the reading to this test's YAML reader.
+				 *
+				 * @param securityPolicyPath the policy file.
+				 * @return the policy as read.
+				 */
+				@Override
+				public SecurityPolicy readSecurityPolicyFrom(Path securityPolicyPath) {
+					return reader.readSecurityPolicyFrom(securityPolicyPath);
+				}
+			};
+
+			assertEquals(List.of(policyFile.toRealPath()), plain
+					.readComposedSecurityPolicyFrom(tempDir.resolve("sub/../policy.yaml"), List.of()).policyFiles());
+		}
+
+		/** Should reject both keys inside a preset file. */
+		@Test
+		@DisplayName("Should reject both keys inside a preset file")
+		void shouldRejectBothKeysInsideAPreset() throws IOException {
+			for (String key : List.of("basedOnTheFollowingPresets: [JUNIT]", "extendsThePolicyFile: \"base.yaml\"")) {
+				JsonNode presetRoot = yamlMapper
+						.readTree("thisPolicyFileCompliesToThePolicyVersion: 1\n" + key + "\n" + BODY);
+
+				assertThrows(MismatchedInputException.class,
+						() -> SecurityPolicySchemaValidator.validate(presetRoot, false), key);
+			}
+		}
+	}
+
+	private static String minimalPolicy() {
+		return minimalPolicy(1);
+	}
+
+	/**
+	 * The smallest valid policy, declaring the given policy-format version.
+	 *
+	 * @param version the declared version.
+	 * @return the policy text.
+	 */
+	private static String minimalPolicy(int version) {
+		return """
+				thisPolicyFileCompliesToThePolicyVersion: %d
+				regardingTheSupervisedCode:
+				  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
+				  theFollowingClassesAreTestClasses: []
+				  theFollowingResourceAccessesArePermitted:
+				    regardingFileSystemInteractions: []
+				    regardingNetworkConnections: []
+				    regardingCommandExecutions: []
+				    regardingThreadCreations: []
+				    regardingPackageImports: []
+				    regardingTimeouts: []
+				""".formatted(version);
 	}
 }

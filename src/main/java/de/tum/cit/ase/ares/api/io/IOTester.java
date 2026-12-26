@@ -42,6 +42,12 @@ public final class IOTester {
 	 */
 	private static final Object INSTALLATION_LOCK = new Object();
 
+	/**
+	 * The standard output and error as {@link #consoleStreamsFoundFirst()} first
+	 * found them, kept for the rest of the JVM; {@code null} until then.
+	 */
+	private static PrintStream[] consoleStreamsFoundFirst;
+
 	private final InputStream oldIn;
 
 	private final TestInStream in;
@@ -78,7 +84,8 @@ public final class IOTester {
 		// initialize test streams
 		in = new TestInStream(inTester);
 		out = new TestOutStream(outTester, mirrorOutput ? PermanentConsoleStreams.consoleOut() : null, maxChars);
-		err = new TestOutStream(errTester, mirrorOutput ? PermanentConsoleStreams.consoleErr() : null, maxChars);
+		err = new TestOutStream(errTester, mirrorOutput ? PermanentConsoleStreams.consoleErr() : null, maxChars,
+				"output_tester.error_output_maxExceeded"); //$NON-NLS-1$
 	}
 
 	/**
@@ -244,6 +251,38 @@ public final class IOTester {
 	 */
 	public OutputTester err() {
 		return getErrTester();
+	}
+
+	/**
+	 * The classes of the streams between {@code System.out} and the console: the
+	 * capture of a test, and the permanent stream with the byte stream below it.
+	 * Ares uses them to recognise its own streams.
+	 *
+	 * @return a new array of the classes
+	 */
+	@API(status = Status.INTERNAL)
+	public static Class<?>[] outputStreamClasses() {
+		return new Class<?>[] { TestOutStream.class, SwitchablePrintStream.class,
+				SwitchablePrintStream.Forwarder.class };
+	}
+
+	/**
+	 * Returns the standard output and error as found on the first call in this JVM,
+	 * and the same two streams on every later call. Where a permanent stream is in
+	 * place, it is the console behind it. Ares calls this before it first guards a
+	 * test, so no student code has replaced them yet.
+	 *
+	 * @return a copy holding the standard output, then the standard error
+	 */
+	@API(status = Status.INTERNAL)
+	public static PrintStream[] consoleStreamsFoundFirst() {
+		synchronized (INSTALLATION_LOCK) {
+			if (consoleStreamsFoundFirst == null) {
+				consoleStreamsFoundFirst = new PrintStream[] { PermanentConsoleStreams.behind(System.out),
+						PermanentConsoleStreams.behind(System.err) };
+			}
+			return consoleStreamsFoundFirst.clone();
+		}
 	}
 
 	public static boolean isInstalled() {

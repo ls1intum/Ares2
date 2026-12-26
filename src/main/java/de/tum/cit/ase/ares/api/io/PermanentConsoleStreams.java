@@ -27,6 +27,9 @@ public final class PermanentConsoleStreams {
 	/** The permanent error output, null until the first installation. */
 	private static SwitchablePrintStream err;
 
+	/** Whether the run was abandoned, so no console is put back any more. */
+	private static boolean discarding;
+
 	/** Not to be created. */
 	private PermanentConsoleStreams() {
 	}
@@ -148,6 +151,71 @@ public final class PermanentConsoleStreams {
 		synchronized (LOCK) {
 			out.replaceConsole(newOut);
 			err.replaceConsole(newErr);
+		}
+	}
+
+	/**
+	 * Makes both permanent streams write to the given stream instead of the console
+	 * until the returned action runs. A test's capture that is in place stays. Used
+	 * while a hidden test runs, so a stored reference shows nothing of it either.
+	 *
+	 * @param sink where the output goes meanwhile
+	 * @return the action that puts the consoles and the permanent streams back
+	 */
+	public static Runnable redirectConsoleTo(PrintStream sink) {
+		synchronized (LOCK) {
+			install();
+			SwitchablePrintStream.Consoles previousOut = out.redirectConsole(sink);
+			SwitchablePrintStream.Consoles previousErr = err.redirectConsole(sink);
+			return () -> putBack(previousOut, previousErr);
+		}
+	}
+
+	/**
+	 * Puts the consoles from before a redirection back, unless the run was
+	 * abandoned meanwhile, and sets the permanent streams back.
+	 *
+	 * @param previousOut the consoles of the standard output
+	 * @param previousErr the consoles of the error output
+	 */
+	private static void putBack(SwitchablePrintStream.Consoles previousOut,
+			SwitchablePrintStream.Consoles previousErr) {
+		synchronized (LOCK) {
+			if (!discarding) {
+				out.putConsolesBack(previousOut);
+				err.putConsolesBack(previousErr);
+			}
+			restore();
+		}
+	}
+
+	/**
+	 * Discards for good what is written outside a capture, also through a stored
+	 * reference, and takes a capture in place away. Used once a run is abandoned,
+	 * so code that prints without end cannot fill the build log.
+	 *
+	 * @param sink the stream that discards everything
+	 */
+	public static void discardFromNowOn(PrintStream sink) {
+		synchronized (LOCK) {
+			discarding = true;
+			install();
+			replaceConsole(sink, sink);
+			switchToConsole();
+		}
+	}
+
+	/**
+	 * Gives the stream that output to the given stream reaches between tests: the
+	 * console behind a permanent stream, or the given stream itself.
+	 *
+	 * @param stream the stream, such as {@code System.err}
+	 * @return the console behind it
+	 */
+	public static PrintStream behind(PrintStream stream) {
+		synchronized (LOCK) {
+			return stream instanceof SwitchablePrintStream permanent && isPermanent(permanent) ? permanent.console()
+					: stream;
 		}
 	}
 
