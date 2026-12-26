@@ -332,7 +332,7 @@ Two versions are pinned. `RESERVED_PACKAGE_PREFIX_VERSION = 4` is the prefix dat
 
 ### Maven
 
-Apply the shipped `MavenReservedPackages.xml`, a `maven-antrun-plugin` check that scans `${project.build.outputDirectory}`. It runs at `process-resources`, after Maven copies the resources and before the compiler runs, and again at `process-classes`, after compilation. The first run stops a service file that makes the compiler run an annotation processor from the submission. Both phases precede `test`, so `mvn test` runs it. Version 2 changed nothing for Maven. Version 3 adds the framework files described below, the generated package and the run before compilation.
+Apply the shipped `MavenReservedPackages.xml`, a `maven-antrun-plugin` check that scans `${project.build.outputDirectory}`. It runs at `process-resources`, after Maven copies the resources and before the compiler runs, and again at `process-classes`, after compilation. The first run stops a service file that makes the compiler run an annotation processor from the submission. Both phases precede `test`, so `mvn test` runs it. Version 2 changed nothing for Maven. Version 3 adds the framework files described below, the generated package and the run before compilation. If your exercise has an execution of `maven-antrun-plugin` of its own, write `<target combine.self="override">` in it, since Maven otherwise adds the tasks of this check to it.
 
 ### About the forbidden package list
 

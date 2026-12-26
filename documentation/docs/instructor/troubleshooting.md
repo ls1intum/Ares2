@@ -202,15 +202,17 @@ and a `module-info.class`, whose `provides` lines can do the same. The message n
 exercise that needs such a file keeps it in `src/test/resources`, which belongs to the
 instructor. The build boundary rejects the same files before the tests start.
 
-Ares runs this check when JUnit opens the test run. That is too late for a JUnit listener named in
+In Postcompile, Ares runs this check when JUnit opens the test run. A Precompile exercise has no such
+check, so there only version 3 of the build boundary refuses these files. The check at the start of
+the run is too late for a JUnit listener named in
 a service file, which JUnit creates even earlier, and for an annotation processor, which the
-compiler runs. Only version 3 of the build boundary stops these: under Maven it rejects the files
+compiler runs. Only the build boundary stops these: under Maven it rejects the files
 before the compiler starts, and under both build tools before the first test.
 
 Under both build tools the build stops with
-`Ares reserved-package validation 3 rejected student output: [...]`, which lists the files. Gradle
+`Ares reserved-package validation 3 rejected student output:`, followed by the files. Gradle
 names them relative to the output folder, Maven with their full path. The boundary further refuses any file in the folder of a package
-Ares reserves for itself. When an older boundary lets the build pass, Ares refuses the run at its
+Ares reserves for itself. When an older boundary lets the build pass, Ares refuses a Postcompile run at its
 start with a message that names the file and its folder. That check looks only in the default
 output folders `target/classes`, `build/classes/java/main` and `build/resources/main`, below the
 folder the tests run in, and not in an output folder the build was told to use instead. It refuses
