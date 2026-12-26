@@ -357,7 +357,10 @@ class CallGraphCoverageTest {
 	 * @throws IOException if a file cannot be written
 	 */
 	@ParameterizedTest
-	@ValueSource(strings = { "IntUnaryOperator u; int f(int n) { return n; } void f() { u = this::f; }",
+	@ValueSource(strings = {
+			"static IntUnaryOperator u; static int f(int n) { return n; }"
+					+ " void f() { new Object() { void go() { u = A::f; } }; }",
+			"IntUnaryOperator u; int f(int n) { return n; } void f() { u = this::f; }",
 			"static int by(A a, A b) { return 0; } int v() { return 1; } static List<A> by(List<A> l, boolean d) {"
 					+ " Comparator<A> c = d ? A::by : Comparator.comparing(A::v); l.sort(c); return l; }",
 			"static int add(int a, int b) { return a + b; } static int add(int[] n) {"

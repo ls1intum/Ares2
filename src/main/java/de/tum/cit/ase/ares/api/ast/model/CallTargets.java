@@ -16,9 +16,10 @@ import com.github.javaparser.ast.AccessSpecifier;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
-import com.github.javaparser.ast.body.BodyDeclaration;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.ConstructorDeclaration;
+import com.github.javaparser.ast.body.FieldDeclaration;
+import com.github.javaparser.ast.body.InitializerDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.expr.Expression;
@@ -184,31 +185,46 @@ final class CallTargets {
 	}
 
 	/**
-	 * The method or constructor around a node or, in a field initialiser or an
-	 * initialiser block, every constructor of the class, since each runs it.
+	 * The methods and constructors around a node, those around an anonymous class
+	 * included, since a call in it counts for them too. A field initialiser or an
+	 * initialiser block stands for every constructor of its class, since each runs
+	 * it.
 	 *
 	 * @param node the node
 	 * @return the qualified signatures
 	 */
 	private static Set<String> enclosingSignatures(Node node) {
-		Optional<Node> member = node.findAncestor(BodyDeclaration.class).map(Node.class::cast);
-		if (member.isEmpty()) {
-			return Set.of();
+		Set<String> signatures = new LinkedHashSet<>();
+		Optional<Node> current = node.getParentNode();
+		while (current.isPresent()) {
+			signatures.addAll(signaturesRunning(current.get()));
+			current = current.get().getParentNode();
 		}
-		if (member.get() instanceof ConstructorDeclaration constructor) {
-			return Set.of(signatureOf(constructor));
+		return signatures;
+	}
+
+	/**
+	 * The methods or constructors that run the code of a class member.
+	 *
+	 * @param member the node, which may be no member at all
+	 * @return the qualified signatures, empty if there are none or they are unknown
+	 */
+	private static List<String> signaturesRunning(Node member) {
+		if (member instanceof ConstructorDeclaration constructor) {
+			return List.of(signatureOf(constructor));
 		}
 		try {
-			if (member.get() instanceof MethodDeclaration method) {
-				return Set.of(method.resolve().getQualifiedSignature());
+			if (member instanceof MethodDeclaration method) {
+				return List.of(method.resolve().getQualifiedSignature());
 			}
-			return member.get().findAncestor(TypeDeclaration.class).stream()
-					.flatMap(type -> ((TypeDeclaration<?>) type).resolve().getConstructors().stream())
-					.map(ResolvedConstructorDeclaration::getQualifiedSignature).collect(Collectors.toSet());
+			if ((member instanceof FieldDeclaration || member instanceof InitializerDeclaration)
+					&& member.getParentNode().orElse(null) instanceof TypeDeclaration<?> type) {
+				return signatures(type.resolve().getConstructors());
+			}
 		} catch (RuntimeException | StackOverflowError e) {
-			LOG.debug("No enclosing method found for {}", node, e); //$NON-NLS-1$
-			return Set.of();
+			LOG.debug("No enclosing method found for {}", member, e); //$NON-NLS-1$
 		}
+		return List.of();
 	}
 
 	/**

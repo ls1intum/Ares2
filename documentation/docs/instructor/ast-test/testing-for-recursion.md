@@ -139,7 +139,8 @@ any other form fails the test with "does not match the regular expression".
   functional test instead.
 - A method reference such as `this::f` whose type the parser cannot tell counts for every overload
   of `f`, whatever its parameters. The method that holds the reference is left out if others fit,
-  since a reference to an overload is common in honest code.
+  since a reference to an overload is common in honest code. A method that has overloads and calls
+  itself only through such a reference is therefore not found.
 - `startingWithMethod` and `excludeMethods` reject a name with a parameter of a primitive type such
   as `int`, and a name with more than one parameter. Neither of them can therefore name
   `fib(int)` today. Use them for methods without parameters or with one parameter of a reference
