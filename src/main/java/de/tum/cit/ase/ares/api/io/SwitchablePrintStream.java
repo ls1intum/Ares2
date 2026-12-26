@@ -81,16 +81,12 @@ final class SwitchablePrintStream extends PrintStream {
 	}
 
 	/**
-	 * Replaces the console and the fallback console, as
-	 * {@link #replaceConsole(PrintStream)} does.
+	 * Gives the streams written to when no test captures the output.
 	 *
-	 * @param newConsole the new console
-	 * @return the consoles from before
+	 * @return both consoles
 	 */
-	Consoles redirectConsole(PrintStream newConsole) {
-		Consoles previous = consoles;
-		replaceConsole(newConsole);
-		return previous;
+	Consoles consoles() {
+		return consoles;
 	}
 
 	/**

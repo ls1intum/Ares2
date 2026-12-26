@@ -188,29 +188,43 @@ public final class PermanentConsoleStreams {
 	 */
 	public static Runnable redirectConsoleTo(PrintStream sink) {
 		synchronized (LOCK) {
+			create();
+			InPlace before = new InPlace(System.out, System.err, out.consoles(), err.consoles());
 			install();
-			SwitchablePrintStream.Consoles previousOut = out.redirectConsole(sink);
-			SwitchablePrintStream.Consoles previousErr = err.redirectConsole(sink);
-			return () -> putBack(previousOut, previousErr);
+			replaceConsole(sink, sink);
+			return () -> putBack(before);
 		}
 	}
 
 	/**
-	 * Puts the consoles from before a redirection back, unless the run was
-	 * abandoned meanwhile, and sets the streams back as {@link #restore()} does.
+	 * Puts back what was in place before a redirection. Once the run was abandoned,
+	 * the consoles stay discarded and the permanent streams in place.
 	 *
-	 * @param previousOut the consoles of the standard output
-	 * @param previousErr the consoles of the error output
+	 * @param before what was in place
 	 */
-	private static void putBack(SwitchablePrintStream.Consoles previousOut,
-			SwitchablePrintStream.Consoles previousErr) {
+	private static void putBack(InPlace before) {
 		synchronized (LOCK) {
-			if (!discarding) {
-				out.putConsolesBack(previousOut);
-				err.putConsolesBack(previousErr);
+			if (discarding) {
+				set(out, err);
+			} else {
+				out.putConsolesBack(before.outConsoles());
+				err.putConsolesBack(before.errConsoles());
+				set(before.systemOut(), before.systemErr());
 			}
-			restore();
 		}
+	}
+
+	/**
+	 * What a redirection finds and puts back, so it neither ends nor keeps the use
+	 * of a stream of other software that a running test took as its console.
+	 *
+	 * @param systemOut   the standard output
+	 * @param systemErr   the error output
+	 * @param outConsoles the consoles of the permanent standard output
+	 * @param errConsoles the consoles of the permanent error output
+	 */
+	private record InPlace(PrintStream systemOut, PrintStream systemErr, SwitchablePrintStream.Consoles outConsoles,
+			SwitchablePrintStream.Consoles errConsoles) {
 	}
 
 	/**

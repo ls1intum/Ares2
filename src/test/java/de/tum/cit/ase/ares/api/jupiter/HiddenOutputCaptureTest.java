@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.jupiter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -90,6 +91,32 @@ class HiddenOutputCaptureTest {
 		}
 
 		assertEquals("visible", buffer.toString(StandardCharsets.UTF_8));
+	}
+
+	/**
+	 * A hidden phase that ends while a visible test runs leaves the capture and the
+	 * output limit of that test in place, also with a stream of other software
+	 * around it.
+	 */
+	@Test
+	void aPhaseEndingDuringATestKeepsTheCaptureOfTheTest() {
+		PrintStream before = System.out;
+		PrintStream temporary = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
+		System.setOut(temporary);
+		try {
+			IOTester.installNew(false, 5);
+			try {
+				PrintStream captured = System.out;
+				HiddenOutputCapture.start().close();
+				assertEquals(captured, System.out);
+				assertThrows(SecurityException.class, () -> System.out.print("0123456789"));
+			} finally {
+				IOTester.uninstallCurrent();
+			}
+			assertEquals(temporary, System.out);
+		} finally {
+			System.setOut(before);
+		}
 	}
 
 	/**
