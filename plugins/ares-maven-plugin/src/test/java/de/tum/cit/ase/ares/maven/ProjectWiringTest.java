@@ -5,9 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -207,6 +209,34 @@ class ProjectWiringTest {
 		BothLanguages.assertRefused(AresRefusal.class, () -> ProjectWiring.refuseSharedTestOutput(inSources),
 				BothLanguages.PLUGIN, "ares.maven.testoutput.shared", inProject("/work/fixture/target/test-classes"),
 				inProject("/work/fixture/target/test-classes/generated"));
+	}
+
+	/**
+	 * A test output folder reached through a symbolic link into the student's
+	 * output is refused, as the tests run from where the link leads, while a
+	 * separate real folder is accepted.
+	 *
+	 * @param folder a project folder of the test's own
+	 * @throws IOException if the folders cannot be made
+	 */
+	@Test
+	void refusesATestOutputFolderLinkedIntoStudentOutput(@TempDir Path folder) throws IOException {
+		Files.createDirectories(folder.resolve("target/classes"));
+		Files.createDirectories(folder.resolve("target/test-classes"));
+		MavenProject separate = onDisk(folder, "target/classes");
+		separate.getBuild().setTestOutputDirectory(folder.resolve("target/test-classes").toString());
+		assertDoesNotThrow(() -> ProjectWiring.refuseSharedTestOutput(separate));
+		try {
+			Files.createSymbolicLink(folder.resolve("alias"), folder.resolve("target/classes"));
+		} catch (UnsupportedOperationException | FileSystemException unsupported) {
+			assumeTrue(false, "symbolic links are not available: " + unsupported.getMessage());
+		}
+		MavenProject aliased = onDisk(folder, "target/classes");
+		aliased.getBuild().setTestOutputDirectory(folder.resolve("alias/test-classes").toString());
+		Path base = folder.toAbsolutePath().normalize();
+		BothLanguages.assertRefused(AresRefusal.class, () -> ProjectWiring.refuseSharedTestOutput(aliased),
+				BothLanguages.PLUGIN, "ares.maven.testoutput.shared", base.resolve("alias/test-classes"),
+				base.resolve("target/classes"));
 	}
 
 	/**

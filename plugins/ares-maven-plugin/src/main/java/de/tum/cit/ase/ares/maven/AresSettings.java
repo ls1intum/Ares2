@@ -156,8 +156,9 @@ record AresSettings(boolean enabled, String standardPolicy, boolean agentEnabled
 		/**
 		 * Refuses a policy path that is absolute, leaves the project folder, lies in
 		 * the student code, or lies anywhere but directly in the project folder or in a
-		 * test folder. An existing policy is checked again where its symbolic links
-		 * really lead, against the real folders, since Ares reads the file there.
+		 * test folder. An existing policy is checked again where the path as written,
+		 * {@code ..} steps included, really leads, against the real folders, since Ares
+		 * reads the file there.
 		 *
 		 * @param key   the setting's name, for the message
 		 * @param value the policy path as written
@@ -170,8 +171,9 @@ record AresSettings(boolean enabled, String standardPolicy, boolean agentEnabled
 			}
 			Path resolved = projectDirectory.resolve(written).normalize();
 			refuseMisplaced(this, resolved, key, value);
-			if (Files.exists(resolved)) {
-				refuseMisplaced(real(key, value), real(resolved, key, value), key, value);
+			Path asWritten = projectDirectory.resolve(written);
+			if (Files.exists(asWritten)) {
+				refuseMisplaced(real(key, value), real(asWritten, key, value), key, value);
 			}
 		}
 

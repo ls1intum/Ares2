@@ -240,6 +240,29 @@ class AresSettingsTest {
 	}
 
 	/**
+	 * A policy path that steps out of a link with {@code ..} is checked where the
+	 * file system leads, as Ares reads it there: into the student code it is
+	 * refused, while a platform that steps back by name reads the test folder's
+	 * file.
+	 *
+	 * @throws Exception if the files or links cannot be made
+	 */
+	@Test
+	void checksAPathSteppingOutOfALinkWhereTheFileSystemLeads() throws Exception {
+		Path studentFolder = Files.createDirectories(project.resolve("src/main/resources/deep/inner"));
+		Files.writeString(project.resolve("src/main/resources/deep/SecurityPolicy.yaml"), "student");
+		Path testFolder = Files.createDirectories(project.resolve("src/test/resources"));
+		Files.writeString(testFolder.resolve("SecurityPolicy.yaml"), "instructor");
+		link(testFolder.resolve("link"), studentFolder);
+		String policy = "src/test/resources/link/../SecurityPolicy.yaml";
+		if ("student".equals(Files.readString(project.resolve(policy)))) {
+			assertPolicyRefused(policy, "ares.maven.policy.main");
+		} else {
+			assertDoesNotThrow(() -> read(with(STANDARD_POLICY, policy)));
+		}
+	}
+
+	/**
 	 * Makes a symbolic link, skipping the test where the file system cannot.
 	 *
 	 * @param link   the link to make

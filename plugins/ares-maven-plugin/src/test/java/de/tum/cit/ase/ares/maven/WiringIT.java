@@ -172,7 +172,7 @@ class WiringIT {
 	/**
 	 * JUnit settings and an argLine declared only at plugin level still reach the
 	 * tests of a test execution that has a configuration of its own, as Maven hands
-	 * the plugin level down to it.
+	 * the plugin level down to it. The time limit leaves a slow runner ample room.
 	 */
 	@Test
 	void keepsPluginLevelSettingsOfAnExecutionWithItsOwnConfiguration() {
@@ -194,7 +194,7 @@ class WiringIT {
 				                    </execution>
 				                </executions>
 				            </plugin>
-				""".formatted(parameters("junit.jupiter.execution.timeout.test.method.default=1 ms")))
+				""".formatted(parameters("junit.jupiter.execution.timeout.test.method.default=1500 ms")))
 				.write("src/test/java/org/example/InheritedTest.java", """
 						package org.example;
 
@@ -209,15 +209,15 @@ class WiringIT {
 						    }
 
 						    @Test
-						    void takesHalfASecond() throws Exception {
-						        Thread.sleep(500);
+						    void takesThreeSeconds() throws Exception {
+						        Thread.sleep(3000);
 						    }
 						}
 						""");
 		MavenFixture.Run run = fixture.run("test");
 		String report = fixture.report("org.example.InheritedTest");
 		assertTrue(passed(report, "seesTheInheritedArgument"), run.output());
-		assertTrue(report.contains("timed out after 1 millisecond"), run.output());
+		assertTrue(report.contains("takesThreeSeconds() timed out after 1500 milliseconds"), run.output());
 		assertTrue(blocked(fixture.report(MavenFixture.TEST_CLASS), "readsForbidden"));
 	}
 

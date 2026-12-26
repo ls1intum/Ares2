@@ -131,9 +131,9 @@ final class ProjectWiring {
 
 	/**
 	 * Refuses a test output folder that is, lies in or holds the student's output
-	 * folder or one of the student's source or resource folders. Ares trusts every
-	 * class in the test output folder, so a student class there would run without
-	 * the checks.
+	 * folder or one of the student's source or resource folders, as written or
+	 * where their symbolic links lead. Ares trusts every class in the test output
+	 * folder, so a student class there would run without the checks.
 	 *
 	 * @param project the project
 	 * @throws AresRefusal naming both folders
@@ -145,10 +145,23 @@ final class ProjectWiring {
 		Stream<Path> output = Stream.ofNullable(project.getBuild().getOutputDirectory())
 				.map(folder -> base.resolve(folder).normalize());
 		Optional<Path> shared = Stream.concat(output, folders.mainFolders().stream())
-				.filter(student -> testOutput.startsWith(student) || student.startsWith(testOutput)).findFirst();
+				.filter(student -> overlap(testOutput, student) || overlap(
+						BuildToolConfiguration.canonicalise(testOutput), BuildToolConfiguration.canonicalise(student)))
+				.findFirst();
 		if (shared.isPresent()) {
 			throw AresMessages.refusal("ares.maven.testoutput.shared", testOutput, shared.get());
 		}
+	}
+
+	/**
+	 * Whether one folder is, lies in or holds the other.
+	 *
+	 * @param first  a folder
+	 * @param second another folder
+	 * @return true if they overlap
+	 */
+	private static boolean overlap(Path first, Path second) {
+		return first.startsWith(second) || second.startsWith(first);
 	}
 
 	/**
