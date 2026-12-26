@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.gradle.testkit.runner.BuildResult;
 import org.gradle.testkit.runner.GradleRunner;
@@ -303,6 +304,29 @@ final class Fixture {
 	String report(String task, String testClass) {
 		try {
 			return Files.readString(folder.resolve("build/test-results/" + task + "/TEST-" + testClass + ".xml"));
+		} catch (IOException exception) {
+			throw new UncheckedIOException(exception);
+		}
+	}
+
+	/**
+	 * Reads every XML test result a test task wrote, together. Gradle 8 reports a
+	 * failure of the whole test run only there, not on the console.
+	 *
+	 * @param task the test task's name
+	 * @return the results' XML text, empty if there are none
+	 */
+	String allReports(String task) {
+		Path results = folder.resolve("build/test-results/" + task);
+		if (!Files.isDirectory(results)) {
+			return "";
+		}
+		try (Stream<Path> files = Files.list(results)) {
+			StringBuilder text = new StringBuilder();
+			for (Path file : files.filter(file -> file.toString().endsWith(".xml")).sorted().toList()) {
+				text.append(Files.readString(file));
+			}
+			return text.toString();
 		} catch (IOException exception) {
 			throw new UncheckedIOException(exception);
 		}

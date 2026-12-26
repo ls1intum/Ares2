@@ -119,7 +119,8 @@ class SecurityFunctionalTest {
 	private static void refusedAtRuntime(Fixture fixture) {
 		BuildResult result = fixture.fail("test");
 		assertEquals(TaskOutcome.FAILED, result.task(":test").getOutcome());
-		assertTrue(result.getOutput().contains("The compiled submission contains junit-platform.properties"),
+		String refusal = "The compiled submission contains junit-platform.properties";
+		assertTrue(result.getOutput().contains(refusal) || fixture.allReports("test").contains(refusal),
 				result.getOutput());
 		assertTrue(!fixture.exists("build/test-results/test/TEST-" + Keys.TEST_CLASS + ".xml"), result.getOutput());
 	}
