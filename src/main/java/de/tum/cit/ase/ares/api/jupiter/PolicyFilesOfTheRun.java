@@ -47,10 +47,10 @@ import de.tum.cit.ase.ares.api.localization.Messages;
 public final class PolicyFilesOfTheRun implements TestExecutionListener {
 
 	/**
-	 * The policy files each running test plan names, as absolute paths written in
-	 * the annotations. A plan is added only once fully searched, so no caller sees
-	 * part of it, and removed when it finishes, so a later run in a reused test JVM
-	 * does not inherit it.
+	 * The policy files each running test plan names, as written in the annotations
+	 * and resolved only when asked for. A plan is added only once fully searched,
+	 * so no caller sees part of it, and removed when it finishes, so a later run in
+	 * a reused test JVM does not inherit it.
 	 */
 	private static final Map<TestPlan, Set<Path>> NAMED_BY_RUNNING_PLANS = new ConcurrentHashMap<>();
 
@@ -109,13 +109,32 @@ public final class PolicyFilesOfTheRun implements TestExecutionListener {
 	 *
 	 * @param testClass   the class of the running test, if any
 	 * @param testClasses the names of the test classes the policy lists
-	 * @return the policy files, as absolute paths written in the annotations
+	 * @return the policy files, resolved against the working directory
 	 * @throws SecurityException if a running plan, a listed class or a policy value
 	 *                           could not be read; it names only the running class,
 	 *                           and carries no cause, as a report would print it
 	 */
 	@Nonnull
 	static List<Path> namedWith(@Nonnull Optional<Class<?>> testClass, @Nonnull Collection<String> testClasses) {
+		return namedWith(testClass, testClasses, Path.of("").toAbsolutePath(), Optional.empty());
+	}
+
+	/**
+	 * Returns the policy files as {@link #namedWith(Optional, Collection)} does,
+	 * resolving relative ones against the given folder, as a build plugin resolves
+	 * them against its project directory, and adding the plugin's standard policy,
+	 * which every test without a {@code @Policy} runs under.
+	 *
+	 * @param testClass      the class of the running test, if any
+	 * @param testClasses    the names of the test classes to search
+	 * @param baseFolder     the folder relative paths resolve against, absolute
+	 * @param standardPolicy the plugin's standard policy, if it names one
+	 * @return the policy files, absolute
+	 * @throws SecurityException as {@link #namedWith(Optional, Collection)} does
+	 */
+	@Nonnull
+	static List<Path> namedWith(@Nonnull Optional<Class<?>> testClass, @Nonnull Collection<String> testClasses,
+			@Nonnull Path baseFolder, @Nonnull Optional<Path> standardPolicy) {
 		Set<Path> named = new HashSet<>();
 		Set<Class<?>> searched = new HashSet<>();
 		if (testClass.isPresent() && !isSearched(testClass.get(), searched, named)) {
@@ -130,7 +149,8 @@ public final class PolicyFilesOfTheRun implements TestExecutionListener {
 			throw new SecurityException(Messages.localized("security.policy.run.unreadable"));
 		}
 		NAMED_BY_RUNNING_PLANS.values().forEach(named::addAll);
-		return List.copyOf(named);
+		standardPolicy.ifPresent(named::add);
+		return named.stream().map(baseFolder::resolve).distinct().toList();
 	}
 
 	/**
@@ -249,14 +269,14 @@ public final class PolicyFilesOfTheRun implements TestExecutionListener {
 	}
 
 	/**
-	 * Notes the policy file a class or method names, as an absolute path, if it
-	 * carries {@code @Policy} with a value. A blank value names no file.
+	 * Notes the policy file a class or method names, as written, if it carries
+	 * {@code @Policy} with a value. A blank value names no file.
 	 *
 	 * @param element the class or method
 	 * @param named   where to note the policy file
 	 */
 	private static void note(@Nonnull AnnotatedElement element, @Nonnull Set<Path> named) {
 		AnnotationSupport.findAnnotation(element, Policy.class).map(Policy::value).filter(value -> !value.isBlank())
-				.ifPresent(value -> named.add(Path.of(value).toAbsolutePath()));
+				.ifPresent(value -> named.add(Path.of(value)));
 	}
 }

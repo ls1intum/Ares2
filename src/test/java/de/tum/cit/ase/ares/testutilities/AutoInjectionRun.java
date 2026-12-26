@@ -7,11 +7,14 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.platform.engine.DiscoverySelector;
 import org.junit.platform.testkit.engine.EngineExecutionResults;
 import org.junit.platform.testkit.engine.EngineTestKit;
 
+import de.tum.cit.ase.ares.api.io.AresIOContext;
+import de.tum.cit.ase.ares.api.io.IOManager;
 import de.tum.cit.ase.ares.api.jupiter.AresAutoInjectionSettings;
 import de.tum.cit.ase.ares.api.jupiter.ReadinessConsole;
 
@@ -93,5 +96,49 @@ public final class AutoInjectionRun {
 		List<String> lines = captured.toString(StandardCharsets.UTF_8).lines()
 				.filter(line -> line.startsWith(ReadinessConsole.PREFIX)).toList();
 		return new ConsoleRun(results, lines);
+	}
+
+	/**
+	 * An I/O manager for tests that counts how often it is built and prints a
+	 * readiness-like line from every step, so a test sees whether the steps ran and
+	 * where their output went.
+	 */
+	public static final class NoisyIOManager implements IOManager<Void> {
+
+		/** The start of every line it prints. */
+		public static final String NOISE = ReadinessConsole.PREFIX + "noise ";
+
+		/** How many managers were built. */
+		public static final AtomicInteger BUILT = new AtomicInteger();
+
+		/** Counts itself and prints while it is built. */
+		public NoisyIOManager() {
+			BUILT.incrementAndGet();
+			System.out.println(NOISE + "constructor");
+		}
+
+		/** Prints while the test is set up. */
+		@Override
+		public void beforeTestExecution(AresIOContext context) {
+			System.out.println(NOISE + "before");
+		}
+
+		/** Prints while the test is torn down. */
+		@Override
+		public void afterTestExecution(AresIOContext context) {
+			System.out.println(NOISE + "after");
+		}
+
+		/** Provides no controller. */
+		@Override
+		public Void getControllerInstance(AresIOContext context) {
+			return null;
+		}
+
+		/** Provides no controller class. */
+		@Override
+		public Class<Void> getControllerClass() {
+			return null;
+		}
 	}
 }

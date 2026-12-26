@@ -2,7 +2,10 @@ package de.tum.cit.ase.ares.api.securitytest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.io.UncheckedIOException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -63,6 +66,62 @@ class ReservedBuildOutputTest {
 	void refusesListsOfDifferentVersions() {
 		assertThrows(IllegalStateException.class,
 				() -> ReservedBuildOutput.parse(PACKAGES, List.of("# boundary-version=2", "META-INF/services/**")));
+	}
+
+	/**
+	 * A linked output folder and a linked folder inside it are scanned through the
+	 * links, so a rejected file behind either is found.
+	 *
+	 * @param elsewhere a folder outside the output folder
+	 * @throws Exception if the files or links cannot be made
+	 */
+	@Test
+	void followsLinkedFolders(@TempDir Path elsewhere) throws Exception {
+		Path hidden = Files.createDirectories(elsewhere.resolve("hidden/de/tum/cit/ase/ares/api"));
+		Files.writeString(hidden.resolve("Impostor.class"), "");
+		Path resources = Files.createDirectories(elsewhere.resolve("resources"));
+		Files.writeString(resources.resolve("logback.xml"), "");
+		link(output.resolve("de"), elsewhere.resolve("hidden/de"));
+		write("org/example/Penguin.class");
+		Path linkedOutput = link(elsewhere.resolve("linked-output"), output);
+		link(output.resolve("data"), resources);
+		ReservedBuildOutput boundary = ReservedBuildOutput.parse(PACKAGES, RESOURCES);
+		assertEquals(List.of("de/tum/cit/ase/ares/api/Impostor.class"), boundary.rejectedIn(output));
+		assertEquals(List.of("de/tum/cit/ase/ares/api/Impostor.class"), boundary.rejectedIn(linkedOutput));
+		assertEquals(List.of("logback.xml"), boundary.rejectedIn(link(elsewhere.resolve("linked-data"), resources)));
+	}
+
+	/**
+	 * A link that leads nowhere, and a link back to a folder above it, fail the
+	 * scan instead of being skipped.
+	 *
+	 * @throws Exception if the links cannot be made
+	 */
+	@Test
+	void refusesBrokenAndCircularLinks() throws Exception {
+		ReservedBuildOutput boundary = ReservedBuildOutput.parse(PACKAGES, RESOURCES);
+		Path broken = link(output.resolve("Broken.class"), output.resolve("absent.class"));
+		assertThrows(UncheckedIOException.class, () -> boundary.rejectedIn(output));
+		Files.delete(broken);
+		link(Files.createDirectories(output.resolve("org")).resolve("loop"), output);
+		assertThrows(UncheckedIOException.class, () -> boundary.rejectedIn(output));
+	}
+
+	/**
+	 * Makes a symbolic link, skipping the test where the file system cannot.
+	 *
+	 * @param link   the link to make
+	 * @param target where it leads
+	 * @return the link
+	 * @throws Exception if it cannot be made for another reason
+	 */
+	private static Path link(Path link, Path target) throws Exception {
+		try {
+			return Files.createSymbolicLink(link, target);
+		} catch (UnsupportedOperationException | FileSystemException unsupported) {
+			assumeTrue(false, "symbolic links are not available: " + unsupported.getMessage());
+			return link;
+		}
 	}
 
 	/**
