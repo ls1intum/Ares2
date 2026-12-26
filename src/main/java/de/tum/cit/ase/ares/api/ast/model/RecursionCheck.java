@@ -21,6 +21,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.github.javaparser.ParserConfiguration;
+import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ClassLoaderTypeSolver;
@@ -129,7 +130,8 @@ public final class RecursionCheck {
 	/**
 	 * Parse the Java files {@link JavaSourceFiles#below(Path)} finds. All are
 	 * checked before any type is looked up, and types are looked up only in them
-	 * and in compiled classes.
+	 * and in compiled classes. The files are read in the encoding set in
+	 * {@link StaticJavaParser}, as the check for unwanted statements reads them.
 	 *
 	 * @param pathToSourceRoot Path to the source root
 	 * @param level            JavaParser Language Level
@@ -144,7 +146,8 @@ public final class RecursionCheck {
 		CombinedTypeSolver combinedTypeSolver = new CombinedTypeSolver(checkedSources, new ReflectionTypeSolver(),
 				new ClassLoaderTypeSolver(MethodCallGraph.class.getClassLoader()));
 		ParserConfiguration settings = new ParserConfiguration()
-				.setSymbolResolver(new JavaSymbolSolver(combinedTypeSolver)).setLanguageLevel(level);
+				.setSymbolResolver(new JavaSymbolSolver(combinedTypeSolver)).setLanguageLevel(level)
+				.setCharacterEncoding(StaticJavaParser.getParserConfiguration().getCharacterEncoding());
 		List<CompilationUnit> units = new ArrayList<>();
 		try {
 			for (Path file : JavaSourceFiles.below(pathToSourceRoot)) {

@@ -148,6 +148,8 @@ under [AST](/contributor/subsystems/ast).
   line break in a comment counts. A file the check cannot read that way fails the test with
   "Source file not checked:" too. That happens for an escape whose four digits are not ASCII hex
   digits, and for escaped and written backslashes that the parser pairs differently from the
-  compiler. It happens for bytes that are not text in the encoding of the build as well, and for a
-  name that holds a character the compiler leaves out of names, such as a soft hyphen. An honest
-  solution does not contain them.
+  compiler. It happens for a name that holds a character the compiler leaves out of names as well,
+  such as a soft hyphen. An honest solution does not contain them.
+- The checks read source files as UTF-8, whatever encoding the build uses, and fail the test the same
+  way for a file that is no such text. For an exercise in another encoding, set it in the test with
+  `StaticJavaParser.getParserConfiguration().setCharacterEncoding(...)`.

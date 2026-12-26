@@ -16,8 +16,10 @@ import com.github.javaparser.ast.AccessSpecifier;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
+import com.github.javaparser.ast.body.BodyDeclaration;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.ConstructorDeclaration;
+import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.MethodCallExpr;
@@ -37,8 +39,9 @@ import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeS
 
 /**
  * Names the methods and constructors a call, a method reference or an object
- * creation may reach. Where the parser cannot pin one down, it names every one
- * that fits by name, number and, where known, type of arguments, instead.
+ * creation may reach. Where the parser cannot pin one down, or runs into its
+ * own endless recursion, it names every one that fits by name, number and,
+ * where known, type of arguments, instead.
  */
 @API(status = API.Status.INTERNAL)
 final class CallTargets {
@@ -132,7 +135,7 @@ final class CallTargets {
 	private List<String> ofMethodCall(MethodCallExpr call) {
 		try {
 			return List.of(call.resolve().getQualifiedSignature());
-		} catch (RuntimeException e) {
+		} catch (RuntimeException | StackOverflowError e) {
 			return byName(call.getNameAsString(), call.getArguments().size(), call.getScope(), call);
 		}
 	}
@@ -147,14 +150,64 @@ final class CallTargets {
 	private List<String> ofMethodReference(MethodReferenceExpr reference) {
 		if (CONSTRUCTOR_REFERENCE.equals(reference.getIdentifier())) {
 			Expression scope = reference.getScope();
-			return scope instanceof TypeExpr typeExpr && !typeExpr.getType().isArrayType()
-					? constructorsOf(typeExpr.getType(), argumentTypesOf(reference), new Site(reference, false))
-					: List.of();
+			if (!(scope instanceof TypeExpr typeExpr) || typeExpr.getType().isArrayType()) {
+				return List.of();
+			}
+			List<Optional<ResolvedType>> arguments = argumentTypesOf(reference);
+			List<String> constructors = constructorsOf(typeExpr.getType(), arguments, new Site(reference, false));
+			return arguments == null ? withoutTheEnclosingOne(constructors, reference) : constructors;
 		}
 		try {
 			return List.of(reference.resolve().getQualifiedSignature());
-		} catch (RuntimeException e) {
-			return byName(reference.getIdentifier(), -1, Optional.of(reference.getScope()), reference);
+		} catch (RuntimeException | StackOverflowError e) {
+			return withoutTheEnclosingOne(
+					byName(reference.getIdentifier(), -1, Optional.of(reference.getScope()), reference), reference);
+		}
+	}
+
+	/**
+	 * The possible targets of a reference the parser cannot resolve, without the
+	 * method or constructor that holds the reference if others fit as well. Naming
+	 * an overload of the same name is common, so counting the enclosing one too
+	 * would report honest code as recursive.
+	 *
+	 * @param targets   the qualified signatures the reference may stand for
+	 * @param reference the method reference
+	 * @return the qualified signatures to count
+	 */
+	private static List<String> withoutTheEnclosingOne(List<String> targets, MethodReferenceExpr reference) {
+		if (targets.size() < 2) {
+			return targets;
+		}
+		Set<String> enclosing = enclosingSignatures(reference);
+		return targets.stream().filter(target -> !enclosing.contains(target)).toList();
+	}
+
+	/**
+	 * The method or constructor around a node or, in a field initialiser or an
+	 * initialiser block, every constructor of the class, since each runs it.
+	 *
+	 * @param node the node
+	 * @return the qualified signatures
+	 */
+	private static Set<String> enclosingSignatures(Node node) {
+		Optional<Node> member = node.findAncestor(BodyDeclaration.class).map(Node.class::cast);
+		if (member.isEmpty()) {
+			return Set.of();
+		}
+		if (member.get() instanceof ConstructorDeclaration constructor) {
+			return Set.of(signatureOf(constructor));
+		}
+		try {
+			if (member.get() instanceof MethodDeclaration method) {
+				return Set.of(method.resolve().getQualifiedSignature());
+			}
+			return member.get().findAncestor(TypeDeclaration.class).stream()
+					.flatMap(type -> ((TypeDeclaration<?>) type).resolve().getConstructors().stream())
+					.map(ResolvedConstructorDeclaration::getQualifiedSignature).collect(Collectors.toSet());
+		} catch (RuntimeException | StackOverflowError e) {
+			LOG.debug("No enclosing method found for {}", node, e); //$NON-NLS-1$
+			return Set.of();
 		}
 	}
 
@@ -188,7 +241,7 @@ final class CallTargets {
 	private List<String> ofObjectCreation(ObjectCreationExpr creation) {
 		try {
 			return List.of(creation.resolve().getQualifiedSignature());
-		} catch (RuntimeException e) {
+		} catch (RuntimeException | StackOverflowError e) {
 			return constructorsOf(creation.getType(), argumentTypes(creation.getArguments()),
 					new Site(creation, creation.getAnonymousClassBody().isPresent()));
 		}
@@ -205,7 +258,7 @@ final class CallTargets {
 	private List<String> ofConstructorInvocation(ExplicitConstructorInvocationStmt invocation) {
 		try {
 			return List.of(invocation.resolve().getQualifiedSignature());
-		} catch (RuntimeException e) {
+		} catch (RuntimeException | StackOverflowError e) {
 			Optional<ConstructorDeclaration> caller = invocation.findAncestor(ConstructorDeclaration.class);
 			Optional<Node> type = caller.flatMap(Node::getParentNode);
 			if (invocation.isThis()) {
@@ -231,7 +284,7 @@ final class CallTargets {
 	static String signatureOf(ConstructorDeclaration constructor) {
 		try {
 			return constructor.resolve().getQualifiedSignature();
-		} catch (RuntimeException e) {
+		} catch (RuntimeException | StackOverflowError e) {
 			String declaringType = constructor.findAncestor(TypeDeclaration.class)
 					.flatMap(type -> ((TypeDeclaration<?>) type).getFullyQualifiedName())
 					.orElse(constructor.getNameAsString());
@@ -259,7 +312,7 @@ final class CallTargets {
 			return superclass.toAst().isPresent()
 					? constructorsAccepting(superclass, argumentTypes(arguments), new Site(callSite, true))
 					: List.of();
-		} catch (RuntimeException e) {
+		} catch (RuntimeException | StackOverflowError e) {
 			LOG.debug("No superclass constructor found for {}", type.getNameAsString(), e); //$NON-NLS-1$
 			return List.of();
 		}
@@ -274,7 +327,7 @@ final class CallTargets {
 	Optional<String> implicitConstructor(TypeDeclaration<?> type) {
 		try {
 			return constructorsAccepting(type.resolve(), List.of(), null).stream().findFirst();
-		} catch (RuntimeException e) {
+		} catch (RuntimeException | StackOverflowError e) {
 			return type.getFullyQualifiedName().map(name -> name + "." + type.getNameAsString() + "()"); //$NON-NLS-1$ //$NON-NLS-2$
 		}
 	}
@@ -293,7 +346,7 @@ final class CallTargets {
 			return constructorsAccepting(
 					type.asClassOrInterfaceType().resolve().asReferenceType().getTypeDeclaration().orElseThrow(),
 					arguments, site);
-		} catch (RuntimeException e) {
+		} catch (RuntimeException | StackOverflowError e) {
 			LOG.debug("No constructor found for {}", type, e); //$NON-NLS-1$
 			return List.of();
 		}
@@ -312,7 +365,7 @@ final class CallTargets {
 			Site site) {
 		try {
 			return constructorsAccepting(type.resolve(), arguments, site);
-		} catch (RuntimeException e) {
+		} catch (RuntimeException | StackOverflowError e) {
 			LOG.debug("No constructor found for {}", type.getNameAsString(), e); //$NON-NLS-1$
 			return List.of();
 		}
@@ -403,7 +456,7 @@ final class CallTargets {
 					try {
 						return strictFit(parameterAt(second, index, expanded),
 								parameterAt(first, index, expanded)) == Fit.YES;
-					} catch (RuntimeException e) {
+					} catch (RuntimeException | StackOverflowError e) {
 						return false;
 					}
 				});
@@ -444,7 +497,7 @@ final class CallTargets {
 						.map(argument -> argument.isPrimitive() || constructor.getParam(index).getType().isPrimitive()
 								|| constructor.getParam(index).getType().isAssignableBy(argument))
 						.orElse(true);
-			} catch (RuntimeException e) {
+			} catch (RuntimeException | StackOverflowError e) {
 				return true;
 			}
 		});
@@ -493,7 +546,7 @@ final class CallTargets {
 			ResolvedType parameter = parameterAt(constructor, index, phase == VARARGS_PHASE);
 			Fit fit = phase == 1 ? strictFit(parameter, argument.get()) : looseFit(parameter, argument.get());
 			return fit == Fit.NO && (isGeneric(parameter) || isGeneric(argument.get())) ? Fit.MAYBE : fit;
-		} catch (RuntimeException e) {
+		} catch (RuntimeException | StackOverflowError e) {
 			return Fit.MAYBE;
 		}
 	}
@@ -591,7 +644,7 @@ final class CallTargets {
 		return arguments.stream().map(argument -> {
 			try {
 				return Optional.of(argument.calculateResolvedType());
-			} catch (RuntimeException e) {
+			} catch (RuntimeException | StackOverflowError e) {
 				return Optional.<ResolvedType>empty();
 			}
 		}).toList();
@@ -612,7 +665,7 @@ final class CallTargets {
 							type -> withoutWildcard(target.asReferenceType().useThisTypeParametersOnTheGivenType(type)))
 							.toList())
 					.orElse(null);
-		} catch (RuntimeException e) {
+		} catch (RuntimeException | StackOverflowError e) {
 			return null;
 		}
 	}
@@ -651,7 +704,7 @@ final class CallTargets {
 			names.add(type.getQualifiedName());
 			type.getAllAncestors().forEach(ancestor -> names.add(ancestor.getQualifiedName()));
 			return Optional.of(names);
-		} catch (RuntimeException e) {
+		} catch (RuntimeException | StackOverflowError e) {
 			return Optional.empty();
 		}
 	}
@@ -687,7 +740,7 @@ final class CallTargets {
 	private static void addAncestors(TypeDeclaration<?> type, Set<String> names) {
 		try {
 			type.resolve().getAllAncestors().forEach(ancestor -> names.add(ancestor.getQualifiedName()));
-		} catch (RuntimeException e) {
+		} catch (RuntimeException | StackOverflowError e) {
 			LOG.debug("No supertypes found for {}", type.getNameAsString(), e); //$NON-NLS-1$
 		}
 	}
@@ -753,7 +806,7 @@ final class CallTargets {
 				}
 				Optional<String> declaringTop = constructor.declaringType().toAst().flatMap(Site::topLevelName);
 				return declaringTop.isPresent() && declaringTop.equals(topLevelName(node));
-			} catch (RuntimeException e) {
+			} catch (RuntimeException | StackOverflowError e) {
 				return true;
 			}
 		}

@@ -5,12 +5,19 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.ParserConfiguration.LanguageLevel;
+import com.github.javaparser.StaticJavaParser;
 
 import de.tum.cit.ase.ares.api.ast.AstSourceFiles;
 
@@ -340,5 +347,66 @@ class CallGraphCoverageTest {
 		assertThatCode(
 				() -> UnwantedRecursionAssert.assertThatSourcesIn(directory).withLanguageLevel(LEVEL).hasRecursion())
 						.doesNotThrowAnyException();
+	}
+
+	/**
+	 * A reference to another method of the same name, or to another constructor, is
+	 * no recursion where the parser cannot tell which one it stands for.
+	 *
+	 * @param body the body of a class {@code A}
+	 * @throws IOException if a file cannot be written
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "IntUnaryOperator u; int f(int n) { return n; } void f() { u = this::f; }",
+			"static int by(A a, A b) { return 0; } int v() { return 1; } static List<A> by(List<A> l, boolean d) {"
+					+ " Comparator<A> c = d ? A::by : Comparator.comparing(A::v); l.sort(c); return l; }",
+			"static int add(int a, int b) { return a + b; } static int add(int[] n) {"
+					+ " Map<String, IntBinaryOperator> m = Map.of(\"+\", A::add); return m.get(\"+\").applyAsInt(n[0], 1); }",
+			"int f(int n) { return n; } Supplier<IntUnaryOperator> f() { return () -> this::f; }",
+			"A(int n) { } A(boolean b) { IntFunction<A> f = b ? A::new : i -> null; }",
+			"A(int n) { } A(int n, int m) { } Map<String, IntFunction<A>> all = Map.of(\"a\", A::new);",
+			"int f(int n) { return n; } A() { var g = (IntUnaryOperator) this::f; g.applyAsInt(1); }",
+			"int f(int n) { return n; } { var g = (IntUnaryOperator) this::f; g.applyAsInt(1); }" })
+	void acceptsAReferenceToAnOverload(String body) throws IOException {
+		write("A.java", "class A {\n" + body + "\n}\n");
+
+		assertNoRecursion();
+	}
+
+	/**
+	 * A reference to the only method of a name counts, also where the parser cannot
+	 * tell its type.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void seesRecursionThroughAnUnresolvedReferenceToTheOnlyMethod() throws IOException {
+		write("A.java",
+				"class A {\n  IntUnaryOperator u;\n  int f(int n) { u = this::f; return u.applyAsInt(n); }\n}\n");
+
+		assertRecursion("p.A.f(int)");
+	}
+
+	/**
+	 * The files are read in the encoding set for the parser, and a file that is no
+	 * text in it is refused.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void readsTheFilesInTheEncodingOfTheParser() throws IOException {
+		Path file = directory.resolve("A.java");
+		Files.write(file, "class A { /* \u00fc */ void f() { } }".getBytes(StandardCharsets.ISO_8859_1));
+		assertThatThrownBy(
+				() -> UnwantedRecursionAssert.assertThatSourcesIn(directory).withLanguageLevel(LEVEL).hasNoRecursion())
+						.isInstanceOf(AssertionError.class).hasMessageContaining("A.java");
+		ParserConfiguration settings = StaticJavaParser.getParserConfiguration();
+		Charset before = settings.getCharacterEncoding();
+		settings.setCharacterEncoding(StandardCharsets.ISO_8859_1);
+		try {
+			assertNoRecursion();
+		} finally {
+			settings.setCharacterEncoding(before);
+		}
 	}
 }
