@@ -132,7 +132,7 @@ class ExemptedClassNestsDeclaredNameTest {
 		Files.write(single, file);
 		try (CountingChannel channel = new CountingChannel(Files.newByteChannel(single, StandardOpenOption.READ))) {
 			assertEquals("example.Big", ExemptedClassNests.declaredNameOf(channel));
-			assertTrue(channel.bytesRead() < 64 * 1024, "read " + channel.bytesRead() + " of " + file.length);
+			assertTrue(channel.bytesRead() < 256 * 1024, "read " + channel.bytesRead() + " of " + file.length);
 		}
 	}
 

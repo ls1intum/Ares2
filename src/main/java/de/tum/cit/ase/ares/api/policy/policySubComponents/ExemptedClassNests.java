@@ -655,8 +655,17 @@ public final class ExemptedClassNests {
 	 */
 	private static final class DeclaredClassName {
 
+		/**
+		 * How many bytes one read of the file takes: many short constants at once, yet
+		 * little of a long text that is skipped.
+		 */
+		private static final int WINDOW_BYTES = 512;
+
 		/** The class file being read. */
 		private final SeekableByteChannel channel;
+
+		/** The bytes read last, those not used yet ahead of its position. */
+		private final ByteBuffer window = ByteBuffer.allocate(WINDOW_BYTES).limit(0);
 
 		/** The constant-pool tag of each index, 0 for unusable slots. */
 		private int[] tags;
@@ -719,7 +728,7 @@ public final class ExemptedClassNests {
 		private int skipConstant(int tag, int index, int count) throws IOException {
 			switch (tag) {
 			case 1 -> {
-				textPositions[index] = channel.position();
+				textPositions[index] = position();
 				skip(readUnsignedShort());
 			}
 			case 7 -> classNameIndices[index] = readUnsignedShort();
@@ -755,9 +764,9 @@ public final class ExemptedClassNests {
 			if (nameIndex <= 0 || nameIndex >= tags.length || tags[nameIndex] != 1) {
 				throw malformed("security.policy.exempted.class.file.text.constant.invalid", nameIndex);
 			}
-			channel.position(textPositions[nameIndex]);
+			moveTo(textPositions[nameIndex]);
 			int length = readUnsignedShort();
-			channel.position(textPositions[nameIndex]);
+			moveTo(textPositions[nameIndex]);
 			byte[] text = readBytes(2 + length).array();
 			String internal = new DataInputStream(new ByteArrayInputStream(text)).readUTF();
 			if (internal.isEmpty() || internal.startsWith("[") || internal.indexOf('.') >= 0) {
@@ -787,11 +796,54 @@ public final class ExemptedClassNests {
 		private ByteBuffer readBytes(int length) throws IOException {
 			ByteBuffer buffer = ByteBuffer.allocate(length);
 			while (buffer.hasRemaining()) {
-				if (channel.read(buffer) < 0) {
-					throw new EOFException();
+				if (!window.hasRemaining()) {
+					refill();
 				}
+				int part = Math.min(window.remaining(), buffer.remaining());
+				buffer.put(window.slice(window.position(), part));
+				window.position(window.position() + part);
 			}
 			return buffer.flip();
+		}
+
+		/**
+		 * Reads the next bytes of the file into the window, however few the channel
+		 * gives at once.
+		 *
+		 * @throws IOException if the file ends here
+		 */
+		private void refill() throws IOException {
+			int read = channel.read(window.clear());
+			window.flip();
+			if (read < 0) {
+				throw new EOFException();
+			}
+		}
+
+		/**
+		 * Returns the place in the file of the next byte to be used.
+		 *
+		 * @return the place, counted from the start of the file
+		 * @throws IOException if the position cannot be read
+		 */
+		private long position() throws IOException {
+			return channel.position() - window.remaining();
+		}
+
+		/**
+		 * Goes to a place in the file, within the window where it holds that place.
+		 *
+		 * @param place the place, counted from the start of the file
+		 * @throws IOException if the position cannot be set
+		 */
+		private void moveTo(long place) throws IOException {
+			long windowStart = channel.position() - window.limit();
+			if (place >= windowStart && place <= channel.position()) {
+				window.position((int) (place - windowStart));
+			} else {
+				channel.position(place);
+				window.limit(0);
+			}
 		}
 
 		/**
@@ -802,7 +854,7 @@ public final class ExemptedClassNests {
 		 * @throws IOException if the position cannot be set
 		 */
 		private void skip(long length) throws IOException {
-			channel.position(channel.position() + length);
+			moveTo(position() + length);
 		}
 	}
 

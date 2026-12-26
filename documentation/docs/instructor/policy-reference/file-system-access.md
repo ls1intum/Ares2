@@ -80,7 +80,7 @@ Implemented by `FilePermission` in
 | `executeAllFiles` | `boolean` | Permits executing files below the path. | `false` | `true` or `false`. Required: an entry that omits it is rejected on load. |
 | `deleteAllFiles` | `boolean` | Permits deleting files below the path. | `false` | `true` or `false`. Required: an entry that omits it is rejected on load. |
 
-The placeholders `${java.home}`, `${user.home}` and `${java.io.tmpdir}` take the value each setting had the first time Ares filled in a placeholder in that Java process. Code that changes one of these settings later does not change what an entry covers.
+The placeholders `${java.home}`, `${user.home}` and `${java.io.tmpdir}` take the value each setting had when Ares first read a policy, or a configuration file of its own, in that Java process. Code that changes one of these settings later does not change what an entry covers.
 
 ### What works without an entry
 
