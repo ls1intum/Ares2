@@ -33,13 +33,25 @@ class ReadinessConsoleTest {
 	private static final Path AUTO_INJECTION_PAGE = Path
 			.of("documentation/docs/instructor/protect-a-java-project/auto-injection.md");
 
+	/** The project folder of the fake build plugin. */
 	@TempDir
 	Path projectDirectory;
 
+	/**
+	 * A run without plugin settings.
+	 *
+	 * @return the root context of the run
+	 */
 	private static ExtensionContext run() {
 		return run(Map.of());
 	}
 
+	/**
+	 * A run under the given settings, with a store of its own.
+	 *
+	 * @param parameters the plugin settings
+	 * @return the root context of the run
+	 */
 	private static ExtensionContext run(Map<String, String> parameters) {
 		ExtensionContext root = mock(ExtensionContext.class);
 		when(root.getRoot()).thenReturn(root);
@@ -50,14 +62,27 @@ class ReadinessConsoleTest {
 		return root;
 	}
 
+	/**
+	 * The non-empty lines printed so far.
+	 *
+	 * @param output what was printed
+	 * @return the lines
+	 */
 	private static List<String> lines(ByteArrayOutputStream output) {
 		return output.toString(StandardCharsets.UTF_8).lines().filter(line -> !line.isEmpty()).toList();
 	}
 
+	/**
+	 * A console printing into the given buffer.
+	 *
+	 * @param output the buffer
+	 * @return the console
+	 */
 	private static PrintStream streamOn(ByteArrayOutputStream output) {
 		return new PrintStream(output, true, StandardCharsets.UTF_8);
 	}
 
+	/** Plugin lines have the v1 shape. */
 	@Test
 	void pluginLinesHaveTheV1Shape() {
 		assertTrue(ReadinessConsole.configuredLine("GRADLE")
@@ -66,6 +91,7 @@ class ReadinessConsoleTest {
 				.matches("\\[Ares\\] readiness v1 DISABLED buildTool=MAVEN aresVersion=\\S+"));
 	}
 
+	/** Initialized line names the policy, its hash and the modes. */
 	@Test
 	void initializedLineNamesThePolicyItsHashAndTheModes() throws IOException {
 		Path policy = Files.writeString(projectDirectory.resolve("my policy%.yaml"), "x");
@@ -76,12 +102,14 @@ class ReadinessConsoleTest {
 				+ " configuration=JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ aresVersion=\\S+"), line);
 	}
 
+	/** Built-in policy is shown as default. */
 	@Test
 	void builtInPolicyIsShownAsDefault() {
 		String line = ReadinessConsole.initializedLine(null, projectDirectory, "JAVA_USING_MAVEN_WALA_AND_ASPECTJ");
 		assertTrue(line.startsWith(ReadinessConsole.PREFIX + "INITIALIZED policy=default sha256=- "), line);
 	}
 
+	/** Failed line keeps the message readable on one line. */
 	@Test
 	void failedLineKeepsTheMessageReadableOnOneLine() {
 		String line = ReadinessConsole.failedLine(ReadinessConsole.FailureCode.POLICY_UNREADABLE,
@@ -94,6 +122,7 @@ class ReadinessConsoleTest {
 				.endsWith(" message=-"));
 	}
 
+	/** No line carries workflow. */
 	@Test
 	void noLineCarriesWorkflow() throws IOException {
 		Path policy = Files.writeString(projectDirectory.resolve("Policy.yaml"), "x");
@@ -104,6 +133,7 @@ class ReadinessConsoleTest {
 		assertTrue(lines.stream().noneMatch(line -> line.contains("workflow=")), lines.toString());
 	}
 
+	/** Each line is printed once per run. */
 	@Test
 	void eachLineIsPrintedOncePerRun() {
 		ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -119,6 +149,7 @@ class ReadinessConsoleTest {
 		assertEquals(List.of(first, second, failed), lines(output));
 	}
 
+	/** Each run prints its own lines. */
 	@Test
 	void eachRunPrintsItsOwnLines() {
 		ByteArrayOutputStream firstOutput = new ByteArrayOutputStream();
@@ -134,6 +165,7 @@ class ReadinessConsoleTest {
 		assertEquals(List.of(line), lines(secondOutput));
 	}
 
+	/** The kept console ignores a later replaced system out. */
 	@Test
 	void theKeptConsoleIgnoresALaterReplacedSystemOut() {
 		ByteArrayOutputStream kept = new ByteArrayOutputStream();
@@ -154,6 +186,7 @@ class ReadinessConsoleTest {
 		assertEquals(List.of(), lines(ignored));
 	}
 
+	/** The extension keeps the console it was created with. */
 	@Test
 	void theExtensionKeepsTheConsoleItWasCreatedWith() {
 		ByteArrayOutputStream atCreation = new ByteArrayOutputStream();
@@ -232,6 +265,7 @@ class ReadinessConsoleTest {
 		assertEquals(List.of(line), lines(output));
 	}
 
+	/** The documentation examples are what the formatters print. */
 	@Test
 	void theDocumentationExamplesAreWhatTheFormattersPrint() throws IOException {
 		String page = Files.readString(AUTO_INJECTION_PAGE);

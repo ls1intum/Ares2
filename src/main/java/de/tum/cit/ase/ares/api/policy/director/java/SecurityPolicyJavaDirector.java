@@ -95,6 +95,20 @@ public class SecurityPolicyJavaDirector extends SecurityPolicyDirector {
 
 	// <editor-fold desc="Create security test cases methods">
 
+	/**
+	 * Builds the Java factory, handing on the test classes a build plugin found.
+	 *
+	 * @param buildMode             build tool
+	 * @param architectureMode      static analysis
+	 * @param aopMode               runtime checks
+	 * @param securityPolicy        policy, or null
+	 * @param projectPath           compiled code folder
+	 * @param effectiveCreator      test case creator
+	 * @param scanner               project scanner
+	 * @param effectiveWriter       file writer
+	 * @param additionalTestClasses plugin's test classes
+	 * @return the factory
+	 */
 	private TestCaseAbstractFactoryAndBuilder generateFactoryAndBuilder(@Nullable BuildMode buildMode,
 			@Nullable ArchitectureMode architectureMode, @Nullable AOPMode aopMode,
 			@Nullable SecurityPolicy securityPolicy, @Nullable Path projectPath, @Nonnull JavaCreator effectiveCreator,

@@ -63,8 +63,9 @@ public class AresEngineGuard implements LauncherDiscoveryListener, PostDiscovery
 	}
 
 	/**
-	 * Refuses a test another engine found. JUnit also hands this filter the empty
-	 * root of an engine that found nothing, which is no test and passes.
+	 * Refuses a test another engine found, and a container of another engine that
+	 * may register tests while it runs, since those never pass this filter. JUnit
+	 * also hands it the empty root of an engine that found nothing, which passes.
 	 *
 	 * @param descriptor a discovered test, or a container left without children
 	 * @return the decision to keep it
@@ -73,7 +74,7 @@ public class AresEngineGuard implements LauncherDiscoveryListener, PostDiscovery
 	@Override
 	public FilterResult apply(TestDescriptor descriptor) {
 		String engine = descriptor.getUniqueId().getEngineId().orElse(descriptor.getUniqueId().toString());
-		if (ACTIVE.get() && descriptor.isTest() && !JUPITER_ENGINE_ID.equals(engine)
+		if (ACTIVE.get() && (descriptor.isTest() || descriptor.mayRegisterTests()) && !JUPITER_ENGINE_ID.equals(engine)
 				&& !ARCHUNIT_ENGINE_ID.equals(engine)) {
 			throw new JUnitException(Messages.localized("security.autoinjection.engine.unsupported", engine));
 		}

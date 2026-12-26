@@ -18,19 +18,32 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import net.bytebuddy.jar.asm.ClassWriter;
+import net.bytebuddy.jar.asm.Opcodes;
+
 import de.tum.cit.ase.ares.testutilities.LocalizedRefusal;
 
 class TrustedTestClassResolverTest {
 
+	/** The build folder of the fake project. */
 	@TempDir
 	Path buildFolder;
 
+	/**
+	 * Writes a stand-in class file.
+	 *
+	 * @param folder   the output folder
+	 * @param relative the file inside it
+	 * @return the file
+	 * @throws IOException if it cannot be written
+	 */
 	private Path classFile(String folder, String relative) throws IOException {
 		Path file = buildFolder.resolve(folder).resolve(relative);
 		Files.createDirectories(file.getParent());
 		return Files.write(file, new byte[] { (byte) 0xCA, (byte) 0xFE });
 	}
 
+	/** Unlisted class from the test output folder is found. */
 	@Test
 	void unlistedClassFromTheTestOutputFolderIsFound() throws IOException {
 		classFile("test-classes", "org/example/HiddenHelperTest.class");
@@ -40,6 +53,42 @@ class TrustedTestClassResolverTest {
 				TrustedTestClassResolver.testClassNamesIn(List.of(buildFolder.resolve("test-classes"))));
 	}
 
+	/**
+	 * A top-level class whose name holds {@code $} is found, while a nested class
+	 * with the same kind of name is left to its enclosing class, decided from the
+	 * class files rather than from the names.
+	 *
+	 * @throws IOException if the class files cannot be written
+	 */
+	@Test
+	void aDollarInATopLevelNameIsFoundWhileANestedClassIsNot() throws IOException {
+		realClassFile("org/example/Price$Test", null);
+		realClassFile("org/example/Price$Inner", "org/example/Price");
+		assertEquals(List.of("org.example.Price$Test"),
+				TrustedTestClassResolver.testClassNamesIn(List.of(buildFolder.resolve("test-classes"))));
+	}
+
+	/**
+	 * Writes a real class file below the test-classes folder.
+	 *
+	 * @param internalName the class's name, with slashes
+	 * @param outerName    the enclosing class for a nested class, or null
+	 * @throws IOException if it cannot be written
+	 */
+	private void realClassFile(String internalName, String outerName) throws IOException {
+		ClassWriter writer = new ClassWriter(0);
+		writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, internalName, null, "java/lang/Object", null);
+		if (outerName != null) {
+			writer.visitInnerClass(internalName, outerName, internalName.substring(outerName.length() + 1),
+					Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC);
+		}
+		writer.visitEnd();
+		Path file = buildFolder.resolve("test-classes").resolve(internalName + ".class");
+		Files.createDirectories(file.getParent());
+		Files.write(file, writer.toByteArray());
+	}
+
+	/** Class from the main output folder is not found. */
 	@Test
 	void classFromTheMainOutputFolderIsNotFound() throws IOException {
 		classFile("test-classes", "org/example/SortingTest.class");
@@ -49,11 +98,13 @@ class TrustedTestClassResolverTest {
 		assertTrue(names.contains("org.example.SortingTest"));
 	}
 
+	/** Missing folder adds nothing. */
 	@Test
 	void missingFolderAddsNothing() {
 		assertEquals(List.of(), TrustedTestClassResolver.testClassNamesIn(List.of(buildFolder.resolve("absent"))));
 	}
 
+	/** Symbolic link resolves to its real folder. */
 	@Test
 	void symbolicLinkResolvesToItsRealFolder() throws IOException {
 		classFile("test-classes", "org/example/LinkedTest.class");
@@ -66,6 +117,7 @@ class TrustedTestClassResolverTest {
 		assertEquals(List.of("org.example.LinkedTest"), TrustedTestClassResolver.testClassNamesIn(List.of(link)));
 	}
 
+	/** Names are sorted and unique. */
 	@Test
 	void namesAreSortedAndUnique() throws IOException {
 		classFile("a", "org/example/BTest.class");

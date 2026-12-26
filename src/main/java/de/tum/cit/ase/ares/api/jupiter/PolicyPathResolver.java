@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.api.jupiter;
 
+import java.io.IOException;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.List;
@@ -27,14 +28,12 @@ public final class PolicyPathResolver {
 	/**
 	 * What the resolver decided for one test.
 	 *
-	 * @param activated         false when an {@code @Policy(activated=false)}
-	 *                          switches Ares off for the test
-	 * @param annotated         whether the test or its class carries
-	 *                          {@code @Policy}
-	 * @param policyPath        the policy file, or null for the restrictive default
-	 * @param withinPath        the bytecode folder the policy limits analysis to
-	 * @param projectFolder     the folder the analysis treats as the project
-	 * @param annotationPresets the presets the {@code @Policy} adds to the file
+	 * @param activated         false when {@code @Policy(activated=false)} applies
+	 * @param annotated         whether the test or its class has {@code @Policy}
+	 * @param policyPath        the policy file, or null for the default
+	 * @param withinPath        the bytecode folder analysis is limited to
+	 * @param projectFolder     the project folder of the analysis
+	 * @param annotationPresets the presets the annotation adds
 	 */
 	public record Resolution(boolean activated, boolean annotated, @Nullable Path policyPath, @Nonnull Path withinPath,
 			@Nonnull Path projectFolder, @Nonnull List<SecurityPolicyPreset> annotationPresets) {
@@ -100,7 +99,7 @@ public final class PolicyPathResolver {
 		}
 		List<SecurityPolicyPreset> presets = policy.map(ConfigurationUtils::annotationPresetsOf).orElse(List.of());
 		return policy.map(Policy::value).filter(value -> !value.isBlank()).or(() -> standardValue(settings))
-				.map(value -> new BehaviourPolicy(existingPolicyFile(value, settings).toAbsolutePath().normalize(),
+				.map(value -> new BehaviourPolicy(followingLinks(existingPolicyFile(value, settings).toAbsolutePath()),
 						presets));
 	}
 
@@ -117,9 +116,8 @@ public final class PolicyPathResolver {
 	static Path existingPolicyFile(@Nonnull String value, @Nonnull AresAutoInjectionSettings settings) {
 		try {
 			Path given = Path.of(value);
-			Path policyPath = settings.active() && !given.isAbsolute()
-					? settings.projectDirectory().resolve(given).normalize()
-					: given;
+			Path policyPath = followingLinks(
+					settings.active() && !given.isAbsolute() ? settings.projectDirectory().resolve(given) : given);
 			if (!policyPath.toFile().exists()) {
 				throw new SecurityException(Messages.localized("security.policy.reader.path.not.exists", policyPath));
 			}
@@ -127,5 +125,28 @@ public final class PolicyPathResolver {
 		} catch (InvalidPathException exception) {
 			throw new SecurityException(Messages.localized("security.policy.reader.path.invalid", value));
 		}
+	}
+
+	/**
+	 * Removes the {@code ..} steps of a policy path as the file system reads them,
+	 * following a link before stepping out of it, so the file read is the file the
+	 * protection of policy files covers. A path without such a step is only tidied,
+	 * and one that cannot be followed is returned unchanged.
+	 *
+	 * @param path the path
+	 * @return the path without {@code ..} steps, where they can be followed
+	 */
+	@Nonnull
+	static Path followingLinks(@Nonnull Path path) {
+		for (Path part : path) {
+			if ("..".equals(part.toString())) {
+				try {
+					return path.toRealPath();
+				} catch (IOException unreachable) {
+					return path;
+				}
+			}
+		}
+		return path.normalize();
 	}
 }
