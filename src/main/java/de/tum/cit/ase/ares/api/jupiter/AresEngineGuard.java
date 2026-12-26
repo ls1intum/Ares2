@@ -14,23 +14,17 @@ import de.tum.cit.ase.ares.api.localization.Messages;
 
 /**
  * Stops the test run, once a build plugin switched auto-injection on, when a
- * test engine other than JUnit Jupiter or ArchUnit found a test. Ares can only
- * supervise Jupiter tests, so a JUnit 4 test would otherwise run without any
- * check. An engine that found nothing, such as the JUnit 4 engine Surefire 3.6
- * adds on its own, is harmless. Without the plugin, or while Ares is switched
- * off, it does nothing.
+ * test engine other than JUnit Jupiter found a test. Ares can only supervise
+ * Jupiter tests, so a JUnit 4 or ArchUnit test, whose conditions may call
+ * student code, would otherwise run without any check. An engine that found
+ * nothing, such as the ArchUnit engine Ares brings, is harmless. Without the
+ * plugin, or while Ares is switched off, it does nothing.
  */
 @API(status = Status.INTERNAL)
 public class AresEngineGuard implements LauncherDiscoveryListener, PostDiscoveryFilter {
 
 	/** The id of the only engine Ares supervises. */
 	static final String JUPITER_ENGINE_ID = "junit-jupiter";
-
-	/**
-	 * The id of ArchUnit's engine, which Ares itself depends on. Its rules read the
-	 * compiled classes and never run them, so it needs no supervision.
-	 */
-	static final String ARCHUNIT_ENGINE_ID = "archunit";
 
 	/**
 	 * Whether the discovery running on this thread has auto-injection switched on.
@@ -74,8 +68,8 @@ public class AresEngineGuard implements LauncherDiscoveryListener, PostDiscovery
 	@Override
 	public FilterResult apply(TestDescriptor descriptor) {
 		String engine = descriptor.getUniqueId().getEngineId().orElse(descriptor.getUniqueId().toString());
-		if (ACTIVE.get() && (descriptor.isTest() || descriptor.mayRegisterTests()) && !JUPITER_ENGINE_ID.equals(engine)
-				&& !ARCHUNIT_ENGINE_ID.equals(engine)) {
+		if (ACTIVE.get() && (descriptor.isTest() || descriptor.mayRegisterTests())
+				&& !JUPITER_ENGINE_ID.equals(engine)) {
 			throw new JUnitException(Messages.localized("security.autoinjection.engine.unsupported", engine));
 		}
 		return FilterResult.included("Ares supervises this engine or is not active");

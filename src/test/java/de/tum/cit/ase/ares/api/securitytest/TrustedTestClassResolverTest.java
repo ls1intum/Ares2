@@ -30,7 +30,8 @@ class TrustedTestClassResolverTest {
 	Path buildFolder;
 
 	/**
-	 * Writes a stand-in class file.
+	 * Writes a real class file of the class its path names, nested in the class
+	 * before its last {@code $} if it has one.
 	 *
 	 * @param folder   the output folder
 	 * @param relative the file inside it
@@ -38,7 +39,21 @@ class TrustedTestClassResolverTest {
 	 * @throws IOException if it cannot be written
 	 */
 	private Path classFile(String folder, String relative) throws IOException {
-		Path file = buildFolder.resolve(folder).resolve(relative);
+		String internalName = relative.substring(0, relative.length() - ".class".length());
+		int dollar = internalName.lastIndexOf('$');
+		return writeClass(buildFolder.resolve(folder).resolve(relative), internalName,
+				dollar < 0 ? null : internalName.substring(0, dollar));
+	}
+
+	/**
+	 * Writes a file that only starts like a class file.
+	 *
+	 * @param relative the file inside the test-classes folder
+	 * @return the file
+	 * @throws IOException if it cannot be written
+	 */
+	private Path malformedClassFile(String relative) throws IOException {
+		Path file = buildFolder.resolve("test-classes").resolve(relative);
 		Files.createDirectories(file.getParent());
 		return Files.write(file, new byte[] { (byte) 0xCA, (byte) 0xFE });
 	}
@@ -76,6 +91,19 @@ class TrustedTestClassResolverTest {
 	 * @throws IOException if it cannot be written
 	 */
 	private void realClassFile(String internalName, String outerName) throws IOException {
+		writeClass(buildFolder.resolve("test-classes").resolve(internalName + ".class"), internalName, outerName);
+	}
+
+	/**
+	 * Writes a real class file.
+	 *
+	 * @param file         where to write it
+	 * @param internalName the class's name, with slashes
+	 * @param outerName    the enclosing class for a nested class, or null
+	 * @return the file
+	 * @throws IOException if it cannot be written
+	 */
+	private static Path writeClass(Path file, String internalName, String outerName) throws IOException {
 		ClassWriter writer = new ClassWriter(0);
 		writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, internalName, null, "java/lang/Object", null);
 		if (outerName != null) {
@@ -83,9 +111,47 @@ class TrustedTestClassResolverTest {
 					Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC);
 		}
 		writer.visitEnd();
-		Path file = buildFolder.resolve("test-classes").resolve(internalName + ".class");
 		Files.createDirectories(file.getParent());
-		Files.write(file, writer.toByteArray());
+		return Files.write(file, writer.toByteArray());
+	}
+
+	/**
+	 * A class file that is no readable class, or that declares a class other than
+	 * the one its path names, is never trusted, whatever its name.
+	 *
+	 * @throws IOException if the files cannot be written
+	 */
+	@Test
+	void aMalformedOrMisnamedClassFileIsNotTrusted() throws IOException {
+		malformedClassFile("org/example/Foo.class");
+		writeClass(buildFolder.resolve("test-classes/org/example/Bar.class"), "org/example/Other", null);
+		classFile("test-classes", "org/example/SortingTest.class");
+		assertEquals(List.of("org.example.SortingTest"),
+				TrustedTestClassResolver.testClassNamesIn(List.of(buildFolder.resolve("test-classes"))));
+	}
+
+	/**
+	 * A class file Ares cannot read refuses the run in both languages, even without
+	 * a {@code $} in its name.
+	 *
+	 * @throws IOException if the fixture cannot be written
+	 */
+	@Test
+	void anUnreadableClassFileIsRefusedInBothLanguages() throws IOException {
+		Path locked = classFile("test-classes", "org/example/Foo.class");
+		Path testClasses = buildFolder.resolve("test-classes");
+		Assumptions.assumeTrue(Files.getFileStore(locked).supportsFileAttributeView(PosixFileAttributeView.class),
+				"Needs POSIX permissions");
+		Set<PosixFilePermission> before = Files.getPosixFilePermissions(locked);
+		Files.setPosixFilePermissions(locked, Set.of());
+		try {
+			Assumptions.assumeFalse(Files.isReadable(locked), "Runs as a user who reads every file");
+			LocalizedRefusal.assertInBothLanguages(SecurityException.class,
+					() -> TrustedTestClassResolver.testClassNamesIn(List.of(testClasses)),
+					"security.autoinjection.test.classes.unreadable", testClasses);
+		} finally {
+			Files.setPosixFilePermissions(locked, before);
+		}
 	}
 
 	/** Class from the main output folder is not found. */

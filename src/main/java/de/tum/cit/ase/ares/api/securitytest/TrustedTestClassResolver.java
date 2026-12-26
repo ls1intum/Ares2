@@ -65,7 +65,7 @@ public final class TrustedTestClassResolver {
 			try (Stream<Path> files = Files.walk(root)) {
 				List<String> names = new ArrayList<>();
 				files.filter(Files::isRegularFile).map(root::relativize).map(Path::toString)
-						.filter(file -> isTopLevelClassFile(file) && !isNestedClass(root.resolve(file)))
+						.filter(file -> isTopLevelClassFile(file) && holdsTopLevelClass(root.resolve(file), file))
 						.forEach(file -> names.add(binaryNameOf(file)));
 				return names;
 			}
@@ -76,9 +76,8 @@ public final class TrustedTestClassResolver {
 	}
 
 	/**
-	 * Whether a relative file name is a class file other than an info class. A name
-	 * with {@code $} may still be a nested class, which {@link #isNestedClass}
-	 * decides from the file itself.
+	 * Whether a relative file name is a class file other than an info class. The
+	 * file itself still decides, in {@link #holdsTopLevelClass}.
 	 */
 	static boolean isTopLevelClassFile(String relativeFile) {
 		String fileName = relativeFile
@@ -88,28 +87,26 @@ public final class TrustedTestClassResolver {
 	}
 
 	/**
-	 * Whether a class file holds a nested class. A name without {@code $} never
-	 * does. One with it is read, since {@code $} is legal in a top-level name too,
-	 * and a nested class names itself among its inner classes. A file that is no
-	 * readable class counts as nested, so it is never trusted.
+	 * Whether a class file holds the top-level class its path names. Every file is
+	 * read, since {@code $} is legal in a top-level name and a nested class names
+	 * itself among its inner classes. A file that is no readable class, or declares
+	 * another name, is never trusted.
 	 *
-	 * @param classFile the class file
-	 * @return whether it holds a nested class
+	 * @param classFile    the class file
+	 * @param relativeFile its path below the folder
+	 * @return whether it holds that top-level class
 	 * @throws UncheckedIOException if the file cannot be read
 	 */
-	private static boolean isNestedClass(Path classFile) {
-		if (String.valueOf(classFile.getFileName()).indexOf('$') < 0) {
-			return false;
-		}
+	private static boolean holdsTopLevelClass(Path classFile, String relativeFile) {
 		try {
 			ClassReader reader = new ClassReader(Files.readAllBytes(classFile));
 			NestedClassCheck check = new NestedClassCheck(reader.getClassName());
 			reader.accept(check, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-			return check.nested;
+			return !check.nested && binaryNameOf(relativeFile).equals(reader.getClassName().replace('/', '.'));
 		} catch (IOException exception) {
 			throw new UncheckedIOException(exception);
 		} catch (RuntimeException malformed) {
-			return true;
+			return false;
 		}
 	}
 

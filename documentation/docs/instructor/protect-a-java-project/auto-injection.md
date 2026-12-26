@@ -1,7 +1,7 @@
 ---
 title: "Auto-Injection"
 sidebar_position: 10
-description: "How the Ares build plugins supervise every JUnit Jupiter test without Ares annotations, the settings they read, and the readiness line they print."
+description: "How the Ares build plugin supervises every JUnit Jupiter test without Ares annotations, the settings they read, and the readiness line they print."
 ---
 
 :::tip[Simple Story]
@@ -16,32 +16,36 @@ rule sheet, the school works as if it never had one.
 [Who is who](/instructor/who-is-who)
 :::
 
-Auto-injection is what the Ares build plugins switch on. Once you apply the plugin, every JUnit
+Auto-injection is what the Ares build plugin switches on. Once you apply the plugin, every JUnit
 Jupiter test in the exercise runs under Ares, whether or not it carries `@PublicTest`,
-`@HiddenTest` or another Ares annotation. This page describes what the plugins pass to the tests
-and what Ares does with it. It applies to Gradle and to Maven alike.
+`@HiddenTest` or another Ares annotation. This page describes what the plugin passes to the tests
+and what Ares does with it, whatever build tool it plugs into. The page of your build tool under
+[Postcompile](precompile-or-postcompile.md) shows how to apply the plugin and where its settings go.
 
 ## What Ares supervises
 
 Ares supervises every kind of Jupiter test: `@Test`, `@ParameterizedTest`, `@RepeatedTest`,
 `@TestTemplate`, `@TestFactory` with the dynamic tests it returns, and the tests in `@Nested`
-classes. It supervises the constructor of the test class and its `@BeforeAll`, `@BeforeEach`,
-`@AfterEach` and `@AfterAll` methods too.
+classes. It supervises the constructor of the test class and its `@BeforeEach` and `@AfterEach`
+methods too. Ares supervises its `@BeforeAll` and `@AfterAll` methods when a policy covers the
+whole class. That is a `@Policy` on the class or the standard policy. Without either, it is the
+built-in policy, as long as one test of the class has no `@Policy` of its own.
 
 Ares prepares a test that still carries an Ares annotation once, through its annotation, not twice.
 `@StrictTimeout`, `@MirrorOutput` and `@WithIOManager` keep working on a test without any other
 Ares annotation. A test without an annotation counts as public.
 
 Ares can supervise only JUnit Jupiter tests. While the plugin is active, Ares stops a run before
-any test runs when another test engine, such as the JUnit 4 vintage engine, has found a test. An
-engine that found no test is harmless, so a vintage engine that Surefire adds by itself does not
-stop the run. The ArchUnit engine, which comes with Ares and only reads compiled classes, is
-allowed.
+any test runs when another test engine has found a test. Such an engine is the JUnit 4 vintage
+engine or the ArchUnit engine, and its tests could call the student's code unsupervised. An engine
+that found no test is harmless. A vintage engine that the build tool adds by itself does not stop
+the run, and neither does the ArchUnit engine Ares brings along. Write architecture checks as Jupiter tests that
+call ArchUnit instead of as `@ArchTest` fields.
 
 ## Settings
 
-The plugin reads four settings from the build file: from `build.gradle` for Gradle, and from
-`<properties>` in `pom.xml` for Maven.
+The plugin reads four settings from the build file. The page of your build tool shows where they
+go.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -72,8 +76,8 @@ Relative paths in `@Policy` and in the setting both start from the project folde
 
 ## Test classes the policy does not list
 
-A class compiled into the test output folder (`target/test-classes` for Maven,
-`build/classes/java/test` for Gradle) counts as one of your test classes even when
+A class compiled into the build tool's test output folder counts as one of your test classes even
+when
 `theFollowingClassesAreTestClasses` does not list it. This rests on the tested code never being
 able to add files to the test sources. A class from the main output folder never counts, whatever
 its name or package.
@@ -85,7 +89,9 @@ exercise behaves as if it never had Ares. Tests that still use Ares annotations 
 compile, so remove those annotations first.
 
 While the plugin stays, `ares.is-enabled-for-this-exercise = false` has the same effect at run
-time: Ares supervises no test, annotated ones included.
+time: Ares supervises no test, annotated ones included. It holds back no hidden test before its
+deadline, hides no output and does not refuse JUnit's parallel execution. Only the console tester
+of `IOTester` parameters keeps working, so tests that ask for it still run.
 
 ## The readiness line
 
@@ -93,9 +99,9 @@ The plugin and Ares each print a line into the build log that says whether Ares 
 Every line starts with `[Ares] readiness v1`, then a status, then fields in a fixed order:
 
 ```text
-[Ares] readiness v1 CONFIGURED buildTool=GRADLE aresVersion=2.3.0
-[Ares] readiness v1 DISABLED buildTool=MAVEN aresVersion=2.3.0
-[Ares] readiness v1 INITIALIZED policy=default sha256=- configuration=JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ aresVersion=2.3.0
+[Ares] readiness v1 CONFIGURED buildTool=BUILD_TOOL aresVersion=2.3.0
+[Ares] readiness v1 DISABLED buildTool=BUILD_TOOL aresVersion=2.3.0
+[Ares] readiness v1 INITIALIZED policy=default sha256=- configuration=JAVA_USING_BUILD_TOOL_ARCHUNIT_AND_ASPECTJ aresVersion=2.3.0
 [Ares] readiness v1 FAILED code=POLICY_UNREADABLE aresVersion=2.3.0 message=The following policy file path does not exist: /exercise/test/Policy.yaml
 ```
 
@@ -106,7 +112,8 @@ Every line starts with `[Ares] readiness v1`, then a status, then fields in a fi
 | `INITIALIZED` | Ares, before it arms the checks of a test | Ares read the policy and its checks can start; printed once per policy and test run |
 | `FAILED` | Ares, when preparing a test failed | `code` is `POLICY_UNREADABLE` or `BACKEND_UNAVAILABLE`, and `message` is the reason |
 
-`policy` is the policy file relative to the project folder, or `default` for Ares's built-in
+`BUILD_TOOL` stands for the name of your build tool in capitals. `policy` is the policy file
+relative to the project folder, or `default` for Ares's built-in
 policy, which has no `sha256` (`-`). `configuration` names the build tool and the two modes the
 policy runs. Ares writes a percent sign in a value as `%25`, a space as `%20`, a tab as `%09`, a
 carriage return as `%0D` and a line feed as `%0A`. `message` is the one field that is not
@@ -115,10 +122,6 @@ encoded: its line breaks become spaces, and it always comes last.
 Read the lines this way: any `FAILED` line means Ares was not ready, and no `INITIALIZED` or
 `FAILED` line means it is not confirmed. Each test process prints its own lines, so a build with
 several test processes or test tasks prints several.
-
-Gradle shows what tests print only when `testLogging.showStandardStreams` is on. When it is off,
-the plugin passes the Ares lines on to the build log itself, so they appear exactly once either
-way.
 
 In precompile only the plugin's `CONFIGURED` line appears, because the part of Ares that prints
 the other lines does not run there. A precompile build therefore reads as set up, not confirmed.

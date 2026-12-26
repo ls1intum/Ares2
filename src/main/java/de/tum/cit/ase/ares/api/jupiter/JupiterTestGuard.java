@@ -32,7 +32,8 @@ import de.tum.cit.ase.ares.api.internal.TestGuardUtils;
 
 /**
  * This class' main purpose is to guard the {@link HiddenTest}s execution and
- * evaluate the {@link Deadline}.
+ * evaluate the {@link Deadline}. While a build plugin switched Ares off for the
+ * exercise, it holds nothing back and hides nothing.
  *
  * @author Christian Femers
  */
@@ -55,6 +56,9 @@ public final class JupiterTestGuard
 	 */
 	@Override
 	public void beforeAll(ExtensionContext context) {
+		if (switchedOff(context)) {
+			return;
+		}
 		decisionTime(context);
 		ConfigurationUtils.requireVisibilityEntriesMatch(JupiterContext.of(context));
 	}
@@ -62,7 +66,7 @@ public final class JupiterTestGuard
 	/** Starts capture before I/O managers and other test callbacks run. */
 	@Override
 	public void beforeEach(ExtensionContext context) {
-		if (isHidden(context)) {
+		if (!switchedOff(context) && isHidden(context)) {
 			context.getStore(CAPTURE_NAMESPACE).put(CAPTURE_KEY, HiddenOutputCapture.start());
 		}
 	}
@@ -99,6 +103,9 @@ public final class JupiterTestGuard
 	public <T> T interceptTestClassConstructor(Invocation<T> invocation,
 			ReflectiveInvocationContext<Constructor<T>> invocationContext, ExtensionContext extensionContext)
 			throws Throwable {
+		if (switchedOff(extensionContext)) {
+			return invocation.proceed();
+		}
 		decisionTime(extensionContext);
 		boolean shared = extensionContext.getTestMethod().isEmpty();
 		if (!shared && isHidden(extensionContext)) {
@@ -163,7 +170,7 @@ public final class JupiterTestGuard
 	@Override
 	public <T> T interceptGenericInvocation(Invocation<T> invocation, ExtensionContext extensionContext,
 			Optional<ReflectiveInvocationContext<?>> invocationContext) throws Throwable {
-		if (AresAutoInjectionSettings.of(extensionContext).switchedOff()) {
+		if (switchedOff(extensionContext)) {
 			return invocation.proceed();
 		}
 		JupiterContext jupiterContext = JupiterContext.of(extensionContext);
@@ -178,6 +185,9 @@ public final class JupiterTestGuard
 	 */
 	private static <T> T proceedWithLifecycleCapture(Invocation<T> invocation, ExtensionContext context, boolean shared)
 			throws Throwable {
+		if (switchedOff(context)) {
+			return invocation.proceed();
+		}
 		boolean hidden = isHidden(context);
 		if (!hidden && !(shared && containsHiddenTest(context))) {
 			return invocation.proceed();
@@ -211,6 +221,10 @@ public final class JupiterTestGuard
 	 * @throws Throwable the failure of the phase, unchanged
 	 */
 	static void runBeforeSharedPhases(ExtensionContext context, Executable phase) throws Throwable {
+		if (switchedOff(context)) {
+			phase.execute();
+			return;
+		}
 		if (sharedPhaseDecision(context).isPresent()) {
 			return;
 		}
@@ -236,11 +250,27 @@ public final class JupiterTestGuard
 	 * @throws Throwable the phase's failure, redacted when hidden.
 	 */
 	private static void proceedWithSharedPhase(Invocation<Void> invocation, ExtensionContext context) throws Throwable {
+		if (switchedOff(context)) {
+			invocation.proceed();
+			return;
+		}
 		if (sharedPhaseDecision(context).isPresent()) {
 			invocation.skip();
 			return;
 		}
 		proceedWithLifecycleCapture(invocation, context, true);
+	}
+
+	/**
+	 * Whether a build plugin switched Ares off for this exercise, so the guard
+	 * schedules, hides and checks nothing, as if the test carried no Ares
+	 * annotation.
+	 *
+	 * @param context any context of the run
+	 * @return whether Ares stands down
+	 */
+	private static boolean switchedOff(ExtensionContext context) {
+		return AresAutoInjectionSettings.of(context).switchedOff();
 	}
 
 	/**

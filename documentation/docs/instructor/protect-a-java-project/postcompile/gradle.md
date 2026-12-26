@@ -57,7 +57,8 @@ The plugin's version is the Ares version it sets up. Keep `useJUnitPlatform()` i
 - **The reserved-package boundary**, as the task `verifyAresReservedPackages`, before every `Test` task and before `check`. See [below](#reject-student-classes-in-reserved-packages).
 - **The policy check**, as the task `checkAresPolicy`, before every `Test` task. It fails the build when the policy names a Maven configuration, or a backend that the settings switch off.
 - **The source-folder report** of every `Test` task. See [below](#report-the-source-folders-for-tests-without-a-policy).
-- **The readiness lines** in the build log ([Auto-Injection](../auto-injection.md#the-readiness-line)).
+- **The readiness lines** in the build log ([Auto-Injection](../auto-injection.md#the-readiness-line)), with `buildTool=GRADLE` and a `JAVA_USING_GRADLE_*` configuration. Gradle shows what tests print only when `testLogging.showStandardStreams` is on. When it is off, the plugin passes the Ares lines on to the build log itself, so they appear exactly once either way.
+- **Your test classes**, as every class compiled into `build/classes/java/test`, even one the policy does not list ([Auto-Injection](../auto-injection.md#test-classes-the-policy-does-not-list)).
 
 ### The settings
 
