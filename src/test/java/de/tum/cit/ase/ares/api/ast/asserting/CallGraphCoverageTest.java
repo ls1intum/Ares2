@@ -476,6 +476,45 @@ class CallGraphCoverageTest {
 	}
 
 	/**
+	 * An anonymous subclass in another package reaches a protected method through
+	 * itself only, not through another object of the superclass.
+	 *
+	 * @param receiver what stands before the {@code ::}
+	 * @param named    the method that takes part in the recursion
+	 * @throws IOException if a file cannot be written
+	 */
+	@ParameterizedTest
+	@CsvSource({ "b, q.B.f(java.lang.Object)", "this, q.B.f(java.lang.String)", "super, q.B.f(java.lang.String)" })
+	void appliesProtectedAccessInAnAnonymousSubclass(String receiver, String named) throws IOException {
+		write("A.java", "public class A {\n  public void go(q.B b) { new q.B() {\n"
+				+ "    void run() { Supplier<Consumer<String>> s = () -> " + receiver + "::f; }\n  }; }\n}\n");
+		String back = "new A().go(this);";
+		boolean open = named.contains("Object");
+		AstSourceFiles.write(directory, "q/B.java",
+				"package q;\nimport p.A;\npublic class B {\n  protected void f(String s) { " + (open ? "" : back)
+						+ " }\n  public void f(Object o) { " + (open ? back : "") + " }\n}\n");
+
+		assertRecursion(named);
+	}
+
+	/**
+	 * A reference stands for the overriding method, not for the overridden one of a
+	 * superclass, also with a type variable as parameter.
+	 *
+	 * @param use how the overriding method is used
+	 * @throws IOException if a file cannot be written
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "Supplier<Consumer<String>> s = () -> this::f;",
+			"Supplier<Consumer<String>> s = () -> new A()::f;" })
+	void acceptsAReferenceToAnOverridingMethod(String use) throws IOException {
+		write("A.java", "class A extends B<String> {\n  void f(String s) { }\n  void go() { " + use + " }\n}\n");
+		write("B.java", "class B<T> {\n  void f(T t) { new A().go(); }\n}\n");
+
+		assertNoRecursion();
+	}
+
+	/**
 	 * A subclass in another package reaches a protected method through itself.
 	 *
 	 * @param receiver what stands before the {@code ::}
@@ -502,6 +541,25 @@ class CallGraphCoverageTest {
 	void seesRecursionThroughAReceiverOfABoundedType() throws IOException {
 		write("A.java", "class A<T extends A<T>> {\n  T next;\n  int f(String s) { return 0; }\n"
 				+ "  int f(int n) { Supplier<IntUnaryOperator> s = () -> next::f; return 0; }\n}\n");
+
+		assertRecursion("p.A.f(int)");
+	}
+
+	/**
+	 * An anonymous subclass that overrides a method does not hide the recursion of
+	 * the method itself.
+	 *
+	 * @param body the body of a class {@code A}
+	 * @throws IOException if a file cannot be written
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"A l; IntUnaryOperator u; int f(int n) { u = l::f; return u.applyAsInt(n); }"
+					+ " static A leaf() { return new A() { int f(int n) { return 0; } }; }",
+			"Supplier<IntUnaryOperator> s; int f(int n) { s = () -> this::f; return 0; }"
+					+ " static final A Z = new A() { int f(int n) { return 0; } };" })
+	void seesRecursionDespiteAnAnonymousSubclass(String body) throws IOException {
+		write("A.java", "class A {\n" + body + "\n}\n");
 
 		assertRecursion("p.A.f(int)");
 	}

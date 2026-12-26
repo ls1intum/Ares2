@@ -54,6 +54,7 @@ import com.github.javaparser.ast.stmt.YieldStmt;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.ast.type.ReferenceType;
 import com.github.javaparser.ast.type.Type;
+import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.ResolvedConstructorDeclaration;
@@ -228,7 +229,7 @@ final class CallTargets {
 	/**
 	 * Whether a reference is written in a subclass that may use a protected method.
 	 * Unless the method is static or named after {@code super}, the receiver has to
-	 * be of that subclass too.
+	 * be of that subclass too, which only {@code this} is for an anonymous class.
 	 *
 	 * @param method    the method
 	 * @param reference the method reference
@@ -253,6 +254,7 @@ final class CallTargets {
 					}
 				} else if (current.get() instanceof ObjectCreationExpr creation
 						&& creation.getAnonymousClassBody().isPresent()
+						&& (anyReceiver || receivers.isEmpty() || receiver.isThisExpr())
 						&& namesOf(creation.getType().resolve()).contains(declaring)) {
 					return true;
 				}
@@ -349,7 +351,8 @@ final class CallTargets {
 	/**
 	 * The checked methods of a name that take the arguments: on the receiver's type
 	 * and its supertypes, or for a call without a receiver on the enclosing types
-	 * and theirs, and on every type if those have none or cannot be worked out.
+	 * and theirs, both without overridden methods, and on every type if those have
+	 * none or cannot be worked out.
 	 *
 	 * @param name      the method name
 	 * @param arguments the number of arguments, or -1 for any number
@@ -359,11 +362,53 @@ final class CallTargets {
 	 */
 	private List<String> byName(String name, int arguments, Optional<Expression> scope, Node callSite) {
 		if (scope.isPresent()) {
-			return typesOf(scope.get()).map(types -> sourceMethods.matching(name, arguments, types))
+			return typesOf(scope.get()).map(types -> notOverridden(sourceMethods.matching(name, arguments, types)))
 					.orElseGet(() -> sourceMethods.matching(name, arguments, null));
 		}
-		List<String> enclosing = sourceMethods.matching(name, arguments, enclosingTypesOf(callSite));
+		List<String> enclosing = notOverridden(sourceMethods.matching(name, arguments, enclosingTypesOf(callSite)));
 		return enclosing.isEmpty() ? sourceMethods.matching(name, arguments, null) : enclosing;
+	}
+
+	/**
+	 * Leaves out the methods that another one of them overrides or hides.
+	 *
+	 * @param signatures the qualified signatures of methods of one name, found on a
+	 *                   type and its supertypes
+	 * @return the qualified signatures of the others
+	 */
+	private List<String> notOverridden(List<String> signatures) {
+		if (signatures.size() < 2) {
+			return signatures;
+		}
+		List<ResolvedMethodDeclaration> methods = sourceMethods.declarations(signatures);
+		return signatures(methods.stream()
+				.filter(method -> methods.stream().noneMatch(other -> overrides(other, method))).toList());
+	}
+
+	/**
+	 * Whether a method overrides or hides one of the same name of a supertype. One
+	 * of an anonymous class does not count, since it does so for that object only.
+	 *
+	 * @param method    the method
+	 * @param inherited the method that may be overridden
+	 * @return true if it surely does
+	 */
+	private static boolean overrides(ResolvedMethodDeclaration method, ResolvedMethodDeclaration inherited) {
+		try {
+			String declaring = inherited.declaringType().getQualifiedName();
+			boolean named = method.toAst().flatMap(Node::getParentNode).filter(TypeDeclaration.class::isInstance)
+					.isPresent();
+			return named && inherited.accessSpecifier() != AccessSpecifier.PRIVATE
+					&& method.getNumberOfParams() == inherited.getNumberOfParams()
+					&& method.declaringType().getAllAncestors().stream()
+							.filter(ancestor -> declaring.equals(ancestor.getQualifiedName()))
+							.anyMatch(ancestor -> IntStream.range(0, method.getNumberOfParams()).allMatch(
+									index -> method.getParam(index).getType().erasure().describe().equals(ancestor
+											.useThisTypeParametersOnTheGivenType(inherited.getParam(index).getType())
+											.erasure().describe())));
+		} catch (RuntimeException | StackOverflowError e) {
+			return false;
+		}
 	}
 
 	/**
@@ -856,12 +901,9 @@ final class CallTargets {
 			Set<String> owners) {
 		try {
 			ResolvedType found = target.get().orElseThrow();
-			return FunctionalInterfaceLogic.getFunctionalMethod(found)
-					.map(method -> method.getParamTypes().stream()
-							.map(type -> withoutWildcard(
-									found.asReferenceType().useThisTypeParametersOnTheGivenType(type), owners))
-							.toList())
-					.orElse(null);
+			return functionalMethod(found).map(method -> method.getParamTypes().stream().map(
+					type -> withoutWildcard(found.asReferenceType().useThisTypeParametersOnTheGivenType(type), owners))
+					.toList()).orElse(null);
 		} catch (RuntimeException | StackOverflowError e) {
 			return null;
 		}
@@ -902,7 +944,7 @@ final class CallTargets {
 		}
 		Optional<LambdaExpr> lambda = lambdaReturning(expression);
 		if (lambda.isPresent()) {
-			return writtenTarget(lambda.get()).flatMap(type -> FunctionalInterfaceLogic.getFunctionalMethod(type)
+			return writtenTarget(lambda.get()).flatMap(type -> functionalMethod(type)
 					.map(method -> type.asReferenceType().useThisTypeParametersOnTheGivenType(method.returnType())));
 		}
 		return around instanceof ReturnStmt
@@ -980,9 +1022,9 @@ final class CallTargets {
 			return outer;
 		}
 		List<ResolvedType> held = writtenTarget(call).filter(ResolvedType::isReferenceType)
-				.filter(type -> FunctionalInterfaceLogic.getFunctionalMethod(type).isEmpty())
+				.filter(type -> functionalMethod(type).isEmpty())
 				.map(type -> type.asReferenceType().typeParametersValues()).orElse(List.of()).stream()
-				.filter(type -> FunctionalInterfaceLogic.getFunctionalMethod(type).isPresent()).toList();
+				.filter(type -> functionalMethod(type).isPresent()).toList();
 		return held.size() == 1 ? Optional.of(held.get(0)) : Optional.empty();
 	}
 
@@ -1056,10 +1098,25 @@ final class CallTargets {
 				.filter(candidate -> SourceMethods.takes(candidate.getNumberOfParams(),
 						candidate.hasVariadicParameter(), arguments.size()))
 				.map(candidate -> parameterAt(candidate, place, candidate.hasVariadicParameter()))
-				.map(declaring::useThisTypeParametersOnTheGivenType)
-				.filter(type -> FunctionalInterfaceLogic.getFunctionalMethod(type).isPresent())
+				.map(declaring::useThisTypeParametersOnTheGivenType).filter(type -> functionalMethod(type).isPresent())
 				.collect(Collectors.toMap(ResolvedType::describe, type -> type, (first, second) -> first));
 		return interfaces.size() == 1 ? interfaces.values().stream().findFirst() : Optional.empty();
+	}
+
+	/**
+	 * The method of a functional interface. For a type such as {@code List}, the
+	 * parser gives none or throws, depending on the order it reads the methods in.
+	 *
+	 * @param type the type
+	 * @return the method, or empty if the type is no functional interface
+	 */
+	private static Optional<MethodUsage> functionalMethod(ResolvedType type) {
+		try {
+			return FunctionalInterfaceLogic.getFunctionalMethod(type);
+		} catch (UnsupportedOperationException e) {
+			LOG.debug("No functional interface: {}", type, e); //$NON-NLS-1$
+			return Optional.empty();
+		}
 	}
 
 	/**
@@ -1074,7 +1131,7 @@ final class CallTargets {
 			return Optional.of(type.resolve());
 		}
 		return type.asIntersectionType().getElements().stream().map(ReferenceType::resolve)
-				.filter(element -> FunctionalInterfaceLogic.getFunctionalMethod(element).isPresent()).findFirst();
+				.filter(element -> functionalMethod(element).isPresent()).findFirst();
 	}
 
 	/**
