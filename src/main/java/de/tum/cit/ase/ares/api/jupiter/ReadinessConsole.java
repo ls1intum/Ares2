@@ -19,6 +19,8 @@ import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.junit.jupiter.api.extension.ExtensionContext;
 
+import de.tum.cit.ase.ares.api.io.PermanentConsoleStreams;
+
 /**
  * Prints the readiness line that tells whoever reads the build log whether Ares
  * really started: {@code [Ares] readiness v1 <status>} and then fixed fields.
@@ -128,16 +130,19 @@ public final class ReadinessConsole {
 	}
 
 	/**
-	 * Prints a line to the kept console once per test run. Without a kept console
-	 * it keeps and uses the current {@code System.out}.
+	 * Prints a line to the kept console once per test run, after a line break, so
+	 * it starts a line of its own even when earlier output ended without one.
+	 * Without a kept console it keeps and uses the console behind
+	 * {@code System.out}.
 	 *
 	 * @param context any context of the test run
 	 * @param line    the line to print
 	 */
 	public static void print(@Nonnull ExtensionContext context, @Nonnull String line) {
-		Kept kept = kept(context, System.out);
+		Kept kept = kept(context, PermanentConsoleStreams.behind(System.out));
 		synchronized (kept.printed()) {
 			if (kept.printed().add(line)) {
+				kept.console().println();
 				kept.console().println(line);
 				kept.console().flush();
 			}
@@ -150,9 +155,14 @@ public final class ReadinessConsole {
 				type -> new Kept(console, Collections.synchronizedSet(new HashSet<>())), Kept.class);
 	}
 
-	/** Writes a space as {@code %20} and a percent sign as {@code %25}. */
+	/**
+	 * Writes a percent sign as {@code %25}, a space as {@code %20}, a tab as
+	 * {@code %09}, a carriage return as {@code %0D} and a line feed as {@code %0A},
+	 * so a field never splits the line.
+	 */
 	static String encoded(String value) {
-		return value.replace("%", "%25").replace(" ", "%20");
+		return value.replace("%", "%25").replace(" ", "%20").replace("\t", "%09").replace("\r", "%0D").replace("\n",
+				"%0A");
 	}
 
 	/** The policy path relative to the project, with forward slashes. */

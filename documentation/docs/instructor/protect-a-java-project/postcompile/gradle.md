@@ -24,7 +24,7 @@ The plugin does every step that earlier versions of this page described by hand:
 
 ## Apply the Ares Gradle plugin
 
-The plugin needs Java Development Kit (JDK) 25 and Gradle 8.14 or newer. It runs on JDK 17 as well, with Gradle 8.14 or newer.
+The plugin needs Java Development Kit (JDK) 25 and Gradle 9.1 or newer, the first Gradle that runs on JDK 25. It runs on JDK 17 as well, with Gradle 8.14 or newer.
 
 ```gradle
 plugins {

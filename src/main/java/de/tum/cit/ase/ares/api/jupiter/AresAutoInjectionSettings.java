@@ -144,10 +144,13 @@ public record AresAutoInjectionSettings(boolean active, boolean enabledForThisEx
 		throw invalid(key, value);
 	}
 
-	/** Accepts only a non-blank absolute path. */
+	/**
+	 * Accepts only a non-blank absolute path, taken as written, so a space that
+	 * belongs to a folder name stays part of it.
+	 */
 	private static Path parseAbsolutePath(String key, String value) {
 		try {
-			Path path = Path.of(value.strip());
+			Path path = Path.of(value);
 			if (value.isBlank() || !path.isAbsolute()) {
 				throw invalid(key, value);
 			}

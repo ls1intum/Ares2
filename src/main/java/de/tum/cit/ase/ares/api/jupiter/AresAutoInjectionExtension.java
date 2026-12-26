@@ -2,10 +2,13 @@ package de.tum.cit.ase.ares.api.jupiter;
 
 import java.io.PrintStream;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -30,13 +33,18 @@ import org.junit.jupiter.api.extension.InvocationInterceptor;
 import org.junit.jupiter.api.extension.ParameterContext;
 import org.junit.jupiter.api.extension.ParameterResolver;
 import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.extension.TestInstanceFactoryContext;
 import org.junit.jupiter.api.extension.TestInstancePreConstructCallback;
+import org.junit.jupiter.api.extension.TestInstances;
 import org.junit.jupiter.api.extension.TestInstantiationAwareExtension;
 import org.junit.jupiter.api.extension.TestTemplateInvocationContext;
 import org.junit.jupiter.api.extension.TestTemplateInvocationContextProvider;
+import org.junit.platform.commons.support.AnnotationSupport;
+import org.junit.platform.commons.support.ReflectionSupport;
 
 import de.tum.cit.ase.ares.api.context.TestContextUtils;
+import de.tum.cit.ase.ares.api.io.PermanentConsoleStreams;
 
 /**
  * Runs Ares around every Jupiter test without an Ares annotation, once a build
@@ -61,8 +69,9 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 	/** Applies {@code @StrictTimeout}. */
 	private final JupiterStrictTimeoutExtension timeoutExtension;
 	/**
-	 * The console in place when JUnit created this extension, before any test could
-	 * replace it; the readiness line is printed there.
+	 * The console in place when JUnit created this extension, behind the stream
+	 * Ares puts in front of it, so capturing a hidden test's output cannot swallow
+	 * the readiness line printed there.
 	 */
 	private final PrintStream console;
 
@@ -79,7 +88,7 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 		this.testGuard = testGuard;
 		this.securityExtension = securityExtension;
 		this.timeoutExtension = timeoutExtension;
-		this.console = System.out;
+		this.console = PermanentConsoleStreams.behind(System.out);
 	}
 
 	/** One interception of one delegate, written once per JUnit callback. */
@@ -472,7 +481,8 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 
 	/**
 	 * The Ares extensions the test, its class or an enclosing class registers
-	 * itself, through an Ares annotation or {@code @ExtendWith}.
+	 * itself, through an Ares annotation, {@code @ExtendWith} or a
+	 * {@code @RegisterExtension} field.
 	 */
 	static Set<Class<?>> registeredAresExtensions(ExtensionContext extensionContext) {
 		JupiterContext testContext = JupiterContext.of(extensionContext);
@@ -483,7 +493,44 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 		}
 		TestContextUtils.findRepeatableAnnotationsIn(testContext, ExtendWith.class)
 				.forEach(extendWith -> registered.addAll(List.of(extendWith.value())));
+		extensionContext.getTestClass().ifPresent(type -> addFieldRegistrations(type, extensionContext, registered));
 		return registered;
+	}
+
+	/**
+	 * Adds what the class, and for an inner class its enclosing classes, register
+	 * through {@code @RegisterExtension} fields: each field's declared type and,
+	 * where the field can be read already, the type of its value.
+	 */
+	private static void addFieldRegistrations(Class<?> testClass, ExtensionContext extensionContext,
+			Set<Class<?>> registered) {
+		List<Object> instances = extensionContext.getTestInstances().map(TestInstances::getAllInstances)
+				.orElse(List.of());
+		for (Class<?> type = testClass; type != null; type = enclosingClassOfInner(type)) {
+			for (Field field : AnnotationSupport.findAnnotatedFields(type, RegisterExtension.class)) {
+				registered.add(field.getType());
+				valuesOf(field, instances).forEach(value -> registered.add(value.getClass()));
+			}
+		}
+	}
+
+	/**
+	 * The enclosing class of an inner class, whose registrations JUnit applies to
+	 * it too, or null for any other class.
+	 */
+	private static Class<?> enclosingClassOfInner(Class<?> type) {
+		return Modifier.isStatic(type.getModifiers()) ? null : type.getEnclosingClass();
+	}
+
+	/**
+	 * The values of a field that can be read now: a static field's value, and an
+	 * instance field's value in each test instance that has it.
+	 */
+	private static List<Object> valuesOf(Field field, List<Object> instances) {
+		Stream<Object> holders = Modifier.isStatic(field.getModifiers()) ? Stream.of((Object) null)
+				: instances.stream().filter(field.getDeclaringClass()::isInstance);
+		return holders.map(holder -> ReflectionSupport.tryToReadFieldValue(field, holder).toOptional())
+				.flatMap(Optional::stream).toList();
 	}
 
 	/** Runs a call without a result, for interceptions of {@code Void} methods. */

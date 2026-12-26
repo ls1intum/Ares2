@@ -25,6 +25,7 @@ import org.junit.jupiter.api.TestInfo;
 import org.junit.jupiter.api.TestReporter;
 import org.junit.jupiter.api.extension.ConditionEvaluationResult;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.extension.Extension;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -219,6 +220,35 @@ class AresAutoInjectionExtensionTest {
 		}
 	}
 
+	/** A test that registers the I/O extension itself, in a static field. */
+	static class OwnIOFieldFixture {
+		@RegisterExtension
+		static final AresAutoInjectionExtension EXTENSION = recordingExtension();
+
+		@RegisterExtension
+		static final JupiterIOExtension IO = new JupiterIOExtension();
+
+		@Test
+		void test() {
+		}
+	}
+
+	/**
+	 * A test that registers the I/O extension itself, in an instance field whose
+	 * declared type does not show it.
+	 */
+	static class OwnIOValueFixture {
+		@RegisterExtension
+		static final AresAutoInjectionExtension EXTENSION = recordingExtension();
+
+		@RegisterExtension
+		final Extension io = new JupiterIOExtension();
+
+		@Test
+		void test() {
+		}
+	}
+
 	/** A test asking for parameters another resolver provides. */
 	@WithIOManager(NoisyIOManager.class)
 	static class ParameterFixture {
@@ -264,6 +294,16 @@ class AresAutoInjectionExtensionTest {
 				.assertStatistics(statistics -> statistics.failed(0).succeeded(1));
 		assertTrue(AUTO_PREPARED.isEmpty(), AUTO_PREPARED.toString());
 		assertFalse(OWN_PREPARED.isEmpty());
+	}
+
+	/**
+	 * A test that registers the I/O extension in a field keeps that one
+	 * registration, so the console checker is not installed twice.
+	 */
+	@Test
+	void standsDownWhereTheTestRegistersTheIOExtensionInAField() {
+		AutoInjectionRun.run(active(), selectClass(OwnIOFieldFixture.class), selectClass(OwnIOValueFixture.class))
+				.testEvents().assertStatistics(statistics -> statistics.failed(0).succeeded(2));
 	}
 
 	@Test

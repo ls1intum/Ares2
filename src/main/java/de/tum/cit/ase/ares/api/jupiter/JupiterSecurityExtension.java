@@ -35,6 +35,7 @@ import de.tum.cit.ase.ares.api.context.TestContextUtils;
 import de.tum.cit.ase.ares.api.internal.AbandonedRun;
 import de.tum.cit.ase.ares.api.internal.ConfigurationUtils;
 import de.tum.cit.ase.ares.api.internal.TimeoutUtils;
+import de.tum.cit.ase.ares.api.io.PermanentConsoleStreams;
 import de.tum.cit.ase.ares.api.localization.UseLocale;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
@@ -643,7 +644,7 @@ public class JupiterSecurityExtension
 			return;
 		}
 		if (settings.supervising()) {
-			ReadinessConsole.keepConsole(extensionContext, System.out);
+			ReadinessConsole.keepConsole(extensionContext, PermanentConsoleStreams.behind(System.out));
 		}
 		if (armsAPolicy(extensionContext)) {
 			requireSameOrigin(JupiterSecurityExtension.class, policyDirectorType());
@@ -762,6 +763,7 @@ public class JupiterSecurityExtension
 		TestCaseAbstractFactoryAndBuilder factory = director.factoryAndBuilder();
 		recordingFailure(extensionContext, ReadinessConsole.FailureCode.BACKEND_UNAVAILABLE, () -> {
 			AresInitializationVerifier.verify(factory.aopMode(), settings);
+			factory.requireEnforcementInPlace();
 			return factory;
 		});
 		ReadinessConsole.print(extensionContext, ReadinessConsole.initializedLine(policy.policyPath(),

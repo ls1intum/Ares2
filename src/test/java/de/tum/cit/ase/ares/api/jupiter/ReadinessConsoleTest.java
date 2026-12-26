@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.io.TempDir;
 
+import de.tum.cit.ase.ares.api.io.PermanentConsoleStreams;
 import de.tum.cit.ase.ares.testutilities.AutoInjectionRun;
 import de.tum.cit.ase.ares.testutilities.MockStores;
 
@@ -50,7 +51,7 @@ class ReadinessConsoleTest {
 	}
 
 	private static List<String> lines(ByteArrayOutputStream output) {
-		return output.toString(StandardCharsets.UTF_8).lines().toList();
+		return output.toString(StandardCharsets.UTF_8).lines().filter(line -> !line.isEmpty()).toList();
 	}
 
 	private static PrintStream streamOn(ByteArrayOutputStream output) {
@@ -170,6 +171,65 @@ class ReadinessConsoleTest {
 		}
 		assertEquals(1, lines(atCreation).size());
 		assertEquals(List.of(), lines(beforeFirstCallback));
+	}
+
+	/**
+	 * A line starts a line of its own even when output before it ended without a
+	 * line break, so a reader looking for lines that start with the prefix finds
+	 * it.
+	 */
+	@Test
+	void aLineStartsOnAFreshLine() {
+		ByteArrayOutputStream output = new ByteArrayOutputStream();
+		ExtensionContext run = run();
+		PrintStream console = streamOn(output);
+		ReadinessConsole.keepConsole(run, console);
+		console.print("abc");
+		String line = ReadinessConsole.disabledLine("GRADLE");
+		ReadinessConsole.print(run, line);
+		assertEquals(List.of("abc", line), lines(output));
+	}
+
+	/**
+	 * Tabs and line breaks in a field are encoded, so a policy file whose name
+	 * holds one still gives one complete line.
+	 */
+	@Test
+	void lineBreaksAndTabsInAFieldAreEncoded() {
+		assertEquals("a%0Ab%0Dc%09d%20e%25", ReadinessConsole.encoded("a\nb\rc\td e%"));
+	}
+
+	/**
+	 * In a fresh test process, {@code System.out} is already Ares's own stream when
+	 * the extension is created. Capturing a hidden test's output switches that
+	 * stream away from the console, so the line must go to the console behind it.
+	 */
+	@Test
+	void aHiddenTestsCaptureCannotSwallowTheLine() {
+		ByteArrayOutputStream output = new ByteArrayOutputStream();
+		ExtensionContext run = run(AutoInjectionRun.activeParameters(projectDirectory.toString()));
+		String line = ReadinessConsole.disabledLine("GRADLE");
+		PrintStream original = System.out;
+		PrintStream console = streamOn(output);
+		try {
+			System.setOut(console);
+			Runnable putBack = PermanentConsoleStreams.redirectConsoleTo(console);
+			try {
+				AresAutoInjectionExtension extension = new AresAutoInjectionExtension();
+				extension.getTestInstantiationExtensionContextScope(run);
+				HiddenOutputCapture capture = HiddenOutputCapture.start();
+				try {
+					ReadinessConsole.print(run, line);
+				} finally {
+					capture.close();
+				}
+			} finally {
+				putBack.run();
+			}
+		} finally {
+			System.setOut(original);
+		}
+		assertEquals(List.of(line), lines(output));
 	}
 
 	@Test
