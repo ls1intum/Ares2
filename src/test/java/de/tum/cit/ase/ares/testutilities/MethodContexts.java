@@ -23,7 +23,8 @@ public final class MethodContexts {
 	}
 
 	/**
-	 * Builds a context for a method of a fixture class, without an outer context.
+	 * Builds a context for a method of a fixture class, without an outer context,
+	 * so it is its own root, as the top context of a JUnit run is.
 	 *
 	 * @param fixture    the class that declares the method
 	 * @param methodName the name of the method, which takes no parameters
@@ -36,6 +37,7 @@ public final class MethodContexts {
 		when(context.getTestMethod()).thenReturn(Optional.of(method));
 		when(context.getTestClass()).thenReturn(Optional.of(fixture));
 		when(context.getParent()).thenReturn(Optional.empty());
+		when(context.getRoot()).thenReturn(context);
 		when(context.getDisplayName()).thenReturn(methodName);
 		Store store = mock(Store.class);
 		when(store.computeIfAbsent(any(), any(), any())).thenAnswer(MethodContexts::computeValue);

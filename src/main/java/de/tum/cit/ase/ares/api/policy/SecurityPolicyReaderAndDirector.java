@@ -69,6 +69,10 @@ public class SecurityPolicyReaderAndDirector {
 	@Nonnull
 	private final List<SecurityPolicyPreset> annotationPresets;
 
+	/** Test class names a build plugin found in the test output folders. */
+	@Nonnull
+	private final List<String> additionalTestClasses;
+
 	/**
 	 * Finds the policy files the other tests of this run name, as written, given
 	 * the test classes the policy lists. They and the way to them are protected
@@ -136,44 +140,46 @@ public class SecurityPolicyReaderAndDirector {
 	}
 
 	/**
-	 * Constructs a SecurityPolicyReaderAndDirector whose policy file gets the
-	 * presets a test's annotation names. It protects no policy file of another
-	 * test.
+	 * Constructs an instance whose policy file gets the annotation's presets. It
+	 * protects no other test's policy file.
 	 *
 	 * @since 2.3.0
 	 * @author Luka Petrovic
-	 * @param securityPolicyFilePath the path to the security policy file.
-	 * @param projectFolderPath      the path to the project folder.
-	 * @param withinPath             the folder of the supervised code.
-	 * @param annotationPresets      the annotation's presets; must not be null.
-	 * @throws SecurityException if presets are given without a policy file.
+	 * @param securityPolicyFilePath the policy file.
+	 * @param projectFolderPath      the project folder.
+	 * @param withinPath             the supervised code's folder.
+	 * @param annotationPresets      the annotation's presets.
+	 * @throws SecurityException if presets come without a policy file.
 	 */
 	public SecurityPolicyReaderAndDirector(@Nullable Path securityPolicyFilePath, @Nullable Path projectFolderPath,
 			@Nonnull Path withinPath, @Nonnull List<SecurityPolicyPreset> annotationPresets) {
-		this(securityPolicyFilePath, projectFolderPath, withinPath, annotationPresets, testClasses -> List.of());
+		this(securityPolicyFilePath, projectFolderPath, withinPath, annotationPresets, testClasses -> List.of(),
+				List.of());
 	}
 
 	/**
-	 * Constructs an instance that also protects the policy files of the other tests
-	 * of this run.
+	 * Constructs an instance that also protects other tests' policy files and
+	 * exempts the plugin's test classes.
 	 *
-	 * @param securityPolicyFilePath the policy file of this test, or null
-	 * @param projectFolderPath      the project folder, or null for the working
-	 *                               directory
-	 * @param withinPath             the folder of the compiled code
+	 * @param securityPolicyFilePath the policy file, or null
+	 * @param projectFolderPath      the project folder, or null
+	 * @param withinPath             the compiled code's folder
 	 * @param annotationPresets      the annotation's presets
-	 * @param otherPolicyFilePaths   finds the other policy files, given the test
-	 *                               classes the policy lists
-	 * @throws SecurityException if presets are given without a policy file
+	 * @param otherPolicyFilePaths   finds other policy files
+	 * @param additionalTestClasses  the plugin's test classes
+	 * @throws SecurityException if presets come without a policy file
 	 */
 	private SecurityPolicyReaderAndDirector(@Nullable Path securityPolicyFilePath, @Nullable Path projectFolderPath,
 			@Nonnull Path withinPath, @Nonnull List<SecurityPolicyPreset> annotationPresets,
-			@Nonnull Function<List<String>, Collection<Path>> otherPolicyFilePaths) {
+			@Nonnull Function<List<String>, Collection<Path>> otherPolicyFilePaths,
+			@Nonnull List<String> additionalTestClasses) {
 		this.securityPolicyFilePath = securityPolicyFilePath;
 		this.projectFolderPath = projectFolderPath;
 		this.withinPath = Objects.requireNonNull(withinPath, "withinPath must not be null");
 		this.annotationPresets = List
 				.copyOf(Objects.requireNonNull(annotationPresets, "annotationPresets must not be null"));
+		this.additionalTestClasses = List
+				.copyOf(Objects.requireNonNull(additionalTestClasses, "additionalTestClasses must not be null"));
 		if (!this.annotationPresets.isEmpty()
 				&& (securityPolicyFilePath == null || securityPolicyFilePath.toString().isEmpty())) {
 			throw new SecurityException(
@@ -219,8 +225,10 @@ public class SecurityPolicyReaderAndDirector {
 			policyFileName = nonNullPolicyPath.getFileName();
 		}
 		securityPolicyDirector = SecurityPolicyDirector.selectSecurityPolicyDirector(securityPolicy);
-		TestCaseAbstractFactoryAndBuilder created = securityPolicyDirector.createTestCases(securityPolicy, projectRoot,
-				withinPath);
+		TestCaseAbstractFactoryAndBuilder created = additionalTestClasses.isEmpty()
+				? securityPolicyDirector.createTestCases(securityPolicy, projectRoot, withinPath)
+				: securityPolicyDirector.createTestCases(securityPolicy, projectRoot, withinPath,
+						additionalTestClasses);
 		protectPoliciesOfOtherTests(securityPolicy, projectRoot, protectedPaths);
 		if (policyFileName != null) {
 			created.namePolicyFile(policyFileName.toString());
@@ -509,6 +517,9 @@ public class SecurityPolicyReaderAndDirector {
 		/** The presets the test's annotation adds; empty for none. */
 		@Nonnull
 		private List<SecurityPolicyPreset> annotationPresets = List.of();
+		/** Test class names a build plugin found in the test output folders. */
+		@Nonnull
+		private List<String> additionalTestClasses = List.of();
 
 		@Nonnull
 		public Builder securityPolicyFilePath(@Nullable Path securityPolicyFilePath) {
@@ -559,6 +570,19 @@ public class SecurityPolicyReaderAndDirector {
 		}
 
 		/**
+		 * Sets the test class names a build plugin found in the test output folders.
+		 *
+		 * @param additionalTestClasses the test class names; must not be null.
+		 * @return the updated Builder.
+		 */
+		@Nonnull
+		public Builder additionalTestClasses(@Nonnull List<String> additionalTestClasses) {
+			this.additionalTestClasses = List
+					.copyOf(Objects.requireNonNull(additionalTestClasses, "additionalTestClasses must not be null"));
+			return this;
+		}
+
+		/**
 		 * Builds the reader and director from the values set.
 		 *
 		 * @return the new SecurityPolicyReaderAndDirector.
@@ -567,7 +591,7 @@ public class SecurityPolicyReaderAndDirector {
 		@Nonnull
 		public SecurityPolicyReaderAndDirector build() {
 			return new SecurityPolicyReaderAndDirector(securityPolicyFilePath, projectFolderPath, withinPath,
-					annotationPresets, otherPolicyFilePaths);
+					annotationPresets, otherPolicyFilePaths, additionalTestClasses);
 		}
 	}
 	// </editor-fold>

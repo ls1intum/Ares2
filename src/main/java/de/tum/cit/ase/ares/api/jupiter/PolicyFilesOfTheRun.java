@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -34,23 +35,21 @@ import de.tum.cit.ase.ares.api.context.TestContextUtils;
 import de.tum.cit.ase.ares.api.localization.Messages;
 
 /**
- * Collects the policy files that the tests of this run name in {@code @Policy},
- * so Ares can protect all of them from change. JUnit loads it as a listener and
- * hands it each test plan before the plan starts; its files are forgotten when
- * it finishes. Each call also searches the running test class and the test
- * classes its policy lists, which reaches tests in another test JVM. A class it
- * cannot read, or a {@code @Policy} value that is no path, refuses the run, as
- * the policy file it names could not be protected. The refusal never names it,
- * as every test reports it, while the test it belongs to may be hidden.
+ * Collects the policy files the tests of this run name in {@code @Policy}, so
+ * Ares can protect them all from change. JUnit hands this listener each test
+ * plan; each call also searches the running test class and the classes its
+ * policy lists, for tests in another test JVM. A class or value it cannot read
+ * refuses the run without naming it, since the test it belongs to may be
+ * hidden.
  */
 @API(status = Status.INTERNAL)
 public final class PolicyFilesOfTheRun implements TestExecutionListener {
 
 	/**
-	 * The policy files each running test plan names, as absolute paths written in
-	 * the annotations. A plan is added only once fully searched, so no caller sees
-	 * part of it, and removed when it finishes, so a later run in a reused test JVM
-	 * does not inherit it.
+	 * The policy files each running test plan names, as written in the annotations
+	 * and resolved only when asked for. A plan is added only once fully searched,
+	 * so no caller sees part of it, and removed when it finishes, so a later run in
+	 * a reused test JVM does not inherit it.
 	 */
 	private static final Map<TestPlan, Set<Path>> NAMED_BY_RUNNING_PLANS = new ConcurrentHashMap<>();
 
@@ -102,20 +101,35 @@ public final class PolicyFilesOfTheRun implements TestExecutionListener {
 	}
 
 	/**
-	 * Returns the policy files the running test plans name, together with those of
-	 * the class of the running test and of the test classes its policy lists, which
-	 * covers a run that handed no test plan and tests in other test JVMs. Nothing
-	 * found here is kept for a later call.
+	 * Returns the policy files the running test plans, the running test class and
+	 * the classes its policy lists name. Nothing found is kept for a later call.
 	 *
 	 * @param testClass   the class of the running test, if any
 	 * @param testClasses the names of the test classes the policy lists
-	 * @return the policy files, as absolute paths written in the annotations
-	 * @throws SecurityException if a running plan, a listed class or a policy value
-	 *                           could not be read; it names only the running class,
-	 *                           and carries no cause, as a report would print it
+	 * @return the policy files, resolved against the working directory
+	 * @throws SecurityException naming only the running class, without a cause, if
+	 *                           something could not be read
 	 */
 	@Nonnull
 	static List<Path> namedWith(@Nonnull Optional<Class<?>> testClass, @Nonnull Collection<String> testClasses) {
+		return namedWith(testClass, testClasses, Path.of("").toAbsolutePath(), Optional.empty());
+	}
+
+	/**
+	 * As the shorter overload, resolved against a build plugin's project folder,
+	 * plus its standard policy.
+	 *
+	 * @param testClass      the running test's class, if any
+	 * @param testClasses    the test classes to search
+	 * @param baseFolder     the absolute base folder
+	 * @param standardPolicy the plugin's standard policy, if any
+	 * @return each file as named and, where it steps out of a link, as the file
+	 *         system reads it
+	 * @throws SecurityException as the shorter overload does
+	 */
+	@Nonnull
+	static List<Path> namedWith(@Nonnull Optional<Class<?>> testClass, @Nonnull Collection<String> testClasses,
+			@Nonnull Path baseFolder, @Nonnull Optional<Path> standardPolicy) {
 		Set<Path> named = new HashSet<>();
 		Set<Class<?>> searched = new HashSet<>();
 		if (testClass.isPresent() && !isSearched(testClass.get(), searched, named)) {
@@ -130,7 +144,9 @@ public final class PolicyFilesOfTheRun implements TestExecutionListener {
 			throw new SecurityException(Messages.localized("security.policy.run.unreadable"));
 		}
 		NAMED_BY_RUNNING_PLANS.values().forEach(named::addAll);
-		return List.copyOf(named);
+		standardPolicy.ifPresent(named::add);
+		return named.stream().map(baseFolder::resolve)
+				.flatMap(policy -> Stream.of(policy, PolicyPathResolver.followingLinks(policy))).distinct().toList();
 	}
 
 	/**
@@ -249,14 +265,14 @@ public final class PolicyFilesOfTheRun implements TestExecutionListener {
 	}
 
 	/**
-	 * Notes the policy file a class or method names, as an absolute path, if it
-	 * carries {@code @Policy} with a value. A blank value names no file.
+	 * Notes the policy file a class or method names, as written, if it carries
+	 * {@code @Policy} with a value. A blank value names no file.
 	 *
 	 * @param element the class or method
 	 * @param named   where to note the policy file
 	 */
 	private static void note(@Nonnull AnnotatedElement element, @Nonnull Set<Path> named) {
 		AnnotationSupport.findAnnotation(element, Policy.class).map(Policy::value).filter(value -> !value.isBlank())
-				.ifPresent(value -> named.add(Path.of(value).toAbsolutePath()));
+				.ifPresent(value -> named.add(Path.of(value)));
 	}
 }

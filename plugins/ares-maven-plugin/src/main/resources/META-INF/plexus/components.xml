@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+	Registers the lifecycle participant with Maven. A descriptor rather than the
+	javax.inject annotations: Maven 3.9.0 to 3.9.5 read annotated classes with a
+	bytecode reader that does not know Java 17 classes, and skip them silently.
+-->
+<component-set>
+	<components>
+		<component>
+			<role>org.apache.maven.AbstractMavenLifecycleParticipant</role>
+			<role-hint>ares</role-hint>
+			<implementation>de.tum.cit.ase.ares.maven.AresLifecycleParticipant</implementation>
+			<requirements>
+				<requirement>
+					<role>org.eclipse.aether.RepositorySystem</role>
+					<field-name>repositorySystem</field-name>
+				</requirement>
+				<requirement>
+					<role>org.apache.maven.rtinfo.RuntimeInformation</role>
+					<field-name>runtimeInformation</field-name>
+				</requirement>
+			</requirements>
+		</component>
+	</components>
+</component-set>

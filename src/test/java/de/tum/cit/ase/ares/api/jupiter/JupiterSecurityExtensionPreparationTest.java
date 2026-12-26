@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -33,6 +34,7 @@ import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceAbstractToolbox;
 import de.tum.cit.ase.ares.api.internal.AbandonedRun;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
+import de.tum.cit.ase.ares.testutilities.MockStores;
 
 /**
  * Checks how the security extension reads the policy annotation of a test and
@@ -354,7 +356,9 @@ class JupiterSecurityExtensionPreparationTest {
 	}
 
 	/**
-	 * Builds a context for the given test class and method without a parent.
+	 * Builds a context for the given test class and method without a parent. It is
+	 * its own root, with a working store and no configuration parameters, so no
+	 * build plugin is active.
 	 *
 	 * @param testClass  the test class
 	 * @param testMethod the test method, or {@code null} for none
@@ -362,10 +366,13 @@ class JupiterSecurityExtensionPreparationTest {
 	 */
 	private static ExtensionContext context(Class<?> testClass, Method testMethod) {
 		ExtensionContext context = mock(ExtensionContext.class);
+		ExtensionContext.Store store = MockStores.workingStore();
 		when(context.getTestClass()).thenReturn(Optional.of(testClass));
 		when(context.getTestMethod()).thenReturn(Optional.ofNullable(testMethod));
 		when(context.getParent()).thenReturn(Optional.empty());
-		when(context.getStore(any())).thenReturn(mock(ExtensionContext.Store.class));
+		when(context.getRoot()).thenReturn(context);
+		when(context.getStore(any())).thenReturn(store);
+		when(context.getConfigurationParameter(anyString())).thenReturn(Optional.empty());
 		return context;
 	}
 }

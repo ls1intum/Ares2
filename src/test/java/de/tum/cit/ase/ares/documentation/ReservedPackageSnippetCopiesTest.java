@@ -67,9 +67,8 @@ class ReservedPackageSnippetCopiesTest {
 			"examples/ares-exercise-gradle/gradle/AresReservedPackages.gradle", 1);
 
 	/** How many Maven copies each file must hold, for the same reason. */
-	private static final Map<String, Integer> EXPECTED_MAVEN_COPIES = Map.of(
-			"documentation/docs/instructor/transform-ares-1-into-ares-2/postcompile/maven.md", 2,
-			"examples/ares-exercise-maven/pom.xml", 1);
+	private static final Map<String, Integer> EXPECTED_MAVEN_COPIES = Map
+			.of("documentation/docs/instructor/transform-ares-1-into-ares-2/postcompile/maven.md", 2);
 
 	/**
 	 * A sentence assigning one of the two versions a number, as the pages write it.

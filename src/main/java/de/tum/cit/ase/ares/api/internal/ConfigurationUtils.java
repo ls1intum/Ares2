@@ -41,9 +41,12 @@ import de.tum.cit.ase.ares.api.context.TestContext;
 import de.tum.cit.ase.ares.api.context.TestContextUtils;
 import de.tum.cit.ase.ares.api.context.TestType;
 import de.tum.cit.ase.ares.api.io.IOManager;
+import de.tum.cit.ase.ares.api.jupiter.AresAutoInjectionSettings;
 import de.tum.cit.ase.ares.api.jupiter.JupiterAresTest;
 import de.tum.cit.ase.ares.api.jupiter.JupiterContext;
 import de.tum.cit.ase.ares.api.jupiter.JupiterSecurityExtension;
+import de.tum.cit.ase.ares.api.jupiter.PolicyPathResolver;
+import de.tum.cit.ase.ares.api.jupiter.ReadinessConsole;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FailureFeedbackConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.OutputConfiguration;
@@ -70,6 +73,12 @@ public final class ConfigurationUtils {
 	private static final ExtensionContext.Namespace NAMESPACE = ExtensionContext.Namespace
 			.create(ConfigurationUtils.class);
 
+	/**
+	 * The key marking a test class whose policy files were read ahead under a build
+	 * plugin.
+	 */
+	private static final String READ_AHEAD_UNDER_PLUGIN = "readAheadUnderPlugin"; //$NON-NLS-1$
+
 	/** Not instantiable. */
 	private ConfigurationUtils() {
 	}
@@ -87,6 +96,10 @@ public final class ConfigurationUtils {
 		}
 		ExtensionContext classContext = classContextOf(jupiter.getExtensionContext());
 		Optional<Class<?>> testClass = classContext.getTestClass();
+		if (pluginDecides(jupiter)) {
+			prepareTestBehaviorUnderPlugin(jupiter, classContext, testClass);
+			return;
+		}
 		Stream.concat(testClass.stream().flatMap(type -> annotationsOf(type).stream()), testClass.stream()
 				.flatMap(type -> ReflectionSupport.findMethods(type, method -> true, HierarchyTraversalMode.TOP_DOWN)
 						.stream())
@@ -139,6 +152,9 @@ public final class ConfigurationUtils {
 	 * @return the configuration; empty when no policy is active.
 	 */
 	private static PolicyBehavior policyBehavior(TestContext context) {
+		if (context instanceof JupiterContext jupiter && pluginDecides(jupiter)) {
+			return pluginPolicyBehavior(jupiter);
+		}
 		Optional<Policy> policy = findPolicy(context);
 		ClassLoader loader = loaderOf(context.testClass());
 		if (context instanceof JupiterContext jupiter && policy.isPresent()) {
@@ -250,7 +266,7 @@ public final class ConfigurationUtils {
 
 	/**
 	 * Requires every entry of both visibility lists to match, see
-	 * {@link #requireMatch(String, String, ClassLoader)}.
+	 * {@link #requireMatch(String, String, ClassLoader, boolean)}.
 	 *
 	 * @param visibility the policy's visibility.
 	 * @param context    the context, whose class loader loads the named classes.
@@ -258,12 +274,25 @@ public final class ConfigurationUtils {
 	private static void requireMatches(VisibilityAndScheduleConfiguration visibility, TestContext context) {
 		ClassLoader loader = context.testClass().map(Class::getClassLoader)
 				.orElseGet(() -> Thread.currentThread().getContextClassLoader());
+		boolean pluginSupervises = pluginSupervises(context);
 		for (String entry : visibility.theFollowingTestsAreHidden()) {
-			requireMatch("theFollowingTestsAreHidden", entry, loader);
+			requireMatch("theFollowingTestsAreHidden", entry, loader, pluginSupervises);
 		}
 		for (String entry : visibility.theFollowingTestsArePublic()) {
-			requireMatch("theFollowingTestsArePublic", entry, loader);
+			requireMatch("theFollowingTestsArePublic", entry, loader, pluginSupervises);
 		}
+	}
+
+	/**
+	 * Whether a build plugin supervises every Jupiter test of the run, so a plain
+	 * test without an Ares annotation runs under Ares too.
+	 *
+	 * @param context the test context.
+	 * @return true while a build plugin is active and Ares is switched on.
+	 */
+	private static boolean pluginSupervises(TestContext context) {
+		return context instanceof JupiterContext jupiter && pluginDecides(jupiter)
+				&& AresAutoInjectionSettings.of(jupiter.getExtensionContext()).supervising();
 	}
 
 	/**
@@ -404,6 +433,9 @@ public final class ConfigurationUtils {
 	 *         active.
 	 */
 	public static Optional<String> findPolicyFileName(TestContext context) {
+		if (context instanceof JupiterContext jupiter && pluginDecides(jupiter)) {
+			return pluginPolicyFileName(jupiter);
+		}
 		return TestContextUtils.findAnnotationIn(context, Policy.class)
 				.filter(policy -> policy.activated() && !policy.value().isBlank()).flatMap(policy -> {
 					try {
@@ -421,6 +453,156 @@ public final class ConfigurationUtils {
 	 * @param maximumCharacterCount the output limit per stream.
 	 */
 	public record ResolvedOutputMirroring(boolean mirrored, long maximumCharacterCount) {
+	}
+
+	/**
+	 * Whether a build plugin decides which policy applies: only when JUnit was
+	 * given the plugin's activation key, so a run without a plugin takes exactly
+	 * the path it took before.
+	 *
+	 * @param jupiter the test context.
+	 * @return true while a build plugin is active.
+	 */
+	private static boolean pluginDecides(JupiterContext jupiter) {
+		ExtensionContext context = jupiter.getExtensionContext();
+		return context.getConfigurationParameter(AresAutoInjectionSettings.ACTIVE).isPresent()
+				&& AresAutoInjectionSettings.of(context).active();
+	}
+
+	/**
+	 * Returns what the policy a build plugin decided on configures, read once per
+	 * file and run. A policy that cannot be found or read prints the failed
+	 * readiness line before the error reaches the test.
+	 *
+	 * @param jupiter the test context.
+	 * @return the configuration; empty when no policy applies.
+	 */
+	private static PolicyBehavior pluginPolicyBehavior(JupiterContext jupiter) {
+		ExtensionContext classContext = classContextOf(jupiter.getExtensionContext());
+		AresAutoInjectionSettings settings = AresAutoInjectionSettings.of(classContext);
+		ClassLoader loader = loaderOf(jupiter.testClass());
+		try {
+			return behaviourPolicyUnderPlugin(classContext, findPolicy(jupiter), settings)
+					.map(file -> cached(classContext, file.policyPath(), file.presets(), loader))
+					.orElse(PolicyBehavior.NONE);
+		} catch (RuntimeException unusable) {
+			printUnreadable(jupiter, unusable);
+			throw unusable;
+		}
+	}
+
+	/**
+	 * Reads ahead, under a build plugin, the policy files a test class can use. A
+	 * file that cannot be read prints the failed readiness line. Only the first
+	 * call per class reads, before any check is armed, since an armed check refuses
+	 * the disk access finding a file needs.
+	 *
+	 * @param jupiter      the test context.
+	 * @param classContext the class context, whose run's store holds the cache.
+	 * @param testClass    the test class, if known.
+	 */
+	private static void prepareTestBehaviorUnderPlugin(JupiterContext jupiter, ExtensionContext classContext,
+			Optional<Class<?>> testClass) {
+		if (classContext.getStore(NAMESPACE).get(READ_AHEAD_UNDER_PLUGIN) != null) {
+			return;
+		}
+		classContext.getStore(NAMESPACE).put(READ_AHEAD_UNDER_PLUGIN, Boolean.TRUE);
+		AresAutoInjectionSettings settings = AresAutoInjectionSettings.of(classContext);
+		Stream.concat(Stream.of(testClass.flatMap(type -> annotationsOf(type).stream().findFirst())), testClass.stream()
+				.flatMap(type -> ReflectionSupport.findMethods(type, method -> true, HierarchyTraversalMode.TOP_DOWN)
+						.stream())
+				.flatMap(method -> AnnotationSupport.findAnnotation(method, Policy.class).stream()).map(Optional::of))
+				.forEach(policy -> readAheadUnderPlugin(jupiter, classContext, policy, settings));
+	}
+
+	/**
+	 * Reads one policy file ahead under a build plugin, printing the failed
+	 * readiness line when it cannot be found or read.
+	 *
+	 * @param jupiter      the test context.
+	 * @param classContext the class context, whose run's store holds the cache.
+	 * @param policy       the annotation, or none for the standard policy.
+	 * @param settings     the plugin's settings.
+	 */
+	private static void readAheadUnderPlugin(JupiterContext jupiter, ExtensionContext classContext,
+			Optional<Policy> policy, AresAutoInjectionSettings settings) {
+		try {
+			behaviourPolicyUnderPlugin(classContext, policy, settings)
+					.map(file -> reading(classContext, file.policyPath(), file.presets())).map(Reading::failure)
+					.ifPresent(failure -> printUnreadable(jupiter, failure));
+		} catch (RuntimeException unusable) {
+			printUnreadable(jupiter, unusable);
+		}
+	}
+
+	/**
+	 * Returns which policy file applies under a build plugin, found once per class
+	 * and annotation. Finding it looks at the disk, which an armed check refuses,
+	 * so later calls reuse the first answer. A failure is not kept and is thrown
+	 * again.
+	 *
+	 * @param classContext the class context, whose store keeps the answer.
+	 * @param policy       the nearest annotation, or none for the standard policy.
+	 * @param settings     the plugin's settings.
+	 * @return the policy file and presets; empty when none applies.
+	 */
+	private static Optional<PolicyPathResolver.BehaviourPolicy> behaviourPolicyUnderPlugin(
+			ExtensionContext classContext, Optional<Policy> policy, AresAutoInjectionSettings settings) {
+		ExtensionContext.Store store = classContext.getStore(NAMESPACE);
+		PluginPolicyKey key = new PluginPolicyKey(policy);
+		PluginPolicyFile known = store.get(key, PluginPolicyFile.class);
+		if (known != null) {
+			return known.file();
+		}
+		Optional<PolicyPathResolver.BehaviourPolicy> file = PolicyPathResolver.forBehaviour(policy, settings);
+		store.put(key, new PluginPolicyFile(file));
+		return file;
+	}
+
+	/**
+	 * The store key for the policy file an annotation names under a build plugin.
+	 *
+	 * @param policy the annotation, or none for the standard policy.
+	 */
+	private record PluginPolicyKey(Optional<Policy> policy) {
+	}
+
+	/**
+	 * The policy file found for a {@link PluginPolicyKey}.
+	 *
+	 * @param file the file and presets; empty when none applies.
+	 */
+	private record PluginPolicyFile(Optional<PolicyPathResolver.BehaviourPolicy> file) {
+	}
+
+	/**
+	 * Prints the failed readiness line for a policy whose test behaviour cannot be
+	 * read.
+	 *
+	 * @param jupiter the test context.
+	 * @param failure why it cannot be read.
+	 */
+	private static void printUnreadable(JupiterContext jupiter, RuntimeException failure) {
+		ReadinessConsole.print(jupiter.getExtensionContext(),
+				ReadinessConsole.failedLine(ReadinessConsole.FailureCode.POLICY_UNREADABLE, failure.getMessage()));
+	}
+
+	/**
+	 * The last part of the policy path a build plugin decided on, for the DEBUG
+	 * hint; empty when none applies or it cannot be found.
+	 *
+	 * @param jupiter the test context.
+	 * @return the file name.
+	 */
+	private static Optional<String> pluginPolicyFileName(JupiterContext jupiter) {
+		try {
+			ExtensionContext classContext = classContextOf(jupiter.getExtensionContext());
+			return behaviourPolicyUnderPlugin(classContext, findPolicy(jupiter),
+					AresAutoInjectionSettings.of(classContext))
+							.flatMap(file -> Optional.ofNullable(file.policyPath().getFileName())).map(Path::toString);
+		} catch (RuntimeException unusable) {
+			return Optional.empty();
+		}
 	}
 
 	/**
@@ -966,20 +1148,17 @@ public final class ConfigurationUtils {
 	}
 
 	/**
-	 * Requires a visibility entry to name a test Ares supervises: a method entry a
-	 * JUnit test method the class declares or inherits, a class entry a class that
-	 * has one, itself, in a supertype or in a {@code @Nested} class, and every such
-	 * test under an Ares annotation that gives it the same visibility. Any other
-	 * entry would never apply, so the test would silently keep its other
-	 * visibility, or run unsupervised.
+	 * Requires a visibility entry to name a test Ares supervises, under an Ares
+	 * annotation giving it the same visibility. Any other entry would never apply,
+	 * and the test would keep its other visibility or run unsupervised.
 	 *
-	 * @param field  the list the entry is in, for the message.
-	 * @param entry  the entry.
-	 * @param loader the loader of the test classes.
-	 * @throws SecurityException when the entry matches nothing, no test, an
-	 *                           unsupervised test, or contradicts an annotation.
+	 * @param field            the list the entry is in, for the message.
+	 * @param entry            the entry.
+	 * @param loader           the loader of the test classes.
+	 * @param pluginSupervises whether a build plugin supervises every test.
+	 * @throws SecurityException when the entry matches no supervised test.
 	 */
-	private static void requireMatch(String field, String entry, ClassLoader loader) {
+	private static void requireMatch(String field, String entry, ClassLoader loader, boolean pluginSupervises) {
 		int hash = entry.indexOf('#');
 		String className = hash < 0 ? entry : entry.substring(0, hash);
 		Optional<Class<?>> testClass = loadByCanonicalName(className, loader);
@@ -993,9 +1172,9 @@ public final class ConfigurationUtils {
 		if (!namesATest) {
 			throw new SecurityException(localized("policy.behavior.hidden.tests.not.a.test", field, entry));
 		}
-		boolean supervised = hash < 0 ? holdsOnlySupervisedTests(testClass.get(), new HashSet<>())
+		boolean supervised = pluginSupervises || (hash < 0 ? holdsOnlySupervisedTests(testClass.get(), new HashSet<>())
 				: testMethods(testClass.get(), entry.substring(hash + 1))
-						.allMatch(method -> isSupervised(testClass.get(), method));
+						.allMatch(method -> isSupervised(testClass.get(), method)));
 		if (!supervised) {
 			throw new SecurityException(localized("policy.behavior.hidden.tests.unsupervised", field, entry));
 		}

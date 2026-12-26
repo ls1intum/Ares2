@@ -132,8 +132,11 @@ The executable, versioned snippets are shipped inside the Ares JAR under
 `de/tum/cit/ase/ares/api/configuration/reservedPackages/`, and live in the
 repository at
 [`src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages/`](https://github.com/ls1intum/Ares2/tree/main/src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages):
-`MavenReservedPackages.xml` and `GradleReservedPackages.gradle`; their common
-machine-readable list is `ReservedPackagePrefixes.txt`. They deliberately define
+`MavenReservedPackages.xml` and `GradleReservedPackages.gradle`. Their common
+machine-readable lists are `ReservedPackagePrefixes.txt` for the packages and
+`ReservedResourcePatterns.txt` for the framework files. The build plugins read
+both lists, and `ReservedPackageBuildBoundaryTest` keeps them equal to the
+snippets. They deliberately define
 no Maven property, Gradle property, system property or profile which can skip
 the check. Removing the plugin/script or detaching its task is equivalent to
 disabling the security boundary and must be reported visibly by template CI.

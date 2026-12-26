@@ -319,6 +319,71 @@ class ProjectSourcesFinderLayoutTest {
 	// <editor-fold desc="Maven descriptors">
 
 	/**
+	 * Without a declaration, the bytecode folders are Maven's defaults.
+	 *
+	 * @throws IOException if the descriptor cannot be written
+	 */
+	@Test
+	void keepsMavensDefaultOutputFolders() throws IOException {
+		Files.writeString(projectRoot.resolve("pom.xml"), "<project/>");
+
+		BuildToolConfiguration configuration = ProjectSourcesFinder.discover(projectRoot);
+
+		assertEquals(configuration.projectRoot().resolve("target/classes"), configuration.productionOutputRoot());
+		assertEquals(configuration.projectRoot().resolve("target/test-classes"), configuration.testOutputRoot());
+	}
+
+	/**
+	 * The folders {@code project/build} names count, through the build folder too,
+	 * while a plugin's own {@code outputDirectory} does not.
+	 *
+	 * @throws IOException if the descriptor cannot be written
+	 */
+	@Test
+	void readsTheOutputFoldersThePomNames() throws IOException {
+		Files.writeString(projectRoot.resolve("pom.xml"),
+				"<project><build><directory>out</directory>"
+						+ "<testOutputDirectory>${project.build.directory}/other-test-classes</testOutputDirectory>"
+						+ "<plugins><plugin><configuration><outputDirectory>elsewhere</outputDirectory></configuration>"
+						+ "</plugin></plugins></build></project>");
+
+		BuildToolConfiguration configuration = ProjectSourcesFinder.discover(projectRoot);
+
+		assertEquals(configuration.projectRoot().resolve("out/classes"), configuration.productionOutputRoot());
+		assertEquals(configuration.projectRoot().resolve("out/other-test-classes"), configuration.testOutputRoot());
+	}
+
+	/**
+	 * A folder named through any other Maven property is refused, since Ares cannot
+	 * tell which folder it means.
+	 *
+	 * @throws IOException if the descriptor cannot be written
+	 */
+	@Test
+	void refusesAnOutputFolderNamedByAnotherProperty() throws IOException {
+		Files.writeString(projectRoot.resolve("pom.xml"),
+				"<project><build><testOutputDirectory>${custom.folder}</testOutputDirectory></build></project>");
+
+		IllegalStateException refused = assertThrows(IllegalStateException.class,
+				() -> ProjectSourcesFinder.discover(projectRoot));
+
+		assertTrue(refused.getMessage().contains("name it without a property"), refused::getMessage);
+	}
+
+	/**
+	 * A bytecode folder outside the project is refused.
+	 *
+	 * @throws IOException if the descriptor cannot be written
+	 */
+	@Test
+	void refusesAnOutputFolderOutsideTheProject() throws IOException {
+		Files.writeString(projectRoot.resolve("pom.xml"),
+				"<project><build><outputDirectory>../outside</outputDirectory></build></project>");
+
+		assertThrows(SecurityException.class, () -> ProjectSourcesFinder.discover(projectRoot));
+	}
+
+	/**
 	 * A build tool that is named but has no descriptor is reported as such, rather
 	 * than as a project without any descriptor.
 	 *

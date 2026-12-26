@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 
 import java.lang.reflect.Field;
+import java.nio.file.Path;
+import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -25,6 +27,7 @@ import org.junit.platform.launcher.core.LauncherFactory;
 
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
+import de.tum.cit.ase.ares.testutilities.AutoInjectionRun;
 
 /**
  * The checks are lifted only while something runs that Ares surely does not
@@ -170,8 +173,21 @@ class PlainTestsOfTheRunTest {
 	 * @return what was started
 	 */
 	private TestIdentifier start(Class<?> testClass, String name) {
-		TestPlan plan = LauncherFactory.create()
-				.discover(LauncherDiscoveryRequestBuilder.request().selectors(selectClass(testClass)).build());
+		return start(testClass, name, Map.of());
+	}
+
+	/**
+	 * Hands the listener the tests of a class, run with the given settings, and
+	 * starts one of them.
+	 *
+	 * @param testClass the class
+	 * @param name      the display name of the test or class to start
+	 * @param settings  the settings of the run, as a build plugin passes them
+	 * @return what was started
+	 */
+	private TestIdentifier start(Class<?> testClass, String name, Map<String, String> settings) {
+		TestPlan plan = LauncherFactory.create().discover(LauncherDiscoveryRequestBuilder.request()
+				.selectors(selectClass(testClass)).configurationParameters(settings).build());
 		listener.testPlanExecutionStarted(plan);
 		TestIdentifier started = plan.getRoots().stream().flatMap(root -> plan.getDescendants(root).stream())
 				.filter(test -> test.getDisplayName().equals(name)).findFirst().orElseThrow();
@@ -287,6 +303,46 @@ class PlainTestsOfTheRunTest {
 		JavaAOPTestCase.setJavaAdviceSettingValue("supervisionEndedOnThread", null, "ARCHUNIT", "ASPECTJ");
 		start(Plain.class, "plain()");
 		assertEquals(false, lifted());
+	}
+
+	/**
+	 * The settings a build plugin passes for a run it supervises.
+	 *
+	 * @param enabled whether the plugin keeps Ares on for the exercise
+	 * @return the settings
+	 */
+	private static Map<String, String> underAPlugin(boolean enabled) {
+		Map<String, String> settings = AutoInjectionRun.activeParameters(Path.of("").toAbsolutePath().toString());
+		settings.put(AresAutoInjectionSettings.ENABLED, String.valueOf(enabled));
+		return settings;
+	}
+
+	/** Under a build plugin Ares guards every test, so nothing is plain. */
+	@Test
+	void aPluginSupervisingTheRunKeepsAPlainClassChecked() throws ReflectiveOperationException {
+		start(Plain.class, "PlainTestsOfTheRunTest$Plain", underAPlugin(true));
+		assertEquals(false, lifted());
+		start(Plain.class, "plain()", underAPlugin(true));
+		assertEquals(false, lifted());
+	}
+
+	/** Settings a plugin passed but Ares cannot read keep the checks, too. */
+	@Test
+	void unreadablePluginSettingsKeepAPlainClassChecked() throws ReflectiveOperationException {
+		Map<String, String> unreadable = underAPlugin(true);
+		unreadable.put(AresAutoInjectionSettings.PROJECT_DIR, "relative/project");
+		start(Plain.class, "PlainTestsOfTheRunTest$Plain", unreadable);
+		assertEquals(false, lifted());
+	}
+
+	/**
+	 * A plugin that switched Ares off guards nothing, so a plain class still lifts
+	 * the checks.
+	 */
+	@Test
+	void aPluginThatSwitchedAresOffLetsAPlainClassLiftTheChecks() throws ReflectiveOperationException {
+		start(Plain.class, "PlainTestsOfTheRunTest$Plain", underAPlugin(false));
+		assertEquals(true, lifted());
 	}
 
 	/** A test whose class cannot be loaded, or without a source, is not plain. */

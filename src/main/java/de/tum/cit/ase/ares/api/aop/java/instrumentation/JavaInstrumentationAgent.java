@@ -351,6 +351,17 @@ public final class JavaInstrumentationAgent {
 	}
 
 	/**
+	 * Whether the agent was attached when the JVM started, so the instrumentation
+	 * backend can run at all. It says nothing about whether installing the
+	 * transformers later succeeds.
+	 *
+	 * @return true if {@code premain} received an instrumentation instance
+	 */
+	public static boolean isAttached() {
+		return instrumentation != null;
+	}
+
+	/**
 	 * Rethrows the failure of installing the transformers, or of transforming any
 	 * class since, so a caller that otherwise tolerates a failed preparation still
 	 * refuses to run code unguarded.

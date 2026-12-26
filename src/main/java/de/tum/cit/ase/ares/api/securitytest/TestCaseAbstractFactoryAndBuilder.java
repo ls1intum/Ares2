@@ -195,29 +195,20 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 	// <editor-fold desc="Constructor">
 
 	/**
-	 * Constructs a new JavaTestCaseFactoryAndBuilder with the provided
-	 * configuration.
-	 * <p>
-	 * This constructor initialises the factory and builder by setting the build
-	 * mode, architecture mode, AOP mode, essential configurations, and security
-	 * policy. If the testPath is null, a default path is used.
-	 * </p>
+	 * Builds the factory for one policy.
 	 *
-	 * @param buildMode             the build tool used in the project; must not be
-	 *                              null.
-	 * @param architectureMode      the architecture mode used in the project; must
-	 *                              not be null.
-	 * @param aopMode               the AOP mode used in the project; must not be
-	 *                              null.
-	 * @param essentialDataReader   the reader for essential configuration; must not
-	 *                              be null.
-	 * @param essentialPackagesPath the path to the essential packages
-	 *                              configuration; must not be null.
-	 * @param essentialClassesPath  the path to the essential classes configuration;
-	 *                              must not be null.
-	 * @param projectPath           the project path where test cases will be
-	 *                              generated; if null, a default is used.
-	 * @param securityPolicy        the security policy to enforce; may be null.
+	 * @param creator               test case creator
+	 * @param writer                file writer
+	 * @param executer              test case runner
+	 * @param essentialDataReader   list reader
+	 * @param projectScanner        project scanner
+	 * @param essentialPackagesPath essential packages
+	 * @param essentialClassesPath  essential classes
+	 * @param buildMode             build tool
+	 * @param architectureMode      static analysis
+	 * @param aopMode               runtime checks
+	 * @param securityPolicy        policy, or null
+	 * @param projectPath           project, or null
 	 */
 	public TestCaseAbstractFactoryAndBuilder(@Nonnull Creator creator, @Nonnull Writer writer,
 			@Nonnull Executer executer, @Nonnull EssentialDataReader essentialDataReader,
@@ -225,6 +216,23 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 			@Nonnull Path essentialClassesPath, @Nullable BuildMode buildMode,
 			@Nullable ArchitectureMode architectureMode, @Nullable AOPMode aopMode,
 			@Nullable SecurityPolicy securityPolicy, @Nullable Path projectPath) {
+		this(creator, writer, executer, essentialDataReader, projectScanner, essentialPackagesPath,
+				essentialClassesPath, buildMode, architectureMode, aopMode, securityPolicy, projectPath, List.of());
+	}
+
+	/**
+	 * Constructs the factory like the constructor above, and also exempts the given
+	 * test class names, which a build plugin found in the test output folders,
+	 * exactly like a class the policy lists.
+	 */
+	public TestCaseAbstractFactoryAndBuilder(@Nonnull Creator creator, @Nonnull Writer writer,
+			@Nonnull Executer executer, @Nonnull EssentialDataReader essentialDataReader,
+			@Nonnull ProjectScanner projectScanner, @Nonnull Path essentialPackagesPath,
+			@Nonnull Path essentialClassesPath, @Nullable BuildMode buildMode,
+			@Nullable ArchitectureMode architectureMode, @Nullable AOPMode aopMode,
+			@Nullable SecurityPolicy securityPolicy, @Nullable Path projectPath,
+			@Nonnull List<String> additionalTestClasses) {
+		Objects.requireNonNull(additionalTestClasses, "additionalTestClasses must not be null");
 		// <editor-fold desc="Tools">
 		this.creator = Objects.requireNonNull(creator);
 		this.writer = Objects.requireNonNull(writer);
@@ -289,6 +297,7 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 			this.testBehaviorConfiguration = TestBehaviorConfiguration.builder().build();
 			this.testClasses = new ArrayList<>(Arrays.asList(projectScanner.scanForTestClasses()));
 		}
+		addMissing(this.testClasses, additionalTestClasses);
 		this.supervisedScopeWasDerived = securityPolicy == null;
 		// Reserved-package guard (#2): the supervised package - pinned by the policy or
 		// scanned from the project - must not fall under a trusted infrastructure
@@ -308,6 +317,15 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 		// </editor-fold>
 	}
 	// </editor-fold>
+
+	/** Appends each name the list does not contain yet, keeping its order. */
+	private static void addMissing(List<String> testClasses, List<String> additionalTestClasses) {
+		for (String testClass : additionalTestClasses) {
+			if (!testClasses.contains(testClass)) {
+				testClasses.add(testClass);
+			}
+		}
+	}
 
 	/** Returns the resolved build mode used by this factory. */
 	@Nonnull
@@ -369,6 +387,17 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 	 * @author Markus Paulsen
 	 */
 	public abstract void executeTestCases();
+
+	/**
+	 * Checks, before anything is armed, that the runtime enforcement the policy
+	 * needs is in place for the classes the test cases were created for, so a
+	 * missing one is reported before Ares says it is ready. This factory has
+	 * nothing to check.
+	 *
+	 * @throws SecurityException if the enforcement is missing
+	 */
+	public void requireEnforcementInPlace() {
+	}
 
 	/**
 	 * Tells, read afresh, whether the created test cases and the verdict of their

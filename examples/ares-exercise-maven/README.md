@@ -8,14 +8,20 @@ A complete, runnable exercise. The scenario and the reasoning behind it are desc
 mvn test
 ```
 
-Requires Java 17 and Maven 3.8 or newer.
+Requires JDK 25 and Maven 3.9; the Ares Maven plugin also runs on JDK 17 with Maven 3.9 or newer.
 
 ## Expected output
 
+The build succeeds. The policy check runs before anything is compiled, the reserved-package validation after the classes are compiled, and the log carries the two readiness lines, one from the plugin and one from Ares:
+
 ```
-[INFO] --- antrun:3.2.0:run (verify-ares-reserved-resources-v3) @ ares-exercise-maven ---
+[INFO] --- ares:2.2.2:check-policy (ares-check-policy) @ ares-exercise-maven ---
 ...
-[INFO] --- antrun:3.2.0:run (verify-ares-reserved-packages-v3) @ ares-exercise-maven ---
+[INFO] --- ares:2.2.2:verify-reserved-packages (ares-verify-reserved-packages) @ ares-exercise-maven ---
+[INFO] --- ares:2.2.2:readiness (ares-readiness) @ ares-exercise-maven ---
+[INFO] [Ares] readiness v1 CONFIGURED buildTool=MAVEN aresVersion=2.2.2
+...
+[Ares] readiness v1 INITIALIZED policy=src/test/resources/SecurityPolicy.yaml sha256=… configuration=JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ aresVersion=2.2.2
 ...
 [INFO] BUILD SUCCESS
 ```
@@ -28,16 +34,10 @@ The AspectJ compiler prints a number of `[Xlint:adviceDidNotMatch]` warnings dur
 
 | Path | Purpose |
 |---|---|
-| `pom.xml` | The full setup: dependencies, weaving, reserved-package boundary, agent wiring |
+| `pom.xml` | The whole Ares setup: the Ares Maven plugin and its four settings |
 | `src/main/java/org/example/Penguin.java` | Supervised code, standing in for a student submission |
 | `src/test/java/org/example/PenguinTest.java` | Trusted test class, exempt through the policy |
 | `src/test/resources/SecurityPolicy.yaml` | Permits exactly one file, `allowed.txt` |
 | `allowed.txt` / `secret.txt` | The permitted and the forbidden file, both created in the project directory so the exercise behaves the same on Windows, Linux and macOS |
 
-## Two details worth copying
-
-**Ares is `provided`, not `test`.** The `aspectj-maven-plugin` resolves `<aspectLibraries>` against the compile-visible dependencies and weaves the main classes during `compile`, where a test-scoped artefact is invisible. With `<scope>test</scope>` the build fails with `The artifact de.tum.cit.ase:ares referenced in aspectj plugin as an aspect library, is not found the project dependencies`. `provided` is compile- and test-visible while staying out of the packaged artefact.
-
-**The Surefire `argLine` starts with `@{argLine}`,** and an empty `<argLine></argLine>` property is declared. Without the first, adding JaCoCo later silently produces empty coverage; without the second, a run in which JaCoCo does not participate fails on an unresolved `@{argLine}`.
-
-`withinPath` is `classes/org/example` here. Gradle uses `classes/java/main/org/example`.
+`withinPath` is `classes/org/example` here. Gradle uses `classes/java/main/org/example`, because the two build tools lay their output directories out differently.
