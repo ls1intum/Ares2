@@ -87,8 +87,9 @@
 			See the Checkstyle plugin below and the cap in renovate.json. -->
 		<checkstyle-version>12.3.1</checkstyle-version>
 		<pmd-version>7.30.0</pmd-version>
-		<!-- if JaCoCo is not executed -->
-		<argLine></argLine>
+		<!-- Keeps test JVMs from taking the focus on macOS when a test starts AWT; other systems
+			ignore it. JaCoCo, if executed, puts its agent in front of this value. -->
+		<argLine>-Dapple.awt.UIElement=true</argLine>
 		<!-- Isolate test classes so WALA state and test-created threads cannot accumulate
 			in one long-lived JVM. The signed outcome cache preserves cross-fork reuse. -->
 		<surefire-reuse-forks>false</surefire-reuse-forks>
