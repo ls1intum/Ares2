@@ -198,7 +198,7 @@ final class CallTargets {
 					: reference.getScope();
 			List<String> named = byName(reference.getIdentifier(), -1, Optional.of(receiver), reference);
 			List<Optional<ResolvedType>> arguments = argumentTypesOf(reference);
-			List<ResolvedMethodDeclaration> methods = reachable(sourceMethods.declarations(named), reference);
+			List<ResolvedMethodDeclaration> methods = reachable(sourceMethods.declarations(named), reference, receiver);
 			List<String> fitting = arguments == null ? named : methodsAccepting(methods, arguments, receiver);
 			if (arguments != null && fitting.isEmpty()) {
 				fitting = methodsAccepting(methods, Collections.nCopies(arguments.size(), Optional.empty()), receiver);
@@ -216,12 +216,52 @@ final class CallTargets {
 	 *
 	 * @param methods   the methods of the name
 	 * @param reference the method reference
+	 * @param receiver  what stands before the {@code ::}
 	 * @return the ones it may reach
 	 */
 	private static List<ResolvedMethodDeclaration> reachable(List<ResolvedMethodDeclaration> methods,
-			MethodReferenceExpr reference) {
-		Site site = new Site(reference, true);
-		return methods.stream().filter(site::reaches).toList();
+			MethodReferenceExpr reference, Expression receiver) {
+		return methods.stream()
+				.filter(method -> new Site(reference, inherits(method, reference, receiver)).reaches(method)).toList();
+	}
+
+	/**
+	 * Whether a reference is written in a subclass that may use a protected method.
+	 * Unless the method is static or named after {@code super}, the receiver has to
+	 * be of that subclass too.
+	 *
+	 * @param method    the method
+	 * @param reference the method reference
+	 * @param receiver  what stands before the {@code ::}
+	 * @return false only if Java surely forbids it
+	 */
+	private static boolean inherits(ResolvedMethodDeclaration method, MethodReferenceExpr reference,
+			Expression receiver) {
+		try {
+			String declaring = method.declaringType().getQualifiedName();
+			boolean anyReceiver = method.isStatic() || receiver.isSuperExpr();
+			Optional<Set<String>> receivers = typesOf(receiver);
+			Optional<Node> current = reference.getParentNode();
+			while (current.isPresent()) {
+				if (current.get() instanceof TypeDeclaration<?> type) {
+					ResolvedReferenceTypeDeclaration around = type.resolve();
+					if (around.getAllAncestors().stream()
+							.anyMatch(ancestor -> declaring.equals(ancestor.getQualifiedName()))
+							&& (anyReceiver || receivers.map(types -> types.contains(around.getQualifiedName()))
+									.orElse(true))) {
+						return true;
+					}
+				} else if (current.get() instanceof ObjectCreationExpr creation
+						&& creation.getAnonymousClassBody().isPresent()
+						&& namesOf(creation.getType().resolve()).contains(declaring)) {
+					return true;
+				}
+				current = current.get().getParentNode();
+			}
+			return false;
+		} catch (RuntimeException | StackOverflowError e) {
+			return true;
+		}
 	}
 
 	/**
@@ -1066,15 +1106,30 @@ final class CallTargets {
 	 */
 	private static Optional<Set<String>> typesOf(Expression scope) {
 		try {
-			ResolvedReferenceType type = scope instanceof TypeExpr typeExpr ? typeNamed(typeExpr)
-					: scope.calculateResolvedType().asReferenceType();
-			Set<String> names = new LinkedHashSet<>();
-			names.add(type.getQualifiedName());
-			type.getAllAncestors().forEach(ancestor -> names.add(ancestor.getQualifiedName()));
-			return Optional.of(names);
+			return Optional.of(
+					namesOf(scope instanceof TypeExpr typeExpr ? typeNamed(typeExpr) : scope.calculateResolvedType()));
 		} catch (RuntimeException | StackOverflowError e) {
 			return Optional.empty();
 		}
+	}
+
+	/**
+	 * The full names of a type and of all its supertypes. A type variable has those
+	 * of its bounds.
+	 *
+	 * @param type the type
+	 * @return the type names
+	 */
+	private static Set<String> namesOf(ResolvedType type) {
+		Set<String> names = new LinkedHashSet<>();
+		if (type.isTypeVariable()) {
+			names.add(Object.class.getName());
+			type.asTypeParameter().getBounds().forEach(bound -> names.addAll(namesOf(bound.getType())));
+			return names;
+		}
+		names.add(type.asReferenceType().getQualifiedName());
+		type.asReferenceType().getAllAncestors().forEach(ancestor -> names.add(ancestor.getQualifiedName()));
+		return names;
 	}
 
 	/**
@@ -1111,12 +1166,11 @@ final class CallTargets {
 	 * @param scope the name
 	 * @return the type
 	 */
-	private static ResolvedReferenceType typeNamed(TypeExpr scope) {
+	private static ResolvedType typeNamed(TypeExpr scope) {
 		if (namesType(scope)) {
-			return scope.getType().resolve().asReferenceType();
+			return scope.getType().resolve();
 		}
-		return at(scope, variableNamed(scope.getType().asClassOrInterfaceType()), Expression::calculateResolvedType)
-				.asReferenceType();
+		return at(scope, variableNamed(scope.getType().asClassOrInterfaceType()), Expression::calculateResolvedType);
 	}
 
 	/**

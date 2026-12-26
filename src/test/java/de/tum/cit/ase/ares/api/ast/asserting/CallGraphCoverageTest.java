@@ -459,6 +459,54 @@ class CallGraphCoverageTest {
 	}
 
 	/**
+	 * A protected method of an unrelated class in another package does not hide the
+	 * public one, nor does one of a superclass on an object of another subclass.
+	 *
+	 * @param heading the start of the class that holds the reference
+	 * @throws IOException if a file cannot be written
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "public class A", "public class A extends q.B" })
+	void seesRecursionPastAProtectedOverloadOfAnotherPackage(String heading) throws IOException {
+		write("A.java", heading + " {\n  public void go(q.B b) { Supplier<Consumer<String>> s = () -> b::f; }\n}\n");
+		AstSourceFiles.write(directory, "q/B.java", "package q;\nimport p.A;\npublic class B {\n"
+				+ "  protected void f(String s) { }\n  public void f(Object o) { new A().go(this); }\n}\n");
+
+		assertRecursion("q.B.f(java.lang.Object)");
+	}
+
+	/**
+	 * A subclass in another package reaches a protected method through itself.
+	 *
+	 * @param receiver what stands before the {@code ::}
+	 * @throws IOException if a file cannot be written
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "this", "super", "new A()" })
+	void seesRecursionThroughAnInheritedProtectedOverload(String receiver) throws IOException {
+		write("A.java", "public class A extends q.B {\n  public void go() { Supplier<Consumer<String>> s = () -> "
+				+ receiver + "::f; }\n}\n");
+		AstSourceFiles.write(directory, "q/B.java", "package q;\nimport p.A;\npublic class B {\n"
+				+ "  protected void f(String s) { new A().go(); }\n  public void f(Object o) { }\n}\n");
+
+		assertRecursion("q.B.f(java.lang.String)");
+	}
+
+	/**
+	 * A reference on an object whose type is a type variable counts for the methods
+	 * of its bound.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void seesRecursionThroughAReceiverOfABoundedType() throws IOException {
+		write("A.java", "class A<T extends A<T>> {\n  T next;\n  int f(String s) { return 0; }\n"
+				+ "  int f(int n) { Supplier<IntUnaryOperator> s = () -> next::f; return 0; }\n}\n");
+
+		assertRecursion("p.A.f(int)");
+	}
+
+	/**
 	 * A reference to the only method of a name counts, also where the parser cannot
 	 * tell its type.
 	 *

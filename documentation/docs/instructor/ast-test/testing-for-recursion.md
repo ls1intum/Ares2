@@ -143,7 +143,8 @@ any other form fails the test with "does not match the regular expression".
   reference counts for every overload. One case is a container handed
   to another call, as in `list.addAll(List.of(this::f))`. Another is a generic method such as
   `<T, R> R apply(Function<T, R> f, T value)`. The call `apply(this::f, 1)` inside an overload of `f`
-  is then reported. Assigning the reference to a variable first avoids this.
+  is then reported. Assigning the reference to a variable first avoids this. If the type of the object before
+  `::` stays unknown, the methods that hold the reference do not count.
 - `startingWithMethod` and `excludeMethods` reject a name with a parameter of a primitive type such
   as `int`, and a name with more than one parameter. Neither of them can therefore name
   `fib(int)` today. Use them for methods without parameters or with one parameter of a reference
