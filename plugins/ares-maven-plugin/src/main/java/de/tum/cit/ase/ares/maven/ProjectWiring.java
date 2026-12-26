@@ -87,6 +87,12 @@ final class ProjectWiring {
 	/** The phase after the test classes are compiled, before the tests run. */
 	private static final String BEFORE_TESTS = "process-test-classes";
 
+	/**
+	 * The phase after the resources are copied, before the compiler could run an
+	 * annotation processor a copied service file names.
+	 */
+	private static final String BEFORE_COMPILING = "process-resources";
+
 	/** Not to be created. */
 	private ProjectWiring() {
 	}
@@ -395,8 +401,9 @@ final class ProjectWiring {
 
 	/**
 	 * Binds the plugin's goals: with Ares on, the policy check before compiling,
-	 * then after the tests are compiled the reserved-package check and the
-	 * readiness line, in that order; with Ares off, only the readiness line.
+	 * the reserved-package check once the resources are copied and again after the
+	 * tests are compiled, then the readiness line; with Ares off, only the
+	 * readiness line.
 	 *
 	 * @param project the project
 	 * @param enabled whether Ares is on
@@ -405,6 +412,8 @@ final class ProjectWiring {
 		Plugin plugin = project.getBuild().getPluginsAsMap().get(PLUGIN_KEY);
 		if (enabled) {
 			plugin.addExecution(execution("ares-check-policy", "validate", "check-policy", null));
+			plugin.addExecution(
+					execution("ares-verify-reserved-resources", BEFORE_COMPILING, "verify-reserved-packages", null));
 			plugin.addExecution(
 					execution("ares-verify-reserved-packages", BEFORE_TESTS, "verify-reserved-packages", null));
 		}

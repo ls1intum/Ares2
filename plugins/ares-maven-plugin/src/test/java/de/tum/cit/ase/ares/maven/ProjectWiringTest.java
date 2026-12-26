@@ -206,6 +206,21 @@ class ProjectWiringTest {
 		assertEquals(2, project.getDependencies().size());
 	}
 
+	/**
+	 * With Ares on, the reserved-package check runs once the resources are copied,
+	 * before the compiler could run a processor they name, and again after the
+	 * tests are compiled.
+	 */
+	@Test
+	void checksTheReservedFilesBeforeAndAfterCompiling() {
+		MavenProject project = project();
+		ProjectWiring.bindGoals(project, true);
+		Plugin plugin = project.getBuild().getPluginsAsMap().get(ProjectWiring.PLUGIN_KEY);
+		assertEquals(List.of("process-resources", "process-test-classes"),
+				plugin.getExecutions().stream().filter(e -> e.getGoals().contains("verify-reserved-packages"))
+						.map(PluginExecution::getPhase).toList());
+	}
+
 	/** With Ares off, only the readiness goal is bound. */
 	@Test
 	void bindsOnlyReadinessWhenOff() {

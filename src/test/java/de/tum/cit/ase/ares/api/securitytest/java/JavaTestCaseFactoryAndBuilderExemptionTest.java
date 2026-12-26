@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
@@ -126,6 +127,40 @@ class JavaTestCaseFactoryAndBuilderExemptionTest {
 		verify(writer).writeTestCases(eq(BuildMode.MAVEN), eq(ArchitectureMode.ARCHUNIT), eq(AOPMode.ASPECTJ),
 				anyList(), anyList(), eq(EXEMPTED), eq("example.nest"), eq("Main"), anyList(), anyList(), anyList(),
 				any(), any());
+	}
+
+	/**
+	 * A test class the build plugin found joins the scanned ones once, after them,
+	 * so a name both list is not exempted twice.
+	 */
+	@Test
+	void theTestClassesThePluginFoundJoinTheScannedOnesOnce() {
+		JavaTestCaseFactoryAndBuilder withFound = new JavaTestCaseFactoryAndBuilder(creator, writer, executer, reader,
+				scanner, Path.of("packages.yaml"), Path.of("classes.yaml"), BuildMode.MAVEN, ArchitectureMode.ARCHUNIT,
+				AOPMode.ASPECTJ, null, null, List.of("example.nest.NestHostFixture", "example.nest.FoundTest"));
+		assertEquals(List.of("example.nest.NestHostFixture", "example.nest.FoundTest"), withFound.testClasses());
+	}
+
+	/**
+	 * Under a policy, a test class the build plugin found joins the ones the policy
+	 * lists, and the creator receives both; the last call is this factory's.
+	 */
+	@SuppressWarnings("unchecked")
+	@Test
+	void theTestClassesThePluginFoundJoinThePolicyListedOnes() {
+		SecurityPolicy pinned = new SecurityPolicy(SecurityPolicy.CURRENT_POLICY_VERSION,
+				new SupervisedCode(ProgrammingLanguageConfiguration.JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ,
+						"example.nest", "Main", List.of("example.nest.NestHostFixture"),
+						ResourceAccesses.createRestrictive()));
+		JavaTestCaseFactoryAndBuilder withFound = new JavaTestCaseFactoryAndBuilder(creator, writer, executer, reader,
+				scanner, Path.of("packages.yaml"), Path.of("classes.yaml"), BuildMode.MAVEN, ArchitectureMode.ARCHUNIT,
+				AOPMode.ASPECTJ, pinned, null, List.of("example.nest.FoundTest"));
+		List<String> expected = List.of("example.nest.NestHostFixture", "example.nest.FoundTest");
+		assertEquals(expected, withFound.testClasses());
+		ArgumentCaptor<List<String>> handed = ArgumentCaptor.forClass(List.class);
+		verify(creator, atLeastOnce()).createTestCases(any(), any(), any(), anyList(), anyList(), handed.capture(),
+				any(), any(), anyList(), anyList(), anyList(), any(), any(), anyBoolean());
+		assertEquals(expected, handed.getValue());
 	}
 
 	/** A refused collision stops the run before the executer arms anything. */

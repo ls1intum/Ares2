@@ -20,6 +20,7 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Enumeration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -110,6 +111,36 @@ class AresAutoInjectionSettingsTest {
 		Map<String, String> relative = active();
 		relative.put(PROJECT_DIR, "relative/project");
 		assertThrows(SecurityException.class, () -> read(relative));
+	}
+
+	/**
+	 * A folder setting that is no path at all, such as one holding a NUL character,
+	 * is refused in both languages rather than read as some other folder.
+	 */
+	@Test
+	void unparsablePathIsRefusedInBothLanguages() {
+		Map<String, String> parameters = active();
+		String unparsable = "/project\u0000folder";
+		parameters.put(PROJECT_DIR, unparsable);
+		LocalizedRefusal.assertInBothLanguages(SecurityException.class, () -> read(parameters),
+				"security.autoinjection.setting.invalid", PROJECT_DIR, unparsable);
+	}
+
+	/**
+	 * A class path whose JUnit settings files cannot be listed refuses the run,
+	 * since a student file among them could name an Ares key unseen.
+	 */
+	@Test
+	void unreadableClassPathIsRefusedInBothLanguages() {
+		ClassLoader unreadable = new ClassLoader(null) {
+			@Override
+			public Enumeration<URL> getResources(String name) throws IOException {
+				throw new IOException("the class path cannot be read");
+			}
+		};
+		LocalizedRefusal.assertInBothLanguages(SecurityException.class,
+				() -> AresAutoInjectionSettings.read(key -> Optional.ofNullable(active().get(key)), unreadable),
+				"security.autoinjection.setting.classpath", JUNIT_PROPERTIES_FILE);
 	}
 
 	@Test

@@ -65,6 +65,38 @@ class SecurityIT {
 		assertTrue(blocked(control.report(MavenFixture.TEST_CLASS), "readsForbidden"));
 	}
 
+	/**
+	 * M-S2: a Logback, Mockito or JaCoCo setting, an ArchUnit ignore list or a
+	 * module descriptor in the student code stops the build, as the shipped
+	 * snippet's boundary version 3 does.
+	 */
+	@Test
+	void studentFrameworkFilesStopTheBuild() {
+		for (String path : new String[] { "logback-test.xml", "mockito-extensions/org.mockito.plugins.MockMaker",
+				"jacoco-agent.properties", "archunit_ignore_patterns.txt", "data/module-info.class" }) {
+			MavenFixture.Run run = fixture(path.replace('/', '-')).write("src/main/resources/" + path, "x\n")
+					.run("test");
+			assertFalse(run.succeeded(), path);
+			assertTrue(run.output().contains(REJECTED), run.output());
+		}
+	}
+
+	/**
+	 * M-S2: a service file naming an annotation processor stops the build once the
+	 * resources are copied, before the compiler could run the student's processor.
+	 */
+	@Test
+	void studentAnnotationProcessorStopsTheBuildBeforeCompiling() {
+		MavenFixture fixture = fixture("processor").write(
+				"src/main/resources/META-INF/services/javax.annotation.processing.Processor",
+				"org.example.StudentProcessor\n");
+		MavenFixture.Run run = fixture.run("test");
+		assertFalse(run.succeeded());
+		assertTrue(run.output().contains("(ares-verify-reserved-resources)"), run.output());
+		assertTrue(run.output().contains(REJECTED), run.output());
+		assertFalse(fixture.exists("target/classes/org"), run.output());
+	}
+
 	/** M-S3: a class in a package Ares relies on stops the build. */
 	@Test
 	void reservedPackageImpostorStopsTheBuild() {

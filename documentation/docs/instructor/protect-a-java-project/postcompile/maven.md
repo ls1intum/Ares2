@@ -57,7 +57,7 @@ The plugin changes the build in memory while Maven reads it, never the `pom.xml`
 - **The agent and the Java Virtual Machine (JVM) arguments** Ares needs, added to the `argLine` of `maven-surefire-plugin` after the arguments the build sets itself, so a JaCoCo agent keeps working. While the agent is off, the plugin leaves out `-javaagent`.
 - **Supervision of every test.** Surefire hands JUnit the settings, so every JUnit Jupiter test runs under Ares ([Auto-Injection](../auto-injection.md)).
 - **The policy check**, as the goal `check-policy`, before Maven compiles anything. It fails the build when the policy names a Gradle configuration, or a backend that the settings switch off.
-- **The reserved-package boundary**, as the goal `verify-reserved-packages`, after Maven compiles the classes and before the tests run. See [below](#reject-student-classes-in-reserved-packages).
+- **The reserved-package boundary**, as the goal `verify-reserved-packages`, once Maven has copied the resources and again before the tests run. See [below](#reject-student-classes-in-reserved-packages).
 - **The readiness lines** in the build log, the first one from the goal `readiness` once both checks passed ([Auto-Injection](../auto-injection.md#the-readiness-line)).
 
 Each goal runs on its own as well, for example `mvn ares:check-policy`.
@@ -192,7 +192,7 @@ describes. This setting needs policy version 2.
 
 Ares trusts a number of runtime identities **by name**, including its own `de.tum.cit.ase.ares.api` package and the platform namespaces. If a student can put a class into one of those packages, that class inherits the trust and every other check can be walked around. The build must therefore refuse to compile student output into a reserved package. The plugin does this with the goal `verify-reserved-packages`, which no setting switches off.
 
-The [Enforcement Model](/contributor/subsystems/policy/enforcement-model) specifies this boundary and calls it a deployment prerequisite, not an optional Ares runtime feature. The plugin reads the shipped prefix list; a manual setup copies the shipped snippets rather than writing its own.
+The [Enforcement Model](/contributor/subsystems/policy/enforcement-model) specifies this boundary and calls it a deployment prerequisite, not an optional Ares runtime feature. The plugin reads the shipped prefix and resource lists, so it rejects exactly what the shipped snippets reject. A manual setup copies the shipped snippets rather than writing its own.
 
 Copy them from the repository, not from the Ares JAR. The JAR of Ares 2.2.2 holds an older Maven
 snippet and no Gradle snippet. They live at
@@ -201,12 +201,13 @@ snippet and no Gradle snippet. They live at
 - `GradleReservedPackages.gradle`
 - `MavenReservedPackages.xml`
 - `ReservedPackagePrefixes.txt` (the machine-readable prefix list)
+- `ReservedResourcePatterns.txt` (the machine-readable list of reserved files)
 
 Two versions are pinned. `RESERVED_PACKAGE_PREFIX_VERSION = 4` is the prefix data. `RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION = 3` is the build-side contract that enforces it. The plugin carries both. A manual setup and its continuous integration (CI) must pin both.
 
 ### With the plugin
 
-`verify-reserved-packages` checks the whole `target/classes`, classes and resources alike, in the phase `process-test-classes`, so `mvn test` runs it before Surefire starts the tests.
+`verify-reserved-packages` checks the whole `target/classes`, classes and resources alike, twice: in the phase `process-resources`, after Maven copies the resources and before the compiler runs, and in the phase `process-test-classes`. The first run stops a service file that makes the compiler run an annotation processor from the submission. Both phases precede `test`, so `mvn test` runs the check before Surefire starts the tests.
 
 ### About the forbidden package list
 

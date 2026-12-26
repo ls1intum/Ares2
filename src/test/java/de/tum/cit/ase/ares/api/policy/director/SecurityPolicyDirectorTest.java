@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.file.Path;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -77,6 +78,26 @@ class SecurityPolicyDirectorTest {
 	void inheritedOverloadRejectsANullScope() {
 		LegacyDirector director = new LegacyDirector();
 		assertThrows(NullPointerException.class, () -> director.createTestCases(null, Path.of("p"), null));
+	}
+
+	/**
+	 * A director that cannot exempt the test classes a build plugin found refuses
+	 * them, rather than dropping them and failing a trusted test later.
+	 */
+	@Test
+	void inheritedOverloadRefusesTestClassesItCannotExempt() {
+		LegacyDirector director = new LegacyDirector();
+		assertThrows(UnsupportedOperationException.class,
+				() -> director.createTestCases(null, Path.of("p"), Path.of(""), List.of("example.FoundTest")));
+		assertFalse(director.forwarded);
+	}
+
+	/** Without found test classes, the inherited overload forwards as before. */
+	@Test
+	void inheritedOverloadForwardsWithoutFoundTestClasses() {
+		LegacyDirector director = new LegacyDirector();
+		assertNotNull(director.createTestCases(null, Path.of("p"), Path.of(""), List.of()));
+		assertTrue(director.forwarded);
 	}
 
 	/**

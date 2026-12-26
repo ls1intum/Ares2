@@ -1,25 +1,34 @@
 package de.tum.cit.ase.ares.api.jupiter;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 
+import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
+import org.junit.jupiter.api.extension.ConditionEvaluationResult;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.ExtensionContext;
+import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -31,6 +40,9 @@ class AresAutoInjectionExtensionTest {
 	private static final List<String> AUTO_PREPARED = new CopyOnWriteArrayList<>();
 	/** Unique ids of the tests a test's own security extension prepared. */
 	private static final List<String> OWN_PREPARED = new CopyOnWriteArrayList<>();
+
+	/** What the auto-injected time-limit delegate was handed, in order. */
+	private static final List<String> TIMEOUT_EVENTS = new CopyOnWriteArrayList<>();
 
 	@TempDir
 	Path temporaryFolder;
@@ -48,6 +60,108 @@ class AresAutoInjectionExtensionTest {
 		@Override
 		void prepareSecurity(ExtensionContext context) {
 			OWN_PREPARED.add(context.getUniqueId());
+		}
+	}
+
+	/**
+	 * Records what it wraps, which conditions it is asked and the invocations of a
+	 * template class, as the auto-injected time-limit delegate.
+	 */
+	static class RecordingTimeoutExtension extends JupiterStrictTimeoutExtension {
+		@Override
+		public <T> T interceptGenericInvocation(Invocation<T> invocation, ExtensionContext extensionContext,
+				Optional<ReflectiveInvocationContext<?>> invocationContext) throws Throwable {
+			invocationContext.ifPresent(context -> TIMEOUT_EVENTS.add("wraps " + context.getExecutable().getName()));
+			return super.interceptGenericInvocation(invocation, extensionContext, invocationContext);
+		}
+
+		@Override
+		public ConditionEvaluationResult evaluateExecutionCondition(ExtensionContext extensionContext) {
+			extensionContext.getTestMethod().ifPresent(method -> TIMEOUT_EVENTS.add("asked " + method.getName()));
+			return super.evaluateExecutionCondition(extensionContext);
+		}
+
+		@Override
+		public void beforeClassTemplateInvocation(ExtensionContext extensionContext) {
+			TIMEOUT_EVENTS.add("invocation starts");
+			super.beforeClassTemplateInvocation(extensionContext);
+		}
+
+		@Override
+		public void afterClassTemplateInvocation(ExtensionContext extensionContext) {
+			TIMEOUT_EVENTS.add("invocation ends");
+			super.afterClassTemplateInvocation(extensionContext);
+		}
+	}
+
+	/** Disables the test named {@code refused}, as the security delegate. */
+	static class DisablingSecurityExtension extends RecordingSecurityExtension {
+		@Override
+		public ConditionEvaluationResult evaluateExecutionCondition(ExtensionContext extensionContext) {
+			if (extensionContext.getTestMethod().map(Method::getName).filter("refused"::equals).isPresent()) {
+				return ConditionEvaluationResult.disabled("refused by the security delegate");
+			}
+			return super.evaluateExecutionCondition(extensionContext);
+		}
+	}
+
+	/**
+	 * Builds the extension under test around a security delegate and the recording
+	 * time-limit delegate.
+	 *
+	 * @param security the security delegate
+	 * @return the extension
+	 */
+	static AresAutoInjectionExtension timeoutRecordingExtension(JupiterSecurityExtension security) {
+		return new AresAutoInjectionExtension(new JupiterIOExtension(), new JupiterTestGuard(), security,
+				new RecordingTimeoutExtension());
+	}
+
+	/** A test with after-each and after-all methods. */
+	static class TidyUpFixture {
+		@RegisterExtension
+		static final AresAutoInjectionExtension EXTENSION = timeoutRecordingExtension(new RecordingSecurityExtension());
+
+		@AfterAll
+		static void tidyUpAll() {
+		}
+
+		@Test
+		void test() {
+		}
+
+		@AfterEach
+		void tidyUp() {
+		}
+	}
+
+	/** A template class run twice. */
+	@ParameterizedClass
+	@ValueSource(ints = { 1, 2 })
+	static class ClassTemplateFixture {
+		@RegisterExtension
+		static final AresAutoInjectionExtension EXTENSION = timeoutRecordingExtension(new RecordingSecurityExtension());
+
+		@Parameter
+		int run;
+
+		@Test
+		void test() {
+			assertTrue(run > 0);
+		}
+	}
+
+	/** One test the security delegate disables and one it does not. */
+	static class ConditionFixture {
+		@RegisterExtension
+		static final AresAutoInjectionExtension EXTENSION = timeoutRecordingExtension(new DisablingSecurityExtension());
+
+		@Test
+		void allowed() {
+		}
+
+		@Test
+		void refused() {
 		}
 	}
 
@@ -105,6 +219,7 @@ class AresAutoInjectionExtensionTest {
 	void clear() {
 		AUTO_PREPARED.clear();
 		OWN_PREPARED.clear();
+		TIMEOUT_EVENTS.clear();
 	}
 
 	private Map<String, String> active() {
@@ -150,5 +265,40 @@ class AresAutoInjectionExtensionTest {
 		AutoInjectionRun.run(parameters, selectClass(EveryKindFixture.class)).testEvents()
 				.assertStatistics(statistics -> statistics.failed(0).succeeded(7));
 		assertTrue(AUTO_PREPARED.isEmpty(), AUTO_PREPARED.toString());
+	}
+
+	/**
+	 * The after-each and after-all methods run inside the auto-injected time limit,
+	 * as every other phase does.
+	 */
+	@Test
+	void wrapsTheTidyUpMethods() {
+		AutoInjectionRun.run(active(), selectClass(TidyUpFixture.class)).testEvents()
+				.assertStatistics(statistics -> statistics.failed(0).succeeded(1));
+		assertTrue(TIMEOUT_EVENTS.containsAll(List.of("wraps tidyUp", "wraps tidyUpAll")), TIMEOUT_EVENTS.toString());
+	}
+
+	/**
+	 * Each invocation of a template class reaches the auto-injected time limit at
+	 * its start and its end.
+	 */
+	@Test
+	void forwardsEveryInvocationOfATemplateClass() {
+		AutoInjectionRun.run(active(), selectClass(ClassTemplateFixture.class)).testEvents()
+				.assertStatistics(statistics -> statistics.failed(0).succeeded(2));
+		assertEquals(2, TIMEOUT_EVENTS.stream().filter("invocation starts"::equals).count(), TIMEOUT_EVENTS.toString());
+		assertEquals(2, TIMEOUT_EVENTS.stream().filter("invocation ends"::equals).count(), TIMEOUT_EVENTS.toString());
+	}
+
+	/**
+	 * A test the security delegate disables stays disabled: the time-limit delegate
+	 * is not asked and cannot enable it again.
+	 */
+	@Test
+	void aTestTheSecurityDelegateDisablesStaysDisabled() {
+		AutoInjectionRun.run(active(), selectClass(ConditionFixture.class)).testEvents()
+				.assertStatistics(statistics -> statistics.skipped(1).failed(0).succeeded(1));
+		assertTrue(TIMEOUT_EVENTS.contains("asked allowed"), TIMEOUT_EVENTS.toString());
+		assertFalse(TIMEOUT_EVENTS.contains("asked refused"), TIMEOUT_EVENTS.toString());
 	}
 }
