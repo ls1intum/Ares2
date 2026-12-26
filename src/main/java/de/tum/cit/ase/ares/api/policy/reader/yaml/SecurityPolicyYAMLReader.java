@@ -324,7 +324,7 @@ public class SecurityPolicyYAMLReader extends SecurityPolicyReader {
 			}
 			try {
 				return Optional.of(new PolicyFileContent(projectRoot, ByteBuffer.wrap(Files.readAllBytes(path)),
-						YamlPlaceholderResolver.currentPropertyValues()));
+						YamlPlaceholderResolver.valuesAtFirstUse()));
 			} catch (IOException unreadable) {
 				return Optional.empty();
 			}
