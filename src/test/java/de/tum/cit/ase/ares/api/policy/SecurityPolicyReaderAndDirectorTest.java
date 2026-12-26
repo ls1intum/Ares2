@@ -26,6 +26,7 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
 import de.tum.cit.ase.ares.api.policy.reader.ComposedSecurityPolicy;
 import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicyReader;
 import de.tum.cit.ase.ares.api.securitytest.TestCaseAbstractFactoryAndBuilder;
+import de.tum.cit.ase.ares.api.util.YamlPlaceholderResolver;
 
 @DisplayName("SecurityPolicyReaderAndDirector Tests")
 public class SecurityPolicyReaderAndDirectorTest {
@@ -593,26 +594,34 @@ public class SecurityPolicyReaderAndDirectorTest {
 	}
 
 	/**
-	 * A system property a placeholder expands to is part of what a kept policy
-	 * depends on, so a changed value is read afresh.
+	 * A setting a placeholder expands to keeps the value from its first use, so
+	 * code that changes it later changes no policy, neither one read again nor one
+	 * read for the first time.
 	 *
 	 * @throws Exception if the policy cannot be written
 	 */
 	@Test
-	@DisplayName("Should read a policy afresh when a placeholder's property changed")
-	void shouldReadAPolicyAfreshWhenAPlaceholderChanged() throws Exception {
+	@DisplayName("Should keep a placeholder's value when its property changed")
+	void shouldKeepThePlaceholderValueWhenItsPropertyChanged() throws Exception {
 		String userHome = System.getProperty("user.home");
+		String expected = YamlPlaceholderResolver.expand("${user.home}");
+		String policy = policyNaming("PersonTest").replace("regardingFileSystemInteractions: []", """
+				regardingFileSystemInteractions:
+				      - onThisPathAndAllPathsBelow: "${user.home}"
+				        readAllFiles: true
+				        overwriteAllFiles: false
+				        createAllFiles: false
+				        executeAllFiles: false
+				        deleteAllFiles: false""");
 		try (MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
 			stubDirectorForAnyPolicy(directorMock);
-			Files.writeString(securityPolicyFilePath, policyNaming("${user.home}"));
-			System.setProperty("user.home", "FirstHome");
-			SecurityPolicy first = readThroughTheDirector();
-			System.setProperty("user.home", "SecondHome");
-			SecurityPolicy second = readThroughTheDirector();
-
-			assertEquals(List.of("FirstHome"), first.regardingTheSupervisedCode().theFollowingClassesAreTestClasses());
-			assertEquals(List.of("SecondHome"),
-					second.regardingTheSupervisedCode().theFollowingClassesAreTestClasses());
+			for (String content : List.of(policy, policy, policy + "\n")) {
+				System.setProperty("user.home", "ChangedHome" + content.length());
+				Files.writeString(securityPolicyFilePath, content);
+				assertEquals(expected,
+						readThroughTheDirector().regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
+								.regardingFileSystemInteractions().get(0).onThisPathAndAllPathsBelow());
+			}
 		} finally {
 			System.setProperty("user.home", userHome);
 		}

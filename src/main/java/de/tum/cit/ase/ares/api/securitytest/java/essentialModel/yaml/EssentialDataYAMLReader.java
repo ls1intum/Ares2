@@ -79,7 +79,7 @@ public class EssentialDataYAMLReader implements EssentialDataReader {
 		static EssentialFileContent of(Class<?> valueType, File file) throws IOException {
 			Path absolute = file.toPath().toAbsolutePath().normalize();
 			return new EssentialFileContent(valueType, absolute.getParent(),
-					ByteBuffer.wrap(Files.readAllBytes(absolute)), YamlPlaceholderResolver.currentPropertyValues());
+					ByteBuffer.wrap(Files.readAllBytes(absolute)), YamlPlaceholderResolver.valuesAtFirstUse());
 		}
 	}
 

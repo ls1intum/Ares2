@@ -9,10 +9,11 @@ import java.util.List;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 
-import de.tum.cit.ase.ares.api.internal.AbandonedRun;
-
 /**
- * Class for testing console input and output of programs.
+ * Class for testing console input and output of programs. It replaces
+ * {@code System.in} for a test, and switches the permanent streams Ares keeps
+ * as {@code System.out} and {@code System.err} to its own capture, so that
+ * output written through a reference kept from earlier is captured as well.
  * <p>
  * <b>Thread Safety:</b> All static methods ({@link #isInstalled()},
  * {@link #installNew(boolean, long)}, {@link #uninstallCurrent()}) are
@@ -48,8 +49,6 @@ public final class IOTester {
 	private static PrintStream[] consoleStreamsFoundFirst;
 
 	private final InputStream oldIn;
-	private final PrintStream oldOut;
-	private final PrintStream oldErr;
 
 	private final TestInStream in;
 	private final TestOutStream out;
@@ -66,11 +65,16 @@ public final class IOTester {
 	 */
 	private volatile boolean isInstalled;
 
+	/**
+	 * Creates the tester and its capture. A mirrored capture also writes to the
+	 * console behind the permanent streams, which are set up first if needed.
+	 *
+	 * @param mirrorOutput whether the output also goes to the console
+	 * @param maxChars     how many characters each output may receive
+	 */
 	private IOTester(boolean mirrorOutput, long maxChars) {
-		// backup
+		PermanentConsoleStreams.install();
 		oldIn = System.in;
-		oldOut = System.out;
-		oldErr = System.err;
 
 		// initialize expected input/output management
 		inTester = new InputTester();
@@ -79,11 +83,18 @@ public final class IOTester {
 
 		// initialize test streams
 		in = new TestInStream(inTester);
-		out = new TestOutStream(outTester, mirrorOutput ? oldOut : null, maxChars);
-		err = new TestOutStream(errTester, mirrorOutput ? oldErr : null, maxChars,
+		out = new TestOutStream(outTester, mirrorOutput ? PermanentConsoleStreams.consoleOut() : null, maxChars);
+		err = new TestOutStream(errTester, mirrorOutput ? PermanentConsoleStreams.consoleErr() : null, maxChars,
 				"output_tester.error_output_maxExceeded"); //$NON-NLS-1$
 	}
 
+	/**
+	 * Puts this tester in place: replaces {@code System.in} and makes the permanent
+	 * output streams write into this tester's capture.
+	 *
+	 * @throws IllegalStateException if this is not the current tester or it is
+	 *                               already in place
+	 */
 	public void install() {
 		synchronized (INSTALLATION_LOCK) {
 			if (instance != this) {
@@ -92,25 +103,30 @@ public final class IOTester {
 			if (isInstalled) {
 				throw new IllegalStateException(localized("io_tester.already_installed")); //$NON-NLS-1$
 			}
-			// check permission already here, we need to be allowed to set system IO
-			// set test streams
+			PermanentConsoleStreams.install();
 			System.setIn(in);
-			System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
-			System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
+			PermanentConsoleStreams.switchTo(new PrintStream(out, true, StandardCharsets.UTF_8),
+					new PrintStream(err, true, StandardCharsets.UTF_8));
 
 			isInstalled = true;
 		}
 	}
 
+	/**
+	 * Takes this tester away: puts the previous {@code System.in} back, makes the
+	 * permanent output streams write to the console again, and sets
+	 * {@code System.out} and {@code System.err} back to what they were before.
+	 *
+	 * @throws IllegalStateException if this is not the current tester in place
+	 */
 	public void uninstall() {
 		synchronized (INSTALLATION_LOCK) {
 			if (instance != this || !isInstalled) {
 				throw new IllegalStateException(localized("io_tester.not_current_instance")); //$NON-NLS-1$
 			}
-			// set original streams
 			System.setIn(oldIn);
-			System.setOut(AbandonedRun.streamAfterATest(oldOut));
-			System.setErr(AbandonedRun.streamAfterATest(oldErr));
+			PermanentConsoleStreams.switchToConsole();
+			PermanentConsoleStreams.restore();
 
 			isInstalled = false;
 		}
@@ -238,20 +254,23 @@ public final class IOTester {
 	}
 
 	/**
-	 * The class of the stream that captures the console output while an
-	 * {@code IOTester} is installed, for Ares to recognise it.
+	 * The classes of the streams between {@code System.out} and the console: the
+	 * capture of a test, and the permanent stream with the byte stream below it.
+	 * Ares uses them to recognise its own streams.
 	 *
-	 * @return the class of the capture stream
+	 * @return a new array of the classes
 	 */
 	@API(status = Status.INTERNAL)
-	public static Class<? extends OutputStream> captureStreamClass() {
-		return TestOutStream.class;
+	public static Class<?>[] outputStreamClasses() {
+		return new Class<?>[] { TestOutStream.class, SwitchablePrintStream.class,
+				SwitchablePrintStream.Forwarder.class };
 	}
 
 	/**
 	 * Returns the standard output and error as found on the first call in this JVM,
-	 * and the same two streams on every later call. Ares calls it before it first
-	 * guards a test, so no student code has replaced them yet.
+	 * and the same two streams on every later call. Where a permanent stream is in
+	 * place, it is the console behind it. Ares calls this before it first guards a
+	 * test, so no student code has replaced them yet.
 	 *
 	 * @return a copy holding the standard output, then the standard error
 	 */
@@ -259,7 +278,8 @@ public final class IOTester {
 	public static PrintStream[] consoleStreamsFoundFirst() {
 		synchronized (INSTALLATION_LOCK) {
 			if (consoleStreamsFoundFirst == null) {
-				consoleStreamsFoundFirst = new PrintStream[] { System.out, System.err };
+				consoleStreamsFoundFirst = new PrintStream[] { PermanentConsoleStreams.behind(System.out),
+						PermanentConsoleStreams.behind(System.err) };
 			}
 			return consoleStreamsFoundFirst.clone();
 		}

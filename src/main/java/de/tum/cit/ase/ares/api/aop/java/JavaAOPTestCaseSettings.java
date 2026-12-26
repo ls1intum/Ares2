@@ -316,17 +316,18 @@ public final class JavaAOPTestCaseSettings {
 	private static volatile String[] pathsProtectedFromChange = null;
 
 	/**
-	 * The class of the stream Ares captures the console output with, as trusted
-	 * Ares code loaded it. The policy-file protection follows a stream of exactly
-	 * this class although it is no JDK class; {@code null} follows none.
+	 * The classes of the streams Ares puts between the standard output and the
+	 * console, as trusted Ares code loaded them. The policy-file protection follows
+	 * a stream of exactly one of these classes although it is no JDK class;
+	 * {@code null} follows none.
 	 */
-	private static volatile Class<?> outputCaptureClass = null;
+	private static volatile Class<?>[] aresOutputStreamClasses = null;
 
 	/**
 	 * The standard output and error as Ares found them before it first guarded a
-	 * test in this JVM. Where the console capture copies to one of these very
-	 * objects, the policy-file protection accepts it without following it;
-	 * {@code null} accepts none.
+	 * test in this JVM. Where a stream of Ares writes to one of these very objects,
+	 * the policy-file protection accepts it without following it; {@code null}
+	 * accepts none.
 	 */
 	private static volatile Object[] consoleStreamsFoundFirst = null;
 
@@ -559,7 +560,7 @@ public final class JavaAOPTestCaseSettings {
 			JavaAOPTestCaseSettings.allowedListedClasses = null;
 			clearAllowances();
 			JavaAOPTestCaseSettings.pathsProtectedFromChange = null;
-			JavaAOPTestCaseSettings.outputCaptureClass = null;
+			JavaAOPTestCaseSettings.aresOutputStreamClasses = null;
 			JavaAOPTestCaseSettings.consoleStreamsFoundFirst = null;
 			JavaAOPTestCaseSettings.supervisionEndedOnThread = null;
 			JavaAOPTestCaseSettings.supervisionEndMark = null;

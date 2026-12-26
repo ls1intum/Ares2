@@ -4,6 +4,7 @@ import static de.tum.cit.ase.ares.api.localization.Messages.localized;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -76,11 +77,11 @@ class TestOutStreamTest {
 	}
 
 	/**
-	 * Every way of writing also reaches the mirror, and closing the stream closes
-	 * the mirror.
+	 * Every way of writing also reaches the mirror, and closing the stream only
+	 * flushes the mirror, which is the console of the whole test run.
 	 */
 	@Test
-	void everyWriteReachesTheMirrorAndClosingClosesIt() throws IOException {
+	void everyWriteReachesTheMirrorAndClosingOnlyFlushesIt() throws IOException {
 		ClosingRecorder mirror = new ClosingRecorder();
 		TestOutStream stream = new TestOutStream(output -> {
 		}, mirror, 100);
@@ -91,7 +92,8 @@ class TestOutStreamTest {
 		stream.close();
 
 		assertArrayEquals(new byte[] { 'a', 'b', 'c' }, mirror.toByteArray());
-		assertTrue(mirror.closed);
+		assertTrue(mirror.flushed);
+		assertFalse(mirror.closed);
 	}
 
 	/** After closing, every way of writing is refused. */
@@ -379,11 +381,20 @@ class TestOutStreamTest {
 		assertEquals(localized("output_tester.output_maxExceeded", 4L), refused.getMessage());
 	}
 
-	/** An in-memory mirror that remembers whether it was closed. */
+	/** An in-memory mirror that remembers whether it was flushed or closed. */
 	private static final class ClosingRecorder extends ByteArrayOutputStream {
 
 		/** Whether the stream was closed. */
 		private boolean closed;
+
+		/** Whether the stream was flushed. */
+		private boolean flushed;
+
+		/** Remembers that the stream was flushed. */
+		@Override
+		public void flush() {
+			flushed = true;
+		}
 
 		/** Remembers that the stream was closed. */
 		@Override

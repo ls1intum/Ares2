@@ -6,8 +6,10 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.net.URL;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.security.CodeSource;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -610,9 +612,10 @@ public class JupiterSecurityExtension
 	/**
 	 * Reads and arms the {@code @Policy} that applies, or the restrictive default
 	 * when it names no file or a test method has none. A blank one that hides a
-	 * farther policy file is refused before anything is read. A deactivated policy
-	 * suspends every check. A class phase without a policy only keeps supervision
-	 * ended, so code a guarded test left running stays refused.
+	 * farther policy file is refused before anything is read, and so is a policy
+	 * reader from another place than this extension. A deactivated policy suspends
+	 * every check. A class phase without a policy only keeps supervision ended, so
+	 * code a guarded test left running stays refused.
 	 *
 	 * @param extensionContext the context of the class or test.
 	 * @throws SecurityException if the policy file or the code folder is unusable.
@@ -623,6 +626,7 @@ public class JupiterSecurityExtension
 		}
 		Optional<Policy> policyOpt = ConfigurationUtils.findPolicy(JupiterContext.of(extensionContext));
 		if (armsAPolicy(extensionContext)) {
+			requireSameOrigin(JupiterSecurityExtension.class, policyDirectorType());
 			Path policyPath = policyOpt.filter(p -> !p.value().isBlank())
 					.map(JupiterSecurityExtension::testAndGetPolicyValue).orElse(null);
 			Path withinPath = policyOpt.filter(p -> !p.withinPath().isBlank())
@@ -639,6 +643,48 @@ public class JupiterSecurityExtension
 		} else {
 			invokeInBothClassLoaders("keepSupervisionEnded");
 		}
+	}
+
+	/**
+	 * Names the class that reads the policy and arms the guard. Tests override it
+	 * to check that a class of another origin is refused.
+	 *
+	 * @return the policy reader and director class
+	 */
+	Class<?> policyDirectorType() {
+		return SecurityPolicyReaderAndDirector.class;
+	}
+
+	/**
+	 * Refuses a class that was not loaded by the same class loader and from the
+	 * same location as a reference class. It stops a copy of the policy reader
+	 * placed earlier on the class path, but not one that also replaces this
+	 * extension, so the reserved-package build check stays the real boundary.
+	 *
+	 * @param reference the class whose origin counts as Ares' own
+	 * @param candidate the class to check
+	 * @throws SecurityException if the loader or the location differs, or a
+	 *                           location is unknown
+	 */
+	static void requireSameOrigin(Class<?> reference, Class<?> candidate) {
+		URL referenceLocation = locationOf(reference);
+		URL candidateLocation = locationOf(candidate);
+		if (reference.getClassLoader() != candidate.getClassLoader() || referenceLocation == null
+				|| candidateLocation == null || !referenceLocation.toString().equals(candidateLocation.toString())) {
+			throw new SecurityException(localize("security.jupiter.director.origin", candidate.getName(),
+					candidateLocation, referenceLocation));
+		}
+	}
+
+	/**
+	 * Returns where a class was loaded from.
+	 *
+	 * @param type the class
+	 * @return its code source location, or null if it has none
+	 */
+	private static URL locationOf(Class<?> type) {
+		CodeSource source = type.getProtectionDomain().getCodeSource();
+		return source == null ? null : source.getLocation();
 	}
 
 	/**

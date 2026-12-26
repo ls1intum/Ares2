@@ -80,7 +80,7 @@ class IOTesterManagerTest {
 	void theManagerInstallsACheckerForTheDurationOfATest() {
 		IOTesterManager manager = new IOTesterManager();
 		AresIOContext context = AresIOContext.from(contextOf(FiveCharactersFixture.class));
-		try (ConsoleStreams original = ConsoleStreams.remember()) {
+		try (ConsoleStreams ignored = ConsoleStreams.remember()) {
 			assertEquals(IOTester.class, manager.getControllerClass());
 			assertNull(manager.getControllerInstance(context));
 
@@ -98,7 +98,9 @@ class IOTesterManagerTest {
 
 			assertFalse(IOTester.isInstalled());
 			assertNull(manager.getControllerInstance(context));
-			assertSame(original.out(), System.out);
+			assertTrue(PermanentConsoleStreams.isPermanent(System.out));
+			System.out.flush();
+			assertEquals("abcde", tester.out().getOutputAsString());
 		}
 	}
 }

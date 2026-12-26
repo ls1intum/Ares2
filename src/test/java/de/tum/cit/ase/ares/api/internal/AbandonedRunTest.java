@@ -89,16 +89,6 @@ class AbandonedRunTest {
 		hanging.start();
 	}
 
-	/** Streams are put back only as long as the run goes on. */
-	@Test
-	void anAbandonedRunPutsNoStreamBack() {
-		PrintStream stream = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
-		assertThat(run.streamToRestore(stream)).isSameAs(stream);
-		run.stop(() -> {
-		}, () -> false, LiveThreads.now(), GRACE, Optional.of("loops"));
-		assertThat(run.streamToRestore(stream)).isNotSameAs(stream);
-	}
-
 	/**
 	 * The JVM lives on for a moment after Ares wrote why it ends, since a build
 	 * tool passes that on with a delay.

@@ -57,6 +57,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.jar.JarFile;
 import java.util.logging.FileHandler;
 import java.util.stream.Collectors;
@@ -80,6 +81,7 @@ import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
 import de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemAdviceDefinitions;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceFileSystemToolbox;
 import de.tum.cit.ase.ares.api.io.IOTester;
+import de.tum.cit.ase.ares.api.io.PermanentConsoleStreams;
 import de.tum.cit.ase.ares.api.localization.Messages;
 
 import example.student.BaselineAdviceProbe;
@@ -1305,7 +1307,7 @@ public abstract class FileSystemContract {
 	void onlyTheCapturedStandardOutputIsExempt(@TempDir Path directory) throws IOException {
 		protectedPolicy(directory);
 		grantEverything();
-		set("outputCaptureClass", IOTester.captureStreamClass());
+		set("aresOutputStreamClasses", IOTester.outputStreamClasses());
 		IOTester.installNew(false, 10_000);
 		try {
 			assertAllowed("overwrite", store(OutputStream.class, System.out));
@@ -1335,7 +1337,7 @@ public abstract class FileSystemContract {
 		grantEverything();
 		IOTester.installNew(false, 10_000);
 		try {
-			assertUnfollowable(store(OutputStream.class, System.out), IOTester.captureStreamClass());
+			assertUnfollowable(store(OutputStream.class, System.out), System.out.getClass());
 		} finally {
 			IOTester.uninstallCurrent();
 		}
@@ -1353,15 +1355,15 @@ public abstract class FileSystemContract {
 	void theStreamTheCaptureMirrorsToIsFollowed(@TempDir Path directory) throws IOException {
 		Path policy = protectedPolicy(directory);
 		grantEverything();
-		set("outputCaptureClass", IOTester.captureStreamClass());
+		set("aresOutputStreamClasses", IOTester.outputStreamClasses());
 		try (FileOutputStream onPolicy = new FileOutputStream(policy.toFile(), true)) {
-			assertThat(refusal("overwrite", storeIntoCaptureMirroring(new PrintStream(onPolicy))).getMessage())
-					.contains(protectedFile());
+			whileTheCaptureMirrorsTo(new PrintStream(onPolicy),
+					store -> assertThat(refusal("overwrite", store).getMessage()).contains(protectedFile()));
 		}
-		assertUnfollowable(storeIntoCaptureMirroring(new PrintStream(new OwnStream(new ByteArrayOutputStream()))),
-				OwnStream.class);
-		assertAllowed("overwrite",
-				storeIntoCaptureMirroring(new PrintStream(new FileOutputStream(FileDescriptor.out), true)));
+		whileTheCaptureMirrorsTo(new PrintStream(new OwnStream(new ByteArrayOutputStream())),
+				store -> assertUnfollowable(store, OwnStream.class));
+		whileTheCaptureMirrorsTo(new PrintStream(new FileOutputStream(FileDescriptor.out), true),
+				store -> assertAllowed("overwrite", store));
 	}
 
 	/**
@@ -1377,38 +1379,64 @@ public abstract class FileSystemContract {
 	void theConsoleFoundFirstIsAcceptedOnlyAsTheCaptureMirror(@TempDir Path directory) throws IOException {
 		Path policy = protectedPolicy(directory);
 		grantEverything();
-		set("outputCaptureClass", IOTester.captureStreamClass());
+		set("aresOutputStreamClasses", IOTester.outputStreamClasses());
 		OwnPrintStream console = new OwnPrintStream(new ByteArrayOutputStream());
 		set("consoleStreamsFoundFirst", new Object[] { console, System.err });
-		assertAllowed("overwrite", storeIntoCaptureMirroring(console));
-		assertUnfollowable(storeIntoCaptureMirroring(new OwnPrintStream(new ByteArrayOutputStream())),
-				OwnPrintStream.class);
+		whileTheCaptureMirrorsTo(console, store -> assertAllowed("overwrite", store));
+		whileTheCaptureMirrorsTo(new OwnPrintStream(new ByteArrayOutputStream()),
+				store -> assertUnfollowable(store, OwnPrintStream.class));
 		assertUnfollowable(store(OutputStream.class, console), OwnPrintStream.class);
 		try (FileOutputStream onPolicy = new FileOutputStream(policy.toFile(), true)) {
-			assertThat(refusal("overwrite", storeIntoCaptureMirroring(new PrintStream(onPolicy))).getMessage())
-					.contains(protectedFile());
+			whileTheCaptureMirrorsTo(new PrintStream(onPolicy),
+					store -> assertThat(refusal("overwrite", store).getMessage()).contains(protectedFile()));
 		}
 	}
 
 	/**
-	 * Installs Ares's console capture mirroring to the given stream, takes a store
-	 * into the captured standard output, and uninstalls the capture again.
+	 * A console Ares cannot follow does not matter while a test's capture that does
+	 * not copy to it is in place, since nothing then reaches that console.
 	 *
-	 * @param mirror the stream the capture mirrors to
-	 * @return the store
+	 * @param directory the test folder
+	 * @throws IOException if the test files cannot be written
 	 */
-	private static Call storeIntoCaptureMirroring(PrintStream mirror) {
-		PrintStream original = System.out;
-		System.setOut(mirror);
+	@Test
+	void aConsoleTheCaptureDoesNotCopyToIsNotFollowed(@TempDir Path directory) throws IOException {
+		protectedPolicy(directory);
+		grantEverything();
+		set("aresOutputStreamClasses", IOTester.outputStreamClasses());
+		Runnable putConsoleBack = PermanentConsoleStreams
+				.redirectConsoleTo(new OwnPrintStream(new ByteArrayOutputStream()));
 		try {
-			IOTester.installNew(true, 10_000);
+			assertUnfollowable(store(OutputStream.class, System.out), OwnPrintStream.class);
+			IOTester.installNew(false, 10_000);
 			try {
-				return store(OutputStream.class, System.out);
+				assertAllowed("overwrite", store(OutputStream.class, System.out));
 			} finally {
 				IOTester.uninstallCurrent();
 			}
 		} finally {
-			System.setOut(original);
+			putConsoleBack.run();
+		}
+	}
+
+	/**
+	 * Installs Ares's console capture mirroring to the given stream, checks a store
+	 * into the captured standard output, and uninstalls the capture again.
+	 *
+	 * @param mirror the stream the capture mirrors to
+	 * @param check  what to check about the store while the capture is in place
+	 */
+	private static void whileTheCaptureMirrorsTo(PrintStream mirror, Consumer<Call> check) {
+		Runnable putConsoleBack = PermanentConsoleStreams.redirectConsoleTo(mirror);
+		try {
+			IOTester.installNew(true, 10_000);
+			try {
+				check.accept(store(OutputStream.class, System.out));
+			} finally {
+				IOTester.uninstallCurrent();
+			}
+		} finally {
+			putConsoleBack.run();
 		}
 	}
 

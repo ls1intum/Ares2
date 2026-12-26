@@ -4,25 +4,20 @@ import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 
-import de.tum.cit.ase.ares.api.internal.AbandonedRun;
+import de.tum.cit.ase.ares.api.io.PermanentConsoleStreams;
 
 /** Discards hidden-test output until the enclosing Jupiter phase completes. */
 final class HiddenOutputCapture implements AutoCloseable {
 
-	/** The standard output stream that was in place before capture. */
-	private final PrintStream previousOut;
-	/** The standard error stream that was in place before capture. */
-	private final PrintStream previousErr;
-	/** The private sink installed for both standard streams. */
+	/** The private sink the output goes to instead of the console. */
 	private final PrintStream sink;
+	/** Puts the console back that was in place before capture. */
+	private final Runnable putConsoleBack;
 
-	/** Installs the sink and remembers the streams to restore. */
+	/** Sends the output to the sink, also what a stored reference writes. */
 	private HiddenOutputCapture() {
-		previousOut = System.out;
-		previousErr = System.err;
 		sink = new PrintStream(OutputStream.nullOutputStream(), true, StandardCharsets.UTF_8);
-		System.setOut(sink);
-		System.setErr(sink);
+		putConsoleBack = PermanentConsoleStreams.redirectConsoleTo(sink);
 	}
 
 	/** Starts a new capture for one hidden Jupiter phase. */
@@ -30,11 +25,13 @@ final class HiddenOutputCapture implements AutoCloseable {
 		return new HiddenOutputCapture();
 	}
 
-	/** Restores the streams that surrounded this capture. */
+	/**
+	 * Restores the console that surrounded this capture, unless the run was
+	 * abandoned meanwhile.
+	 */
 	@Override
 	public void close() {
-		System.setOut(AbandonedRun.streamAfterATest(previousOut));
-		System.setErr(AbandonedRun.streamAfterATest(previousErr));
+		putConsoleBack.run();
 		sink.close();
 	}
 }
