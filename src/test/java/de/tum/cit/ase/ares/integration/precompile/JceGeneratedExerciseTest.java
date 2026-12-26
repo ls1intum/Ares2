@@ -8,6 +8,7 @@ import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -75,7 +76,7 @@ class JceGeneratedExerciseTest {
 	@EnumSource(names = { MAVEN, "JAVA_USING_GRADLE_ARCHUNIT_AND_INSTRUMENTATION" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedExerciseJavaHomeChangeBeforeFirstAdviceDoesNotAuthoriseStudentRead(
 			ProgrammingLanguageConfiguration configuration) throws Exception {
-		Path project = generate(configuration);
+		Path project = generateInPlace(configuration);
 		String control = launch(configuration, project, "control");
 		assertTrue(control.contains("GENERATED_READ_DENIED"), control);
 		assertTrue(
@@ -103,7 +104,7 @@ class JceGeneratedExerciseTest {
 	@ParameterizedTest
 	@EnumSource(names = { MAVEN, "JAVA_USING_GRADLE_WALA_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedExerciseAllowsJcePolicyReads(ProgrammingLanguageConfiguration configuration) throws Exception {
-		Path project = generate(configuration);
+		Path project = generateInPlace(configuration);
 		String output = launch(configuration, project, "crypto", true, List.of(), List.of());
 		int initialisation = output.indexOf("Initializing 'javax/crypto/JceSecurity'");
 		assertTrue(initialisation > output.indexOf("GENERATED_FIRST_CRYPTO"), output);
@@ -126,7 +127,7 @@ class JceGeneratedExerciseTest {
 	@ParameterizedTest
 	@EnumSource(names = { MAVEN, "JAVA_USING_GRADLE_WALA_AND_INSTRUMENTATION" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedExerciseRetainsFilePermissions(ProgrammingLanguageConfiguration configuration) throws Exception {
-		Path project = generate(configuration);
+		Path project = generateInPlace(configuration);
 		String output = launch(configuration, project, "boundary");
 		assertTrue(output.contains("JCE_BOUNDARY_PASSED"), output);
 		assertTrue(output.contains("JCE_PROVIDER_CALLBACK_DENIED_AND_PERMITTED"), output);
@@ -141,33 +142,19 @@ class JceGeneratedExerciseTest {
 	@ParameterizedTest
 	@EnumSource(names = { MAVEN, "JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void regeneratingExercisePreservesBehaviour(ProgrammingLanguageConfiguration configuration) throws Exception {
-		Path project = generate(configuration);
+		Path project = generateInPlace(configuration);
 		Path sources = project.resolve("src/test/java");
-		var before = sourceContents(project.resolve("src"));
+		var before = ExerciseCompiler.sourceContents(project.resolve("src"));
 		SecurityPolicyReaderAndDirector.builder().projectFolderPath(project)
 				.securityPolicyFilePath(project.resolve("policy.yaml")).build().createTestCases()
 				.writeTestCases(sources);
-		assertEquals(before, sourceContents(project.resolve("src")));
+		assertEquals(before, ExerciseCompiler.sourceContents(project.resolve("src")));
 		compile(sources, project.resolve("compiled"), project.resolve("regenerated-compile.log"));
 		if (!isAspectJ(configuration)) {
 			createAgent(sources.resolve("example/jce/META-INF/MANIFEST.MF"), project.resolve("compiled"),
 					project.resolve("agent.jar"));
 		}
 		assertTrue(launch(configuration, project, "boundary").contains("JCE_BOUNDARY_PASSED"));
-	}
-
-	/**
-	 * Reads generated source and resource bytes as text for deterministic
-	 * regeneration checks.
-	 */
-	private static java.util.Map<String, String> sourceContents(Path sources) throws Exception {
-		var contents = new java.util.TreeMap<String, String>();
-		try (var files = Files.walk(sources)) {
-			for (Path file : files.filter(Files::isRegularFile).toList()) {
-				contents.put(sources.relativize(file).toString(), Files.readString(file));
-			}
-		}
-		return contents;
 	}
 
 	/**
@@ -178,7 +165,7 @@ class JceGeneratedExerciseTest {
 	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJWithoutTheModuleGrantsFailsClosed(ProgrammingLanguageConfiguration configuration)
 			throws Exception {
-		Path project = generate(configuration);
+		Path project = generateInPlace(configuration);
 		String output = launch(configuration, project, "control", false, List.of(START_UP_EXPORT, START_UP_OPENS),
 				List.of());
 		assertTrue(output.contains(
@@ -194,7 +181,7 @@ class JceGeneratedExerciseTest {
 	@ParameterizedTest
 	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_WALA_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJNeedsOnlyOneModuleGrant(ProgrammingLanguageConfiguration configuration) throws Exception {
-		Path project = generate(configuration);
+		Path project = generateInPlace(configuration);
 		for (String removed : List.of(START_UP_EXPORT, START_UP_OPENS)) {
 			String output = launch(configuration, project, "control", false, List.of(removed), List.of());
 			assertTrue(output.contains("GENERATED_READ_DENIED"), output);
@@ -210,7 +197,7 @@ class JceGeneratedExerciseTest {
 	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJAllowsTempFilesInTheStartUpDirectory(ProgrammingLanguageConfiguration configuration)
 			throws Exception {
-		Path project = generate(configuration);
+		Path project = generateInPlace(configuration);
 		String output = launch(configuration, project, "tempDefault");
 		String startUp = value(output, "GENERATED_START_TEMP=");
 		assertEquals(startUp, value(output, "GENERATED_TEMP_IO_CREATED="), output);
@@ -227,7 +214,7 @@ class JceGeneratedExerciseTest {
 	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_WALA_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJChecksStudentCodeRunWhileTheJdkPreparesItsTempDirectory(
 			ProgrammingLanguageConfiguration configuration) throws Exception {
-		Path project = generate(configuration);
+		Path project = generateInPlace(configuration);
 		String output = launch(configuration, project, "tempProvider");
 		assertTrue(output.contains("GENERATED_PROVIDER_FORBIDDEN_DENIED"), output);
 		assertFalse(output.contains("GENERATED_PROVIDER_FORBIDDEN_RETURNED"), output);
@@ -245,7 +232,7 @@ class JceGeneratedExerciseTest {
 	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJWithoutTheJavaIoOpeningRefusesOnlyTheDefaultFileTempFile(
 			ProgrammingLanguageConfiguration configuration) throws Exception {
-		Path project = generate(configuration);
+		Path project = generateInPlace(configuration);
 		String output = launch(configuration, project, "tempExplicit", false, List.of(JAVA_IO_OPENS), List.of());
 		String allowed = project.resolve("allowed-temp").toRealPath().toString();
 		assertEquals(allowed, value(output, "GENERATED_TEMP_ALLOWED_IO_CREATED="), output);
@@ -266,7 +253,7 @@ class JceGeneratedExerciseTest {
 	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_WALA_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJAllowsAPermittedDefaultDirectoryWithoutTheModuleGrants(
 			ProgrammingLanguageConfiguration configuration) throws Exception {
-		Path project = generate(configuration);
+		Path project = generateInPlace(configuration);
 		Path allowed = project.resolve("allowed-temp");
 		String output = launch(configuration, project, "tempDefault", false, List.of(START_UP_EXPORT, START_UP_OPENS),
 				List.of("-Djava.io.tmpdir=" + allowed));
@@ -285,7 +272,7 @@ class JceGeneratedExerciseTest {
 	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJTrustsOnlyTheStartUpMavenRepository(ProgrammingLanguageConfiguration configuration)
 			throws Exception {
-		Path project = generate(configuration);
+		Path project = generateInPlace(configuration);
 		for (String repository : List.of("repo", "late-repo", "late-home/.m2/repository")) {
 			Files.writeString(Files.createDirectories(project.resolve(repository)).resolve("lib.jar"), "jar fixture");
 		}
@@ -305,7 +292,7 @@ class JceGeneratedExerciseTest {
 	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_WALA_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJTrustsOnlyTheStartUpHomeRepository(ProgrammingLanguageConfiguration configuration)
 			throws Exception {
-		Path project = generate(configuration);
+		Path project = generateInPlace(configuration);
 		for (String home : List.of("start-home", "late-home")) {
 			Files.writeString(Files.createDirectories(project.resolve(home + "/.m2/repository")).resolve("lib.jar"),
 					"jar fixture");
@@ -325,7 +312,7 @@ class JceGeneratedExerciseTest {
 	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJRefusesATempDirectoryTheJdkKeptAfterAChange(ProgrammingLanguageConfiguration configuration)
 			throws Exception {
-		Path project = generate(configuration);
+		Path project = generateInPlace(configuration);
 		String output = launch(configuration, project, "tempHolder");
 		String startUp = value(output, "GENERATED_START_TEMP=");
 		assertEquals(startUp, value(output, "GENERATED_TEMP_EXPLICIT_CREATED="), output);
@@ -347,7 +334,7 @@ class JceGeneratedExerciseTest {
 	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_WALA_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJRefusesATempLinkMovedAfterStartUp(ProgrammingLanguageConfiguration configuration)
 			throws Exception {
-		Path project = generate(configuration);
+		Path project = generateInPlace(configuration);
 		Path target = Files.createDirectories(project.resolve("linked-temp"));
 		Path link = project.resolve("link-temp");
 		try {
@@ -370,7 +357,7 @@ class JceGeneratedExerciseTest {
 	@EnumSource(names = { MAVEN_ASPECTJ, "JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ" }, mode = EnumSource.Mode.MATCH_ANY)
 	void generatedAspectJAllowsPermittedTempDirectoriesWithoutTheModuleGrants(
 			ProgrammingLanguageConfiguration configuration) throws Exception {
-		Path project = generate(configuration);
+		Path project = generateInPlace(configuration);
 		String output = launch(configuration, project, "tempExplicit", false, List.of(START_UP_EXPORT, START_UP_OPENS),
 				List.of());
 		String allowed = project.resolve("allowed-temp").toRealPath().toString();
@@ -412,9 +399,34 @@ class JceGeneratedExerciseTest {
 		return configuration.name().endsWith("ASPECTJ");
 	}
 
+	/**
+	 * Generates the project in the same, emptied folder for every case. The policy
+	 * names files in it, so equal paths keep the generated sources equal and they
+	 * are compiled only once for each mode.
+	 */
+	private static Path generateInPlace(ProgrammingLanguageConfiguration configuration) throws Exception {
+		Path project = Path.of("target", "jce-generated-capture").toAbsolutePath();
+		if (Files.exists(project)) {
+			try (var files = Files.walk(project)) {
+				for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
+					Files.delete(file);
+				}
+			}
+		}
+		return generate(configuration, Files.createDirectories(project));
+	}
+
 	/** Emits and compiles a fresh project through the real generation pipeline. */
 	static Path generate(ProgrammingLanguageConfiguration configuration) throws Exception {
-		Path project = Files.createTempDirectory(Path.of("target").toAbsolutePath(), "jce-generated-capture-");
+		return generate(configuration,
+				Files.createTempDirectory(Path.of("target").toAbsolutePath(), "jce-generated-capture-"));
+	}
+
+	/**
+	 * Emits and compiles a project in an empty folder through the real generation
+	 * pipeline.
+	 */
+	private static Path generate(ProgrammingLanguageConfiguration configuration, Path project) throws Exception {
 		Path testSources = Files.createDirectories(project.resolve("src/test/java"));
 		Files.createDirectories(project.resolve("src/main/java"));
 		Files.createDirectories(project.resolve("allowed-temp"));
@@ -458,7 +470,7 @@ class JceGeneratedExerciseTest {
 
 	/**
 	 * Compiles the emitted Java and AspectJ sources with the project's pinned
-	 * compiler.
+	 * compiler, or takes the classes an equal set of sources gave before.
 	 *
 	 * @param sources the source root
 	 * @param classes the output folder
@@ -467,14 +479,7 @@ class JceGeneratedExerciseTest {
 	 *                   an assertion instead
 	 */
 	static void compile(Path sources, Path classes, Path log) throws Exception {
-		List<String> command = new ArrayList<>();
-		command.add(javaExecutable());
-		command.add("-cp");
-		command.add(compiler().toString());
-		command.add("org.aspectj.tools.ajc.Main");
-		command.addAll(List.of("-17", "-d", classes.toString(), "-classpath", classpath(), "-sourceroots",
-				sources.toString()));
-		requireSuccess(command, log);
+		ExerciseCompiler.compile(sources, classes, classpath(), log);
 	}
 
 	/**
@@ -561,11 +566,11 @@ class JceGeneratedExerciseTest {
 		Process child = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile()).start();
 		try {
 			if (!child.waitFor(90, TimeUnit.SECONDS)) {
-				throw new AssertionError("Generated exercise command timed out: " + log);
+				throw new AssertionError("Generated exercise command timed out: " + readLog(log));
 			}
 			assertEquals(0, child.exitValue(), () -> readLog(log));
 		} finally {
-			child.destroyForcibly();
+			child.destroyForcibly().waitFor();
 		}
 	}
 
@@ -614,7 +619,7 @@ class JceGeneratedExerciseTest {
 	 * Defines a narrow filesystem permission in the real precompile policy, plus
 	 * one directory temporary files may be created in.
 	 */
-	private static String policy(ProgrammingLanguageConfiguration configuration, Path project) {
+	static String policy(ProgrammingLanguageConfiguration configuration, Path project) {
 		return """
 				thisPolicyFileCompliesToThePolicyVersion: 1
 				regardingTheSupervisedCode:
