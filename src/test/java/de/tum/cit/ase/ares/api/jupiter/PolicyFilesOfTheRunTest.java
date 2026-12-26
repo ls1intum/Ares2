@@ -424,7 +424,9 @@ class PolicyFilesOfTheRunTest {
 
 	/**
 	 * A policy path stepping out of a link is protected both as named and as the
-	 * file system reads it, so the file the reader selects is protected too.
+	 * file the file system opens for it, so the file the reader selects is
+	 * protected too. Which file that is differs by system, as Windows removes the
+	 * {@code ..} step before following the link, so the file opened decides.
 	 *
 	 * @param project the plugin's project folder
 	 * @throws IOException if the folders, files or link cannot be made
@@ -432,15 +434,17 @@ class PolicyFilesOfTheRunTest {
 	@Test
 	void aPolicySteppingOutOfALinkIsProtectedWhereTheFileSystemLeads(@TempDir Path project) throws IOException {
 		Path target = Files.createDirectories(project.resolve("alternate/sub"));
-		Path named = Files.writeString(project.resolve("alternate/Later.yaml"), "named");
+		Path beside = Files.writeString(project.resolve("alternate/Later.yaml"), "beside");
+		Path textual = Files.writeString(project.resolve("Later.yaml"), "textual");
 		try {
 			Files.createSymbolicLink(project.resolve("link"), target);
 		} catch (UnsupportedOperationException | FileSystemException unsupported) {
 			assumeTrue(false, "symbolic links are not available: " + unsupported.getMessage());
 		}
+		Path opened = "beside".equals(Files.readString(project.resolve("link/../Later.yaml"))) ? beside : textual;
 		assertThat(PolicyFilesOfTheRun.namedWith(Optional.empty(), List.of(), project,
 				Optional.of(Path.of("link/../Later.yaml")))).contains(project.resolve("link/../Later.yaml"),
-						named.toRealPath());
+						opened.toRealPath());
 	}
 
 	/** The class of a running test is searched even without a plan. */
