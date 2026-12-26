@@ -62,9 +62,8 @@ class ReservedPackageSnippetCopiesTest {
 	 * How many Gradle copies each file must hold. Stating the number keeps the test
 	 * from passing because a marker stopped matching and nothing was compared.
 	 */
-	private static final Map<String, Integer> EXPECTED_GRADLE_COPIES = Map.of(
-			"documentation/docs/instructor/transform-ares-1-into-ares-2/postcompile/gradle.md", 1,
-			"examples/ares-exercise-gradle/gradle/AresReservedPackages.gradle", 1);
+	private static final Map<String, Integer> EXPECTED_GRADLE_COPIES = Map
+			.of("documentation/docs/instructor/transform-ares-1-into-ares-2/postcompile/gradle.md", 1);
 
 	/** How many Maven copies each file must hold, for the same reason. */
 	private static final Map<String, Integer> EXPECTED_MAVEN_COPIES = Map.of(

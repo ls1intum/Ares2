@@ -62,29 +62,20 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 	// <editor-fold desc="Constructor">
 
 	/**
-	 * Constructs a new JavaTestCaseFactoryAndBuilder with the provided
-	 * configuration.
-	 * <p>
-	 * This constructor initialises the factory and builder by setting the build
-	 * mode, architecture mode, AOP mode, essential configurations, and security
-	 * policy. If the testPath is null, a default path is used.
-	 * </p>
+	 * Builds the factory for one policy.
 	 *
-	 * @param buildMode             the build tool used in the project; must not be
-	 *                              null.
-	 * @param architectureMode      the architecture mode used in the project; must
-	 *                              not be null.
-	 * @param aopMode               the AOP mode used in the project; must not be
-	 *                              null.
-	 * @param essentialDataReader   the reader for essential configuration; must not
-	 *                              be null.
-	 * @param essentialPackagesPath the path to the essential packages
-	 *                              configuration; must not be null.
-	 * @param essentialClassesPath  the path to the essential classes configuration;
-	 *                              must not be null.
-	 * @param projectPath           the project path where test cases will be
-	 *                              generated; if null, a default is used.
-	 * @param securityPolicy        the security policy to enforce; may be null.
+	 * @param creator               test case creator
+	 * @param writer                file writer
+	 * @param executer              test case runner
+	 * @param essentialDataReader   list reader
+	 * @param projectScanner        project scanner
+	 * @param essentialPackagesPath essential packages
+	 * @param essentialClassesPath  essential classes
+	 * @param buildMode             build tool
+	 * @param architectureMode      static analysis
+	 * @param aopMode               runtime checks
+	 * @param securityPolicy        policy, or null
+	 * @param projectPath           project, or null
 	 */
 	public JavaTestCaseFactoryAndBuilder(@Nonnull JavaCreator creator, @Nonnull JavaWriter writer,
 			@Nonnull JavaExecuter executer, @Nonnull EssentialDataReader essentialDataReader,
@@ -93,7 +84,25 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 			@Nullable ArchitectureMode architectureMode, @Nullable AOPMode aopMode,
 			@Nullable SecurityPolicy securityPolicy, @Nullable Path projectPath) {
 		super(creator, writer, executer, essentialDataReader, projectScanner, essentialPackagesPath,
-				essentialClassesPath, buildMode, architectureMode, aopMode, securityPolicy, projectPath);
+				essentialClassesPath, buildMode, architectureMode, aopMode, securityPolicy, projectPath, List.of());
+		this.javaProjectScanner = projectScanner;
+		this.javaCreator = creator;
+	}
+
+	/**
+	 * Constructs the factory like the constructor above, and also exempts the given
+	 * test class names, which a build plugin found in the test output folders.
+	 */
+	public JavaTestCaseFactoryAndBuilder(@Nonnull JavaCreator creator, @Nonnull JavaWriter writer,
+			@Nonnull JavaExecuter executer, @Nonnull EssentialDataReader essentialDataReader,
+			@Nonnull JavaProjectScanner projectScanner, @Nonnull Path essentialPackagesPath,
+			@Nonnull Path essentialClassesPath, @Nullable BuildMode buildMode,
+			@Nullable ArchitectureMode architectureMode, @Nullable AOPMode aopMode,
+			@Nullable SecurityPolicy securityPolicy, @Nullable Path projectPath,
+			@Nonnull List<String> additionalTestClasses) {
+		super(creator, writer, executer, essentialDataReader, projectScanner, essentialPackagesPath,
+				essentialClassesPath, buildMode, architectureMode, aopMode, securityPolicy, projectPath,
+				additionalTestClasses);
 		this.javaProjectScanner = projectScanner;
 		this.javaCreator = creator;
 	}
@@ -197,6 +206,17 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 	}
 
 	/**
+	 * {@inheritDoc}
+	 * <p>
+	 * Refuses an AspectJ run whose supervised classes were not woven with the Ares
+	 * aspects. Executing the test cases checks this again.
+	 */
+	@Override
+	public void requireEnforcementInPlace() {
+		javaCreator.requireWovenSupervisedClasses(aopMode);
+	}
+
+	/**
 	 * Runs every check that precedes arming, then analyses the given architecture
 	 * cases and arms the settings.
 	 *
@@ -283,6 +303,9 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 		private SecurityPolicy securityPolicy;
 		@Nullable
 		private Path projectPath;
+		/** Test class names found in the test output folders. */
+		@Nonnull
+		private List<String> additionalTestClasses = List.of();
 
 		public Builder creator(@Nonnull JavaCreator creator) {
 			this.creator = Objects.requireNonNull(creator, "creator must not be null");
@@ -347,6 +370,18 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 			return this;
 		}
 
+		/** Sets the test class names found in the test output folders. */
+		public Builder additionalTestClasses(@Nonnull List<String> additionalTestClasses) {
+			this.additionalTestClasses = List.copyOf(additionalTestClasses);
+			return this;
+		}
+
+		/**
+		 * Builds the factory from the values set so far.
+		 *
+		 * @return the factory
+		 * @throws NullPointerException if a required value was not set
+		 */
 		@Nonnull
 		public JavaTestCaseFactoryAndBuilder build() {
 			return new JavaTestCaseFactoryAndBuilder(
@@ -357,7 +392,7 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 					java.util.Objects.requireNonNull(projectScanner, "projectScanner must not be null"),
 					java.util.Objects.requireNonNull(essentialPackagesPath, "essentialPackagesPath must not be null"),
 					java.util.Objects.requireNonNull(essentialClassesPath, "essentialClassesPath must not be null"),
-					buildMode, architectureMode, aopMode, securityPolicy, projectPath);
+					buildMode, architectureMode, aopMode, securityPolicy, projectPath, additionalTestClasses);
 		}
 	}
 	// </editor-fold>

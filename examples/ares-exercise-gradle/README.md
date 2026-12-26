@@ -8,15 +8,19 @@ A complete, runnable exercise. The scenario and the reasoning behind it are desc
 ./gradlew test
 ```
 
-Requires Java 17. The Gradle wrapper is included, so no Gradle installation is needed.
+Requires JDK 25; the Ares Gradle plugin also runs on JDK 17. The Gradle wrapper is included, so no Gradle installation is needed.
 
 ## Expected output
 
-The build succeeds, and the task list contains the reserved-package validation **before** the tests:
+The build succeeds. The task list contains the policy check and the reserved-package validation, in either order, **before** the tests, and the log carries the two readiness lines, one from the plugin and one from Ares:
 
 ```
-> Task :verifyAresReservedPackagesV3
+> Task :checkAresPolicy
+> Task :verifyAresReservedPackages
+
 > Task :test
+[Ares] readiness v1 CONFIGURED buildTool=GRADLE aresVersion=2.2.2
+[Ares] readiness v1 INITIALIZED policy=src/test/resources/SecurityPolicy.yaml sha256=… configuration=JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ aresVersion=2.2.2
 
 BUILD SUCCESSFUL
 ```
@@ -29,9 +33,8 @@ The AspectJ compiler prints a number of `[Xlint:adviceDidNotMatch]` warnings dur
 
 | Path | Purpose |
 |---|---|
-| `build.gradle` | The full setup: dependencies, aspect path, agent wiring, reserved-package boundary |
+| `build.gradle` | The whole Ares setup: the Ares Gradle plugin and its four settings |
 | `gradle.properties` | Optional: a leaner Gradle daemon JVM for a faster build; it does not affect the test JVM |
-| `gradle/AresReservedPackages.gradle` | Copied verbatim from the snippet Ares ships at `configuration/reservedPackages/GradleReservedPackages.gradle` |
 | `src/main/java/org/example/Penguin.java` | Supervised code, standing in for a student submission |
 | `src/test/java/org/example/PenguinTest.java` | Trusted test class, exempt through the policy |
 | `src/test/resources/SecurityPolicy.yaml` | Permits exactly one file, `allowed.txt` |
@@ -41,7 +44,7 @@ The AspectJ compiler prints a number of `[Xlint:adviceDidNotMatch]` warnings dur
 
 ## Configuration cache
 
-The setup is configuration-cache compatible. The agent and AspectJ runtime paths are supplied through a `CommandLineArgumentProvider` with declared file inputs rather than being interpolated into `jvmArgs` while the build is configured:
+The plugin is configuration-cache compatible:
 
 ```bash
 ./gradlew test --configuration-cache

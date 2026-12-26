@@ -13,6 +13,7 @@ import java.security.CodeSource;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import javax.annotation.Nullable;
@@ -34,9 +35,12 @@ import de.tum.cit.ase.ares.api.context.TestContextUtils;
 import de.tum.cit.ase.ares.api.internal.AbandonedRun;
 import de.tum.cit.ase.ares.api.internal.ConfigurationUtils;
 import de.tum.cit.ase.ares.api.internal.TimeoutUtils;
+import de.tum.cit.ase.ares.api.io.PermanentConsoleStreams;
 import de.tum.cit.ase.ares.api.localization.UseLocale;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
+import de.tum.cit.ase.ares.api.securitytest.TestCaseAbstractFactoryAndBuilder;
+import de.tum.cit.ase.ares.api.securitytest.TrustedTestClassResolver;
 
 /**
  * Arms the guard for a test method, the code around it, and what JUnit builds
@@ -458,11 +462,24 @@ public class JupiterSecurityExtension
 	}
 
 	/**
-	 * Whether an activated {@code @Policy} applies to the given context.
+	 * Whether an activated {@code @Policy} applies to the given context, or, where
+	 * none does, the standard policy of a build plugin.
 	 */
 	private static boolean hasActivePolicy(ExtensionContext extensionContext) {
 		return TestContextUtils.findAnnotationIn(JupiterContext.of(extensionContext), Policy.class)
-				.filter(Policy::activated).isPresent();
+				.map(Policy::activated).orElseGet(() -> hasStandardPolicy(extensionContext));
+	}
+
+	/**
+	 * Whether a build plugin supervises the run and names a standard policy, which
+	 * then holds wherever no {@code @Policy} applies, as a {@code @Policy} would.
+	 *
+	 * @param extensionContext the context of the class or test
+	 * @return whether the exercise's standard policy applies
+	 */
+	private static boolean hasStandardPolicy(ExtensionContext extensionContext) {
+		AresAutoInjectionSettings settings = AresAutoInjectionSettings.of(extensionContext);
+		return settings.supervising() && !settings.standardPolicy().isBlank();
 	}
 
 	/**
@@ -610,31 +627,33 @@ public class JupiterSecurityExtension
 	}
 
 	/**
-	 * Reads and arms the {@code @Policy} that applies, or the restrictive default
-	 * when it names no file or a test method has none. A blank one that hides a
-	 * farther policy file is refused before anything is read, and so is a policy
-	 * reader from another place than this extension. A deactivated policy suspends
-	 * every check. A class phase without a policy only keeps supervision ended, so
-	 * code a guarded test left running stays refused.
+	 * Reads and arms the {@code @Policy} that applies, a build plugin's standard
+	 * policy, or the restrictive default. A deactivated policy suspends every
+	 * check, while a phase without a policy keeps supervision ended. A plugin that
+	 * switched Ares off makes this do nothing.
 	 *
 	 * @param extensionContext the context of the class or test.
-	 * @throws SecurityException if the policy file or the code folder is unusable.
+	 * @throws SecurityException if the policy, its reader or the code folder is
+	 *                           unusable.
 	 */
 	void prepareSecurity(ExtensionContext extensionContext) {
-		if (AbandonedRun.isThisJvmAbandoned()) {
+		AresAutoInjectionSettings settings = AresAutoInjectionSettings.of(extensionContext);
+		if (settings.switchedOff() || AbandonedRun.isThisJvmAbandoned()) {
 			return;
 		}
-		Optional<Policy> policyOpt = ConfigurationUtils.findPolicy(JupiterContext.of(extensionContext));
+		if (settings.supervising()) {
+			ReadinessConsole.keepConsole(extensionContext, PermanentConsoleStreams.behind(System.out));
+		}
 		if (armsAPolicy(extensionContext)) {
 			requireSameOrigin(JupiterSecurityExtension.class, policyDirectorType());
-			Path policyPath = policyOpt.filter(p -> !p.value().isBlank())
-					.map(JupiterSecurityExtension::testAndGetPolicyValue).orElse(null);
-			Path withinPath = policyOpt.filter(p -> !p.withinPath().isBlank())
-					.map(JupiterSecurityExtension::testAndGetPolicyWithinPath).orElse(Path.of(""));
-			List<SecurityPolicyPreset> annotationPresets = policyOpt.map(ConfigurationUtils::annotationPresetsOf)
-					.orElse(List.of());
-			NamedPolicy policy = new NamedPolicy(policyPath, withinPath, annotationPresets);
-			SecurityPolicyReaderAndDirector prepared = JupiterContext.of(extensionContext).testMethod().isPresent()
+			JupiterContext testContext = JupiterContext.of(extensionContext);
+			PolicyPathResolver.Resolution resolution = settings.supervising()
+					? recordingFailure(extensionContext, ReadinessConsole.FailureCode.POLICY_UNREADABLE,
+							() -> PolicyPathResolver.resolve(testContext, settings))
+					: PolicyPathResolver.resolve(testContext, settings);
+			NamedPolicy policy = new NamedPolicy(resolution.policyPath(), resolution.withinPath(),
+					resolution.annotationPresets());
+			SecurityPolicyReaderAndDirector prepared = testContext.testMethod().isPresent()
 					? armPhaseOfTestMethod(extensionContext, policy)
 					: createTestCases(extensionContext, policy).executeTestCases();
 			extensionContext.getStore(NAMESPACE).put(PREPARED_POLICY_KEY + extensionContext.getUniqueId(), prepared);
@@ -714,19 +733,110 @@ public class JupiterSecurityExtension
 
 	/**
 	 * Reads the policy and creates its test cases for the project in the working
-	 * directory.
+	 * directory. Under an active build plugin the project is the plugin's project
+	 * directory, the test classes it found are exempted too, and the backend is
+	 * checked and the readiness line printed before anything is armed.
 	 *
 	 * @param extensionContext the context of the class or test
-	 * @param policy           the policy the annotation names
+	 * @param policy           the policy that applies
 	 * @return the created test cases, not yet analysed or armed
 	 */
 	SecurityPolicyReaderAndDirector createTestCases(ExtensionContext extensionContext, NamedPolicy policy) {
+		AresAutoInjectionSettings settings = AresAutoInjectionSettings.of(extensionContext);
+		return settings.supervising() ? createVerifiedTestCases(extensionContext, policy, settings)
+				: directorFor(extensionContext, policy, settings, List.of()).createTestCases();
+	}
+
+	/**
+	 * Creates the test cases under an active plugin and checks them before anything
+	 * is armed, so the readiness line is printed before any student code runs.
+	 */
+	private static SecurityPolicyReaderAndDirector createVerifiedTestCases(ExtensionContext extensionContext,
+			NamedPolicy policy, AresAutoInjectionSettings settings) {
+		SecurityPolicyReaderAndDirector director = recordingFailure(extensionContext,
+				ReadinessConsole.FailureCode.POLICY_UNREADABLE,
+				() -> directorFor(extensionContext, policy, settings,
+						TrustedTestClassResolver.testClassNamesIn(settings.testClassesDirectories()))
+								.createTestCases());
+		TestCaseAbstractFactoryAndBuilder factory = director.factoryAndBuilder();
+		recordingFailure(extensionContext, ReadinessConsole.FailureCode.BACKEND_UNAVAILABLE, () -> {
+			AresInitializationVerifier.verify(factory.aopMode(), settings);
+			factory.requireEnforcementInPlace();
+			return factory;
+		});
+		ReadinessConsole.print(extensionContext, ReadinessConsole.initializedLine(policy.policyPath(),
+				settings.projectDirectory(), configurationNameOf(factory)));
+		return director;
+	}
+
+	/**
+	 * Builds the reader and director for a policy, protecting the policy files of
+	 * the other tests of this run. The project is the plugin's project directory
+	 * under an active plugin, and the working directory otherwise.
+	 *
+	 * @param extensionContext      the context of the class or test
+	 * @param policy                the policy that applies
+	 * @param settings              the build plugin's settings
+	 * @param additionalTestClasses the test class names the build plugin found
+	 * @return the reader and director
+	 */
+	private static SecurityPolicyReaderAndDirector directorFor(ExtensionContext extensionContext, NamedPolicy policy,
+			AresAutoInjectionSettings settings, List<String> additionalTestClasses) {
+		Path projectFolder = settings.active() ? settings.projectDirectory() : Path.of("").toAbsolutePath();
 		return SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(policy.policyPath())
-				.projectFolderPath(Path.of("").toAbsolutePath()).withinPath(policy.withinPath())
+				.projectFolderPath(projectFolder).withinPath(policy.withinPath())
 				.annotationPresets(policy.annotationPresets())
-				.otherPolicyFilePaths(
-						testClasses -> PolicyFilesOfTheRun.namedWith(extensionContext.getTestClass(), testClasses))
-				.build().createTestCases();
+				.otherPolicyFilePaths(testClasses -> PolicyFilesOfTheRun.namedWith(extensionContext.getTestClass(),
+						withFound(testClasses, additionalTestClasses), projectFolder, standardPolicyOf(settings)))
+				.additionalTestClasses(additionalTestClasses).build();
+	}
+
+	/**
+	 * The test classes a policy lists, followed by those the build plugin found, so
+	 * the policies of tests in another test JVM are found too.
+	 *
+	 * @param listed the test classes the policy lists
+	 * @param found  the test classes the build plugin found
+	 * @return both, each once
+	 */
+	private static List<String> withFound(List<String> listed, List<String> found) {
+		return Stream.concat(listed.stream(), found.stream()).distinct().toList();
+	}
+
+	/**
+	 * The standard policy a build plugin names, relative to its project directory,
+	 * which later tests without a {@code @Policy} run under.
+	 *
+	 * @param settings the build plugin's settings
+	 * @return the policy file, empty without a plugin or a named policy
+	 */
+	private static Optional<Path> standardPolicyOf(AresAutoInjectionSettings settings) {
+		return Optional.of(settings.standardPolicy()).filter(value -> settings.active() && !value.isBlank())
+				.map(Path::of);
+	}
+
+	/**
+	 * Runs a step, printing the {@code FAILED} readiness line with the given code
+	 * and the failure's own message if it throws.
+	 */
+	private static <T> T recordingFailure(ExtensionContext extensionContext, ReadinessConsole.FailureCode code,
+			Supplier<T> step) {
+		try {
+			return step.get();
+		} catch (RuntimeException failure) {
+			try {
+				ReadinessConsole.print(extensionContext, ReadinessConsole.failedLine(code, failure.getMessage()));
+			} catch (RuntimeException printFailure) {
+				failure.addSuppressed(printFailure);
+			}
+			throw failure;
+		}
+	}
+
+	/** The programming language configuration name of the modes a factory runs. */
+	static String configurationNameOf(TestCaseAbstractFactoryAndBuilder factory) {
+		return "JAVA_USING_" + factory.buildMode().name() + "_" + factory.architectureMode().name() + "_AND_"
+				+ factory.aopMode().name();
 	}
 
 	/**
@@ -881,14 +991,14 @@ public class JupiterSecurityExtension
 
 	/**
 	 * Whether preparing a context arms a policy rather than suspending the checks:
-	 * its policy is not deactivated, and it is a test method or has a
-	 * {@code @Policy}.
+	 * its policy is not deactivated, and it is a test method, has a {@code @Policy}
+	 * or falls under a build plugin's standard policy.
 	 */
 	private static boolean armsAPolicy(ExtensionContext extensionContext) {
 		JupiterContext testContext = JupiterContext.of(extensionContext);
 		Optional<Policy> policyOpt = TestContextUtils.findAnnotationIn(testContext, Policy.class);
-		return policyOpt.map(Policy::activated).orElse(true)
-				&& (policyOpt.isPresent() || testContext.testMethod().isPresent());
+		return policyOpt.map(Policy::activated).orElse(true) && (policyOpt.isPresent()
+				|| testContext.testMethod().isPresent() || hasStandardPolicy(extensionContext));
 	}
 
 	/**

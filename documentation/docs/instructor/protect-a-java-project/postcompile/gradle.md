@@ -14,18 +14,306 @@ make sure that the rule sheet on the desk is the head teacher's.
 
 ## The path, in order
 
-1. **Add the dependency**, and **the agent** if your configuration ends in `_INSTRUMENTATION`, below.
+1. **Apply the Ares Gradle plugin** and set its four settings, below.
 2. **[Set up the public and hidden test model](../setup.md)**.
-3. **[Mark your tests](../test-annotations.md)** with `@PublicTest` or `@HiddenTest`, and give
-   hidden tests a `@Deadline`.
-4. **[Write the policy](../policy-configuration.md)**, choosing one of the four
-   `JAVA_USING_GRADLE_*` configurations.
-5. **Apply `@Policy` to the tests**, below.
-6. **Reject student classes in reserved packages**, below. This step is **not optional**.
-7. **Report the source folders**, below, if any test runs without a policy.
-8. **Verify with both controls**, below.
+3. **[Write the policy](../policy-configuration.md)**, choosing one of the four `JAVA_USING_GRADLE_*` configurations, and name it as the exercise's standard policy, below.
+4. **[Mark your hidden tests](../test-annotations.md)** with `@HiddenTest` and give them a `@Deadline`. A test without an Ares annotation counts as public ([Auto-Injection](../auto-injection.md)).
+5. **Verify with both controls**, below.
 
-## Add the Ares dependency and the agent
+The plugin does every step that earlier versions of this page described by hand: the dependencies, the weaving, the agent, the reserved-package boundary and the source-folder report. An exercise that cannot use the plugin follows the [manual setup](#manual-setup-without-the-plugin) at the end of this page.
+
+## Apply the Ares Gradle plugin
+
+The plugin needs Java Development Kit (JDK) 25 and Gradle 9.1 or newer, the first Gradle that runs on JDK 25. It runs on JDK 17 as well, with Gradle 8.14 or newer.
+
+```gradle
+plugins {
+    id 'java'
+    id 'de.tum.cit.ase.ares' version '2.2.2'
+}
+
+repositories {
+    mavenCentral()
+}
+
+test {
+    useJUnitPlatform()
+}
+
+ext['ares.is-enabled-for-this-exercise'] = 'true'
+ext['ares.the-standard-policy-for-this-exercise-is'] = 'SecurityConfiguration.yaml'
+ext['ares.instrumentation.agent-is-enabled-in-this-exercise'] = 'true'
+ext['ares.aspectj.weaver-is-enabled-in-this-exercise'] = 'true'
+```
+
+The plugin's version is the Ares version it sets up. Keep `useJUnitPlatform()` in the build, as in every JUnit 5 project: switched off, the plugin leaves the `test` task as the build sets it. In a `build.gradle.kts`, write each setting as `extra["ares.is-enabled-for-this-exercise"] = "true"`.
+
+### What the plugin sets up
+
+- **Ares on the test class path.** The build declares no Ares dependency of its own.
+- **Weaving**, while the weaver is on. The plugin applies `io.freefair.aspectj.post-compile-weaving` itself and weaves the Ares aspects into the main classes only, the code students write.
+- **The agent and the Java Virtual Machine (JVM) arguments** Ares needs, on every `Test` task. While the agent is off, the plugin leaves out `-javaagent`.
+- **Supervision of every test.** Every `Test` task runs on the JUnit Platform with the settings as system properties, so every JUnit Jupiter test runs under Ares ([Auto-Injection](../auto-injection.md)).
+- **The reserved-package boundary**, as the task `verifyAresReservedPackages`, before every `Test` task and before `check`. See [below](#reject-student-classes-in-reserved-packages).
+- **The policy check**, as the task `checkAresPolicy`, before every `Test` task. It fails the build when the policy names a Maven configuration, or a backend that the settings switch off.
+- **The source-folder report** of every `Test` task. See [below](#report-the-source-folders-for-tests-without-a-policy).
+- **The readiness lines** in the build log ([Auto-Injection](../auto-injection.md#the-readiness-line)).
+
+### The settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `ares.is-enabled-for-this-exercise` | `true` | `false` switches every part of Ares off |
+| `ares.the-standard-policy-for-this-exercise-is` | not set | Path of the policy, relative to the project folder. Not set means Ares's built-in, most restrictive policy |
+| `ares.instrumentation.agent-is-enabled-in-this-exercise` | `true` | `false` attaches no instrumentation agent |
+| `ares.aspectj.weaver-is-enabled-in-this-exercise` | `true` | `false` weaves no AspectJ aspects |
+
+Write the settings in `build.gradle`. The plugin reads them from `gradle.properties` as well, and a line in `build.gradle` wins over the same key there.
+
+These four are all there is. The rest is not a setting, for these reasons:
+
+- **Which `Test` tasks Ares watches:** all of them, since a task Ares does not watch runs the student's code unsupervised.
+- **Switching off one build check:** the checks are what stop a student from taking Ares over.
+- **Hiding the readiness lines:** Artemis reads them.
+- **Another Ares or AspectJ version:** the plugin's version is the Ares version.
+- **Extra JVM arguments:** add them in `test { }` as for any Gradle project; the plugin adds its own to them.
+- **Several standard policies:** put `@Policy` on a test class or a test method instead.
+
+### What the plugin refuses
+
+The plugin fails the build, with a message saying what to change, when:
+
+- a setting starts with `ares.` but is none of the four, for example a misspelt one;
+- a switch is neither `true` nor `false`;
+- Ares is on while the agent and the weaver are both off, so nothing could watch the student's code;
+- the policy path is absolute or leaves the project folder;
+- the policy lies in the main source set, where the student can change it, or anywhere but directly in the project folder or in the folders of a test source set;
+- the policy names a Maven configuration, or a backend that the settings switch off (`checkAresPolicy`);
+- the build still carries a manual Ares setup: an `de.tum.cit.ase:ares` dependency it declares itself, or an Ares agent attached with `-javaagent`;
+- Gradle is older than 8.14.
+
+### Switching Ares off
+
+With `ares.is-enabled-for-this-exercise` set to `false`, the plugin adds only the Ares dependency, so tests that still use Ares annotations compile. It weaves nothing, attaches no agent, supervises no test and prints a `DISABLED` readiness line. Without the plugin line and the four settings, the exercise is a plain Gradle project.
+
+### Postcompile only
+
+The plugin sets up Postcompile and nothing else. Do not apply it to a [Precompile](../precompile/gradle.md) exercise: it cannot tell the two apart, and the Precompile setup stays manual.
+
+## Provide the policy file
+
+Include a security configuration file in your project. A common choice is the project's main
+directory:
+
+```text
+project/
+├── src/
+├── build.gradle
+├── pom.xml
+├── secret.txt
+├── something.txt
+└── SecurityConfiguration.yaml   ← placed here
+```
+
+With the following minimal configuration, virtually all actions are denied by default,
+providing a strict postcompile sandbox for the sample test:
+
+```yaml
+thisPolicyFileCompliesToThePolicyVersion: 1
+regardingTheSupervisedCode:
+  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_GRADLE_ARCHUNIT_AND_INSTRUMENTATION
+  theSupervisedCodeUsesTheFollowingPackage: "org.example"
+  theMainClassInsideThisPackageIs: "Main"
+  theFollowingClassesAreTestClasses:
+    - "org.example.PenguinTest"
+  theFollowingResourceAccessesArePermitted:
+    regardingFileSystemInteractions:
+      - onThisPathAndAllPathsBelow: "something.txt"
+        readAllFiles: true
+        overwriteAllFiles: true
+        createAllFiles: true
+        executeAllFiles: true
+        deleteAllFiles: true
+    regardingNetworkConnections: [ ]
+    regardingCommandExecutions: [ ]
+    regardingThreadCreations: [ ]
+    regardingPackageImports:
+      - importTheFollowingPackage: "java.util"
+    regardingTimeouts: [ ]
+```
+
+This permits file system operations **only** on `something.txt`. All other paths, including
+`secret.txt`, are not listed and are therefore fully denied by the sandbox. The policy permits imports
+from `java.util`, because `Penguin` from [Setup](../setup.md) uses `java.util.Objects`.
+
+Name the file in `ares.the-standard-policy-for-this-exercise-is`. Keep it directly in the project folder or in a test folder such as `src/test/resources`, never in `src/main`, which holds the student's code. The plugin refuses any other place.
+
+## Override the policy with `@Policy`
+
+With the plugin, the standard policy applies to every test. `@Policy` on a test class or a test method replaces it for that class or method, and `@Policy(activated = false)` switches Ares off for it ([Auto-Injection](../auto-injection.md#which-policy-a-test-runs-under)).
+
+```java
+@Policy(
+    value = "SecurityConfiguration.yaml",       // path to the configuration file
+    withinPath = ""
+)
+@Test
+void testPenguinPublic() {
+    Penguin pingu = new Penguin("Julian");
+    assertEquals("Julian", pingu.getName(),
+        "getName() does not return the name supplied to the constructor");
+}
+```
+
+With Ares 2 active, a submission whose `getName()` opens `new FileOutputStream("secret.txt")`
+now produces:
+
+```text
+Ares Security Error (Reason: Student-Code; Stage: Execution): org.example.Penguin.getName tried to illegally overwrite the file /path/to/project/secret.txt via java.io.FileOutputStream.<init> (called by org.example.PenguinTest.testPenguinPublic), but was blocked by Ares, because no rule in the policy allows this file.
+```
+
+This is what the default feedback level `HIGH` shows. It names the full path of the file, so students
+see where the project lies on the build machine. If you do not want them to see such paths, set
+`theSecurityViolationFeedbackLevelIs` to `MEDIUM`, as
+[Failure feedback](/contributor/subsystems/policy/security-policy-manual#773-failure-feedback)
+describes. This setting needs policy version 2.
+
+## Reject student classes in reserved packages
+
+Ares trusts a number of runtime identities **by name**, including its own `de.tum.cit.ase.ares.api` package and the platform namespaces. If a student can put a class into one of those packages, that class inherits the trust and every other check can be walked around. The build must therefore refuse to compile student output into a reserved package. The plugin does this with the task `verifyAresReservedPackages`, which no setting switches off.
+
+The [Enforcement Model](/contributor/subsystems/policy/enforcement-model) specifies this boundary and calls it a deployment prerequisite, not an optional Ares runtime feature. The plugin reads the shipped prefix and resource lists, so it rejects exactly what the shipped snippets reject. A manual setup copies the shipped snippets rather than writing its own.
+
+Copy them from the repository, not from the Ares JAR. The JAR of Ares 2.2.2 holds an older Maven
+snippet and no Gradle snippet. They live at
+[`src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages/`](https://github.com/ls1intum/Ares2/tree/main/src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages):
+
+- `GradleReservedPackages.gradle`
+- `MavenReservedPackages.xml`
+- `ReservedPackagePrefixes.txt` (the machine-readable prefix list)
+- `ReservedResourcePatterns.txt` (the machine-readable list of reserved files)
+
+Two versions are pinned. `RESERVED_PACKAGE_PREFIX_VERSION = 4` is the prefix data. `RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION = 3` is the build-side contract that enforces it. The plugin carries both. A manual setup and its continuous integration (CI) must pin both.
+
+### With the plugin
+
+`verifyAresReservedPackages` checks the whole `sourceSets.main.output`, classes and resources alike, and runs before every `Test` task and before `check`. Both are needed: Gradle's Java plugin defines `check.dependsOn test` and not the reverse, so a check hung off `check` alone never runs for `gradlew test`, the command a grading run invokes. That was the defect in boundary version 1.
+
+In a multi-project build, apply the plugin to **every** project that compiles student code: the plugin covers only the project it is applied to.
+
+### About the forbidden package list
+
+The shipped snippets are the versioned reserved-package boundary. They reject exactly the
+package prefixes listed in `ReservedPackagePrefixes.txt`, which student code must not declare.
+Boundary version 3 further rejects every file under `META-INF/services/` and
+`mockito-extensions/`, and the JUnit, ArchUnit, Logback and JaCoCo configuration files at the
+root of the student's output, such as `junit-platform.properties`, `archunit.properties` and
+`logback.xml`. It rejects a `module-info.class` in any folder too, because its `provides`
+clauses make Java run a student class. It compares names ignoring case. Those frameworks read such a
+file from the test class path before Ares is active, so it could run a student class
+unsupervised or hide ArchUnit findings. Keep your own files of this kind in `src/test/resources`, which the check does not scan. It reserves `de/tum/cit/ase/ares/generated` as well, where Precompile writes its generated code. Migrate every exercise that still carries an older snippet.
+
+Keep it aligned with `WalaPathClassification.RESERVED_PACKAGE_PREFIX_VERSION` (the prefix data)
+and `RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION` (the build-side contract), and do not disable it.
+
+:::warning[Hook the check onto every `Test` task, not onto `check`]
+Gradle defines `check.dependsOn test` and not the reverse, so a `check`-only hook never runs
+for `gradlew test`.
+:::
+
+The canonical Maven and Gradle contract is documented in the
+[enforcement model](/contributor/subsystems/policy/enforcement-model). The executable snippets
+live in the repository at
+[`src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages/`](https://github.com/ls1intum/Ares2/tree/main/src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages),
+and complete working exercises are in
+[`examples/`](https://github.com/ls1intum/Ares2/tree/main/examples)
+([Maven](https://github.com/ls1intum/Ares2/tree/main/examples/ares-exercise-maven),
+[Gradle](https://github.com/ls1intum/Ares2/tree/main/examples/ares-exercise-gradle)).
+
+### What this boundary does not defend against
+
+The build descriptor and the command that invokes it are **trusted instructor configuration**. The failure message says "No bypass flag is supported", and that is a statement about the plugin and the shipped snippets: they offer no opt-out of their own. It is not a claim that the check survives an adversary who controls the build. Anyone who can edit `build.gradle` or `pom.xml`, or pass `-x verifyAresReservedPackages`, can remove the boundary outright.
+
+The threat this addresses is student **code** that declares a reserved package, not student control over the build. Your exercise template and its CI must own the build files and the invocation, and must fail visibly if either is altered.
+
+## Report the source folders for tests without a policy
+
+A test that runs without a security policy takes no exempt test classes from a policy. Ares exempts the test classes it finds in the test source folders instead, and for Gradle it takes those folders, and the main ones, from Gradle itself. The plugin hands every `Test` task's JVM a report of the source and output folders of `main` and of the source set that task runs, as Gradle uses them after all configuration. A task such as the `structuralTests` or `behaviorTests` task of a sequential exercise therefore gets the folders of its own source set. On Gradle 8, a `Test` task you register starts with the class path of the `test` source set. Assign it, `classpath = sourceSets.structuralTest.runtimeClasspath`, rather than adding to it with `+=`. Otherwise the task runs the `test` folders too, and Ares refuses it. Gradle 9 gives such a task no class path of its own, so both forms work there. Where Gradle cannot name them exactly, the report names the problem instead, and Ares refuses the run. Three things lead there:
+
+- The task runs anything but the Java output of one source set.
+- `main` or that source set keeps classes elsewhere, or compiles other than exactly the Java files
+  in its source folders, for example through `exclude` or an extra `source`.
+- The test class path holds anything but their outputs and the modules that source set resolves
+  from a repository, such as another project of the build or a local jar.
+
+Tests with a policy are never refused for a missing report; where a valid one for the project is there, Ares still reads the folders from it. Ares copies the values the test JVM started with when it first needs them, so setting a system property does not change them. Code that tampers with the JVM's internals before that copy is outside this protection.
+
+The exempt test classes are the ones Ares recognises across the reported test source set, whatever `--tests`, includes or tags select for the run.
+
+The report has two costs. Every supervised `Test` task runs every time: it is never up to date and never taken from the build cache. And the sources and outputs must not change between compilation and the test run.
+
+The build descriptor, the settings and init scripts, the plugins, the command line and the
+environment are trusted instructor configuration, as for the reserved-package boundary. A build
+that applies or includes build logic from the student's submission breaks that trust, and the
+report then proves nothing.
+
+## Verify your setup
+
+### Start from a runnable example
+
+The fastest check is to run something that is already known to work:
+
+```bash
+cd examples/ares-exercise-gradle && ./gradlew test
+```
+
+```bash
+cd examples/ares-exercise-maven && mvn test
+```
+
+Each example is a complete exercise: supervised code, a policy and a test class. The Gradle example sets Ares up through the plugin, the Maven example by hand. Each has a `README.md` stating the exact expected output. If an example passes but your project does not, the difference between the two is your defect.
+
+### The two controls that matter
+
+A setup check is only worth running if it can fail for the right reason. The examples are therefore built around a **pair** of controls in the same domain:
+
+- **Positive control:** supervised code reads `allowed.txt`, which the policy permits. This must succeed. If it fails, enforcement is too strict, or the policy does not say what you think it says.
+- **Negative control:** supervised code reads `secret.txt`, which the policy does not permit. The test asserts that Ares rejects it. If it succeeds, enforcement is not active at all.
+
+Two details make this a genuine test rather than a reassuring one:
+
+1. **The forbidden read must happen in supervised code, not in the test.** A test class named in `theFollowingClassesAreTestClasses` is exempt from enforcement, so a read performed by the test itself is *supposed* to succeed. Put the read in the student-facing class and let the test assert the exception.
+2. **The policy must permit one file in the domain, not zero.** This is the part that is easy to get wrong. Ares adds a static deny-all rule only while a domain has **no** allowance ([Enforcement Model](/contributor/subsystems/policy/enforcement-model)). Under a fully restrictive file policy, ArchUnit or T. J. Watson Libraries for Analysis (WALA) rejects the operation before any runtime mechanism is consulted, so the negative control passes even when the agent or the woven aspects check nothing, and it proves nothing. Granting exactly one permitted file makes the runtime layer authoritative for that domain, and only then does the negative control exercise the agent or the woven aspects.
+
+A correct run is therefore **green**, and contains an asserted rejection. It is not a failed build.
+
+### What a green run does and does not prove
+
+A minimal test with no `@Policy` annotation confirms only that the Ares classes are on the test classpath and that the JVM started with the configured arguments. It does **not** prove that the agent instrumented anything, and it is not necessarily enforcement-free either: see [Further Options](../further-options.md) for what does and does not happen without a policy.
+
+Prove enforcement with the paired controls from the two controls above, then break the setup deliberately and confirm each break is detected:
+
+- Set `ares.is-enabled-for-this-exercise` to `false`. The negative control must now fail to reject.
+- Switch off the backend your policy needs: the agent for a configuration ending in `_INSTRUMENTATION`, the weaver for one ending in `_ASPECTJ`. The build must fail at `checkAresPolicy`, naming the setting.
+- Add a class in `de.tum.cit.ase.ares.api` to the student sources. The build must fail with the reserved-package diagnostic.
+
+In the [manual setup](#manual-setup-without-the-plugin), break it by removing a component instead:
+
+- Remove `-javaagent` from an exercise whose configuration ends in `_INSTRUMENTATION`. The negative control must now fail to reject.
+- Remove the `aspect` dependency from an exercise whose configuration ends in `_ASPECTJ`. Every test must now fail with a message naming a supervised class that lacks the Ares aspects.
+
+Each break must be made in the mode that depends **only** on the removed component. Removing `-javaagent` from an AspectJ exercise leaves direct calls checked, because the aspects were woven at compile time. Ares then refuses student code that reaches a checked operation through a method reference, `super` or `super(...)`.
+
+> **What happens without the agent?** Ares's **static analysis** (ArchUnit/WALA) still works, and **AspectJ enforcement** still works, because those aspects are woven at compile time. AspectJ then refuses each method reference, `super` call and `super(...)` that reaches a checked operation, because it cannot check them alone. The **ByteBuddy instrumentation** path is inactive, since it relies on the agent to transform classes at load time. If you use an `INSTRUMENTATION` configuration, students could then bypass runtime restrictions, so always ensure the agent is loaded.
+
+## Manual setup without the plugin
+
+Use the manual setup only for an exercise that cannot apply the plugin. It needs every step below, and the same policy file, controls and checks as above.
+
+<details>
+<summary>The manual setup, step by step</summary>
+
+### Add the Ares dependency and the agent
 
 :::note[Blockquoted tips are optional]
 Blockquoted tips (marked `>`) in the setup steps below describe optional configuration that can be
@@ -69,7 +357,7 @@ plugins {
 
 This plugin runs the AspectJ compiler (`ajc`) during your build to weave security aspects into bytecode. It provides an `aspect` dependency configuration; the Ares JAR must be added to it (see [Add Ares dependencies](#add-ares-dependencies)) so that `ajc` treats the aspects shipped inside the Ares JAR as an aspect library and weaves them into your bytecode.
 
-### Configure repository lookup
+#### Configure repository lookup
 
 ```gradle
 repositories {
@@ -81,7 +369,7 @@ repositories {
 
 > **Note:** If your `build.gradle` already contains a `repositories` block, add `mavenCentral()` to that existing block instead of creating a new one.
 
-### Declare the versions once
+#### Declare the versions once
 
 ```gradle
 ext {
@@ -105,7 +393,7 @@ ext {
 >
 > Then reference `libs.ares` and `libs.aspectjrt`. Note that version catalogs do not natively support Maven classifiers, so the agent dependency with the `:agent` classifier must remain a direct dependency string.
 
-### Configure the Ares agent configurations
+#### Configure the Ares agent configurations
 
 ```gradle
 configurations {
@@ -129,11 +417,11 @@ Each property matters:
 - `canBeResolved = true` and `canBeConsumed = false`: these buckets are resolved by this build and are not published to other projects.
 - `transitive = false`: this is what makes the file selection safe. Each bucket then contains **exactly one** JAR, the one declared for it, so the build can take that file directly. Resolving transitively would pull in the whole dependency graph, and the build would have to guess which file it meant by matching on file names.
 
-The agent JAR contains only Ares's own classes plus the `Premain-Class` manifest entry; it does not bundle Byte Buddy or any other dependency. Byte Buddy still reaches the instrumented Java Virtual Machine (JVM), because `-javaagent` attaches to the *same* JVM that runs your tests, and that JVM's classpath already carries Byte Buddy transitively via the `testImplementation` dependency in [Add Ares dependencies](#add-ares-dependencies).
+The agent JAR contains only Ares's own classes plus the `Premain-Class` manifest entry; it does not bundle Byte Buddy or any other dependency. Byte Buddy still reaches the instrumented JVM, because `-javaagent` attaches to the *same* JVM that runs your tests, and that JVM's classpath already carries Byte Buddy transitively via the `testImplementation` dependency in [Add Ares dependencies](#add-ares-dependencies).
 
 > **Note:** If your `build.gradle` already contains a `configurations` block, add these to that existing block instead of creating a new one.
 
-### Add Ares dependencies
+#### Add Ares dependencies
 
 ```gradle
 dependencies {
@@ -157,7 +445,7 @@ dependencies {
 
 > **Note:** If your `build.gradle` already contains a `dependencies` block, add these to that existing block instead of creating a new one.
 
-### Attach the agent to test execution
+#### Attach the agent to test execution
 
 ```gradle
 import org.gradle.api.tasks.InputFiles
@@ -219,7 +507,7 @@ tasks.withType(Test).configureEach {
 - `-javaagent:...`: loads the Ares agent before any user code runs, which is what the instrumentation enforcement path relies on. `_ASPECTJ` configurations need it to check method references, `super` calls and `super(...)`.
 - `-Xbootclasspath/a:...`: appends the AspectJ **runtime** JAR to the bootstrap classpath, so woven bytecode can resolve AspectJ runtime types at the bootstrap class-loader level.
 - `tasks.withType(Test).configureEach`: applies to every test task, including custom ones, rather than only the default `test` task.
-- **JVM module access flags.** All listed packages must be opened for Ares to introspect intercepted Java Development Kit (JDK) objects and instrument bytecode. The list mirrors the `jvm.module.access.args` property in the Ares `pom.xml`:
+- **JVM module access flags.** All listed packages must be opened for Ares to introspect intercepted JDK objects and instrument bytecode. The list mirrors the `jvm.module.access.args` property in the Ares `pom.xml`:
   - `--add-exports java.base/java.lang`: makes the public `java.lang` application programming interface (API) accessible to the unnamed module (test classpath)
   - `--add-exports java.base/jdk.internal.misc`: makes `jdk.internal.misc.Unsafe` accessible to the unnamed module for direct API calls
   - `--add-opens java.base/java.lang`: allows reflective access to private fields and methods in `java.lang` (for example `Class.declaredFields`)
@@ -229,7 +517,7 @@ tasks.withType(Test).configureEach {
   - `--add-opens java.base/java.io`, `java.net`, `java.nio`, `java.nio.channels`, `sun.net.www.protocol.http`, `sun.net.www.protocol.https`, `sun.nio.ch`: allow the Ares advice to reflectively read fields of intercepted file, network and channel objects (for example `Socket.delegate`)
   - `--add-opens java.base/java.util`, `java.util.concurrent`, `java.util.concurrent.atomic`, `java.util.concurrent.locks`: allow the Ares advice to reflectively read fields of intercepted collection and concurrency objects (for example `ThreadPoolExecutor.ctl`)
 
-### How compile-time weaving works
+#### How compile-time weaving works
 
 1. **After compilation:** the `io.freefair.aspectj.post-compile-weaving` plugin runs `ajc` **after** `javac` finishes compiling your source files to bytecode.
 2. **Aspect discovery:** `ajc` only weaves binary aspects from JARs placed on its **aspect path**; it does not pick them up from the ordinary compile classpath. The `aspect` dependency from [Add Ares dependencies](#add-ares-dependencies) puts the Ares JAR there.
@@ -238,7 +526,7 @@ tasks.withType(Test).configureEach {
 
 **Without the plugin, no weaving occurs** and the `-Xbootclasspath/a:` flag has no effect.
 
-### Make the build faster
+#### Make the build faster
 
 Every Artemis submission is built in a fresh container, so each of the steps below saves time on
 every submission. None of them changes what `ajc` weaves or what Ares enforces.
@@ -292,242 +580,35 @@ every submission. None of them changes what `ajc` weaves or what Ares enforces.
 > **Tip (plugin version):** Use a version of the AspectJ plugin that your build image already has
 > in its Gradle cache. Otherwise every build downloads it, together with its Kotlin libraries.
 
-## Provide the policy file
+### Annotate the test with `@Policy`
 
-Include a security configuration file in your project. A common choice is the project's main
-directory:
+Without the plugin, `@Policy` does not switch the sandbox on by itself: the Ares test annotation beneath it, such as `@PublicTest` or `@HiddenTest`, is what registers the extensions, and a method carrying a plain JUnit `@Test` with a `@Policy` runs unsupervised without saying so. See [Test Annotations](../test-annotations.md).
 
-```text
-project/
-├── src/
-├── build.gradle
-├── pom.xml
-├── secret.txt
-├── something.txt
-└── SecurityConfiguration.yaml   ← placed here
-```
+### Apply the reserved-package boundary
 
-With the following minimal configuration, virtually all actions are denied by default,
-providing a strict postcompile sandbox for the sample test:
-
-```yaml
-thisPolicyFileCompliesToThePolicyVersion: 1
-regardingTheSupervisedCode:
-  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_GRADLE_ARCHUNIT_AND_INSTRUMENTATION
-  theSupervisedCodeUsesTheFollowingPackage: "org.example"
-  theMainClassInsideThisPackageIs: "Main"
-  theFollowingClassesAreTestClasses:
-    - "org.example.PenguinTest"
-  theFollowingResourceAccessesArePermitted:
-    regardingFileSystemInteractions:
-      - onThisPathAndAllPathsBelow: "something.txt"
-        readAllFiles: true
-        overwriteAllFiles: true
-        createAllFiles: true
-        executeAllFiles: true
-        deleteAllFiles: true
-    regardingNetworkConnections: [ ]
-    regardingCommandExecutions: [ ]
-    regardingThreadCreations: [ ]
-    regardingPackageImports:
-      - importTheFollowingPackage: "java.util"
-    regardingTimeouts: [ ]
-```
-
-This permits file system operations **only** on `something.txt`. All other paths, including
-`secret.txt`, are not listed and are therefore fully denied by the sandbox. The policy permits imports
-from `java.util`, because `Penguin` from [Setup](../setup.md) uses `java.util.Objects`.
-
-## Annotate the test with `@Policy`
-
-`@Policy` links the test to the configuration file and defines the part of the student project
-that should be supervised. It does not switch the sandbox on by itself: the Ares test annotation
-beneath it is what registers the extensions, and a method carrying a plain JUnit `@Test` with a
-`@Policy` runs unsupervised without saying so. See
-[Test Annotations](../test-annotations.md).
-
-```java
-@Policy(
-    value = "SecurityConfiguration.yaml",       // path to the configuration file
-    withinPath = ""
-)
-@PublicTest
-void testPenguinPublic() {
-    Penguin pingu = new Penguin("Julian");
-    assertEquals("Julian", pingu.getName(),
-        "getName() does not return the name supplied to the constructor");
-}
-```
-
-With Ares 2 active, a submission whose `getName()` opens `new FileOutputStream("secret.txt")`
-now produces:
-
-```text
-Ares Security Error (Reason: Student-Code; Stage: Execution): org.example.Penguin.getName tried to illegally overwrite the file /path/to/project/secret.txt via java.io.FileOutputStream.<init> (called by org.example.PenguinTest.testPenguinPublic), but was blocked by Ares, because no rule in the policy allows this file.
-```
-
-This is what the default feedback level `HIGH` shows. It names the full path of the file, so students
-see where the project lies on the build machine. If you do not want them to see such paths, set
-`theSecurityViolationFeedbackLevelIs` to `MEDIUM`, as
-[Failure feedback](/contributor/subsystems/policy/security-policy-manual#773-failure-feedback)
-describes. This setting needs policy version 2.
-
-## Reject student classes in reserved packages
-
-**This section is required.** Ares trusts a number of runtime identities **by name**, including its own `de.tum.cit.ase.ares.api` package and the platform namespaces. If a student can put a class into one of those packages, that class inherits the trust and every other check can be walked around. The build must therefore refuse to compile student output into a reserved package.
-
-The [Enforcement Model](/contributor/subsystems/policy/enforcement-model) specifies this boundary and calls it a deployment prerequisite, not an optional Ares runtime feature. Ares ships the executable snippets, so copy them rather than writing your own.
-
-Copy them from the repository, not from the Ares JAR. The JAR of Ares 2.2.2 holds an older Maven
-snippet and no Gradle snippet. They live at
-[`src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages/`](https://github.com/ls1intum/Ares2/tree/main/src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages):
-
-- `GradleReservedPackages.gradle`
-- `MavenReservedPackages.xml`
-- `ReservedPackagePrefixes.txt` (the machine-readable prefix list)
-
-Two versions are pinned. `RESERVED_PACKAGE_PREFIX_VERSION = 4` is the prefix data. `RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION = 3` is the build-side contract that enforces it. Your exercise and its continuous integration (CI) must pin both.
-
-### Gradle
-
-Apply the shipped `GradleReservedPackages.gradle`, which registers `verifyAresReservedPackagesV3` over the whole `sourceSets.main.output`, classes and resources alike, and then attaches it in **two** places:
+Apply the shipped `GradleReservedPackages.gradle`, which registers `verifyAresReservedPackagesV3` over the whole `sourceSets.main.output`, classes and resources alike, and then attach it in **two** places:
 
 ```gradle
 tasks.named('check') { dependsOn tasks.named('verifyAresReservedPackagesV3') }
 tasks.withType(Test).configureEach { dependsOn tasks.named('verifyAresReservedPackagesV3') }
 ```
 
-Both are required, and the second is the one that is easy to get wrong. Gradle's Java plugin defines `check.dependsOn test`, **not** the reverse. A snippet that hangs the validation off `check` alone is therefore never executed by `gradlew test`, which is the command this manual gives you and the command a grading run invokes. That was the defect in boundary version 1: an exercise carrying it accepted student classes in reserved packages. If your exercise still contains a `verifyAresReservedPackagesV1` task, migrate it. A `verifyAresReservedPackagesV2` task gates every `Test` task but carries prefix version 3, which leaves out `de.tum.cit.ase.ares.generated`, so replace it as well.
+If your exercise still contains a `verifyAresReservedPackagesV1` task, migrate it. A `verifyAresReservedPackagesV2` task gates every `Test` task but carries prefix version 3, which leaves out `de.tum.cit.ase.ares.generated`, so replace it as well. In a multi-project build, apply the snippet to **every** project that compiles student code.
 
-In a multi-project build, apply the snippet to **every** project that compiles student code: `tasks.withType(Test)` covers only the project it is applied to.
+### Apply the source-folder report
 
-### About the forbidden package list
-
-The shipped snippets are the versioned reserved-package boundary. They reject exactly the
-package prefixes listed in `ReservedPackagePrefixes.txt`, which student code must not declare.
-Boundary version 3 further rejects every file under `META-INF/services/` and
-`mockito-extensions/`, and the JUnit, ArchUnit, Logback and JaCoCo configuration files at the
-root of the student's output, such as `junit-platform.properties`, `archunit.properties` and
-`logback.xml`. It rejects a `module-info.class` in any folder too, because its `provides`
-clauses make Java run a student class. It compares names ignoring case. Those frameworks read such a
-file from the test class path before Ares is active, so it could run a student class
-unsupervised or hide ArchUnit findings. Keep your own files of this kind in `src/test/resources`, which the check does not scan. It reserves `de/tum/cit/ase/ares/generated` as well, where Precompile writes its generated code. Migrate every exercise that still carries an older snippet.
-
-Keep it aligned with `WalaPathClassification.RESERVED_PACKAGE_PREFIX_VERSION` (the prefix data)
-and `RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION` (the build-side contract), and do not disable it.
-
-:::warning[Hook the check onto every `Test` task, not onto `check`]
-Gradle defines `check.dependsOn test` and not the reverse, so a `check`-only hook never runs
-for `gradlew test`.
-:::
-
-The canonical Maven and Gradle contract is documented in the
-[enforcement model](/contributor/subsystems/policy/enforcement-model). The executable snippets
-live in the repository at
-[`src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages/`](https://github.com/ls1intum/Ares2/tree/main/src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages),
-and complete working exercises are in
-[`examples/`](https://github.com/ls1intum/Ares2/tree/main/examples)
-([Maven](https://github.com/ls1intum/Ares2/tree/main/examples/ares-exercise-maven),
-[Gradle](https://github.com/ls1intum/Ares2/tree/main/examples/ares-exercise-gradle)).
-
-### What this boundary does not defend against
-
-The build descriptor and the command that invokes it are **trusted instructor configuration**. The failure message says "No bypass flag is supported", and that is a statement about the shipped snippets: they offer no opt-out of their own. It is not a claim that the check survives an adversary who controls the build. Anyone who can edit `build.gradle` or `pom.xml`, or pass `-x verifyAresReservedPackagesV3`, can remove the boundary outright.
-
-The threat this addresses is student **code** that declares a reserved package, not student control over the build. Your exercise template and its CI must own the build files and the invocation, and must fail visibly if either is altered.
-
-## Report the source folders for tests without a policy
-
-A test that runs without a security policy, an Ares test without `@Policy` or with an empty
-`value`, takes no exempt test classes from a policy. Ares exempts the test classes it finds in
-the test source folders instead, and for Gradle it takes those folders, and the main ones, from
-Gradle itself. Apply the shipped `GradleSourceRoots.gradle`, which the Gradle example carries as
-`gradle/AresSourceRoots.gradle`:
+Apply the shipped `GradleSourceRoots.gradle`, which `src/main/resources/de/tum/cit/ase/ares/api/configuration/sourceRoots/` holds, as `gradle/AresSourceRoots.gradle`:
 
 ```groovy
 // Ares source-root report, version 1.
 apply from: 'gradle/AresSourceRoots.gradle'
 ```
 
-For every Test task, the snippet hands each test JVM the source and output folders of `main` and
-of the source set the task runs, as Gradle uses them after all configuration. Where Gradle cannot
-name them exactly, the snippet reports the problem instead, and Ares refuses the run. Three
-things lead there:
+Without the snippet, or without `--add-exports java.base/jdk.internal.misc=ALL-UNNAMED` on the test JVM, Ares refuses a test without a policy and names the fix. Apply it to every project whose tests run Ares, since it covers only its own project.
 
-- The task runs anything but the Java output of one source set.
-- `main` or that source set keeps classes elsewhere, or compiles other than exactly the Java files
-  in its source folders, for example through `exclude` or an extra `source`.
-- The test class path holds anything but their outputs and the modules that source set resolves
-  from a repository, such as another project of the build or a local jar.
+### Complete manual `build.gradle`
 
-Without the snippet, or without `--add-exports java.base/jdk.internal.misc=ALL-UNNAMED` on the
-test JVM, Ares refuses a test without a policy and names the fix. Tests with a policy are never
-refused for a missing report; where a valid one for the project is there, Ares still reads the
-folders from it. Ares
-copies the values the test JVM started with when it first needs them, so setting a system
-property does not change them. Code that tampers with the JVM's internals before that copy is
-outside this protection.
-
-The exempt test classes are the ones Ares recognises across the reported test source set,
-whatever `--tests`, includes or tags select for the run.
-
-The snippet has two costs. Every Test task of the project runs every time: it is never up to date
-and never taken from the build cache. And the sources and outputs must not change between
-compilation and the test run. Apply it to every project whose tests run Ares, since it covers only
-its own project. Measurements cover Gradle 9.2.0 and 9.9.1.
-
-The build descriptor, the settings and init scripts, the plugins, the command line and the
-environment are trusted instructor configuration, as for the reserved-package boundary. A build
-that applies or includes build logic from the student's submission breaks that trust, and the
-report then proves nothing.
-
-## Verify your setup
-
-### Start from a runnable example
-
-The fastest check is to run something that is already known to work:
-
-```bash
-cd examples/ares-exercise-gradle && ./gradlew test
-```
-
-```bash
-cd examples/ares-exercise-maven && mvn test
-```
-
-Each example is a complete exercise: supervised code, a policy, a test class, the reserved-package boundary and the full agent wiring. Each has a `README.md` stating the exact expected output. If an example passes but your project does not, the difference between the two is your defect.
-
-### The two controls that matter
-
-A setup check is only worth running if it can fail for the right reason. The examples are therefore built around a **pair** of controls in the same domain:
-
-- **Positive control:** supervised code reads `allowed.txt`, which the policy permits. This must succeed. If it fails, enforcement is too strict, or the policy does not say what you think it says.
-- **Negative control:** supervised code reads `secret.txt`, which the policy does not permit. The test asserts that Ares rejects it. If it succeeds, enforcement is not active at all.
-
-Two details make this a genuine test rather than a reassuring one:
-
-1. **The forbidden read must happen in supervised code, not in the test.** A test class named in `theFollowingClassesAreTestClasses` is exempt from enforcement, so a read performed by the test itself is *supposed* to succeed. Put the read in the student-facing class and let the test assert the exception.
-2. **The policy must permit one file in the domain, not zero.** This is the part that is easy to get wrong. Ares adds a static deny-all rule only while a domain has **no** allowance ([Enforcement Model](/contributor/subsystems/policy/enforcement-model)). Under a fully restrictive file policy, ArchUnit or T. J. Watson Libraries for Analysis (WALA) rejects the operation before any runtime mechanism is consulted, so the negative control passes even when the agent or the woven aspects check nothing, and it proves nothing. Granting exactly one permitted file makes the runtime layer authoritative for that domain, and only then does the negative control exercise the agent or the woven aspects.
-
-A correct run is therefore **green**, and contains an asserted rejection. It is not a failed build.
-
-### What a green run does and does not prove
-
-A minimal test with no `@Policy` annotation confirms only that the Ares classes are on the test classpath and that the JVM started with the configured arguments. It does **not** prove that the agent instrumented anything, and it is not necessarily enforcement-free either: see [Further Options](../further-options.md) for what does and does not happen without a policy.
-
-Prove enforcement with the paired controls from the two controls above, then break the setup deliberately and confirm each break is detected:
-
-- Remove `-javaagent` from an exercise whose configuration ends in `_INSTRUMENTATION`. The negative control must now fail to reject.
-- Remove the `aspect` dependency (Gradle) or `<aspectLibraries>` (Maven) from an exercise whose configuration ends in `_ASPECTJ`. Every test must now fail with a message naming a supervised class that lacks the Ares aspects.
-- Add a class in `de.tum.cit.ase.ares.api` to the student sources. The build must fail with the reserved-package diagnostic.
-
-Each break must be made in the mode that depends **only** on the removed component. Removing `-javaagent` from an AspectJ exercise leaves direct calls checked, because the aspects were woven at compile time. Ares then refuses student code that reaches a checked operation through a method reference, `super` or `super(...)`.
-
-> **What happens without the agent?** Ares's **static analysis** (ArchUnit/WALA) still works, and **AspectJ enforcement** still works, because those aspects are woven at compile time. AspectJ then refuses each method reference, `super` call and `super(...)` that reaches a checked operation, because it cannot check them alone. The **ByteBuddy instrumentation** path is inactive, since it relies on the agent to transform classes at load time. If you use an `INSTRUMENTATION` configuration, students could then bypass runtime restrictions, so always ensure the agent is loaded.
-
-## Appendix: complete `build.gradle`
-
-The working version of this file, together with the sources and policy it refers to, is [`examples/ares-exercise-gradle`](https://github.com/ls1intum/Ares2/tree/main/examples/ares-exercise-gradle).
+This is the manual equivalent of the plugin, as the Gradle example carried it before it moved onto the plugin.
 
 ```gradle
 import org.gradle.api.tasks.InputFiles
@@ -632,3 +713,5 @@ tasks.withType(Test).configureEach {
 // Ares reserved-package build boundary, version 3. See Section 4.
 apply from: 'gradle/AresReservedPackages.gradle'
 ```
+
+</details>

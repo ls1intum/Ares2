@@ -16,6 +16,8 @@ Precompile generates the enforcement artefacts before the exercise is built. The
 once, from outside the project, and what it writes is then compiled by the exercise's own build
 like any other source.
 
+The Precompile setup stays manual. The [Ares Gradle plugin](../postcompile/gradle.md) sets up Postcompile only and cannot tell the two workflows apart, so do not apply it to a Precompile exercise.
+
 ## The path, in order
 
 1. **Define the policy**, below.
@@ -24,7 +26,8 @@ like any other source.
 3. **Check what was written into the project**, below.
 4. **Update `build.gradle`**, below.
 5. **Reject student classes in reserved packages**, below. Precompile does **not** generate this
-   step; you install it by hand exactly as in Postcompile.
+   step; you install it by hand exactly as in the
+   [manual Postcompile setup](../postcompile/gradle.md#apply-the-reserved-package-boundary).
 6. **Verify with both controls**, below.
 
 :::warning[Supported configurations]

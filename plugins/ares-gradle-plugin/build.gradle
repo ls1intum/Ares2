@@ -1,0 +1,150 @@
+// Builds the Ares Gradle plugin (plugin id de.tum.cit.ase.ares). Its version and
+// its AspectJ version are read from the root pom.xml, so the plugin and the ares
+// artefact it sets up cannot drift apart.
+plugins {
+    id 'java-gradle-plugin'
+    id 'maven-publish'
+    id 'checkstyle'
+    id 'pmd'
+    id 'com.gradle.plugin-publish' version '2.2.1'
+    id 'com.diffplug.spotless' version '8.12.0'
+}
+
+def rootPom = file('../../pom.xml').getText('UTF-8')
+def aresVersion = (rootPom =~ /(?s)<artifactId>ares<\/artifactId>\s*<version>([^<]+)<\/version>/)[0][1]
+def aspectjVersion = (rootPom =~ /<aspectj-version>([^<]+)<\/aspectj-version>/)[0][1]
+def freefairVersion = '9.8.3'
+def pmdVersion = (rootPom =~ /<pmd-version>([^<]+)<\/pmd-version>/)[0][1]
+def mavenPmdPluginVersion = (rootPom =~ /(?s)<artifactId>maven-pmd-plugin<\/artifactId>\s*<version>([^<]+)<\/version>/)[0][1]
+def settingsFolder = file('../../.settings')
+
+group = 'de.tum.cit.ase'
+version = aresVersion
+
+repositories {
+    // The ares artefact of the same version is installed by `mvn install` at the
+    // repository root before a release exists on Maven Central.
+    mavenLocal()
+    mavenCentral()
+    gradlePluginPortal()
+}
+
+java {
+    withSourcesJar()
+    withJavadocJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+    options.encoding = 'UTF-8'
+}
+
+dependencies {
+    implementation "de.tum.cit.ase:ares:${aresVersion}"
+    implementation "io.freefair.gradle:aspectj-plugin:${freefairVersion}"
+    // Gradle 9 gives a plugin the Gradle API at compile time only; unit tests run it too.
+    testImplementation gradleApi()
+    testImplementation platform('org.junit:junit-bom:6.1.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    // The shared PMD rules extend the default rule set of the Maven PMD plugin, which
+    // only that plugin's JAR holds. Naming a tool dependency replaces Gradle's
+    // defaults, so PMD's own modules are named too, in the root pom's versions.
+    pmd "net.sourceforge.pmd:pmd-java:${pmdVersion}"
+    pmd "net.sourceforge.pmd:pmd-ant:${pmdVersion}"
+    pmd("org.apache.maven.plugins:maven-pmd-plugin:${mavenPmdPluginVersion}") { transitive = false }
+}
+
+// The versions the plugin hands to an exercise, written into a resource the
+// plugin reads when it is applied.
+def generatedResources = layout.buildDirectory.dir('generated/resources/ares')
+def writeVersions = tasks.register('writeAresVersions') {
+    def versions = [ares: aresVersion, aspectj: aspectjVersion]
+    inputs.properties(versions)
+    outputs.dir(generatedResources)
+    doLast {
+        def file = generatedResources.get().file('de/tum/cit/ase/ares/gradle/versions.properties').asFile
+        file.parentFile.mkdirs()
+        file.text = "ares=${versions.ares}\naspectj=${versions.aspectj}\n"
+    }
+}
+sourceSets.main.resources.srcDir(writeVersions)
+
+testing {
+    suites {
+        test {
+            useJUnitJupiter()
+        }
+        functionalTest(JvmTestSuite) {
+            useJUnitJupiter()
+            dependencies {
+                implementation project()
+                implementation gradleTestKit()
+            }
+            targets.configureEach {
+                testTask.configure {
+                    // -PfunctionalTestGradle=8.14.3 runs every fixture on that Gradle
+                    // version, and -PfunctionalTestJdk=17 on that JDK, as CI does.
+                    def gradleVersion = providers.gradleProperty('functionalTestGradle')
+                    if (gradleVersion.isPresent()) {
+                        systemProperty 'ares.functionalTest.gradleVersion', gradleVersion.get()
+                    }
+                    def jdk = providers.gradleProperty('functionalTestJdk')
+                    if (jdk.isPresent()) {
+                        javaLauncher = javaToolchains.launcherFor {
+                            languageVersion = JavaLanguageVersion.of(jdk.get())
+                        }
+                    }
+                    systemProperty 'ares.functionalTest.aresVersion', aresVersion
+                    systemProperty 'ares.functionalTest.mavenLocal',
+                            new File(System.getProperty('user.home'), '.m2/repository').absolutePath
+                    maxParallelForks = 1
+                    shouldRunAfter(tasks.named('test'))
+                }
+            }
+        }
+    }
+}
+
+tasks.named('check') { dependsOn testing.suites.functionalTest }
+
+gradlePlugin {
+    website = 'https://ls1intum.github.io/Ares2/'
+    vcsUrl = 'https://github.com/ls1intum/Ares2'
+    testSourceSets(sourceSets.functionalTest)
+    plugins {
+        ares {
+            id = 'de.tum.cit.ase.ares'
+            implementationClass = 'de.tum.cit.ase.ares.gradle.AresPlugin'
+            displayName = 'Ares 2'
+            description = 'Protects every test of a Java exercise with Ares 2, the secure remote code execution framework.'
+            tags.set(['security', 'sandbox', 'testing', 'education'])
+        }
+    }
+}
+
+spotless {
+    java {
+        target 'src/*/java/**/*.java'
+        removeUnusedImports()
+        importOrderFile(new File(settingsFolder, 'eclipse-rules.importorder'))
+        eclipse('4.17').configFile(new File(settingsFolder, 'eclipse-formatter-rules.xml'))
+        trimTrailingWhitespace()
+        endWithNewline()
+        lineEndings = com.diffplug.spotless.LineEnding.GIT_ATTRIBUTES
+    }
+}
+
+checkstyle {
+    toolVersion = '12.3.1'
+    configFile = new File(settingsFolder, 'checkstyle-rules.xml')
+    configProperties = ['checkstyle.suppressions.file': new File(settingsFolder, 'checkstyle-suppressions.xml').absolutePath]
+    maxWarnings = 0
+}
+
+pmd {
+    toolVersion = pmdVersion
+    ruleSetFiles = files(new File(settingsFolder, 'pmd-rules.xml'))
+    ruleSets = []
+    consoleOutput = true
+}

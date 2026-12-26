@@ -1,127 +1,26 @@
 // Minimal, runnable Ares 2 exercise (Gradle).
 // Explained step by step in documentation/docs/instructor/protect-a-java-project/postcompile/gradle.md.
-import org.gradle.api.tasks.InputFiles
-import org.gradle.api.tasks.PathSensitive
-import org.gradle.api.tasks.PathSensitivity
-import org.gradle.api.tasks.testing.Test
-import org.gradle.process.CommandLineArgumentProvider
-
 plugins {
     id 'java'
-    id 'io.freefair.aspectj.post-compile-weaving' version '9.8.0'
-}
-
-ext {
-    aresVersion = '2.2.2'
-    aspectjVersion = '1.9.25.1'
+    id 'de.tum.cit.ase.ares' version '2.2.2'
 }
 
 repositories {
     mavenCentral()
 }
 
-configurations {
-    // transitive = false is what makes singleFile below safe: each bucket then
-    // holds exactly the one artefact declared for it, so no file-name matching
-    // is needed and no wrong JAR can be picked up.
-    aresAgent {
-        canBeConsumed = false
-        canBeResolved = true
-        transitive = false
-    }
-    aresAspectjRuntime {
-        canBeConsumed = false
-        canBeResolved = true
-        transitive = false
-    }
-    aresAspectPath {
-        canBeConsumed = false
-        canBeResolved = true
-        transitive = false
-    }
-}
-
-dependencies {
-    aresAgent "de.tum.cit.ase:ares:${aresVersion}:agent"
-    aresAspectjRuntime "org.aspectj:aspectjrt:${aspectjVersion}"
-    testImplementation "de.tum.cit.ase:ares:${aresVersion}"
-    // Puts the Ares JAR on ajc's aspect path. Without this the plugin runs but
-    // weaves nothing, because ajc ignores binary aspects on the plain classpath.
-    aspect "de.tum.cit.ase:ares:${aresVersion}"
-    implementation "org.aspectj:aspectjrt:${aspectjVersion}"
-    aresAspectPath "de.tum.cit.ase:ares:${aresVersion}"
-}
-
-// Optional, for a faster build. ajc looks for aspects only in the Ares JAR,
-// which is the only artefact that ships any, instead of in every dependency
-// of Ares as well.
-tasks.named('compileJava') {
-    ajc.options.aspectpath.setFrom(configurations.aresAspectPath)
-}
-
-// Optional, for a faster build. The test classes have no aspects to weave in,
-// so the second ajc run only costs time.
-tasks.named('compileTestJava') {
-    ajc.enabled = false
-}
-
-// Computes the test JVM arguments when the test task runs rather than while the
-// build is configured. Declaring the JARs as @InputFiles keeps the build
-// configuration-cache compatible and stops an unrelated task from triggering
-// dependency resolution.
-abstract class AresJvmArguments implements CommandLineArgumentProvider {
-    @InputFiles
-    @PathSensitive(PathSensitivity.NONE)
-    abstract ConfigurableFileCollection getAgentJar()
-
-    @InputFiles
-    @PathSensitive(PathSensitivity.NONE)
-    abstract ConfigurableFileCollection getAspectjRuntimeJar()
-
-    @Override
-    Iterable<String> asArguments() {
-        [
-                "-javaagent:${agentJar.singleFile.absolutePath}".toString(),
-                "-Xbootclasspath/a:${aspectjRuntimeJar.singleFile.absolutePath}".toString(),
-                '--add-exports', 'java.base/java.lang=ALL-UNNAMED',
-                '--add-exports', 'java.base/jdk.internal.misc=ALL-UNNAMED',
-                '--add-opens', 'java.base/java.io=ALL-UNNAMED',
-                '--add-opens', 'java.base/java.lang=ALL-UNNAMED',
-                '--add-opens', 'java.base/java.lang.reflect=ALL-UNNAMED',
-                '--add-opens', 'java.base/java.net=ALL-UNNAMED',
-                '--add-opens', 'java.base/java.nio=ALL-UNNAMED',
-                '--add-opens', 'java.base/java.nio.channels=ALL-UNNAMED',
-                '--add-opens', 'java.base/java.util=ALL-UNNAMED',
-                '--add-opens', 'java.base/java.util.concurrent=ALL-UNNAMED',
-                '--add-opens', 'java.base/java.util.concurrent.atomic=ALL-UNNAMED',
-                '--add-opens', 'java.base/java.util.concurrent.locks=ALL-UNNAMED',
-                '--add-opens', 'java.base/jdk.internal.misc=ALL-UNNAMED',
-                '--add-opens', 'java.base/sun.net.www.protocol.http=ALL-UNNAMED',
-                '--add-opens', 'java.base/sun.net.www.protocol.https=ALL-UNNAMED',
-                '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED',
-                '--add-opens', 'jdk.unsupported/sun.misc=ALL-UNNAMED'
-        ]
-    }
-}
-
-def aresJvmArguments = objects.newInstance(AresJvmArguments)
-aresJvmArguments.agentJar.from(configurations.aresAgent)
-aresJvmArguments.aspectjRuntimeJar.from(configurations.aresAspectjRuntime)
-
-tasks.withType(Test).configureEach {
+// Not part of the Ares setup: a JUnit 5 project runs its tests on the JUnit Platform.
+// With Ares on, the plugin sets this as well; switched off, the plugin leaves the build alone.
+test {
     useJUnitPlatform()
-    jvmArgumentProviders.add(aresJvmArguments)
 }
 
-// Ares reserved-package build boundary, version 3. Required; see Section 4 of
-// the manual. It gates every Test task as well as check, because
-// check.dependsOn test and not the reverse.
-apply from: 'gradle/AresReservedPackages.gradle'
+// The four Ares settings. Each line may be left out; the value shown is then the default,
+// except for the base policy, which defaults to Ares's built-in, most restrictive policy.
+ext['ares.is-enabled-for-this-exercise'] = 'true'
+ext['ares.the-standard-policy-for-this-exercise-is'] = 'src/test/resources/SecurityPolicy.yaml'
+ext['ares.instrumentation.agent-is-enabled-in-this-exercise'] = 'true'
+ext['ares.aspectj.weaver-is-enabled-in-this-exercise'] = 'true'
 
 // Keeps exception details and stacks out of the test task's console log.
 apply from: 'gradle/AresHiddenReports.gradle'
-
-// Ares source-root report, version 1. Needed only by tests that run without a
-// security policy, which then take their exempt test classes from the folders
-// Gradle reports. It makes every Test task run every time.
-apply from: 'gradle/AresSourceRoots.gradle'

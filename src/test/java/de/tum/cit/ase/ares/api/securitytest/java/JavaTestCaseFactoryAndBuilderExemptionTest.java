@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
@@ -128,6 +129,40 @@ class JavaTestCaseFactoryAndBuilderExemptionTest {
 				any(), any());
 	}
 
+	/**
+	 * A test class the build plugin found joins the scanned ones once, after them,
+	 * so a name both list is not exempted twice.
+	 */
+	@Test
+	void theTestClassesThePluginFoundJoinTheScannedOnesOnce() {
+		JavaTestCaseFactoryAndBuilder withFound = new JavaTestCaseFactoryAndBuilder(creator, writer, executer, reader,
+				scanner, Path.of("packages.yaml"), Path.of("classes.yaml"), BuildMode.MAVEN, ArchitectureMode.ARCHUNIT,
+				AOPMode.ASPECTJ, null, null, List.of("example.nest.NestHostFixture", "example.nest.FoundTest"));
+		assertEquals(List.of("example.nest.NestHostFixture", "example.nest.FoundTest"), withFound.testClasses());
+	}
+
+	/**
+	 * Under a policy, a test class the build plugin found joins the ones the policy
+	 * lists, and the creator receives both; the last call is this factory's.
+	 */
+	@SuppressWarnings("unchecked")
+	@Test
+	void theTestClassesThePluginFoundJoinThePolicyListedOnes() {
+		SecurityPolicy pinned = new SecurityPolicy(SecurityPolicy.CURRENT_POLICY_VERSION,
+				new SupervisedCode(ProgrammingLanguageConfiguration.JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ,
+						"example.nest", "Main", List.of("example.nest.NestHostFixture"),
+						ResourceAccesses.createRestrictive()));
+		JavaTestCaseFactoryAndBuilder withFound = new JavaTestCaseFactoryAndBuilder(creator, writer, executer, reader,
+				scanner, Path.of("packages.yaml"), Path.of("classes.yaml"), BuildMode.MAVEN, ArchitectureMode.ARCHUNIT,
+				AOPMode.ASPECTJ, pinned, null, List.of("example.nest.FoundTest"));
+		List<String> expected = List.of("example.nest.NestHostFixture", "example.nest.FoundTest");
+		assertEquals(expected, withFound.testClasses());
+		ArgumentCaptor<List<String>> handed = ArgumentCaptor.forClass(List.class);
+		verify(creator, atLeastOnce()).createTestCases(any(), any(), any(), anyList(), anyList(), handed.capture(),
+				any(), any(), anyList(), anyList(), anyList(), any(), any(), anyBoolean());
+		assertEquals(expected, handed.getValue());
+	}
+
 	/** A refused collision stops the run before the executer arms anything. */
 	@Test
 	void aRefusedCollisionStopsTheRunBeforeArming() {
@@ -136,6 +171,21 @@ class JavaTestCaseFactoryAndBuilderExemptionTest {
 		assertThrows(SecurityException.class, factory::executeTestCases);
 		verify(executer, never()).executeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(),
 				anyList(), anyList());
+	}
+
+	/**
+	 * The weaving check runs on its own before anything is armed, so Ares can
+	 * report unwoven classes before it says it is ready, and an unwoven class is
+	 * refused there.
+	 */
+	@Test
+	void theWeavingCheckRunsBeforeArming() {
+		factory.requireEnforcementInPlace();
+		verify(creator).requireWovenSupervisedClasses(AOPMode.ASPECTJ);
+		verify(executer, never()).executeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(),
+				anyList(), anyList());
+		doThrow(new SecurityException("not woven")).when(creator).requireWovenSupervisedClasses(AOPMode.ASPECTJ);
+		assertThrows(SecurityException.class, factory::requireEnforcementInPlace);
 	}
 
 	/** A scope that missed the compiled classes stops the run before arming. */
