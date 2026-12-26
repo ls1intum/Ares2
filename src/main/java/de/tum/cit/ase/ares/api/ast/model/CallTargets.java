@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -181,11 +182,25 @@ final class CallTargets {
 			List<String> named = byName(reference.getIdentifier(), -1, Optional.of(receiver), reference);
 			List<Optional<ResolvedType>> arguments = argumentTypesOf(reference);
 			List<String> fitting = arguments == null ? List.of()
-					: methodsAccepting(sourceMethods.declarations(named), arguments, receiver);
+					: methodsAccepting(reachable(sourceMethods.declarations(named), reference), arguments, receiver);
 			boolean receiverKnown = typesOf(receiver).isPresent();
 			return receiverKnown && !fitting.isEmpty() ? fitting
 					: withoutTheEnclosingOne(named, reference, receiverKnown ? 1 : 0);
 		}
+	}
+
+	/**
+	 * The methods a reference may name under Java's access rules, so a private one
+	 * of another class does not hide the one Java picks.
+	 *
+	 * @param methods   the methods of the name
+	 * @param reference the method reference
+	 * @return the ones it may reach
+	 */
+	private static List<ResolvedMethodDeclaration> reachable(List<ResolvedMethodDeclaration> methods,
+			MethodReferenceExpr reference) {
+		Site site = new Site(reference, true);
+		return methods.stream().filter(site::reaches).toList();
 	}
 
 	/**
@@ -844,23 +859,34 @@ final class CallTargets {
 
 	/**
 	 * Whether what stands before the {@code ::} names a type. The parser reads any
-	 * name there as a type, also that of a variable.
+	 * name there as a type, but a variable of that name comes first in Java.
 	 *
 	 * @param scope the name
-	 * @return true if there is such a type
+	 * @return true if there is such a type and no such variable
 	 */
 	private static boolean namesType(TypeExpr scope) {
 		try {
 			scope.getType().resolve();
-			return true;
 		} catch (RuntimeException | StackOverflowError e) {
 			return false;
+		}
+		if (!(scope.getType() instanceof ClassOrInterfaceType first)) {
+			return true;
+		}
+		while (first.getScope().isPresent()) {
+			first = first.getScope().get();
+		}
+		try {
+			at(scope, new NameExpr(first.getNameAsString()), NameExpr::resolve);
+			return false;
+		} catch (RuntimeException | StackOverflowError e) {
+			return true;
 		}
 	}
 
 	/**
 	 * The type a name before the {@code ::} stands for, or the type of the variable
-	 * of that name if there is no such type.
+	 * of that name if there is one.
 	 *
 	 * @param scope the name
 	 * @return the type
@@ -869,12 +895,26 @@ final class CallTargets {
 		if (namesType(scope)) {
 			return scope.getType().resolve().asReferenceType();
 		}
-		Expression variable = variableNamed(scope.getType().asClassOrInterfaceType());
-		variable.setParentNode(scope.getParentNode().orElse(null));
+		return at(scope, variableNamed(scope.getType().asClassOrInterfaceType()), Expression::calculateResolvedType)
+				.asReferenceType();
+	}
+
+	/**
+	 * Looks up a name as if it stood at the place of another node.
+	 *
+	 * @param <E>    the kind of name
+	 * @param <R>    what it is looked up as
+	 * @param place  the node
+	 * @param name   the name, not part of the source
+	 * @param lookUp the look-up
+	 * @return its result
+	 */
+	private static <E extends Expression, R> R at(Node place, E name, Function<E, R> lookUp) {
+		name.setParentNode(place.getParentNode().orElse(null));
 		try {
-			return variable.calculateResolvedType().asReferenceType();
+			return lookUp.apply(name);
 		} finally {
-			variable.setParentNode(null);
+			name.setParentNode(null);
 		}
 	}
 
@@ -953,27 +993,29 @@ final class CallTargets {
 	}
 
 	/**
-	 * Where a constructor call is written, to tell which constructors it may reach
+	 * Where a call is written, to tell which constructors and methods it may reach
 	 * under Java's access rules.
 	 *
 	 * @param node     the call site
-	 * @param viaSuper whether it calls a superclass constructor, through super(...)
-	 *                 or an anonymous class, which reaches protected ones too
+	 * @param viaSuper whether it may use inheritance, which reaches protected ones
+	 *                 too, as super(...), an anonymous class or a method does
 	 */
 	private record Site(Node node, boolean viaSuper) {
 
 		/**
-		 * Whether the call site may reach a constructor: a public one always, one
-		 * without modifier from the same package, a protected one from there or through
-		 * a superclass call, a private one only within its own file's class.
+		 * Whether the call site may reach a constructor or method: a public one and one
+		 * of an interface always, unless private, one without modifier from the same
+		 * package, a protected one from there or through a superclass call, a private
+		 * one only within its own file's class.
 		 *
-		 * @param constructor the constructor
+		 * @param constructor the constructor or method
 		 * @return false only if Java surely forbids the call
 		 */
-		boolean reaches(ResolvedConstructorDeclaration constructor) {
+		boolean reaches(ResolvedMethodLikeDeclaration constructor) {
 			try {
 				AccessSpecifier access = constructor.accessSpecifier();
-				if (access == AccessSpecifier.PUBLIC) {
+				if (access == AccessSpecifier.PUBLIC
+						|| access != AccessSpecifier.PRIVATE && constructor.declaringType().isInterface()) {
 					return true;
 				}
 				String callPackage = node.findCompilationUnit().flatMap(CompilationUnit::getPackageDeclaration)

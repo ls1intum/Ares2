@@ -387,7 +387,8 @@ class CallGraphCoverageTest {
 	 * @throws IOException if a file cannot be written
 	 */
 	@ParameterizedTest
-	@ValueSource(strings = { "B b = new B(); Runnable r; void start() { r = b::start; r.run(); }",
+	@ValueSource(strings = { "B A = new B(); Runnable r; void start() { r = A::start; r.run(); }",
+			"B b = new B(); Runnable r; void start() { r = b::start; r.run(); }",
 			"B b = new B(); void start() { Runnable r = b != null ? b::start : null; r.run(); }",
 			"Consumer<String> c; void add(List<String> l, String s) { } void add(String s) { List<String> l = null; c = l::add; }",
 			"Consumer<String> c; void println(String s) { c = System.out::println; c.accept(s); }",
@@ -428,6 +429,21 @@ class CallGraphCoverageTest {
 				"class A {\nIntUnaryOperator u; ToIntFunction<A> v; static IntFunction<A> w;\n" + body + "\n}\n");
 
 		assertRecursion(recursive);
+	}
+
+	/**
+	 * A private method of another class does not hide the method Java picks: the
+	 * reference reaches the public one, which calls back.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void seesRecursionPastAPrivateOverloadOfAnotherClass() throws IOException {
+		write("A.java", "class A {\n  Consumer<String> c;\n  void go(B b) { c = b::f; c.accept(\"\"); }\n}\n");
+		write("B.java",
+				"class B {\n  private void f(String s) { }\n  public void f(Object o) { new A().go(this); }\n}\n");
+
+		assertRecursion("p.B.f(java.lang.Object)");
 	}
 
 	/**
