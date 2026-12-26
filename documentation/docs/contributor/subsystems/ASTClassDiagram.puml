@@ -94,6 +94,7 @@ package "model" {
     - excludedMethodIdentifiers: Set<String>
     + MethodCallGraph(excludedMethods: Set<String>)
     + createGraph(cu: CompilationUnit): void
+    + createGraph(units: Collection<CompilationUnit>): void
     + extractSubgraph(startVertex: String): Graph<String, DefaultEdge>
     + getGraph(): Graph<String, DefaultEdge>
     + getPositionMap(): Map<String, NodePosition>
@@ -122,7 +123,7 @@ package "model" {
     - {static} checkCycle(graph: MethodCallGraph, startingNode: String): Set<String>
     + {static} createMethodCallGraph(pathToSrcRoot: Path, level: ParserConfiguration.LanguageLevel, ...): MethodCallGraph
     + {static} formatVertexInfoWithinCycle(vertexName: String, graph: MethodCallGraph, pathOfSourceRoot: Path): String
-    + {static} parseFromSourceRoot(pathToSourceRoot: Path, level: LanguageLevel): List<Optional<CompilationUnit>>
+    + {static} parseFromSourceRoot(pathToSourceRoot: Path, level: LanguageLevel): List<CompilationUnit>
     + {static} extractClassName(fullyQualifiedMethod: String): String
   }
 
@@ -145,6 +146,30 @@ package "model" {
     - excludedMethodIdentifiers: Set<String>
     + VisitorAdapter(graph: Graph<String, DefaultEdge>, excludedMethodIdentifiers: Set<String>, ...)
     + visit(md: MethodDeclaration, arg: Void): void
+    + visit(cd: ConstructorDeclaration, arg: Void): void
+    + visit(ccd: CompactConstructorDeclaration, arg: Void): void
+    + visit(cid: ClassOrInterfaceDeclaration, arg: Void): void
+    + visit(ed: EnumDeclaration, arg: Void): void
+  }
+
+  class JavaSourceFiles <<utility>> {
+    + {static} below(root: Path): List<Path>
+  }
+
+  class JavaSourceReader <<utility>> {
+    + {static} parse(file: Path, settings: ParserConfiguration): CompilationUnit
+  }
+
+  class CallTargets {
+    ~ of(callSite: Node): List<String>
+  }
+
+  class SourceMethods {
+    ~ matching(name: String, arguments: int, declaringTypes: Set<String>): List<String>
+  }
+
+  class CheckedSourcesTypeSolver {
+    ~ addAll(units: Collection<CompilationUnit>): void
   }
 }
 
@@ -219,6 +244,13 @@ UnwantedNodesAssert ..down..> UnwantedNode : evaluates
 UnwantedRecursionAssert ..down..> RecursionCheck : evaluates
 RecursionCheck ..left..> MethodCallGraph : creates and checks
 MethodCallGraph ..down..> VisitorAdapter : populates graph
+JavaFile ..> JavaSourceFiles : finds files
+JavaFile ..> JavaSourceReader : parses
+RecursionCheck ..> JavaSourceFiles : finds files
+RecursionCheck ..> JavaSourceReader : parses
+RecursionCheck ..> CheckedSourcesTypeSolver : looks up types
+VisitorAdapter ..> CallTargets : names call targets
+CallTargets ..> SourceMethods : falls back by name
 
 ' Hidden ranking rails.
 UnwantedNodesAssert -[hidden]right- UnwantedRecursionAssert
