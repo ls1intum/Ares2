@@ -93,7 +93,25 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 			@Nullable ArchitectureMode architectureMode, @Nullable AOPMode aopMode,
 			@Nullable SecurityPolicy securityPolicy, @Nullable Path projectPath) {
 		super(creator, writer, executer, essentialDataReader, projectScanner, essentialPackagesPath,
-				essentialClassesPath, buildMode, architectureMode, aopMode, securityPolicy, projectPath);
+				essentialClassesPath, buildMode, architectureMode, aopMode, securityPolicy, projectPath, List.of());
+		this.javaProjectScanner = projectScanner;
+		this.javaCreator = creator;
+	}
+
+	/**
+	 * Constructs the factory like the constructor above, and also exempts the given
+	 * test class names, which a build plugin found in the test output folders.
+	 */
+	public JavaTestCaseFactoryAndBuilder(@Nonnull JavaCreator creator, @Nonnull JavaWriter writer,
+			@Nonnull JavaExecuter executer, @Nonnull EssentialDataReader essentialDataReader,
+			@Nonnull JavaProjectScanner projectScanner, @Nonnull Path essentialPackagesPath,
+			@Nonnull Path essentialClassesPath, @Nullable BuildMode buildMode,
+			@Nullable ArchitectureMode architectureMode, @Nullable AOPMode aopMode,
+			@Nullable SecurityPolicy securityPolicy, @Nullable Path projectPath,
+			@Nonnull List<String> additionalTestClasses) {
+		super(creator, writer, executer, essentialDataReader, projectScanner, essentialPackagesPath,
+				essentialClassesPath, buildMode, architectureMode, aopMode, securityPolicy, projectPath,
+				additionalTestClasses);
 		this.javaProjectScanner = projectScanner;
 		this.javaCreator = creator;
 	}
@@ -283,6 +301,9 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 		private SecurityPolicy securityPolicy;
 		@Nullable
 		private Path projectPath;
+		/** Test class names found in the test output folders. */
+		@Nonnull
+		private List<String> additionalTestClasses = List.of();
 
 		public Builder creator(@Nonnull JavaCreator creator) {
 			this.creator = Objects.requireNonNull(creator, "creator must not be null");
@@ -347,6 +368,12 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 			return this;
 		}
 
+		/** Sets the test class names found in the test output folders. */
+		public Builder additionalTestClasses(@Nonnull List<String> additionalTestClasses) {
+			this.additionalTestClasses = List.copyOf(additionalTestClasses);
+			return this;
+		}
+
 		@Nonnull
 		public JavaTestCaseFactoryAndBuilder build() {
 			return new JavaTestCaseFactoryAndBuilder(
@@ -357,7 +384,7 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 					java.util.Objects.requireNonNull(projectScanner, "projectScanner must not be null"),
 					java.util.Objects.requireNonNull(essentialPackagesPath, "essentialPackagesPath must not be null"),
 					java.util.Objects.requireNonNull(essentialClassesPath, "essentialClassesPath must not be null"),
-					buildMode, architectureMode, aopMode, securityPolicy, projectPath);
+					buildMode, architectureMode, aopMode, securityPolicy, projectPath, additionalTestClasses);
 		}
 	}
 	// </editor-fold>

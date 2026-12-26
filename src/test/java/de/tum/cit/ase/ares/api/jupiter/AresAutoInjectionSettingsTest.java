@@ -1,0 +1,196 @@
+package de.tum.cit.ase.ares.api.jupiter;
+
+import static de.tum.cit.ase.ares.api.jupiter.AresAutoInjectionSettings.AGENT_ENABLED;
+import static de.tum.cit.ase.ares.api.jupiter.AresAutoInjectionSettings.ENABLED;
+import static de.tum.cit.ase.ares.api.jupiter.AresAutoInjectionSettings.JUNIT_PROPERTIES_FILE;
+import static de.tum.cit.ase.ares.api.jupiter.AresAutoInjectionSettings.PROJECT_DIR;
+import static de.tum.cit.ase.ares.api.jupiter.AresAutoInjectionSettings.STANDARD_POLICY;
+import static de.tum.cit.ase.ares.api.jupiter.AresAutoInjectionSettings.TEST_CLASSES_DIRS;
+import static de.tum.cit.ase.ares.api.jupiter.AresAutoInjectionSettings.WEAVER_ENABLED;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
+
+import java.io.File;
+import java.io.IOException;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import org.junit.jupiter.api.MethodOrderer.MethodName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
+import org.junit.jupiter.api.extension.BeforeEachCallback;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.extension.ExtensionContext;
+import org.junit.jupiter.api.io.TempDir;
+
+import de.tum.cit.ase.ares.testutilities.AutoInjectionRun;
+import de.tum.cit.ase.ares.testutilities.LocalizedRefusal;
+
+class AresAutoInjectionSettingsTest {
+
+	/** The settings each fixture test read. */
+	private static final List<AresAutoInjectionSettings> READ = new CopyOnWriteArrayList<>();
+
+	@TempDir
+	Path temporaryFolder;
+
+	private Map<String, String> active() {
+		return AutoInjectionRun.activeParameters(temporaryFolder.toString());
+	}
+
+	private static AresAutoInjectionSettings read(Map<String, String> parameters) {
+		return AresAutoInjectionSettings.read(key -> Optional.ofNullable(parameters.get(key)),
+				AresAutoInjectionSettingsTest.class.getClassLoader());
+	}
+
+	@Test
+	void withoutActivationKeyEverythingKeepsItsOldMeaning() {
+		AresAutoInjectionSettings settings = read(Map.of(ENABLED, "flase"));
+		assertFalse(settings.active());
+		assertFalse(settings.switchedOff());
+	}
+
+	@Test
+	void noReadinessFileIsNeeded() {
+		assertFalse(AresAutoInjectionSettings.REQUIRED_KEYS.contains("ares.readiness.file"));
+		assertTrue(read(active()).supervising());
+	}
+
+	@Test
+	void readsEverySettingUnderItsNewName() {
+		Map<String, String> parameters = active();
+		parameters.put(STANDARD_POLICY, "SecurityPolicy.yaml");
+		parameters.put(AGENT_ENABLED, "FALSE");
+		parameters.put(WEAVER_ENABLED, "false");
+		AresAutoInjectionSettings settings = read(parameters);
+		assertTrue(settings.supervising());
+		assertEquals("SecurityPolicy.yaml", settings.standardPolicy());
+		assertFalse(settings.instrumentationAgentEnabled());
+		assertFalse(settings.aspectjWeaverEnabled());
+		assertEquals(List.of(temporaryFolder.toAbsolutePath()), settings.testClassesDirectories());
+	}
+
+	@Test
+	void switchedOffWhenTheExerciseDisablesAres() {
+		Map<String, String> parameters = active();
+		parameters.put(ENABLED, "false");
+		AresAutoInjectionSettings settings = read(parameters);
+		assertTrue(settings.switchedOff());
+		assertFalse(settings.supervising());
+	}
+
+	@Test
+	void missingKeyIsRefusedInBothLanguages() {
+		Map<String, String> parameters = active();
+		parameters.remove(WEAVER_ENABLED);
+		LocalizedRefusal.assertInBothLanguages(SecurityException.class, () -> read(parameters),
+				"security.autoinjection.setting.missing", WEAVER_ENABLED);
+	}
+
+	@Test
+	void malformedBooleanIsRefusedInBothLanguages() {
+		Map<String, String> parameters = active();
+		parameters.put(ENABLED, "flase");
+		LocalizedRefusal.assertInBothLanguages(SecurityException.class, () -> read(parameters),
+				"security.autoinjection.setting.invalid", ENABLED, "flase");
+	}
+
+	@Test
+	void relativeFoldersAreRefused() {
+		Map<String, String> relative = active();
+		relative.put(PROJECT_DIR, "relative/project");
+		assertThrows(SecurityException.class, () -> read(relative));
+	}
+
+	@Test
+	void readsWithoutWorkflow() {
+		assertEquals(List.of(ENABLED, STANDARD_POLICY, AGENT_ENABLED, WEAVER_ENABLED, PROJECT_DIR, TEST_CLASSES_DIRS),
+				AresAutoInjectionSettings.REQUIRED_KEYS);
+		assertTrue(read(active()).supervising());
+	}
+
+	@Test
+	void leftoverWorkflowParameterIsIgnored() {
+		Map<String, String> leftover = active();
+		leftover.put("ares.workflow", "PRECOMPILE");
+		assertEquals(read(active()), read(leftover));
+	}
+
+	@Test
+	void classPathJUnitFileNamingAnAresKeyIsRefused() throws IOException {
+		Files.writeString(temporaryFolder.resolve(JUNIT_PROPERTIES_FILE), ENABLED + "=false\n");
+		try (URLClassLoader loader = new URLClassLoader(new URL[] { temporaryFolder.toUri().toURL() }, null)) {
+			URL resource = loader.getResource(JUNIT_PROPERTIES_FILE);
+			LocalizedRefusal.assertInBothLanguages(SecurityException.class,
+					() -> AresAutoInjectionSettings.read(key -> Optional.ofNullable(active().get(key)), loader),
+					"security.autoinjection.setting.classpath", resource);
+		}
+	}
+
+	@Test
+	void classPathJUnitFileWithoutAresKeysIsAccepted() throws IOException {
+		Files.writeString(temporaryFolder.resolve(JUNIT_PROPERTIES_FILE),
+				AutoInjectionRun.AUTODETECTION + "=true" + System.lineSeparator());
+		try (URLClassLoader loader = new URLClassLoader(new URL[] { temporaryFolder.toUri().toURL() }, null)) {
+			assertTrue(AresAutoInjectionSettings.read(key -> Optional.ofNullable(active().get(key)), loader).active());
+		}
+	}
+
+	@Test
+	void folderListIsSplitAtThePathSeparator() {
+		Map<String, String> parameters = active();
+		Path second = temporaryFolder.resolve("second");
+		parameters.put(TEST_CLASSES_DIRS, temporaryFolder + File.pathSeparator + second + File.pathSeparator);
+		assertEquals(List.of(temporaryFolder.toAbsolutePath(), second.toAbsolutePath()),
+				read(parameters).testClassesDirectories());
+	}
+
+	/** Records the settings each fixture test runs under. */
+	public static class SettingsReader implements BeforeEachCallback {
+		@Override
+		public void beforeEach(ExtensionContext context) {
+			READ.add(AresAutoInjectionSettings.of(context));
+		}
+	}
+
+	/** Reads the settings twice in one run, changing a property in between. */
+	@ExtendWith(SettingsReader.class)
+	@TestMethodOrder(MethodName.class)
+	static class FreezeFixture {
+		@Test
+		void first() {
+			System.setProperty(ENABLED, "false");
+		}
+
+		@Test
+		void second() {
+			assertTrue(READ.size() > 1);
+		}
+	}
+
+	@Test
+	void valuesAreFrozenAfterTheFirstRead() {
+		READ.clear();
+		Map<String, String> parameters = active();
+		parameters.put(AutoInjectionRun.AUTODETECTION, "false");
+		try {
+			AutoInjectionRun.run(parameters, selectClass(FreezeFixture.class)).testEvents()
+					.assertStatistics(statistics -> statistics.succeeded(2));
+		} finally {
+			System.clearProperty(ENABLED);
+		}
+		assertEquals(2, READ.size());
+		assertSame(READ.get(0), READ.get(1));
+		assertTrue(READ.get(1).enabledForThisExercise());
+	}
+}

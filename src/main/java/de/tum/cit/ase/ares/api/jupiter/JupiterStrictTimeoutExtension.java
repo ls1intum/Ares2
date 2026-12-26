@@ -166,11 +166,15 @@ public class JupiterStrictTimeoutExtension implements UnifiedInvocationIntercept
 	}
 
 	/**
-	 * Starts the limit for a template and ends it when the template closes.
+	 * Starts the limit for a template and ends it when the template closes. A build
+	 * plugin that switched Ares off leaves the template without a limit.
 	 *
 	 * @param template the context of the template test or class
 	 */
 	private static void limitBetweenInvocations(ExtensionContext template) {
+		if (AresAutoInjectionSettings.of(template).switchedOff()) {
+			return;
+		}
 		BetweenInvocations limit = new BetweenInvocations(template);
 		template.getStore(NAMESPACE).put(BETWEEN_INVOCATIONS_KEY, limit);
 		limit.begin();
@@ -201,7 +205,8 @@ public class JupiterStrictTimeoutExtension implements UnifiedInvocationIntercept
 	/**
 	 * Runs one phase of a test under a time limit. A thread that appeared since the
 	 * last phase ended does not count: JUnit's own {@code @Timeout} starts one
-	 * there. It does count if the test had left a thread that still worked.
+	 * there. It does count if the test had left a thread that still worked. A build
+	 * plugin that switched Ares off runs the phase without a limit.
 	 *
 	 * @param <T>        the type the phase returns
 	 * @param invocation the phase
@@ -212,6 +217,9 @@ public class JupiterStrictTimeoutExtension implements UnifiedInvocationIntercept
 	 */
 	private static <T> T timed(Invocation<T> invocation, ExtensionContext test, ExtensionContext limited)
 			throws Throwable {
+		if (AresAutoInjectionSettings.of(test).switchedOff()) {
+			return invocation.proceed();
+		}
 		ExtensionContext.Store store = test.getStore(NAMESPACE);
 		String endKey = END_OF_THE_PHASE_KEY + test.getUniqueId();
 		LiveThreads before = store.computeIfAbsent(test.getUniqueId(), first -> LiveThreads.now(), LiveThreads.class);

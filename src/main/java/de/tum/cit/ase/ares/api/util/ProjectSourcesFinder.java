@@ -161,9 +161,10 @@ public final class ProjectSourcesFinder {
 		if (mode == BuildMode.MAVEN) {
 			MavenSourceRoots production = discoverMavenRoots(root, false);
 			warnIfProductionRootsArePartial(production.complete(), root.resolve("pom.xml"));
+			Path descriptor = root.resolve("pom.xml");
 			return new BuildToolConfiguration(mode, root, production.roots(), discoverMavenRoots(root, true).roots(),
-					root.resolve(mode.getBuildDirectory()), root.resolve(mode.getTestBuildDirectory()),
-					production.complete());
+					mavenOutputRoot(root, descriptor, "outputDirectory", "classes"),
+					mavenOutputRoot(root, descriptor, "testOutputDirectory", "test-classes"), production.complete());
 		}
 		GradleReportedSourceRoots.Report report = GradleReportedSourceRoots.read(root);
 		if (report.isValid()) {
@@ -200,6 +201,98 @@ public final class ProjectSourcesFinder {
 		Path descriptor = root.resolve("pom.xml");
 		NodeList nodes = readMavenElements(descriptor, tests ? "testSourceDirectory" : "sourceDirectory");
 		return declaredMavenRoots(root, descriptor, nodes).orElseGet(() -> conventionalMavenRoots(root, tests));
+	}
+
+	/**
+	 * Returns a bytecode folder of a Maven project: the one {@code project/build}
+	 * names in {@code pom.xml}, or Maven's default under the build folder. Only
+	 * that element counts, since plugins carry an {@code outputDirectory} of their
+	 * own.
+	 *
+	 * @param root         the project root
+	 * @param descriptor   the project's {@code pom.xml}
+	 * @param element      {@code outputDirectory} or {@code testOutputDirectory}
+	 * @param conventional the folder's default name inside the build folder
+	 * @return the absolute folder
+	 */
+	private static Path mavenOutputRoot(Path root, Path descriptor, String element, String conventional) {
+		Element build = mavenBuildElement(descriptor);
+		Path conventionalBuild = root.resolve("target");
+		Path buildDirectory = mavenBuildValue(build, "directory")
+				.map(value -> resolveMavenPath(root, descriptor, value, conventionalBuild)).orElse(conventionalBuild);
+		return mavenBuildValue(build, element).map(value -> resolveMavenPath(root, descriptor, value, buildDirectory))
+				.orElse(buildDirectory.resolve(conventional)).normalize();
+	}
+
+	/**
+	 * Returns the {@code build} element directly below the root of a Maven
+	 * descriptor, or {@code null} when the descriptor declares none.
+	 *
+	 * @param descriptor the project's {@code pom.xml}
+	 * @return the element, or {@code null}
+	 */
+	private static Element mavenBuildElement(Path descriptor) {
+		try {
+			DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+			factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+			factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+			return directChild(factory.newDocumentBuilder().parse(descriptor.toFile()).getDocumentElement(), "build");
+		} catch (Exception exception) {
+			throw new IllegalStateException("Cannot parse the Maven build folders from " + descriptor, exception);
+		}
+	}
+
+	/**
+	 * Returns the trimmed text of an element directly below {@code build}, when it
+	 * is there and not blank.
+	 *
+	 * @param build the {@code build} element, or {@code null}
+	 * @param name  the child element's name
+	 * @return the text, or empty
+	 */
+	private static Optional<String> mavenBuildValue(Element build, String name) {
+		Element child = build == null ? null : directChild(build, name);
+		return Optional.ofNullable(child).map(Node::getTextContent).map(String::trim).filter(text -> !text.isEmpty());
+	}
+
+	/**
+	 * Returns the first element directly below a parent with the given name, or
+	 * {@code null}.
+	 *
+	 * @param parent the parent element
+	 * @param name   the child element's name
+	 * @return the child, or {@code null}
+	 */
+	private static Element directChild(Element parent, String name) {
+		for (Node child = parent.getFirstChild(); child != null; child = child.getNextSibling()) {
+			if (child instanceof Element element && name.equals(element.getNodeName())) {
+				return element;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Resolves a folder written in {@code pom.xml} against the project root. Only
+	 * the project folder and the build folder may appear as Maven properties; any
+	 * other property is refused, since Ares cannot know which folder it names.
+	 *
+	 * @param root           the project root
+	 * @param descriptor     the project's {@code pom.xml}, for the message
+	 * @param value          the folder as written
+	 * @param buildDirectory the build folder {@code ${project.build.directory}}
+	 *                       names
+	 * @return the absolute folder
+	 */
+	private static Path resolveMavenPath(Path root, Path descriptor, String value, Path buildDirectory) {
+		String substituted = value.replace("${project.build.directory}", buildDirectory.toString())
+				.replace("${project.basedir}", root.toString()).replace("${basedir}", root.toString());
+		if (substituted.contains("${")) {
+			throw new IllegalStateException("Cannot resolve the Maven build folder " + value + " in " + descriptor
+					+ ": name it without a property");
+		}
+		Path path = Path.of(substituted);
+		return (path.isAbsolute() ? path : root.resolve(path)).normalize();
 	}
 
 	/**

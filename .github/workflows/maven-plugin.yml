@@ -1,0 +1,92 @@
+# Builds and tests the Ares Maven plugin in plugins/ares-maven-plugin.
+#
+# The plugin depends on the Ares of this commit, so Ares is installed into the
+# local Maven repository first. The integration tests then build small exercises
+# with a real Maven: the oldest supported release, 3.9.0, and the runner's own
+# 3.9 Maven, each on JDK 17 and JDK 25.
+name: Maven plugin
+
+on:
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - 'plugins/ares-maven-plugin/**'
+      - 'src/main/**'
+      - 'pom.xml'
+      - '.settings/**'
+      - '.github/workflows/maven-plugin.yml'
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: maven-plugin-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plugin:
+    name: Maven ${{ matrix.maven }} on JDK ${{ matrix.jdk }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        maven: [ '3.9.0', 'runner' ]
+        jdk: [ '17', '25' ]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # JDK 25 builds Ares; the plugin and its integration tests run on the JDK the
+      # matrix names.
+      - name: Set up JDK 17 and JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: |
+            17.0.21+100000002
+            25.0.5+100000002.0.LTS
+          distribution: 'temurin'
+
+      - name: Install Ares from this commit
+        run: mvn -B -ntp install -DskipTests -Pwithout-quality-gates
+
+      # The checksum is the one Apache publishes beside the archive, not one written
+      # here, and both come from the Apache archive over HTTPS.
+      - name: Download Maven 3.9.0 for the integration tests
+        if: matrix.maven == '3.9.0'
+        run: |
+          base='https://archive.apache.org/dist/maven/maven-3/3.9.0/binaries/apache-maven-3.9.0-bin.tar.gz'
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 -o maven.tar.gz "${base}"
+          expected="$(curl --fail --silent --show-error --location --proto '=https' --retry 3 "${base}.sha512" | cut -d' ' -f1)"
+          if ! printf '%s' "${expected}" | grep -Eqx '[0-9a-f]{128}'; then
+            echo "::error::Apache published no checksum for Maven 3.9.0"
+            exit 1
+          fi
+          echo "${expected}  maven.tar.gz" | sha512sum --check --strict
+          tar -xzf maven.tar.gz -C "${RUNNER_TEMP}"
+          echo "ARES_IT_MAVEN_HOME=${RUNNER_TEMP}/apache-maven-3.9.0" >> "${GITHUB_ENV}"
+
+      # The unit tests, the integration tests, Spotless, Checkstyle, PMD, CPD and
+      # SpotBugs. Without a downloaded Maven, the integration tests use the Maven
+      # that runs this build.
+      - name: Build and test the plugin
+        working-directory: plugins/ares-maven-plugin
+        env:
+          JDK: ${{ matrix.jdk }}
+        run: |
+          if [ "${JDK}" = "17" ]; then
+            export JAVA_HOME="${JAVA_HOME_17_X64}"
+          else
+            export JAVA_HOME="${JAVA_HOME_25_X64}"
+          fi
+          arguments=(-B -ntp spotless:check verify)
+          if [ -n "${ARES_IT_MAVEN_HOME:-}" ]; then
+            arguments+=("-Dares.it.mavenHome=${ARES_IT_MAVEN_HOME}")
+          fi
+          mvn "${arguments[@]}"

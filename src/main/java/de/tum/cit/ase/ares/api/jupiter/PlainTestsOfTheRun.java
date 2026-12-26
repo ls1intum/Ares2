@@ -32,13 +32,18 @@ import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
  * thread older than that end looks just like such code. So Ares lifts every
  * check while a test without an Ares annotation runs, or a class that holds
  * only such tests, and ends supervision again after it. JUnit loads this
- * listener itself, since no extension of Ares runs around such a test.
+ * listener itself, since no extension of Ares runs around such a test. While a
+ * build plugin supervises the run, Ares runs around every test, so nothing is
+ * plain and the listener lifts nothing.
  */
 @API(status = Status.INTERNAL)
 public final class PlainTestsOfTheRun implements TestExecutionListener {
 
 	/** The tests JUnit runs now, or {@code null} before it told them. */
 	private volatile TestPlan running;
+
+	/** Whether a build plugin supervises every test of the run. */
+	private volatile boolean supervisedByAPlugin;
 
 	/**
 	 * The unique ID of the plain test or class that lifted the checks, or
@@ -61,7 +66,26 @@ public final class PlainTestsOfTheRun implements TestExecutionListener {
 	 */
 	@Override
 	public void testPlanExecutionStarted(@Nonnull TestPlan testPlan) {
+		supervisedByAPlugin = supervisesEveryTest(testPlan);
 		running = testPlan;
+	}
+
+	/**
+	 * Whether a build plugin supervises every test of a run. Settings Ares cannot
+	 * read count as supervising, so the checks stay; the tests then fail with the
+	 * reason.
+	 *
+	 * @param testPlan the tests of the run
+	 * @return {@code false} only if no plugin supervises the run
+	 */
+	static boolean supervisesEveryTest(@Nonnull TestPlan testPlan) {
+		try {
+			return AresAutoInjectionSettings
+					.read(testPlan.getConfigurationParameters()::get, Thread.currentThread().getContextClassLoader())
+					.supervising();
+		} catch (RuntimeException unreadable) {
+			return true;
+		}
 	}
 
 	/**
@@ -111,15 +135,16 @@ public final class PlainTestsOfTheRun implements TestExecutionListener {
 
 	/**
 	 * Whether a test or container comes from a class or method and Ares guards
-	 * neither it nor anything inside it. A class with one Ares test is not plain,
-	 * so what runs between its tests stays checked.
+	 * neither it nor anything inside it. Under a build plugin nothing is plain. A
+	 * class with one Ares test is not plain, so what runs between its tests stays
+	 * checked.
 	 *
 	 * @param started the test or container
 	 * @return {@code true} if Ares guards nothing of it
 	 */
 	private boolean isPlain(@Nonnull TestIdentifier started) {
 		TestPlan plan = running;
-		return plan != null && started.getSource().isPresent()
+		return !supervisedByAPlugin && plan != null && started.getSource().isPresent()
 				&& Stream.concat(around(plan, started), plan.getDescendants(started).stream())
 						.map(TestIdentifier::getSource).flatMap(Optional::stream)
 						.noneMatch(source -> mayBeGuarded(source, false))

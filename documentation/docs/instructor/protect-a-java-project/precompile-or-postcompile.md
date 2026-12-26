@@ -50,6 +50,10 @@ instrumentation just as well as aspects. The weaving mechanism comes from the po
 | Enforcement you can change without rebuilding the exercise | Postcompile |
 | Generated artefacts you can review and commit like any other code | Precompile |
 | The path with runnable reference exercises today | Postcompile |
+| Setup by adding one build plugin | Postcompile |
+
+The Ares build plugins for [Gradle](postcompile/gradle.md) and [Maven](postcompile/maven.md) set up
+Postcompile only; a Precompile exercise keeps the manual setup.
 
 Postcompile is the better default. Both runnable examples under
 [`examples/`](https://github.com/ls1intum/Ares2/tree/main/examples) are Postcompile exercises, and

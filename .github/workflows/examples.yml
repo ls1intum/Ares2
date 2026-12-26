@@ -11,6 +11,7 @@ on:
     branches: [ "main" ]
     paths:
       - 'examples/**'
+      - 'plugins/ares-maven-plugin/**'
       - 'src/main/**'
       - 'pom.xml'
       - 'documentation/docs/instructor/protect-a-java-project/**'
@@ -225,6 +226,18 @@ jobs:
           EOF
           cat "${RUNNER_TEMP}/local-repo.init.gradle"
 
+      # The Maven example declares the Ares Maven plugin, in the version the
+      # -Dares.version below names. Maven reads it from the local repository, where
+      # this step installs the plugin built from this commit, beside the Ares it
+      # depends on. The quality gates and the plugin's own tests run in
+      # maven-plugin.yml.
+      - name: Install the Ares Maven plugin from this commit
+        if: matrix.tool == 'maven'
+        working-directory: plugins/ares-maven-plugin
+        run: >-
+          mvn -B -ntp install -DskipTests -Dcheckstyle.skip -Dpmd.skip -Dcpd.skip
+          -Dspotbugs.skip
+
       - name: Print the runtime the exercise uses
         working-directory: examples/ares-exercise-${{ matrix.tool }}
         env:
@@ -309,7 +322,12 @@ jobs:
               fi
               # A non-zero status alone is not enough: any compile error would produce
               # one. Require the boundary's own diagnostic, naming each planted file.
-              diagnostic="$(grep 'Ares reserved-package validation 3 rejected student output' output.log | tr '\134' '/')"
+              if [ "${TOOL}" = "maven" ]; then
+                pattern='the reserved-package check 3 rejected these files of the student code'
+              else
+                pattern='Ares reserved-package validation 3 rejected student output'
+              fi
+              diagnostic="$(grep "${pattern}" output.log | tr '\134' '/')"
               if [ -z "${diagnostic}" ]; then
                 echo "::error::The build failed, but not with the reserved-package diagnostic, so something else broke."
                 tail -50 output.log
