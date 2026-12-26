@@ -230,6 +230,33 @@ class SwitchablePrintStreamTest {
 	}
 
 	/**
+	 * Output printed while an argument is turned into text keeps its place, as with
+	 * a plain print stream, also when that output is formatted itself.
+	 */
+	@Test
+	void outputPrintedWhileFormattingKeepsItsPlace() {
+		Object printing = new Object() {
+			@Override
+			public String toString() {
+				stream.print("B");
+				return "X";
+			}
+		};
+		Object formatting = new Object() {
+			@Override
+			public String toString() {
+				stream.printf("1%s2", printing);
+				return "Y";
+			}
+		};
+
+		stream.printf("A%sC", printing);
+		stream.printf("|D%sE", formatting);
+
+		assertEquals("ABXC|D1BX2YE", text(console));
+	}
+
+	/**
 	 * Every way of formatting hands an object that formats itself neither this
 	 * stream nor the target as the destination, so what it appends there later
 	 * reaches no capture and no console.

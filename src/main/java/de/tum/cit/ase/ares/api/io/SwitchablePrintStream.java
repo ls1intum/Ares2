@@ -37,6 +37,9 @@ final class SwitchablePrintStream extends PrintStream {
 	 */
 	private final ThreadLocal<int[]> depth = ThreadLocal.withInitial(() -> new int[1]);
 
+	/** The buffer of the formatting call the current thread is in, if any. */
+	private final ThreadLocal<FormatBuffer> formatting = new ThreadLocal<>();
+
 	/**
 	 * The streams written to when no test captures the output.
 	 *
@@ -156,7 +159,8 @@ final class SwitchablePrintStream extends PrintStream {
 	 * text on goes to the fallback console, and text that comes back from there is
 	 * dropped. A console writing back at once on the same thread thus never loops
 	 * or counts twice against an output limit; text it keeps and writes back later
-	 * is not recognised.
+	 * is not recognised. Text this thread has formatted so far goes first, so
+	 * output printed by code that formats itself keeps its place.
 	 *
 	 * @param action what to do with the stream the text goes to
 	 */
@@ -166,8 +170,12 @@ final class SwitchablePrintStream extends PrintStream {
 			return;
 		}
 		PrintStream destination = level[0] == 0 ? target : consoles.fallback();
+		FormatBuffer formatted = level[0] == 0 ? formatting.get() : null;
 		level[0]++;
 		try {
+			if (formatted != null) {
+				destination.print(formatted.takeAll());
+			}
 			action.accept(destination);
 		} finally {
 			level[0]--;
@@ -367,7 +375,8 @@ final class SwitchablePrintStream extends PrintStream {
 	/**
 	 * Formats the text into a new buffer and passes it on in one piece, so it is
 	 * written as a whole without holding a lock while code that formats itself
-	 * runs. A longer text is passed on in parts once the buffer would hold
+	 * runs. If such code prints, the text before it is passed on first. A longer
+	 * text is passed on in parts once the buffer would hold
 	 * {@link FormatBuffer#CAPACITY} characters, so an output limit stops endless
 	 * formatting. Text formatted before a failure is passed on too. Such code gets
 	 * only the buffer, never a stream, and closing its formatter does not stop
@@ -375,10 +384,17 @@ final class SwitchablePrintStream extends PrintStream {
 	 */
 	@Override
 	public PrintStream format(Locale l, String format, Object... args) {
-		FormatBuffer buffer = new FormatBuffer(this);
+		FormatBuffer enclosing = formatting.get();
+		FormatBuffer buffer = new FormatBuffer(this, enclosing);
+		formatting.set(buffer);
 		try {
 			new Formatter(buffer, l).format(format, args);
 		} finally {
+			if (enclosing == null) {
+				formatting.remove();
+			} else {
+				formatting.set(enclosing);
+			}
 			String rest = buffer.end();
 			pass(destination -> destination.print(rest));
 		}
@@ -429,6 +445,9 @@ final class SwitchablePrintStream extends PrintStream {
 		/** The print stream the text is passed on through. */
 		private final SwitchablePrintStream owner;
 
+		/** The buffer of the formatting call around this one, or {@code null}. */
+		private final FormatBuffer enclosing;
+
 		/** The text not yet passed on. */
 		private final StringBuilder text = new StringBuilder();
 
@@ -438,10 +457,13 @@ final class SwitchablePrintStream extends PrintStream {
 		/**
 		 * Creates an empty buffer for one formatting call.
 		 *
-		 * @param owner the print stream the text is passed on through
+		 * @param owner     the print stream the text is passed on through
+		 * @param enclosing the buffer of the formatting call around this one, or
+		 *                  {@code null}
 		 */
-		FormatBuffer(SwitchablePrintStream owner) {
+		FormatBuffer(SwitchablePrintStream owner, FormatBuffer enclosing) {
 			this.owner = owner;
+			this.enclosing = enclosing;
 		}
 
 		/** {@inheritDoc} */
@@ -506,11 +528,21 @@ final class SwitchablePrintStream extends PrintStream {
 		}
 
 		/**
+		 * Takes the text out of this buffer and of those around it.
+		 *
+		 * @return the texts in the order they were formatted
+		 */
+		String takeAll() {
+			String before = enclosing == null ? "" : enclosing.takeAll();
+			return before + take();
+		}
+
+		/**
 		 * Takes the text out of the buffer.
 		 *
 		 * @return the text the buffer held
 		 */
-		private String take() {
+		private synchronized String take() {
 			String taken = text.toString();
 			text.setLength(0);
 			return taken;
