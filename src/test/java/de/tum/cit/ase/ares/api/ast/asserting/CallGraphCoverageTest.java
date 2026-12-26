@@ -374,6 +374,7 @@ class CallGraphCoverageTest {
 			"int f(int n) { return n; } Supplier<IntUnaryOperator> f() { return () -> { return this::f; }; }",
 			"int f(int n) { return n; } void f() { IntUnaryOperator[] a = { this::f }; a[0].applyAsInt(1); }",
 			"void f(Integer n) { } void f(Collection<? extends Integer> c) { c.forEach(this::f); }",
+			"int f(int n) { return n; } void f() { List<IntUnaryOperator> l = new ArrayList<>(List.of(this::f)); }",
 			"static class Q { Q(IntUnaryOperator g) { } } int f(int n) { return n; } void f(String s) { new Q(this::f); }",
 			"int f(int n) { return n; } void f(String s) { IntUnaryOperator g = switch (s) { case \"a\" -> this::f;"
 					+ " default -> { yield this::f; } }; g.applyAsInt(1); }",
@@ -431,7 +432,8 @@ class CallGraphCoverageTest {
 			"int f(String s) { return 0; } int f() { v = A::f; return v.applyAsInt(this); } | p.A.f()",
 			"A(int n) { } A(int n, int m) { } Map<String, IntFunction<A>> all = Map.of(\"a\", A::new); | p.A.A(int)",
 			"int f(String s) { return 0; } int f(int n) { Map<String, IntUnaryOperator> m = Map.of(\"f\", this::f); return 0; } | p.A.f(int)",
-			"int f(String s) { return 0; } int f(int n) { var m = Map.of(\"f\", this::f); return 0; } | p.A.f(int)",
+			"<T, R> R apply(Function<T, R> g, T t) { return g.apply(t); } int f(String s) { return 0; }"
+					+ " int f(int n) { return apply(this::f, n); } | p.A.f(int)",
 			"int f(String s) { return 0; } int f(int n) { IntUnaryOperator[] a = { this::f }; return 0; } | p.A.f(int)",
 			"A(String s) { } A(int n) { w = A::new; w.apply(n - 1); } | p.A.A(int)" })
 	void seesRecursionThroughAReferenceAmongOverloads(String body, String recursive) throws IOException {

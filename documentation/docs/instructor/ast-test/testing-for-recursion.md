@@ -139,9 +139,11 @@ any other form fails the test with "does not match the regular expression".
   functional test instead.
 - A method reference such as `this::f` counts for the overload of `f` that fits its target
   interface. Ares reads this interface from the code around the reference, such as a variable, a
-  cast, a `return`, a container type or a called method. If the interface stays unknown, as in
-  `var m = Map.of("f", this::f)`, the reference counts for every overload. Ares then also reports a
-  method that refers to another overload. Declaring the type of the variable avoids this.
+  cast, a `return`, a container type or a called method. If the interface stays unknown, the
+  reference counts for every overload. One case is a container handed
+  to another call, as in `list.addAll(List.of(this::f))`. Another is a generic method such as
+  `<T, R> R apply(Function<T, R> f, T value)`. The call `apply(this::f, 1)` inside an overload of `f`
+  is then reported. Assigning the reference to a variable first avoids this.
 - `startingWithMethod` and `excludeMethods` reject a name with a parameter of a primitive type such
   as `int`, and a name with more than one parameter. Neither of them can therefore name
   `fib(int)` today. Use them for methods without parameters or with one parameter of a reference

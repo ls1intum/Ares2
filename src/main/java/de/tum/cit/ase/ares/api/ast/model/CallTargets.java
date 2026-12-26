@@ -770,7 +770,7 @@ final class CallTargets {
 		Stream<Supplier<Optional<ResolvedType>>> targets = Stream.of(() -> writtenTarget(reference),
 				() -> lambdaReturning(reference).isPresent() ? Optional.empty()
 						: Optional.of(reference.calculateResolvedType()),
-				() -> targetInContainer(reference), () -> targetInConstructor(reference),
+				() -> targetInConstructor(reference), () -> targetInContainer(reference),
 				() -> targetInMethod(reference));
 		Set<String> declaring = typeVariableOwners(reference);
 		return targets.map(target -> argumentTypesOf(target, declaring)).filter(Objects::nonNull).findFirst()
@@ -919,17 +919,22 @@ final class CallTargets {
 	/**
 	 * The interface a container is declared to hold, for an expression handed to a
 	 * library method that builds it, as in {@code Map.of("f", this::f)} for a
-	 * {@code Map<String, IntUnaryOperator>}.
+	 * {@code Map<String, IntUnaryOperator>}, also inside
+	 * {@code new TreeMap<>(...)}.
 	 *
 	 * @param expression the argument
 	 * @return the only interface with one method among the type arguments of the
 	 *         container, or empty
 	 */
 	private Optional<ResolvedType> targetInContainer(Expression expression) {
-		if (!(aroundValue(expression) instanceof MethodCallExpr call)
-				|| !sourceMethods.matching(call.getNameAsString(), -1, null).isEmpty()) {
+		Node around = aroundValue(expression);
+		boolean builds = around instanceof MethodCallExpr method
+				? sourceMethods.matching(method.getNameAsString(), -1, null).isEmpty()
+				: around instanceof ObjectCreationExpr creation && creation.getType().isUsingDiamondOperator();
+		if (!builds) {
 			return Optional.empty();
 		}
+		Expression call = (Expression) around;
 		Optional<ResolvedType> outer = targetInContainer(call);
 		if (outer.isPresent()) {
 			return outer;
