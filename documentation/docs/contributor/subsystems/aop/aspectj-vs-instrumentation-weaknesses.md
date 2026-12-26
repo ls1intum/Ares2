@@ -81,9 +81,33 @@ layer AspectJ did not weave escapes enforcement:
   spot.
 - A method reference such as `thread::start` compiles to a dynamic call, and
   the JDK generates the class that finally calls the referenced method at run
-  time, so AspectJ never weaves it. A thread started this way escapes the
-  thread check under ASPECTJ (`ThreadSystemAccessTest` proves the refusal for
-  instrumentation only).
+  time, so AspectJ never weaves it. A call through `super` and a constructor
+  reached through `super(...)` are not woven either. The agent closes this gap
+  in Postcompile: while a woven class loads, `JavaAspectJCallRewriter` puts a
+  check before each such call, and `JavaAspectJCallCheck` asks the same aspects
+  that a direct call does. A reference is led through a private synthetic method
+  named `lambda$ares$...`; a refusal names the student's own method instead. A
+  `super` call that hands tasks to a pool gets such a method too, so its tasks
+  stay the checked ones until the call ends.
+- A class that the agent did not prepare, because the agent is missing, started
+  too late or could not change the class, keeps these calls unchecked. Ares
+  refuses such code before the tests run (`JavaAspectJUnobservableAccessCheck`).
+  It reads the pointcuts of the aspects, so it refuses only code that the
+  aspects check on a direct call. The next point and the one on `notify`
+  describe this refusal.
+- Ares accepts an override that calls the method it overrides once and with its
+  own parameters, because AspectJ checks the code that calls the override. An
+  override that does more than that must not take a parameter whose content can
+  change, such as a list. Ares refuses an override whose parameter types differ
+  from those of the `super` method, for example `submit(String)` handing on to
+  `submit(Object)`. A class the agent prepared gets no second check in an
+  override that only hands on.
+- AspectJ checks a call by the type the code names. Ares therefore refuses a
+  class that lets a checked method stand for a method of an interface the
+  library class does not have, even with the agent.
+- `Object` declares `notify`, `notifyAll` and `wait`, and most compilers name
+  `Object` in `thread::notifyAll` and in `super.notifyAll()`. Ares cannot tell
+  there that the object is a thread, so AspectJ checks only the direct call.
 
 Instrumentation is unaffected because it rewrites the target, so the caller
 being unwoven, reflective or third-party does not matter.

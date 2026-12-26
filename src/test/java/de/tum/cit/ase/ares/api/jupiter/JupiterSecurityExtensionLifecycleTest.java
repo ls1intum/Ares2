@@ -1,7 +1,10 @@
 package de.tum.cit.ase.ares.api.jupiter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
@@ -14,14 +17,18 @@ import static org.junit.platform.testkit.engine.TestExecutionResultConditions.me
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.AfterAll;
@@ -33,6 +40,8 @@ import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.extension.ConditionEvaluationResult;
+import org.junit.jupiter.api.extension.ExecutionCondition;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.InvocationInterceptor;
@@ -40,12 +49,30 @@ import org.junit.jupiter.api.extension.InvocationInterceptor.Invocation;
 import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
 import org.junit.jupiter.api.extension.TestInstanceFactory;
 import org.junit.jupiter.api.extension.TestInstanceFactoryContext;
+import org.junit.jupiter.api.extension.TestInstancePreConstructCallback;
+import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.platform.testkit.engine.EngineExecutionResults;
 import org.junit.platform.testkit.engine.EngineTestKit;
 
+import net.bytebuddy.ByteBuddy;
+import net.bytebuddy.description.modifier.Ownership;
+import net.bytebuddy.description.modifier.Visibility;
+import net.bytebuddy.dynamic.loading.ClassLoadingStrategy;
+import net.bytebuddy.implementation.MethodCall;
+import net.bytebuddy.implementation.StubMethod;
+
+import de.tum.cit.ase.ares.api.Policy;
+import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
+import de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent;
+
 class JupiterSecurityExtensionLifecycleTest {
+	/** The binary name of the settings class. */
+	private static final String SETTINGS = "de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings";
+
 	private static final AtomicInteger ENGINE_PREPARATIONS = new AtomicInteger();
 
 	public static class CountingSecurityExtension extends JupiterSecurityExtension {
@@ -98,19 +125,23 @@ class JupiterSecurityExtensionLifecycleTest {
 
 	/**
 	 * Every invocation of an ordinary, a repeated and a parameterised test prepares
-	 * once for its constructor and once for its test.
+	 * once for its constructor and once for its test, and the container of each of
+	 * the two template tests once before its arguments are built and again each
+	 * time the constructor or the test of one of its invocations has ended.
 	 */
 	@Test
 	void engineTestKitPreparesOrdinaryRepeatedAndParameterisedInvocationsExactlyOnce() {
 		ENGINE_PREPARATIONS.set(0);
 		EngineTestKit.engine("junit-jupiter").selectors(selectClass(EngineFixture.class)).execute().testEvents()
 				.assertStatistics(statistics -> statistics.started(7).succeeded(7).failed(0));
-		assertEquals(14, ENGINE_PREPARATIONS.get(),
-				"each of the 7 invocations prepares once for its constructor and once for its test");
+		assertEquals(28, ENGINE_PREPARATIONS.get(),
+				"each of the 7 invocations prepares once for its constructor and once for its test, each of the"
+						+ " 2 template containers once for its arguments, and again after each of the 12 closes of"
+						+ " its 6 invocations");
 	}
 
 	@Test
-	void failedPreparationResetsPartiallyPublishedSecuritySettings() throws ReflectiveOperationException {
+	void failedPreparationLeavesPartiallyPublishedSecuritySettingsUnarmed() throws ReflectiveOperationException {
 		JupiterSecurityExtension extension = new JupiterSecurityExtension() {
 			@Override
 			void prepareSecurity(ExtensionContext context) {
@@ -120,7 +151,7 @@ class JupiterSecurityExtensionLifecycleTest {
 		};
 
 		assertThrows(IllegalStateException.class, () -> extension.beforeTestExecution(contextWithStore()));
-		assertNull(restrictedPackageField().get(null));
+		assertFalse(isGuardArmed());
 	}
 
 	/** JUnit setting that lets tests run in several threads at once. */
@@ -128,6 +159,12 @@ class JupiterSecurityExtensionLifecycleTest {
 
 	/** Marker standing for the policy another test left armed. */
 	private static final String OTHER_TEST_POLICY = "armed by another test";
+
+	/** The setting that holds the paths a test may read. */
+	private static final String ALLOWED_READS = "pathsAllowedToBeRead";
+
+	/** The setting that holds the thread which ended the last test. */
+	private static final String ENDED_ON_THREAD = "supervisionEndedOnThread";
 
 	/** Whether the guard was armed, recorded by each phase of a fixture. */
 	private static final List<String> OBSERVATIONS = new CopyOnWriteArrayList<>();
@@ -146,7 +183,7 @@ class JupiterSecurityExtensionLifecycleTest {
 	/** Records whether the guard is armed during the named phase. */
 	private static void observe(String phase) {
 		try {
-			OBSERVATIONS.add(phase + "=" + (restrictedPackageField().get(null) != null));
+			OBSERVATIONS.add(phase + "=" + isGuardArmed());
 		} catch (ReflectiveOperationException exception) {
 			throw new AssertionError(exception);
 		}
@@ -169,6 +206,101 @@ class JupiterSecurityExtensionLifecycleTest {
 	static class DisabledTestFixture {
 		/** Must fail, because its instance cannot be built under its policy. */
 		@Disabled
+		@Test
+		void test() {
+			observe("test");
+		}
+	}
+
+	/** Skips what it is on, after the conditions registered before it. */
+	public static class SkippingCondition implements ExecutionCondition {
+		/** Always skips. */
+		@Override
+		public ConditionEvaluationResult evaluateExecutionCondition(ExtensionContext context) {
+			return ConditionEvaluationResult.disabled("skipped by the fixture");
+		}
+	}
+
+	/** Is skipped, so its broken initialiser must fail nothing. */
+	@Policy("unused.yaml")
+	@ExtendWith({ ArmingSecurityExtension.class, SkippingCondition.class })
+	static class SkippedInitialiserFixture {
+		/** Cannot be initialised. */
+		static final int BROKEN = Integer.parseInt("broken");
+
+		/** Is never reached. */
+		@Test
+		void test() {
+			observe("test");
+		}
+	}
+
+	/** Is not skipped, so its broken initialiser fails the class. */
+	@Policy("unused.yaml")
+	@ExtendWith(ArmingSecurityExtension.class)
+	static class BrokenInitialiserFixture {
+		/** Cannot be initialised. */
+		static final int BROKEN = Integer.parseInt("broken");
+
+		/** Is never reached. */
+		@Test
+		void test() {
+			observe("test");
+		}
+	}
+
+	/** Cannot arm any policy. */
+	public static class NeverArmingExtension extends JupiterSecurityExtension {
+		@Override
+		void prepareSecurity(ExtensionContext context) {
+			throw new SecurityException("deliberate preparation failure");
+		}
+	}
+
+	/** Has a skipped template test whose policy cannot be applied. */
+	static class SkippedTemplateFixture {
+		/** Is never reached. */
+		@ExtendWith({ NeverArmingExtension.class, SkippingCondition.class })
+		@ParameterizedTest
+		@ValueSource(ints = 1)
+		void test(int value) {
+			observe("test" + value);
+		}
+	}
+
+	/** Has a template test that runs and whose policy cannot be applied. */
+	static class BrokenTemplateFixture {
+		/** Is never reached. */
+		@ExtendWith(NeverArmingExtension.class)
+		@ParameterizedTest
+		@ValueSource(ints = 1)
+		void test(int value) {
+			observe("test" + value);
+		}
+	}
+
+	/** Is a skipped template class whose policy cannot be applied. */
+	@Policy("unused.yaml")
+	@ExtendWith({ NeverArmingExtension.class, SkippingCondition.class })
+	@ParameterizedClass
+	@ValueSource(ints = 1)
+	static class SkippedTemplateClassFixture {
+		/** The argument. */
+		@Parameter
+		int value;
+
+		/** Is never reached. */
+		@Test
+		void test() {
+			observe("test" + value);
+		}
+	}
+
+	/** Has a test that is skipped once its instance is built. */
+	@ExtendWith(ArmingSecurityExtension.class)
+	static class SkippedAfterItsConstructorFixture {
+		/** Is never reached. */
+		@ExtendWith(SkippingCondition.class)
 		@Test
 		void test() {
 			observe("test");
@@ -397,6 +529,32 @@ class JupiterSecurityExtensionLifecycleTest {
 		}
 	}
 
+	/** Records whether the checks are lifted before a test instance is built. */
+	public static class SuspensionProbe implements TestInstancePreConstructCallback {
+		/** Records it. */
+		@Override
+		public void preConstructTestInstance(TestInstanceFactoryContext factoryContext, ExtensionContext context) {
+			OBSERVATIONS.add("before the instance=" + JavaAOPTestCaseSettings.isSupervisionSuspended());
+		}
+	}
+
+	/** Has a set-up under a deactivated policy. */
+	@Policy(activated = false)
+	@ExtendWith({ JupiterSecurityExtension.class, SuspensionProbe.class })
+	static class DeactivatedSetUpFixture {
+		/** Records whether the checks are lifted. */
+		@BeforeAll
+		static void setUp() {
+			OBSERVATIONS.add("set-up=" + JavaAOPTestCaseSettings.isSupervisionSuspended());
+		}
+
+		/** Records whether the checks are lifted. */
+		@Test
+		void test() {
+			OBSERVATIONS.add("test=" + JavaAOPTestCaseSettings.isSupervisionSuspended());
+		}
+	}
+
 	/** Runs one fixture alone with a closed guard and empty records. */
 	private static EngineExecutionResults runFixture(Class<?> fixture) throws ReflectiveOperationException {
 		return runFixture(fixture, Map.of(), null);
@@ -415,14 +573,20 @@ class JupiterSecurityExtensionLifecycleTest {
 				.configurationParameters(configurationParameters).execute();
 	}
 
-	/** Every phase sees an armed guard, and it is closed at the end. */
+	/**
+	 * Every phase sees an armed guard, and it is closed at the end. The test method
+	 * is prepared three times: for the constructor, for the setup method, and again
+	 * for the teardown method, as the guard closes after the test.
+	 */
 	@Test
 	void setupAndTeardownMethodsRunWithTheGuardArmed() throws ReflectiveOperationException {
 		runFixture(SetupPhasesFixture.class);
 
+		assertEquals(3, ENGINE_PREPARATIONS.get());
+
 		assertEquals(List.of("beforeAll=true", "constructor=true", "beforeEach=true", "test=true", "afterEach=true",
 				"afterAll=true"), OBSERVATIONS);
-		assertNull(restrictedPackageField().get(null), "the guard must be closed once the class has finished");
+		assertFalse(isGuardArmed(), "the guard must be closed once the class has finished");
 	}
 
 	/** A shared instance must not leave later tests unguarded. */
@@ -435,7 +599,7 @@ class JupiterSecurityExtensionLifecycleTest {
 		assertEquals(2, OBSERVATIONS.stream().filter("beforeEach=true"::equals).count(), OBSERVATIONS.toString());
 		assertTrue(OBSERVATIONS.contains("first=true"), OBSERVATIONS.toString());
 		assertTrue(OBSERVATIONS.contains("second=true"), OBSERVATIONS.toString());
-		assertNull(restrictedPackageField().get(null));
+		assertFalse(isGuardArmed());
 	}
 
 	/** A failing setup method must close the guard. */
@@ -445,7 +609,7 @@ class JupiterSecurityExtensionLifecycleTest {
 				.assertStatistics(statistics -> statistics.started(1).failed(1));
 
 		assertEquals(List.of("beforeEach=true"), OBSERVATIONS);
-		assertNull(restrictedPackageField().get(null), "a failed setup method must still close the guard");
+		assertFalse(isGuardArmed(), "a failed setup method must still close the guard");
 	}
 
 	/** An aborted setup method must close the guard. */
@@ -456,7 +620,7 @@ class JupiterSecurityExtensionLifecycleTest {
 
 		assertEquals(List.of(), OBSERVATIONS);
 		assertEquals(2, ENGINE_PREPARATIONS.get(), "the constructor and the setup method must both have been armed");
-		assertNull(restrictedPackageField().get(null), "an aborted setup method must still close the guard");
+		assertFalse(isGuardArmed(), "an aborted setup method must still close the guard");
 	}
 
 	/** The test method reuses the preparation done for its setup method. */
@@ -477,7 +641,61 @@ class JupiterSecurityExtensionLifecycleTest {
 				.assertStatistics(statistics -> statistics.skipped(0).failed(1));
 
 		assertEquals(List.of(), OBSERVATIONS);
-		assertNull(restrictedPackageField().get(null));
+		assertFalse(isGuardArmed());
+	}
+
+	/**
+	 * What a later condition skips fails nothing, neither by its static initialiser
+	 * nor by a policy that cannot be applied.
+	 *
+	 * @param fixture the skipped class, or the class with the skipped test
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { SkippedInitialiserFixture.class, SkippedTemplateFixture.class,
+			SkippedTemplateClassFixture.class })
+	void whatALaterConditionSkipsFailsNothing(Class<?> fixture) throws ReflectiveOperationException {
+		EngineExecutionResults results = runFixture(fixture);
+
+		assertEquals(0, results.allEvents().failed().count());
+		assertEquals(1, results.allEvents().skipped().count());
+		assertEquals(List.of(), OBSERVATIONS);
+		assertFalse(isGuardArmed());
+	}
+
+	/**
+	 * Without the skipping condition, the same initialiser fails its class and the
+	 * same policy its template test.
+	 *
+	 * @param fixture the class
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { BrokenInitialiserFixture.class, BrokenTemplateFixture.class })
+	void whatIsNotSkippedReportsTheFailure(Class<?> fixture) throws ReflectiveOperationException {
+		assertEquals(1, runFixture(fixture).containerEvents().failed().count());
+		assertEquals(List.of(), OBSERVATIONS);
+		assertFalse(isGuardArmed());
+	}
+
+	/** A deactivated policy lifts the checks only while its set-up or test runs. */
+	@Test
+	void aDeactivatedPolicyLiftsTheChecksOnlyInItsPhases() throws ReflectiveOperationException {
+		runFixture(DeactivatedSetUpFixture.class);
+
+		assertEquals(List.of("set-up=true", "before the instance=false", "test=true"), OBSERVATIONS);
+		assertFalse(JavaAOPTestCaseSettings.isSupervisionSuspended());
+	}
+
+	/** A test skipped after its constructor leaves no allowance behind. */
+	@Test
+	void aTestSkippedAfterItsConstructorLeavesNoAllowance() throws ReflectiveOperationException {
+		Field allowedReads = Class.forName(SETTINGS).getDeclaredField(ALLOWED_READS);
+		allowedReads.setAccessible(true);
+		allowedReads.set(null, new String[] { "allowed.txt" });
+
+		runFixture(SkippedAfterItsConstructorFixture.class);
+
+		assertNull(allowedReads.get(null));
+		assertFalse(isGuardArmed());
 	}
 
 	/**
@@ -490,7 +708,7 @@ class JupiterSecurityExtensionLifecycleTest {
 				.assertStatistics(statistics -> statistics.started(1).failed(1));
 
 		assertEquals(List.of(), OBSERVATIONS);
-		assertNull(restrictedPackageField().get(null));
+		assertFalse(isGuardArmed());
 	}
 
 	/**
@@ -503,7 +721,7 @@ class JupiterSecurityExtensionLifecycleTest {
 				.assertStatistics(statistics -> statistics.started(1).failed(1));
 
 		assertEquals(List.of("beforeEach=true"), OBSERVATIONS);
-		assertNull(restrictedPackageField().get(null), "the guard must be closed after the test has failed");
+		assertFalse(isGuardArmed(), "the guard must be closed after the test has failed");
 	}
 
 	/**
@@ -517,7 +735,7 @@ class JupiterSecurityExtensionLifecycleTest {
 		assertEquals(List.of("inheritedSetup=true", "ownSetup=true", "test=true"), OBSERVATIONS);
 		assertEquals(2, ENGINE_PREPARATIONS.get(),
 				"one for the constructor, one shared by the setup methods and the test");
-		assertNull(restrictedPackageField().get(null));
+		assertFalse(isGuardArmed());
 	}
 
 	/**
@@ -528,7 +746,7 @@ class JupiterSecurityExtensionLifecycleTest {
 		runFixture(NestedFixture.class).testEvents().assertStatistics(statistics -> statistics.succeeded(1));
 
 		assertEquals(List.of("innerBeforeEach=true", "innerTest=true"), OBSERVATIONS);
-		assertNull(restrictedPackageField().get(null));
+		assertFalse(isGuardArmed());
 	}
 
 	/**
@@ -604,36 +822,228 @@ class JupiterSecurityExtensionLifecycleTest {
 
 		assertEquals(List.of("beforeAll=true", "constructor=true", "beforeEach=true", "test=true", "afterEach=true",
 				"afterAll=true"), OBSERVATIONS);
-		assertNull(restrictedPackageField().get(null));
+		assertFalse(isGuardArmed());
 	}
 
+	/**
+	 * A failed class transformation that is still unreported is reported when the
+	 * guard closes after the test, with the recorded failure as its cause.
+	 */
+	@Test
+	void pendingTransformationFailureIsReportedAfterTheTest() throws Throwable {
+		JupiterSecurityExtension extension = nonArmingExtension();
+		ExtensionContext context = contextWithStore();
+		IllegalStateException cause = new IllegalStateException("transformation failed");
+		extension.beforeTestExecution(context);
+
+		withPendingTransformationFailure(cause, () -> {
+			SecurityException reported = assertThrows(SecurityException.class,
+					() -> extension.afterTestExecution(context));
+			assertSame(cause, reported.getCause());
+		});
+	}
+
+	/**
+	 * After a call that finished, a failed class transformation is reported as the
+	 * failure of the call.
+	 */
+	@Test
+	void pendingTransformationFailureFailsAFinishedCall() throws Throwable {
+		JupiterSecurityExtension extension = nonArmingExtension();
+		ExtensionContext context = contextWithStore();
+		IllegalStateException cause = new IllegalStateException("transformation failed");
+
+		withPendingTransformationFailure(cause, () -> {
+			SecurityException reported = assertThrows(SecurityException.class,
+					() -> extension.interceptGenericInvocation(() -> "result", context, Optional.empty()));
+			assertSame(cause, reported.getCause());
+		});
+	}
+
+	/**
+	 * After a call that failed, its own failure is reported, with the failed class
+	 * transformation attached as a suppressed failure.
+	 */
+	@Test
+	void pendingTransformationFailureIsAttachedToAFailedCall() throws Throwable {
+		JupiterSecurityExtension extension = nonArmingExtension();
+		ExtensionContext context = contextWithStore();
+		IllegalStateException cause = new IllegalStateException("transformation failed");
+		IllegalArgumentException failure = new IllegalArgumentException("test failed");
+
+		withPendingTransformationFailure(cause, () -> {
+			IllegalArgumentException reported = assertThrows(IllegalArgumentException.class,
+					() -> extension.interceptGenericInvocation(() -> {
+						throw failure;
+					}, context, Optional.empty()));
+			assertSame(failure, reported);
+			assertEquals(1, reported.getSuppressed().length);
+			assertSame(cause, reported.getSuppressed()[0].getCause());
+		});
+	}
+
+	/**
+	 * A failing setup method closes the guard, and a failed class transformation
+	 * found while closing is attached to the setup failure.
+	 */
+	@Test
+	@SuppressWarnings("unchecked")
+	void pendingTransformationFailureIsAttachedToAFailedSetupMethod() throws Throwable {
+		JupiterSecurityExtension extension = nonArmingExtension();
+		ExtensionContext context = contextWithStore();
+		IllegalStateException cause = new IllegalStateException("transformation failed");
+		IllegalArgumentException failure = new IllegalArgumentException("setup failed");
+
+		withPendingTransformationFailure(cause, () -> {
+			IllegalArgumentException reported = assertThrows(IllegalArgumentException.class,
+					() -> extension.interceptBeforeEachMethod(() -> {
+						throw failure;
+					}, mock(ReflectiveInvocationContext.class), context));
+			assertSame(failure, reported);
+			assertEquals(1, reported.getSuppressed().length);
+			assertSame(cause, reported.getSuppressed()[0].getCause());
+		});
+	}
+
+	/**
+	 * A preparation that asks for preparation again for the same context does not
+	 * start a second one.
+	 */
+	@Test
+	void reentrantPreparationPreparesOnce() throws Exception {
+		AtomicInteger preparations = new AtomicInteger();
+		ExtensionContext context = contextWithStore();
+		JupiterSecurityExtension extension = new JupiterSecurityExtension() {
+			/** Counts the preparation and asks for it again from inside. */
+			@Override
+			void prepareSecurity(ExtensionContext extensionContext) {
+				preparations.incrementAndGet();
+				try {
+					beforeTestExecution(extensionContext);
+				} catch (Exception exception) {
+					throw new IllegalStateException(exception);
+				}
+			}
+		};
+
+		extension.beforeTestExecution(context);
+
+		assertEquals(1, preparations.get());
+	}
+
+	/**
+	 * Builds an extension whose preparation does nothing, so the tests can watch
+	 * opening and closing the guard alone.
+	 *
+	 * @return the extension
+	 */
+	private static JupiterSecurityExtension nonArmingExtension() {
+		return new JupiterSecurityExtension() {
+			/** Does nothing. */
+			@Override
+			void prepareSecurity(ExtensionContext context) {
+			}
+		};
+	}
+
+	/**
+	 * Runs a step while the instrumentation agent holds an unreported failed class
+	 * transformation with the given cause, and puts back what it held before.
+	 *
+	 * @param cause the cause of the failed transformation
+	 * @param step  the step
+	 * @throws Throwable what the step throws
+	 */
+	private static void withPendingTransformationFailure(Throwable cause, Executable step) throws Throwable {
+		AtomicReference<Object> pending = pendingTransformationFailure();
+		Object saved = pending.get();
+		Class<?> failureType = Class.forName(JavaInstrumentationAgent.class.getName() + "$TransformationFailure");
+		Constructor<?> constructor = failureType.getDeclaredConstructor(String.class, Throwable.class);
+		constructor.setAccessible(true);
+		pending.set(constructor.newInstance("example.Transformed", cause));
+		try {
+			step.execute();
+		} finally {
+			pending.set(saved);
+		}
+	}
+
+	/**
+	 * Gives the holder in which the instrumentation agent keeps an unreported
+	 * failed class transformation.
+	 *
+	 * @return the holder
+	 * @throws ReflectiveOperationException if the holder cannot be read
+	 */
+	@SuppressWarnings("unchecked")
+	private static AtomicReference<Object> pendingTransformationFailure() throws ReflectiveOperationException {
+		Field field = JavaInstrumentationAgent.class.getDeclaredField("TRANSFORMATION_FAILURE");
+		field.setAccessible(true);
+		return (AtomicReference<Object>) field.get(null);
+	}
+
+	/** Arms the marker setting as a prepared test would, ending no test. */
 	private static void setRestrictedPackage(String value) {
 		try {
 			restrictedPackageField().set(null, value);
+			settingsField("supervisionSuspended").set(null, false);
+			settingsField("supervisionEndedOnThread").set(null, null);
 		} catch (ReflectiveOperationException exception) {
 			throw new AssertionError(exception);
 		}
 	}
 
+	/**
+	 * Whether the guard is armed: a package is set, no test has ended since, and
+	 * the checks are not suspended.
+	 */
+	private static boolean isGuardArmed() throws ReflectiveOperationException {
+		return restrictedPackageField().get(null) != null && settingsField("supervisionEndedOnThread").get(null) == null
+				&& !Boolean.TRUE.equals(settingsField("supervisionSuspended").get(null));
+	}
+
 	private static Field restrictedPackageField() throws ReflectiveOperationException {
+		return settingsField("restrictedPackage");
+	}
+
+	/** One field of the settings that the guard arms, made accessible. */
+	private static Field settingsField(String name) throws ReflectiveOperationException {
 		Class<?> settings = Class.forName("de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings");
-		Field field = settings.getDeclaredField("restrictedPackage");
+		Field field = settings.getDeclaredField(name);
 		field.setAccessible(true);
 		return field;
 	}
 
+	/**
+	 * Builds a context with a store of its own and no parent store.
+	 *
+	 * @return the context
+	 */
 	private ExtensionContext contextWithStore() {
+		return contextWithStore(null);
+	}
+
+	/**
+	 * Builds a context with a store of its own that, like JUnit's, also reads the
+	 * entries of the given parent store.
+	 *
+	 * @param parent the store of the parent context, or {@code null} for none
+	 * @return the context
+	 */
+	private ExtensionContext contextWithStore(ExtensionContext.Store parent) {
 		ExtensionContext context = mock(ExtensionContext.class);
 		Map<Object, Object> values = new HashMap<>();
 		ExtensionContext.Store store = new ExtensionContext.Store() {
+			/** Reads an own entry, or else the parent's entry for the key. */
 			@Override
 			public Object get(Object key) {
-				return values.get(key);
+				return values.containsKey(key) || parent == null ? values.get(key) : parent.get(key);
 			}
 
+			/** Reads the entry as {@link #get(Object)} does, cast to the given type. */
 			@Override
 			public <V> V get(Object key, Class<V> requiredType) {
-				return requiredType.cast(values.get(key));
+				return requiredType.cast(get(key));
 			}
 
 			@Override
@@ -674,5 +1084,298 @@ class JupiterSecurityExtensionLifecycleTest {
 		};
 		when(context.getStore(org.mockito.ArgumentMatchers.any())).thenReturn(store);
 		return context;
+	}
+
+	/**
+	 * Arming first ends a test that was never closed, in both copies of the
+	 * settings class: the one of the usual class loader and the one of the JVM's
+	 * own class loader. Its allowances are gone, and this thread goes unchecked.
+	 *
+	 * @throws Exception if the settings cannot be read or written
+	 */
+	@Test
+	void preparationEndsTheEarlierTestInBothSettingsCopiesBeforeArming() throws Exception {
+		List<Object> seen = new ArrayList<>();
+		JupiterSecurityExtension extension = new JupiterSecurityExtension() {
+			/** Records both copies of the settings when the policy would be applied. */
+			@Override
+			void prepareSecurity(ExtensionContext context) {
+				seen.add(readSetting(appSettingsField(ALLOWED_READS)));
+				seen.add(readSetting(bootSettingsField(ALLOWED_READS)));
+				seen.add(readSetting(appSettingsField(ENDED_ON_THREAD)));
+				seen.add(readSetting(bootSettingsField(ENDED_ON_THREAD)));
+			}
+		};
+		List<Object> before = bothCopies();
+		try {
+			writeSetting(appSettingsField(ALLOWED_READS), new String[] { OTHER_TEST_POLICY });
+			writeSetting(bootSettingsField(ALLOWED_READS), new String[] { OTHER_TEST_POLICY });
+			writeSetting(appSettingsField(ENDED_ON_THREAD), null);
+			writeSetting(bootSettingsField(ENDED_ON_THREAD), null);
+
+			extension.beforeTestExecution(contextWithStore());
+
+			assertEquals(Arrays.asList(null, null, Thread.currentThread(), Thread.currentThread()), seen);
+		} finally {
+			restoreBothCopies(before);
+		}
+	}
+
+	/**
+	 * A failed preparation also ends what it had already armed in the copy of the
+	 * JVM's own class loader: its allowances are gone.
+	 *
+	 * @throws Exception if the settings cannot be read or written
+	 */
+	@Test
+	void failedPreparationEndsTheTestInTheCopyOfTheJvmsOwnClassLoader() throws Exception {
+		JupiterSecurityExtension extension = new JupiterSecurityExtension() {
+			/** Writes an allowance into the JVM's own copy, then fails. */
+			@Override
+			void prepareSecurity(ExtensionContext context) {
+				writeSetting(bootSettingsField(ALLOWED_READS), new String[] { "stale" });
+				throw new IllegalStateException("deliberate preparation failure");
+			}
+		};
+		List<Object> before = bothCopies();
+		try {
+			assertThrows(IllegalStateException.class, () -> extension.beforeTestExecution(contextWithStore()));
+
+			assertNull(readSetting(bootSettingsField(ALLOWED_READS)));
+			assertSame(Thread.currentThread(), readSetting(bootSettingsField(ENDED_ON_THREAD)));
+		} finally {
+			restoreBothCopies(before);
+		}
+	}
+
+	/**
+	 * Closing the guard after the test ends it in both copies of the settings
+	 * class: the allowances are gone, and this thread goes unchecked.
+	 *
+	 * @throws Exception if the settings cannot be read or written
+	 */
+	@Test
+	void closingEndsTheTestInBothSettingsCopies() throws Exception {
+		JupiterSecurityExtension extension = nonArmingExtension();
+		ExtensionContext context = contextWithStore();
+		extension.beforeTestExecution(context);
+		List<Object> before = bothCopies();
+		try {
+			writeSetting(appSettingsField(ALLOWED_READS), new String[] { "armed" });
+			writeSetting(bootSettingsField(ALLOWED_READS), new String[] { "armed" });
+
+			extension.afterTestExecution(context);
+
+			assertNull(readSetting(appSettingsField(ALLOWED_READS)));
+			assertNull(readSetting(bootSettingsField(ALLOWED_READS)));
+			assertSame(Thread.currentThread(), readSetting(appSettingsField(ENDED_ON_THREAD)));
+			assertSame(Thread.currentThread(), readSetting(bootSettingsField(ENDED_ON_THREAD)));
+		} finally {
+			restoreBothCopies(before);
+		}
+	}
+
+	/**
+	 * A test method is armed even while the guard of its class is armed, because a
+	 * method must never take the state of its class as its own.
+	 *
+	 * @throws Throwable if a step fails
+	 */
+	@Test
+	void aTestMethodDoesNotTakeTheGuardStateOfItsClass() throws Throwable {
+		AtomicInteger preparations = new AtomicInteger();
+		JupiterSecurityExtension extension = new JupiterSecurityExtension() {
+			/** Counts the preparation. */
+			@Override
+			void prepareSecurity(ExtensionContext context) {
+				preparations.incrementAndGet();
+			}
+		};
+		ExtensionContext classContext = contextWithStore();
+		ExtensionContext methodContext = contextWithStore(classContext.getStore(ExtensionContext.Namespace.GLOBAL));
+		when(methodContext.getTestMethod()).thenReturn(Optional.of(EngineFixture.class.getDeclaredMethod("ordinary")));
+
+		extension.interceptGenericInvocation(() -> {
+			extension.beforeTestExecution(methodContext);
+			return null;
+		}, classContext, Optional.empty());
+
+		assertEquals(2, preparations.get());
+	}
+
+	/**
+	 * When ending the test after a failed preparation fails as well, the
+	 * preparation's failure is reported with that failure attached to it.
+	 */
+	@Test
+	void aResetFailingAfterAFailedPreparationIsAttachedToTheFailure() {
+		writeSetting(appSettingsField(ENDED_ON_THREAD), null);
+		AtomicInteger resets = new AtomicInteger();
+		ClassLoader standIn = loaderWithStandInSettings(() -> {
+			if (resets.incrementAndGet() > 1) {
+				throw new IllegalStateException("deliberate reset failure");
+			}
+		});
+		IllegalStateException failure = new IllegalStateException("deliberate preparation failure");
+		JupiterSecurityExtension extension = new JupiterSecurityExtension() {
+			/** Fails. */
+			@Override
+			void prepareSecurity(ExtensionContext context) {
+				throw failure;
+			}
+		};
+		Thread thread = Thread.currentThread();
+		ClassLoader previous = thread.getContextClassLoader();
+		thread.setContextClassLoader(standIn);
+		IllegalStateException reported;
+		try {
+			reported = assertThrows(IllegalStateException.class,
+					() -> extension.beforeTestExecution(contextWithStore()));
+		} finally {
+			thread.setContextClassLoader(previous);
+		}
+
+		assertSame(failure, reported);
+		assertEquals(1, reported.getSuppressed().length);
+		assertInstanceOf(SecurityException.class, reported.getSuppressed()[0]);
+	}
+
+	/**
+	 * A request to close the guard that arrives while it is closing does nothing,
+	 * so the test is ended once.
+	 *
+	 * @throws Exception if a step fails
+	 */
+	@Test
+	void closingAgainWhileClosingResetsOnce() throws Exception {
+		JupiterSecurityExtension extension = nonArmingExtension();
+		ExtensionContext context = contextWithStore();
+		extension.beforeTestExecution(context);
+		AtomicInteger resets = new AtomicInteger();
+		ClassLoader standIn = loaderWithStandInSettings(() -> {
+			if (resets.incrementAndGet() == 1) {
+				try {
+					extension.afterTestExecution(context);
+				} catch (Exception unexpected) {
+					throw new IllegalStateException(unexpected);
+				}
+			}
+		});
+		Thread thread = Thread.currentThread();
+		ClassLoader previous = thread.getContextClassLoader();
+		thread.setContextClassLoader(standIn);
+		try {
+			extension.afterTestExecution(context);
+		} finally {
+			thread.setContextClassLoader(previous);
+		}
+
+		assertEquals(1, resets.get());
+	}
+
+	/**
+	 * Builds a class loader whose settings class is a stand-in: its method that
+	 * ends a test runs the given step instead of ending anything, and the one that
+	 * moves the exemption does nothing.
+	 *
+	 * @param endSupervision the step the method runs
+	 * @return the class loader that holds the stand-in
+	 */
+	private static ClassLoader loaderWithStandInSettings(Runnable endSupervision) {
+		return new ByteBuddy().subclass(Object.class).name(SETTINGS)
+				.defineMethod("endSupervision", void.class, Visibility.PUBLIC, Ownership.STATIC)
+				.intercept(MethodCall.run(endSupervision))
+				.defineMethod("moveExemptionToCallingThread", void.class, Visibility.PUBLIC, Ownership.STATIC)
+				.intercept(StubMethod.INSTANCE).make()
+				.load(JupiterSecurityExtensionLifecycleTest.class.getClassLoader(),
+						ClassLoadingStrategy.Default.CHILD_FIRST)
+				.getLoaded().getClassLoader();
+	}
+
+	/**
+	 * Reads a setting and turns a reflection failure into an assertion failure.
+	 *
+	 * @param field the setting
+	 * @return its value
+	 */
+	private static Object readSetting(Field field) {
+		try {
+			return field.get(null);
+		} catch (ReflectiveOperationException exception) {
+			throw new AssertionError(exception);
+		}
+	}
+
+	/**
+	 * Writes a setting and turns a reflection failure into an assertion failure.
+	 *
+	 * @param field the setting
+	 * @param value its new value
+	 */
+	private static void writeSetting(Field field, Object value) {
+		try {
+			field.set(null, value);
+		} catch (ReflectiveOperationException exception) {
+			throw new AssertionError(exception);
+		}
+	}
+
+	/**
+	 * Gives a setting of the settings copy in the JVM's own class loader, where the
+	 * attached Ares agent placed it. Without the agent there is no such copy, and
+	 * the test is skipped.
+	 *
+	 * @param name the setting
+	 * @return the field
+	 */
+	private static Field bootSettingsField(String name) {
+		try {
+			Field field = Class.forName(SETTINGS, false, null).getDeclaredField(name);
+			field.setAccessible(true);
+			return field;
+		} catch (ClassNotFoundException absent) {
+			Assumptions.abort("the Ares agent is not attached, so there is no copy in the JVM's own class loader");
+			throw new IllegalStateException(absent);
+		} catch (NoSuchFieldException missing) {
+			throw new AssertionError(missing);
+		}
+	}
+
+	/**
+	 * Gives a setting of the settings copy of the usual class loader.
+	 *
+	 * @param name the setting
+	 * @return the field
+	 */
+	private static Field appSettingsField(String name) {
+		try {
+			return settingsField(name);
+		} catch (ReflectiveOperationException exception) {
+			throw new AssertionError(exception);
+		}
+	}
+
+	/**
+	 * Reads the read allowances and the thread that ended the last test, in both
+	 * copies of the settings class.
+	 *
+	 * @return the four values, the usual copy first
+	 */
+	private static List<Object> bothCopies() {
+		return Arrays.asList(readSetting(appSettingsField(ALLOWED_READS)),
+				readSetting(bootSettingsField(ALLOWED_READS)), readSetting(appSettingsField(ENDED_ON_THREAD)),
+				readSetting(bootSettingsField(ENDED_ON_THREAD)));
+	}
+
+	/**
+	 * Writes back the values {@link #bothCopies()} read.
+	 *
+	 * @param values the four values, the usual copy first
+	 */
+	private static void restoreBothCopies(List<Object> values) {
+		writeSetting(appSettingsField(ALLOWED_READS), values.get(0));
+		writeSetting(bootSettingsField(ALLOWED_READS), values.get(1));
+		writeSetting(appSettingsField(ENDED_ON_THREAD), values.get(2));
+		writeSetting(bootSettingsField(ENDED_ON_THREAD), values.get(3));
 	}
 }

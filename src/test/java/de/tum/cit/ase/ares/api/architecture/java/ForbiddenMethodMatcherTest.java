@@ -164,6 +164,43 @@ class ForbiddenMethodMatcherTest {
 		assertThat(ForbiddenMethodMatcher.effectiveMethods(policyFile("a.b(c)"))).containsExactly("a.b(c)");
 	}
 
+	/**
+	 * A list is read once: rewriting it afterwards changes nothing
+	 * {@code effectiveMethods} returns. A list that failed to read is read again.
+	 *
+	 * @throws IOException if the file cannot be written
+	 */
+	@Test
+	void readsEachListOncePerJvm() throws IOException {
+		Path file = policyFile(")broken");
+		assertThatThrownBy(() -> ForbiddenMethodMatcher.effectiveMethods(file)).isInstanceOf(SecurityException.class);
+		policyFile("java.lang.System.exit(I)");
+		Set<String> first = ForbiddenMethodMatcher.effectiveMethods(file);
+		policyFile("java.lang.Runtime.halt(I)");
+
+		assertThat(first).isEqualTo(Set.of("java.lang.System.exit(int)"));
+		assertThat(ForbiddenMethodMatcher.effectiveMethods(file)).isEqualTo(first);
+	}
+
+	/**
+	 * Both members of a pair share what was read first: after a read through the
+	 * ArchUnit list, a rewritten WALA list changes nothing that a read through the
+	 * WALA list returns, so both engines check the same methods.
+	 *
+	 * @throws IOException if the files cannot be written
+	 */
+	@Test
+	void sharesTheFirstReadBetweenBothMembersOfAPair() throws IOException {
+		Path archunit = Files.createDirectories(folder.resolve("archunit")).resolve("pair-methods.txt");
+		Path wala = Files.createDirectories(folder.resolve("wala")).resolve("pair-methods.txt");
+		Files.writeString(archunit, "java.lang.System.exit(I)\n");
+		Files.writeString(wala, "java.lang.Runtime.halt(I)\n");
+		Set<String> first = ForbiddenMethodMatcher.effectiveMethods(archunit);
+		Files.writeString(wala, "java.lang.Runtime.exit(I)\n");
+
+		assertThat(ForbiddenMethodMatcher.effectiveMethods(wala)).isEqualTo(first);
+	}
+
 	/** A file outside the two engine folders is read on its own. */
 	@Test
 	void readsAListOutsideBothEngineFolders() throws IOException {
@@ -178,5 +215,53 @@ class ForbiddenMethodMatcherTest {
 		assertThat(ForbiddenMethodMatcher
 				.isStandardAllowed("java.io.File.createTempFile(java.lang.String, java.lang.String)")).isTrue();
 		assertThat(ForbiddenMethodMatcher.isStandardAllowed("java.io.File.delete()")).isFalse();
+	}
+
+	/**
+	 * An entry without parameters covers its nested classes and its own parameter
+	 * lists, but not a class whose name merely starts the same.
+	 */
+	@Test
+	void coversNestedClassesAndParameterListsOfAnEntryWithoutParameters() {
+		assertThat(ForbiddenMethodMatcher.matches("p.A$Inner.m()", "p.A")).isTrue();
+		assertThat(ForbiddenMethodMatcher.matches("p.A()", "p.A")).isTrue();
+		assertThat(ForbiddenMethodMatcher.matches("p.AB.m()", "p.A")).isFalse();
+	}
+
+	/**
+	 * Blank lines and comment lines in a method list are skipped.
+	 *
+	 * @throws IOException if the list cannot be written
+	 */
+	@Test
+	void skipsBlankAndCommentLines() throws IOException {
+		Path file = policyFile("", "# a comment", "java.lang.System.exit(I)");
+
+		assertThat(ForbiddenMethodMatcher.effectiveMethods(file)).isEqualTo(Set.of("java.lang.System.exit(int)"));
+	}
+
+	/**
+	 * An entry without parameters covers exactly what it names, such as a field,
+	 * and also the methods of its class, named after a dot.
+	 */
+	@Test
+	void coversWhatAnEntryNamesAndTheMethodsOfItsClass() {
+		assertThat(ForbiddenMethodMatcher.matches("p.A.m()", "p.A")).isTrue();
+		assertThat(ForbiddenMethodMatcher.matches("p.A.f", "p.A.f")).isTrue();
+	}
+
+	/**
+	 * A closing parenthesis before the opening one, and a second opening or closing
+	 * parenthesis, are refused.
+	 *
+	 * @throws IOException if a list cannot be written
+	 */
+	@Test
+	void refusesParenthesesInTheWrongOrderOrTwice() throws IOException {
+		for (String entry : new String[] { "a.b)(c", "a.b((c)", "a.b(c))" }) {
+			Path file = policyFile(entry);
+			assertThatThrownBy(() -> ForbiddenMethodMatcher.effectiveMethods(file))
+					.isInstanceOf(SecurityException.class).hasMessage(malformed(file, entry));
+		}
 	}
 }

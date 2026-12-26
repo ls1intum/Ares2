@@ -82,8 +82,17 @@ public final class TestContextUtils {
 	 * @author Christian Femers
 	 */
 	public static Stream<Class<?>> getClassNestingInnermostFirst(TestContext context) {
-		return Stream.<Class<?>>iterate(context.testClass().orElse(null), Class::getEnclosingClass)
-				.takeWhile(Objects::nonNull);
+		return context.testClass().map(TestContextUtils::getClassNestingInnermostFirst).orElseGet(Stream::empty);
+	}
+
+	/**
+	 * Returns a class and all classes enclosing it, innermost first.
+	 *
+	 * @param testClass the class to start from
+	 * @return a stream containing the class and all classes around it in order
+	 */
+	public static Stream<Class<?>> getClassNestingInnermostFirst(Class<?> testClass) {
+		return Stream.<Class<?>>iterate(testClass, Class::getEnclosingClass).takeWhile(Objects::nonNull);
 	}
 
 	/**

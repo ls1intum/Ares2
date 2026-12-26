@@ -54,18 +54,23 @@ lists every part and the rules for writing a new message.
 | `Could not find de.tum.cit.ase:ares:<version>` | The version does not exist on Maven Central, or a mirror has not synchronised it | Check the coordinate against Maven Central; only released versions resolve |
 | `Failed to find premain agent`, or agent-related errors | Agent JAR not found, or wrong classifier | Ensure the dependency uses the `:agent` classifier (Gradle) or the `<classifier>agent</classifier>` artefact item (Maven) |
 | **The build succeeds but nothing is woven** | The Ares JAR is on the compile classpath but not on the **aspect path** | Add `aspect "de.tum.cit.ase:ares:..."` (Gradle) or the `<aspectLibraries>` entry (Maven). `ajc` ignores binary aspects that are not on the aspect path. Ares then refuses every test and names a class that lacks the Ares aspects |
+| `Ares can check under AspectJ only if its agent prepares ...` | The student code reaches a checked operation through a method reference, `super` or `super(...)`, and the Ares agent is not attached, started too late or could not change the class | Attach the agent with `-javaagent:` to the test run, as in the agent step above. Without the agent, the student has to call the operation directly or in a lambda |
 | `InaccessibleObjectException` at runtime | Missing `--add-opens` / `--add-exports` flags | Ensure the complete list from the agent step above / the agent step above is present. A partial list fails only once a policy exercises the corresponding advice |
 | Coverage reports nothing after adding Ares | A plain `<argLine>` overwrote the property JaCoCo sets | Prefix the Surefire `<argLine>` with `@{argLine}` and declare an empty `<argLine>` property |
 | `Could not resolve all files for configuration ':aresAgent'`, or "expected exactly one file" | The configuration is transitive, so it holds more than the agent JAR | Set `transitive = false` on the dedicated configurations, as in the agent-configuration step above |
-| `IllegalStateException: Ambiguous project: both Maven and Gradle descriptors are active` | The project has both a `pom.xml` and a `build.gradle`, and the no-policy path has no explicitly selected build tool, so it cannot tell which is authoritative. Discovery fails before any enforcement is configured | Remove the descriptor you do not use, or supply a policy that names the configuration explicitly |
-| `IllegalStateException: Unsupported project: no pom.xml, build.gradle or build.gradle.kts` | The directory the tests run from carries no supported build descriptor | Run from the project root that holds the build descriptor |
+| `IllegalStateException` saying the project root holds both a Maven and a Gradle build descriptor | The project has both a `pom.xml` and a `build.gradle`, and the no-policy path has no explicitly selected build tool, so it cannot tell which is authoritative. Discovery fails before any enforcement is configured | Remove the descriptor you do not use, or supply a policy that names the configuration explicitly |
+| `IllegalStateException` saying the project root holds no `pom.xml`, `build.gradle` or `build.gradle.kts` | The directory the tests run from carries no supported build descriptor | Run from the project root that holds the build descriptor |
 | `Ares refuses to run tests while JUnit parallel execution is enabled` on every test | `junit.jupiter.execution.parallel.enabled=true` is set in `junit-platform.properties`, the build file or a system property. Ares keeps one policy for the whole JVM, so a test that ends in parallel could lift it while another test still runs student code | Remove the setting or set it to `false`. Setting the execution mode to `same_thread` is not enough, because Ares refuses whenever this setting reads `true` |
+| `cannot find symbol: class PrivilegedExceptionsOnly` when compiling the tests | Ares 2.3.0 removed the `@PrivilegedExceptionsOnly` annotation; the setting lives in the security policy only | Remove the annotation and its import, and set `onlyPrivilegedExceptionsAreReported` and `theFailureMessageForOtherExceptionsIs` under `theFollowingTestBehaviorIsConfigured.regardingTheFailureFeedbackForTheTestCases` (see the security policy manual, section 7.7.3) |
 | `logback.xml occurs multiple times on the classpath` | The agent JAR and the ordinary Ares JAR each carry one | A warning only; enforcement is unaffected |
 | `[Xlint:adviceDidNotMatch]` warnings during compilation | An `_ASPECTJ` build reports each Ares advice that found no matching join point in the woven code | Expected and non-fatal when the exercise performs none of those operations. Their presence shows the weaver processed the Ares aspects, so do not suppress the category |
-| The reserved-package check never runs under `gradlew test` | A boundary version 1 snippet hooked `check` alone | Migrate to boundary version 2, which gates every `Test` task too (the Gradle step above) |
+| The reserved-package check never runs under `gradlew test` | A boundary version 1 snippet hooked `check` alone | Migrate to boundary version 3, which gates every `Test` task too (the Gradle step above) |
 | A Gradle file-system watcher (FSEvents) warning at build start | Gradle's native file watching could not start in this environment | A warning only; it does not affect compilation or tests. Pass `--no-watch-fs` to silence it |
 | Policy seems to have no effect | Wrong `withinPath` | Gradle: `classes/java/main/<package/path>`, Maven: `classes/<package/path>` |
 | `Ares found no compiled classes in <folder>` | The `withinPath` or the supervised package names a folder without compiled classes, while the project has compiled classes elsewhere. Ares refuses rather than pass every static check unchecked | Gradle: `classes/java/main/<package/path>`, Maven: `classes/<package/path>` |
+| `The compiled class <class> of the supervised package <package> lies in the output folder <folder>` | A `.class` file lies among the resources of a Gradle project, without source code in the build. Ares does not analyse it, so it refuses rather than let the class run unchecked | Provide the class as source code, or keep a class of your own with the tests. See [Classes outside the supervised package](protect-a-java-project/policy-configuration.md#classes-outside-the-supervised-package) |
+| `The compiled class <class> lies outside the supervised package <package>` | The production output holds a class that the policy does not supervise. Ares refuses rather than let it run unchecked | If the class is yours, move it below the supervised package or choose another way from [Classes outside the supervised package](protect-a-java-project/policy-configuration.md#classes-outside-the-supervised-package) |
+| `Ares could not find every policy file of this test run`, often on every test | Ares cannot read a test class, for example because a library it needs is missing. Or a `@Policy` value is no valid path, or leads into a loop of links. Ares could then not protect that policy file from changes. The message does not name the class or file at fault, because the test it belongs to can be hidden | Run each test class alone. The one that still fails is at fault, or its policy lists the one at fault. Correct its `@Policy` value or its test dependencies |
 
 ## Symptom table: migrating from Ares 1
 
@@ -85,8 +90,8 @@ lists every part and the rules for writing a new message.
 | `InaccessibleObjectException` at runtime | An incomplete list of module-access flags | Use the complete list from the step named in section 4.1 of this guide or the step named in section 4.2 of this guide |
 | Coverage reports nothing after the migration | A plain `<argLine>` overwrote the property JaCoCo sets | Prefix Surefire's `<argLine>` with `@{argLine}` and declare an empty `<argLine>` property |
 | `[Xlint:adviceDidNotMatch]` warnings during compilation | An `_ASPECTJ` build reports each Ares advice that found no matching join point in the woven code | Expected and non-fatal when the exercise performs none of those operations. Their presence shows the weaver processed the Ares aspects, so do not suppress the category |
-| The reserved-package check never runs under `gradlew test` | The snippet hooks `check` alone | Use boundary version 2, which gates every `Test` task too (the step named in section 8.1 of this guide) |
-| `Ambiguous project: both Maven and Gradle descriptors are active` | The project has both a `pom.xml` and a `build.gradle`, and no policy names the build tool | Remove the descriptor you do not use, or supply a policy that names the configuration explicitly |
+| The reserved-package check never runs under `gradlew test` | The snippet hooks `check` alone | Use boundary version 3, which gates every `Test` task too (the step named in section 8.1 of this guide) |
+| The project root holds both a Maven and a Gradle build descriptor | The project has both a `pom.xml` and a `build.gradle`, and no policy names the build tool | Remove the descriptor you do not use, or supply a policy that names the configuration explicitly |
 
 ## The build succeeds but nothing is enforced
 
@@ -116,10 +121,84 @@ and whether the supervised package was shadowed.
 
 Version gate, unknown fields, and values the enforcement layers cannot honour.
 
+## Many tests fail after one test timed out
+
+Java cannot stop code that ignores its interruption, such as an endless loop. When such code still
+runs after `@StrictTimeout` and a grace period of 50 ms, Ares gives up the test run. The same happens
+when a thread the test started still works, or waits to run a task later:
+
+- The test itself fails with its timeout.
+- Every later test fails with "This test did not run, because the code of the earlier test … did not
+  stop after its timeout." The message leaves the name out when the earlier test is hidden, or when
+  Ares was only reading a failure.
+- The code left behind loses every permission its policy gave. Without an active policy, it keeps
+  what it had.
+- Ares asks the test JVM to end after ten seconds, with exit code 124.
+
+An open `java.net.http.HttpClient` counts as working, even if the test never used it. With JUnit's
+own `@Timeout` on the same test, Ares can end the run although the test stopped.
+
+The common pool, which runs parallel streams and most `CompletableFuture` tasks, counts as long as it
+works. Ares cannot tell whose task that is. If an earlier test left a task there, a later test that
+stops at its timeout still ends the run. Let each test wait for the tasks it started.
+
+A virtual thread the test started counts too, even while it waits. Ares lists virtual threads with
+the help of its agent, so keep the agent in the build, and do not set `jdk.trackAllThreads` to
+`false`. Otherwise Ares misses a virtual thread that waits without a time limit, and it can then go
+on during later tests. Ares does not notice a virtual thread that waits with only code of Java
+itself, such as `Thread.startVirtualThread(latch::await)`. An older virtual thread, from an earlier
+test or a `@BeforeAll` method, counts while it works. A later test that stops at its timeout then
+still ends the run. Let the code that starts virtual threads wait for them.
+
+If a test leaves many threads that are still ending, 50 ms can be too short. A policy of version 2 can
+set a longer time with `theGracePeriodIs`, next to `theStrictTimeoutIs` in
+`regardingTheStrictTimeoutForTheTestCases`.
+
+Results from before the timeout stay. Fix the endless code first, or shut down the executor the code
+left open. The later tests then run again.
+
+Ares guards `@BeforeAll` methods and the constructors of enclosing classes only when its annotations
+are on the class. With the annotations on the methods alone, Ares misses a thread such a constructor
+started. A `@BeforeAll` method still runs in a later class, Ares refuses what it does, and that class
+shows the message about the refused action instead.
+
+The static initialiser of a test class with an active `@Policy`, the argument source of a
+parameterised test and each step of reading a `@TestFactory` get the same limit. JUnit reads an
+argument source on its own thread and works itself in between, so Ares allows five seconds more there.
+It interrupts a source that takes longer, and only its test fails.
+The report can then show the interruption first and the timeout below it, as an added failure.
+If the source ignores that, JUnit cannot go on. Ares then ends the test JVM and names the test in the
+build log, unless the test is hidden or the source belongs to a class. The build tool can then lack
+the results of that test class.
+
+With such a limit, each step of reading a `@TestFactory` runs on a new thread. A plain `ThreadLocal`
+does not carry over between two elements of the stream.
+
+A shutdown hook has the same ten seconds in every run, after a normal end too.
+
+Ares sets no limit for an argument converter, a parameter resolver or a callback of another
+extension. An argument source that gives one argument after another without end has none either,
+since each step of it is quick. A static initialiser has none when only a method carries `@StrictTimeout`,
+or when JUnit initialises the class before Ares sees it. JUnit does so for a static
+`@RegisterExtension` field, and for a static `@TempDir` field when the Ares annotations are on the
+methods only. Put `@StrictTimeout`, `@Policy` and `@Public` on the class and avoid such fields.
+
+A test without `@StrictTimeout` has no time limit. Give the build a limit of its own as well, such
+as `forkedProcessTimeoutInSeconds` in Maven Surefire or `timeout` of Gradle's `test` task. It is the
+last resort when the whole JVM hangs.
+
 ## Timeouts do not fire
 
 Policy resource limits are generated but not dispatched in Postcompile. `@StrictTimeout` is the
 mechanism that applies there.
+
+## The build reports a crashed test JVM after a timeout
+
+`@StrictTimeout` first interrupts student code that runs too long. Some code ignores the
+interruption, such as a loop that never calls a blocking method. Java offers no safe way to stop
+such code, so Ares ends the test JVM, and Maven or Gradle reports a crashed fork. In Precompile, this
+happens at once and leaves no test results. In Postcompile, the results come first, see
+[Many tests fail after one test timed out](#many-tests-fail-after-one-test-timed-out).
 
 ## Notes
 

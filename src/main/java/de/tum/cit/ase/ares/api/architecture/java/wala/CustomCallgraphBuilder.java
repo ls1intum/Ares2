@@ -19,6 +19,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -47,6 +48,7 @@ import com.ibm.wala.ipa.summaries.SummarizedMethod;
 import com.ibm.wala.types.ClassLoaderReference;
 import com.ibm.wala.types.MethodReference;
 import com.ibm.wala.types.TypeReference;
+import com.tngtech.archunit.ArchConfiguration;
 import com.tngtech.archunit.core.domain.Dependency;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
@@ -55,6 +57,7 @@ import com.tngtech.archunit.core.importer.ClassFileImporter;
 import de.tum.cit.ase.ares.api.architecture.java.ForbiddenMethodMatcher;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.util.FileTools;
+import de.tum.cit.ase.ares.api.util.LruCache;
 
 /**
  * Utility to build a call graph for Java binaries using WALA framework.
@@ -113,6 +116,23 @@ public class CustomCallgraphBuilder {
 	private static final Set<Path> OPTIONAL_FRAMEWORK_CANDIDATE_CODE_SOURCES = optionalFrameworkCandidateCodeSources();
 
 	/**
+	 * The largest number of imported dependency class files kept. All 62 policies
+	 * of the SCORE Reproducibility Package reach 42 in one JVM; 1024 leaves room
+	 * for large exercises, and an evicted class is only imported again.
+	 */
+	private static final int MAX_IMPORTED_CLASS_FILES = 1024;
+
+	/**
+	 * Dependency class files already imported in this JVM, keyed by the class name,
+	 * the file's address and the SHA-256 of its bytes. A class file replaced behind
+	 * the same address therefore gets a new key and is imported afresh. Both
+	 * callers import with a plain {@link ClassFileImporter}, so the key needs no
+	 * importer options.
+	 */
+	private static final Map<String, JavaClass> IMPORTED_CLASS_FILES = LruCache
+			.synchronizedCache(MAX_IMPORTED_CLASS_FILES);
+
+	/**
 	 * Trusted framework origins effective for this analysis session, derived from
 	 * the unfiltered classpath handed to the constructor.
 	 */
@@ -128,6 +148,13 @@ public class CustomCallgraphBuilder {
 	private final AnalysisScope scope;
 	private final ClassHierarchy classHierarchy;
 	private CallGraph callGraph;
+
+	/**
+	 * The start of the WALA class name every entry point of {@link #callGraph} has,
+	 * such as {@code Lde/tum/exercise/}, or {@code null} when the entry points were
+	 * not narrowed. The cached graph is handed out again only for the same start.
+	 */
+	private String callGraphEntryPrefix;
 
 	/**
 	 * Creates a call-graph builder for an application classpath.
@@ -265,7 +292,7 @@ public class CustomCallgraphBuilder {
 								ignored -> importJar(importer, classpathEntry.get()));
 						resolved = jarClasses.get(targetName);
 					} else {
-						resolved = importer.importUrl(location).get(targetName);
+						resolved = importClassFile(importer, location, targetName);
 					}
 					pending.addLast(resolved);
 				} catch (RuntimeException exception) {
@@ -274,6 +301,97 @@ public class CustomCallgraphBuilder {
 							exception);
 				}
 			}
+		}
+	}
+
+	/**
+	 * Imports one dependency class file, reusing an earlier import of the same
+	 * bytes. The file is read once and a new import is made from a private copy of
+	 * exactly those bytes. Nothing is kept if ArchUnit's configuration lets it read
+	 * further class files, checked before and after the import.
+	 *
+	 * @param importer   the class importer
+	 * @param location   the class file's address, a {@code file:} URL
+	 * @param targetName the binary class name
+	 * @return the imported class
+	 */
+	private static JavaClass importClassFile(ClassFileImporter importer, URL location, String targetName) {
+		if (importReadsFurtherClassFiles()) {
+			return importer.importUrl(location).get(targetName);
+		}
+		byte[] classFile = readClassFile(location);
+		String key = targetName + "\0" + location + "\0" + sha256Hex(classFile); //$NON-NLS-1$ //$NON-NLS-2$
+		JavaClass known = IMPORTED_CLASS_FILES.get(key);
+		if (known != null) {
+			return known;
+		}
+		JavaClass imported = importCopy(importer, classFile, targetName);
+		if (!importReadsFurtherClassFiles()) {
+			IMPORTED_CLASS_FILES.putIfAbsent(key, imported);
+		}
+		return imported;
+	}
+
+	/**
+	 * Imports a class from given class file bytes through a private copy, which is
+	 * deleted again afterwards. The copy is read back after the import, so an
+	 * import of anything but these bytes is refused rather than kept.
+	 *
+	 * @param importer   the class importer
+	 * @param classFile  the class file bytes
+	 * @param targetName the binary class name
+	 * @return the imported class
+	 * @throws java.io.UncheckedIOException if the copy cannot be written or read
+	 * @throws IllegalStateException        if the copy changed during the import
+	 */
+	private static JavaClass importCopy(ClassFileImporter importer, byte[] classFile, String targetName) {
+		try {
+			Path folder = Files.createTempDirectory("ares-class-import"); //$NON-NLS-1$
+			Path copy = folder.resolve(targetName.substring(targetName.lastIndexOf('.') + 1) + ".class"); //$NON-NLS-1$
+			try {
+				Files.write(copy, classFile);
+				JavaClass imported = importer.importUrl(copy.toUri().toURL()).get(targetName);
+				if (!Arrays.equals(classFile, Files.readAllBytes(copy))) {
+					throw new IllegalStateException("The private copy of " + targetName + " changed during its import"); //$NON-NLS-1$ //$NON-NLS-2$
+				}
+				return imported;
+			} finally {
+				Files.deleteIfExists(copy);
+				Files.deleteIfExists(folder);
+			}
+		} catch (IOException unwritableCopy) {
+			throw new java.io.UncheckedIOException(unwritableCopy);
+		}
+	}
+
+	/**
+	 * Tells whether ArchUnit, as configured, reads further class files to complete
+	 * an import, from the class path or through a class resolver. An import then
+	 * depends on more than the bytes of its own file, for example on the default
+	 * values of an annotation type, so it is not kept.
+	 *
+	 * @return whether an import reads further class files
+	 */
+	private static boolean importReadsFurtherClassFiles() {
+		ArchConfiguration configuration = ArchConfiguration.get();
+		return configuration.resolveMissingDependenciesFromClassPath() || configuration.getClassResolver().isPresent();
+	}
+
+	/**
+	 * Reads the bytes of a class file.
+	 *
+	 * @param location the class file's address, a {@code file:} URL
+	 * @return its bytes
+	 * @throws java.io.UncheckedIOException if the file cannot be read
+	 * @throws IllegalArgumentException     if the address is no valid URI
+	 */
+	private static byte[] readClassFile(URL location) {
+		try {
+			return Files.readAllBytes(Path.of(location.toURI()));
+		} catch (IOException unreadableClassFile) {
+			throw new java.io.UncheckedIOException(unreadableClassFile);
+		} catch (java.net.URISyntaxException malformedAddress) {
+			throw new IllegalArgumentException(malformedAddress);
 		}
 	}
 
@@ -702,6 +820,14 @@ public class CustomCallgraphBuilder {
 				});
 	}
 
+	/**
+	 * Lists those direct subclasses of a class that Ares itself can load. A
+	 * subclass found only on the analysed class path is left out, and so is every
+	 * subclass of a class the analysis does not know.
+	 *
+	 * @param typeName the binary name of the class, such as {@code p.Base}
+	 * @return the direct subclasses, empty if there are none
+	 */
 	@SuppressWarnings("unused")
 	public Set<JavaClass> getImmediateSubclasses(String typeName) {
 		TypeReference reference = TypeReference.find(ClassLoaderReference.Application,
@@ -714,7 +840,8 @@ public class CustomCallgraphBuilder {
 			return Collections.emptySet();
 		}
 		return classHierarchy.getImmediateSubclasses(clazz).stream().map(IClass::getName).map(Object::toString)
-				.map(this::tryResolve).filter(Optional::isPresent).map(Optional::get).collect(Collectors.toSet());
+				.map(walaName -> walaName.substring(1).replace('/', '.')).map(this::tryResolve)
+				.filter(Optional::isPresent).map(Optional::get).collect(Collectors.toSet());
 	}
 
 	/**
@@ -723,26 +850,63 @@ public class CustomCallgraphBuilder {
 	 * for a different analysis target. Entry points are the methods of the
 	 * application classes in the widened hierarchy that lie inside the package
 	 * being analysed. The widening is what lets a class whose supertype sits
-	 * elsewhere into the hierarchy at all.
+	 * elsewhere into the hierarchy at all. The package is read from the first
+	 * classpath entry; when it names none, every application class is an entry
+	 * point.
 	 *
 	 * @param classPathToAnalyze the classpath to analyse
 	 * @return the constructed or cached call graph
 	 */
 	public synchronized CallGraph buildCallGraph(String classPathToAnalyze) {
+		return buildNarrowedCallGraph(classPathToAnalyze, derivePackagePrefix(classPathToAnalyze));
+	}
+
+	/**
+	 * Builds the call graph for the given classpath with entry points only in the
+	 * named package and its subpackages. A generated test needs this: it analyses
+	 * its whole class path, where every library class would otherwise be an entry
+	 * point and a library's own call would be blamed on the student.
+	 *
+	 * @param classPathToAnalyze the classpath to analyse
+	 * @param supervisedPackage  the package of the student code, such as
+	 *                           {@code de.tum.exercise}
+	 * @return the constructed or cached call graph
+	 * @throws SecurityException if the package is missing or blank
+	 */
+	public synchronized CallGraph buildCallGraph(String classPathToAnalyze, String supervisedPackage) {
+		if (supervisedPackage == null || supervisedPackage.isBlank()) {
+			throw new SecurityException(Messages.localized("security.architecture.scope.missing"));
+		}
+		return buildNarrowedCallGraph(classPathToAnalyze, "L" + supervisedPackage.replace('.', '/') + "/");
+	}
+
+	/**
+	 * Builds the call graph, or hands out the cached one if it was built for the
+	 * same entry points, which are the application methods whose class's WALA name
+	 * starts with the given prefix, or all of them for {@code null}. Another
+	 * classpath than the constructor's is refused even on the first call, since the
+	 * hierarchy and trust boundary are fixed then. JDK methods stay opaque: the
+	 * call into them is recorded, their bodies are not analysed.
+	 *
+	 * @param classPathToAnalyze  the classpath to analyse
+	 * @param narrowPackagePrefix the start of the WALA class name, or {@code null}
+	 * @return the constructed or cached call graph
+	 * @throws SecurityException if the classpath or the prefix differs from what
+	 *                           this builder was made or used for
+	 */
+	private CallGraph buildNarrowedCallGraph(String classPathToAnalyze, String narrowPackagePrefix) {
 		String filteredClassPathToAnalyse = filterClassPath(classPathToAnalyze, trustedFrameworkCodeSources);
 		validateClassPath(filteredClassPathToAnalyse);
-		// The class hierarchy and the effective trust boundary are both fixed at
-		// construction time from the constructor's classpath. Analysing a different
-		// target would silently reuse them, so reject it on the first call too and
-		// not only once a graph has been cached.
 		if (!constructionClassPath.equals(filteredClassPathToAnalyse)) {
 			throw new SecurityException(Messages.localized("security.architecture.build.call.graph.error"));
 		}
 		if (callGraph != null) {
+			if (!Objects.equals(narrowPackagePrefix, callGraphEntryPrefix)) {
+				throw new SecurityException(Messages.localized("security.architecture.build.call.graph.error"));
+			}
 			return callGraph;
 		}
 		try {
-			String narrowPackagePrefix = derivePackagePrefix(classPathToAnalyze);
 			List<DefaultEntrypoint> customEntryPoints = ReachabilityChecker
 					.getEntryPointsFromStudentSubmission(filteredClassPathToAnalyse, classHierarchy).stream()
 					.filter(ep -> narrowPackagePrefix == null
@@ -751,28 +915,11 @@ public class CustomCallgraphBuilder {
 			AnalysisOptions options = new AnalysisOptions(scope, customEntryPoints);
 			CallGraphBuilder<?> builder = Util.makeZeroOneCFABuilder(Language.JAVA, options, new AnalysisCacheImpl(),
 					classHierarchy);
-			// Util.makeZeroOneCFABuilder installs the default + bypass selectors on
-			// options. Wrap
-			// them with a primordial-blackbox selector so WALA stops descending into JDK
-			// methods:
-			// the call edge from student code to a JDK method is still recorded (so policy
-			// checks
-			// for "calls java.io.FileInputStream.<init>" continue to work), but WALA does
-			// not load
-			// or analyse the JDK method's bytecode. The class hierarchy still contains all
-			// JDK
-			// types, so Ares' lookup-based policy decisions are unaffected.
-			// SSAPropagationCallGraphBuilder
-			// reads options.getMethodTargetSelector() dynamically (see
-			// SSAPropagationCallGraphBuilder.java
-			// around line 1577 in WALA 1.6.12), so wrapping after makeZeroOneCFABuilder
-			// takes effect.
 			options.setSelector(new JdkOpaqueMethodTargetSelector(options.getMethodTargetSelector(), classHierarchy));
 			callGraph = builder.makeCallGraph(options, null);
+			callGraphEntryPrefix = narrowPackagePrefix;
 			return callGraph;
 		} catch (Exception e) {
-			// Chain the cause so a genuine analysis failure is diagnosable and never
-			// silently mistaken for a clean result.
 			throw new SecurityException(Messages.localized("security.architecture.build.call.graph.error"), e);
 		}
 	}

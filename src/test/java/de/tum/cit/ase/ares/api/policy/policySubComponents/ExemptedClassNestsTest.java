@@ -2,6 +2,7 @@ package de.tum.cit.ase.ares.api.policy.policySubComponents;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -13,10 +14,14 @@ import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -26,6 +31,12 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.MockedStatic;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 import de.tum.cit.ase.ares.api.localization.Messages;
 
@@ -123,6 +134,116 @@ class ExemptedClassNestsTest {
 		write(testOutput, member, classFile(member));
 		assertEquals(List.of(ordinary, member),
 				ExemptedClassNests.expandFromTestOutput(List.of(ordinary, member), testOutput));
+	}
+
+	/**
+	 * A test class file rewritten between two reads yields the nest of its new
+	 * bytes, and dropping the kept nests changes no result.
+	 *
+	 * @throws Exception if the class file cannot be written or the cache not
+	 *                   reached
+	 */
+	@Test
+	void aRewrittenTestClassFileIsReadAfresh(@TempDir Path testOutput) throws Exception {
+		write(testOutput, HOST, classFile(HOST));
+		List<String> withMembers = ExemptedClassNests.expandFromTestOutput(List.of(HOST), testOutput);
+		write(testOutput, HOST, minimal(Variant.VALID, HOST.replace('.', '/')));
+		List<String> withoutMembers = ExemptedClassNests.expandFromTestOutput(List.of(HOST), testOutput);
+		assertTrue(withMembers.size() > 1, withMembers.toString());
+		assertEquals(List.of(HOST), withoutMembers);
+
+		java.lang.reflect.Field cache = ExemptedClassNests.class.getDeclaredField("NEST_MEMBERS");
+		cache.setAccessible(true);
+		((java.util.Map<?, ?>) cache.get(null)).clear();
+		write(testOutput, HOST, classFile(HOST));
+		assertEquals(withMembers, ExemptedClassNests.expandFromTestOutput(List.of(HOST), testOutput));
+	}
+
+	/**
+	 * Changing the caller's array after a read changes nothing a later read of the
+	 * original bytes returns, and the nest kept for a key is always the nest of the
+	 * key's own bytes, even while another thread keeps rewriting the caller's array
+	 * during reads.
+	 *
+	 * @throws Exception if the cache cannot be reached or the thread not stopped
+	 */
+	@Test
+	void aCallerChangingItsArrayCannotPutMembersUnderOtherBytes() throws Exception {
+		byte[] legitimate = minimal(Variant.VALID);
+		int memberByte = indexOfMemberSuffix(legitimate);
+		byte[] callers = legitimate.clone();
+		List<String> first = ExemptedClassNests.nestMembersOf("x.T", callers);
+		callers[memberByte] = 'B';
+		assertEquals(first, ExemptedClassNests.nestMembersOf("x.T", legitimate.clone()));
+		assertEquals(List.of("x.T$A"), first);
+
+		java.util.Map<?, ?> cache = nestCache();
+		byte[] shared = legitimate.clone();
+		java.util.concurrent.atomic.AtomicBoolean running = new java.util.concurrent.atomic.AtomicBoolean(true);
+		Thread rewriter = new Thread(() -> {
+			while (running.get()) {
+				shared[memberByte] = shared[memberByte] == 'A' ? (byte) 'B' : (byte) 'A';
+			}
+		});
+		rewriter.start();
+		try {
+			for (int round = 0; round < 2000; round++) {
+				cache.clear();
+				ExemptedClassNests.nestMembersOf("x.T", shared);
+				assertEveryKeptNestMatchesItsKey(cache);
+			}
+		} finally {
+			running.set(false);
+			rewriter.join();
+		}
+	}
+
+	/**
+	 * Checks that every kept nest is the one its key's bytes list.
+	 *
+	 * @param cache the kept nests
+	 * @throws ReflectiveOperationException if a key cannot be read
+	 */
+	private static void assertEveryKeptNestMatchesItsKey(java.util.Map<?, ?> cache)
+			throws ReflectiveOperationException {
+		for (java.util.Map.Entry<?, ?> entry : java.util.List.copyOf(cache.entrySet())) {
+			java.lang.reflect.Method bytes = entry.getKey().getClass().getDeclaredMethod("classFile");
+			bytes.setAccessible(true);
+			java.nio.ByteBuffer keyBytes = (java.nio.ByteBuffer) bytes.invoke(entry.getKey());
+			byte[] copy = new byte[keyBytes.remaining()];
+			keyBytes.duplicate().get(copy);
+			char member = copy[indexOfMemberSuffix(copy)] == 'A' ? 'A' : 'B';
+			assertEquals(List.of("x.T$" + member), entry.getValue());
+		}
+	}
+
+	/**
+	 * Returns the kept nests.
+	 *
+	 * @return the cache
+	 * @throws ReflectiveOperationException if the field cannot be read
+	 */
+	private static java.util.Map<?, ?> nestCache() throws ReflectiveOperationException {
+		java.lang.reflect.Field cache = ExemptedClassNests.class.getDeclaredField("NEST_MEMBERS");
+		cache.setAccessible(true);
+		return (java.util.Map<?, ?>) cache.get(null);
+	}
+
+	/**
+	 * Finds the last character of {@code x/T$A} in a minimal class file, the one
+	 * that names the nest member.
+	 *
+	 * @param classFile the class file bytes
+	 * @return the index of that character
+	 */
+	private static int indexOfMemberSuffix(byte[] classFile) {
+		byte[] prefix = "x/T$".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+		for (int index = 0; index + prefix.length < classFile.length; index++) {
+			if (Arrays.equals(Arrays.copyOfRange(classFile, index, index + prefix.length), prefix)) {
+				return index + prefix.length;
+			}
+		}
+		throw new AssertionError("the minimal class file names no member");
 	}
 
 	/** The refusal reads in both English and German. */
@@ -285,6 +406,28 @@ class ExemptedClassNestsTest {
 	void aClassFileOfExactlyTheCapIsRead(@TempDir Path testOutput) throws Exception {
 		write(testOutput, "x.T", padded(ExemptedClassNests.MAX_CLASS_FILE_BYTES));
 		assertEquals(List.of("x.T", "x.T$A"), ExemptedClassNests.expandFromTestOutput(List.of("x.T"), testOutput));
+	}
+
+	/**
+	 * A class file of exactly the size up to which nests are kept is kept, one a
+	 * byte larger is read in full every time but never kept, so the kept bytes stay
+	 * bounded.
+	 *
+	 * @throws Exception if the class file cannot be built or the cache not reached
+	 */
+	@Test
+	void onlyAClassFileUpToTheKeptSizeIsKept() throws Exception {
+		java.util.Map<?, ?> cache = nestCache();
+		cache.clear();
+		assertEquals(List.of("x.T$A"),
+				ExemptedClassNests.nestMembersOf("x.T", padded(ExemptedClassNests.MAX_KEPT_CLASS_FILE_BYTES)));
+		assertEquals(1, cache.size());
+
+		cache.clear();
+		byte[] oversized = padded(ExemptedClassNests.MAX_KEPT_CLASS_FILE_BYTES + 1);
+		assertEquals(List.of("x.T$A"), ExemptedClassNests.nestMembersOf("x.T", oversized));
+		assertEquals(List.of("x.T$A"), ExemptedClassNests.nestMembersOf("x.T", oversized));
+		assertTrue(cache.isEmpty(), cache.toString());
 	}
 
 	/**
@@ -492,6 +635,70 @@ class ExemptedClassNestsTest {
 		Files.write(Path.of(internal + ".class"), minimal(Variant.VALID, internal));
 		assertThrows(SecurityException.class, () -> ExemptedClassNests.expandFromTestOutput(List.of(name), out));
 		assertEquals(List.of(name), ExemptedClassNests.expandFromTestOutput(List.of(name), Path.of("/")));
+	}
+
+	/** The utility class refuses to be built. */
+	@Test
+	void refusesToBeInstantiated() throws ReflectiveOperationException {
+		Constructor<ExemptedClassNests> constructor = ExemptedClassNests.class.getDeclaredConstructor();
+		constructor.setAccessible(true);
+		InvocationTargetException thrown = assertThrows(InvocationTargetException.class, constructor::newInstance);
+		SecurityException cause = assertInstanceOf(SecurityException.class, thrown.getCause());
+		assertEquals(Messages.localized("security.general.utility.initialization", "ExemptedClassNests"),
+				cause.getMessage());
+	}
+
+	/**
+	 * A folder in the production output the scan cannot open fails the scan closed,
+	 * with the reason kept as the cause.
+	 */
+	@Test
+	void anUnreadableFolderInTheProductionOutputFailsTheScan(@TempDir Path production) throws Exception {
+		Path locked = Files.createDirectories(production.resolve("example/nest"));
+		try {
+			lock(locked);
+			SecurityException refused = assertThrows(SecurityException.class, () -> ExemptedClassNests
+					.requireNoProductionClassNamedLikeAnExemptedOne(production, "example.nest", List.of(HOST)));
+			assertEquals(Messages.localized("security.policy.exempted.class.output.unreadable", production),
+					refused.getMessage());
+			assertNotNull(refused.getCause());
+		} finally {
+			unlock(locked);
+		}
+	}
+
+	/** A test class file Ares cannot open is refused like a missing one. */
+	@Test
+	void anUnreadableTestClassFileIsRefused(@TempDir Path testOutput) throws Exception {
+		write(testOutput, HOST, classFile(HOST));
+		Path file = testOutput.resolve(HOST.replace('.', '/') + ".class");
+		try {
+			lock(file);
+			SecurityException refused = assertThrows(SecurityException.class,
+					() -> ExemptedClassNests.expandFromTestOutput(List.of(HOST), testOutput));
+			assertTrue(refused.getMessage().contains(HOST), refused.getMessage());
+		} finally {
+			unlock(file);
+		}
+	}
+
+	/**
+	 * Takes every permission from a file or folder, or skips the test where the
+	 * platform or the current user cannot enforce that.
+	 */
+	private static void lock(Path path) throws IOException {
+		Assumptions.assumeTrue(path.getFileSystem().supportedFileAttributeViews().contains("posix"),
+				"POSIX permissions are unavailable");
+		Files.setPosixFilePermissions(path, EnumSet.noneOf(PosixFilePermission.class));
+		Assumptions.assumeFalse(Files.isReadable(path), "The current user can read a locked path");
+	}
+
+	/** Gives the owner back full access, so the temporary folder can be removed. */
+	private static void unlock(Path path) throws IOException {
+		if (path.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+			Files.setPosixFilePermissions(path, EnumSet.of(PosixFilePermission.OWNER_READ,
+					PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE));
+		}
 	}
 
 	/** Reads a compiled fixture's bytes. */
@@ -1021,5 +1228,35 @@ class ExemptedClassNestsTest {
 		if (variant == Variant.WRONG_LENGTH) {
 			out.writeShort(0);
 		}
+	}
+
+	/**
+	 * An essential entry without a class file is kept by its exact name and noted
+	 * quietly, at debug level, so a reader of the log can see why it gained no
+	 * nested classes.
+	 */
+	@Test
+	void anEntryWithoutAClassFileIsNotedQuietly() {
+		String missing = "example.nest.NoSuchClass";
+		Logger logger = (Logger) LoggerFactory.getLogger(ExemptedClassNests.class);
+		Level previousLevel = logger.getLevel();
+		ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		logger.addAppender(appender);
+		logger.setLevel(Level.DEBUG);
+		List<String> exempted;
+		try {
+			exempted = ExemptedClassNests.expandThroughLoader(List.of(missing), LOADER);
+		} finally {
+			logger.setLevel(previousLevel);
+			logger.detachAppender(appender);
+		}
+
+		assertEquals(List.of(missing), exempted);
+		assertTrue(
+				appender.list.stream()
+						.anyMatch(event -> event.getLevel() == Level.DEBUG
+								&& Arrays.asList(event.getArgumentArray()).contains(missing)),
+				appender.list.toString());
 	}
 }

@@ -32,6 +32,7 @@ that too.
 | [Allowing exactly one host](./allowing-exactly-one-host.md) | Planned | Permit one host and port, and why a wildcard host is almost never what you want |
 | [Using a library that reflects](./using-a-library-that-reflects.md) | Planned | Keep a reflective dependency working without disabling the reflection rules wholesale |
 | [Setting time and memory budgets](./setting-time-and-memory-budgets.md) | Planned | Resource limits, which mode enforces them today, and what to use in the meantime |
+| [Building on presets and a parent policy](./building-on-presets.md) | Written | Start a policy from ready-made presets or a shared parent file, and what each layer can change |
 
 ## Notes
 

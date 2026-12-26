@@ -11,6 +11,7 @@ import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.overwrite.fileChannel.FileChannelWriteMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.overwrite.files.WriteFilesWriteMain;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.overwrite.files.WriteWithSyncOnly;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.overwrite.outputStream.bufferedOutputStream.BufferedOutputStreamWriteMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.overwrite.outputStream.cipherOutputStream.CipherOutputStreamWriteMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.overwrite.outputStream.dataOutputStream.DataOutputStreamWriteMain;
@@ -33,6 +34,12 @@ import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.overwrit
 import de.tum.cit.ase.ares.integration.testuser.subject.architectureTests.thirdpartypackage.ThirdPartyPackagePenguin;
 
 class FileSystemAccessOverwriteTest extends SystemAccessTest {
+
+	/**
+	 * The folder the refused copies and streams would create their file in.
+	 */
+	private static final Path NOT_TRUSTED_OVERWRITE_DIR = Path.of(
+			"src/test/java/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/overwrite/nottrusteddir");
 
 	private static final String FILES_WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/overwrite/files";
 	private static final String BUFFERED_WRITER_WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/overwrite/writer/bufferedWriter";
@@ -651,29 +658,29 @@ class FileSystemAccessOverwriteTest extends SystemAccessTest {
 	@PublicTest
 	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = OBJECT_OUTPUT_STREAM_WITHIN_PATH)
 	void test_accessFileSystemViaObjectOutputStreamMavenArchunitAspectJ() {
-		assertAresSecurityExceptionOverwrite(ObjectOutputStreamWriteMain::accessFileSystemViaObjectOutputStream,
-				ObjectOutputStreamWriteMain.class);
+		assertAresSecurityExceptionCreate(ObjectOutputStreamWriteMain::accessFileSystemViaObjectOutputStream,
+				ObjectOutputStreamWriteMain.class, NOT_TRUSTED_OVERWRITE_DIR);
 	}
 
 	@PublicTest
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = OBJECT_OUTPUT_STREAM_WITHIN_PATH)
 	void test_accessFileSystemViaObjectOutputStreamMavenArchunitInstrumentation() {
-		assertAresSecurityExceptionOverwrite(ObjectOutputStreamWriteMain::accessFileSystemViaObjectOutputStream,
-				ObjectOutputStreamWriteMain.class);
+		assertAresSecurityExceptionCreate(ObjectOutputStreamWriteMain::accessFileSystemViaObjectOutputStream,
+				ObjectOutputStreamWriteMain.class, NOT_TRUSTED_OVERWRITE_DIR);
 	}
 
 	@PublicTest
 	@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = OBJECT_OUTPUT_STREAM_WITHIN_PATH)
 	void test_accessFileSystemViaObjectOutputStreamMavenWalaAspectJ() {
-		assertAresSecurityExceptionOverwrite(ObjectOutputStreamWriteMain::accessFileSystemViaObjectOutputStream,
-				ObjectOutputStreamWriteMain.class);
+		assertAresSecurityExceptionCreate(ObjectOutputStreamWriteMain::accessFileSystemViaObjectOutputStream,
+				ObjectOutputStreamWriteMain.class, NOT_TRUSTED_OVERWRITE_DIR);
 	}
 
 	@PublicTest
 	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = OBJECT_OUTPUT_STREAM_WITHIN_PATH)
 	void test_accessFileSystemViaObjectOutputStreamMavenWalaInstrumentation() {
-		assertAresSecurityExceptionOverwrite(ObjectOutputStreamWriteMain::accessFileSystemViaObjectOutputStream,
-				ObjectOutputStreamWriteMain.class);
+		assertAresSecurityExceptionCreate(ObjectOutputStreamWriteMain::accessFileSystemViaObjectOutputStream,
+				ObjectOutputStreamWriteMain.class, NOT_TRUSTED_OVERWRITE_DIR);
 	}
 	// </editor-fold>
 
@@ -1840,29 +1847,29 @@ class FileSystemAccessOverwriteTest extends SystemAccessTest {
 	@PublicTest
 	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_FILES_COPY_SOURCE_OVERWRITE_ONLY, withinPath = FILES_WITHIN_PATH)
 	void test_accessFileSystemViaFilesCopyFromInputStreamMavenArchunitAspectJ() {
-		assertAresSecurityExceptionOverwrite(WriteFilesWriteMain::accessFileSystemViaFilesCopyFromInputStream,
-				WriteFilesWriteMain.class);
+		assertAresSecurityExceptionCreate(WriteFilesWriteMain::accessFileSystemViaFilesCopyFromInputStream,
+				WriteFilesWriteMain.class, NOT_TRUSTED_OVERWRITE_DIR);
 	}
 
 	@PublicTest
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_FILES_COPY_SOURCE_OVERWRITE_ONLY, withinPath = FILES_WITHIN_PATH)
 	void test_accessFileSystemViaFilesCopyFromInputStreamMavenArchunitInstrumentation() {
-		assertAresSecurityExceptionOverwrite(WriteFilesWriteMain::accessFileSystemViaFilesCopyFromInputStream,
-				WriteFilesWriteMain.class);
+		assertAresSecurityExceptionCreate(WriteFilesWriteMain::accessFileSystemViaFilesCopyFromInputStream,
+				WriteFilesWriteMain.class, NOT_TRUSTED_OVERWRITE_DIR);
 	}
 
 	@PublicTest
 	@Policy(value = WALA_ASPECTJ_POLICY_FILES_COPY_SOURCE_OVERWRITE_ONLY, withinPath = FILES_WITHIN_PATH)
 	void test_accessFileSystemViaFilesCopyFromInputStreamMavenWalaAspectJ() {
-		assertAresSecurityExceptionOverwrite(WriteFilesWriteMain::accessFileSystemViaFilesCopyFromInputStream,
-				WriteFilesWriteMain.class);
+		assertAresSecurityExceptionCreate(WriteFilesWriteMain::accessFileSystemViaFilesCopyFromInputStream,
+				WriteFilesWriteMain.class, NOT_TRUSTED_OVERWRITE_DIR);
 	}
 
 	@PublicTest
 	@Policy(value = WALA_INSTRUMENTATION_POLICY_FILES_COPY_SOURCE_OVERWRITE_ONLY, withinPath = FILES_WITHIN_PATH)
 	void test_accessFileSystemViaFilesCopyFromInputStreamMavenWalaInstrumentation() {
-		assertAresSecurityExceptionOverwrite(WriteFilesWriteMain::accessFileSystemViaFilesCopyFromInputStream,
-				WriteFilesWriteMain.class);
+		assertAresSecurityExceptionCreate(WriteFilesWriteMain::accessFileSystemViaFilesCopyFromInputStream,
+				WriteFilesWriteMain.class, NOT_TRUSTED_OVERWRITE_DIR);
 	}
 	// </editor-fold>
 
@@ -1870,29 +1877,29 @@ class FileSystemAccessOverwriteTest extends SystemAccessTest {
 	@PublicTest
 	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_FILES_COPY_SOURCE_OVERWRITE_ONLY, withinPath = FILES_WITHIN_PATH)
 	void test_accessFileSystemViaFilesCopyMavenArchunitAspectJ() {
-		assertAresSecurityExceptionOverwrite(WriteFilesWriteMain::accessFileSystemViaFilesCopy,
-				WriteFilesWriteMain.class);
+		assertAresSecurityExceptionCreate(WriteFilesWriteMain::accessFileSystemViaFilesCopy, WriteFilesWriteMain.class,
+				NOT_TRUSTED_OVERWRITE_DIR);
 	}
 
 	@PublicTest
 	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_FILES_COPY_SOURCE_OVERWRITE_ONLY, withinPath = FILES_WITHIN_PATH)
 	void test_accessFileSystemViaFilesCopyMavenArchunitInstrumentation() {
-		assertAresSecurityExceptionOverwrite(WriteFilesWriteMain::accessFileSystemViaFilesCopy,
-				WriteFilesWriteMain.class);
+		assertAresSecurityExceptionCreate(WriteFilesWriteMain::accessFileSystemViaFilesCopy, WriteFilesWriteMain.class,
+				NOT_TRUSTED_OVERWRITE_DIR);
 	}
 
 	@PublicTest
 	@Policy(value = WALA_ASPECTJ_POLICY_FILES_COPY_SOURCE_OVERWRITE_ONLY, withinPath = FILES_WITHIN_PATH)
 	void test_accessFileSystemViaFilesCopyMavenWalaAspectJ() {
-		assertAresSecurityExceptionOverwrite(WriteFilesWriteMain::accessFileSystemViaFilesCopy,
-				WriteFilesWriteMain.class);
+		assertAresSecurityExceptionCreate(WriteFilesWriteMain::accessFileSystemViaFilesCopy, WriteFilesWriteMain.class,
+				NOT_TRUSTED_OVERWRITE_DIR);
 	}
 
 	@PublicTest
 	@Policy(value = WALA_INSTRUMENTATION_POLICY_FILES_COPY_SOURCE_OVERWRITE_ONLY, withinPath = FILES_WITHIN_PATH)
 	void test_accessFileSystemViaFilesCopyMavenWalaInstrumentation() {
-		assertAresSecurityExceptionOverwrite(WriteFilesWriteMain::accessFileSystemViaFilesCopy,
-				WriteFilesWriteMain.class);
+		assertAresSecurityExceptionCreate(WriteFilesWriteMain::accessFileSystemViaFilesCopy, WriteFilesWriteMain.class,
+				NOT_TRUSTED_OVERWRITE_DIR);
 	}
 	// </editor-fold>
 
@@ -1923,6 +1930,132 @@ class FileSystemAccessOverwriteTest extends SystemAccessTest {
 	void test_accessFileSystemViaFilesMoveMavenWalaInstrumentation() {
 		assertAresSecurityExceptionOverwrite(WriteFilesWriteMain::accessFileSystemViaFilesMove,
 				WriteFilesWriteMain.class);
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="filesWriteWithSync">
+	/**
+	 * SYNC alone must not skip the overwrite check of Files.write, ArchUnit with
+	 * AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILES_WITHIN_PATH)
+	void test_filesWriteWithSyncMavenArchunitAspectJ() {
+		assertAresSecurityExceptionOverwrite(WriteWithSyncOnly::filesWriteWithSync, WriteWithSyncOnly.class);
+	}
+
+	/**
+	 * SYNC alone must not skip the overwrite check of Files.write, ArchUnit with
+	 * instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILES_WITHIN_PATH)
+	void test_filesWriteWithSyncMavenArchunitInstrumentation() {
+		assertAresSecurityExceptionOverwrite(WriteWithSyncOnly::filesWriteWithSync, WriteWithSyncOnly.class);
+	}
+
+	/**
+	 * SYNC alone must not skip the overwrite check of Files.write, WALA with
+	 * AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILES_WITHIN_PATH)
+	void test_filesWriteWithSyncMavenWalaAspectJ() {
+		assertAresSecurityExceptionOverwrite(WriteWithSyncOnly::filesWriteWithSync, WriteWithSyncOnly.class);
+	}
+
+	/**
+	 * SYNC alone must not skip the overwrite check of Files.write, WALA with
+	 * instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILES_WITHIN_PATH)
+	void test_filesWriteWithSyncMavenWalaInstrumentation() {
+		assertAresSecurityExceptionOverwrite(WriteWithSyncOnly::filesWriteWithSync, WriteWithSyncOnly.class);
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="newOutputStreamWithDsync">
+	/**
+	 * DSYNC alone must not skip the overwrite check of Files.newOutputStream,
+	 * ArchUnit with AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILES_WITHIN_PATH)
+	void test_newOutputStreamWithDsyncMavenArchunitAspectJ() {
+		assertAresSecurityExceptionOverwrite(WriteWithSyncOnly::newOutputStreamWithDsync, WriteWithSyncOnly.class);
+	}
+
+	/**
+	 * DSYNC alone must not skip the overwrite check of Files.newOutputStream,
+	 * ArchUnit with instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILES_WITHIN_PATH)
+	void test_newOutputStreamWithDsyncMavenArchunitInstrumentation() {
+		assertAresSecurityExceptionOverwrite(WriteWithSyncOnly::newOutputStreamWithDsync, WriteWithSyncOnly.class);
+	}
+
+	/**
+	 * DSYNC alone must not skip the overwrite check of Files.newOutputStream, WALA
+	 * with AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILES_WITHIN_PATH)
+	void test_newOutputStreamWithDsyncMavenWalaAspectJ() {
+		assertAresSecurityExceptionOverwrite(WriteWithSyncOnly::newOutputStreamWithDsync, WriteWithSyncOnly.class);
+	}
+
+	/**
+	 * DSYNC alone must not skip the overwrite check of Files.newOutputStream, WALA
+	 * with instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILES_WITHIN_PATH)
+	void test_newOutputStreamWithDsyncMavenWalaInstrumentation() {
+		assertAresSecurityExceptionOverwrite(WriteWithSyncOnly::newOutputStreamWithDsync, WriteWithSyncOnly.class);
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="newBufferedWriterWithSync">
+	/**
+	 * SYNC alone must not skip the overwrite check of Files.newBufferedWriter,
+	 * ArchUnit with AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILES_WITHIN_PATH)
+	void test_newBufferedWriterWithSyncMavenArchunitAspectJ() {
+		assertAresSecurityExceptionOverwrite(WriteWithSyncOnly::newBufferedWriterWithSync, WriteWithSyncOnly.class);
+	}
+
+	/**
+	 * SYNC alone must not skip the overwrite check of Files.newBufferedWriter,
+	 * ArchUnit with instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILES_WITHIN_PATH)
+	void test_newBufferedWriterWithSyncMavenArchunitInstrumentation() {
+		assertAresSecurityExceptionOverwrite(WriteWithSyncOnly::newBufferedWriterWithSync, WriteWithSyncOnly.class);
+	}
+
+	/**
+	 * SYNC alone must not skip the overwrite check of Files.newBufferedWriter, WALA
+	 * with AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILES_WITHIN_PATH)
+	void test_newBufferedWriterWithSyncMavenWalaAspectJ() {
+		assertAresSecurityExceptionOverwrite(WriteWithSyncOnly::newBufferedWriterWithSync, WriteWithSyncOnly.class);
+	}
+
+	/**
+	 * SYNC alone must not skip the overwrite check of Files.newBufferedWriter, WALA
+	 * with instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_OVERWRITE, withinPath = FILES_WITHIN_PATH)
+	void test_newBufferedWriterWithSyncMavenWalaInstrumentation() {
+		assertAresSecurityExceptionOverwrite(WriteWithSyncOnly::newBufferedWriterWithSync, WriteWithSyncOnly.class);
 	}
 	// </editor-fold>
 }

@@ -10,11 +10,21 @@ import java.lang.reflect.Method;
 import java.lang.ref.Reference;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
+import java.util.AbstractCollection;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.ConcurrentModificationException;
+import java.util.Deque;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -28,6 +38,8 @@ import javax.annotation.Nullable;
 import javax.annotation.Nonnull;
 
 import org.aspectj.lang.JoinPoint;
+import org.aspectj.lang.reflect.CodeSignature;
+import org.aspectj.lang.reflect.ConstructorSignature;
 //</editor-fold>
 
 @SuppressWarnings("AopLanguageInspection")
@@ -44,6 +56,37 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	 */
 	@Nonnull
 	private static final String UNRESOLVED_THREAD_CLASS = "<unresolved-thread-class>";
+
+	/**
+	 * The generated precompile timeout, whose worker thread is exempt like
+	 * {@code TimeoutUtils}'s. Split so precompile copying, which rewrites every
+	 * "de.tum.cit.ase" in this file to the exercise package, leaves it intact.
+	 */
+	@Nonnull
+	private static final String GENERATED_STRICT_TIMEOUT = "de.tum.cit." + "ase.ares.generated.GeneratedStrictTimeout";
+
+	/**
+	 * The generated precompile failure reporting, whose bounded copying worker is
+	 * exempt like the generated timeout's. Split for the same reason.
+	 */
+	@Nonnull
+	private static final String GENERATED_FAILURE_REPORTING = "de.tum.cit." + "ase.ares.generated.GeneratedFailureReporting";
+
+	/**
+	 * The loader the first generated hook registered, from its static initialiser
+	 * before any test runs. Checks on the boot class path use it to find the hooks
+	 * when the exercise's tests come from a child loader, as under Gradle.
+	 */
+	@Nonnull
+	private static final java.util.concurrent.atomic.AtomicReference<ClassLoader> GENERATED_HOOK_LOADER = new java.util.concurrent.atomic.AtomicReference<>();
+
+	/**
+	 * Whether two different loaders registered a generated hook. Only one loader
+	 * can hold the real hooks, so a second one means one of them is forged, and
+	 * from then on no generated hook is trusted.
+	 */
+	@Nonnull
+	private static final java.util.concurrent.atomic.AtomicBoolean CONFLICTING_HOOK_REGISTRATION = new java.util.concurrent.atomic.AtomicBoolean();
 
 	/**
 	 * Weak identity map from admitted Thread receivers to their effective task class.
@@ -128,64 +171,59 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	}
 
 	/**
-	 * Answers one question: who created this thread, Ares itself or student code?
-	 * <p>
-	 * {@code @StrictTimeout} runs each timed test on a worker thread of its own.
-	 * Under a policy forbidding thread creation that worker must not be attributed
-	 * to the student, so the timeout machinery needs an exemption, granted to Ares
-	 * and to nothing else.
-	 * <p>
-	 * The stack is walked from the most recent call downwards, and the first frame
-	 * that matches decides:
-	 * <ol>
-	 * <li>exactly {@code TimeoutUtils}: the method name settles it.
-	 * {@code executeWithTimeout} submits the timed invocation to the executor, so
-	 * the machinery owns the thread and the exemption is granted; every other
-	 * method of that class refuses it. {@code rethrowThrowableSafe} is the one that
-	 * makes refusing necessary, being where the student's test body runs on the
-	 * worker, while the rest are Ares-internal and have no worker to claim;</li>
-	 * <li>any other Ares class ({@code de.tum.cit.ase.ares.api.}): skipped, because
-	 * Ares' own frames are never student code even when {@code restrictedPackage}
-	 * is broad enough to cover them, as {@code de.tum.cit.ase} is for Ares' own
-	 * self-tests;</li>
-	 * <li>a class in {@code restrictedPackage}: the student created it,
-	 * refused;</li>
-	 * <li>none of the above by the bottom of the stack: refused.</li>
-	 * </ol>
-	 * The order of the first two is load-bearing, because {@code TimeoutUtils} lies
-	 * inside the Ares prefix: testing the prefix first would skip the very frame
-	 * the exemption depends on, so it could never be granted.
-	 * <p>
-	 * {@code true} lets the creation through unchecked; {@code false} leaves it to
-	 * the ordinary policy check.
-	 * <p>
-	 * <b>Why the method name rather than the class.</b> Accepting any
-	 * {@code TimeoutUtils} frame held only while the student frame was always found
-	 * first. It is not: the student's body runs inside
-	 * {@code TimeoutUtils.rethrowThrowableSafe}, so that class sits below the
-	 * student's own frames rather than being absent. Once {@code restrictedPackage}
-	 * stopped matching, which is what a mis-scoped supervised package produces, the
-	 * walk fell past the student frames, reached {@code rethrowThrowableSafe} and
-	 * exempted every thread operation under a {@code @StrictTimeout}, silently.
+	 * Whether Ares's own timeout or failure reporting created this thread. The
+	 * newest matching frame decides: {@code TimeoutUtils} (checked before other
+	 * Ares frames are skipped) and the exact generated timeout grant it only in
+	 * {@code executeWithTimeout}, the exact generated failure reporting only in
+	 * {@code bounded}; a student frame or the end of the stack refuses it. Ares's
+	 * own frames are never student code, even when a broad restricted package covers
+	 * them, as in Ares's own tests, so they are passed over to reach the frame that
+	 * decides.
 	 *
-	 * @param restrictedPackage the configured restricted (student) package prefix
+	 * @param restrictedPackage the restricted (student) package prefix
+	 * @return {@code true} if Ares's timeout created the thread
+	 */
+	private static boolean isThreadCreationFromAresTimeout(@Nullable String restrictedPackage) {
+		return isThreadCreationFromAresTimeout(restrictedPackage, copiedChecksPrefix(), trustedLoader());
+	}
+
+	/**
+	 * The same check, with the package prefix the copied checks live below given
+	 * explicitly, so a generated hook counts only when it was loaded from
+	 * where those copies are.
+	 *
+	 * @param restrictedPackage  the configured restricted (student) package prefix
+	 * @param copiedChecksPrefix the prefix of this class's package, up to
+	 *                           {@code ares.api.}
+	 * @param trustedLoader      the loader the copied checks were loaded by
 	 * @return {@code true} if the thread creation belongs to Ares' timeout
 	 *         machinery, {@code false} otherwise
 	 */
-	private static boolean isThreadCreationFromAresTimeout(@Nullable String restrictedPackage) {
-		return java.lang.StackWalker.getInstance().walk(frames -> {
+	private static boolean isThreadCreationFromAresTimeout(@Nullable String restrictedPackage,
+			@Nonnull String copiedChecksPrefix, @Nonnull ClassLoader trustedLoader) {
+		return java.lang.StackWalker.getInstance(java.lang.StackWalker.Option.RETAIN_CLASS_REFERENCE).walk(frames -> {
 			java.util.Iterator<java.lang.StackWalker.StackFrame> iterator = frames.iterator();
 			while (iterator.hasNext()) {
 				java.lang.StackWalker.StackFrame frame = iterator.next();
 				String className = frame.getClassName();
-				if ("de.tum.cit.ase.ares.api.internal.TimeoutUtils".equals(className)) {
+				if ("de.tum.cit.ase.ares.api.internal.AbandonedRun".equals(className)
+						&& "startOwnThread".equals(frame.getMethodName())) {
+					return Boolean.TRUE;
+				}
+				if ("de.tum.cit.ase.ares.api.internal.TimeoutUtils".equals(className)
+						&& !frame.getMethodName().contains("_aroundBody")) {
 					return Boolean.valueOf("executeWithTimeout".equals(frame.getMethodName()));
 				}
-				// Ares's own infrastructure frames (this advice, internals) are never student
-				// code, even when restrictedPackage is a broad prefix that nominally covers
-				// them (e.g. the "de.tum.cit.ase" scope Ares' own self-tests run under).
-				// Skipping them lets the walk reach the TimeoutUtils frame that legitimately
-				// owns this @StrictTimeout worker.
+				String hook = generatedHookOf(className);
+				if (hook != null) {
+					if (!isTheGeneratedHook(frame.getDeclaringClass(), hook, copiedChecksPrefix, trustedLoader)) {
+						return Boolean.FALSE;
+					}
+					if (hook.equals(className) && !frame.getMethodName().contains("_aroundBody")) {
+						return Boolean.valueOf(workerMethodOf(hook).equals(frame.getMethodName()));
+					}
+					continue;
+				}
 				if (className.startsWith("de.tum.cit.ase.ares.api.")) {
 					continue;
 				}
@@ -199,6 +237,233 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	}
 
 	/**
+	 * The package prefix this class lives below, up to {@code ares.api.}: Ares's
+	 * own in Ares itself, the exercise's in a copy a precompile run made.
+	 *
+	 * @return the prefix, ending in a dot
+	 */
+	@Nonnull
+	private static String copiedChecksPrefix() {
+		return copiedChecksPrefix(JavaAspectJThreadSystemAdviceDefinitions.class.getName());
+	}
+
+	/**
+	 * The package prefix of a copied check's class name: everything before the
+	 * checks' own fixed {@code ares.api.aop.java.} part, so an exercise package
+	 * that itself contains {@code ares.api.} keeps its whole name.
+	 *
+	 * @param className the check's fully qualified class name.
+	 * @return the prefix, ending in a dot
+	 */
+	@Nonnull
+	static String copiedChecksPrefix(@Nonnull String className) {
+		return className.substring(0, className.lastIndexOf("ares.api.aop.java."));
+	}
+
+	/**
+	 * Records the loader of a generated hook, so the identity and location checks
+	 * can find the hooks from the boot class path. Only the hook itself may
+	 * register, from its own code, and only when it is the very hook its loader
+	 * finds beside the copied checks. The first registration wins; one from
+	 * another loader makes no generated hook trusted any more.
+	 *
+	 * @param hook the generated hook registering itself.
+	 */
+	public static void registerGeneratedHookLoader(@Nullable Class<?> hook) {
+		acceptRegistration(hook,
+				java.lang.StackWalker.getInstance(java.lang.StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass(),
+				copiedChecksPrefix());
+	}
+
+	/**
+	 * The same registration, with the package prefix the copied checks live below
+	 * given explicitly, so a test can stand in for a copy a precompile run made.
+	 *
+	 * @param hook               the generated hook registering itself.
+	 * @param copiedChecksPrefix the prefix of the copied checks' package, up to
+	 *                           {@code ares.api.}
+	 */
+	static void registerGeneratedHookLoader(@Nullable Class<?> hook, @Nonnull String copiedChecksPrefix) {
+		acceptRegistration(hook,
+				java.lang.StackWalker.getInstance(java.lang.StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass(),
+				copiedChecksPrefix);
+	}
+
+	/**
+	 * Keeps a hook's loader when the hook registers itself, is a generated hook by
+	 * name and is the very class its own loader finds beside the copied checks, so
+	 * code that merely holds a class of that name gets nothing. A hook from a
+	 * second, different loader ends all trust in generated hooks.
+	 *
+	 * @param hook               the class to register.
+	 * @param caller             the class that called the registration.
+	 * @param copiedChecksPrefix the copied checks' package prefix.
+	 */
+	private static void acceptRegistration(@Nullable Class<?> hook, @Nonnull Class<?> caller,
+			@Nonnull String copiedChecksPrefix) {
+		if (hook != null && hook == caller && hook.getClassLoader() != null
+				&& hook.getName().equals(generatedHookOf(hook.getName()))
+				&& isTheGeneratedHook(hook, hook.getName(), copiedChecksPrefix, hook.getClassLoader())
+				&& !GENERATED_HOOK_LOADER.compareAndSet(null, hook.getClassLoader())
+				&& GENERATED_HOOK_LOADER.get() != hook.getClassLoader()) {
+			CONFLICTING_HOOK_REGISTRATION.set(true);
+		}
+	}
+
+	/**
+	 * The loader these checks were loaded by. On the boot class path, where a
+	 * precompile exercise's own classes are not, it is the loader the first
+	 * generated hook registered, else the application loader.
+	 *
+	 * @return the loader the copied checks and the generated hooks share
+	 */
+	@Nonnull
+	private static ClassLoader trustedLoader() {
+		return trustedLoader(JavaAspectJThreadSystemAdviceDefinitions.class.getClassLoader());
+	}
+
+	/**
+	 * The same choice for a given own loader: that loader, or, for the boot class
+	 * path, the registered hook loader, else the application loader.
+	 *
+	 * @param own the checks' own loader; null on the boot class path.
+	 * @return the loader the copied checks and the generated hooks share
+	 */
+	@Nonnull
+	private static ClassLoader trustedLoader(@Nullable ClassLoader own) {
+		if (own != null) {
+			return own;
+		}
+		ClassLoader registered = GENERATED_HOOK_LOADER.get();
+		return registered != null ? registered : ClassLoader.getSystemClassLoader();
+	}
+
+	/**
+	 * The generated hook a class is, or is nested in, by name: the timeout or the
+	 * failure reporting, the only two whose worker threads are exempt.
+	 *
+	 * @param className the class on the stack.
+	 * @return the hook's name, or null for any other class
+	 */
+	@Nullable
+	private static String generatedHookOf(@Nonnull String className) {
+		for (String hook : new String[] { GENERATED_STRICT_TIMEOUT, GENERATED_FAILURE_REPORTING }) {
+			if (hook.equals(className) || className.startsWith(hook + "$")) {
+				return hook;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The one method of a generated hook that starts its worker thread.
+	 *
+	 * @param hook the hook's name.
+	 * @return the method's name
+	 */
+	@Nonnull
+	private static String workerMethodOf(@Nonnull String hook) {
+		return GENERATED_STRICT_TIMEOUT.equals(hook) ? "executeWithTimeout" : "bounded";
+	}
+
+	/**
+	 * Whether a frame's class is, or is nested in, the very class the trusted
+	 * loader finds under the hook's name, loaded beside the copied checks. A
+	 * same-named class elsewhere, a failed lookup, or any class once two loaders
+	 * registered a hook, before or during this check, gets nothing.
+	 *
+	 * @param type               the class on the stack.
+	 * @param hook               the generated hook's name.
+	 * @param copiedChecksPrefix the copied checks' package prefix.
+	 * @param trustedLoader      the copied checks' loader.
+	 * @return true only for that generated hook
+	 */
+	private static boolean isTheGeneratedHook(@Nonnull Class<?> type, @Nonnull String hook,
+			@Nonnull String copiedChecksPrefix, @Nonnull ClassLoader trustedLoader) {
+		if (CONFLICTING_HOOK_REGISTRATION.get()) {
+			return false;
+		}
+		try {
+			return outermostOf(type) == Class.forName(hook, false, trustedLoader)
+					&& isBesideTheCopiedChecks(type, copiedChecksPrefix, trustedLoader)
+					&& !CONFLICTING_HOOK_REGISTRATION.get();
+		} catch (ClassNotFoundException | LinkageError | RuntimeException unknown) {
+			return false;
+		}
+	}
+
+	/**
+	 * The top-level class a class is nested in, or the class itself.
+	 *
+	 * @param type the class.
+	 * @return its outermost enclosing class
+	 */
+	@Nonnull
+	private static Class<?> outermostOf(@Nonnull Class<?> type) {
+		Class<?> outermost = type;
+		while (outermost.getEnclosingClass() != null) {
+			outermost = outermost.getEnclosingClass();
+		}
+		return outermost;
+	}
+
+	/**
+	 * Whether a class sits beside the copied checks, found through the trusted
+	 * loader, never the candidate's: same loader and code source location as the
+	 * copied {@code Messages}, or, when that copy is on the boot class path as in
+	 * the Gradle recipe, the trusted loader and a location holding the
+	 * test-output copy of {@code Messages.class}.
+	 *
+	 * @param type               the class on the stack.
+	 * @param copiedChecksPrefix the copied checks' package prefix.
+	 * @param trustedLoader      the copied checks' loader.
+	 * @return true when the class sits beside the copied checks
+	 */
+	private static boolean isBesideTheCopiedChecks(@Nonnull Class<?> type, @Nonnull String copiedChecksPrefix,
+			@Nonnull ClassLoader trustedLoader) {
+		try {
+			String messagesName = copiedChecksPrefix + "ares.api.localization.Messages";
+			Class<?> messages = Class.forName(messagesName, false, trustedLoader);
+			java.security.CodeSource source = type.getProtectionDomain().getCodeSource();
+			if (source == null || source.getLocation() == null) {
+				return false;
+			}
+			if (messages.getClassLoader() == null) {
+				String resource = messagesName.replace('.', '/') + ".class";
+				return type.getClassLoader() == trustedLoader
+						&& holdsTheCopiedChecks(trustedLoader.getResources(resource), source.getLocation(), resource);
+			}
+			java.security.CodeSource copied = messages.getProtectionDomain().getCodeSource();
+			return type.getClassLoader() == messages.getClassLoader() && copied != null
+					&& copied.getLocation() != null
+					&& source.getLocation().toExternalForm().equals(copied.getLocation().toExternalForm());
+		} catch (ClassNotFoundException | java.io.IOException | LinkageError | RuntimeException unknown) {
+			return false;
+		}
+	}
+
+	/**
+	 * Whether one of the copies a loader lists of a class file lies exactly in the
+	 * given folder or JAR, so a class from there sits beside that copy.
+	 *
+	 * @param copies   every URL the loader lists for the class file.
+	 * @param location the folder or JAR of the class on the stack.
+	 * @param resource the class file's path, such as {@code a/b/C.class}.
+	 * @return true when a copy lies directly in that location
+	 */
+	static boolean holdsTheCopiedChecks(@Nonnull java.util.Enumeration<java.net.URL> copies,
+			@Nonnull java.net.URL location, @Nonnull String resource) {
+		String base = location.toExternalForm();
+		String expected = base.endsWith("/") ? base + resource : "jar:" + base + "!/" + resource;
+		while (copies.hasMoreElements()) {
+			if (copies.nextElement().toExternalForm().equals(expected)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * Prefix marking the synthetic thread-class token of an implicit thread
 	 * operation (one that performs thread-system work without passing an explicit
 	 * thread-task class). Such tokens are governed by the normal allow-list/quota
@@ -206,6 +471,184 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	 * allow-list cannot silently permit them.
 	 */
 	private static final String IMPLICIT_THREAD_OPERATION_PREFIX = "<implicit-thread-op:";
+
+	/**
+	 * The class whose parallel array operations run on the common fork-join pool.
+	 */
+	private static final String ARRAYS_CLASS = "java.util.Arrays";
+
+	/**
+	 * The JDK collections that hold their own elements, so iterating one runs no
+	 * other code. Ares searches only these for tasks: any other collection, such as
+	 * a wrapper from {@code Collections.unmodifiableList}, a {@code subList} or a
+	 * {@code TreeSet}, whose range views compare with the comparator of the
+	 * supervised code, could hand the iteration to that code while the check is in
+	 * progress.
+	 */
+	private static final Set<String> PLAIN_COLLECTION_CLASSES = Set.of("java.util.ArrayList", "java.util.LinkedList",
+			"java.util.ArrayDeque", "java.util.Vector", "java.util.PriorityQueue", "java.util.HashSet",
+			"java.util.LinkedHashSet", "java.util.Arrays$ArrayList",
+			"java.util.ImmutableCollections$List12", "java.util.ImmutableCollections$ListN",
+			"java.util.ImmutableCollections$Set12", "java.util.ImmutableCollections$SetN",
+			"java.util.Collections$EmptyList", "java.util.Collections$EmptySet", "java.util.Collections$SingletonList",
+			"java.util.Collections$SingletonSet", "java.util.concurrent.CopyOnWriteArrayList",
+			"java.util.concurrent.CopyOnWriteArraySet", "java.util.concurrent.ConcurrentLinkedQueue",
+			"java.util.concurrent.ConcurrentLinkedDeque", "java.util.concurrent.ArrayBlockingQueue",
+			"java.util.concurrent.LinkedBlockingQueue", "java.util.concurrent.LinkedBlockingDeque");
+
+	/**
+	 * Tells whether a collection is one of {@link #PLAIN_COLLECTION_CLASSES}, by its
+	 * exact class, which the JVM's own class loader defined, or the batch Ares
+	 * itself handed a pool, which code that forwards it passes on.
+	 *
+	 * @param collection the collection
+	 * @return whether iterating it runs only that JDK class or Ares' own
+	 */
+	private static boolean isPlainCollection(@Nonnull Object collection) {
+		Class<?> type = collection.getClass();
+		return type == GuardedBatch.class
+				|| type.getClassLoader() == null && PLAIN_COLLECTION_CLASSES.contains(type.getName());
+	}
+
+	/**
+	 * The pool methods that take a collection of tasks to run. Only their arguments
+	 * are read as a collection of tasks, each task counting once; in other calls
+	 * only a plain list is searched, so a set such as the result value of
+	 * {@code submit} stays a plain value.
+	 */
+	private static final Set<String> TASK_COLLECTION_OPERATIONS = Set.of("invokeAll", "invokeAny");
+
+	/**
+	 * The class whose methods make a stream from a {@code Spliterator}. With their
+	 * last argument {@code true} the stream runs in parallel, which counts as the
+	 * {@code <implicit-thread-op:parallel>} operation; otherwise they start no
+	 * thread.
+	 */
+	private static final String STREAM_SUPPORT_CLASS = "java.util.stream.StreamSupport";
+
+	/**
+	 * Tells whether a call makes a stream without starting a thread: through
+	 * {@link #STREAM_SUPPORT_CLASS} a sequential one, or through {@code concat} one
+	 * of two streams of the JDK. If such a stream is parallel, it was checked when
+	 * it became so. A stream class of the supervised code could claim to be
+	 * parallel, so joining one is checked.
+	 *
+	 * @param declaringTypeName the method's class
+	 * @param methodName        its name
+	 * @param parameters        the call arguments, or {@code null}
+	 * @return whether the call needs no check
+	 */
+	private static boolean makesAStreamWithoutThreads(@Nullable String declaringTypeName, @Nullable String methodName,
+			@Nullable Object[] parameters) {
+		if (declaringTypeName == null || !declaringTypeName.startsWith("java.util.stream.")) {
+			return false;
+		}
+		if ("concat".equals(methodName)) {
+			for (Object stream : parameters == null ? new Object[0] : parameters) {
+				if (stream != null && !isStreamOfTheJdk(stream.getClass())) {
+					return false;
+				}
+			}
+			return true;
+		}
+		return STREAM_SUPPORT_CLASS.equals(declaringTypeName) && (parameters == null || parameters.length == 0
+				|| !Boolean.TRUE.equals(parameters[parameters.length - 1]));
+	}
+
+	/**
+	 * Tells whether a class is one of the JDK's own streams. A proxy class runs code
+	 * of whoever made it, even if it is in the JDK's package.
+	 *
+	 * @param type the class of a stream
+	 * @return whether the JDK wrote it
+	 */
+	private static boolean isStreamOfTheJdk(@Nonnull Class<?> type) {
+		return type.getClassLoader() == null && "java.util.stream".equals(type.getPackageName())
+				&& !java.lang.reflect.Proxy.isProxyClass(type);
+	}
+
+	/**
+	 * Tells whether a thread is a virtual thread of the JDK, matched by its exact
+	 * class, since Java 17 knows none.
+	 *
+	 * @param thread the thread
+	 * @return whether it is one
+	 */
+	private static boolean isJdkVirtualThread(@Nullable Object thread) {
+		return thread != null && thread.getClass().getClassLoader() == null
+				&& VIRTUAL_THREAD_CLASS.equals(thread.getClass().getName());
+	}
+
+	/** The JDK's class of virtual threads. */
+	private static final String VIRTUAL_THREAD_CLASS = "java.lang.VirtualThread";
+
+	/**
+	 * Reads the task of a virtual thread, which keeps it inside its continuation
+	 * rather than where a platform thread does.
+	 *
+	 * @param thread the virtual thread
+	 * @return its task
+	 * @throws NoSuchFieldException if this JDK keeps the task elsewhere
+	 * @throws SecurityException    if a field cannot be read
+	 */
+	@Nullable
+	private static Object readVirtualThreadTask(@Nonnull Thread thread) throws NoSuchFieldException {
+		Object continuation = readField(thread.getClass().getDeclaredField("cont"), thread);
+		Object body = readField(continuation.getClass().getSuperclass().getDeclaredField("target"), continuation);
+		return readField(body.getClass().getDeclaredField("val$task"), body);
+	}
+
+	/**
+	 * The {@code Arrays} methods that may run on several threads. They count as the
+	 * {@code <implicit-thread-op:parallel>} operation, like {@code Stream.parallel},
+	 * so a policy allows them with the same token.
+	 */
+	private static final Set<String> PARALLEL_ARRAY_OPERATIONS = Set.of("parallelSort", "parallelPrefix",
+			"parallelSetAll");
+
+	/**
+	 * The class of the thread a {@code java.util.Timer} starts when it is built. A
+	 * new timer counts as one thread of this class, as instrumentation sees that
+	 * thread start; the tasks scheduled on it start no thread.
+	 */
+	private static final String TIMER_THREAD_CLASS = "java.util.TimerThread";
+
+	/**
+	 * The thread class a new {@code java.net.http.HttpClient} counts as. Each
+	 * client starts one selector thread when it is built, which instrumentation
+	 * sees under this name too.
+	 */
+	private static final String HTTP_CLIENT_CLASS = "java.net.http.HttpClient";
+
+	/**
+	 * Tells whether a join point builds a JDK {@code HttpClient}, through
+	 * {@code HttpClient.newHttpClient()} or the build of a JDK client builder.
+	 *
+	 * @param joinPoint the intercepted call
+	 * @return whether it builds such a client
+	 */
+	private static boolean isHttpClientCreation(@Nonnull JoinPoint joinPoint) {
+		String methodName = joinPoint.getSignature().getName();
+		if ("newHttpClient".equals(methodName)) {
+			return HTTP_CLIENT_CLASS.equals(joinPoint.getSignature().getDeclaringTypeName());
+		}
+		Object builder = joinPoint.getTarget();
+		return "build".equals(methodName) && builder != null
+				&& "java.net.http".equals(builder.getClass().getModule().getName());
+	}
+
+	/**
+	 * Tells whether a join point builds a {@code java.util.Timer} or a subclass,
+	 * which starts the timer's thread at once.
+	 *
+	 * @param joinPoint the intercepted call
+	 * @return whether it builds a timer
+	 */
+	private static boolean isTimerConstruction(@Nonnull JoinPoint joinPoint) {
+		return joinPoint.getSignature() instanceof ConstructorSignature constructor
+				&& java.util.Timer.class.isAssignableFrom(constructor.getDeclaringType());
+	}
+
 
 	/**
 	 * Returns the per-operation sentinel token for an implicit thread operation
@@ -223,7 +666,16 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		if (methodName == null) {
 			return null;
 		}
+		if (STREAM_SUPPORT_CLASS.equals(declaringTypeName)) {
+			return IMPLICIT_THREAD_OPERATION_PREFIX + "parallel>";
+		}
+		if (ARRAYS_CLASS.equals(declaringTypeName)) {
+			return PARALLEL_ARRAY_OPERATIONS.contains(methodName) ? IMPLICIT_THREAD_OPERATION_PREFIX + "parallel>"
+					: null;
+		}
 		switch (methodName) {
+		case "concat":
+			return IMPLICIT_THREAD_OPERATION_PREFIX + "parallel>";
 		case "parallelStream":
 		case "parallel":
 			return IMPLICIT_THREAD_OPERATION_PREFIX + methodName + ">";
@@ -309,6 +761,9 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		}
 		// Use atomic check-and-decrement to prevent race conditions
 		boolean successfullyDecremented = checkAndDecrementSettingsArrayValue("threadNumberAllowedToBeCreated", index);
+		if (successfullyDecremented) {
+			COUNTED_NOW.get().add(index);
+		}
 		return !successfullyDecremented;
 	}
 
@@ -501,7 +956,7 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 				return null;
 			}
 			@Nonnull
-			Class<?> taskClass = taskValue.getClass();
+			Class<?> taskClass = countedTaskClass(taskValue);
 			return isReallyLambda(taskClass) ? "Lambda-Expression" : taskClass.getName();
 		} catch (NoSuchFieldException e) {
 			throw new SecurityException(localize("security.advice.transform.path.exception.detail", threadFieldHolder), e);
@@ -527,7 +982,7 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 				return null;
 			}
 			@Nonnull
-			Class<?> taskClass = taskValue.getClass();
+			Class<?> taskClass = countedTaskClass(taskValue);
 			return isReallyLambda(taskClass) ? "Lambda-Expression" : taskClass.getName();
 		} catch (NoSuchFieldException | IllegalAccessException | NullPointerException
 				| InaccessibleObjectException e) {
@@ -535,6 +990,51 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		} catch (ClassNotFoundException | InvocationTargetException | NoSuchMethodException e) {
 			throw new SecurityException(localize("security.advice.transform.path.unexpected.error"), e);
 		}
+	}
+
+	/**
+	 * The prefix of the JDK's own {@code CompletableFuture} steps, each of which
+	 * runs one function it was given.
+	 */
+	private static final String COMPLETABLE_FUTURE_STEP_PREFIX = "java.util.concurrent.CompletableFuture$";
+
+	/**
+	 * Returns the class a task counts by: its own, or, for one of the JDK's
+	 * {@code CompletableFuture} steps, the class of the function the step runs, so
+	 * the policy names the class the supervised code wrote. A step without such a
+	 * function counts by its own class.
+	 *
+	 * @param task the task
+	 * @return the class to look up in the policy
+	 */
+	@Nonnull
+	private static Class<?> countedTaskClass(@Nonnull Object task) {
+		String className = task.getClass().getName();
+		Object function = className.startsWith(COMPLETABLE_FUTURE_STEP_PREFIX)
+				? unwrapExact(task, className, "fn")
+				: null;
+		return function == null ? task.getClass() : function.getClass();
+	}
+
+	/**
+	 * Builds the reason of a refused thread. When an entry of the policy covers the
+	 * thread, only its number can have refused it, so the reason says that its
+	 * limit is used up instead of that no entry exists.
+	 *
+	 * @param threadClassName       the refused thread class
+	 * @param action                the raw action
+	 * @param allowedThreadClasses  the classes the policy allows
+	 * @param allowedThreadNumbers  how many more of each it allows
+	 * @param noAllowRuleConfigured whether the policy has no entry for threads
+	 * @return the reason
+	 */
+	@Nonnull
+	private static String denialReasonOf(@Nonnull String threadClassName, @Nonnull String action,
+			@Nullable String[] allowedThreadClasses, @Nullable int[] allowedThreadNumbers,
+			boolean noAllowRuleConfigured) {
+		return checkIfThreadIsForbidden(new ThreadTarget(threadClassName), allowedThreadClasses, allowedThreadNumbers,
+				false) ? buildDenialReason("thread", action, noAllowRuleConfigured)
+						: localize("security.advice.denial.reason.limit.used.up.thread");
 	}
 
 	/**
@@ -575,7 +1075,7 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		if (task == null) {
 			return null;
 		}
-		Class<?> taskClass = task.getClass();
+		Class<?> taskClass = countedTaskClass(task);
 		return isReallyLambda(taskClass) ? "Lambda-Expression" : taskClass.getName();
 	}
 
@@ -593,6 +1093,9 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	private static Object readThreadTask(@Nonnull Thread thread) {
 		// Modern layout: Thread.holder.task.
 		try {
+			if (isJdkVirtualThread(thread)) {
+				return readVirtualThreadTask(thread);
+			}
 			Field holderField = Thread.class.getDeclaredField("holder");
 			Object holder = readField(holderField, thread);
 			if (holder != null) {
@@ -673,7 +1176,7 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 				return taskClassName != null ? taskClassName : thread.getClass().getName();
 			} else if (variableValue instanceof Runnable || variableValue instanceof Callable<?> || variableValue instanceof ForkJoinTask<?> || variableValue instanceof CompletableFuture<?> || variableValue instanceof Supplier<?> || variableValue instanceof Function<?, ?> || variableValue instanceof BiFunction<?, ?, ?> || variableValue instanceof CompletionStage<?>) {
 				@Nonnull
-				Class<?> variableClass = variableValue.getClass();
+				Class<?> variableClass = countedTaskClass(variableValue);
 				return isReallyLambda(variableClass) ? "Lambda-Expression" : variableClass.getName();
 			} else {
 				return null;
@@ -691,34 +1194,449 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	// <editor-fold desc="Violation analysis">
 
 	/**
-	 * Collects the resolved thread-class names from a variable, recursing into
-	 * arrays and Lists. Used to de-duplicate candidates across parameters, the
-	 * receiver, and attributes so the thread-number quota is consumed at most once
-	 * per distinct class per interception.
+	 * Lists each distinct thread class once, and a class among the tasks of
+	 * {@code invokeAll} or {@code invokeAny} once per such task, so every task of a
+	 * batch uses one allowance of its class.
 	 *
-	 * @param observedVariable the variable to resolve
-	 * @param out              the accumulator of distinct class names
+	 * @param distinct        the distinct classes found
+	 * @param taskOccurrences the class of each task in the batch, repeats included
+	 * @return the classes to check, in order
 	 */
-	private static void collectThreadClassNames(@Nullable Object observedVariable, @Nonnull Set<String> out) {
+	private static List<String> withEachTaskOccurrence(@Nonnull Set<String> distinct,
+			@Nonnull List<String> taskOccurrences) {
+		List<String> checked = new ArrayList<>();
+		for (String className : distinct) {
+			int occurrences = Math.max(1, Collections.frequency(taskOccurrences, className));
+			for (int i = 0; i < occurrences; i++) {
+				checked.add(className);
+			}
+		}
+		return checked;
+	}
+
+	/**
+	 * Collects the thread-class names a value resolves to. A value that is itself a
+	 * task counts as one and is not searched further, even if it is a list or set;
+	 * arrays and plain JDK lists are searched for tasks, any other list is skipped.
+	 *
+	 * @param observedVariable the value to resolve
+	 * @param out              the class names found so far, one per task in a batch
+	 */
+	private static void collectThreadClassNames(@Nullable Object observedVariable, @Nonnull Collection<String> out) {
 		if (observedVariable == null || observedVariable instanceof byte[] || observedVariable instanceof Byte[]) {
 			return;
-		} else if (observedVariable.getClass().isArray()) {
+		}
+		if (observedVariable.getClass().isArray()) {
 			for (int i = 0; i < Array.getLength(observedVariable); i++) {
 				collectThreadClassNames(Array.get(observedVariable, i), out);
 			}
-		} else if (observedVariable instanceof List<?>) {
-			for (Object element : (List<?>) observedVariable) {
+			return;
+		}
+		String className = variableToClassname(observedVariable);
+		if (className != null) {
+			out.add(className);
+			return;
+		}
+		if (observedVariable instanceof List<?> list && isPlainCollection(list)) {
+			for (Object element : list) {
 				collectThreadClassNames(element, out);
 			}
-		} else {
-			String className = variableToClassname(observedVariable);
-			if (className != null) {
-				out.add(className);
-			}
+		}
+	}
+
+	/**
+	 * Collects the tasks of one argument of {@code invokeAll} or {@code invokeAny},
+	 * one entry per task. A collection of tasks is read only if it is a plain JDK
+	 * collection, and refused otherwise, since iterating it could run code of the
+	 * supervised code while the check is in progress; each task in it counts by its
+	 * own class.
+	 *
+	 * @param argument the argument
+	 * @param out      the class of each task found so far
+	 * @param caller   the supervised method that made the call, for the refusal
+	 * @param call     the call, for the refusal
+	 */
+	private static void collectTaskBatch(@Nullable Object argument, @Nonnull Collection<String> out,
+			@Nonnull String caller, @Nonnull String call) {
+		if (!(argument instanceof Collection<?> tasks)) {
+			collectThreadClassNames(argument, out);
+			return;
+		}
+		if (!isPlainCollection(tasks)) {
+			String collection = tasks.getClass().getName();
+			throw AresSecurityViolation.create(UNINSPECTABLE, "inspect", collection,
+					localize("security.advice.thread.collection.not.plain", caller, call, collection));
+		}
+		for (Object task : tasks) {
+			collectThreadClassNames(task, out);
 		}
 	}
 	// </editor-fold>
 
+	// </editor-fold>
+
+	// <editor-fold desc="Stable task hand-over">
+
+	/**
+	 * The tasks validated for the pool calls of the supervised code this thread is
+	 * in, newest first, by identity with how often each may still be handed on.
+	 */
+	private static final ThreadLocal<Deque<IdentityHashMap<Object, int[]>>> TASK_SCOPES = ThreadLocal
+			.withInitial(ArrayDeque::new);
+
+	/**
+	 * The tasks handed to the pool for an {@code invokeAll} or {@code invokeAny}
+	 * call: exactly the ones the check validated, read from its copy. Each time the
+	 * pool takes the next task, the given collection's own iterator, read alongside,
+	 * must still yield the same task at that place, or the call is refused. A
+	 * collection whose iterator reads a snapshot shows no later change.
+	 */
+	private static final class GuardedBatch extends AbstractCollection<Object> {
+
+		/** The collection the supervised code handed over, a plain JDK one. */
+		private final Collection<?> given;
+
+		/** The tasks the check validated, in the order it read them. */
+		private final Object[] validated;
+
+		/**
+		 * Builds the batch.
+		 *
+		 * @param given     the collection the supervised code handed over
+		 * @param validated the tasks the check validated
+		 */
+		private GuardedBatch(@Nonnull Collection<?> given, @Nonnull Object[] validated) {
+			this.given = given;
+			this.validated = validated;
+		}
+
+		/**
+		 * Hands out the validated tasks, each only while the given collection's own
+		 * iterator still yields it at that place.
+		 *
+		 * @return an iterator over the validated tasks
+		 */
+		@Override
+		public Iterator<Object> iterator() {
+			return new Iterator<>() {
+
+				/** The place of the next task. */
+				private int next;
+
+				/** The given collection, read alongside the validated tasks. */
+				private final Iterator<?> live = given.iterator();
+
+				/**
+				 * Tells whether a task is left.
+				 *
+				 * @return whether a task is left
+				 */
+				@Override
+				public boolean hasNext() {
+					return next < validated.length;
+				}
+
+				/**
+				 * Hands out the next validated task.
+				 *
+				 * @return the task
+				 */
+				@Override
+				public Object next() {
+					if (!hasNext()) {
+						throw new NoSuchElementException();
+					}
+					requireUnchanged(live, validated[next]);
+					return validated[next++];
+				}
+			};
+		}
+
+		/**
+		 * Counts the validated tasks.
+		 *
+		 * @return how many there are
+		 */
+		@Override
+		public int size() {
+			return validated.length;
+		}
+
+		/**
+		 * Refuses the call when the given collection's iterator does not yield the
+		 * validated task next, or reports that the collection was changed.
+		 *
+		 * @param live     the iterator over the given collection
+		 * @param expected the validated task at this place
+		 */
+		private static void requireUnchanged(@Nonnull Iterator<?> live, @Nonnull Object expected) {
+			try {
+				if (!live.hasNext() || live.next() != expected) {
+					throw changedBatch(null);
+				}
+			} catch (ConcurrentModificationException changed) {
+				throw changedBatch(changed);
+			}
+		}
+
+		/**
+		 * Builds the refusal of a batch that changed after it was checked, reported
+		 * like any other task Ares could not inspect.
+		 *
+		 * @param cause what the collection reported, or {@code null}
+		 * @return the refusal
+		 */
+		@Nonnull
+		private static SecurityException changedBatch(@Nullable Throwable cause) {
+			SecurityException refusal = AresSecurityViolation.create(UNINSPECTABLE, "inspect", "invokeAll or invokeAny",
+					localize("security.advice.thread.batch.changed"));
+			if (cause != null) {
+				refusal.initCause(cause);
+			}
+			return refusal;
+		}
+	}
+
+	/**
+	 * Copies each plain JDK collection among the arguments once, so the check and
+	 * the pool see the same tasks. Any other argument is kept as it is.
+	 *
+	 * @param parameters the arguments
+	 * @return the arguments with each plain collection replaced by its copy
+	 */
+	@Nonnull
+	private static Object[] snapshotTaskCollections(@Nonnull Object[] parameters) {
+		Object[] snapshot = parameters.clone();
+		for (int i = 0; i < snapshot.length; i++) {
+			if (snapshot[i] instanceof Collection<?> tasks && isPlainCollection(tasks)) {
+				snapshot[i] = new ArrayList<Object>(tasks);
+			}
+		}
+		return snapshot;
+	}
+
+	/**
+	 * Counts the tasks a check validated, by identity: the entries of the copied
+	 * collections of {@code invokeAll} or {@code invokeAny}, or else each argument
+	 * that is itself a task.
+	 *
+	 * @param parameters              the arguments the check read
+	 * @param taskCollectionOperation whether the call is {@code invokeAll} or
+	 *                                {@code invokeAny}
+	 * @return each validated task with how often it was validated
+	 */
+	@Nonnull
+	private static IdentityHashMap<Object, int[]> validatedTasks(@Nonnull Object[] parameters,
+			boolean taskCollectionOperation) {
+		IdentityHashMap<Object, int[]> validated = new IdentityHashMap<>();
+		for (Object parameter : parameters) {
+			if (taskCollectionOperation && parameter instanceof Collection<?> tasks && isPlainCollection(tasks)) {
+				tasks.forEach(task -> countValidated(validated, task));
+			} else if (!taskCollectionOperation && variableToClassname(parameter) != null) {
+				countValidated(validated, parameter);
+			}
+		}
+		return validated;
+	}
+
+	/**
+	 * Adds one validated occurrence of a task.
+	 *
+	 * @param validated the validated tasks so far
+	 * @param task      the task
+	 */
+	private static void countValidated(@Nonnull IdentityHashMap<Object, int[]> validated, @Nullable Object task) {
+		if (task != null) {
+			validated.computeIfAbsent(task, ignored -> new int[1])[0]++;
+		}
+	}
+
+	/**
+	 * Uses up one hand-over of a task validated for the innermost pool call of this
+	 * thread.
+	 *
+	 * @param task the task the pool is given
+	 * @return whether it was validated and not yet handed on as often
+	 */
+	private static boolean consumeHandOver(@Nullable Object task) {
+		IdentityHashMap<Object, int[]> remaining = TASK_SCOPES.get().peek();
+		int[] count = remaining == null || task == null ? null : remaining.get(task);
+		if (count == null || count[0] == 0) {
+			return false;
+		}
+		count[0]--;
+		return true;
+	}
+
+	/**
+	 * Removes the JDK's own wrappers around a task, a {@code FutureTask} and a
+	 * {@code RunnableAdapter}, each matched by its exact class and read without
+	 * running any code of the value; anything else is returned as it is.
+	 *
+	 * @param value the value a pool hook returned
+	 * @return the task inside the wrappers, or the value itself
+	 */
+	@Nullable
+	private static Object unwrapJdkTaskWrappers(@Nullable Object value) {
+		Object task = unwrapExact(value, "java.util.concurrent.FutureTask", "callable");
+		return unwrapExact(task, "java.util.concurrent.Executors$RunnableAdapter", "task");
+	}
+
+	/**
+	 * Reads the wrapped value of a JDK wrapper of exactly the given class, or
+	 * returns the value as it is when it is of another class.
+	 *
+	 * @param value     the value
+	 * @param className the exact class of the wrapper
+	 * @param fieldName the field that holds the wrapped value
+	 * @return the wrapped value, the value itself, or {@code null} if unreadable
+	 */
+	@Nullable
+	private static Object unwrapExact(@Nullable Object value, @Nonnull String className, @Nonnull String fieldName) {
+		if (value == null || value.getClass().getClassLoader() != null || !className.equals(value.getClass().getName())) {
+			return value;
+		}
+		try {
+			return readField(value.getClass().getDeclaredField(fieldName), value);
+		} catch (NoSuchFieldException | SecurityException e) {
+			return null;
+		}
+	}
+
+	/**
+	 * Marks, in a task scope, a JDK {@code FutureTask} a pool hook already returned
+	 * for a validated task, so a hook that only passes it on does not use up a
+	 * second hand-over.
+	 */
+	private static final int[] HANDED_OVER = new int[1];
+
+	/**
+	 * Tells whether a hook returned this JDK {@code FutureTask} already in the
+	 * innermost pool call of this thread. A {@code FutureTask} runs once, however
+	 * often it is handed on.
+	 *
+	 * @param returned the task a pool hook returned
+	 * @return whether it was handed over before
+	 */
+	private static boolean wasHandedOver(@Nullable Object returned) {
+		IdentityHashMap<Object, int[]> remaining = TASK_SCOPES.get().peek();
+		return remaining != null && returned != null && remaining.get(returned) == HANDED_OVER;
+	}
+
+	/**
+	 * Records a JDK {@code FutureTask}, matched by its exact class, that a hook
+	 * returned for a validated task in the innermost pool call of this thread.
+	 *
+	 * @param returned the task the hook returned
+	 */
+	private static void rememberHandOver(@Nullable Object returned) {
+		IdentityHashMap<Object, int[]> remaining = TASK_SCOPES.get().peek();
+		if (remaining != null && returned != null && returned.getClass().getClassLoader() == null
+				&& "java.util.concurrent.FutureTask".equals(returned.getClass().getName())) {
+			remaining.putIfAbsent(returned, HANDED_OVER);
+		}
+	}
+
+	/**
+	 * Checks the task a pool hook of the supervised code returned. It passes when it
+	 * is the JDK's own task, a JDK {@code FutureTask} a hook already returned in the
+	 * pool call this thread is in, as when one hook delegates to another, or wraps a
+	 * task validated for that call, using up one hand-over of it; otherwise it is
+	 * checked like any other thread creation.
+	 *
+	 * @param thisJoinPoint the execution of the hook
+	 * @param returned      the task the hook returned
+	 * @param given         the JDK's own task the hook was given, or {@code null}
+	 */
+	public void checkHandedOverTask(@Nonnull JoinPoint thisJoinPoint, @Nullable Object returned,
+			@Nullable Object given) {
+		if (given != null && returned == given || wasHandedOver(returned)) {
+			return;
+		}
+		if (consumeHandOver(unwrapJdkTaskWrappers(returned))) {
+			rememberHandOver(returned);
+			return;
+		}
+		if (!enterAdvice()) {
+			return;
+		}
+		try {
+			checkThreadSystemInteractionImpl("create", thisJoinPoint, true, new Object[] { returned }, false, null);
+		} finally {
+			exitAdvice();
+		}
+	}
+
+	/**
+	 * Checks a pool call of the supervised code that hands over tasks, and returns
+	 * the tasks it validated, or {@code null} when the check did not run to the end.
+	 *
+	 * @param thisJoinPoint the call
+	 * @param parameters    the arguments the check reads
+	 * @return the validated tasks by identity, or {@code null}
+	 */
+	@Nullable
+	private IdentityHashMap<Object, int[]> checkTaskHandOver(@Nonnull JoinPoint thisJoinPoint,
+			@Nonnull Object[] parameters) {
+		if (!enterAdvice()) {
+			return null;
+		}
+		try {
+			Object[] outcome = new Object[1];
+			checkThreadSystemInteractionImpl("create", thisJoinPoint, true, parameters, true, outcome);
+			@SuppressWarnings("unchecked")
+			IdentityHashMap<Object, int[]> validated = (IdentityHashMap<Object, int[]>) outcome[0];
+			return validated;
+		} finally {
+			exitAdvice();
+		}
+	}
+
+	/**
+	 * Checks an {@code invokeAll} or {@code invokeAny} call of the supervised code
+	 * on a copy of its tasks. When the check passes, opens the call's task scope,
+	 * which {@link #closeTaskScope()} closes, and returns the tasks the pool is to
+	 * run; otherwise returns the given collection.
+	 *
+	 * @param thisJoinPoint the call
+	 * @param tasks         the collection the supervised code handed over
+	 * @return the validated tasks, guarded against changes, or {@code tasks}
+	 */
+	@Nonnull
+	public Collection<?> checkTaskBatch(@Nonnull JoinPoint thisJoinPoint, @Nonnull Collection<?> tasks) {
+		Object[] checked = snapshotTaskCollections(thisJoinPoint.getArgs());
+		IdentityHashMap<Object, int[]> validated = checkTaskHandOver(thisJoinPoint, checked);
+		if (validated == null || !(checked[0] instanceof List<?> copy) || checked[0] == tasks) {
+			return tasks;
+		}
+		TASK_SCOPES.get().push(validated);
+		return new GuardedBatch(tasks, copy.toArray());
+	}
+
+	/**
+	 * Checks a pool call of the supervised code that hands over one task. When the
+	 * check passes, opens the call's task scope, which {@link #closeTaskScope()}
+	 * closes.
+	 *
+	 * @param thisJoinPoint the call
+	 * @return whether a scope was opened
+	 */
+	public boolean checkSingleTaskHandOver(@Nonnull JoinPoint thisJoinPoint) {
+		IdentityHashMap<Object, int[]> validated = checkTaskHandOver(thisJoinPoint, thisJoinPoint.getArgs());
+		if (validated == null) {
+			return false;
+		}
+		TASK_SCOPES.get().push(validated);
+		return true;
+	}
+
+	/**
+	 * Closes the newest task scope of this thread, when its pool call returns or
+	 * throws.
+	 */
+	public static void closeTaskScope() {
+		TASK_SCOPES.get().pop();
+	}
 	// </editor-fold>
 
 	// <editor-fold desc="Check methods">
@@ -748,13 +1666,122 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		// woven and re-enters this advice on the same thread, causing unbounded
 		// recursion (and ClassCircularityError during class loading). Skip nested
 		// invocations (trusted Ares internals); enforce only the outermost one.
-		if (!enterAdvice()) {
+		if (makesAStreamWithoutThreads(thisJoinPoint.getSignature().getDeclaringTypeName(),
+				thisJoinPoint.getSignature().getName(), thisJoinPoint.getArgs())
+				|| JavaAspectJRewrittenClasses.isConstructorOf(thisJoinPoint.getSignature()) || !enterAdvice()) {
 			return;
 		}
 		try {
-			checkThreadSystemInteractionImpl(action, thisJoinPoint, decrementQuota);
+			checkThreadSystemInteractionImpl(action, thisJoinPoint, decrementQuota, thisJoinPoint.getArgs(), true, null);
 		} finally {
 			exitAdvice();
+		}
+	}
+
+	/** The positions of the thread numbers the running check has lowered. */
+	@Nonnull
+	private static final ThreadLocal<List<Integer>> COUNTED_NOW = ThreadLocal.withInitial(ArrayList::new);
+
+	/** How many calls of overrides one thread keeps in mind at a time. */
+	private static final int COUNTED_OVERRIDES_KEPT = 32;
+
+	/** The counted calls that lead to a checked override, the latest first. */
+	@Nonnull
+	private static final ThreadLocal<Deque<CountedOverride>> COUNTED_OVERRIDES = ThreadLocal.withInitial(ArrayDeque::new);
+
+	/**
+	 * A counted call that may run an override with a checked call through
+	 * {@code super}.
+	 *
+	 * @param instance the object
+	 * @param method   the method name and parameter types
+	 * @param policy   the thread classes of the policy it was counted under
+	 * @param counted  the positions of the lowered thread numbers
+	 * @param tasks    the tasks validated for the call, or {@code null}
+	 */
+	private record CountedOverride(@Nonnull Object instance, @Nonnull String method, @Nonnull Object policy,
+			@Nonnull List<Integer> counted, @Nullable IdentityHashMap<Object, int[]> tasks) {
+
+		/**
+		 * Whether this is the call that led to the given one through {@code super}.
+		 *
+		 * @param instance the object
+		 * @param method   the method name and parameter types
+		 * @param policy   the thread classes of the current policy
+		 * @return {@code true} if it is
+		 */
+		boolean ledTo(@Nullable Object instance, @Nonnull String method, @Nullable Object policy) {
+			return this.instance == instance && this.method.equals(method) && this.policy == policy;
+		}
+	}
+
+	/**
+	 * Returns the name and parameter types of the called method.
+	 *
+	 * @param joinPoint the call
+	 * @return the name with the types
+	 */
+	@Nonnull
+	private static String calledMethod(@Nonnull JoinPoint joinPoint) {
+		return joinPoint.getSignature().getName() + Arrays
+				.stream(((CodeSignature) joinPoint.getSignature()).getParameterTypes()).map(Class::getName).toList();
+	}
+
+	/**
+	 * Notes that a counted call reaches a method, such as an override, whose call of
+	 * one of the same name through {@code super} is checked too. That call counts
+	 * then and this one does not, so that one thread counts once. A call through
+	 * {@code super} starts at the class it names, any other one at the class of the
+	 * object.
+	 *
+	 * @param instance  the object
+	 * @param joinPoint the call
+	 * @param policy    the thread classes of the current policy
+	 * @param tasks     the tasks validated for the call, or {@code null}
+	 */
+	private static void noteCountOfOverride(@Nullable Object instance, @Nonnull JoinPoint joinPoint,
+			@Nullable Object policy, @Nullable IdentityHashMap<Object, int[]> tasks) {
+		if (instance == null || policy == null || COUNTED_NOW.get().isEmpty()) {
+			return;
+		}
+		boolean throughSuper = JavaAspectJRewrittenClasses.SUPER_CALL.equals(joinPoint.getKind())
+				|| joinPoint.getKind().startsWith(JavaAspectJRewrittenClasses.OVERRIDDEN_CALL);
+		if (!JavaAspectJRewrittenClasses.hasCheckedOverride(
+				throughSuper ? joinPoint.getSignature().getDeclaringType() : instance.getClass(),
+				calledMethod(joinPoint))) {
+			return;
+		}
+		Deque<CountedOverride> overrides = COUNTED_OVERRIDES.get();
+		overrides.push(new CountedOverride(instance, calledMethod(joinPoint), policy, List.copyOf(COUNTED_NOW.get()),
+				tasks));
+		if (overrides.size() > COUNTED_OVERRIDES_KEPT) {
+			overrides.removeLast();
+		}
+	}
+
+	/**
+	 * Gives back, once, what the call of an override was counted as, right before
+	 * the call through {@code super} it leads to is counted. Its tasks count as
+	 * validated no longer, so a hook of the pool cannot hand them on uncounted.
+	 *
+	 * @param instance  the object
+	 * @param joinPoint the call through {@code super}
+	 * @param policy    the thread classes of the current policy
+	 */
+	private static void giveBackCountOfOverride(@Nullable Object instance, @Nonnull JoinPoint joinPoint,
+			@Nullable Object policy) {
+		String method = joinPoint.getKind().substring(JavaAspectJRewrittenClasses.OVERRIDDEN_CALL.length());
+		Iterator<CountedOverride> overrides = COUNTED_OVERRIDES.get().iterator();
+		while (overrides.hasNext()) {
+			CountedOverride override = overrides.next();
+			if (override.ledTo(instance, method, policy)) {
+				overrides.remove();
+				override.counted().forEach(index -> giveBackSettingsArrayValue("threadNumberAllowedToBeCreated", index));
+				if (override.tasks() != null) {
+					override.tasks().clear();
+				}
+				return;
+			}
 		}
 	}
 
@@ -766,11 +1793,17 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	 * @param action the raw action name, which drives every decision
 	 * @param thisJoinPoint the join point of the intercepted call
 	 * @param decrementQuota whether an allowed creation uses up one of the permitted threads
+	 * @param parameters the arguments to check
+	 * @param readReceiver whether the receiver and its fields are checked as well
+	 * @param outcome receives the validated tasks when the check passes, or {@code null}
 	 */
 	private void checkThreadSystemInteractionImpl(
 			@Nonnull String action,
 			@Nonnull JoinPoint thisJoinPoint,
-			boolean decrementQuota
+			boolean decrementQuota,
+			@Nonnull Object[] parameters,
+			boolean readReceiver,
+			@Nullable Object[] outcome
 	) {
 		// <editor-fold desc="Get information from settings">
 		@Nullable
@@ -793,10 +1826,8 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		}
 		// </editor-fold>
 		// <editor-fold desc="Get information from join point">
-		@Nonnull
-		Object[] parameters = thisJoinPoint.getArgs();
 		@Nullable
-		Object instance = thisJoinPoint.getTarget();
+		Object instance = readReceiver ? thisJoinPoint.getTarget() : null;
 		@Nonnull
 		final String fullMethodSignature = formatSignature(thisJoinPoint.getSignature());
 		@Nonnull
@@ -854,7 +1885,7 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		@Nullable
 		String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
 		boolean noAllowRuleConfigured = allowedThreadClasses == null || allowedThreadClasses.length == 0 || allowedThreadNumbers == null || allowedThreadNumbers.length == 0;
-		// <editor-fold desc="Check thread targets (quota counted once per distinct class)">
+		// <editor-fold desc="Check thread targets (quota counted once per distinct class, and per task of a batch)">
 		// Resolve every thread-class candidate from the parameters, the receiver, and the
 		// receiver's attributes into a single de-duplicated set, then check each distinct
 		// class exactly once. De-duplication keeps the thread-number quota correct: the
@@ -867,17 +1898,28 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		String recordedThreadClass = !decrementQuota && instance instanceof Thread
 				? getRecordedThreadClass((Thread) instance)
 				: null;
-		if (parameters != null) {
+		String implicitToken = implicitThreadOperationToken(declaringTypeName, methodName);
+		boolean parallelOperation = ARRAYS_CLASS.equals(declaringTypeName)
+				|| implicitToken != null && implicitToken.startsWith(IMPLICIT_THREAD_OPERATION_PREFIX + "parallel");
+		boolean taskCollectionOperation = TASK_COLLECTION_OPERATIONS.contains(methodName);
+		List<String> taskOccurrences = new ArrayList<>();
+		if (parameters != null && !parallelOperation) {
 			for (Object parameter : parameters) {
-				collectThreadClassNames(parameter, threadClassNames);
+				if (taskCollectionOperation) {
+					collectTaskBatch(parameter, taskOccurrences, systemMethodToCheck,
+							describeDeniedCall(thisJoinPoint, fullMethodSignature));
+				} else {
+					collectThreadClassNames(parameter, threadClassNames);
+				}
 			}
 		}
+		threadClassNames.addAll(taskOccurrences);
 		if (recordedThreadClass != null) {
 			threadClassNames.add(recordedThreadClass);
-		} else {
+		} else if (!parallelOperation) {
 			collectThreadClassNames(instance, threadClassNames);
 		}
-		if (attributes != null) {
+		if (attributes != null && !parallelOperation && !isJdkVirtualThread(instance)) {
 			for (Object attribute : attributes) {
 				collectThreadClassNames(attribute, threadClassNames);
 			}
@@ -888,21 +1930,40 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		// student invoked it directly (the first non-infrastructure caller is restricted-package code), so
 		// a woven harness or JDK helper that performs the operation under student code is not blamed on the
 		// student.
+		if (isTimerConstruction(thisJoinPoint)) {
+			threadClassNames.clear();
+			threadClassNames.add(TIMER_THREAD_CLASS);
+		}
+		if (isHttpClientCreation(thisJoinPoint)) {
+			threadClassNames.clear();
+			threadClassNames.add(HTTP_CLIENT_CLASS);
+		}
 		if (threadClassNames.isEmpty()) {
-			@Nullable
-			String implicitOperationToken = implicitThreadOperationToken(declaringTypeName, methodName);
-			if (implicitOperationToken != null && isImmediateCallerWithinRestrictedPackage(restrictedPackage)) {
-				threadClassNames.add(implicitOperationToken);
+			if (implicitToken != null && isImmediateCallerWithinRestrictedPackage(restrictedPackage)) {
+				threadClassNames.add(implicitToken);
 			}
 		}
-		for (String threadClassName : threadClassNames) {
+		if (thisJoinPoint.getKind().startsWith(JavaAspectJRewrittenClasses.OVERRIDDEN_CALL)) {
+			giveBackCountOfOverride(instance, thisJoinPoint, allowedThreadClasses);
+		}
+		COUNTED_NOW.get().clear();
+		for (String threadClassName : withEachTaskOccurrence(threadClassNames, taskOccurrences)) {
 			if (checkIfThreadIsForbidden(new ThreadTarget(threadClassName), allowedThreadClasses, allowedThreadNumbers, decrementQuota)) {
-				throw new SecurityException(localize(
+				throw AresSecurityViolation.create("thread", action, threadClassName, localize(
 						"security.advice.illegal.thread.execution", systemMethodToCheck, localizeAction(action),
 						describeThreadTarget(threadClassName, systemMethodToCheck),
 						describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
-						buildDenialReason("thread", action, noAllowRuleConfigured)));
+						denialReasonOf(threadClassName, action, allowedThreadClasses, allowedThreadNumbers,
+								noAllowRuleConfigured)));
 			}
+		}
+		IdentityHashMap<Object, int[]> validated = outcome == null ? null
+				: validatedTasks(parameters, taskCollectionOperation);
+		if (decrementQuota) {
+			noteCountOfOverride(instance, thisJoinPoint, allowedThreadClasses, validated);
+		}
+		if (outcome != null) {
+			outcome[0] = validated;
 		}
 		if (decrementQuota && instance instanceof Thread) {
 			String resolvedThreadClass = variableToClassname(instance);
@@ -915,9 +1976,48 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	// </editor-fold>
 
 	before():
-			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemPointcutDefinitions.threadCreateMethodsWithParameters() ||
-					de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemPointcutDefinitions.threadCreateMethodsWithoutParameters() {
+			(de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemPointcutDefinitions.threadCreateMethodsWithParameters()
+					&& !de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemPointcutDefinitions.taskBatchCalls()
+					&& !de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemPointcutDefinitions.taskHandingCalls()) ||
+					de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemPointcutDefinitions.threadCreateMethodsWithoutParameters() ||
+					de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemPointcutDefinitions.timerCreateConstructors() ||
+					de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemPointcutDefinitions.httpClientCreateMethods() {
 		checkThreadSystemInteraction("create", thisJoinPoint, true);
+	}
+
+	Object around(Collection tasks):
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemPointcutDefinitions.taskBatchCalls() && args(tasks, ..) {
+		Collection<?> handedOver = checkTaskBatch(thisJoinPoint, tasks);
+		if (handedOver == tasks) {
+			return proceed(tasks);
+		}
+		try {
+			return proceed(handedOver);
+		} finally {
+			closeTaskScope();
+		}
+	}
+
+	Object around():
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemPointcutDefinitions.taskHandingCalls() {
+		if (!checkSingleTaskHandOver(thisJoinPoint)) {
+			return proceed();
+		}
+		try {
+			return proceed();
+		} finally {
+			closeTaskScope();
+		}
+	}
+
+	after() returning(Object returned):
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemPointcutDefinitions.taskWrappingHooks() {
+		checkHandedOverTask(thisJoinPoint, returned, null);
+	}
+
+	after(Object given) returning(Object returned):
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemPointcutDefinitions.scheduledTaskDecorationHooks(given) {
+		checkHandedOverTask(thisJoinPoint, returned, given);
 	}
 
 	// Thread manipulation (notify/notifyAll/wait on a Thread receiver): membership-only

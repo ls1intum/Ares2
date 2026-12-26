@@ -152,4 +152,15 @@ class JavaArchunitSupervisedClassesTest {
 		assertThatThrownBy(() -> method.invoke(null, anyClass, "com..bad")).hasCauseInstanceOf(SecurityException.class);
 		assertThatCode(() -> method.invoke(null, anyClass, "com.good")).doesNotThrowAnyException();
 	}
+
+	/**
+	 * Without a copied API, only the fixed trusted namespaces are closed to a
+	 * permission above them.
+	 */
+	@Test
+	void treatsNoCopiedApiAsNoExtraNamespace() {
+		assertThat(JavaArchunitSupervisedClasses.isReservedBelow("org", "org.junit.jupiter.api", "")).isTrue();
+		assertThat(JavaArchunitSupervisedClasses.isReservedBelow("org.example", "org.example.ares.api.x", ""))
+				.isFalse();
+	}
 }

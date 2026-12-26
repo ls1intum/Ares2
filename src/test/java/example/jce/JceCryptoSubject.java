@@ -46,12 +46,16 @@ public final class JceCryptoSubject {
 		}
 	}
 
-	/** Attempts a real create, overwrite or delete operation on a policy name. */
+	/**
+	 * Attempts a real create, overwrite or delete operation on a policy name, or
+	 * takes its attribute view.
+	 */
 	public static void mutate(Path file, String action) throws IOException {
 		switch (action) {
 		case "create" -> Files.writeString(file, "changed", java.nio.file.StandardOpenOption.CREATE_NEW);
 		case "overwrite" -> Files.writeString(file, "changed", java.nio.file.StandardOpenOption.TRUNCATE_EXISTING);
 		case "delete" -> Files.delete(file);
+		case "view" -> Files.getFileAttributeView(file, java.nio.file.attribute.BasicFileAttributeView.class);
 		default -> throw new IllegalArgumentException(action);
 		}
 	}

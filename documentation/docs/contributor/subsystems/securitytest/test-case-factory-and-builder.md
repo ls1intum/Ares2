@@ -67,7 +67,7 @@ The package is structured around five sub-packages, each handling one step of th
 | **Template Method** | Constructor of `TestCaseAbstractFactoryAndBuilder` | The test-case creation lifecycle always follows the same steps: inject tools → resolve modes → load essential data → extract policy configuration → guard the supervised package → create test cases. The abstract base class fixes this sequence while letting the Java-specific subclass provide concrete implementations of `writeTestCases()` and `executeTestCases()`. |
 | **Strategy** | `Creator`, `Writer`, `Executer`, `ProjectScanner`, `EssentialDataReader` (all interfaces) | Each step of the pipeline (creating, writing, executing, scanning, reading) must be independently swappable for different programming languages or frameworks. Defining each step as an interface with a Java-specific implementation allows future language support (e.g., Python) without modifying the abstract factory. |
 | **Builder** | `JavaTestCaseFactoryAndBuilder.Builder`, `EssentialClasses.Builder`, `EssentialPackages.Builder` | The factory requires 12 parameters (5 collaborators, 2 essential-data paths, 3 modes, 1 policy, 1 project path). A builder with named setter methods prevents parameter-ordering mistakes, enforces mandatory fields via `Objects.requireNonNull` in `build()`, and makes the construction code self-documenting. |
-| **Caching (Memoisation)** | `JavaCreator.cacheResult(classPath, supplier)` | Building call graphs (WALA) and importing Java classes (ArchUnit) from compiled bytecode is computationally expensive. A `ConcurrentHashMap`-based cache — deliberately an **instance** field, since a `JavaCreator` lives for exactly one factory build — ensures that these operations are performed at most once per factory build, even when that build processes multiple test cases, without leaking one run's analysis to a later run in a long-lived Java Virtual Machine (JVM). |
+| **Caching (Memoisation)** | `JavaCreator.cacheResult(classPath, supplier)` | Building call graphs (WALA) and importing Java classes (ArchUnit) from compiled bytecode is computationally expensive. A `ConcurrentHashMap`-based cache — deliberately an **instance** field, since a `JavaCreator` lives for exactly one factory build — ensures that these operations are performed at most once per factory build, even when that build processes multiple test cases, without leaking one run's analysis to a later run in a long-lived Java Virtual Machine (JVM). One factory build serves more than one run only within a single test method, while `analysisStillApplies()` reports that nothing it was made from has changed. `JupiterSecurityExtension` then arms it again in the later phases of a test. It does the same in the invocations of a parameterised or repeated test and in the dynamic tests of a factory. |
 | **Immutable Value Objects (Java Records)** | `EssentialClasses`, `EssentialPackages` | The lists of essential packages and classes must not be accidentally modified after parsing — a mutated list could silently weaken security enforcement. Java Records guarantee immutability and provide automatic `equals()`, `hashCode()`, and `toString()`. |
 | **Annotation-Driven Configuration** | `@StudentCompiledClassesPath` + `PathLocationProvider` | The location of compiled student classes varies between Learning Management Systems. Rather than hard-coding paths, an annotation lets instructors declare the path on their test class, and ArchUnit's `LocationProvider` SPI reads it at runtime — fully decoupling the test framework from the deployment environment. |
 
@@ -202,7 +202,7 @@ The constructor distinguishes **two modes**, depending on whether a `SecurityPol
 |---|---|
 | `regardingTheSupervisedCode` is `null` | `SecurityException` (`security.policy.supervised.code.required`) — no scanner fallback |
 | `theSupervisedCodeUsesTheFollowingPackage` is `null`/blank | `SecurityException` (`security.policy.supervised.package.required`) — no scanner fallback |
-| `theMainClassInsideThisPackageIs` is `null`/blank | Falls back to `projectScanner.scanForMainClassInPackage()` — the **only** remaining scanner fallback, safe because the main class is used only for code generation, not as an enforcement boundary |
+| `theMainClassInsideThisPackageIs` is `null`/blank | Falls back to `projectScanner.scanForMainClassInPackage()` — the **only** remaining scanner fallback, safe because no check reads the main class |
 | `theFollowingClassesAreTestClasses` | Used as-is — test classes come **only** from the policy. Deriving the exempt set from the project would let a student add an `@Test` class to obtain a blanket exemption from every check |
 | `theFollowingResourceAccessesArePermitted` | Used as-is from the policy |
 
@@ -445,7 +445,7 @@ The execution happens in three ordered steps: agent configuration first, archite
    | `allowedListedPackages` | `String[]` of essential packages | Packages the agent must never intercept |
    | `allowedListedClasses` | `String[]` of essential + test classes | Classes the agent must never intercept |
    | `restrictedPackage` | Student's package name | The package whose code the agent should monitor |
-   | `mainClass` | Student's main class name | The entry point the agent should focus on |
+   | `mainClass` | Student's main class name | Stored only; no advice reads it |
 
 2. **Execute architecture tests.** Each `JavaArchitectureTestCase` is executed in order, performing static bytecode analysis. If the student code imports or calls a forbidden API, the test fails immediately.
 
@@ -530,7 +530,7 @@ Step 1 is skipped entirely when the discovered source roots are not known to be 
 > - a class file under `META-INF/versions`;
 > - an output root that exists but cannot be read.
 >
-> The importer never reads `module-info.class`, so the check does not count it. This runs on the policy-free path only: a pinned policy may deliberately supervise part of the output, and narrowing it is then the instructor's decision.
+> The importer never reads `module-info.class`, so the check does not count it. This runs on the policy-free path only. With a policy, `SupervisedScopeCheck` refuses a class outside the pinned package in the same output, wherever `withinPath` may point. It refuses such a class in Gradle's further output folders too, `build/resources/main` and those of other languages, such as `build/classes/kotlin/main`. Among the resources it refuses a class of the pinned package as well, unless it equals the one in the output of Java. It leaves only Ares' own packages and exempted classes out. Only `executeTestCases()` calls it, so Precompile does not check this.
 >
 > **An output root holding nothing passes, with a warning, and so does one holding only `package-info` or `module-info`.** There is then no supervisable class, so enforcement is vacuous rather than mis-scoped, and an exercise whose supervised package is still empty must not fail for being empty. That log line is the only signal, and a suite that analyses nothing reports success.
 >
