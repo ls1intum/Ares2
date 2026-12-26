@@ -164,6 +164,43 @@ class ForbiddenMethodMatcherTest {
 		assertThat(ForbiddenMethodMatcher.effectiveMethods(policyFile("a.b(c)"))).containsExactly("a.b(c)");
 	}
 
+	/**
+	 * A list is read once: rewriting it afterwards changes nothing
+	 * {@code effectiveMethods} returns. A list that failed to read is read again.
+	 *
+	 * @throws IOException if the file cannot be written
+	 */
+	@Test
+	void readsEachListOncePerJvm() throws IOException {
+		Path file = policyFile(")broken");
+		assertThatThrownBy(() -> ForbiddenMethodMatcher.effectiveMethods(file)).isInstanceOf(SecurityException.class);
+		policyFile("java.lang.System.exit(I)");
+		Set<String> first = ForbiddenMethodMatcher.effectiveMethods(file);
+		policyFile("java.lang.Runtime.halt(I)");
+
+		assertThat(first).isEqualTo(Set.of("java.lang.System.exit(int)"));
+		assertThat(ForbiddenMethodMatcher.effectiveMethods(file)).isEqualTo(first);
+	}
+
+	/**
+	 * Both members of a pair share what was read first: after a read through the
+	 * ArchUnit list, a rewritten WALA list changes nothing that a read through the
+	 * WALA list returns, so both engines check the same methods.
+	 *
+	 * @throws IOException if the files cannot be written
+	 */
+	@Test
+	void sharesTheFirstReadBetweenBothMembersOfAPair() throws IOException {
+		Path archunit = Files.createDirectories(folder.resolve("archunit")).resolve("pair-methods.txt");
+		Path wala = Files.createDirectories(folder.resolve("wala")).resolve("pair-methods.txt");
+		Files.writeString(archunit, "java.lang.System.exit(I)\n");
+		Files.writeString(wala, "java.lang.Runtime.halt(I)\n");
+		Set<String> first = ForbiddenMethodMatcher.effectiveMethods(archunit);
+		Files.writeString(wala, "java.lang.Runtime.exit(I)\n");
+
+		assertThat(ForbiddenMethodMatcher.effectiveMethods(wala)).isEqualTo(first);
+	}
+
 	/** A file outside the two engine folders is read on its own. */
 	@Test
 	void readsAListOutsideBothEngineFolders() throws IOException {

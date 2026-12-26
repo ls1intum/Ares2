@@ -84,6 +84,47 @@ public class SecurityPolicyYAMLReaderTest {
 		reader = new SecurityPolicyYAMLReader(yamlMapper);
 	}
 
+	/**
+	 * A reader with a mapper of the caller's reads a file afresh every time, since
+	 * that mapper may bind it differently, while the reader Ares selects hands out
+	 * the policy it read from the same content and names the file in a refusal.
+	 *
+	 * @param tempDir a folder for the policy file
+	 * @throws IOException if the file cannot be written
+	 */
+	@Test
+	@DisplayName("Should reuse a read policy only with the reader's own mapper")
+	void shouldReuseAReadPolicyOnlyWithItsOwnMapper(@TempDir Path tempDir) throws IOException {
+		Path policyFile = tempDir.resolve("security-policy.yaml");
+		Files.writeString(policyFile, """
+				thisPolicyFileCompliesToThePolicyVersion: 1
+				regardingTheSupervisedCode:
+				  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
+				  theSupervisedCodeUsesTheFollowingPackage: "com.example"
+				  theMainClassInsideThisPackageIs: "Main"
+				  theFollowingClassesAreTestClasses: ["ReadOnce"]
+				  theFollowingResourceAccessesArePermitted:
+				    regardingFileSystemInteractions: []
+				    regardingNetworkConnections: []
+				    regardingCommandExecutions: []
+				    regardingThreadCreations: []
+				    regardingPackageImports: []
+				    regardingTimeouts: []
+				""");
+		SecurityPolicyYAMLReader reusing = SecurityPolicyYAMLReader.reusingReadPolicies(tempDir);
+
+		SecurityPolicy first = reusing.readSecurityPolicyFrom(policyFile);
+		assertSame(first, SecurityPolicyYAMLReader.reusingReadPolicies(tempDir).readSecurityPolicyFrom(policyFile));
+		SecurityPolicy ownMapper = reader.readSecurityPolicyFrom(policyFile);
+		assertNotSame(ownMapper, reader.readSecurityPolicyFrom(policyFile));
+		assertEquals(first, ownMapper);
+
+		Files.writeString(policyFile, "not: a policy");
+		SecurityException refused = assertThrows(SecurityException.class,
+				() -> reusing.readSecurityPolicyFrom(policyFile));
+		assertTrue(refused.getMessage().contains(policyFile.toRealPath().toString()), refused.getMessage());
+	}
+
 	@Nested
 	@DisplayName("Constructor Tests")
 	class ConstructorTests {

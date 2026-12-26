@@ -82,6 +82,17 @@ public class SecurityPolicyReaderAndDirector {
 	 */
 	@Nullable
 	private TestCaseAbstractFactoryAndBuilder securityTestCaseFactoryAndBuilder;
+
+	/**
+	 * The policy the test cases were created from; {@code null} until they are, and
+	 * without a policy file.
+	 */
+	@Nullable
+	private ComposedSecurityPolicy readPolicy;
+
+	/** The paths protected from change the test cases were created with. */
+	@Nonnull
+	private Set<Path> pathsProtectedFromChange = Set.of();
 	// </editor-fold>
 
 	// <editor-fold desc="Constructors">
@@ -181,48 +192,95 @@ public class SecurityPolicyReaderAndDirector {
 	 * Reading the policy and directing it use one project root: the project folder,
 	 * or the current working directory when none was given. So
 	 * {@code ${PROJECT_ROOT}} in the policy names the directory the tests are made
-	 * for, not the folder the policy file sits in.
+	 * for, not the folder the policy file sits in. Earlier test cases and their
+	 * policy content are dropped first, so a failed call leaves nothing to reuse.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
 	 * @return this instance.
 	 */
 	public SecurityPolicyReaderAndDirector createTestCases() {
-		Path projectRoot = projectFolderPath == null ? Path.of("").toAbsolutePath() : projectFolderPath;
+		readPolicy = null;
+		securityTestCaseFactoryAndBuilder = null;
+		Path projectRoot = projectRoot();
+		@Nullable
+		ComposedSecurityPolicy composed = null;
 		@Nullable
 		SecurityPolicy securityPolicy = null;
 		@Nullable
 		Path policyFileName = null;
 		@Nonnull
-		Set<Path> pathsProtectedFromChange = new LinkedHashSet<>();
+		Set<Path> protectedPaths = new LinkedHashSet<>();
 		if (securityPolicyFilePath != null && !securityPolicyFilePath.toString().isEmpty()) {
 			@Nonnull
 			Path nonNullPolicyPath = securityPolicyFilePath;
-			pathsProtectedFromChange.addAll(pathsOnTheWayTo(nonNullPolicyPath));
-			securityPolicyReader = SecurityPolicyReader.selectSecurityPolicyReader(nonNullPolicyPath, projectRoot);
-			ComposedSecurityPolicy composed = securityPolicyReader.readComposedSecurityPolicyFrom(nonNullPolicyPath,
-					annotationPresets);
+			composed = readPolicy(nonNullPolicyPath, projectRoot, protectedPaths);
 			securityPolicy = composed.securityPolicy();
-			composed.policyFiles().forEach(file -> pathsProtectedFromChange.addAll(pathsOnTheWayTo(file)));
-			securityPolicyReader.parentFilesNamedBy(nonNullPolicyPath)
-					.forEach(parent -> pathsProtectedFromChange.addAll(pathsOnTheWayTo(parent)));
 			policyFileName = nonNullPolicyPath.getFileName();
 		}
 		securityPolicyDirector = SecurityPolicyDirector.selectSecurityPolicyDirector(securityPolicy);
-		this.securityTestCaseFactoryAndBuilder = securityPolicyDirector.createTestCases(securityPolicy, projectRoot,
+		TestCaseAbstractFactoryAndBuilder created = securityPolicyDirector.createTestCases(securityPolicy, projectRoot,
 				withinPath);
-		@Nonnull
+		protectPoliciesOfOtherTests(securityPolicy, projectRoot, protectedPaths);
+		if (policyFileName != null) {
+			created.namePolicyFile(policyFileName.toString());
+		}
+		created.protectFromChange(List.copyOf(protectedPaths));
+		this.securityTestCaseFactoryAndBuilder = created;
+		this.pathsProtectedFromChange = Set.copyOf(protectedPaths);
+		this.readPolicy = composed;
+		return this;
+	}
+
+	/**
+	 * The folder the policy and the test cases are for: the project folder, or the
+	 * working directory when none was given.
+	 *
+	 * @return the project root
+	 */
+	@Nonnull
+	private Path projectRoot() {
+		return projectFolderPath == null ? Path.of("").toAbsolutePath() : projectFolderPath;
+	}
+
+	/**
+	 * Reads the policy with its parents and presets, and adds the way to each file
+	 * it is read from.
+	 *
+	 * @param policyPath     the policy file
+	 * @param projectRoot    the project root for {@code ${PROJECT_ROOT}}
+	 * @param protectedPaths where to add the paths to protect from change
+	 * @return the composed policy
+	 */
+	@Nonnull
+	private ComposedSecurityPolicy readPolicy(@Nonnull Path policyPath, @Nonnull Path projectRoot,
+			@Nonnull Set<Path> protectedPaths) {
+		protectedPaths.addAll(pathsOnTheWayTo(policyPath));
+		securityPolicyReader = SecurityPolicyReader.selectSecurityPolicyReader(policyPath, projectRoot);
+		ComposedSecurityPolicy composed = securityPolicyReader.readComposedSecurityPolicyFrom(policyPath,
+				annotationPresets);
+		composed.policyFiles().forEach(file -> protectedPaths.addAll(pathsOnTheWayTo(file)));
+		securityPolicyReader.parentFilesNamedBy(policyPath)
+				.forEach(parent -> protectedPaths.addAll(pathsOnTheWayTo(parent)));
+		return composed;
+	}
+
+	/**
+	 * Adds the way to the policy file of every other test of this run.
+	 *
+	 * @param securityPolicy the policy of this test, or null
+	 * @param projectRoot    the project folder
+	 * @param protectedPaths where to add the paths to protect from change
+	 * @throws SecurityException if a way cannot be followed
+	 */
+	private void protectPoliciesOfOtherTests(@Nullable SecurityPolicy securityPolicy, @Nonnull Path projectRoot,
+			@Nonnull Set<Path> protectedPaths) {
 		Set<String> knownFolders = new HashSet<>();
 		for (Path other : otherPolicyFilePaths.apply(listedTestClasses(securityPolicy))) {
-			if (!protectPolicyOfAnotherTest(other, projectRoot, pathsProtectedFromChange, knownFolders)) {
+			if (!protectPolicyOfAnotherTest(other, projectRoot, protectedPaths, knownFolders)) {
 				throw new SecurityException(Messages.localized("security.policy.run.unreadable"));
 			}
 		}
-		if (policyFileName != null) {
-			this.securityTestCaseFactoryAndBuilder.namePolicyFile(policyFileName.toString());
-		}
-		this.securityTestCaseFactoryAndBuilder.protectFromChange(List.copyOf(pathsProtectedFromChange));
-		return this;
 	}
 
 	/**
@@ -355,6 +413,43 @@ public class SecurityPolicyReaderAndDirector {
 	public SecurityPolicyReaderAndDirector executeTestCases() {
 		Objects.requireNonNull(this.securityTestCaseFactoryAndBuilder,
 				"createTestCases() must be called before executeTestCases()").executeTestCases();
+		return this;
+	}
+
+	/**
+	 * Tells, read afresh, whether the created test cases and the verdict of their
+	 * analysis still apply, so that a later phase of the same test may arm them
+	 * again without analysing. The policy with its parents and presets, and the
+	 * files protected from change, must be the ones the test cases were created
+	 * from. Without a policy file nothing is reused.
+	 *
+	 * @return whether the test cases may be armed again without analysis
+	 * @throws SecurityException if a policy file cannot be read, as creating the
+	 *                           test cases again would throw
+	 */
+	public boolean analysisStillApplies() {
+		if (securityTestCaseFactoryAndBuilder == null || readPolicy == null || securityPolicyFilePath == null) {
+			return false;
+		}
+		Set<Path> protectedPaths = new LinkedHashSet<>();
+		ComposedSecurityPolicy policyNow = readPolicy(securityPolicyFilePath, projectRoot(), protectedPaths);
+		if (!policyNow.equals(readPolicy)) {
+			return false;
+		}
+		protectPoliciesOfOtherTests(policyNow.securityPolicy(), projectRoot(), protectedPaths);
+		return protectedPaths.equals(pathsProtectedFromChange)
+				&& securityTestCaseFactoryAndBuilder.analysisStillApplies();
+	}
+
+	/**
+	 * Installs the security settings again for test cases whose analysis already
+	 * passed and {@link #analysisStillApplies()} still holds.
+	 *
+	 * @return this instance.
+	 */
+	public SecurityPolicyReaderAndDirector rearmTestCases() {
+		Objects.requireNonNull(this.securityTestCaseFactoryAndBuilder,
+				"createTestCases() must be called before rearmTestCases()").rearmTestCases();
 		return this;
 	}
 

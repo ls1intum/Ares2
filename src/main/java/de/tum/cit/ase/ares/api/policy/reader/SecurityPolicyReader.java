@@ -8,7 +8,6 @@ import java.util.Objects;
 import javax.annotation.Nonnull;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
@@ -136,8 +135,7 @@ public abstract class SecurityPolicyReader {
 				? Objects.requireNonNullElse(absolutePolicy.getParent(), absolutePolicy)
 				: projectRootPath;
 		return switch (SecurityPolicyFileFormat.fromPath(securityPolicyFilePath)) {
-		case YAML -> SecurityPolicyYAMLReader.yamlBuilder().yamlMapper(new YAMLMapper()).projectRootPath(effectiveRoot)
-				.build();
+		case YAML -> SecurityPolicyYAMLReader.reusingReadPolicies(effectiveRoot);
 		};
 	}
 	// </editor-fold>

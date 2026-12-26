@@ -370,6 +370,25 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 	public abstract void executeTestCases();
 
 	/**
+	 * Tells, read afresh, whether the created test cases and the verdict of their
+	 * analysis still apply, because nothing they depend on besides the policy has
+	 * changed. This factory cannot tell, so it answers {@code false}.
+	 *
+	 * @return whether the test cases may be armed again without analysis
+	 */
+	public boolean analysisStillApplies() {
+		return false;
+	}
+
+	/**
+	 * Installs the security settings again for test cases whose analysis already
+	 * passed with unchanged inputs. This factory analyses again.
+	 */
+	public void rearmTestCases() {
+		executeTestCases();
+	}
+
+	/**
 	 * Publishes the settings of test cases that were executed before, for a phase
 	 * the same policy guards. Unless a factory can leave out the checks that came
 	 * before, this executes the test cases again.
