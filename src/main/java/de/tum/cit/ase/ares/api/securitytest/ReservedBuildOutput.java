@@ -6,6 +6,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -105,24 +106,44 @@ public record ReservedBuildOutput(@Nonnull String boundaryVersion, @Nonnull List
 
 	/**
 	 * Lists the files below one output folder that the boundary rejects, sorted. A
-	 * folder that does not exist holds none.
+	 * folder that does not exist holds none. Symbolic links are followed, the
+	 * folder itself included, since the compiler and the tests follow them too, and
+	 * each file is named by the way through the link.
 	 *
 	 * @param outputFolder the output folder
 	 * @return the rejected files, relative to the folder, with forward slashes
-	 * @throws UncheckedIOException if the folder cannot be read
+	 * @throws UncheckedIOException if the folder cannot be read, or a link leads
+	 *                              nowhere or in a circle
 	 */
 	@Nonnull
 	public List<String> rejectedIn(@Nonnull Path outputFolder) {
 		if (!Files.isDirectory(outputFolder)) {
 			return List.of();
 		}
-		try (Stream<Path> files = Files.walk(outputFolder)) {
-			return files.filter(Files::isRegularFile).map(
-					file -> outputFolder.relativize(file).toString().replace(file.getFileSystem().getSeparator(), "/"))
+		try (Stream<Path> files = Files.walk(outputFolder, FileVisitOption.FOLLOW_LINKS)) {
+			return files
+					.map(ReservedBuildOutput::followable).filter(Files::isRegularFile).map(file -> outputFolder
+							.relativize(file).toString().replace(file.getFileSystem().getSeparator(), "/"))
 					.filter(this::rejects).sorted().toList();
 		} catch (IOException exception) {
 			throw new UncheckedIOException(exception);
 		}
+	}
+
+	/**
+	 * Returns a path of the scan unchanged, refusing a symbolic link that leads
+	 * nowhere, since what it hides could not be checked.
+	 *
+	 * @param file a path below the output folder
+	 * @return the path
+	 * @throws UncheckedIOException if it is a link whose target cannot be reached
+	 */
+	@Nonnull
+	private static Path followable(@Nonnull Path file) {
+		if (Files.isSymbolicLink(file) && !Files.exists(file)) {
+			throw new UncheckedIOException(new IOException("The symbolic link " + file + " leads nowhere"));
+		}
+		return file;
 	}
 
 	/**

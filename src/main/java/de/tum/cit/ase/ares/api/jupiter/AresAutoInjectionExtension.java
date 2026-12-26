@@ -37,7 +37,6 @@ import org.junit.jupiter.api.extension.TestTemplateInvocationContext;
 import org.junit.jupiter.api.extension.TestTemplateInvocationContextProvider;
 
 import de.tum.cit.ase.ares.api.context.TestContextUtils;
-import de.tum.cit.ase.ares.api.internal.IOExtensionUtils;
 
 /**
  * Runs Ares around every Jupiter test without an Ares annotation, once a build
@@ -285,9 +284,16 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 				() -> interceptor.interceptAfterAllMethod(inner, invocationContext, extensionContext)));
 	}
 
-	/** Starts console capture for the test. */
+	/**
+	 * Starts holding back a hidden test's output, then console capture, in the
+	 * order of {@code @JupiterAresTest}, so a custom I/O manager's set-up output of
+	 * a hidden test is held back too.
+	 */
 	@Override
 	public void beforeEach(ExtensionContext extensionContext) {
+		if (runs(JupiterTestGuard.class, extensionContext)) {
+			testGuard.beforeEach(extensionContext);
+		}
 		if (runs(JupiterIOExtension.class, extensionContext)) {
 			ioExtension.beforeEach(extensionContext);
 		}
@@ -311,20 +317,60 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 
 	/**
 	 * Starts the time limit between template invocations again, clears what is
-	 * left, then stops console capture, in the reverse order of
-	 * {@code @JupiterAresTest}.
+	 * left, stops console capture, then stops holding back a hidden test's output,
+	 * in the reverse order of {@code @JupiterAresTest}. Every step runs even if an
+	 * earlier one fails, as JUnit runs each after-each callback; the first failure
+	 * is thrown, with the later ones added to it.
 	 */
 	@Override
 	public void afterEach(ExtensionContext extensionContext) throws Exception {
+		List<VoidCall> steps = new ArrayList<>();
 		if (runs(JupiterStrictTimeoutExtension.class, extensionContext)) {
-			timeoutExtension.afterEach(extensionContext);
+			steps.add(() -> timeoutExtension.afterEach(extensionContext));
 		}
 		if (runs(JupiterSecurityExtension.class, extensionContext)) {
-			securityExtension.afterEach(extensionContext);
+			steps.add(() -> securityExtension.afterEach(extensionContext));
 		}
 		if (runs(JupiterIOExtension.class, extensionContext)) {
-			ioExtension.afterEach(extensionContext);
+			steps.add(() -> ioExtension.afterEach(extensionContext));
 		}
+		if (runs(JupiterTestGuard.class, extensionContext)) {
+			steps.add(() -> testGuard.afterEach(extensionContext));
+		}
+		runAll(steps);
+	}
+
+	/**
+	 * Runs every step, then throws the first failure with the later ones added to
+	 * it.
+	 */
+	private static void runAll(List<VoidCall> steps) throws Exception {
+		Throwable first = null;
+		for (VoidCall step : steps) {
+			try {
+				step.run();
+			} catch (Throwable failure) {
+				first = collected(first, failure);
+			}
+		}
+		if (first instanceof Exception exception) {
+			throw exception;
+		}
+		if (first instanceof Error error) {
+			throw error;
+		}
+		if (first != null) {
+			throw new IllegalStateException(first);
+		}
+	}
+
+	/** The first failure, with a later one added to it as suppressed. */
+	private static Throwable collected(Throwable first, Throwable later) {
+		if (first == null) {
+			return later;
+		}
+		first.addSuppressed(later);
+		return first;
 	}
 
 	/**
@@ -338,7 +384,7 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 		return runs(JupiterIOExtension.class, extensionContext) && Object.class != type
 				&& parameterContext.getDeclaringExecutable() instanceof Method method
 				&& extensionContext.getTestMethod().filter(method::equals).isPresent()
-				&& new IOExtensionUtils(JupiterContext.of(extensionContext)).canProvideControllerFor(type);
+				&& ioExtension.providesControllerFor(type);
 	}
 
 	/** Hands out the console tester of the running test. */
@@ -358,10 +404,35 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 		List<InvocationInterceptor> chain = interceptorsFor(extensionContext);
 		for (int index = chain.size() - 1; index >= 0; index--) {
 			InvocationInterceptor interceptor = chain.get(index);
-			Invocation<T> inner = current;
-			current = () -> interception.apply(interceptor, inner);
+			current = new ChainedInvocation<>(interceptor, current, interception);
 		}
 		return current.proceed();
+	}
+
+	/**
+	 * One link of the chain: proceeding lets the delegate intercept the inner
+	 * invocation, and skipping skips the inner one, so a delegate that skips a
+	 * phase it holds back reaches JUnit's own invocation.
+	 *
+	 * @param interceptor  the delegate
+	 * @param inner        the invocation the delegate wraps
+	 * @param interception how the delegate intercepts it
+	 * @param <T>          the invocation's result type
+	 */
+	private record ChainedInvocation<T> (InvocationInterceptor interceptor, Invocation<T> inner,
+			Interception<T> interception) implements Invocation<T> {
+
+		/** Lets the delegate intercept the inner invocation. */
+		@Override
+		public T proceed() throws Throwable {
+			return interception.apply(interceptor, inner);
+		}
+
+		/** Skips the inner invocation, and so in the end JUnit's own. */
+		@Override
+		public void skip() {
+			inner.skip();
+		}
 	}
 
 	/** The interceptors that run for this context, outermost first. */

@@ -29,6 +29,7 @@ import org.junit.platform.testkit.engine.EngineExecutionResults;
 import de.tum.cit.ase.ares.api.Deadline;
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.StrictTimeout;
+import de.tum.cit.ase.ares.api.WithIOManager;
 import de.tum.cit.ase.ares.api.io.IOTester;
 import de.tum.cit.ase.ares.api.jupiter.AresAutoInjectionSettings;
 import de.tum.cit.ase.ares.api.jupiter.HiddenTest;
@@ -37,6 +38,7 @@ import de.tum.cit.ase.ares.api.jupiter.ReadinessConsole;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.delete.fileDelete.FileDeleteMain;
 import de.tum.cit.ase.ares.testutilities.AutoInjectionRun;
+import de.tum.cit.ase.ares.testutilities.AutoInjectionRun.NoisyIOManager;
 
 /**
  * Proves auto-injection through the real policy pipeline: plain JUnit tests
@@ -219,6 +221,33 @@ class AutoInjectedTest extends SystemAccessTest {
 		}
 	}
 
+	/**
+	 * A plain test the policy lists as hidden, whose I/O manager prints when it is
+	 * built, set up and torn down.
+	 */
+	@WithIOManager(NoisyIOManager.class)
+	@Policy(withinPath = FILE_DELETE_WITHIN_PATH)
+	static class HiddenNoisyFixture {
+		@Test
+		void hidden() {
+			assertTrue(true);
+		}
+	}
+
+	/** A plain class whose set-up runs before its one, hidden, test. */
+	@Policy(withinPath = FILE_DELETE_WITHIN_PATH)
+	static class HeldBackFixture {
+		@BeforeAll
+		static void setUpClass() {
+			assertTrue(true);
+		}
+
+		@Test
+		void hidden() {
+			assertTrue(true);
+		}
+	}
+
 	@BeforeEach
 	void createNotTrustedFile() throws IOException {
 		Files.createDirectories(NOT_TRUSTED_FILE_PATH.getParent());
@@ -230,6 +259,23 @@ class AutoInjectedTest extends SystemAccessTest {
 	private Map<String, String> active() {
 		Path emptyTestClasses = temporaryFolder.resolve("test-classes");
 		return AutoInjectionRun.activeParameters(emptyTestClasses.toString());
+	}
+
+	/**
+	 * Writes the delete policy, in version 2, hiding the given class's tests until
+	 * the given deadline, and makes it the standard policy.
+	 */
+	private Map<String, String> hiding(Class<?> testClass, String deadline) throws IOException {
+		String policy = Files.readString(Path.of(ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE))
+				.replace("thisPolicyFileCompliesToThePolicyVersion: 1", "thisPolicyFileCompliesToThePolicyVersion: 2")
+				.stripTrailing()
+				+ "\n  theFollowingTestBehaviorIsConfigured:\n    regardingTheVisibilityAndScheduleOfTheTestCases:\n"
+				+ "      theDeadlineIs: \"" + deadline + "\"\n      testsNotListedHereAreHidden: false\n"
+				+ "      theFollowingTestsAreHidden:\n        - \"" + testClass.getCanonicalName() + "\"\n";
+		Path policyFile = Files.writeString(temporaryFolder.resolve("HidingPolicy.yaml"), policy);
+		Map<String, String> parameters = active();
+		parameters.put(AresAutoInjectionSettings.STANDARD_POLICY, policyFile.toString());
+		return parameters;
 	}
 
 	private static List<String> linesWith(AutoInjectionRun.ConsoleRun run, String status) {
@@ -330,6 +376,24 @@ class AutoInjectedTest extends SystemAccessTest {
 				.haveAtLeastOne(event(finishedWithFailure(instanceOf(SecurityException.class))));
 		results.testEvents().assertStatistics(statistics -> statistics.succeeded(0));
 		assertTrue(Files.exists(NOT_TRUSTED_FILE_PATH), "the forbidden delete must not have happened");
+	}
+
+	@Test
+	void plainTestListedAsHiddenKeepsItsManagerQuiet_archunit_aspectj() throws IOException {
+		AutoInjectionRun.ConsoleRun run = AutoInjectionRun.runCapturingConsole(
+				hiding(HiddenNoisyFixture.class, "2000-01-01 00:00 UTC"), selectClass(HiddenNoisyFixture.class));
+		run.results().testEvents().assertStatistics(statistics -> statistics.started(1).succeeded(1));
+		assertFalse(notReady(run.readinessLines()), run.readinessLines().toString());
+		assertTrue(run.readinessLines().stream().noneMatch(line -> line.startsWith(NoisyIOManager.NOISE)),
+				run.readinessLines().toString());
+	}
+
+	@Test
+	void heldBackClassSetupOfAPlainHiddenTestIsSkipped_archunit_aspectj() throws IOException {
+		EngineExecutionResults results = AutoInjectionRun.run(hiding(HeldBackFixture.class, "2999-01-01 00:00 UTC"),
+				selectClass(HeldBackFixture.class));
+		results.containerEvents().assertStatistics(statistics -> statistics.failed(0));
+		results.testEvents().assertStatistics(statistics -> statistics.started(1).failed(1));
 	}
 
 	@Test

@@ -124,6 +124,19 @@ class SecurityIT {
 	}
 
 	/**
+	 * A test output folder set to the student's output folder stops the build
+	 * before anything compiles, since Ares would trust every student class in it.
+	 */
+	@Test
+	void testOutputInTheStudentOutputStopsTheBuild() {
+		MavenFixture fixture = fixture("shared").buildLine("    <testOutputDirectory>target/classes</testOutputDirectory>");
+		MavenFixture.Run run = fixture.run("test");
+		assertFalse(run.succeeded());
+		assertTrue(run.output().contains("a folder of the student code"), run.output());
+		assertFalse(fixture.exists("target/surefire-reports"), run.output());
+	}
+
+	/**
 	 * M-S5: a policy the student ships and pom.xml names stops the build before
 	 * anything is compiled.
 	 */

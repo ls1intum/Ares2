@@ -1,10 +1,12 @@
 package de.tum.cit.ase.ares.maven;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -172,6 +174,44 @@ class ProjectWiringTest {
 		ares.getModel().addDependency(declared);
 		BothLanguages.assertRefused(AresRefusal.class, () -> ProjectWiring.refuseConflicts(ares, "2.2.2"),
 				BothLanguages.PLUGIN, "ares.maven.ares.version", "2.2.1", "2.2.2");
+	}
+
+	/**
+	 * A test output folder that is, lies in or holds the student's output or
+	 * source folder is refused, since Ares trusts every class in it, while
+	 * Maven's own separate folders are accepted.
+	 */
+	@Test
+	void refusesATestOutputFolderSharedWithStudentCode() {
+		MavenProject separate = project();
+		separate.getBuild().setOutputDirectory("/work/fixture/target/classes");
+		assertDoesNotThrow(() -> ProjectWiring.refuseSharedTestOutput(separate));
+		for (String[] folders : new String[][] {
+				{ "/work/fixture/target/test-classes", "/work/fixture/target/test-classes" },
+				{ "/work/fixture/target/test-classes", "/work/fixture/target" },
+				{ "/work/fixture/target", "/work/fixture/target/classes" } }) {
+			MavenProject shared = project();
+			shared.getBuild().setTestOutputDirectory(folders[0]);
+			shared.getBuild().setOutputDirectory(folders[1]);
+			BothLanguages.assertRefused(AresRefusal.class, () -> ProjectWiring.refuseSharedTestOutput(shared),
+					BothLanguages.PLUGIN, "ares.maven.testoutput.shared", inProject(folders[0]), inProject(folders[1]));
+		}
+		MavenProject inSources = project();
+		inSources.getBuild().setOutputDirectory("/work/fixture/target/classes");
+		inSources.addCompileSourceRoot("/work/fixture/target/test-classes/generated");
+		BothLanguages.assertRefused(AresRefusal.class, () -> ProjectWiring.refuseSharedTestOutput(inSources),
+				BothLanguages.PLUGIN, "ares.maven.testoutput.shared", inProject("/work/fixture/target/test-classes"),
+				inProject("/work/fixture/target/test-classes/generated"));
+	}
+
+	/**
+	 * A folder as the plugin sees it from the fixture's project folder.
+	 *
+	 * @param folder the folder as written
+	 * @return the folder, absolute and normal
+	 */
+	private static Path inProject(String folder) {
+		return Path.of("/work/fixture").toAbsolutePath().resolve(folder).normalize();
 	}
 
 	/**

@@ -7,7 +7,10 @@ import static de.tum.cit.ase.ares.api.jupiter.AresAutoInjectionSettings.WEAVER_E
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.nio.file.FileSystemException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Properties;
@@ -197,6 +200,59 @@ class AresSettingsTest {
 	@Test
 	void acceptsPolicyAtProjectRoot() {
 		assertDoesNotThrow(() -> read(with(STANDARD_POLICY, "SecurityPolicy.yaml")));
+	}
+
+	/**
+	 * A policy at an allowed place that is a symbolic link into the student code,
+	 * or out of the project, is refused where the link leads, since Ares reads it
+	 * there.
+	 *
+	 * @param outside a folder outside the project
+	 * @throws Exception if the files or links cannot be made
+	 */
+	@Test
+	void refusesPolicyLinkedIntoStudentCodeOrOutOfTheProject(@TempDir Path outside) throws Exception {
+		Path studentPolicy = Files.createDirectories(project.resolve("src/main/resources")).resolve("Student.yaml");
+		Files.writeString(studentPolicy, "");
+		Files.createDirectories(project.resolve("src/test/resources"));
+		link(project.resolve("src/test/resources/SecurityPolicy.yaml"), studentPolicy);
+		assertPolicyRefused("src/test/resources/SecurityPolicy.yaml", "ares.maven.policy.main");
+		Path foreign = Files.writeString(outside.resolve("Foreign.yaml"), "");
+		link(project.resolve("SecurityPolicy.yaml"), foreign);
+		assertPolicyRefused("SecurityPolicy.yaml", "ares.maven.policy.outside");
+	}
+
+	/**
+	 * A test folder that is a symbolic link into the student code does not make a
+	 * policy in it safe, while a real policy at the project root is still
+	 * accepted.
+	 *
+	 * @throws Exception if the files or links cannot be made
+	 */
+	@Test
+	void refusesPolicyInATestFolderLinkedIntoStudentCode() throws Exception {
+		Path studentFolder = Files.createDirectories(project.resolve("src/main/resources/tests"));
+		Files.writeString(studentFolder.resolve("SecurityPolicy.yaml"), "");
+		Files.createDirectories(project.resolve("src/test"));
+		link(project.resolve("src/test/resources"), studentFolder);
+		assertPolicyRefused("src/test/resources/SecurityPolicy.yaml", "ares.maven.policy.main");
+		Files.writeString(project.resolve("SecurityPolicy.yaml"), "");
+		assertDoesNotThrow(() -> read(with(STANDARD_POLICY, "SecurityPolicy.yaml")));
+	}
+
+	/**
+	 * Makes a symbolic link, skipping the test where the file system cannot.
+	 *
+	 * @param link   the link to make
+	 * @param target where it leads
+	 * @throws Exception if it cannot be made for another reason
+	 */
+	private static void link(Path link, Path target) throws Exception {
+		try {
+			Files.createSymbolicLink(link, target);
+		} catch (UnsupportedOperationException | FileSystemException unsupported) {
+			assumeTrue(false, "symbolic links are not available: " + unsupported.getMessage());
+		}
 	}
 
 	/** With Ares off, the policy path is not checked, since nothing reads it. */

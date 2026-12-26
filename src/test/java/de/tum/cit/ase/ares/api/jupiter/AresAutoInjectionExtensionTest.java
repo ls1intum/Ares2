@@ -21,6 +21,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
+import org.junit.jupiter.api.TestInfo;
+import org.junit.jupiter.api.TestReporter;
 import org.junit.jupiter.api.extension.ConditionEvaluationResult;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.ExtensionContext;
@@ -32,7 +34,9 @@ import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import de.tum.cit.ase.ares.api.WithIOManager;
 import de.tum.cit.ase.ares.testutilities.AutoInjectionRun;
+import de.tum.cit.ase.ares.testutilities.AutoInjectionRun.NoisyIOManager;
 
 class AresAutoInjectionExtensionTest {
 
@@ -215,11 +219,24 @@ class AresAutoInjectionExtensionTest {
 		}
 	}
 
+	/** A test asking for parameters another resolver provides. */
+	@WithIOManager(NoisyIOManager.class)
+	static class ParameterFixture {
+		@RegisterExtension
+		static final AresAutoInjectionExtension EXTENSION = recordingExtension();
+
+		@Test
+		void test(TestInfo info, TestReporter reporter) {
+			assertTrue(info.getDisplayName() != null && reporter != null);
+		}
+	}
+
 	@BeforeEach
 	void clear() {
 		AUTO_PREPARED.clear();
 		OWN_PREPARED.clear();
 		TIMEOUT_EVENTS.clear();
+		NoisyIOManager.BUILT.set(0);
 	}
 
 	private Map<String, String> active() {
@@ -265,6 +282,17 @@ class AresAutoInjectionExtensionTest {
 		AutoInjectionRun.run(parameters, selectClass(EveryKindFixture.class)).testEvents()
 				.assertStatistics(statistics -> statistics.failed(0).succeeded(7));
 		assertTrue(AUTO_PREPARED.isEmpty(), AUTO_PREPARED.toString());
+	}
+
+	/**
+	 * Asking whether it resolves a parameter builds no I/O manager besides the one
+	 * the test is set up with, which is torn down again.
+	 */
+	@Test
+	void checkingParametersBuildsNoExtraManager() {
+		AutoInjectionRun.run(active(), selectClass(ParameterFixture.class)).testEvents()
+				.assertStatistics(statistics -> statistics.failed(0).succeeded(1));
+		assertEquals(1, NoisyIOManager.BUILT.get());
 	}
 
 	/**

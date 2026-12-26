@@ -266,7 +266,7 @@ public final class ConfigurationUtils {
 
 	/**
 	 * Requires every entry of both visibility lists to match, see
-	 * {@link #requireMatch(String, String, ClassLoader)}.
+	 * {@link #requireMatch(String, String, ClassLoader, boolean)}.
 	 *
 	 * @param visibility the policy's visibility.
 	 * @param context    the context, whose class loader loads the named classes.
@@ -274,12 +274,25 @@ public final class ConfigurationUtils {
 	private static void requireMatches(VisibilityAndScheduleConfiguration visibility, TestContext context) {
 		ClassLoader loader = context.testClass().map(Class::getClassLoader)
 				.orElseGet(() -> Thread.currentThread().getContextClassLoader());
+		boolean pluginSupervises = pluginSupervises(context);
 		for (String entry : visibility.theFollowingTestsAreHidden()) {
-			requireMatch("theFollowingTestsAreHidden", entry, loader);
+			requireMatch("theFollowingTestsAreHidden", entry, loader, pluginSupervises);
 		}
 		for (String entry : visibility.theFollowingTestsArePublic()) {
-			requireMatch("theFollowingTestsArePublic", entry, loader);
+			requireMatch("theFollowingTestsArePublic", entry, loader, pluginSupervises);
 		}
+	}
+
+	/**
+	 * Whether a build plugin supervises every Jupiter test of the run, so a plain
+	 * test without an Ares annotation runs under Ares too.
+	 *
+	 * @param context the test context.
+	 * @return true while a build plugin is active and Ares is switched on.
+	 */
+	private static boolean pluginSupervises(TestContext context) {
+		return context instanceof JupiterContext jupiter && pluginDecides(jupiter)
+				&& AresAutoInjectionSettings.of(jupiter.getExtensionContext()).supervising();
 	}
 
 	/**
@@ -1143,13 +1156,15 @@ public final class ConfigurationUtils {
 	 * entry would never apply, so the test would silently keep its other
 	 * visibility, or run unsupervised.
 	 *
-	 * @param field  the list the entry is in, for the message.
-	 * @param entry  the entry.
-	 * @param loader the loader of the test classes.
+	 * @param field            the list the entry is in, for the message.
+	 * @param entry            the entry.
+	 * @param loader           the loader of the test classes.
+	 * @param pluginSupervises whether a build plugin supervises every test, so no
+	 *                         annotation is needed.
 	 * @throws SecurityException when the entry matches nothing, no test, an
 	 *                           unsupervised test, or contradicts an annotation.
 	 */
-	private static void requireMatch(String field, String entry, ClassLoader loader) {
+	private static void requireMatch(String field, String entry, ClassLoader loader, boolean pluginSupervises) {
 		int hash = entry.indexOf('#');
 		String className = hash < 0 ? entry : entry.substring(0, hash);
 		Optional<Class<?>> testClass = loadByCanonicalName(className, loader);
@@ -1163,9 +1178,9 @@ public final class ConfigurationUtils {
 		if (!namesATest) {
 			throw new SecurityException(localized("policy.behavior.hidden.tests.not.a.test", field, entry));
 		}
-		boolean supervised = hash < 0 ? holdsOnlySupervisedTests(testClass.get(), new HashSet<>())
+		boolean supervised = pluginSupervises || (hash < 0 ? holdsOnlySupervisedTests(testClass.get(), new HashSet<>())
 				: testMethods(testClass.get(), entry.substring(hash + 1))
-						.allMatch(method -> isSupervised(testClass.get(), method));
+						.allMatch(method -> isSupervised(testClass.get(), method)));
 		if (!supervised) {
 			throw new SecurityException(localized("policy.behavior.hidden.tests.unsupervised", field, entry));
 		}

@@ -51,6 +51,18 @@ public class JupiterIOExtension
 	}
 
 	/**
+	 * Whether the I/O manager set up for the running test gives a controller of the
+	 * type, without creating another manager.
+	 *
+	 * @param type the parameter type
+	 * @return whether a manager is set up and gives that type
+	 */
+	boolean providesControllerFor(Class<?> type) {
+		IOExtensionUtils manager = ioTesterManager;
+		return manager != null && manager.canProvideControllerFor(type);
+	}
+
+	/**
 	 * Gives the controller of the active I/O manager.
 	 *
 	 * @param parameterContext the parameter to resolve

@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.stream.Stream;
 
@@ -124,6 +125,28 @@ final class ProjectWiring {
 						build.getTestResources().stream().map(Resource::getDirectory))
 				.filter(Objects::nonNull).map(Path::of).toList();
 		return new AresSettings.PolicyFolders(project.getBasedir().toPath(), main, test);
+	}
+
+	/**
+	 * Refuses a test output folder that is, lies in or holds the student's output
+	 * folder or one of the student's source or resource folders. Ares trusts every
+	 * class in the test output folder, so a student class there would run without
+	 * the checks.
+	 *
+	 * @param project the project
+	 * @throws AresRefusal naming both folders
+	 */
+	static void refuseSharedTestOutput(MavenProject project) throws AresRefusal {
+		AresSettings.PolicyFolders folders = folders(project);
+		Path base = folders.projectDirectory();
+		Path testOutput = base.resolve(project.getBuild().getTestOutputDirectory()).normalize();
+		Stream<Path> output = Stream.ofNullable(project.getBuild().getOutputDirectory())
+				.map(folder -> base.resolve(folder).normalize());
+		Optional<Path> shared = Stream.concat(output, folders.mainFolders().stream())
+				.filter(student -> testOutput.startsWith(student) || student.startsWith(testOutput)).findFirst();
+		if (shared.isPresent()) {
+			throw AresMessages.refusal("ares.maven.testoutput.shared", testOutput, shared.get());
+		}
 	}
 
 	/**

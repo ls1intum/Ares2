@@ -90,7 +90,8 @@ The plugin fails the build, with a message saying what to change, when:
 - a switch is neither `true` nor `false`;
 - Ares is on while the agent and the weaver are both off, so nothing could watch the student's code;
 - the policy path is absolute or leaves the project folder;
-- the policy lies in the student's source or resource folders, where the student can change it, or anywhere but directly in the project folder or in a test source or test resource folder;
+- the policy lies in the student's source or resource folders, where the student can change it, or anywhere but directly in the project folder or in a test source or test resource folder. For a symbolic link, the plugin checks where it leads;
+- the test output folder (`<testOutputDirectory>`) is, lies in or holds the student's output folder or one of the student's source or resource folders. Ares trusts every class in the test output folder, so a student class there runs unchecked;
 - the policy names a Gradle configuration, or a backend that the settings switch off (`check-policy`);
 - the build still carries a manual Ares setup: an `aspectj-maven-plugin`, an Ares agent attached in an `argLine`, or Ares declared in another version;
 - the build declares `maven-failsafe-plugin`, whose tests the plugin does not supervise;

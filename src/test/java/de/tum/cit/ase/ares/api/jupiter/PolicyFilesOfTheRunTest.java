@@ -403,6 +403,21 @@ class PolicyFilesOfTheRunTest {
 						.contains(Path.of("interface-fixture/InheritedPolicy.yaml").toAbsolutePath());
 	}
 
+	/**
+	 * Under a build plugin, a relative policy resolves against the plugin's project
+	 * directory, not the working directory, and the plugin's standard policy is
+	 * protected too, even while no annotation names it.
+	 */
+	@Test
+	void aPluginProjectAndItsStandardPolicyAreHonoured() {
+		Path project = Path.of("plugin-project").toAbsolutePath();
+		assertThat(PolicyFilesOfTheRun.namedWith(Optional.of(PolicyFilesOfTheRunFixtures.ClassFixture.Inner.class),
+				List.of(), project, Optional.of(Path.of("src/test/resources/StandardPolicy.yaml"))))
+						.contains(project.resolve("class-fixture/OuterPolicy.yaml"),
+								project.resolve("src/test/resources/StandardPolicy.yaml"))
+						.doesNotContain(Path.of("class-fixture/OuterPolicy.yaml").toAbsolutePath());
+	}
+
 	/** The class of a running test is searched even without a plan. */
 	@Test
 	void theClassOfTheRunningTestIsSearched() {

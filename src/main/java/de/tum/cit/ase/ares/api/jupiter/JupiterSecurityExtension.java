@@ -786,9 +786,33 @@ public class JupiterSecurityExtension
 		return SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(policy.policyPath())
 				.projectFolderPath(projectFolder).withinPath(policy.withinPath())
 				.annotationPresets(policy.annotationPresets())
-				.otherPolicyFilePaths(
-						testClasses -> PolicyFilesOfTheRun.namedWith(extensionContext.getTestClass(), testClasses))
+				.otherPolicyFilePaths(testClasses -> PolicyFilesOfTheRun.namedWith(extensionContext.getTestClass(),
+						withFound(testClasses, additionalTestClasses), projectFolder, standardPolicyOf(settings)))
 				.additionalTestClasses(additionalTestClasses).build();
+	}
+
+	/**
+	 * The test classes a policy lists, followed by those the build plugin found, so
+	 * the policies of tests in another test JVM are found too.
+	 *
+	 * @param listed the test classes the policy lists
+	 * @param found  the test classes the build plugin found
+	 * @return both, each once
+	 */
+	private static List<String> withFound(List<String> listed, List<String> found) {
+		return Stream.concat(listed.stream(), found.stream()).distinct().toList();
+	}
+
+	/**
+	 * The standard policy a build plugin names, relative to its project directory,
+	 * which later tests without a {@code @Policy} run under.
+	 *
+	 * @param settings the build plugin's settings
+	 * @return the policy file, empty without a plugin or a named policy
+	 */
+	private static Optional<Path> standardPolicyOf(AresAutoInjectionSettings settings) {
+		return Optional.of(settings.standardPolicy()).filter(value -> settings.active() && !value.isBlank())
+				.map(Path::of);
 	}
 
 	/**

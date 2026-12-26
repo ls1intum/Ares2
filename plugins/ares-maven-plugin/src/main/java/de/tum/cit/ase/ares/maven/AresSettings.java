@@ -1,7 +1,10 @@
 package de.tum.cit.ase.ares.maven;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -153,7 +156,8 @@ record AresSettings(boolean enabled, String standardPolicy, boolean agentEnabled
 		/**
 		 * Refuses a policy path that is absolute, leaves the project folder, lies in
 		 * the student code, or lies anywhere but directly in the project folder or in a
-		 * test folder.
+		 * test folder. An existing policy is checked again where its symbolic links
+		 * really lead, against the real folders, since Ares reads the file there.
 		 *
 		 * @param key   the setting's name, for the message
 		 * @param value the policy path as written
@@ -165,15 +169,72 @@ record AresSettings(boolean enabled, String standardPolicy, boolean agentEnabled
 				throw AresMessages.refusal("ares.maven.policy.absolute", key, value);
 			}
 			Path resolved = projectDirectory.resolve(written).normalize();
-			if (!resolved.startsWith(projectDirectory) || resolved.equals(projectDirectory)) {
+			refuseMisplaced(this, resolved, key, value);
+			if (Files.exists(resolved)) {
+				refuseMisplaced(real(key, value), real(resolved, key, value), key, value);
+			}
+		}
+
+		/**
+		 * Refuses a policy file outside the project folder, in the student code, or
+		 * anywhere but directly in the project folder or in a test folder.
+		 *
+		 * @param folders the folders to compare with
+		 * @param policy  the policy file, absolute and normal
+		 * @param key     the setting's name, for the message
+		 * @param value   the policy path as written
+		 * @throws AresRefusal if the place is not allowed
+		 */
+		private static void refuseMisplaced(PolicyFolders folders, Path policy, String key, String value)
+				throws AresRefusal {
+			if (!policy.startsWith(folders.projectDirectory()) || policy.equals(folders.projectDirectory())) {
 				throw AresMessages.refusal("ares.maven.policy.outside", key, value);
 			}
-			if (mainFolders.stream().anyMatch(resolved::startsWith)) {
+			if (folders.mainFolders().stream().anyMatch(policy::startsWith)) {
 				throw AresMessages.refusal("ares.maven.policy.main", key, value);
 			}
-			boolean atProjectRoot = projectDirectory.equals(resolved.getParent());
-			if (!atProjectRoot && testFolders.stream().noneMatch(resolved::startsWith)) {
+			boolean atProjectRoot = folders.projectDirectory().equals(policy.getParent());
+			if (!atProjectRoot && folders.testFolders().stream().noneMatch(policy::startsWith)) {
 				throw AresMessages.refusal("ares.maven.policy.elsewhere", key, value);
+			}
+		}
+
+		/**
+		 * These folders where their symbolic links really lead. A folder that does not
+		 * exist keeps its written place, as nothing can be read through it.
+		 *
+		 * @param key   the setting's name, for the message
+		 * @param value the policy path as written
+		 * @return the real folders
+		 * @throws AresRefusal if a folder cannot be followed
+		 */
+		private PolicyFolders real(String key, String value) throws AresRefusal {
+			List<Path> realMain = new ArrayList<>();
+			for (Path folder : mainFolders) {
+				realMain.add(Files.exists(folder) ? real(folder, key, value) : folder);
+			}
+			List<Path> realTest = new ArrayList<>();
+			for (Path folder : testFolders) {
+				realTest.add(Files.exists(folder) ? real(folder, key, value) : folder);
+			}
+			return new PolicyFolders(real(projectDirectory, key, value), realMain, realTest);
+		}
+
+		/**
+		 * Where a path really leads, following every symbolic link.
+		 *
+		 * @param path  an existing path
+		 * @param key   the setting's name, for the message
+		 * @param value the policy path as written
+		 * @return the real path
+		 * @throws AresRefusal if it cannot be followed
+		 */
+		private static Path real(Path path, String key, String value) throws AresRefusal {
+			try {
+				return path.toRealPath();
+			} catch (IOException unreadable) {
+				throw new AresRefusal(Messages.localized("security.autoinjection.setting.invalid", key, value),
+						unreadable);
 			}
 		}
 
