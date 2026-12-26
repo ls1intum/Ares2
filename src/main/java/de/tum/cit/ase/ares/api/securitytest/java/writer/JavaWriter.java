@@ -1,15 +1,21 @@
 package de.tum.cit.ase.ares.api.securitytest.java.writer;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Properties;
 import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
+
+import org.junit.platform.launcher.LauncherSessionListener;
 
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
@@ -24,6 +30,7 @@ import de.tum.cit.ase.ares.api.phobos.JavaPhobosTestCase;
 import de.tum.cit.ase.ares.api.phobos.Phobos;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.PolicyValueValidator;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfiguration;
+import de.tum.cit.ase.ares.api.securitytest.java.PrecompileGuard;
 import de.tum.cit.ase.ares.api.util.FileTools;
 
 /**
@@ -43,6 +50,12 @@ import de.tum.cit.ase.ares.api.util.FileTools;
  * @version 2.0.0
  */
 public class JavaWriter implements Writer {
+	/** The settings file ArchUnit reads from the root of the class path. */
+	private static final String ARCHUNIT_PROPERTIES = "archunit.properties";
+
+	/** The ArchUnit settings Ares keeps for the checks it generates. */
+	private static final String ARCHUNIT_SETTINGS_RESOURCE = "/de/tum/cit/ase/ares/api/configuration/archunit.properties";
+
 	@Nonnull
 	private final Path projectRoot;
 	private final BuildToolConfiguration buildConfiguration;
@@ -119,6 +132,8 @@ public class JavaWriter implements Writer {
 	private List<Path> createJavaArchitectureFiles(@Nonnull ArchitectureMode architectureMode,
 			@Nonnull String packageName, @Nonnull String mainClassInPackageName,
 			@Nonnull List<JavaArchitectureTestCase> javaArchitectureTestCases, @Nonnull Path testFolderPath) {
+		removeOtherEnginesTestClass(architectureMode,
+				FileTools.resolveOnPath(testFolderPath, packageName.split("\\.")));
 		return Stream
 				.concat(Stream.concat(
 						FileTools
@@ -139,6 +154,29 @@ public class JavaWriter implements Writer {
 										FileTools.resolveOnPath(testFolderPath, packageName.split("\\.")))),
 								architectureMode.formatValues(packageName))))
 				.collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
+	}
+
+	/**
+	 * Removes the test class an earlier generation wrote for the other architecture
+	 * engine, such as the ArchUnit one when WALA is now chosen. The guard copied
+	 * into the exercise refuses a run holding both, so an exercise generated again
+	 * for the other engine would otherwise run no test.
+	 *
+	 * @param architectureMode the engine this generation writes for
+	 * @param packageFolder    the folder of the exercise package in the test
+	 *                         sources
+	 * @throws SecurityException if that test class cannot be removed
+	 */
+	private void removeOtherEnginesTestClass(@Nonnull ArchitectureMode architectureMode, @Nonnull Path packageFolder) {
+		for (Path target : architectureMode.otherEnginesTargetsToCopyTo(packageFolder)) {
+			Path obsolete = confineToProject(target);
+			try {
+				Files.deleteIfExists(obsolete);
+			} catch (IOException failure) {
+				throw new SecurityException(
+						Messages.localized("security.writer.obsolete.test.class.removal.failed", obsolete), failure);
+			}
+		}
 	}
 
 	/**
@@ -210,7 +248,8 @@ public class JavaWriter implements Writer {
 
 	/**
 	 * Copies the localisation files into the resources directory sibling to
-	 * {@code testFolderPath}.
+	 * {@code testFolderPath}, below the exercise package, which is where the copied
+	 * {@code Messages} looks for them.
 	 *
 	 * @param packageName    the namespace used by generated Messages, whose path
 	 *                       below the resources directory is where the bundles go;
@@ -218,6 +257,7 @@ public class JavaWriter implements Writer {
 	 *                       Java package name, so it cannot supply an absolute path
 	 *                       or a traversal segment.
 	 * @param testFolderPath the source root; must not be null.
+	 * @param packageName    the exercise package the copied classes live in.
 	 * @return the copied files' paths.
 	 */
 	@Nonnull
@@ -228,30 +268,31 @@ public class JavaWriter implements Writer {
 	}
 
 	/**
-	 * Writes the settings class named by
-	 * {@code TestBehaviorConfiguration.GENERATED_CLASS_NAME}, one literal field per
-	 * contributed category. Writes nothing while no category contributes a field.
+	 * Writes the generated settings class, one literal field per configured
+	 * setting. With nothing configured it writes nothing and deletes a class left
+	 * by an earlier run, so a removed setting cannot stay in force.
 	 *
 	 * @since 2.2.0
 	 * @author Luka Petrovic
-	 * @param testBehaviorConfiguration the configuration whose fields to write
-	 * @param testFolderPath            the project's source root
+	 * @param testBehaviorConfiguration the configuration to write; must not be null
+	 * @param testFolderPath            the project's source root; must not be null
 	 * @return the written file's path, or an empty list if nothing was configured
 	 * @throws SecurityException if the class cannot be written
 	 */
 	@Nonnull
 	private List<Path> createTestBehaviorSettingsFiles(@Nonnull TestBehaviorConfiguration testBehaviorConfiguration,
 			@Nonnull Path testFolderPath) {
+		Path target = resolveTestBehaviorSettingsTarget(testFolderPath);
 		List<String> fieldAssignments = testBehaviorConfiguration.literalFieldAssignments();
 		if (fieldAssignments.isEmpty()) {
+			deleteStaleTestBehaviorSettings(target);
+			deleteStaleCompiledTestBehaviorSettings();
 			return List.of();
 		}
 		String fullyQualifiedName = TestBehaviorConfiguration.GENERATED_CLASS_NAME;
 		int lastDot = fullyQualifiedName.lastIndexOf('.');
 		String settingsPackageName = fullyQualifiedName.substring(0, lastDot);
 		String simpleClassName = fullyQualifiedName.substring(lastDot + 1);
-		Path target = confineToProject(
-				testFolderPath.resolve(settingsPackageName.replace('.', '/')).resolve(simpleClassName + ".java"));
 		String content = "package " + settingsPackageName + ";" + System.lineSeparator() + System.lineSeparator()
 				+ "public final class " + simpleClassName + " {" + System.lineSeparator() + System.lineSeparator()
 				+ "\tprivate " + simpleClassName + "() {" + System.lineSeparator()
@@ -273,6 +314,49 @@ public class JavaWriter implements Writer {
 	}
 
 	/**
+	 * The fixed path of the generated settings class inside the project's source
+	 * root, confined to the project.
+	 *
+	 * @param testFolderPath the project's source root; must not be null.
+	 * @return the path of {@code GeneratedTestBehaviorSettings.java}
+	 */
+	@Nonnull
+	private Path resolveTestBehaviorSettingsTarget(@Nonnull Path testFolderPath) {
+		String fullyQualifiedName = TestBehaviorConfiguration.GENERATED_CLASS_NAME;
+		return confineToProject(testFolderPath.resolve(fullyQualifiedName.replace('.', '/') + ".java"));
+	}
+
+	/**
+	 * Deletes the compiled settings class an earlier build left in the test output,
+	 * when the build layout is known. A build tool can keep it after its source is
+	 * gone, and Ares would then still read it.
+	 */
+	private void deleteStaleCompiledTestBehaviorSettings() {
+		if (buildConfiguration == null) {
+			return;
+		}
+		deleteStaleTestBehaviorSettings(confineToProject(buildConfiguration.testOutputRoot()
+				.resolve(TestBehaviorConfiguration.GENERATED_CLASS_NAME.replace('.', '/') + ".class")));
+	}
+
+	/**
+	 * Deletes a settings file an earlier run left behind, source or compiled, if
+	 * there is one. Failing to delete it stops generation, since the old settings
+	 * would otherwise still apply.
+	 *
+	 * @param target the path of the stale file; must not be null.
+	 * @throws SecurityException if an existing file cannot be deleted
+	 */
+	private static void deleteStaleTestBehaviorSettings(@Nonnull Path target) {
+		try {
+			Files.deleteIfExists(target);
+		} catch (IOException failure) {
+			throw new SecurityException("Unable to delete stale generated test-behaviour settings class: " + target,
+					failure);
+		}
+	}
+
+	/**
 	 * Writes the Phobos configuration and copies the helper that hands it to
 	 * Phobos. The configuration is written as it is, never run through a format
 	 * string, since a {@code %n} in a permitted path would otherwise become a line
@@ -291,6 +375,104 @@ public class JavaWriter implements Writer {
 				Stream.of(FileTools.createThreePartedFile(Phobos.threePartedFileHeader(),
 						Phobos.threePartedFileBody(javaPhobosTestCases), Phobos.threePartedFileFooter(), editTarget)))
 				.collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
+	}
+
+	/**
+	 * Registers the copied {@link PrecompileGuard} with JUnit in the resources
+	 * folder beside the test sources, so that it runs before every test run. Lines
+	 * an existing registration file already holds are kept.
+	 *
+	 * @param packageName    the exercise package the guard was copied into
+	 * @param testFolderPath the test source root
+	 * @return the registration file
+	 * @throws SecurityException if the file cannot be read or written
+	 */
+	@Nonnull
+	private List<Path> createPrecompileGuardRegistration(@Nonnull String packageName, @Nonnull Path testFolderPath) {
+		Path target = confineToProject(resolveResourcesFolderPath(testFolderPath)
+				.resolve(Path.of("META-INF", "services", LauncherSessionListener.class.getName())));
+		String guard = packageName + PrecompileGuard.class.getName().substring("de.tum.cit.ase".length());
+		try {
+			List<String> lines = new ArrayList<>(Files.isRegularFile(target) ? Files.readAllLines(target) : List.of());
+			if (lines.stream().map(String::trim).noneMatch(guard::equals)) {
+				lines.add(guard);
+				Files.createDirectories(Objects.requireNonNull(target.getParent(),
+						"guard registration target has no parent: " + target));
+				Files.write(target, lines);
+			}
+		} catch (IOException failure) {
+			throw new SecurityException(Messages.localized("security.writer.guard.registration.failed", target),
+					failure);
+		}
+		return List.of(target);
+	}
+
+	/**
+	 * Writes the ArchUnit settings the generated checks rely on into the resources
+	 * folder beside the test sources. The build puts that folder at the root of the
+	 * test class path, where ArchUnit looks for its settings file. A file already
+	 * there is kept as it is; only the settings it does not name are added.
+	 *
+	 * @param testFolderPath the test source root
+	 * @return the settings file
+	 * @throws SecurityException if the file cannot be read or written
+	 */
+	@Nonnull
+	private List<Path> createArchunitProperties(@Nonnull Path testFolderPath) {
+		Path target = confineToProject(resolveResourcesFolderPath(testFolderPath).resolve(ARCHUNIT_PROPERTIES));
+		try {
+			Properties required = aresArchunitSettings();
+			boolean present = Files.isRegularFile(target);
+			Properties existing = present ? readProperties(target) : new Properties();
+			List<String> missing = required.stringPropertyNames().stream().filter(key -> !existing.containsKey(key))
+					.sorted().map(key -> key + "=" + required.getProperty(key)).toList();
+			if (!missing.isEmpty()) {
+				List<String> lines = new ArrayList<>(
+						present ? Files.readAllLines(target, StandardCharsets.ISO_8859_1) : List.of());
+				lines.addAll(missing);
+				Files.createDirectories(Objects.requireNonNull(target.getParent(),
+						"ArchUnit settings target has no parent: " + target));
+				Files.write(target, lines, StandardCharsets.ISO_8859_1);
+			}
+		} catch (IOException | IllegalArgumentException failure) {
+			throw new SecurityException(Messages.localized("security.writer.archunit.settings.failed", target),
+					failure);
+		}
+		return List.of(target);
+	}
+
+	/**
+	 * Reads the ArchUnit settings Ares ships for its own checks.
+	 *
+	 * @return the settings
+	 * @throws IOException if they are missing or cannot be read
+	 */
+	@Nonnull
+	private static Properties aresArchunitSettings() throws IOException {
+		Properties settings = new Properties();
+		try (InputStream input = JavaWriter.class.getResourceAsStream(ARCHUNIT_SETTINGS_RESOURCE)) {
+			if (input == null) {
+				throw new IOException(ARCHUNIT_SETTINGS_RESOURCE);
+			}
+			settings.load(input);
+		}
+		return settings;
+	}
+
+	/**
+	 * Reads a settings file the way ArchUnit reads it.
+	 *
+	 * @param file the settings file
+	 * @return the settings it holds
+	 * @throws IOException if the file cannot be read
+	 */
+	@Nonnull
+	private static Properties readProperties(@Nonnull Path file) throws IOException {
+		Properties properties = new Properties();
+		try (InputStream input = Files.newInputStream(file)) {
+			properties.load(input);
+		}
+		return properties;
 	}
 
 	@Nonnull
@@ -355,16 +537,20 @@ public class JavaWriter implements Writer {
 						createJavaAOPFiles(aopMode, essentialPackages, essentialClasses, testClasses, packageName,
 								mainClassInPackageName, javaAOPTestCases, validatedTestFolderPath).stream(),
 						createLocalisationFiles(packageName, validatedTestFolderPath).stream(),
-						createPhobosFiles(javaPhobosTestCases, validatedTestFolderPath).stream())
+						createPhobosFiles(javaPhobosTestCases, validatedTestFolderPath).stream(),
+						createPrecompileGuardRegistration(packageName, validatedTestFolderPath).stream(),
+						createArchunitProperties(validatedTestFolderPath).stream())
 				.flatMap(s -> s).collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
 	}
 
 	/**
 	 * Writes security test cases to files, then adds the generated test-behaviour
-	 * settings class. Calls the released overload virtually first, so a subclass
-	 * overriding only that one still has its customisation applied even though this
-	 * is the overload {@code JavaTestCaseFactoryAndBuilder} actually calls, before
-	 * adding behaviour-specific outputs on top.
+	 * settings class and the generated precompile hooks. A custom I/O manager, a
+	 * hidden or public entry naming no test, JUnit settings that contradict the
+	 * registration, or a build naming JUnit older than 5.12 are refused before
+	 * anything is written. Calls the released overload virtually first, so a
+	 * subclass overriding only that one keeps its customisation, although
+	 * {@code JavaTestCaseFactoryAndBuilder} calls this one.
 	 *
 	 * @since 2.2.0
 	 * @author Luka Petrovic
@@ -389,10 +575,62 @@ public class JavaWriter implements Writer {
 			@Nonnull List<JavaArchitectureTestCase> javaArchitectureTestCases,
 			@Nonnull List<JavaAOPTestCase> javaAOPTestCases, @Nonnull List<JavaPhobosTestCase> javaPhobosTestCases,
 			@Nonnull TestBehaviorConfiguration testBehaviorConfiguration, @Nonnull Path testFolderPath) {
+		return writeTestCases(buildMode, architectureMode, aopMode, essentialPackages, essentialClasses, testClasses,
+				packageName, mainClassInPackageName, javaArchitectureTestCases, javaAOPTestCases, javaPhobosTestCases,
+				testBehaviorConfiguration, Optional.empty(), testFolderPath);
+	}
+
+	/**
+	 * Writes security test cases and the precompile hooks like the overload without
+	 * a policy file, and lets the DEBUG hints of the failure reporting name the
+	 * policy's file.
+	 *
+	 * @since 2.3.0
+	 * @author Luka Petrovic
+	 * @param policyFile the policy's file name; empty when it is not known.
+	 * @return a list of paths to the created files
+	 * @see #writeTestCases(BuildMode, ArchitectureMode, AOPMode, List, List, List,
+	 *      String, String, List, List, List, TestBehaviorConfiguration, Path)
+	 */
+	@Nonnull
+	public List<Path> writeTestCases(@Nonnull BuildMode buildMode, @Nonnull ArchitectureMode architectureMode,
+			@Nonnull AOPMode aopMode, @Nonnull List<String> essentialPackages, @Nonnull List<String> essentialClasses,
+			@Nonnull List<String> testClasses, @Nonnull String packageName, @Nonnull String mainClassInPackageName,
+			@Nonnull List<JavaArchitectureTestCase> javaArchitectureTestCases,
+			@Nonnull List<JavaAOPTestCase> javaAOPTestCases, @Nonnull List<JavaPhobosTestCase> javaPhobosTestCases,
+			@Nonnull TestBehaviorConfiguration testBehaviorConfiguration, @Nonnull Optional<String> policyFile,
+			@Nonnull Path testFolderPath) {
+		Objects.requireNonNull(testFolderPath, "testFolderPath must not be null");
+		Objects.requireNonNull(policyFile, "policyFile must not be null");
+		Path validatedTestFolderPath = confineToProject(testFolderPath);
+		GeneratedHookFiles hookFiles = new GeneratedHookFiles(projectRoot, buildConfiguration, this::confineToProject);
+		HiddenTestsWriter hiddenTestsWriter = new HiddenTestsWriter(hookFiles,
+				() -> ExerciseLanguageLevel.of(projectRoot));
+		FailureReportingWriter failureReportingWriter = new FailureReportingWriter(hookFiles);
+		StrictTimeoutWriter strictTimeoutWriter = new StrictTimeoutWriter(hookFiles);
+		OutputMirroringWriter.requireSupported(testBehaviorConfiguration);
+		failureReportingWriter.requireSupported(testBehaviorConfiguration);
+		strictTimeoutWriter.requireSupported(testBehaviorConfiguration);
+		hiddenTestsWriter.requireMatches(testBehaviorConfiguration, validatedTestFolderPath);
+		if (FailureReportingWriter.contributes(testBehaviorConfiguration)
+				|| StrictTimeoutWriter.contributes(testBehaviorConfiguration)
+				|| OutputMirroringWriter.contributes(testBehaviorConfiguration)
+				|| HiddenTestsWriter.contributes(testBehaviorConfiguration)) {
+			hookFiles.requireRegistrable(resolveResourcesFolderPath(validatedTestFolderPath));
+			ExerciseJUnitVersion.requireIncludeFilterSupport(projectRoot);
+		}
 		List<Path> written = new ArrayList<>(writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,
 				essentialClasses, testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases,
 				javaAOPTestCases, javaPhobosTestCases, testFolderPath));
-		written.addAll(createTestBehaviorSettingsFiles(testBehaviorConfiguration, confineToProject(testFolderPath)));
+		written.addAll(createTestBehaviorSettingsFiles(testBehaviorConfiguration, validatedTestFolderPath));
+		GeneratedHookFiles.Contribution generated = failureReportingWriter
+				.write(testBehaviorConfiguration, packageName, validatedTestFolderPath, policyFile)
+				.and(strictTimeoutWriter.write(testBehaviorConfiguration, packageName, validatedTestFolderPath))
+				.and(new OutputMirroringWriter(hookFiles).write(testBehaviorConfiguration, packageName,
+						validatedTestFolderPath))
+				.and(hiddenTestsWriter.write(testBehaviorConfiguration, packageName, validatedTestFolderPath));
+		written.addAll(generated.written());
+		written.addAll(hookFiles.register(resolveResourcesFolderPath(validatedTestFolderPath), generated));
 		return written;
 	}
 	// </editor-fold>

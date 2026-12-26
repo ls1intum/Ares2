@@ -1,0 +1,23 @@
+# Ares preset: The EasyMock package, and reading EasyMock's own settings file,
+# which EasyMock looks for on first use, whether or not it exists.
+# Measured, not guessed: see the evidence pair for this preset in the
+# integration suite. The language below is required by the schema and is
+# ignored: the policy file that selects the preset decides it.
+thisPolicyFileCompliesToThePolicyVersion: 1
+regardingTheSupervisedCode:
+  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
+  theFollowingClassesAreTestClasses: []
+  theFollowingResourceAccessesArePermitted:
+    regardingFileSystemInteractions:
+      - onThisPathAndAllPathsBelow: "easymock.properties"
+        readAllFiles: true
+        overwriteAllFiles: false
+        createAllFiles: false
+        executeAllFiles: false
+        deleteAllFiles: false
+    regardingNetworkConnections: []
+    regardingCommandExecutions: []
+    regardingThreadCreations: []
+    regardingPackageImports:
+      - importTheFollowingPackage: "org.easymock"
+    regardingTimeouts: []

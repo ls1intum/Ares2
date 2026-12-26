@@ -209,4 +209,18 @@ class YamlPlaceholderResolverTest {
 			}
 		}
 	}
+
+	/**
+	 * Expanding with given property values uses those values, not the ones taken at
+	 * first use.
+	 */
+	@Test
+	void expandsWithTheGivenPropertyValues() {
+		Map<String, String> given = Map.of("java.home", "given-home", "user.home", "given-user", "java.io.tmpdir",
+				"given-tmp");
+
+		String expanded = YamlPlaceholderResolver.expand("${user.home}/${java.io.tmpdir}", Path.of("root"), given);
+
+		assertThat(expanded).isEqualTo("given-user/given-tmp");
+	}
 }

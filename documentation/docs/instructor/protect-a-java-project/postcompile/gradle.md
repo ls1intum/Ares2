@@ -32,13 +32,31 @@ Blockquoted tips (marked `>`) in the setup steps below describe optional configu
 skipped on a first setup. Everything not in a blockquote is required.
 :::
 
-**The agent is required only for configurations ending in `_INSTRUMENTATION`.** It enforces the
-policy by rewriting Java classes as they load. A configuration ending in `_ASPECTJ` enforces the
-same policy through aspects that `ajc` weaves in at compile time. Ares leaves the agent's checks
-idle in that mode, so there the agent only adds start-up time to every test run. For an
-`_ASPECTJ` configuration, leave out the `aresAgent` configuration and dependency, the `agentJar`
-property with its `from(...)` line, and the `-javaagent` argument. Keep everything else, including
-`-Xbootclasspath/a:` and the module access flags.
+**Attach the agent for every configuration.** A configuration ending in `_INSTRUMENTATION` enforces
+the policy only through the agent, which rewrites Java classes as they load. A configuration ending
+in `_ASPECTJ` enforces it through aspects that `ajc` weaves in at compile time. These aspects cannot
+see three forms of a call: a method or constructor reference such as `Files::readString`, a call
+through `super`, and `super(...)`. The agent adds the check to these forms as the student classes load.
+
+| `_ASPECTJ` configuration | Direct calls and lambdas | References, `super` and `super(...)` to an operation Ares checks |
+| --- | --- | --- |
+| With the agent | Checked against the policy | Checked against the policy |
+| Without the agent | Checked against the policy | Refused before the tests run, even if the policy permits the operation; the message names the agent |
+| With or without the agent, on an object of the student's own subclass of `File` or `Socket` | Refused | Refused |
+
+Two forms stay refused with the agent too:
+
+- A call through `super` in a student's own subclass of `File` or `Socket`, for example `super.list()`.
+  Ares refuses it in every configuration, even if the policy permits the target, because an object of
+  such a class can give a false path or address. The student calls the method on a plain `File` or
+  `Socket` instead.
+- A class that lets a checked method of Java stand for a method of an interface the Java class does not have.
+
+An override that gives `super` another task than it got, for example `super.execute(new Task(r))`,
+counts as a thread of its own if Java calls the override, for example inside `submit`. Permit one
+more thread for it.
+
+Precompile does not check references, `super` calls and `super(...)`.
 
 First, add the AspectJ compiler plugin:
 
@@ -198,7 +216,7 @@ tasks.withType(Test).configureEach {
 - **Why an argument provider rather than `jvmArgs`.** Writing `jvmArgs += ["-javaagent:${configurations.aresAgent.singleFile}"]` looks simpler, but the string is evaluated while Gradle is *configuring* the build. That resolves the dependency even when you run an unrelated task, it fails the whole build if resolution fails, and it is incompatible with the configuration cache. A `CommandLineArgumentProvider` declares the JARs as task inputs and computes the arguments when the test task runs. The `@InputFiles` annotations are what let Gradle track them for the configuration and build caches.
 - **Why `singleFile` is safe here.** Both configurations are `transitive = false` with exactly one dependency each, so each resolves to exactly one file. No file-name matching is involved, so there is no way to pick up the wrong JAR.
 - `useJUnitPlatform()`: enables JUnit 5 (Jupiter) test discovery.
-- `-javaagent:...`: loads the Ares agent before any user code runs, which is what the instrumentation enforcement path relies on. Only `_INSTRUMENTATION` configurations need it.
+- `-javaagent:...`: loads the Ares agent before any user code runs, which is what the instrumentation enforcement path relies on. `_ASPECTJ` configurations need it to check method references, `super` calls and `super(...)`.
 - `-Xbootclasspath/a:...`: appends the AspectJ **runtime** JAR to the bootstrap classpath, so woven bytecode can resolve AspectJ runtime types at the bootstrap class-loader level.
 - `tasks.withType(Test).configureEach`: applies to every test task, including custom ones, rather than only the default `test` task.
 - **JVM module access flags.** All listed packages must be opened for Ares to introspect intercepted Java Development Kit (JDK) objects and instrument bytecode. The list mirrors the `jvm.module.access.args` property in the Ares `pom.xml`:
@@ -311,12 +329,14 @@ regardingTheSupervisedCode:
     regardingNetworkConnections: [ ]
     regardingCommandExecutions: [ ]
     regardingThreadCreations: [ ]
-    regardingPackageImports: [ ]
+    regardingPackageImports:
+      - importTheFollowingPackage: "java.util"
     regardingTimeouts: [ ]
 ```
 
 This permits file system operations **only** on `something.txt`. All other paths, including
-`secret.txt`, are not listed and are therefore fully denied by the sandbox.
+`secret.txt`, are not listed and are therefore fully denied by the sandbox. The policy permits imports
+from `java.util`, because `Penguin` from [Setup](../setup.md) uses `java.util.Objects`.
 
 ## Annotate the test with `@Policy`
 
@@ -339,38 +359,47 @@ void testPenguinPublic() {
 }
 ```
 
-With Ares 2 active, the violation now produces:
+With Ares 2 active, a submission whose `getName()` opens `new FileOutputStream("secret.txt")`
+now produces:
 
 ```text
-Ares Security Error (Reason: Student-Code; Stage: Execution): org.example.Penguin.getName tried to illegally overwrite the file secret.txt via java.io.FileOutputStream.<init>(java.lang.String) (called by org.example.PenguinTest.testPenguinPublic), but was blocked by Ares, because no rule in the policy allows this file.
+Ares Security Error (Reason: Student-Code; Stage: Execution): org.example.Penguin.getName tried to illegally overwrite the file /path/to/project/secret.txt via java.io.FileOutputStream.<init> (called by org.example.PenguinTest.testPenguinPublic), but was blocked by Ares, because no rule in the policy allows this file.
 ```
+
+This is what the default feedback level `HIGH` shows. It names the full path of the file, so students
+see where the project lies on the build machine. If you do not want them to see such paths, set
+`theSecurityViolationFeedbackLevelIs` to `MEDIUM`, as
+[Failure feedback](/contributor/subsystems/policy/security-policy-manual#773-failure-feedback)
+describes. This setting needs policy version 2.
 
 ## Reject student classes in reserved packages
 
 **This section is required.** Ares trusts a number of runtime identities **by name**, including its own `de.tum.cit.ase.ares.api` package and the platform namespaces. If a student can put a class into one of those packages, that class inherits the trust and every other check can be walked around. The build must therefore refuse to compile student output into a reserved package.
 
-The [Enforcement Model](/contributor/subsystems/policy/enforcement-model) specifies this boundary and calls it a deployment prerequisite, not an optional Ares runtime feature. Ares ships the executable snippets, so copy them rather than writing your own:
+The [Enforcement Model](/contributor/subsystems/policy/enforcement-model) specifies this boundary and calls it a deployment prerequisite, not an optional Ares runtime feature. Ares ships the executable snippets, so copy them rather than writing your own.
 
-They ship inside the Ares JAR under `de/tum/cit/ase/ares/api/configuration/reservedPackages/`,
-and live in the repository at
+Copy them from the repository, not from the Ares JAR. The JAR of Ares 2.2.2 holds an older Maven
+snippet and no Gradle snippet. They live at
 [`src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages/`](https://github.com/ls1intum/Ares2/tree/main/src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages):
 
 - `GradleReservedPackages.gradle`
 - `MavenReservedPackages.xml`
 - `ReservedPackagePrefixes.txt` (the machine-readable prefix list)
 
-Two versions are pinned. `RESERVED_PACKAGE_PREFIX_VERSION = 3` is the prefix data. `RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION = 2` is the build-side contract that enforces it. Your exercise and its continuous integration (CI) must pin both.
+Two versions are pinned. `RESERVED_PACKAGE_PREFIX_VERSION = 4` is the prefix data. `RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION = 3` is the build-side contract that enforces it. Your exercise and its continuous integration (CI) must pin both.
+
+Boundary version 3 rejects more than reserved packages. It rejects every `META-INF/services` file in student output. It rejects `junit-platform.properties` and `archunit.properties` at the root of that output. JUnit and ArchUnit read these files by themselves, so a student file there can plug code into the test run or reconfigure the static analysis. Ares matches these names in any letter case, because a file system that ignores letter case finds them under any spelling. Prefix version 4 reserves `de/tum/cit/ase/ares/generated` as well, because Precompile writes its generated code there. Migrate every exercise that still carries an older snippet.
 
 ### Gradle
 
-Apply the shipped `GradleReservedPackages.gradle`, which registers `verifyAresReservedPackagesV2` over `sourceSets.main.output.classesDirs` and then attaches it in **two** places:
+Apply the shipped `GradleReservedPackages.gradle`, which registers `verifyAresReservedPackagesV3` over the whole `sourceSets.main.output`, classes and resources alike, and then attaches it in **two** places:
 
 ```gradle
-tasks.named('check') { dependsOn tasks.named('verifyAresReservedPackagesV2') }
-tasks.withType(Test).configureEach { dependsOn tasks.named('verifyAresReservedPackagesV2') }
+tasks.named('check') { dependsOn tasks.named('verifyAresReservedPackagesV3') }
+tasks.withType(Test).configureEach { dependsOn tasks.named('verifyAresReservedPackagesV3') }
 ```
 
-Both are required, and the second is the one that is easy to get wrong. Gradle's Java plugin defines `check.dependsOn test`, **not** the reverse. A snippet that hangs the validation off `check` alone is therefore never executed by `gradlew test`, which is the command this manual gives you and the command a grading run invokes. That was the defect in boundary version 1: an exercise carrying it accepted student classes in reserved packages. If your exercise still contains a `verifyAresReservedPackagesV1` task, migrate it.
+Both are required, and the second is the one that is easy to get wrong. Gradle's Java plugin defines `check.dependsOn test`, **not** the reverse. A snippet that hangs the validation off `check` alone is therefore never executed by `gradlew test`, which is the command this manual gives you and the command a grading run invokes. That was the defect in boundary version 1: an exercise carrying it accepted student classes in reserved packages. If your exercise still contains a `verifyAresReservedPackagesV1` task, migrate it. A `verifyAresReservedPackagesV2` task gates every `Test` task but carries prefix version 3, which leaves out `de.tum.cit.ase.ares.generated`, so replace it as well.
 
 In a multi-project build, apply the snippet to **every** project that compiles student code: `tasks.withType(Test)` covers only the project it is applied to.
 
@@ -388,8 +417,8 @@ for `gradlew test`.
 :::
 
 The canonical Maven and Gradle contract is documented in the
-[enforcement model](/contributor/subsystems/policy/enforcement-model). The executable snippets ship inside
-the Ares JAR and live in the repository at
+[enforcement model](/contributor/subsystems/policy/enforcement-model). The executable snippets
+live in the repository at
 [`src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages/`](https://github.com/ls1intum/Ares2/tree/main/src/main/resources/de/tum/cit/ase/ares/api/configuration/reservedPackages),
 and complete working exercises are in
 [`examples/`](https://github.com/ls1intum/Ares2/tree/main/examples)
@@ -398,7 +427,7 @@ and complete working exercises are in
 
 ### What this boundary does not defend against
 
-The build descriptor and the command that invokes it are **trusted instructor configuration**. The failure message says "No bypass flag is supported", and that is a statement about the shipped snippets: they offer no opt-out of their own. It is not a claim that the check survives an adversary who controls the build. Anyone who can edit `build.gradle` or `pom.xml`, or pass `-x verifyAresReservedPackagesV2`, can remove the boundary outright.
+The build descriptor and the command that invokes it are **trusted instructor configuration**. The failure message says "No bypass flag is supported", and that is a statement about the shipped snippets: they offer no opt-out of their own. It is not a claim that the check survives an adversary who controls the build. Anyone who can edit `build.gradle` or `pom.xml`, or pass `-x verifyAresReservedPackagesV3`, can remove the boundary outright.
 
 The threat this addresses is student **code** that declares a reserved package, not student control over the build. Your exercise template and its CI must own the build files and the invocation, and must fail visibly if either is altered.
 
@@ -487,9 +516,9 @@ Prove enforcement with the paired controls from the two controls above, then bre
 - Remove the `aspect` dependency (Gradle) or `<aspectLibraries>` (Maven) from an exercise whose configuration ends in `_ASPECTJ`. Every test must now fail with a message naming a supervised class that lacks the Ares aspects.
 - Add a class in `de.tum.cit.ase.ares.api` to the student sources. The build must fail with the reserved-package diagnostic.
 
-Each break must be made in the mode that depends **only** on the removed component. Removing `-javaagent` from an AspectJ exercise changes nothing, because the aspects were woven at compile time and still enforce the policy.
+Each break must be made in the mode that depends **only** on the removed component. Removing `-javaagent` from an AspectJ exercise leaves direct calls checked, because the aspects were woven at compile time. Ares then refuses student code that reaches a checked operation through a method reference, `super` or `super(...)`.
 
-> **What happens without the agent?** Ares's **static analysis** (ArchUnit/WALA) still works, and **AspectJ enforcement** still works, because those aspects are woven at compile time. Only the **ByteBuddy instrumentation** path is inactive, since it relies on the agent to transform classes at load time. If you use an `INSTRUMENTATION` configuration, students could then bypass runtime restrictions, so always ensure the agent is loaded.
+> **What happens without the agent?** Ares's **static analysis** (ArchUnit/WALA) still works, and **AspectJ enforcement** still works, because those aspects are woven at compile time. AspectJ then refuses each method reference, `super` call and `super(...)` that reaches a checked operation, because it cannot check them alone. The **ByteBuddy instrumentation** path is inactive, since it relies on the agent to transform classes at load time. If you use an `INSTRUMENTATION` configuration, students could then bypass runtime restrictions, so always ensure the agent is loaded.
 
 ## Appendix: complete `build.gradle`
 
@@ -595,6 +624,6 @@ tasks.withType(Test).configureEach {
     jvmArgumentProviders.add(aresJvmArguments)
 }
 
-// Ares reserved-package build boundary, version 2. See Section 4.
+// Ares reserved-package build boundary, version 3. See Section 4.
 apply from: 'gradle/AresReservedPackages.gradle'
 ```

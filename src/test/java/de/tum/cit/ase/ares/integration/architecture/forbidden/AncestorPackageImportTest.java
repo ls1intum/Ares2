@@ -93,10 +93,10 @@ public class AncestorPackageImportTest {
 
 	/**
 	 * A call-graph violation by an Ares test class, as the rule words it: the class
-	 * and method, then that it tried something.
+	 * and method with its parameter types, then that it tried something.
 	 */
 	private static final Pattern UNRELATED_VIOLATION = Pattern.compile(
-			"Student-Code;[^)]*\\): de\\.tum\\.cit\\.ase\\.ares\\.integration\\.[\\w.]+\\(\\) (tried|hat versucht)");
+			"Student-Code;[^)]*\\): de\\.tum\\.cit\\.ase\\.ares\\.integration\\.[\\w.]+\\([^)]*\\) (tried|hat versucht)");
 
 	/**
 	 * The folder, below the test output, that holds the copied student classes.
@@ -567,10 +567,9 @@ public class AncestorPackageImportTest {
 		String forbiddenPackage = forbiddenPackageOf(studentClass);
 		Assertions.assertTrue(message.contains(forbiddenPackage),
 				() -> "The refusal should name " + forbiddenPackage + ", but was:\n" + message);
-		Assertions.assertTrue(message.contains("illegally import the forbidden package")
-				|| message.contains("illegally import the forbidden packages")
-				|| message.contains("illegal das verbotene Paket") || message.contains("illegal die verbotenen Pakete")
-				|| message.contains("Importiert verbotene Pakete"),
+		Assertions.assertTrue(
+				message.contains("illegally import the forbidden class")
+						|| message.contains("illegal die verbotene Klasse"),
 				() -> "The refusal should come from the import rule, but was:\n" + message);
 	}
 

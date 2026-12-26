@@ -93,22 +93,40 @@ public final class YamlPlaceholderResolver {
 	}
 
 	/**
-	 * Expands the four placeholders with the given JVM settings instead of the ones
-	 * taken at first use. A setting missing from the map becomes the empty string.
+	 * Returns the JVM settings every expansion uses that is given no others: the
+	 * ones taken when this class was first used, an unset setting as the empty
+	 * string.
 	 *
-	 * @param content     the text, which may contain placeholders
-	 * @param projectRoot the folder {@code ${PROJECT_ROOT}} stands for
-	 * @param values      the JVM settings by name
-	 * @return the text with the placeholders replaced
+	 * @return the settings by name, unchangeable
 	 */
 	@Nonnull
-	static String expand(@Nonnull String content, @Nonnull Path projectRoot, @Nonnull Map<String, String> values) {
-		Objects.requireNonNull(values, "values must not be null");
+	public static Map<String, String> valuesAtFirstUse() {
+		return Map.copyOf(VALUES_AT_FIRST_USE);
+	}
+
+	/**
+	 * Expands placeholders in one already-parsed scalar value with the given
+	 * property values. A value missing from the map becomes the empty string.
+	 *
+	 * @param content        the scalar content
+	 * @param projectRoot    the explicit project root used for {@code PROJECT_ROOT}
+	 * @param propertyValues the values by property name, as
+	 *                       {@link #valuesAtFirstUse()} returns them
+	 * @return the expanded scalar content
+	 */
+	@Nonnull
+	public static String expand(@Nonnull String content, @Nonnull Path projectRoot,
+			@Nonnull Map<String, String> propertyValues) {
+		Objects.requireNonNull(propertyValues, "propertyValues must not be null");
 		String expanded = Objects.requireNonNull(content, "content must not be null");
 		expanded = expanded.replace("${PROJECT_ROOT}", Objects
 				.requireNonNull(projectRoot, "projectRoot must not be null").toAbsolutePath().normalize().toString());
 		for (Map.Entry<String, String> entry : PLACEHOLDER_PROPERTIES.entrySet()) {
-			expanded = expanded.replace(entry.getKey(), values.getOrDefault(entry.getValue(), ""));
+			String token = entry.getKey();
+			if (!expanded.contains(token)) {
+				continue;
+			}
+			expanded = expanded.replace(token, propertyValues.getOrDefault(entry.getValue(), ""));
 		}
 		return expanded;
 	}
@@ -128,34 +146,35 @@ public final class YamlPlaceholderResolver {
 	}
 
 	/**
-	 * Expands the placeholders inside the text values of a parsed YAML tree with
-	 * the given JVM settings.
+	 * Expands placeholders only inside textual nodes of a parsed YAML tree, with
+	 * the given property values.
 	 *
-	 * @param node        the YAML tree to update
-	 * @param projectRoot the folder {@code ${PROJECT_ROOT}} stands for
-	 * @param values      the JVM settings by name
-	 * @return the same tree with its text values expanded
+	 * @param node           the YAML tree to update
+	 * @param projectRoot    the explicit project root
+	 * @param propertyValues the values by property name, as
+	 *                       {@link #valuesAtFirstUse()} returns them
+	 * @return the same tree with textual scalar values expanded
 	 */
 	@Nonnull
-	static JsonNode expandScalars(@Nonnull JsonNode node, @Nonnull Path projectRoot,
-			@Nonnull Map<String, String> values) {
+	public static JsonNode expandScalars(@Nonnull JsonNode node, @Nonnull Path projectRoot,
+			@Nonnull Map<String, String> propertyValues) {
 		Objects.requireNonNull(node, "node must not be null");
 		Objects.requireNonNull(projectRoot, "projectRoot must not be null");
 		if (node.isObject()) {
 			ObjectNode objectNode = (ObjectNode) node;
-			objectNode.properties().forEach(
-					entry -> objectNode.set(entry.getKey(), expandScalars(entry.getValue(), projectRoot, values)));
+			objectNode.properties().forEach(entry -> objectNode.set(entry.getKey(),
+					expandScalars(entry.getValue(), projectRoot, propertyValues)));
 			return objectNode;
 		}
 		if (node.isArray()) {
 			ArrayNode arrayNode = (ArrayNode) node;
 			for (int index = 0; index < arrayNode.size(); index++) {
-				arrayNode.set(index, expandScalars(arrayNode.get(index), projectRoot, values));
+				arrayNode.set(index, expandScalars(arrayNode.get(index), projectRoot, propertyValues));
 			}
 			return arrayNode;
 		}
 		if (node.isTextual()) {
-			return TextNode.valueOf(expand(node.textValue(), projectRoot, values));
+			return TextNode.valueOf(expand(node.textValue(), projectRoot, propertyValues));
 		}
 		return node;
 	}

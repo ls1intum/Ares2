@@ -60,6 +60,20 @@ public final class AdviceSettings {
 	}
 
 	/**
+	 * Resets the copy the instrumentation backend reads. Without the Ares agent
+	 * there is no such copy and nothing to reset.
+	 */
+	public static void resetInstrumentationCopy() {
+		try {
+			Class.forName(SETTINGS, false, null).getMethod("reset").invoke(null);
+		} catch (@SuppressWarnings("unused") ClassNotFoundException noAgent) {
+			return;
+		} catch (ReflectiveOperationException broken) {
+			throw new IllegalStateException(broken);
+		}
+	}
+
+	/**
 	 * Remembers one setting in both copies, for a test that changes a setting no
 	 * reset clears. Running the result writes each copy back as it was.
 	 *
@@ -120,6 +134,31 @@ public final class AdviceSettings {
 		} catch (ReflectiveOperationException missing) {
 			throw new IllegalStateException(missing);
 		}
+	}
+
+	/**
+	 * Keeps the JVM's own copy of the instrumentation checks quiet on this thread
+	 * while a test calls the application's copy. An active agent lets the JVM's
+	 * copy watch the JDK calls the other one makes for its answer, such as listing
+	 * a folder, and refuse them, as it cannot see that a check is running.
+	 *
+	 * @return the action that lets the JVM's copy check again
+	 */
+	public static Runnable pauseJvmCopy() {
+		Class<?> jvmCopy;
+		try {
+			jvmCopy = Class.forName(JavaInstrumentationAdviceAbstractToolbox.class.getName(), true, null);
+		} catch (ClassNotFoundException missing) {
+			throw new IllegalStateException(missing);
+		}
+		if (jvmCopy == JavaInstrumentationAdviceAbstractToolbox.class) {
+			return () -> {
+			};
+		}
+		if (!AdviceSettings.<Boolean>call(jvmCopy, "enterAdvice", new Class<?>[0])) {
+			throw new IllegalStateException("a check was already running on this thread");
+		}
+		return () -> call(jvmCopy, "exitAdvice", new Class<?>[0]);
 	}
 
 	/**

@@ -1,0 +1,20 @@
+# Ares preset: Everyday JDK packages, nothing else.
+# Measured, not guessed: see the evidence pair for this preset in the
+# integration suite. The language below is required by the schema and is
+# ignored: the policy file that selects the preset decides it.
+thisPolicyFileCompliesToThePolicyVersion: 1
+regardingTheSupervisedCode:
+  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
+  theFollowingClassesAreTestClasses: []
+  theFollowingResourceAccessesArePermitted:
+    regardingFileSystemInteractions: []
+    regardingNetworkConnections: []
+    regardingCommandExecutions: []
+    regardingThreadCreations: []
+    regardingPackageImports:
+      - importTheFollowingPackage: "java.util"
+      - importTheFollowingPackage: "java.time"
+      - importTheFollowingPackage: "java.text"
+      - importTheFollowingPackage: "java.math"
+      - importTheFollowingPackage: "java.nio.charset"
+    regardingTimeouts: []

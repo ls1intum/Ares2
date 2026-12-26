@@ -198,6 +198,26 @@ class IOTesterInstallationTest {
 		assertEquals("also", tester.err().getOutputAsString());
 	}
 
+	/**
+	 * The console streams found on the first call stay the answer, even after the
+	 * standard output and error were replaced, and every answer is a fresh copy.
+	 */
+	@Test
+	void theConsoleStreamsFoundFirstStayTheSame() {
+		PrintStream[] first = IOTester.consoleStreamsFoundFirst();
+		System.setOut(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+		System.setErr(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+
+		PrintStream[] later = IOTester.consoleStreamsFoundFirst();
+
+		assertNotSame(first, later);
+		assertEquals(2, later.length);
+		assertSame(first[0], later[0]);
+		assertSame(first[1], later[1]);
+		assertNotSame(System.out, later[0]);
+		assertNotSame(System.err, later[1]);
+	}
+
 	/** With mirroring off, the previous streams get nothing. */
 	@Test
 	void withoutMirroringThePreviousStreamsGetNothing() {

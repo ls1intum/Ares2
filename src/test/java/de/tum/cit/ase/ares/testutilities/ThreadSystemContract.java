@@ -12,13 +12,17 @@ import java.lang.reflect.Method;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.SubmissionPublisher;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -58,6 +62,9 @@ public abstract class ThreadSystemContract {
 	/** Key of the reason given when no rule admits the thread. */
 	private static final String NOT_ALLOWED = "security.advice.denial.reason.target.not.allowed.thread";
 
+	/** Key of the reason given when an entry admits no further thread. */
+	private static final String LIMIT = "security.advice.denial.reason.limit.used.up.thread";
+
 	/** Key of the reason given when the policy has no thread rule at all. */
 	private static final String NO_RULE = "security.advice.denial.reason.no.rule.thread";
 
@@ -67,6 +74,19 @@ public abstract class ThreadSystemContract {
 		/** Does nothing; the task is never run. */
 		@Override
 		public void run() {
+		}
+	}
+
+	/** A step of a future with its own named class. */
+	private static final class NamedConsumer implements Consumer<Object> {
+
+		/**
+		 * Does nothing; the step is never run.
+		 *
+		 * @param value the value of the step before
+		 */
+		@Override
+		public void accept(Object value) {
 		}
 	}
 
@@ -108,6 +128,7 @@ public abstract class ThreadSystemContract {
 	static void warmMessages() {
 		Messages.localized("security.advice.illegal.thread.execution");
 		Messages.localized(NOT_ALLOWED);
+		Messages.localized(LIMIT);
 		Messages.localized(NO_RULE);
 	}
 
@@ -256,7 +277,7 @@ public abstract class ThreadSystemContract {
 		allow(new String[] { TASK }, new int[] { 1 });
 		assertThatCode(execute(new NamedTask())).doesNotThrowAnyException();
 		assertThat(remaining()).containsExactly(0);
-		assertRefused(execute(new NamedTask()), NOT_ALLOWED);
+		assertRefused(execute(new NamedTask()), LIMIT);
 		assertThat(remaining()).containsExactly(0);
 	}
 
@@ -310,7 +331,7 @@ public abstract class ThreadSystemContract {
 		allow(new String[] { "*" }, new int[] { 1 });
 		assertThatCode(execute(new NamedTask())).doesNotThrowAnyException();
 		assertThat(remaining()).containsExactly(0);
-		assertRefused(execute(new NamedTask()), NOT_ALLOWED);
+		assertRefused(execute(new NamedTask()), LIMIT);
 	}
 
 	/** A named entry wins over the star and uses up only its own quota. */
@@ -516,7 +537,7 @@ public abstract class ThreadSystemContract {
 		allow(new String[] { "<implicit-thread-op:parallelStream>" }, new int[] { 1 });
 		assertThatCode(implicit(Collection.class, "parallelStream", NO_TYPES)).doesNotThrowAnyException();
 		assertThat(remaining()).containsExactly(0);
-		assertRefused(implicit(Collection.class, "parallelStream", NO_TYPES), NOT_ALLOWED);
+		assertRefused(implicit(Collection.class, "parallelStream", NO_TYPES), LIMIT);
 	}
 
 	/** The star admits named thread classes, but no parallel operation. */
@@ -595,9 +616,9 @@ public abstract class ThreadSystemContract {
 		assertThat((String) helper("variableToClassname", one, "text")).isNull();
 		assertThat((Boolean) helper("isThreadFieldHolder", one, (Object) null)).isFalse();
 		Set<String> names = new LinkedHashSet<>();
-		helper("collectThreadClassNames", new Class<?>[] { Object.class, Set.class }, new Byte[] { 1 }, names);
-		helper("collectThreadClassNames", new Class<?>[] { Object.class, Set.class }, new byte[] { 1 }, names);
-		helper("collectThreadClassNames", new Class<?>[] { Object.class, Set.class },
+		helper("collectThreadClassNames", new Class<?>[] { Object.class, Collection.class }, new Byte[] { 1 }, names);
+		helper("collectThreadClassNames", new Class<?>[] { Object.class, Collection.class }, new byte[] { 1 }, names);
+		helper("collectThreadClassNames", new Class<?>[] { Object.class, Collection.class },
 				new Object[] { new NamedTask(), "text" }, names);
 		assertThat(names).containsExactly(TASK);
 	}
@@ -641,17 +662,17 @@ public abstract class ThreadSystemContract {
 	}
 
 	/**
-	 * A virtual thread keeps its task where the backend cannot read it, so it is
-	 * named by a placeholder that no rule admits.
+	 * A virtual thread is named by its task, as a platform thread is, although it
+	 * keeps the task elsewhere.
 	 *
 	 * @throws ReflectiveOperationException if the JDK has no virtual threads
 	 */
 	@Test
-	void aVirtualThreadIsNamedByThePlaceholder() throws ReflectiveOperationException {
+	void aVirtualThreadIsNamedByItsTask() throws ReflectiveOperationException {
 		assumeTrue(Runtime.version().feature() >= 21, "virtual threads exist from Java 21 on");
 		Thread thread = ClosedObjects.unstartedVirtualThread(new NamedTask());
 		assertThat((String) helper("variableToClassname", new Class<?>[] { Object.class }, thread))
-				.isEqualTo("<unresolved-thread-class>");
+				.isEqualTo(NamedTask.class.getName());
 	}
 
 	/**
@@ -736,10 +757,10 @@ public abstract class ThreadSystemContract {
 
 	/**
 	 * Tasks handed over in a list are each looked at, so a refused task after an
-	 * allowed one is still found, and tasks of one class use the quota once.
+	 * allowed one is still found, and each task uses the quota of its class.
 	 */
 	@Test
-	void tasksInAListAreCheckedAndCountedOncePerClass() {
+	void tasksInAListAreCheckedAndEachUsesTheQuota() {
 		Runnable lambda = () -> {
 		};
 		ThrowingCallable mixed = () -> ThreadAdviceProbe.check(threadMode(), "create", ExecutorService.class,
@@ -750,8 +771,38 @@ public abstract class ThreadSystemContract {
 		assertRefused(mixed, NOT_ALLOWED);
 		allow(new String[] { CALLABLE }, new int[] { 1 });
 		assertRefused(invokeAll, NOT_ALLOWED);
+		allow(new String[] { TASK }, new int[] { 1 });
+		assertRefused(invokeAll, LIMIT);
 		allow(new String[] { TASK }, new int[] { 2 });
 		assertThatCode(invokeAll).doesNotThrowAnyException();
+		assertThat(remaining()).containsExactly(0);
+	}
+
+	/**
+	 * Tasks in a collection Ares does not read are refused as something it could
+	 * not inspect, so the feedback level applies. The message names the method, the
+	 * call and the collection.
+	 */
+	@Test
+	void aBatchAresCannotReadIsRefusedAsUninspectable() {
+		allow(new String[] { TASK }, new int[] { 1 });
+		Collection<Runnable> view = Collections.unmodifiableList(List.of(new NamedTask()));
+		assertThatThrownBy(() -> ThreadAdviceProbe.check(threadMode(), "create", ExecutorService.class, "invokeAll",
+				new Class<?>[] { Collection.class }, null, view)).isInstanceOf(SecurityException.class)
+						.hasMessageContaining(ThreadAdviceProbe.class.getName() + ".check")
+						.hasMessageContaining("java.util.concurrent.ExecutorService.invokeAll(java.util.Collection)")
+						.hasMessageContaining(view.getClass().getName()).extracting("kind").isEqualTo("uninspectable");
 		assertThat(remaining()).containsExactly(1);
+	}
+
+	/** A step of a future is named by the function it runs. */
+	@Test
+	void aStepOfAFutureIsNamedByItsFunction() {
+		AtomicReference<Runnable> step = new AtomicReference<>();
+		CompletableFuture.completedFuture(1).thenAcceptAsync(new NamedConsumer(), step::set);
+		assertThat((String) helper("variableToClassname", new Class<?>[] { Object.class }, step.get()))
+				.isEqualTo(NamedConsumer.class.getName());
+		assertThat((String) helper("variableToClassname", new Class<?>[] { Object.class }, new Thread(step.get())))
+				.isEqualTo(NamedConsumer.class.getName());
 	}
 }

@@ -8,6 +8,8 @@ import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.nio.file.Path;
+import java.nio.file.spi.FileSystemProvider;
+import java.util.List;
 import java.util.prefs.Preferences;
 
 import org.aspectj.lang.JoinPoint;
@@ -74,6 +76,18 @@ class JavaAspectJFileSystemContractTest extends FileSystemContract {
 	}
 
 	/**
+	 * A provider from outside the JDK is noticed among the installed ones, since it
+	 * could answer for an archive the code named.
+	 */
+	@Test
+	void aProviderFromOutsideTheJdkIsNoticed() {
+		Class<?>[] types = { List.class };
+		assertThat((Boolean) helper("isAnyFromOutsideTheJdk", types, FileSystemProvider.installedProviders()))
+				.isFalse();
+		assertThat((Boolean) helper("isAnyFromOutsideTheJdk", types, List.of("a JDK object", this))).isTrue();
+	}
+
+	/**
 	 * A class without the named field is refused rather than read at a guessed
 	 * place.
 	 */
@@ -101,17 +115,19 @@ class JavaAspectJFileSystemContractTest extends FileSystemContract {
 		assertThatCode(() -> BaselineAdviceProbe.check(fileSystemMode(), "execute", flush)).doesNotThrowAnyException();
 	}
 
-	/** A check of one argument's role without any argument checks nothing. */
+	/**
+	 * A check of one argument's role without any argument checks nothing, even
+	 * under an empty list.
+	 */
 	@Test
 	void aRoleCheckWithoutArgumentsChecksNothing() {
-		AdviceSettings.set(fileSystemMode(), "pathsAllowedToBeRead", new String[0]);
 		assertThatCode(() -> {
 			Method role = JavaAspectJFileSystemAdviceDefinitions.class.getDeclaredMethod("checkSinglePathRole",
-					String.class, String.class, Object[].class, boolean.class, String.class, String.class, String.class,
-					JoinPoint.class);
+					String.class, String[].class, Object[].class, boolean.class, String.class, String.class,
+					String.class, JoinPoint.class);
 			role.setAccessible(true);
-			role.invoke(JavaAspectJFileSystemAdviceDefinitions.aspectOf(), "read", "pathsAllowedToBeRead",
-					new Object[0], false, "m", null, "s", null);
+			role.invoke(JavaAspectJFileSystemAdviceDefinitions.aspectOf(), "read", new String[0], new Object[0], false,
+					"m", null, "s", null);
 		}).doesNotThrowAnyException();
 	}
 }

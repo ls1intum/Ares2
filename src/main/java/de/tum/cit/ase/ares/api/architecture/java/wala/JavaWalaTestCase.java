@@ -65,7 +65,10 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 	 * whose outcome was already computed.
 	 */
 	private static final class CachedOutcome {
-		/** Violation message, or {@code null} when the rule passed. */
+		/**
+		 * The refusal as {@link #cachedFormOfRefusal} wrote it, or {@code null} when
+		 * the rule passed.
+		 */
 		@Nullable
 		final String violationMessage;
 
@@ -83,7 +86,7 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 	@Nonnull
 	private static final ConcurrentHashMap<String, FutureTask<CachedOutcome>> RULE_EVALUATIONS = new ConcurrentHashMap<>();
 
-	static final String CACHE_SCHEMA_VERSION = "3";
+	static final String CACHE_SCHEMA_VERSION = "5";
 
 	/**
 	 * Per-user private cache directory (POSIX 0700) under the system temp dir, so a
@@ -300,11 +303,62 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 				getAllowedClasses().stream().map(ClassPermission::className));
 		String testClassesFingerprint = unambiguousSignature(getTestClassNames().stream());
 		String blocklistFingerprint = blocklistFingerprint(supported);
+		this.verdictInputs = environmentFingerprint + "|" + dependencyFingerprint + "|" + blocklistFingerprint;
 		return CACHE_SCHEMA_VERSION + "|" + environmentFingerprint + "|" + IMPLEMENTATION_FINGERPRINT + "|"
 				+ supported.name() + "|"
 				+ sha256Hex(structuralFingerprint + "||" + bytecodeFingerprint + "||" + allowedPackagesFingerprint
 						+ "||" + allowedClassesFingerprint + "||" + testClassesFingerprint + "||" + blocklistFingerprint
 						+ "||" + dependencyFingerprint);
+	}
+
+	/**
+	 * Tells whether the part of the key this case last looked its verdict up with
+	 * that comes neither from the policy nor from the analysed classes is still the
+	 * same: the runtime, the content of the dependencies the call graph follows and
+	 * the method lists. A case that delegates to ArchUnit never looks a verdict up
+	 * and depends on none of them.
+	 *
+	 * @param dependencyFingerprint the analysed classes' dependency fingerprint,
+	 *                              read afresh
+	 * @return whether the verdict still has the same inputs
+	 */
+	@Override
+	public boolean verdictInputsUnchanged(@Nonnull String dependencyFingerprint) {
+		String used = verdictInputs;
+		if (used == null) {
+			return !usesVerdictCache((JavaArchitectureTestCaseSupported) this.architectureTestCaseSupported);
+		}
+		JavaArchitectureTestCaseSupported supported = (JavaArchitectureTestCaseSupported) this.architectureTestCaseSupported;
+		return used.equals(environmentFingerprint() + "|"
+				+ (supported == JavaArchitectureTestCaseSupported.PACKAGE_IMPORT ? "" : dependencyFingerprint) + "|"
+				+ blocklistFingerprint(supported));
+	}
+
+	/**
+	 * Returns the dependency fingerprint the key of a verdict about these classes
+	 * contains, read afresh.
+	 *
+	 * @param javaClasses the analysed classes
+	 * @return the fingerprint
+	 */
+	@Nonnull
+	public static String dependencyFingerprintOf(@Nonnull JavaClasses javaClasses) {
+		return CustomCallgraphBuilder.dependencyFingerprint(javaClasses);
+	}
+
+	/**
+	 * Tells whether a category looks its verdict up in the cache. The five
+	 * categories that delegate to ArchUnit do not.
+	 *
+	 * @param supported the category
+	 * @return whether its verdict is cached
+	 */
+	private static boolean usesVerdictCache(@Nonnull JavaArchitectureTestCaseSupported supported) {
+		return !(supported == JavaArchitectureTestCaseSupported.NATIVE_CODE
+				|| supported == JavaArchitectureTestCaseSupported.AGENT_ATTACH
+				|| supported == JavaArchitectureTestCaseSupported.ENVIRONMENT_ACCESS
+				|| supported == JavaArchitectureTestCaseSupported.MODULE_SYSTEM
+				|| supported == JavaArchitectureTestCaseSupported.JNDI_INJECTION);
 	}
 
 	@Nonnull
@@ -420,6 +474,13 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 	 */
 	@Nonnull
 	private final Supplier<CallGraph> callGraphSupplier;
+
+	/**
+	 * The runtime, dependency and method-list part of the key this case last looked
+	 * its verdict up with; {@code null} until it did.
+	 */
+	@Nullable
+	private volatile String verdictInputs;
 
 	public JavaWalaTestCase(@Nonnull JavaArchitectureTestCaseSupported javaArchitectureTestCaseSupported,
 			@Nonnull Set<PackagePermission> allowedPackages, @Nonnull JavaClasses javaClasses,
@@ -634,11 +695,12 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 	}
 
 	/**
-	 * Builds a call graph with the class copied beside the generated WALA test.
+	 * Asks the generated WALA test for the call graph of the supervised package,
+	 * which it builds once from the compiled supervised classes and shares between
+	 * its checks.
 	 */
 	private String callGraphAsCode() {
-		String classPathExpr = "System.getProperty(\"java.class.path\")";
-		return "new CustomCallgraphBuilder(" + classPathExpr + ")" + ".buildCallGraph(" + classPathExpr + ")";
+		return "supervisedCallGraph(\"" + getSupervisedPackage() + "\")";
 	}
 
 	/**
@@ -711,7 +773,7 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 		CachedOutcome cached = RULE_OUTCOME_CACHE.get(key);
 		if (cached != null) {
 			if (cached.violationMessage != null) {
-				throw new SecurityException(cached.violationMessage);
+				throw refusalFromCache(cached.violationMessage);
 			}
 			return;
 		}
@@ -725,7 +787,7 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 		try {
 			CachedOutcome outcome = evaluation.get();
 			if (outcome.violationMessage != null) {
-				throw new SecurityException(outcome.violationMessage);
+				throw refusalFromCache(outcome.violationMessage);
 			}
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
@@ -750,10 +812,65 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 	private CachedOutcome evaluateAndCache(@Nonnull String key, @Nonnull String architectureMode,
 			@Nonnull String aopMode) {
 		Optional<SecurityException> result = runRuleAndCapture(architectureMode, aopMode);
-		String message = result.map(e -> e.getMessage() == null ? "" : e.getMessage()).orElse(null);
-		CachedOutcome outcome = new CachedOutcome(message);
+		CachedOutcome outcome = new CachedOutcome(result.map(JavaWalaTestCase::cachedFormOfRefusal).orElse(null));
 		RULE_OUTCOME_CACHE.put(key, outcome);
 		return outcome;
+	}
+
+	/**
+	 * Builds the call graph a rule needs, or returns {@code null} for the rules
+	 * that work on the classes alone or hand over to ArchUnit. It runs before any
+	 * outcome is captured, so a graph that cannot be built fails this run and is
+	 * never cached as a verdict on the submission.
+	 *
+	 * @param supported the rule
+	 * @return the call graph, or {@code null}
+	 */
+	@Nullable
+	private CallGraph callGraphFor(@Nonnull JavaArchitectureTestCaseSupported supported) {
+		boolean needsCallGraph = !(supported == JavaArchitectureTestCaseSupported.PACKAGE_IMPORT
+				|| supported == JavaArchitectureTestCaseSupported.NATIVE_CODE
+				|| supported == JavaArchitectureTestCaseSupported.AGENT_ATTACH
+				|| supported == JavaArchitectureTestCaseSupported.ENVIRONMENT_ACCESS
+				|| supported == JavaArchitectureTestCaseSupported.MODULE_SYSTEM
+				|| supported == JavaArchitectureTestCaseSupported.JNDI_INJECTION);
+		return needsCallGraph ? callGraphSupplier.get() : null;
+	}
+
+	/**
+	 * Marks a cached refusal that was a plain {@link SecurityException} rather than
+	 * a blocked action, such as an error in Ares itself, so it is rebuilt as a
+	 * plain one and never shortened like a student's blocked action.
+	 */
+	private static final char PLAIN_REFUSAL = '\u0001';
+
+	/**
+	 * The text a refusal is cached as: a blocked action in the form
+	 * {@link JavaArchitectureTestCase#cachedFormOf} writes, any other refusal
+	 * marked as plain, with an empty text for none.
+	 *
+	 * @param refusal the refusal the rule raised.
+	 * @return the cached text
+	 */
+	@Nonnull
+	private static String cachedFormOfRefusal(@Nonnull SecurityException refusal) {
+		return JavaArchitectureTestCase.cachedFormOf(refusal)
+				.orElseGet(() -> PLAIN_REFUSAL + Objects.toString(refusal.getMessage(), ""));
+	}
+
+	/**
+	 * Rebuilds a cached refusal: a plain {@link SecurityException} for one cached
+	 * as plain, otherwise the blocked action with its action and target.
+	 *
+	 * @param cached the text {@link #cachedFormOfRefusal} wrote.
+	 * @return the refusal to throw
+	 */
+	@Nonnull
+	private static SecurityException refusalFromCache(@Nonnull String cached) {
+		if (!cached.isEmpty() && cached.charAt(0) == PLAIN_REFUSAL) {
+			return new SecurityException(cached.substring(1));
+		}
+		return JavaArchitectureTestCase.violationFromMessage(cached);
 	}
 
 	/**
@@ -762,18 +879,9 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 	 */
 	@Nonnull
 	private Optional<SecurityException> runRuleAndCapture(@Nonnull String architectureMode, @Nonnull String aopMode) {
+		JavaArchitectureTestCaseSupported supported = (JavaArchitectureTestCaseSupported) this.architectureTestCaseSupported;
+		CallGraph cg = callGraphFor(supported);
 		try {
-			JavaArchitectureTestCaseSupported supported = (JavaArchitectureTestCaseSupported) this.architectureTestCaseSupported;
-			// Resolve the call graph lazily and only for rules that actually need it.
-			// PACKAGE_IMPORT and the JDK-delegated categories operate on javaClasses or
-			// delegate to ArchUnit and never touch the call graph.
-			boolean needsCallGraph = !(supported == JavaArchitectureTestCaseSupported.PACKAGE_IMPORT
-					|| supported == JavaArchitectureTestCaseSupported.NATIVE_CODE
-					|| supported == JavaArchitectureTestCaseSupported.AGENT_ATTACH
-					|| supported == JavaArchitectureTestCaseSupported.ENVIRONMENT_ACCESS
-					|| supported == JavaArchitectureTestCaseSupported.MODULE_SYSTEM
-					|| supported == JavaArchitectureTestCaseSupported.JNDI_INJECTION);
-			CallGraph cg = needsCallGraph ? callGraphSupplier.get() : null;
 			Set<ClassPermission> exemptClasses = getAllowedClasses();
 			switch (supported) {
 			case FILESYSTEM_INTERACTION -> checkWalaRule(JavaWalaTestCaseCollection.NO_CLASS_MUST_ACCESS_FILE_SYSTEM,
@@ -817,7 +925,7 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 			return Optional.empty();
 		} catch (AssertionError ae) {
 			try {
-				JavaArchitectureTestCase.parseErrorMessage(ae);
+				JavaArchitectureTestCase.parseErrorMessage(ae, getTestClassNames());
 			} catch (SecurityException parsed) {
 				return Optional.of(parsed);
 			}

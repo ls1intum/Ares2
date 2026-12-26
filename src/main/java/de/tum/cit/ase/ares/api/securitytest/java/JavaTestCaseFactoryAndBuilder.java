@@ -13,7 +13,9 @@ import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.architecture.ArchitectureMode;
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase;
+import de.tum.cit.ase.ares.api.architecture.java.wala.JavaWalaTestCase;
 import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildMode;
+import de.tum.cit.ase.ares.api.io.IOTester;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.phobos.JavaPhobosTestCase;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
@@ -27,21 +29,9 @@ import de.tum.cit.ase.ares.api.securitytest.java.writer.JavaWriter;
 //</editor-fold>
 
 /**
- * Factory and builder class for creating and executing Java security test
- * cases.
- * <p>
- * This class generates the necessary security test cases based on the provided
- * build tool, architecture mode, AOP mode, and security policy. It writes the
- * generated test cases to files and executes them.
- * <p>
- * Following the Abstract Factory and Builder design patterns, this class
- * delegates the creation of test cases to specialised helper classes while
- * ensuring clear configuration and robust error handling.
- * </p>
- * <p>
- * <strong>Design Patterns:</strong> Abstract Factory, Builder, and Strategy
- * (for test case execution).
- * </p>
+ * Creates, writes and runs the Java security test cases for a build tool, an
+ * architecture mode, an AOP mode and a policy. Following the Abstract Factory
+ * and Builder patterns, it hands the creation of test cases to helper classes.
  *
  * @author Markus Paulsen
  * @version 3.0.0
@@ -64,6 +54,9 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 	 */
 	@Nonnull
 	private final JavaCreator javaCreator;
+
+	/** Whether the test cases were executed to their end. */
+	private boolean executed;
 	// </editor-fold>
 
 	// <editor-fold desc="Constructor">
@@ -113,7 +106,8 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 	 * Writes the generated security test cases and answers their paths.
 	 * <p>
 	 * A derived supervised package is refused before anything is written, since
-	 * nothing verifies it before the generated runtime checks use it.
+	 * nothing verifies it before the generated runtime checks use it. A plain
+	 * {@link JavaWriter} also gets the policy's file name, when one was recorded.
 	 *
 	 * @param testFolderPath the directory to write into
 	 * @return the generated files
@@ -126,12 +120,19 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 		if (supervisedScopeWasDerived) {
 			throw new SecurityException(Messages.localized("security.precompile.scope.derived", packageName));
 		}
+		List<JavaArchitectureTestCase> architecture = this.architectureTestCases.stream()
+				.map(architectureTestCase -> (JavaArchitectureTestCase) architectureTestCase).toList();
+		List<JavaAOPTestCase> aop = this.aopTestCases.stream().map(aopTestCase -> (JavaAOPTestCase) aopTestCase)
+				.toList();
+		List<JavaPhobosTestCase> phobos = this.phobosTestCases.stream()
+				.map(phobosTestCase -> (JavaPhobosTestCase) phobosTestCase).toList();
+		if (writer.getClass() == JavaWriter.class && policyFileName().isPresent()) {
+			return ((JavaWriter) writer).writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,
+					essentialClasses, javaCreator.exemptedClassNames(), packageName, mainClassInPackageName,
+					architecture, aop, phobos, testBehaviorConfiguration(), policyFileName(), testFolderPath);
+		}
 		return writer.writeTestCases(buildMode, architectureMode, aopMode, essentialPackages, essentialClasses,
-				javaCreator.exemptedClassNames(), packageName, mainClassInPackageName,
-				this.architectureTestCases.stream()
-						.map(architectureTestCase -> (JavaArchitectureTestCase) architectureTestCase).toList(),
-				this.aopTestCases.stream().map(aopTestCase -> (JavaAOPTestCase) aopTestCase).toList(),
-				this.phobosTestCases.stream().map(phobosTestCase -> (JavaPhobosTestCase) phobosTestCase).toList(),
+				javaCreator.exemptedClassNames(), packageName, mainClassInPackageName, architecture, aop, phobos,
 				testBehaviorConfiguration(), testFolderPath);
 	}
 	// </editor-fold>
@@ -152,16 +153,101 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 	 */
 	@Override
 	public void executeTestCases() {
+		executeTestCases(this.architectureTestCases.stream()
+				.map(architectureTestCase -> (JavaArchitectureTestCase) architectureTestCase).toList());
+	}
+
+	/**
+	 * {@inheritDoc}
+	 * <p>
+	 * Answers only for test cases a policy scoped and that were executed to their
+	 * end: the essential lists and the creator's inputs must be the ones the test
+	 * cases were created from, and every WALA verdict must still have the inputs it
+	 * was looked up with.
+	 */
+	@Override
+	public boolean analysisStillApplies() {
+		if (!executed || supervisedScopeWasDerived
+				|| !essentialDataReader.readEssentialPackagesFrom(essentialPackagesPath).getEssentialPackages()
+						.equals(essentialPackages)
+				|| !essentialDataReader.readEssentialClassesFrom(essentialClassesPath).getEssentialClasses()
+						.equals(essentialClasses)
+				|| !javaCreator.createdFromUnchangedInput(architectureMode)) {
+			return false;
+		}
+		if (architectureMode != ArchitectureMode.WALA) {
+			return true;
+		}
+		String dependencyFingerprint = JavaWalaTestCase
+				.dependencyFingerprintOf(Objects.requireNonNull(javaCreator.analysedClasses()));
+		return this.architectureTestCases.stream().map(JavaArchitectureTestCase.class::cast)
+				.allMatch(testCase -> testCase.verdictInputsUnchanged(dependencyFingerprint));
+	}
+
+	/**
+	 * {@inheritDoc}
+	 * <p>
+	 * The reserved-package check and every check that precedes arming still run on
+	 * the classes as they are now; only the architecture test cases are left out.
+	 */
+	@Override
+	public void rearmTestCases() {
+		javaCreator.requireNoReservedSupervisedClass();
+		executeTestCases(List.of());
+	}
+
+	/**
+	 * Runs every check that precedes arming, then analyses the given architecture
+	 * cases and arms the settings.
+	 *
+	 * @param architectureChecks the architecture cases to analyse, possibly none
+	 */
+	private void executeTestCases(@Nonnull List<JavaArchitectureTestCase> architectureChecks) {
 		javaCreator.requireSupervisedClasses(buildMode);
 		if (supervisedScopeWasDerived) {
 			javaProjectScanner.requireDerivedScopeToCoverTheProject(packageName);
 		}
+		javaCreator.requireScopeToMatchSupervisedPackage(buildMode);
 		javaCreator.requireNoProductionClassNamedLikeAnExemptedOne(buildMode);
+		javaCreator.requireNoAddressResolver();
 		javaCreator.requireWovenSupervisedClasses(aopMode);
+		javaCreator.requireObservableUnderAspectJ(aopMode);
+		publishSettings(architectureChecks);
+		executed = true;
+	}
+
+	/**
+	 * {@inheritDoc}
+	 * <p>
+	 * It leaves out the checks of the compiled classes. Each kind of thread may be
+	 * created as often as at first again.
+	 *
+	 * @throws IllegalStateException if the test cases were not executed to their
+	 *                               end, so nothing was checked yet
+	 */
+	@Override
+	public void publishSettingsAgain() {
+		if (!executed) {
+			throw new IllegalStateException("executeTestCases() must succeed before publishSettingsAgain()");
+		}
+		publishSettings(List.of());
+	}
+
+	/**
+	 * Runs the given architecture checks and publishes the settings.
+	 *
+	 * @param architectureChecks the architecture test cases to execute
+	 */
+	private void publishSettings(@Nonnull List<JavaArchitectureTestCase> architectureChecks) {
+		JavaAOPTestCase.setJavaAdviceSettingValue("pathsProtectedFromChange",
+				pathsProtectedFromChange.stream().map(Path::toString).toArray(String[]::new),
+				architectureMode.toString(), aopMode.toString());
+		JavaAOPTestCase.setJavaAdviceSettingValue("outputCaptureClass", IOTester.captureStreamClass(),
+				architectureMode.toString(), aopMode.toString());
+		JavaAOPTestCase.setJavaAdviceSettingValue("consoleStreamsFoundFirst", IOTester.consoleStreamsFoundFirst(),
+				architectureMode.toString(), aopMode.toString());
 		executer.executeTestCases(buildMode, architectureMode, aopMode, essentialPackages, essentialClasses,
-				javaCreator.exemptedClassNames(), packageName, mainClassInPackageName,
-				this.architectureTestCases.stream()
-						.map(architectureTestCase -> (JavaArchitectureTestCase) architectureTestCase).toList(),
+				javaCreator.exemptedClassNames(), packageName, mainClassInPackageName, architectureChecks,
 				this.aopTestCases.stream().map(aopTestCase -> (JavaAOPTestCase) aopTestCase).toList());
 	}
 	// </editor-fold>

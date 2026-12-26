@@ -1,6 +1,7 @@
 Source,Value,Target
 architecture/java/archunit/JavaArchunitTestCaseCollection.java,5,ares/api/architecture/java/archunit/JavaArchunitTestCaseCollection.java
 architecture/java/archunit/TypeAnnotationDependencies.java,2,ares/api/architecture/java/archunit/TypeAnnotationDependencies.java
+architecture/java/archunit/CurrentThreadInterrupt.java,2,ares/api/architecture/java/archunit/CurrentThreadInterrupt.java
 architecture/java/archunit/JavaArchunitSupervisedClasses.java,2,ares/api/architecture/java/archunit/JavaArchunitSupervisedClasses.java
 architecture/ArchitectureTestCaseSupported.java,1,ares/api/architecture/ArchitectureTestCaseSupported.java
 architecture/java/JavaArchitectureTestCaseSupported.java,2,ares/api/architecture/java/JavaArchitectureTestCaseSupported.java
@@ -19,3 +20,4 @@ policy/policySubComponents/ClassPermission.java,2,ares/api/policy/policySubCompo
 util/YamlPlaceholderResolver.java,2,ares/api/util/YamlPlaceholderResolver.java
 architecture/java/wala/WalaPathClassification.java,8,ares/api/architecture/java/wala/WalaPathClassification.java
 architecture/java/archunit/TransitivelyAccessesMethodsCondition.java,1,ares/api/architecture/java/archunit/TransitivelyAccessesMethodsCondition.java
+securitytest/java/PrecompileGuard.java,9,ares/api/securitytest/java/PrecompileGuard.java
