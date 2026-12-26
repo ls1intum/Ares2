@@ -55,6 +55,7 @@ Each break below must be detected. Make them in a **copy**, not in the example i
 |---|---|
 | Delete the `aspect` dependency (Gradle) or `<aspectLibraries>` (Maven) | Every test fails with a message naming a supervised class that lacks the Ares aspects |
 | Add a class in package `de.tum.cit.ase.ares.api` to `src/main/java` | The build fails with `Ares reserved-package validation 3 rejected student output` |
+| Add a file `junit-platform.properties` to `src/main/resources` | The build fails with `Ares reserved-package validation 3 rejected student output` |
 | Remove the permitted-file entry from the policy | `readsThePermittedFile` fails, and the negative control stops proving anything, because static deny-all now covers the whole domain |
 
 Removing `-javaagent` changes nothing in these two examples, and that is correct: both use an `_ASPECTJ` configuration, where the aspects are woven at compile time. Removing the agent is only a meaningful break under an `_INSTRUMENTATION` configuration.

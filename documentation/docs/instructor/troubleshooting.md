@@ -192,6 +192,33 @@ last resort when the whole JVM hangs.
 Policy resource limits are generated but not dispatched in Postcompile. `@StrictTimeout` is the
 mechanism that applies there.
 
+## The run stops because the submission contains a settings file
+
+A file in `src/main/resources` can make JUnit, ArchUnit, Logback or Mockito create a class the
+student wrote before Ares supervises anything. Ares therefore refuses a compiled submission that
+holds a file below `META-INF/services` or `mockito-extensions`, or a root `archunit.properties`,
+`archunit_ignore_patterns.txt`, `junit-platform.properties`, Logback file or `jacoco-agent.properties`,
+and a `module-info.class`, whose `provides` lines can do the same. The message names the file. An
+exercise that needs such a file keeps it in `src/test/resources`, which belongs to the
+instructor. The build boundary rejects the same files before the tests start.
+
+In Postcompile, Ares runs this check when JUnit opens the test run. A Precompile exercise has no such
+check, so there only version 3 of the build boundary refuses these files. The check at the start of
+the run is too late for a JUnit listener named in
+a service file, which JUnit creates even earlier, and for an annotation processor, which the
+compiler runs. Only the build boundary stops these: under Maven it rejects the files
+before the compiler starts, and under both build tools before the first test.
+
+Under both build tools the build stops with
+`Ares reserved-package validation 3 rejected student output:`, followed by the files. Gradle
+names them relative to the output folder, Maven with their full path. The boundary further refuses any file in the folder of a package
+Ares reserves for itself. When an older boundary lets the build pass, Ares refuses a Postcompile run at its
+start with a message that names the file and its folder. That check looks only in the default
+output folders `target/classes`, `build/classes/java/main` and `build/resources/main`, below the
+folder the tests run in, and not in an output folder the build was told to use instead. It refuses
+the run as well when one of these folders exists but Ares cannot read it, with a message that names
+the folder.
+
 ## The build reports a crashed test JVM after a timeout
 
 `@StrictTimeout` first interrupts student code that runs too long. Some code ignores the

@@ -90,18 +90,34 @@ or judges it. The authoritative list is `WalaPathClassification.RESERVED_PACKAGE
 Version 4 adds `de.tum.cit.ase.ares.generated`, where Precompile writes its
 generated code.
 
-Canonical Maven configuration uses a `maven-antrun-plugin` task bound to
-`process-classes` that scans `${project.build.outputDirectory}` and fails for
-every pattern in `ReservedPackagePrefixes.txt`. It fails for every `META-INF/services/**` file as
-well, and for `junit-platform.properties` and `archunit.properties` at the
-root of the output, in any letter case. JUnit and ArchUnit read these files by
-themselves, and a case-insensitive file system finds them under any spelling.
-A student file there can plug code into the test run or reconfigure the static
-analysis. `process-classes` precedes `test`, so `mvn test` runs it.
+Canonical Maven configuration uses a `maven-antrun-plugin` task that scans
+`${project.build.outputDirectory}` and fails for every pattern in
+`ReservedPackagePrefixes.txt`. It runs twice: at `process-resources`, once Maven
+has copied the resources there, and at `process-classes`, once the compiler has
+written the classes. The first run matters because javac and ajc look for annotation
+processors in that folder and run one that a service file there names, before
+any later check. Both phases precede `test`, so `mvn test` runs it. Gradle
+compiles without the processed resources on the class path, so its single task
+after compilation suffices.
+
+Boundary version 3 further rejects every file under `META-INF/services/` and
+`mockito-extensions/`, and the files `archunit.properties`,
+`archunit_ignore_patterns.txt`, `junit-platform.properties`,
+`jacoco-agent.properties`, `logback.xml`, `logback-test.xml`, `logback.groovy`,
+`logback.scmo` and `logback-test.scmo` at the root of the student's output.
+JUnit, ArchUnit, Logback, Mockito and the JaCoCo agent read these files from
+the test class path before Ares is active, so a student file there could run
+student code without supervision or hide ArchUnit findings. Version 3 rejects a
+`module-info.class` in any folder of the output as well, because it puts the
+student code on the module path, where its `provides` clauses make Java run a
+student class. Version 3 compares
+every name ignoring case, the reserved package prefixes included, because a
+case-insensitive file system finds a file under any case.
+A boundary version 2 snippet lets these files through and must be migrated.
 
 Canonical Gradle configuration registers a `verifyAresReservedPackagesV3` task
-over the whole `sourceSets.main.output`, classes and resources alike, with the
-same paths and files, and **both**
+over the whole `sourceSets.main.output`, the processed resources included, with
+the same paths, and **both**
 makes `check` depend on it and gates every `Test` task with
 `tasks.withType(Test).configureEach`. Both hooks are required. Boundary
 version 1 hung the validation off `check` alone, and Gradle's Java plugin

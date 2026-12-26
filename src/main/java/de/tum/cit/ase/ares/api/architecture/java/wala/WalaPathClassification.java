@@ -69,11 +69,14 @@ public final class WalaPathClassification {
 	public static final String RESERVED_PACKAGE_PREFIX_VERSION = "4";
 
 	/**
-	 * Version of the build-side contract that enforces the prefixes, versioned
-	 * separately because it changes for other reasons. Version 2 gated every Gradle
-	 * {@code Test} task, not only {@code check}. Version 3 scans the whole student
-	 * output, resources included, and also rejects service files and framework
-	 * configuration files that would plug student code into the run.
+	 * Version of the build check for {@link #RESERVED_PACKAGE_PREFIXES}. Version 3
+	 * scans the whole output, matches ignoring case, reserves the generated package
+	 * and rejects what makes a framework or the JDK run student code before Ares is
+	 * active: any module-info.class, every file under META-INF/services or
+	 * mockito-extensions, and the root files archunit.properties,
+	 * archunit_ignore_patterns.txt, junit-platform.properties,
+	 * jacoco-agent.properties and the Logback files. Version 2 gates every Gradle
+	 * Test task. Older snippets are bypassable.
 	 */
 	public static final String RESERVED_PACKAGE_BUILD_BOUNDARY_VERSION = "3";
 
