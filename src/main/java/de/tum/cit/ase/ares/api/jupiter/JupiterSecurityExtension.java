@@ -109,7 +109,9 @@ public class JupiterSecurityExtension
 
 	/**
 	 * Store key of the test cases a test method's earlier phase created and whose
-	 * analysis passed, kept for its later phases.
+	 * analysis passed, kept for its later phases. The invocations of a template
+	 * find those of the template, since a store lookup also reads the entries of
+	 * enclosing contexts.
 	 */
 	private static final String ANALYSED_POLICY_KEY = "analysed-policy";
 
@@ -124,7 +126,8 @@ public class JupiterSecurityExtension
 	}
 
 	/**
-	 * Test cases whose analysis passed in an earlier phase of a test method.
+	 * Test cases whose analysis passed in an earlier phase of a test method, or for
+	 * the template it is an invocation of.
 	 *
 	 * @param policy   the policy they were created for
 	 * @param director the created test cases
