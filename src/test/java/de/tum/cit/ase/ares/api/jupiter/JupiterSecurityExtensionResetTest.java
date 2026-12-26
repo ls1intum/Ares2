@@ -16,7 +16,7 @@ class JupiterSecurityExtensionResetTest {
 	@Test
 	void validResetIsInvoked() {
 		Resettable.resetCalled = false;
-		assertDoesNotThrow(() -> JupiterSecurityExtension.resetSettingsInClass(Resettable.class));
+		assertDoesNotThrow(() -> JupiterSecurityExtension.invokeSettingsMethod(Resettable.class, "reset"));
 		if (!Resettable.resetCalled) {
 			throw new AssertionError("reset was not invoked");
 		}
@@ -25,14 +25,14 @@ class JupiterSecurityExtensionResetTest {
 	@Test
 	void missingResetMethodFailsClosed() {
 		SecurityException failure = assertThrows(SecurityException.class,
-				() -> JupiterSecurityExtension.resetSettingsInClass(MissingReset.class));
+				() -> JupiterSecurityExtension.invokeSettingsMethod(MissingReset.class, "reset"));
 		assertInstanceOf(NoSuchMethodException.class, failure.getCause());
 	}
 
 	@Test
 	void exceptionFromResetFailsClosed() {
 		SecurityException failure = assertThrows(SecurityException.class,
-				() -> JupiterSecurityExtension.resetSettingsInClass(ThrowingReset.class));
+				() -> JupiterSecurityExtension.invokeSettingsMethod(ThrowingReset.class, "reset"));
 		assertInstanceOf(InvocationTargetException.class, failure.getCause());
 	}
 

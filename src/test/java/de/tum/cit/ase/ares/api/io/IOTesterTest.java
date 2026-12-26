@@ -95,6 +95,51 @@ class IOTesterTest {
 				.getMessage();
 	}
 
+	/**
+	 * Printing too much to the error stream names that stream, in English and
+	 * German, and not the standard output.
+	 */
+	@Test
+	void theLimitMessageNamesTheErrorStream() {
+		String english = AdviceActionWording.inLocale(Locale.ENGLISH, IOTesterTest::printPastTheErrorLimit);
+		String german = AdviceActionWording.inLocale(Locale.GERMAN, IOTesterTest::printPastTheErrorLimit);
+
+		assertThat(english).isEqualTo("Ares Security Error (Reason: Student-Code; Stage: Execution): " //$NON-NLS-1$
+				+ "Too much standard error output: 6 (characters)"); //$NON-NLS-1$
+		assertThat(german).isEqualTo("Ares Sicherheitsfehler (Grund: Student-Code; Phase: Ausf\u00fchrung): " //$NON-NLS-1$
+				+ "Zu viel Standardfehlerausgabe: 6 (Zeichen)"); //$NON-NLS-1$
+	}
+
+	/**
+	 * Installs a fresh tester with a limit of five characters, prints six to the
+	 * error stream in two writes and returns the text of the failure.
+	 *
+	 * @return the text of the output-limit failure
+	 */
+	private static String printPastTheErrorLimit() {
+		IOTester.uninstallCurrent();
+		IOTester.installNew(false, 5);
+		System.err.print("12345"); //$NON-NLS-1$
+		return assertThrows(SecurityException.class, () -> System.err.write('6')).getMessage();
+	}
+
+	/**
+	 * A student printing umlauts, Chinese characters and an emoji may print as many
+	 * characters as the limit allows, counted as Java counts the length of the
+	 * text, and the next one fails.
+	 */
+	@Test
+	void theLimitCountsPrintedCharactersNotBytes() {
+		String text = "\u00e4\u00f6\u00fc\u65e5\u672c\u8a9e\ud83d\ude00";
+		IOTester.uninstallCurrent();
+		tester = IOTester.installNew(false, text.length());
+
+		System.out.print(text);
+		SecurityException refused = assertThrows(SecurityException.class, () -> System.out.print("x"));
+
+		assertThat(refused.getMessage()).isEqualTo(Messages.localized("output_tester.output_maxExceeded", 9L));
+	}
+
 	@Test
 	void staleInstanceCannotReplaceOrUninstallCurrentCapture() {
 		IOTester stale = tester;

@@ -129,6 +129,26 @@ class JavaTestCaseFactoryAndBuilderReuseTest {
 	}
 
 	/**
+	 * Builds a factory as {@link #factory} does and executes its test cases to
+	 * their end.
+	 *
+	 * @param architectureMode the architecture mode
+	 * @param pinned           whether a policy pins the package
+	 * @return the executed factory
+	 */
+	private JavaTestCaseFactoryAndBuilder executedFactory(ArchitectureMode architectureMode, boolean pinned) {
+		JavaTestCaseFactoryAndBuilder executed = factory(architectureMode, pinned);
+		executed.executeTestCases();
+		return executed;
+	}
+
+	/** Test cases never executed to their end hold no analysis to reuse. */
+	@Test
+	void testCasesNotYetExecutedAreNeverReused() {
+		assertFalse(factory(ArchitectureMode.ARCHUNIT, true).analysisStillApplies());
+	}
+
+	/**
 	 * Arming again runs the reserved-package check and every check that precedes
 	 * arming, in the order a full run does, and hands the executer the AOP cases
 	 * but no architecture case.
@@ -143,8 +163,11 @@ class JavaTestCaseFactoryAndBuilderReuseTest {
 		InOrder order = inOrder(creator, executer);
 		order.verify(creator).requireNoReservedSupervisedClass();
 		order.verify(creator).requireSupervisedClasses(BuildMode.MAVEN);
+		order.verify(creator).requireScopeToMatchSupervisedPackage(BuildMode.MAVEN);
 		order.verify(creator).requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.MAVEN);
+		order.verify(creator).requireNoAddressResolver();
 		order.verify(creator).requireWovenSupervisedClasses(AOPMode.ASPECTJ);
+		order.verify(creator).requireObservableUnderAspectJ(AOPMode.ASPECTJ);
 		ArgumentCaptor<List<JavaArchitectureTestCase>> architectureCases = ArgumentCaptor.forClass(List.class);
 		ArgumentCaptor<List<JavaAOPTestCase>> aopCases = ArgumentCaptor.forClass(List.class);
 		order.verify(executer).executeTestCases(eq(BuildMode.MAVEN), eq(ArchitectureMode.ARCHUNIT), eq(AOPMode.ASPECTJ),
@@ -169,7 +192,7 @@ class JavaTestCaseFactoryAndBuilderReuseTest {
 	/** The analysis applies again only while the essential lists are unchanged. */
 	@Test
 	void changedEssentialListsEndTheReuse() {
-		JavaTestCaseFactoryAndBuilder pinnedFactory = factory(ArchitectureMode.ARCHUNIT, true);
+		JavaTestCaseFactoryAndBuilder pinnedFactory = executedFactory(ArchitectureMode.ARCHUNIT, true);
 		assertTrue(pinnedFactory.analysisStillApplies());
 
 		when(packages.getEssentialPackages()).thenReturn(List.of("java.lang", "java.util"));
@@ -180,7 +203,7 @@ class JavaTestCaseFactoryAndBuilderReuseTest {
 	/** Changed input of the creator ends the reuse. */
 	@Test
 	void changedCreatorInputEndsTheReuse() {
-		JavaTestCaseFactoryAndBuilder pinnedFactory = factory(ArchitectureMode.ARCHUNIT, true);
+		JavaTestCaseFactoryAndBuilder pinnedFactory = executedFactory(ArchitectureMode.ARCHUNIT, true);
 		when(creator.createdFromUnchangedInput(ArchitectureMode.ARCHUNIT)).thenReturn(false);
 
 		assertFalse(pinnedFactory.analysisStillApplies());
@@ -189,7 +212,7 @@ class JavaTestCaseFactoryAndBuilderReuseTest {
 	/** Test cases without a policy, whose scope was derived, are never reused. */
 	@Test
 	void aDerivedScopeIsNeverReused() {
-		assertFalse(factory(ArchitectureMode.ARCHUNIT, false).analysisStillApplies());
+		assertFalse(executedFactory(ArchitectureMode.ARCHUNIT, false).analysisStillApplies());
 	}
 
 	/**
@@ -199,7 +222,7 @@ class JavaTestCaseFactoryAndBuilderReuseTest {
 	@Test
 	void aWalaVerdictWithChangedInputsEndsTheReuse() {
 		when(creator.analysedClasses()).thenReturn(new ClassFileImporter().importClasses());
-		JavaTestCaseFactoryAndBuilder walaFactory = factory(ArchitectureMode.WALA, true);
+		JavaTestCaseFactoryAndBuilder walaFactory = executedFactory(ArchitectureMode.WALA, true);
 
 		when(architectureCase.verdictInputsUnchanged(anyString())).thenReturn(true);
 		assertTrue(walaFactory.analysisStillApplies());
@@ -210,7 +233,7 @@ class JavaTestCaseFactoryAndBuilderReuseTest {
 	/** In ArchUnit mode there is no WALA verdict whose inputs could change. */
 	@Test
 	void anArchUnitRunAsksNoWalaInputs() {
-		assertTrue(factory(ArchitectureMode.ARCHUNIT, true).analysisStillApplies());
+		assertTrue(executedFactory(ArchitectureMode.ARCHUNIT, true).analysisStillApplies());
 		verify(architectureCase, never()).verdictInputsUnchanged(anyString());
 	}
 }

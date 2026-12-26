@@ -81,6 +81,13 @@ Instrumentation rewrites the target class and catches it regardless of the calle
 [honest comparison](/contributor/subsystems/aop/aspectj-vs-instrumentation-weaknesses) lists
 what the weaker mode misses.
 
+**Any file entry answers questions about its files.** Ares refuses `Files.exists`, `Files.size`,
+`File.lastModified` and similar questions for a path no entry names. At or below a path an
+entry names, the code learns whether a file exists, how large it is and when it changed, even
+if the entry permits only creating or deleting. See
+[Asking about a file](/instructor/policy-reference/file-system-access#asking-about-a-file) for
+the calls Ares checks and the ones it does not.
+
 **A policy timeout does not bound anything today.** `regardingTimeouts` parses and is written
 into the generated configuration, but the JUnit extension path does not enforce it. Use
 `@StrictTimeout` for an actual deadline. See

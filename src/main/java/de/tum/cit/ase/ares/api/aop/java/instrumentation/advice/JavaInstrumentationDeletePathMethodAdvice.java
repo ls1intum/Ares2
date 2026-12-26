@@ -21,31 +21,25 @@ public final class JavaInstrumentationDeletePathMethodAdvice {
 	}
 
 	/**
-	 * This method is called when a method deleting files is entered. It performs
-	 * security checks to determine whether the method execution is allowed
-	 * according to file system security policies. If the method execution is not
-	 * permitted, a SecurityException is thrown, blocking the execution.
-	 * <p>
-	 * The checkFileSystemInteraction method from
-	 * JavaInstrumentationAdviceFileSystemToolbox is called to perform these checks,
-	 * ensuring that both the method's parameters and the instance fields adhere to
-	 * the security restrictions.
+	 * Runs before a method that deletes a file and throws if the policy forbids it.
+	 * The arguments and the receiver's fields, read in name order, go to the file
+	 * check. A field it cannot read stays empty, so a JDK limit on reflection does
+	 * not refuse legal code.
 	 *
-	 * @param declaringTypeName The name of the class that declares the method.
-	 * @param methodName        The name of the method being executed.
-	 * @param methodSignature   The signature of the method being executed.
-	 * @param instance          The instance of the class that declares the method
-	 *                          (if applicable).
-	 * @param parameters        The parameters passed to the method being executed.
-	 * @throws SecurityException If the method execution is not allowed based on
-	 *                           security policies.
+	 * @param declaringTypeName the class
+	 * @param methodName        the method
+	 * @param methodSignature   for messages
+	 * @param instance          receiver, or {@code null}
+	 * @param parameters        arguments
+	 * @throws SecurityException if forbidden
 	 */
 	@Advice.OnMethodEnter
 	public static void onEnter(@Advice.Origin("#t") String declaringTypeName, @Advice.Origin("#m") String methodName,
 			@Advice.Origin("#s") String methodSignature, @Advice.This(optional = true) Object instance,
 			@Advice.AllArguments Object... parameters) {
-		// <editor-fold desc="Attributes">
-		final Field[] fields = instance != null ? instance.getClass().getDeclaredFields() : new Field[0];
+		final Field[] fields = instance != null
+				? JavaInstrumentationAdviceAbstractToolbox.declaredFieldsInNameOrder(instance.getClass())
+				: new Field[0];
 		final Object[] attributes = new Object[fields.length];
 		if (instance != null) {
 			for (int i = 0; i < fields.length; i++) {
@@ -57,20 +51,11 @@ public final class JavaInstrumentationDeletePathMethodAdvice {
 					attributes[i] = fields[i].get(instance);
 				} catch (InaccessibleObjectException | IllegalAccessException | SecurityException
 						| IllegalArgumentException | NullPointerException | ExceptionInInitializerError e) {
-					// Skip an unreadable field rather than aborting the whole interaction: a
-					// JDK-internal field (e.g. reached via Ares's own timeout executor) that throws
-					// on read must not turn a JDK-side reflection limit into an Ares-Code
-					// SecurityException. The check still runs over the parameters and the readable
-					// fields. Uniform across all four subsystems and both engines.
 					continue;
 				}
 			}
 		}
-		// </editor-fold>
-
-		// <editor-fold desc="Check">
 		JavaInstrumentationAdviceFileSystemToolbox.checkFileSystemInteraction("delete", declaringTypeName, methodName,
 				methodSignature, attributes, parameters, instance);
-		// </editor-fold>
 	}
 }

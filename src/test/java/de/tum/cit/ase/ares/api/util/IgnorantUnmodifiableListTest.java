@@ -219,4 +219,67 @@ class IgnorantUnmodifiableListTest {
 		assertThat(list).hasToString(source.toString());
 		assertFalse(changeDetected);
 	}
+
+	/** Every change reports that the list did not change, and changes nothing. */
+	@Test
+	void reportsEveryChangeAsNoChange() {
+		assertFalse(list.add(OBJ_C));
+		assertFalse(list.remove(OBJ_A));
+		assertFalse(list.addAll(List.of(OBJ_C)));
+		assertFalse(list.addAll(0, List.of(OBJ_C)));
+		assertFalse(list.removeAll(List.of(OBJ_A)));
+		assertFalse(list.retainAll(List.of(OBJ_B)));
+		assertThat(original).containsExactlyElementsOf(source);
+	}
+
+	/** An empty list is empty, and does not contain what it lacks. */
+	@Test
+	void anEmptyListIsEmptyAndContainsNothing() {
+		List<String> empty = IgnorantUnmodifiableList.wrap(new ArrayList<>());
+
+		assertTrue(empty.isEmpty());
+		assertFalse(list.isEmpty());
+		assertFalse(list.containsAll(List.of(OBJ_A, OBJ_C)));
+	}
+
+	/** A list equals only a list with the same elements. */
+	@Test
+	void equalsOnlyAListWithTheSameElements() {
+		assertNotEquals(List.of(OBJ_A), list);
+		assertNotEquals(list, List.of(OBJ_C, OBJ_B));
+	}
+
+	/**
+	 * A wrapped list without a reaction shows the original elements and ignores a
+	 * change silently.
+	 */
+	@Test
+	void wrapsWithoutAReaction() {
+		List<String> wrapped = IgnorantUnmodifiableList.wrap(original);
+
+		assertFalse(wrapped.add(OBJ_C));
+		assertThat(wrapped).containsExactlyElementsOf(source);
+		assertThat(original).containsExactlyElementsOf(source);
+	}
+
+	/**
+	 * A list iterator starts with nothing before it, refuses a removal before the
+	 * first step, and names the position of the element it was asked to remove.
+	 */
+	@Test
+	void listIteratorRemovesThePositionItLastPassed() {
+		List<Object> reported = new ArrayList<>();
+		List<String> watched = IgnorantUnmodifiableList.wrapWith(original, (method, object) -> reported.add(object));
+		var lit = watched.listIterator();
+
+		assertFalse(lit.hasPrevious());
+		assertThatThrownBy(lit::remove).isInstanceOf(IllegalStateException.class);
+		assertThat(reported).isEmpty();
+		lit.next();
+		lit.next();
+		lit.remove();
+
+		assertThat(reported).containsExactly(1);
+		assertThatThrownBy(lit::remove).isInstanceOf(IllegalStateException.class);
+	}
 }

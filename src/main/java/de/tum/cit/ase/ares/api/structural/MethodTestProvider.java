@@ -153,13 +153,33 @@ public abstract class MethodTestProvider extends StructuralTestProvider {
 		}
 	}
 
-	private static class MethodChecks {
+	/**
+	 * The results of comparing one expected method with the student's methods of
+	 * the same name. Each flag says whether one part matched; when several methods
+	 * share the name, the flags describe the last one compared.
+	 */
+	private static final class MethodChecks {
+
+		/** Whether the class declares a method with the expected name. */
 		boolean name;
+
+		/** Whether that method has the expected parameter types. */
 		boolean parameters;
+
+		/** Whether that method has the expected modifiers. */
 		boolean modifiers;
+
+		/** Whether that method has the expected annotations. */
 		boolean annotations;
+
+		/** Whether that method has the expected return type. */
 		boolean returnType;
 
+		/**
+		 * Tells whether every part of the method matched.
+		 *
+		 * @return {@code true} if all five checks passed
+		 */
 		boolean hasPassedAll() {
 			return name && parameters && modifiers && annotations && returnType;
 		}

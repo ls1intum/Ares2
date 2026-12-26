@@ -3,18 +3,18 @@ package de.tum.cit.ase.ares.api.jupiter;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 
-import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import javax.annotation.Nullable;
-
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.extension.ExtensionContext;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.platform.testkit.engine.EngineTestKit;
 
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
@@ -78,6 +78,12 @@ class JupiterSecurityExtensionAnalysisReuseTest {
 			return behaviour.stillApplies();
 		}
 
+		/** Records that the settings are published again for a container. */
+		@Override
+		public void publishSettingsAgain() {
+			EVENTS.add("publish " + number);
+		}
+
 		/** Records an arming without analysis. */
 		@Override
 		public SecurityPolicyReaderAndDirector rearmTestCases() {
@@ -96,7 +102,7 @@ class JupiterSecurityExtensionAnalysisReuseTest {
 
 		/** Creates a recording director and records its creation. */
 		@Override
-		SecurityPolicyReaderAndDirector createTestCases(@Nullable Path policyPath, Path withinPath) {
+		SecurityPolicyReaderAndDirector createTestCases(ExtensionContext extensionContext, NamedPolicy policy) {
 			created++;
 			EVENTS.add("create " + created);
 			return new RecordingDirector(created);
@@ -137,6 +143,21 @@ class JupiterSecurityExtensionAnalysisReuseTest {
 		/** The second test. */
 		@Test
 		void second() {
+		}
+	}
+
+	/** A parameterised test, guarded as a container around its invocations. */
+	@ExtendWith(RecordingExtension.class)
+	static class ParameterizedFixture {
+
+		/**
+		 * One invocation.
+		 *
+		 * @param number the invocation's argument
+		 */
+		@ParameterizedTest
+		@ValueSource(ints = { 1, 2 })
+		void test(int number) {
 		}
 	}
 
@@ -185,6 +206,20 @@ class JupiterSecurityExtensionAnalysisReuseTest {
 		run(TwoTestsFixture.class, 2, 0);
 		assertEquals(List.of("create 1", "analyse-and-arm 1", "still-applies 1", "arm 1", "create 2",
 				"analyse-and-arm 2", "still-applies 2", "arm 2"), EVENTS);
+	}
+
+	/**
+	 * Every invocation of a parameterised test asks whether the analysis made for
+	 * the container around it still applies, arms it again if so, and leaves the
+	 * container armed with the same test cases.
+	 */
+	@Test
+	void invocationsReuseTheAnalysisOfTheirContainer() {
+		run(ParameterizedFixture.class, 2, 0);
+		assertEquals(List.of("create 1", "analyse-and-arm 1"), EVENTS.subList(0, 2));
+		assertEquals(1, EVENTS.stream().filter(event -> event.startsWith("create")).count(), EVENTS::toString);
+		assertEquals(4, EVENTS.stream().filter("arm 1"::equals).count(), EVENTS::toString);
+		assertEquals("publish 1", EVENTS.get(EVENTS.size() - 1), EVENTS::toString);
 	}
 
 	/**
