@@ -380,6 +380,30 @@ class CallGraphCoverageTest {
 	}
 
 	/**
+	 * A reference to a method of the same name on another object, or to the one
+	 * element version of a generic method, is no recursion.
+	 *
+	 * @param body the body of a generic class {@code A}
+	 * @throws IOException if a file cannot be written
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "B b = new B(); Runnable r; void start() { r = b::start; r.run(); }",
+			"B b = new B(); void start() { Runnable r = b != null ? b::start : null; r.run(); }",
+			"Consumer<String> c; void add(List<String> l, String s) { } void add(String s) { List<String> l = null; c = l::add; }",
+			"Consumer<String> c; void println(String s) { c = System.out::println; c.accept(s); }",
+			"Function<String, Integer> g; Map<String, Integer> m; Integer get(String s) { g = m::get; return g.apply(s); }",
+			"Consumer<String> c; void add(String s) { c = Unknown.list::add; }",
+			"Predicate<E> p; boolean contains(E e) { return true; }"
+					+ " boolean contains(Collection<E> c) { p = this::contains; return c.stream().allMatch(p); }",
+			"void add(E e) { } void add(List<E> c) { Consumer<E> k; k = this::add; c.forEach(k); }",
+			"Function<E, A<E>> f; A(E e) { } A(List<E> l) { f = A::new; }" })
+	void acceptsAReferenceToAnotherObjectOrElement(String body) throws IOException {
+		write("A.java", "class A<E> {\n" + body + "\n}\nclass B {\nvoid start() { }\n}\n");
+
+		assertNoRecursion();
+	}
+
+	/**
 	 * A reference to the method or constructor that holds it counts although there
 	 * are others of the name, where the code around it tells the interface.
 	 *
@@ -395,6 +419,8 @@ class CallGraphCoverageTest {
 			"Object f(String s) { return s; } IntFunction<Object> f(int n) { return this::f; } | p.A.f(int)",
 			"int f(int n) { var g = (IntUnaryOperator) this::f; return 0; } | p.A.f(int)",
 			"static int f() { return 0; } static int f(int n) { var g = (IntUnaryOperator) A::f; return 0; } | p.A.f(int)",
+			"int f() { return 0; } int f(int n) { var g = (IntUnaryOperator & java.io.Serializable) this::f; return 0; } | p.A.f(int)",
+			"A a; int f(String s) { return 0; } int f(int n) { u = a::f; return u.applyAsInt(n - 1); } | p.A.f(int)",
 			"int f(String s) { return 0; } int f() { v = A::f; return v.applyAsInt(this); } | p.A.f()",
 			"A(String s) { } A(int n) { w = A::new; w.apply(n - 1); } | p.A.A(int)" })
 	void seesRecursionThroughAReferenceAmongOverloads(String body, String recursive) throws IOException {

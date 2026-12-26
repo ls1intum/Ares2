@@ -29,13 +29,17 @@ import com.github.javaparser.ast.expr.CastExpr;
 import com.github.javaparser.ast.expr.ConditionalExpr;
 import com.github.javaparser.ast.expr.EnclosedExpr;
 import com.github.javaparser.ast.expr.Expression;
+import com.github.javaparser.ast.expr.FieldAccessExpr;
 import com.github.javaparser.ast.expr.LambdaExpr;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.expr.MethodReferenceExpr;
+import com.github.javaparser.ast.expr.NameExpr;
 import com.github.javaparser.ast.expr.ObjectCreationExpr;
 import com.github.javaparser.ast.expr.TypeExpr;
 import com.github.javaparser.ast.stmt.ExplicitConstructorInvocationStmt;
 import com.github.javaparser.ast.stmt.ReturnStmt;
+import com.github.javaparser.ast.type.ClassOrInterfaceType;
+import com.github.javaparser.ast.type.ReferenceType;
 import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.ResolvedConstructorDeclaration;
@@ -167,7 +171,7 @@ final class CallTargets {
 			}
 			List<Optional<ResolvedType>> arguments = argumentTypesOf(reference);
 			List<String> constructors = constructorsOf(typeExpr.getType(), arguments, new Site(reference, false));
-			return arguments == null ? withoutTheEnclosingOne(constructors, reference) : constructors;
+			return arguments == null ? withoutTheEnclosingOne(constructors, reference, 1) : constructors;
 		}
 		try {
 			return List.of(reference.resolve().getQualifiedSignature());
@@ -178,7 +182,9 @@ final class CallTargets {
 			List<Optional<ResolvedType>> arguments = argumentTypesOf(reference);
 			List<String> fitting = arguments == null ? List.of()
 					: methodsAccepting(sourceMethods.declarations(named), arguments, receiver);
-			return fitting.isEmpty() ? withoutTheEnclosingOne(named, reference) : fitting;
+			boolean receiverKnown = typesOf(receiver).isPresent();
+			return receiverKnown && !fitting.isEmpty() ? fitting
+					: withoutTheEnclosingOne(named, reference, receiverKnown ? 1 : 0);
 		}
 	}
 
@@ -194,7 +200,7 @@ final class CallTargets {
 	 */
 	private static List<String> methodsAccepting(List<ResolvedMethodDeclaration> methods,
 			List<Optional<ResolvedType>> arguments, Expression scope) {
-		if (!(scope instanceof TypeExpr type) || typesOf(scope).isEmpty()) {
+		if (!(scope instanceof TypeExpr type) || !namesType(type)) {
 			return accepting(methods, arguments);
 		}
 		Map<Boolean, List<ResolvedMethodDeclaration>> byStatic = methods.stream()
@@ -208,17 +214,19 @@ final class CallTargets {
 	}
 
 	/**
-	 * The possible targets of a reference whose interface is unknown, without the
-	 * method or constructor that holds the reference if others fit as well. Naming
-	 * an overload of the same name is common, so counting the enclosing one too
-	 * would report honest code as recursive.
+	 * The possible targets of a reference, without the method or constructor that
+	 * holds the reference if there are more of them than given. Naming another
+	 * method of the same name is common, so counting the enclosing one too would
+	 * report honest code as recursive.
 	 *
 	 * @param targets   the qualified signatures the reference may stand for
 	 * @param reference the method reference
+	 * @param sure      up to how many targets are all kept: 1, or 0 if the receiver
+	 *                  is unknown and even the only one is a guess
 	 * @return the qualified signatures to count
 	 */
-	private static List<String> withoutTheEnclosingOne(List<String> targets, MethodReferenceExpr reference) {
-		if (targets.size() < 2) {
+	private static List<String> withoutTheEnclosingOne(List<String> targets, MethodReferenceExpr reference, int sure) {
+		if (targets.size() <= sure) {
 			return targets;
 		}
 		Set<String> enclosing = enclosingSignatures(reference);
@@ -597,8 +605,7 @@ final class CallTargets {
 
 	/**
 	 * Whether one argument fits its parameter in a phase, maybe if its type is
-	 * unknown, the check fails, or a no involves a type variable, whose inferred
-	 * type the parser does not know.
+	 * unknown or the check fails.
 	 *
 	 * @param constructor the constructor
 	 * @param argument    the argument type, empty if unknown
@@ -613,8 +620,7 @@ final class CallTargets {
 		}
 		try {
 			ResolvedType parameter = parameterAt(constructor, index, phase == VARARGS_PHASE);
-			Fit fit = phase == 1 ? strictFit(parameter, argument.get()) : looseFit(parameter, argument.get());
-			return fit == Fit.NO && (isGeneric(parameter) || isGeneric(argument.get())) ? Fit.MAYBE : fit;
+			return phase == 1 ? strictFit(parameter, argument.get()) : looseFit(parameter, argument.get());
 		} catch (RuntimeException | StackOverflowError e) {
 			return Fit.MAYBE;
 		}
@@ -652,7 +658,7 @@ final class CallTargets {
 			String unboxed = UNBOXED.get(argument.asReferenceType().getQualifiedName());
 			return unboxed != null && widens(unboxed, parameter.describe()) ? Fit.YES : Fit.NO;
 		}
-		if (parameter.isReferenceType() && argument.isPrimitive()) {
+		if (!parameter.isPrimitive() && argument.isPrimitive()) {
 			return subtypeFit(parameter, new ReferenceTypeImpl(JDK_TYPES.solveType(BOXED.get(argument.describe()))));
 		}
 		if (parameter.isPrimitive() || argument.isPrimitive()) {
@@ -662,19 +668,23 @@ final class CallTargets {
 	}
 
 	/**
-	 * Whether a reference type is a subtype of a parameter type; a negative answer
-	 * counts only as maybe where type variables or wildcards are involved, which
-	 * the parser does not always judge right.
+	 * Whether a reference type is a subtype of a parameter type. Where type
+	 * variables or wildcards are involved, the parser does not always judge right,
+	 * so the types without them must fit, and its negative answer means maybe.
 	 *
 	 * @param parameter the parameter type
 	 * @param argument  the argument type
 	 * @return whether it fits
 	 */
 	private static Fit subtypeFit(ResolvedType parameter, ResolvedType argument) {
+		boolean generic = isGeneric(parameter) || isGeneric(argument);
+		if (generic && !parameter.erasure().isAssignableBy(argument.erasure())) {
+			return Fit.NO;
+		}
 		if (parameter.isAssignableBy(argument)) {
 			return Fit.YES;
 		}
-		return isGeneric(parameter) || isGeneric(argument) ? Fit.MAYBE : Fit.NO;
+		return generic ? Fit.MAYBE : Fit.NO;
 	}
 
 	/**
@@ -730,8 +740,10 @@ final class CallTargets {
 		try {
 			ResolvedType target = writtenTarget(reference).orElseGet(reference::calculateResolvedType);
 			return FunctionalInterfaceLogic.getFunctionalMethod(target)
-					.map(method -> method.getParamTypes().stream().map(
-							type -> withoutWildcard(target.asReferenceType().useThisTypeParametersOnTheGivenType(type)))
+					.map(method -> method.getParamTypes().stream()
+							.map(type -> withoutWildcard(
+									target.asReferenceType().useThisTypeParametersOnTheGivenType(type),
+									method.getDeclaration().declaringType().getQualifiedName()))
 							.toList())
 					.orElse(null);
 		} catch (RuntimeException | StackOverflowError e) {
@@ -753,13 +765,13 @@ final class CallTargets {
 			around = around.getParentNode().orElse(null);
 		}
 		if (reference.getScope() instanceof CastExpr cast) {
-			return Optional.of(cast.getType().resolve());
+			return castTarget(cast.getType());
 		}
 		if (around instanceof AssignExpr assignment) {
 			return Optional.of(assignment.getTarget().calculateResolvedType());
 		}
 		if (around instanceof CastExpr cast) {
-			return Optional.of(cast.getType().resolve());
+			return castTarget(cast.getType());
 		}
 		if (around instanceof VariableDeclarator variable && !variable.getType().isVarType()) {
 			return Optional.of(variable.getType().resolve());
@@ -777,15 +789,31 @@ final class CallTargets {
 	}
 
 	/**
-	 * A parameter type of a functional interface with a wildcard replaced by its
-	 * bound, or empty for an unbounded wildcard or a type variable left open, whose
-	 * type is unknown.
+	 * The type a cast gives a reference; of several joined by {@code &}, the one
+	 * with a method to call.
 	 *
-	 * @param type the parameter type
+	 * @param type the type in the cast
+	 * @return the type, or empty if none has such a method
+	 */
+	private static Optional<ResolvedType> castTarget(Type type) {
+		if (!type.isIntersectionType()) {
+			return Optional.of(type.resolve());
+		}
+		return type.asIntersectionType().getElements().stream().map(ReferenceType::resolve)
+				.filter(element -> FunctionalInterfaceLogic.getFunctionalMethod(element).isPresent()).findFirst();
+	}
+
+	/**
+	 * A parameter type of a functional interface with a wildcard replaced by its
+	 * bound, or empty for an unbounded wildcard or a type variable of the interface
+	 * left open, whose type is unknown.
+	 *
+	 * @param type          the parameter type
+	 * @param interfaceName the full name of the interface
 	 * @return the type to match arguments against, or empty
 	 */
-	private static Optional<ResolvedType> withoutWildcard(ResolvedType type) {
-		if (type.isTypeVariable()) {
+	private static Optional<ResolvedType> withoutWildcard(ResolvedType type, String interfaceName) {
+		if (type.isTypeVariable() && interfaceName.equals(type.asTypeParameter().getContainerQualifiedName())) {
 			return Optional.empty();
 		}
 		if (!type.isWildcard()) {
@@ -803,8 +831,7 @@ final class CallTargets {
 	 */
 	private static Optional<Set<String>> typesOf(Expression scope) {
 		try {
-			ResolvedReferenceType type = scope instanceof TypeExpr typeExpr
-					? typeExpr.getType().resolve().asReferenceType()
+			ResolvedReferenceType type = scope instanceof TypeExpr typeExpr ? typeNamed(typeExpr)
 					: scope.calculateResolvedType().asReferenceType();
 			Set<String> names = new LinkedHashSet<>();
 			names.add(type.getQualifiedName());
@@ -813,6 +840,54 @@ final class CallTargets {
 		} catch (RuntimeException | StackOverflowError e) {
 			return Optional.empty();
 		}
+	}
+
+	/**
+	 * Whether what stands before the {@code ::} names a type. The parser reads any
+	 * name there as a type, also that of a variable.
+	 *
+	 * @param scope the name
+	 * @return true if there is such a type
+	 */
+	private static boolean namesType(TypeExpr scope) {
+		try {
+			scope.getType().resolve();
+			return true;
+		} catch (RuntimeException | StackOverflowError e) {
+			return false;
+		}
+	}
+
+	/**
+	 * The type a name before the {@code ::} stands for, or the type of the variable
+	 * of that name if there is no such type.
+	 *
+	 * @param scope the name
+	 * @return the type
+	 */
+	private static ResolvedReferenceType typeNamed(TypeExpr scope) {
+		if (namesType(scope)) {
+			return scope.getType().resolve().asReferenceType();
+		}
+		Expression variable = variableNamed(scope.getType().asClassOrInterfaceType());
+		variable.setParentNode(scope.getParentNode().orElse(null));
+		try {
+			return variable.calculateResolvedType().asReferenceType();
+		} finally {
+			variable.setParentNode(null);
+		}
+	}
+
+	/**
+	 * A name the parser read as a type, read as a variable or field instead.
+	 *
+	 * @param name the name, such as {@code System.out}
+	 * @return the expression
+	 */
+	private static Expression variableNamed(ClassOrInterfaceType name) {
+		return name.getScope()
+				.<Expression>map(scope -> new FieldAccessExpr(variableNamed(scope), name.getNameAsString()))
+				.orElseGet(() -> new NameExpr(name.getNameAsString()));
 	}
 
 	/**
