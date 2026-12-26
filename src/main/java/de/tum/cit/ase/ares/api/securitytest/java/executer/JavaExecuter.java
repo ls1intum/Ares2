@@ -11,6 +11,7 @@ import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent;
 import de.tum.cit.ase.ares.api.architecture.ArchitectureMode;
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase;
+import de.tum.cit.ase.ares.api.architecture.java.wala.SharedDependencyFingerprint;
 import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildMode;
 
 /**
@@ -45,31 +46,40 @@ public class JavaExecuter implements Executer {
 			@Nonnull ArchitectureMode architectureMode, @Nonnull AOPMode aopMode) {
 		JavaAOPTestCase.setJavaAdviceSettingValue(key, value, architectureMode.toString(), aopMode.toString());
 	}
+
+	/**
+	 * Runs all architecture rules. In WALA mode they share what they read of the
+	 * dependencies. If a rule relied on the first reading, the files are read once
+	 * more at the end, and a reading that differs from the first refuses. A case of
+	 * a subclass is run through the method it may have replaced and shares nothing.
+	 *
+	 * @param cases            the architecture test cases
+	 * @param architectureMode the architecture mode
+	 * @param aopMode          the AOP mode
+	 */
+	private static void executeArchitectureTestCases(@Nonnull List<JavaArchitectureTestCase> cases,
+			@Nonnull ArchitectureMode architectureMode, @Nonnull AOPMode aopMode) {
+		SharedDependencyFingerprint shared = new SharedDependencyFingerprint();
+		for (JavaArchitectureTestCase testCase : cases) {
+			if (architectureMode == ArchitectureMode.WALA && testCase.getClass() == JavaArchitectureTestCase.class) {
+				testCase.executeSharing(architectureMode.toString(), aopMode.toString(), shared);
+			} else {
+				testCase.executeArchitectureTestCase(architectureMode.toString(), aopMode.toString());
+			}
+		}
+		shared.requireUnchanged();
+	}
 	// </editor-fold>
 
 	// <editor-fold desc="Execute test cases methods">
 
 	/**
-	 * Executes the generated security test cases. It first makes the JVM choose the
-	 * JDK's own resolver for host names, if none was chosen yet, since the network
-	 * checks trust only that one. The architecture checks and the allowances come
-	 * next, and the package that switches on the call-stack checks comes last, so
-	 * nothing observes a half-armed policy. Only then does a suspension end and the
-	 * thread that ended the last test lose its exemption. Nothing here runs
-	 * supervised code.
-	 *
-	 * @since 2.0.0
-	 * @author Markus Paulsen
-	 * @param buildMode                 build mode
-	 * @param architectureMode          architecture mode
-	 * @param aopMode                   AOP mode
-	 * @param essentialPackages         essential packages
-	 * @param essentialClasses          essential classes
-	 * @param testClasses               test classes
-	 * @param packageName               main class's package
-	 * @param mainClassInPackageName    main class's name
-	 * @param javaArchitectureTestCases architecture test cases
-	 * @param javaAOPTestCases          AOP test cases
+	 * Runs the security test cases and arms the policy. The JVM first chooses the
+	 * JDK's own resolver for host names, the only one the network checks trust. The
+	 * package that switches the call-stack checks on comes after all checks and
+	 * allowances, so nothing observes a half-armed policy. Only then does a
+	 * suspension end and the thread that ended the last test lose its exemption. No
+	 * supervised code runs here.
 	 */
 	@Override
 	public void executeTestCases(@Nonnull BuildMode buildMode, @Nonnull ArchitectureMode architectureMode,
@@ -93,8 +103,7 @@ public class JavaExecuter implements Executer {
 		setJavaAdviceSettingValue("architectureMode", architectureModeString, architectureMode, aopMode);
 		setJavaAdviceSettingValue("aopMode", aopModeString, architectureMode, aopMode);
 		setJavaAdviceSettingValue("mainClass", mainClassInPackageName, architectureMode, aopMode);
-		javaArchitectureTestCases.forEach(javaArchitectureTestCase -> javaArchitectureTestCase
-				.executeArchitectureTestCase(architectureModeString, aopModeString));
+		executeArchitectureTestCases(javaArchitectureTestCases, architectureMode, aopMode);
 		javaAOPTestCases
 				.forEach(javaTestCase -> javaTestCase.executeAOPTestCase(architectureModeString, aopModeString));
 		if (aopMode == AOPMode.INSTRUMENTATION) {

@@ -275,17 +275,38 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 	}
 
 	/**
-	 * Builds the key of a cached verdict from everything that can change it: the
-	 * runtime, Ares's own classes, the rule, each analysed class's call targets and
-	 * bytecode, the permitted packages, the exempt and test classes, the method
-	 * lists and, except for package imports, the content of the dependencies the
-	 * call graph follows. A class changed behind the same name, or a method list
-	 * edited in an unpacked folder, therefore never reuses an old verdict.
+	 * Builds the key of a cached verdict with the dependencies read afresh.
 	 *
 	 * @return the key
 	 */
 	@Nonnull
 	private String cacheKey() {
+		return cacheKey(dependsOnOtherClassFiles() ? dependencyFingerprintOf(javaClasses) : "");
+	}
+
+	/**
+	 * Tells whether the verdict depends on class files beyond the checked ones.
+	 * Only the package-import rule looks at the checked classes alone.
+	 *
+	 * @return whether the dependencies belong in the key
+	 */
+	private boolean dependsOnOtherClassFiles() {
+		return this.architectureTestCaseSupported != JavaArchitectureTestCaseSupported.PACKAGE_IMPORT;
+	}
+
+	/**
+	 * Builds the key of a cached verdict from what can change it: the runtime,
+	 * Ares's own classes, the rule, the call targets and bytecode of the checked
+	 * classes, the permitted packages, the exempt and test classes, the method
+	 * lists and the given fingerprint. Whether the dependencies are still the same
+	 * is for the caller to make sure.
+	 *
+	 * @param dependencyFingerprint the fingerprint of the dependencies, empty for
+	 *                              package imports
+	 * @return the key
+	 */
+	@Nonnull
+	private String cacheKey(@Nonnull String dependencyFingerprint) {
 		JavaArchitectureTestCaseSupported supported = (JavaArchitectureTestCaseSupported) this.architectureTestCaseSupported;
 		String environmentFingerprint = environmentFingerprint();
 		String structuralFingerprint = javaClasses.stream()
@@ -295,8 +316,6 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 		String bytecodeFingerprint = javaClasses.stream()
 				.map(javaClass -> javaClass.getFullName() + "#" + classBytecodeHash(javaClass)).sorted()
 				.collect(Collectors.joining(";"));
-		String dependencyFingerprint = supported == JavaArchitectureTestCaseSupported.PACKAGE_IMPORT ? ""
-				: CustomCallgraphBuilder.dependencyFingerprint(javaClasses);
 		String allowedPackagesFingerprint = unambiguousSignature(
 				allowedPackages.stream().map(PackagePermission::importTheFollowingPackage));
 		String allowedClassesFingerprint = unambiguousSignature(
@@ -348,7 +367,9 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 
 	/**
 	 * Tells whether a category looks its verdict up in the cache. The five
-	 * categories that delegate to ArchUnit do not.
+	 * categories that delegate to ArchUnit do not: what they refuse also depends on
+	 * permitted resources, which the key does not contain, so a refusal could be
+	 * served to a test that permits the resource.
 	 *
 	 * @param supported the category
 	 * @return whether its verdict is cached
@@ -738,39 +759,81 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 	// <editor-fold desc="Execute security test case methods">
 
 	/**
-	 * Executes the architecture test case.
-	 * <p>
-	 * Outcomes are cached on disk using content identities for the application,
-	 * reachable dependencies, analysis engines and rule inputs, so subsequent JVM
-	 * forks (e.g. {@code testPermitted} after {@code testUnprotected}) skip the
-	 * expensive call-graph traversal when the same rule was already evaluated for
-	 * the same classpath.
+	 * Where a verdict is filed and the verdict found there.
+	 *
+	 * @param key     the key
+	 * @param outcome the verdict, or {@code null} if none is filed yet
+	 */
+	private record Lookup(@Nonnull String key, @Nullable CachedOutcome outcome) {
+	}
+
+	/**
+	 * Looks the verdict up. A verdict already filed under the first reading of the
+	 * dependencies is used without reading them again, which the caller has to
+	 * confirm at the end with
+	 * {@link SharedDependencyFingerprint#requireUnchanged()}. A rule that still has
+	 * to run always gets a fresh reading.
+	 *
+	 * @param shared the readings of this check, or {@code null} to always read
+	 *               afresh
+	 * @return the key and the verdict, if there is one
+	 */
+	@Nonnull
+	private Lookup lookUp(@Nullable SharedDependencyFingerprint shared) {
+		if (shared == null || !dependsOnOtherClassFiles()) {
+			return lookUpUnder(cacheKey());
+		}
+		String firstReading = shared.firstReading(javaClasses);
+		if (firstReading != null) {
+			Lookup known = lookUpUnder(cacheKey(firstReading));
+			if (known.outcome() != null) {
+				shared.relyOnFirstReading(javaClasses);
+				return known;
+			}
+		}
+		return lookUpUnder(cacheKey(shared.readAgain(javaClasses)));
+	}
+
+	/**
+	 * Looks the verdict filed under the given key up.
+	 *
+	 * @param key the key
+	 * @return the key and the verdict, if there is one
+	 */
+	@Nonnull
+	private static Lookup lookUpUnder(@Nonnull String key) {
+		return new Lookup(key, RULE_OUTCOME_CACHE.get(key));
+	}
+
+	/**
+	 * Executes the architecture test case and reads the dependencies afresh for it.
 	 */
 	@Override
 	public void executeArchitectureTestCase(@Nonnull String architectureMode, @Nonnull String aopMode) {
+		executeWalaTestCase(architectureMode, aopMode, null);
+	}
+
+	/**
+	 * Checks the rule, or uses the verdict an earlier run filed for the same rule
+	 * and the same class files, also one from another JVM.
+	 *
+	 * @param architectureMode the architecture mode
+	 * @param aopMode          the AOP mode
+	 * @param shared           the readings of the dependencies shared by the rules
+	 *                         of this check, or {@code null} to read them afresh
+	 */
+	public void executeWalaTestCase(@Nonnull String architectureMode, @Nonnull String aopMode,
+			@Nullable SharedDependencyFingerprint shared) {
 		JavaArchitectureTestCaseSupported supported = (JavaArchitectureTestCaseSupported) this.architectureTestCaseSupported;
-		// Priority rules (NATIVE_CODE, AGENT_ATTACH, ENVIRONMENT_ACCESS, MODULE_SYSTEM,
-		// JNDI_INJECTION) always run in every test mode and delegate to ArchUnit. Their
-		// outcome depends on which resources are permitted in the current test
-		// scenario,
-		// but the allowedPackages component of the cache key is identical between
-		// testPermitted and testBlockedAll for these rules (permitted agent/env/JNDI
-		// resources do not contribute package imports). Skipping the disk cache for
-		// these cases prevents a testBlockedAll violation from being served to
-		// testPermitted.
-		boolean skipCache = (supported == JavaArchitectureTestCaseSupported.NATIVE_CODE
-				|| supported == JavaArchitectureTestCaseSupported.AGENT_ATTACH
-				|| supported == JavaArchitectureTestCaseSupported.ENVIRONMENT_ACCESS
-				|| supported == JavaArchitectureTestCaseSupported.MODULE_SYSTEM
-				|| supported == JavaArchitectureTestCaseSupported.JNDI_INJECTION);
-		if (skipCache) {
+		if (!usesVerdictCache(supported)) {
 			runRuleAndCapture(architectureMode, aopMode).ifPresent(e -> {
 				throw e;
 			});
 			return;
 		}
-		String key = cacheKey();
-		CachedOutcome cached = RULE_OUTCOME_CACHE.get(key);
+		Lookup lookup = lookUp(shared);
+		String key = lookup.key();
+		CachedOutcome cached = lookup.outcome();
 		if (cached != null) {
 			if (cached.violationMessage != null) {
 				throw refusalFromCache(cached.violationMessage);
