@@ -370,6 +370,15 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 	public abstract void executeTestCases();
 
 	/**
+	 * Publishes the settings of test cases that were executed before, for a phase
+	 * the same policy guards. Unless a factory can leave out the checks that came
+	 * before, this executes the test cases again.
+	 */
+	public void publishSettingsAgain() {
+		executeTestCases();
+	}
+
+	/**
 	 * Names the files that supervised code may not change while the tests run, even
 	 * where the policy allows changing them. Ares re-reads the policy file before
 	 * every test, so a test that could rewrite it would choose the rules of the
