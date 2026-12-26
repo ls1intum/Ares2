@@ -279,16 +279,39 @@ final class CallTargets {
 	private static List<String> methodsAccepting(List<ResolvedMethodDeclaration> methods,
 			List<Optional<ResolvedType>> arguments, Expression scope) {
 		if (!(scope instanceof TypeExpr type) || !namesType(type)) {
-			return accepting(methods, arguments);
+			return accepting(candidates(methods, scope), arguments);
 		}
 		Map<Boolean, List<ResolvedMethodDeclaration>> byStatic = methods.stream()
 				.collect(Collectors.partitioningBy(ResolvedMethodDeclaration::isStatic));
-		List<String> targets = new ArrayList<>(accepting(byStatic.get(true), arguments));
+		List<String> targets = new ArrayList<>(accepting(candidates(byStatic.get(true), scope), arguments));
 		if (!arguments.isEmpty() && arguments.get(0).map(first -> looseFit(type.getType().resolve(), first))
 				.orElse(Fit.MAYBE) != Fit.NO) {
-			targets.addAll(accepting(byStatic.get(false), arguments.subList(1, arguments.size())));
+			targets.addAll(accepting(candidates(byStatic.get(false), scope), arguments.subList(1, arguments.size())));
 		}
 		return targets;
+	}
+
+	/**
+	 * Methods with the type arguments the type of a receiver gives to the types
+	 * that declare them.
+	 *
+	 * @param methods the methods
+	 * @param scope   the receiver
+	 * @return the methods, without type arguments if the parser cannot tell them
+	 */
+	private static List<Candidate> candidates(List<ResolvedMethodDeclaration> methods, Expression scope) {
+		List<ResolvedReferenceType> types = new ArrayList<>();
+		try {
+			ResolvedReferenceType type = (scope instanceof TypeExpr typeExpr ? typeNamed(typeExpr)
+					: scope.calculateResolvedType()).asReferenceType();
+			types.add(type);
+			types.addAll(type.getAllAncestors());
+		} catch (RuntimeException | StackOverflowError e) {
+			LOG.debug("No type arguments found for {}", scope, e); //$NON-NLS-1$
+		}
+		return methods.stream().map(method -> new Candidate(method, types.stream()
+				.filter(type -> type.getQualifiedName().equals(method.declaringType().getQualifiedName())).findFirst()))
+				.toList();
 	}
 
 	/**
@@ -362,25 +385,30 @@ final class CallTargets {
 	 */
 	private List<String> byName(String name, int arguments, Optional<Expression> scope, Node callSite) {
 		if (scope.isPresent()) {
-			return typesOf(scope.get()).map(types -> notOverridden(sourceMethods.matching(name, arguments, types)))
+			return typesOf(scope.get())
+					.map(types -> members(sourceMethods.matching(name, arguments, types),
+							types.stream().limit(1).collect(Collectors.toSet())))
 					.orElseGet(() -> sourceMethods.matching(name, arguments, null));
 		}
-		List<String> enclosing = notOverridden(sourceMethods.matching(name, arguments, enclosingTypesOf(callSite)));
+		List<String> enclosing = members(sourceMethods.matching(name, arguments, enclosingTypesOf(callSite)),
+				typeVariableOwners(callSite));
 		return enclosing.isEmpty() ? sourceMethods.matching(name, arguments, null) : enclosing;
 	}
 
 	/**
-	 * Leaves out the methods that another one of them overrides or hides.
+	 * Leaves out the methods that another one of them overrides or hides, and the
+	 * static ones of interfaces, which Java does not inherit.
 	 *
 	 * @param signatures the qualified signatures of methods of one name, found on a
 	 *                   type and its supertypes
+	 * @param own        the full names of the types whose own methods all count
 	 * @return the qualified signatures of the others
 	 */
-	private List<String> notOverridden(List<String> signatures) {
-		if (signatures.size() < 2) {
-			return signatures;
-		}
-		List<ResolvedMethodDeclaration> methods = sourceMethods.declarations(signatures);
+	private List<String> members(List<String> signatures, Set<String> own) {
+		List<ResolvedMethodDeclaration> methods = sourceMethods.declarations(signatures).stream()
+				.filter(method -> !method.isStatic() || !method.declaringType().isInterface()
+						|| own.contains(method.declaringType().getQualifiedName()))
+				.toList();
 		return signatures(methods.stream()
 				.filter(method -> methods.stream().noneMatch(other -> overrides(other, method))).toList());
 	}
@@ -487,10 +515,11 @@ final class CallTargets {
 			return List.of();
 		}
 		try {
-			ResolvedReferenceTypeDeclaration superclass = type.getExtendedTypes().get(0).resolve().asReferenceType()
-					.getTypeDeclaration().orElseThrow();
+			ResolvedReferenceType written = type.getExtendedTypes().get(0).resolve().asReferenceType();
+			ResolvedReferenceTypeDeclaration superclass = written.getTypeDeclaration().orElseThrow();
 			return superclass.toAst().isPresent()
-					? constructorsAccepting(superclass, argumentTypes(arguments), new Site(callSite, true))
+					? constructorsAccepting(superclass, Optional.of(written), argumentTypes(arguments),
+							new Site(callSite, true))
 					: List.of();
 		} catch (RuntimeException | StackOverflowError e) {
 			LOG.debug("No superclass constructor found for {}", type.getNameAsString(), e); //$NON-NLS-1$
@@ -506,7 +535,7 @@ final class CallTargets {
 	 */
 	Optional<String> implicitConstructor(TypeDeclaration<?> type) {
 		try {
-			return constructorsAccepting(type.resolve(), List.of(), null).stream().findFirst();
+			return constructorsAccepting(type.resolve(), Optional.empty(), List.of(), null).stream().findFirst();
 		} catch (RuntimeException | StackOverflowError e) {
 			return type.getFullyQualifiedName().map(name -> name + "." + type.getNameAsString() + "()"); //$NON-NLS-1$ //$NON-NLS-2$
 		}
@@ -523,9 +552,10 @@ final class CallTargets {
 	 */
 	private static List<String> constructorsOf(Type type, List<Optional<ResolvedType>> arguments, Site site) {
 		try {
-			return constructorsAccepting(
-					type.asClassOrInterfaceType().resolve().asReferenceType().getTypeDeclaration().orElseThrow(),
-					arguments, site);
+			ResolvedReferenceType written = type.asClassOrInterfaceType().resolve().asReferenceType();
+			boolean diamond = type.asClassOrInterfaceType().isUsingDiamondOperator();
+			return constructorsAccepting(written.getTypeDeclaration().orElseThrow(),
+					Optional.of(written).filter(found -> !diamond), arguments, site);
 		} catch (RuntimeException | StackOverflowError e) {
 			LOG.debug("No constructor found for {}", type, e); //$NON-NLS-1$
 			return List.of();
@@ -544,7 +574,7 @@ final class CallTargets {
 	private static List<String> constructorsOf(TypeDeclaration<?> type, List<Optional<ResolvedType>> arguments,
 			Site site) {
 		try {
-			return constructorsAccepting(type.resolve(), arguments, site);
+			return constructorsAccepting(type.resolve(), Optional.empty(), arguments, site);
 		} catch (RuntimeException | StackOverflowError e) {
 			LOG.debug("No constructor found for {}", type.getNameAsString(), e); //$NON-NLS-1$
 			return List.of();
@@ -556,15 +586,18 @@ final class CallTargets {
 	 * the arguments, as {@link #accepting} picks them.
 	 *
 	 * @param type      the resolved type
+	 * @param written   the type with its type arguments, if written
 	 * @param arguments the argument types, each empty if unknown, or null for any
 	 * @param site      where the call is written, or null to skip the access check
 	 * @return the qualified signatures
 	 */
 	private static List<String> constructorsAccepting(ResolvedReferenceTypeDeclaration type,
-			List<Optional<ResolvedType>> arguments, Site site) {
+			Optional<ResolvedReferenceType> written, List<Optional<ResolvedType>> arguments, Site site) {
 		List<ResolvedConstructorDeclaration> reachable = type.getConstructors().stream()
 				.filter(constructor -> site == null || site.reaches(constructor)).toList();
-		return arguments == null ? signatures(reachable) : accepting(reachable, arguments);
+		return arguments == null ? signatures(reachable)
+				: accepting(reachable.stream().map(constructor -> new Candidate(constructor, written)).toList(),
+						arguments);
 	}
 
 	/**
@@ -572,31 +605,38 @@ final class CallTargets {
 	 * tried in turn; the first that surely takes some gives its most specific ones,
 	 * but an unsure phase gives all that may.
 	 *
-	 * @param <T>       methods or constructors
 	 * @param reachable the ones to choose from
 	 * @param arguments the argument types, each empty if unknown
 	 * @return the qualified signatures
 	 */
-	private static <T extends ResolvedMethodLikeDeclaration> List<String> accepting(List<T> reachable,
-			List<Optional<ResolvedType>> arguments) {
-		List<T> candidates = reachable.stream()
-				.filter(constructor -> SourceMethods.takes(constructor.getNumberOfParams(),
-						constructor.hasVariadicParameter(), arguments.size()))
+	private static List<String> accepting(List<Candidate> reachable, List<Optional<ResolvedType>> arguments) {
+		List<Candidate> candidates = reachable.stream().filter(
+				constructor -> SourceMethods.takes(constructor.parameters(), constructor.varargs(), arguments.size()))
 				.filter(constructor -> accepts(constructor, arguments)).toList();
 		for (int phase = 1; phase <= VARARGS_PHASE; phase++) {
 			int current = phase;
 			List<Fit> fits = reachable.stream().map(constructor -> applicable(constructor, arguments, current))
 					.toList();
 			if (fits.contains(Fit.MAYBE)) {
-				return signatures(candidates);
+				return signaturesOf(candidates);
 			}
-			List<T> sure = IntStream.range(0, reachable.size()).filter(index -> fits.get(index) == Fit.YES)
+			List<Candidate> sure = IntStream.range(0, reachable.size()).filter(index -> fits.get(index) == Fit.YES)
 					.mapToObj(reachable::get).toList();
 			if (!sure.isEmpty()) {
-				return signatures(mostSpecific(sure, arguments.size(), phase == VARARGS_PHASE));
+				return signaturesOf(mostSpecific(sure, arguments.size(), phase == VARARGS_PHASE));
 			}
 		}
-		return signatures(candidates);
+		return signaturesOf(candidates);
+	}
+
+	/**
+	 * The qualified signatures of candidates.
+	 *
+	 * @param candidates the candidates
+	 * @return their qualified signatures
+	 */
+	private static List<String> signaturesOf(List<Candidate> candidates) {
+		return signatures(candidates.stream().map(Candidate::declaration).toList());
 	}
 
 	/**
@@ -613,14 +653,12 @@ final class CallTargets {
 	 * The methods or constructors no other one of the list is more specific than,
 	 * as Java's choice among those that all take the arguments.
 	 *
-	 * @param <T>          methods or constructors
 	 * @param constructors the ones that take the arguments
 	 * @param arguments    the number of arguments
 	 * @param expanded     whether they take them with varargs expanded
 	 * @return the most specific ones
 	 */
-	private static <T extends ResolvedMethodLikeDeclaration> List<T> mostSpecific(List<T> constructors, int arguments,
-			boolean expanded) {
+	private static List<Candidate> mostSpecific(List<Candidate> constructors, int arguments, boolean expanded) {
 		return constructors.stream()
 				.filter(constructor -> constructors.stream().noneMatch(
 						other -> other != constructor && moreSpecific(other, constructor, arguments, expanded)
@@ -639,19 +677,16 @@ final class CallTargets {
 	 * @param expanded  whether both take the arguments with varargs expanded
 	 * @return true if the first is at least as specific
 	 */
-	private static boolean moreSpecific(ResolvedMethodLikeDeclaration first, ResolvedMethodLikeDeclaration second,
-			int arguments, boolean expanded) {
-		int places = expanded ? Math.max(Math.max(first.getNumberOfParams(), second.getNumberOfParams()), arguments)
-				: first.getNumberOfParams();
-		return (expanded || first.getNumberOfParams() == second.getNumberOfParams())
-				&& IntStream.range(0, places).allMatch(index -> {
-					try {
-						return strictFit(parameterAt(second, index, expanded),
-								parameterAt(first, index, expanded)) == Fit.YES;
-					} catch (RuntimeException | StackOverflowError e) {
-						return false;
-					}
-				});
+	private static boolean moreSpecific(Candidate first, Candidate second, int arguments, boolean expanded) {
+		int places = expanded ? Math.max(Math.max(first.parameters(), second.parameters()), arguments)
+				: first.parameters();
+		return (expanded || first.parameters() == second.parameters()) && IntStream.range(0, places).allMatch(index -> {
+			try {
+				return strictFit(parameterAt(second, index, expanded), parameterAt(first, index, expanded)) == Fit.YES;
+			} catch (RuntimeException | StackOverflowError e) {
+				return false;
+			}
+		});
 	}
 
 	/**
@@ -663,12 +698,12 @@ final class CallTargets {
 	 * @param expanded    whether varargs are expanded
 	 * @return the parameter type
 	 */
-	private static ResolvedType parameterAt(ResolvedMethodLikeDeclaration constructor, int index, boolean expanded) {
-		int last = constructor.getNumberOfParams() - 1;
+	private static ResolvedType parameterAt(Candidate constructor, int index, boolean expanded) {
+		int last = constructor.parameters() - 1;
 		if (expanded && index >= last) {
-			return constructor.getParam(last).getType().asArrayType().getComponentType();
+			return constructor.parameter(last).asArrayType().getComponentType();
 		}
-		return constructor.getParam(index).getType();
+		return constructor.parameter(index);
 	}
 
 	/**
@@ -680,14 +715,13 @@ final class CallTargets {
 	 * @param arguments   the argument types, each empty if unknown
 	 * @return whether the arguments may fit
 	 */
-	private static boolean accepts(ResolvedMethodLikeDeclaration constructor, List<Optional<ResolvedType>> arguments) {
-		int fixed = constructor.hasVariadicParameter() ? constructor.getNumberOfParams() - 1
-				: constructor.getNumberOfParams();
+	private static boolean accepts(Candidate constructor, List<Optional<ResolvedType>> arguments) {
+		int fixed = constructor.varargs() ? constructor.parameters() - 1 : constructor.parameters();
 		return IntStream.range(0, Math.min(fixed, arguments.size())).allMatch(index -> {
 			try {
 				return arguments.get(index)
-						.map(argument -> argument.isPrimitive() || constructor.getParam(index).getType().isPrimitive()
-								|| constructor.getParam(index).getType().isAssignableBy(argument))
+						.map(argument -> argument.isPrimitive() || constructor.parameter(index).isPrimitive()
+								|| constructor.parameter(index).isAssignableBy(argument))
 						.orElse(true);
 			} catch (RuntimeException | StackOverflowError e) {
 				return true;
@@ -705,11 +739,10 @@ final class CallTargets {
 	 * @param phase       1, 2 or 3
 	 * @return whether it takes them in that phase
 	 */
-	private static Fit applicable(ResolvedMethodLikeDeclaration constructor, List<Optional<ResolvedType>> arguments,
-			int phase) {
-		int parameters = constructor.getNumberOfParams();
+	private static Fit applicable(Candidate constructor, List<Optional<ResolvedType>> arguments, int phase) {
+		int parameters = constructor.parameters();
 		boolean expanded = phase == VARARGS_PHASE;
-		boolean arityFits = expanded ? constructor.hasVariadicParameter() && arguments.size() >= parameters - 1
+		boolean arityFits = expanded ? constructor.varargs() && arguments.size() >= parameters - 1
 				: arguments.size() == parameters;
 		Fit fit = arityFits ? Fit.YES : Fit.NO;
 		for (int index = 0; fit != Fit.NO && index < arguments.size(); index++) {
@@ -728,8 +761,7 @@ final class CallTargets {
 	 * @param phase       1, 2 or 3
 	 * @return whether it fits
 	 */
-	private static Fit argumentFit(ResolvedMethodLikeDeclaration constructor, Optional<ResolvedType> argument,
-			int index, int phase) {
+	private static Fit argumentFit(Candidate constructor, Optional<ResolvedType> argument, int index, int phase) {
 		if (argument.isEmpty()) {
 			return Fit.MAYBE;
 		}
@@ -1097,8 +1129,9 @@ final class CallTargets {
 		Map<String, ResolvedType> interfaces = candidates.stream()
 				.filter(candidate -> SourceMethods.takes(candidate.getNumberOfParams(),
 						candidate.hasVariadicParameter(), arguments.size()))
-				.map(candidate -> parameterAt(candidate, place, candidate.hasVariadicParameter()))
-				.map(declaring::useThisTypeParametersOnTheGivenType).filter(type -> functionalMethod(type).isPresent())
+				.map(candidate -> parameterAt(new Candidate(candidate, Optional.of(declaring)), place,
+						candidate.hasVariadicParameter()))
+				.filter(type -> functionalMethod(type).isPresent())
 				.collect(Collectors.toMap(ResolvedType::describe, type -> type, (first, second) -> first));
 		return interfaces.size() == 1 ? interfaces.values().stream().findFirst() : Optional.empty();
 	}
@@ -1320,6 +1353,48 @@ final class CallTargets {
 				return NO;
 			}
 			return this == MAYBE || other == MAYBE ? MAYBE : YES;
+		}
+	}
+
+	/**
+	 * A method or constructor to choose from.
+	 *
+	 * @param declaration the method or constructor
+	 * @param declaring   the type that declares it with its type arguments, if
+	 *                    known
+	 */
+	private record Candidate(ResolvedMethodLikeDeclaration declaration, Optional<ResolvedReferenceType> declaring) {
+
+		/**
+		 * How many parameters it has.
+		 *
+		 * @return the number of parameters
+		 */
+		int parameters() {
+			return declaration.getNumberOfParams();
+		}
+
+		/**
+		 * Whether its last parameter is varargs.
+		 *
+		 * @return true if it is
+		 */
+		boolean varargs() {
+			return declaration.hasVariadicParameter();
+		}
+
+		/**
+		 * The type of a parameter, with the type arguments in place of the type
+		 * variables. A type variable stays for a raw type and for a wildcard.
+		 *
+		 * @param index the place
+		 * @return the parameter type
+		 */
+		ResolvedType parameter(int index) {
+			ResolvedType type = declaration.getParam(index).getType();
+			return declaring.filter(found -> !found.isRawType())
+					.map(found -> found.useThisTypeParametersOnTheGivenType(type)).filter(bound -> !bound.isWildcard())
+					.orElse(type);
 		}
 	}
 

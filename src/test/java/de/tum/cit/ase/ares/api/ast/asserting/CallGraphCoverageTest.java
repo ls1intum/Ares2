@@ -565,6 +565,42 @@ class CallGraphCoverageTest {
 	}
 
 	/**
+	 * The type arguments of a class decide between its overloads, for constructors
+	 * and for methods.
+	 *
+	 * @param body the body of a class {@code C<T>}
+	 * @throws IOException if a file cannot be written
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "C(T t) { } C(CharSequence s) { Function<String, C<String>> f = C<String>::new; }",
+			"void f(T t) { } void f(CharSequence s) { Supplier<Consumer<String>> c = () -> new C<String>()::f; }" })
+	void acceptsAReferenceTheTypeArgumentsDecide(String body) throws IOException {
+		write("C.java", "class C<T> {\n" + body + "\n}\n");
+
+		assertNoRecursion();
+	}
+
+	/**
+	 * A static method of an interface belongs to that interface only, so a
+	 * reference on an object of a class that implements it does not reach it.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void countsAStaticMethodOfAnInterfaceForThatInterfaceOnly() throws IOException {
+		write("I.java", "interface I {\n  static void f(String s) { new A().go(); }\n}\n");
+		write("A.java", "class A implements I {\n  void f(Object o) { }\n"
+				+ "  void go() { Supplier<Consumer<String>> s = () -> this::f; }\n}\n");
+
+		assertNoRecursion();
+
+		write("A.java", "class A implements I {\n  void f(Object o) { }\n"
+				+ "  void go() { Supplier<Consumer<String>> s = () -> I::f; }\n}\n");
+
+		assertRecursion("p.I.f(java.lang.String)");
+	}
+
+	/**
 	 * A reference to the only method of a name counts, also where the parser cannot
 	 * tell its type.
 	 *
