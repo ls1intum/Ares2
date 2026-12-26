@@ -204,6 +204,21 @@ public final class ProjectSourcesFinder {
 	}
 
 	/**
+	 * Returns the production bytecode folder Ares analyses for a Maven project, as
+	 * the {@code build} element of its {@code pom.xml} names it, so a build plugin
+	 * can refuse a build whose effective folder is another one.
+	 *
+	 * @param projectRoot the project root
+	 * @return the absolute folder
+	 * @throws IllegalStateException if {@code pom.xml} cannot be read or names the
+	 *                               folder through a property Ares cannot resolve
+	 */
+	public static Path mavenProductionOutputRoot(Path projectRoot) {
+		Path root = BuildToolConfiguration.canonicalise(projectRoot);
+		return mavenOutputRoot(root, root.resolve("pom.xml"), "outputDirectory", "classes");
+	}
+
+	/**
 	 * Returns a bytecode folder of a Maven project: the one {@code project/build}
 	 * names in {@code pom.xml}, or Maven's default under the build folder. Only
 	 * that element counts, since plugins carry an {@code outputDirectory} of their
@@ -273,15 +288,14 @@ public final class ProjectSourcesFinder {
 	}
 
 	/**
-	 * Resolves a folder written in {@code pom.xml} against the project root. Only
-	 * the project folder and the build folder may appear as Maven properties; any
-	 * other property is refused, since Ares cannot know which folder it names.
+	 * Resolves a folder from {@code pom.xml} against the project root. Only the
+	 * project and build folder properties are allowed; any other is refused, since
+	 * Ares cannot know its folder.
 	 *
 	 * @param root           the project root
-	 * @param descriptor     the project's {@code pom.xml}, for the message
+	 * @param descriptor     the {@code pom.xml}, for the message
 	 * @param value          the folder as written
-	 * @param buildDirectory the build folder {@code ${project.build.directory}}
-	 *                       names
+	 * @param buildDirectory the build folder
 	 * @return the absolute folder
 	 */
 	private static Path resolveMavenPath(Path root, Path descriptor, String value, Path buildDirectory) {

@@ -43,18 +43,31 @@ class AresAutoInjectionSettingsTest {
 	/** The settings each fixture test read. */
 	private static final List<AresAutoInjectionSettings> READ = new CopyOnWriteArrayList<>();
 
+	/** A folder of the test's own. */
 	@TempDir
 	Path temporaryFolder;
 
+	/**
+	 * The settings of an active build plugin.
+	 *
+	 * @return the settings
+	 */
 	private Map<String, String> active() {
 		return AutoInjectionRun.activeParameters(temporaryFolder.toString());
 	}
 
+	/**
+	 * Reads the settings from the given values.
+	 *
+	 * @param parameters the values
+	 * @return the settings
+	 */
 	private static AresAutoInjectionSettings read(Map<String, String> parameters) {
 		return AresAutoInjectionSettings.read(key -> Optional.ofNullable(parameters.get(key)),
 				AresAutoInjectionSettingsTest.class.getClassLoader());
 	}
 
+	/** Without activation key everything keeps its old meaning. */
 	@Test
 	void withoutActivationKeyEverythingKeepsItsOldMeaning() {
 		AresAutoInjectionSettings settings = read(Map.of(ENABLED, "flase"));
@@ -62,12 +75,14 @@ class AresAutoInjectionSettingsTest {
 		assertFalse(settings.switchedOff());
 	}
 
+	/** No readiness file is needed. */
 	@Test
 	void noReadinessFileIsNeeded() {
 		assertFalse(AresAutoInjectionSettings.REQUIRED_KEYS.contains("ares.readiness.file"));
 		assertTrue(read(active()).supervising());
 	}
 
+	/** Reads every setting under its new name. */
 	@Test
 	void readsEverySettingUnderItsNewName() {
 		Map<String, String> parameters = active();
@@ -82,6 +97,7 @@ class AresAutoInjectionSettingsTest {
 		assertEquals(List.of(temporaryFolder.toAbsolutePath()), settings.testClassesDirectories());
 	}
 
+	/** Switched off when the exercise disables Ares. */
 	@Test
 	void switchedOffWhenTheExerciseDisablesAres() {
 		Map<String, String> parameters = active();
@@ -91,6 +107,7 @@ class AresAutoInjectionSettingsTest {
 		assertFalse(settings.supervising());
 	}
 
+	/** Missing key is refused in both languages. */
 	@Test
 	void missingKeyIsRefusedInBothLanguages() {
 		Map<String, String> parameters = active();
@@ -99,6 +116,7 @@ class AresAutoInjectionSettingsTest {
 				"security.autoinjection.setting.missing", WEAVER_ENABLED);
 	}
 
+	/** Malformed boolean is refused in both languages. */
 	@Test
 	void malformedBooleanIsRefusedInBothLanguages() {
 		Map<String, String> parameters = active();
@@ -107,6 +125,7 @@ class AresAutoInjectionSettingsTest {
 				"security.autoinjection.setting.invalid", ENABLED, "flase");
 	}
 
+	/** Relative folders are refused. */
 	@Test
 	void relativeFoldersAreRefused() {
 		Map<String, String> relative = active();
@@ -157,6 +176,7 @@ class AresAutoInjectionSettingsTest {
 				"security.autoinjection.setting.classpath", JUNIT_PROPERTIES_FILE);
 	}
 
+	/** Reads without workflow. */
 	@Test
 	void readsWithoutWorkflow() {
 		assertEquals(List.of(ENABLED, STANDARD_POLICY, AGENT_ENABLED, WEAVER_ENABLED, PROJECT_DIR, TEST_CLASSES_DIRS),
@@ -164,6 +184,7 @@ class AresAutoInjectionSettingsTest {
 		assertTrue(read(active()).supervising());
 	}
 
+	/** Leftover workflow parameter is ignored. */
 	@Test
 	void leftoverWorkflowParameterIsIgnored() {
 		Map<String, String> leftover = active();
@@ -171,6 +192,7 @@ class AresAutoInjectionSettingsTest {
 		assertEquals(read(active()), read(leftover));
 	}
 
+	/** Class path JUnit file naming an Ares key is refused. */
 	@Test
 	void classPathJUnitFileNamingAnAresKeyIsRefused() throws IOException {
 		Files.writeString(temporaryFolder.resolve(JUNIT_PROPERTIES_FILE), ENABLED + "=false\n");
@@ -182,6 +204,7 @@ class AresAutoInjectionSettingsTest {
 		}
 	}
 
+	/** Class path JUnit file without Ares keys is accepted. */
 	@Test
 	void classPathJUnitFileWithoutAresKeysIsAccepted() throws IOException {
 		Files.writeString(temporaryFolder.resolve(JUNIT_PROPERTIES_FILE),
@@ -191,6 +214,7 @@ class AresAutoInjectionSettingsTest {
 		}
 	}
 
+	/** Folder list is split at the path separator. */
 	@Test
 	void folderListIsSplitAtThePathSeparator() {
 		Map<String, String> parameters = active();
@@ -202,6 +226,11 @@ class AresAutoInjectionSettingsTest {
 
 	/** Records the settings each fixture test runs under. */
 	public static class SettingsReader implements BeforeEachCallback {
+		/**
+		 * Records the settings the test runs under.
+		 *
+		 * @param context the context of the test
+		 */
 		@Override
 		public void beforeEach(ExtensionContext context) {
 			READ.add(AresAutoInjectionSettings.of(context));
@@ -212,17 +241,20 @@ class AresAutoInjectionSettingsTest {
 	@ExtendWith(SettingsReader.class)
 	@TestMethodOrder(MethodName.class)
 	static class FreezeFixture {
+		/** Changes a property after the first read. */
 		@Test
 		void first() {
 			System.setProperty(ENABLED, "false");
 		}
 
+		/** Checks that the settings were read twice. */
 		@Test
 		void second() {
 			assertTrue(READ.size() > 1);
 		}
 	}
 
+	/** Values are frozen after the first read. */
 	@Test
 	void valuesAreFrozenAfterTheFirstRead() {
 		READ.clear();

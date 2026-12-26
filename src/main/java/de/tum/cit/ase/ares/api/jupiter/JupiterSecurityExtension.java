@@ -627,16 +627,14 @@ public class JupiterSecurityExtension
 	}
 
 	/**
-	 * Reads and arms the {@code @Policy} that applies, or the restrictive default
-	 * when it names no file or a test method has none. A blank one that hides a
-	 * farther policy file is refused, and so is a policy reader from another place
-	 * than this extension. With a build plugin active, its standard policy applies
-	 * where no {@code @Policy} names one. A deactivated policy suspends every
-	 * check. A phase without a policy keeps supervision ended. A plugin that
+	 * Reads and arms the {@code @Policy} that applies, a build plugin's standard
+	 * policy, or the restrictive default. A deactivated policy suspends every
+	 * check, while a phase without a policy keeps supervision ended. A plugin that
 	 * switched Ares off makes this do nothing.
 	 *
 	 * @param extensionContext the context of the class or test.
-	 * @throws SecurityException if the policy file or the code folder is unusable.
+	 * @throws SecurityException if the policy, its reader or the code folder is
+	 *                           unusable.
 	 */
 	void prepareSecurity(ExtensionContext extensionContext) {
 		AresAutoInjectionSettings settings = AresAutoInjectionSettings.of(extensionContext);

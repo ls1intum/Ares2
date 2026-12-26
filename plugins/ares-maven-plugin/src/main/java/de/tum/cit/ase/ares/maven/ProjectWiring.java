@@ -23,7 +23,9 @@ import org.apache.maven.model.Resource;
 import org.apache.maven.project.MavenProject;
 import org.codehaus.plexus.util.xml.Xpp3Dom;
 
+import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildToolConfiguration;
 import de.tum.cit.ase.ares.api.jupiter.AresAutoInjectionSettings;
+import de.tum.cit.ase.ares.api.util.ProjectSourcesFinder;
 
 /**
  * Changes one project's build in memory, never its pom.xml on disk, so that
@@ -146,6 +148,29 @@ final class ProjectWiring {
 				.filter(student -> testOutput.startsWith(student) || student.startsWith(testOutput)).findFirst();
 		if (shared.isPresent()) {
 			throw AresMessages.refusal("ares.maven.testoutput.shared", testOutput, shared.get());
+		}
+	}
+
+	/**
+	 * Refuses a build whose effective class folder, after profiles and parent
+	 * projects, is not the one Ares analyses, which it reads from the {@code build}
+	 * element of {@code pom.xml}. Ares would otherwise check a folder the compiler
+	 * does not fill.
+	 *
+	 * @param project the project
+	 * @throws AresRefusal naming both folders, or why Ares cannot read its own
+	 */
+	static void refuseUnreadOutput(MavenProject project) throws AresRefusal {
+		Path base = project.getBasedir().toPath();
+		Path effective = BuildToolConfiguration.canonicalise(base.resolve(project.getBuild().getOutputDirectory()));
+		Path read;
+		try {
+			read = BuildToolConfiguration.canonicalise(ProjectSourcesFinder.mavenProductionOutputRoot(base));
+		} catch (IllegalStateException unreadable) {
+			throw AresMessages.refusal("ares.maven.output.unreadable", unreadable.getMessage());
+		}
+		if (!effective.equals(read)) {
+			throw AresMessages.refusal("ares.maven.output.unread", effective, read);
 		}
 	}
 

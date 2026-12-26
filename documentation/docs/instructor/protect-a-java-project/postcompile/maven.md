@@ -24,7 +24,7 @@ The plugin does every step that earlier versions of this page described by hand:
 
 ## Declare the Ares Maven plugin
 
-The plugin needs Java Development Kit (JDK) 25 and Maven 3.9. It runs on JDK 17 as well, with Maven 3.9 or newer.
+The plugin needs Java Development Kit (JDK) 25 and Maven 3.9. It runs on JDK 17 as well. The plugin refuses any Maven other than a 3.9 release, Maven 4 included.
 
 ```xml
 <properties>

@@ -40,9 +40,15 @@ class ConfigurationUtilsAutoInjectionTest {
 	private static final Path TIMEOUT_POLICY = Path
 			.of("src/test/resources/de/tum/cit/ase/ares/api/internal/strictTimeouts/PolicyStrictTimeoutsOnly.yaml");
 
+	/** The project folder of the fake build plugin. */
 	@TempDir
 	Path projectDirectory;
 
+	/**
+	 * Writes a readable and a broken policy into the project folder.
+	 *
+	 * @throws IOException if they cannot be written
+	 */
 	@BeforeEach
 	void writePolicies() throws IOException {
 		Files.copy(TIMEOUT_POLICY, projectDirectory.resolve("Timeout.yaml"));
@@ -51,6 +57,7 @@ class ConfigurationUtilsAutoInjectionTest {
 
 	/** A test without any policy annotation. */
 	static class PlainClass {
+		/** A test method with no policy. */
 		void plain() {
 		}
 	}
@@ -58,6 +65,7 @@ class ConfigurationUtilsAutoInjectionTest {
 	/** A test whose policy names a file relative to the project. */
 	@Policy("Timeout.yaml")
 	static class RelativePolicyClass {
+		/** A test method under the relative policy. */
 		void relative() {
 		}
 	}
@@ -65,10 +73,18 @@ class ConfigurationUtilsAutoInjectionTest {
 	/** A test whose policy cannot be read. */
 	@Policy("Broken.yaml")
 	static class BrokenPolicyClass {
+		/** A test method under the broken policy. */
 		void broken() {
 		}
 	}
 
+	/**
+	 * The settings of an active build plugin.
+	 *
+	 * @param standardPolicy the standard policy setting
+	 * @param enabled        whether the exercise has Ares on
+	 * @return the settings
+	 */
 	private Map<String, String> plugin(String standardPolicy, boolean enabled) {
 		Map<String, String> parameters = AutoInjectionRun.activeParameters(projectDirectory.toString());
 		parameters.put(AresAutoInjectionSettings.PROJECT_DIR, projectDirectory.toString());
@@ -77,6 +93,15 @@ class ConfigurationUtilsAutoInjectionTest {
 		return parameters;
 	}
 
+	/**
+	 * A test context for one method under the given settings.
+	 *
+	 * @param testClass  the class
+	 * @param methodName the method
+	 * @param parameters the plugin settings
+	 * @return the context
+	 * @throws NoSuchMethodException if the method is missing
+	 */
 	private static JupiterContext contextOf(Class<?> testClass, String methodName, Map<String, String> parameters)
 			throws NoSuchMethodException {
 		ExtensionContext context = MockContexts.forMethod(testClass, methodName);
@@ -88,6 +113,7 @@ class ConfigurationUtilsAutoInjectionTest {
 		return JupiterContext.of(context);
 	}
 
+	/** The standard policy's timeout applies without an annotation. */
 	@Test
 	void theStandardPolicysTimeoutAppliesWithoutAnAnnotation() throws NoSuchMethodException {
 		JupiterContext context = contextOf(PlainClass.class, "plain", plugin("Timeout.yaml", true));
@@ -95,12 +121,14 @@ class ConfigurationUtilsAutoInjectionTest {
 		assertEquals(Optional.of("Timeout.yaml"), ConfigurationUtils.findPolicyFileName(context));
 	}
 
+	/** A relative policy resolves against the project directory. */
 	@Test
 	void aRelativePolicyResolvesAgainstTheProjectDirectory() throws NoSuchMethodException {
 		JupiterContext context = contextOf(RelativePolicyClass.class, "relative", plugin("", true));
 		assertTrue(ConfigurationUtils.findPolicyStrictTimeout(context).isPresent());
 	}
 
+	/** A switched off exercise has no test behaviour. */
 	@Test
 	void aSwitchedOffExerciseHasNoTestBehaviour() throws NoSuchMethodException {
 		JupiterContext context = contextOf(RelativePolicyClass.class, "relative", plugin("Timeout.yaml", false));
@@ -108,6 +136,9 @@ class ConfigurationUtilsAutoInjectionTest {
 		assertTrue(ConfigurationUtils.findPolicyFileName(context).isEmpty());
 	}
 
+	/**
+	 * An unreadable behaviour prints the failed line and the lookup still fails.
+	 */
 	@Test
 	void anUnreadableBehaviourPrintsTheFailedLineAndTheLookupStillFails() throws NoSuchMethodException {
 		JupiterContext context = contextOf(BrokenPolicyClass.class, "broken", plugin("", true));
@@ -121,6 +152,9 @@ class ConfigurationUtilsAutoInjectionTest {
 		assertThrows(RuntimeException.class, () -> ConfigurationUtils.findPolicyStrictTimeout(context));
 	}
 
+	/**
+	 * Without a plugin a relative policy stays relative to the working directory.
+	 */
 	@Test
 	void withoutAPluginARelativePolicyStaysRelativeToTheWorkingDirectory() throws NoSuchMethodException {
 		JupiterContext context = contextOf(RelativePolicyClass.class, "relative", Map.of());

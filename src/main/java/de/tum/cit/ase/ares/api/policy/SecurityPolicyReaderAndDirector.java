@@ -140,17 +140,16 @@ public class SecurityPolicyReaderAndDirector {
 	}
 
 	/**
-	 * Constructs a SecurityPolicyReaderAndDirector whose policy file gets the
-	 * presets a test's annotation names. It protects no policy file of another
-	 * test.
+	 * Constructs an instance whose policy file gets the annotation's presets. It
+	 * protects no other test's policy file.
 	 *
 	 * @since 2.3.0
 	 * @author Luka Petrovic
-	 * @param securityPolicyFilePath the path to the security policy file.
-	 * @param projectFolderPath      the path to the project folder.
-	 * @param withinPath             the folder of the supervised code.
-	 * @param annotationPresets      the annotation's presets; must not be null.
-	 * @throws SecurityException if presets are given without a policy file.
+	 * @param securityPolicyFilePath the policy file.
+	 * @param projectFolderPath      the project folder.
+	 * @param withinPath             the supervised code's folder.
+	 * @param annotationPresets      the annotation's presets.
+	 * @throws SecurityException if presets come without a policy file.
 	 */
 	public SecurityPolicyReaderAndDirector(@Nullable Path securityPolicyFilePath, @Nullable Path projectFolderPath,
 			@Nonnull Path withinPath, @Nonnull List<SecurityPolicyPreset> annotationPresets) {
@@ -159,19 +158,16 @@ public class SecurityPolicyReaderAndDirector {
 	}
 
 	/**
-	 * Constructs an instance that also protects the policy files of the other tests
-	 * of this run and exempts the test class names a build plugin found in the test
-	 * output folders.
+	 * Constructs an instance that also protects other tests' policy files and
+	 * exempts the plugin's test classes.
 	 *
-	 * @param securityPolicyFilePath the policy file of this test, or null
-	 * @param projectFolderPath      the project folder, or null for the working
-	 *                               directory
-	 * @param withinPath             the folder of the compiled code
+	 * @param securityPolicyFilePath the policy file, or null
+	 * @param projectFolderPath      the project folder, or null
+	 * @param withinPath             the compiled code's folder
 	 * @param annotationPresets      the annotation's presets
-	 * @param otherPolicyFilePaths   finds the other policy files, given the test
-	 *                               classes the policy lists
-	 * @param additionalTestClasses  the test class names the build plugin found
-	 * @throws SecurityException if presets are given without a policy file
+	 * @param otherPolicyFilePaths   finds other policy files
+	 * @param additionalTestClasses  the plugin's test classes
+	 * @throws SecurityException if presets come without a policy file
 	 */
 	private SecurityPolicyReaderAndDirector(@Nullable Path securityPolicyFilePath, @Nullable Path projectFolderPath,
 			@Nonnull Path withinPath, @Nonnull List<SecurityPolicyPreset> annotationPresets,

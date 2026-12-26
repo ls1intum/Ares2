@@ -19,15 +19,13 @@ import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 
 /**
- * The reserved-package build boundary as the build plugins apply it: the
- * package folders and the framework files a student's output must not hold,
- * read from the two lists shipped in the Ares JAR, so a plugin rejects exactly
- * what the shipped snippets reject. Names are compared ignoring letter case.
+ * The reserved-package boundary the build plugins apply: package folders and
+ * framework files a student's output must not hold, read from the lists in the
+ * Ares JAR. Names are compared ignoring letter case.
  *
- * @param boundaryVersion  the boundary version both lists name
- * @param packageFolders   the reserved package folders, case-folded, ending in
- *                         a slash
- * @param resourcePatterns the reserved resource patterns, case-folded
+ * @param boundaryVersion  the version both lists name
+ * @param packageFolders   the folders, case-folded, ending in a slash
+ * @param resourcePatterns the resource patterns, case-folded
  */
 @API(status = Status.INTERNAL)
 public record ReservedBuildOutput(@Nonnull String boundaryVersion, @Nonnull List<String> packageFolders,
@@ -105,19 +103,19 @@ public record ReservedBuildOutput(@Nonnull String boundaryVersion, @Nonnull List
 	}
 
 	/**
-	 * Lists the files below one output folder that the boundary rejects, sorted. A
-	 * folder that does not exist holds none. Symbolic links are followed, the
-	 * folder itself included, since the compiler and the tests follow them too, and
-	 * each file is named by the way through the link.
+	 * Lists, sorted, the files below an output folder the boundary rejects. A
+	 * missing folder holds none; a link leading nowhere is refused. Links are
+	 * followed, as the compiler and tests follow them, and files are named through
+	 * the link.
 	 *
 	 * @param outputFolder the output folder
-	 * @return the rejected files, relative to the folder, with forward slashes
+	 * @return the rejected files, relative, with forward slashes
 	 * @throws UncheckedIOException if the folder cannot be read, or a link leads
 	 *                              nowhere or in a circle
 	 */
 	@Nonnull
 	public List<String> rejectedIn(@Nonnull Path outputFolder) {
-		if (!Files.isDirectory(outputFolder)) {
+		if (!Files.isDirectory(followable(outputFolder))) {
 			return List.of();
 		}
 		try (Stream<Path> files = Files.walk(outputFolder, FileVisitOption.FOLLOW_LINKS)) {

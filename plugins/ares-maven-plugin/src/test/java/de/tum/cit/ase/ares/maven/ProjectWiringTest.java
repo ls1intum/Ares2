@@ -3,9 +3,12 @@ package de.tum.cit.ase.ares.maven;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,7 +22,9 @@ import org.apache.maven.model.PluginExecution;
 import org.apache.maven.project.MavenProject;
 import org.codehaus.plexus.util.xml.Xpp3Dom;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildToolConfiguration;
 import de.tum.cit.ase.ares.api.jupiter.AresAutoInjectionSettings;
 
 /** Tests how the plugin changes a project's build in memory. */
@@ -177,9 +182,9 @@ class ProjectWiringTest {
 	}
 
 	/**
-	 * A test output folder that is, lies in or holds the student's output or
-	 * source folder is refused, since Ares trusts every class in it, while
-	 * Maven's own separate folders are accepted.
+	 * A test output folder that is, lies in or holds the student's output or source
+	 * folder is refused, since Ares trusts every class in it, while Maven's own
+	 * separate folders are accepted.
 	 */
 	@Test
 	void refusesATestOutputFolderSharedWithStudentCode() {
@@ -202,6 +207,45 @@ class ProjectWiringTest {
 		BothLanguages.assertRefused(AresRefusal.class, () -> ProjectWiring.refuseSharedTestOutput(inSources),
 				BothLanguages.PLUGIN, "ares.maven.testoutput.shared", inProject("/work/fixture/target/test-classes"),
 				inProject("/work/fixture/target/test-classes/generated"));
+	}
+
+	/**
+	 * A build whose class folder is the one {@code pom.xml} names passes, while one
+	 * a profile moved elsewhere, or one {@code pom.xml} names through a property
+	 * Ares cannot resolve, is refused.
+	 *
+	 * @param folder a project folder of the test's own
+	 * @throws IOException if the descriptor cannot be written
+	 */
+	@Test
+	void refusesAClassFolderAresDoesNotAnalyse(@TempDir Path folder) throws IOException {
+		Files.writeString(folder.resolve("pom.xml"), "<project><build><directory>out</directory></build></project>");
+		MavenProject named = onDisk(folder, "out/classes");
+		assertDoesNotThrow(() -> ProjectWiring.refuseUnreadOutput(named));
+		MavenProject moved = onDisk(folder, "elsewhere/classes");
+		BothLanguages.assertRefused(AresRefusal.class, () -> ProjectWiring.refuseUnreadOutput(moved),
+				BothLanguages.PLUGIN, "ares.maven.output.unread",
+				BuildToolConfiguration.canonicalise(folder.resolve("elsewhere/classes")),
+				BuildToolConfiguration.canonicalise(folder.resolve("out/classes")));
+		Files.writeString(folder.resolve("pom.xml"),
+				"<project><build><outputDirectory>${classes.folder}</outputDirectory></build></project>");
+		AresRefusal unreadable = assertThrows(AresRefusal.class, () -> ProjectWiring.refuseUnreadOutput(named));
+		assertTrue(unreadable.getMessage().contains("${classes.folder}"), unreadable.getMessage());
+	}
+
+	/**
+	 * A project whose descriptor lies in the given folder, with the given class
+	 * folder as Maven reports it after profiles.
+	 *
+	 * @param folder the project folder
+	 * @param output the class folder, relative to it
+	 * @return the project
+	 */
+	private static MavenProject onDisk(Path folder, String output) {
+		MavenProject project = project();
+		project.setFile(folder.resolve("pom.xml").toFile());
+		project.getBuild().setOutputDirectory(folder.resolve(output).toString());
+		return project;
 	}
 
 	/**

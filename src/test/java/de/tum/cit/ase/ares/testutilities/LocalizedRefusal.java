@@ -12,7 +12,7 @@ import org.junit.jupiter.api.function.Executable;
 import de.tum.cit.ase.ares.api.localization.Messages;
 
 /**
- * Asserts that a refusal carries a localized message in English and German,
+ * Asserts that a refusal carries a localised message in English and German,
  * computing the expected text through {@link Messages} as production does.
  */
 public final class LocalizedRefusal {

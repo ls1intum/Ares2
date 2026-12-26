@@ -120,6 +120,29 @@ class AresEngineGuardTest {
 				() -> guard.apply(testOf(OTHER_ENGINE)), "security.autoinjection.engine.unsupported", OTHER_ENGINE));
 	}
 
+	/**
+	 * A container of another engine that may register tests while it runs is
+	 * refused, since the tests it registers never pass the filter.
+	 */
+	@Test
+	void anotherEnginesDynamicContainerIsRefused() {
+		AresEngineGuard guard = new AresEngineGuard();
+		TestDescriptor container = mock(TestDescriptor.class);
+		when(container.getUniqueId()).thenReturn(UniqueId.forEngine(OTHER_ENGINE).append("container", "one"));
+		when(container.mayRegisterTests()).thenReturn(true);
+		during(guard, request("true"), () -> assertThrows(JUnitException.class, () -> guard.apply(container)));
+	}
+
+	/** A Jupiter container that may register tests is accepted. */
+	@Test
+	void jupitersDynamicContainerIsAccepted() {
+		AresEngineGuard guard = new AresEngineGuard();
+		TestDescriptor container = mock(TestDescriptor.class);
+		when(container.getUniqueId()).thenReturn(UniqueId.forEngine("junit-jupiter").append("container", "one"));
+		when(container.mayRegisterTests()).thenReturn(true);
+		during(guard, request("true"), () -> assertDoesNotThrow(() -> guard.apply(container)));
+	}
+
 	/** Without the plugin, every engine's tests are accepted. */
 	@Test
 	void withoutThePluginEveryEngineIsAccepted() {

@@ -581,6 +581,21 @@ class ReservedPackageBuildBoundaryTest {
 		}
 
 		/**
+		 * An output folder that is itself a link leading nowhere fails the scan, while
+		 * a folder that does not exist at all still holds nothing.
+		 *
+		 * @param elsewhere a folder outside the output folder
+		 * @throws Exception if the link cannot be made
+		 */
+		@Test
+		void refusesAnOutputFolderThatLeadsNowhere(@TempDir Path elsewhere) throws Exception {
+			ReservedBuildOutput boundary = ReservedBuildOutput.parse(PACKAGES, RESOURCES);
+			Path brokenOutput = link(elsewhere.resolve("classes"), elsewhere.resolve("absent"));
+			assertThrows(UncheckedIOException.class, () -> boundary.rejectedIn(brokenOutput));
+			assertEquals(List.of(), boundary.rejectedIn(elsewhere.resolve("missing")));
+		}
+
+		/**
 		 * Makes a symbolic link, skipping the test where the file system cannot.
 		 *
 		 * @param link   the link to make

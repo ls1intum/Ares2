@@ -224,8 +224,7 @@ class AresSettingsTest {
 
 	/**
 	 * A test folder that is a symbolic link into the student code does not make a
-	 * policy in it safe, while a real policy at the project root is still
-	 * accepted.
+	 * policy in it safe, while a real policy at the project root is still accepted.
 	 *
 	 * @throws Exception if the files or links cannot be made
 	 */

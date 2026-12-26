@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.jupiter;
 
 import java.io.PrintStream;
+import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -8,8 +9,10 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import org.apiguardian.api.API;
@@ -43,7 +46,6 @@ import org.junit.jupiter.api.extension.TestTemplateInvocationContextProvider;
 import org.junit.platform.commons.support.AnnotationSupport;
 import org.junit.platform.commons.support.ReflectionSupport;
 
-import de.tum.cit.ase.ares.api.context.TestContextUtils;
 import de.tum.cit.ase.ares.api.io.PermanentConsoleStreams;
 
 /**
@@ -60,8 +62,14 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 		AfterClassTemplateInvocationCallback, BeforeEachCallback, AfterEachCallback, BeforeTestExecutionCallback,
 		AfterTestExecutionCallback, ParameterResolver {
 
-	/** Captures and mirrors console output, as {@code @JupiterAresTest} does. */
-	private final JupiterIOExtension ioExtension;
+	/**
+	 * Makes the delegate that captures and mirrors console output, as
+	 * {@code @JupiterAresTest} does. It runs only once Ares supervises a test,
+	 * since making it puts Ares's streams in front of the console.
+	 */
+	private final Supplier<JupiterIOExtension> ioExtensionFactory;
+	/** The console delegate once made, or null before Ares supervised a test. */
+	private JupiterIOExtension ioExtension;
 	/** Applies the hidden-test and deadline rules. */
 	private final JupiterTestGuard testGuard;
 	/** Prepares the policy and arms the security checks. */
@@ -77,14 +85,23 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 
 	/** Creates the extension JUnit registers through the service file. */
 	public AresAutoInjectionExtension() {
-		this(new JupiterIOExtension(), new JupiterTestGuard(), new JupiterSecurityExtension(),
+		this(JupiterIOExtension::new, new JupiterTestGuard(), new JupiterSecurityExtension(),
 				new JupiterStrictTimeoutExtension());
 	}
 
 	/** Creates the extension around the given delegates, for tests. */
 	AresAutoInjectionExtension(JupiterIOExtension ioExtension, JupiterTestGuard testGuard,
 			JupiterSecurityExtension securityExtension, JupiterStrictTimeoutExtension timeoutExtension) {
-		this.ioExtension = ioExtension;
+		this(() -> ioExtension, testGuard, securityExtension, timeoutExtension);
+	}
+
+	/**
+	 * Creates the extension around the given delegates, the console delegate made
+	 * on first use only, for tests.
+	 */
+	AresAutoInjectionExtension(Supplier<JupiterIOExtension> ioExtensionFactory, JupiterTestGuard testGuard,
+			JupiterSecurityExtension securityExtension, JupiterStrictTimeoutExtension timeoutExtension) {
+		this.ioExtensionFactory = ioExtensionFactory;
 		this.testGuard = testGuard;
 		this.securityExtension = securityExtension;
 		this.timeoutExtension = timeoutExtension;
@@ -146,7 +163,7 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 		if (runs(JupiterStrictTimeoutExtension.class, extensionContext)) {
 			return timeoutExtension.evaluateExecutionCondition(extensionContext);
 		}
-		return ConditionEvaluationResult.enabled("Ares auto-injection disables no test"); //$NON-NLS-1$
+		return ConditionEvaluationResult.enabled("Ares auto-injection disables no test");
 	}
 
 	/**
@@ -261,7 +278,7 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 				.interceptTestFactoryMethod(inner, invocationContext, extensionContext));
 	}
 
-	/** Supervises a parameterized, repeated or other template invocation. */
+	/** Supervises a parameterised, repeated or other template invocation. */
 	@Override
 	public void interceptTestTemplateMethod(Invocation<Void> invocation,
 			ReflectiveInvocationContext<Method> invocationContext, ExtensionContext extensionContext) throws Throwable {
@@ -304,7 +321,7 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 			testGuard.beforeEach(extensionContext);
 		}
 		if (runs(JupiterIOExtension.class, extensionContext)) {
-			ioExtension.beforeEach(extensionContext);
+			io().beforeEach(extensionContext);
 		}
 	}
 
@@ -341,7 +358,7 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 			steps.add(() -> securityExtension.afterEach(extensionContext));
 		}
 		if (runs(JupiterIOExtension.class, extensionContext)) {
-			steps.add(() -> ioExtension.afterEach(extensionContext));
+			steps.add(() -> io().afterEach(extensionContext));
 		}
 		if (runs(JupiterTestGuard.class, extensionContext)) {
 			steps.add(() -> testGuard.afterEach(extensionContext));
@@ -393,13 +410,13 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 		return runs(JupiterIOExtension.class, extensionContext) && Object.class != type
 				&& parameterContext.getDeclaringExecutable() instanceof Method method
 				&& extensionContext.getTestMethod().filter(method::equals).isPresent()
-				&& ioExtension.providesControllerFor(type);
+				&& io().providesControllerFor(type);
 	}
 
 	/** Hands out the console tester of the running test. */
 	@Override
 	public Object resolveParameter(ParameterContext parameterContext, ExtensionContext extensionContext) {
-		return ioExtension.resolveParameter(parameterContext, extensionContext);
+		return io().resolveParameter(parameterContext, extensionContext);
 	}
 
 	/**
@@ -458,6 +475,14 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 		return chain;
 	}
 
+	/** The console delegate, made the first time Ares supervises a test. */
+	private synchronized JupiterIOExtension io() {
+		if (ioExtension == null) {
+			ioExtension = ioExtensionFactory.get();
+		}
+		return ioExtension;
+	}
+
 	/** Keeps this extension's console for the readiness line while Ares runs. */
 	private void keepConsoleIfSupervising(ExtensionContext extensionContext) {
 		if (AresAutoInjectionSettings.of(extensionContext).supervising()) {
@@ -480,21 +505,33 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 	}
 
 	/**
-	 * The Ares extensions the test, its class or an enclosing class registers
-	 * itself, through an Ares annotation, {@code @ExtendWith} or a
-	 * {@code @RegisterExtension} field.
+	 * The Ares extensions the test, its class or, for an inner class, an enclosing
+	 * class registers itself, through an Ares annotation, {@code @ExtendWith} or a
+	 * {@code @RegisterExtension} field. A static nested class does not count what
+	 * its enclosing class registers, since JUnit does not apply that to it.
 	 */
 	static Set<Class<?>> registeredAresExtensions(ExtensionContext extensionContext) {
-		JupiterContext testContext = JupiterContext.of(extensionContext);
 		Set<Class<?>> registered = new HashSet<>();
-		if (TestContextUtils.findAnnotationIn(testContext, JupiterAresTest.class).isPresent()) {
+		if (registrationScope(extensionContext)
+				.anyMatch(element -> AnnotationSupport.isAnnotated(element, JupiterAresTest.class))) {
 			registered.addAll(List.of(JupiterIOExtension.class, JupiterTestGuard.class, JupiterSecurityExtension.class,
 					JupiterStrictTimeoutExtension.class));
 		}
-		TestContextUtils.findRepeatableAnnotationsIn(testContext, ExtendWith.class)
+		registrationScope(extensionContext)
+				.flatMap(element -> AnnotationSupport.findRepeatableAnnotations(element, ExtendWith.class).stream())
 				.forEach(extendWith -> registered.addAll(List.of(extendWith.value())));
 		extensionContext.getTestClass().ifPresent(type -> addFieldRegistrations(type, extensionContext, registered));
 		return registered;
+	}
+
+	/**
+	 * The test method and the classes whose registrations JUnit applies to it: the
+	 * test class and, for an inner class, its enclosing classes.
+	 */
+	private static Stream<AnnotatedElement> registrationScope(ExtensionContext extensionContext) {
+		Stream<Class<?>> classes = extensionContext.getTestClass().map(type -> Stream.<Class<?>>iterate(type,
+				Objects::nonNull, AresAutoInjectionExtension::enclosingClassOfInner)).orElseGet(Stream::empty);
+		return Stream.concat(extensionContext.getTestMethod().stream(), classes);
 	}
 
 	/**

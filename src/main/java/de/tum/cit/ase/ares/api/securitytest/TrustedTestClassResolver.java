@@ -15,6 +15,10 @@ import javax.annotation.Nonnull;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 
+import net.bytebuddy.jar.asm.ClassReader;
+import net.bytebuddy.jar.asm.ClassVisitor;
+import net.bytebuddy.jar.asm.Opcodes;
+
 import de.tum.cit.ase.ares.api.localization.Messages;
 
 /**
@@ -61,7 +65,7 @@ public final class TrustedTestClassResolver {
 			try (Stream<Path> files = Files.walk(root)) {
 				List<String> names = new ArrayList<>();
 				files.filter(Files::isRegularFile).map(root::relativize).map(Path::toString)
-						.filter(TrustedTestClassResolver::isTopLevelClassFile)
+						.filter(file -> isTopLevelClassFile(file) && !isNestedClass(root.resolve(file)))
 						.forEach(file -> names.add(binaryNameOf(file)));
 				return names;
 			}
@@ -72,14 +76,62 @@ public final class TrustedTestClassResolver {
 	}
 
 	/**
-	 * Whether a relative file name is a top-level class, not a nested or info
-	 * class.
+	 * Whether a relative file name is a class file other than an info class. A name
+	 * with {@code $} may still be a nested class, which {@link #isNestedClass}
+	 * decides from the file itself.
 	 */
 	static boolean isTopLevelClassFile(String relativeFile) {
 		String fileName = relativeFile
 				.substring(Math.max(relativeFile.lastIndexOf('/'), relativeFile.lastIndexOf('\\')) + 1);
-		return fileName.endsWith(CLASS_SUFFIX) && fileName.indexOf('$') < 0 && !"module-info.class".equals(fileName)
+		return fileName.endsWith(CLASS_SUFFIX) && !"module-info.class".equals(fileName)
 				&& !"package-info.class".equals(fileName);
+	}
+
+	/**
+	 * Whether a class file holds a nested class. A name without {@code $} never
+	 * does. One with it is read, since {@code $} is legal in a top-level name too,
+	 * and a nested class names itself among its inner classes. A file that is no
+	 * readable class counts as nested, so it is never trusted.
+	 *
+	 * @param classFile the class file
+	 * @return whether it holds a nested class
+	 * @throws UncheckedIOException if the file cannot be read
+	 */
+	private static boolean isNestedClass(Path classFile) {
+		if (String.valueOf(classFile.getFileName()).indexOf('$') < 0) {
+			return false;
+		}
+		try {
+			ClassReader reader = new ClassReader(Files.readAllBytes(classFile));
+			NestedClassCheck check = new NestedClassCheck(reader.getClassName());
+			reader.accept(check, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+			return check.nested;
+		} catch (IOException exception) {
+			throw new UncheckedIOException(exception);
+		} catch (RuntimeException malformed) {
+			return true;
+		}
+	}
+
+	/** Reads whether a class names itself among its inner classes. */
+	private static final class NestedClassCheck extends ClassVisitor {
+
+		/** The class's own name, with slashes. */
+		private final String ownName;
+		/** Whether the class named itself among its inner classes. */
+		private boolean nested;
+
+		/** Creates the check for the class with the given name. */
+		private NestedClassCheck(String ownName) {
+			super(Opcodes.ASM9);
+			this.ownName = ownName;
+		}
+
+		/** Notes the class as nested when an inner-class entry names it. */
+		@Override
+		public void visitInnerClass(String name, String outerName, String innerName, int access) {
+			nested = nested || ownName.equals(name);
+		}
 	}
 
 	/** Turns a relative class file name into a dotted class name. */

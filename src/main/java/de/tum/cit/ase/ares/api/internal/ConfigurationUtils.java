@@ -492,11 +492,10 @@ public final class ConfigurationUtils {
 	}
 
 	/**
-	 * Reads ahead, under a build plugin, the policy files a test class can use: the
-	 * class's own or the standard policy, and each method's. A file that cannot be
-	 * read prints the failed readiness line; the test using it reports the error.
-	 * Only the first call per class reads, before any check is armed: finding a
-	 * file looks at the disk, which an armed check refuses.
+	 * Reads ahead, under a build plugin, the policy files a test class can use. A
+	 * file that cannot be read prints the failed readiness line. Only the first
+	 * call per class reads, before any check is armed, since an armed check refuses
+	 * the disk access finding a file needs.
 	 *
 	 * @param jupiter      the test context.
 	 * @param classContext the class context, whose run's store holds the cache.
@@ -1149,20 +1148,15 @@ public final class ConfigurationUtils {
 	}
 
 	/**
-	 * Requires a visibility entry to name a test Ares supervises: a method entry a
-	 * JUnit test method the class declares or inherits, a class entry a class that
-	 * has one, itself, in a supertype or in a {@code @Nested} class, and every such
-	 * test under an Ares annotation that gives it the same visibility. Any other
-	 * entry would never apply, so the test would silently keep its other
-	 * visibility, or run unsupervised.
+	 * Requires a visibility entry to name a test Ares supervises, under an Ares
+	 * annotation giving it the same visibility. Any other entry would never apply,
+	 * and the test would keep its other visibility or run unsupervised.
 	 *
 	 * @param field            the list the entry is in, for the message.
 	 * @param entry            the entry.
 	 * @param loader           the loader of the test classes.
-	 * @param pluginSupervises whether a build plugin supervises every test, so no
-	 *                         annotation is needed.
-	 * @throws SecurityException when the entry matches nothing, no test, an
-	 *                           unsupervised test, or contradicts an annotation.
+	 * @param pluginSupervises whether a build plugin supervises every test.
+	 * @throws SecurityException when the entry matches no supervised test.
 	 */
 	private static void requireMatch(String field, String entry, ClassLoader loader, boolean pluginSupervises) {
 		int hash = entry.indexOf('#');

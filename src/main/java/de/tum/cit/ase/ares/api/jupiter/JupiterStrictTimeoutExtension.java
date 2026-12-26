@@ -215,10 +215,10 @@ public class JupiterStrictTimeoutExtension implements UnifiedInvocationIntercept
 	}
 
 	/**
-	 * Runs one phase of a test under a time limit. A thread that appeared since the
-	 * last phase ended does not count: JUnit's own {@code @Timeout} starts one
-	 * there. It does count if the test had left a thread that still worked. A build
-	 * plugin that switched Ares off runs the phase without a limit.
+	 * Runs one phase of a test under a time limit. A thread JUnit's own
+	 * {@code @Timeout} started since the last phase does not count; one the test
+	 * left working does. With Ares switched off by a build plugin, no limit
+	 * applies.
 	 *
 	 * @param <T>        the type the phase returns
 	 * @param invocation the phase

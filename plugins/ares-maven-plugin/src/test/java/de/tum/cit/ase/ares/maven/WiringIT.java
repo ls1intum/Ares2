@@ -169,6 +169,58 @@ class WiringIT {
 		assertTrue(refusal.output().contains("already set ares.is-enabled-for-this-exercise"), refusal.output());
 	}
 
+	/**
+	 * JUnit settings and an argLine declared only at plugin level still reach the
+	 * tests of a test execution that has a configuration of its own, as Maven hands
+	 * the plugin level down to it.
+	 */
+	@Test
+	void keepsPluginLevelSettingsOfAnExecutionWithItsOwnConfiguration() {
+		MavenFixture fixture = new MavenFixture(folder).policy("JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ").plugin("""
+				            <plugin>
+				                <groupId>org.apache.maven.plugins</groupId>
+				                <artifactId>maven-surefire-plugin</artifactId>
+				                <version>3.7.0</version>
+				                <configuration>
+				                    <argLine>-Dfixture.inherited=yes</argLine>
+				                    %s
+				                </configuration>
+				                <executions>
+				                    <execution>
+				                        <id>default-test</id>
+				                        <configuration>
+				                            <trimStackTrace>false</trimStackTrace>
+				                        </configuration>
+				                    </execution>
+				                </executions>
+				            </plugin>
+				""".formatted(parameters("junit.jupiter.execution.timeout.test.method.default=1 ms")))
+				.write("src/test/java/org/example/InheritedTest.java", """
+						package org.example;
+
+						import static org.junit.jupiter.api.Assertions.assertEquals;
+
+						import org.junit.jupiter.api.Test;
+
+						class InheritedTest {
+						    @Test
+						    void seesTheInheritedArgument() {
+						        assertEquals("yes", System.getProperty("fixture.inherited"));
+						    }
+
+						    @Test
+						    void takesHalfASecond() throws Exception {
+						        Thread.sleep(500);
+						    }
+						}
+						""");
+		MavenFixture.Run run = fixture.run("test");
+		String report = fixture.report("org.example.InheritedTest");
+		assertTrue(passed(report, "seesTheInheritedArgument"), run.output());
+		assertTrue(report.contains("timed out after 1 millisecond"), run.output());
+		assertTrue(blocked(fixture.report(MavenFixture.TEST_CLASS), "readsForbidden"));
+	}
+
 	/** forkCount 0, in pom.xml or on the command line, is refused. */
 	@Test
 	void refusesForkCountZero() {

@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterAll;
@@ -49,11 +50,17 @@ class AresAutoInjectionExtensionTest {
 	/** What the auto-injected time-limit delegate was handed, in order. */
 	private static final List<String> TIMEOUT_EVENTS = new CopyOnWriteArrayList<>();
 
+	/** A folder of the test's own. */
 	@TempDir
 	Path temporaryFolder;
 
 	/** Records instead of reading a policy, as the auto-injected delegate. */
 	static class RecordingSecurityExtension extends JupiterSecurityExtension {
+		/**
+		 * Records the test instead of preparing it.
+		 *
+		 * @param context the context of the test
+		 */
 		@Override
 		void prepareSecurity(ExtensionContext context) {
 			AUTO_PREPARED.add(context.getUniqueId());
@@ -62,6 +69,11 @@ class AresAutoInjectionExtensionTest {
 
 	/** Records instead of reading a policy, as a test's own registration. */
 	public static class OwnSecurityExtension extends JupiterSecurityExtension {
+		/**
+		 * Records the test instead of preparing it.
+		 *
+		 * @param context the context of the test
+		 */
 		@Override
 		void prepareSecurity(ExtensionContext context) {
 			OWN_PREPARED.add(context.getUniqueId());
@@ -73,6 +85,15 @@ class AresAutoInjectionExtensionTest {
 	 * template class, as the auto-injected time-limit delegate.
 	 */
 	static class RecordingTimeoutExtension extends JupiterStrictTimeoutExtension {
+		/**
+		 * Records the method it wraps, then wraps it.
+		 *
+		 * @param invocation        the invocation
+		 * @param extensionContext  the context
+		 * @param invocationContext the method being run, if any
+		 * @return what the invocation returned
+		 * @throws Throwable what the invocation threw
+		 */
 		@Override
 		public <T> T interceptGenericInvocation(Invocation<T> invocation, ExtensionContext extensionContext,
 				Optional<ReflectiveInvocationContext<?>> invocationContext) throws Throwable {
@@ -80,18 +101,34 @@ class AresAutoInjectionExtensionTest {
 			return super.interceptGenericInvocation(invocation, extensionContext, invocationContext);
 		}
 
+		/**
+		 * Records the method it is asked about, then answers.
+		 *
+		 * @param extensionContext the context
+		 * @return the answer
+		 */
 		@Override
 		public ConditionEvaluationResult evaluateExecutionCondition(ExtensionContext extensionContext) {
 			extensionContext.getTestMethod().ifPresent(method -> TIMEOUT_EVENTS.add("asked " + method.getName()));
 			return super.evaluateExecutionCondition(extensionContext);
 		}
 
+		/**
+		 * Records that a template invocation starts.
+		 *
+		 * @param extensionContext the context
+		 */
 		@Override
 		public void beforeClassTemplateInvocation(ExtensionContext extensionContext) {
 			TIMEOUT_EVENTS.add("invocation starts");
 			super.beforeClassTemplateInvocation(extensionContext);
 		}
 
+		/**
+		 * Records that a template invocation ends.
+		 *
+		 * @param extensionContext the context
+		 */
 		@Override
 		public void afterClassTemplateInvocation(ExtensionContext extensionContext) {
 			TIMEOUT_EVENTS.add("invocation ends");
@@ -101,6 +138,12 @@ class AresAutoInjectionExtensionTest {
 
 	/** Disables the test named {@code refused}, as the security delegate. */
 	static class DisablingSecurityExtension extends RecordingSecurityExtension {
+		/**
+		 * Disables the test named {@code refused}.
+		 *
+		 * @param extensionContext the context
+		 * @return the answer
+		 */
 		@Override
 		public ConditionEvaluationResult evaluateExecutionCondition(ExtensionContext extensionContext) {
 			if (extensionContext.getTestMethod().map(Method::getName).filter("refused"::equals).isPresent()) {
@@ -124,17 +167,21 @@ class AresAutoInjectionExtensionTest {
 
 	/** A test with after-each and after-all methods. */
 	static class TidyUpFixture {
+		/** The extension under test. */
 		@RegisterExtension
 		static final AresAutoInjectionExtension EXTENSION = timeoutRecordingExtension(new RecordingSecurityExtension());
 
+		/** An after-all method. */
 		@AfterAll
 		static void tidyUpAll() {
 		}
 
+		/** A plain test. */
 		@Test
 		void test() {
 		}
 
+		/** An after-each method. */
 		@AfterEach
 		void tidyUp() {
 		}
@@ -144,12 +191,15 @@ class AresAutoInjectionExtensionTest {
 	@ParameterizedClass
 	@ValueSource(ints = { 1, 2 })
 	static class ClassTemplateFixture {
+		/** The extension under test. */
 		@RegisterExtension
 		static final AresAutoInjectionExtension EXTENSION = timeoutRecordingExtension(new RecordingSecurityExtension());
 
+		/** The run the template is in. */
 		@Parameter
 		int run;
 
+		/** A plain test of the template. */
 		@Test
 		void test() {
 			assertTrue(run > 0);
@@ -158,16 +208,32 @@ class AresAutoInjectionExtensionTest {
 
 	/** One test the security delegate disables and one it does not. */
 	static class ConditionFixture {
+		/** The extension under test. */
 		@RegisterExtension
 		static final AresAutoInjectionExtension EXTENSION = timeoutRecordingExtension(new DisablingSecurityExtension());
 
+		/** A test the delegate allows. */
 		@Test
 		void allowed() {
 		}
 
+		/** A test the delegate disables. */
 		@Test
 		void refused() {
 		}
+	}
+
+	/**
+	 * Builds the extension under test, counting how often it makes its console
+	 * delegate.
+	 *
+	 * @return the extension
+	 */
+	static AresAutoInjectionExtension countingExtension() {
+		return new AresAutoInjectionExtension(() -> {
+			IO_MADE.incrementAndGet();
+			return new JupiterIOExtension();
+		}, new JupiterTestGuard(), new RecordingSecurityExtension(), new JupiterStrictTimeoutExtension());
 	}
 
 	/** Builds the extension under test around the recording delegate. */
@@ -178,31 +244,46 @@ class AresAutoInjectionExtensionTest {
 
 	/** One test of every Jupiter kind, none carrying an Ares annotation. */
 	static class EveryKindFixture {
+		/** The extension under test. */
 		@RegisterExtension
 		static final AresAutoInjectionExtension EXTENSION = recordingExtension();
 
+		/** A plain test. */
 		@Test
 		void plain() {
 		}
 
+		/**
+		 * A parameterised test.
+		 *
+		 * @param value the argument
+		 */
 		@ParameterizedTest
 		@ValueSource(ints = { 1, 2 })
 		void parameterised(int value) {
 			assertTrue(value > 0);
 		}
 
+		/** A repeated test. */
 		@RepeatedTest(2)
 		void repeated() {
 		}
 
+		/**
+		 * A test factory.
+		 *
+		 * @return one dynamic test
+		 */
 		@TestFactory
 		Stream<DynamicTest> factory() {
 			return Stream.of(DynamicTest.dynamicTest("dynamic", () -> {
 			}));
 		}
 
+		/** A nested class. */
 		@Nested
 		class Inner {
+			/** A plain test in the nested class. */
 			@Test
 			void nestedPlain() {
 			}
@@ -212,9 +293,11 @@ class AresAutoInjectionExtensionTest {
 	/** A test that registers the security extension itself. */
 	@ExtendWith(OwnSecurityExtension.class)
 	static class OwnRegistrationFixture {
+		/** The extension under test. */
 		@RegisterExtension
 		static final AresAutoInjectionExtension EXTENSION = recordingExtension();
 
+		/** A test under its own registration. */
 		@Test
 		void registered() {
 		}
@@ -222,12 +305,15 @@ class AresAutoInjectionExtensionTest {
 
 	/** A test that registers the I/O extension itself, in a static field. */
 	static class OwnIOFieldFixture {
+		/** The extension under test. */
 		@RegisterExtension
 		static final AresAutoInjectionExtension EXTENSION = recordingExtension();
 
+		/** The test's own I/O extension. */
 		@RegisterExtension
 		static final JupiterIOExtension IO = new JupiterIOExtension();
 
+		/** A plain test. */
 		@Test
 		void test() {
 		}
@@ -238,29 +324,76 @@ class AresAutoInjectionExtensionTest {
 	 * declared type does not show it.
 	 */
 	static class OwnIOValueFixture {
+		/** The extension under test. */
 		@RegisterExtension
 		static final AresAutoInjectionExtension EXTENSION = recordingExtension();
 
+		/** The test's own I/O extension. */
 		@RegisterExtension
 		final Extension io = new JupiterIOExtension();
 
+		/** A plain test. */
 		@Test
 		void test() {
+		}
+	}
+
+	/** How often the console delegate of {@link LazyIOFixture} was made. */
+	private static final AtomicInteger IO_MADE = new AtomicInteger();
+
+	/**
+	 * A plain test whose extension counts how often it makes its console delegate.
+	 */
+	static class LazyIOFixture {
+		/** The extension under test, making its console delegate through a counter. */
+		@RegisterExtension
+		static final AresAutoInjectionExtension EXTENSION = countingExtension();
+
+		/** A plain test. */
+		@Test
+		void test() {
+		}
+	}
+
+	/**
+	 * A class carrying an Ares annotation, which JUnit does not apply to its static
+	 * nested class.
+	 */
+	@Public
+	static class AnnotatedOuterFixture {
+		/** A plain test in a static nested class of the annotated class. */
+		static class StaticInner {
+			/** The extension under test, counting its console delegate. */
+			@RegisterExtension
+			static final AresAutoInjectionExtension EXTENSION = countingExtension();
+
+			/** A plain test. */
+			@Test
+			void plainInStaticInner() {
+			}
 		}
 	}
 
 	/** A test asking for parameters another resolver provides. */
 	@WithIOManager(NoisyIOManager.class)
 	static class ParameterFixture {
+		/** The extension under test. */
 		@RegisterExtension
 		static final AresAutoInjectionExtension EXTENSION = recordingExtension();
 
+		/**
+		 * A test asking for two parameters.
+		 *
+		 * @param info     the test's information
+		 * @param reporter the test's reporter
+		 */
 		@Test
 		void test(TestInfo info, TestReporter reporter) {
 			assertTrue(info.getDisplayName() != null && reporter != null);
 		}
 	}
 
+	/** Forgets what an earlier test recorded. */
 	@BeforeEach
 	void clear() {
 		AUTO_PREPARED.clear();
@@ -269,16 +402,28 @@ class AresAutoInjectionExtensionTest {
 		NoisyIOManager.BUILT.set(0);
 	}
 
+	/**
+	 * The settings of an active build plugin.
+	 *
+	 * @return the settings
+	 */
 	private Map<String, String> active() {
 		Map<String, String> parameters = AutoInjectionRun.activeParameters(temporaryFolder.toString());
 		parameters.put(AutoInjectionRun.AUTODETECTION, "false");
 		return parameters;
 	}
 
+	/**
+	 * Whether the delegate prepared a test whose identifier holds the fragment.
+	 *
+	 * @param fragment the fragment
+	 * @return whether it did
+	 */
 	private static boolean prepared(String fragment) {
 		return AUTO_PREPARED.stream().anyMatch(uniqueId -> uniqueId.contains(fragment));
 	}
 
+	/** Arms every test kind. */
 	@Test
 	void armsEveryTestKind() {
 		AutoInjectionRun.run(active(), selectClass(EveryKindFixture.class)).testEvents()
@@ -288,6 +433,7 @@ class AresAutoInjectionExtensionTest {
 		}
 	}
 
+	/** Stands down where the test registers the security extension itself. */
 	@Test
 	void standsDownWhereTheTestRegistersTheSecurityExtensionItself() {
 		AutoInjectionRun.run(active(), selectClass(OwnRegistrationFixture.class)).testEvents()
@@ -306,6 +452,7 @@ class AresAutoInjectionExtensionTest {
 				.testEvents().assertStatistics(statistics -> statistics.failed(0).succeeded(2));
 	}
 
+	/** Inert without activation parameter. */
 	@Test
 	void inertWithoutActivationParameter() {
 		Map<String, String> parameters = active();
@@ -315,6 +462,7 @@ class AresAutoInjectionExtensionTest {
 		assertTrue(AUTO_PREPARED.isEmpty(), AUTO_PREPARED.toString());
 	}
 
+	/** Inert when the exercise switches Ares off. */
 	@Test
 	void inertWhenTheExerciseSwitchesAresOff() {
 		Map<String, String> parameters = active();
@@ -322,6 +470,36 @@ class AresAutoInjectionExtensionTest {
 		AutoInjectionRun.run(parameters, selectClass(EveryKindFixture.class)).testEvents()
 				.assertStatistics(statistics -> statistics.failed(0).succeeded(7));
 		assertTrue(AUTO_PREPARED.isEmpty(), AUTO_PREPARED.toString());
+	}
+
+	/**
+	 * The console delegate, which puts Ares's streams in front of the console, is
+	 * made only once Ares supervises a test, never in a run without Ares.
+	 */
+	@Test
+	void makesTheConsoleDelegateOnlyOnceAresSupervises() {
+		IO_MADE.set(0);
+		Map<String, String> inactive = active();
+		inactive.remove(AresAutoInjectionSettings.ACTIVE);
+		AutoInjectionRun.run(inactive, selectClass(LazyIOFixture.class)).testEvents()
+				.assertStatistics(statistics -> statistics.failed(0).succeeded(1));
+		assertEquals(0, IO_MADE.get());
+		AutoInjectionRun.run(active(), selectClass(LazyIOFixture.class)).testEvents()
+				.assertStatistics(statistics -> statistics.failed(0).succeeded(1));
+		assertEquals(1, IO_MADE.get());
+	}
+
+	/**
+	 * A static nested class is supervised even when its enclosing class carries an
+	 * Ares annotation, since JUnit applies that annotation's extensions only to
+	 * inner classes.
+	 */
+	@Test
+	void supervisesAStaticNestedClassOfAnAnnotatedClass() {
+		IO_MADE.set(0);
+		AutoInjectionRun.run(active(), selectClass(AnnotatedOuterFixture.StaticInner.class)).testEvents()
+				.assertStatistics(statistics -> statistics.failed(0).succeeded(1));
+		assertEquals(1, IO_MADE.get());
 	}
 
 	/**

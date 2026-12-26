@@ -81,6 +81,7 @@ public class AresLifecycleParticipant extends AbstractMavenLifecycleParticipant 
 			return;
 		}
 		ProjectWiring.refuseSharedTestOutput(project);
+		ProjectWiring.refuseUnreadOutput(project);
 		ProjectWiring.refuseForkCountZero(project, session.getUserProperties(), session.getSystemProperties());
 		ProjectWiring.addDependencies(project, versions, settings.weaverEnabled());
 		if (settings.weaverEnabled()) {

@@ -3,12 +3,15 @@ package de.tum.cit.ase.ares.api.jupiter;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.FileSystemException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -21,6 +24,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.platform.engine.support.descriptor.ClassSource;
 import org.junit.platform.launcher.LauncherDiscoveryRequest;
 import org.junit.platform.launcher.TestIdentifier;
@@ -416,6 +420,27 @@ class PolicyFilesOfTheRunTest {
 						.contains(project.resolve("class-fixture/OuterPolicy.yaml"),
 								project.resolve("src/test/resources/StandardPolicy.yaml"))
 						.doesNotContain(Path.of("class-fixture/OuterPolicy.yaml").toAbsolutePath());
+	}
+
+	/**
+	 * A policy path stepping out of a link is protected both as named and as the
+	 * file system reads it, so the file the reader selects is protected too.
+	 *
+	 * @param project the plugin's project folder
+	 * @throws IOException if the folders, files or link cannot be made
+	 */
+	@Test
+	void aPolicySteppingOutOfALinkIsProtectedWhereTheFileSystemLeads(@TempDir Path project) throws IOException {
+		Path target = Files.createDirectories(project.resolve("alternate/sub"));
+		Path named = Files.writeString(project.resolve("alternate/Later.yaml"), "named");
+		try {
+			Files.createSymbolicLink(project.resolve("link"), target);
+		} catch (UnsupportedOperationException | FileSystemException unsupported) {
+			assumeTrue(false, "symbolic links are not available: " + unsupported.getMessage());
+		}
+		assertThat(PolicyFilesOfTheRun.namedWith(Optional.empty(), List.of(), project,
+				Optional.of(Path.of("link/../Later.yaml")))).contains(project.resolve("link/../Later.yaml"),
+						named.toRealPath());
 	}
 
 	/** The class of a running test is searched even without a plan. */

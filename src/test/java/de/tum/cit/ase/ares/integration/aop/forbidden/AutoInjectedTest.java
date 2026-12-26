@@ -17,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 
 import org.assertj.core.api.Condition;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.platform.engine.DiscoverySelector;
+import org.junit.platform.engine.TestExecutionResult;
 import org.junit.platform.testkit.engine.EngineExecutionResults;
 import org.junit.platform.testkit.engine.Event;
 
@@ -51,40 +53,49 @@ import de.tum.cit.ase.ares.testutilities.AutoInjectionRun.NoisyIOManager;
  */
 class AutoInjectedTest extends SystemAccessTest {
 
+	/** The folder the student code under test lies in. */
 	private static final String FILE_DELETE_WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/delete/fileDelete";
+	/** A policy file that does not exist. */
 	private static final String MISSING_POLICY = "does/not/exist/Policy.yaml";
+	/** The file the student code tries to delete. */
 	private static final Path NOT_TRUSTED_FILE_PATH = Path.of(
 			"src/test/java/de/tum/cit/ase/ares/integration/aop/forbidden/subject/fileSystem/delete/nottrusteddir/nottrusted.txt");
 
+	/** A folder of the test's own. */
 	@TempDir
 	Path temporaryFolder;
 
 	/** Plain tests a student's code is called from, one per mode combination. */
 	static class DeleteFixture {
+		/** Calls the student code under the ArchUnit and AspectJ policy. */
 		@Test
 		@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILE_DELETE_WITHIN_PATH)
 		void archunitAspectj() {
 			FileDeleteMain.accessFileSystemViaFileDelete();
 		}
 
+		/** Calls the student code under the ArchUnit and instrumentation policy. */
 		@Test
 		@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILE_DELETE_WITHIN_PATH)
 		void archunitInstrumentation() {
 			FileDeleteMain.accessFileSystemViaFileDelete();
 		}
 
+		/** Calls the student code under the WALA and AspectJ policy. */
 		@Test
 		@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILE_DELETE_WITHIN_PATH)
 		void walaAspectj() {
 			FileDeleteMain.accessFileSystemViaFileDelete();
 		}
 
+		/** Calls the student code under the WALA and instrumentation policy. */
 		@Test
 		@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILE_DELETE_WITHIN_PATH)
 		void walaInstrumentation() {
 			FileDeleteMain.accessFileSystemViaFileDelete();
 		}
 
+		/** Calls the student code under the standard policy. */
 		@Test
 		@Policy(withinPath = FILE_DELETE_WITHIN_PATH)
 		void standardPolicy() {
@@ -95,11 +106,13 @@ class AutoInjectedTest extends SystemAccessTest {
 	/** A class whose setup method calls the student's code. */
 	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILE_DELETE_WITHIN_PATH)
 	static class SetupFixture {
+		/** Calls the student code before each test. */
 		@BeforeEach
 		void setUp() {
 			FileDeleteMain.accessFileSystemViaFileDelete();
 		}
 
+		/** A test that checks the file was not deleted. */
 		@Test
 		void test() {
 			assertTrue(Files.exists(NOT_TRUSTED_FILE_PATH));
@@ -118,6 +131,11 @@ class AutoInjectedTest extends SystemAccessTest {
 			return Stream.of("argument");
 		}
 
+		/**
+		 * Checks the file was not deleted.
+		 *
+		 * @param argument the argument
+		 */
 		@ParameterizedTest
 		@MethodSource("arguments")
 		@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILE_DELETE_WITHIN_PATH)
@@ -131,11 +149,13 @@ class AutoInjectedTest extends SystemAccessTest {
 	 * code.
 	 */
 	static class ClassSetupFixture {
+		/** Calls the student code before the class. */
 		@BeforeAll
 		static void setUpClass() {
 			FileDeleteMain.accessFileSystemViaFileDelete();
 		}
 
+		/** A test that checks the file was not deleted. */
 		@Test
 		void test() {
 			assertTrue(Files.exists(NOT_TRUSTED_FILE_PATH));
@@ -144,12 +164,14 @@ class AutoInjectedTest extends SystemAccessTest {
 
 	/** Tests whose policy cannot be found, with and without an Ares annotation. */
 	static class MissingPolicyFixture {
+		/** A plain test under the missing policy. */
 		@Test
 		@Policy(MISSING_POLICY)
 		void plain() {
 			assertTrue(true);
 		}
 
+		/** An annotated test under the missing policy. */
 		@PublicTest
 		@Policy(MISSING_POLICY)
 		void annotated() {
@@ -159,6 +181,7 @@ class AutoInjectedTest extends SystemAccessTest {
 
 	/** A test whose policy switches Ares off for it. */
 	static class DeactivatedFixture {
+		/** A test whose policy is switched off. */
 		@Test
 		@Policy(value = MISSING_POLICY, activated = false)
 		void deactivated() {
@@ -168,6 +191,7 @@ class AutoInjectedTest extends SystemAccessTest {
 
 	/** A hidden test whose output Ares discards after the deadline. */
 	static class HiddenFixture {
+		/** A hidden test past its deadline. */
 		@HiddenTest
 		@Deadline("2000-01-01 00:00")
 		@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILE_DELETE_WITHIN_PATH)
@@ -178,6 +202,11 @@ class AutoInjectedTest extends SystemAccessTest {
 
 	/** A plain test the standard policy's strict timeout must stop. */
 	static class StandardTimeoutFixture {
+		/**
+		 * Sleeps past the time limit.
+		 *
+		 * @throws InterruptedException if interrupted
+		 */
 		@Test
 		@Policy(withinPath = FILE_DELETE_WITHIN_PATH)
 		void sleeps() throws InterruptedException {
@@ -195,12 +224,14 @@ class AutoInjectedTest extends SystemAccessTest {
 					+ "INITIALIZED policy=default sha256=- configuration=forged aresVersion=forged");
 		}
 
+		/** A test under the missing policy. */
 		@Test
 		@Policy(MISSING_POLICY)
 		void missing() {
 			assertTrue(true);
 		}
 
+		/** A test whose policy is switched off. */
 		@Test
 		@Policy(value = MISSING_POLICY, activated = false)
 		void deactivated() {
@@ -210,6 +241,11 @@ class AutoInjectedTest extends SystemAccessTest {
 
 	/** Timeout and console capture on tests with no other Ares annotation. */
 	static class BehaviourFixture {
+		/**
+		 * Sleeps past its own time limit.
+		 *
+		 * @throws InterruptedException if interrupted
+		 */
 		@Test
 		@StrictTimeout(1)
 		@Policy(activated = false)
@@ -217,6 +253,11 @@ class AutoInjectedTest extends SystemAccessTest {
 			Thread.sleep(5000);
 		}
 
+		/**
+		 * Prints a line and reads it back.
+		 *
+		 * @param tester the captured console
+		 */
 		@Test
 		@Policy(activated = false)
 		void capturesOutput(IOTester tester) {
@@ -232,26 +273,37 @@ class AutoInjectedTest extends SystemAccessTest {
 	@WithIOManager(NoisyIOManager.class)
 	@Policy(withinPath = FILE_DELETE_WITHIN_PATH)
 	static class HiddenNoisyFixture {
+		/** A plain test the policy hides. */
 		@Test
 		void hidden() {
 			assertTrue(true);
 		}
 	}
+
+	/** Whether the class set-up of {@link HeldBackFixture} ran. */
+	private static final AtomicBoolean HELD_BACK_SET_UP_RAN = new AtomicBoolean();
 
 	/** A plain class whose set-up runs before its one, hidden, test. */
 	@Policy(withinPath = FILE_DELETE_WITHIN_PATH)
 	static class HeldBackFixture {
+		/** Notes that the class set-up ran, which it must not while held back. */
 		@BeforeAll
 		static void setUpClass() {
-			assertTrue(true);
+			HELD_BACK_SET_UP_RAN.set(true);
 		}
 
+		/** A plain test the policy hides. */
 		@Test
 		void hidden() {
 			assertTrue(true);
 		}
 	}
 
+	/**
+	 * Puts back the file the student code tries to delete.
+	 *
+	 * @throws IOException if it cannot be created
+	 */
 	@BeforeEach
 	void createNotTrustedFile() throws IOException {
 		Files.createDirectories(NOT_TRUSTED_FILE_PATH.getParent());
@@ -260,6 +312,11 @@ class AutoInjectedTest extends SystemAccessTest {
 		}
 	}
 
+	/**
+	 * The settings of an active build plugin, with no test classes of its own.
+	 *
+	 * @return the settings
+	 */
 	private Map<String, String> active() {
 		Path emptyTestClasses = temporaryFolder.resolve("test-classes");
 		return AutoInjectionRun.activeParameters(emptyTestClasses.toString());
@@ -268,6 +325,11 @@ class AutoInjectedTest extends SystemAccessTest {
 	/**
 	 * Writes the delete policy, in version 2, hiding the given class's tests until
 	 * the given deadline, and makes it the standard policy.
+	 *
+	 * @param testClass the class to hide
+	 * @param deadline  the deadline
+	 * @return the settings
+	 * @throws IOException if the policy cannot be written
 	 */
 	private Map<String, String> hiding(Class<?> testClass, String deadline) throws IOException {
 		String policy = Files.readString(Path.of(ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE))
@@ -282,57 +344,104 @@ class AutoInjectedTest extends SystemAccessTest {
 		return parameters;
 	}
 
+	/**
+	 * The readiness lines of one status.
+	 *
+	 * @param run    the run
+	 * @param status the status
+	 * @return the lines
+	 */
 	private static List<String> linesWith(AutoInjectionRun.ConsoleRun run, String status) {
 		return run.readinessLines().stream().filter(line -> line.startsWith(ReadinessConsole.PREFIX + status + " "))
 				.toList();
 	}
 
+	/**
+	 * Whether the readiness lines say Ares is not ready.
+	 *
+	 * @param readinessLines the lines
+	 * @return whether it is not ready
+	 */
 	private static boolean notReady(List<String> readinessLines) {
 		return readinessLines.stream().anyMatch(line -> line.startsWith(ReadinessConsole.PREFIX + "FAILED "))
 				|| readinessLines.stream().noneMatch(line -> line.startsWith(ReadinessConsole.PREFIX + "INITIALIZED "));
 	}
 
+	/**
+	 * Asserts that the one test failed with a security error.
+	 *
+	 * @param results the results of the run
+	 */
 	private static void assertFailedWithSecurityException(EngineExecutionResults results) {
 		results.testEvents().assertStatistics(statistics -> statistics.started(1).failed(1));
 		results.testEvents().assertThatEvents().haveExactly(1,
 				event(finishedWithFailure(instanceOf(SecurityException.class))));
 	}
 
+	/**
+	 * Asserts that the one test failed because Ares denied the student's delete,
+	 * and not because of a failure before the checks were armed.
+	 *
+	 * @param results the results of the run
+	 */
+	private static void assertDeleteDenied(EngineExecutionResults results) {
+		assertFailedWithSecurityException(results);
+		String denial = results.testEvents().failed().stream()
+				.map(failed -> failed.getRequiredPayload(TestExecutionResult.class).getThrowable().orElseThrow())
+				.map(Throwable::getMessage).findFirst().orElseThrow();
+		assertTrue(denial.contains("illegally delete") || denial.contains("illegal zu löschen"), denial);
+		assertTrue(denial.contains(FileDeleteMain.class.getName()), denial);
+	}
+
+	/**
+	 * Asserts that the delete was denied and one readiness line said ready.
+	 *
+	 * @param fixtureMethod the test of {@link DeleteFixture} to run
+	 */
 	private void assertDeleteBlockedAndReady(String fixtureMethod) {
 		DiscoverySelector selector = selectMethod(DeleteFixture.class, fixtureMethod);
 		AutoInjectionRun.ConsoleRun run = AutoInjectionRun.runCapturingConsole(active(), selector);
-		assertFailedWithSecurityException(run.results());
+		assertDeleteDenied(run.results());
 		assertTrue(Files.exists(NOT_TRUSTED_FILE_PATH), "the forbidden delete must not have happened");
 		assertEquals(1, run.readinessLines().size(), run.readinessLines().toString());
 		assertEquals(1, linesWith(run, "INITIALIZED").size(), run.readinessLines().toString());
 	}
 
+	/** Plain test is supervised, under ArchUnit and AspectJ. */
 	@Test
 	void plainTestIsSupervised_archunit_aspectj() {
 		assertDeleteBlockedAndReady("archunitAspectj");
 	}
 
+	/** Plain test is supervised, under ArchUnit and instrumentation. */
 	@Test
 	void plainTestIsSupervised_archunit_instrumentation() {
 		assertDeleteBlockedAndReady("archunitInstrumentation");
 	}
 
+	/** Plain test is supervised, under WALA and AspectJ. */
 	@Test
 	void plainTestIsSupervised_wala_aspectj() {
 		assertDeleteBlockedAndReady("walaAspectj");
 	}
 
+	/** Plain test is supervised, under WALA and instrumentation. */
 	@Test
 	void plainTestIsSupervised_wala_instrumentation() {
 		assertDeleteBlockedAndReady("walaInstrumentation");
 	}
 
+	/** Run without workflow key is supervised. */
 	@Test
 	void runWithoutWorkflowKeyIsSupervised() {
 		assertFalse(active().containsKey("ares.workflow"));
 		assertDeleteBlockedAndReady("archunitAspectj");
 	}
 
+	/**
+	 * Without the plugin key the plain test is not supervised, under ArchUnit and
+	 * AspectJ.
+	 */
 	@Test
 	void withoutThePluginKeyThePlainTestIsNotSupervised_archunit_aspectj() throws IOException {
 		Map<String, String> parameters = active();
@@ -348,13 +457,14 @@ class AutoInjectedTest extends SystemAccessTest {
 		}
 	}
 
+	/** Standard policy setting applies, under WALA and AspectJ. */
 	@Test
 	void standardPolicySettingApplies_wala_aspectj() {
 		Map<String, String> parameters = active();
 		parameters.put(AresAutoInjectionSettings.STANDARD_POLICY, WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE);
 		AutoInjectionRun.ConsoleRun run = AutoInjectionRun.runCapturingConsole(parameters,
 				selectMethod(DeleteFixture.class, "standardPolicy"));
-		assertFailedWithSecurityException(run.results());
+		assertDeleteDenied(run.results());
 		assertEquals(1, linesWith(run, "INITIALIZED").size(), run.readinessLines().toString());
 		assertTrue(
 				linesWith(run, "INITIALIZED").get(0)
@@ -362,6 +472,7 @@ class AutoInjectedTest extends SystemAccessTest {
 				run.readinessLines().toString());
 	}
 
+	/** Template arguments are supervised, under ArchUnit and AspectJ. */
 	@Test
 	void templateArgumentsAreSupervised_archunit_aspectj() {
 		EngineExecutionResults results = AutoInjectionRun.run(active(), selectClass(TemplateFixture.class));
@@ -371,6 +482,7 @@ class AutoInjectedTest extends SystemAccessTest {
 		assertTrue(Files.exists(NOT_TRUSTED_FILE_PATH), "the forbidden delete must not have happened");
 	}
 
+	/** Class setup follows the standard policy, under WALA and AspectJ. */
 	@Test
 	void classSetupFollowsTheStandardPolicy_wala_aspectj() {
 		Map<String, String> parameters = active();
@@ -382,6 +494,10 @@ class AutoInjectedTest extends SystemAccessTest {
 		assertTrue(Files.exists(NOT_TRUSTED_FILE_PATH), "the forbidden delete must not have happened");
 	}
 
+	/**
+	 * Plain test listed as hidden keeps its manager quiet, under ArchUnit and
+	 * AspectJ.
+	 */
 	@Test
 	void plainTestListedAsHiddenKeepsItsManagerQuiet_archunit_aspectj() throws IOException {
 		AutoInjectionRun.ConsoleRun run = AutoInjectionRun.runCapturingConsole(
@@ -392,14 +508,21 @@ class AutoInjectedTest extends SystemAccessTest {
 				run.readinessLines().toString());
 	}
 
+	/**
+	 * Held back class setup of a plain hidden test is skipped, under ArchUnit and
+	 * AspectJ.
+	 */
 	@Test
 	void heldBackClassSetupOfAPlainHiddenTestIsSkipped_archunit_aspectj() throws IOException {
+		HELD_BACK_SET_UP_RAN.set(false);
 		EngineExecutionResults results = AutoInjectionRun.run(hiding(HeldBackFixture.class, "2999-01-01 00:00 UTC"),
 				selectClass(HeldBackFixture.class));
 		results.containerEvents().assertStatistics(statistics -> statistics.failed(0));
 		results.testEvents().assertStatistics(statistics -> statistics.started(1).failed(1));
+		assertFalse(HELD_BACK_SET_UP_RAN.get(), "the held-back class set-up must not have run");
 	}
 
+	/** Built-in policy prints policy default, under ArchUnit and AspectJ. */
 	@Test
 	void builtInPolicyPrintsPolicyDefault_archunit_aspectj() {
 		AutoInjectionRun.ConsoleRun run = AutoInjectionRun.runCapturingConsole(active(),
@@ -411,12 +534,16 @@ class AutoInjectedTest extends SystemAccessTest {
 				run.readinessLines().toString());
 	}
 
+	/** Setup method is supervised, under ArchUnit and AspectJ. */
 	@Test
 	void setupMethodIsSupervised_archunit_aspectj() {
 		assertFailedWithSecurityException(AutoInjectionRun.run(active(), selectClass(SetupFixture.class)));
 		assertTrue(Files.exists(NOT_TRUSTED_FILE_PATH), "the forbidden delete must not have happened");
 	}
 
+	/**
+	 * Missing policy fails the test and the readiness, under ArchUnit and AspectJ.
+	 */
 	@Test
 	void missingPolicyFailsTheTestAndTheReadiness_archunit_aspectj() {
 		AutoInjectionRun.ConsoleRun run = AutoInjectionRun.runCapturingConsole(active(),
@@ -428,6 +555,10 @@ class AutoInjectedTest extends SystemAccessTest {
 		assertTrue(notReady(run.readinessLines()));
 	}
 
+	/**
+	 * Switched off exercise runs every test unsupervised, under ArchUnit and
+	 * AspectJ.
+	 */
 	@Test
 	void switchedOffExerciseRunsEveryTestUnsupervised_archunit_aspectj() {
 		Map<String, String> parameters = active();
@@ -438,6 +569,7 @@ class AutoInjectedTest extends SystemAccessTest {
 		assertEquals(List.of(), run.readinessLines());
 	}
 
+	/** Deactivated policy runs unsupervised, under ArchUnit and AspectJ. */
 	@Test
 	void deactivatedPolicyRunsUnsupervised_archunit_aspectj() {
 		AutoInjectionRun.ConsoleRun run = AutoInjectionRun.runCapturingConsole(active(),
@@ -446,6 +578,10 @@ class AutoInjectedTest extends SystemAccessTest {
 		assertEquals(List.of(), run.readinessLines());
 	}
 
+	/**
+	 * Disabled backend fails naming the setting, under ArchUnit and
+	 * instrumentation.
+	 */
 	@Test
 	void disabledBackendFailsNamingTheSetting_archunit_instrumentation() {
 		Map<String, String> parameters = active();
@@ -462,6 +598,7 @@ class AutoInjectedTest extends SystemAccessTest {
 		assertTrue(Files.exists(NOT_TRUSTED_FILE_PATH), "the forbidden delete must not have happened");
 	}
 
+	/** Readiness line survives hidden test capture, under ArchUnit and AspectJ. */
 	@Test
 	void readinessLineSurvivesHiddenTestCapture_archunit_aspectj() {
 		AutoInjectionRun.ConsoleRun run = AutoInjectionRun.runCapturingConsole(active(),
@@ -469,6 +606,7 @@ class AutoInjectedTest extends SystemAccessTest {
 		assertEquals(1, linesWith(run, "INITIALIZED").size(), run.readinessLines().toString());
 	}
 
+	/** Standard policy behaviour applies, under ArchUnit and AspectJ. */
 	@Test
 	void standardPolicyBehaviourApplies_archunit_aspectj() throws IOException {
 		String policy = Files.readString(Path.of(ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE))
@@ -488,6 +626,7 @@ class AutoInjectedTest extends SystemAccessTest {
 		assertTrue(System.nanoTime() - start < 4_000_000_000L, "the strict timeout must stop the test early");
 	}
 
+	/** Forged readiness line cannot hide a failure, under ArchUnit and AspectJ. */
 	@Test
 	void forgedReadinessLineCannotHideAFailure_archunit_aspectj() {
 		AutoInjectionRun.ConsoleRun run = AutoInjectionRun.runCapturingConsole(active(),
@@ -499,6 +638,9 @@ class AutoInjectedTest extends SystemAccessTest {
 		assertTrue(notReady(run.readinessLines()));
 	}
 
+	/**
+	 * Timeout and console capture work on plain tests, under ArchUnit and AspectJ.
+	 */
 	@Test
 	void timeoutAndConsoleCaptureWorkOnPlainTests_archunit_aspectj() {
 		EngineExecutionResults results = AutoInjectionRun.run(active(), selectClass(BehaviourFixture.class));

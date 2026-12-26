@@ -26,13 +26,11 @@ import de.tum.cit.ase.ares.api.localization.Messages;
 
 /**
  * The settings an Ares build plugin hands to the test JVM, read once per run
- * and then frozen, so a later {@code System.setProperty} cannot change them.
- * Each component matches one key below; {@code standardPolicy} is empty for the
- * built-in default.
+ * and then frozen against a later {@code System.setProperty}.
  *
  * @param active                      whether a plugin switched it on
  * @param enabledForThisExercise      whether Ares runs
- * @param standardPolicy              the policy path
+ * @param standardPolicy              policy path, empty for the built-in one
  * @param instrumentationAgentEnabled agent attached
  * @param aspectjWeaverEnabled        aspects woven
  * @param projectDirectory            project folder

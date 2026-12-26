@@ -129,7 +129,8 @@ class SecurityIT {
 	 */
 	@Test
 	void testOutputInTheStudentOutputStopsTheBuild() {
-		MavenFixture fixture = fixture("shared").buildLine("    <testOutputDirectory>target/classes</testOutputDirectory>");
+		MavenFixture fixture = fixture("shared")
+				.buildLine("    <testOutputDirectory>target/classes</testOutputDirectory>");
 		MavenFixture.Run run = fixture.run("test");
 		assertFalse(run.succeeded());
 		assertTrue(run.output().contains("a folder of the student code"), run.output());

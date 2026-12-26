@@ -37,6 +37,12 @@ class JupiterStrictTimeoutTemplateTest {
 	/** Records whether each template got a limit, after setting it up. */
 	public static class RecordingTimeoutExtension extends JupiterStrictTimeoutExtension {
 
+		/**
+		 * Records whether the template got a limit once it was set up.
+		 *
+		 * @param extensionContext the context
+		 * @return whether the template is supported
+		 */
 		@Override
 		public boolean supportsTestTemplate(ExtensionContext extensionContext) {
 			boolean supported = super.supportsTestTemplate(extensionContext);
@@ -44,6 +50,12 @@ class JupiterStrictTimeoutTemplateTest {
 			return supported;
 		}
 
+		/**
+		 * Records whether the template class got a limit once it was set up.
+		 *
+		 * @param extensionContext the context
+		 * @return whether the template class is supported
+		 */
 		@Override
 		public boolean supportsClassTemplate(ExtensionContext extensionContext) {
 			boolean supported = super.supportsClassTemplate(extensionContext);

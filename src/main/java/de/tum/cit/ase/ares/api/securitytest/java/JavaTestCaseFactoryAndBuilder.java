@@ -62,29 +62,20 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 	// <editor-fold desc="Constructor">
 
 	/**
-	 * Constructs a new JavaTestCaseFactoryAndBuilder with the provided
-	 * configuration.
-	 * <p>
-	 * This constructor initialises the factory and builder by setting the build
-	 * mode, architecture mode, AOP mode, essential configurations, and security
-	 * policy. If the testPath is null, a default path is used.
-	 * </p>
+	 * Builds the factory for one policy.
 	 *
-	 * @param buildMode             the build tool used in the project; must not be
-	 *                              null.
-	 * @param architectureMode      the architecture mode used in the project; must
-	 *                              not be null.
-	 * @param aopMode               the AOP mode used in the project; must not be
-	 *                              null.
-	 * @param essentialDataReader   the reader for essential configuration; must not
-	 *                              be null.
-	 * @param essentialPackagesPath the path to the essential packages
-	 *                              configuration; must not be null.
-	 * @param essentialClassesPath  the path to the essential classes configuration;
-	 *                              must not be null.
-	 * @param projectPath           the project path where test cases will be
-	 *                              generated; if null, a default is used.
-	 * @param securityPolicy        the security policy to enforce; may be null.
+	 * @param creator               test case creator
+	 * @param writer                file writer
+	 * @param executer              test case runner
+	 * @param essentialDataReader   list reader
+	 * @param projectScanner        project scanner
+	 * @param essentialPackagesPath essential packages
+	 * @param essentialClassesPath  essential classes
+	 * @param buildMode             build tool
+	 * @param architectureMode      static analysis
+	 * @param aopMode               runtime checks
+	 * @param securityPolicy        policy, or null
+	 * @param projectPath           project, or null
 	 */
 	public JavaTestCaseFactoryAndBuilder(@Nonnull JavaCreator creator, @Nonnull JavaWriter writer,
 			@Nonnull JavaExecuter executer, @Nonnull EssentialDataReader essentialDataReader,
@@ -385,6 +376,12 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 			return this;
 		}
 
+		/**
+		 * Builds the factory from the values set so far.
+		 *
+		 * @return the factory
+		 * @throws NullPointerException if a required value was not set
+		 */
 		@Nonnull
 		public JavaTestCaseFactoryAndBuilder build() {
 			return new JavaTestCaseFactoryAndBuilder(
