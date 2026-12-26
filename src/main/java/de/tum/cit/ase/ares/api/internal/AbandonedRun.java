@@ -19,6 +19,8 @@ import java.util.function.IntConsumer;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 
+import de.tum.cit.ase.ares.api.io.PermanentConsoleStreams;
+
 /**
  * Ends the test JVM when code of a timed-out test keeps running. Java cannot
  * stop such code, so no later test starts, every permission goes, and the JVM
@@ -159,17 +161,6 @@ public final class AbandonedRun {
 	}
 
 	/**
-	 * Returns the stream to put back after a test in this JVM: the one from before,
-	 * or one that discards everything once the run is abandoned.
-	 *
-	 * @param previous the stream from before the test
-	 * @return the stream to put back
-	 */
-	public static PrintStream streamAfterATest(PrintStream previous) {
-		return OF_THIS_JVM.streamToRestore(previous);
-	}
-
-	/**
 	 * Notes the threads alive when a phase of a test ended, unless the test left
 	 * one that still works. Such a thread could start another one before the next
 	 * phase. An abandoned run needs no note and does not wait for one.
@@ -192,7 +183,7 @@ public final class AbandonedRun {
 			if (started) {
 				return;
 			}
-			errors = System.err;
+			errors = PermanentConsoleStreams.behind(System.err);
 			Thread reporter = ownThread(this::reportTheEnd, "ares-run-reporter"); //$NON-NLS-1$
 			startOwnThread(reporter);
 			startOwnThread(ownThread(() -> watch(reporter), "ares-run-watchdog")); //$NON-NLS-1$
@@ -201,18 +192,6 @@ public final class AbandonedRun {
 			}
 			started = true;
 		}
-	}
-
-	/**
-	 * Returns the stream to put back after a test: the one from before, or, once
-	 * the run is abandoned, one that discards everything, so code that prints
-	 * without end cannot fill the build log.
-	 *
-	 * @param previous the stream from before the test
-	 * @return the stream to put back
-	 */
-	PrintStream streamToRestore(PrintStream previous) {
-		return isAbandoned() ? discarding() : previous;
 	}
 
 	/**
@@ -478,8 +457,7 @@ public final class AbandonedRun {
 	 * Discards what code still running prints, and takes every permission from it.
 	 */
 	private static void silenceAndRemoveEveryPermission() {
-		System.setOut(discarding());
-		System.setErr(discarding());
+		PermanentConsoleStreams.discardFromNowOn(discarding());
 		removeEveryPermission();
 	}
 

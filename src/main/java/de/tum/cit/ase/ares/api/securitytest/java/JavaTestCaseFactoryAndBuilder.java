@@ -242,7 +242,7 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 		JavaAOPTestCase.setJavaAdviceSettingValue("pathsProtectedFromChange",
 				pathsProtectedFromChange.stream().map(Path::toString).toArray(String[]::new),
 				architectureMode.toString(), aopMode.toString());
-		JavaAOPTestCase.setJavaAdviceSettingValue("outputCaptureClass", IOTester.captureStreamClass(),
+		JavaAOPTestCase.setJavaAdviceSettingValue("aresOutputStreamClasses", IOTester.outputStreamClasses(),
 				architectureMode.toString(), aopMode.toString());
 		JavaAOPTestCase.setJavaAdviceSettingValue("consoleStreamsFoundFirst", IOTester.consoleStreamsFoundFirst(),
 				architectureMode.toString(), aopMode.toString());

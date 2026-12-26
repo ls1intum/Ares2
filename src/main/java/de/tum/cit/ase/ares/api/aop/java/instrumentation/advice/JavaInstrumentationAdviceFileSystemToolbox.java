@@ -1409,16 +1409,15 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	/**
 	 * Notes the file a JDK file channel or a file stream writes to, and queues what
 	 * any other stream, writer or channel wraps. A file channel of the JDK wraps
-	 * nothing further. Besides JDK classes, Ares follows only the stream it
-	 * captures the console output with; any other class is refused, as Ares cannot
-	 * follow it.
+	 * nothing further. Besides JDK classes, Ares follows only its own streams for
+	 * the console output; any other class is refused, as Ares cannot follow it.
 	 */
 	private static void collectDestination(@Nonnull Object current, @Nonnull List<Path> files,
 			@Nonnull Deque<Object> pending) {
 		if (isPartOfAZipFileSystem(current.getClass())) {
 			return;
 		}
-		if (!isFollowableJdkClass(current.getClass()) && !isAresOutputCapture(current)) {
+		if (!isFollowableJdkClass(current.getClass()) && !isAresOutputStream(current.getClass())) {
 			throw new SecurityException(
 					localize("security.advice.file.system.unfollowable.destination", current.getClass().getName()));
 		}
@@ -1442,16 +1441,25 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Whether the object is of the class of the stream Ares captures the console
-	 * output with, as trusted Ares code handed it over, compared by identity so a
-	 * class of the same name from another loader does not count. Its fields, the
-	 * stream it mirrors to included, are followed like those of a JDK class, except
-	 * a console Ares found before it first guarded a test.
+	 * Whether the class is one of the streams Ares puts between the standard output
+	 * and the console, as trusted Ares code handed them over, compared by identity
+	 * so a class of the same name from another loader does not count. Its fields,
+	 * the stream it writes on to included, are followed like those of a JDK class,
+	 * except a console Ares found before it first guarded a test.
 	 */
-	private static boolean isAresOutputCapture(@Nonnull Object current) {
+	private static boolean isAresOutputStream(@Nonnull Class<?> type) {
 		@Nullable
-		Class<?> captureClass = getValueFromSettings("outputCaptureClass");
-		return captureClass != null && current.getClass() == captureClass;
+		Class<?>[] streamClasses = getValueFromSettings("aresOutputStreamClasses");
+		if (streamClasses == null) {
+			return false;
+		}
+		for (@Nullable
+		Class<?> streamClass : streamClasses) {
+			if (streamClass == type) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -1528,21 +1536,21 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	/**
 	 * Queues the streams, writers and channels held in the fields that JDK classes
-	 * or Ares's console capture declare for the object, a writer's lock included.
-	 * Fields of other classes are not read, as reading them could load further
-	 * classes. The console the capture copies to is left out when it is one Ares
-	 * found before it first guarded a test.
+	 * or Ares's own output streams declare for the object, a writer's lock
+	 * included. Fields of other classes are not read, as reading them could load
+	 * further classes. The console an Ares stream writes to is left out when it is
+	 * one Ares found before it first guarded a test.
 	 */
 	private static void queueWrappedDestinations(@Nonnull Object current, @Nonnull Deque<Object> pending) {
 		for (@Nullable
 		Class<?> type = current.getClass(); type != null; type = type.getSuperclass()) {
-			if (type.getClassLoader() == null || type == getValueFromSettings("outputCaptureClass")) {
+			if (type.getClassLoader() == null || isAresOutputStream(type)) {
 				for (@Nonnull
 				Field field : declaredFieldsInNameOrder(type)) {
 					@Nullable
 					Object value = leadsToDestination(field) ? readDestinationField(field, current) : null;
 					if ((value instanceof OutputStream || value instanceof Writer || value instanceof Channel)
-							&& !isConsoleFoundFirstMirroredByCapture(type, value)) {
+							&& !isConsoleFoundFirstBehindAnAresStream(type, value)) {
 						pending.add(value);
 					}
 				}
@@ -1551,15 +1559,15 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Whether the value sits in a field of Ares's console capture and is the very
-	 * standard output or error Ares found before it first guarded a test. That is
-	 * the console of the build tool, so it is not followed. Any other stream the
-	 * capture copies to is followed as usual.
+	 * Whether the value sits in a field of one of Ares's own output streams and is
+	 * the very standard output or error Ares found before it first guarded a test.
+	 * That is the console of the build tool, so it is not followed. Any other
+	 * stream they write to is followed as usual.
 	 */
-	private static boolean isConsoleFoundFirstMirroredByCapture(@Nonnull Class<?> owner, @Nonnull Object value) {
+	private static boolean isConsoleFoundFirstBehindAnAresStream(@Nonnull Class<?> owner, @Nonnull Object value) {
 		@Nullable
 		Object[] consoles = getValueFromSettings("consoleStreamsFoundFirst");
-		if (consoles == null || owner != getValueFromSettings("outputCaptureClass")) {
+		if (consoles == null || !isAresOutputStream(owner)) {
 			return false;
 		}
 		for (@Nullable
