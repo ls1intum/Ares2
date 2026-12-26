@@ -6,7 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectMethod;
 import static org.junit.platform.testkit.engine.EventConditions.event;
+import static org.junit.platform.testkit.engine.EventConditions.finishedSuccessfully;
 import static org.junit.platform.testkit.engine.EventConditions.finishedWithFailure;
+import static org.junit.platform.testkit.engine.EventConditions.test;
 import static org.junit.platform.testkit.engine.TestExecutionResultConditions.instanceOf;
 import static org.junit.platform.testkit.engine.TestExecutionResultConditions.message;
 
@@ -17,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
+import org.assertj.core.api.Condition;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,6 +28,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.platform.engine.DiscoverySelector;
 import org.junit.platform.testkit.engine.EngineExecutionResults;
+import org.junit.platform.testkit.engine.Event;
 
 import de.tum.cit.ase.ares.api.Deadline;
 import de.tum.cit.ase.ares.api.Policy;
@@ -479,6 +483,8 @@ class AutoInjectedTest extends SystemAccessTest {
 		AutoInjectionRun.ConsoleRun run = AutoInjectionRun.runCapturingConsole(parameters,
 				selectClass(StandardTimeoutFixture.class));
 		run.results().testEvents().assertStatistics(statistics -> statistics.started(1).failed(1));
+		run.results().testEvents().assertThatEvents().haveExactly(1, event(test("sleeps"), timedOutAfter("200 ms")));
+		assertEquals(1, linesWith(run, "INITIALIZED").size(), run.readinessLines().toString());
 		assertTrue(System.nanoTime() - start < 4_000_000_000L, "the strict timeout must stop the test early");
 	}
 
@@ -497,5 +503,19 @@ class AutoInjectedTest extends SystemAccessTest {
 	void timeoutAndConsoleCaptureWorkOnPlainTests_archunit_aspectj() {
 		EngineExecutionResults results = AutoInjectionRun.run(active(), selectClass(BehaviourFixture.class));
 		results.testEvents().assertStatistics(statistics -> statistics.started(2).succeeded(1).failed(1));
+		results.testEvents().assertThatEvents().haveExactly(1, event(test("timesOut"), timedOutAfter("1 s")))
+				.haveExactly(1, event(test("capturesOutput"), finishedSuccessfully()));
+	}
+
+	/**
+	 * The failure of a test the strict timeout stopped, which names the time limit
+	 * as written for the student.
+	 *
+	 * @param timeout the time limit as the message shows it
+	 * @return the condition
+	 */
+	private static Condition<Event> timedOutAfter(String timeout) {
+		return finishedWithFailure(instanceOf(SecurityException.class),
+				message(Messages.localized("timeout.failure_message", timeout)));
 	}
 }

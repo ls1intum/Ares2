@@ -398,6 +398,17 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 	public abstract void executeTestCases();
 
 	/**
+	 * Checks, before anything is armed, that the runtime enforcement the policy
+	 * needs is in place for the classes the test cases were created for, so a
+	 * missing one is reported before Ares says it is ready. This factory has
+	 * nothing to check.
+	 *
+	 * @throws SecurityException if the enforcement is missing
+	 */
+	public void requireEnforcementInPlace() {
+	}
+
+	/**
 	 * Tells, read afresh, whether the created test cases and the verdict of their
 	 * analysis still apply, because nothing they depend on besides the policy has
 	 * changed. This factory cannot tell, so it answers {@code false}.

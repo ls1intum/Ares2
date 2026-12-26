@@ -115,7 +115,7 @@ class ConfigurationUtilsAutoInjectionTest {
 		ReadinessConsole.keepConsole(context.getExtensionContext(),
 				new PrintStream(output, true, StandardCharsets.UTF_8));
 		ConfigurationUtils.prepareTestBehavior(context);
-		List<String> lines = output.toString(StandardCharsets.UTF_8).lines().toList();
+		List<String> lines = output.toString(StandardCharsets.UTF_8).lines().filter(line -> !line.isEmpty()).toList();
 		assertEquals(1, lines.size(), lines.toString());
 		assertTrue(lines.get(0).startsWith(ReadinessConsole.PREFIX + "FAILED code=POLICY_UNREADABLE "), lines.get(0));
 		assertThrows(RuntimeException.class, () -> ConfigurationUtils.findPolicyStrictTimeout(context));

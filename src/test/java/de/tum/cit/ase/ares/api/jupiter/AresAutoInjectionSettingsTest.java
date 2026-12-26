@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 
 import java.io.File;
@@ -111,6 +112,19 @@ class AresAutoInjectionSettingsTest {
 		Map<String, String> relative = active();
 		relative.put(PROJECT_DIR, "relative/project");
 		assertThrows(SecurityException.class, () -> read(relative));
+	}
+
+	/**
+	 * A space at the end of a folder name stays, so Ares reads the folder the
+	 * plugin named and not a different one. Windows does not allow such a name.
+	 */
+	@Test
+	void spaceAtTheEndOfAFolderNameIsKept() {
+		assumeTrue(File.separatorChar == '/');
+		Map<String, String> parameters = active();
+		String padded = temporaryFolder + "/exercise ";
+		parameters.put(PROJECT_DIR, padded);
+		assertEquals(Path.of(padded), read(parameters).projectDirectory());
 	}
 
 	/**

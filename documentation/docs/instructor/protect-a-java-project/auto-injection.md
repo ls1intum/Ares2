@@ -108,7 +108,7 @@ Every line starts with `[Ares] readiness v1`, then a status, then fields in a fi
 
 `policy` is the policy file relative to the project folder, or `default` for Ares's built-in
 policy, which has no `sha256` (`-`). `configuration` names the build tool and the two modes the
-policy runs. Ares writes a space in a value as `%20` and a percent sign as `%25`. `message` is the one
+policy runs. Ares writes a percent sign in a value as `%25`, a space as `%20`, a tab as `%09`, a carriage return as `%0D` and a line feed as `%0A`. `message` is the one
 field that is not encoded: its line breaks become spaces, and it always comes last.
 
 Read the lines this way: any `FAILED` line means Ares was not ready, and no `INITIALIZED` or

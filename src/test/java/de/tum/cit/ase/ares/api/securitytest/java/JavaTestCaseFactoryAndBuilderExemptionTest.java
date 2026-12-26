@@ -173,6 +173,21 @@ class JavaTestCaseFactoryAndBuilderExemptionTest {
 				anyList(), anyList());
 	}
 
+	/**
+	 * The weaving check runs on its own before anything is armed, so Ares can
+	 * report unwoven classes before it says it is ready, and an unwoven class is
+	 * refused there.
+	 */
+	@Test
+	void theWeavingCheckRunsBeforeArming() {
+		factory.requireEnforcementInPlace();
+		verify(creator).requireWovenSupervisedClasses(AOPMode.ASPECTJ);
+		verify(executer, never()).executeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(),
+				anyList(), anyList());
+		doThrow(new SecurityException("not woven")).when(creator).requireWovenSupervisedClasses(AOPMode.ASPECTJ);
+		assertThrows(SecurityException.class, factory::requireEnforcementInPlace);
+	}
+
 	/** A scope that missed the compiled classes stops the run before arming. */
 	@Test
 	void aScopeWithoutClassesStopsTheRunBeforeArming() {

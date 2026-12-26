@@ -215,6 +215,17 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 	}
 
 	/**
+	 * {@inheritDoc}
+	 * <p>
+	 * Refuses an AspectJ run whose supervised classes were not woven with the Ares
+	 * aspects. Executing the test cases checks this again.
+	 */
+	@Override
+	public void requireEnforcementInPlace() {
+		javaCreator.requireWovenSupervisedClasses(aopMode);
+	}
+
+	/**
 	 * Runs every check that precedes arming, then analyses the given architecture
 	 * cases and arms the settings.
 	 *
