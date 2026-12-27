@@ -1,9 +1,11 @@
 package de.tum.cit.ase.ares.gradle;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.zip.ZipFile;
 
 import org.gradle.api.Action;
 import org.gradle.api.Task;
@@ -14,12 +16,14 @@ import org.gradle.api.tasks.testing.TestOutputEvent;
 import org.gradle.api.tasks.testing.TestOutputListener;
 import org.gradle.process.CommandLineArgumentProvider;
 
+import de.tum.cit.ase.ares.api.jupiter.AresAutoInjectionExtension;
 import de.tum.cit.ase.ares.api.jupiter.ReadinessConsole;
 
 /**
  * The steps the plugin adds to the start of every test task: refusing an Ares
- * agent the build attaches by hand, printing the plugin's readiness line, and
- * passing Ares's own readiness lines from the tests on to the build log.
+ * agent the build attaches by hand or a class path without Ares, printing the
+ * plugin's readiness line, and passing Ares's own readiness lines from the
+ * tests on to the build log.
  */
 final class ReadinessActions {
 
@@ -140,6 +144,53 @@ final class ReadinessActions {
 			String name = new File(argument.substring("-javaagent:".length()).split("=", 2)[0]).getName()
 					.toLowerCase(Locale.ROOT);
 			return name.startsWith("ares-") && name.contains("agent");
+		}
+	}
+
+	/**
+	 * Stops a supervised test task whose class path cannot load Ares, as a custom
+	 * task with a class path of its own can, since no test in it would then run
+	 * under Ares while the build still looks set up.
+	 */
+	static final class RefuseMissingAres implements Action<Task> {
+
+		/**
+		 * The path, inside a JAR or folder, of the class through which Ares joins every
+		 * test.
+		 */
+		private static final String ENTRY = AresAutoInjectionExtension.class.getName().replace('.', '/') + ".class";
+
+		/**
+		 * Checks the class path the task runs its tests on.
+		 *
+		 * @param task the starting test task
+		 */
+		@Override
+		public void execute(Task task) {
+			Test test = (Test) task;
+			if (test.getClasspath().getFiles().stream().noneMatch(RefuseMissingAres::holdsAres)) {
+				throw AresMessages.refusal("ares.gradle.runtime.missing", test.getPath());
+			}
+		}
+
+		/**
+		 * Whether one class path entry, a folder or a JAR, holds the class.
+		 *
+		 * @param entry the entry
+		 * @return whether it holds the class
+		 */
+		static boolean holdsAres(File entry) {
+			if (entry.isDirectory()) {
+				return new File(entry, ENTRY).isFile();
+			}
+			if (!entry.isFile()) {
+				return false;
+			}
+			try (ZipFile jar = new ZipFile(entry)) {
+				return jar.getEntry(ENTRY) != null;
+			} catch (IOException unreadable) {
+				return false;
+			}
 		}
 	}
 }

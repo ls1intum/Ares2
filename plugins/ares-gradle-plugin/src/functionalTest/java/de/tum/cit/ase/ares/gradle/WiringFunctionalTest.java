@@ -252,6 +252,24 @@ class WiringFunctionalTest {
 		assertTrue(Fixture.blocked(report, "studentCodeMayNot()"), report);
 	}
 
+	/**
+	 * A test task whose class path is assembled without Ares is refused before any
+	 * test runs, since none of them would run under Ares.
+	 */
+	@Test
+	void aTestTaskWithoutAresOnItsClassPathIsRefused() {
+		Fixture fixture = new Fixture(folder).line("""
+				tasks.register('bareTests', Test) {
+				    testClassesDirs = sourceSets.test.output.classesDirs
+				    classpath = sourceSets.test.output + sourceSets.main.output +
+				        configurations.testRuntimeClasspath.filter { !it.name.startsWith('ares-') }
+				}
+				""");
+		BuildResult result = fixture.fail("bareTests");
+		assertTrue(result.getOutput().contains("runs its tests on a class path without Ares"), result.getOutput());
+		assertEquals(TaskOutcome.FAILED, result.task(":bareTests").getOutcome());
+	}
+
 	/** {@code gradle check} runs the reserved-package check as well. */
 	@Test
 	void theBoundaryAlsoGatesCheck() {

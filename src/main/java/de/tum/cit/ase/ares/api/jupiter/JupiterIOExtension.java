@@ -38,7 +38,9 @@ public class JupiterIOExtension
 	 * Claims an {@link IOTester} parameter always, so a test whose I/O manager
 	 * cannot provide one gets an Ares message instead of JUnit's. It also claims
 	 * what the active I/O manager provides, and nothing else, so it never takes a
-	 * parameter such as {@code TestInfo} from another resolver.
+	 * parameter such as {@code TestInfo} from another resolver. Before the first
+	 * test sets up a manager, as when JUnit creates the test class, it claims
+	 * nothing.
 	 *
 	 * @param parameterContext the parameter to resolve
 	 * @param extensionContext the context of the test
@@ -47,7 +49,7 @@ public class JupiterIOExtension
 	@Override
 	public boolean supportsParameter(ParameterContext parameterContext, ExtensionContext extensionContext) {
 		Class<?> type = parameterContext.getParameter().getType();
-		return IOTester.class == type || ioTesterManager.canProvideControllerFor(type);
+		return ioTesterManager != null && (IOTester.class == type || ioTesterManager.canProvideControllerFor(type));
 	}
 
 	/**

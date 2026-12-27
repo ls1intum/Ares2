@@ -53,7 +53,7 @@ The plugin's version is the Ares version it sets up. Keep `useJUnitPlatform()` i
 - **Ares on the test class path.** The build declares no Ares dependency of its own.
 - **Weaving**, while the weaver is on. The plugin applies `io.freefair.aspectj.post-compile-weaving` itself and weaves the Ares aspects into the main classes only, the code students write.
 - **The agent and the Java Virtual Machine (JVM) arguments** Ares needs, on every `Test` task. While the agent is off, the plugin leaves out `-javaagent`.
-- **Supervision of every test.** Every `Test` task runs on the JUnit Platform with the settings as system properties, so every JUnit Jupiter test runs under Ares ([Auto-Injection](../auto-injection.md)).
+- **Supervision of every test.** Every `Test` task runs on the JUnit Platform with the settings as system properties, so every JUnit Jupiter test runs under Ares ([Auto-Injection](../auto-injection.md)). A `Test` task whose class path holds no Ares, such as one assembled by hand without the test source set's runtime class path, fails before its tests start.
 - **The reserved-package boundary**, as the task `verifyAresReservedPackages`, before every `Test` task and before `check`. See [below](#reject-student-classes-in-reserved-packages).
 - **The policy check**, as the task `checkAresPolicy`, before every `Test` task. It fails the build when the policy names a Maven configuration, or a backend that the settings switch off.
 - **The source-folder report** of every `Test` task. See [below](#report-the-source-folders-for-tests-without-a-policy).

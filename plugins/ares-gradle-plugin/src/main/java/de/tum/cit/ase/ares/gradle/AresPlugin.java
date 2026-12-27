@@ -264,6 +264,7 @@ public class AresPlugin implements Plugin<Project> {
 		test.dependsOn(checks.toArray());
 		test.doFirst(new ReadinessActions.ForwardLines());
 		test.doFirst(new ReadinessActions.PrintLine(ReadinessConsole.configuredLine(BUILD_TOOL)));
+		test.doFirst(new ReadinessActions.RefuseMissingAres());
 	}
 
 	/**
