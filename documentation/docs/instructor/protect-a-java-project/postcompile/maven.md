@@ -98,7 +98,7 @@ The plugin fails the build, with a message saying what to change, when:
 - the build still carries a manual Ares setup: an `aspectj-maven-plugin`, an Ares agent attached in an `argLine`, or Ares declared in another version;
 - the build declares `maven-failsafe-plugin`, whose tests the plugin does not supervise;
 - Surefire runs the tests in its own JVM, with `forkCount` set to `0`, where the Ares arguments never reach them;
-- Surefire's `classpathDependencyScopeExclude` is set, or its `classpathDependencyExcludes` (also `maven.test.dependency.excludes`) holds an entry that could match Ares, so the tests could run without Ares;
+- Surefire's `classpathDependencyScopeExclude` is set, or its `classpathDependencyExcludes` (or `maven.test.dependency.excludes`) holds an entry that could match Ares, so the tests could run without Ares;
 - the build uses `maven-surefire-plugin` older than 3, or already hands JUnit one of the settings the plugin sets;
 - Maven is not a 3.9 release.
 
