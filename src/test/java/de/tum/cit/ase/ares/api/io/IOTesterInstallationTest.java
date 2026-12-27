@@ -21,6 +21,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import de.tum.cit.ase.ares.api.MirrorOutput;
 import de.tum.cit.ase.ares.testutilities.ConsoleStreams;
 
 /**
@@ -337,6 +338,36 @@ class IOTesterInstallationTest {
 		System.err.write(four, 0, four.length);
 		assertEquals("1234", tester.out().getOutputAsString());
 		assertEquals("1234", tester.err().getOutputAsString());
+	}
+
+	/**
+	 * Under the default limit, printing empty lines without end is refused before
+	 * the recorded lines can fill the memory of a small JVM.
+	 */
+	@Test
+	void endlessEmptyLinesReachTheDefaultLimit() {
+		IOTester.installNew(false, MirrorOutput.DEFAULT_MAX_STD_OUT);
+
+		SecurityException refused = assertThrows(SecurityException.class, () -> {
+			for (int line = 0; line < 6_000_000; line++) {
+				System.out.println();
+			}
+		});
+
+		assertEquals(localized("output_tester.output_maxExceeded", MirrorOutput.DEFAULT_MAX_STD_OUT + 1),
+				refused.getMessage());
+	}
+
+	/** A limit of its own above the default lets a test print more. */
+	@Test
+	void aLimitAboveTheDefaultLetsATestPrintMore() {
+		int more = (int) MirrorOutput.DEFAULT_MAX_STD_OUT + 1;
+		IOTester tester = IOTester.installNew(false, more);
+
+		System.out.print("a".repeat(more));
+		System.out.flush();
+
+		assertEquals(more, tester.out().getOutputAsString().length());
 	}
 
 	/**
