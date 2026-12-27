@@ -20,6 +20,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 
+import net.bytebuddy.jar.asm.ClassWriter;
+import net.bytebuddy.jar.asm.Opcodes;
+
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent;
 import de.tum.cit.ase.ares.api.architecture.ArchitectureMode;
@@ -111,6 +114,32 @@ class PreloadedClassesFirstUseTest {
 	}
 
 	/**
+	 * An unused chain of supervised classes that extend each other fails no test.
+	 * It is loaded early only up to the depth that surely fits on the stack.
+	 *
+	 * @param length    how many classes extend each other
+	 * @param loaded    how many of them are loaded early
+	 * @param directory a folder for the classes and the output
+	 * @throws Exception if compiling fails or the JVM cannot be started
+	 */
+	@ParameterizedTest
+	@CsvSource({ "31, 31", "32, 0", "500, 0", "5000, 0" })
+	void anUnusedChainOfClassesFailsNoTest(int length, int loaded, @TempDir Path directory) throws Exception {
+		Files.createDirectories(directory.resolve("library"));
+		Path classes = Files.createDirectories(directory.resolve("classes"));
+		Path folder = Files.createDirectories(classes.resolve("broken"));
+		for (int index = 0; index < length; index++) {
+			ClassWriter writer = new ClassWriter(0);
+			writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, "broken/Chain" + index, null,
+					index == 0 ? "java/lang/Object" : "broken/Chain" + (index - 1), null);
+			writer.visitEnd();
+			Files.write(folder.resolve("Chain" + index + ".class"), writer.toByteArray());
+		}
+
+		assertTrue(assertNothingFails(directory, "-Xss1m").contains("LOADED " + loaded + System.lineSeparator()));
+	}
+
+	/**
 	 * Compiles a supervised class and the library class it may extend.
 	 *
 	 * @param broken    what the supervised class extends
@@ -137,18 +166,22 @@ class PreloadedClassesFirstUseTest {
 	 * Arms instrumentation in a JVM of its own and loads the compiled classes.
 	 *
 	 * @param directory the folder of the classes
+	 * @param options   further options of the JVM
+	 * @return the output
 	 * @throws Exception if the JVM cannot be started
 	 */
-	private static void assertNothingFails(Path directory) throws Exception {
+	private static String assertNothingFails(Path directory, String... options) throws Exception {
 		String classes = directory.resolve("classes").toString();
 		String classPath = String.join(File.pathSeparator,
 				System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")),
 				directory.resolve("library").toString(), classes);
 
-		String output = FreshJvm.run(directory, true, "-cp", classPath, PreloadedClassesFirstUseTest.class.getName(),
-				classes);
+		List<String> arguments = new ArrayList<>(List.of(options));
+		arguments.addAll(List.of("-cp", classPath, PreloadedClassesFirstUseTest.class.getName(), classes));
+		String output = FreshJvm.run(directory, true, arguments.toArray(new String[0]));
 
 		assertTrue(output.contains("NOTHING FAILED"), output);
+		return output;
 	}
 
 	/**
@@ -175,6 +208,7 @@ class PreloadedClassesFirstUseTest {
 		JavaInstrumentationAgent.registerThreadMonitorRestrictedPackage("broken");
 		creator.loadSupervisedClasses(classesToLoad);
 		JavaInstrumentationAgent.throwIfTransformationFailed();
+		System.out.println("LOADED " + classesToLoad.size());
 		System.out.println("NOTHING FAILED");
 	}
 }

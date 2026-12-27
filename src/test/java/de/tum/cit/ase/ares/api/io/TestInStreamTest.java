@@ -164,6 +164,30 @@ class TestInStreamTest {
 		assertEquals("two", scanner.nextLine());
 	}
 
+	/**
+	 * Reading as many bytes as wait works for every line, the last one included.
+	 */
+	@Test
+	void readingExactlyWhatIsWaitingWorksForTheLastLineToo() throws IOException {
+		TestInStream stream = streamOf("one", "two");
+
+		assertEquals("one\n", new String(stream.readNBytes(stream.available()), StandardCharsets.UTF_8));
+		assertEquals("two\n", new String(stream.readNBytes(stream.available()), StandardCharsets.UTF_8));
+	}
+
+	/**
+	 * Reading nothing gives nothing and uses no line up, but still refuses a range
+	 * outside the array.
+	 */
+	@Test
+	void readingNothingUsesNoLineUp() throws IOException {
+		TestInStream stream = streamOf("one");
+
+		assertEquals(0, stream.read(new byte[4], 4, 0));
+		assertThrows(IndexOutOfBoundsException.class, () -> stream.read(new byte[4], 5, 0));
+		assertEquals(4, stream.available());
+	}
+
 	/** Reading arrays or single characters while some wait reads every line. */
 	@Test
 	void readingArraysOrCharactersWhileSomeWaitReadsEveryLine() throws IOException {
