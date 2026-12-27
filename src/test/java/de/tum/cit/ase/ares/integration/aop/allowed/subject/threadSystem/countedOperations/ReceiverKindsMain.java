@@ -12,6 +12,7 @@ import java.util.concurrent.SubmissionPublisher;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /**
@@ -139,6 +140,39 @@ public final class ReceiverKindsMain {
 	}
 
 	/**
+	 * Starts a thread that gets another task while it starts, and waits for it.
+	 *
+	 * @param task the task it runs in the end
+	 * @throws InterruptedException if the wait is interrupted
+	 */
+	public static void startAThreadSwappingItsTask(Runnable task) throws InterruptedException {
+		Thread thread = new SwappingThread(task);
+		thread.start();
+		thread.join();
+	}
+
+	/**
+	 * Starts a thread that gets a task of another class while it starts.
+	 *
+	 * @throws InterruptedException if the wait is interrupted
+	 */
+	public static void startAThreadGettingAnotherKindOfTask() throws InterruptedException {
+		startAThreadSwappingItsTask(new KeepingThread(null));
+	}
+
+	/**
+	 * Starts a thread that gets a task of another class while it starts, where its
+	 * superclass overrides {@code start} as well.
+	 *
+	 * @throws InterruptedException if the wait is interrupted
+	 */
+	public static void startAThreadOverridingStartTwice() throws InterruptedException {
+		Thread thread = new TwiceOverridingThread();
+		thread.start();
+		thread.join();
+	}
+
+	/**
 	 * Builds a task no allowance names.
 	 *
 	 * @return the task
@@ -183,6 +217,20 @@ public final class ReceiverKindsMain {
 	 */
 	public static void publishThroughAnOwnExecutor() throws Exception {
 		publish(new SubmissionPublisher<>(new ThreadStartingExecutor(), 8), 1);
+	}
+
+	/**
+	 * Offers one item to a consumer and waits until it has it.
+	 *
+	 * @throws Exception if the consumer fails or the wait is interrupted
+	 */
+	public static void offerAnItem() throws Exception {
+		CompletableFuture<Void> consumed;
+		try (SubmissionPublisher<Integer> publisher = new SubmissionPublisher<>()) {
+			consumed = publisher.consume(new CountedConsumer());
+			publisher.offer(1, null);
+		}
+		consumed.get(PATIENCE, TimeUnit.SECONDS);
 	}
 
 	/**
@@ -442,6 +490,83 @@ public final class ReceiverKindsMain {
 			if (second != null) {
 				new Thread(second).start();
 			}
+		}
+	}
+
+	/** A thread that prepares itself while it starts. */
+	private abstract static class PreparingThread extends Thread {
+
+		/** Creates the thread with an allowed task. */
+		PreparingThread() {
+			super(new CountedTask());
+		}
+
+		/** Prepares the thread. */
+		protected abstract void prepare();
+
+		/** Prepares the thread and starts it. */
+		@Override
+		public synchronized void start() {
+			prepare();
+			super.start();
+		}
+	}
+
+	/** A thread that overrides {@code start} like its superclass. */
+	private static final class TwiceOverridingThread extends PreparingThread {
+
+		/** The task it runs, set when it starts. */
+		private Runnable current;
+
+		/** Sets the task. */
+		@Override
+		protected void prepare() {
+			current = new KeepingThread(null);
+		}
+
+		/** Starts as the superclass does. */
+		@Override
+		public synchronized void start() {
+			super.start();
+		}
+
+		/** Runs the task from the field. */
+		@Override
+		public void run() {
+			current.run();
+		}
+	}
+
+	/** A thread that puts another task into its field while it starts. */
+	private static final class SwappingThread extends Thread {
+
+		/** The task to run in the end. */
+		private final AtomicReference<Runnable> later;
+
+		/** The task it runs, set when it starts. */
+		private Runnable current;
+
+		/**
+		 * Creates the thread with an allowed task.
+		 *
+		 * @param later the task to run in the end
+		 */
+		SwappingThread(Runnable later) {
+			super(new CountedTask());
+			this.later = new AtomicReference<>(later);
+		}
+
+		/** Sets the task and starts. */
+		@Override
+		public synchronized void start() {
+			current = later.get();
+			super.start();
+		}
+
+		/** Runs the task from the field. */
+		@Override
+		public void run() {
+			current.run();
 		}
 	}
 

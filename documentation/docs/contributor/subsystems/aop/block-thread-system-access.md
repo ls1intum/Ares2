@@ -375,7 +375,7 @@ if (attributes != null && !parallelOperation && !fieldsNameNoStartedThread(insta
 
 When the receiver is a `Thread`, a dedicated branch in `variableToClassname(...)` resolves the thread's carried task class (or, if the thread has no task because `run()` is overridden, the thread's own class). A task found both in a parameter and in the receiver counts once. The tasks of a batch (`invokeAll()`, `invokeAny()`) are the exception: each one counts, even when several have the same class.
 
-The check skips the attributes where they say nothing about what the call starts (`fieldsNameNoStartedThread(...)`). It reads the task of a `Thread` from the thread itself, unless the thread has a task and overrides `run()`: such a thread can run a task from a field, so its fields count. An `Executor` receives its task as an argument. `SubmissionPublisher.submit()/offer()` count by their own entry. Ares checks a thread that such a receiver keeps when that thread is started.
+The check skips the attributes where they say nothing about what the call starts (`fieldsNameNoStartedThread(...)`). It reads the task of a `Thread` from the thread itself. A thread that has a task and overrides `run()` can run a task from a field, so the fields of its own class count. The check does not see a private field of a superclass. An `Executor` receives its task as an argument. `SubmissionPublisher.submit()/offer()` count by their own entry. The thread classes in the fields of the publisher pay instead while the policy has units left for each (`payingFieldClasses(...)`). Ares checks a thread that such a receiver keeps when that thread is started.
 
 **3. How All Object State Information Is Used:**
 - Extract thread tasks that might be stored inside the object

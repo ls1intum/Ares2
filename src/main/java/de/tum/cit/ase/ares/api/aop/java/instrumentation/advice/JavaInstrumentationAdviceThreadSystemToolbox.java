@@ -467,6 +467,12 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 */
 	private static final int SCOPE_OPERATION = 5;
 
+	/**
+	 * Index, in a counted operation scope, of the classes the operation was counted
+	 * by, or {@code null} if it was exempt.
+	 */
+	private static final int SCOPE_COUNTED = 6;
+
 	/** Index, in a check outcome, of whether the call was exempt. */
 	private static final int OUTCOME_EXEMPTED = 0;
 
@@ -474,6 +480,9 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 * Index, in a check outcome, of the tasks the check validated, or {@code null}.
 	 */
 	private static final int OUTCOME_VALIDATED = 1;
+
+	/** Index, in a check outcome, of the classes counted, or {@code null}. */
+	private static final int OUTCOME_COUNTED = 2;
 
 	/**
 	 * The counted operations this thread is in, newest first, each opened when its
@@ -850,7 +859,8 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	/**
 	 * Tells whether a delivery belongs to a {@code submit} or {@code offer} of the
 	 * supervised code, which was counted, so the delivery is not. The conditions
-	 * are those under which such a call counts.
+	 * are those under which such a call counts. A policy that names the class of
+	 * the delivery counts each one by that entry instead.
 	 *
 	 * @param allowedThreadClasses the current thread allowances, or {@code null}
 	 * @param restrictedPackage    the package of the supervised code
@@ -859,6 +869,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	private static boolean isPartOfACountedPublication(@Nullable String[] allowedThreadClasses,
 			@Nonnull String restrictedPackage) {
 		return publisherToken(allowedThreadClasses, null) != null
+				&& allowanceIndex(PUBLISHER_DELIVERY_CLASS, allowedThreadClasses) < 0
 				&& isBelowPublisher(frame -> PUBLISHER_CLASS.equals(frame.getClassName())
 						&& ("submit".equals(frame.getMethodName()) || "offer".equals(frame.getMethodName())))
 				&& !isPartOfAParallelOperation() && isImmediateCallerWithinRestrictedPackage(restrictedPackage);
@@ -1139,10 +1150,28 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		boolean inherits = exempted && parent != null;
 		boolean hooksIntact = hasIntactHooks(instance)
 				&& (!inherits || Boolean.TRUE.equals(parent[SCOPE_HOOKS_INTACT]));
-		scopes.push(new Object[] { hooksIntact, WRAPPING_THREAD_OPERATIONS.contains(operation),
-				inherits && outcome[OUTCOME_VALIDATED] == null ? parent[SCOPE_REMAINING] : outcome[OUTCOME_VALIDATED],
-				THREAD_PER_TASK_OPERATIONS.contains(operation), ownReceiver ? instance : null, operation });
+		scopes.push(
+				new Object[] { hooksIntact, WRAPPING_THREAD_OPERATIONS.contains(operation),
+						inherits && outcome[OUTCOME_VALIDATED] == null ? parent[SCOPE_REMAINING]
+								: outcome[OUTCOME_VALIDATED],
+						THREAD_PER_TASK_OPERATIONS.contains(operation), ownReceiver ? instance : null, operation,
+						outcome[OUTCOME_COUNTED] });
 		return true;
+	}
+
+	/**
+	 * Lists the classes the {@code start} a thread overrides was counted by. The
+	 * call to the method it overrides counts only what the thread got since.
+	 *
+	 * @param instance the thread
+	 * @return the classes, or {@code null} if this is no such call
+	 */
+	@Nullable
+	@SuppressWarnings("unchecked")
+	private static Set<String> classesCountedByOwnStart(@Nullable Object instance) {
+		Object[] scope = countedOperationScopes().peek();
+		return scope == null || instance == null || scope[SCOPE_OWN_RECEIVER] != instance ? null
+				: (Set<String>) scope[SCOPE_COUNTED];
 	}
 
 	/**
@@ -1654,6 +1683,20 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 				|| allowedThreadNumbers.length == 0) {
 			return true;
 		}
+		int index = allowanceIndex(actualClassname, allowedThreadClasses);
+		return index < 0 || decrementQuota && handleFoundClassIsForbidden(allowedThreadNumbers, index);
+	}
+
+	/**
+	 * Finds the policy entry a thread class counts as: the first one that names it,
+	 * otherwise the wildcard {@code *}. An operation that starts threads unseen
+	 * counts only by its own entry, which the wildcard never replaces.
+	 *
+	 * @param actualClassname      the class or operation
+	 * @param allowedThreadClasses the classes the policy names
+	 * @return the position of the entry, or -1 if there is none
+	 */
+	private static int allowanceIndex(@Nonnull String actualClassname, @Nonnull String[] allowedThreadClasses) {
 		boolean isImplicitOperation = actualClassname.startsWith(IMPLICIT_THREAD_OPERATION_PREFIX);
 		int starIndex = -1;
 		for (int i = 0; i < allowedThreadClasses.length; i++) {
@@ -1668,13 +1711,50 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			boolean matches = isImplicitOperation ? actualClassname.equals(allowedClassName)
 					: threadClassMatches(actualClassname, allowedClassName);
 			if (matches) {
-				return decrementQuota && handleFoundClassIsForbidden(allowedThreadNumbers, i);
+				return i;
 			}
 		}
-		if (starIndex != -1) {
-			return decrementQuota && handleFoundClassIsForbidden(allowedThreadNumbers, starIndex);
+		return starIndex;
+	}
+
+	/**
+	 * Tells whether the policy still allows a thread of a class.
+	 *
+	 * @param actualClassname      the class
+	 * @param allowedThreadClasses the classes the policy names, or {@code null}
+	 * @param allowedThreadNumbers how many are left of each, or {@code null}
+	 * @return whether its entry has a unit left
+	 */
+	private static boolean hasUnitLeft(@Nonnull String actualClassname, @Nullable String[] allowedThreadClasses,
+			@Nullable int[] allowedThreadNumbers) {
+		if (allowedThreadClasses == null || allowedThreadNumbers == null) {
+			return false;
 		}
-		return true;
+		int index = allowanceIndex(actualClassname, allowedThreadClasses);
+		return index >= 0 && allowedThreadNumbers[index] > 0;
+	}
+
+	/**
+	 * Lists the thread classes in the fields of a publisher, such as the thread
+	 * that subscribed first, if the policy has a unit left for each. Publishing
+	 * then counts by them, so policies that name these classes instead of the
+	 * publishing method keep working.
+	 *
+	 * @param attributes           the field values
+	 * @param allowedThreadClasses the classes the policy names, or {@code null}
+	 * @param allowedThreadNumbers how many are left of each, or {@code null}
+	 * @return the classes, or none if one of them has no unit left
+	 */
+	@Nonnull
+	private static Set<String> payingFieldClasses(@Nonnull Object[] attributes, @Nullable String[] allowedThreadClasses,
+			@Nullable int[] allowedThreadNumbers) {
+		Set<String> classNames = new LinkedHashSet<>();
+		for (Object attribute : attributes) {
+			collectThreadClassNames(attribute, classNames);
+		}
+		return classNames.stream().allMatch(name -> hasUnitLeft(name, allowedThreadClasses, allowedThreadNumbers))
+				? classNames
+				: Set.of();
 	}
 
 	/**
@@ -2235,7 +2315,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			return false;
 		}
 		try {
-			Object[] outcome = new Object[2];
+			Object[] outcome = new Object[3];
 			checkThreadSystemInteractionImpl(action, declaringTypeName, methodName, methodSignature, attributes,
 					parameters, instance, outcome, null);
 			return openCountedOperationScope(declaringTypeName, methodName, instance, outcome);
@@ -2327,6 +2407,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 				|| isWorkerOfAnAllowedParallelStream(instance, threadClassAllowedToBeCreated)) {
 			return;
 		}
+		boolean startCountedAlready = false;
 		boolean delivery = threadTheJdkStarts == null && isDeliveryOfAPublisher(instance, parameters);
 		if (threadTheJdkStarts == null
 				&& (takeCountedOperationExemption(declaringTypeName, methodName, parameters, instance, outcome)
@@ -2334,7 +2415,10 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			if (outcome != null) {
 				outcome[OUTCOME_EXEMPTED] = Boolean.TRUE;
 			}
-			return;
+			if (!isStartOfAThread(methodName, instance) || fieldsNameNoStartedThread(instance, null)) {
+				return;
+			}
+			startCountedAlready = true;
 		}
 		// </editor-fold>
 		// <editor-fold desc="Check callstack">
@@ -2349,7 +2433,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		boolean noAllowRuleConfigured = threadClassAllowedToBeCreated == null
 				|| threadClassAllowedToBeCreated.length == 0 || threadNumberAllowedToBeCreated == null
 				|| threadNumberAllowedToBeCreated.length == 0;
-		boolean decrementQuota = threadTheJdkStarts == null && !"manipulate".equals(action);
+		boolean decrementQuota = threadTheJdkStarts == null && !startCountedAlready && !"manipulate".equals(action);
 		// </editor-fold>
 		// <editor-fold desc="Check thread targets (quota counted once per distinct
 		// class, and per task of a batch)">
@@ -2395,20 +2479,27 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		} else if (!parallelOperation) {
 			collectThreadClassNames(instance, threadClassNames);
 		}
+		String fallbackToken = null;
 		if (attributes != null && !parallelOperation && !fieldsNameNoStartedThread(instance, implicitToken)) {
 			for (Object attribute : attributes) {
 				collectThreadClassNames(attribute, threadClassNames);
 			}
+		} else if (attributes != null && !parallelOperation && implicitToken != null && threadClassNames.addAll(
+				payingFieldClasses(attributes, threadClassAllowedToBeCreated, threadNumberAllowedToBeCreated))) {
+			fallbackToken = implicitToken;
 		}
 		if (isHttpClientOwnThread(instance)) {
 			threadClassNames.clear();
 			threadClassNames.add(HTTP_CLIENT_CLASS);
 		}
-		String deliveryToken = delivery ? publisherToken(threadClassAllowedToBeCreated, threadNumberAllowedToBeCreated)
-				: null;
-		if (deliveryToken != null) {
-			threadClassNames.clear();
-			threadClassNames.add(deliveryToken);
+		if (delivery) {
+			String deliveryToken = publisherToken(threadClassAllowedToBeCreated, threadNumberAllowedToBeCreated);
+			if (hasUnitLeft(PUBLISHER_DELIVERY_CLASS, threadClassAllowedToBeCreated, threadNumberAllowedToBeCreated)) {
+				fallbackToken = deliveryToken;
+			} else if (deliveryToken != null) {
+				threadClassNames.clear();
+				threadClassNames.add(deliveryToken);
+			}
 		}
 		if (threadClassNames.isEmpty() && implicitToken != null && !isPartOfAParallelOperation()
 				&& isImmediateCallerWithinRestrictedPackage(restrictedPackage)) {
@@ -2416,9 +2507,13 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		}
 		boolean takesAParallelOperation = threadClassNames.contains(IMPLICIT_THREAD_OPERATION_PREFIX + "parallel>")
 				|| threadClassNames.contains(IMPLICIT_THREAD_OPERATION_PREFIX + "parallelStream>");
+		Set<String> countedBefore = startCountedAlready ? classesCountedByOwnStart(instance) : null;
 		for (String threadClassName : withEachTaskOccurrence(threadClassNames, taskOccurrences)) {
+			boolean counts = decrementQuota || countedBefore != null && !countedBefore.contains(threadClassName);
 			if (checkIfThreadIsForbidden(new ThreadTarget(threadClassName), threadClassAllowedToBeCreated,
-					threadNumberAllowedToBeCreated, decrementQuota)) {
+					threadNumberAllowedToBeCreated, counts)
+					&& (fallbackToken == null || checkIfThreadIsForbidden(new ThreadTarget(fallbackToken),
+							threadClassAllowedToBeCreated, threadNumberAllowedToBeCreated, counts))) {
 				throw AresSecurityViolation.create("thread", action, threadClassName,
 						localize("security.advice.illegal.thread.execution", threadSystemMethodToCheck,
 								localizeAction(action),
@@ -2433,6 +2528,10 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		}
 		if (outcome != null) {
 			outcome[OUTCOME_VALIDATED] = validatedTasks(checkedParameters, taskCollectionOperation);
+			if (countedBefore != null) {
+				threadClassNames.addAll(countedBefore);
+			}
+			outcome[OUTCOME_COUNTED] = decrementQuota || countedBefore != null ? threadClassNames : null;
 		}
 		if (decrementQuota && instance instanceof Thread) {
 			JavaInstrumentationThreadSystemCallSite.recordAllowedThread((Thread) instance,

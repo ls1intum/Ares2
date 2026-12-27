@@ -118,7 +118,8 @@ adding a second one.
 A thread the student wrote counts by its own class when it has no task, and otherwise by its task.
 Ares does not count what it keeps in its other fields, such as a list of tasks or a further thread.
 The exception is a thread that has a task and a `run` method of its own. It can run something else than
-its task, so Ares counts tasks in its fields too. The threads a pool class the student wrote keeps
+its task, so Ares counts tasks in the fields of its own class too. It does not see a task that a
+superclass keeps in a private field. The threads a pool class the student wrote keeps
 count when they start, not again with every task.
 
 In both runtime modes, a pool class the student wrote that hands each task on to another pool counts
@@ -169,8 +170,14 @@ An item given to `submit` or `offer` of a `SubmissionPublisher` counts once, by 
 method. Delivering it to the subscribers is part of it, as long as the publisher uses the threads of
 the Java runtime. An executor the student wrote is still checked.
 
-With instrumentation, a thread a publisher starts outside `submit` and `offer` uses one more unit of a
-publisher token. Each `subscribe` or `consume` does so, and a later `request` can. Closing the
+A policy can name the classes of a publisher's threads instead. `java.lang.Thread` then pays for an item
+once somebody has subscribed. With instrumentation,
+`java.util.concurrent.SubmissionPublisher$ConsumerTask` pays for a delivery that Ares counts by
+itself, such as the first one to a new subscriber. The entry `*` covers both classes. Ares uses up
+these entries first and the tokens after them.
+
+Without such an entry, instrumentation counts a thread that a publisher starts outside `submit` and
+`offer` as one more unit of a publisher token. Each `subscribe` or `consume` does so, and a later `request` can. Closing the
 publisher can use one for each subscriber that has already handled all its items. One subscriber and
 one item therefore need 2, or 3 when the student closes the publisher. AspectJ counts only `submit`
 and `offer`, so it does not limit the number of subscribers.

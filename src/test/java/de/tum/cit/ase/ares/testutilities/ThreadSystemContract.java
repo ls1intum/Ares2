@@ -559,6 +559,29 @@ public abstract class ThreadSystemContract {
 	}
 
 	/**
+	 * A policy that allows the class of the thread a publisher remembers allows
+	 * publishing with it. When that entry is used up, the entry of the method
+	 * counts.
+	 *
+	 * @throws ReflectiveOperationException if this JDK keeps no such thread
+	 */
+	@Test
+	void theThreadAPublisherRemembersMayPayForPublishing() throws ReflectiveOperationException {
+		allow(new String[] { Thread.class.getName(), "<implicit-thread-op:SubmissionPublisher.submit>" },
+				new int[] { 1, 1 });
+		try (SubmissionPublisher<Object> publisher = new SubmissionPublisher<>()) {
+			ClosedObjects.put(publisher, SubmissionPublisher.class.getDeclaredField("owner"), new Thread());
+			ThrowingCallable submit = () -> ThreadAdviceProbe.check(threadMode(), "create", SubmissionPublisher.class,
+					"submit", new Class<?>[] { Object.class }, publisher, "item");
+			assertThatCode(submit).doesNotThrowAnyException();
+			assertThat(remaining()).containsExactly(0, 1);
+			assertThatCode(submit).doesNotThrowAnyException();
+			assertThat(remaining()).containsExactly(0, 0);
+			assertRefused(submit, LIMIT);
+		}
+	}
+
+	/**
 	 * Names the class that holds the thread helpers of the backend under test.
 	 *
 	 * @return the helper class

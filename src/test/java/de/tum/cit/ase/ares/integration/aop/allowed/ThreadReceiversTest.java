@@ -30,6 +30,12 @@ class ThreadReceiversTest {
 	private static final String WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/threadSystem/countedOperations";
 
 	/**
+	 * A policy that allows a publisher by the classes of its threads, below a
+	 * mode's folder.
+	 */
+	private static final String PUBLISHER_THREADS = "/PolicyPublisherThreads.yaml";
+
+	/**
 	 * The policy that allows each kind of thread, below a mode's folder.
 	 */
 	private static final String RECEIVERS = "/PolicyThreadReceivers.yaml";
@@ -135,6 +141,62 @@ class ThreadReceiversTest {
 		assertRefused(ReceiverKindsMain::publishThroughAnOwnExecutor, "ConsumerTask");
 		assertDoesNotThrow(() -> ReceiverKindsMain.publish(1));
 		assertRefused(() -> ReceiverKindsMain.publishWithoutSubscribers(4), "SubmissionPublisher.submit");
+	}
+
+	/**
+	 * A thread that changes its task while it starts is checked for the new one. An
+	 * allowed one uses no further unit, so three threads start in all.
+	 * Instrumentation only: AspectJ does not see the call through {@code super}.
+	 */
+	private static void swappedTask() {
+		assertRefused(() -> ReceiverKindsMain.startAThreadSwappingItsTask(ReceiverKindsMain.unlistedTask()),
+				"UnlistedTask");
+		assertDoesNotThrow(() -> ReceiverKindsMain.startAThreadSwappingItsTask(new CountedTask()));
+		assertDoesNotThrow(() -> ReceiverKindsMain.startAThreadSwappingItsTask(new CountedTask()));
+		assertRefused(() -> ReceiverKindsMain.startAThreadSwappingItsTask(new CountedTask()), "CountedTask");
+	}
+
+	/**
+	 * A task of another class that a thread gets while it starts uses a unit of its
+	 * own entry, which allows one.
+	 */
+	private static void taskOfAnotherClass() {
+		assertDoesNotThrow(ReceiverKindsMain::startAThreadGettingAnotherKindOfTask);
+		assertRefused(ReceiverKindsMain::startAThreadGettingAnotherKindOfTask, "KeepingThread");
+	}
+
+	/**
+	 * The same task counts when two classes of the thread override {@code start}.
+	 */
+	private static void startOverriddenTwice() {
+		assertDoesNotThrow(ReceiverKindsMain::startAThreadOverridingStartTwice);
+		assertRefused(ReceiverKindsMain::startAThreadOverridingStartTwice, "KeepingThread");
+	}
+
+	/**
+	 * A policy that names the classes of a publisher's threads instead of its
+	 * methods allows publishing, up to the numbers it gives.
+	 */
+	private static void publishingByThreadClasses() {
+		assertDoesNotThrow(() -> ReceiverKindsMain.publish(1));
+		assertDoesNotThrow(ReceiverKindsMain::offerAnItem);
+		assertRefused(() -> ReceiverKindsMain.publish(20), "SubmissionPublisher");
+	}
+
+	/**
+	 * The same policy allows a publisher with an executor of the supervised code.
+	 */
+	private static void ownExecutorByThreadClasses() {
+		assertDoesNotThrow(ReceiverKindsMain::publishThroughAnOwnExecutor);
+	}
+
+	/**
+	 * Under that policy a publisher starts no more subscribers than the entry of
+	 * its task allows.
+	 */
+	private static void subscribingByThreadClasses() {
+		assertDoesNotThrow(() -> ReceiverKindsMain.subscribeWithoutPublishing(9));
+		assertRefused(() -> ReceiverKindsMain.subscribeWithoutPublishing(1), "ConsumerTask");
 	}
 
 	/**
@@ -543,5 +605,160 @@ class ThreadReceiversTest {
 	@Policy(value = POLICY_BASE + "wala/instrumentation" + RECEIVERS, withinPath = WITHIN_PATH)
 	void subscribersUseTheTokenMavenWalaInstrumentation() {
 		subscribing();
+	}
+
+	/**
+	 * Entries for the classes of its threads allow publishing in ArchunitAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + PUBLISHER_THREADS, withinPath = WITHIN_PATH)
+	void threadClassesAllowPublishingMavenArchunitAspectJ() {
+		publishingByThreadClasses();
+	}
+
+	/**
+	 * Such entries allow a publisher with an executor of its own in
+	 * ArchunitAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + PUBLISHER_THREADS, withinPath = WITHIN_PATH)
+	void threadClassesAllowAnOwnExecutorMavenArchunitAspectJ() {
+		ownExecutorByThreadClasses();
+	}
+
+	/**
+	 * A thread that changes its task while it starts is checked again in
+	 * ArchunitInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + RECEIVERS, withinPath = WITHIN_PATH)
+	void swappedTaskIsCheckedMavenArchunitInstrumentation() {
+		swappedTask();
+	}
+
+	/**
+	 * Entries for the classes of its threads allow publishing in
+	 * ArchunitInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + PUBLISHER_THREADS, withinPath = WITHIN_PATH)
+	void threadClassesAllowPublishingMavenArchunitInstrumentation() {
+		publishingByThreadClasses();
+	}
+
+	/**
+	 * Such entries allow a publisher with an executor of its own in
+	 * ArchunitInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + PUBLISHER_THREADS, withinPath = WITHIN_PATH)
+	void threadClassesAllowAnOwnExecutorMavenArchunitInstrumentation() {
+		ownExecutorByThreadClasses();
+	}
+
+	/**
+	 * The entry of its task limits the subscribers of a publisher in
+	 * ArchunitInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + PUBLISHER_THREADS, withinPath = WITHIN_PATH)
+	void threadClassesLimitSubscribersMavenArchunitInstrumentation() {
+		subscribingByThreadClasses();
+	}
+
+	/**
+	 * Entries for the classes of its threads allow publishing in WalaAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + PUBLISHER_THREADS, withinPath = WITHIN_PATH)
+	void threadClassesAllowPublishingMavenWalaAspectJ() {
+		publishingByThreadClasses();
+	}
+
+	/**
+	 * Such entries allow a publisher with an executor of its own in WalaAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + PUBLISHER_THREADS, withinPath = WITHIN_PATH)
+	void threadClassesAllowAnOwnExecutorMavenWalaAspectJ() {
+		ownExecutorByThreadClasses();
+	}
+
+	/**
+	 * A thread that changes its task while it starts is checked again in
+	 * WalaInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + RECEIVERS, withinPath = WITHIN_PATH)
+	void swappedTaskIsCheckedMavenWalaInstrumentation() {
+		swappedTask();
+	}
+
+	/**
+	 * Entries for the classes of its threads allow publishing in
+	 * WalaInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + PUBLISHER_THREADS, withinPath = WITHIN_PATH)
+	void threadClassesAllowPublishingMavenWalaInstrumentation() {
+		publishingByThreadClasses();
+	}
+
+	/**
+	 * Such entries allow a publisher with an executor of its own in
+	 * WalaInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + PUBLISHER_THREADS, withinPath = WITHIN_PATH)
+	void threadClassesAllowAnOwnExecutorMavenWalaInstrumentation() {
+		ownExecutorByThreadClasses();
+	}
+
+	/**
+	 * The entry of its task limits the subscribers of a publisher in
+	 * WalaInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + PUBLISHER_THREADS, withinPath = WITHIN_PATH)
+	void threadClassesLimitSubscribersMavenWalaInstrumentation() {
+		subscribingByThreadClasses();
+	}
+
+	/**
+	 * A task of another class counts by its own entry in ArchunitInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + RECEIVERS, withinPath = WITHIN_PATH)
+	void taskOfAnotherClassCountsMavenArchunitInstrumentation() {
+		taskOfAnotherClass();
+	}
+
+	/**
+	 * A task of another class counts by its own entry in WalaInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + RECEIVERS, withinPath = WITHIN_PATH)
+	void taskOfAnotherClassCountsMavenWalaInstrumentation() {
+		taskOfAnotherClass();
+	}
+
+	/**
+	 * A task counts by its own entry also below two overridden {@code start}
+	 * methods, in ArchunitInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + RECEIVERS, withinPath = WITHIN_PATH)
+	void startOverriddenTwiceCountsMavenArchunitInstrumentation() {
+		startOverriddenTwice();
+	}
+
+	/**
+	 * A task counts by its own entry also below two overridden {@code start}
+	 * methods, in WalaInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + RECEIVERS, withinPath = WITHIN_PATH)
+	void startOverriddenTwiceCountsMavenWalaInstrumentation() {
+		startOverriddenTwice();
 	}
 }
