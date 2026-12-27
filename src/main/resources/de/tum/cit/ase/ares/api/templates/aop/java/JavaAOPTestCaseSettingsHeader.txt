@@ -213,7 +213,7 @@ public final class JavaAOPTestCaseSettings {
     private static final InheritableThreadLocal<Object> INHERITED_END_MARK = new InheritableThreadLocal<>();
 
     /**
-     * Read by the shared runtime advice to lift every check for an unguarded phase;
+     * Read by the shared runtime advice to lift the checks for an unguarded phase;
      * a generated set has no such phase, so it stays {@code false}.
      */
     private static volatile boolean supervisionSuspended = false;
@@ -236,6 +236,9 @@ public final class JavaAOPTestCaseSettings {
 
     /** Read together with the marks above; a generated set has no phases. */
     private static volatile long[] closedPhases = new long[0];
+
+    /** Read together with the marks above; a generated set has no phases. */
+    private static volatile Thread[] leftOverHosts = new Thread[0];
 
     /**
      * Paths no rule may let supervised code change. Precompile reads no policy file

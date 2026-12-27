@@ -137,8 +137,9 @@ until the container ends. An extension of your own that runs between two of thes
 
 Ares does not guard a later test without `@Public` or `@Hidden`, or one with a deactivated policy.
 While that test runs, or a whole class without any Ares test, Ares checks only threads that were
-made during a supervised test or its guarded set-up. Such a thread keeps the allowances from
-before: none after a test has ended, those of the container inside a container, and those of a
+made during a supervised test or its guarded set-up. It checks a thread on which a set-up or
+clean-up still runs after its time limit as well. Such a thread keeps the allowances from before:
+none after a test has ended, those of the container inside a container, and those of a
 guarded `@BeforeAll` before the first test of its class. So a helper thread or an executor made in
 a supervised test can be refused when a later unguarded test runs student code on it. That includes
 a helper thread Java makes only once, such as the one behind `CompletableFuture.orTimeout`. Give
@@ -148,14 +149,16 @@ Some code left over is still unchecked while an unguarded test runs:
 
 - a task in the common pool
 - a thread made outside every supervised phase, even if a supervised test used it
-- a thread made by such a thread, or by a left-over one whose allowances cover threads, if the
-  new one inherits nothing
+- a thread made while no supervised test runs, if it inherits nothing from a left-over thread. A
+  pool can make one without any thread allowance, for example to replace a worker after a task
+  failed. It inherits nothing if it was made so, or if its maker inherited nothing itself
 - code the unguarded test calls itself, such as an exchanged `System.out`
 
 Such code stays checked if every test that runs after student code has an Ares annotation and an
 active policy. The flag `--add-opens java.base/java.lang=ALL-UNNAMED` from the set-up pages lets
-Ares see when a thread was made. Without it, Ares checks the threads an unguarded test makes itself
-too.
+Ares see when a thread was made. Without it, Ares checks each other thread that inherits nothing
+from the thread JUnit runs on, or that was made before the last supervised test ended. A thread the
+unguarded test makes in the usual way stays unchecked.
 :::
 
 ## Classes outside the supervised package

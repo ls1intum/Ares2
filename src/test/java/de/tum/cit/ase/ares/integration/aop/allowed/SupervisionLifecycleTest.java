@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.integration.aop.allowed;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
@@ -18,9 +19,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DynamicTest;
@@ -1562,6 +1566,69 @@ class SupervisionLifecycleTest {
 		}
 	}
 
+	/**
+	 * Lets student code run on until the fixtures stop, whatever interrupts it, on
+	 * the thread JUnit made for a time limit.
+	 *
+	 * @param name the phase it runs in
+	 */
+	private static void ignoreTheTimeLimit(String name) {
+		ReadingOnDemand task = new ReadingOnDemand();
+		LEFT_OVER.put(name, task);
+		Thread thread = Thread.currentThread();
+		AtomicBoolean stopped = new AtomicBoolean();
+		STOPS.add(() -> {
+			stopped.set(true);
+			thread.interrupt();
+		});
+		while (!Thread.interrupted() || !stopped.get()) {
+			task.run();
+		}
+	}
+
+	/** Its set-up and its clean-up run on after their time limits. */
+	@Public
+	@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+	abstract static class EndlessSetUpFixture {
+
+		/** Ignores its time limit, so the test below never runs. */
+		@BeforeEach
+		@Timeout(1)
+		void setUpGoesOn() {
+			ignoreTheTimeLimit("set-up of the test");
+		}
+
+		/** Never runs. */
+		@Test
+		void neverRuns() {
+		}
+
+		/** Ignores its time limit too, while the set-up still runs. */
+		@AfterEach
+		@Timeout(1)
+		void cleanUpGoesOn() {
+			ignoreTheTimeLimit("clean-up of the test");
+		}
+	}
+
+	/** The set-up of the class runs on after its time limit. */
+	@Public
+	@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+	abstract static class EndlessClassSetUpFixture {
+
+		/** Ignores its time limit, so the test below never runs. */
+		@BeforeAll
+		@Timeout(1)
+		static void setUpGoesOn() {
+			ignoreTheTimeLimit("set-up of the class");
+		}
+
+		/** Never runs. */
+		@Test
+		void neverRuns() {
+		}
+	}
+
 	/** A class without Ares, which runs after the fixture above. */
 	static class PlainAfterLeftOverThreads {
 
@@ -1597,7 +1664,7 @@ class SupervisionLifecycleTest {
 		 * first one. It lives on, so a test that starts it would seem to leak it.
 		 */
 		@BeforeAll
-		@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+		@Timeout(60)
 		static void startTheWatchOfJUnit() {
 			assertEquals("refused", new ProviderReader(FORBIDDEN_FILE).outcome());
 		}
@@ -1606,13 +1673,15 @@ class SupervisionLifecycleTest {
 		private String setUp;
 
 		/**
-		 * Reads on a thread of its own, and on a helper made there.
+		 * Reads on the thread JUnit gives it, and on a helper made there. That is a
+		 * thread of its own if the test method or the class asks for one, as JUnit
+		 * ignores what a set-up method asks for.
 		 *
 		 * @throws InterruptedException if waiting for the helper is interrupted
 		 */
 		@BeforeEach
-		@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-		void setUpOnAThreadOfItsOwn() throws InterruptedException {
+		@Timeout(60)
+		void setUpReads() throws InterruptedException {
 			ReadingOnDemand helper = new ReadingOnDemand();
 			startUntilStopped(new Thread(helper, "helper of the set-up"));
 			setUp = helper.read(FORBIDDEN_FILE) + new ProviderReader(FORBIDDEN_FILE).outcome();
@@ -1627,8 +1696,8 @@ class SupervisionLifecycleTest {
 		}
 
 		/**
-		 * On the thread of JUnit, the test may do everything. A left-over thread has
-		 * what the policy of the class allows, as between two tests.
+		 * The test may do everything. A left-over thread has what the policy of the
+		 * class allows, as between two tests.
 		 *
 		 * @throws Exception if a read fails in another way
 		 */
@@ -1646,7 +1715,7 @@ class SupervisionLifecycleTest {
 		}
 
 		/**
-		 * The same for a test on a second thread of its own.
+		 * The same for a test on a thread of its own, whose set-up has one as well.
 		 *
 		 * @throws Exception if a read fails in another way
 		 */
@@ -1737,9 +1806,19 @@ class SupervisionLifecycleTest {
 	static class DeactivatedInsideArchunitAspectJ extends DeactivatedInsideFixture {
 	}
 
+	/** The same with every phase on a thread of its own. */
+	@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+	static class DeactivatedApartArchunitAspectJ extends DeactivatedInsideArchunitAspectJ {
+	}
+
 	/** The deactivated test case under ArchUnit and instrumentation. */
 	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
 	static class DeactivatedInsideArchunitInstrumentation extends DeactivatedInsideFixture {
+	}
+
+	/** The same with every phase on a thread of its own. */
+	@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+	static class DeactivatedApartArchunitInstrumentation extends DeactivatedInsideArchunitInstrumentation {
 	}
 
 	/** The deactivated test case under WALA and AspectJ. */
@@ -1747,9 +1826,19 @@ class SupervisionLifecycleTest {
 	static class DeactivatedInsideWalaAspectJ extends DeactivatedInsideFixture {
 	}
 
+	/** The same with every phase on a thread of its own. */
+	@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+	static class DeactivatedApartWalaAspectJ extends DeactivatedInsideWalaAspectJ {
+	}
+
 	/** The deactivated test case under WALA and instrumentation. */
 	@Policy(value = POLICIES + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
 	static class DeactivatedInsideWalaInstrumentation extends DeactivatedInsideFixture {
+	}
+
+	/** The same with every phase on a thread of its own. */
+	@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+	static class DeactivatedApartWalaInstrumentation extends DeactivatedInsideWalaInstrumentation {
 	}
 
 	/** The set-up thread case under ArchUnit and AspectJ. */
@@ -1770,6 +1859,108 @@ class SupervisionLifecycleTest {
 	/** The set-up thread case under WALA and instrumentation. */
 	@Policy(value = POLICIES + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
 	static class ThreadOfTheSetUpWalaInstrumentation extends ThreadOfTheSetUpFixture {
+	}
+
+	/**
+	 * Runs a fixture whose phases ignore their time limits, and then a plain class.
+	 * Only the fixture may fail, as the plain class expects each of these phases to
+	 * be refused while it may do everything itself.
+	 *
+	 * @param fixture the fixture of one mode
+	 * @param phases  how many of its phases run on
+	 */
+	private static void assertPhasesThatGoOnAreRefused(Class<?> fixture, int phases) {
+		SummaryGeneratingListener results = new SummaryGeneratingListener();
+		int goingOn;
+		try {
+			LauncherFactory.create()
+					.execute(LauncherDiscoveryRequestBuilder.request()
+							.selectors(selectClass(fixture), selectClass(PlainAfterLeftOverThreads.class)).build(),
+							results);
+			goingOn = LEFT_OVER.size();
+		} finally {
+			stopTheThreads();
+		}
+		assertEquals(phases, goingOn);
+		assertEquals(List.of(TimeoutException.class),
+				results.getSummary().getFailures().stream().map(failure -> (Object) failure.getException().getClass())
+						.toList(),
+				() -> results.getSummary().getFailures().stream().map(failure -> failure.getException().toString())
+						.toList().toString());
+		assertEquals(1, results.getSummary().getTestsSucceededCount());
+	}
+
+	/** The endless set-up case under ArchUnit and AspectJ. */
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class EndlessSetUpArchunitAspectJ extends EndlessSetUpFixture {
+	}
+
+	/** The endless class set-up case under ArchUnit and AspectJ. */
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class EndlessClassSetUpArchunitAspectJ extends EndlessClassSetUpFixture {
+	}
+
+	/** A phase that ignores its time limit stays checked, ArchUnit and AspectJ. */
+	@Test
+	void phaseThatIgnoresItsTimeLimitIsRefusedMavenArchunitAspectJ() {
+		assertAll(() -> assertPhasesThatGoOnAreRefused(EndlessSetUpArchunitAspectJ.class, 2),
+				() -> assertPhasesThatGoOnAreRefused(EndlessClassSetUpArchunitAspectJ.class, 1));
+	}
+
+	/** The endless set-up case under ArchUnit and instrumentation. */
+	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class EndlessSetUpArchunitInstrumentation extends EndlessSetUpFixture {
+	}
+
+	/** The endless class set-up case under ArchUnit and instrumentation. */
+	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class EndlessClassSetUpArchunitInstrumentation extends EndlessClassSetUpFixture {
+	}
+
+	/**
+	 * A phase that ignores its time limit stays checked, ArchUnit and
+	 * instrumentation.
+	 */
+	@Test
+	void phaseThatIgnoresItsTimeLimitIsRefusedMavenArchunitInstrumentation() {
+		assertAll(() -> assertPhasesThatGoOnAreRefused(EndlessSetUpArchunitInstrumentation.class, 2),
+				() -> assertPhasesThatGoOnAreRefused(EndlessClassSetUpArchunitInstrumentation.class, 1));
+	}
+
+	/** The endless set-up case under WALA and AspectJ. */
+	@Policy(value = POLICIES + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class EndlessSetUpWalaAspectJ extends EndlessSetUpFixture {
+	}
+
+	/** The endless class set-up case under WALA and AspectJ. */
+	@Policy(value = POLICIES + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class EndlessClassSetUpWalaAspectJ extends EndlessClassSetUpFixture {
+	}
+
+	/** A phase that ignores its time limit stays checked, WALA and AspectJ. */
+	@Test
+	void phaseThatIgnoresItsTimeLimitIsRefusedMavenWalaAspectJ() {
+		assertAll(() -> assertPhasesThatGoOnAreRefused(EndlessSetUpWalaAspectJ.class, 2),
+				() -> assertPhasesThatGoOnAreRefused(EndlessClassSetUpWalaAspectJ.class, 1));
+	}
+
+	/** The endless set-up case under WALA and instrumentation. */
+	@Policy(value = POLICIES + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class EndlessSetUpWalaInstrumentation extends EndlessSetUpFixture {
+	}
+
+	/** The endless class set-up case under WALA and instrumentation. */
+	@Policy(value = POLICIES + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class EndlessClassSetUpWalaInstrumentation extends EndlessClassSetUpFixture {
+	}
+
+	/**
+	 * A phase that ignores its time limit stays checked, WALA and instrumentation.
+	 */
+	@Test
+	void phaseThatIgnoresItsTimeLimitIsRefusedMavenWalaInstrumentation() {
+		assertAll(() -> assertPhasesThatGoOnAreRefused(EndlessSetUpWalaInstrumentation.class, 2),
+				() -> assertPhasesThatGoOnAreRefused(EndlessClassSetUpWalaInstrumentation.class, 1));
 	}
 
 	/**
@@ -1837,6 +2028,7 @@ class SupervisionLifecycleTest {
 	@Test
 	void deactivatedTestInAnActiveClassMayDoEverythingMavenArchunitAspectJ() {
 		assertPassesWithAPlainClassAfterIt(DeactivatedInsideArchunitAspectJ.class, 9);
+		assertPassesWithAPlainClassAfterIt(DeactivatedApartArchunitAspectJ.class, 9);
 	}
 
 	/**
@@ -1846,6 +2038,7 @@ class SupervisionLifecycleTest {
 	@Test
 	void deactivatedTestInAnActiveClassMayDoEverythingMavenArchunitInstrumentation() {
 		assertPassesWithAPlainClassAfterIt(DeactivatedInsideArchunitInstrumentation.class, 9);
+		assertPassesWithAPlainClassAfterIt(DeactivatedApartArchunitInstrumentation.class, 9);
 	}
 
 	/**
@@ -1855,6 +2048,7 @@ class SupervisionLifecycleTest {
 	@Test
 	void deactivatedTestInAnActiveClassMayDoEverythingMavenWalaAspectJ() {
 		assertPassesWithAPlainClassAfterIt(DeactivatedInsideWalaAspectJ.class, 9);
+		assertPassesWithAPlainClassAfterIt(DeactivatedApartWalaAspectJ.class, 9);
 	}
 
 	/**
@@ -1864,6 +2058,7 @@ class SupervisionLifecycleTest {
 	@Test
 	void deactivatedTestInAnActiveClassMayDoEverythingMavenWalaInstrumentation() {
 		assertPassesWithAPlainClassAfterIt(DeactivatedInsideWalaInstrumentation.class, 9);
+		assertPassesWithAPlainClassAfterIt(DeactivatedApartWalaInstrumentation.class, 9);
 	}
 
 	/** A set-up thread outlives a deactivated test, under ArchUnit and AspectJ. */

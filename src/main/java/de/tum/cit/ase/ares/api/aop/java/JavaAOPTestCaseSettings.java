@@ -430,8 +430,9 @@ public final class JavaAOPTestCaseSettings {
 	private static final Object HOST = new Object();
 
 	/**
-	 * The mark of a thread made during a supervised phase, and of each thread such
-	 * a one makes. While the checks are suspended, it stays checked.
+	 * The mark of a thread made during a supervised phase. A thread that inherits
+	 * from a marked one is marked too. While the checks are suspended, it stays
+	 * checked.
 	 */
 	private static final Object LEFT_OVER = new Object();
 
@@ -447,6 +448,23 @@ public final class JavaAOPTestCaseSettings {
 	 * inherits no mark. The array is replaced, never changed.
 	 */
 	private static volatile long[] closedPhases = new long[0];
+
+	/**
+	 * The threads that opened a supervised phase and ran on when another one closed
+	 * it, as a set-up does that ignores its time limit. Each counts as left over
+	 * until it calls Ares again. The array is replaced, never changed.
+	 */
+	private static volatile Thread[] leftOverHosts = new Thread[0];
+
+	/** The threads that armed something in the open phase. */
+	private static Thread[] openers = new Thread[0];
+
+	/**
+	 * The thread that calls Ares, and those it descends from that called Ares
+	 * before. JUnit makes a thread for a time limit from the one it runs on, which
+	 * then waits, so that one is never left over.
+	 */
+	private static final InheritableThreadLocal<Thread[]> HOSTS = new InheritableThreadLocal<>();
 
 	/** The mark of each thread, {@link #HOST}, {@link #LEFT_OVER} or none. */
 	private static final InheritableThreadLocal<Object> PHASE_MARK = new PhaseMark();
@@ -465,8 +483,69 @@ public final class JavaAOPTestCaseSettings {
 		 */
 		@Override
 		protected Object childValue(Object parentMark) {
-			return parentMark == LEFT_OVER || phaseOpenedAt >= 0 ? LEFT_OVER : null;
+			return parentMark == LEFT_OVER || phaseOpenedAt >= 0 || contains(leftOverHosts, Thread.currentThread())
+					? LEFT_OVER
+					: null;
 		}
+	}
+
+	/**
+	 * Whether a thread is among others.
+	 *
+	 * @param threads the others
+	 * @param thread  the thread
+	 * @return {@code true} if it is
+	 */
+	private static boolean contains(Thread[] threads, Thread thread) {
+		for (Thread other : threads) {
+			if (other == thread) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Leaves out a thread, and each one that has ended.
+	 *
+	 * @param threads the threads
+	 * @param thread  the thread to leave out
+	 * @return the others that still run
+	 */
+	private static Thread[] without(Thread[] threads, Thread thread) {
+		List<Thread> others = new ArrayList<>();
+		for (Thread other : threads) {
+			if (other != thread && other.isAlive()) {
+				others.add(other);
+			}
+		}
+		return others.toArray(new Thread[0]);
+	}
+
+	/**
+	 * Adds a thread, and leaves out each one that has ended.
+	 *
+	 * @param threads the threads
+	 * @param thread  the thread to add
+	 * @return all of them, the new one last
+	 */
+	private static Thread[] with(Thread[] threads, Thread thread) {
+		Thread[] others = without(threads, thread);
+		Thread[] all = Arrays.copyOf(others, others.length + 1);
+		all[others.length] = thread;
+		return all;
+	}
+
+	/**
+	 * Counts the calling thread as one that JUnit and Ares run on, so it is not
+	 * left over, even if it was before.
+	 */
+	private static void countAsHost() {
+		Thread current = Thread.currentThread();
+		PHASE_MARK.set(HOST);
+		Thread[] hosts = HOSTS.get();
+		HOSTS.set(with(hosts == null ? new Thread[0] : hosts, current));
+		leftOverHosts = without(leftOverHosts, current);
 	}
 
 	/**
@@ -479,7 +558,8 @@ public final class JavaAOPTestCaseSettings {
 			if (supervisionAbandoned) {
 				return;
 			}
-			PHASE_MARK.set(HOST);
+			countAsHost();
+			openers = with(openers, Thread.currentThread());
 			if (phaseOpenedAt < 0) {
 				phaseOpenedAt = nextThreadNumber();
 			}
@@ -487,7 +567,9 @@ public final class JavaAOPTestCaseSettings {
 	}
 
 	/**
-	 * Ends the open phase, if any. The caller holds {@link #SETTINGS_LOCK}.
+	 * Ends the open phase, if any. Whichever thread armed something in it is left
+	 * over from now on, unless it is the calling one or that descends from it. The
+	 * caller holds {@link #SETTINGS_LOCK} and counts as a host.
 	 */
 	private static void closePhase() {
 		if (phaseOpenedAt < 0) {
@@ -498,6 +580,12 @@ public final class JavaAOPTestCaseSettings {
 		phases[phases.length - 1] = nextThreadNumber();
 		closedPhases = phases;
 		phaseOpenedAt = -1;
+		for (Thread opener : openers) {
+			if (!contains(HOSTS.get(), opener)) {
+				leftOverHosts = with(leftOverHosts, opener);
+			}
+		}
+		openers = new Thread[0];
 	}
 
 	/**
@@ -557,8 +645,8 @@ public final class JavaAOPTestCaseSettings {
 			if (supervisionAbandoned) {
 				return;
 			}
+			countAsHost();
 			closePhase();
-			PHASE_MARK.set(HOST);
 			Object endMark = new Object();
 			INHERITED_END_MARK.set(endMark);
 			JavaAOPTestCaseSettings.supervisionEndMark = endMark;
@@ -616,6 +704,7 @@ public final class JavaAOPTestCaseSettings {
 	 */
 	public static void suspendSupervision() {
 		synchronized (SETTINGS_LOCK) {
+			countAsHost();
 			closePhase();
 			supervisionSuspended = !supervisionAbandoned;
 		}
@@ -662,6 +751,8 @@ public final class JavaAOPTestCaseSettings {
 			JavaAOPTestCaseSettings.supervisionEndMark = null;
 			JavaAOPTestCaseSettings.phaseOpenedAt = -1;
 			JavaAOPTestCaseSettings.closedPhases = new long[0];
+			JavaAOPTestCaseSettings.openers = new Thread[0];
+			JavaAOPTestCaseSettings.leftOverHosts = new Thread[0];
 			JavaAOPTestCaseSettings.supervisionSuspended = false;
 		}
 	}

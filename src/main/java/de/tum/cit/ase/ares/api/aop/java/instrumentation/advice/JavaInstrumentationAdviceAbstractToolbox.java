@@ -1400,9 +1400,10 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	}
 
 	/**
-	 * Whether the current thread was made during a supervised phase, or by such a
-	 * thread. Its mark or its number tells. One whose number cannot be read counts
-	 * as left over. The common pool does not, since every test shares it.
+	 * Whether the current thread was made during a supervised phase, inherits from
+	 * such a thread, or armed a phase that another thread closed. Its mark or its
+	 * number tells when it was made. One whose number cannot be read counts as left
+	 * over. The common pool does not, since every test shares it.
 	 *
 	 * @return {@code true} if it is left over
 	 */
@@ -1412,7 +1413,25 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 		}
 		InheritableThreadLocal<Object> mark = getValueFromSettings("PHASE_MARK");
 		Object leftOver = getValueFromSettings("LEFT_OVER");
-		return mark.get() == leftOver || wasMadeInAPhase(Thread.currentThread());
+		return mark.get() == leftOver || isLeftOverHost(Thread.currentThread())
+				|| wasMadeInAPhase(Thread.currentThread());
+	}
+
+	/**
+	 * Whether a thread armed a supervised phase that another thread closed, as a
+	 * set-up does that ignores its time limit.
+	 *
+	 * @param thread the thread
+	 * @return {@code true} if it did
+	 */
+	private static boolean isLeftOverHost(@Nonnull Thread thread) {
+		Thread[] leftOverHosts = getValueFromSettings("leftOverHosts");
+		for (Thread host : leftOverHosts) {
+			if (host == thread) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
