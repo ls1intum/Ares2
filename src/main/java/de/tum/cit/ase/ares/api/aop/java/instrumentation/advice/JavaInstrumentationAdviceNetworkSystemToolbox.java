@@ -608,6 +608,20 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	}
 
 	/**
+	 * Checks whether a host is an IPv6 address with a scope, such as
+	 * {@code fe80::1%1}. The JDK takes the scope from this computer and never asks
+	 * a resolver.
+	 *
+	 * @param host the host
+	 * @return {@code true} for such a host
+	 */
+	private static boolean isScopedIpv6Literal(@Nonnull String host) {
+		String bare = host.startsWith("[") && host.endsWith("]") ? host.substring(1, host.length() - 1) : host;
+		int scope = bare.indexOf('%');
+		return scope > 0 && isIpv6Literal(bare.substring(0, scope));
+	}
+
+	/**
 	 * Checks whether a character is an ASCII hex digit, in either case.
 	 *
 	 * @param c the character
@@ -1482,8 +1496,8 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		if (instance == null) {
 			boolean namesHost = parameters != null && parameters.length > 0 && parameters[0] instanceof String;
 			String host = namesHost ? ((String) parameters[0]).trim() : "";
-			return host.isEmpty() || "localhost".equalsIgnoreCase(host) || isAddressLiteral(host) ? null
-					: new NetworkTarget(host, -1);
+			return host.isEmpty() || "localhost".equalsIgnoreCase(host) || isAddressLiteral(host)
+					|| isScopedIpv6Literal(host) ? null : new NetworkTarget(host, -1);
 		}
 		InetAddress address = instance instanceof InetSocketAddress endpoint ? endpoint.getAddress()
 				: (InetAddress) instance;

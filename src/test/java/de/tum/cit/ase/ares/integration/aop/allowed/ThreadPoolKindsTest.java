@@ -1559,4 +1559,146 @@ class ThreadPoolKindsTest {
 		plain("runAStepOnAReferencedPool").execute();
 		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
 	}
+
+	/**
+	 * A step whose function the JDK composed of the code's own counts as well, also
+	 * when the JDK requests it, in ArchunitAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void aComposedStepRequestedThroughTheJdkCountsMavenArchunitAspectJ() {
+		assertRefused(PoolKindsMain::requestAComposedStepThroughTheJdk, "CompletableFuture.thenAcceptAsync");
+	}
+
+	/**
+	 * A step whose function the JDK composed of the code's own counts as well, also
+	 * when the JDK requests it, in ArchunitInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void aComposedStepRequestedThroughTheJdkCountsMavenArchunitInstrumentation() {
+		assertRefused(plain("requestAComposedStepThroughTheJdk"), "CompletableFuture.thenAcceptAsync");
+	}
+
+	/**
+	 * A step whose function the JDK composed of the code's own counts as well, also
+	 * when the JDK requests it, in WalaAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void aComposedStepRequestedThroughTheJdkCountsMavenWalaAspectJ() {
+		assertRefused(PoolKindsMain::requestAComposedStepThroughTheJdk, "CompletableFuture.thenAcceptAsync");
+	}
+
+	/**
+	 * A step whose function the JDK composed of the code's own counts as well, also
+	 * when the JDK requests it, in WalaInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void aComposedStepRequestedThroughTheJdkCountsMavenWalaInstrumentation() {
+		assertRefused(plain("requestAComposedStepThroughTheJdk"), "CompletableFuture.thenAcceptAsync");
+	}
+
+	/**
+	 * A step counts once when the JDK delays its hand-over to a pool, in
+	 * ArchunitAspectJ.
+	 *
+	 * @throws Throwable if the step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void aStepOnADelayedPoolCountsOnceMavenArchunitAspectJ() throws Throwable {
+		PoolKindsMain.runAStepOnADelayedPool();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
+
+	/**
+	 * A step counts once when the JDK delays its hand-over to a pool, in
+	 * ArchunitInstrumentation.
+	 *
+	 * @throws Throwable if the step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void aStepOnADelayedPoolCountsOnceMavenArchunitInstrumentation() throws Throwable {
+		plain("runAStepOnADelayedPool").execute();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
+
+	/**
+	 * A step counts once when the JDK delays its hand-over to a pool, in
+	 * WalaAspectJ.
+	 *
+	 * @throws Throwable if the step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void aStepOnADelayedPoolCountsOnceMavenWalaAspectJ() throws Throwable {
+		PoolKindsMain.runAStepOnADelayedPool();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
+
+	/**
+	 * A step counts once when the JDK delays its hand-over to a pool, in
+	 * WalaInstrumentation.
+	 *
+	 * @throws Throwable if the step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void aStepOnADelayedPoolCountsOnceMavenWalaInstrumentation() throws Throwable {
+		plain("runAStepOnADelayedPool").execute();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
+
+	/**
+	 * A step counts once on a pool behind a wrapper of the JDK, in ArchunitAspectJ.
+	 *
+	 * @throws Throwable if the step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void aStepOnAWrappedPoolCountsOnceMavenArchunitAspectJ() throws Throwable {
+		PoolKindsMain.runAStepOnAWrappedPool();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
+
+	/**
+	 * A step counts once on a pool behind a wrapper of the JDK, in WalaAspectJ.
+	 *
+	 * @throws Throwable if the step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void aStepOnAWrappedPoolCountsOnceMavenWalaAspectJ() throws Throwable {
+		PoolKindsMain.runAStepOnAWrappedPool();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
+
+	/**
+	 * A step counts once on a pool behind a wrapper of the JDK, in
+	 * ArchunitInstrumentation.
+	 *
+	 * @throws Throwable if the step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void aStepOnAWrappedPoolCountsOnceMavenArchunitInstrumentation() throws Throwable {
+		plain("runAStepOnAWrappedPool").execute();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
+
+	/**
+	 * A step counts once on a pool behind a wrapper of the JDK, in
+	 * WalaInstrumentation.
+	 *
+	 * @throws Throwable if the step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void aStepOnAWrappedPoolCountsOnceMavenWalaInstrumentation() throws Throwable {
+		plain("runAStepOnAWrappedPool").execute();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
 }

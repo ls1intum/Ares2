@@ -30,6 +30,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ForkJoinTask;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -644,6 +645,57 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	private static Object functionOfStep(@Nonnull String methodName, @Nullable Object[] parameters) {
 		Integer position = COMPLETION_STEPS.get(methodName);
 		return position == null || parameters == null || parameters.length <= position ? null : parameters[position];
+	}
+
+	/**
+	 * The functions of counted steps that the code may hand to a pool, one entry for
+	 * each step, held weakly and compared by identity. The entry of a step that is
+	 * never handed over stays, but each used up a unit of the policy, which limits
+	 * them.
+	 */
+	private static final List<WeakReference<Object>> WAITING_STEP_FUNCTIONS = new ArrayList<>();
+
+	/**
+	 * Remembers the function of a counted step that gets an executor, since that may
+	 * hand the step to a pool, which must not count it again.
+	 *
+	 * @param methodName the step
+	 * @param parameters its arguments, or {@code null}
+	 */
+	private static void rememberWaitingFunction(@Nonnull String methodName, @Nullable Object[] parameters) {
+		Object function = functionOfStep(methodName, parameters);
+		if (function != null && parameters[parameters.length - 1] instanceof Executor) {
+			synchronized (WAITING_STEP_FUNCTIONS) {
+				WAITING_STEP_FUNCTIONS.add(new WeakReference<>(function));
+			}
+		}
+	}
+
+	/**
+	 * Tells whether the code hands a counted step to a pool, which uses up the entry
+	 * of that step. Only the JDK's own step classes are looked at, so the code
+	 * cannot hand over the function itself this way.
+	 *
+	 * @param methodName the called method
+	 * @param parameters its arguments
+	 * @return whether this is such a step, so it was counted
+	 */
+	private static boolean handsOverACountedStep(@Nonnull String methodName, @Nonnull Object[] parameters) {
+		if (!"execute".equals(methodName) || parameters.length != 1 || parameters[0] == null
+				|| !parameters[0].getClass().getName().startsWith(COMPLETABLE_FUTURE_STEP_PREFIX)) {
+			return false;
+		}
+		Object function = unwrapExact(parameters[0], parameters[0].getClass().getName(), "fn");
+		synchronized (WAITING_STEP_FUNCTIONS) {
+			WAITING_STEP_FUNCTIONS.removeIf(waiting -> waiting.get() == null);
+			for (int i = 0; function != null && i < WAITING_STEP_FUNCTIONS.size(); i++) {
+				if (WAITING_STEP_FUNCTIONS.get(i).get() == function) {
+					WAITING_STEP_FUNCTIONS.remove(i);
+					return true;
+				}
+			}
+			return false;
+		}
 	}
 
 	/**
@@ -1719,7 +1771,11 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	 * @return whether a scope was opened
 	 */
 	public boolean checkSingleTaskHandOver(@Nonnull JoinPoint thisJoinPoint) {
-		IdentityHashMap<Object, int[]> validated = checkTaskHandOver(thisJoinPoint, thisJoinPoint.getArgs());
+		Object[] tasks = thisJoinPoint.getArgs();
+		IdentityHashMap<Object, int[]> validated = handsOverACountedStep(
+				thisJoinPoint.getSignature().getName(), tasks)
+				? validatedTasks(tasks, false)
+				: checkTaskHandOver(thisJoinPoint, tasks);
 		if (validated == null) {
 			return false;
 		}
@@ -2063,6 +2119,9 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 						denialReasonOf(threadClassName, action, allowedThreadClasses, allowedThreadNumbers,
 								noAllowRuleConfigured)));
 			}
+		}
+		if (completionStep) {
+			rememberWaitingFunction(methodName, parameters);
 		}
 		IdentityHashMap<Object, int[]> validated = outcome == null ? null
 				: validatedTasks(parameters, taskCollectionOperation);

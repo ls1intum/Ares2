@@ -495,20 +495,35 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 
 	/**
 	 * Tells whether the JDK requests a completion step for work of its own, such as
-	 * {@code Process.onExit}. The function has to be the JDK's own as well, since
-	 * the JDK also requests steps in the name of the code, as
-	 * {@code Optional.map(future::thenAcceptAsync)} does.
+	 * {@code Process.onExit}. The requesting class has to be one of
+	 * {@code java.lang} or of the JDK's internals and to have written the function
+	 * itself, since the JDK also requests steps in the name of the code, and
+	 * {@code Consumer.andThen} wraps the code's functions into one of the JDK.
 	 *
 	 * @param methodName the step
 	 * @param parameters its arguments, or {@code null}
-	 * @return whether both the function and the direct caller belong to the JDK
+	 * @return whether the step is the JDK's own
 	 */
 	private static boolean isStepOfTheJdk(@Nonnull String methodName, @Nullable Object[] parameters) {
 		Object function = functionOfStep(methodName, parameters);
 		return function != null && jdkModuleName(function.getClass()) != null
-				&& CLASS_STACK_WALKER.walk(frames -> frames
-						.dropWhile(frame -> frame.getClassName().startsWith("de.tum.cit.ase.ares.api.")).skip(1)
-						.findFirst().filter(frame -> jdkModuleName(frame.getDeclaringClass()) != null).isPresent());
+				&& CLASS_STACK_WALKER.walk(
+						frames -> frames.dropWhile(frame -> frame.getClassName().startsWith("de.tum.cit.ase.ares.api."))
+								.skip(1).findFirst().filter(frame -> requestsOwnSteps(frame.getDeclaringClass()))
+								.filter(frame -> function.getClass().getName().startsWith(frame.getClassName() + "$"))
+								.isPresent());
+	}
+
+	/**
+	 * Tells whether a class is part of the JDK and of a package whose classes
+	 * request completion steps for themselves.
+	 *
+	 * @param type the class
+	 * @return whether it is
+	 */
+	private static boolean requestsOwnSteps(@Nonnull Class<?> type) {
+		return jdkModuleName(type) != null
+				&& ("java.lang".equals(type.getPackageName()) || type.getPackageName().startsWith("jdk.internal."));
 	}
 
 	/**
@@ -599,7 +614,9 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 
 	/**
 	 * The functions of counted steps whose future is not done yet, one entry for
-	 * each step. They are held weakly and compared by identity.
+	 * each step. They are held weakly and compared by identity. The entry of a step
+	 * that never runs stays, but each used up a unit of the policy, which limits
+	 * them.
 	 */
 	private static final List<WeakReference<Object>> WAITING_STEP_FUNCTIONS = new ArrayList<>();
 
@@ -752,7 +769,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 * factory may have replaced. A task handed to {@code execute} by a wrapping
 	 * operation, by a step of a future or to a pool the supervised code wrote,
 	 * passes only for a validated task, which this uses up. A bulk operation of a
-	 * map starts only workers of the common pool.
+	 * map passes only for the workers of the common pool it starts.
 	 *
 	 * @param declaringTypeName the class of the operation
 	 * @param methodName        its name
@@ -793,7 +810,8 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 				&& (Boolean.TRUE.equals(scope[SCOPE_WRAPS_TASKS]) || isCompletionScope(scope))) {
 			return passesOnAValidatedTask(scope, parameters, outcome);
 		}
-		return !((String) scope[SCOPE_OPERATION]).startsWith(CONCURRENT_MAP_PREFIX);
+		return instance instanceof ForkJoinWorkerThread
+				|| !((String) scope[SCOPE_OPERATION]).startsWith(CONCURRENT_MAP_PREFIX);
 	}
 
 	/**
@@ -809,7 +827,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			@Nullable Object[] outcome) {
 		Object task = parameters == null || parameters.length == 0 ? null : consumeHandOver(scope, parameters[0]);
 		if (task != null && outcome != null) {
-			outcome[OUTCOME_VALIDATED] = validatedTasks(new Object[] { task }, false);
+			outcome[OUTCOME_VALIDATED] = validatedFunction(task);
 		}
 		return task != null;
 	}

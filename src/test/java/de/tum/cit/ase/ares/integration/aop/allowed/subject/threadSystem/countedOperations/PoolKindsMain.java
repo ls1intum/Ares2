@@ -279,6 +279,16 @@ public final class PoolKindsMain {
 	}
 
 	/**
+	 * Requests a step whose function the JDK composed of two
+	 * {@link CountedConsumer}s, with a method of the JDK as the direct caller.
+	 */
+	public static void requestAComposedStepThroughTheJdk() {
+		CompletableFuture<Object> future = new CompletableFuture<>();
+		Consumer<Object> function = new CountedConsumer();
+		Optional.of(function.andThen(new CountedConsumer())).map(future::thenAcceptAsync);
+	}
+
+	/**
 	 * Requests a {@link CountedConsumer} step whose executor is a method reference
 	 * to a pool, and waits for it.
 	 *
@@ -288,6 +298,39 @@ public final class PoolKindsMain {
 		ExecutorService pool = Executors.newFixedThreadPool(2);
 		try {
 			CompletableFuture.completedFuture((Object) 1).thenAcceptAsync(new CountedConsumer(), pool::execute).get();
+		} finally {
+			pool.shutdown();
+		}
+	}
+
+	/**
+	 * Requests a {@link CountedConsumer} step whose executor waits a moment before
+	 * it uses a method reference to a pool, and waits for the step.
+	 *
+	 * @throws Exception if the step fails
+	 */
+	public static void runAStepOnADelayedPool() throws Exception {
+		ExecutorService pool = Executors.newFixedThreadPool(2);
+		try {
+			CompletableFuture.completedFuture((Object) 1)
+					.thenAcceptAsync(new CountedConsumer(),
+							CompletableFuture.delayedExecutor(1, TimeUnit.MILLISECONDS, pool::execute))
+					.get(10, TimeUnit.SECONDS);
+		} finally {
+			pool.shutdown();
+		}
+	}
+
+	/**
+	 * Requests a {@link CountedConsumer} step whose executor is a pool of its own
+	 * behind a wrapper of the JDK, and waits for the step.
+	 *
+	 * @throws Exception if the step fails
+	 */
+	public static void runAStepOnAWrappedPool() throws Exception {
+		ExecutorService pool = Executors.unconfigurableExecutorService(new ExecutingPool());
+		try {
+			CompletableFuture.completedFuture((Object) 1).thenAcceptAsync(new CountedConsumer(), pool).get();
 		} finally {
 			pool.shutdown();
 		}
