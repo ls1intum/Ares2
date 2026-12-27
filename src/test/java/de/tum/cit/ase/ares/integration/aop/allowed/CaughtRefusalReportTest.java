@@ -140,7 +140,7 @@ class CaughtRefusalReportTest {
 	private static void assertOneLine(List<String> lines, String test, String file) {
 		List<String> ofTheTest = lines.stream().filter(line -> line.startsWith("Ares note on " + test + ": ")).toList();
 		assertEquals(1, ofTheTest.size(), () -> test + " in " + lines);
-		assertTrue(ofTheTest.get(0).contains("refused, and caught by the tested code or the test")
+		assertTrue(ofTheTest.get(0).contains("refused, but the refusal is not the reported failure of the test")
 				&& ofTheTest.get(0).contains(file), ofTheTest.get(0));
 	}
 

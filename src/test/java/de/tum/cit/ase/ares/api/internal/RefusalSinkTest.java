@@ -216,7 +216,7 @@ class RefusalSinkTest {
 	/** Each level shows what a failure would, and equal lines appear once. */
 	@Test
 	void theLinesFollowTheFeedbackLevel() throws NoSuchMethodException {
-		String start = "Ares note on Fixtures.%s: this action was refused, and caught by the tested code or the test: ";
+		String start = "Ares note on Fixtures.%s: this action was refused, but the refusal is not the reported failure of the test: ";
 		assertEquals(List.of(start.formatted("high") + "refused a.txt", start.formatted("high") + "refused b.txt"),
 				linesFor("high", readOf("a.txt"), readOf("b.txt")));
 		String kind = "Ares Security Error (Reason: Student-Code; Stage: Execution): Supervised code tried to illegally read a File, but was blocked by Ares.";

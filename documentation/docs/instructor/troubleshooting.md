@@ -42,7 +42,7 @@ Ares Sicherheitsfehler (Grund: Student-Code; Phase: Ausführung): ...
   rather than a certainty.
 
 A line on the error output that starts with `Ares note on` is no failure. Ares refused an action, but
-the tested code or the test caught the refusal, so the test kept its result. The
+the refusal is not the reported failure of the test, for example because the tested code caught it. The
 [security policy manual](/contributor/subsystems/policy/security-policy-manual#773-failure-feedback)
 says when Ares writes this line.
 
