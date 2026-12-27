@@ -319,11 +319,12 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 	/**
 	 * Starts holding back a hidden test's output, then console capture, in the
 	 * order of {@code @JupiterAresTest}, so a custom I/O manager's set-up output of
-	 * a hidden test is held back too.
+	 * a hidden test is held back too, also when the test registers the guard
+	 * itself, since JUnit calls that guard only after this extension.
 	 */
 	@Override
 	public void beforeEach(ExtensionContext extensionContext) {
-		if (runs(JupiterTestGuard.class, extensionContext)) {
+		if (holdsBackOutput(extensionContext)) {
 			testGuard.beforeEach(extensionContext);
 		}
 		if (runs(JupiterIOExtension.class, extensionContext)) {
@@ -366,10 +367,19 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 		if (runs(JupiterIOExtension.class, extensionContext)) {
 			steps.add(() -> io().afterEach(extensionContext));
 		}
-		if (runs(JupiterTestGuard.class, extensionContext)) {
+		if (holdsBackOutput(extensionContext)) {
 			steps.add(() -> testGuard.afterEach(extensionContext));
 		}
 		runAll(steps);
+	}
+
+	/**
+	 * Whether this extension holds back a hidden test's output: when it adds the
+	 * guard, or when it adds console capture, which has to run inside the held-back
+	 * output even if the test registers the guard itself.
+	 */
+	private static boolean holdsBackOutput(ExtensionContext extensionContext) {
+		return runs(JupiterTestGuard.class, extensionContext) || runs(JupiterIOExtension.class, extensionContext);
 	}
 
 	/**

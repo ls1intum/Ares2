@@ -63,22 +63,41 @@ public final class JupiterTestGuard
 		ConfigurationUtils.requireVisibilityEntriesMatch(JupiterContext.of(context));
 	}
 
-	/** Starts capture before I/O managers and other test callbacks run. */
+	/**
+	 * Starts capture before I/O managers and other test callbacks run. A second
+	 * guard on the same test starts none, so the capture stays with the guard that
+	 * started it first.
+	 */
 	@Override
 	public void beforeEach(ExtensionContext context) {
-		if (!switchedOff(context) && isHidden(context)) {
-			context.getStore(CAPTURE_NAMESPACE).put(CAPTURE_KEY, HiddenOutputCapture.start());
+		ExtensionContext.Store store = context.getStore(CAPTURE_NAMESPACE);
+		if (!switchedOff(context) && isHidden(context) && store.get(CAPTURE_KEY) == null) {
+			store.put(CAPTURE_KEY, new HeldCapture(this, HiddenOutputCapture.start()));
 		}
 	}
 
-	/** Restores the streams after I/O managers and other callbacks complete. */
+	/**
+	 * Restores the streams after I/O managers and other callbacks complete, only in
+	 * the guard that started the capture, so it ends last whichever guard JUnit
+	 * calls first.
+	 */
 	@Override
 	public void afterEach(ExtensionContext context) {
-		HiddenOutputCapture capture = context.getStore(CAPTURE_NAMESPACE).remove(CAPTURE_KEY,
-				HiddenOutputCapture.class);
-		if (capture != null) {
-			capture.close();
+		ExtensionContext.Store store = context.getStore(CAPTURE_NAMESPACE);
+		HeldCapture held = store.get(CAPTURE_KEY, HeldCapture.class);
+		if (held != null && held.owner() == this) {
+			store.remove(CAPTURE_KEY);
+			held.capture().close();
 		}
+	}
+
+	/**
+	 * A hidden test's capture, with the guard that started it and alone may end it.
+	 *
+	 * @param owner   the guard that started the capture
+	 * @param capture the capture of the test's output
+	 */
+	private record HeldCapture(JupiterTestGuard owner, HiddenOutputCapture capture) {
 	}
 
 	/**

@@ -23,7 +23,10 @@ import java.util.stream.Stream;
 import org.assertj.core.api.Condition;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.ClassOrderer;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -39,6 +42,7 @@ import de.tum.cit.ase.ares.api.WithIOManager;
 import de.tum.cit.ase.ares.api.io.IOTester;
 import de.tum.cit.ase.ares.api.jupiter.AresAutoInjectionSettings;
 import de.tum.cit.ase.ares.api.jupiter.HiddenTest;
+import de.tum.cit.ase.ares.api.jupiter.JupiterTestGuard;
 import de.tum.cit.ase.ares.api.jupiter.Public;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.api.jupiter.ReadinessConsole;
@@ -366,6 +370,37 @@ class AutoInjectedTest extends SystemAccessTest {
 		/** A plain test the policy hides. */
 		@Test
 		void hidden() {
+			assertTrue(true);
+		}
+	}
+
+	/**
+	 * A plain test the policy lists as hidden, which registers only the guard
+	 * itself and whose I/O manager prints when it is built, set up and torn down.
+	 */
+	@Order(1)
+	@ExtendWith(JupiterTestGuard.class)
+	@WithIOManager(NoisyIOManager.class)
+	@Policy(withinPath = FILE_DELETE_WITHIN_PATH)
+	static class HiddenNoisyGuardOnlyFixture {
+		/** A plain test the policy hides. */
+		@Test
+		void hidden() {
+			assertTrue(true);
+		}
+	}
+
+	/**
+	 * A public plain test run after {@link HiddenNoisyGuardOnlyFixture}, whose I/O
+	 * manager prints, so its output shows the console was given back.
+	 */
+	@Order(2)
+	@WithIOManager(NoisyIOManager.class)
+	@Policy(withinPath = FILE_DELETE_WITHIN_PATH)
+	static class PublicNoisyAfterHiddenFixture {
+		/** A plain public test. */
+		@Test
+		void shown() {
 			assertTrue(true);
 		}
 	}
@@ -713,6 +748,25 @@ class AutoInjectedTest extends SystemAccessTest {
 		run.results().testEvents().assertStatistics(statistics -> statistics.started(1).succeeded(1));
 		assertFalse(notReady(run.readinessLines()), run.readinessLines().toString());
 		assertTrue(run.readinessLines().stream().noneMatch(line -> line.startsWith(NoisyIOManager.NOISE)),
+				run.readinessLines().toString());
+	}
+
+	/**
+	 * Plain test listed as hidden that registers only the guard keeps its manager
+	 * quiet and gives the console back for the next class, under ArchUnit and
+	 * AspectJ.
+	 */
+	@Test
+	void plainHiddenTestRegisteringOnlyTheGuardKeepsItsManagerQuiet_archunit_aspectj() throws IOException {
+		Map<String, String> parameters = hiding(HiddenNoisyGuardOnlyFixture.class, "2000-01-01 00:00 UTC");
+		parameters.put("junit.jupiter.testclass.order.default", ClassOrderer.OrderAnnotation.class.getName());
+		AutoInjectionRun.ConsoleRun run = AutoInjectionRun.runCapturingConsole(parameters,
+				selectClass(HiddenNoisyGuardOnlyFixture.class), selectClass(PublicNoisyAfterHiddenFixture.class));
+		run.results().testEvents().assertStatistics(statistics -> statistics.started(2).succeeded(2));
+		assertEquals(
+				List.of(NoisyIOManager.NOISE + "constructor", NoisyIOManager.NOISE + "before",
+						NoisyIOManager.NOISE + "after"),
+				run.readinessLines().stream().filter(line -> line.startsWith(NoisyIOManager.NOISE)).toList(),
 				run.readinessLines().toString());
 	}
 
