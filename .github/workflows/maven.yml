@@ -6,6 +6,7 @@ name: Java CI with Maven
 on:
   pull_request:
     branches: [ "main" ]
+    types: [ opened, synchronize, reopened, ready_for_review ] # the last one for the Windows jobs, which skip drafts
   push:
     branches: [ "main" ]
   schedule:
@@ -48,11 +49,27 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+    outputs:
+      documentation-only: ${{ steps.changes.outputs.documentation-only }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2 # the merge commit and its parents, for the next step
+
+      # The first parent of the merge commit is the base branch. Without --no-renames, a file
+      # moved out of src/ would only be listed under its new name. Markdown below src/ is code:
+      # Ares reads some of it. The unit tests check the documentation, so they always run.
+      - name: Find out whether only documentation changes
+        id: changes
+        if: github.event_name == 'pull_request'
+        run: |
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          other=$(grep '^src/' <<< "$files" || grep -vE '^documentation/|\.md$' <<< "$files" || true)
+          if [[ -n "$files" && -z "$other" ]]; then
+            echo "documentation-only=true" >> "$GITHUB_OUTPUT"
+          fi
 
       # This job and Windows Build are the only ones that save the Maven cache. A key is
       # saved once and never added to, so a job that needs less than the others must not
@@ -245,6 +262,7 @@ jobs:
   enforcement-integration-tests:
     name: Enforcement Integration Tests (${{ matrix.name }})
     needs: build
+    if: ${{ needs.build.outputs.documentation-only != 'true' }}
     runs-on: ubuntu-26.04
     concurrency:
       group: ares-linux-${{ matrix.slot }}
@@ -344,6 +362,7 @@ jobs:
   core-integration-tests:
     name: Core Integration Tests (${{ matrix.name }})
     needs: build
+    if: ${{ needs.build.outputs.documentation-only != 'true' }}
     runs-on: ubuntu-26.04
     concurrency:
       group: ares-linux-${{ matrix.slot }}
@@ -439,13 +458,14 @@ jobs:
   # makes the gate binding.
   coverage-report:
     name: Coverage Report
-    needs: [ unit-tests, enforcement-integration-tests, core-integration-tests ]
+    needs: [ build, unit-tests, enforcement-integration-tests, core-integration-tests ]
     # A failed slice still produced usable execution data, and the report is more useful in
     # that case, not less, so this waits for the test jobs rather than requiring them to pass.
     # `cancelled()` is a status check function, so naming it already suppresses the implicit
     # `success()` on `needs`, and the job still runs after a failed slice. `always()` would
-    # be redundant here and GitHub discourages it.
-    if: ${{ !cancelled() }}
+    # be redundant here and GitHub discourages it. Without the integration tests, the figures
+    # would be far too low, so a pull request that only changes documentation gets no report.
+    if: ${{ !cancelled() && needs.build.outputs.documentation-only != 'true' }}
     runs-on: ubuntu-26.04
     concurrency:
       group: ares-short
@@ -555,6 +575,8 @@ jobs:
   windows-build:
     name: Windows Build
     needs: build
+    # The Windows test jobs need this one, so they are skipped together with it.
+    if: ${{ needs.build.outputs.documentation-only != 'true' && !github.event.pull_request.draft }}
     runs-on: windows-2025
     concurrency:
       group: ares-windows-2
