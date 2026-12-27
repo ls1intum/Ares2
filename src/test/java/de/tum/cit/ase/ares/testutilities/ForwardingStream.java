@@ -20,9 +20,14 @@ public final class ForwardingStream extends FilterInputStream {
 		super(target);
 	}
 
-	/** Passes the question on in code of its own. */
+	/** Passes the question on through a method of its own. */
 	@Override
 	public int available() throws IOException {
+		return remainingBytes();
+	}
+
+	/** Asks the other stream. */
+	private int remainingBytes() throws IOException {
 		return in.available();
 	}
 }

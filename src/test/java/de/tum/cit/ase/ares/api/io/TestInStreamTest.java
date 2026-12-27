@@ -19,6 +19,7 @@ import java.util.Scanner;
 
 import org.junit.jupiter.api.Test;
 
+import de.tum.cit.ase.ares.testutilities.CollectingStream;
 import de.tum.cit.ase.ares.testutilities.ForwardingStream;
 
 /**
@@ -129,6 +130,38 @@ class TestInStreamTest {
 		assertEquals("one", new Scanner(forwarding, StandardCharsets.UTF_8).nextLine());
 		assertEquals("two", new Scanner(new BufferedInputStream(forwarding), StandardCharsets.UTF_8).nextLine());
 		assertEquals(6, forwarding.available());
+	}
+
+	/**
+	 * A reader over a forwarding stream that is asked whether it is ready says so
+	 * while a line is left.
+	 */
+	@Test
+	void aReaderOverAForwardingStreamIsReadyWhileALineIsLeft() throws IOException {
+		BufferedReader reader = new BufferedReader(
+				new InputStreamReader(new ForwardingStream(streamOf("one", "two")), StandardCharsets.UTF_8));
+		StringBuilder lines = new StringBuilder();
+
+		while (reader.ready()) {
+			lines.append(reader.readLine()).append('/');
+		}
+
+		assertEquals("one/two/", lines.toString());
+	}
+
+	/**
+	 * A stream that asks by itself what waits learns about every line, although a
+	 * scanner is filling its buffer from it.
+	 */
+	@Test
+	void aStreamThatReadsWhileBytesAreWaitingGetsEveryLine() throws IOException {
+		TestInStream stream = streamOf("one", "two");
+
+		Scanner scanner = new Scanner(new CollectingStream(stream), StandardCharsets.UTF_8);
+
+		assertEquals("one", scanner.nextLine());
+		assertEquals(0, stream.available());
+		assertEquals("two", scanner.nextLine());
 	}
 
 	/** Reading arrays or single characters while some wait reads every line. */

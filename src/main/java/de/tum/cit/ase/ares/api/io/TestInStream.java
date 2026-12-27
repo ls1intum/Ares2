@@ -2,6 +2,7 @@ package de.tum.cit.ase.ares.api.io;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Objects;
 
 final class TestInStream extends InputStream {
@@ -45,22 +46,35 @@ final class TestInStream extends InputStream {
 	}
 
 	/**
-	 * Tells whether a read method of a JDK class, such as the one that decodes text
-	 * for a scanner, asks how much is waiting, rather than the code using it. The
-	 * method {@code ready} only passes on the question of that code, and so do the
-	 * {@code available} methods of streams put around this one, whoever wrote them.
+	 * Tells whether a reader of the JDK that is filling its buffer asks how much is
+	 * waiting. Other streams or readers in between, whoever wrote them, only pass
+	 * its question on. Code in between that the JDK called to read, and not to
+	 * answer that question, asks for itself.
 	 *
-	 * @return whether it is such a method
+	 * @return whether it is such a reader
 	 */
 	private static boolean askedByAReadOfTheJdk() {
+		String calledByTheJdk = "available"; //$NON-NLS-1$
+		for (StackWalker.StackFrame frame : callers()) {
+			String method = frame.getMethodName();
+			if (!frame.getClassName().matches("(java|jdk|sun)\\..*")) { //$NON-NLS-1$
+				calledByTheJdk = method;
+			} else if (method.startsWith("read") && !"ready".equals(method)) { //$NON-NLS-1$ //$NON-NLS-2$
+				return "available".equals(calledByTheJdk) || "ready".equals(calledByTheJdk); //$NON-NLS-1$ //$NON-NLS-2$
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Gives the calls that led here, the latest first, without those of the Ares
+	 * streams themselves.
+	 *
+	 * @return the calls
+	 */
+	private static List<StackWalker.StackFrame> callers() {
 		return StackWalker.getInstance()
-				.walk(frames -> frames
-						.dropWhile(frame -> frame.getClassName().startsWith(OWN_PACKAGE)
-								|| frame.getMethodName().equals("available")) //$NON-NLS-1$
-						.takeWhile(frame -> frame.getClassName().startsWith("java.") //$NON-NLS-1$
-								|| frame.getClassName().startsWith("sun.")) //$NON-NLS-1$
-						.map(StackWalker.StackFrame::getMethodName)
-						.anyMatch(name -> name.startsWith("read") && !name.equals("ready"))); //$NON-NLS-1$ //$NON-NLS-2$
+				.walk(frames -> frames.dropWhile(frame -> frame.getClassName().startsWith(OWN_PACKAGE)).toList());
 	}
 
 	@Override
