@@ -82,6 +82,9 @@ The implicit tokens exist because not every thread is created by name. A paralle
 
 `Lambda-Expression` covers a thread body supplied as a lambda, which has no nameable class.
 
+In Postcompile each test starts with the full number. In Precompile the number holds for all tests
+that run in the same Java Virtual Machine (JVM) together, so add up what they need.
+
 A task handed to an executor counts against the class of the task, in both runtime modes.
 `runAsync`, `supplyAsync`, `thenApplyAsync` and `thenCombineAsync` count in both runtime modes. The pool threads that then run it are not counted again.
 `thenCombine` starts no thread and does not count. Each task of a
@@ -159,11 +162,6 @@ While the list is empty, Ares refuses starting, renaming, interrupting or waitin
 as well as the getters for the stack trace, the thread group, the context class loader and the
 exception handlers.
 
-One interruption needs no entry: `Thread.currentThread().interrupt()`, which code that catches an
-`InterruptedException` uses to keep the interruption. Write it as one expression, exactly like this.
-Ares refuses a thread kept in a variable first and the method reference
-`Thread.currentThread()::interrupt`, because either can be another thread when the call runs. Ares
-refuses the accepted call too in a class that interrupts another thread elsewhere.
 Keeping a value for each thread in a `ThreadLocal` and pausing with `wait` on an ordinary object need
 no entry either. Calling `wait` on a thread stays an operation on that thread.
 
@@ -177,3 +175,8 @@ publisher can use one for each subscriber that has already handled all its items
 one item therefore need 2, or 3 when the student closes the publisher. AspectJ counts only `submit`
 and `offer`, so it does not limit the number of subscribers.
 
+One interruption needs no entry: `Thread.currentThread().interrupt()`, which code that catches an
+`InterruptedException` uses to keep the interruption. Write it as one expression, exactly like this.
+Ares refuses a thread kept in a variable first and the method reference
+`Thread.currentThread()::interrupt`, because either can be another thread when the call runs. Ares
+refuses the accepted call too in a class that interrupts another thread elsewhere.
