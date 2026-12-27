@@ -6,9 +6,11 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.io.TempDir;
@@ -71,31 +73,80 @@ class PreloadedClassesFirstUseTest {
 	 * library class it extends.
 	 *
 	 * @param broken    what the supervised class extends
-	 * @param base      what the library class extends
+	 * @param base      the rest of the declaration of the library class
 	 * @param directory a folder for the classes and the output
 	 * @throws Exception if compiling fails or the JVM cannot be started
 	 */
 	@ParameterizedTest
-	@CsvSource({ "java.util.ArrayList<library.Missing>, Object", "library.Base, Missing",
-			"library.Base, java.util.ArrayList<Missing>" })
+	@CsvSource({ "java.util.ArrayList<library.Missing>, { }", "library.Base, extends Missing { }",
+			"library.Base, extends java.util.ArrayList<Missing> { }",
+			"library.Base, implements Comparable<java.util.List<Missing>> { public int compareTo(java.util.List<Missing> o) { return 0; } }",
+			"library.Base, extends Thread { public Missing missing() { return null; } }",
+			"library.Base, extends Thread { @Missing.Mark public void run() { new Missing().toString(); } }" })
 	void anUnusedBrokenClassFailsNoTest(String broken, String base, @TempDir Path directory) throws Exception {
+		Path library = compileBrokenClass(broken, base, directory);
+		Files.delete(library.resolve("library/Missing.class"));
+		Files.delete(library.resolve("library/Missing$Mark.class"));
+		assertNothingFails(directory);
+	}
+
+	/**
+	 * A library class file Java cannot read, because it is cut short or made for a
+	 * later Java, fails no test either.
+	 *
+	 * @param length    how many of its bytes are left
+	 * @param version   the version of Java's class files it claims
+	 * @param directory a folder for the classes and the output
+	 * @throws Exception if compiling fails or the JVM cannot be started
+	 */
+	@ParameterizedTest
+	@CsvSource({ "2000, 120", "60, 61", "0, 61" })
+	void anUnusedClassWithAnUnreadableSupertypeFailsNoTest(int length, byte version, @TempDir Path directory)
+			throws Exception {
+		Path base = compileBrokenClass("library.Base", "{ }", directory).resolve("library/Base.class");
+		byte[] content = Files.readAllBytes(base);
+		content[7] = version;
+		Files.write(base, Arrays.copyOf(content, Math.min(length, content.length)));
+		assertNothingFails(directory);
+	}
+
+	/**
+	 * Compiles a supervised class and the library class it may extend.
+	 *
+	 * @param broken    what the supervised class extends
+	 * @param base      the rest of the declaration of the library class
+	 * @param directory the folder for the classes
+	 * @return the folder of the library
+	 * @throws IOException if a file cannot be written
+	 */
+	private static Path compileBrokenClass(String broken, String base, Path directory) throws IOException {
 		Path sources = Files.createDirectories(directory.resolve("sources"));
 		Path library = Files.createDirectories(directory.resolve("library"));
 		Path classes = Files.createDirectories(directory.resolve("classes"));
 		JavacFixtures.compileSources(library.toString(), library,
-				List.of(Files.writeString(sources.resolve("Missing.java"), "package library; public class Missing { }"),
-						Files.writeString(sources.resolve("Base.java"),
-								"package library; public class Base extends " + base + " { }")));
+				List.of(Files.writeString(sources.resolve("Missing.java"),
+						"package library; public class Missing { public @interface Mark { } }"),
+						Files.writeString(sources.resolve("Base.java"), "package library; public class Base " + base)));
 		JavacFixtures.compileSources(library.toString(), classes,
 				List.of(Files.writeString(sources.resolve("Broken.java"),
 						"package broken; class Broken extends " + broken + " { }")));
-		Files.delete(library.resolve("library/Missing.class"));
+		return library;
+	}
+
+	/**
+	 * Arms instrumentation in a JVM of its own and loads the compiled classes.
+	 *
+	 * @param directory the folder of the classes
+	 * @throws Exception if the JVM cannot be started
+	 */
+	private static void assertNothingFails(Path directory) throws Exception {
+		String classes = directory.resolve("classes").toString();
 		String classPath = String.join(File.pathSeparator,
 				System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")),
-				library.toString(), classes.toString());
+				directory.resolve("library").toString(), classes);
 
 		String output = FreshJvm.run(directory, true, "-cp", classPath, PreloadedClassesFirstUseTest.class.getName(),
-				classes.toString());
+				classes);
 
 		assertTrue(output.contains("NOTHING FAILED"), output);
 	}
@@ -119,9 +170,10 @@ class PreloadedClassesFirstUseTest {
 		JavaCreator creator = new JavaCreator();
 		creator.createTestCases(buildMode, architectureMode, AOPMode.INSTRUMENTATION, List.of(), List.of(), List.of(),
 				"broken", "Broken", new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), accesses, classes, true);
+		List<String> classesToLoad = creator.supervisedClassesToLoad(AOPMode.INSTRUMENTATION);
 		JavaInstrumentationAgent.activate();
 		JavaInstrumentationAgent.registerThreadMonitorRestrictedPackage("broken");
-		creator.loadSupervisedClasses(AOPMode.INSTRUMENTATION);
+		creator.loadSupervisedClasses(classesToLoad);
 		JavaInstrumentationAgent.throwIfTransformationFailed();
 		System.out.println("NOTHING FAILED");
 	}

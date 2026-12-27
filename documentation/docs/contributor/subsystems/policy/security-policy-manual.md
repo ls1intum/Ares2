@@ -436,7 +436,7 @@ theFollowingTestBehaviorIsConfigured:
 
 In a postcompile exercise, a public test reports "execution timed out after …", even when privileged-only reporting is on.
 
-**Instrumentation:** the Ares agent prepares each student class when Java loads it. In Postcompile, Ares loads all student classes once, before the time limit of the first test starts. If a student class names a class Java cannot find, Ares loads none of them early. Loading runs no student code, because the static initialisers still wait for the first use. In Precompile, the test that uses a class first pays for its preparation. With many classes this can take several seconds, so choose a generous limit there.
+**Instrumentation:** the Ares agent prepares each student class when Java loads it. In Postcompile, Ares loads all student classes once, before the time limit of the first test starts. If a student class needs a class that is missing or unreadable, Ares loads none of them early. Loading runs no student code, because the static initialisers still wait for the first use. In Precompile, the test that uses a class first pays for its preparation. With many classes this can take several seconds, so choose a generous limit there.
 
 **Not `regardingTimeouts`:** the resource-access list `regardingTimeouts` (8.6) is a separate Phobos limit. This category is the one that bounds tests.
 
