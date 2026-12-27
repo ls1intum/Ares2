@@ -315,8 +315,9 @@ class SecurityViolationFeedbackTest {
 	 * A command with arguments, whose boundaries the target text no longer shows,
 	 * any target holding the policy's wildcard, port zero, which a policy reads as
 	 * every port, a thread, whose denial may be an exhausted quota, and a target
-	 * the policy reader would refuse or rewrite get the category only, so the hint
-	 * never suggests an entry that allows more, changes nothing or cannot be read.
+	 * the policy reader would refuse or rewrite, or that is no path, get the
+	 * category only, so the hint never suggests an entry that allows more, changes
+	 * nothing or cannot be read.
 	 *
 	 * @param kind     the kind.
 	 * @param action   the action.
@@ -332,7 +333,8 @@ class SecurityViolationFeedbackTest {
 			"network|send|example.org:000|regardingNetworkConnections",
 			"thread|create|java.lang.Thread|regardingThreadCreations",
 			"file|read|${PROJECT_ROOT}/data|regardingFileSystemInteractions",
-			"file|read|/data/*|regardingFileSystemInteractions",
+			"file|read|/data/*|regardingFileSystemInteractions", "file|read|/data/a\0b|regardingFileSystemInteractions",
+			"file|read|file://example.org/a|regardingFileSystemInteractions",
 			"file|read|/data/a * b|regardingFileSystemInteractions",
 			"file|read|<java.util.prefs backing store>|regardingFileSystemInteractions",
 			"command|execute|${PROJECT_ROOT}/tool|regardingCommandExecutions",

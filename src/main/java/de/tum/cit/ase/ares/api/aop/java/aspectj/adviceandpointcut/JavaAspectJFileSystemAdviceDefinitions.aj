@@ -183,7 +183,11 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			Map.entry("java.nio.file.Files.getFileAttributeView", IgnoreValues.allExcept(0)),
 			Map.entry("java.nio.file.spi.FileSystemProvider.readAttributes", IgnoreValues.allExcept(0)),
 			Map.entry("java.nio.file.spi.FileSystemProvider.readAttributesIfExists", IgnoreValues.allExcept(0)),
-			Map.entry("java.nio.file.spi.FileSystemProvider.getFileAttributeView", IgnoreValues.allExcept(0)));
+			Map.entry("java.nio.file.spi.FileSystemProvider.getFileAttributeView", IgnoreValues.allExcept(0)),
+			// parse(InputStream, String) and parse(InputStream, handler, String): the last
+			// text is the address other files are looked up from, not a file to open
+			Map.entry("javax.xml.parsers.DocumentBuilder.parse", IgnoreValues.allExcept(0)),
+			Map.entry("javax.xml.parsers.SAXParser.parse", IgnoreValues.allExcept(0)));
 
 	/**
 	 * The JDK classes whose subclasses share their argument rules. A call on a
@@ -193,7 +197,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 */
 	@Nonnull
 	private static final List<String> CLASSES_SHARING_ARGUMENT_RULES = List.of("javax.swing.filechooser.FileSystemView",
-			"java.nio.file.spi.FileSystemProvider");
+			"java.nio.file.spi.FileSystemProvider", "javax.xml.parsers.DocumentBuilder", "javax.xml.parsers.SAXParser");
 
 	/**
 	 * The DataOutput methods whose only argument is text written into the output,
@@ -225,6 +229,12 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		IgnoreValues exact = FILE_SYSTEM_IGNORE_PARAMETERS_EXCEPT.get(methodKey);
 		if (exact != null) {
 			return exact;
+		}
+		@Nullable
+		IgnoreValues attributeRule = parameters == null ? null
+				: jdkAttributeIgnoreValues(methodKey, methodName, parameters, instance);
+		if (attributeRule != null) {
+			return attributeRule;
 		}
 		if (DATA_OUTPUT_PAYLOAD_METHODS.contains(methodName) && implementsByName(instance, "java.io.DataOutput")) {
 			return IgnoreValues.ALL;
@@ -896,7 +906,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static Path variableToGivenPath(@Nullable Object variableValue) {
 		try {
 			return givenPathOf(variableValue);
-		} catch (InvalidPathException | URISyntaxException ignored) {
+		} catch (IllegalArgumentException | URISyntaxException ignored) {
 			return null;
 		}
 	}
@@ -911,7 +921,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static Path variableToCheckedGivenPath(@Nullable Object variableValue) {
 		try {
 			return givenPathOf(variableValue);
-		} catch (InvalidPathException | URISyntaxException invalid) {
+		} catch (IllegalArgumentException | URISyntaxException invalid) {
 			throw new SecurityException(localize("security.instrumentation.invalid.path", variableValue), invalid);
 		}
 	}
@@ -1259,8 +1269,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		} else {
 			touchedPath = parameters == null || parameters.length == 0 ? null
 					: findProtectedPathOf(onEntries, parameters,
-							protectedPathIgnoreValues(declaringTypeName, methodName, parameters, instance,
-									parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature), methodName, parameters, instance)),
+							parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature), methodName,
+									parameters, instance),
 							protectedPaths, foldersAboveCount);
 		}
 		if (touchedPath == null && changeTargets == null && instance != null) {
@@ -1306,18 +1316,21 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Which arguments the policy-file check reads as paths. It refuses an invalid
-	 * path, so it skips the attribute name and value of {@code setAttribute} on
-	 * {@code Files} or a JDK file system, and the attribute name a JDK user-defined
-	 * attribute view writes, each only for the JDK's own parameter types. Every
-	 * other call, a look-alike of other code included, keeps the rule the
-	 * allow-list uses, given as {@code allowListRule}.
+	 * Which arguments of the JDK's own attribute calls are paths: only the file of
+	 * {@code setAttribute} on {@code Files} or a JDK file system, and none of what a
+	 * JDK user-defined attribute view writes. Each counts only for the JDK's own
+	 * parameter types, so a look-alike of other code keeps the usual rule.
+	 *
+	 * @param methodKey  the called method as declaring type and name
+	 * @param methodName the called method's name
+	 * @param parameters the call arguments
+	 * @param instance   the receiver, or {@code null}
+	 * @return the rule, or {@code null} for any other call
 	 */
-	@Nonnull
-	private static IgnoreValues protectedPathIgnoreValues(@Nonnull String declaringTypeName,
-			@Nonnull String methodName, @Nonnull Object[] parameters, @Nullable Object instance,
-			@Nonnull IgnoreValues allowListRule) {
-		if (isJdkAttributeSetting(declaringTypeName, methodName, parameters, instance)) {
+	@Nullable
+	private static IgnoreValues jdkAttributeIgnoreValues(@Nonnull String methodKey, @Nonnull String methodName,
+			@Nonnull Object[] parameters, @Nullable Object instance) {
+		if (isJdkAttributeSetting(methodKey, methodName, parameters, instance)) {
 			return IgnoreValues.allExcept(0);
 		}
 		if ("write".equals(methodName) && instance instanceof java.nio.file.attribute.UserDefinedFileAttributeView
@@ -1325,16 +1338,16 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				&& parameters[0] instanceof String && parameters[1] instanceof java.nio.ByteBuffer) {
 			return IgnoreValues.ALL;
 		}
-		return allowListRule;
+		return null;
 	}
 
 	/**
 	 * Whether the call is {@code setAttribute(Path, String, Object, LinkOption...)}
 	 * of {@code Files} or of a file system provider of the JDK.
 	 */
-	private static boolean isJdkAttributeSetting(@Nonnull String declaringTypeName, @Nonnull String methodName,
+	private static boolean isJdkAttributeSetting(@Nonnull String methodKey, @Nonnull String methodName,
 			@Nonnull Object[] parameters, @Nullable Object instance) {
-		boolean jdkOwner = "java.nio.file.Files".equals(declaringTypeName)
+		boolean jdkOwner = "java.nio.file.Files.setAttribute".equals(methodKey)
 				|| instance instanceof java.nio.file.spi.FileSystemProvider
 						&& instance.getClass().getClassLoader() == null;
 		return "setAttribute".equals(methodName) && jdkOwner && parameters.length == 4
@@ -2528,15 +2541,16 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 	/**
 	 * Returns the actions of opening a file for reading and writing: the write
-	 * action, and a read when the file exists already, since a new file holds
-	 * nothing to read.
+	 * action, and a read when the file exists already, or when its name is
+	 * unreadable, since a new file holds nothing to read.
 	 *
 	 * @param file the file being opened
 	 * @return each action with whether a missing path is checked
 	 */
 	@Nonnull
 	private static List<Map.Entry<String, Boolean>> readWriteOpeningActions(@Nullable Object file) {
-		if ("overwrite".equals(resolveWriteAction(new Object[] { file }, IgnoreValues.NONE))) {
+		if (unreadableName(file, true) != null
+				|| "overwrite".equals(resolveWriteAction(new Object[] { file }, IgnoreValues.NONE))) {
 			return List.of(Map.entry(WRITE_ACTION, true), Map.entry("read", false));
 		}
 		return List.of(Map.entry(WRITE_ACTION, true));
@@ -5192,6 +5206,247 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
+	 * The parsers whose text argument is an address, such as {@code file:/a.xml},
+	 * and not the plain name of a file.
+	 */
+	@Nonnull
+	private static final Set<String> ADDRESS_READERS = Set.of("javax.xml.parsers.DocumentBuilder",
+			"javax.xml.parsers.SAXParser");
+
+	/**
+	 * Returns the arguments of a call with an address in place of the text that
+	 * holds it, where an XML parser is given the address as text. Any other call
+	 * keeps its arguments.
+	 *
+	 * @param methodName the called method's name
+	 * @param parameters the call arguments
+	 * @param instance   the receiver, or {@code null}
+	 * @return the arguments to check
+	 */
+	@Nullable
+	private static Object[] withTextAsAddress(@Nonnull String methodName, @Nullable Object[] parameters,
+			@Nullable Object instance) {
+		if (!"parse".equals(methodName) || instance == null
+				|| !(parameterAt(parameters, 0) instanceof String address)) {
+			return parameters;
+		}
+		@Nullable
+		String parser = classSharingArgumentRules(instance.getClass());
+		if (parser == null || !ADDRESS_READERS.contains(parser)) {
+			return parameters;
+		}
+		Object[] converted = parameters.clone();
+		converted[0] = addressIn(address);
+		return converted;
+	}
+
+	/**
+	 * Reads a text as an XML parser does: a {@code file:} address names that file.
+	 * One Ares cannot read stands for the root of the file system, so only a policy
+	 * that allows every file allows it. A network address that is no valid file name
+	 * is no file. Any other text stays as it is.
+	 *
+	 * @param text the text, as given to the parser
+	 * @return the address, the root, or the text itself
+	 */
+	@Nonnull
+	private static Object addressIn(@Nonnull String text) {
+		boolean onTheNetwork = text.matches("(?is)(https?|ftp):.*") && unreadableName(text, true) != null;
+		if (!onTheNetwork && !text.matches("(?is)file:.*")) {
+			return text;
+		}
+		try {
+			return new URI(text.replace(" ", "%20"));
+		} catch (URISyntaxException unreadable) {
+			return new File(File.separator).getAbsoluteFile();
+		}
+	}
+
+	/**
+	 * Finds a name that Java cannot turn into a path, such as one with a NUL
+	 * character, or on Windows one with a second colon. The system may still open a
+	 * file under it, so it must not count as naming no file.
+	 *
+	 * @param value       the value, or an array or list of values
+	 * @param textIsAName whether a text among them names a file
+	 * @return the first such name, or {@code null} for none
+	 */
+	@Nullable
+	private static String unreadableName(@Nullable Object value, boolean textIsAName) {
+		if (value instanceof Object[] values) {
+			return firstUnreadableName(Arrays.asList(values), textIsAName);
+		}
+		if (value instanceof List<?> values) {
+			requireTrustedRuntimeType(values);
+			return firstUnreadableName(values, textIsAName);
+		}
+		if (value instanceof String text && (!textIsAName || text.isEmpty())) {
+			return null;
+		}
+		try {
+			givenPathOf(value);
+			return null;
+		} catch (IllegalArgumentException | URISyntaxException unreadable) {
+			return String.valueOf(value);
+		}
+	}
+
+	/**
+	 * Finds the first name among several that {@link #unreadableName} finds.
+	 *
+	 * @param values      the values
+	 * @param textIsAName whether a text among them names a file
+	 * @return that name, or {@code null} for none
+	 */
+	@Nullable
+	private static String firstUnreadableName(@Nonnull List<?> values, boolean textIsAName) {
+		for (Object value : values) {
+			@Nullable
+			String name = unreadableName(value, textIsAName);
+			if (name != null) {
+				return name;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Returns the actions a call on an unreadable name needs. Ares cannot tell
+	 * whether the file exists, so a write needs both overwrite and create.
+	 *
+	 * @param effectiveActions the actions derived for the call
+	 * @return the actions, each once
+	 */
+	@Nonnull
+	private static List<String> actionsOnAnUnreadableName(
+			@Nonnull List<Map.Entry<String, Boolean>> effectiveActions) {
+		return effectiveActions.stream().map(Map.Entry::getKey)
+				.flatMap(action -> WRITE_ACTION.equals(action) || "overwrite".equals(action)
+						? java.util.stream.Stream.of("overwrite", "create")
+						: java.util.stream.Stream.of(action))
+				.distinct().toList();
+	}
+
+	/**
+	 * Writes a name for a message on one line, with a code in place of each control
+	 * character and line break.
+	 *
+	 * @param name the name
+	 * @return the name to show
+	 */
+	@Nonnull
+	private static String shownOnOneLine(@Nonnull String name) {
+		StringBuilder shown = new StringBuilder();
+		for (char character : name.toCharArray()) {
+			if (Character.isISOControl(character) || character == '\u2028' || character == '\u2029') {
+				shown.append(String.format("\\u%04x", (int) character));
+			} else {
+				shown.append(character);
+			}
+		}
+		return shown.toString();
+	}
+
+	/**
+	 * The JDK classes whose constructors open the file a text names. AspectJ sees
+	 * only the outermost constructor of a class built on one of them.
+	 */
+	@Nonnull
+	private static final Set<String> CLASSES_OPENING_A_NAMED_FILE = Set.of("java.io.FileInputStream",
+			"java.io.FileOutputStream", "java.io.FileReader", "java.io.FileWriter", "java.io.PrintStream",
+			"java.io.PrintWriter", "java.io.RandomAccessFile", "java.util.Formatter",
+			"java.util.logging.FileHandler", "java.util.zip.ZipFile", "java.util.jar.JarFile");
+
+	/**
+	 * Tells whether a text given to a call can name a file. The name of a resource
+	 * and the parts of a temporary file's name are none, nor is a text given to the
+	 * constructor of a class built on a JDK class that opens no file by name.
+	 *
+	 * @param declaringType the method's class
+	 * @param methodName    the method
+	 * @return whether it can
+	 */
+	private static boolean takesTextAsAFileName(@Nonnull Class<?> declaringType, @Nonnull String methodName) {
+		if (!"<init>".equals(methodName)) {
+			return !"getResourceAsStream".equals(methodName)
+					&& !isTempFileCreation(declaringType.getName(), methodName);
+		}
+		Class<?> jdkClass = declaringType;
+		while (jdkClass.getClassLoader() != null
+				&& jdkClass.getClassLoader() != ClassLoader.getPlatformClassLoader()) {
+			jdkClass = jdkClass.getSuperclass();
+		}
+		return jdkClass == declaringType || CLASSES_OPENING_A_NAMED_FILE.contains(jdkClass.getName());
+	}
+
+	/**
+	 * Refuses a call on a name that Java cannot turn into a path, unless the policy
+	 * allows every path for each action of the call, since no other entry can cover
+	 * such a name.
+	 *
+	 * @param effectiveActions    the actions derived for the call
+	 * @param declaringTypeName   the class
+	 * @param methodName          the method
+	 * @param parameters          the arguments
+	 * @param instance            the receiver, or {@code null}
+	 * @param methodToCheck       named in a refusal
+	 * @param studentCalledMethod the student method
+	 * @param fullMethodSignature the signature
+	 * @param thisJoinPoint       the join point
+	 * @throws SecurityException if refused
+	 */
+	private static void refuseUnreadableNames(@Nonnull List<Map.Entry<String, Boolean>> effectiveActions,
+			@Nonnull String declaringTypeName, @Nonnull String methodName, @Nullable Object[] parameters,
+			@Nullable Object instance, @Nonnull String methodToCheck, @Nullable String studentCalledMethod,
+			@Nonnull String fullMethodSignature, @Nonnull JoinPoint thisJoinPoint) {
+		if (isPreferencesBackingStore(declaringTypeName)) {
+			return;
+		}
+		@Nullable
+		String name = unreadableName(instance, true);
+		if (name == null && parameters != null && parameters.length > 0) {
+			name = unreadableName(
+					filterVariables(parameters,
+							parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature), methodName,
+									parameters, instance)),
+					takesTextAsAFileName(thisJoinPoint.getSignature().getDeclaringType(), methodName));
+		}
+		if (name == null) {
+			return;
+		}
+		for (String action : actionsOnAnUnreadableName(effectiveActions)) {
+			refuseUnreadableName(action, name, getValueFromSettings(settingKeyOf(action)), methodToCheck,
+					studentCalledMethod, fullMethodSignature, thisJoinPoint);
+		}
+	}
+
+	/**
+	 * Refuses one action on an unreadable name, unless the action is allowed for
+	 * every path.
+	 *
+	 * @param action              the action
+	 * @param name                the name
+	 * @param allowedPaths        the allowed paths, or {@code null}
+	 * @param methodToCheck       named in a refusal
+	 * @param studentCalledMethod the student method
+	 * @param fullMethodSignature the signature
+	 * @param thisJoinPoint       the join point
+	 * @throws SecurityException if refused
+	 */
+	private static void refuseUnreadableName(@Nonnull String action, @Nonnull String name,
+			@Nullable String[] allowedPaths, @Nonnull String methodToCheck, @Nullable String studentCalledMethod,
+			@Nonnull String fullMethodSignature, @Nonnull JoinPoint thisJoinPoint) {
+		if (allowsAllPaths(allowedPaths)) {
+			return;
+		}
+		throw AresSecurityViolation.create("file", action, name,
+				localize("security.advice.illegal.file.execution", methodToCheck, localizeAction(action),
+						shownOnOneLine(name),
+						describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
+						buildDenialReason("file", action, allowedPaths == null || allowedPaths.length == 0)));
+	}
+
+	/**
 	 * The settings holding the paths each file rule permits. A question about a
 	 * file is permitted below any of them, whichever action the rule permits.
 	 */
@@ -5242,6 +5497,12 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			observed.add(instance);
 		}
 		for (Object variable : observed) {
+			@Nullable
+			String name = unreadableName(variable, true);
+			if (name != null) {
+				refuseUnreadableName("inspect", name, inspectablePaths, systemMethodToCheck, studentCalledMethod,
+						fullMethodSignature, thisJoinPoint);
+			}
 			@Nullable
 			Object asked = archiveHolding(variable) == null ? variable : variableToPath(variable, true);
 			@Nullable
@@ -5351,10 +5612,13 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			attributes = new Object[0];
 			parameters = withNamedFile(declaringTypeName + "." + methodName, methodName, parameters, instance);
 		}
+		parameters = withTextAsAddress(methodName, parameters, instance);
 		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName, methodName,
 				parameters, parameterTypeNames(thisJoinPoint.getSignature()), instance);
 		refuseDirectoryRelativePath(action, actionsToValidate, parameters, instance, systemMethodToCheck, thisJoinPoint,
 				fullMethodSignature, studentCalledMethod);
+		refuseUnreadableNames(actionsToValidate, declaringTypeName, methodName, parameters, instance,
+				systemMethodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
 		refuseChangeOfProtectedPath(action, actionsToValidate, declaringTypeName, methodName, fullMethodSignature, attributes,
 				parameters, instance, systemMethodToCheck, studentCalledMethod, thisJoinPoint);
 		refuseChangeWhileATargetIsHeld(action, methodName, parameters, instance, systemMethodToCheck,

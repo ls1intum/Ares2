@@ -620,7 +620,8 @@ public abstract class LinkCreationContract {
 	/**
 	 * A file target handed in as a value, holding a path type of its own, is
 	 * refused before Ares touches that path, so none of its code runs, even where
-	 * every place may be written.
+	 * every place may be written. As the value of an attribute it names no file, so
+	 * Ares does not look at it at all.
 	 */
 	@Test
 	void aFileTargetValueWithAForeignPathIsRefusedUntouched() {
@@ -632,8 +633,10 @@ public abstract class LinkCreationContract {
 				});
 		install(new String[] { "*" }, new String[] { "*" }, new String[] { "*" });
 
-		assertThatThrownBy(() -> check("overwrite", setAttribute(root.resolve("file"), fileTarget(foreign))))
+		assertThatThrownBy(() -> check("overwrite", setAttribute(fileTarget(foreign), "value")))
 				.isInstanceOf(SecurityException.class).hasMessageContaining("not a JDK type");
+		assertThatCode(() -> check("overwrite", setAttribute(root.resolve("file"), fileTarget(foreign))))
+				.doesNotThrowAnyException();
 		assertThat(touched).isFalse();
 	}
 
@@ -805,7 +808,7 @@ public abstract class LinkCreationContract {
 	 * @param value the attribute value
 	 * @return the call
 	 */
-	private static Call setAttribute(Path file, Object value) {
+	private static Call setAttribute(Object file, Object value) {
 		return new Call(Files.class, "setAttribute",
 				"(Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/Object;[Ljava/nio/file/LinkOption;)",
 				new Class<?>[] { Path.class, String.class, Object.class, LinkOption[].class },

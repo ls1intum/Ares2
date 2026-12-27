@@ -310,7 +310,7 @@ Read APIs listed below access file contents or metadata without modifying them.
 
 **Opens a named file inside the Java library**
 
-AspectJ sees only the call the student code makes, so each method that opens its file inside the library needs a pointcut of its own. Byte Buddy sees the inner opening, unless the library opens the file later on another thread or natively. Then it checks the call as well. The tables name the methods that Ares checks. `JdkFileOpeningCoverageTest` searches the running Java library for methods of general use that hand a `File`, a `Path` or a text on to an opening. It fails when one that it finds has no pointcut for its parameters, or when the lists of the two backends drift apart. Byte Buddy still refuses `CatalogManager` even for a permitted file, because it takes the `file:` address that the parser gets for a file name. For `ICC_Profile.getInstance(String)` AspectJ repeats the search of the library in `colourProfileFile()` and checks the file found. Where the code replaced the table of the system properties, Ares allows only a policy that covers every file.
+AspectJ sees only the call the student code makes, so each method that opens its file inside the library needs a pointcut of its own. Byte Buddy sees the inner opening, unless the library opens the file later on another thread or natively. Then it checks the call as well. The tables name the methods that Ares checks. `JdkFileOpeningCoverageTest` searches the running Java library for methods of general use that hand a `File`, a `Path` or a text on to an opening. It fails when one that it finds has no pointcut for its parameters, or when the lists of the two backends drift apart. `CatalogManager` hands the XML parser a `file:` address, which both backends read as the file it names. For `ICC_Profile.getInstance(String)` AspectJ repeats the search of the library in `colourProfileFile()` and checks the file found. Where the code replaced the table of the system properties, Ares allows only a policy that covers every file.
 
 | Class (fully qualified) | Method | Pointcut in AspectJ | Pointcut in Byte Buddy |
 | --- | --- | --- | --- |
@@ -1312,6 +1312,9 @@ Object[] filteredParameters = filterVariables(parameters, parameterIgnoreRule);
 | `Files.write(path, bytes, ...)` | Only parameter 0 (the `Path`) | The written content is not a path |
 | `Files.newDirectoryStream(dir, glob)` | Only parameter 0 (the directory `Path`) | The glob filters entry names and never grants directory access |
 | `Files.readString(path, cs)` | Only parameter 0 (the `Path`) | The charset is not a path |
+| `Files.setAttribute(path, name, value, ...)` | Only parameter 0 (the `Path`) | The name and the value of an attribute are not paths. The same holds for `FileSystemProvider.setAttribute` of the JDK |
+| `UserDefinedFileAttributeView.write(name, bytes)` | Nothing (all parameters ignored) | The name of an attribute is not a path. This counts only for the views of the JDK |
+| `DocumentBuilder.parse(...)`, `SAXParser.parse(...)` | Only parameter 0 (the document) | The last text beside an `InputStream` is the address from which the parser looks up other files. A `file:` address given as text counts as the file it names |
 | `Runtime.exec(cmd, ...)` | Only parameter 0 (the command) | Flags like `"-c"` are not paths |
 | `RandomAccessFile.<new>(file, mode)` | Only parameter 0 (the file) | The mode string (`"r"`/`"rw"`/...) is not a path |
 | `DataOutputStream.writeUTF/writeChars/writeBytes(String)` | Nothing (all parameters ignored) | The argument is payload, never a path; the underlying file was validated when the `FileOutputStream` was opened |
@@ -1391,9 +1394,11 @@ for (Object variable : filteredVariables) {
 - **`candidate`** (Path): Canonicalised path of the file being accessed (all symlinks resolved via `toRealPath()`, or via the deepest existing ancestor when the target does not exist yet)
 - **`allowNonExistingPaths`** (boolean): Whether missing paths are allowed for this action (e.g., create/delete)
 - **`allowedPath`** (Path): Canonicalised allowed path prefix (same resolution rules as the candidate)
-- **`variableToPath()`** (method): Helper that converts `String`, `Path`, `File`, and `URI`/`URL` values with a `file` scheme to a normalised absolute `Path`; other types (and non-`file` URIs/URLs) are ignored
+- **`variableToPath()`** (method): Helper that converts `String`, `Path`, `File`, and `URI`/`URL` values with a `file` scheme to a normalised absolute `Path`; other types (and non-`file` URIs/URLs) are ignored. A name Java cannot turn into a path gives no path here either, as `refuseUnreadableNames()` has already judged it
 - **`resolveExistingAncestorRealPath()`** (method): Helper that resolves symlinks in the deepest existing ancestor of a non-existing path and re-appends the remaining segments
 - **`pathMatches()`** (method): Helper that canonicalises the allowed path and checks whether the candidate starts with it
+
+**A name that is no path comes first.** `Path.of` rejects some names the operating system still opens, such as `notes.txt::$DATA` on Windows. Before the comparison above, `refuseUnreadableNames()` looks for such a name in the receiver and the filtered parameters. `file:` addresses that name no path of this machine count too. Only the rule `"*"` allows one, and none of the exceptions in 5.4.5 applies. A write needs that rule for overwriting and for creating, and an opening for reading and writing needs it for reading as well. `checkInspection()` does the same for a question about a file. Text that names no file is left alone: the parts of a temporary file's name, the name of a resource, and the text given to a constructor of the student's own class. For such a class, instrumentation checks the constructor of the JDK that opens the file. AspectJ sees only the outer constructor, so it checks the text when the class extends one of `CLASSES_OPENING_A_NAMED_FILE`. Fields of an object stay out of this check, as they often hold free text.
 
 **4. Result**
 

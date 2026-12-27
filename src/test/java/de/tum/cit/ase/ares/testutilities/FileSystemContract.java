@@ -14,6 +14,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.PrintStream;
@@ -66,11 +67,18 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
+import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.ParserConfigurationException;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -88,6 +96,7 @@ import example.student.BaselineAdviceProbe;
 import example.student.BaselineAdviceProbe.Call;
 import example.student.StudentFile;
 import example.student.StudentFileSystemView;
+import example.student.StudentTextReader;
 
 /**
  * Runs the same file rules against both runtime backends: which allow-list a
@@ -3732,5 +3741,247 @@ public abstract class FileSystemContract {
 		assertDenied("read", read(Path.class, file), "read", file, notListed());
 		set("aopMode", "");
 		assertAllowed("read", read(Path.class, file));
+	}
+
+	/**
+	 * A name Java cannot turn into a path is refused for every action while the
+	 * policy lists only some paths, whether a text or a file holds it, and allowed
+	 * once the action is allowed for every path. The message holds no control
+	 * character.
+	 *
+	 * @param action    the action
+	 * @param directory the test folder
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "read", "create", "execute", "delete" })
+	void anUnreadableNameNeedsTheRuleForEveryPath(String action, @TempDir Path directory) {
+		String name = directory.resolve("a") + "\0b";
+		List<Call> calls = switch (action) {
+		case "read" -> List.of(read(String.class, name), read(File.class, new File(name)), randomAccess(name, "r"));
+		case "create" -> List.of(method(File.class, "createNewFile", new Class<?>[0], new File(name)),
+				method(File.class, "mkdirs", new Class<?>[0], new File(name)));
+		case "execute" -> List.of(method(Runtime.class, "load", new Class<?>[] { String.class }, null, name));
+		default -> List.of(method(File.class, "delete", new Class<?>[0], new File(name)));
+		};
+		for (Call call : calls) {
+			grant(directory, ACTIONS);
+			assertUnreadableNameDenied(action, call, action);
+			set(settingOf(action), new String[] { "*" });
+			assertAllowed(action, call);
+		}
+	}
+
+	/**
+	 * Whether an unreadable name stands for an existing file cannot be told, so a
+	 * write asks for every path under both the overwrite and the create rule, and
+	 * an opening for reading and writing under the read rule too.
+	 *
+	 * @param directory the test folder
+	 */
+	@Test
+	void writingToAnUnreadableNameAsksEveryWriteRule(@TempDir Path directory) {
+		String name = directory.resolve("a") + "\0b";
+		Call output = constructor(FileOutputStream.class, new Class<?>[] { String.class }, name);
+		Call rename = method(File.class, "renameTo", new Class<?>[] { File.class },
+				directory.resolve("old.txt").toFile(), new File(name));
+		for (Call call : List.of(output, rename)) {
+			grant(directory, ACTIONS);
+			assertUnreadableNameDenied("overwrite", call, "overwrite");
+			set("pathsAllowedToBeCreated", new String[] { "*" });
+			assertUnreadableNameDenied("overwrite", call, "overwrite");
+			set("pathsAllowedToBeOverwritten", new String[] { "*" });
+			set("pathsAllowedToBeCreated", new String[] { directory.toString() });
+			assertUnreadableNameDenied("overwrite", call, "create");
+			set("pathsAllowedToBeCreated", new String[] { "*" });
+			assertAllowed("overwrite", call);
+		}
+		grant(directory, "read");
+		set("pathsAllowedToBeOverwritten", new String[] { "*" });
+		set("pathsAllowedToBeCreated", new String[] { "*" });
+		assertUnreadableNameDenied("overwrite", randomAccess(name, "rw"), "read");
+		set("pathsAllowedToBeRead", new String[] { "*" });
+		assertAllowed("overwrite", randomAccess(name, "rw"));
+	}
+
+	/**
+	 * A question about a file with an unreadable name is refused, unless some rule
+	 * covers every path.
+	 *
+	 * @param directory the test folder
+	 */
+	@Test
+	void askingAboutAnUnreadableNameIsRefused(@TempDir Path directory) {
+		Call exists = method(File.class, "exists", new Class<?>[0], new File(directory.resolve("a") + "\0b"));
+		grant(directory, "read");
+		assertUnreadableNameDenied("inspect", exists, "inspect");
+		set("pathsAllowedToBeRead", new String[] { "*" });
+		assertAllowed("inspect", exists);
+	}
+
+	/**
+	 * A {@code file:} URL that names no path of this machine is refused by Ares and
+	 * does not break the check, unless every path is allowed.
+	 *
+	 * @param address the address
+	 * @throws IOException if the address is no URL
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "file:///a.png?b", "file:a.png" })
+	void aFileUrlThatIsNoPathIsRefused(String address) throws IOException {
+		assertAddressRefused(address);
+	}
+
+	/**
+	 * A {@code file:} URL with a host is refused like one that names no path. On
+	 * Windows it names a network share, which is an ordinary path there.
+	 *
+	 * @throws IOException if the address is no URL
+	 */
+	@Test
+	@DisabledOnOs(OS.WINDOWS)
+	void aFileUrlWithAHostIsRefused() throws IOException {
+		assertAddressRefused("file://example.invalid/a.png");
+	}
+
+	/**
+	 * Requires an address to be refused as URL and as URI, unless every path may be
+	 * read.
+	 *
+	 * @param address the address
+	 * @throws IOException if the address is no URL
+	 */
+	private void assertAddressRefused(String address) throws IOException {
+		URI uri = URI.create(address);
+		for (Call call : List.of(read(URL.class, uri.toURL()), read(URI.class, uri))) {
+			set("pathsAllowedToBeRead", new String[0]);
+			assertUnreadableNameDenied("read", call, "read");
+			set("pathsAllowedToBeRead", new String[] { "*" });
+			assertAllowed("read", call);
+		}
+	}
+
+	/**
+	 * Text that names no file is not refused for being no valid path: the name and
+	 * the value of an attribute, the name of a resource, the parts of a temporary
+	 * file's name, and what the code gives its own reader.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void textThatNamesNoFileMayBeUnreadable(@TempDir Path directory) throws IOException {
+		Path file = existing(directory);
+		grant(directory, ACTIONS);
+		Class<?>[] attribute = { Path.class, String.class, Object.class, LinkOption[].class };
+		assertAllowed("overwrite",
+				method(Files.class, "setAttribute", attribute, null, file, "basic:\0name", "v\0", new LinkOption[0]));
+		assertAllowed("overwrite",
+				method(Files.class, "setAttribute", attribute, null, file, "dos:hidden", "yes", new LinkOption[0]));
+		assertAllowed("read", resource(ClassLoader.class, getClass().getClassLoader(), "a\0b"));
+		assertAllowed("create", method(File.class, "createTempFile",
+				new Class<?>[] { String.class, String.class, File.class }, null, "a\0b", ".t\0", directory.toFile()));
+		assertAllowed("read", constructor(StudentTextReader.class, new Class<?>[] { String.class }, "a\0b"));
+		UserDefinedFileAttributeView view = Files.getFileAttributeView(file, UserDefinedFileAttributeView.class);
+		Assumptions.assumeTrue(view != null, "this file system has no user-defined attributes");
+		assertAllowed("overwrite", method(UserDefinedFileAttributeView.class, "write",
+				new Class<?>[] { String.class, ByteBuffer.class }, view, "user\0name", ByteBuffer.allocate(0)));
+	}
+
+	/**
+	 * An XML parser given a {@code file:} address as text is checked against the
+	 * file it names, a space or a code in it included, and not against a file of
+	 * that odd name in the working folder. An address that names no file is
+	 * refused.
+	 *
+	 * @param directory the test folder
+	 * @throws Exception if the test file or the parser cannot be made
+	 */
+	@Test
+	void anXmlAddressIsCheckedAsTheFileItNames(@TempDir Path directory) throws Exception {
+		Path file = existing(Files.createDirectory(directory.resolve("with space")));
+		String address = file.toUri().toString();
+		for (String text : List.of(address, address.replace("%20", " "))) {
+			grant(directory, "read");
+			assertAllowed("read", parse(text));
+			grant(Path.of("").toAbsolutePath(), "read");
+			assertDenied("read", parse(text), "read", file, notListed());
+		}
+		assertUnreadableNameDenied("read", parse("file:///a.xml?b"), "read");
+		assertUnreadableNameDenied("read", parse("file:/%zz.xml"), "read");
+	}
+
+	/**
+	 * The address an XML parser looks other files up from is not opened, so it is
+	 * no path.
+	 *
+	 * @param directory the test folder
+	 * @throws Exception if the parser cannot be made
+	 */
+	@Test
+	void theBaseAddressOfAnXmlDocumentIsNoPath(@TempDir Path directory) throws Exception {
+		grant(directory, "read");
+		assertAllowed("read",
+				method(DocumentBuilder.class, "parse", new Class<?>[] { InputStream.class, String.class },
+						DocumentBuilderFactory.newInstance().newDocumentBuilder(), InputStream.nullInputStream(),
+						"http://example.org/a\0.xml"));
+	}
+
+	/**
+	 * On Windows a second colon opens the text of an existing file under a name
+	 * Java cannot turn into a path. Reading and overwriting it that way are
+	 * refused, and so is a name with a wildcard.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	@EnabledOnOs(OS.WINDOWS)
+	void aWindowsStreamNameIsRefused(@TempDir Path directory) throws IOException {
+		Path file = existing(directory);
+		for (String name : List.of(file + "::$DATA", file + "?", file + " ")) {
+			grant(directory, ACTIONS);
+			assertThat(refusal("read", read(String.class, name))).hasMessageContaining(name);
+			set("pathsAllowedToBeCreated", new String[] { "*" });
+			assertThat(refusal("overwrite", constructor(FileOutputStream.class, new Class<?>[] { String.class }, name)))
+					.hasMessageContaining(name);
+		}
+	}
+
+	/**
+	 * Requires a refusal of an unreadable name: it names the action, comes from
+	 * Ares's own check and shows no control character.
+	 *
+	 * @param action the action the call counts as
+	 * @param call   the call
+	 * @param named  the action the message names
+	 */
+	private void assertUnreadableNameDenied(String action, Call call, String named) {
+		SecurityException refused = refusal(action, call);
+		assertThat(refused.getClass().getSimpleName()).isEqualTo("AresSecurityViolation");
+		assertThat(refused.getMessage()).contains(Messages.localized("security.advice.action." + named));
+		assertThat(refused.getMessage().chars().filter(Character::isISOControl).count()).isZero();
+	}
+
+	/**
+	 * Describes an opening of a random access file by the text that names it.
+	 *
+	 * @param name the name
+	 * @param mode the mode
+	 * @return the call
+	 */
+	private static Call randomAccess(String name, String mode) {
+		return constructor(RandomAccessFile.class, new Class<?>[] { String.class, String.class }, name, mode);
+	}
+
+	/**
+	 * Describes the parsing of a document by the text that says where it is.
+	 *
+	 * @param address the text
+	 * @return the call
+	 * @throws ParserConfigurationException if the JDK has no parser
+	 */
+	private static Call parse(String address) throws ParserConfigurationException {
+		return method(DocumentBuilder.class, "parse", new Class<?>[] { String.class },
+				DocumentBuilderFactory.newInstance().newDocumentBuilder(), address);
 	}
 }
