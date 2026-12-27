@@ -16,7 +16,9 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -28,9 +30,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.MockitoAnnotations;
 
 import com.ibm.wala.ipa.callgraph.CallGraph;
@@ -62,6 +66,9 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.ResourceAccesses;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ResourceLimitsPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ThreadPermission;
 import de.tum.cit.ase.ares.api.securitytest.ReservedPackageGuard;
+import de.tum.cit.ase.ares.api.util.ProjectSourcesFinder;
+import de.tum.cit.ase.ares.api.util.StartUpProperties;
+import de.tum.cit.ase.ares.integration.ConventionalGradleReport;
 import de.tum.cit.ase.ares.testutilities.StudentResolverFixture;
 
 /**
@@ -1239,7 +1246,7 @@ public class JavaCreatorTest {
 			return createTestCases(
 					new BuildToolConfiguration(BuildMode.GRADLE, tempDir, List.of(tempDir.resolve("src/main/java")),
 							List.of(tempDir.resolve("src/test/java")), tempDir.resolve("build/classes/java/main"),
-							tempDir.resolve("build/classes/java/test"), rootsComplete),
+							tempDir.resolve("build/classes/java/test"), rootsComplete, true),
 					withinPath);
 		}
 
@@ -1401,10 +1408,108 @@ public class JavaCreatorTest {
 		void refusesAnOutputInAnUnknownPlace() {
 			JavaCreator bound = createTestCases(new BuildToolConfiguration(BuildMode.GRADLE, tempDir,
 					List.of(tempDir.resolve("src/main/java")), List.of(tempDir.resolve("src/test/java")),
-					tempDir.resolve("out/main"), tempDir.resolve("out/test")), Path.of("main"));
+					tempDir.resolve("out/main"), tempDir.resolve("out/test"), true, true), Path.of("main"));
 			assertThrows(SecurityException.class,
 					() -> bound.requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.GRADLE));
 			assertFalse(bound.submissionIsKnownToBeEmpty());
+		}
+
+		/**
+		 * Creates the test cases of a Gradle project as Ares discovers it, for these
+		 * JVM start-up values.
+		 *
+		 * @param buildFile the lines of the build file after the Java plugin
+		 * @param startUp   the start-up values, with the report if there is one
+		 * @return the creator
+		 */
+		private JavaCreator createDiscovered(String buildFile, Map<String, String> startUp) throws IOException {
+			Files.writeString(tempDir.resolve("build.gradle"), "plugins { id 'java' }\n" + buildFile);
+			try (MockedStatic<StartUpProperties> values = mockStatic(StartUpProperties.class)) {
+				values.when(StartUpProperties::snapshot).thenReturn(new StartUpProperties.Snapshot(startUp, null));
+				return createTestCases(ProjectSourcesFinder.discover(tempDir, BuildMode.GRADLE),
+						Path.of("classes/java/main"));
+			}
+		}
+
+		/** The start-up values of a valid report for the conventional folders. */
+		private Map<String, String> report() {
+			Map<String, String> values = new HashMap<>();
+			ConventionalGradleReport.arguments(BuildToolConfiguration.canonicalise(tempDir)).stream()
+					.map(argument -> argument.substring("-D".length()).split("=", 2))
+					.forEach(entry -> values.put(entry[0], entry[1]));
+			return values;
+		}
+
+		/** A report in which Gradle says it cannot name every folder. */
+		private Map<String, String> problem() {
+			Map<String, String> values = report();
+			values.put("ares.gradle.sourceRoots.problem", "other+classes");
+			return values;
+		}
+
+		/** The start-up values of runs without a valid report. */
+		private List<Map<String, String>> unusableReports() {
+			Map<String, String> malformed = report();
+			malformed.remove("ares.gradle.mainOutputRoot");
+			return List.of(Map.of(), problem(), malformed);
+		}
+
+		/**
+		 * With a valid report, a template without source code is an empty submission.
+		 */
+		@Test
+		@DisplayName("Accepts an empty template with a valid report")
+		void acceptsAnEmptyTemplateWithAValidReport() throws IOException {
+			write("src/main/java/README.md");
+			write("build/classes/.DS_Store");
+			JavaCreator bound = createDiscovered("", report());
+			assertDoesNotThrow(() -> bound.requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.GRADLE));
+			assertTrue(bound.submissionIsKnownToBeEmpty());
+		}
+
+		/** Without one, Ares cannot know every output, so it refuses even that. */
+		@Test
+		@DisplayName("Refuses an empty template without a valid report")
+		void refusesAnEmptyTemplateWithoutAValidReport() throws IOException {
+			write("src/main/java/README.md");
+			for (Map<String, String> startUp : unusableReports()) {
+				assertRefused(createDiscovered("", startUp));
+			}
+		}
+
+		/** Maven names no outputs, so a missing one is refused there too. */
+		@Test
+		@DisplayName("Refuses an empty template built with Maven")
+		void refusesAnEmptyTemplateBuiltWithMaven() throws IOException {
+			write("src/main/java/README.md");
+			Files.writeString(tempDir.resolve("pom.xml"), "<project/>");
+			JavaCreator bound = createTestCases(ProjectSourcesFinder.discover(tempDir, BuildMode.MAVEN),
+					Path.of("classes"));
+			assertThrows(SecurityException.class,
+					() -> bound.requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.MAVEN));
+			assertFalse(bound.submissionIsKnownToBeEmpty());
+		}
+
+		/** A class in a folder only the build file names is not overlooked. */
+		@ParameterizedTest
+		@DisplayName("Refuses a class where only the build file puts it")
+		@CsvSource(delimiter = '|', value = {
+				"layout.buildDirectory = file('out') | out/classes/kotlin/main/example/nest/Main.class",
+				"sourceSets.main.output.resourcesDir = file('build/res') | build/res/example/nest/Main.class",
+				"sourceSets { model } | build/classes/java/model/example/nest/Main.class" })
+		void refusesAClassWhereOnlyTheBuildFilePutsIt(String buildFile, String compiled) throws IOException {
+			write(compiled);
+			for (Map<String, String> startUp : unusableReports()) {
+				assertRefused(createDiscovered(buildFile, startUp));
+			}
+		}
+
+		/** Some file systems find a class whatever the letter case of its ending. */
+		@Test
+		@DisplayName("Refuses a class with an ending in capitals")
+		void refusesAClassWithAnEndingInCapitals() throws IOException {
+			write("build/resources/main/example/nest/Main.CLASS");
+			assertRefused(createDiscovered("", report()));
 		}
 
 		/** Writes a small file, with its folders. */

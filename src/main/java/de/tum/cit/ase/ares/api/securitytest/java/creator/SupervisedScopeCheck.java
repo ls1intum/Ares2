@@ -7,6 +7,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -15,7 +16,6 @@ import java.util.stream.Stream;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
-import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildMode;
 import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildToolConfiguration;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.securitytest.ReservedPackageGuard;
@@ -161,7 +161,9 @@ final class SupervisedScopeCheck {
 			return List.of(resources);
 		}
 		try (Stream<Path> folders = Files.list(languages)) {
-			return Stream.concat(folders.map(language -> language.resolve("main")), Stream.of(resources))
+			return Stream
+					.concat(folders.filter(folder -> !Files.isRegularFile(folder, LinkOption.NOFOLLOW_LINKS))
+							.map(language -> language.resolve("main")), Stream.of(resources))
 					.filter(output -> !output.equals(javaOutput)).toList();
 		} catch (IOException | UncheckedIOException unreadable) {
 			throw new SecurityException(Messages.localized("security.scope.output.unreadable", languages.toString()),
@@ -170,21 +172,18 @@ final class SupervisedScopeCheck {
 	}
 
 	/**
-	 * Whether no output of the main sources holds a class file: the one of Java
-	 * and, with Gradle, those of the other languages and the resources. A Gradle
-	 * output in an unusual place is not empty, since the others are then unknown.
+	 * Whether no Gradle output of the main sources holds a class file: the one of
+	 * Java, those of the other languages and the resources. An output of Java in an
+	 * unusual place is not empty, since the others are then unknown.
 	 *
-	 * @param build the build of the exercise
+	 * @param javaOutput the compiled production output of Java
 	 * @return whether every such output is known and holds no class
 	 * @throws SecurityException if the folder of the languages cannot be read
 	 */
-	static boolean everyProductionOutputIsEmpty(@Nonnull BuildToolConfiguration build) {
-		Path javaOutput = build.productionOutputRoot();
-		if (build.buildMode() == BuildMode.GRADLE && !liesWhereGradlePutsIt(javaOutput)) {
-			return false;
-		}
-		return Stream.concat(Stream.of(javaOutput), furtherGradleOutputs(javaOutput).stream())
-				.noneMatch(SupervisedScopeCheck::mayHoldClass);
+	static boolean everyProductionOutputIsEmpty(@Nonnull Path javaOutput) {
+		return liesWhereGradlePutsIt(javaOutput)
+				&& Stream.concat(Stream.of(javaOutput), furtherGradleOutputs(javaOutput).stream())
+						.noneMatch(SupervisedScopeCheck::mayHoldClass);
 	}
 
 	/**
@@ -199,10 +198,21 @@ final class SupervisedScopeCheck {
 			return false;
 		}
 		try (Stream<Path> files = Files.walk(output)) {
-			return files.anyMatch(file -> Files.isSymbolicLink(file) || file.toString().endsWith(CLASS_SUFFIX));
+			return files.anyMatch(file -> Files.isSymbolicLink(file) || isClassFile(file));
 		} catch (IOException | UncheckedIOException unreadable) {
 			return true;
 		}
+	}
+
+	/**
+	 * Whether a file is a class file by its ending, in either letter case, since
+	 * some file systems do not tell them apart.
+	 *
+	 * @param file the file
+	 * @return whether the JVM may load it as a class
+	 */
+	private static boolean isClassFile(@Nonnull Path file) {
+		return file.toString().toLowerCase(Locale.ROOT).endsWith(CLASS_SUFFIX);
 	}
 
 	/**
@@ -230,7 +240,7 @@ final class SupervisedScopeCheck {
 		}
 		Path normalisedRoot = BuildToolConfiguration.canonicalise(outputRoot);
 		try (Stream<Path> files = Files.walk(normalisedRoot)) {
-			return files.filter(file -> file.toString().endsWith(CLASS_SUFFIX)).filter(counts)
+			return files.filter(SupervisedScopeCheck::isClassFile).filter(counts)
 					.map(file -> binaryNameOf(normalisedRoot, file)).toList().stream();
 		} catch (IOException | UncheckedIOException unreadable) {
 			throw new SecurityException(

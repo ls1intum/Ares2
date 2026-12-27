@@ -460,10 +460,16 @@ things lead there:
 - The test class path holds anything but their outputs and the modules that source set resolves
   from a repository, such as another project of the build or a local jar.
 
+An exercise whose template starts without any source file needs the snippet too, even with a policy.
+Only a valid report tells Ares every folder a class can come from, and only then does Ares run your
+tests on an empty submission. Without it, Ares refuses the run because the output folder is missing.
+A template that holds only a `package-info.java` does not count as empty: Ares checks it like any other
+submission.
+
 Without the snippet, or without `--add-exports java.base/jdk.internal.misc=ALL-UNNAMED` on the
-test JVM, Ares refuses a test without a policy and names the fix. Tests with a policy are never
-refused for a missing report; where a valid one for the project is there, Ares still reads the
-folders from it. Ares
+test JVM, Ares refuses a test without a policy and names the fix. Apart from an empty submission,
+tests with a policy are never refused for a missing report; where a valid one for the project is
+there, Ares still reads the folders from it. Ares
 copies the values the test JVM started with when it first needs them, so setting a system
 property does not change them. Code that tampers with the JVM's internals before that copy is
 outside this protection.

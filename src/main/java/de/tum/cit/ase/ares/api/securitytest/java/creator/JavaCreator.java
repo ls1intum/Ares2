@@ -391,17 +391,18 @@ public class JavaCreator implements Creator {
 	}
 
 	/**
-	 * Tells whether the build is known completely, none of its production source
-	 * folders holds source code and none of its outputs a class. Gradle then
-	 * creates no output folder. Whatever Ares cannot tell counts as something to
-	 * supervise.
+	 * Tells whether Gradle itself reported the folders, no production source folder
+	 * holds source code and no output a class. Gradle then creates no output
+	 * folder. Without a valid report, and with Maven, Ares cannot know every
+	 * output, so there may be something to supervise.
 	 *
 	 * @return whether there is certainly no code of the student
 	 */
 	private boolean nothingToSupervise() {
-		return buildConfiguration != null && buildConfiguration.productionRootsComplete()
+		return buildConfiguration != null && buildConfiguration.reportedByGradle()
+				&& buildConfiguration.productionRootsComplete()
 				&& buildConfiguration.productionSourceRoots().stream().noneMatch(JavaCreator::mayHoldSource)
-				&& SupervisedScopeCheck.everyProductionOutputIsEmpty(buildConfiguration);
+				&& SupervisedScopeCheck.everyProductionOutputIsEmpty(buildConfiguration.productionOutputRoot());
 	}
 
 	/**

@@ -174,7 +174,7 @@ class JavaTestCaseFactoryAndBuilderExemptionTest {
 		when(scanner.scanForTestClasses()).thenReturn(new String[0]);
 		JavaCreator real = new JavaCreator(new BuildToolConfiguration(BuildMode.GRADLE, project,
 				List.of(project.resolve("src/main/java")), List.of(project.resolve("src/test/java")),
-				project.resolve("build/classes/java/main"), project.resolve("build/classes/java/test")));
+				project.resolve("build/classes/java/main"), project.resolve("build/classes/java/test"), true, true));
 		return new JavaTestCaseFactoryAndBuilder(real, writer, executer, reader, scanner, Path.of("packages.yaml"),
 				Path.of("classes.yaml"), BuildMode.GRADLE, ArchitectureMode.WALA, aopMode, null, null);
 	}
