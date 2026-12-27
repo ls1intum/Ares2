@@ -301,10 +301,13 @@ final class SecurityPolicyMerger {
 	/**
 	 * Merges the output category: the largest character limit wins; mirroring comes
 	 * from the nearest layer setting it; the two I/O-manager fields come together
-	 * from the nearest layer setting either, never mixed.
+	 * from the nearest layer setting either, never mixed. If that layer chooses
+	 * {@code NONE}, the output settings of the layers below it are dropped.
 	 *
 	 * @param layers the layers that set the category, bottom first.
 	 * @return the merged category; null when no layer sets it.
+	 * @throws SecurityException if a layer above one choosing {@code NONE} sets a
+	 *                           limit or mirroring, which would do nothing.
 	 */
 	@Nullable
 	static OutputConfiguration mergeOutput(@Nonnull List<OutputConfiguration> layers) {
@@ -318,10 +321,29 @@ final class SecurityPolicyMerger {
 						|| layer.theCustomInputAndOutputManagerIs() != null);
 		InputOutputManagerKind kind = manager.map(OutputConfiguration::theInputAndOutputAreManagedBy).orElse(null);
 		if (kind == InputOutputManagerKind.NONE) {
-			return new OutputConfiguration(null, null, kind, null);
+			return withoutManager(layers.subList(layers.lastIndexOf(manager.orElseThrow()) + 1, layers.size()));
 		}
 		return new OutputConfiguration(nearest(layers, OutputConfiguration::theOutputIsMirrored), characters, kind,
 				manager.map(OutputConfiguration::theCustomInputAndOutputManagerIs).orElse(null));
+	}
+
+	/**
+	 * The output category without an I/O manager. As in a single file, an output
+	 * setting beside it is refused, since it would do nothing.
+	 *
+	 * @param above the layers above the one choosing {@code NONE}, bottom first.
+	 * @return the merged category.
+	 * @throws SecurityException naming the output settings of those layers.
+	 */
+	@Nonnull
+	private static OutputConfiguration withoutManager(@Nonnull List<OutputConfiguration> above) {
+		try {
+			return new OutputConfiguration(nearest(above, OutputConfiguration::theOutputIsMirrored),
+					nearest(above, OutputConfiguration::theMaximumNumberOfOutputCharactersIs),
+					InputOutputManagerKind.NONE, null);
+		} catch (IllegalArgumentException withoutEffect) {
+			throw new SecurityException(withoutEffect.getMessage(), withoutEffect);
+		}
 	}
 
 	/**
