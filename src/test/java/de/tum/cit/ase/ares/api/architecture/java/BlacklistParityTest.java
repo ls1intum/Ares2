@@ -179,6 +179,8 @@ class BlacklistParityTest {
 			"java.util.zip.ZipOutputStream.<init>(java.io.OutputStream, java.nio.charset.Charset)",
 			"java.util.zip.ZipOutputStream.closeEntry()",
 			"java.util.zip.ZipOutputStream.putNextEntry(java.util.zip.ZipEntry)",
+			"javax.imageio.ImageIO.read(java.io.InputStream)",
+			"javax.imageio.ImageIO.read(javax.imageio.stream.ImageInputStream)",
 			"java.net.Inet6Address.getByAddress(java.lang.String, byte[], int)",
 			"java.net.Inet6Address.getByAddress(java.lang.String, byte[], java.net.NetworkInterface)",
 			"java.net.InetAddress.getByAddress(byte[])", "java.net.InetAddress.getByAddress(java.lang.String, byte[])",
@@ -250,7 +252,12 @@ class BlacklistParityTest {
 					"javax.imageio.spi.ImageOutputStreamSpi.createOutputStreamInstance(java.lang.Object, boolean, java.io.File)",
 					"javax.imageio.stream.FileCacheImageOutputStream.<init>(java.io.OutputStream, java.io.File)",
 					"javax.imageio.stream.FileImageOutputStream.<init>(java.io.File)",
+					"javax.imageio.ImageIO.createImageInputStream(java.lang.Object)",
+					"javax.imageio.ImageIO.read(java.io.File)", "javax.imageio.ImageIO.read(java.net.URL)",
+					"javax.xml.parsers.DocumentBuilder.parse(java.io.File)",
 					"javax.xml.parsers.DocumentBuilder.parse(org.xml.sax.InputSource)",
+					"javax.xml.parsers.SAXParser.parse(java.io.File, org.xml.sax.HandlerBase)",
+					"javax.xml.parsers.SAXParser.parse(java.io.File, org.xml.sax.helpers.DefaultHandler)",
 					"javax.xml.parsers.SAXParser.parse(org.xml.sax.InputSource, org.xml.sax.HandlerBase)",
 					"javax.xml.parsers.SAXParser.parse(org.xml.sax.InputSource, org.xml.sax.helpers.DefaultHandler)",
 					"org.xml.sax.XMLReader.parse(org.xml.sax.InputSource)"),
@@ -308,6 +315,33 @@ class BlacklistParityTest {
 								|| policyEntry.startsWith("javax.script.ScriptEngineManager"));
 			}
 		}
+	}
+
+	/**
+	 * Parsing an XML file is refused as file access only, so an entry for the file
+	 * is enough.
+	 */
+	@Test
+	void parsingAnXmlFileIsNoNetworkAccess() {
+		Set<String> forbidden = ForbiddenMethodMatcher.effectiveMethods(FileHandlerConstants.ARCHUNIT_NETWORK_METHODS);
+		for (String call : List.of("javax.xml.parsers.DocumentBuilder.parse(java.io.File)",
+				"javax.xml.parsers.SAXParser.parse(java.io.File, org.xml.sax.HandlerBase)",
+				"javax.xml.parsers.SAXParser.parse(java.io.File, org.xml.sax.helpers.DefaultHandler)")) {
+			assertThat(forbidden).as(call).noneMatch(policyEntry -> ForbiddenMethodMatcher.matches(call, policyEntry));
+		}
+	}
+
+	/**
+	 * Starting a pipeline of commands is refused as command execution only, as
+	 * starting one command is.
+	 */
+	@Test
+	void startingAPipelineIsNoThreadManipulation() {
+		String call = "java.lang.ProcessBuilder.startPipeline(java.util.List)";
+		assertThat(ForbiddenMethodMatcher.effectiveMethods(FileHandlerConstants.ARCHUNIT_THREAD_MANIPULATION_METHODS))
+				.noneMatch(policyEntry -> ForbiddenMethodMatcher.matches(call, policyEntry));
+		assertThat(ForbiddenMethodMatcher.effectiveMethods(FileHandlerConstants.ARCHUNIT_COMMAND_EXECUTION_METHODS))
+				.anyMatch(policyEntry -> ForbiddenMethodMatcher.matches(call, policyEntry));
 	}
 
 	/**
