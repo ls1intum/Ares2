@@ -3,6 +3,7 @@ package de.tum.cit.ase.ares.api.securitytest.java.creator;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.EnumSet;
 import java.util.List;
@@ -355,14 +356,64 @@ public class JavaCreator implements Creator {
 	 * Refuses a compiled production class named like an exempted test class or one
 	 * of its nest members within the supervised scope. Essential classes are left
 	 * out: they lie in namespaces a student cannot define classes in, which the JVM
-	 * and the reserved-package boundary enforce. Run before arming.
+	 * and the reserved-package boundary enforce. A missing output passes only if
+	 * there was nothing to compile. Run before arming.
 	 *
 	 * @param buildMode the build mode used when no configuration was discovered
 	 * @throws SecurityException if such a class exists or the output is unreadable
 	 */
 	public void requireNoProductionClassNamedLikeAnExemptedOne(@Nonnull BuildMode buildMode) {
+		if (Files.notExists(productionOutputRoot(buildMode), LinkOption.NOFOLLOW_LINKS) && hasNoProductionSource()) {
+			return;
+		}
 		ExemptedClassNests.requireNoProductionClassNamedLikeAnExemptedOne(productionOutputRoot(buildMode),
 				supervisedPackage, testExemptedClassNames);
+	}
+
+	/**
+	 * Tells whether the student has submitted nothing at all: no analysed class, a
+	 * scope inside the production output, and no source file it could have come
+	 * from. The architecture rules then have nothing to judge. Any other empty
+	 * scope may be a wrong one and stays for the rules to refuse. Run after
+	 * {@link #requireSupervisedClasses}.
+	 *
+	 * @return whether the submission is known to be empty
+	 */
+	public boolean submissionIsKnownToBeEmpty() {
+		return !supervisedClassesFound && hasNoProductionSource() && Path.of(supervisedClassPath).toAbsolutePath()
+				.normalize().startsWith(buildConfiguration.productionOutputRoot().normalize());
+	}
+
+	/**
+	 * Tells whether the build is known completely and none of its production source
+	 * folders holds a file. Gradle then creates no output folder. The
+	 * {@code .gitkeep} file that keeps an empty folder in Git does not count.
+	 *
+	 * @return whether there is certainly nothing to compile
+	 */
+	private boolean hasNoProductionSource() {
+		return buildConfiguration != null && buildConfiguration.productionRootsComplete()
+				&& buildConfiguration.productionSourceRoots().stream().noneMatch(JavaCreator::mayHoldSource);
+	}
+
+	/**
+	 * Tells whether a source folder holds anything but folders and
+	 * {@code .gitkeep}. One Ares cannot read, or that is a link, counts as holding
+	 * something.
+	 *
+	 * @param sourceRoot the source folder
+	 * @return whether something in it may be compiled
+	 */
+	private static boolean mayHoldSource(@Nonnull Path sourceRoot) {
+		if (Files.notExists(sourceRoot, LinkOption.NOFOLLOW_LINKS)) {
+			return false;
+		}
+		try (Stream<Path> files = Files.walk(sourceRoot)) {
+			return files.filter(file -> !Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS))
+					.anyMatch(file -> !file.endsWith(".gitkeep"));
+		} catch (IOException | UncheckedIOException unreadable) {
+			return true;
+		}
 	}
 
 	/**

@@ -230,7 +230,7 @@ Your build must run the AspectJ compiler to weave the Ares security aspects into
 **Explanation:**
 
 - `aspectjtools` is the AspectJ compiler itself, declared as a plugin dependency so the plugin uses the version from `${aspectj.version}`.
-- `forceAjcCompile` forces `ajc` to run even though the student project contains no `.aj` source files. This is essential, because the aspects come from the Ares library rather than from the project.
+- `forceAjcCompile` forces `ajc` to run even though the student project contains no `.aj` source files. This is essential, because the aspects come from the Ares library rather than from the project. `ajc` still needs at least one source file and otherwise fails with `no sources specified`. If your template starts without a class, keep a `package-info.java` in the supervised package.
 - `<aspectLibraries>` puts the Ares JAR on the **aspect path**. Without it the plugin runs but weaves nothing, since `ajc` does not pick up binary aspects from the ordinary compile classpath. The entry references the dependency from the dependency step above, so no version is repeated.
 - The execution binds `ajc` to `compile`, so `mvn compile` already builds and weaves the main classes. `ajc` compiles the main sources itself, so `maven.main.skip` in the properties stops `javac` from compiling them first. Otherwise a class only `javac` writes, such as the table behind a `switch` over an enum, stays in `target/classes` without the aspects. Only main classes are woven; test classes are left untouched.
 

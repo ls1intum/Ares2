@@ -198,7 +198,7 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 
 	/**
 	 * Runs every check that precedes arming, then analyses the given architecture
-	 * cases and arms the settings.
+	 * cases, unless the submission is known to be empty, and arms the settings.
 	 *
 	 * @param architectureChecks the architecture cases to analyse, possibly none
 	 */
@@ -212,7 +212,7 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 		javaCreator.requireNoAddressResolver();
 		javaCreator.requireWovenSupervisedClasses(aopMode);
 		javaCreator.requireObservableUnderAspectJ(aopMode);
-		publishSettings(architectureChecks);
+		publishSettings(javaCreator.submissionIsKnownToBeEmpty() ? List.of() : architectureChecks);
 		executed = true;
 	}
 

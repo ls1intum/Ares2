@@ -128,6 +128,33 @@ class JavaTestCaseFactoryAndBuilderExemptionTest {
 				any(), any());
 	}
 
+	/**
+	 * An empty submission arms the settings but runs no architecture check, which
+	 * would find nothing to judge; any other submission runs them.
+	 */
+	@Test
+	void anEmptySubmissionIsArmedWithoutArchitectureChecks() {
+		JavaArchitectureTestCase check = mock(JavaArchitectureTestCase.class);
+		doAnswer(invocation -> {
+			invocation.<List<ArchitectureTestCase>>getArgument(8).add(check);
+			return null;
+		}).when(creator).createTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(), anyList(),
+				anyList(), anyList(), any(), any(), anyBoolean());
+		JavaTestCaseFactoryAndBuilder checking = new JavaTestCaseFactoryAndBuilder(creator, writer, executer, reader,
+				scanner, Path.of("packages.yaml"), Path.of("classes.yaml"), BuildMode.GRADLE, ArchitectureMode.WALA,
+				AOPMode.ASPECTJ, null, null);
+
+		checking.executeTestCases();
+		when(creator.submissionIsKnownToBeEmpty()).thenReturn(true);
+		checking.executeTestCases();
+
+		InOrder order = inOrder(executer);
+		order.verify(executer).executeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(),
+				eq(List.of(check)), anyList());
+		order.verify(executer).executeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(),
+				eq(List.of()), anyList());
+	}
+
 	/** A refused collision stops the run before the executer arms anything. */
 	@Test
 	void aRefusedCollisionStopsTheRunBeforeArming() {

@@ -1215,4 +1215,118 @@ public class JavaCreatorTest {
 			assertDoesNotThrow(() -> javaCreator.requireNoAddressResolver());
 		}
 	}
+
+	/**
+	 * Checks when a project without a production output counts as an empty
+	 * submission, as Gradle leaves one that has no source file.
+	 */
+	@Nested
+	@DisplayName("Empty submission tests")
+	class EmptySubmissionTests {
+
+		/** The package supervised in these tests. */
+		private static final String PACKAGE = "example.nest";
+
+		/**
+		 * Creates the test cases of a Gradle project that compiled nothing.
+		 *
+		 * @param rootsComplete whether every production source root is known
+		 * @param withinPath    the part of the project to analyse
+		 * @return the creator
+		 */
+		private JavaCreator createTestCases(boolean rootsComplete, Path withinPath) {
+			JavaCreator bound = new JavaCreator(
+					new BuildToolConfiguration(BuildMode.GRADLE, tempDir, List.of(tempDir.resolve("src/main/java")),
+							List.of(tempDir.resolve("src/test/java")), tempDir.resolve("build/classes/java/main"),
+							tempDir.resolve("build/classes/java/test"), rootsComplete));
+			when(architectureMode.getJavaClasses(anyString())).thenReturn(new ClassFileImporter().importClasses());
+			when(resourceAccesses.regardingPackageImports()).thenReturn(List.of());
+			bound.createTestCases(BuildMode.GRADLE, architectureMode, aopMode, List.of(), List.of(), List.of(), PACKAGE,
+					"Main", new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), resourceAccesses, withinPath,
+					false);
+			return bound;
+		}
+
+		/** Creates the test cases for the whole production output. */
+		private JavaCreator createTestCases(boolean rootsComplete) {
+			return createTestCases(rootsComplete, Path.of("classes/java/main"));
+		}
+
+		/** Expects the missing output to be refused and nothing to count as empty. */
+		private void assertRefused(JavaCreator bound) {
+			SecurityException refused = assertThrows(SecurityException.class,
+					() -> bound.requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.GRADLE));
+			assertEquals(
+					Messages.localized("security.policy.exempted.class.output.unreadable",
+							BuildToolConfiguration.canonicalise(tempDir.resolve("build/classes/java/main"))),
+					refused.getMessage());
+			assertFalse(bound.submissionIsKnownToBeEmpty());
+		}
+
+		/** A missing source folder is an empty submission. */
+		@Test
+		@DisplayName("Accepts a missing source folder")
+		void acceptsAMissingSourceFolder() {
+			JavaCreator bound = createTestCases(true);
+			assertDoesNotThrow(() -> bound.requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.GRADLE));
+			assertTrue(bound.submissionIsKnownToBeEmpty());
+		}
+
+		/** So is one holding only folders and the file that keeps them in Git. */
+		@Test
+		@DisplayName("Accepts folders and .gitkeep")
+		void acceptsFoldersAndGitkeep() throws IOException {
+			Path folder = Files.createDirectories(tempDir.resolve("src/main/java/example/nest"));
+			Files.writeString(folder.resolve(".gitkeep"), "");
+			JavaCreator bound = createTestCases(true);
+			assertDoesNotThrow(() -> bound.requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.GRADLE));
+			assertTrue(bound.submissionIsKnownToBeEmpty());
+		}
+
+		/** A source file without an output means the output is looked for wrongly. */
+		@Test
+		@DisplayName("Refuses a source file without an output")
+		void refusesASourceFileWithoutAnOutput() throws IOException {
+			Path folder = Files.createDirectories(tempDir.resolve("src/main/java/example/nest"));
+			Files.writeString(folder.resolve("Main.java"), "package example.nest; class Main { }");
+			assertRefused(createTestCases(true));
+		}
+
+		/** Source folders Ares may not know prove nothing. */
+		@Test
+		@DisplayName("Refuses incompletely known source folders")
+		void refusesIncompletelyKnownSourceFolders() {
+			assertRefused(createTestCases(false));
+		}
+
+		/**
+		 * An existing output is scanned as before, and an empty submission is still
+		 * known to be one.
+		 */
+		@Test
+		@DisplayName("Scans an existing output")
+		void scansAnExistingOutput() throws IOException {
+			Files.createDirectories(tempDir.resolve("build/classes/java/main"));
+			JavaCreator bound = createTestCases(true);
+			assertDoesNotThrow(() -> bound.requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.GRADLE));
+			assertTrue(bound.submissionIsKnownToBeEmpty());
+		}
+
+		/** An empty scope in the test output says nothing about the submission. */
+		@Test
+		@DisplayName("Does not judge a scope in the test output")
+		void doesNotJudgeAScopeInTheTestOutput() {
+			assertFalse(createTestCases(true, Path.of("test-classes/java/test/example")).submissionIsKnownToBeEmpty());
+		}
+
+		/** Without a discovered build nothing is known, and an output must exist. */
+		@Test
+		@DisplayName("Refuses a missing output without a discovered build")
+		void refusesAMissingOutputWithoutADiscoveredBuild() {
+			when(buildMode.getBuildDirectory()).thenReturn(tempDir.resolve("absent").toString());
+			assertThrows(SecurityException.class,
+					() -> javaCreator.requireNoProductionClassNamedLikeAnExemptedOne(buildMode));
+			assertFalse(javaCreator.submissionIsKnownToBeEmpty());
+		}
+	}
 }
