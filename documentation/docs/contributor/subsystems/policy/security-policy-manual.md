@@ -232,7 +232,7 @@ The security policy does not cover the following resource types. They are enforc
 
 ### 7.1 File Format
 
-Security policies are written in YAML format. YAML uses indentation (spaces, not tabs) to show structure.
+Security policies are written in YAML format. YAML uses indentation (spaces, not tabs) to show structure. Ares refuses a YAML alias, such as `*home`, and names its line and column. Write the value out each time. To write a text that starts with an asterisk, put it in quotation marks.
 
 ### 7.2 Complete Structure
 
