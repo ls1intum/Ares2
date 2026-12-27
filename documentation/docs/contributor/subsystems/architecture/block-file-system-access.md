@@ -633,7 +633,7 @@ AnalysisScope scope = Java9AnalysisScopeReader.instance.makeJavaBinaryAnalysisSc
         "templates", "architecture", "java", "exclusions.txt")));
 
 // Build class hierarchy
-ClassHierarchy classHierarchy = ClassHierarchyFactory.make(scope);
+ClassHierarchy classHierarchy = ClassHierarchyFactory.makeWithRoot(scope);
 ```
 
 **Exclusions File (real excerpt):**

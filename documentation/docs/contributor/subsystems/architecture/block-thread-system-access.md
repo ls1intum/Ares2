@@ -620,7 +620,7 @@ AnalysisScope scope = Java9AnalysisScopeReader.instance.makeJavaBinaryAnalysisSc
     FileTools.readFile(FileTools.resolveFileOnSourceDirectory(
         "templates", "architecture", "java", "exclusions.txt")));
 
-ClassHierarchy classHierarchy = ClassHierarchyFactory.make(scope);
+ClassHierarchy classHierarchy = ClassHierarchyFactory.makeWithRoot(scope);
 ```
 
 **Exclusions File (excerpt of `exclusions.txt`):**
@@ -633,6 +633,10 @@ java/util/function.*
 ...
 ```
 (These JDK areas are excluded from the scope to keep the analysis fast; they are not relevant to the rules.)
+
+`makeWithRoot` keeps a student class even if the exclusions leave out its superclass, such as one extending `ArrayList` or `NoSuchElementException`, and hangs it below `java.lang.Object`. `make` drops such a class, and the graph then misses every call in it. Its superclass is then unknown, so `WalaRule` refuses to rule out that it inherits a forbidden method. `AbstractReceiverSelector` lets the graph follow methods of an abstract class that no analysed class extends.
+
+A submission whose methods are all abstract, such as an interface alone, has nothing to follow. `JavaWalaTestCase` then skips the graph and checks only the direct accesses. One limit remains: a default method of an interface that no analysed class implements is not in the graph. `WalaRule` checks its direct calls, but not what it reaches through a library.
 
 The scope and class hierarchy are cached per filtered classpath in a bounded LRU, so subsequent tests in the same JVM reuse them.
 

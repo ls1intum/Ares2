@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 
+import com.ibm.wala.classLoader.BytecodeClass;
 import com.ibm.wala.classLoader.CallSiteReference;
 import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.classLoader.IMethod;
@@ -248,7 +249,7 @@ public class WalaRule {
 		try {
 			IClass targetClass = lookupClass(classHierarchy, targetOwner);
 			IClass forbiddenClass = lookupClass(classHierarchy, forbiddenOwner);
-			if (targetClass == null) {
+			if (targetClass == null || lacksASuperclass(targetClass)) {
 				throw new SecurityException(
 						Messages.localized("security.architecture.wala.inherited.target.hierarchy.incomplete",
 								targetOwner, forbiddenOwner));
@@ -267,6 +268,26 @@ public class WalaRule {
 					Messages.localized("security.architecture.wala.inherited.target.unclassifiable", targetOwner),
 					incompleteHierarchy);
 		}
+	}
+
+	/**
+	 * Tells whether WALA replaced a superclass it does not know by {@code Object},
+	 * for the class or for one of its superclasses. Such a hierarchy cannot prove
+	 * that the class does not inherit a forbidden method.
+	 *
+	 * @param target the class to look at
+	 * @return whether a superclass named in a class file is missing
+	 */
+	private static boolean lacksASuperclass(IClass target) {
+		IClass current = target;
+		while (current instanceof BytecodeClass<?> written && written.getSuperName() != null) {
+			IClass superclass = current.getSuperclass();
+			if (superclass == null || !written.getSuperName().equals(superclass.getName())) {
+				return true;
+			}
+			current = superclass;
+		}
+		return false;
 	}
 
 	private static Optional<Boolean> matchesUsingRuntimeHierarchy(String targetOwner, String forbiddenOwner) {

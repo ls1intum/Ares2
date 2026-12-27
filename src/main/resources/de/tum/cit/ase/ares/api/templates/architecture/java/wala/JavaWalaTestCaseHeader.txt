@@ -2,6 +2,7 @@ package %s.ares.api.architecture.java.wala;
 
 //<editor-fold desc="Imports">
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.ibm.wala.ipa.callgraph.CallGraph;
 import %s.ares.api.policy.policySubComponents.PackagePermission;
@@ -35,14 +36,16 @@ public class JavaWalaTestCase {
     @Nonnull CallGraph callGraph;
 
     /**
-     * Tells whether the supervised package holds no compiled class yet. A check then has no code to judge and no
-     * folder to build a call graph from, so it passes, as an ArchUnit rule over no class does.
+     * Tells whether the supervised package holds no code yet: no compiled class, or only ones without a method body,
+     * such as interfaces. A check then has nothing to judge and no call to follow, so it passes, as an ArchUnit rule
+     * over no class does.
      *
      * @param supervisedClasses the compiled classes of the supervised package
-     * @return whether there are none
+     * @return whether there is no code
      */
     static boolean nothingToAnalyse(JavaClasses supervisedClasses) {
-        return !supervisedClasses.iterator().hasNext();
+        return supervisedClasses.stream().flatMap(supervisedClass -> supervisedClass.getCodeUnits().stream())
+                .allMatch(codeUnit -> codeUnit.getModifiers().contains(JavaModifier.ABSTRACT));
     }
 
     /**
