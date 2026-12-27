@@ -312,12 +312,11 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
-	 * A command with arguments, whose boundaries the target text no longer shows,
-	 * any target holding the policy's wildcard, port zero, which a policy reads as
-	 * every port, a thread, whose denial may be an exhausted quota, and a target
-	 * the policy reader would refuse or rewrite, or that is no path, get the
-	 * category only, so the hint never suggests an entry that allows more, changes
-	 * nothing or cannot be read.
+	 * A command with arguments, any target holding the policy's wildcard, port
+	 * zero, which a policy reads as every port, a thread, whose denial may be an
+	 * exhausted quota, and a target the policy reader would refuse or rewrite, or
+	 * that is no path, get the category only, so the hint never suggests an entry
+	 * that allows more, changes nothing or cannot be read.
 	 *
 	 * @param kind     the kind.
 	 * @param action   the action.

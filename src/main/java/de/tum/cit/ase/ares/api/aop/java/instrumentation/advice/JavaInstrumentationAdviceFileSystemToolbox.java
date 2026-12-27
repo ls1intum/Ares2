@@ -9,12 +9,15 @@ import java.io.Writer;
 import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.InaccessibleObjectException;
+import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.net.URLDecoder;
 import java.nio.channels.Channel;
 import java.nio.channels.FileChannel;
 import java.nio.channels.NetworkChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileSystem;
@@ -857,6 +860,33 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
+	 * Finds the file the JDK opens for a {@code file:} URL. The JDK takes the URL
+	 * less strictly than a URI: a space may stand for itself, the name may be
+	 * relative, and the host may be this machine. Windows keeps what follows a
+	 * question mark, and takes another host for a network share.
+	 *
+	 * @param address the URL
+	 * @return the file
+	 * @throws IllegalArgumentException if it names none
+	 */
+	@Nonnull
+	private static Path fileOpenedAt(@Nonnull URL address) {
+		boolean onWindows = File.separatorChar == '\\';
+		String host = address.getHost();
+		boolean onThisMachine = host == null || host.isEmpty() || "~".equals(host)
+				|| "localhost".equalsIgnoreCase(host);
+		if (!onThisMachine && !onWindows) {
+			throw new IllegalArgumentException(host);
+		}
+		String name = URLDecoder.decode((onWindows ? address.getFile() : address.getPath()).replace("+", "%2B"),
+				StandardCharsets.UTF_8);
+		if (onWindows) {
+			name = (onThisMachine ? "" : "\\\\" + host) + name.replace('|', ':');
+		}
+		return new File(name).toPath();
+	}
+
+	/**
 	 * The path a value names, by the rules of {@code variableToGivenPath}, which
 	 * leaves an invalid path to the caller as an exception. A path inside an open
 	 * archive names the archive.
@@ -878,7 +908,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		} else if (variableValue instanceof URI uri) {
 			return "file".equalsIgnoreCase(uri.getScheme()) ? Path.of(uri) : null;
 		} else if (variableValue instanceof URL url) {
-			return "file".equalsIgnoreCase(url.getProtocol()) ? Path.of(url.toURI()) : null;
+			return "file".equalsIgnoreCase(url.getProtocol()) ? fileOpenedAt(url) : null;
 		} else if (variableValue instanceof String) {
 			if ("".equals(variableValue)) {
 				throw new SecurityException(localize("security.instrumentation.invalid.path", variableValue));
@@ -1277,13 +1307,12 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	/**
 	 * Which arguments of the JDK's own attribute calls are paths: only the file of
-	 * {@code setAttribute} on {@code Files} or a JDK file system, and none of what
-	 * a JDK user-defined attribute view writes. Each counts only for the JDK's own
-	 * parameter types, so a look-alike of other code keeps the usual rule.
+	 * {@code setAttribute}, and none for a user-defined attribute view. A
+	 * look-alike of other code keeps the usual rule.
 	 *
-	 * @param methodKey  the called method as declaring type and name
-	 * @param methodName the called method's name
-	 * @param parameters the call arguments
+	 * @param methodKey  the declaring type and name
+	 * @param methodName the name
+	 * @param parameters the arguments
 	 * @param instance   the receiver, or {@code null}
 	 * @return the rule, or {@code null} for any other call
 	 */
@@ -4929,14 +4958,32 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	@Nonnull
 	private static Object addressIn(@Nonnull String text) {
 		boolean onTheNetwork = text.matches("(?is)(https?|ftp):.*") && unreadableName(text, true) != null;
-		if (!onTheNetwork && !text.matches("(?is)file:.*")) {
+		boolean namesAFile = text.matches("(?is)[\\x00-\\x20]*(url:)?file:.*");
+		if (!onTheNetwork && !namesAFile) {
 			return text;
 		}
 		try {
-			return new URI(text.replace(" ", "%20"));
-		} catch (URISyntaxException unreadable) {
+			return namesAFile ? fileAddressIn(text) : new URI(text.replace(" ", "%20"));
+		} catch (MalformedURLException | URISyntaxException unreadable) {
 			return new File(File.separator).getAbsoluteFile();
 		}
+	}
+
+	/**
+	 * Reads a {@code file:} address from a text as the JDK does, which skips blanks
+	 * and {@code url:} in front. Whether a blank at the end belongs to the name
+	 * depends on the rest of the text, so Ares does not read such a text.
+	 *
+	 * @param text the text
+	 * @return the address
+	 * @throws MalformedURLException if Ares cannot read it
+	 */
+	@Nonnull
+	private static URL fileAddressIn(@Nonnull String text) throws MalformedURLException {
+		if (text.charAt(text.length() - 1) <= ' ') {
+			throw new MalformedURLException(text);
+		}
+		return new URL(text);
 	}
 
 	/**
@@ -5041,16 +5088,15 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * Refuses a call on a name that Java cannot turn into a path, unless the policy
-	 * allows every path for each action of the call, since no other entry can cover
-	 * such a name.
+	 * Refuses a call on a name that is no path, unless each action is allowed for
+	 * every path.
 	 *
-	 * @param effectiveActions    the actions derived for the call
+	 * @param effectiveActions    its actions
 	 * @param declaringTypeName   the class
 	 * @param methodName          the method
 	 * @param parameters          the arguments
 	 * @param instance            the receiver, or {@code null}
-	 * @param methodToCheck       named in a refusal
+	 * @param methodToCheck       named if refused
 	 * @param studentCalledMethod the student method
 	 * @param fullMethodSignature the signature
 	 * @throws SecurityException if refused

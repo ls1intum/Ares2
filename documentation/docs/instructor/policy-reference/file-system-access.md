@@ -170,13 +170,13 @@ A secure directory stream (`SecureDirectoryStream`) can name a file relative to 
 
 ### Names that are no path
 
-Java cannot turn some names into a path, such as a name with a NUL character. On Windows, a name with a second colon is one too. Windows still opens a file under `notes.txt::$DATA`, and that file is `notes.txt` itself. Ares cannot compare such a name with an entry, so it refuses the call. Only an entry for `"*"` allows it.
+Java cannot turn some names into a path, such as a name with a NUL character. On Windows, a name with a second colon is one too. Windows still opens a file under `notes.txt::$DATA`, and that file is `notes.txt` itself. Ares cannot compare such a name with an entry, so it refuses the call in most cases.
 
-- Writing under such a name needs both `overwriteAllFiles` and `createAllFiles` for `"*"`, as Ares cannot tell whether the file exists. Opening it for reading and writing needs `readAllFiles` for `"*"` as well.
-- Asking about such a name needs any entry for `"*"`.
-- The same rules hold for a `file:` address that names no path of this machine, such as `file:notes.txt`.
+- Reading under such a name needs `readAllFiles` for `"*"`, and running it needs `executeAllFiles` for `"*"`. Asking about it needs any entry for `"*"`.
+- Ares refuses to write, create or delete under such a name, even with an entry for `"*"`. The name could stand for the policy file, which no test can change.
+- Ares judges a `file:` URL by the file that the Java library opens for it. The URL can hold a space or a relative name. The rules above hold for a URL that names no file, such as one with a broken `%` code. They hold for a `java.net.URI` that Java cannot turn into a path as well, such as `file:notes.txt`.
 
-Text that names no file, such as the text to write or the name of an attribute, can hold any character.
+Text that names no file, such as the text to write or the name of an attribute, can hold any character. One exception is text that the code gives to the constructor of its own `Writer` class. Ares can refuse it there when it is no valid file name.
 
 ## Notes
 
