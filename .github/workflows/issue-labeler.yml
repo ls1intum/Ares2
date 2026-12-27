@@ -13,6 +13,9 @@ concurrency:
 jobs:
   label:
     runs-on: ubuntu-26.04
+    concurrency:
+      group: ares-short
+      queue: max
     timeout-minutes: 5
     permissions:
       issues: write
