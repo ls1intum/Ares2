@@ -366,7 +366,7 @@ if (parameters != null) {
     }
 }
 collectThreadClassNames(instance, threadClassNames);
-if (attributes != null) {
+if (attributes != null && !parallelOperation && !fieldsNameNoStartedThread(instance, implicitToken)) {
     for (Object attribute : attributes) {
         collectThreadClassNames(attribute, threadClassNames);
     }
@@ -375,11 +375,13 @@ if (attributes != null) {
 
 When the receiver is a `Thread`, a dedicated branch in `variableToClassname(...)` resolves the thread's carried task class (or, if the thread has no task because `run()` is overridden, the thread's own class). A task found both in a parameter and in the receiver counts once. The tasks of a batch (`invokeAll()`, `invokeAny()`) are the exception: each one counts, even when several have the same class.
 
+The check skips the attributes where they say nothing about what the call starts (`fieldsNameNoStartedThread(...)`). It reads the task of a `Thread` from the thread itself, unless the thread has a task and overrides `run()`: such a thread can run a task from a field, so its fields count. An `Executor` receives its task as an argument. `SubmissionPublisher.submit()/offer()` count by their own entry. Ares checks a thread that such a receiver keeps when that thread is started.
+
 **3. How All Object State Information Is Used:**
 - Extract thread tasks that might be stored inside the object
 - Check object fields for security violations
 - Access internal state even if not passed as parameters
-- Example: `Thread` object with a stored `MyRunnable` task → Task class resolved from the receiver/attributes → Checked against allowed thread classes
+- Example: `Thread` object with a stored `MyRunnable` task → Task class resolved from the receiver → Checked against allowed thread classes
 
 ---
 
@@ -983,14 +985,14 @@ if (parameters != null) {
     }
 }
 collectThreadClassNames(instance, threadClassNames);
-if (attributes != null) {
+if (attributes != null && !parallelOperation && !fieldsNameNoStartedThread(instance, implicitToken)) {
     for (Object attribute : attributes) {
         collectThreadClassNames(attribute, threadClassNames);
     }
 }
 ```
 
-For `Thread.start()`, the receiver `Thread` branch in `variableToClassname(...)` resolves the thread's carried task class (or the thread's own class when `run()` is overridden). The FieldHolder attribute resolves to the same task class and is de-duplicated, so the quota is consumed only once. `collectThreadClassNames(...)` recurses into arrays and Lists; a batch is only read when its class is on the list of plain JDK lists and sets.
+For `Thread.start()`, the receiver `Thread` branch in `variableToClassname(...)` resolves the thread's carried task class (or the thread's own class when `run()` is overridden). The check does not search the fields of a `Thread` without a task or without its own `run()`, an `Executor` or a publisher (see Section 4.2), so a value kept there is not counted. `collectThreadClassNames(...)` recurses into arrays and Lists; a batch is only read when its class is on the list of plain JDK lists and sets.
 
 **3. Used variables**
 

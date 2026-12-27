@@ -112,8 +112,17 @@ Give the entry a number at least as high as the number of threads in the pool, a
 `prestartAllCoreThreads`. Ares uses only the first entry for a class, so raise its number instead of
 adding a second one.
 
-In both runtime modes, a pool class the student wrote that starts a thread for each task needs an
-entry for `java.util.concurrent.FutureTask` when the student calls `submit`.
+A thread the student wrote counts by its own class when it has no task, and otherwise by its task.
+Ares does not count what it keeps in its other fields, such as a list of tasks or a further thread.
+The exception is a thread that has a task and a `run` method of its own. It can run something else than
+its task, so Ares counts tasks in its fields too. The threads a pool class the student wrote keeps
+count when they start, not again with every task.
+
+In both runtime modes, a pool class the student wrote that hands each task on to another pool counts
+it for both pools, so double the number of the task's entry. One that starts a thread for each task
+needs an entry for `java.util.concurrent.FutureTask` when the student calls `submit`. A thread factory
+the student wrote that asks another factory for its threads needs an entry for
+`java.util.concurrent.ThreadPoolExecutor$Worker`, one for each thread of the pool.
 
 When the student has used up the number of an entry, the refusal says so. `Arrays.parallelSort`,
 `Arrays.parallelPrefix` and `Arrays.parallelSetAll` count as `<implicit-thread-op:parallel>`, in both
