@@ -140,7 +140,7 @@ public abstract class NetworkSystemContract {
 	 * @param hosts the allowed hosts
 	 * @param ports the allowed ports, one per host
 	 */
-	private void allow(String[] hosts, int[] ports) {
+	protected void allow(String[] hosts, int[] ports) {
 		set("aopMode", networkMode().name());
 		set("restrictedPackage", "example.student");
 		set("allowedListedClasses", new String[0]);
@@ -158,7 +158,7 @@ public abstract class NetworkSystemContract {
 	 * @param name  the setting
 	 * @param value its value
 	 */
-	private void set(String name, Object value) {
+	protected void set(String name, Object value) {
 		JavaAOPTestCase.setJavaAdviceSettingValue(name, value, "ARCHUNIT", networkMode().name());
 	}
 
@@ -173,7 +173,7 @@ public abstract class NetworkSystemContract {
 	 * @param arguments      the arguments
 	 * @return the call, to run inside an assertion
 	 */
-	private ThrowingCallable call(String action, Class<?> owner, String method, Class<?>[] parameterTypes,
+	protected ThrowingCallable call(String action, Class<?> owner, String method, Class<?>[] parameterTypes,
 			Object instance, Object... arguments) {
 		return () -> NetworkAdviceProbe.check(networkMode(), action, owner, method, parameterTypes, instance,
 				arguments);
@@ -198,7 +198,7 @@ public abstract class NetworkSystemContract {
 	 * @param reasonKey the key of the expected reason
 	 * @param details   the values the reason names, if any
 	 */
-	private static void assertRefused(ThrowingCallable call, String target, String reasonKey, Object... details) {
+	protected static void assertRefused(ThrowingCallable call, String target, String reasonKey, Object... details) {
 		assertThatThrownBy(call).isInstanceOf(SecurityException.class)
 				.hasMessageMatching("(?s).*(?<![\\w.:-])" + Pattern.quote(target) + "(?!\\d).*")
 				.hasMessageContaining(Messages.localized(reasonKey, details));

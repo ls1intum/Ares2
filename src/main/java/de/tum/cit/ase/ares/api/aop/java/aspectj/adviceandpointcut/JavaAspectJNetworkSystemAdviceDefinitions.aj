@@ -1168,6 +1168,22 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	}
 
 	/**
+	 * Tells whether a call asks a web address for its answer or a part of it. Then
+	 * the web address alone names the peer. An argument is a header name, a default
+	 * value or a wanted type.
+	 *
+	 * @param action     the action of the call
+	 * @param methodName the name of the called method
+	 * @param instance   the receiver, or {@code null}
+	 * @return {@code true} for such a call
+	 */
+	private static boolean onlyAsksForAnAnswer(@Nonnull String action, @Nonnull String methodName,
+			@Nullable Object instance) {
+		return "receive".equals(action) && instance instanceof URLConnection
+				|| "getContent".equals(methodName) && instance instanceof URL;
+	}
+
+	/**
 	 * Resolves a connected socket to a network target.
 	 * <p>
 	 * Description: Prefers the remote socket address because it preserves the
@@ -1806,10 +1822,11 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		// </editor-fold>
 		// <editor-fold desc="Check actions">
 		boolean onlyMovesBytes = onlyMovesBytes(action, instance);
+		boolean parametersNameNoPeer = onlyMovesBytes || onlyAsksForAnAnswer(action, methodName, instance);
 		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, methodName, instance);
 		for (Map.Entry<String, Boolean> actionCheck : actionsToValidate) {
 			checkNetworkSystemInteractionForAction(actionCheck.getKey(), thisJoinPoint,
-					fullMethodSignature, declaringTypeName, methodName, onlyMovesBytes ? null : parameters,
+					fullMethodSignature, declaringTypeName, methodName, parametersNameNoPeer ? null : parameters,
 					onlyMovesBytes ? null : attributes, instance,
 					networkSystemMethodToCheck, studentCalledMethod);
 		}
