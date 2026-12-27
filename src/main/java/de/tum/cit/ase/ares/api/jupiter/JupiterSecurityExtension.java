@@ -760,8 +760,9 @@ public class JupiterSecurityExtension
 	/**
 	 * Reads the policy and creates its test cases for the project in the working
 	 * directory. Under an active build plugin the project is the plugin's project
-	 * directory, the test classes it found are exempted too, and the backend is
-	 * checked and the readiness line printed before anything is armed.
+	 * directory, the test classes it found are exempted too, and the compiled code
+	 * and the backend are checked and the readiness line printed before anything is
+	 * armed.
 	 *
 	 * @param extensionContext the context of the class or test
 	 * @param policy           the policy that applies
@@ -781,9 +782,8 @@ public class JupiterSecurityExtension
 			NamedPolicy policy, AresAutoInjectionSettings settings) {
 		SecurityPolicyReaderAndDirector director = recordingFailure(extensionContext,
 				ReadinessConsole.FailureCode.POLICY_UNREADABLE,
-				() -> directorFor(extensionContext, policy, settings,
-						TrustedTestClassResolver.testClassNamesIn(settings.testClassesDirectories()))
-								.createTestCases());
+				() -> createdMatchingTheCompiledCode(directorFor(extensionContext, policy, settings,
+						TrustedTestClassResolver.testClassNamesIn(settings.testClassesDirectories()))));
 		TestCaseAbstractFactoryAndBuilder factory = director.factoryAndBuilder();
 		recordingFailure(extensionContext, ReadinessConsole.FailureCode.BACKEND_UNAVAILABLE, () -> {
 			AresInitializationVerifier.verify(factory.aopMode(), settings);
@@ -793,6 +793,21 @@ public class JupiterSecurityExtension
 		ReadinessConsole.print(extensionContext, ReadinessConsole.initializedLine(policy.policyPath(),
 				settings.projectDirectory(), configurationNameOf(factory)));
 		return director;
+	}
+
+	/**
+	 * Creates the test cases of a director and checks that the compiled code
+	 * matches their scope.
+	 *
+	 * @param director the reader and director of the policy
+	 * @return the director with its test cases created, not yet armed
+	 * @throws SecurityException if the compiled code does not match the scope
+	 */
+	private static SecurityPolicyReaderAndDirector createdMatchingTheCompiledCode(
+			SecurityPolicyReaderAndDirector director) {
+		SecurityPolicyReaderAndDirector created = director.createTestCases();
+		created.factoryAndBuilder().requireCompiledCodeToMatchThePolicy();
+		return created;
 	}
 
 	/**

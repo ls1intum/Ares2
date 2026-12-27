@@ -36,10 +36,10 @@ public class JupiterIOExtension
 
 	/**
 	 * Once a test has set up an I/O manager, claims every {@link IOTester}
-	 * parameter, so a manager without one gives an Ares message instead of JUnit's,
-	 * and what that manager provides, so it never takes a parameter such as
-	 * {@code TestInfo} from another resolver. Before that, as when JUnit creates
-	 * the test class, it claims nothing.
+	 * parameter and every type that manager provides, so a tester the manager lacks
+	 * gets an Ares message. It never claims a parameter such as {@code TestInfo}
+	 * that another resolver provides, and claims nothing before a manager is set
+	 * up.
 	 *
 	 * @param parameterContext the parameter to resolve
 	 * @param extensionContext the context of the test

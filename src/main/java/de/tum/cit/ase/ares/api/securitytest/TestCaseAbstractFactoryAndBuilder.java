@@ -389,6 +389,16 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 	public abstract void executeTestCases();
 
 	/**
+	 * Checks, before anything is armed, that the compiled code matches the scope
+	 * the test cases were created for, so a mismatch is reported before Ares says
+	 * it is ready. This factory has nothing to check.
+	 *
+	 * @throws SecurityException if the compiled code does not match
+	 */
+	public void requireCompiledCodeToMatchThePolicy() {
+	}
+
+	/**
 	 * Checks, before anything is armed, that the runtime enforcement the policy
 	 * needs is in place for the classes the test cases were created for, so a
 	 * missing one is reported before Ares says it is ready. This factory has

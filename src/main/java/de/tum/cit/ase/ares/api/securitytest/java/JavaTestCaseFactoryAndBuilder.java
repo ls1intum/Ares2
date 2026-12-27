@@ -208,12 +208,32 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 	/**
 	 * {@inheritDoc}
 	 * <p>
-	 * Refuses an AspectJ run whose supervised classes were not woven with the Ares
-	 * aspects. Executing the test cases checks this again.
+	 * Refuses a scope that misses the compiled classes or the project, a scope
+	 * other than the supervised package, and a production class named like an
+	 * exempted test class. Executing the test cases checks this again.
+	 */
+	@Override
+	public void requireCompiledCodeToMatchThePolicy() {
+		javaCreator.requireSupervisedClasses(buildMode);
+		if (supervisedScopeWasDerived) {
+			javaProjectScanner.requireDerivedScopeToCoverTheProject(packageName);
+		}
+		javaCreator.requireScopeToMatchSupervisedPackage(buildMode);
+		javaCreator.requireNoProductionClassNamedLikeAnExemptedOne(buildMode);
+	}
+
+	/**
+	 * {@inheritDoc}
+	 * <p>
+	 * Refuses a run with an own address resolver, and an AspectJ run whose
+	 * supervised classes were not woven or cannot be observed. Executing the test
+	 * cases checks this again.
 	 */
 	@Override
 	public void requireEnforcementInPlace() {
+		javaCreator.requireNoAddressResolver();
 		javaCreator.requireWovenSupervisedClasses(aopMode);
+		javaCreator.requireObservableUnderAspectJ(aopMode);
 	}
 
 	/**
@@ -223,15 +243,8 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 	 * @param architectureChecks the architecture cases to analyse, possibly none
 	 */
 	private void executeTestCases(@Nonnull List<JavaArchitectureTestCase> architectureChecks) {
-		javaCreator.requireSupervisedClasses(buildMode);
-		if (supervisedScopeWasDerived) {
-			javaProjectScanner.requireDerivedScopeToCoverTheProject(packageName);
-		}
-		javaCreator.requireScopeToMatchSupervisedPackage(buildMode);
-		javaCreator.requireNoProductionClassNamedLikeAnExemptedOne(buildMode);
-		javaCreator.requireNoAddressResolver();
-		javaCreator.requireWovenSupervisedClasses(aopMode);
-		javaCreator.requireObservableUnderAspectJ(aopMode);
+		requireCompiledCodeToMatchThePolicy();
+		requireEnforcementInPlace();
 		publishSettings(architectureChecks);
 		executed = true;
 	}

@@ -614,6 +614,23 @@ class AutoInjectedTest extends SystemAccessTest {
 	}
 
 	/**
+	 * A policy whose scope misses the compiled classes prints a failed readiness
+	 * line and no ready one, since Ares refuses it before arming, under ArchUnit
+	 * and AspectJ.
+	 */
+	@Test
+	void aScopeMissingTheCompiledClassesIsReportedAsNotReady_archunit_aspectj() {
+		AutoInjectionRun.ConsoleRun run = AutoInjectionRun.runCapturingConsole(active(),
+				selectClass(ClassSetupFixture.class));
+		assertClassSetupUnderTheBuiltInPolicy(run);
+		assertEquals(List.of(), linesWith(run, "INITIALIZED"), run.readinessLines().toString());
+		assertFalse(linesWith(run, "FAILED").isEmpty(), run.readinessLines().toString());
+		assertTrue(linesWith(run, "FAILED").stream().allMatch(line -> line.contains(" code=POLICY_UNREADABLE ")),
+				run.readinessLines().toString());
+		assertTrue(notReady(run.readinessLines()));
+	}
+
+	/**
 	 * The class set-up of a class with one test under its own policy and one under
 	 * none is guarded, under ArchUnit and AspectJ.
 	 */
@@ -713,15 +730,19 @@ class AutoInjectedTest extends SystemAccessTest {
 		assertFalse(HELD_BACK_SET_UP_RAN.get(), "the held-back class set-up must not have run");
 	}
 
-	/** Built-in policy prints policy default, under ArchUnit and AspectJ. */
+	/**
+	 * The built-in policy, whose scope holds no compiled class in this repository,
+	 * is refused before Ares says it is ready, under ArchUnit and AspectJ. How a
+	 * ready line names it is checked in {@code ReadinessConsoleTest}.
+	 */
 	@Test
-	void builtInPolicyPrintsPolicyDefault_archunit_aspectj() {
+	void builtInPolicyMissingTheCompiledClassesIsNotReady_archunit_aspectj() {
 		AutoInjectionRun.ConsoleRun run = AutoInjectionRun.runCapturingConsole(active(),
 				selectMethod(DeleteFixture.class, "standardPolicy"));
 		assertFailedWithSecurityException(run.results());
 		assertTrue(Files.exists(NOT_TRUSTED_FILE_PATH), "the forbidden delete must not have happened");
 		assertEquals(1, run.readinessLines().size(), run.readinessLines().toString());
-		assertTrue(linesWith(run, "INITIALIZED").get(0).contains(" policy=default sha256=- "),
+		assertTrue(linesWith(run, "FAILED").get(0).contains(" code=POLICY_UNREADABLE "),
 				run.readinessLines().toString());
 	}
 
