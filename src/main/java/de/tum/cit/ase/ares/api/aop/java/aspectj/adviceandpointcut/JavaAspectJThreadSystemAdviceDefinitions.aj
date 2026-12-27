@@ -29,6 +29,7 @@ import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ForkJoinTask;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -596,6 +597,102 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		Object continuation = readField(thread.getClass().getDeclaredField("cont"), thread);
 		Object body = readField(continuation.getClass().getSuperclass().getDeclaredField("target"), continuation);
 		return readField(body.getClass().getDeclaredField("val$task"), body);
+	}
+
+	/**
+	 * The {@code CompletableFuture} steps that run a function on another thread,
+	 * each with the position of that function among the arguments. The function's
+	 * class counts, never the future's.
+	 */
+	private static final Map<String, Integer> COMPLETION_STEPS = Map.ofEntries(Map.entry("completeAsync", 0),
+			Map.entry("thenAcceptAsync", 0), Map.entry("thenRunAsync", 0), Map.entry("thenComposeAsync", 0),
+			Map.entry("whenCompleteAsync", 0), Map.entry("handleAsync", 0), Map.entry("exceptionallyAsync", 0),
+			Map.entry("exceptionallyComposeAsync", 0), Map.entry("thenAcceptBothAsync", 1),
+			Map.entry("runAfterBothAsync", 1), Map.entry("applyToEitherAsync", 1), Map.entry("acceptEitherAsync", 1),
+			Map.entry("runAfterEitherAsync", 1));
+
+	/**
+	 * The {@code CompletableFuture} methods that wait on the JDK's timer thread,
+	 * each with the class of the task the JDK gives that thread.
+	 */
+	private static final Map<String, String> COMPLETION_TIMERS = Map.of("orTimeout",
+			"java.util.concurrent.CompletableFuture$Timeout", "completeOnTimeout",
+			"java.util.concurrent.CompletableFuture$DelayedCompleter");
+
+	/**
+	 * Tells whether a call is one of {@link #COMPLETION_STEPS} or
+	 * {@link #COMPLETION_TIMERS}.
+	 *
+	 * @param methodName the method
+	 * @param instance   the receiver, or {@code null}
+	 * @return whether it is one
+	 */
+	private static boolean isCompletionStep(@Nonnull String methodName, @Nullable Object instance) {
+		return instance instanceof CompletionStage<?>
+				&& (COMPLETION_STEPS.containsKey(methodName) || COMPLETION_TIMERS.containsKey(methodName));
+	}
+
+	/**
+	 * Returns the function a completion step runs.
+	 *
+	 * @param methodName the step
+	 * @param parameters its arguments, or {@code null}
+	 * @return the function, or {@code null} for a timer or a call the JDK will
+	 *         reject for lack of one
+	 */
+	@Nullable
+	private static Object functionOfStep(@Nonnull String methodName, @Nullable Object[] parameters) {
+		Integer position = COMPLETION_STEPS.get(methodName);
+		return position == null || parameters == null || parameters.length <= position ? null : parameters[position];
+	}
+
+	/**
+	 * Names the class a completion step counts by: that of its function, whatever
+	 * kind of function it is, or that of the timer task.
+	 *
+	 * @param methodName the step
+	 * @param parameters its arguments, or {@code null}
+	 * @return the class, or {@code null} for a step without a function
+	 */
+	@Nullable
+	private static String completionStepClass(@Nonnull String methodName, @Nullable Object[] parameters) {
+		if (COMPLETION_TIMERS.containsKey(methodName)) {
+			return COMPLETION_TIMERS.get(methodName);
+		}
+		Object function = functionOfStep(methodName, parameters);
+		if (function == null) {
+			return null;
+		}
+		return isReallyLambda(function.getClass()) ? "Lambda-Expression" : function.getClass().getName();
+	}
+
+	/**
+	 * Tells whether a call is a bulk operation of a {@code ConcurrentHashMap}, such
+	 * as {@code forEach}, {@code searchKeys} or {@code reduceValuesToLong}.
+	 *
+	 * @param methodName the method
+	 * @param instance   the receiver, or {@code null}
+	 * @return whether it is one
+	 */
+	private static boolean isConcurrentMapOperation(@Nonnull String methodName, @Nullable Object instance) {
+		return instance instanceof ConcurrentHashMap<?, ?> && (methodName.startsWith("forEach")
+				|| methodName.startsWith("search") || methodName.startsWith("reduce"));
+	}
+
+	/**
+	 * Tells whether a bulk operation of a {@code ConcurrentHashMap} stays on the
+	 * calling thread: it takes no threshold, or the largest one, which no map
+	 * reaches.
+	 *
+	 * @param methodName the method
+	 * @param parameters its arguments, or {@code null}
+	 * @param instance   the receiver, or {@code null}
+	 * @return whether it starts no thread
+	 */
+	private static boolean isSequentialMapOperation(@Nonnull String methodName, @Nullable Object[] parameters,
+			@Nullable Object instance) {
+		return isConcurrentMapOperation(methodName, instance) && (parameters == null || parameters.length == 0
+				|| !(parameters[0] instanceof Long threshold) || threshold == Long.MAX_VALUE);
 	}
 
 	/**
@@ -1668,6 +1765,8 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		// invocations (trusted Ares internals); enforce only the outermost one.
 		if (makesAStreamWithoutThreads(thisJoinPoint.getSignature().getDeclaringTypeName(),
 				thisJoinPoint.getSignature().getName(), thisJoinPoint.getArgs())
+				|| isSequentialMapOperation(thisJoinPoint.getSignature().getName(), thisJoinPoint.getArgs(),
+						thisJoinPoint.getTarget())
 				|| JavaAspectJRewrittenClasses.isConstructorOf(thisJoinPoint.getSignature()) || !enterAdvice()) {
 			return;
 		}
@@ -1898,12 +1997,19 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		String recordedThreadClass = !decrementQuota && instance instanceof Thread
 				? getRecordedThreadClass((Thread) instance)
 				: null;
-		String implicitToken = implicitThreadOperationToken(declaringTypeName, methodName);
+		boolean concurrentMapOperation = isConcurrentMapOperation(methodName, instance);
+		String implicitToken = concurrentMapOperation ? IMPLICIT_THREAD_OPERATION_PREFIX + "parallel>"
+				: implicitThreadOperationToken(declaringTypeName, methodName);
+		boolean completionStep = isCompletionStep(methodName, instance);
 		boolean parallelOperation = ARRAYS_CLASS.equals(declaringTypeName)
 				|| implicitToken != null && implicitToken.startsWith(IMPLICIT_THREAD_OPERATION_PREFIX + "parallel");
 		boolean taskCollectionOperation = TASK_COLLECTION_OPERATIONS.contains(methodName);
 		List<String> taskOccurrences = new ArrayList<>();
-		if (parameters != null && !parallelOperation) {
+		String stepClass = completionStep ? completionStepClass(methodName, parameters) : null;
+		if (stepClass != null) {
+			threadClassNames.add(stepClass);
+		}
+		if (parameters != null && !parallelOperation && !completionStep) {
 			for (Object parameter : parameters) {
 				if (taskCollectionOperation) {
 					collectTaskBatch(parameter, taskOccurrences, systemMethodToCheck,
@@ -1916,10 +2022,11 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		threadClassNames.addAll(taskOccurrences);
 		if (recordedThreadClass != null) {
 			threadClassNames.add(recordedThreadClass);
-		} else if (!parallelOperation) {
+		} else if (!parallelOperation && !completionStep) {
 			collectThreadClassNames(instance, threadClassNames);
 		}
-		if (attributes != null && !parallelOperation && !isJdkVirtualThread(instance)) {
+		if (attributes != null && !parallelOperation && !completionStep
+				&& !isJdkVirtualThread(instance)) {
 			for (Object attribute : attributes) {
 				collectThreadClassNames(attribute, threadClassNames);
 			}

@@ -2,14 +2,21 @@ package de.tum.cit.ase.ares.integration.aop.allowed;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.condition.EnabledForJreRange;
 import org.junit.jupiter.api.condition.JRE;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.api.io.TempDir;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
@@ -24,6 +31,7 @@ import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedO
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.ReplacingPool;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.UnlistedCall;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.UnlistedTask;
+import de.tum.cit.ase.ares.testutilities.JavacFixtures;
 
 /**
  * Checks that a task counts once by its own class whatever kind of pool runs
@@ -40,6 +48,52 @@ class ThreadPoolKindsTest {
 
 	/** The policy that allows three tasks of each kind and one step. */
 	private static final String POLICY = "/PolicyCountedThreadOperations.yaml";
+
+	/** The policy that allows lambda expressions and one parallel operation. */
+	private static final String POLICY_WITH_LAMBDAS = "/PolicyCountedThreadOperationsWithLambdas.yaml";
+
+	/**
+	 * A copy of {@link PoolKindsMain} compiled as an exercise with instrumentation
+	 * compiles it. In the woven original the agent turns every method reference
+	 * into a visible method, which hides how the JDK calls a plain one.
+	 */
+	private static Class<?> plainMain;
+
+	/**
+	 * Compiles and loads the plain copy.
+	 *
+	 * @param folder a folder for it
+	 * @throws Exception if it cannot be compiled or loaded
+	 */
+	@BeforeAll
+	static void compilePlainCopy(@TempDir Path folder) throws Exception {
+		String original = PoolKindsMain.class.getName().replace('.', '/');
+		String source = Files.readString(Path.of("src/test/java", original + ".java")).replace("PoolKindsMain",
+				"PlainPoolKindsMain");
+		Path classes = JavacFixtures.compileSourceTexts(folder,
+				Map.of(original.replace("PoolKindsMain", "PlainPoolKindsMain") + ".java", source));
+		try (URLClassLoader loader = new URLClassLoader(new URL[] { classes.toUri().toURL() },
+				ThreadPoolKindsTest.class.getClassLoader())) {
+			plainMain = Class.forName(PoolKindsMain.class.getName().replace("PoolKindsMain", "PlainPoolKindsMain"),
+					true, loader);
+		}
+	}
+
+	/**
+	 * Names a method of the plain copy without parameters.
+	 *
+	 * @param method the name of the method
+	 * @return the call, which throws what the method throws
+	 */
+	private static Executable plain(String method) {
+		return () -> {
+			try {
+				plainMain.getMethod(method).invoke(null);
+			} catch (InvocationTargetException thrown) {
+				throw thrown.getCause();
+			}
+		};
+	}
 
 	/**
 	 * Asserts that Ares refuses the call, directly or as the cause of the failure,
@@ -1074,5 +1128,435 @@ class ThreadPoolKindsTest {
 	void poolOfVirtualThreadsCountsOnceMavenWalaInstrumentation() throws Exception {
 		Assertions.assertEquals(3, PoolKindsMain.submit(poolOfVirtualThreads(), 3));
 		assertRefused(() -> PoolKindsMain.submit(poolOfVirtualThreads(), 1), "CountedCall");
+	}
+
+	/**
+	 * A second step of a {@code CompletableFuture} exceeds the allowance, and the
+	 * refusal names the class of its function in ArchunitAspectJ.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void secondStepOfAFutureIsRefusedByItsFunctionMavenArchunitAspectJ() throws Exception {
+		PoolKindsMain.thenAcceptAsync();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
+
+	/**
+	 * Each further step counts once by its function, so three allowed tasks cover
+	 * two steps and not four in ArchunitAspectJ.
+	 *
+	 * @throws Exception if a step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void furtherStepsCountOnceByTheirFunctionMavenArchunitAspectJ() throws Exception {
+		PoolKindsMain.runAfterOthers();
+		assertRefused(PoolKindsMain::runAfterOthers, "CountedTask");
+	}
+
+	/**
+	 * A time limit on a future needs an entry for the timer task, which the policy
+	 * lacks, in ArchunitAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void aTimeLimitOnAFutureNeedsItsOwnEntryMavenArchunitAspectJ() {
+		assertRefused(PoolKindsMain::waitWithATimeLimit, "CompletableFuture$DelayedCompleter");
+	}
+
+	/**
+	 * A parallel operation of a {@code ConcurrentHashMap} uses the one allowed
+	 * parallel operation, while one that stays on the calling thread uses none, in
+	 * ArchunitAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void aMapOperationCountsAsAParallelOneMavenArchunitAspectJ() {
+		Assertions.assertEquals(1000, PoolKindsMain.addUpAMap(Long.MAX_VALUE));
+		Assertions.assertEquals(1000, PoolKindsMain.addUpAMap(1));
+		assertRefused(() -> PoolKindsMain.addUpAMap(1), "implicit-thread-op:parallel");
+		Assertions.assertEquals(1000, PoolKindsMain.addUpAMap(Long.MAX_VALUE));
+	}
+
+	/**
+	 * A task handed to a pool through a {@code CompletionService} counts by its
+	 * class in ArchunitAspectJ.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void aCompletionServiceCountsItsTasksMavenArchunitAspectJ() throws Exception {
+		PoolKindsMain.submitToACompletionService(Executors.newFixedThreadPool(2), 3);
+		assertRefused(() -> PoolKindsMain.submitToACompletionService(Executors.newFixedThreadPool(2), 1),
+				"CountedCall");
+	}
+
+	/**
+	 * Each further step counts once by its function, so three allowed tasks cover
+	 * two steps and not four in ArchunitInstrumentation.
+	 *
+	 * @throws Exception if a step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void furtherStepsCountOnceByTheirFunctionMavenArchunitInstrumentation() throws Exception {
+		PoolKindsMain.runAfterOthers();
+		assertRefused(PoolKindsMain::runAfterOthers, "CountedTask");
+	}
+
+	/**
+	 * A time limit on a future needs an entry for the timer task, which the policy
+	 * lacks, in ArchunitInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void aTimeLimitOnAFutureNeedsItsOwnEntryMavenArchunitInstrumentation() {
+		assertRefused(PoolKindsMain::waitWithATimeLimit, "CompletableFuture$DelayedCompleter");
+	}
+
+	/**
+	 * A parallel operation of a {@code ConcurrentHashMap} uses the one allowed
+	 * parallel operation, while one that stays on the calling thread uses none, in
+	 * ArchunitInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void aMapOperationCountsAsAParallelOneMavenArchunitInstrumentation() {
+		Assertions.assertEquals(1000, PoolKindsMain.addUpAMap(Long.MAX_VALUE));
+		Assertions.assertEquals(1000, PoolKindsMain.addUpAMap(1));
+		assertRefused(() -> PoolKindsMain.addUpAMap(1), "implicit-thread-op:parallel");
+		Assertions.assertEquals(1000, PoolKindsMain.addUpAMap(Long.MAX_VALUE));
+	}
+
+	/**
+	 * A task handed to a pool through a {@code CompletionService} counts by its
+	 * class in ArchunitInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void aCompletionServiceCountsItsTasksMavenArchunitInstrumentation() throws Exception {
+		PoolKindsMain.submitToACompletionService(Executors.newFixedThreadPool(2), 3);
+		assertRefused(() -> PoolKindsMain.submitToACompletionService(Executors.newFixedThreadPool(2), 1),
+				"CountedCall");
+	}
+
+	/**
+	 * A second step of a {@code CompletableFuture} exceeds the allowance, and the
+	 * refusal names the class of its function in WalaAspectJ.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void secondStepOfAFutureIsRefusedByItsFunctionMavenWalaAspectJ() throws Exception {
+		PoolKindsMain.thenAcceptAsync();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
+
+	/**
+	 * Each further step counts once by its function, so three allowed tasks cover
+	 * two steps and not four in WalaAspectJ.
+	 *
+	 * @throws Exception if a step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void furtherStepsCountOnceByTheirFunctionMavenWalaAspectJ() throws Exception {
+		PoolKindsMain.runAfterOthers();
+		assertRefused(PoolKindsMain::runAfterOthers, "CountedTask");
+	}
+
+	/**
+	 * A time limit on a future needs an entry for the timer task, which the policy
+	 * lacks, in WalaAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void aTimeLimitOnAFutureNeedsItsOwnEntryMavenWalaAspectJ() {
+		assertRefused(PoolKindsMain::waitWithATimeLimit, "CompletableFuture$DelayedCompleter");
+	}
+
+	/**
+	 * A parallel operation of a {@code ConcurrentHashMap} uses the one allowed
+	 * parallel operation, while one that stays on the calling thread uses none, in
+	 * WalaAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void aMapOperationCountsAsAParallelOneMavenWalaAspectJ() {
+		Assertions.assertEquals(1000, PoolKindsMain.addUpAMap(Long.MAX_VALUE));
+		Assertions.assertEquals(1000, PoolKindsMain.addUpAMap(1));
+		assertRefused(() -> PoolKindsMain.addUpAMap(1), "implicit-thread-op:parallel");
+		Assertions.assertEquals(1000, PoolKindsMain.addUpAMap(Long.MAX_VALUE));
+	}
+
+	/**
+	 * A task handed to a pool through a {@code CompletionService} counts by its
+	 * class in WalaAspectJ.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void aCompletionServiceCountsItsTasksMavenWalaAspectJ() throws Exception {
+		PoolKindsMain.submitToACompletionService(Executors.newFixedThreadPool(2), 3);
+		assertRefused(() -> PoolKindsMain.submitToACompletionService(Executors.newFixedThreadPool(2), 1),
+				"CountedCall");
+	}
+
+	/**
+	 * Each further step counts once by its function, so three allowed tasks cover
+	 * two steps and not four in WalaInstrumentation.
+	 *
+	 * @throws Exception if a step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void furtherStepsCountOnceByTheirFunctionMavenWalaInstrumentation() throws Exception {
+		PoolKindsMain.runAfterOthers();
+		assertRefused(PoolKindsMain::runAfterOthers, "CountedTask");
+	}
+
+	/**
+	 * A time limit on a future needs an entry for the timer task, which the policy
+	 * lacks, in WalaInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void aTimeLimitOnAFutureNeedsItsOwnEntryMavenWalaInstrumentation() {
+		assertRefused(PoolKindsMain::waitWithATimeLimit, "CompletableFuture$DelayedCompleter");
+	}
+
+	/**
+	 * A parallel operation of a {@code ConcurrentHashMap} uses the one allowed
+	 * parallel operation, while one that stays on the calling thread uses none, in
+	 * WalaInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void aMapOperationCountsAsAParallelOneMavenWalaInstrumentation() {
+		Assertions.assertEquals(1000, PoolKindsMain.addUpAMap(Long.MAX_VALUE));
+		Assertions.assertEquals(1000, PoolKindsMain.addUpAMap(1));
+		assertRefused(() -> PoolKindsMain.addUpAMap(1), "implicit-thread-op:parallel");
+		Assertions.assertEquals(1000, PoolKindsMain.addUpAMap(Long.MAX_VALUE));
+	}
+
+	/**
+	 * A task handed to a pool through a {@code CompletionService} counts by its
+	 * class in WalaInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void aCompletionServiceCountsItsTasksMavenWalaInstrumentation() throws Exception {
+		PoolKindsMain.submitToACompletionService(Executors.newFixedThreadPool(2), 3);
+		assertRefused(() -> PoolKindsMain.submitToACompletionService(Executors.newFixedThreadPool(2), 1),
+				"CountedCall");
+	}
+
+	/**
+	 * A step requested before its future is done counts when it is requested, and
+	 * not again when it runs, in ArchunitAspectJ.
+	 *
+	 * @throws Exception if the step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void aWaitingStepCountsOnceMavenArchunitAspectJ() throws Exception {
+		PoolKindsMain.completeAfterRequestingAStep();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
+
+	/**
+	 * A step requested before its future is done counts when it is requested, and
+	 * not again when it runs, in ArchunitInstrumentation.
+	 *
+	 * @throws Exception if the step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void aWaitingStepCountsOnceMavenArchunitInstrumentation() throws Exception {
+		PoolKindsMain.completeAfterRequestingAStep();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
+
+	/**
+	 * A step requested before its future is done counts when it is requested, and
+	 * not again when it runs, in WalaAspectJ.
+	 *
+	 * @throws Exception if the step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void aWaitingStepCountsOnceMavenWalaAspectJ() throws Exception {
+		PoolKindsMain.completeAfterRequestingAStep();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
+
+	/**
+	 * A step requested before its future is done counts when it is requested, and
+	 * not again when it runs, in WalaInstrumentation.
+	 *
+	 * @throws Exception if the step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void aWaitingStepCountsOnceMavenWalaInstrumentation() throws Exception {
+		PoolKindsMain.completeAfterRequestingAStep();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
+
+	/**
+	 * A task a map operation or a step hands to a pool through a method reference
+	 * counts by its own class, although the operation itself is allowed, in
+	 * ArchunitAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY_WITH_LAMBDAS, withinPath = WITHIN_PATH)
+	void aTaskHandedOverByAMethodReferenceCountsMavenArchunitAspectJ() {
+		assertRefused(PoolKindsMain::handOverFromAMapOperation, "UnlistedTask");
+		assertRefused(PoolKindsMain::executeFromAStep, "UnlistedTask");
+		assertRefused(PoolKindsMain::submitFromAStep, "UnlistedTask");
+	}
+
+	/**
+	 * A step counts by its function also when the JDK requests it for the code, in
+	 * ArchunitAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void aStepRequestedThroughTheJdkCountsMavenArchunitAspectJ() {
+		PoolKindsMain.requestAStepThroughTheJdk();
+		assertRefused(PoolKindsMain::requestAStepThroughTheJdk, "CountedConsumer");
+	}
+
+	/**
+	 * A task a map operation or a step hands to a pool through a method reference
+	 * counts by its own class, although the operation itself is allowed, in
+	 * ArchunitInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY_WITH_LAMBDAS, withinPath = WITHIN_PATH)
+	void aTaskHandedOverByAMethodReferenceCountsMavenArchunitInstrumentation() throws Throwable {
+		assertRefused(plain("handOverFromAMapOperation"), "UnlistedTask");
+		assertRefused(plain("executeFromAStep"), "UnlistedTask");
+		assertRefused(plain("submitFromAStep"), "UnlistedTask");
+	}
+
+	/**
+	 * A step counts by its function also when the JDK requests it for the code, in
+	 * ArchunitInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void aStepRequestedThroughTheJdkCountsMavenArchunitInstrumentation() throws Throwable {
+		plain("requestAStepThroughTheJdk").execute();
+		assertRefused(plain("requestAStepThroughTheJdk"), "CountedConsumer");
+	}
+
+	/**
+	 * A task a map operation or a step hands to a pool through a method reference
+	 * counts by its own class, although the operation itself is allowed, in
+	 * WalaAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY_WITH_LAMBDAS, withinPath = WITHIN_PATH)
+	void aTaskHandedOverByAMethodReferenceCountsMavenWalaAspectJ() {
+		assertRefused(PoolKindsMain::handOverFromAMapOperation, "UnlistedTask");
+		assertRefused(PoolKindsMain::executeFromAStep, "UnlistedTask");
+		assertRefused(PoolKindsMain::submitFromAStep, "UnlistedTask");
+	}
+
+	/**
+	 * A step counts by its function also when the JDK requests it for the code, in
+	 * WalaAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void aStepRequestedThroughTheJdkCountsMavenWalaAspectJ() {
+		PoolKindsMain.requestAStepThroughTheJdk();
+		assertRefused(PoolKindsMain::requestAStepThroughTheJdk, "CountedConsumer");
+	}
+
+	/**
+	 * A task a map operation or a step hands to a pool through a method reference
+	 * counts by its own class, although the operation itself is allowed, in
+	 * WalaInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY_WITH_LAMBDAS, withinPath = WITHIN_PATH)
+	void aTaskHandedOverByAMethodReferenceCountsMavenWalaInstrumentation() throws Throwable {
+		assertRefused(plain("handOverFromAMapOperation"), "UnlistedTask");
+		assertRefused(plain("executeFromAStep"), "UnlistedTask");
+		assertRefused(plain("submitFromAStep"), "UnlistedTask");
+	}
+
+	/**
+	 * A step counts by its function also when the JDK requests it for the code, in
+	 * WalaInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void aStepRequestedThroughTheJdkCountsMavenWalaInstrumentation() throws Throwable {
+		plain("requestAStepThroughTheJdk").execute();
+		assertRefused(plain("requestAStepThroughTheJdk"), "CountedConsumer");
+	}
+
+	/**
+	 * A step counts once when its executor is a method reference to a pool, in
+	 * ArchunitAspectJ.
+	 *
+	 * @throws Throwable if the step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void aStepOnAReferencedPoolCountsOnceMavenArchunitAspectJ() throws Throwable {
+		PoolKindsMain.runAStepOnAReferencedPool();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
+
+	/**
+	 * A step counts once when its executor is a method reference to a pool, in
+	 * ArchunitInstrumentation.
+	 *
+	 * @throws Throwable if the step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void aStepOnAReferencedPoolCountsOnceMavenArchunitInstrumentation() throws Throwable {
+		plain("runAStepOnAReferencedPool").execute();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
+
+	/**
+	 * A step counts once when its executor is a method reference to a pool, in
+	 * WalaAspectJ.
+	 *
+	 * @throws Throwable if the step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void aStepOnAReferencedPoolCountsOnceMavenWalaAspectJ() throws Throwable {
+		PoolKindsMain.runAStepOnAReferencedPool();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
+
+	/**
+	 * A step counts once when its executor is a method reference to a pool, in
+	 * WalaInstrumentation.
+	 *
+	 * @throws Throwable if the step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void aStepOnAReferencedPoolCountsOnceMavenWalaInstrumentation() throws Throwable {
+		plain("runAStepOnAReferencedPool").execute();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
 	}
 }

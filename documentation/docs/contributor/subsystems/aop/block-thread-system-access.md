@@ -127,7 +127,7 @@ Both implementations set up "checkpoints" that activate **before** the thread op
 
 **Security Component:** Thread creation monitor (methods that receive task/runnable as parameter)
 
-**Monitored Methods in Both Engines (46 total in the instrumentation map):**
+**Monitored Methods in Both Engines (85 total in the instrumentation map):**
 - **java.lang.Thread**: `startVirtualThread()`
 - **java.lang.Thread$Builder**: `start()` (a former `run()` entry matched no real method, since `Thread.Builder` declares no `run()`, and was dropped as a phantom)
 - **java.lang.Thread$Builder$OfPlatform**: `start()`
@@ -139,22 +139,23 @@ Both implementations set up "checkpoints" that activate **before** the thread op
 - **java.util.concurrent.ScheduledExecutorService**: `schedule()`, `scheduleAtFixedRate()`, `scheduleWithFixedDelay()`
 - **java.util.concurrent.ScheduledThreadPoolExecutor**: `schedule()`, `scheduleAtFixedRate()`, `scheduleWithFixedDelay()`
 - **java.util.concurrent.ForkJoinPool**: `execute()`, `submit()`
-- **java.util.concurrent.CompletableFuture**: `runAsync()`, `supplyAsync()`, `thenApplyAsync()`, `thenCombineAsync()`, `thenCombine()`
+- **java.util.concurrent.CompletableFuture**: `runAsync()`, `supplyAsync()`, `thenApplyAsync()`, `thenCombineAsync()`, `thenCombine()`, `completeAsync()`, `completeOnTimeout()`, `orTimeout()`, and the further steps ending in `Async`, such as `thenAcceptAsync()` and `handleAsync()`. The further steps count once by the class of their function, and the two timers by the class of Java's own timer task. Instrumentation checks these further methods only when code outside the Java runtime calls them, since the runtime uses them itself
+- **java.util.concurrent.ConcurrentHashMap**: `forEach*()`, `search*()` and `reduce*()` with a threshold other than `Long.MAX_VALUE`, counted as `<implicit-thread-op:parallel>`
 - **java.util.concurrent.ThreadFactory**: `newThread()`
 - **java.util.concurrent.Executors$DelegatedExecutorService**: `submit()`, `invokeAll()`, `invokeAny()`
 - **java.util.concurrent.Executors$DefaultThreadFactory**: `newThread()`
-- **java.util.concurrent.ExecutorCompletionService**: `submit()`
+- **java.util.concurrent.ExecutorCompletionService**: `submit()`. AspectJ names `CompletionService`, so a call through the interface counts too
 - **java.util.concurrent.SubmissionPublisher**: `submit()`, `offer()`
 - **java.util.Arrays**: `parallelSort()`, `parallelPrefix()`, `parallelSetAll()`
 - **java.util.stream.StreamSupport**: `stream()`, `intStream()`, `longStream()`, `doubleStream()`, checked only when the `parallel` argument is `true`
 - **java.util.stream.Stream**, **IntStream**, **LongStream** and **DoubleStream**: `concat()`, checked only when an argument is not a stream of the Java runtime, since such a class can claim to be parallel
 
-**Woven by AspectJ Only (13 signatures, bringing AspectJ to 59 with-parameter signatures):**
+**Woven by AspectJ Only (14 signatures, bringing AspectJ to 99 with-parameter signatures):**
 - **java.util.concurrent.AbstractExecutorService**: `execute()`
 - **java.util.concurrent.ThreadPoolExecutor**: `invokeAll()`, `invokeAny()`
 - **java.util.concurrent.ScheduledExecutorService**: `submit()`, `invokeAll()`, `invokeAny()`, `execute()`
 - **java.util.concurrent.ScheduledThreadPoolExecutor**: `submit()`, `execute()`, `invokeAll()`, `invokeAny()`
-- **java.util.concurrent.ForkJoinPool**: `invokeAll()`, `invokeAny()`
+- **java.util.concurrent.ForkJoinPool**: `invoke()`, `invokeAll()`, `invokeAny()`
 
 These extra signatures exist only in the AspectJ pointcuts (`JavaAspectJThreadSystemPointcutDefinitions.aj`); the instrumentation pointcut map (`methodsWhichCanCreateThreads` in `JavaInstrumentationPointcutDefinitions.java`) does not contain them.
 
@@ -174,7 +175,7 @@ These extra signatures exist only in the AspectJ pointcuts (`JavaAspectJThreadSy
 
 ---
 
-**Total Monitored Methods: instrumentation 50 class-method pairs (46 with parameters + 4 without); AspectJ 63 woven signatures (59 with parameters + 4 without)**
+**Total Monitored Methods: instrumentation 89 class-method pairs (85 with parameters + 4 without); AspectJ 103 woven signatures (99 with parameters + 4 without)**
 
 **Note:** These counts refer to class-method pairs in the pointcut definitions; each pair may cover multiple overloaded variants at runtime. The two implementations do **not** monitor the same set of methods: AspectJ weaves a superset that includes the executor overloads listed above.
 

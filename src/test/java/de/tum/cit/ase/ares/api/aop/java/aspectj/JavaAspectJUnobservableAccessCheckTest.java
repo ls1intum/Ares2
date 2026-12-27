@@ -199,7 +199,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 			java.lang.Thread.start() | List.of(thread).forEach(Thread::start);
 			java.lang.Thread.start() | Runnable r = (Runnable & Serializable) thread::start;
 			java.util.concurrent.Executor.execute(java.lang.Runnable) | Do<Runnable> r = ((Executor) pool)::execute;
-			java.util.concurrent.ExecutorCompletionService.submit(java.util.concurrent.Callable) | One<Callable<String>> r = new ExecutorCompletionService<String>(pool)::submit;
+			java.util.concurrent.CompletionService.submit(java.util.concurrent.Callable) | One<Callable<String>> r = new ExecutorCompletionService<String>(pool)::submit;
 			java.util.Collection.parallelStream() | One<Collection<String>> r = Collection::parallelStream;
 			""")
 	void aReferenceToACheckedMethodIsRefused(String reached, String statement) throws IOException {

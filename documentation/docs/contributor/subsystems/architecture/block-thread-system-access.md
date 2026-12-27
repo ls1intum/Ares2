@@ -375,6 +375,7 @@ The lists are **not identical**: the WALA list is a focused set of thread creati
 - `ForkJoinPool.execute(Runnable)`
 - `ForkJoinPool.submit(Runnable)`
 - `ForkJoinPool.submit(Callable)`
+- `ForkJoinPool.invoke(ForkJoinTask)`
 
 **java.util.concurrent.CompletableFuture:**
 - `CompletableFuture.runAsync(Runnable)`
@@ -385,6 +386,14 @@ The lists are **not identical**: the WALA list is a focused set of thread creati
 - `CompletableFuture.thenApplyAsync(Function, Executor)`
 - `CompletableFuture.thenCombineAsync(CompletionStage, BiFunction)` (and the Executor overload)
 - `CompletableFuture.thenCombine(CompletionStage, BiFunction)`
+- every other step ending in `Async`, `completeAsync`, `orTimeout` and `completeOnTimeout`, and the steps of `CompletionStage`
+
+**java.util.concurrent.ConcurrentHashMap:**
+- `forEach*`, `search*` and `reduce*` with a threshold
+
+**java.util.concurrent.CompletionService:**
+- `CompletionService.submit(Callable)`
+- `CompletionService.submit(Runnable, Object)`
 
 **java.util.concurrent.ThreadFactory:**
 - `ThreadFactory.newThread(Runnable)`
