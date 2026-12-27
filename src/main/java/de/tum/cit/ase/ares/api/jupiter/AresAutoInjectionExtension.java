@@ -572,16 +572,15 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 	}
 
 	/**
-	 * The class of the value JUnit registered from a field, read the first time
-	 * Ares asks after JUnit registered it and kept in the context that holds the
-	 * field's class or test instance, so a later change to the field does not
-	 * count. JUnit registers a class's static fields before any of its callbacks,
-	 * and an instance's fields after every post-processor of the new instance.
+	 * The class of a field's registered value, read once and kept in the context of
+	 * the field's class or instance, so later changes do not count. JUnit registers
+	 * static fields before any callback, instance fields after every
+	 * post-processor.
 	 *
 	 * @param field            the field
-	 * @param instance         the test instance for an instance field, or null
-	 * @param extensionContext the context Ares asks in
-	 * @return the value's class, or none for a field without a value
+	 * @param instance         the instance, or null
+	 * @param extensionContext the asking context
+	 * @return the value's class, or none
 	 */
 	private static List<Class<?>> registeredValueTypes(Field field, Object instance,
 			ExtensionContext extensionContext) {

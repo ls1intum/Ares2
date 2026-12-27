@@ -105,15 +105,14 @@ public record ReservedBuildOutput(@Nonnull String boundaryVersion, @Nonnull List
 	}
 
 	/**
-	 * Lists, sorted, the files below an output folder the boundary rejects. A
-	 * missing folder holds none; a link leading nowhere is refused. Links are
-	 * followed, as the compiler and tests follow them, and files are named through
-	 * the link. A folder reached twice is refused, so links cannot make the scan
-	 * grow without bound.
+	 * Lists, sorted, the rejected files below an output folder; a missing one holds
+	 * none. Links are followed, as the compiler and tests do, and files are named
+	 * through the link. A folder reached twice is refused, so links cannot grow the
+	 * scan.
 	 *
 	 * @param outputFolder the output folder
 	 * @return the rejected files, relative, with forward slashes
-	 * @throws UncheckedIOException if the folder cannot be read, or a link leads
+	 * @throws UncheckedIOException if the folder is unreadable, or a link leads
 	 *                              nowhere, in a circle or to a folder reached
 	 *                              twice
 	 */

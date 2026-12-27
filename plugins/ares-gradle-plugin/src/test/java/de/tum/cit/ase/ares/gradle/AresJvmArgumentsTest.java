@@ -1,13 +1,16 @@
 package de.tum.cit.ase.ares.gradle;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.gradle.api.InvalidUserDataException;
 import org.gradle.api.Project;
 import org.gradle.testfixtures.ProjectBuilder;
 import org.junit.jupiter.api.Test;
@@ -36,6 +39,27 @@ class AresJvmArgumentsTest {
 		List<String> arguments = new ArrayList<>();
 		provider.asArguments().forEach(arguments::add);
 		return arguments;
+	}
+
+	/**
+	 * A test output folder whose name holds the separator of the folder list is
+	 * refused in both languages, since Ares would read it as several folders, while
+	 * an ordinary folder is passed on.
+	 *
+	 * @throws IOException if the folders cannot be made
+	 */
+	@Test
+	void refusesATestOutputFolderNamedWithTheListSeparator() throws IOException {
+		Project project = ProjectBuilder.builder().withProjectDir(folder.toFile()).build();
+		AresSystemProperties ordinary = project.getObjects().newInstance(AresSystemProperties.class);
+		File plain = Files.createDirectories(folder.resolve("plain")).toFile();
+		ordinary.getTestClassesDirectories().from(plain);
+		assertTrue(ordinary.asArguments().iterator().next().endsWith("=" + plain.getAbsolutePath()));
+		AresSystemProperties split = project.getObjects().newInstance(AresSystemProperties.class);
+		File joined = Files.createDirectories(folder.resolve("one" + File.pathSeparator + "two")).toFile();
+		split.getTestClassesDirectories().from(joined);
+		BothLanguages.assertRefused(InvalidUserDataException.class, split::asArguments, BothLanguages.PLUGIN,
+				"ares.gradle.testoutput.separator", joined.getAbsolutePath(), File.pathSeparator);
 	}
 
 	/**

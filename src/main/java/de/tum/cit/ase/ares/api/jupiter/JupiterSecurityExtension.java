@@ -22,7 +22,6 @@ import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.ClassTemplate;
-import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.api.TestTemplate;
 import org.junit.jupiter.api.extension.*;
@@ -491,8 +490,9 @@ public class JupiterSecurityExtension
 	}
 
 	/**
-	 * Whether a class, or a {@code @Nested} class inside it, has a test that no
-	 * {@code @Policy} of its own, of its class or of a nested class covers.
+	 * Whether a class, or a {@code @Nested} class inside it that JUnit runs, has a
+	 * test that no {@code @Policy} of its own, of its class or of a nested class
+	 * covers.
 	 *
 	 * @param testClass the class
 	 * @return whether such a test exists
@@ -503,9 +503,8 @@ public class JupiterSecurityExtension
 		}
 		return AnnotationSupport.findAnnotatedMethods(testClass, Testable.class, HierarchyTraversalMode.TOP_DOWN)
 				.stream().anyMatch(method -> !AnnotationSupport.isAnnotated(method, Policy.class))
-				|| ReflectionSupport
-						.findNestedClasses(testClass, nested -> AnnotationSupport.isAnnotated(nested, Nested.class))
-						.stream().anyMatch(JupiterSecurityExtension::hasATestWithoutItsOwnPolicy);
+				|| ReflectionSupport.findNestedClasses(testClass, JupiterTestGuard::isNestedClassJUnitRuns).stream()
+						.anyMatch(JupiterSecurityExtension::hasATestWithoutItsOwnPolicy);
 	}
 
 	/**

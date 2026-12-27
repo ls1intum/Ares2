@@ -90,8 +90,10 @@ compile, so remove those annotations first.
 
 While the plugin stays, `ares.is-enabled-for-this-exercise = false` has the same effect at run
 time: Ares supervises no test, annotated ones included. It holds back no hidden test before its
-deadline, hides no output and does not refuse JUnit's parallel execution. Only the console tester
-of `IOTester` parameters keeps working, so tests that ask for it still run.
+deadline, hides no output and does not refuse JUnit's parallel execution. A test that registers
+the console tester itself, through an Ares annotation or `@ExtendWith(JupiterIOExtension.class)`,
+still gets its `IOTester` parameter. A plain test that relied on the plugin for it does not, so
+register `JupiterIOExtension` on such a test before switching Ares off this way.
 
 ## The readiness line
 

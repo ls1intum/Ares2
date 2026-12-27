@@ -47,6 +47,9 @@ public abstract class AresSystemProperties implements CommandLineArgumentProvide
 	 * Returns one {@code -D} argument per setting.
 	 *
 	 * @return the arguments
+	 * @throws org.gradle.api.InvalidUserDataException if a test output folder's
+	 *                                                 name holds the separator of
+	 *                                                 the folder list
 	 */
 	@Override
 	public Iterable<String> asArguments() {
@@ -55,8 +58,22 @@ public abstract class AresSystemProperties implements CommandLineArgumentProvide
 			arguments.add("-D" + property.getKey() + "=" + property.getValue());
 		}
 		String folders = getTestClassesDirectories().getFiles().stream().map(File::getAbsolutePath)
-				.collect(Collectors.joining(File.pathSeparator));
+				.map(AresSystemProperties::withoutListSeparator).collect(Collectors.joining(File.pathSeparator));
 		arguments.add("-D" + AresAutoInjectionSettings.TEST_CLASSES_DIRS + "=" + folders);
 		return arguments;
+	}
+
+	/**
+	 * Refuses a test output folder whose name holds the separator of the folder
+	 * list, since Ares would read it as several folders and trust classes in each.
+	 *
+	 * @param folder the folder's absolute path
+	 * @return the same path
+	 */
+	private static String withoutListSeparator(String folder) {
+		if (folder.contains(File.pathSeparator)) {
+			throw AresMessages.refusal("ares.gradle.testoutput.separator", folder, File.pathSeparator);
+		}
+		return folder;
 	}
 }
