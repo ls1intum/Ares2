@@ -31,6 +31,8 @@ concurrency:
   group: maven-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The `ares-*` groups on the jobs keep this repository at ten jobs at a time; see
+# "Adding a CI job" in AGENTS.md. A `slot` in a matrix names the group of that row.
 jobs:
   # The mandatory gate, and it answers one question only: does the project build. Whether
   # the code is written the way this repository writes code is the static analysis job's
@@ -40,6 +42,9 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-26.04
+    concurrency:
+      group: ares-short
+      queue: max
     timeout-minutes: 20
     permissions:
       contents: read
@@ -113,6 +118,9 @@ jobs:
     name: Static Code Analysis
     needs: build
     runs-on: ubuntu-26.04
+    concurrency:
+      group: ares-short
+      queue: max
     timeout-minutes: 20
     permissions:
       contents: read
@@ -178,6 +186,9 @@ jobs:
     name: Unit Tests
     needs: build
     runs-on: ubuntu-26.04
+    concurrency:
+      group: ares-linux-3
+      queue: max
     timeout-minutes: 45
     permissions:
       contents: read
@@ -235,6 +246,9 @@ jobs:
     name: Enforcement Integration Tests (${{ matrix.name }})
     needs: build
     runs-on: ubuntu-26.04
+    concurrency:
+      group: ares-linux-${{ matrix.slot }}
+      queue: max
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -243,21 +257,25 @@ jobs:
           # `slug` names the coverage artefact: `name` contains spaces and a plus sign,
           # which make for awkward artefact names and awkward download patterns.
           - name: ArchUnit + AspectJ
+            slot: 4
             slug: archunit-aspectj
             method-suffixes: '*MavenArchunitAspectJ+*_archunit_aspectj'
             architecture-method-suffixes: '*MavenArchunitAspectJ_test'
             reuse-forks: 'true'
           - name: ArchUnit + instrumentation
+            slot: 3
             slug: archunit-instrumentation
             method-suffixes: '*MavenArchunitInstrumentation+*_archunit_instrumentation'
             architecture-method-suffixes: '*MavenArchunitInstrumentation_test'
             reuse-forks: 'true'
           - name: WALA + AspectJ
+            slot: 1
             slug: wala-aspectj
             method-suffixes: '*MavenWalaAspectJ+*_wala_aspectj'
             architecture-method-suffixes: '*MavenWalaAspectJ_test'
             reuse-forks: 'true'
           - name: WALA + instrumentation
+            slot: 2
             slug: wala-instrumentation
             method-suffixes: '*MavenWalaInstrumentation+*_wala_instrumentation'
             architecture-method-suffixes: '*MavenWalaInstrumentation_test'
@@ -327,24 +345,32 @@ jobs:
     name: Core Integration Tests (${{ matrix.name }})
     needs: build
     runs-on: ubuntu-26.04
+    concurrency:
+      group: ares-linux-${{ matrix.slot }}
+      queue: max
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: part 1
+            slot: 4
             slug: part-1
             groups: 'core-shard-1'
           - name: part 2
+            slot: 4
             slug: part-2
             groups: '!core-shard-1 & core-shard-2'
           - name: part 3
+            slot: 3
             slug: part-3
             groups: '!core-shard-1 & !core-shard-2 & core-shard-3'
           - name: part 4
+            slot: 1
             slug: part-4
             groups: '!core-shard-1 & !core-shard-2 & !core-shard-3 & core-shard-4'
           - name: part 5
+            slot: 2
             slug: part-5
             groups: '!core-shard-1 & !core-shard-2 & !core-shard-3 & !core-shard-4'
     permissions:
@@ -421,6 +447,9 @@ jobs:
     # be redundant here and GitHub discourages it.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
+    concurrency:
+      group: ares-short
+      queue: max
     timeout-minutes: 20
     permissions:
       contents: read
@@ -527,6 +556,9 @@ jobs:
     name: Windows Build
     needs: build
     runs-on: windows-2025
+    concurrency:
+      group: ares-windows-2
+      queue: max
     timeout-minutes: 20
     permissions:
       contents: read
@@ -584,6 +616,9 @@ jobs:
     name: Windows Unit Tests
     needs: windows-build
     runs-on: windows-2025
+    concurrency:
+      group: ares-windows-1
+      queue: max
     timeout-minutes: 45
     permissions:
       contents: read
@@ -626,24 +661,32 @@ jobs:
     name: Windows Core Integration Tests (${{ matrix.name }})
     needs: windows-build
     runs-on: windows-2025
+    concurrency:
+      group: ares-windows-${{ matrix.slot }}
+      queue: max
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: part 1
+            slot: 4
             slug: part-1
             groups: 'core-shard-1'
           - name: part 2
+            slot: 4
             slug: part-2
             groups: '!core-shard-1 & core-shard-2'
           - name: part 3
+            slot: 3
             slug: part-3
             groups: '!core-shard-1 & !core-shard-2 & core-shard-3'
           - name: part 4
+            slot: 1
             slug: part-4
             groups: '!core-shard-1 & !core-shard-2 & !core-shard-3 & core-shard-4'
           - name: part 5
+            slot: 2
             slug: part-5
             groups: '!core-shard-1 & !core-shard-2 & !core-shard-3 & !core-shard-4'
     permissions:
@@ -703,36 +746,44 @@ jobs:
     name: Windows Enforcement Integration Tests (${{ matrix.name }})
     needs: windows-build
     runs-on: windows-2025
+    concurrency:
+      group: ares-windows-${{ matrix.slot }}
+      queue: max
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: ArchUnit + AspectJ
+            slot: 5
             slug: archunit-aspectj
             method-suffixes: '*MavenArchunitAspectJ+*_archunit_aspectj'
             architecture-method-suffixes: '*MavenArchunitAspectJ_test'
             selector: 'de.tum.cit.ase.ares.integration.aop.allowed.*Test#{0},de.tum.cit.ase.ares.integration.aop.allowed.FileSystemAccessTest$*#{0},de.tum.cit.ase.ares.integration.aop.forbidden.*Test#{0},de.tum.cit.ase.ares.integration.architecture.forbidden.*Test#{1}'
             reuse-forks: 'true'
           - name: WALA + instrumentation, allowed and architecture
+            slot: 2
             slug: wala-instrumentation-allowed-architecture
             method-suffixes: '*MavenWalaInstrumentation+*_wala_instrumentation'
             architecture-method-suffixes: '*MavenWalaInstrumentation_test'
             selector: 'de.tum.cit.ase.ares.integration.aop.allowed.*Test#{0},!de.tum.cit.ase.ares.integration.aop.allowed.FileOpeningRolesTest,de.tum.cit.ase.ares.integration.aop.allowed.FileSystemAccessTest$*#{0},de.tum.cit.ase.ares.integration.architecture.forbidden.*Test#{1}'
             reuse-forks: 'true'
           - name: WALA + instrumentation, file opening roles
+            slot: 4
             slug: wala-instrumentation-file-opening-roles
             method-suffixes: '*MavenWalaInstrumentation+*_wala_instrumentation'
             architecture-method-suffixes: '*MavenWalaInstrumentation_test'
             selector: 'de.tum.cit.ase.ares.integration.aop.allowed.FileOpeningRolesTest#{0}'
             reuse-forks: 'true'
           - name: WALA + instrumentation, forbidden file system
+            slot: 5
             slug: wala-instrumentation-forbidden-file-system
             method-suffixes: '*MavenWalaInstrumentation+*_wala_instrumentation'
             architecture-method-suffixes: '*MavenWalaInstrumentation_test'
             selector: 'de.tum.cit.ase.ares.integration.aop.forbidden.FileSystem*Test#{0}'
             reuse-forks: 'true'
           - name: WALA + instrumentation, forbidden other
+            slot: 3
             slug: wala-instrumentation-forbidden-other
             method-suffixes: '*MavenWalaInstrumentation+*_wala_instrumentation'
             architecture-method-suffixes: '*MavenWalaInstrumentation_test'
