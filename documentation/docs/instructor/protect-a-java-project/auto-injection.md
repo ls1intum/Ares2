@@ -29,7 +29,11 @@ Ares supervises every kind of Jupiter test: `@Test`, `@ParameterizedTest`, `@Rep
 classes. It supervises the constructor of the test class and its `@BeforeEach` and `@AfterEach`
 methods too. Ares supervises its `@BeforeAll` and `@AfterAll` methods when a policy covers the
 whole class. That is a `@Policy` on the class or the standard policy. Without either, it is the
-built-in policy, as long as one test of the class has no `@Policy` of its own.
+built-in policy, as long as one test of the class has no `@Policy` of its own. A class under
+`@TestInstance(Lifecycle.PER_CLASS)` builds its one test object along with those methods, so its
+constructor follows the same rule. When every test carries its own `@Policy` and there is neither
+a class policy nor the standard policy, nothing supervises that constructor or those methods.
+Give such a class a `@Policy` of its own when they call the student's code.
 
 Ares prepares a test that still carries an Ares annotation once, through its annotation, not twice.
 `@StrictTimeout`, `@MirrorOutput` and `@WithIOManager` keep working on a test without any other
