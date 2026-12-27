@@ -400,16 +400,17 @@ public class JupiterSecurityExtension
 
 	/**
 	 * Initialises the test class of a class context under the class's policy, so
-	 * its static initialiser runs under it if nothing initialised the class
-	 * earlier, as JUnit does for static extension fields. A class without a policy
-	 * is left alone, as its class phases are not guarded. If the policy cannot be
-	 * armed, the class is not initialised here, and each test under that policy
-	 * fails with the reason. JUnit can still initialise the class before that, for
-	 * a static {@code @TempDir} field for example, and nothing is checked then.
+	 * its static initialiser runs under it if nothing initialised it earlier. A
+	 * class without a policy, or in an exercise that switched Ares off, is left to
+	 * JUnit. If the policy cannot be armed, the class is not initialised here, and
+	 * each test under it fails with the reason. JUnit can still initialise the
+	 * class earlier, for a static {@code @TempDir} field, and nothing is checked
+	 * then.
 	 */
 	private void initialiseTestClassUnderItsPolicy(ExtensionContext extensionContext) {
 		Optional<Class<?>> testClass = extensionContext.getTestClass();
-		if (extensionContext.getTestMethod().isPresent() || testClass.isEmpty() || !hasActivePolicy(extensionContext)) {
+		if (extensionContext.getTestMethod().isPresent() || testClass.isEmpty()
+				|| AresAutoInjectionSettings.of(extensionContext).switchedOff() || !hasActivePolicy(extensionContext)) {
 			return;
 		}
 		boolean armedAsContainer = isContainer(extensionContext);

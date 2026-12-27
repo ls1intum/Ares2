@@ -96,7 +96,8 @@ While the plugin stays, `ares.is-enabled-for-this-exercise = false` has the same
 time: Ares supervises no test, annotated ones included. It holds back no hidden test before its
 deadline, hides no output itself and does not refuse JUnit's parallel execution. A test that
 registers the console tester itself, through an Ares annotation or
-`@ExtendWith(JupiterIOExtension.class)`, still gets its `IOTester` parameter. That tester still
+`@ExtendWith(JupiterIOExtension.class)`, still gets its `IOTester` parameter, unless its
+`@WithIOManager` names a manager that offers no tester, such as `WithIOManager.None`. That tester still
 captures what the test prints and shows it on the console only under `@MirrorOutput`, and only
 one test at a time can hold it, so run such tests one after the other. A plain test that relied on
 the plugin for it does not get one, so register `JupiterIOExtension` on such a test before
@@ -137,8 +138,8 @@ the other lines does not run there. A precompile build therefore reads as set up
 
 The tested code can print a line that looks like `INITIALIZED`, but it cannot remove a real
 `FAILED` line. An `INITIALIZED` line is therefore a sign that Ares started, not proof that it
-checked the tested code; a `FAILED` line is proof that it did not. The line holds nothing that helps an attack, and students can see it wherever they
-can see the build log.
+checked the tested code; a `FAILED` line is proof that it did not. The line holds nothing that
+helps an attack, and students can see it wherever they can see the build log.
 
 ## A side effect to know about
 

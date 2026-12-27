@@ -175,6 +175,66 @@ class ProjectWiringTest {
 	}
 
 	/**
+	 * A Surefire setting that could leave Ares off the test JVM's class path is
+	 * refused, from the plugin, from an execution or from the command line, while
+	 * excluding another dependency is accepted.
+	 */
+	@Test
+	void refusesLeavingAresOffTheClassPath() {
+		BothLanguages.assertRefused(AresRefusal.class,
+				() -> ProjectWiring.refuseAresLeftOffTheClassPath(excluding(ProjectWiring.SCOPE_EXCLUDE, "test", false),
+						new Properties(), new Properties()),
+				BothLanguages.PLUGIN, "ares.maven.classpath.excluded", ProjectWiring.SCOPE_EXCLUDE, "test");
+		BothLanguages
+				.assertRefused(AresRefusal.class,
+						() -> ProjectWiring.refuseAresLeftOffTheClassPath(excluding(ProjectWiring.DEPENDENCY_EXCLUDES,
+								"org.other:lib, de.tum.cit.ase:ares", true), new Properties(), new Properties()),
+						BothLanguages.PLUGIN, "ares.maven.classpath.excluded", ProjectWiring.DEPENDENCY_EXCLUDES,
+						"de.tum.cit.ase:ares");
+		Properties commandLine = new Properties();
+		commandLine.setProperty(ProjectWiring.DEPENDENCY_EXCLUDES_PROPERTY, "de.tum.cit.ase:*");
+		BothLanguages.assertRefused(AresRefusal.class,
+				() -> ProjectWiring.refuseAresLeftOffTheClassPath(project(), commandLine, new Properties()),
+				BothLanguages.PLUGIN, "ares.maven.classpath.excluded", ProjectWiring.DEPENDENCY_EXCLUDES,
+				"de.tum.cit.ase:*");
+		MavenProject nested = excluding(ProjectWiring.DEPENDENCY_EXCLUDES, null, false);
+		Xpp3Dom entry = new Xpp3Dom("classpathDependencyExclude");
+		entry.setValue("de.tum.cit.ase:ares");
+		((Xpp3Dom) nested.getBuild().getPluginsAsMap().get(ProjectWiring.SUREFIRE_KEY).getConfiguration())
+				.getChild(ProjectWiring.DEPENDENCY_EXCLUDES).addChild(entry);
+		assertThrows(AresRefusal.class,
+				() -> ProjectWiring.refuseAresLeftOffTheClassPath(nested, new Properties(), new Properties()));
+		assertTrue(ProjectWiring.couldNameAres("*:ares"));
+		assertFalse(ProjectWiring.couldNameAres("de.tum.cit.ase:ares-agent"));
+		assertDoesNotThrow(() -> ProjectWiring.refuseAresLeftOffTheClassPath(
+				excluding(ProjectWiring.DEPENDENCY_EXCLUDES, "org.other:lib", false), new Properties(),
+				new Properties()));
+	}
+
+	/**
+	 * Builds a project whose Surefire leaves something off the test class path.
+	 *
+	 * @param setting     the Surefire setting
+	 * @param value       its value, entries separated by commas, or null
+	 * @param inExecution whether the test execution, not the plugin, sets it
+	 * @return the project
+	 */
+	private static MavenProject excluding(String setting, String value, boolean inExecution) {
+		MavenProject project = project();
+		Xpp3Dom configuration = new Xpp3Dom("configuration");
+		Xpp3Dom element = new Xpp3Dom(setting);
+		element.setValue(value);
+		configuration.addChild(element);
+		Plugin surefire = project.getBuild().getPluginsAsMap().get(ProjectWiring.SUREFIRE_KEY);
+		if (inExecution) {
+			surefire.getExecutions().get(0).setConfiguration(configuration);
+		} else {
+			surefire.setConfiguration(configuration);
+		}
+		return project;
+	}
+
+	/**
 	 * Failsafe, a declared AspectJ plugin, an old Surefire and Ares in another
 	 * version are refused.
 	 */

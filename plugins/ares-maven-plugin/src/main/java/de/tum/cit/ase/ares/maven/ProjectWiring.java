@@ -85,6 +85,15 @@ final class ProjectWiring {
 	/** The Surefire setting for the number of test JVMs. */
 	static final String FORK_COUNT = "forkCount";
 
+	/** The Surefire setting that leaves named dependencies off the test JVM. */
+	static final String DEPENDENCY_EXCLUDES = "classpathDependencyExcludes";
+
+	/** The user property Surefire reads {@link #DEPENDENCY_EXCLUDES} from. */
+	static final String DEPENDENCY_EXCLUDES_PROPERTY = "maven.test.dependency.excludes";
+
+	/** The Surefire setting that leaves a whole scope off the test JVM. */
+	static final String SCOPE_EXCLUDE = "classpathDependencyScopeExclude";
+
 	/** The Surefire goal that runs the tests. */
 	private static final String TEST_GOAL = "test";
 
@@ -264,6 +273,77 @@ final class ProjectWiring {
 				throw AresMessages.refusal("ares.maven.forkcount.zero", value);
 			}
 		}
+	}
+
+	/**
+	 * Refuses a Surefire setting that could leave Ares off the class path of the
+	 * test JVM, where JUnit would then run every test without it: any excluded
+	 * scope, and any excluded dependency whose name could match Ares.
+	 *
+	 * @param project          the project
+	 * @param commandLine      the properties given on the command line
+	 * @param systemProperties the properties of the JVM running Maven
+	 * @throws AresRefusal naming the setting and its value
+	 */
+	static void refuseAresLeftOffTheClassPath(MavenProject project, Properties commandLine, Properties systemProperties)
+			throws AresRefusal {
+		for (String scope : surefireValues(project, SCOPE_EXCLUDE)) {
+			if (!scope.isBlank()) {
+				throw AresMessages.refusal("ares.maven.classpath.excluded", SCOPE_EXCLUDE, scope.strip());
+			}
+		}
+		List<String> excludes = new ArrayList<>();
+		surefireConfigurations(project).forEach(configuration -> excludes.addAll(listOf(configuration)));
+		Stream.of(commandLine, systemProperties, project.getProperties())
+				.map(properties -> properties.getProperty(DEPENDENCY_EXCLUDES_PROPERTY)).filter(Objects::nonNull)
+				.forEach(value -> excludes.addAll(List.of(value.split(","))));
+		for (String exclude : excludes) {
+			if (couldNameAres(exclude.strip())) {
+				throw AresMessages.refusal("ares.maven.classpath.excluded", DEPENDENCY_EXCLUDES, exclude.strip());
+			}
+		}
+	}
+
+	/**
+	 * Reads the dependency exclusions of one configuration, written as nested
+	 * elements or as one comma-separated value.
+	 *
+	 * @param configuration the configuration, or null
+	 * @return every entry, in the order written
+	 */
+	private static List<String> listOf(Xpp3Dom configuration) {
+		Xpp3Dom list = configuration == null ? null : configuration.getChild(DEPENDENCY_EXCLUDES);
+		if (list == null) {
+			return List.of();
+		}
+		if (list.getChildCount() == 0) {
+			return list.getValue() == null ? List.of() : List.of(list.getValue().split(","));
+		}
+		return Stream.of(list.getChildren()).map(Xpp3Dom::getValue).filter(Objects::nonNull).toList();
+	}
+
+	/**
+	 * Tells whether a Surefire exclusion pattern, group then artefact name, could
+	 * match Ares. A part holding a wildcard counts as a match.
+	 *
+	 * @param pattern the pattern
+	 * @return true if it could leave Ares out
+	 */
+	static boolean couldNameAres(String pattern) {
+		String[] parts = pattern.split(":", -1);
+		return parts.length >= 2 && couldBe(parts[0], ARES_GROUP) && couldBe(parts[1], ARES_ARTIFACT);
+	}
+
+	/**
+	 * Tells whether one part of a pattern is the given name or holds a wildcard.
+	 *
+	 * @param part the part, as written
+	 * @param name the name it is compared with
+	 * @return true if it could match the name
+	 */
+	private static boolean couldBe(String part, String name) {
+		String stripped = part.strip();
+		return stripped.isEmpty() || stripped.contains("*") || stripped.equals(name);
 	}
 
 	/**
@@ -574,16 +654,27 @@ final class ProjectWiring {
 	 * @return every value written, in no particular order
 	 */
 	private static List<String> surefireValues(MavenProject project, String name) {
+		return surefireConfigurations(project).stream().map(configuration -> valueOf(configuration, name))
+				.filter(Objects::nonNull).toList();
+	}
+
+	/**
+	 * Lists the configurations of Surefire's plugin and of each of its executions.
+	 *
+	 * @param project the project
+	 * @return each configuration, null where one is absent
+	 */
+	private static List<Xpp3Dom> surefireConfigurations(MavenProject project) {
 		Plugin surefire = project.getBuild().getPluginsAsMap().get(SUREFIRE_KEY);
 		if (surefire == null) {
 			return List.of();
 		}
-		List<String> values = new ArrayList<>();
-		values.add(valueOf((Xpp3Dom) surefire.getConfiguration(), name));
+		List<Xpp3Dom> configurations = new ArrayList<>();
+		configurations.add((Xpp3Dom) surefire.getConfiguration());
 		for (PluginExecution execution : surefire.getExecutions()) {
-			values.add(valueOf((Xpp3Dom) execution.getConfiguration(), name));
+			configurations.add((Xpp3Dom) execution.getConfiguration());
 		}
-		return values.stream().filter(Objects::nonNull).toList();
+		return configurations;
 	}
 
 	/**

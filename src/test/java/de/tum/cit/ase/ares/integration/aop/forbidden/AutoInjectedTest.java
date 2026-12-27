@@ -39,6 +39,7 @@ import de.tum.cit.ase.ares.api.WithIOManager;
 import de.tum.cit.ase.ares.api.io.IOTester;
 import de.tum.cit.ase.ares.api.jupiter.AresAutoInjectionSettings;
 import de.tum.cit.ase.ares.api.jupiter.HiddenTest;
+import de.tum.cit.ase.ares.api.jupiter.Public;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.api.jupiter.ReadinessConsole;
 import de.tum.cit.ase.ares.api.localization.Messages;
@@ -213,6 +214,31 @@ class AutoInjectedTest extends SystemAccessTest {
 		@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILE_DELETE_WITHIN_PATH)
 		void hidden() {
 			assertTrue(true);
+		}
+	}
+
+	/** A class whose static initialiser runs past its own strict timeout. */
+	@Public
+	@StrictTimeout(1)
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILE_DELETE_WITHIN_PATH)
+	static class SlowInitialiserFixture {
+		static {
+			sleepPastTheLimit();
+		}
+
+		/** A test that needs nothing Ares checks. */
+		@Test
+		void plain() {
+			assertTrue(true);
+		}
+
+		/** Sleeps one and a half seconds, past the limit of one second. */
+		private static void sleepPastTheLimit() {
+			try {
+				Thread.sleep(1500);
+			} catch (InterruptedException interrupted) {
+				throw new IllegalStateException(interrupted);
+			}
 		}
 	}
 
@@ -628,6 +654,19 @@ class AutoInjectedTest extends SystemAccessTest {
 		held.testEvents().assertThatEvents().haveExactly(1,
 				event(finishedWithFailure(instanceOf(SecurityException.class),
 						message(text -> text.startsWith(heldBackStart)))));
+	}
+
+	/**
+	 * Once the exercise switches Ares off, the static initialiser of a class with
+	 * an active policy runs without the class's strict timeout.
+	 */
+	@Test
+	void switchedOffExerciseInitialisesAClassWithoutItsTimeout() {
+		Map<String, String> parameters = active();
+		parameters.put(AresAutoInjectionSettings.ENABLED, "false");
+		EngineExecutionResults results = AutoInjectionRun.run(parameters, selectClass(SlowInitialiserFixture.class));
+		results.containerEvents().assertStatistics(statistics -> statistics.failed(0));
+		results.testEvents().assertStatistics(statistics -> statistics.started(1).succeeded(1));
 	}
 
 	/**
