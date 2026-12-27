@@ -18,6 +18,9 @@ jobs:
   pr-template:
     name: pr-template
     runs-on: ubuntu-26.04
+    concurrency:
+      group: ares-short
+      queue: max
     timeout-minutes: 5
     permissions:
       contents: read
