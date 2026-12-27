@@ -89,6 +89,17 @@ jobs:
       - name: Build
         run: mvn clean package -DskipTests -Pwithout-quality-gates
 
+      # The test jobs start from these instead of compiling and weaving again.
+      - name: Upload the compiled classes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          retention-days: 7
+          name: compiled-classes-linux
+          path: |
+            target/classes/
+            target/test-classes/
+          if-no-files-found: error
+
       # The next steps run only when no saved cache matched, so the cache saved at the end
       # of this job holds what the later jobs need. Resolving the plugins is not enough:
       # Surefire's test provider, JaCoCo's agent, PMD's report skin and Spotless's formatters
@@ -224,13 +235,19 @@ jobs:
           cache-dependency-path: ${{ env.MAVEN_CACHE_PATHS }}
           cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
+      - name: Download the compiled classes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: compiled-classes-linux
+          path: target
+
       - name: Unit tests
-        run: mvn test -Punit-core-tests,coverage -f pom.xml
+        run: mvn test -Punit-core-tests,coverage,use-compiled-classes -f pom.xml
 
       # Architecture unit tests exercise the same execution-scoped WALA lifecycle
       # used by the integration matrices.
       - name: Architecture unit tests
-        run: mvn test -Punit-architecture-tests,coverage -f pom.xml
+        run: mvn test -Punit-architecture-tests,coverage,use-compiled-classes -f pom.xml
 
       # Both steps append into the same execution-data file. Uploaded even when a test
       # step failed, so the aggregate still reflects everything that did run.
@@ -315,6 +332,12 @@ jobs:
           cache-dependency-path: ${{ env.MAVEN_CACHE_PATHS }}
           cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
+      - name: Download the compiled classes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: compiled-classes-linux
+          path: target
+
       # Method-level selection starts only the classes belonging to this mode. All
       # mode combinations reuse one fork; WALA state remains policy-scoped.
       # The `coverage` profile also lowers `surefire-reuse-forks`, but the command-line
@@ -322,7 +345,7 @@ jobs:
       # declares it and coverage does not change how these tests are isolated.
       - name: Test mode combination
         run: >-
-          mvn test -f pom.xml -Pcoverage
+          mvn test -f pom.xml -Pcoverage,use-compiled-classes
           -Dtest='de.tum.cit.ase.ares.integration.aop.allowed.*Test#${{ matrix.method-suffixes }},de.tum.cit.ase.ares.integration.aop.allowed.FileSystemAccessTest$*#${{ matrix.method-suffixes }},de.tum.cit.ase.ares.integration.aop.forbidden.*Test#${{ matrix.method-suffixes }},de.tum.cit.ase.ares.integration.architecture.forbidden.*Test#${{ matrix.architecture-method-suffixes }}'
           -Dsurefire-reuse-forks=${{ matrix.reuse-forks }}
 
@@ -418,11 +441,17 @@ jobs:
           path: ~/.gradle/wrapper/dists
           key: ${{ runner.os }}-gradle-wrapper-${{ hashFiles('examples/ares-exercise-gradle/gradle/wrapper/gradle-wrapper.properties') }}
 
+      - name: Download the compiled classes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: compiled-classes-linux
+          path: target
+
       # `groups` narrows the profile's includes and excludes rather than replacing them, the
       # way `-Dtest` would. Quoted whole, since `!`, `&` and spaces mean something to the shell.
       # `failIfNoTests` turns a part whose tag no test carries any more into a failure.
       - name: Core integration tests
-        run: mvn test -Pintegration-core-tests,coverage -f pom.xml '-Dgroups=${{ matrix.groups }}' -DfailIfNoTests=true
+        run: mvn test -Pintegration-core-tests,coverage,use-compiled-classes -f pom.xml '-Dgroups=${{ matrix.groups }}' -DfailIfNoTests=true
 
       - name: Upload coverage execution data
         if: ${{ !cancelled() }}
@@ -571,7 +600,7 @@ jobs:
 
   # A gate for the Windows test jobs: packaging, including the agent JAR, can go differently
   # on Windows, so a broken Windows build costs one job rather than every Windows test job.
-  # Nothing is handed on; each Windows test job builds again for itself.
+  # The Windows test jobs get the classes compiled here, not those of the Linux build.
   windows-build:
     name: Windows Build
     needs: build
@@ -605,6 +634,17 @@ jobs:
 
       - name: Build
         run: mvn clean package -DskipTests -Pwithout-quality-gates
+
+      # The test jobs start from these instead of compiling and weaving again.
+      - name: Upload the compiled classes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          retention-days: 7
+          name: compiled-classes-windows
+          path: |
+            target/classes/
+            target/test-classes/
+          if-no-files-found: error
 
       # No PMD or Spotless step here, since no Windows job runs them.
       - name: Fill the Maven cache with the plugins of every CI profile
@@ -662,11 +702,17 @@ jobs:
           cache-dependency-path: ${{ env.MAVEN_CACHE_PATHS }}
           cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
+      - name: Download the compiled classes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: compiled-classes-windows
+          path: target
+
       - name: Unit tests
-        run: mvn test -Punit-core-tests -f pom.xml
+        run: mvn test '-Punit-core-tests,use-compiled-classes' -f pom.xml
 
       - name: Architecture unit tests
-        run: mvn test -Punit-architecture-tests -f pom.xml
+        run: mvn test '-Punit-architecture-tests,use-compiled-classes' -f pom.xml
 
       - name: Upload test results
         if: ${{ !cancelled() }}
@@ -739,8 +785,14 @@ jobs:
           path: ~/.gradle/wrapper/dists
           key: ${{ runner.os }}-gradle-wrapper-${{ hashFiles('examples/ares-exercise-gradle/gradle/wrapper/gradle-wrapper.properties') }}
 
+      - name: Download the compiled classes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: compiled-classes-windows
+          path: target
+
       - name: Core integration tests
-        run: mvn test -Pintegration-core-tests -f pom.xml '-Dgroups=${{ matrix.groups }}' -DfailIfNoTests=true
+        run: mvn test '-Pintegration-core-tests,use-compiled-classes' -f pom.xml '-Dgroups=${{ matrix.groups }}' -DfailIfNoTests=true
 
       - name: Upload test results
         if: ${{ !cancelled() }}
@@ -831,6 +883,12 @@ jobs:
           cache-dependency-path: ${{ env.MAVEN_CACHE_PATHS }}
           cache-read-only: true # only the two Build jobs of maven.yml save the Maven cache
 
+      - name: Download the compiled classes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: compiled-classes-windows
+          path: target
+
       # The suffixes and the class patterns are those of the matching entries of the
       # `enforcement-integration-tests` job, the patterns divided between rows as described
       # above. Fork reuse is stated here because the POM's default differs from those
@@ -838,7 +896,7 @@ jobs:
       # unquoted one at a dot.
       - name: Test mode combination
         run: >-
-          mvn test -f pom.xml
+          mvn test -f pom.xml -Puse-compiled-classes
           '-Dtest=${{ format(matrix.selector, matrix.method-suffixes, matrix.architecture-method-suffixes) }}'
           -Dsurefire-reuse-forks=${{ matrix.reuse-forks }}
 

@@ -186,6 +186,9 @@ Do not combine `queue: max` with `cancel-in-progress: true`; GitHub rejects the 
 workflows that are only started by hand (NonDex, PIT and Descartes) have no group, because
 their jobs may run for hours and would block the pull requests.
 
+A test job in `maven.yml` does not compile Ares again. It downloads the classes that the build
+job of its operating system compiled, and runs Maven with the profile `use-compiled-classes`.
+
 Two kinds of pull requests run fewer jobs in `maven.yml`:
 
 - If only documentation changes (`documentation/` and Markdown files outside `src/`), the
