@@ -545,6 +545,41 @@ public final class ReportingUtils {
 	}
 
 	/**
+	 * Reports a failure that carries a blocked action with the blocked action's
+	 * text on top, within the bound. When that cannot finish, it reports the
+	 * blocked action alone.
+	 *
+	 * @param t          the failure.
+	 * @param inspection what the search found.
+	 * @return the failure to report.
+	 */
+	private static Throwable violationWithinItsFailure(Throwable t, Inspection inspection) {
+		return withinTheBound(() -> showingTheViolation(processThrowableRegularly(t), inspection))
+				.orElseGet(() -> violationByItself(inspection));
+	}
+
+	/**
+	 * The failure's own report when its text already holds the blocked action's,
+	 * otherwise the blocked action with that report attached, so a student sees
+	 * what was blocked first. An abort never stands alone, since it would skip the
+	 * test.
+	 *
+	 * @param report     the copied failure.
+	 * @param inspection what the search found.
+	 * @return the failure to report.
+	 */
+	private static Throwable showingTheViolation(Throwable report, Inspection inspection) {
+		String text = report.getMessage();
+		if (text != null && text.contains(inspection.violation().message())
+				&& !(report instanceof TestAbortedException)) {
+			return report;
+		}
+		Throwable violation = violationByItself(inspection);
+		violation.addSuppressed(report);
+		return violation;
+	}
+
+	/**
 	 * The blocked action the search found, with its own message and stack, and
 	 * nothing of the failures around it.
 	 */
@@ -795,9 +830,9 @@ public final class ReportingUtils {
 
 	/**
 	 * Reports a blocked action at the policy's feedback level. {@code HIGH} reports
-	 * the failure as before, unless the search left a failure unread, reading it
-	 * would call a getter student code overrides, or it does not finish in time;
-	 * then it reports the blocked action itself. The other levels replace it:
+	 * it as {@link #violationWithinItsFailure} says, unless the search left a
+	 * failure unread or reading it would call a getter student code overrides; then
+	 * it reports the blocked action alone. The other levels replace the failure:
 	 * {@code DEBUG} keeps the blocked action's own stack, {@code MEDIUM} and
 	 * {@code LOW} show none.
 	 */
@@ -805,7 +840,7 @@ public final class ReportingUtils {
 			Optional<String> policyFile) {
 		SecurityViolationFeedback.Violation violation = inspection.violation();
 		if (level == SecurityViolationFeedbackLevel.HIGH && inspection.complete() && !inspection.skipped()) {
-			return sanitizedWithin(t, inspection);
+			return violationWithinItsFailure(t, inspection);
 		}
 		if (level == SecurityViolationFeedbackLevel.HIGH) {
 			return violationByItself(inspection);

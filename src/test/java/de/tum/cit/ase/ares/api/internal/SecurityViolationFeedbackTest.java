@@ -765,9 +765,9 @@ class SecurityViolationFeedbackTest {
 	/**
 	 * At HIGH without privileged-only reporting, a blocked action found before
 	 * every failure was read is reported by itself, wherever the unread failure
-	 * sits, while a failure carrying nothing else keeps its report, also when it
-	 * carries the same blocked action twice. Privileged-only reporting shows only
-	 * its kind.
+	 * sits. A failure read completely shows the blocked action's text too and keeps
+	 * its own report attached, also when it carries the same blocked action twice.
+	 * Privileged-only reporting shows only its kind.
 	 *
 	 * @param inside whether the unread failure is carried by the blocked action.
 	 * @throws ReflectiveOperationException if the violation cannot be created
@@ -788,11 +788,86 @@ class SecurityViolationFeedbackTest {
 		carrier.addSuppressed(twice);
 		assertThat(ReportingUtils.processThrowable(wrapper, contextFor("noPolicy")))
 				.isExactlyInstanceOf(SecurityException.class).hasMessage(HIGH);
-		assertThat(ReportingUtils.processThrowable(alone, contextFor("noPolicy"))).hasMessageContaining("outer");
-		assertThat(ReportingUtils.processThrowable(carrier, contextFor("noPolicy"))).hasMessageContaining("outer");
+		for (Throwable readCompletely : List.of(alone, carrier)) {
+			assertHighTextWith("outer", ReportingUtils.processThrowable(readCompletely, contextFor("noPolicy")));
+		}
 		for (Throwable failure : List.of(wrapper, alone, carrier)) {
 			assertThat(ReportingUtils.processThrowable(failure, contextFor("privilegedHighPolicy")))
 					.isExactlyInstanceOf(SecurityException.class).hasMessage(MEDIUM_TEXT);
+		}
+	}
+
+	/**
+	 * Checks that a report shows the blocked action's full text and stack, and
+	 * keeps the failure around it as its only attachment.
+	 *
+	 * @param around   the text of the failure around the blocked action.
+	 * @param reported the report.
+	 */
+	private static void assertHighTextWith(String around, Throwable reported) {
+		assertThat(reported).isExactlyInstanceOf(SecurityException.class).hasMessage(HIGH).hasNoCause();
+		assertThat(reported.getStackTrace()).isNotEmpty();
+		assertThat(reported.getSuppressed()).singleElement()
+				.satisfies(attached -> assertThat(attached).hasMessageContaining(around));
+	}
+
+	/**
+	 * At HIGH, a blocked action that student code wrapped or that failed a class
+	 * initialiser shows its own text first, with the failure around it attached. At
+	 * MEDIUM and LOW the fixed text stands alone.
+	 *
+	 * @throws ReflectiveOperationException if the violation cannot be created
+	 */
+	@Test
+	void aWrappedViolationShowsItsOwnTextAtHigh() throws ReflectiveOperationException {
+		Locale.setDefault(Locale.ENGLISH);
+		RuntimeException wrapper = new RuntimeException("could not load", realViolation());
+		ExceptionInInitializerError initialiser = new ExceptionInInitializerError(realViolation());
+
+		assertHighTextWith("could not load", ReportingUtils.processThrowable(wrapper, contextFor("noPolicy")));
+		Throwable reported = ReportingUtils.processThrowable(initialiser, contextFor("noPolicy"));
+		assertThat(reported).isExactlyInstanceOf(SecurityException.class).hasMessage(HIGH);
+		assertThat(reported.getSuppressed()).singleElement().isInstanceOf(ExceptionInInitializerError.class);
+		for (Throwable failure : List.of(wrapper, initialiser)) {
+			assertThat(ReportingUtils.processThrowable(failure, contextFor("lowPolicy")))
+					.isExactlyInstanceOf(SecurityException.class).hasMessage(LOW_TEXT).hasNoCause()
+					.hasNoSuppressedExceptions();
+			assertThat(ReportingUtils.processThrowable(failure, contextFor("privilegedHighPolicy")))
+					.isExactlyInstanceOf(SecurityException.class).hasMessage(MEDIUM_TEXT).hasNoCause()
+					.hasNoSuppressedExceptions();
+		}
+	}
+
+	/**
+	 * At HIGH, a failure whose own text already holds the blocked action's text
+	 * keeps its report.
+	 *
+	 * @throws ReflectiveOperationException if the violation cannot be created
+	 */
+	@Test
+	void aWrapperAlreadyShowingTheViolationKeepsItsReportAtHigh() throws ReflectiveOperationException {
+		Locale.setDefault(Locale.ENGLISH);
+		Throwable reported = ReportingUtils.processThrowable(new RuntimeException(realViolation()),
+				contextFor("noPolicy"));
+		assertThat(reported).isExactlyInstanceOf(RuntimeException.class).hasMessageContaining(HIGH)
+				.hasNoSuppressedExceptions();
+		assertThat(reported.getCause()).hasMessage(HIGH);
+	}
+
+	/**
+	 * At HIGH, an aborted test carrying a blocked action fails with that action's
+	 * text, also when the abort repeats the text, so it cannot be skipped away.
+	 *
+	 * @throws ReflectiveOperationException if the violation cannot be created
+	 */
+	@Test
+	void anAbortCarryingAViolationFailsTheTestAtHigh() throws ReflectiveOperationException {
+		Locale.setDefault(Locale.ENGLISH);
+		for (String text : List.of("not yet", HIGH)) {
+			assertHighTextWith(text, ReportingUtils.processThrowable(
+					new org.opentest4j.TestAbortedException(text, realViolation()), contextFor("noPolicy")));
+			assertThat(ReportingUtils.processThrowable(new org.junit.AssumptionViolatedException(text, realViolation()),
+					contextFor("noPolicy"))).isExactlyInstanceOf(SecurityException.class).hasMessage(HIGH);
 		}
 	}
 
