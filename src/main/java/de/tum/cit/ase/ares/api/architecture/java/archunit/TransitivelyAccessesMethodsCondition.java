@@ -62,13 +62,16 @@ public class TransitivelyAccessesMethodsCondition extends ArchCondition<JavaClas
 
 	/**
 	 * JDK calls the secure baseline allows without a policy entry, in ArchUnit's
-	 * own notation: a temp file without a named directory. Kept in this class, not
-	 * shared, because precompile copies this class but not the shared matcher; the
-	 * WALA analysis uses the same two calls through that matcher.
+	 * own notation: a temp file without a named directory, and creating an array of
+	 * a class known only at run time. Kept in this class, not shared, because
+	 * precompile copies this class but not the shared matcher; the WALA analysis
+	 * uses the same calls through that matcher.
 	 */
 	private static final Set<String> STANDARD_ALLOWED_CALLS = Set.of(
 			"java.io.File.createTempFile(java.lang.String, java.lang.String)",
-			"java.nio.file.Files.createTempFile(java.lang.String, java.lang.String, [Ljava.nio.file.attribute.FileAttribute;)");
+			"java.nio.file.Files.createTempFile(java.lang.String, java.lang.String, [Ljava.nio.file.attribute.FileAttribute;)",
+			"java.lang.reflect.Array.newInstance(java.lang.Class, int)",
+			"java.lang.reflect.Array.newInstance(java.lang.Class, [I)");
 
 	private final Map<String, List<JavaAccess<?>>> outgoingAccessesByMethod = new HashMap<>();
 

@@ -246,6 +246,46 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 		assertParallelSortRefusedWhileRunning();
 	}
 
+	/**
+	 * Looking up a logger, the address of a resource and the line separator and
+	 * creating arrays pass the static rules and work in ArchunitAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = PATH_ALLOWED)
+	void test_lookupsAllowedMavenArchunitAspectJ_test() {
+		Assertions.assertEquals("true:true:true:2:3", StaticAllowedMain.useLookups());
+	}
+
+	/**
+	 * Looking up a logger, the address of a resource and the line separator and
+	 * creating arrays pass the static rules and work in ArchunitInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = PATH_ALLOWED)
+	void test_lookupsAllowedMavenArchunitInstrumentation_test() {
+		Assertions.assertEquals("true:true:true:2:3", StaticAllowedMain.useLookups());
+	}
+
+	/**
+	 * Looking up a logger, the address of a resource and the line separator and
+	 * creating arrays pass the static rules and work in WalaAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_WALAASPECTJ, withinPath = PATH_ALLOWED)
+	void test_lookupsAllowedMavenWalaAspectJ_test() {
+		Assertions.assertEquals("true:true:true:2:3", StaticAllowedMain.useLookups());
+	}
+
+	/**
+	 * Looking up a logger, the address of a resource and the line separator and
+	 * creating arrays pass the static rules and work in WalaInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_ALLOWED)
+	void test_lookupsAllowedMavenWalaInstrumentation_test() {
+		Assertions.assertEquals("true:true:true:2:3", StaticAllowedMain.useLookups());
+	}
+
 	// </editor-fold>
 
 	// <editor-fold desc="window">

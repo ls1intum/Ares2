@@ -32,14 +32,17 @@ public final class ForbiddenMethodMatcher {
 
 	/**
 	 * JDK calls the secure baseline allows without a policy entry: a temp file
-	 * without a named directory, which always lands in the default temp directory.
-	 * The WALA analysis treats a call to one as allowed and does not look inside
-	 * it; ArchUnit's transitive check keeps the same two calls in its own copy.
+	 * without a named directory, which always lands in the default temp directory,
+	 * and creating an array of a class known only at run time. The WALA analysis
+	 * treats a call to one as allowed and does not look inside it; ArchUnit's
+	 * transitive check keeps the same calls in its own copy.
 	 */
 	private static final Set<String> STANDARD_ALLOWED_CALLS = Set.of(
 			canonicalise("java.io.File.createTempFile(java.lang.String, java.lang.String)"),
 			canonicalise("java.nio.file.Files.createTempFile(java.lang.String, java.lang.String, "
-					+ "java.nio.file.attribute.FileAttribute[])"));
+					+ "java.nio.file.attribute.FileAttribute[])"),
+			canonicalise("java.lang.reflect.Array.newInstance(java.lang.Class, int)"),
+			canonicalise("java.lang.reflect.Array.newInstance(java.lang.Class, int[])"));
 
 	/**
 	 * The first successful read of each pair of lists, keyed by the pair's ArchUnit
