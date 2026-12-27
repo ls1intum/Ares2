@@ -473,7 +473,9 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
 
     pointcut fileSystemsReadMethods():
             (call(* java.nio.file.FileSystems.newFileSystem(java.nio.file.Path, ..)) ||
-                    call(* java.nio.file.spi.FileSystemProvider+.newFileSystem(java.nio.file.Path, ..)));
+                    call(* java.nio.file.FileSystems.newFileSystem(java.net.URI, ..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.newFileSystem(java.nio.file.Path, ..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.newFileSystem(java.net.URI, ..)));
 
     pointcut defaultFileSystemExecuteMethods(): if(false);
 

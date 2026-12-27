@@ -195,10 +195,13 @@ transfers, not at each call. Ares refuses a write through a link that points to 
 while a copy or move with `REPLACE_EXISTING` replaces such a link under `overwriteAllFiles`.
 
 **An entry for a ZIP or JAR file covers what is inside.** Code can open an archive with
-`FileSystems.newFileSystem(path, env)` and use the usual file methods on the paths in it. Reading
-inside needs `readAllFiles` for the archive. Any change inside needs `overwriteAllFiles`, and making
+`FileSystems.newFileSystem(path, env)`, or with a `jar:file:` address in place of the path. It can then
+use the usual file methods on the paths in it. Reading inside needs `readAllFiles` for the archive. Any change inside needs `overwriteAllFiles`, and making
 a new archive needs `createAllFiles` and `readAllFiles`. Ares refuses the inside of an archive that
-the code opened through a `URI`, a class loader, a link or another archive.
+the code opened through a link or another archive.
+With AspectJ, Ares refuses the inside of an archive opened with a class loader too, while
+instrumentation allows it if the Java library itself opened the archive. Opening one by a
+`jar:file:` address and with a class loader needs an entry for a network connection as well.
 With AspectJ, Ares refuses the inside of every archive while the class path holds a file system
 provider from outside the Java library. With AspectJ, the settings of the opening must be a
 plain map of the Java library with texts, whole numbers or booleans, such as

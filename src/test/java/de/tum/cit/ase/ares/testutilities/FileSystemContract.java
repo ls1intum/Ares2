@@ -977,6 +977,76 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * An opening by a {@code jar:} address is checked against the archive it names,
+	 * and only then its inside counts as that archive. A class loader keeps the
+	 * inside refused, and so does a provider from outside the JDK.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the archive cannot be written or opened
+	 */
+	@Test
+	void anArchiveOpenedByItsAddressIsCheckedAsThatFile(@TempDir Path directory) throws IOException {
+		Path archive = directory.resolve("a b%20.zip");
+		new ZipOutputStream(Files.newOutputStream(archive)).close();
+		URI address = URI.create("jar:" + archive.toUri() + "!/entry");
+		Class<?>[] types = { URI.class, Map.class, ClassLoader.class };
+		Call opening = method(FileSystems.class, "newFileSystem", new Class<?>[] { URI.class, Map.class }, null,
+				address, Map.of());
+		grant(directory.resolve("other"), "read");
+		assertDenied("read", opening, "read", archive, notListed());
+		assertDenied("read", method(FileSystems.class, "newFileSystem", types, null, address, Map.of(), null), "read",
+				archive, notListed());
+		grant(archive, "read", "overwrite");
+		Class<?>[] opened = { Object.class, boolean.class };
+		try (FileSystem open = FileSystems.newFileSystem(archive, Map.of())) {
+			assertAllowed("read", method(FileSystems.class, "newFileSystem", types, null, address, Map.of(),
+					getClass().getClassLoader()));
+			fileHelper("rememberCreatedHandle", opened, open, false);
+			refusal("overwrite", writeString(open.getPath("/entry"), "text"));
+			assertAllowed("read", opening);
+			fileHelper("rememberCreatedHandle", opened, null, true);
+			fileHelper("rememberCreatedHandle", opened, open, false);
+			refusal("overwrite", writeString(open.getPath("/entry"), "text"));
+			assertAllowed("read", opening);
+			fileHelper("rememberCreatedHandle", opened, open, false);
+			assertAllowed("overwrite", writeString(open.getPath("/entry"), "text"));
+		}
+	}
+
+	/**
+	 * Making an archive by its address needs the create rule, and an address the
+	 * JDK cannot turn into an archive is left to the JDK, which refuses it.
+	 *
+	 * @param directory the test folder
+	 */
+	@Test
+	void anAddressNamesAnArchiveAsTheJdkReadsIt(@TempDir Path directory) {
+		Path archive = directory.resolve("new.zip");
+		grant(directory, "read");
+		assertDenied("read", openingAt("jar:" + archive.toUri()), "create", archive, missingRule("create"));
+		assertDenied("read", openingAt("JAR:" + archive.toUri().toString().replaceFirst("file", "FILE")), "create",
+				archive, missingRule("create"));
+		grant(directory, "read", "create");
+		assertAllowed("read", openingAt("jar:" + archive.toUri()));
+		grant(directory.resolve("other"), "read");
+		for (String unreadable : List.of("jar:jar:" + archive.toUri() + "!/nested.zip", "jar:file:a.zip",
+				"jar:http://example.org/a.zip", "jar:a.zip", "jar:file:/a%00.zip", "jar:file:///a.zip?b")) {
+			assertAllowed("read", openingAt(unreadable));
+		}
+	}
+
+	/**
+	 * Describes the opening of an archive by its address.
+	 *
+	 * @param address the address
+	 * @return the call
+	 */
+	private static Call openingAt(String address) {
+		return method(FileSystems.class, "newFileSystem", new Class<?>[] { URI.class, Map.class }, null,
+				URI.create(address), Map.of("create", "true"));
+	}
+
+	/**
 	 * Only the file system of the archive whose opening was checked counts as that
 	 * archive: another one, or one returned after a failed opening, stays refused.
 	 *
