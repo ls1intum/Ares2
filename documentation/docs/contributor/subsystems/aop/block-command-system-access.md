@@ -790,7 +790,7 @@ private static boolean checkIfCommandIsForbidden(
 }
 ```
 
-Argument matching (`argumentsMatch`) requires the same number of arguments and, per argument, either an **exact** match or a **relative-vs-absolute path tolerance**: a non-empty allowed token matches an actual argument that ends with it on a path-separator boundary (e.g. allowed `src/main/file.sh` matches actual `/home/user/project/src/main/file.sh`). Substring ("contains") matching is deliberately not used, since it would let a student append arbitrary content to an allowed argument.
+Argument matching (`argumentsMatch`) requires the same number of arguments, where each must be an **exact** match or the absolute form of an allowed relative path, seen from the folder the tests start in (e.g. allowed `src/main/file.sh` matches actual `/home/user/project/src/main/file.sh` when the tests run in `/home/user/project`). Ares compares the texts without normalising, so a file of the same name in another folder does not match. Substring ("contains") matching is deliberately not used, since it would let a student append arbitrary content to an allowed argument.
 
 **3. Used variables**
 

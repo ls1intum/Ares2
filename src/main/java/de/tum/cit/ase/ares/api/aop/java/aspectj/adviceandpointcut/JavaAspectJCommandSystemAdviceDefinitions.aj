@@ -142,15 +142,9 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 	}
 
 	/**
-	 * Checks if actual arguments match allowed arguments with relative-vs-absolute
-	 * path tolerance.
-	 * <p>
-	 * Description: Each argument must match exactly, or (for a non-empty allowed
-	 * token) the actual argument must end with the allowed token on a
-	 * path-separator boundary, so a relative path in the policy matches an absolute
-	 * path at runtime. Substring ("contains") matching is intentionally NOT used: it
-	 * would let a student append arbitrary content to an allowed argument and defeat
-	 * argument pinning. A sole {@code *} permits every argument list; otherwise
+	 * Checks whether the arguments of a command are the ones the policy allows.
+	 * Each must be the allowed text, or the absolute form of a relative path the
+	 * policy names. A sole {@code *} permits every argument list; otherwise
 	 * {@code *} permits any one argument at its declared position.
 	 *
 	 * @param allowedArguments the allowed arguments from policy
@@ -184,20 +178,35 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 			if (allowed.equals(actual)) {
 				continue;
 			}
-			// Relative-vs-absolute path tolerance: a relative allowed path matches an
-			// actual absolute path that ends with it on a path-separator boundary (e.g.
-			// allowed "src/main/file.sh" matches actual "/Users/.../src/main/file.sh").
-			// Guarded on a non-empty allowed token so an empty policy value cannot match an
-			// arbitrary argument. Substring ("contains") matching is deliberately NOT used:
-			// it would let a student append arbitrary content (allowed "echo hi" matching
-			// actual "echo hi; rm -rf ~"), which defeats argument pinning.
-			if (!allowed.isEmpty() && (actual.endsWith("/" + allowed) || actual.endsWith("\\" + allowed))) {
+			if (isAbsoluteFormOf(allowed, actual)) {
 				continue;
 			}
 			// No match
 			return false;
 		}
 		return true;
+	}
+
+	/**
+	 * Checks whether an argument is the absolute form of a relative path the policy
+	 * allows, in the folder the JVM was started in. The JDK fixes that folder at
+	 * start-up, so later changes to {@code user.dir} do not move it. The texts are
+	 * compared as they are, since {@code ..} behind a link leads elsewhere.
+	 *
+	 * @param allowed the argument from the policy
+	 * @param actual  the argument the command is given
+	 * @return whether the argument is that absolute path
+	 */
+	private static boolean isAbsoluteFormOf(@Nonnull String allowed, @Nonnull String actual) {
+		if (allowed.isEmpty()) {
+			return false;
+		}
+		try {
+			Path allowedPath = Path.of(allowed);
+			return !allowedPath.isAbsolute() && actual.equals(allowedPath.toAbsolutePath().toString());
+		} catch (InvalidPathException notAPath) {
+			return false;
+		}
 	}
 	// </editor-fold>
 

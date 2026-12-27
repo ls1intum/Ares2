@@ -675,7 +675,7 @@ regardingCommandExecutions:
 | Property | Type | Description |
 |----------|------|-------------|
 | `executeTheCommand` | text | The command name (must not be blank) |
-| `withTheseArguments` | list | Allowed arguments (must match exactly; can be empty list) |
+| `withTheseArguments` | list | Allowed arguments (must match exactly, where a path relative to the start folder and its absolute form count as the same; can be empty list) |
 
 > **Note:** In YAML, a command can be specified as a single string (e.g., `"echo hello"`) instead of the structured format. Ares uses Jackson's `@JsonCreator` to parse both formats.
 
