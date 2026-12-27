@@ -1,5 +1,7 @@
 package de.tum.cit.ase.ares.gradle;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.List;
@@ -122,7 +124,9 @@ record AresSettings(boolean enabled, String standardPolicy, boolean agentEnabled
 		/**
 		 * Refuses a policy path the student could control: one that is absolute, leaves
 		 * the project folder, lies in the student's sources, or lies anywhere but
-		 * directly in the project folder or in a test folder.
+		 * directly in the project folder or in a test folder. An existing policy is
+		 * checked again where the path as written, {@code ..} steps included, really
+		 * leads, against the real folders, since Ares reads the file there.
 		 *
 		 * @param key   the setting's name, for the message
 		 * @param value the path as written
@@ -132,16 +136,76 @@ record AresSettings(boolean enabled, String standardPolicy, boolean agentEnabled
 			if (written.isAbsolute() || written.getRoot() != null) {
 				throw AresMessages.refusal("ares.gradle.policy.absolute", key, value);
 			}
-			Path resolved = projectDirectory.resolve(written).normalize();
-			if (!resolved.startsWith(projectDirectory) || resolved.equals(projectDirectory)) {
+			refuseMisplaced(this, projectDirectory.resolve(written).normalize(), key, value);
+			Path asWritten = projectDirectory.resolve(written);
+			if (Files.exists(asWritten)) {
+				refuseMisplaced(real(key, value), real(asWritten, key, value), key, value);
+			}
+		}
+
+		/**
+		 * Refuses a policy file outside the project folder, in the student's sources,
+		 * or anywhere but directly in the project folder or in a test folder.
+		 *
+		 * @param folders the folders to compare with
+		 * @param policy  the policy file, absolute and normal
+		 * @param key     the setting's name, for the message
+		 * @param value   the path as written
+		 */
+		private static void refuseMisplaced(PolicyFolders folders, Path policy, String key, String value) {
+			if (!policy.startsWith(folders.projectDirectory()) || policy.equals(folders.projectDirectory())) {
 				throw AresMessages.refusal("ares.gradle.policy.outside", key, value);
 			}
-			if (mainFolders.stream().anyMatch(resolved::startsWith)) {
+			if (folders.mainFolders().stream().anyMatch(policy::startsWith)) {
 				throw AresMessages.refusal("ares.gradle.policy.main", key, value);
 			}
-			boolean atProjectRoot = projectDirectory.equals(resolved.getParent());
-			if (!atProjectRoot && testFolders.stream().noneMatch(resolved::startsWith)) {
+			boolean atProjectRoot = folders.projectDirectory().equals(policy.getParent());
+			if (!atProjectRoot && folders.testFolders().stream().noneMatch(policy::startsWith)) {
 				throw AresMessages.refusal("ares.gradle.policy.elsewhere", key, value);
+			}
+		}
+
+		/**
+		 * These folders where their symbolic links really lead. A folder that does not
+		 * exist keeps its written place, as nothing can be read through it.
+		 *
+		 * @param key   the setting's name, for the message
+		 * @param value the path as written
+		 * @return the real folders
+		 */
+		private PolicyFolders real(String key, String value) {
+			List<Path> realMain = mainFolders.stream().map(folder -> realIfPresent(folder, key, value)).toList();
+			List<Path> realTest = testFolders.stream().map(folder -> realIfPresent(folder, key, value)).toList();
+			return new PolicyFolders(real(projectDirectory, key, value), realMain, realTest);
+		}
+
+		/**
+		 * Where a folder really leads if it exists, or its written place if not.
+		 *
+		 * @param folder the folder
+		 * @param key    the setting's name, for the message
+		 * @param value  the path as written
+		 * @return the real or written folder
+		 */
+		private static Path realIfPresent(Path folder, String key, String value) {
+			return Files.exists(folder) ? real(folder, key, value) : folder;
+		}
+
+		/**
+		 * Where a path really leads, following every symbolic link, refusing one that
+		 * cannot be followed.
+		 *
+		 * @param path  an existing path
+		 * @param key   the setting's name, for the message
+		 * @param value the path as written
+		 * @return the real path
+		 */
+		private static Path real(Path path, String key, String value) {
+			try {
+				return path.toRealPath();
+			} catch (IOException unreadable) {
+				throw new InvalidUserDataException(
+						Messages.localized("security.autoinjection.setting.invalid", key, value), unreadable);
 			}
 		}
 

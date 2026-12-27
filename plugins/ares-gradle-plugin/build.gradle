@@ -39,6 +39,13 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
+// Javadoc also reads the Ares sources packed in its jar, so name their encoding rather than the platform's.
+tasks.withType(Javadoc).configureEach {
+    options.encoding = 'UTF-8'
+    options.docEncoding = 'UTF-8'
+    options.charSet = 'UTF-8'
+}
+
 dependencies {
     implementation "de.tum.cit.ase:ares:${aresVersion}"
     implementation "io.freefair.gradle:aspectj-plugin:${freefairVersion}"
