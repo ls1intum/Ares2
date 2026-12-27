@@ -425,7 +425,7 @@ public final class JavaAOPTestCaseSettings {
 
 	/**
 	 * The mark of a thread that arms or pauses supervision, as the one JUnit runs
-	 * on. It never counts as left over.
+	 * on. It counts as left over only while it is in {@link #leftOverHosts}.
 	 */
 	private static final Object HOST = new Object();
 
@@ -569,7 +569,8 @@ public final class JavaAOPTestCaseSettings {
 	/**
 	 * Ends the open phase, if any. Whichever thread armed something in it is left
 	 * over from now on, unless it is the calling one or that descends from it. The
-	 * caller holds {@link #SETTINGS_LOCK} and counts as a host.
+	 * phase counts as open until then, so no thread made meanwhile goes without a
+	 * mark. The caller holds {@link #SETTINGS_LOCK} and counts as a host.
 	 */
 	private static void closePhase() {
 		if (phaseOpenedAt < 0) {
@@ -579,13 +580,13 @@ public final class JavaAOPTestCaseSettings {
 		phases[phases.length - 2] = phaseOpenedAt;
 		phases[phases.length - 1] = nextThreadNumber();
 		closedPhases = phases;
-		phaseOpenedAt = -1;
 		for (Thread opener : openers) {
 			if (!contains(HOSTS.get(), opener)) {
 				leftOverHosts = with(leftOverHosts, opener);
 			}
 		}
 		openers = new Thread[0];
+		phaseOpenedAt = -1;
 	}
 
 	/**

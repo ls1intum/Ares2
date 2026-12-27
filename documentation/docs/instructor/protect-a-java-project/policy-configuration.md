@@ -137,8 +137,9 @@ until the container ends. An extension of your own that runs between two of thes
 
 Ares does not guard a later test without `@Public` or `@Hidden`, or one with a deactivated policy.
 While that test runs, or a whole class without any Ares test, Ares checks only threads that were
-made during a supervised test or its guarded set-up. It checks a thread on which a set-up or
-clean-up still runs after its time limit as well. Such a thread keeps the allowances from before:
+made during a supervised test or its guarded set-up. It checks as well a thread on which a
+set-up or clean-up still runs after its time limit, and one of your own to which an extension of
+yours moved a guarded set-up. Such a thread keeps the allowances from before:
 none after a test has ended, those of the container inside a container, and those of a
 guarded `@BeforeAll` before the first test of its class. So a helper thread or an executor made in
 a supervised test can be refused when a later unguarded test runs student code on it. That includes

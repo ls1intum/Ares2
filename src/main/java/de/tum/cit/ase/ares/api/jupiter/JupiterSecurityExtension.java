@@ -611,11 +611,10 @@ public class JupiterSecurityExtension
 
 	/**
 	 * Reads and arms the {@code @Policy} that applies, or the restrictive default
-	 * when it names no file or a test method has none. A blank one that hides a
-	 * farther policy file is refused before anything is read, and so is a policy
-	 * reader from another place than this extension. A deactivated policy lifts the
-	 * checks for all but left-over threads. A class phase without a policy only
-	 * keeps supervision ended, so code a guarded test left running stays refused.
+	 * when it names no file or a test method has none. A policy reader from another
+	 * place than this extension is refused. A deactivated policy lifts the checks
+	 * for all but left-over threads. A class phase without a policy only keeps
+	 * supervision ended, so code a guarded test left running stays refused.
 	 *
 	 * @param extensionContext the context of the class or test.
 	 * @throws SecurityException if the policy file or the code folder is unusable.

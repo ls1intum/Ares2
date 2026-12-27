@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -407,6 +408,54 @@ public class JavaAOPTestCaseSettingsTest {
 		} finally {
 			setUp.shutdownNow();
 			cleanUp.shutdownNow();
+			JavaAOPTestCaseSettings.reset();
+		}
+	}
+
+	/**
+	 * A thread that makes others without a pause while another one ends its phase
+	 * never makes one without a mark that was also made after the phase.
+	 *
+	 * @throws Exception if a step fails
+	 */
+	@Test
+	void noThreadGoesWithoutAMarkWhileAPhaseEnds() throws Exception {
+		ThreadLocal<?> mark = (ThreadLocal<?>) settingsField("PHASE_MARK").get(null);
+		Object leftOver = settingsField("LEFT_OVER").get(null);
+		ExecutorService setUp = Executors.newSingleThreadExecutor();
+		try {
+			for (int run = 0; run < 300; run++) {
+				JavaAOPTestCaseSettings.reset();
+				on(setUp, JavaAOPTestCaseSettings::openPhase);
+				AtomicBoolean ended = new AtomicBoolean();
+				CountDownLatch making = new CountDownLatch(1);
+				Future<List<Thread>> made = setUp.submit(() -> {
+					List<Thread> threads = new ArrayList<>();
+					while (!ended.get()) {
+						threads.add(new Thread() {
+							@Override
+							public void run() {
+								setName(mark.get() == leftOver ? "marked" : "unmarked");
+							}
+						});
+						making.countDown();
+					}
+					return threads;
+				});
+				making.await();
+				JavaAOPTestCaseSettings.endSupervision();
+				ended.set(true);
+				long[] phases = (long[]) settingsField("closedPhases").get(null);
+				for (Thread thread : made.get()) {
+					if (thread.getId() > phases[phases.length - 1]) {
+						thread.start();
+						thread.join();
+						Assertions.assertEquals("marked", thread.getName());
+					}
+				}
+			}
+		} finally {
+			setUp.shutdownNow();
 			JavaAOPTestCaseSettings.reset();
 		}
 	}
