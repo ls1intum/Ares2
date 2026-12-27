@@ -9,6 +9,7 @@ import java.io.OutputStream;
 import java.io.Writer;
 import java.lang.reflect.Array;
 import java.lang.reflect.InaccessibleObjectException;
+import java.lang.reflect.Method;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
@@ -188,12 +189,12 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	/**
 	 * The JDK classes whose subclasses share their argument rules. A call on a
 	 * subclass of one, a student's own included, that has no rule of its own is
-	 * read with the rule of the method it inherits, so an attribute or child name
-	 * is never taken for a path.
+	 * read with the rule of the method it inherits, so an attribute, child name
+	 * or comment is never taken for a path.
 	 */
 	@Nonnull
 	private static final List<String> CLASSES_SHARING_ARGUMENT_RULES = List.of("javax.swing.filechooser.FileSystemView",
-			"java.nio.file.spi.FileSystemProvider");
+			"java.nio.file.spi.FileSystemProvider", "java.util.Properties");
 
 	/**
 	 * The DataOutput methods whose only argument is text written into the output,
@@ -225,6 +226,12 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		IgnoreValues exact = FILE_SYSTEM_IGNORE_PARAMETERS_EXCEPT.get(methodKey);
 		if (exact != null) {
 			return exact;
+		}
+		if (isTempFolderCreation(methodKey)) {
+			return parameters != null && parameters.length == 2 ? IgnoreValues.ALL : IgnoreValues.allExcept(0);
+		}
+		if (parameters != null && isJdkAttributeSetting(methodKey, methodName, parameters, instance)) {
+			return IgnoreValues.allExcept(0);
 		}
 		if (DATA_OUTPUT_PAYLOAD_METHODS.contains(methodName) && implementsByName(instance, "java.io.DataOutput")) {
 			return IgnoreValues.ALL;
@@ -1259,7 +1266,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		} else {
 			touchedPath = parameters == null || parameters.length == 0 ? null
 					: findProtectedPathOf(onEntries, parameters,
-							protectedPathIgnoreValues(declaringTypeName, methodName, parameters, instance,
+							protectedPathIgnoreValues(methodName, parameters, instance,
 									parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature), methodName, parameters, instance)),
 							protectedPaths, foldersAboveCount);
 		}
@@ -1307,19 +1314,14 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 	/**
 	 * Which arguments the policy-file check reads as paths. It refuses an invalid
-	 * path, so it skips the attribute name and value of {@code setAttribute} on
-	 * {@code Files} or a JDK file system, and the attribute name a JDK user-defined
-	 * attribute view writes, each only for the JDK's own parameter types. Every
-	 * other call, a look-alike of other code included, keeps the rule the
-	 * allow-list uses, given as {@code allowListRule}.
+	 * path, so it skips the attribute name a JDK user-defined attribute view
+	 * writes, only for the JDK's own parameter types. Every other call, a
+	 * look-alike of other code included, keeps the rule the allow-list uses, given
+	 * as {@code allowListRule}.
 	 */
 	@Nonnull
-	private static IgnoreValues protectedPathIgnoreValues(@Nonnull String declaringTypeName,
-			@Nonnull String methodName, @Nonnull Object[] parameters, @Nullable Object instance,
-			@Nonnull IgnoreValues allowListRule) {
-		if (isJdkAttributeSetting(declaringTypeName, methodName, parameters, instance)) {
-			return IgnoreValues.allExcept(0);
-		}
+	private static IgnoreValues protectedPathIgnoreValues(@Nonnull String methodName, @Nonnull Object[] parameters,
+			@Nullable Object instance, @Nonnull IgnoreValues allowListRule) {
 		if ("write".equals(methodName) && instance instanceof java.nio.file.attribute.UserDefinedFileAttributeView
 				&& instance.getClass().getClassLoader() == null && parameters.length == 2
 				&& parameters[0] instanceof String && parameters[1] instanceof java.nio.ByteBuffer) {
@@ -1332,9 +1334,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * Whether the call is {@code setAttribute(Path, String, Object, LinkOption...)}
 	 * of {@code Files} or of a file system provider of the JDK.
 	 */
-	private static boolean isJdkAttributeSetting(@Nonnull String declaringTypeName, @Nonnull String methodName,
+	private static boolean isJdkAttributeSetting(@Nonnull String methodKey, @Nonnull String methodName,
 			@Nonnull Object[] parameters, @Nullable Object instance) {
-		boolean jdkOwner = "java.nio.file.Files".equals(declaringTypeName)
+		boolean jdkOwner = "java.nio.file.Files.setAttribute".equals(methodKey)
 				|| instance instanceof java.nio.file.spi.FileSystemProvider
 						&& instance.getClass().getClassLoader() == null;
 		return "setAttribute".equals(methodName) && jdkOwner && parameters.length == 4
@@ -1351,8 +1353,6 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	@Nullable
 	private static Object[] changeTargetsOf(@Nonnull String declaringTypeName, @Nonnull String methodName,
 			@Nullable Object[] parameters, @Nullable Object instance) {
-		@Nonnull
-		String methodKey = declaringTypeName + "." + methodName;
 		boolean fileChannel = "java.nio.channels.FileChannel".equals(declaringTypeName)
 				|| instance instanceof FileChannel;
 		if (fileChannel && "transferFrom".equals(methodName)) {
@@ -1361,7 +1361,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if (fileChannel && "transferTo".equals(methodName)) {
 			return isolateParameter(parameters, 2);
 		}
-		if ("java.util.Properties.store".equals(methodKey) || "java.util.Properties.storeToXML".equals(methodKey)) {
+		boolean properties = "java.util.Properties".equals(declaringTypeName) || instance instanceof java.util.Properties;
+		if (properties && ("store".equals(methodName) || "storeToXML".equals(methodName))) {
 			return isolateParameter(parameters, 0);
 		}
 		return null;
@@ -2017,16 +2018,16 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * The files a log handler can write, for the allow-list: each numbered file it
-	 * keeps and its lock file, with the unique number zero, for each generation the
-	 * folder holding the names a higher unique number gives, as the JDK counts that
-	 * number up while another handler holds the lock, and every link under such a
-	 * name. Any other call keeps its arguments. A handler keeping more than
-	 * {@link #MAX_LOG_FILES_CHECKED} files is refused.
+	 * The files a log handler can create, or those it can overwrite: each file it
+	 * keeps and its lock file with the unique number zero, every existing entry of
+	 * a fitting name, and for new files the folder of the names a higher unique
+	 * number gives, as the JDK counts it up while another handler holds the lock.
+	 * A handler that writes to its files again needs both rules for all of them.
+	 * Any other call keeps its arguments. Too many files are refused.
 	 */
 	@Nullable
-	private static Object[] logFilesToCheck(@Nonnull String declaringTypeName, @Nonnull String methodName,
-			@Nullable Object[] parameters) {
+	private static Object[] logFilesToCheck(@Nonnull String action, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nullable Object[] parameters) {
 		if (!isLogFileHandlerCreation(declaringTypeName, methodName)) {
 			return parameters;
 		}
@@ -2040,49 +2041,59 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		String text = template.toString();
 		@Nonnull
 		List<Object> files = new ArrayList<>();
+		boolean reuses = reusesItsLogFiles(parameters);
+		boolean creates = "create".equals(action);
+		@Nonnull
+		List<Path> named = entriesNamedLikeLogFiles(template.toAbsolutePath(), count);
+		named.add(Path.of(logFileName(text, 0) + LOG_LOCK_SUFFIX));
 		for (int generation = 0; generation < count; generation++) {
-			files.add(Path.of(logFileName(text, generation)));
-			files.add(uniqueNumberFolder(text, generation));
+			named.add(Path.of(logFileName(text, generation)));
+			if (creates || reuses) {
+				files.add(uniqueNumberFolder(text, generation));
+			}
 		}
-		files.add(Path.of(logFileName(text, 0) + LOG_LOCK_SUFFIX));
-		files.addAll(linksNamedLikeLogFiles(template.toAbsolutePath(), count));
+		named.stream().filter(file -> reuses || creates != Files.exists(file)).forEach(files::add);
 		return files.toArray();
 	}
 
 	/**
-	 * The links already standing where a log handler could write: a file or lock
-	 * file under any number it can take, and a folder whose name holds a number.
-	 * Writing through one changes the file it leads to, which a rule for the folder
-	 * holding the link does not cover.
+	 * Whether a log handler may write to a file again that it made itself: it keeps
+	 * several files and renames them, or starts over at a size limit.
+	 */
+	private static boolean reusesItsLogFiles(@Nullable Object[] parameters) {
+		return logFileCount(parameters) > 1 || parameters != null && parameters.length >= 3
+				&& parameters[1] instanceof Number limit && limit.longValue() > 0;
+	}
+
+	/**
+	 * The entries already standing where a log handler could write: a file, lock
+	 * file or link under any number it can take, and a folder whose name holds a
+	 * number. Writing through a link changes the file it leads to, which a rule for
+	 * the folder holding the link does not cover.
 	 *
 	 * @param template the log file name with markers for the numbers, absolute
 	 * @param count    how many files the handler keeps
-	 * @return the links and the folders to check
+	 * @return the entries and the folders to check
 	 */
 	@Nonnull
-	private static List<Path> linksNamedLikeLogFiles(@Nonnull Path template, int count) {
+	private static List<Path> entriesNamedLikeLogFiles(@Nonnull Path template, int count) {
 		@Nonnull
-		List<Path> links = new ArrayList<>();
+		List<Path> entries = new ArrayList<>();
 		@Nullable
 		Path name = template.getFileName();
 		@Nullable
 		Path parent = template.getParent();
 		if (name == null || parent == null) {
-			return links;
+			return entries;
 		}
 		for (@Nonnull
 		Path folder : logFolders(template, count)) {
 			if (holdsLogNumber(parent.toString())) {
-				links.add(folder);
+				entries.add(folder);
 			}
-			for (@Nonnull
-			Path entry : entriesNamedLike(folder, name.toString(), count)) {
-				if (Files.isSymbolicLink(entry)) {
-					links.add(entry);
-				}
-			}
+			entries.addAll(entriesNamedLike(folder, name.toString(), count));
 		}
-		return links;
+		return entries;
 	}
 
 	/**
@@ -3709,7 +3720,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	// <editor-fold desc="Copy/transfer per-parameter role special case (I-114)">
 
 	/**
-	 * Checks a copy, a move or a channel transfer side by side, since each side
+	 * Checks a copy, move, rename or channel transfer side by side, since each side
 	 * needs its own permission: the source is read, and deleted by a move, and the
 	 * target is written. Each firing checks the sides its action stands for, see
 	 * {@link #checkMoveRole} and {@link #checkTransferRole}.
@@ -3726,6 +3737,12 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if ((filesOrProvider || secureDirectory) && "move".equals(methodName)) {
 			checkMoveRole(action, parameters, secureDirectory ? 2 : 1, secureDirectory, systemMethodToCheck,
 					studentCalledMethod, fullMethodSignature, thisJoinPoint);
+			return true;
+		}
+		if (instance instanceof File && "renameTo".equals(methodName)) {
+			checkMoveRole(action,
+					new Object[] { instance, parameterAt(parameters, 0), StandardCopyOption.REPLACE_EXISTING }, 1, false,
+					systemMethodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
 			return true;
 		}
 		if (filesOrProvider && "copy".equals(methodName)) {
@@ -4501,6 +4518,47 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
+	 * Tells whether a call is {@code Files.createTempDirectory}. Its first argument
+	 * is the folder to make it in or, without one, only the start of a name.
+	 *
+	 * @param methodKey the called method as declaring type and name
+	 * @return whether it is that method
+	 */
+	private static boolean isTempFolderCreation(@Nonnull String methodKey) {
+		return "java.nio.file.Files.createTempDirectory".equals(methodKey);
+	}
+
+	/**
+	 * Decides a {@code Files.createTempDirectory} call on the folder the JDK makes
+	 * the new one in, the named or the default one. That folder needs a
+	 * {@code pathsAllowedToBeCreated} entry, also when it is the default.
+	 *
+	 * @return {@code true} if the call was that method and is allowed,
+	 *         {@code false} for any other call
+	 * @throws SecurityException if the call is not allowed or fits no overload
+	 */
+	private boolean checkTempFolderCreationSpecialCase(@Nonnull String action, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nullable Object[] parameters, @Nonnull String systemMethodToCheck,
+			@Nullable String studentCalledMethod, @Nonnull String fullMethodSignature, @Nonnull JoinPoint thisJoinPoint) {
+		if (!isTempFolderCreation(declaringTypeName + "." + methodName)) {
+			return false;
+		}
+		if (!"create".equals(action)) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", action));
+		}
+		int count = parameters == null ? -1 : parameters.length;
+		if (count != 2 && !(count == 3 && parameters[0] instanceof Path)) {
+			throw AresSecurityViolation.create(UNINSPECTABLE, "create", fullMethodSignature,
+					localize("security.advice.file.system.malformed.temp.file.creation", systemMethodToCheck,
+							fullMethodSignature));
+		}
+		Object folder = count == 3 ? parameters[0] : resolveDefaultTempDirectory(declaringTypeName);
+		checkSinglePathRole("create", getValueFromSettings("pathsAllowedToBeCreated"), new Object[] { folder }, true,
+				systemMethodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
+		return true;
+	}
+
+	/**
 	 * Tells whether a call is {@code Files.createTempFile} or
 	 * {@code File.createTempFile}.
 	 *
@@ -5122,7 +5180,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		// thread, causing unbounded recursion (and ClassCircularityError during class
 		// loading). Skip nested invocations (trusted Ares internals); enforce only the
 		// outermost one.
-		if (isAdviceInProgress() || JavaAspectJRewrittenClasses.handsFilesToSuper(thisJoinPoint.getSignature())) {
+		if (isAdviceInProgress() || JavaAspectJRewrittenClasses.isConstructorOf(thisJoinPoint.getSignature())) {
 			return;
 		}
 		initialiseJdkFileTempDirectoryBeforeTheGuard(thisJoinPoint);
@@ -5258,6 +5316,79 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
+	 * Tells whether the code itself declares the called method and no library class
+	 * above it has a method it could stand for. Such a method only shares a name
+	 * with one that uses files; what it does inside is checked on its own.
+	 *
+	 * @param type              the class the method is called on
+	 * @param methodName        the called method
+	 * @param parameterTypes    its parameter types by JVM name
+	 * @param restrictedPackage the package holding the student code
+	 * @return whether the call itself needs no check
+	 */
+	private static boolean isMethodOfOwnNameOnly(@Nonnull Class<?> type, @Nonnull String methodName,
+			@Nonnull String[] parameterTypes, @Nullable String restrictedPackage) {
+		try {
+			for (Class<?> current = type; current != null
+					&& isStudentFrame(current.getName(), restrictedPackage); current = current.getSuperclass()) {
+				for (Method declared : current.getDeclaredMethods()) {
+					if (declared.getName().equals(methodName) && Arrays.equals(parameterTypes,
+							Arrays.stream(declared.getParameterTypes()).map(Class::getName).toArray())) {
+						return !isDeclaredByALibraryAbove(type, declared, restrictedPackage);
+					}
+				}
+			}
+			return false;
+		} catch (LinkageError | SecurityException unreadable) {
+			return false;
+		}
+	}
+
+	/**
+	 * Tells whether a class or interface outside the code, at or above a type, has
+	 * a method the given one could stand for: the same name, as many parameters,
+	 * and each of them at least as wide.
+	 *
+	 * @param type              the type to start at, or {@code null}
+	 * @param own               the method of the code
+	 * @param restrictedPackage the package holding the student code
+	 * @return whether there is one
+	 */
+	private static boolean isDeclaredByALibraryAbove(@Nullable Class<?> type, @Nonnull Method own,
+			@Nullable String restrictedPackage) {
+		if (type == null) {
+			return false;
+		}
+		return !isStudentFrame(type.getName(), restrictedPackage)
+				&& Arrays.stream(type.getDeclaredMethods()).anyMatch(method -> couldBeOverriddenBy(method, own))
+				|| isDeclaredByALibraryAbove(type.getSuperclass(), own, restrictedPackage)
+				|| Arrays.stream(type.getInterfaces())
+						.anyMatch(above -> isDeclaredByALibraryAbove(above, own, restrictedPackage));
+	}
+
+	/**
+	 * Tells whether a method has the name of another one and as many parameters,
+	 * each at least as wide.
+	 *
+	 * @param method the method of a library
+	 * @param own    the method of the code
+	 * @return whether the second could stand for the first
+	 */
+	private static boolean couldBeOverriddenBy(@Nonnull Method method, @Nonnull Method own) {
+		Class<?>[] wide = method.getParameterTypes();
+		Class<?>[] narrow = own.getParameterTypes();
+		if (!method.getName().equals(own.getName()) || wide.length != narrow.length) {
+			return false;
+		}
+		for (int i = 0; i < wide.length; i++) {
+			if (!wide[i].isAssignableFrom(narrow[i])) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
 	 * Performs the file check behind {@link #checkFileSystemInteraction}, which calls it
 	 * only for the outermost advice on a thread. Throws a {@link SecurityException}
 	 * naming the blocked file operation when the policy forbids it.
@@ -5334,6 +5465,11 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				&& !isJdkArchiveReceiver(instance, declaringTypeName)) {
 			throw new SecurityException(localize("security.advice.file.system.unknown.action", "archive receiver"));
 		}
+		if (instance != null && thisJoinPoint.getSignature() instanceof MethodSignature called
+				&& isStudentFrame(declaringTypeName, restrictedPackage) && isMethodOfOwnNameOnly(
+						called.getDeclaringType(), methodName, parameterTypeNames(called), restrictedPackage)) {
+			return;
+		}
 		@Nullable
 		String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
 		if ("inspect".equals(action)) {
@@ -5343,6 +5479,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		if ("getResourceAsStream".equals(methodName)) {
 			instance = null;
+			attributes = new Object[0];
+		}
+		if (instance != null && isStudentFrame(instance.getClass().getName(), restrictedPackage)) {
 			attributes = new Object[0];
 		}
 		boolean mayRunOtherCode = mayRunOtherCodeBeforeWriting(declaringTypeName + "." + methodName, methodName,
@@ -5370,7 +5509,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return;
 		}
 		if (checkTempFileCreationSpecialCase(action, declaringTypeName, methodName, parameters, systemMethodToCheck,
-				studentCalledMethod, fullMethodSignature, thisJoinPoint)) {
+				studentCalledMethod, fullMethodSignature, thisJoinPoint)
+				|| checkTempFolderCreationSpecialCase(action, declaringTypeName, methodName, parameters,
+						systemMethodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint)) {
 			return;
 		}
 		if (isPreferencesBackingStore(declaringTypeName)) {
@@ -5399,8 +5540,10 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if (mayRunOtherCode) {
 			actionsToValidate = List.of(Map.entry(WRITE_ACTION, true), Map.entry("overwrite", true));
 		}
-		@Nullable
-		Object[] checkedParameters = logFilesToCheck(declaringTypeName, methodName, parameters);
+		boolean logHandler = isLogFileHandlerCreation(declaringTypeName, methodName);
+		if (logHandler) {
+			actionsToValidate = List.of(Map.entry("overwrite", true), Map.entry("create", true));
+		}
 		@Nonnull
 		IgnoreValues ignoredParameters = parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature),
 				methodName, parameters, instance);
@@ -5409,7 +5552,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			String actionToCheck = WRITE_ACTION.equals(actionCheck.getKey())
 					? resolveWriteAction(parameters, ignoredParameters)
 					: actionCheck.getKey();
-			createsAFile |= "create".equals(actionToCheck);
+			createsAFile |= !logHandler && "create".equals(actionToCheck);
+			@Nullable
+			Object[] checkedParameters = logFilesToCheck(actionToCheck, declaringTypeName, methodName, parameters);
 			boolean allowNonExistingPaths = Boolean.TRUE.equals(actionCheck.getValue());
 			@Nullable
 			final String[] allowedPaths = isWriteThroughOpenFile(actionToCheck, instance)

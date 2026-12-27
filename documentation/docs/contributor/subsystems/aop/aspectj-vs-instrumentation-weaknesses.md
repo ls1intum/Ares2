@@ -95,6 +95,11 @@ layer AspectJ did not weave escapes enforcement:
   It reads the pointcuts of the aspects, so it refuses only code that the
   aspects check on a direct call. The next point and the one on `notify`
   describe this refusal.
+- In Precompile no agent prepares the classes, so AspectJ checks the values given
+  to the constructor of a student class that extends a stream, reader or writer.
+  It refuses text that is no permitted path there, although the class opens no
+  file. Instrumentation, and AspectJ in Postcompile, check the `super(...)` call
+  instead.
 - Ares accepts an override that calls the method it overrides once and with its
   own parameters, because AspectJ checks the code that calls the override. An
   override that does more than that must not take a parameter whose content can

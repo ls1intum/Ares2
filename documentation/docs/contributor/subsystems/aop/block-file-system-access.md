@@ -414,6 +414,10 @@ Write APIs listed below modify existing content or attributes.
 | java.util.zip.InflaterOutputStream | `<new>` | ✅ | ✅ |
 | javax.print.DocPrintJob | print | ✅ | ✅ |
 
+> **Note:** Ares checks a new `FileHandler` by the files its pattern can name, see `logFilesToCheck()`. Files that do not exist, the lock file among them, need the create rule. So does the folder of the names that a higher unique number gives. Files that exist need the overwrite rule. A handler that keeps several files or has a size limit writes to its own files again and needs both rules for all of them. Byte Buddy sees the Java library delete the lock file and rename older logs as well. `isLogHandlerTidyingUp()` lets these steps pass where the rules of the opening cover the files.
+
+> **Note:** Code can extend a stream, reader, writer or `Properties` and keep text in a field or take text in its constructor. That text is no path. Both backends skip the constructor of a student class itself and check its `super(...)` call and what it does inside. They skip the fields a student class declares, and a method that only shares its name with a library method. In Precompile, AspectJ has no agent that sees `super(...)`, so it still checks the values given to such a constructor.
+
 **Writes a named file inside the Java library**
 
 | Class (fully qualified) | Method | Pointcut in AspectJ | Pointcut in Byte Buddy |
@@ -548,6 +552,8 @@ Link creation APIs and conditional creates (e.g., `FileChannel.open` with create
 | java.nio.file.Files | createTempDirectory | ✅ | ✅ |
 | java.nio.file.spi.FileSystemProvider | createDirectory | ✅ | ✅ |
 
+> **Note:** `checkTempFolderCreationSpecialCase()` checks `Files.createTempDirectory` by the folder that holds the new one, the named or the default one. The start of the name is no path. `File.mkdirs` and `Files.createDirectories` make the missing folders above a permitted one as well. AspectJ checks only the call. Byte Buddy sees each step and lets these pass in `isCreationOfAMissingParent()`, but only a folder strictly above a path of the create list, and only while the library method itself makes it.
+
 ---
 
 <a id="25-what-are-the-monitored-delete-operations"></a>
@@ -587,13 +593,16 @@ Delete APIs listed below can remove files and empty directories.
 
 **Monitored in delete pointcuts too (can delete source file)**
 
-> **Note:** Both backends monitor `Files.move`, `FileSystemProvider.move` and `SecureDirectoryStream.move` under READ, WRITE and DELETE, since a move reads and deletes its source and writes its target. The read and delete firings check the source, the write firing the target. The source needs read and delete. The target needs create when it is missing and overwrite when it exists. `copy` stays out of the delete pointcuts of both backends, because copying does not delete the source.
+> **Note:** Both backends monitor `Files.move`, `FileSystemProvider.move`, `SecureDirectoryStream.move` and `File.renameTo` under READ, WRITE and DELETE, since a move reads and deletes its source and writes its target. The read and delete firings check the source, the write firing the target. The source needs read and delete. The target needs create when it is missing and overwrite when it exists. `copy` stays out of the delete pointcuts of both backends, because copying does not delete the source.
 
 | Class (fully qualified) | Method | Pointcut in AspectJ | Pointcut in Byte Buddy |
 | --- | --- | --- | --- |
+| java.io.File | renameTo | ✅ | ✅ |
 | java.nio.file.Files | move | ✅ | ✅ |
 | java.nio.file.spi.FileSystemProvider | move | ✅ | ✅ |
 | java.nio.file.SecureDirectoryStream | move | ✅ | ✅ |
+
+> **Note:** Output thrown away with `Redirect.DISCARD` needs no file rule. Byte Buddy sees the opening of the null device for it and lets exactly that opening pass.
 
 > **Note:** Both backends check a process redirect where the code names the file. `ProcessBuilder.redirectOutput`, `redirectError`, `Redirect.to` and `Redirect.appendTo` count as a write: a create for a missing file, an overwrite for an existing one. `redirectInput` and `Redirect.from` count as a read. On Windows the Java runtime opens a redirect file natively when the process starts, so no later check sees it. A file that `Redirect.appendTo` names before it exists is therefore checked only as a create on Windows, even when a later start of the same builder appends to it. The static checks list these methods too, so a policy without any file rule refuses them before the tests run.
 
@@ -614,7 +623,7 @@ Execute APIs listed below trigger execution-like behaviour on files.
 
 **Executes the file on the console (command line execution)**
 
-> **Note:** `ProcessBuilder.start()` and `Runtime.exec()` are handled by the **Command System** rather than the File System in both AspectJ and Byte Buddy modes, as they execute commands rather than individual files. `ProcessBuilder.startPipeline()` has no direct pointcut in either the file system or the command system; it is only caught indirectly (an attribute-filter rule exists for it, and its internal thread creation triggers the Thread system). The File System pointcuts for execute only cover library loading (`load`/`loadLibrary`) and Desktop launches.
+> **Note:** `ProcessBuilder.start()` and `Runtime.exec()` are handled by the **Command System** rather than the File System in both AspectJ and Byte Buddy modes, as they execute commands rather than individual files. The Command System handles `ProcessBuilder.startPipeline()` too. The File System pointcuts for execute only cover library loading (`load`/`loadLibrary`) and Desktop launches.
 
 | Class (fully qualified) | Method | Pointcut in AspectJ | Pointcut in Byte Buddy |
 | --- | --- | --- | --- |

@@ -9,6 +9,7 @@ import java.io.Writer;
 import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.InaccessibleObjectException;
+import java.lang.reflect.Method;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
@@ -174,12 +175,12 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	/**
 	 * The JDK classes whose subclasses share their argument rules. A call on a
 	 * subclass of one, a student's own included, that has no rule of its own is
-	 * read with the rule of the method it inherits, so an attribute or child name
-	 * is never taken for a path.
+	 * read with the rule of the method it inherits, so an attribute, child name or
+	 * comment is never taken for a path.
 	 */
 	@Nonnull
 	private static final List<String> CLASSES_SHARING_ARGUMENT_RULES = List.of("javax.swing.filechooser.FileSystemView",
-			"java.nio.file.spi.FileSystemProvider");
+			"java.nio.file.spi.FileSystemProvider", "java.util.Properties");
 
 	/**
 	 * The prefix of the JDK's own nested readers, such as the one
@@ -220,6 +221,12 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		IgnoreValues exact = FILE_SYSTEM_IGNORE_PARAMETERS_EXCEPT.get(methodKey);
 		if (exact != null) {
 			return exact;
+		}
+		if (isTempFolderCreation(methodKey)) {
+			return parameters != null && parameters.length == 2 ? IgnoreValues.ALL : IgnoreValues.allExcept(0);
+		}
+		if (parameters != null && isJdkAttributeSetting(methodKey, methodName, parameters, instance)) {
+			return IgnoreValues.allExcept(0);
 		}
 		if (DATA_OUTPUT_PAYLOAD_METHODS.contains(methodName) && implementsByName(instance, "java.io.DataOutput")) {
 			return IgnoreValues.ALL;
@@ -1218,8 +1225,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 					foldersAboveCount);
 		} else {
 			touchedPath = parameters == null || parameters.length == 0 ? null
-					: findProtectedPathOf(onEntries, parameters, protectedPathIgnoreValues(declaringTypeName,
-							methodName, parameters, instance, parameterIgnoreValues(
+					: findProtectedPathOf(onEntries, parameters,
+							protectedPathIgnoreValues(methodName, parameters, instance, parameterIgnoreValues(
 									declaringTypeName + "." + methodName, methodName, parameters, instance)),
 							protectedPaths, foldersAboveCount);
 		}
@@ -1267,18 +1274,14 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	/**
 	 * Which arguments the policy-file check reads as paths. It refuses an invalid
-	 * path, so it skips the attribute name and value of {@code setAttribute} on
-	 * {@code Files} or a JDK file system, and the attribute name a JDK user-defined
-	 * attribute view writes, each only for the JDK's own parameter types. Every
-	 * other call, a look-alike of other code included, keeps the rule the
-	 * allow-list uses, given as {@code allowListRule}.
+	 * path, so it skips the attribute name a JDK user-defined attribute view
+	 * writes, only for the JDK's own parameter types. Every other call, a
+	 * look-alike of other code included, keeps the rule the allow-list uses, given
+	 * as {@code allowListRule}.
 	 */
 	@Nonnull
-	private static IgnoreValues protectedPathIgnoreValues(@Nonnull String declaringTypeName, @Nonnull String methodName,
-			@Nonnull Object[] parameters, @Nullable Object instance, @Nonnull IgnoreValues allowListRule) {
-		if (isJdkAttributeSetting(declaringTypeName, methodName, parameters, instance)) {
-			return IgnoreValues.allExcept(0);
-		}
+	private static IgnoreValues protectedPathIgnoreValues(@Nonnull String methodName, @Nonnull Object[] parameters,
+			@Nullable Object instance, @Nonnull IgnoreValues allowListRule) {
 		if ("write".equals(methodName) && instance instanceof java.nio.file.attribute.UserDefinedFileAttributeView
 				&& instance.getClass().getClassLoader() == null && parameters.length == 2
 				&& parameters[0] instanceof String && parameters[1] instanceof java.nio.ByteBuffer) {
@@ -1291,9 +1294,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * Whether the call is {@code setAttribute(Path, String, Object, LinkOption...)}
 	 * of {@code Files} or of a file system provider of the JDK.
 	 */
-	private static boolean isJdkAttributeSetting(@Nonnull String declaringTypeName, @Nonnull String methodName,
+	private static boolean isJdkAttributeSetting(@Nonnull String methodKey, @Nonnull String methodName,
 			@Nonnull Object[] parameters, @Nullable Object instance) {
-		boolean jdkOwner = "java.nio.file.Files".equals(declaringTypeName)
+		boolean jdkOwner = "java.nio.file.Files.setAttribute".equals(methodKey)
 				|| instance instanceof java.nio.file.spi.FileSystemProvider
 						&& instance.getClass().getClassLoader() == null;
 		return "setAttribute".equals(methodName) && jdkOwner && parameters.length == 4 && parameters[0] instanceof Path
@@ -1309,8 +1312,6 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	@Nullable
 	private static Object[] changeTargetsOf(@Nonnull String declaringTypeName, @Nonnull String methodName,
 			@Nullable Object[] parameters, @Nullable Object instance) {
-		@Nonnull
-		String methodKey = declaringTypeName + "." + methodName;
 		boolean fileChannel = "java.nio.channels.FileChannel".equals(declaringTypeName)
 				|| instance instanceof FileChannel;
 		if (fileChannel && "transferFrom".equals(methodName)) {
@@ -1319,7 +1320,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		if (fileChannel && "transferTo".equals(methodName)) {
 			return isolateParameter(parameters, 2);
 		}
-		if ("java.util.Properties.store".equals(methodKey) || "java.util.Properties.storeToXML".equals(methodKey)) {
+		boolean properties = "java.util.Properties".equals(declaringTypeName)
+				|| instance instanceof java.util.Properties;
+		if (properties && ("store".equals(methodName) || "storeToXML".equals(methodName))) {
 			return isolateParameter(parameters, 0);
 		}
 		return null;
@@ -1977,16 +1980,16 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * The files a log handler can write, for the allow-list: each numbered file it
-	 * keeps and its lock file, with the unique number zero, for each generation the
-	 * folder holding the names a higher unique number gives, as the JDK counts that
-	 * number up while another handler holds the lock, and every link under such a
-	 * name. Any other call keeps its arguments. A handler keeping more than
-	 * {@link #MAX_LOG_FILES_CHECKED} files is refused.
+	 * The files a log handler can create, or those it can overwrite: each file it
+	 * keeps and its lock file with the unique number zero, every existing entry of
+	 * a fitting name, and for new files the folder of the names a higher unique
+	 * number gives, as the JDK counts it up while another handler holds the lock. A
+	 * handler that writes to its files again needs both rules for all of them. Any
+	 * other call keeps its arguments. Too many files are refused.
 	 */
 	@Nullable
-	private static Object[] logFilesToCheck(@Nonnull String declaringTypeName, @Nonnull String methodName,
-			@Nullable Object[] parameters) {
+	private static Object[] logFilesToCheck(@Nonnull String action, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nullable Object[] parameters) {
 		if (!isLogFileHandlerCreation(declaringTypeName, methodName)) {
 			return parameters;
 		}
@@ -2000,49 +2003,59 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		String text = template.toString();
 		@Nonnull
 		List<Object> files = new ArrayList<>();
+		boolean reuses = reusesItsLogFiles(parameters);
+		boolean creates = "create".equals(action);
+		@Nonnull
+		List<Path> named = entriesNamedLikeLogFiles(template.toAbsolutePath(), count);
+		named.add(Path.of(logFileName(text, 0) + LOG_LOCK_SUFFIX));
 		for (int generation = 0; generation < count; generation++) {
-			files.add(Path.of(logFileName(text, generation)));
-			files.add(uniqueNumberFolder(text, generation));
+			named.add(Path.of(logFileName(text, generation)));
+			if (creates || reuses) {
+				files.add(uniqueNumberFolder(text, generation));
+			}
 		}
-		files.add(Path.of(logFileName(text, 0) + LOG_LOCK_SUFFIX));
-		files.addAll(linksNamedLikeLogFiles(template.toAbsolutePath(), count));
+		named.stream().filter(file -> reuses || creates != Files.exists(file)).forEach(files::add);
 		return files.toArray();
 	}
 
 	/**
-	 * The links already standing where a log handler could write: a file or lock
-	 * file under any number it can take, and a folder whose name holds a number.
-	 * Writing through one changes the file it leads to, which a rule for the folder
-	 * holding the link does not cover.
+	 * Whether a log handler may write to a file again that it made itself: it keeps
+	 * several files and renames them, or starts over at a size limit.
+	 */
+	private static boolean reusesItsLogFiles(@Nullable Object[] parameters) {
+		return logFileCount(parameters) > 1 || parameters != null && parameters.length >= 3
+				&& parameters[1] instanceof Number limit && limit.longValue() > 0;
+	}
+
+	/**
+	 * The entries already standing where a log handler could write: a file, lock
+	 * file or link under any number it can take, and a folder whose name holds a
+	 * number. Writing through a link changes the file it leads to, which a rule for
+	 * the folder holding the link does not cover.
 	 *
 	 * @param template the log file name with markers for the numbers, absolute
 	 * @param count    how many files the handler keeps
-	 * @return the links and the folders to check
+	 * @return the entries and the folders to check
 	 */
 	@Nonnull
-	private static List<Path> linksNamedLikeLogFiles(@Nonnull Path template, int count) {
+	private static List<Path> entriesNamedLikeLogFiles(@Nonnull Path template, int count) {
 		@Nonnull
-		List<Path> links = new ArrayList<>();
+		List<Path> entries = new ArrayList<>();
 		@Nullable
 		Path name = template.getFileName();
 		@Nullable
 		Path parent = template.getParent();
 		if (name == null || parent == null) {
-			return links;
+			return entries;
 		}
 		for (@Nonnull
 		Path folder : logFolders(template, count)) {
 			if (holdsLogNumber(parent.toString())) {
-				links.add(folder);
+				entries.add(folder);
 			}
-			for (@Nonnull
-			Path entry : entriesNamedLike(folder, name.toString(), count)) {
-				if (Files.isSymbolicLink(entry)) {
-					links.add(entry);
-				}
-			}
+			entries.addAll(entriesNamedLike(folder, name.toString(), count));
 		}
-		return links;
+		return entries;
 	}
 
 	/**
@@ -2766,9 +2779,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	/**
 	 * Tells whether a call writes through a file the code already opened: a file
-	 * channel or a {@code RandomAccessFile}. Such a write is allowed where the
-	 * policy lets the file be overwritten, or where a checked opening of the code
-	 * created the file under a create rule.
+	 * channel, a {@code RandomAccessFile} or a log handler. Such a write is allowed
+	 * where the policy lets the file be overwritten, or where a checked opening of
+	 * the code created the file under a create rule.
 	 *
 	 * @param action   the action being checked
 	 * @param instance the receiver of the call
@@ -2777,7 +2790,17 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	private static boolean isWriteThroughOpenFile(@Nonnull String action, @Nullable Object instance) {
 		return "overwrite".equals(action)
 				&& (instance instanceof FileChannel || instance instanceof java.nio.channels.AsynchronousFileChannel
-						|| instance instanceof java.io.RandomAccessFile);
+						|| instance instanceof java.io.RandomAccessFile || isLogHandlerOfTheJdk(instance));
+	}
+
+	/**
+	 * Tells whether an object is the JDK's own log handler for files.
+	 *
+	 * @param object the object, or {@code null}
+	 * @return whether it is one
+	 */
+	private static boolean isLogHandlerOfTheJdk(@Nullable Object object) {
+		return isJdkObject(object) && "java.util.logging.FileHandler".equals(object.getClass().getName());
 	}
 
 	/**
@@ -2786,6 +2809,13 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 */
 	@Nonnull
 	private static final ThreadLocal<String> ALLOWED_CREATION = new ThreadLocal<>();
+
+	/**
+	 * Set while a log handler the code makes itself is being opened, once Ares
+	 * allowed that opening.
+	 */
+	@Nonnull
+	private static final ThreadLocal<Boolean> LOG_HANDLER_BEING_OPENED = new ThreadLocal<>();
 
 	/**
 	 * The open files whose opening Ares allowed as the creation of a new file, held
@@ -2968,6 +2998,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * @param failed whether the opening threw
 	 */
 	public static void rememberCreatedHandle(@Nullable Object handle, boolean failed) {
+		rememberLogHandler(handle);
 		@Nullable
 		String created = ALLOWED_CREATION.get();
 		if (created == null && ARCHIVE_BEING_OPENED.get() == null || !enterAdvice()) {
@@ -2992,6 +3023,23 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 		} finally {
 			exitAdvice();
+		}
+	}
+
+	/**
+	 * Remembers a log handler of the JDK whose opening Ares allowed on this thread.
+	 * The check of that opening covered every file the handler writes to.
+	 *
+	 * @param handler the new object, or {@code null}
+	 */
+	private static void rememberLogHandler(@Nullable Object handler) {
+		if (!isLogHandlerOfTheJdk(handler) || LOG_HANDLER_BEING_OPENED.get() == null) {
+			return;
+		}
+		LOG_HANDLER_BEING_OPENED.remove();
+		synchronized (HANDLES_CREATED_UNDER_CHECK) {
+			forgetHandlesOfAnotherPolicy();
+			HANDLES_CREATED_UNDER_CHECK.put(handler, Boolean.TRUE);
 		}
 	}
 
@@ -3414,7 +3462,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	// <editor-fold desc="Copy/transfer per-parameter role special case (I-114)">
 
 	/**
-	 * Checks a copy, a move or a channel transfer side by side, since each side
+	 * Checks a copy, move, rename or channel transfer side by side, since each side
 	 * needs its own permission: the source is read, and deleted by a move, and the
 	 * target is written. Each firing checks the sides its action stands for, see
 	 * {@link #checkMoveRole} and {@link #checkTransferRole}.
@@ -3432,6 +3480,14 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		if ((filesOrProvider || secureDirectory) && "move".equals(methodName)) {
 			checkMoveRole(action, parameters, secureDirectory ? 2 : 1, secureDirectory, fileSystemMethodToCheck,
 					studentCalledMethod, fullMethodSignature);
+			return true;
+		}
+		if (instance instanceof File && "renameTo".equals(methodName)) {
+			if ("overwrite".equals(action) || !isStepOfThePreferencesStore()) {
+				checkMoveRole(action,
+						new Object[] { instance, parameterAt(parameters, 0), StandardCopyOption.REPLACE_EXISTING }, 1,
+						false, fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+			}
 			return true;
 		}
 		if (filesOrProvider && "copy".equals(methodName)) {
@@ -3501,6 +3557,47 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
+	 * Tells whether a call is {@code Files.createTempDirectory}. Its first argument
+	 * is the folder to make it in or, without one, only the start of a name.
+	 *
+	 * @param methodKey the called method as declaring type and name
+	 * @return whether it is that method
+	 */
+	private static boolean isTempFolderCreation(@Nonnull String methodKey) {
+		return "java.nio.file.Files.createTempDirectory".equals(methodKey);
+	}
+
+	/**
+	 * Decides a {@code Files.createTempDirectory} call on the folder the JDK makes
+	 * the new one in, the named or the default one. That folder needs a
+	 * {@code pathsAllowedToBeCreated} entry, also when it is the default.
+	 *
+	 * @return {@code true} if the call was that method and is allowed,
+	 *         {@code false} for any other call
+	 * @throws SecurityException if the call is not allowed or fits no overload
+	 */
+	private static boolean checkTempFolderCreationSpecialCase(@Nonnull String action, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nullable Object[] parameters, @Nonnull String fileSystemMethodToCheck,
+			@Nullable String studentCalledMethod, @Nonnull String fullMethodSignature) {
+		if (!isTempFolderCreation(declaringTypeName + "." + methodName)) {
+			return false;
+		}
+		if (!"create".equals(action)) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", action));
+		}
+		int count = parameters == null ? -1 : parameters.length;
+		if (count != 2 && !(count == 3 && parameters[0] instanceof Path)) {
+			throw AresSecurityViolation.create(UNINSPECTABLE, "create", fullMethodSignature,
+					localize("security.advice.file.system.malformed.temp.file.creation", fileSystemMethodToCheck,
+							fullMethodSignature));
+		}
+		Object folder = count == 3 ? parameters[0] : requireFrozenDefaultTempDirectory();
+		checkSinglePathRole("create", getValueFromSettings("pathsAllowedToBeCreated"), new Object[] { folder }, true,
+				fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+		return true;
+	}
+
+	/**
 	 * Tells whether a call is {@code Files.createTempFile} or
 	 * {@code File.createTempFile}.
 	 *
@@ -3547,12 +3644,17 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	 * directory the JDK will write to, so the call is refused whatever the policy
 	 * lists, with the same message as any access without trusted start-up.
 	 *
+	 * @return that directory
 	 * @throws SecurityException if no default temp directory was fixed
 	 */
-	private static void requireFrozenDefaultTempDirectory() {
-		if (frozenDefaultTempDirectory() == null) {
+	@Nonnull
+	private static String requireFrozenDefaultTempDirectory() {
+		@Nullable
+		String directory = frozenDefaultTempDirectory();
+		if (directory == null) {
 			throw new SecurityException(localize("security.advice.trusted.startup.missing"));
 		}
+		return directory;
 	}
 
 	/**
@@ -4899,10 +5001,11 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
-	 * The JDK method that asks about the folders above the one it creates.
+	 * The JDK methods that ask about the folders above the one they create.
 	 */
 	@Nonnull
-	private static final Set<String> CREATE_DIRECTORIES_METHODS = Set.of("java.nio.file.Files.createDirectories");
+	private static final Set<String> CREATE_DIRECTORIES_METHODS = Set.of("java.nio.file.Files.createDirectories",
+			"java.io.File.mkdirs");
 
 	/**
 	 * The JDK methods that look for a class to load it. While one of them runs, the
@@ -5187,6 +5290,197 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
+	 * Tells whether the JDK's store for {@code Preferences} on Linux renames its
+	 * own file. The call on the store was checked with its own rule already.
+	 *
+	 * @return {@code true} for such a step
+	 */
+	private static boolean isStepOfThePreferencesStore() {
+		return isOwnStepOfJdkMethod(frame -> isMethod(frame, "java.io.File", "renameTo"),
+				frame -> "java.util.prefs.FileSystemPreferences".equals(frame.getClassName()));
+	}
+
+	/**
+	 * Tells whether a JDK log handler tidies up files of its own: it deletes its
+	 * lock file when it is closed, or deletes and renames its numbered files when
+	 * it starts the next one. The rules it was opened with allow that. The file
+	 * names come from the pattern Ares checked at the opening.
+	 *
+	 * @param methodName the called method
+	 * @param parameters its arguments
+	 * @param instance   the receiver, or {@code null}
+	 * @return {@code true} for a step that needs no further check
+	 */
+	private static boolean isLogHandlerTidyingUp(@Nonnull String methodName, @Nullable Object[] parameters,
+			@Nullable Object instance) {
+		boolean deletes = "delete".equals(methodName);
+		if (!(instance instanceof File file) || !deletes && !"renameTo".equals(methodName)) {
+			return false;
+		}
+		if (deletes && file.getPath().endsWith(LOG_LOCK_SUFFIX) && isStepOfLogHandler(methodName, "close")) {
+			return isEntryAllowedFor("create", file) || isEntryAllowedFor("overwrite", file);
+		}
+		return isStepOfLogHandler(methodName, "rotate") && isEntryAllowedFor("overwrite", file)
+				&& (deletes || isEntryAllowedFor("overwrite", parameterAt(parameters, 0)));
+	}
+
+	/**
+	 * Tells whether a method of the JDK's log handler called a method of
+	 * {@code File} itself.
+	 *
+	 * @param fileMethod    the called method
+	 * @param handlerMethod the method of the handler
+	 * @return whether it did
+	 */
+	private static boolean isStepOfLogHandler(@Nonnull String fileMethod, @Nonnull String handlerMethod) {
+		return isOwnStepOfJdkMethod(frame -> isMethod(frame, "java.io.File", fileMethod),
+				frame -> isMethod(frame, "java.util.logging.FileHandler", handlerMethod));
+	}
+
+	/**
+	 * Tells whether a rule covers a file at its own place, without following a link
+	 * lying there.
+	 *
+	 * @param action the action of the rule
+	 * @param file   the file, or {@code null}
+	 * @return whether the rule covers it
+	 */
+	private static boolean isEntryAllowedFor(@Nonnull String action, @Nullable Object file) {
+		@Nullable
+		String[] allowedPaths = getValueFromSettings(settingKeyOf(action));
+		return file != null && checkValuesOfAction(true, namedLinksOf(action, allowedPaths), new Object[] { file },
+				allowedPaths, IgnoreValues.NONE, true) == null;
+	}
+
+	/**
+	 * Tells whether {@code File.mkdirs} or {@code Files.createDirectories} makes a
+	 * missing folder above one the policy lets the code create. The call itself was
+	 * checked; without that folder the permitted one could not be made. A call of
+	 * the code for such a folder is checked as before.
+	 *
+	 * @param action     the action
+	 * @param methodName the called method
+	 * @param parameters its arguments
+	 * @param instance   the receiver, or {@code null}
+	 * @return {@code true} for a step that needs no further check
+	 */
+	private static boolean isCreationOfAMissingParent(@Nonnull String action, @Nonnull String methodName,
+			@Nullable Object[] parameters, @Nullable Object instance) {
+		if (!"create".equals(action)) {
+			return false;
+		}
+		boolean madeByTheJdk = switch (methodName) {
+		case "mkdir" -> isOwnStepOfJdkMethod(frame -> isMethod(frame, "java.io.File", "mkdir"),
+				frame -> isMethod(frame, "java.io.File", "mkdirs"));
+		case "mkdirs" -> isJdkMethodCalledDirectlyBy("java.io.File", "mkdirs", "mkdirs");
+		case "createDirectory" -> isOwnStepOfJdkMethod(
+				frame -> Set.of("createDirectory", "createAndCheckIsDirectory").contains(frame.getMethodName()),
+				frame -> isMethod(frame, "java.nio.file.Files", "createDirectories"));
+		default -> false;
+		};
+		@Nullable
+		String[] allowedPaths = getValueFromSettings("pathsAllowedToBeCreated");
+		@Nullable
+		FileTarget folder = madeByTheJdk && allowedPaths != null
+				? variableToTarget(instance instanceof File ? instance : parameterAt(parameters, 0), true)
+				: null;
+		return folder != null && isStrictAncestorOfAny(folder.path().toString(), allowedPaths);
+	}
+
+	/**
+	 * Tells whether the JDK opens the null device for a command whose output is
+	 * thrown away with {@code Redirect.DISCARD}. The JDK holds that file itself and
+	 * nothing written to it is kept.
+	 *
+	 * @param declaringTypeName the called method's class
+	 * @param methodName        the called method
+	 * @param parameters        its arguments
+	 * @return {@code true} for such an opening
+	 */
+	private static boolean isOpeningForDiscardedOutput(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nullable Object[] parameters) {
+		return "java.io.FileOutputStream".equals(declaringTypeName) && "<init>".equals(methodName)
+				&& parameterAt(parameters, 0) == ProcessBuilder.Redirect.DISCARD.file()
+				&& isOwnStepOfJdkMethod(
+						frame -> isMethod(frame, "java.io.FileOutputStream", "<init>")
+								|| isMethod(frame, "java.lang.ProcessImpl", "newFileOutputStream"),
+						frame -> isMethod(frame, "java.lang.ProcessImpl", "start"));
+	}
+
+	/**
+	 * Tells whether the code itself declares the called method and no library class
+	 * above it has a method it could stand for. Such a method only shares a name
+	 * with one that uses files; what it does inside is checked on its own.
+	 *
+	 * @param type              the class the method is called on
+	 * @param methodName        the called method
+	 * @param parameterTypes    its parameter types by JVM name
+	 * @param restrictedPackage the package holding the student code
+	 * @return whether the call itself needs no check
+	 */
+	private static boolean isMethodOfOwnNameOnly(@Nonnull Class<?> type, @Nonnull String methodName,
+			@Nonnull String[] parameterTypes, @Nullable String restrictedPackage) {
+		try {
+			for (Class<?> current = type; current != null
+					&& isStudentFrame(current.getName(), restrictedPackage); current = current.getSuperclass()) {
+				for (Method declared : current.getDeclaredMethods()) {
+					if (declared.getName().equals(methodName) && Arrays.equals(parameterTypes,
+							Arrays.stream(declared.getParameterTypes()).map(Class::getName).toArray())) {
+						return !isDeclaredByALibraryAbove(type, declared, restrictedPackage);
+					}
+				}
+			}
+			return false;
+		} catch (LinkageError | SecurityException unreadable) {
+			return false;
+		}
+	}
+
+	/**
+	 * Tells whether a class or interface outside the code, at or above a type, has
+	 * a method the given one could stand for: the same name, as many parameters,
+	 * and each of them at least as wide.
+	 *
+	 * @param type              the type to start at, or {@code null}
+	 * @param own               the method of the code
+	 * @param restrictedPackage the package holding the student code
+	 * @return whether there is one
+	 */
+	private static boolean isDeclaredByALibraryAbove(@Nullable Class<?> type, @Nonnull Method own,
+			@Nullable String restrictedPackage) {
+		if (type == null) {
+			return false;
+		}
+		return !isStudentFrame(type.getName(), restrictedPackage)
+				&& Arrays.stream(type.getDeclaredMethods()).anyMatch(method -> couldBeOverriddenBy(method, own))
+				|| isDeclaredByALibraryAbove(type.getSuperclass(), own, restrictedPackage)
+				|| Arrays.stream(type.getInterfaces())
+						.anyMatch(above -> isDeclaredByALibraryAbove(above, own, restrictedPackage));
+	}
+
+	/**
+	 * Tells whether a method has the name of another one and as many parameters,
+	 * each at least as wide.
+	 *
+	 * @param method the method of a library
+	 * @param own    the method of the code
+	 * @return whether the second could stand for the first
+	 */
+	private static boolean couldBeOverriddenBy(@Nonnull Method method, @Nonnull Method own) {
+		Class<?>[] wide = method.getParameterTypes();
+		Class<?>[] narrow = own.getParameterTypes();
+		if (!method.getName().equals(own.getName()) || wide.length != narrow.length) {
+			return false;
+		}
+		for (int i = 0; i < wide.length; i++) {
+			if (!wide[i].isAssignableFrom(narrow[i])) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
 	 * Checks one file-system call against the policy. A call without a method or
 	 * class name is refused.
 	 *
@@ -5235,12 +5529,18 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			if (fileSystemMethodToCheck == null) {
 				ALLOWED_CREATION.remove();
 				ARCHIVE_BEING_OPENED.remove();
+				LOG_HANDLER_BEING_OPENED.remove();
 				return;
 			}
 			if (("java.util.jar.JarFile".equals(declaringTypeName) || "java.util.zip.ZipFile".equals(declaringTypeName))
 					&& ("entries".equals(methodName) || "getInputStream".equals(methodName))
 					&& !isJdkArchiveReceiver(instance, declaringTypeName)) {
 				throw new SecurityException(localize("security.advice.file.system.unknown.action", "archive receiver"));
+			}
+			if (isStudentFrame(declaringTypeName, restrictedPackage)
+					&& ("<init>".equals(methodName) || instance != null && isMethodOfOwnNameOnly(instance.getClass(),
+							methodName, parameterTypeNames(methodSignature), restrictedPackage))) {
+				return;
 			}
 			@Nullable
 			String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
@@ -5255,6 +5555,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				instance = null;
 				attributes = new Object[0];
 			}
+			if (instance != null && isStudentFrame(instance.getClass().getName(), restrictedPackage)) {
+				attributes = new Object[0];
+			}
 			if (namesAFileForTheJdk(declaringTypeName + "." + methodName, methodName, instance)) {
 				attributes = new Object[0];
 			}
@@ -5267,11 +5570,16 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			refuseChangeWhileATargetIsHeld(action, methodName, parameters, instance, fileSystemMethodToCheck,
 					studentCalledMethod, fullMethodSignature);
 			if (isStepOfWritingAnArchive(methodName, parameters)
+					|| isCreationOfAMissingParent(action, methodName, parameters, instance)
+					|| isOpeningForDiscardedOutput(declaringTypeName, methodName, parameters)
 					|| isAllowedStepOfCopyingBetweenFileSystems(declaringTypeName, methodName, parameters)) {
 				return;
 			}
 			checkMoveAddsNoAccess(action, declaringTypeName, methodName, parameters, instance, fileSystemMethodToCheck,
 					studentCalledMethod, fullMethodSignature);
+			if (isLogHandlerTidyingUp(methodName, parameters, instance)) {
+				return;
+			}
 			if (checkLinkSpecialCase(action, declaringTypeName, methodName, parameters, instance,
 					fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature)) {
 				return;
@@ -5281,7 +5589,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				return;
 			}
 			if (checkTempFileCreationSpecialCase(action, declaringTypeName, methodName, parameters,
-					fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature)) {
+					fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature)
+					|| checkTempFolderCreationSpecialCase(action, declaringTypeName, methodName, parameters,
+							fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature)) {
 				return;
 			}
 			if (isStepOnOwnPictureCache(declaringTypeName, methodName, instance)) {
@@ -5289,8 +5599,10 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 			checkLinkReplacedByPicture(declaringTypeName, methodName, parameters, fileSystemMethodToCheck,
 					studentCalledMethod, fullMethodSignature);
-			@Nullable
-			Object[] checkedParameters = logFilesToCheck(declaringTypeName, methodName, parameters);
+			boolean logHandler = isLogFileHandlerCreation(declaringTypeName, methodName);
+			if (logHandler) {
+				actionsToValidate = List.of(Map.entry("overwrite", true), Map.entry("create", true));
+			}
 			IgnoreValues ignoredParameters = parameterIgnoreValues(declaringTypeName + "." + methodName, methodName,
 					parameters, instance);
 			boolean createsAFile = false;
@@ -5302,9 +5614,10 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 					continue;
 				}
 				checkFileSystemInteractionForAction(actionToCheck, Boolean.TRUE.equals(actionCheck.getValue()),
-						declaringTypeName, methodName, methodSignature, attributes, checkedParameters, instance,
+						declaringTypeName, methodName, methodSignature, attributes,
+						logFilesToCheck(actionToCheck, declaringTypeName, methodName, parameters), instance,
 						fileSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
-				createsAFile |= "create".equals(actionToCheck);
+				createsAFile |= !logHandler && "create".equals(actionToCheck);
 			}
 			if (opensOnTheJdkDefaultIocp(declaringTypeName, methodName, parameters, instance)) {
 				JavaInstrumentationAdviceThreadSystemToolbox.checkThreadTheJdkStartsFor(IOCP_THREAD_TASK,
@@ -5312,6 +5625,9 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			}
 			if (createsAFile) {
 				noteAllowedCreation(parameters, ignoredParameters);
+			}
+			if (logHandler) {
+				LOG_HANDLER_BEING_OPENED.set(Boolean.TRUE);
 			}
 			noteArchiveOpening(methodName, parameters, instance);
 		} finally {

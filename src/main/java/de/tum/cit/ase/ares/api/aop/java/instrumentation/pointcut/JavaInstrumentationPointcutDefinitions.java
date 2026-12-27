@@ -495,7 +495,7 @@ public final class JavaInstrumentationPointcutDefinitions {
 					List.of("read", "readBoolean", "readByte", "readChar", "readDouble", "readFloat", "readFully",
 							"readInt", "readLine", "readLong", "readShort", "readUnsignedByte", "readUnsignedShort",
 							"readUTF")),
-			Map.entry("java.io.File", List.of("normalizedList", "list", "listFiles", "listRoots")),
+			Map.entry("java.io.File", List.of("normalizedList", "list", "listFiles", "listRoots", "renameTo")),
 			// java.nio
 			// Note: "copy" is also registered in METHODS_WHICH_CAN_OVERWRITE_FILES below:
 			// the
@@ -710,7 +710,7 @@ public final class JavaInstrumentationPointcutDefinitions {
 			// a delete, so the instrumentation backend must too (engine symmetry).
 			Map.entry("java.awt.Desktop", List.of("moveToTrash")),
 			// java.io
-			Map.entry("java.io.File", List.of("delete", "deleteOnExit")),
+			Map.entry("java.io.File", List.of("delete", "deleteOnExit", "renameTo")),
 			// java.nio
 			Map.entry("java.nio.file.Files", List.of("delete", "deleteIfExists", "move")),
 			Map.entry("java.nio.file.spi.FileSystemProvider", List.of("delete", "deleteIfExists", "move")),

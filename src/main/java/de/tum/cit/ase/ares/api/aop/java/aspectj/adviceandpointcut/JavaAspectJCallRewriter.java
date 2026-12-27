@@ -581,9 +581,6 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean ofInterface) {
 				boolean ofSameName = !"<init>".equals(name) && methodName.equals(name);
 				boolean throughSuper = opcode == Opcodes.INVOKESPECIAL && isThroughSuper(owner, name);
-				if (throughSuper && "<init>".equals(name) && "()V".equals(descriptor)) {
-					checkedOverrides.add(JavaAspectJRewrittenClasses.EMPTY_SUPER);
-				}
 				if (throughSuper && !((name + descriptor).equals(methodKey) && handsOn)
 						&& mayBeChecked(owner, name, descriptor)) {
 					changed = true;

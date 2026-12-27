@@ -7,6 +7,7 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.io.File+.list(..)) ||
                     call(* java.io.File+.listFiles(..)) ||
                     call(* java.io.File+.listRoots(..)) ||
+                    call(* java.io.File+.renameTo(..)) ||
                     call(* java.io.RandomAccessFile+.read(..)) ||
                     // These methods open the file they are given inside the JDK, which is not
                     // woven, so the call itself is checked. Overloads that name no file but a
@@ -179,6 +180,7 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
             (call(* java.awt.Desktop+.moveToTrash(..)) ||
                     call(* java.io.File+.delete(..)) ||
                     call(* java.io.File+.deleteOnExit(..)) ||
+                    call(* java.io.File+.renameTo(..)) ||
                     call(* javax.swing.plaf.basic.BasicDirectoryModel+.renameFile(..)) ||
                     call(* org.apache.commons.io.FileUtils+.forceDelete(..)) ||
                     // Preferences.removeNode removes the node from the backing store, so it is
