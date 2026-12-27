@@ -697,6 +697,67 @@ class AresAutoInjectionExtensionTest {
 	}
 
 	/**
+	 * An I/O extension a field registers through {@code @ExtendWith}, static or
+	 * not, counts as the test's own, so only it provides the console tester.
+	 *
+	 * @param fixture the fixture with such a field
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { InstanceExtendWithFieldFixture.class, StaticExtendWithFieldFixture.class })
+	void anExtendWithFieldCountsAsTheTestsOwn(Class<?> fixture) {
+		AutoInjectionRun.run(active(), selectClass(fixture)).testEvents()
+				.assertStatistics(statistics -> statistics.failed(0).succeeded(1));
+	}
+
+	/**
+	 * A test whose instance field registers the I/O extension through
+	 * {@code @ExtendWith}.
+	 */
+	static class InstanceExtendWithFieldFixture {
+		/** The extension under test. */
+		@RegisterExtension
+		static final AresAutoInjectionExtension EXTENSION = recordingExtension();
+
+		/** A field that registers the I/O extension. */
+		@ExtendWith(JupiterIOExtension.class)
+		Object io;
+
+		/**
+		 * A test that gets the console tester from the field's I/O extension only.
+		 *
+		 * @param tester the console tester
+		 */
+		@Test
+		void test(IOTester tester) {
+			assertTrue(tester != null);
+		}
+	}
+
+	/**
+	 * A test whose static field registers the I/O extension through
+	 * {@code @ExtendWith}.
+	 */
+	static class StaticExtendWithFieldFixture {
+		/** The extension under test. */
+		@RegisterExtension
+		static final AresAutoInjectionExtension EXTENSION = recordingExtension();
+
+		/** A field that registers the I/O extension. */
+		@ExtendWith(JupiterIOExtension.class)
+		static Object io;
+
+		/**
+		 * A test that gets the console tester from the field's I/O extension only.
+		 *
+		 * @param tester the console tester
+		 */
+		@Test
+		void test(IOTester tester) {
+			assertTrue(tester != null);
+		}
+	}
+
+	/**
 	 * The console delegate is made before the first test object is built, so a
 	 * stream the object keeps from its constructor is Ares's.
 	 */

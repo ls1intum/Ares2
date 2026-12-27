@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.StringReader;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -126,6 +127,24 @@ class ProjectWiringTest {
 				.setConfiguration(configuration);
 		BothLanguages.assertRefused(AresRefusal.class, () -> ProjectWiring.configureSurefire(project, parameters, null),
 				BothLanguages.PLUGIN, "ares.maven.parameter.preset", "ares.is-enabled-for-this-exercise");
+	}
+
+	/**
+	 * A setting of the project's own whose value ends in a backslash, or whose name
+	 * holds a space, does not swallow or change the autodetection setting Ares adds
+	 * after it.
+	 */
+	@Test
+	void aProjectSettingEndingInABackslashKeepsAutodetectionOn() throws IOException {
+		Map<String, String> parameters = new LinkedHashMap<>();
+		parameters.put(ProjectWiring.AUTODETECTION, "true");
+		Properties read = new Properties();
+		read.load(new StringReader(ProjectWiring.joined("x = one\\\n  ", parameters)));
+		assertEquals("true", read.getProperty(ProjectWiring.AUTODETECTION), read.toString());
+		assertEquals("one", read.getProperty("x"), read.toString());
+		Properties spaced = new Properties();
+		spaced.load(new StringReader(ProjectWiring.joined("a\\ b=\\ c\\:d", Map.of())));
+		assertEquals(" c:d", spaced.getProperty("a b"), spaced.toString());
 	}
 
 	/** A Windows path keeps its backslashes in the properties format. */

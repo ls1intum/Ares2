@@ -431,16 +431,7 @@ final class ProjectWiring {
 	 * @throws AresRefusal naming the first such setting
 	 */
 	private static void refusePresetParameters(String existing) throws AresRefusal {
-		if (existing == null) {
-			return;
-		}
-		Properties preset = new Properties();
-		try {
-			preset.load(new StringReader(existing));
-		} catch (IOException exception) {
-			throw new UncheckedIOException(exception);
-		}
-		for (String key : preset.stringPropertyNames()) {
+		for (String key : presetParameters(existing).stringPropertyNames()) {
 			String lower = key.toLowerCase(Locale.ROOT);
 			if (lower.startsWith(AresSettings.PREFIX) || lower.startsWith(AUTODETECTION_PREFIX)) {
 				throw AresMessages.refusal("ares.maven.parameter.preset", key);
@@ -449,8 +440,29 @@ final class ProjectWiring {
 	}
 
 	/**
-	 * Adds the JUnit settings after the project's own, in the properties format
-	 * Surefire reads.
+	 * The JUnit settings the project hands over itself, read the way Surefire reads
+	 * them.
+	 *
+	 * @param existing the project's configurationParameters, or null
+	 * @return the settings, none for null
+	 */
+	private static Properties presetParameters(String existing) {
+		Properties preset = new Properties();
+		if (existing != null) {
+			try {
+				preset.load(new StringReader(existing));
+			} catch (IOException exception) {
+				throw new UncheckedIOException(exception);
+			}
+		}
+		return preset;
+	}
+
+	/**
+	 * Writes the project's own JUnit settings, as read, and then the Ares ones, in
+	 * the properties format Surefire reads. Writing what was read, not the
+	 * project's text, keeps a value ending in a backslash from swallowing the next
+	 * setting.
 	 *
 	 * @param existing   the project's configurationParameters, or null
 	 * @param parameters the settings to add
@@ -458,22 +470,64 @@ final class ProjectWiring {
 	 */
 	static String joined(String existing, Map<String, String> parameters) {
 		StringBuilder text = new StringBuilder();
-		if (existing != null && !existing.isBlank()) {
-			text.append(existing.strip()).append('\n');
-		}
-		parameters.forEach((key, value) -> text.append(key).append('=').append(escaped(value)).append('\n'));
+		Properties preset = presetParameters(existing);
+		preset.stringPropertyNames().stream().sorted()
+				.forEach(key -> appendSetting(text, key, preset.getProperty(key)));
+		parameters.forEach((key, value) -> appendSetting(text, key, value));
 		return text.toString();
 	}
 
 	/**
+	 * Adds one setting as a line of the properties format.
+	 *
+	 * @param text  the text to add to
+	 * @param key   the setting's name
+	 * @param value the setting's value
+	 */
+	private static void appendSetting(StringBuilder text, String key, String value) {
+		text.append(escapedKey(key)).append('=').append(escaped(value)).append('\n');
+	}
+
+	/**
 	 * Escapes a value for the properties format, so a Windows path keeps its
-	 * backslashes.
+	 * backslashes and a leading space or a line break stays part of the value.
 	 *
 	 * @param value the value
 	 * @return the escaped value
 	 */
 	static String escaped(String value) {
-		return value.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r");
+		String text = escapedControls(value);
+		return text.startsWith(" ") ? "\\" + text : text;
+	}
+
+	/**
+	 * Escapes a setting's name for the properties format, so a space, an equals
+	 * sign, a colon or a comment sign stays part of the name.
+	 *
+	 * @param key the name
+	 * @return the escaped name
+	 */
+	static String escapedKey(String key) {
+		StringBuilder text = new StringBuilder();
+		for (char character : escapedControls(key).toCharArray()) {
+			if (" =:#!".indexOf(character) >= 0) {
+				text.append('\\');
+			}
+			text.append(character);
+		}
+		return text.toString();
+	}
+
+	/**
+	 * Escapes the backslash and the characters that end or blank a line in the
+	 * properties format.
+	 *
+	 * @param text the text
+	 * @return the escaped text
+	 */
+	private static String escapedControls(String text) {
+		return text.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t").replace("\f",
+				"\\f");
 	}
 
 	/**

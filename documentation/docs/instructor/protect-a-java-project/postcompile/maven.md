@@ -59,7 +59,7 @@ The plugin changes the build in memory while Maven reads it, never the `pom.xml`
 - **The policy check**, as the goal `check-policy`, before Maven compiles anything. It fails the build when the policy names a Gradle configuration, or a backend that the settings switch off.
 - **The reserved-package boundary**, as the goal `verify-reserved-packages`, once Maven has copied the resources and again before the tests run. See [below](#reject-student-classes-in-reserved-packages).
 - **The readiness lines** in the build log, the first one from the goal `readiness` once both checks passed ([Auto-Injection](../auto-injection.md#the-readiness-line)), with `buildTool=MAVEN` and a `JAVA_USING_MAVEN_*` configuration.
-- **Your test classes**, as every class compiled into `target/test-classes`, even one the policy does not list ([Auto-Injection](../auto-injection.md#test-classes-the-policy-does-not-list)).
+- **Your test classes**, as every class compiled into the test output folder, `target/test-classes` unless `<testOutputDirectory>` names another, even one the policy does not list ([Auto-Injection](../auto-injection.md#test-classes-the-policy-does-not-list)).
 - **A run with only Jupiter tests.** Ares stops a run in which another engine found a test. A JUnit 4 vintage engine that Surefire adds by itself finds none and does not stop it ([Auto-Injection](../auto-injection.md#what-ares-supervises)).
 
 Each goal runs on its own as well, for example `mvn ares:check-policy`.

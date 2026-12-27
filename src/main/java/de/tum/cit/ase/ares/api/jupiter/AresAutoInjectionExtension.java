@@ -44,6 +44,7 @@ import org.junit.jupiter.api.extension.TestInstantiationAwareExtension;
 import org.junit.jupiter.api.extension.TestTemplateInvocationContext;
 import org.junit.jupiter.api.extension.TestTemplateInvocationContextProvider;
 import org.junit.platform.commons.support.AnnotationSupport;
+import org.junit.platform.commons.support.HierarchyTraversalMode;
 import org.junit.platform.commons.support.ReflectionSupport;
 
 import de.tum.cit.ase.ares.api.io.PermanentConsoleStreams;
@@ -557,6 +558,7 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 		List<Object> instances = extensionContext.getTestInstances().map(TestInstances::getAllInstances)
 				.orElse(List.of());
 		for (Class<?> type = testClass; type != null; type = enclosingClassOfInner(type)) {
+			addExtendWithFields(type, instances, registered);
 			for (Field field : AnnotationSupport.findAnnotatedFields(type, RegisterExtension.class)) {
 				if (Modifier.isStatic(field.getModifiers())) {
 					registered.add(field.getType());
@@ -569,6 +571,37 @@ public class AresAutoInjectionExtension implements InvocationInterceptor, TestIn
 				}
 			}
 		}
+	}
+
+	/**
+	 * Adds what the fields of one class, inherited ones included, register through
+	 * {@code @ExtendWith}: an instance field's extensions only once a test instance
+	 * holding it exists, since JUnit registers them only then.
+	 *
+	 * @param type       the class
+	 * @param instances  the test instances that exist now
+	 * @param registered the set to add to
+	 */
+	private static void addExtendWithFields(Class<?> type, List<Object> instances, Set<Class<?>> registered) {
+		for (Field field : ReflectionSupport.findFields(type, AresAutoInjectionExtension::extendsWith,
+				HierarchyTraversalMode.TOP_DOWN)) {
+			if (Modifier.isStatic(field.getModifiers())
+					|| instances.stream().anyMatch(field.getDeclaringClass()::isInstance)) {
+				AnnotationSupport.findRepeatableAnnotations(field, ExtendWith.class)
+						.forEach(extendWith -> registered.addAll(List.of(extendWith.value())));
+			}
+		}
+	}
+
+	/**
+	 * Whether a field carries {@code @ExtendWith}, directly or through a composed
+	 * annotation.
+	 *
+	 * @param field the field
+	 * @return whether it registers an extension that way
+	 */
+	private static boolean extendsWith(Field field) {
+		return !AnnotationSupport.findRepeatableAnnotations(field, ExtendWith.class).isEmpty();
 	}
 
 	/**

@@ -621,8 +621,13 @@ class AutoInjectedTest extends SystemAccessTest {
 		parameters.put(AresAutoInjectionSettings.ENABLED, "false");
 		AutoInjectionRun.run(parameters, selectClass(HiddenBeforeDeadlineFixture.class)).testEvents()
 				.assertStatistics(statistics -> statistics.started(1).succeeded(1));
-		AutoInjectionRun.run(active(), selectClass(HiddenBeforeDeadlineFixture.class)).testEvents()
-				.assertStatistics(statistics -> statistics.succeeded(0));
+		String heldBack = Messages.localized("test_guard.hidden_test_before_deadline_message", "\u0000");
+		String heldBackStart = heldBack.substring(0, heldBack.indexOf('\u0000'));
+		EngineExecutionResults held = AutoInjectionRun.run(active(), selectClass(HiddenBeforeDeadlineFixture.class));
+		held.testEvents().assertStatistics(statistics -> statistics.started(1).failed(1).succeeded(0));
+		held.testEvents().assertThatEvents().haveExactly(1,
+				event(finishedWithFailure(instanceOf(SecurityException.class),
+						message(text -> text.startsWith(heldBackStart)))));
 	}
 
 	/**
