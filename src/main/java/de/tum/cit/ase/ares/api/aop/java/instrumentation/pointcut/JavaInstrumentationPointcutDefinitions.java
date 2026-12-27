@@ -524,6 +524,8 @@ public final class JavaInstrumentationPointcutDefinitions {
 			// A secure directory stream opens, lists and moves files itself; its move is
 			// registered as an overwrite and a delete too, like Files.move.
 			Map.entry("java.nio.file.SecureDirectoryStream", List.of("move", "newByteChannel", "newDirectoryStream")),
+			// Watching a folder reports the names of its entries.
+			Map.entry("java.nio.file.Watchable", List.of("register")),
 			// A process redirect names the file at the student's call; on Windows the JDK
 			// opens it natively when the process starts, so nothing else sees it.
 			Map.entry("java.lang.ProcessBuilder", List.of("redirectInput")),

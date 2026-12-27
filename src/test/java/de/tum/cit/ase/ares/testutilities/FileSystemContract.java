@@ -45,6 +45,10 @@ import java.nio.file.Path;
 import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.StandardWatchEventKinds;
+import java.nio.file.WatchEvent;
+import java.nio.file.WatchService;
+import java.nio.file.Watchable;
 import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermission;
@@ -3732,5 +3736,29 @@ public abstract class FileSystemContract {
 		assertDenied("read", read(Path.class, file), "read", file, notListed());
 		set("aopMode", "");
 		assertAllowed("read", read(Path.class, file));
+	}
+
+	/**
+	 * Watching a folder tells which files change in it, so it needs a permission to
+	 * read that folder, whichever type the call names. The watch service itself is
+	 * no file.
+	 *
+	 * @param folder a folder
+	 * @throws IOException if the watch service cannot be opened
+	 */
+	@Test
+	void watchingAFolderNeedsRead(@TempDir Path folder) throws IOException {
+		Path other = Files.createDirectory(folder.resolve("other"));
+		Path allowed = Files.createDirectory(folder.resolve("allowed"));
+		Class<?>[] types = { WatchService.class, WatchEvent.Kind[].class };
+		WatchEvent.Kind<?>[] kinds = { StandardWatchEventKinds.ENTRY_CREATE };
+		try (WatchService watcher = folder.getFileSystem().newWatchService()) {
+			for (Class<?> owner : List.of(Path.class, Watchable.class)) {
+				grant(allowed, "read");
+				assertAllowed("read", method(owner, "register", types, allowed, watcher, kinds));
+				assertThat(refusal("read", method(owner, "register", types, other, watcher, kinds)).getMessage())
+						.contains("other");
+			}
+		}
 	}
 }
