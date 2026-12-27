@@ -34,7 +34,7 @@ public final class ThrowableSanitizer {
 			AresSecurityViolationSanitizer.INSTANCE, AssertionFailedErrorSanitizer.INSTANCE,
 			PrivilegedExceptionSanitizer.INSTANCE, MultipleFailuresErrorSanitizer.INSTANCE,
 			MultipleAssertionsErrorSanitizer.INSTANCE, ExceptionInInitializerErrorSanitizer.INSTANCE,
-			SoftAssertionErrorSanitizer.INSTANCE);
+			SoftAssertionErrorSanitizer.INSTANCE, JUnit4AssumptionSanitizer.INSTANCE);
 
 	/**
 	 * Whether Ares knows a failure class as one it copies safely, such as JUnit's
@@ -46,6 +46,17 @@ public final class ThrowableSanitizer {
 	 */
 	public static boolean isSafeType(Class<?> type) {
 		return ThrowableSets.SAFE_TYPES.contains(type);
+	}
+
+	/**
+	 * Whether a failure class is one of JUnit 4's own failed assumptions, which
+	 * skip a test. Compares the class itself, so no subclass counts.
+	 *
+	 * @param type the failure class.
+	 * @return true for a failed JUnit 4 assumption.
+	 */
+	public static boolean isJUnit4Assumption(Class<?> type) {
+		return ThrowableSets.JUNIT4_ASSUMPTIONS.contains(type);
 	}
 
 	public static Throwable sanitize(final Throwable t) {

@@ -96,6 +96,8 @@ class ReportingUtilsMessageShapeTest {
 		TestContext hidden = TestContextFixtures.of(Fixtures.class, "plain", TestType.HIDDEN); //$NON-NLS-1$
 
 		assertHiddenFailure(ReportingUtils.processThrowable(new TestAbortedException(STUDENT_SECRET), hidden));
+		assertHiddenFailure(
+				ReportingUtils.processThrowable(new org.junit.AssumptionViolatedException(STUDENT_SECRET), hidden));
 	}
 
 	/** An abort in a public test stays an abort and keeps its reason. */
@@ -106,6 +108,17 @@ class ReportingUtilsMessageShapeTest {
 		Throwable reported = ReportingUtils.processThrowable(new TestAbortedException(STUDENT_SECRET), visible);
 
 		assertThat(reported).isInstanceOf(TestAbortedException.class).hasMessageContaining(STUDENT_SECRET);
+	}
+
+	/** A failed JUnit 4 or AssertJ assumption in a public test skips it too. */
+	@Test
+	void publicJUnit4AssumptionStaysAborted() throws Exception {
+		TestContext visible = TestContextFixtures.of(Fixtures.class, "plain", TestType.PUBLIC); //$NON-NLS-1$
+
+		Throwable reported = ReportingUtils.processThrowable(new org.junit.AssumptionViolatedException(STUDENT_SECRET),
+				visible);
+
+		assertThat(reported).isExactlyInstanceOf(TestAbortedException.class).hasMessage(STUDENT_SECRET);
 	}
 
 	/**

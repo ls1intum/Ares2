@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ParameterResolutionException;
 import org.opentest4j.AssertionFailedError;
 import org.opentest4j.MultipleFailuresError;
+import org.opentest4j.TestAbortedException;
 
 import de.tum.cit.ase.ares.api.internal.PrivilegedException;
 import de.tum.cit.ase.ares.api.localization.Messages;
@@ -577,6 +578,42 @@ class ThrowableSanitizerTest {
 
 		assertEquals("changed", copy.getMessage());
 		assertEquals("inner", copy.getCause().getMessage());
+	}
+
+	/** A subclass of JUnit 4's failed assumption, as student code may write it. */
+	static class OwnAssumption extends org.junit.AssumptionViolatedException {
+
+		/** Serial version of this test failure. */
+		private static final long serialVersionUID = 1L;
+
+		/** Creates the failure. */
+		OwnAssumption() {
+			super("own");
+		}
+	}
+
+	/**
+	 * A failed JUnit 4 assumption, which AssertJ throws too, becomes JUnit's own
+	 * abort with the same text and stack and a cleaned copy of the cause.
+	 */
+	@Test
+	void aFailedJUnit4AssumptionBecomesAnAbort() {
+		IllegalStateException cause = new IllegalStateException("inner");
+		for (Throwable original : List.of(new org.junit.AssumptionViolatedException("not yet", cause),
+				new org.junit.internal.AssumptionViolatedException("not yet", cause))) {
+			Throwable result = ThrowableSanitizer.sanitize(original);
+
+			assertEquals(TestAbortedException.class, result.getClass());
+			assertEquals(original.getMessage(), result.getMessage());
+			assertArrayEquals(original.getStackTrace(), result.getStackTrace());
+			assertCleanedCopy(cause, result.getCause());
+		}
+	}
+
+	/** A subclass someone else wrote stays an unexpected failure. */
+	@Test
+	void aSubclassOfAJUnit4AssumptionIsStillWrapped() {
+		assertInstanceOf(UnexpectedExceptionError.class, ThrowableSanitizer.sanitize(new OwnAssumption()));
 	}
 
 	/**

@@ -1564,6 +1564,62 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
+	 * With only privileged failures reported, a failed JUnit 4 or AssertJ
+	 * assumption keeps the test skipped with the policy's message alone, in the
+	 * test and in a setup method.
+	 *
+	 * @param policy the method carrying the policy.
+	 * @throws NoSuchMethodException if the fixture method is missing
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "privilegedOnlyPolicy", "privilegedHighPolicy", "privilegedDebugPolicy" })
+	void underPrivilegedOnlyAJUnit4AssumptionShowsThePolicyMessage(String policy) throws NoSuchMethodException {
+		Throwable assumption = new org.junit.AssumptionViolatedException("secret text",
+				new IllegalStateException("cause secret"));
+		TestContext context = contextFor(policy);
+		String policyMessage = ConfigurationUtils.getNonprivilegedFailureMessage(context).orElseThrow();
+		for (Throwable reported : List.of(ReportingUtils.processThrowable(assumption, context),
+				ReportingUtils.processLifecycleFailure(assumption, context))) {
+			assertThat(reported).isExactlyInstanceOf(org.opentest4j.TestAbortedException.class)
+					.hasMessage(policyMessage).hasNoCause().hasNoSuppressedExceptions();
+		}
+	}
+
+	/**
+	 * At LOW, a failed JUnit 4 or AssertJ assumption keeps the test skipped, but
+	 * its text, which may come from the tested value, is neither read nor shown.
+	 *
+	 * @throws NoSuchMethodException if the fixture method is missing
+	 */
+	@Test
+	void aJUnit4AssumptionAtLowIsSkippedWithoutItsText() throws NoSuchMethodException {
+		Locale.setDefault(Locale.ENGLISH);
+		Throwable assumption = new org.junit.AssumptionViolatedException("secret text");
+		TestContext context = contextFor("lowPolicy");
+		for (Throwable reported : List.of(ReportingUtils.processThrowable(assumption, context),
+				ReportingUtils.processLifecycleFailure(assumption, context))) {
+			assertThat(reported).isExactlyInstanceOf(org.opentest4j.TestAbortedException.class)
+					.hasMessage(UNINSPECTABLE_TEXT).hasNoCause().hasNoSuppressedExceptions();
+			assertThat(reported.getStackTrace()).isEmpty();
+		}
+	}
+
+	/**
+	 * At LOW, a failed JUnit 4 or AssertJ assumption carrying a blocked action
+	 * fails the test with the LOW text, so it cannot turn a blocked action into a
+	 * skip.
+	 *
+	 * @throws ReflectiveOperationException if the violation cannot be created
+	 */
+	@Test
+	void aJUnit4AssumptionCarryingAViolationStillFailsTheTest() throws ReflectiveOperationException {
+		Locale.setDefault(Locale.ENGLISH);
+		Throwable assumption = new org.junit.AssumptionViolatedException("not yet", realViolation());
+		assertThat(ReportingUtils.processThrowable(assumption, contextFor("lowPolicy")))
+				.isExactlyInstanceOf(SecurityException.class).hasMessage(LOW_TEXT);
+	}
+
+	/**
 	 * With only privileged failures reported, an assumption whose message is the
 	 * text of a blocked action the tested code caught stays skipped, but shows the
 	 * policy's message, so the blocked action's target never shows, in the test and

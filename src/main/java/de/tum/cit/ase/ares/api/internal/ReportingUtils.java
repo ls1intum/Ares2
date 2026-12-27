@@ -127,9 +127,9 @@ public final class ReportingUtils {
 	 * in the failure shows only its kind, as at {@code MEDIUM}, or the {@code LOW}
 	 * text at {@code LOW}, and never the text of the failures around it. Without
 	 * one, a privileged failure keeps its report, redacted as at {@code MEDIUM}
-	 * when the search could not read it completely; JUnit's own abort stays an
-	 * abort, as {@link #abortReport} says; any other failure is reported as the
-	 * instructor's text.
+	 * when the search could not read it completely; JUnit's own abort or failed
+	 * JUnit 4 assumption stays an abort, as {@link #abortReport} says; any other
+	 * failure is reported as the instructor's text.
 	 */
 	private static Throwable privilegedOnlyReport(Throwable t, Inspection inspection, TestContext context,
 			String nonprivilegedFailureMessage) {
@@ -140,18 +140,18 @@ public final class ReportingUtils {
 		if (t instanceof PrivilegedException) {
 			return inspectedReport(t, inspection, levelForABlockedAction(context), policyFile);
 		}
-		if (t.getClass() == TestAbortedException.class) {
+		if (t.getClass() == TestAbortedException.class || ThrowableSanitizer.isJUnit4Assumption(t.getClass())) {
 			return abortReport(t, nonprivilegedFailureMessage);
 		}
 		return nonprivilegedFailure(nonprivilegedFailureMessage);
 	}
 
 	/**
-	 * The report of JUnit's own abort, never a subclass student code wrote: a new
-	 * abort with the instructor's text and the abort's stack, so neither its own
-	 * message, which the tested code may have written, nor any failure it carries
-	 * is shown. Built within the bound, since reading the stack locks the abort;
-	 * when that cannot finish, the abort has no stack.
+	 * The report of an abort or failed assumption of JUnit's own, never a subclass
+	 * student code wrote: a new abort with the instructor's text and the abort's
+	 * stack, so neither its own message, which the tested code may have written,
+	 * nor any failure it carries is shown. Built within the bound, since reading
+	 * the stack locks the abort; when that cannot finish, the abort has no stack.
 	 *
 	 * @param t    the abort.
 	 * @param text the instructor's text.
@@ -226,7 +226,7 @@ public final class ReportingUtils {
 		if (inspection.violation() != null) {
 			return renderedViolation(t, inspection, level, policyFile);
 		}
-		return inspection.mayHideAViolation(level) ? uninspectable() : sanitizedWithin(t, inspection);
+		return inspection.mayHideAViolation(level) ? unreadReport(t, inspection) : sanitizedWithin(t, inspection);
 	}
 
 	/**
@@ -313,7 +313,7 @@ public final class ReportingUtils {
 		if (inspection.violation() == null) {
 			SecurityViolationFeedbackLevel level = ConfigurationUtils.getSecurityViolationFeedbackLevel(context);
 			if (inspection.mayHideAViolation(level)) {
-				return uninspectable();
+				return unreadReport(t, inspection);
 			}
 			return hidesTheTarget(level) ? sanitizedWithin(t, inspection) : t;
 		}
@@ -552,6 +552,22 @@ public final class ReportingUtils {
 		SecurityException itself = new SecurityException(inspection.violation().message());
 		itself.setStackTrace(inspection.violationStack().toArray(StackTraceElement[]::new));
 		return itself;
+	}
+
+	/**
+	 * The report of a failure whose own text must not be read or shown. A failed
+	 * JUnit 4 assumption always builds its text from the tested value, so after a
+	 * finished search it still skips its test, with the fixed text.
+	 *
+	 * @param t          the failure.
+	 * @param inspection what the search found.
+	 * @return the failure to report.
+	 */
+	private static Throwable unreadReport(Throwable t, Inspection inspection) {
+		if (inspection.complete() && ThrowableSanitizer.isJUnit4Assumption(t.getClass())) {
+			return stacklessAbort(localized("reporting.failure.uninspectable")); //$NON-NLS-1$
+		}
+		return uninspectable();
 	}
 
 	/**

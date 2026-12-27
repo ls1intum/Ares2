@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.platform.engine.TestExecutionResult;
 import org.junit.platform.testkit.engine.EngineExecutionResults;
 import org.junit.platform.testkit.engine.Event;
 
@@ -398,6 +399,21 @@ class GeneratedFailureReportingTest {
 				.isEqualTo("Ares Security Error (Reason: Student-Code; Stage: Execution): The test timed out.");
 	}
 
+	/**
+	 * A failed JUnit 4 or AssertJ assumption still skips its test, and shows none
+	 * of its text.
+	 *
+	 * @throws Exception if the run cannot be set up
+	 */
+	@Test
+	void aFailedJUnit4AssumptionStillSkipsItsTest() throws Exception {
+		EngineExecutionResults results = runJupiter("AssumptionFixture", true, Locale.ENGLISH);
+		assertThat(results.testEvents().failed().count()).isZero();
+		assertThat(results.testEvents().aborted().stream()
+				.map(event -> event.getRequiredPayload(TestExecutionResult.class).getThrowable().orElseThrow()))
+						.hasSize(2).allSatisfy(abort -> assertThat(abort).hasMessage(null).hasNoCause());
+	}
+
 	/** The reporting hook preserves hidden results from either hook order. */
 	@Test
 	void generatedHiddenMarkersKeepTheirStatusAndMessage() throws Exception {
@@ -664,6 +680,16 @@ class GeneratedFailureReportingTest {
 					void forgedTimeout() throws TimeoutException {
 						throw new TimeoutException("expected=42");
 					}
+				}
+				""");
+		Files.writeString(folder.resolve("AssumptionFixture.java"), """
+				package com.example.fixtures;
+
+				import org.junit.jupiter.api.Test;
+
+				class AssumptionFixture {
+					@Test void junit4() { org.junit.Assume.assumeTrue("secret=42", false); }
+					@Test void assertj() { org.assertj.core.api.Assumptions.assumeThat(41).isEqualTo(42); }
 				}
 				""");
 		Files.writeString(folder.resolve("HiddenMarkerFixture.java"), """
@@ -993,6 +1019,9 @@ class GeneratedFailureReportingTest {
 
 		/** A failure that wraps a blocked action, with a text of its own. */
 		private static final String WRAPPED_TEST = "com.example.fixtures.WrappedViolationTest";
+
+		/** A test whose JUnit 4 assumption fails, beside a failing test. */
+		private static final String ASSUMPTION_TEST = "com.example.fixtures.FailedAssumptionTest";
 
 		/** The message of the wrapped blocked action. */
 		private static final String VIOLATION = "Ares Security Error (Reason: Student-Code; Stage: Execution): blocked read";
@@ -1476,6 +1505,17 @@ class GeneratedFailureReportingTest {
 		}
 
 		/**
+		 * At LOW without privileged-only reporting, a failed JUnit 4 assumption skips
+		 * its test, so only the test beside it fails.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void aFailedJUnit4AssumptionSkipsAtLow() throws Exception {
+			assertThat(messages(low, ASSUMPTION_TEST, Locale.ENGLISH)).containsExactly("beside it");
+		}
+
+		/**
 		 * With privileged-only reporting at HIGH, a blocked action carrying a student
 		 * failure whose {@code toString} never returns is reported by its kind alone,
 		 * so printing the report runs no student code, in a JVM of its own.
@@ -1833,6 +1873,21 @@ class GeneratedFailureReportingTest {
 							}
 							"""
 							.formatted(VIOLATION)));
+			files.add(writeClass(sources, ASSUMPTION_TEST, """
+					import org.junit.jupiter.api.Test;
+
+					public class FailedAssumptionTest {
+						@Test
+						public void skips() {
+							org.junit.Assume.assumeTrue("not yet", false);
+						}
+
+						@Test
+						public void fails() {
+							throw new AssertionError("beside it");
+						}
+					}
+					"""));
 			return files;
 		}
 
