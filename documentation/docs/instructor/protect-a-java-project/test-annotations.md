@@ -105,7 +105,8 @@ public class PenguinTest {
 ```
 
 Like most Ares 2 annotations, `@Deadline` can be placed on the test method too (and on
-nested classes). When several are present, the one closest to the test method wins.
+nested classes). When several are present, the one closest to the test method wins. An annotation on
+an outer class covers its nested classes.
 
 The security policy can set one deadline for the whole exercise instead, under
 [`regardingTheVisibilityAndScheduleOfTheTestCases`](/contributor/subsystems/policy/security-policy-manual#774-visibility-and-schedule). A `@Deadline` on a class or method still wins over it.

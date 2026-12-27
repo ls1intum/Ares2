@@ -56,7 +56,7 @@ is written against the framework-agnostic `TestContext` rather than against JUni
 The deadline check runs in the guard **before** the test body executes. Before that deadline,
 Ares skips the body and shows the scheduling message, which names the deadline. The one exception
 is the early run: while the nearest early-run date has not passed yet, the hidden test runs. That
-date is the method's `@ActivateHiddenBefore`, else the class's, else the policy's
+date is the method's `@ActivateHiddenBefore`, else the nearest class's, else the policy's
 `theHiddenTestsAreRunBefore`, so a method date that has passed holds the test back even while a
 later policy date has not. After the
 deadline, a hidden failure keeps its grading status, but Ares replaces its failure with the fixed
