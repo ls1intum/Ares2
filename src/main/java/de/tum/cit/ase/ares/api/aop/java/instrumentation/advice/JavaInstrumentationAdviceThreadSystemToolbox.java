@@ -456,8 +456,9 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	private static final int SCOPE_STARTS_A_THREAD_PER_TASK = 3;
 
 	/**
-	 * Index, in a counted operation scope, of the pool of the supervised code whose
-	 * overriding method opened it, or {@code null} for an operation of the JDK.
+	 * Index, in a counted operation scope, of the pool or thread of the supervised
+	 * code whose overriding method opened it, or {@code null} for an operation of
+	 * the JDK.
 	 */
 	private static final int SCOPE_OWN_RECEIVER = 4;
 
@@ -612,10 +613,10 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			return false;
 		}
 		if (callsTheOverriddenOperation(scope, declaringTypeName, methodName, instance)) {
-			return TASK_COLLECTION_OPERATIONS.contains(methodName) ? passesOnAValidatedBatch(scope, parameters, outcome)
 			if (isStartOfAThread(methodName, instance)) {
 				return true;
 			}
+			return TASK_COLLECTION_OPERATIONS.contains(methodName) ? passesOnAValidatedBatch(scope, parameters, outcome)
 					: passesOnAValidatedTask(scope, parameters, outcome);
 		}
 		boolean ownExecute = "execute".equals(methodName) && !isJdkClassName(declaringTypeName);
@@ -624,12 +625,12 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		if (!isInsideCountedThreadOperation(ownExecute || ownFactory)) {
 			return false;
 		}
+		if (ownFactory) {
+			return true;
+		}
 		if (isJdkVirtualThread(instance)) {
 			Object task = taskOrNull((Thread) instance);
 			return isPoolWorkerTask(task) || consumeHandOver(scope, task) != null;
-		}
-		if (ownFactory) {
-			return true;
 		}
 		if (instance instanceof Thread thread && !runsOnlyPoolWork(thread)) {
 			boolean runsAValidatedTask = Boolean.TRUE.equals(scope[SCOPE_STARTS_A_THREAD_PER_TASK])
@@ -805,6 +806,86 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 				&& instance instanceof ForkJoinWorkerThread worker && runsOnlyPoolWork(worker)
 				&& CLASS_STACK_WALKER.walk(frames -> Boolean.valueOf(isBelowJdkFramesOnly(frames.iterator(), false,
 						frame -> "java.util.stream.AbstractPipeline".equals(frame.getClassName()))));
+	}
+
+	/** The JDK class that publishes items to subscribers. */
+	private static final String PUBLISHER_CLASS = "java.util.concurrent.SubmissionPublisher";
+
+	/** The task with which a publisher hands its items to one subscriber. */
+	private static final String PUBLISHER_DELIVERY_CLASS = PUBLISHER_CLASS + "$ConsumerTask";
+
+	/**
+	 * Tells whether a publisher of the JDK hands the task that delivers its items
+	 * to a pool or thread of the JDK, with only JDK code between. An executor of
+	 * the supervised code is still checked for what it starts itself.
+	 *
+	 * @param instance   the receiver, or {@code null}
+	 * @param parameters the arguments, or {@code null}
+	 * @return whether it is such a delivery
+	 */
+	private static boolean isDeliveryOfAPublisher(@Nullable Object instance, @Nullable Object[] parameters) {
+		Object argument = parameters == null || parameters.length == 0 ? null : parameters[0];
+		Object task = instance instanceof Thread thread && thread.getClass().getClassLoader() == null
+				? taskOrNull(thread)
+				: argument;
+		return task != null && task.getClass().getClassLoader() == null
+				&& PUBLISHER_DELIVERY_CLASS.equals(task.getClass().getName())
+				&& isBelowPublisher(frame -> PUBLISHER_CLASS.equals(frame.getClassName())
+						|| frame.getClassName().startsWith(PUBLISHER_CLASS + "$"));
+	}
+
+	/**
+	 * Tells whether only JDK code lies between this operation and a wanted method
+	 * of a publisher.
+	 *
+	 * @param wanted the method looked for
+	 * @return whether it was reached that way
+	 */
+	private static boolean isBelowPublisher(
+			@Nonnull java.util.function.Predicate<java.lang.StackWalker.StackFrame> wanted) {
+		return CLASS_STACK_WALKER
+				.walk(frames -> Boolean.valueOf(isBelowJdkFramesOnly(frames.iterator(), false, wanted)));
+	}
+
+	/**
+	 * Tells whether a delivery belongs to a {@code submit} or {@code offer} of the
+	 * supervised code, which was counted, so the delivery is not. The conditions
+	 * are those under which such a call counts.
+	 *
+	 * @param allowedThreadClasses the current thread allowances, or {@code null}
+	 * @param restrictedPackage    the package of the supervised code
+	 * @return whether the publishing call was counted already
+	 */
+	private static boolean isPartOfACountedPublication(@Nullable String[] allowedThreadClasses,
+			@Nonnull String restrictedPackage) {
+		return publisherToken(allowedThreadClasses, null) != null
+				&& isBelowPublisher(frame -> PUBLISHER_CLASS.equals(frame.getClassName())
+						&& ("submit".equals(frame.getMethodName()) || "offer".equals(frame.getMethodName())))
+				&& !isPartOfAParallelOperation() && isImmediateCallerWithinRestrictedPackage(restrictedPackage);
+	}
+
+	/**
+	 * Finds the policy entry a delivery outside {@code submit} and {@code offer}
+	 * counts as, such as the one that greets a new subscriber: the first publisher
+	 * entry with a unit left, otherwise the last one.
+	 *
+	 * @param allowedThreadClasses the current thread allowances, or {@code null}
+	 * @param allowedThreadNumbers how many are left of each, or {@code null}
+	 * @return the entry, or {@code null} if the policy names none
+	 */
+	@Nullable
+	private static String publisherToken(@Nullable String[] allowedThreadClasses,
+			@Nullable int[] allowedThreadNumbers) {
+		String token = null;
+		for (int i = 0; allowedThreadClasses != null && i < allowedThreadClasses.length; i++) {
+			if (allowedThreadClasses[i].startsWith(IMPLICIT_THREAD_OPERATION_PREFIX + "SubmissionPublisher.")) {
+				token = allowedThreadClasses[i];
+				if (allowedThreadNumbers != null && allowedThreadNumbers[i] > 0) {
+					return token;
+				}
+			}
+		}
+		return token;
 	}
 
 	/**
@@ -1495,7 +1576,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			return IMPLICIT_THREAD_OPERATION_PREFIX + methodName + ">";
 		case "submit":
 		case "offer":
-			return "java.util.concurrent.SubmissionPublisher".equals(declaringTypeName)
+			return PUBLISHER_CLASS.equals(declaringTypeName)
 					? IMPLICIT_THREAD_OPERATION_PREFIX + "SubmissionPublisher." + methodName + ">"
 					: null;
 		default:
@@ -1978,6 +2059,40 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	// <editor-fold desc="Violation analysis">
 
 	/**
+	 * Tells whether the fields of a receiver say nothing about what a call starts:
+	 * a thread runs its own class or the task it was given, an executor gets its
+	 * task as an argument, and an operation with a policy entry of its own runs no
+	 * task from a field. Any other receiver may keep the task it starts, also a
+	 * thread that was given a task and overrides {@code run}.
+	 *
+	 * @param instance      the receiver, or {@code null}
+	 * @param implicitToken the policy entry the operation counts as, or
+	 *                      {@code null}
+	 * @return whether its fields are not searched for tasks
+	 */
+	private static boolean fieldsNameNoStartedThread(@Nullable Object instance, @Nullable String implicitToken) {
+		if (instance instanceof Thread thread) {
+			return !overridesRun(thread) || threadTaskClassName(thread) == null;
+		}
+		return implicitToken != null || instance instanceof java.util.concurrent.Executor;
+	}
+
+	/**
+	 * Tells whether a thread's class has a {@code run} of its own, which need not
+	 * run the task the thread was given.
+	 *
+	 * @param thread the thread
+	 * @return whether {@code run} is not one of the JDK's, or cannot be found
+	 */
+	private static boolean overridesRun(@Nonnull Thread thread) {
+		try {
+			return thread.getClass().getMethod("run").getDeclaringClass().getClassLoader() != null;
+		} catch (NoSuchMethodException unknown) {
+			return true;
+		}
+	}
+
+	/**
 	 * Lists each distinct thread class once, and a class among the tasks of
 	 * {@code invokeAll} or {@code invokeAny} once per such task, so every task of a
 	 * batch uses one allowance of its class.
@@ -2081,40 +2196,6 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 * @author Markus Paulsen
 	 */
 	public static void checkThreadSystemInteraction(@Nonnull String action, @Nonnull String declaringTypeName,
-	/**
-	 * Tells whether the fields of a receiver say nothing about what a call starts:
-	 * a thread runs its own class or the task it was given, an executor gets its
-	 * task as an argument, and an operation with a policy entry of its own runs no
-	 * task from a field. Any other receiver may keep the task it starts, also a
-	 * thread that was given a task and overrides {@code run}.
-	 *
-	 * @param instance      the receiver, or {@code null}
-	 * @param implicitToken the policy entry the operation counts as, or
-	 *                      {@code null}
-	 * @return whether its fields are not searched for tasks
-	 */
-	private static boolean fieldsNameNoStartedThread(@Nullable Object instance, @Nullable String implicitToken) {
-		if (instance instanceof Thread thread) {
-			return !overridesRun(thread) || threadTaskClassName(thread) == null;
-		}
-		return implicitToken != null || instance instanceof java.util.concurrent.Executor;
-	}
-
-	/**
-	 * Tells whether a thread's class has a {@code run} of its own, which need not
-	 * run the task the thread was given.
-	 *
-	 * @param thread the thread
-	 * @return whether {@code run} is not one of the JDK's, or cannot be found
-	 */
-	private static boolean overridesRun(@Nonnull Thread thread) {
-		try {
-			return thread.getClass().getMethod("run").getDeclaringClass().getClassLoader() != null;
-		} catch (NoSuchMethodException unknown) {
-			return true;
-		}
-	}
-
 			@Nonnull String methodName, @Nonnull String methodSignature, @Nullable Object[] attributes,
 			@Nullable Object[] parameters, @Nullable Object instance) {
 		// Re-entrancy guard: the advice body performs file work and stack walks that
@@ -2246,8 +2327,10 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 				|| isWorkerOfAnAllowedParallelStream(instance, threadClassAllowedToBeCreated)) {
 			return;
 		}
+		boolean delivery = threadTheJdkStarts == null && isDeliveryOfAPublisher(instance, parameters);
 		if (threadTheJdkStarts == null
-				&& takeCountedOperationExemption(declaringTypeName, methodName, parameters, instance, outcome)) {
+				&& (takeCountedOperationExemption(declaringTypeName, methodName, parameters, instance, outcome)
+						|| delivery && isPartOfACountedPublication(threadClassAllowedToBeCreated, restrictedPackage))) {
 			if (outcome != null) {
 				outcome[OUTCOME_EXEMPTED] = Boolean.TRUE;
 			}
@@ -2320,6 +2403,12 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		if (isHttpClientOwnThread(instance)) {
 			threadClassNames.clear();
 			threadClassNames.add(HTTP_CLIENT_CLASS);
+		}
+		String deliveryToken = delivery ? publisherToken(threadClassAllowedToBeCreated, threadNumberAllowedToBeCreated)
+				: null;
+		if (deliveryToken != null) {
+			threadClassNames.clear();
+			threadClassNames.add(deliveryToken);
 		}
 		if (threadClassNames.isEmpty() && implicitToken != null && !isPartOfAParallelOperation()
 				&& isImmediateCallerWithinRestrictedPackage(restrictedPackage)) {
