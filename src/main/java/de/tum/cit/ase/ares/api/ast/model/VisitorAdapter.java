@@ -27,6 +27,7 @@ import com.github.javaparser.ast.expr.MethodReferenceExpr;
 import com.github.javaparser.ast.expr.ObjectCreationExpr;
 import com.github.javaparser.ast.stmt.ExplicitConstructorInvocationStmt;
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter;
+import com.github.javaparser.resolution.MethodAmbiguityException;
 
 /**
  * Adds a node to the call graph for each method and constructor of a file, and
@@ -100,9 +101,25 @@ public class VisitorAdapter extends VoidVisitorAdapter<Void> {
 			return;
 		}
 		md.findAll(MethodCallExpr.class)
-				.forEach(mce -> addEdge(vertexName, mce.resolve().getQualifiedSignature(), mce));
+				.forEach(mce -> targetsOf(mce).forEach(target -> addEdge(vertexName, target, mce)));
 		addEdges(vertexName, Stream.concat(md.findAll(MethodReferenceExpr.class).stream(),
 				md.findAll(ObjectCreationExpr.class).stream()));
+	}
+
+	/**
+	 * The method a call resolves to. Where several overloads fit and the parser
+	 * cannot choose, it is every checked method the call may reach; a call that
+	 * cannot be resolved at all stays an error.
+	 *
+	 * @param call the call
+	 * @return the qualified signatures
+	 */
+	private List<String> targetsOf(MethodCallExpr call) {
+		try {
+			return List.of(call.resolve().getQualifiedSignature());
+		} catch (@SuppressWarnings("unused") MethodAmbiguityException severalFit) {
+			return callTargets.of(call);
+		}
 	}
 
 	/**

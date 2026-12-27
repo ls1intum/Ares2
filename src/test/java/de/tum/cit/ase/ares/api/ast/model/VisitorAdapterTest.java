@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.ast.model;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.github.javaparser.ParserConfiguration;
+import com.github.javaparser.resolution.UnsolvedSymbolException;
 
 import de.tum.cit.ase.ares.api.ast.AstSourceFiles;
 
@@ -84,5 +86,27 @@ class VisitorAdapterTest {
 		assertThat(methodCallGraph.getGraph().edgeSet()).hasSize(2);
 		assertThat(methodCallGraph.getGraph().containsEdge("p.A.a()", "p.A.b()")).isTrue();
 		assertThat(methodCallGraph.getGraph().containsEdge("p.A.a()", "p.A.c()")).isTrue();
+	}
+
+	/**
+	 * A call to a library method with several overloads for basic types, which the
+	 * parser cannot choose between, adds no edge and does not stop the reading.
+	 */
+	@Test
+	void acceptsLibraryCallsWithSeveralFittingOverloads() throws IOException {
+		MethodCallGraph methodCallGraph = graphOf(
+				"int[] a(int[] n) { java.util.Arrays.sort(n); b(); return java.util.Arrays.copyOfRange(n, 0, 1); }\n"
+						+ "void b() { }",
+				Set.of());
+
+		assertThat(methodCallGraph.getGraph().edgeSet()).hasSize(1);
+		assertThat(methodCallGraph.getGraph().containsEdge("p.A.a(int[])", "p.A.b()")).isTrue();
+	}
+
+	/** A call to a method that does not exist is still an error. */
+	@Test
+	void stillRefusesACallToAnUnknownMethod() {
+		assertThatThrownBy(() -> graphOf("void a() { missing(); }", Set.of()))
+				.isInstanceOf(UnsolvedSymbolException.class);
 	}
 }

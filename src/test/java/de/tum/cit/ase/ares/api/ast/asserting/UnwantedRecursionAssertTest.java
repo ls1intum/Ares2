@@ -243,4 +243,23 @@ class UnwantedRecursionAssertTest {
 		assertThatThrownBy(UnwantedRecursionAssert::assertThatProjectSources).isInstanceOf(SecurityException.class)
 				.hasMessage(localized("security.ast.project.sources.not.found"));
 	}
+
+	/**
+	 * A merge sort that copies its halves with a library call is still found to
+	 * call itself, and one that only sorts with the library is not.
+	 *
+	 * @throws IOException if the sources cannot be written
+	 */
+	@Test
+	void findsRecursionBesideLibraryCallsWithSeveralFittingOverloads() throws IOException {
+		AstSourceFiles.write(directory, "p/A.java", "package p;\nimport java.util.Arrays;\nclass A {\n"
+				+ "void sort(int[] n) { if (n.length > 1) { sort(Arrays.copyOfRange(n, 0, n.length / 2)); } }\n}\n");
+		UnwantedRecursionAssert recursive = checking(directory);
+		assertThatThrownBy(recursive::hasNoRecursion).isInstanceOf(AssertionError.class)
+				.hasMessageContaining("p.A.sort(int[])");
+
+		AstSourceFiles.write(directory, "p/A.java",
+				"package p;\nclass A {\nvoid sort(int[] n) { java.util.Arrays.sort(n); }\n}\n");
+		assertThatCode(() -> checking(directory).hasNoRecursion()).doesNotThrowAnyException();
+	}
 }
