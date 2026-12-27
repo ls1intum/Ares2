@@ -86,7 +86,7 @@ These have no policy field. There is no syntax for permitting them, narrowly or 
 | Module system | `implAddOpens`, `implAddExports`, `privateLookupIn` |
 | Serialisation | `ObjectInputStream` and `ObjectOutputStream` |
 | JNDI | Lookups through `InitialContext` and `InitialDirContext` |
-| Environment access | `System.getenv`, `System.getProperty` and `setProperty`, `ProcessHandle` metadata, `java.lang.management.*` |
+| Environment access | `System.getenv`, `System.getProperty` and `setProperty`, `System.setOut`, `setErr` and `setIn`, `ProcessBuilder.environment`, `ProcessHandle` metadata, `java.lang.management.*`. For a line break, `System.lineSeparator()` is allowed |
 
 ### Why these are not grantable
 

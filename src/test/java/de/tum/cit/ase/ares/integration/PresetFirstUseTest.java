@@ -15,6 +15,7 @@ import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
 import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
 
+import de.tum.cit.ase.ares.integration.testuser.MockitoFirstUseUser;
 import de.tum.cit.ase.ares.integration.testuser.PresetEvidenceUser;
 import de.tum.cit.ase.ares.testutilities.FreshJvm;
 
@@ -54,6 +55,55 @@ class PresetFirstUseTest {
 		String output = runAlone(PresetEvidenceUser.class, method, directory);
 		assertTrue(output.contains("PRESET_EVIDENCE succeeded=0 failed=1"), output);
 		assertTrue(output.contains("illegally read the file") && output.contains("pom.xml"), output);
+	}
+
+	/**
+	 * Mockito prepares itself on first use. A first mock in a {@code @BeforeAll}
+	 * method of the test class does that before the student code needs it, and the
+	 * student code can then mock in every mode.
+	 *
+	 * @param mode      the mode the evidence method is named after
+	 * @param directory a folder for the output
+	 * @throws Exception if the JVM cannot be started
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "ArchunitAspectj", "ArchunitInstrumentation", "WalaAspectj", "WalaInstrumentation" })
+	void aFirstMockInTheTestClassLetsStudentCodeMock(String mode, @TempDir Path directory) throws Exception {
+		String output = PresetFirstUseTest.runAlone(MockitoFirstUseUser.class, "mocks" + mode, directory);
+		assertTrue(output.contains("PRESET_EVIDENCE succeeded=1 failed=0"), output);
+	}
+
+	/**
+	 * That first mock opens nothing else: the build file stays closed.
+	 *
+	 * @param mode      the mode the evidence method is named after
+	 * @param directory a folder for the output
+	 * @throws Exception if the JVM cannot be started
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "ArchunitAspectj", "ArchunitInstrumentation", "WalaAspectj", "WalaInstrumentation" })
+	void aFirstMockInTheTestClassOpensNothingElse(String mode, @TempDir Path directory) throws Exception {
+		String output = PresetFirstUseTest.runAlone(MockitoFirstUseUser.class, "stopsAtItsEdge" + mode, directory);
+		assertTrue(output.contains("PRESET_EVIDENCE succeeded=0 failed=1"), output);
+		assertTrue(output.contains("illegally") && output.contains("pom.xml") || output.contains("BuildFilePenguin"),
+				output);
+	}
+
+	/**
+	 * Without that first mock, the instrumentation modes refuse the files Mockito
+	 * needs when student code is the first to use it. This is the documented limit
+	 * the advice above is for.
+	 *
+	 * @param method    the evidence method
+	 * @param directory a folder for the output
+	 * @throws Exception if the JVM cannot be started
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "mockitoSufficesArchunitInstrumentation", "mockitoSufficesWalaInstrumentation" })
+	void mockitoCannotPrepareItselfInsideStudentCode(String method, @TempDir Path directory) throws Exception {
+		String output = runAlone(PresetEvidenceUser.class, method, directory);
+		assertTrue(output.contains("PRESET_EVIDENCE succeeded=0 failed=1"), output);
+		assertTrue(output.contains("MockMaker"), output);
 	}
 
 	/**
