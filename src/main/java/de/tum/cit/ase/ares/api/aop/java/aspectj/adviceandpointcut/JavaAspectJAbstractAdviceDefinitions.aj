@@ -14,6 +14,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.StringJoiner;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinWorkerThread;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -651,25 +653,99 @@ public abstract aspect JavaAspectJAbstractAdviceDefinitions {
 	}
 
 	/**
-	 * Whether the current thread goes unchecked outside a supervised test: every
-	 * thread while Ares guards nothing, such as during a deactivated policy, and
-	 * the thread that ended the last test, which runs JUnit and Ares, with each
-	 * thread it created since, until the next test is armed. Every other thread
-	 * stays checked.
+	 * Whether the current thread goes unchecked outside a supervised test: the
+	 * thread that ended the last test, which runs JUnit and Ares, with each thread
+	 * it created since, until the next test is armed. While Ares guards nothing,
+	 * such as during a deactivated policy, every other thread goes unchecked too,
+	 * unless a supervised phase left it over.
 	 *
 	 * @return {@code true} if the current thread is not checked
 	 */
 	static boolean isUncheckedOutsideASupervisedTest() {
-		if (Boolean.TRUE.equals(getValueFromSettings("supervisionSuspended"))) {
-			return true;
-		}
 		Thread endedOnThread = getValueFromSettings("supervisionEndedOnThread");
-		if (endedOnThread == null) {
-			return false;
-		}
 		InheritableThreadLocal<Object> inheritedEndMark = getValueFromSettings("INHERITED_END_MARK");
 		Object endMark = getValueFromSettings("supervisionEndMark");
-		return endedOnThread == Thread.currentThread() || endMark != null && inheritedEndMark.get() == endMark;
+		if (endedOnThread != null
+				&& (endedOnThread == Thread.currentThread() || endMark != null && inheritedEndMark.get() == endMark)) {
+			return true;
+		}
+		return Boolean.TRUE.equals(getValueFromSettings("supervisionSuspended")) && !isLeftOverThread();
+	}
+
+	/**
+	 * The field in which the JDK keeps the number of a thread, or {@code null} if
+	 * the JVM does not open it. {@code Thread.getId} can be overridden.
+	 */
+	@Nullable
+	private static final Field THREAD_NUMBER = findThreadNumber();
+
+	/**
+	 * Finds the field of a thread's number.
+	 *
+	 * @return the field, or {@code null} without {@code --add-opens} for
+	 *         {@code java.lang}
+	 */
+	@Nullable
+	private static Field findThreadNumber() {
+		try {
+			Field number = Thread.class.getDeclaredField("tid");
+			number.setAccessible(true);
+			return number;
+		} catch (@SuppressWarnings("unused") NoSuchFieldException | InaccessibleObjectException closed) {
+			return null;
+		}
+	}
+
+	/**
+	 * Whether the current thread was made during a supervised phase, or by such a
+	 * thread. Its mark or its number tells. One whose number cannot be read counts
+	 * as left over. The common pool does not, since every test shares it.
+	 *
+	 * @return {@code true} if it is left over
+	 */
+	private static boolean isLeftOverThread() {
+		if (isWorkerOfTheCommonPool(Thread.currentThread())) {
+			return false;
+		}
+		InheritableThreadLocal<Object> mark = getValueFromSettings("PHASE_MARK");
+		Object leftOver = getValueFromSettings("LEFT_OVER");
+		return mark.get() == leftOver || wasMadeInAPhase(Thread.currentThread());
+	}
+
+	/**
+	 * Whether a thread is a worker of the JDK's common pool. Only a class of the
+	 * JDK counts, as a class of the student could claim another pool.
+	 *
+	 * @param thread the thread
+	 * @return {@code true} if it is one
+	 */
+	private static boolean isWorkerOfTheCommonPool(@Nonnull Thread thread) {
+		return thread instanceof ForkJoinWorkerThread worker && worker.getClass().getClassLoader() == null
+				&& worker.getPool() == ForkJoinPool.commonPool();
+	}
+
+	/**
+	 * Whether the number of a thread lies within a closed supervised phase.
+	 *
+	 * @param thread the thread
+	 * @return {@code true} if it does, or if the number cannot be read
+	 */
+	private static boolean wasMadeInAPhase(@Nonnull Thread thread) {
+		if (THREAD_NUMBER == null) {
+			return true;
+		}
+		try {
+			long number = THREAD_NUMBER.getLong(thread);
+			long[] phases = getValueFromSettings("closedPhases");
+			for (int i = 0; i < phases.length; i += 2) {
+				if (phases[i] < number && number < phases[i + 1]) {
+					return true;
+				}
+			}
+			return false;
+		} catch (@SuppressWarnings("unused") IllegalAccessException closed) {
+			return true;
+		}
 	}
 
 	/**

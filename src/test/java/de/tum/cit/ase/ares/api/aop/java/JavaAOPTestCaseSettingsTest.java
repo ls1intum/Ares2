@@ -300,6 +300,61 @@ public class JavaAOPTestCaseSettingsTest {
 	}
 
 	/**
+	 * A phase opens once, and a pause, an end or a suspension closes it. A reset
+	 * forgets every phase.
+	 *
+	 * @throws ReflectiveOperationException if a field cannot be read
+	 */
+	@Test
+	void aPhaseIsClosedByWhateverFollowsIt() throws ReflectiveOperationException {
+		Field openedAt = settingsField("phaseOpenedAt");
+		Field closed = settingsField("closedPhases");
+		JavaAOPTestCaseSettings.reset();
+		try {
+			List<Runnable> closings = List.of(JavaAOPTestCaseSettings::pauseSupervision,
+					JavaAOPTestCaseSettings::endSupervision, JavaAOPTestCaseSettings::suspendSupervision,
+					JavaAOPTestCaseSettings::liftSuspension);
+			for (int i = 0; i < closings.size(); i++) {
+				JavaAOPTestCaseSettings.openPhase();
+				long first = openedAt.getLong(null);
+				JavaAOPTestCaseSettings.openPhase();
+				Assertions.assertEquals(first, openedAt.getLong(null));
+				closings.get(i).run();
+				closings.get(i).run();
+				Assertions.assertEquals(-1, openedAt.getLong(null));
+				long[] phases = (long[]) closed.get(null);
+				Assertions.assertEquals(2 * (i + 1), phases.length);
+				Assertions.assertEquals(first, phases[2 * i]);
+				Assertions.assertTrue(first < phases[2 * i + 1]);
+			}
+			JavaAOPTestCaseSettings.openPhase();
+			JavaAOPTestCaseSettings.reset();
+			Assertions.assertEquals(-1, openedAt.getLong(null));
+			Assertions.assertEquals(0, ((long[]) closed.get(null)).length);
+		} finally {
+			JavaAOPTestCaseSettings.reset();
+		}
+	}
+
+	/**
+	 * An abandoned run opens no phase.
+	 *
+	 * @throws ReflectiveOperationException if a field cannot be read
+	 */
+	@Test
+	void anAbandonedRunOpensNoPhase() throws ReflectiveOperationException {
+		JavaAOPTestCaseSettings.reset();
+		try {
+			JavaAOPTestCaseSettings.abandonSupervision();
+			JavaAOPTestCaseSettings.openPhase();
+			Assertions.assertEquals(-1, settingsField("phaseOpenedAt").getLong(null));
+		} finally {
+			settingsField("supervisionAbandoned").set(null, false);
+			JavaAOPTestCaseSettings.reset();
+		}
+	}
+
+	/**
 	 * Lists every setting that allows something.
 	 *
 	 * @return their fields

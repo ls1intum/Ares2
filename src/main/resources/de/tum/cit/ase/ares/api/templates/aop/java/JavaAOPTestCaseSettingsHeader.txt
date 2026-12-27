@@ -219,6 +219,25 @@ public final class JavaAOPTestCaseSettings {
     private static volatile boolean supervisionSuspended = false;
 
     /**
+     * Read by the shared runtime advice only while the checks are lifted, which
+     * never happens for a generated set.
+     */
+    private static final Object LEFT_OVER = new Object();
+
+    /** Read together with the mark above; no thread of a generated set carries it. */
+    private static final InheritableThreadLocal<Object> PHASE_MARK = new PhaseMark();
+
+    /**
+     * The class of the thread marks, which the generated agent hands to the boot
+     * class loader together with these settings.
+     */
+    private static final class PhaseMark extends InheritableThreadLocal<Object> {
+    }
+
+    /** Read together with the marks above; a generated set has no phases. */
+    private static volatile long[] closedPhases = new long[0];
+
+    /**
      * Paths no rule may let supervised code change. Precompile reads no policy file
      * while the tests run, so nothing needs this protection here.
      */

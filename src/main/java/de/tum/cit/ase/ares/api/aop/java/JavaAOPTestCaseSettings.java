@@ -6,6 +6,7 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -411,8 +412,8 @@ public final class JavaAOPTestCaseSettings {
 	private static final InheritableThreadLocal<Object> INHERITED_END_MARK = new InheritableThreadLocal<>();
 
 	/**
-	 * Whether no thread is checked at all, because Ares does not guard what runs
-	 * now: a test whose policy is deactivated, or a plain JUnit test.
+	 * Whether only left-over threads are checked, because Ares does not guard what
+	 * runs now: a test whose policy is deactivated, or a plain JUnit test.
 	 */
 	private static volatile boolean supervisionSuspended = false;
 
@@ -421,6 +422,94 @@ public final class JavaAOPTestCaseSettings {
 	 * nothing is allowed until the JVM ends.
 	 */
 	private static volatile boolean supervisionAbandoned = false;
+
+	/**
+	 * The mark of a thread that arms or pauses supervision, as the one JUnit runs
+	 * on. It never counts as left over.
+	 */
+	private static final Object HOST = new Object();
+
+	/**
+	 * The mark of a thread made during a supervised phase, and of each thread such
+	 * a one makes. While the checks are suspended, it stays checked.
+	 */
+	private static final Object LEFT_OVER = new Object();
+
+	/**
+	 * The number the JDK gave a thread when the supervised phase began, or
+	 * {@code -1} while none is open.
+	 */
+	private static volatile long phaseOpenedAt = -1;
+
+	/**
+	 * The thread numbers at the start and the end of each closed phase, in turn. A
+	 * thread with a number in between was made in that phase, also one that
+	 * inherits no mark. The array is replaced, never changed.
+	 */
+	private static volatile long[] closedPhases = new long[0];
+
+	/** The mark of each thread, {@link #HOST}, {@link #LEFT_OVER} or none. */
+	private static final InheritableThreadLocal<Object> PHASE_MARK = new PhaseMark();
+
+	/**
+	 * Decides on the mark of a new thread when it is made. A thread that JUnit runs
+	 * on can change between two phases, so no mark has to be removed later.
+	 */
+	private static final class PhaseMark extends InheritableThreadLocal<Object> {
+
+		/**
+		 * Marks a thread made by a left-over one or during a phase.
+		 *
+		 * @param parentMark the mark of the thread that makes it
+		 * @return {@link #LEFT_OVER}, or {@code null}
+		 */
+		@Override
+		protected Object childValue(Object parentMark) {
+			return parentMark == LEFT_OVER || phaseOpenedAt >= 0 ? LEFT_OVER : null;
+		}
+	}
+
+	/**
+	 * Begins a supervised phase, once its policy is armed. Each thread made from
+	 * now on, until the phase is paused or ended, counts as left over afterwards. A
+	 * phase that is open already goes on.
+	 */
+	public static void openPhase() {
+		synchronized (SETTINGS_LOCK) {
+			if (supervisionAbandoned) {
+				return;
+			}
+			PHASE_MARK.set(HOST);
+			if (phaseOpenedAt < 0) {
+				phaseOpenedAt = nextThreadNumber();
+			}
+		}
+	}
+
+	/**
+	 * Ends the open phase, if any. The caller holds {@link #SETTINGS_LOCK}.
+	 */
+	private static void closePhase() {
+		if (phaseOpenedAt < 0) {
+			return;
+		}
+		long[] phases = Arrays.copyOf(closedPhases, closedPhases.length + 2);
+		phases[phases.length - 2] = phaseOpenedAt;
+		phases[phases.length - 1] = nextThreadNumber();
+		closedPhases = phases;
+		phaseOpenedAt = -1;
+	}
+
+	/**
+	 * Takes the next number the JDK gives to a thread. It gives them in order, when
+	 * a thread is made. The thread made here is never started and inherits nothing.
+	 *
+	 * @return the number
+	 */
+	@SuppressWarnings("deprecation")
+	private static long nextThreadNumber() {
+		return new Thread(null, null, "ares-phase-number", 0, false).getId();
+	}
 
 	/**
 	 * Ends a supervised test. Every allowance goes, but the package, the test
@@ -442,11 +531,14 @@ public final class JavaAOPTestCaseSettings {
 	 * Allows nothing and suspends nothing for a phase without a policy, as
 	 * {@link #endSupervision()} does. Threads the calling thread created since the
 	 * last end stay unchecked, so one that started in such a phase is not refused
-	 * before its test.
+	 * before its test. If the phase was suspended, other threads keep the
+	 * allowances from before it, as one of the set-up needs them in the test ahead.
 	 */
 	public static void keepSupervisionEnded() {
 		synchronized (SETTINGS_LOCK) {
-			clearAllowances();
+			if (!supervisionSuspended) {
+				clearAllowances();
+			}
 			JavaAOPTestCaseSettings.supervisionSuspended = false;
 			if (supervisionEndedOnThread != Thread.currentThread()) {
 				pauseSupervision();
@@ -465,6 +557,8 @@ public final class JavaAOPTestCaseSettings {
 			if (supervisionAbandoned) {
 				return;
 			}
+			closePhase();
+			PHASE_MARK.set(HOST);
 			Object endMark = new Object();
 			INHERITED_END_MARK.set(endMark);
 			JavaAOPTestCaseSettings.supervisionEndMark = endMark;
@@ -497,7 +591,7 @@ public final class JavaAOPTestCaseSettings {
 	}
 
 	/**
-	 * Whether every check is lifted now, see {@link #suspendSupervision()}.
+	 * Whether the checks are lifted now, see {@link #suspendSupervision()}.
 	 *
 	 * @return {@code true} while a suspension holds
 	 */
@@ -516,11 +610,13 @@ public final class JavaAOPTestCaseSettings {
 	}
 
 	/**
-	 * Lifts every check, for what Ares does not guard, until a test is armed or
-	 * {@link #liftSuspension()} or {@link #endSupervision()} runs.
+	 * Lifts the checks, for what Ares does not guard, until a test is armed or
+	 * {@link #liftSuspension()} or {@link #endSupervision()} runs. A thread made
+	 * during a supervised phase stays checked and keeps the allowances there are.
 	 */
 	public static void suspendSupervision() {
 		synchronized (SETTINGS_LOCK) {
+			closePhase();
 			supervisionSuspended = !supervisionAbandoned;
 		}
 	}
@@ -564,6 +660,8 @@ public final class JavaAOPTestCaseSettings {
 			JavaAOPTestCaseSettings.consoleStreamsFoundFirst = null;
 			JavaAOPTestCaseSettings.supervisionEndedOnThread = null;
 			JavaAOPTestCaseSettings.supervisionEndMark = null;
+			JavaAOPTestCaseSettings.phaseOpenedAt = -1;
+			JavaAOPTestCaseSettings.closedPhases = new long[0];
 			JavaAOPTestCaseSettings.supervisionSuspended = false;
 		}
 	}

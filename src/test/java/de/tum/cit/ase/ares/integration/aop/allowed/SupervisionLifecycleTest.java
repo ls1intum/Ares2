@@ -8,11 +8,16 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterAll;
@@ -30,6 +35,8 @@ import org.junit.jupiter.api.extension.AfterAllCallback;
 import org.junit.jupiter.api.extension.AfterEachCallback;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.ExtensionContext;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -42,6 +49,7 @@ import org.junit.platform.testkit.engine.EngineTestKit;
 import org.junit.platform.testkit.engine.Events;
 
 import de.tum.cit.ase.ares.api.Policy;
+import de.tum.cit.ase.ares.api.StrictTimeout;
 import de.tum.cit.ase.ares.api.jupiter.Public;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.api.localization.UseLocale;
@@ -1276,5 +1284,614 @@ class SupervisionLifecycleTest {
 		ReadingCleanUp.OUTCOMES.clear();
 		assertTestsPass(fixture, 1);
 		assertEquals(List.of("read", "read"), ReadingCleanUp.OUTCOMES);
+	}
+
+	/**
+	 * Lets student code read a file each time it is asked, on the thread that runs
+	 * this task.
+	 */
+	private static final class ReadingOnDemand implements Runnable {
+
+		/** Lets the next read begin. */
+		private final Semaphore asked = new Semaphore(0);
+
+		/** Tells that the read is over. */
+		private final Semaphore answered = new Semaphore(0);
+
+		/** The student code that reads next. */
+		private volatile WorkerReader next;
+
+		/** Reads whenever asked, until its thread is interrupted. */
+		@Override
+		public void run() {
+			try {
+				while (true) {
+					asked.acquire();
+					next.run();
+					answered.release();
+				}
+			} catch (@SuppressWarnings("unused") InterruptedException stopped) {
+				Thread.currentThread().interrupt();
+			}
+		}
+
+		/**
+		 * Lets the student code read on the thread of this task.
+		 *
+		 * @param file the file to read
+		 * @return {@code read}, or how the outcome starts otherwise
+		 * @throws InterruptedException if waiting for the read is interrupted
+		 */
+		String read(String file) throws InterruptedException {
+			WorkerReader reader = new WorkerReader(file);
+			next = reader;
+			asked.release();
+			assertTrue(answered.tryAcquire(WAIT_LIMIT_NANOS, TimeUnit.NANOSECONDS), "the thread did not read");
+			return reader.outcome().replaceFirst("(?s)^refused: .*", "refused");
+		}
+	}
+
+	/** A thread that hides its number, as student code can. */
+	private static final class ThreadWithAFalseNumber extends Thread {
+
+		/**
+		 * Creates it without inherited values, so only its number tells its age.
+		 *
+		 * @param task what it runs
+		 */
+		ThreadWithAFalseNumber(Runnable task) {
+			super(null, task, "false-number", 0, false);
+		}
+
+		/** Says a number no thread has. */
+		@Override
+		@SuppressWarnings("deprecation")
+		public long getId() {
+			return Long.MAX_VALUE;
+		}
+	}
+
+	/** The tasks of the threads a fixture left running, by how each was made. */
+	private static final Map<String, ReadingOnDemand> LEFT_OVER = new LinkedHashMap<>();
+
+	/** What stops the threads of the fixtures again. */
+	private static final List<Runnable> STOPS = new ArrayList<>();
+
+	/**
+	 * Starts a thread as a daemon, so it never keeps the test JVM alive.
+	 *
+	 * @param thread the thread
+	 */
+	private static void startUntilStopped(Thread thread) {
+		thread.setDaemon(true);
+		thread.start();
+		STOPS.add(thread::interrupt);
+	}
+
+	/**
+	 * Leaves a plain thread running.
+	 *
+	 * @param name how the thread was made
+	 */
+	private static void leaveAThread(String name) {
+		ReadingOnDemand task = new ReadingOnDemand();
+		LEFT_OVER.put(name, task);
+		startUntilStopped(new Thread(task, name));
+	}
+
+	/**
+	 * Starts a single worker.
+	 *
+	 * @return its pool
+	 */
+	private static ExecutorService poolUntilStopped() {
+		ExecutorService pool = Executors.newSingleThreadExecutor(task -> {
+			Thread worker = new Thread(task, "worker");
+			worker.setDaemon(true);
+			return worker;
+		});
+		STOPS.add(pool::shutdownNow);
+		return pool;
+	}
+
+	/** Stops every thread of the fixtures. */
+	private static void stopTheThreads() {
+		STOPS.forEach(Runnable::run);
+		STOPS.clear();
+		LEFT_OVER.clear();
+	}
+
+	/**
+	 * Lets each left-over thread read the file the policy allows, which none may
+	 * once its test has ended.
+	 *
+	 * @throws InterruptedException if waiting for a read is interrupted
+	 */
+	private static void assertEveryLeftOverThreadIsRefused() throws InterruptedException {
+		Map<String, String> expected = new LinkedHashMap<>();
+		Map<String, String> outcomes = new LinkedHashMap<>();
+		for (Map.Entry<String, ReadingOnDemand> thread : LEFT_OVER.entrySet()) {
+			expected.put(thread.getKey(), "refused");
+			outcomes.put(thread.getKey(), thread.getValue().read(TRUSTED_FILE));
+		}
+		assertEquals(expected, outcomes);
+	}
+
+	/**
+	 * Lets student code read a forbidden file on threads made just now and on the
+	 * common pool, which nothing may refuse outside a supervised test.
+	 *
+	 * @throws Exception if a read fails in another way
+	 */
+	private static void assertHelpersMadeNowMayRead() throws Exception {
+		ReadingOnDemand thread = new ReadingOnDemand();
+		startUntilStopped(new Thread(thread, "helper"));
+		ReadingOnDemand withoutInheritance = new ReadingOnDemand();
+		startUntilStopped(new Thread(null, withoutInheritance, "helper", 0, false));
+		ReadingOnDemand worker = new ReadingOnDemand();
+		poolUntilStopped().execute(worker);
+		WorkerReader onTheCommonPool = new WorkerReader(FORBIDDEN_FILE);
+		CompletableFuture.runAsync(onTheCommonPool).get();
+		assertEquals(List.of("read", "read", "read", "read"), List.of(thread.read(FORBIDDEN_FILE),
+				withoutInheritance.read(FORBIDDEN_FILE), worker.read(FORBIDDEN_FILE), onTheCommonPool.outcome()));
+	}
+
+	/**
+	 * Leaves a thread running from each kind of supervised phase, and checks them
+	 * in a test with a deactivated policy.
+	 */
+	@Public
+	@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+	abstract static class LeavingFixture {
+
+		/** Whether an instance of this fixture was already built. */
+		private static boolean built;
+
+		/** Lets the first task of the worker end with a failure. */
+		private static final Semaphore FAIL_NOW = new Semaphore(0);
+
+		/** Leaves a thread of the constructor of the first test. */
+		LeavingFixture() {
+			if (!built) {
+				built = true;
+				leaveAThread("constructor");
+			}
+		}
+
+		/** Leaves a thread of the set-up. */
+		@BeforeAll
+		static void setUpLeavesAThread() {
+			built = false;
+			leaveAThread("set-up");
+		}
+
+		/**
+		 * Leaves threads of every kind. While the test runs, they may read what the
+		 * policy allows.
+		 *
+		 * @throws Exception if a thread cannot be made
+		 */
+		@Test
+		@Order(1)
+		void testLeavesThreads() throws Exception {
+			leaveAThread("thread");
+			ReadingOnDemand withoutInheritance = new ReadingOnDemand();
+			LEFT_OVER.put("without inheritance", withoutInheritance);
+			startUntilStopped(new Thread(null, withoutInheritance, "left over", 0, false));
+			ReadingOnDemand falseNumber = new ReadingOnDemand();
+			LEFT_OVER.put("false number", falseNumber);
+			startUntilStopped(new ThreadWithAFalseNumber(falseNumber));
+			ReadingOnDemand worker = new ReadingOnDemand();
+			LEFT_OVER.put("worker", worker);
+			poolUntilStopped().execute(worker);
+			if (Runtime.version().feature() >= 21) {
+				ReadingOnDemand virtual = new ReadingOnDemand();
+				LEFT_OVER.put("virtual", virtual);
+				Thread made = (Thread) Thread.class.getMethod("startVirtualThread", Runnable.class).invoke(null,
+						virtual);
+				STOPS.add(made::interrupt);
+			}
+			for (ReadingOnDemand thread : LEFT_OVER.values()) {
+				assertEquals("read", thread.read(TRUSTED_FILE));
+				assertEquals("refused", thread.read(FORBIDDEN_FILE));
+			}
+		}
+
+		/**
+		 * Leaves a worker whose first task fails only after the test, so its pool then
+		 * makes another one for the task that waits.
+		 */
+		@Test
+		@Order(2)
+		void testLeavesAFailingWorker() {
+			ExecutorService pool = poolUntilStopped();
+			pool.execute(() -> {
+				Thread.currentThread().setUncaughtExceptionHandler((thread, failure) -> thread.interrupt());
+				FAIL_NOW.acquireUninterruptibly();
+				throw new IllegalStateException("the task fails on purpose");
+			});
+			ReadingOnDemand waiting = new ReadingOnDemand();
+			LEFT_OVER.put("replaced worker", waiting);
+			pool.execute(waiting);
+		}
+
+		/** Leaves a thread made on the thread of a strict timeout. */
+		@Test
+		@StrictTimeout(60)
+		@Order(3)
+		void testWithATimeLimitLeavesAThread() {
+			leaveAThread("time limit");
+		}
+
+		/**
+		 * The argument source, which leaves a thread too.
+		 *
+		 * @return one argument
+		 */
+		static Stream<String> source() {
+			leaveAThread("argument source");
+			return Stream.of("invocation");
+		}
+
+		/**
+		 * Leaves a thread of one invocation.
+		 *
+		 * @param name how the thread was made
+		 */
+		@ParameterizedTest
+		@MethodSource("source")
+		@Order(4)
+		void invocationLeavesAThread(String name) {
+			leaveAThread(name);
+		}
+
+		/**
+		 * With a deactivated policy, left-over threads stay refused, while the test
+		 * itself and its helpers run with no restrictions.
+		 *
+		 * @throws Exception if a read fails in another way
+		 */
+		@Test
+		@Policy(activated = false)
+		@Order(5)
+		void deactivatedTestLiftsNothingForThem() throws Exception {
+			FAIL_NOW.release();
+			assertEveryLeftOverThreadIsRefused();
+			assertHelpersMadeNowMayRead();
+			assertEquals("read", new ProviderReader(FORBIDDEN_FILE).outcome());
+		}
+	}
+
+	/** A class without Ares, which runs after the fixture above. */
+	static class PlainAfterLeftOverThreads {
+
+		/**
+		 * A plain test lifts the checks only for itself and what it makes.
+		 *
+		 * @throws Exception if a read fails in another way
+		 */
+		@Test
+		void plainTestLiftsNothingForThem() throws Exception {
+			assertEveryLeftOverThreadIsRefused();
+			assertHelpersMadeNowMayRead();
+			assertEquals("read", new ProviderReader(FORBIDDEN_FILE).outcome());
+		}
+	}
+
+	/**
+	 * A parameterised class with a policy and a deactivated test, whose set-up runs
+	 * on a thread of its own.
+	 */
+	@Public
+	@ParameterizedClass
+	@ValueSource(ints = { 1, 2 })
+	@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+	abstract static class DeactivatedInsideFixture {
+
+		/** The number of the run, which JUnit needs. */
+		@Parameter
+		int run;
+
+		/**
+		 * Lets JUnit start the thread that watches its time limits, as it does for the
+		 * first one. It lives on, so a test that starts it would seem to leak it.
+		 */
+		@BeforeAll
+		@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+		static void startTheWatchOfJUnit() {
+			assertEquals("refused", new ProviderReader(FORBIDDEN_FILE).outcome());
+		}
+
+		/** What the set-up could read in the test that runs now. */
+		private String setUp;
+
+		/**
+		 * Reads on a thread of its own, and on a helper made there.
+		 *
+		 * @throws InterruptedException if waiting for the helper is interrupted
+		 */
+		@BeforeEach
+		@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+		void setUpOnAThreadOfItsOwn() throws InterruptedException {
+			ReadingOnDemand helper = new ReadingOnDemand();
+			startUntilStopped(new Thread(helper, "helper of the set-up"));
+			setUp = helper.read(FORBIDDEN_FILE) + new ProviderReader(FORBIDDEN_FILE).outcome();
+		}
+
+		/** The supervised test leaves a thread running. */
+		@Test
+		@Order(1)
+		void testLeavesAThread() {
+			assertEquals("refusedrefused", setUp);
+			leaveAThread("test in the class " + run);
+		}
+
+		/**
+		 * On the thread of JUnit, the test may do everything. A left-over thread has
+		 * what the policy of the class allows, as between two tests.
+		 *
+		 * @throws Exception if a read fails in another way
+		 */
+		@Test
+		@Policy(activated = false)
+		@Order(2)
+		void deactivatedTestMayDoEverything() throws Exception {
+			assertEquals("readread", setUp);
+			assertEquals("read", new ProviderReader(FORBIDDEN_FILE).outcome());
+			assertHelpersMadeNowMayRead();
+			for (ReadingOnDemand thread : LEFT_OVER.values()) {
+				assertEquals("refused", thread.read(FORBIDDEN_FILE));
+				assertEquals("read", thread.read(TRUSTED_FILE));
+			}
+		}
+
+		/**
+		 * The same for a test on a second thread of its own.
+		 *
+		 * @throws Exception if a read fails in another way
+		 */
+		@Test
+		@Policy(activated = false)
+		@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+		@Order(3)
+		void deactivatedTestOnAThreadOfItsOwnMayDoEverything() throws Exception {
+			deactivatedTestMayDoEverything();
+		}
+
+		/**
+		 * The policy of the class holds again.
+		 *
+		 * @throws InterruptedException if waiting for a read is interrupted
+		 */
+		@Test
+		@Order(4)
+		void laterTestHasThePolicyOfTheClass() throws InterruptedException {
+			assertEquals("refused", new ProviderReader(FORBIDDEN_FILE).outcome());
+			assertEquals("read", new ProviderReader(TRUSTED_FILE).outcome());
+			assertEquals("read", LEFT_OVER.get("test in the class " + run).read(TRUSTED_FILE));
+		}
+	}
+
+	/** A thread of the set-up that is still needed after a deactivated test. */
+	@Public
+	@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+	abstract static class ThreadOfTheSetUpFixture {
+
+		/** The task of the thread. */
+		private static ReadingOnDemand ofTheSetUp;
+
+		/** Starts the thread. */
+		@BeforeAll
+		static void startAThread() {
+			ofTheSetUp = new ReadingOnDemand();
+			startUntilStopped(new Thread(ofTheSetUp, "set-up"));
+		}
+
+		/**
+		 * The thread keeps what the policy of the class allows, and no more.
+		 *
+		 * @throws InterruptedException if waiting for a read is interrupted
+		 */
+		@Test
+		@Policy(activated = false)
+		@Order(1)
+		void threadKeepsItsAllowancesInADeactivatedTest() throws InterruptedException {
+			assertEquals("read", ofTheSetUp.read(TRUSTED_FILE));
+			assertEquals("refused", ofTheSetUp.read(FORBIDDEN_FILE));
+		}
+
+		/**
+		 * The thread works in the next supervised test as well.
+		 *
+		 * @throws InterruptedException if waiting for a read is interrupted
+		 */
+		@Test
+		@Order(2)
+		void threadReadsInTheSupervisedTest() throws InterruptedException {
+			assertEquals("read", ofTheSetUp.read(TRUSTED_FILE));
+		}
+	}
+
+	/** The left-over thread case under ArchUnit and AspectJ. */
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class LeavingArchunitAspectJ extends LeavingFixture {
+	}
+
+	/** The left-over thread case under ArchUnit and instrumentation. */
+	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class LeavingArchunitInstrumentation extends LeavingFixture {
+	}
+
+	/** The left-over thread case under WALA and AspectJ. */
+	@Policy(value = POLICIES + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class LeavingWalaAspectJ extends LeavingFixture {
+	}
+
+	/** The left-over thread case under WALA and instrumentation. */
+	@Policy(value = POLICIES + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class LeavingWalaInstrumentation extends LeavingFixture {
+	}
+
+	/** The deactivated test case under ArchUnit and AspectJ. */
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class DeactivatedInsideArchunitAspectJ extends DeactivatedInsideFixture {
+	}
+
+	/** The deactivated test case under ArchUnit and instrumentation. */
+	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class DeactivatedInsideArchunitInstrumentation extends DeactivatedInsideFixture {
+	}
+
+	/** The deactivated test case under WALA and AspectJ. */
+	@Policy(value = POLICIES + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class DeactivatedInsideWalaAspectJ extends DeactivatedInsideFixture {
+	}
+
+	/** The deactivated test case under WALA and instrumentation. */
+	@Policy(value = POLICIES + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class DeactivatedInsideWalaInstrumentation extends DeactivatedInsideFixture {
+	}
+
+	/** The set-up thread case under ArchUnit and AspectJ. */
+	@Policy(value = POLICIES + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class ThreadOfTheSetUpArchunitAspectJ extends ThreadOfTheSetUpFixture {
+	}
+
+	/** The set-up thread case under ArchUnit and instrumentation. */
+	@Policy(value = POLICIES + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class ThreadOfTheSetUpArchunitInstrumentation extends ThreadOfTheSetUpFixture {
+	}
+
+	/** The set-up thread case under WALA and AspectJ. */
+	@Policy(value = POLICIES + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	static class ThreadOfTheSetUpWalaAspectJ extends ThreadOfTheSetUpFixture {
+	}
+
+	/** The set-up thread case under WALA and instrumentation. */
+	@Policy(value = POLICIES + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	static class ThreadOfTheSetUpWalaInstrumentation extends ThreadOfTheSetUpFixture {
+	}
+
+	/**
+	 * Runs a fixture and then a plain class, checks that all of their tests passed,
+	 * and stops the threads they left.
+	 *
+	 * @param fixture the fixture of one mode
+	 * @param count   how many tests both have
+	 */
+	private static void assertPassesWithAPlainClassAfterIt(Class<?> fixture, int count) {
+		SummaryGeneratingListener results = new SummaryGeneratingListener();
+		try {
+			LauncherFactory.create()
+					.execute(LauncherDiscoveryRequestBuilder.request()
+							.selectors(selectClass(fixture), selectClass(PlainAfterLeftOverThreads.class)).build(),
+							results);
+		} finally {
+			stopTheThreads();
+		}
+		assertEquals(List.of(), results.getSummary().getFailures().stream()
+				.map(failure -> failure.getTestIdentifier().getDisplayName() + ": " + failure.getException()).toList());
+		assertEquals(count, results.getSummary().getTestsSucceededCount());
+	}
+
+	/**
+	 * Left-over threads stay refused in deactivated and plain tests, under ArchUnit
+	 * and AspectJ.
+	 */
+	@Test
+	void leftOverThreadsStayRefusedInUnguardedTestsMavenArchunitAspectJ() {
+		assertPassesWithAPlainClassAfterIt(LeavingArchunitAspectJ.class, 6);
+	}
+
+	/**
+	 * Left-over threads stay refused in deactivated and plain tests, under ArchUnit
+	 * and instrumentation.
+	 */
+	@Test
+	void leftOverThreadsStayRefusedInUnguardedTestsMavenArchunitInstrumentation() {
+		assertPassesWithAPlainClassAfterIt(LeavingArchunitInstrumentation.class, 6);
+	}
+
+	/**
+	 * Left-over threads stay refused in deactivated and plain tests, under WALA and
+	 * AspectJ.
+	 */
+	@Test
+	void leftOverThreadsStayRefusedInUnguardedTestsMavenWalaAspectJ() {
+		assertPassesWithAPlainClassAfterIt(LeavingWalaAspectJ.class, 6);
+	}
+
+	/**
+	 * Left-over threads stay refused in deactivated and plain tests, under WALA and
+	 * instrumentation.
+	 */
+	@Test
+	void leftOverThreadsStayRefusedInUnguardedTestsMavenWalaInstrumentation() {
+		assertPassesWithAPlainClassAfterIt(LeavingWalaInstrumentation.class, 6);
+	}
+
+	/**
+	 * A deactivated test in a class with a policy is not refused, under ArchUnit
+	 * and AspectJ.
+	 */
+	@Test
+	void deactivatedTestInAnActiveClassMayDoEverythingMavenArchunitAspectJ() {
+		assertPassesWithAPlainClassAfterIt(DeactivatedInsideArchunitAspectJ.class, 9);
+	}
+
+	/**
+	 * A deactivated test in a class with a policy is not refused, under ArchUnit
+	 * and instrumentation.
+	 */
+	@Test
+	void deactivatedTestInAnActiveClassMayDoEverythingMavenArchunitInstrumentation() {
+		assertPassesWithAPlainClassAfterIt(DeactivatedInsideArchunitInstrumentation.class, 9);
+	}
+
+	/**
+	 * A deactivated test in a class with a policy is not refused, under WALA and
+	 * AspectJ.
+	 */
+	@Test
+	void deactivatedTestInAnActiveClassMayDoEverythingMavenWalaAspectJ() {
+		assertPassesWithAPlainClassAfterIt(DeactivatedInsideWalaAspectJ.class, 9);
+	}
+
+	/**
+	 * A deactivated test in a class with a policy is not refused, under WALA and
+	 * instrumentation.
+	 */
+	@Test
+	void deactivatedTestInAnActiveClassMayDoEverythingMavenWalaInstrumentation() {
+		assertPassesWithAPlainClassAfterIt(DeactivatedInsideWalaInstrumentation.class, 9);
+	}
+
+	/** A set-up thread outlives a deactivated test, under ArchUnit and AspectJ. */
+	@Test
+	void threadOfTheSetUpKeepsItsAllowancesMavenArchunitAspectJ() {
+		assertPassesWithAPlainClassAfterIt(ThreadOfTheSetUpArchunitAspectJ.class, 3);
+	}
+
+	/**
+	 * A set-up thread outlives a deactivated test, under ArchUnit and
+	 * instrumentation.
+	 */
+	@Test
+	void threadOfTheSetUpKeepsItsAllowancesMavenArchunitInstrumentation() {
+		assertPassesWithAPlainClassAfterIt(ThreadOfTheSetUpArchunitInstrumentation.class, 3);
+	}
+
+	/** A set-up thread outlives a deactivated test, under WALA and AspectJ. */
+	@Test
+	void threadOfTheSetUpKeepsItsAllowancesMavenWalaAspectJ() {
+		assertPassesWithAPlainClassAfterIt(ThreadOfTheSetUpWalaAspectJ.class, 3);
+	}
+
+	/**
+	 * A set-up thread outlives a deactivated test, under WALA and instrumentation.
+	 */
+	@Test
+	void threadOfTheSetUpKeepsItsAllowancesMavenWalaInstrumentation() {
+		assertPassesWithAPlainClassAfterIt(ThreadOfTheSetUpWalaInstrumentation.class, 3);
 	}
 }

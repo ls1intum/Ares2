@@ -777,7 +777,7 @@ public class JupiterSecurityExtension
 	/**
 	 * Ends or pauses the guard once for the given context and key. While the test
 	 * is still ahead, threads keep the allowances until the next arming, or until
-	 * the context closes without one. A phase that armed no policy leaves none, but
+	 * the context closes without one. A phase that armed no policy adds none, but
 	 * its threads stay unchecked until then. Inside an armed container, the
 	 * container's guard is then armed again for what JUnit runs next. If that is
 	 * the policy that held until now, other threads keep its allowances meanwhile.
@@ -1027,7 +1027,7 @@ public class JupiterSecurityExtension
 	}
 
 	/**
-	 * Lifts every check in both copies of the settings, see
+	 * Lifts the checks in both copies of the settings, see
 	 * {@code JavaAOPTestCaseSettings.suspendSupervision}.
 	 *
 	 * @return what names this suspension for {@link #liftSuspension}
