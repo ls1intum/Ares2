@@ -7,13 +7,17 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Formattable;
 import java.util.List;
+import java.util.Scanner;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
@@ -41,15 +45,15 @@ import de.tum.cit.ase.ares.testutilities.ConsoleStreams;
 
 /**
  * Runs a class of Ares tests whose code keeps references to the standard
- * output, and checks that such a reference always writes where a direct call
- * would: into the console checker of the running test, under its output limit,
- * and never to the console. The console is a stream this test reads. Public, so
- * Ares can create the I/O manager below.
+ * streams, and checks that such a reference always works where a direct call
+ * would: it reads and writes through the console checker of the running test,
+ * under its output limit, and never through the console. The console is a
+ * stream this test reads. Public, so Ares can create the I/O manager below.
  */
 public class StoredConsoleReferenceTest {
 
 	/** The number of tests in the fixture. */
-	private static final int FIXTURE_TESTS = 14;
+	private static final int FIXTURE_TESTS = 18;
 
 	/** What reached the console while the fixture ran, and afterwards. */
 	private static final ByteArrayOutputStream CONSOLE = new ByteArrayOutputStream();
@@ -166,6 +170,26 @@ public class StoredConsoleReferenceTest {
 		assertPassed("c1_closingAStoredReferenceClosesTheCurrentCapture");
 		assertPassed("c2_theNextTestCapturesAgain");
 		assertThat(console()).doesNotContain("closed");
+	}
+
+	/**
+	 * A scanner and a reader kept in a static field each read the input of the
+	 * first test and that of a later one.
+	 */
+	@Test
+	void readersStoredDuringATestReadTheInputOfALaterTest() {
+		assertPassed("e1_storeReadersOfTheStandardInput");
+		assertPassed("e2_storedReadersReadTheInputOfALaterTest");
+	}
+
+	/**
+	 * Closing the stored standard input does not affect the next test, which sees
+	 * its own input and not the lines the test before left unread.
+	 */
+	@Test
+	void closingTheStoredInputDoesNotAffectTheNextTest() {
+		assertPassed("e3_closeTheStoredInputAndLeaveALineUnread");
+		assertPassed("e4_theNextTestReadsOnlyItsOwnInput");
 	}
 
 	/** Output printed directly is captured as before. */
@@ -301,7 +325,7 @@ public class StoredConsoleReferenceTest {
 	}
 
 	/**
-	 * Ares tests whose code keeps references to the standard output, in a fixed
+	 * Ares tests whose code keeps references to the standard streams, in a fixed
 	 * order. Run only through {@link EngineTestKit}.
 	 */
 	@Public
@@ -322,6 +346,16 @@ public class StoredConsoleReferenceTest {
 			static final PrintStream OUT = System.out;
 			/** The error output when this class was set up. */
 			static final PrintStream ERR = System.err;
+		}
+
+		/** Keeps the standard input it saw during a test, and two readers of it. */
+		static final class InputHolder {
+			/** The standard input when this class was set up. */
+			static final InputStream IN = System.in;
+			/** A scanner of the standard input. */
+			static final Scanner SCANNER = new Scanner(System.in);
+			/** A buffered reader of the standard input. */
+			static final BufferedReader READER = new BufferedReader(new InputStreamReader(System.in));
 		}
 
 		/** Keeps the destination formatting handed an object during a test. */
@@ -466,6 +500,57 @@ public class StoredConsoleReferenceTest {
 			System.out.close();
 			System.out.println("closed");
 			assertTrue(System.out.checkError());
+		}
+
+		/**
+		 * Reads one line with each of two readers set up during this test.
+		 *
+		 * @param tester the console checker of the test
+		 * @throws IOException if reading fails
+		 */
+		@Test
+		void e1_storeReadersOfTheStandardInput(IOTester tester) throws IOException {
+			tester.provideInputLines("one", "two");
+			assertEquals("one", InputHolder.SCANNER.nextLine());
+			assertEquals("two", InputHolder.READER.readLine());
+		}
+
+		/**
+		 * Reads this test's input with the readers kept before.
+		 *
+		 * @param tester the console checker of the test
+		 * @throws IOException if reading fails
+		 */
+		@Test
+		void e2_storedReadersReadTheInputOfALaterTest(IOTester tester) throws IOException {
+			tester.provideInputLines("three", "four");
+			assertEquals("three", InputHolder.SCANNER.nextLine());
+			assertEquals("four", InputHolder.READER.readLine());
+		}
+
+		/**
+		 * Reads part of the input and closes the stored standard input.
+		 *
+		 * @param tester the console checker of the test
+		 * @throws IOException if reading fails
+		 */
+		@Test
+		void e3_closeTheStoredInputAndLeaveALineUnread(IOTester tester) throws IOException {
+			tester.provideInputLines("part", "unread");
+			assertEquals('p', InputHolder.IN.read());
+			InputHolder.IN.close();
+		}
+
+		/**
+		 * Reads this test's only line and finds nothing after it.
+		 *
+		 * @param tester the console checker of the test
+		 */
+		@Test
+		void e4_theNextTestReadsOnlyItsOwnInput(IOTester tester) {
+			tester.provideInputLines("own");
+			assertEquals("own", InputHolder.SCANNER.nextLine());
+			assertThrows(IllegalStateException.class, InputHolder.IN::read);
 		}
 
 		/**

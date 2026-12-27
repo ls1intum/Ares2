@@ -10,10 +10,10 @@ import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 
 /**
- * Class for testing console input and output of programs. It replaces
- * {@code System.in} for a test, and switches the permanent streams Ares keeps
- * as {@code System.out} and {@code System.err} to its own capture, so that
- * output written through a reference kept from earlier is captured as well.
+ * Class for testing console input and output of programs. It switches the
+ * permanent streams Ares keeps as {@code System.in}, {@code System.out} and
+ * {@code System.err} to the lines it provides and to its own capture, so that a
+ * reference kept from earlier uses them as well.
  * <p>
  * <b>Thread Safety:</b> All static methods ({@link #isInstalled()},
  * {@link #installNew(boolean, long)}, {@link #uninstallCurrent()}) are
@@ -48,8 +48,6 @@ public final class IOTester {
 	 */
 	private static PrintStream[] consoleStreamsFoundFirst;
 
-	private final InputStream oldIn;
-
 	private final TestInStream in;
 	private final TestOutStream out;
 	private final TestOutStream err;
@@ -74,7 +72,6 @@ public final class IOTester {
 	 */
 	private IOTester(boolean mirrorOutput, long maxChars) {
 		PermanentConsoleStreams.install();
-		oldIn = System.in;
 
 		// initialize expected input/output management
 		inTester = new InputTester();
@@ -89,8 +86,8 @@ public final class IOTester {
 	}
 
 	/**
-	 * Puts this tester in place: replaces {@code System.in} and makes the permanent
-	 * output streams write into this tester's capture.
+	 * Puts this tester in place: makes the permanent streams read the lines this
+	 * tester provides and write into its capture.
 	 *
 	 * @throws IllegalStateException if this is not the current tester or it is
 	 *                               already in place
@@ -104,8 +101,7 @@ public final class IOTester {
 				throw new IllegalStateException(localized("io_tester.already_installed")); //$NON-NLS-1$
 			}
 			PermanentConsoleStreams.install();
-			System.setIn(in);
-			PermanentConsoleStreams.switchTo(new PrintStream(out, true, StandardCharsets.UTF_8),
+			PermanentConsoleStreams.switchTo(in, new PrintStream(out, true, StandardCharsets.UTF_8),
 					new PrintStream(err, true, StandardCharsets.UTF_8));
 
 			isInstalled = true;
@@ -113,10 +109,10 @@ public final class IOTester {
 	}
 
 	/**
-	 * Takes this tester away: puts the previous {@code System.in} back, makes the
-	 * permanent output streams write to the console again, and sets
-	 * {@code System.out} and {@code System.err} back to what they were before. Then
-	 * checks the output that was still waiting for the rest of a character.
+	 * Takes this tester away: makes the permanent streams use the console again,
+	 * and sets {@code System.in}, {@code System.out} and {@code System.err} back to
+	 * what they were before. Then checks the output that was still waiting for the
+	 * rest of a character.
 	 *
 	 * @throws IllegalStateException    if this is not the current tester in place
 	 * @throws IllegalArgumentException if the output ends within a character
@@ -126,7 +122,6 @@ public final class IOTester {
 			if (instance != this || !isInstalled) {
 				throw new IllegalStateException(localized("io_tester.not_current_instance")); //$NON-NLS-1$
 			}
-			System.setIn(oldIn);
 			PermanentConsoleStreams.switchToConsole();
 			PermanentConsoleStreams.restore();
 
