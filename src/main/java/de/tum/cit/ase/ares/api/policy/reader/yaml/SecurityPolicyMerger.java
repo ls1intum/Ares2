@@ -301,13 +301,13 @@ final class SecurityPolicyMerger {
 	/**
 	 * Merges the output category: the largest character limit wins; mirroring comes
 	 * from the nearest layer setting it; the two I/O-manager fields come together
-	 * from the nearest layer setting either, never mixed. If that layer chooses
-	 * {@code NONE}, the output settings of the layers below it are dropped.
+	 * from the nearest layer setting either. If it chooses {@code NONE}, the output
+	 * settings of the layers below it are dropped.
 	 *
 	 * @param layers the layers that set the category, bottom first.
 	 * @return the merged category; null when no layer sets it.
 	 * @throws SecurityException if a layer above one choosing {@code NONE} sets a
-	 *                           limit or mirroring, which would do nothing.
+	 *                           limit or mirroring.
 	 */
 	@Nullable
 	static OutputConfiguration mergeOutput(@Nonnull List<OutputConfiguration> layers) {
