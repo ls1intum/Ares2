@@ -467,6 +467,29 @@ public abstract class NetworkSystemContract {
 				"good.example.org:80", "security.advice.denial.reason.no.action.rule.network", connect);
 	}
 
+	/**
+	 * Reading a web address sends the request first, so without a send rule it is
+	 * refused for sending, and with all three rules it passes.
+	 *
+	 * @throws Exception if the connection object cannot be built
+	 */
+	@Test
+	void readingAUrlAlsoNeedsSend() throws Exception {
+		URL url = URI.create("http://good.example.org/").toURL();
+		URLConnection connection = url.openConnection();
+		ThrowingCallable openStream = call("connect", URL.class, "openStream", NO_TYPES, url);
+		ThrowingCallable getInputStream = call("receive", URLConnection.class, "getInputStream", NO_TYPES, connection);
+		allow(new String[] { "good.example.org" }, new int[] { 80 });
+		assertThatCode(openStream).doesNotThrowAnyException();
+		assertThatCode(getInputStream).doesNotThrowAnyException();
+		set("hostsAllowedToBeSentTo", new String[0]);
+		set("portsAllowedToBeSentTo", new int[0]);
+		String send = Messages.localized("security.advice.action.send");
+		assertRefused(openStream, "good.example.org:80", "security.advice.denial.reason.no.action.rule.network", send);
+		assertRefused(getInputStream, "good.example.org:80", "security.advice.denial.reason.no.action.rule.network",
+				send);
+	}
+
 	/** A caller outside the supervised package is not checked. */
 	@Test
 	void callerOutsideTheSupervisedPackageIsNotChecked() {

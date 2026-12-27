@@ -1295,27 +1295,16 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	// <editor-fold desc="Action derivation">
 
 	/**
-	 * Derives the list of network actions that need to be validated for a given
-	 * invocation.
-	 * <p>
-	 * Description: Most network operations perform exactly one action (connect,
-	 * send, or receive), so this returns a singleton list containing the pointcut's
-	 * default action. Four composite JDK methods each genuinely perform two
-	 * distinct actions in one call and are checked against both, independently:
-	 * {@code HttpClient.send}/{@code sendAsync} (send+receive — the response body
-	 * is available synchronously), {@code URL.openStream} (connect+receive),
-	 * {@code URLConnection.getOutputStream} (connect+send), and
-	 * {@code URLConnection.getInputStream} (connect+receive). Without this, a
-	 * SEND-allowed/RECEIVE-denied policy would still let {@code HttpClient.send}
-	 * return a full response, since only the SEND action was ever checked (I-068).
+	 * Lists the network actions one call has to be allowed to do. Most calls do
+	 * one, the default of their pointcut. A web request sends and receives, reading
+	 * a URL or its connection connects, sends the request and receives the answer,
+	 * and writing to a URL connection connects and sends. Each is checked on its
+	 * own.
 	 *
-	 * @param defaultAction the network action associated with the pointcut
-	 *                      configuration (e.g., {@code connect})
-	 * @param methodName    the name of the method invoked
-	 * @param instance      the receiver object of the intercepted call; may be null
-	 * @return ordered list of action/allow-non-existing pairs to validate
-	 * @since 2.0.0
-	 * @author Kevin Fischer
+	 * @param defaultAction the action of the pointcut, such as {@code connect}
+	 * @param methodName    the method called
+	 * @param instance      the receiver, or {@code null}
+	 * @return the actions, each with {@code false}
 	 */
 	private static List<Map.Entry<String, Boolean>> deriveActionChecks(@Nonnull String defaultAction,
 			@Nonnull String methodName, @Nullable Object instance) {
@@ -1331,13 +1320,13 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 			}
 		}
 		if (instance instanceof URL && "openStream".equals(methodName)) {
-			return List.of(Map.entry("connect", false), Map.entry("receive", false));
+			return List.of(Map.entry("connect", false), Map.entry("receive", false), Map.entry("send", false));
 		}
 		if (instance instanceof URLConnection && "getOutputStream".equals(methodName)) {
 			return List.of(Map.entry("connect", false), Map.entry("send", false));
 		}
 		if (instance instanceof URLConnection && "getInputStream".equals(methodName)) {
-			return List.of(Map.entry("connect", false), Map.entry("receive", false));
+			return List.of(Map.entry("connect", false), Map.entry("receive", false), Map.entry("send", false));
 		}
 		return Collections.singletonList(Map.entry(defaultAction, false));
 	}

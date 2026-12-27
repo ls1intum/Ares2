@@ -844,11 +844,11 @@ class JavaInstrumentationAdviceNetworkSystemToolboxTest {
 		assertActionNames(deriveActionChecks, "send", "sendAsync", httpClient, "send", "receive");
 
 		URL url = URI.create("http://example.org").toURL();
-		assertActionNames(deriveActionChecks, "connect", "openStream", url, "connect", "receive");
+		assertActionNames(deriveActionChecks, "connect", "openStream", url, "connect", "receive", "send");
 
 		URLConnection connection = url.openConnection();
 		assertActionNames(deriveActionChecks, "send", "getOutputStream", connection, "connect", "send");
-		assertActionNames(deriveActionChecks, "receive", "getInputStream", connection, "connect", "receive");
+		assertActionNames(deriveActionChecks, "receive", "getInputStream", connection, "connect", "receive", "send");
 
 		// A method/instance combination outside the four composite cases still checks
 		// only its single default action.
