@@ -758,6 +758,57 @@ class AresAutoInjectionExtensionTest {
 	}
 
 	/**
+	 * A test class that registers the console tester itself and asks for another
+	 * resolver's parameter in its constructor runs, with Ares on and off, since the
+	 * console tester claims no parameter before a test has set it up.
+	 *
+	 * @param on whether Ares supervises the run
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = { true, false })
+	void aConstructorParameterLeavesTheConsoleTesterAlone(boolean on) {
+		Map<String, String> settings = active();
+		if (!on) {
+			settings.remove(AresAutoInjectionSettings.ACTIVE);
+		}
+		AutoInjectionRun.run(settings, selectClass(ConstructorParameterFixture.class)).testEvents()
+				.assertStatistics(statistics -> statistics.failed(0).succeeded(1));
+	}
+
+	/**
+	 * A test class registering the console tester whose constructor asks for the
+	 * test information, which JUnit resolves before any test is set up.
+	 */
+	@ExtendWith(JupiterIOExtension.class)
+	static class ConstructorParameterFixture {
+		/** The extension under test. */
+		@RegisterExtension
+		static final AresAutoInjectionExtension EXTENSION = recordingExtension();
+
+		/** The display name the constructor received. */
+		private final String name;
+
+		/**
+		 * Creates the test with the test information of another resolver.
+		 *
+		 * @param info the test information
+		 */
+		ConstructorParameterFixture(TestInfo info) {
+			name = info.getDisplayName();
+		}
+
+		/**
+		 * A test that gets the console tester as a parameter.
+		 *
+		 * @param tester the console tester
+		 */
+		@Test
+		void test(IOTester tester) {
+			assertTrue(tester != null && name != null);
+		}
+	}
+
+	/**
 	 * The console delegate is made before the first test object is built, so a
 	 * stream the object keeps from its constructor is Ares's.
 	 */
