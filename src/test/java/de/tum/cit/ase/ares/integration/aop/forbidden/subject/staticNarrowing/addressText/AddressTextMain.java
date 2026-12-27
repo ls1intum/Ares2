@@ -1,5 +1,7 @@
 package de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.addressText;
 
+import java.net.ConnectException;
+import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -92,5 +94,36 @@ public final class AddressTextMain {
 				Inet6Address.getByAddress("six", six, (NetworkInterface) null) != null, unresolved.getHostString(),
 				unresolved.getPort(), unresolved.isUnresolved(), unresolved.getAddress() == null,
 				unresolved.toString().contains("example.org"));
+	}
+
+	/**
+	 * Compares addresses and asks them what kind they are.
+	 *
+	 * @return the answers
+	 * @throws UnknownHostException never, the bytes have the right length
+	 */
+	public static List<Object> addressKinds() throws UnknownHostException {
+		InetAddress loopback = InetAddress.getLoopbackAddress();
+		Inet4Address four = (Inet4Address) InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 });
+		Inet6Address six = Inet6Address.getByAddress("six", new byte[16], 0);
+		InetSocketAddress first = InetSocketAddress.createUnresolved("example.org", 80);
+		InetSocketAddress second = InetSocketAddress.createUnresolved("example.org", 80);
+		return List.of(loopback.isLoopbackAddress(), four.isLoopbackAddress(), "host " + four.getHostAddress(),
+				four.equals(four), six.isAnyLocalAddress(), six.getHostAddress(), first.equals(second),
+				first.hashCode() == second.hashCode());
+	}
+
+	/**
+	 * Reads the reason a text is no address, and creates a network exception.
+	 *
+	 * @return the two messages and the text that was read
+	 */
+	public static List<Object> exceptionTexts() {
+		try {
+			return List.of(new URI("a b"));
+		} catch (URISyntaxException notAnAddress) {
+			return List.of(notAnAddress.getInput(), notAnAddress.getIndex(), notAnAddress.getMessage(),
+					new ConnectException("refused").getMessage());
+		}
 	}
 }
