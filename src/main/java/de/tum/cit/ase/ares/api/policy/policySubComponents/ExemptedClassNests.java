@@ -667,6 +667,13 @@ public final class ExemptedClassNests {
 		/** The bytes read last, those not used yet ahead of its position. */
 		private final ByteBuffer window = ByteBuffer.allocate(WINDOW_BYTES).limit(0);
 
+		/**
+		 * The place in the file just behind the window, where the channel stands.
+		 * Counted here because asking the channel is a call to the operating system,
+		 * too slow to make for every constant.
+		 */
+		private long windowEnd;
+
 		/** The constant-pool tag of each index, 0 for unusable slots. */
 		private int[] tags;
 
@@ -818,16 +825,16 @@ public final class ExemptedClassNests {
 			if (read < 0) {
 				throw new EOFException();
 			}
+			windowEnd += read;
 		}
 
 		/**
 		 * Returns the place in the file of the next byte to be used.
 		 *
 		 * @return the place, counted from the start of the file
-		 * @throws IOException if the position cannot be read
 		 */
-		private long position() throws IOException {
-			return channel.position() - window.remaining();
+		private long position() {
+			return windowEnd - window.remaining();
 		}
 
 		/**
@@ -837,11 +844,12 @@ public final class ExemptedClassNests {
 		 * @throws IOException if the position cannot be set
 		 */
 		private void moveTo(long place) throws IOException {
-			long windowStart = channel.position() - window.limit();
-			if (place >= windowStart && place <= channel.position()) {
+			long windowStart = windowEnd - window.limit();
+			if (place >= windowStart && place <= windowEnd) {
 				window.position((int) (place - windowStart));
 			} else {
 				channel.position(place);
+				windowEnd = place;
 				window.limit(0);
 			}
 		}

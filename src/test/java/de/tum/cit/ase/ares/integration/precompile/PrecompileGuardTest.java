@@ -324,8 +324,7 @@ class PrecompileGuardTest {
 		Path testSources = project.resolve("src/test/java");
 		write(testSources, "launcher.OpenSession", LAUNCHER);
 		Path compiled = Files.createDirectories(root.resolve("compiled"));
-		compileWithAjc(compiled, libraries() + File.pathSeparator + studentClasses,
-				List.of("-sourceroots", testSources.toString()), root);
+		ExerciseCompiler.compile(testSources, compiled, libraries(), root.resolve("ajc-compiled.log"));
 		copyTemplates(testSources, compiled);
 		if (weave) {
 			compileWithAjc(studentClasses, libraries() + File.pathSeparator + compiled,
@@ -366,7 +365,7 @@ class PrecompileGuardTest {
 		}
 		Path studentClasses = Files.createDirectories(project.resolve("target/classes"));
 		if (!weave && !sources.isEmpty()) {
-			compileWithAjc(studentClasses, libraries(), List.of("-sourceroots", mainSources.toString()), root);
+			ExerciseCompiler.compile(mainSources, studentClasses, libraries(), root.resolve("ajc-classes.log"));
 		}
 		Path testSources = Files.createDirectories(project.resolve("src/test/java"));
 		Path policy = Files.writeString(root.resolve("policy.yaml"), policy(analysis, aop, policyPackage));

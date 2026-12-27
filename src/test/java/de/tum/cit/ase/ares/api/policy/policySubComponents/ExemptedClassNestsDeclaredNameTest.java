@@ -170,6 +170,31 @@ class ExemptedClassNestsDeclaredNameTest {
 		}
 	}
 
+	/**
+	 * Reading a name never asks the channel where it is. That is a call to the
+	 * operating system, and one per constant made checking a project slow.
+	 */
+	@Test
+	void neverAsksTheChannelForItsPosition(@TempDir Path work) throws IOException {
+		int texts = 2000;
+		byte[] file = pool(texts + 3, output -> {
+			for (int index = 0; index < texts; index++) {
+				output.writeByte(1);
+				output.writeUTF("text" + index);
+			}
+			output.writeByte(1);
+			output.writeUTF("example/Many");
+			output.writeByte(7);
+			output.writeShort(texts + 1);
+		}, texts + 2);
+		Path path = work.resolve("many.class");
+		Files.write(path, file);
+		try (CountingChannel channel = new CountingChannel(Files.newByteChannel(path, StandardOpenOption.READ))) {
+			assertEquals("example.Many", ExemptedClassNests.declaredNameOf(channel));
+			assertEquals(0, channel.positionQueries());
+		}
+	}
+
 	/** Two-slot constants before the name keep the indices of later constants. */
 	@Test
 	void countsTwoSlotConstants(@TempDir Path work) throws IOException {
@@ -460,6 +485,9 @@ class ExemptedClassNestsDeclaredNameTest {
 		/** The bytes read so far. */
 		private long bytesRead;
 
+		/** How often the position was asked for. */
+		private long positionQueries;
+
 		/**
 		 * Wraps a channel that hands out as many bytes as asked for.
 		 *
@@ -489,6 +517,15 @@ class ExemptedClassNestsDeclaredNameTest {
 			return bytesRead;
 		}
 
+		/**
+		 * Returns how often the position was asked for.
+		 *
+		 * @return the count
+		 */
+		private long positionQueries() {
+			return positionQueries;
+		}
+
 		/** {@inheritDoc} */
 		@Override
 		public int read(ByteBuffer destination) throws IOException {
@@ -513,6 +550,7 @@ class ExemptedClassNestsDeclaredNameTest {
 		/** {@inheritDoc} */
 		@Override
 		public long position() throws IOException {
+			positionQueries++;
 			return delegate.position();
 		}
 

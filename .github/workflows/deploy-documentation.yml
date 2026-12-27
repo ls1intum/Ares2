@@ -37,6 +37,9 @@ jobs:
     name: Deploy to GitHub Pages
     needs: documentation
     runs-on: ubuntu-26.04
+    concurrency:
+      group: ares-short
+      queue: max
     timeout-minutes: 10
     permissions:
       pages: write

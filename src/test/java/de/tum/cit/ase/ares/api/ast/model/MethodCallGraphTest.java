@@ -68,7 +68,7 @@ class MethodCallGraphTest {
 	void createGraphReadsTheCompilationUnit() throws IOException {
 		AstSourceFiles.write(directory, "p/A.java", "package p;\nclass A {\nvoid a() { b(); }\nvoid b() { }\n}\n");
 		CompilationUnit unit = RecursionCheck.parseFromSourceRoot(directory, ParserConfiguration.LanguageLevel.JAVA_17)
-				.get(0).orElseThrow();
+				.get(0);
 		MethodCallGraph methodCallGraph = new MethodCallGraph(Set.of());
 
 		methodCallGraph.createGraph(unit);

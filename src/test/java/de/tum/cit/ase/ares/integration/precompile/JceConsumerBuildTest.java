@@ -80,11 +80,8 @@ class JceConsumerBuildTest {
 		Files.writeString(project.resolve("default_local.policy"), "protected fixture");
 		Files.writeString(project.resolve("allowed.txt"), "permitted fixture");
 		Files.createDirectories(project.resolve("tmp"));
-		Path generated = JceGeneratedExerciseTest.generate(configuration);
-		Files.writeString(project.resolve("policy.yaml"),
-				Files.readString(generated.resolve("policy.yaml")).replace(
-						JceGeneratedExerciseTest.singleQuoted(generated.resolve("allowed.txt")),
-						JceGeneratedExerciseTest.singleQuoted(project.resolve("allowed.txt"))));
+		Files.createDirectories(project.resolve("allowed-temp"));
+		Files.writeString(project.resolve("policy.yaml"), JceGeneratedExerciseTest.policy(configuration, project));
 		Path agent = ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
 				.filter(value -> value.startsWith("-javaagent:") && value.endsWith("-agent.jar"))
 				.map(value -> Path.of(value.substring("-javaagent:".length()))).findFirst().orElseThrow();

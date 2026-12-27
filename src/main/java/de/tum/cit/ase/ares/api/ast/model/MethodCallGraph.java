@@ -37,6 +37,19 @@ public class MethodCallGraph {
 	}
 
 	/**
+	 * Adds the methods and constructors of all checked files to the graph. A call
+	 * the parser cannot resolve is linked to every method of these files it might
+	 * reach.
+	 *
+	 * @param units the checked files
+	 */
+	public void createGraph(Collection<CompilationUnit> units) {
+		SourceMethods sourceMethods = SourceMethods.of(units);
+		units.forEach(cu -> cu.accept(new VisitorAdapter(graph, excludedMethodIdentifiers, positionMap, sourceMethods),
+				null));
+	}
+
+	/**
 	 * Extracts a subgraph from the given graph starting from the specified vertex.
 	 * This subgraph includes all vertices and edges reachable from the start vertex
 	 * using a depth-first search traversal.

@@ -557,5 +557,11 @@ public class AstAssertionUser {
 			UnwantedRecursionAssert.assertThatProjectSources().withinPackage(BASE_PACKAGE + ".recursions.lambda")
 					.withLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_17).hasRecursion();
 		}
+
+		@Test
+		void testDetectConstructorRecursion() {
+			UnwantedRecursionAssert.assertThatProjectSources().withinPackage(BASE_PACKAGE + ".recursions.constructor")
+					.withLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_17).hasRecursion();
+		}
 	}
 }
