@@ -404,8 +404,8 @@ public class JupiterSecurityExtension
 	 * class without a policy, or in an exercise that switched Ares off, is left to
 	 * JUnit. If the policy cannot be armed, the class is not initialised here, and
 	 * each test under it fails with the reason. JUnit can still initialise the
-	 * class earlier, for a static {@code @TempDir} field, and nothing is checked
-	 * then.
+	 * class earlier, for a static {@code @TempDir} or {@code @RegisterExtension}
+	 * field, and nothing is checked then.
 	 */
 	private void initialiseTestClassUnderItsPolicy(ExtensionContext extensionContext) {
 		Optional<Class<?>> testClass = extensionContext.getTestClass();

@@ -98,8 +98,8 @@ deadline, hides no output itself and does not refuse JUnit's parallel execution.
 registers the console tester itself, through an Ares annotation or
 `@ExtendWith(JupiterIOExtension.class)`, still gets its `IOTester` parameter, unless its
 `@WithIOManager` names a manager that offers no tester, such as `WithIOManager.None`. That tester still
-captures what the test prints and shows it on the console only under `@MirrorOutput`, and only
-one test at a time can hold it, so run such tests one after the other. A plain test that relied on
+captures what the test prints. Ares's built-in console tester shows it on the console only under
+`@MirrorOutput`, while a manager of your own decides that itself. Only one test at a time can hold it, so run such tests one after the other. A plain test that relied on
 the plugin for it does not get one, so register `JupiterIOExtension` on such a test before
 switching Ares off this way.
 
@@ -129,16 +129,18 @@ policy runs. Ares writes a percent sign in a value as `%25`, a space as `%20`, a
 carriage return as `%0D` and a line feed as `%0A`. `message` is the one field that is not
 encoded: its line breaks become spaces, and it always comes last.
 
-Read the lines this way: any `FAILED` line means Ares was not ready, and no `INITIALIZED` or
-`FAILED` line means it is not confirmed. Each test process prints its own lines, so a build with
+Read the lines this way: any `FAILED` line means Ares was not ready for at least one test, and no
+`INITIALIZED` or `FAILED` line means it is not confirmed. Each test process prints its own lines, so a build with
 several test processes or test tasks prints several.
 
 In precompile only the plugin's `CONFIGURED` line appears, because the part of Ares that prints
 the other lines does not run there. A precompile build therefore reads as set up, not confirmed.
 
-The tested code can print a line that looks like `INITIALIZED`, but it cannot remove a real
-`FAILED` line. An `INITIALIZED` line is therefore a sign that Ares started, not proof that it
-checked the tested code; a `FAILED` line is proof that it did not. The line holds nothing that
+The tested code can print a line that looks like either status, but it cannot remove a real
+`FAILED` line. Neither line alone is therefore proof: an `INITIALIZED` line is a sign that Ares
+started, not that it checked the tested code, and a `FAILED` line is a sign that preparing a test
+failed. Treat a `FAILED` line as real all the same, since a false one can only make a run look
+worse. The line holds nothing that
 helps an attack, and students can see it wherever they can see the build log.
 
 ## A side effect to know about
