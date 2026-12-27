@@ -585,7 +585,7 @@ regardingFileSystemInteractions:
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `onThisPathAndAllPathsBelow` | text | The path where permissions apply (file or folder), or `*` for every path. Must not be blank, contain a `..` segment, a `*` inside a path, a line break or other control character, or a `${...}` placeholder other than `${PROJECT_ROOT}`, `${java.home}`, `${user.home}` and `${java.io.tmpdir}` |
+| `onThisPathAndAllPathsBelow` | text | The path where permissions apply (file or folder), or `*` for every path. Must not be blank, contain a `..` segment, a `*` inside a path, a line break or other control character, or a `${...}` placeholder other than `${PROJECT_ROOT}`, `${java.home}`, `${user.home}` and `${java.io.tmpdir}`. In Precompile, a placeholder stands for its value on the machine that generated the files, so prefer a relative path there |
 | `readAllFiles` | true/false | Allow reading files |
 | `overwriteAllFiles` | true/false | Allow modifying existing files |
 | `createAllFiles` | true/false | Allow creating new files |
