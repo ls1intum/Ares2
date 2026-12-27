@@ -149,12 +149,14 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 	 * A derived scope is verified here rather than where it was derived, because
 	 * derivation also runs while test cases are being written, before anything is
 	 * compiled. This is the last point at which nothing is armed yet and the
-	 * compiled output already says what will run.
+	 * compiled output already says what will run. Once armed, the supervised
+	 * classes are loaded, before any time limit of a test starts.
 	 */
 	@Override
 	public void executeTestCases() {
 		executeTestCases(this.architectureTestCases.stream()
 				.map(architectureTestCase -> (JavaArchitectureTestCase) architectureTestCase).toList());
+		javaCreator.loadSupervisedClasses(aopMode);
 	}
 
 	/**

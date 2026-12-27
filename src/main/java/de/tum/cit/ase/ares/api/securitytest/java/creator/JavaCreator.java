@@ -21,6 +21,9 @@ import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 
+import net.bytebuddy.matcher.ElementMatchers;
+import net.bytebuddy.pool.TypePool;
+
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.AOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
@@ -458,6 +461,72 @@ public class JavaCreator implements Creator {
 				areasRefusedStatically.stream().map(JavaCreator::methodListOf)
 						.flatMap(list -> ForbiddenMethodMatcher.effectiveMethods(list).stream())
 						.collect(Collectors.toUnmodifiableSet()));
+	}
+
+	/**
+	 * Loads the supervised classes of an instrumentation run, so the agent prepares
+	 * them now and not within the time limit of the test that uses them first. They
+	 * are not initialised, so no supervised code runs. Run after arming, as a class
+	 * loaded before the agent watches its package would miss a part of its checks.
+	 *
+	 * @param aopMode the selected runtime enforcement
+	 */
+	public void loadSupervisedClasses(@Nonnull AOPMode aopMode) {
+		if (aopMode != AOPMode.INSTRUMENTATION || importedSupervisedClasses == null || namesAMissingClass()) {
+			return;
+		}
+		importedSupervisedClasses.stream().map(JavaClass::getName).filter(name -> !exemptedClassNames.contains(name))
+				.forEach(JavaCreator::loadWithoutInitialising);
+	}
+
+	/**
+	 * Says whether a supervised class names a class that Java cannot find, or one
+	 * whose supertypes it cannot find. The agent cannot prepare such a class and
+	 * then refuses every test. The supervised classes are therefore left to the
+	 * tests that use them, as an unused broken class must not fail the others.
+	 *
+	 * @return whether a class is missing
+	 */
+	private boolean namesAMissingClass() {
+		TypePool classPath = TypePool.Default.of(JavaCreator.class.getClassLoader());
+		return importedSupervisedClasses.stream().flatMap(type -> type.getDirectDependenciesFromSelf().stream())
+				.map(dependency -> dependency.getTargetClass().getBaseComponentType())
+				.filter(type -> !type.isPrimitive()).map(JavaClass::getName).distinct()
+				.anyMatch(name -> !isCompleteWithItsSupertypes(name, classPath));
+	}
+
+	/**
+	 * Says whether a class and all its supertypes can be found. It walks through
+	 * them as the agent does when it prepares a class, so both fail on the same
+	 * classes. It reads the class files and loads nothing.
+	 *
+	 * @param className the name of the class
+	 * @param classPath where to look the classes up
+	 * @return whether none is missing
+	 */
+	private static boolean isCompleteWithItsSupertypes(@Nonnull String className, @Nonnull TypePool classPath) {
+		try {
+			ElementMatchers.hasSuperType(ElementMatchers.none()).matches(classPath.describe(className).resolve());
+			return true;
+		} catch (IllegalStateException missing) {
+			return false;
+		}
+	}
+
+	/**
+	 * Loads a class with the class loader of Ares, which is that of the tests, and
+	 * never with one supervised code could have set. A class that cannot be loaded
+	 * is left out, as only a test that uses it needs it, and that test sees the
+	 * error.
+	 *
+	 * @param className the name of the class
+	 */
+	private static void loadWithoutInitialising(@Nonnull String className) {
+		try {
+			Class.forName(className, false, JavaCreator.class.getClassLoader());
+		} catch (ClassNotFoundException | LinkageError unusable) {
+			return;
+		}
 	}
 
 	/**

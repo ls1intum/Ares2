@@ -157,6 +157,11 @@ set a longer time with `theGracePeriodIs`, next to `theStrictTimeoutIs` in
 Results from before the timeout stay. Fix the endless code first, or shut down the executor the code
 left open. The later tests then run again.
 
+A correct submission can reach a short limit in Precompile with instrumentation. The first test that
+uses a student class waits while Ares prepares that class, which can take several seconds for
+many classes. Set a longer limit there. In Postcompile, Ares prepares the student classes before the
+first test, so this time does not count.
+
 Ares guards `@BeforeAll` methods and the constructors of enclosing classes only when its annotations
 are on the class. With the annotations on the methods alone, Ares misses a thread such a constructor
 started. A `@BeforeAll` method still runs in a later class, Ares refuses what it does, and that class
