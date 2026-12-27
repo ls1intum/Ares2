@@ -306,6 +306,42 @@ class IOTesterInstallationTest {
 	}
 
 	/**
+	 * An umlaut whose two bytes are written one after the other to both output
+	 * streams in turn arrives once in each.
+	 */
+	@Test
+	void charactersSplitOverWritesToBothStreamsArriveOnce() {
+		IOTester tester = IOTester.installNew(false, 1_000);
+		byte[] umlaut = "\u00e4".getBytes(StandardCharsets.UTF_8);
+
+		System.out.write(umlaut, 0, 1);
+		System.err.write(umlaut, 0, 1);
+		System.out.write(umlaut, 1, 1);
+		System.err.write(umlaut, 1, 1);
+
+		assertEquals("\u00e4", tester.out().getOutputAsString());
+		assertEquals("\u00e4", tester.err().getOutputAsString());
+	}
+
+	/**
+	 * A character left unfinished on either output stream is reported when the
+	 * checker is taken away, which still puts the console back, and only once.
+	 */
+	@Test
+	void anUnfinishedCharacterIsReportedOnceWhenTheCheckerIsTakenAway() {
+		for (boolean onOut : new boolean[] { true, false }) {
+			IOTester.installNew(false, 1_000);
+			(onOut ? System.out : System.err).write(new byte[] { (byte) 0xC3 }, 0, 1);
+
+			assertThrows(IllegalArgumentException.class, IOTester::uninstallCurrent);
+
+			assertFalse(IOTester.isInstalled());
+			IOTester.installNew(false, 1_000);
+			IOTester.uninstallCurrent();
+		}
+	}
+
+	/**
 	 * The older accessors give standard output and error output as lines and as
 	 * text, each from its own stream and with the last empty line.
 	 */

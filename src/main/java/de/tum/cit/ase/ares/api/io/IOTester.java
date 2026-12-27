@@ -115,9 +115,11 @@ public final class IOTester {
 	/**
 	 * Takes this tester away: puts the previous {@code System.in} back, makes the
 	 * permanent output streams write to the console again, and sets
-	 * {@code System.out} and {@code System.err} back to what they were before.
+	 * {@code System.out} and {@code System.err} back to what they were before. Then
+	 * checks the output that was still waiting for the rest of a character.
 	 *
-	 * @throws IllegalStateException if this is not the current tester in place
+	 * @throws IllegalStateException    if this is not the current tester in place
+	 * @throws IllegalArgumentException if the output ends within a character
 	 */
 	public void uninstall() {
 		synchronized (INSTALLATION_LOCK) {
@@ -129,6 +131,8 @@ public final class IOTester {
 			PermanentConsoleStreams.restore();
 
 			isInstalled = false;
+			out.finish();
+			err.finish();
 		}
 	}
 
