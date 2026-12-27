@@ -112,10 +112,10 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	}
 
 	/**
-	 * Says why a network target was denied. A host given as a name is not checked
-	 * by its address, since the JDK looks the name up again when it connects. If
-	 * the policy names an address on that port, the reason says that the host
-	 * itself needs an entry.
+	 * Says why a network target was denied. A host given as a name, apart from
+	 * {@code localhost}, is not checked by its address, since the JDK looks the
+	 * name up again when it connects. If the policy names an address on that port,
+	 * the reason says that the host itself needs an entry.
 	 *
 	 * @param target        the denied target
 	 * @param action        the action
@@ -357,7 +357,8 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	 * Checks whether a target matches an allowed host. A target given as an
 	 * address, also a written one, matches by that address, a target given only as
 	 * a name by name, so a host name never stands in for an address it does not
-	 * resolve to.
+	 * resolve to. The name {@code localhost} also matches the loopback
+	 * address it resolves to first.
 	 *
 	 * @param target      the target
 	 * @param allowedHost the allowed host from the policy
@@ -366,9 +367,29 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	private static boolean targetMatches(@Nonnull NetworkTarget target, @Nullable String allowedHost) {
 		InetAddress address = target.address() == null ? writtenAddress(target.host()) : target.address();
 		if ("*".equals(allowedHost) || address == null) {
-			return hostMatches(target.host(), allowedHost);
+			return hostMatches(target.host(), allowedHost) || isLocalhostAt(target.host(), allowedHost);
 		}
 		return allowedHost != null && addressMatches(address, allowedHost.trim());
+	}
+
+	/**
+	 * Checks whether a host is the name {@code localhost} and an allowed host is
+	 * the loopback address that name stands for, which is the first one it resolves
+	 * to, as a socket uses. The name counts only while the JDK's own resolver
+	 * answers, as another one could give a different address when the code connects.
+	 *
+	 * @param host        the host the code names, or {@code null}
+	 * @param allowedHost the allowed host from the policy, or {@code null}
+	 * @return {@code true} if the allowed address covers the name
+	 */
+	private static boolean isLocalhostAt(@Nullable String host, @Nullable String allowedHost) {
+		InetAddress allowed = allowedHost == null ? null : writtenAddress(allowedHost.trim());
+		if (!"localhost".equalsIgnoreCase(host) || allowed == null || !allowed.isLoopbackAddress()
+				|| untrustedResolverReason() != null) {
+			return false;
+		}
+		InetAddress[] used = resolve("localhost");
+		return used.length > 0 && used[0].equals(allowed);
 	}
 
 	/**

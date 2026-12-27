@@ -25,6 +25,7 @@ import java.nio.channels.NetworkChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.file.Path;
 import java.util.BitSet;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -784,6 +785,30 @@ public abstract class NetworkSystemContract {
 		assertThat((Boolean) networkHelper("hostMatches", types, "example.org", " ")).isFalse();
 		assertThat((Boolean) networkHelper("hostMatches", types, null, "*")).isTrue();
 		assertThat((Boolean) networkHelper("hostMatches", types, " Example.ORG ", "example.org")).isTrue();
+	}
+
+	/**
+	 * Only the exact name localhost matches a loopback address, and only the first
+	 * one it resolves to. No other name and no other address does. The addresses
+	 * written here are the input under test.
+	 *
+	 * @throws UnknownHostException if this computer does not know localhost
+	 */
+	@Test
+	@SuppressWarnings("PMD.AvoidUsingHardCodedIP")
+	void localhostMatchesOnlyTheLoopbackAddressItStandsFor() throws UnknownHostException {
+		Class<?>[] types = new Class<?>[] { String.class, String.class };
+		String first = InetAddress.getAllByName("localhost")[0].getHostAddress();
+		assertThat((Boolean) networkHelper("isLocalhostAt", types, "localhost", first)).isTrue();
+		assertThat((Boolean) networkHelper("isLocalhostAt", types, "LOCALHOST", " " + first + " ")).isTrue();
+		for (String other : List.of("127.0.0.2", "192.0.2.1", "localhost", "*", " ")) {
+			assertThat((Boolean) networkHelper("isLocalhostAt", types, "localhost", other)).as(other).isFalse();
+		}
+		for (String other : List.of("localhost.", "ares.localhost", "example.org", "127.0.0.1")) {
+			assertThat((Boolean) networkHelper("isLocalhostAt", types, other, first)).as(other).isFalse();
+		}
+		assertThat((Boolean) networkHelper("isLocalhostAt", types, null, first)).isFalse();
+		assertThat((Boolean) networkHelper("isLocalhostAt", types, "localhost", null)).isFalse();
 	}
 
 	/**

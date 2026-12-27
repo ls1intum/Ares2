@@ -457,14 +457,22 @@ class NetworkEndpointMatchingTest {
 		}
 	}
 
+	/** An entry naming the loopback address admits localhost on its port only. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyOneNetworkConnectionAllowed.yaml", withinPath = ADDRESS_RULE_PATH)
+	void test_loopbackAllowanceAdmitsLocalhostMavenArchunitAspectJ() {
+		assertNotRefusedByAres(() -> AddressRuleMain.connectByName("localhost", ADDRESS_PORT));
+		assertThrows(SecurityException.class, () -> AddressRuleMain.connectByName("localhost", ADDRESS_PORT + 1));
+	}
+
 	/**
-	 * An entry naming an address refuses a host name, which the JDK would look up
-	 * again, and the refusal says that the host needs an entry.
+	 * An entry naming an address refuses any other host name, which the JDK would
+	 * look up again, and the refusal says that the host needs an entry.
 	 */
 	@PublicTest
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyOneNetworkConnectionAllowed.yaml", withinPath = ADDRESS_RULE_PATH)
-	void test_addressAllowanceRefusesAHostNameMavenArchunitAspectJ() {
-		assertRefusalAsksForTheHostName(() -> AddressRuleMain.connectByName(ADDRESS_PORT));
+	void test_addressAllowanceRefusesAnotherHostNameMavenArchunitAspectJ() {
+		assertRefusalAsksForTheHostName("ares.localhost", ADDRESS_PORT);
 	}
 
 	/** An entry naming an address admits a name resolved before the connection. */
@@ -475,14 +483,22 @@ class NetworkEndpointMatchingTest {
 		assertNotRefusedByAres(() -> AddressRuleMain.connectToResolvedEndpoint(ADDRESS_PORT));
 	}
 
+	/** An entry naming the loopback address admits localhost on its port only. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyOneNetworkConnectionAllowed.yaml", withinPath = ADDRESS_RULE_PATH)
+	void test_loopbackAllowanceAdmitsLocalhostMavenArchunitInstrumentation() {
+		assertNotRefusedByAres(() -> AddressRuleMain.connectByName("localhost", ADDRESS_PORT));
+		assertThrows(SecurityException.class, () -> AddressRuleMain.connectByName("localhost", ADDRESS_PORT + 1));
+	}
+
 	/**
-	 * An entry naming an address refuses a host name, which the JDK would look up
-	 * again, and the refusal says that the host needs an entry.
+	 * An entry naming an address refuses any other host name, which the JDK would
+	 * look up again, and the refusal says that the host needs an entry.
 	 */
 	@PublicTest
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyOneNetworkConnectionAllowed.yaml", withinPath = ADDRESS_RULE_PATH)
-	void test_addressAllowanceRefusesAHostNameMavenArchunitInstrumentation() {
-		assertRefusalAsksForTheHostName(() -> AddressRuleMain.connectByName(ADDRESS_PORT));
+	void test_addressAllowanceRefusesAnotherHostNameMavenArchunitInstrumentation() {
+		assertRefusalAsksForTheHostName("ares.localhost", ADDRESS_PORT);
 	}
 
 	/** An entry naming an address admits a name resolved before the connection. */
@@ -493,14 +509,22 @@ class NetworkEndpointMatchingTest {
 		assertNotRefusedByAres(() -> AddressRuleMain.connectToResolvedEndpoint(ADDRESS_PORT));
 	}
 
+	/** An entry naming the loopback address admits localhost on its port only. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyOneNetworkConnectionAllowed.yaml", withinPath = ADDRESS_RULE_PATH)
+	void test_loopbackAllowanceAdmitsLocalhostMavenWalaAspectJ() {
+		assertNotRefusedByAres(() -> AddressRuleMain.connectByName("localhost", ADDRESS_PORT));
+		assertThrows(SecurityException.class, () -> AddressRuleMain.connectByName("localhost", ADDRESS_PORT + 1));
+	}
+
 	/**
-	 * An entry naming an address refuses a host name, which the JDK would look up
-	 * again, and the refusal says that the host needs an entry.
+	 * An entry naming an address refuses any other host name, which the JDK would
+	 * look up again, and the refusal says that the host needs an entry.
 	 */
 	@PublicTest
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyOneNetworkConnectionAllowed.yaml", withinPath = ADDRESS_RULE_PATH)
-	void test_addressAllowanceRefusesAHostNameMavenWalaAspectJ() {
-		assertRefusalAsksForTheHostName(() -> AddressRuleMain.connectByName(ADDRESS_PORT));
+	void test_addressAllowanceRefusesAnotherHostNameMavenWalaAspectJ() {
+		assertRefusalAsksForTheHostName("ares.localhost", ADDRESS_PORT);
 	}
 
 	/** An entry naming an address admits a name resolved before the connection. */
@@ -511,14 +535,22 @@ class NetworkEndpointMatchingTest {
 		assertNotRefusedByAres(() -> AddressRuleMain.connectToResolvedEndpoint(ADDRESS_PORT));
 	}
 
+	/** An entry naming the loopback address admits localhost on its port only. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyOneNetworkConnectionAllowed.yaml", withinPath = ADDRESS_RULE_PATH)
+	void test_loopbackAllowanceAdmitsLocalhostMavenWalaInstrumentation() {
+		assertNotRefusedByAres(() -> AddressRuleMain.connectByName("localhost", ADDRESS_PORT));
+		assertThrows(SecurityException.class, () -> AddressRuleMain.connectByName("localhost", ADDRESS_PORT + 1));
+	}
+
 	/**
-	 * An entry naming an address refuses a host name, which the JDK would look up
-	 * again, and the refusal says that the host needs an entry.
+	 * An entry naming an address refuses any other host name, which the JDK would
+	 * look up again, and the refusal says that the host needs an entry.
 	 */
 	@PublicTest
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyOneNetworkConnectionAllowed.yaml", withinPath = ADDRESS_RULE_PATH)
-	void test_addressAllowanceRefusesAHostNameMavenWalaInstrumentation() {
-		assertRefusalAsksForTheHostName(() -> AddressRuleMain.connectByName(ADDRESS_PORT));
+	void test_addressAllowanceRefusesAnotherHostNameMavenWalaInstrumentation() {
+		assertRefusalAsksForTheHostName("ares.localhost", ADDRESS_PORT);
 	}
 
 	/** An entry naming an address admits a name resolved before the connection. */
@@ -532,12 +564,14 @@ class NetworkEndpointMatchingTest {
 	/**
 	 * Expects a refusal that names the host and says the policy has to name it.
 	 *
-	 * @param connection the student code
+	 * @param host the host the student code connects to
+	 * @param port the port
 	 */
-	private static void assertRefusalAsksForTheHostName(Executable connection) {
-		String message = assertThrows(SecurityException.class, connection).getMessage();
+	private static void assertRefusalAsksForTheHostName(String host, int port) {
+		String message = assertThrows(SecurityException.class, () -> AddressRuleMain.connectByName(host, port))
+				.getMessage();
 		String reason = Messages.localized("security.advice.denial.reason.host.name.not.allowed");
-		assertTrue(message.contains("localhost:" + ADDRESS_PORT) && message.contains(reason), message);
+		assertTrue(message.contains(host + ":" + port) && message.contains(reason), message);
 	}
 
 	/** One way to bind a datagram socket or channel. */

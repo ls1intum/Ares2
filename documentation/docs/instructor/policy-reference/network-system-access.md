@@ -82,12 +82,16 @@ Implemented by `NetworkPermission` in
 
 - A host name matches the addresses it resolves to. Ares checks an address by the address itself, so
   a name that student code attaches to an address without asking the name service does not help.
-- An address does not match a host name, not even `127.0.0.1` and `localhost`. When code connects with
-  a name, the Java runtime looks the name up again after the check, and the second answer can differ from the
-  first. If the submission names the host, as `new Socket("localhost", 80)` does, name the host in the
-  entry: `localhost` then covers its addresses too. Code that looks the name up first and connects to
-  the result, as `socket.connect(new InetSocketAddress("localhost", 80))` does, needs only the
-  address, since Ares checks the address the socket uses.
+- An address does not match a host name. When code connects with a name, the Java runtime looks the
+  name up again after the check, and the second answer can differ from the first. If the submission
+  names the host, as `new Socket("www.example.com", 80)` does, name the host in the entry: it then
+  covers its addresses too. Code that looks the name up first and connects to the result, as
+  `socket.connect(new InetSocketAddress("www.example.com", 80))` does, needs only the address, since
+  Ares checks the address the socket uses.
+- The one exception is `localhost`. An entry for `127.0.0.1` or `::1` covers the name `localhost` too,
+  if that is the address Java connects to first for this name. That is usually `127.0.0.1`, and
+  usually `::1` with the argument `-Djava.net.preferIPv6Addresses=true`. This needs the resolver the
+  next point describes. An entry for `localhost` covers all its addresses.
 - A host name only counts while the resolver of the Java Development Kit (JDK) turns names into
   addresses. From Java 18 on, code can register a resolver of its own. With instrumentation, the
   Ares agent makes the Java Virtual Machine (JVM) choose the JDK's resolver as it starts. The JVM
