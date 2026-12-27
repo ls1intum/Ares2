@@ -1064,6 +1064,22 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	}
 
 	/**
+	 * Tells whether a call is the constructor of {@code java.net.Socket} that gets
+	 * the peer first and the socket's own end second. The other constructors lead
+	 * there. The own end is no peer, so it needs no entry.
+	 *
+	 * @param declaringTypeName the class of the intercepted method
+	 * @param methodName        its name
+	 * @param parameters        the arguments
+	 * @return {@code true} for that constructor
+	 */
+	private static boolean isSocketConstructorWithOwnEnd(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nonnull Object[] parameters) {
+		return "java.net.Socket".equals(declaringTypeName) && "<init>".equals(methodName) && parameters.length > 1
+				&& parameters[0] instanceof SocketAddress && parameters[1] instanceof SocketAddress;
+	}
+
+	/**
 	 * Resolves a host-and-port argument pair to a network target.
 	 *
 	 * @param hostCandidate candidate host argument
@@ -1392,6 +1408,9 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 			consumedParameterIndices.set(0, parameters.length);
 		} else if (hasParameters) {
 			targetFromParameters = parametersToTarget(parameters, consumedParameterIndices);
+			if (isSocketConstructorWithOwnEnd(declaringTypeName, methodName, parameters)) {
+				consumedParameterIndices.set(1);
+			}
 		}
 		if (targetFromParameters != null
 				&& isEphemeralClientBind(declaringTypeName, methodName, targetFromParameters, instance)) {

@@ -37,11 +37,13 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
 import de.tum.cit.ase.ares.testutilities.AdviceSettings;
 
 import example.student.InstrumentationSecurityProbe;
+import example.student.NetworkAdviceProbe;
 
 /**
  * Loopback addresses are the input this toolbox is asked to classify.
@@ -762,6 +764,70 @@ class JavaInstrumentationAdviceNetworkSystemToolboxTest {
 					.checkNetworkConnectAddress(UnixDomainSocketAddress.of("/tmp/ares-audit.sock")));
 			assertTrue(exception.getMessage().contains("ares-audit.sock"),
 					() -> "Expected the Unix domain socket path in the message, but was:\n" + exception.getMessage());
+		} finally {
+			resetSettings();
+		}
+	}
+
+	/**
+	 * Enters the check for the constructor behind
+	 * {@code Socket(InetAddress, int, InetAddress, int)}, which gets the peer and
+	 * the socket's own end as two addresses.
+	 *
+	 * @param peer the address connected to
+	 * @param own  the socket's own end
+	 */
+	private static void createSocketWithOwnEnd(SocketAddress peer, SocketAddress own) {
+		NetworkAdviceProbe.check(AOPMode.INSTRUMENTATION, "connect", Socket.class, "<init>",
+				new Class<?>[] { SocketAddress.class, SocketAddress.class, boolean.class }, null, peer, own, true);
+	}
+
+	/**
+	 * The own end a new socket is given is no peer, so an allowed peer is enough,
+	 * while a forbidden peer is refused by its name, whatever the own end is.
+	 */
+	@Test
+	void socketConstructor_checksThePeerAndNotTheOwnEnd() throws Exception {
+		try {
+			resetSettings();
+			configureInstrumentationMode();
+			JavaAOPTestCase.setJavaAdviceSettingValue("hostsAllowedToBeConnectedTo", new String[] { "127.0.0.1" },
+					"ARCH", "INSTRUMENTATION");
+			JavaAOPTestCase.setJavaAdviceSettingValue("portsAllowedToBeConnectedTo", new int[] { 443 }, "ARCH",
+					"INSTRUMENTATION");
+			SocketAddress allowed = new InetSocketAddress("127.0.0.1", 443);
+			SocketAddress forbidden = new InetSocketAddress("127.0.0.1", 80);
+
+			assertDoesNotThrow(() -> createSocketWithOwnEnd(allowed, new InetSocketAddress("127.0.0.1", 0)));
+			assertDoesNotThrow(() -> createSocketWithOwnEnd(allowed, new InetSocketAddress("127.0.0.2", 5000)));
+			SecurityException exception = assertThrows(SecurityException.class,
+					() -> createSocketWithOwnEnd(forbidden, allowed));
+			assertTrue(exception.getMessage().contains("127.0.0.1:80"), exception::getMessage);
+		} finally {
+			resetSettings();
+		}
+	}
+
+	/**
+	 * A second address is only an own end in that constructor. Any other call has
+	 * every address checked.
+	 */
+	@Test
+	void otherMethods_stillCheckASecondAddress() throws Exception {
+		try {
+			resetSettings();
+			configureInstrumentationMode();
+			JavaAOPTestCase.setJavaAdviceSettingValue("hostsAllowedToBeConnectedTo", new String[] { "127.0.0.1" },
+					"ARCH", "INSTRUMENTATION");
+			JavaAOPTestCase.setJavaAdviceSettingValue("portsAllowedToBeConnectedTo", new int[] { 443 }, "ARCH",
+					"INSTRUMENTATION");
+			SocketAddress allowed = new InetSocketAddress("127.0.0.1", 443);
+			SocketAddress forbidden = new InetSocketAddress("127.0.0.1", 80);
+
+			SecurityException exception = assertThrows(SecurityException.class,
+					() -> NetworkAdviceProbe.check(AOPMode.INSTRUMENTATION, "connect", Socket.class, "connect",
+							new Class<?>[] { SocketAddress.class, SocketAddress.class }, null, allowed, forbidden));
+			assertTrue(exception.getMessage().contains("127.0.0.1:80"), exception::getMessage);
 		} finally {
 			resetSettings();
 		}
