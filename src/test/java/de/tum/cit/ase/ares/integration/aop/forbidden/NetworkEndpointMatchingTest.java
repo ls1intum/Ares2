@@ -442,6 +442,20 @@ class NetworkEndpointMatchingTest {
 	}
 
 	/**
+	 * Opens URLs on localhost: the page on the allowed port passes, while another
+	 * port and a file are refused.
+	 */
+	private static void assertOnlyTheAllowedPageIsOpened() {
+		String page = "http://localhost:" + ADDRESS_PORT + "/page";
+		String otherPage = "http://localhost:" + (ADDRESS_PORT + 1) + "/page";
+		String file = "file://localhost:" + ADDRESS_PORT + "/page";
+		assertNotRefusedByAres(() -> AddressRuleMain.openUrlConnection(page));
+		for (String refused : new String[] { otherPage, file }) {
+			assertThrows(SecurityException.class, () -> AddressRuleMain.openUrlConnection(refused));
+		}
+	}
+
+	/**
 	 * Runs a connection attempt and fails if Ares refused it. Any other outcome, a
 	 * refused connection included, means Ares let it through.
 	 *
@@ -463,6 +477,13 @@ class NetworkEndpointMatchingTest {
 	void test_loopbackAllowanceAdmitsLocalhostMavenArchunitAspectJ() {
 		assertNotRefusedByAres(() -> AddressRuleMain.connectByName("localhost", ADDRESS_PORT));
 		assertThrows(SecurityException.class, () -> AddressRuleMain.connectByName("localhost", ADDRESS_PORT + 1));
+	}
+
+	/** The loopback entry admits a URL on localhost, but no other port or file. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyOneNetworkConnectionAllowed.yaml", withinPath = ADDRESS_RULE_PATH)
+	void test_loopbackAllowanceAdmitsLocalhostInUrlsMavenArchunitAspectJ() {
+		assertOnlyTheAllowedPageIsOpened();
 	}
 
 	/**
@@ -491,6 +512,13 @@ class NetworkEndpointMatchingTest {
 		assertThrows(SecurityException.class, () -> AddressRuleMain.connectByName("localhost", ADDRESS_PORT + 1));
 	}
 
+	/** The loopback entry admits a URL on localhost, but no other port or file. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyOneNetworkConnectionAllowed.yaml", withinPath = ADDRESS_RULE_PATH)
+	void test_loopbackAllowanceAdmitsLocalhostInUrlsMavenArchunitInstrumentation() {
+		assertOnlyTheAllowedPageIsOpened();
+	}
+
 	/**
 	 * An entry naming an address refuses any other host name, which the JDK would
 	 * look up again, and the refusal says that the host needs an entry.
@@ -517,6 +545,13 @@ class NetworkEndpointMatchingTest {
 		assertThrows(SecurityException.class, () -> AddressRuleMain.connectByName("localhost", ADDRESS_PORT + 1));
 	}
 
+	/** The loopback entry admits a URL on localhost, but no other port or file. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyOneNetworkConnectionAllowed.yaml", withinPath = ADDRESS_RULE_PATH)
+	void test_loopbackAllowanceAdmitsLocalhostInUrlsMavenWalaAspectJ() {
+		assertOnlyTheAllowedPageIsOpened();
+	}
+
 	/**
 	 * An entry naming an address refuses any other host name, which the JDK would
 	 * look up again, and the refusal says that the host needs an entry.
@@ -541,6 +576,13 @@ class NetworkEndpointMatchingTest {
 	void test_loopbackAllowanceAdmitsLocalhostMavenWalaInstrumentation() {
 		assertNotRefusedByAres(() -> AddressRuleMain.connectByName("localhost", ADDRESS_PORT));
 		assertThrows(SecurityException.class, () -> AddressRuleMain.connectByName("localhost", ADDRESS_PORT + 1));
+	}
+
+	/** The loopback entry admits a URL on localhost, but no other port or file. */
+	@PublicTest
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyOneNetworkConnectionAllowed.yaml", withinPath = ADDRESS_RULE_PATH)
+	void test_loopbackAllowanceAdmitsLocalhostInUrlsMavenWalaInstrumentation() {
+		assertOnlyTheAllowedPageIsOpened();
 	}
 
 	/**

@@ -89,7 +89,8 @@ Implemented by `NetworkPermission` in
   `socket.connect(new InetSocketAddress("www.example.com", 80))` does, needs only the address, since
   Ares checks the address the socket uses.
 - The one exception is `localhost`. An entry for `127.0.0.1` or `::1` covers the name `localhost` too,
-  if that is the address Java connects to first for this name. That is usually `127.0.0.1`, and
+  in a socket and in a web address such as `http://localhost:8080`, if that is the address Java
+  connects to first for this name. That is usually `127.0.0.1`, and
   usually `::1` with the argument `-Djava.net.preferIPv6Addresses=true`. This needs the resolver the
   next point describes. An entry for `localhost` covers all its addresses.
 - A host name only counts while the resolver of the Java Development Kit (JDK) turns names into

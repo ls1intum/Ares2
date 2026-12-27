@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.URL;
 
 /**
  * Student code that connects to a host by name under a policy that names only
@@ -26,6 +27,16 @@ public final class AddressRuleMain {
 	 */
 	public static void connectByName(String host, int port) throws IOException {
 		new Socket(host, port).close();
+	}
+
+	/**
+	 * Opens the connection of a URL without reading from it.
+	 *
+	 * @param address the URL
+	 * @throws IOException if nothing answers there
+	 */
+	public static void openUrlConnection(String address) throws IOException {
+		new URL(address).openConnection().connect();
 	}
 
 	/**

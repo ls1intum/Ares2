@@ -116,24 +116,18 @@ class AddressResolverTrustTest {
 
 	/**
 	 * A rule naming the loopback address admits the name localhost with the JDK's
-	 * resolver, but not while a student resolver answers, since that one can give
-	 * another address when the code connects.
+	 * resolver. That it does not without a readable resolver is checked where the
+	 * other rules are.
 	 */
 	@ParameterizedTest
 	@EnumSource(value = ProgrammingLanguageConfiguration.class, names = { "JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ",
 			"JAVA_USING_MAVEN_ARCHUNIT_AND_INSTRUMENTATION", "JAVA_USING_MAVEN_WALA_AND_ASPECTJ",
 			"JAVA_USING_MAVEN_WALA_AND_INSTRUMENTATION" })
-	void aLoopbackRuleAdmitsLocalhostOnlyWithTheJdkResolver(ProgrammingLanguageConfiguration mode, @TempDir Path folder)
+	void aLoopbackRuleAdmitsLocalhostWithTheJdkResolver(ProgrammingLanguageConfiguration mode, @TempDir Path folder)
 			throws Exception {
-		Path provider = StudentResolverFixture.compile(folder);
-		Path policy = policy(folder, mode, LITERAL_RULE);
-		Map<String, String> trusted = runProbe(mode, "trusted", policy, null, null, true);
+		Map<String, String> trusted = runProbe(mode, "trusted", policy(folder, mode, LITERAL_RULE), null, null, true);
 		assertEquals("ALLOWED", trusted.get("byUnresolvedName"), trusted.toString());
 		assertTrue(trusted.get("forbidden").startsWith("REFUSED"), trusted.toString());
-		Assumptions.assumeTrue(provider != null, "a resolver can only be supplied from Java 18 on");
-		Map<String, String> untrusted = runProbe(mode, "providerFirst", policy, provider, null, true);
-		boolean aspectJ = mode.name().endsWith("ASPECTJ");
-		assertEquals(!aspectJ, "ALLOWED".equals(untrusted.get("byUnresolvedName")), untrusted.toString());
 	}
 
 	/**
