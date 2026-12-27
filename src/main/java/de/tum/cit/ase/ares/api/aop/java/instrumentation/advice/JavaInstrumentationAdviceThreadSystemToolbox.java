@@ -594,7 +594,8 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 * that overrides a task substituting hook, nor for a thread a pool's thread
 	 * factory may have replaced. A task handed to {@code execute} by a wrapping
 	 * operation, or to a pool the supervised code wrote, passes only for a
-	 * validated task, which this uses up.
+	 * validated task, which this uses up. Asking a thread factory for a pool's
+	 * thread starts none; the thread it returns is checked when it starts.
 	 *
 	 * @param declaringTypeName the class of the operation
 	 * @param methodName        its name
@@ -615,12 +616,17 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 					: passesOnAValidatedTask(scope, parameters, outcome);
 		}
 		boolean ownExecute = "execute".equals(methodName) && !isJdkClassName(declaringTypeName);
-		if (!isInsideCountedThreadOperation(ownExecute)) {
+		boolean ownFactory = "newThread".equals(methodName) && !isJdkClassName(declaringTypeName) && parameters != null
+				&& parameters.length == 1 && isPoolWorkerTask(parameters[0]);
+		if (!isInsideCountedThreadOperation(ownExecute || ownFactory)) {
 			return false;
 		}
 		if (isJdkVirtualThread(instance)) {
 			Object task = taskOrNull((Thread) instance);
 			return isPoolWorkerTask(task) || consumeHandOver(scope, task) != null;
+		}
+		if (ownFactory) {
+			return true;
 		}
 		if (instance instanceof Thread thread && !runsOnlyPoolWork(thread)) {
 			boolean runsAValidatedTask = Boolean.TRUE.equals(scope[SCOPE_STARTS_A_THREAD_PER_TASK])
