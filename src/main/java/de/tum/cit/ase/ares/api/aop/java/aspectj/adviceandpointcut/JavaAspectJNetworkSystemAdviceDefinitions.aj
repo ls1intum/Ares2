@@ -19,6 +19,9 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
+import java.nio.channels.AsynchronousServerSocketChannel;
+import java.nio.channels.AsynchronousSocketChannel;
+import java.nio.channels.CompletionHandler;
 import java.nio.channels.DatagramChannel;
 import java.nio.channels.NetworkChannel;
 import java.nio.channels.SocketChannel;
@@ -26,6 +29,11 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -696,7 +704,17 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		if (value instanceof SocketChannel socketChannel) {
 			requireTrustedRuntimeType(value);
 			try {
-				return variableToTarget(socketChannel.getRemoteAddress());
+				return isAcceptedConnection(value) ? ownEndOf(value)
+						: variableToTarget(socketChannel.getRemoteAddress());
+			} catch (Exception ignored) {
+				return null;
+			}
+		}
+		if (value instanceof AsynchronousSocketChannel socketChannel) {
+			requireTrustedRuntimeType(value);
+			try {
+				return isAcceptedConnection(value) ? ownEndOf(value)
+						: variableToTarget(socketChannel.getRemoteAddress());
 			} catch (Exception ignored) {
 				return null;
 			}
@@ -984,6 +1002,172 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	}
 
 	/**
+	 * The connections a server socket or channel accepted, held weakly. No other
+	 * property tells them from connections the code opened itself.
+	 */
+	@Nonnull
+	private static final Set<Object> ACCEPTED_CONNECTIONS = Collections
+			.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+
+	/**
+	 * What {@code AsynchronousServerSocketChannel.accept()} returned and whose
+	 * connection is not remembered yet.
+	 */
+	@Nonnull
+	private static final Set<Future<?>> PENDING_ACCEPTS = ConcurrentHashMap.newKeySet();
+
+	/**
+	 * Remembers a connection a server socket or channel of the JDK returned. What a
+	 * class from outside the JDK returns may be any connection, so it is ignored.
+	 *
+	 * @param server   the server socket or channel
+	 * @param accepted the accepted connection
+	 */
+	private static void recordAcceptedConnection(@Nonnull Object server, @Nullable Object accepted) {
+		if (accepted != null && !isFromOutsideTheJdk(server.getClass())
+				&& !isFromOutsideTheJdk(accepted.getClass())) {
+			ACCEPTED_CONNECTIONS.add(recordedAs(accepted));
+		}
+	}
+
+	/**
+	 * Remembers the connections of all pending accepts that have finished. Student
+	 * code can only get such a connection once its accept has finished.
+	 */
+	private static void recordFinishedAccepts() {
+		for (Future<?> pending : PENDING_ACCEPTS) {
+			if (pending.isDone()) {
+				Object accepted = resultOf(pending);
+				if (accepted != null) {
+					ACCEPTED_CONNECTIONS.add(accepted);
+				}
+				PENDING_ACCEPTS.remove(pending);
+			}
+		}
+	}
+
+	/**
+	 * Reads the connection of a finished accept.
+	 *
+	 * @param finished the finished accept
+	 * @return the connection, or {@code null} if it failed or was cancelled
+	 */
+	@Nullable
+	private static Object resultOf(@Nonnull Future<?> finished) {
+		if (finished.isCancelled()) {
+			return null;
+		}
+		try {
+			return finished.get();
+		} catch (ExecutionException failed) {
+			return null;
+		} catch (InterruptedException interrupted) {
+			Thread.currentThread().interrupt();
+			return null;
+		}
+	}
+
+	/**
+	 * Remembers an accepted connection before it hands it to the student's own
+	 * handler.
+	 *
+	 * @param server  the server channel that accepts
+	 * @param handler the student's handler
+	 */
+	private record AcceptRecordingHandler(@Nonnull AsynchronousServerSocketChannel server,
+			@Nonnull CompletionHandler<Object, Object> handler) implements CompletionHandler<Object, Object> {
+
+		/**
+		 * Remembers the connection and passes it on.
+		 *
+		 * @param accepted   the connection
+		 * @param attachment what the student code wants back
+		 */
+		@Override
+		public void completed(Object accepted, Object attachment) {
+			recordAcceptedConnection(server, accepted);
+			handler.completed(accepted, attachment);
+		}
+
+		/**
+		 * Passes a failure on.
+		 *
+		 * @param failure    the failure
+		 * @param attachment what the student code wants back
+		 */
+		@Override
+		public void failed(Throwable failure, Object attachment) {
+			handler.failed(failure, attachment);
+		}
+	}
+
+	/**
+	 * Wraps a student's handler so that Ares remembers what it is given.
+	 *
+	 * @param server  the server channel that accepts
+	 * @param handler the student's handler, or {@code null}
+	 * @return the handler to pass to the JDK
+	 */
+	@Nullable
+	private static CompletionHandler<Object, Object> recording(@Nonnull AsynchronousServerSocketChannel server,
+			@Nullable CompletionHandler<Object, Object> handler) {
+		return handler == null || isFromOutsideTheJdk(server.getClass()) ? handler
+				: new AcceptRecordingHandler(server, handler);
+	}
+
+	/**
+	 * Tells whether a server socket or channel accepted a connection.
+	 *
+	 * @param connection a socket or channel of a JDK class
+	 * @return {@code false} for one the code opened itself
+	 */
+	private static boolean isAcceptedConnection(@Nonnull Object connection) {
+		recordFinishedAccepts();
+		return ACCEPTED_CONNECTIONS.contains(recordedAs(connection));
+	}
+
+	/**
+	 * Returns what stands for a connection in the record of accepted ones: the
+	 * channel, where a socket only gives another view of one, else the object
+	 * itself.
+	 *
+	 * @param connection a socket or channel of a JDK class
+	 * @return the object to remember
+	 */
+	@Nonnull
+	private static Object recordedAs(@Nonnull Object connection) {
+		return connection instanceof Socket socket && socket.getChannel() != null ? socket.getChannel() : connection;
+	}
+
+	/**
+	 * Returns the own end of an accepted connection, the host and port the code
+	 * listens on. The entry that allowed listening names it, while the other end
+	 * has a port nobody can foresee.
+	 *
+	 * @param connection the accepted socket or channel
+	 * @return the own end, or {@code null} once it is closed
+	 */
+	@Nullable
+	private static NetworkTarget ownEndOf(@Nonnull Object connection) {
+		return connection instanceof Socket socket && socket.isClosed() ? null
+				: variableToTarget(ownLocalEndpoint(connection));
+	}
+
+	/**
+	 * Tells whether a call only moves bytes through a connected channel. Then the
+	 * channel alone names the peer. An argument that looks like an address is a
+	 * note the code gets back later.
+	 *
+	 * @param action   the action of the call
+	 * @param instance the receiver, or {@code null}
+	 * @return {@code true} for reading from or writing to such a channel
+	 */
+	private static boolean onlyMovesBytes(@Nonnull String action, @Nullable Object instance) {
+		return !"connect".equals(action)
+				&& (instance instanceof SocketChannel || instance instanceof AsynchronousSocketChannel);
+	}
+
+	/**
 	 * Resolves a connected socket to a network target.
 	 * <p>
 	 * Description: Prefers the remote socket address because it preserves the
@@ -999,6 +1183,9 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	 */
 	@Nullable
 	private static NetworkTarget extractSocketTarget(@Nonnull Socket socket) {
+		if (isAcceptedConnection(socket)) {
+			return ownEndOf(socket);
+		}
 		SocketAddress remoteSocketAddress = socket.getRemoteSocketAddress();
 		if (remoteSocketAddress != null) {
 			NetworkTarget remoteTarget = variableToTarget(remoteSocketAddress);
@@ -1176,13 +1363,13 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		if (instance instanceof HttpClient && ("send".equals(methodName) || "sendAsync".equals(methodName))) {
 			return List.of(Map.entry("send", false), Map.entry("receive", false));
 		}
-		if (instance instanceof URL && "openStream".equals(methodName)) {
+		if (instance instanceof URL && ("openStream".equals(methodName) || "getContent".equals(methodName))) {
 			return List.of(Map.entry("connect", false), Map.entry("receive", false), Map.entry("send", false));
 		}
 		if (instance instanceof URLConnection && "getOutputStream".equals(methodName)) {
 			return List.of(Map.entry("connect", false), Map.entry("send", false));
 		}
-		if (instance instanceof URLConnection && "getInputStream".equals(methodName)) {
+		if (instance instanceof URLConnection && "receive".equals(defaultAction)) {
 			return List.of(Map.entry("connect", false), Map.entry("receive", false), Map.entry("send", false));
 		}
 		return Collections.singletonList(Map.entry(defaultAction, false));
@@ -1494,6 +1681,54 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 				null, channel, networkSystemMethodToCheck, studentCalledMethod);
 	}
 
+	/**
+	 * The JDK types that read from or write to a channel they are given. AspectJ
+	 * does not see what they do with it later.
+	 */
+	@Nonnull
+	private static final Set<String> CHANNEL_WRAPPERS = Set.of("java.nio.channels.Channels", "java.util.Scanner");
+
+	/**
+	 * Checks the network channel a stream or scanner is made from, as if the call
+	 * already used it. Any other channel is left alone.
+	 *
+	 * @param action                     {@code send} or {@code receive}
+	 * @param thisJoinPoint              the call, with the channel first
+	 * @param networkSystemMethodToCheck the method named in a refusal
+	 * @param studentCalledMethod        the student method that made the call
+	 * @throws SecurityException if the peer is forbidden or missing
+	 */
+	private static void checkWrappedChannel(@Nonnull String action, @Nonnull JoinPoint thisJoinPoint,
+			@Nonnull String networkSystemMethodToCheck, @Nullable String studentCalledMethod) {
+		if (!(thisJoinPoint.getArgs()[0] instanceof NetworkChannel channel)) {
+			return;
+		}
+		requireTrustedRuntimeType(channel);
+		if (isOpenWithoutPeer(channel)) {
+			throw new SecurityException(localize("security.advice.network.channel.without.peer",
+					networkSystemMethodToCheck, formatSignature(thisJoinPoint.getSignature())));
+		}
+		checkChannelPeerWithinAdvice(action, channel, thisJoinPoint, networkSystemMethodToCheck, studentCalledMethod);
+	}
+
+	/**
+	 * Tells whether a channel could still be connected to anyone.
+	 *
+	 * @param channel a channel of a JDK class
+	 * @return {@code false} for a connected or closed channel
+	 */
+	private static boolean isOpenWithoutPeer(@Nonnull NetworkChannel channel) {
+		try {
+			return channel instanceof SocketChannel socketChannel && socketChannel.getRemoteAddress() == null
+					|| channel instanceof AsynchronousSocketChannel asynchronous
+							&& asynchronous.getRemoteAddress() == null
+					|| channel instanceof DatagramChannel datagramChannel
+							&& datagramChannel.getRemoteAddress() == null;
+		} catch (IOException closed) {
+			return false;
+		}
+	}
+
 	private static void checkNetworkSystemInteractionImpl(
 			@Nonnull String action,
 			@Nonnull JoinPoint thisJoinPoint
@@ -1564,12 +1799,18 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		refuseSocketSubclass(thisJoinPoint, networkSystemMethodToCheck);
 		@Nullable
 		String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
+		if (CHANNEL_WRAPPERS.contains(declaringTypeName)) {
+			checkWrappedChannel(action, thisJoinPoint, networkSystemMethodToCheck, studentCalledMethod);
+			return;
+		}
 		// </editor-fold>
 		// <editor-fold desc="Check actions">
+		boolean onlyMovesBytes = onlyMovesBytes(action, instance);
 		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, methodName, instance);
 		for (Map.Entry<String, Boolean> actionCheck : actionsToValidate) {
 			checkNetworkSystemInteractionForAction(actionCheck.getKey(), thisJoinPoint,
-					fullMethodSignature, declaringTypeName, methodName, parameters, attributes, instance,
+					fullMethodSignature, declaringTypeName, methodName, onlyMovesBytes ? null : parameters,
+					onlyMovesBytes ? null : attributes, instance,
 					networkSystemMethodToCheck, studentCalledMethod);
 		}
 		// </editor-fold>
@@ -1592,5 +1833,25 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	before():
 			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJNetworkSystemPointcutDefinitions.networkReceiveMethods() {
 		checkNetworkSystemInteraction("receive", thisJoinPoint);
+	}
+
+	after() returning(Object accepted):
+			call(* java.net.ServerSocket+.accept()) || call(* java.nio.channels.ServerSocketChannel+.accept()) {
+		recordAcceptedConnection(thisJoinPoint.getTarget(), accepted);
+	}
+
+	after(AsynchronousServerSocketChannel server) returning(Future pending):
+			call(* java.nio.channels.AsynchronousServerSocketChannel+.accept()) && target(server) {
+		recordFinishedAccepts();
+		if (pending != null && !isFromOutsideTheJdk(server.getClass())) {
+			PENDING_ACCEPTS.add(pending);
+		}
+	}
+
+	@SuppressWarnings("unchecked")
+	void around(AsynchronousServerSocketChannel server, Object attachment, CompletionHandler handler):
+			call(void java.nio.channels.AsynchronousServerSocketChannel+.accept(*, *)) && target(server)
+			&& args(attachment, handler) {
+		proceed(server, attachment, recording(server, handler));
 	}
 }
