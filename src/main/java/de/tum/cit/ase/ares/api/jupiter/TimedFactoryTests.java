@@ -13,9 +13,10 @@ import org.junit.jupiter.api.extension.InvocationInterceptor.Invocation;
 import org.junit.platform.commons.util.CollectionUtils;
 
 /**
- * Reads the tests of a test factory one at a time, as JUnit does, with a time
- * limit for each step. Each test still runs before the next one is produced. A
- * step that never ends then fails the factory instead of holding JUnit up.
+ * Reads the tests of a test factory one at a time, as JUnit does, and hands
+ * each step to a runner that limits its time or reports its failure. Each test
+ * still runs before the next one is produced. Under a time limit, a step that
+ * never ends then fails the factory instead of holding JUnit up.
  */
 final class TimedFactoryTests implements Iterator<DynamicNode> {
 
