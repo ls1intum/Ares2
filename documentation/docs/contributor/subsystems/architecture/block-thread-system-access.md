@@ -521,6 +521,7 @@ ArchRule rule = ArchRuleDefinition.noClasses()
 
 **Rule Components:**
 - **DescribedPredicate**: Tests if a method access is forbidden (prefix match on the target's full name)
+- **`ForbiddenMethodMatcher.matchesInheritedTarget`**: Finds a listed method that the code calls through a subclass inheriting it, for an entry with a parameter list. Both engines use it. Ares refuses a call on a class it cannot classify
 - **TransitivelyAccessesMethodsCondition**: Finds transitive access paths
 - **`.that(isNotAllowedClass(...))`**: Exempts classes on the `allowedClasses` allow-list (delegating to `ClassPermission.isAllowedClass`, which matches exact names; the allow-list already holds the classes each exempted class's own file lists as declared inside it)
 - **ArchRule**: Complete rule that can be checked against `JavaClasses`

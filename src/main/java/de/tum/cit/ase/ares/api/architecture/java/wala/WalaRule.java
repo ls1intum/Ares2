@@ -28,7 +28,6 @@ import com.ibm.wala.types.TypeName;
 import com.ibm.wala.types.TypeReference;
 import com.ibm.wala.util.collections.Iterator2Iterable;
 import com.tngtech.archunit.core.domain.JavaAccess;
-import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.domain.JavaCodeUnit;
 import com.tngtech.archunit.core.domain.JavaMethod;
@@ -187,65 +186,23 @@ public class WalaRule {
 	 *                           classified
 	 */
 	static boolean matchesInheritedTarget(JavaAccess<?> access, String forbidden, IClassHierarchy classHierarchy) {
-		String target = access.getTarget().getFullName();
-		int targetParenthesis = target.indexOf('(');
-		int forbiddenParenthesis = forbidden.indexOf('(');
-		if (targetParenthesis < 0 || forbiddenParenthesis < 0) {
-			return false;
-		}
-		int targetMethodSeparator = target.lastIndexOf('.', targetParenthesis);
-		int forbiddenMethodSeparator = forbidden.lastIndexOf('.', forbiddenParenthesis);
-		if (targetMethodSeparator < 0 || forbiddenMethodSeparator < 0) {
-			return false;
-		}
-		String forbiddenOwner = forbidden.substring(0, forbiddenMethodSeparator);
-		String forbiddenMethod = forbidden.substring(forbiddenMethodSeparator);
-		String targetMethod = target.substring(targetMethodSeparator);
-		if (forbiddenMethod.startsWith(".<init>") //$NON-NLS-1$
-				|| !matchesForbiddenMethod(forbiddenOwner + targetMethod, forbidden)) {
-			return false;
-		}
-		JavaClass targetOwner = access.getTargetOwner();
-		if (forbiddenOwner.equals(targetOwner.getFullName())) {
-			return true;
-		}
-		Set<JavaClass> assignableTypes;
-		try {
-			assignableTypes = targetOwner.getAllClassesSelfIsAssignableTo();
-		} catch (RuntimeException incompleteHierarchy) {
-			throw new SecurityException(Messages.localized("security.architecture.wala.inherited.target.unclassifiable",
-					targetOwner.getFullName()), incompleteHierarchy);
-		}
-		if (assignableTypes.stream().map(JavaClass::getFullName).anyMatch(forbiddenOwner::equals)) {
-			return true;
-		}
-		if (targetOwner.isFullyImported() && assignableTypes.stream().allMatch(JavaClass::isFullyImported)) {
-			return false;
-		}
-		return matchesUsingWalaHierarchy(targetOwner.getFullName(), forbiddenOwner, classHierarchy);
+		return classHierarchy == null ? ForbiddenMethodMatcher.matchesInheritedTarget(access, forbidden)
+				: ForbiddenMethodMatcher.matchesInheritedTarget(access, forbidden, (targetOwner,
+						forbiddenOwner) -> matchesUsingWalaHierarchy(targetOwner, forbiddenOwner, classHierarchy));
 	}
 
 	/**
-	 * Decides inheritance with the runtime classes, and with WALA's class hierarchy
-	 * where the runtime does not know the target.
+	 * Decides inheritance with WALA's class hierarchy, for a target the runtime
+	 * does not know.
 	 *
 	 * @param targetOwner    the class the access targets
 	 * @param forbiddenOwner the class of the forbidden method
-	 * @param classHierarchy WALA's class hierarchy, or {@code null} if there is
-	 *                       none
+	 * @param classHierarchy WALA's class hierarchy
 	 * @return {@code true} if the target class inherits from the forbidden one
-	 * @throws SecurityException if neither hierarchy can classify the target
+	 * @throws SecurityException if the hierarchy cannot classify the target
 	 */
 	private static boolean matchesUsingWalaHierarchy(String targetOwner, String forbiddenOwner,
 			IClassHierarchy classHierarchy) {
-		Optional<Boolean> runtimeMatch = matchesUsingRuntimeHierarchy(targetOwner, forbiddenOwner);
-		if (runtimeMatch.isPresent()) {
-			return runtimeMatch.get();
-		}
-		if (classHierarchy == null) {
-			throw new SecurityException(Messages.localized(
-					"security.architecture.wala.inherited.target.hierarchy.incomplete", targetOwner, forbiddenOwner));
-		}
 		try {
 			IClass targetClass = lookupClass(classHierarchy, targetOwner);
 			IClass forbiddenClass = lookupClass(classHierarchy, forbiddenOwner);
@@ -286,58 +243,6 @@ public class WalaRule {
 				return true;
 			}
 			current = superclass;
-		}
-		return false;
-	}
-
-	private static Optional<Boolean> matchesUsingRuntimeHierarchy(String targetOwner, String forbiddenOwner) {
-		Optional<Class<?>> targetClass = loadRuntimeClass(targetOwner);
-		if (targetClass.isEmpty()) {
-			return Optional.empty();
-		}
-		Optional<Class<?>> forbiddenClass = loadRuntimeClass(forbiddenOwner);
-		if (forbiddenClass.isPresent()) {
-			return Optional.of(forbiddenClass.get().isAssignableFrom(targetClass.get()));
-		}
-		return Optional.of(hasNamedSupertype(targetClass.get(), forbiddenOwner));
-	}
-
-	/**
-	 * Loads a class through the system class loader without initialising it.
-	 *
-	 * @param className the binary class name
-	 * @return the class, or empty if the runtime does not know it
-	 * @throws SecurityException if the class exists but cannot be linked
-	 */
-	private static Optional<Class<?>> loadRuntimeClass(String className) {
-		try {
-			return Optional.of(Class.forName(className, false, ClassLoader.getSystemClassLoader()));
-		} catch (ClassNotFoundException unavailableToRuntime) {
-			return Optional.empty();
-		} catch (LinkageError invalidRuntimeType) {
-			throw new SecurityException(
-					Messages.localized("security.architecture.wala.inherited.target.runtime.type.invalid", className),
-					invalidRuntimeType);
-		}
-	}
-
-	private static boolean hasNamedSupertype(Class<?> targetClass, String forbiddenOwner) {
-		Deque<Class<?>> pending = new ArrayDeque<>();
-		Set<Class<?>> visited = new HashSet<>();
-		pending.add(targetClass);
-		while (!pending.isEmpty()) {
-			Class<?> current = pending.removeFirst();
-			if (!visited.add(current)) {
-				continue;
-			}
-			if (forbiddenOwner.equals(current.getName())) {
-				return true;
-			}
-			Class<?> superclass = current.getSuperclass();
-			if (superclass != null) {
-				pending.addLast(superclass);
-			}
-			pending.addAll(List.of(current.getInterfaces()));
 		}
 		return false;
 	}

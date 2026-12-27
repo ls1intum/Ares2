@@ -3,6 +3,8 @@ package de.tum.cit.ase.ares.api.architecture.java.archunit;
 //<editor-fold desc="Imports">
 import java.nio.file.Path;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -84,21 +86,43 @@ public final class JavaArchunitTestCaseCollection {
 
 					private Set<String> forbiddenMethodPrefixes;
 
+					/**
+					 * The exact entries by {@link #callOf}, so only those are tried on a subclass.
+					 */
+					private Map<String, List<String>> forbiddenMethodsByCall;
+
 					@Override
 					public boolean test(JavaAccess<?> javaAccess) {
 						if (exactForbiddenMethods == null) {
 							Set<String> forbiddenMethods = ForbiddenMethodMatcher.effectiveMethods(methodsFilePath);
 							exactForbiddenMethods = forbiddenMethods.stream().filter(method -> method.indexOf('(') >= 0)
 									.collect(Collectors.toUnmodifiableSet());
+							forbiddenMethodsByCall = exactForbiddenMethods.stream()
+									.collect(Collectors.groupingBy(JavaArchunitTestCaseCollection::callOf));
 							forbiddenMethodPrefixes = forbiddenMethods.stream()
 									.filter(method -> method.indexOf('(') < 0).collect(Collectors.toUnmodifiableSet());
 						}
 						String accessedMethod = ForbiddenMethodMatcher
 								.canonicalise(convertArrayNotation(javaAccess.getTarget().getFullName()));
-						return exactForbiddenMethods.contains(accessedMethod) || forbiddenMethodPrefixes.stream()
-								.anyMatch(method -> ForbiddenMethodMatcher.matches(accessedMethod, method));
+						return exactForbiddenMethods.contains(accessedMethod)
+								|| forbiddenMethodPrefixes.stream()
+										.anyMatch(method -> ForbiddenMethodMatcher.matches(accessedMethod, method))
+								|| forbiddenMethodsByCall.getOrDefault(callOf(accessedMethod), List.of()).stream()
+										.anyMatch(method -> ForbiddenMethodMatcher.matchesInheritedTarget(javaAccess,
+												method));
 					}
 				})).as(ruleName);
+	}
+
+	/**
+	 * Returns a method's name and parameters without its class.
+	 *
+	 * @param method the full name with parameters
+	 * @return the part after the class, or the whole text of a field access
+	 */
+	private static String callOf(String method) {
+		int parameters = method.indexOf('(');
+		return parameters < 0 ? method : method.substring(method.lastIndexOf('.', parameters) + 1);
 	}
 
 	/**
