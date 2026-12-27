@@ -855,22 +855,69 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		try {
 			return givenPathOf(variableValue);
 		} catch (IllegalArgumentException | URISyntaxException invalid) {
-			throw new SecurityException(localize("security.instrumentation.invalid.path", variableValue), invalid);
+			throw new SecurityException(localize("security.instrumentation.invalid.path", shownText(variableValue)),
+					invalid);
 		}
 	}
 
 	/**
-	 * Finds the file the JDK opens for a {@code file:} URL. The JDK takes the URL
-	 * less strictly than a URI: a space may stand for itself, the name may be
-	 * relative, and the host may be this machine. Windows keeps what follows a
-	 * question mark, and takes another host for a network share.
+	 * Finds the file the JDK opens for a {@code file:} URL. Some JDK classes open
+	 * the URL itself and others the text it gives, so both have to name the same
+	 * file, and the handler that writes the text has to be the JDK's own.
+	 *
+	 * @param address the URL
+	 * @return the file
+	 * @throws IllegalArgumentException if it names none, or not surely one
+	 */
+	@Nonnull
+	private static Path fileOpenedAt(@Nonnull URL address) {
+		if (!hasTheFileHandlerOfTheJdk(address)) {
+			throw new IllegalArgumentException(address.getPath());
+		}
+		Path file = fileNamedByThePartsOf(address);
+		try {
+			if (file.equals(fileNamedByThePartsOf(new URL(address.toExternalForm())))) {
+				return file;
+			}
+		} catch (MalformedURLException unreadable) {
+			throw new IllegalArgumentException(address.getPath(), unreadable);
+		}
+		throw new IllegalArgumentException(address.getPath());
+	}
+
+	/**
+	 * Tells whether the JDK's own handler for files serves a URL. A handler made by
+	 * the code under test could give another address at every question. One Ares
+	 * cannot read counts as such.
+	 *
+	 * @param address the URL
+	 * @return {@code true} if it is the JDK's own
+	 */
+	private static boolean hasTheFileHandlerOfTheJdk(@Nonnull URL address) {
+		try {
+			Field field = URL.class.getDeclaredField("handler");
+			field.setAccessible(true);
+			Object handler = field.get(address);
+			return handler != null && handler.getClass().getClassLoader() == null
+					&& "sun.net.www.protocol.file.Handler".equals(handler.getClass().getName());
+		} catch (NoSuchFieldException | IllegalAccessException | InaccessibleObjectException unreadable) {
+			return false;
+		}
+	}
+
+	/**
+	 * Builds the file name from the parts of a {@code file:} URL as the JDK does.
+	 * It takes them less strictly than those of a URI: a space may stand for
+	 * itself, the name may be relative, and the host may be this machine. Windows
+	 * keeps what follows a question mark, and takes another host for a network
+	 * share.
 	 *
 	 * @param address the URL
 	 * @return the file
 	 * @throws IllegalArgumentException if it names none
 	 */
 	@Nonnull
-	private static Path fileOpenedAt(@Nonnull URL address) {
+	private static Path fileNamedByThePartsOf(@Nonnull URL address) {
 		boolean onWindows = File.separatorChar == '\\';
 		String host = address.getHost();
 		boolean onThisMachine = host == null || host.isEmpty() || "~".equals(host)
@@ -4987,6 +5034,19 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 	}
 
 	/**
+	 * Writes a refused value as text for a message. A URL is written from its
+	 * parts, since its own text comes from its handler, which the code under test
+	 * may have made and which would run unchecked here.
+	 *
+	 * @param value the value
+	 * @return the text
+	 */
+	@Nonnull
+	private static String shownText(@Nullable Object value) {
+		return value instanceof URL url ? url.getProtocol() + ":" + url.getPath() : String.valueOf(value);
+	}
+
+	/**
 	 * Finds a name that Java cannot turn into a path, such as one with a NUL
 	 * character, or on Windows one with a second colon. The system may still open a
 	 * file under it, so it must not count as naming no file.
@@ -5011,7 +5071,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			givenPathOf(value);
 			return null;
 		} catch (IllegalArgumentException | URISyntaxException unreadable) {
-			return String.valueOf(value);
+			return shownText(value);
 		}
 	}
 

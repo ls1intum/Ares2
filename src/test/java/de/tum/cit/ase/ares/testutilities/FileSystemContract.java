@@ -27,6 +27,8 @@ import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.net.URLConnection;
+import java.net.URLStreamHandler;
 import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
@@ -3969,6 +3971,37 @@ public abstract class FileSystemContract {
 			grant(directory, "read");
 			assertDenied("read", call, "read", relative, notListed());
 		}
+	}
+
+	/**
+	 * Some JDK classes open a URL by the text it gives. One whose text names
+	 * another file than its parts, or whose handler the code made, cannot be
+	 * judged, so only a rule for every path allows it.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void aFileUrlWhoseTextNamesAnotherFileIsRefused(@TempDir Path directory) throws IOException {
+		Path file = existing(directory);
+		String path = file.toUri().getPath();
+		URLStreamHandler ownHandler = new URLStreamHandler() {
+			@Override
+			protected URLConnection openConnection(URL address) {
+				return null;
+			}
+
+			@Override
+			protected String toExternalForm(URL address) {
+				throw new IllegalStateException("The check ran code of the submission");
+			}
+		};
+		for (URL address : List.of(new URL(null, file.toUri().toString(), ownHandler),
+				new URL("file", "", path + "?a?b"), new URL("file", "", "//localhost" + path))) {
+			grant(directory, "read");
+			assertUnreadableNameDenied("read", read(URL.class, address), "read");
+		}
+		assertAllowed("read", read(URL.class, new URL("file", "", path)));
 	}
 
 	/**

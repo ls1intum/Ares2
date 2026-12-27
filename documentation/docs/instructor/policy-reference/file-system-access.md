@@ -174,7 +174,7 @@ Java cannot turn some names into a path, such as a name with a NUL character. On
 
 - Reading under such a name needs `readAllFiles` for `"*"`, and running it needs `executeAllFiles` for `"*"`. Asking about it needs any entry for `"*"`.
 - Ares refuses to write, create or delete under such a name, even with an entry for `"*"`. The name could stand for the policy file, which no test can change.
-- Ares judges a `file:` URL by the file that the Java library opens for it. The URL can hold a space or a relative name. The rules above hold for a URL that names no file, such as one with a broken `%` code. They hold for a `java.net.URI` that Java cannot turn into a path as well, such as `file:notes.txt`.
+- Ares judges a `file:` URL by the file that the Java library opens for it. The URL can hold a space or a relative name. The rules above hold for a URL that names no file, such as one with a broken `%` code. They hold for a URL that names one file by its parts and another by its text, and for one that the code gave its own `URLStreamHandler`. They hold as well for a `java.net.URI` that Java cannot turn into a path, such as `file:notes.txt`.
 
 Text that names no file, such as the text to write or the name of an attribute, can hold any character. One exception is text that the code gives to the constructor of its own `Writer` class. Ares can refuse it there when it is no valid file name.
 
