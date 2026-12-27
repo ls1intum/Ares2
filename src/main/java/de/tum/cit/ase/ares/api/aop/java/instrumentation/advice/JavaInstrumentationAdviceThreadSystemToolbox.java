@@ -459,7 +459,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 * Index, in a counted operation scope, of the pool of the supervised code whose
 	 * overriding method opened it, or {@code null} for an operation of the JDK.
 	 */
-	private static final int SCOPE_OWN_POOL = 4;
+	private static final int SCOPE_OWN_RECEIVER = 4;
 
 	/**
 	 * Index, in a counted operation scope, of the operation, as class and method.
@@ -613,6 +613,9 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		}
 		if (callsTheOverriddenOperation(scope, declaringTypeName, methodName, instance)) {
 			return TASK_COLLECTION_OPERATIONS.contains(methodName) ? passesOnAValidatedBatch(scope, parameters, outcome)
+			if (isStartOfAThread(methodName, instance)) {
+				return true;
+			}
 					: passesOnAValidatedTask(scope, parameters, outcome);
 		}
 		boolean ownExecute = "execute".equals(methodName) && !isJdkClassName(declaringTypeName);
@@ -695,9 +698,21 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	}
 
 	/**
-	 * Tells whether a method of a pool the supervised code wrote calls the method
-	 * of the same name it overrides, on the same pool. AspectJ does not see such a
-	 * call through {@code super}, and the task was already counted.
+	 * Tells whether a call starts a thread through the thread's own {@code start}.
+	 *
+	 * @param methodName the method called
+	 * @param instance   the receiver, or {@code null}
+	 * @return whether it is such a call
+	 */
+	private static boolean isStartOfAThread(@Nonnull String methodName, @Nullable Object instance) {
+		return instance instanceof Thread && "start".equals(methodName);
+	}
+
+	/**
+	 * Tells whether a method of a pool or thread the supervised code wrote calls
+	 * the method of the same name it overrides, on the same pool or thread. AspectJ
+	 * does not count such a call through {@code super} again, since the task or
+	 * thread was already counted. No thread can start twice.
 	 *
 	 * @param scope             the newest counted operation scope
 	 * @param declaringTypeName the class of the operation called
@@ -708,7 +723,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	private static boolean callsTheOverriddenOperation(@Nonnull Object[] scope, @Nonnull String declaringTypeName,
 			@Nonnull String methodName, @Nullable Object instance) {
 		String overriding = (String) scope[SCOPE_OPERATION];
-		return instance != null && scope[SCOPE_OWN_POOL] == instance && overriding.endsWith("." + methodName)
+		return instance != null && scope[SCOPE_OWN_RECEIVER] == instance && overriding.endsWith("." + methodName)
 				&& !(declaringTypeName + "." + methodName).equals(overriding);
 	}
 
@@ -1017,7 +1032,8 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 * Opens the scope of a counted operation whose check passed or which was
 	 * exempt, so the JDK's work inside it is judged against that scope. One of
 	 * {@link #OVERRIDABLE_TASK_OPERATIONS} of a pool the supervised code wrote gets
-	 * one as well, for the call to the method it overrides.
+	 * one as well, and so does {@code start} of a thread it wrote, for the call to
+	 * the method each overrides.
 	 *
 	 * @param declaringTypeName the class of the operation
 	 * @param methodName        its name
@@ -1030,9 +1046,10 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			@Nullable Object instance, @Nonnull Object[] outcome) {
 		String operation = declaringTypeName + "." + methodName;
 		boolean exempted = Boolean.TRUE.equals(outcome[OUTCOME_EXEMPTED]);
-		boolean ownPool = instance instanceof java.util.concurrent.Executor && !isJdkClassName(declaringTypeName)
-				&& OVERRIDABLE_TASK_OPERATIONS.contains(methodName);
-		if (!ownPool && !COUNTED_THREAD_OPERATIONS.contains(operation)
+		boolean ownReceiver = !isJdkClassName(declaringTypeName)
+				&& (isStartOfAThread(methodName, instance) || instance instanceof java.util.concurrent.Executor
+						&& OVERRIDABLE_TASK_OPERATIONS.contains(methodName));
+		if (!ownReceiver && !COUNTED_THREAD_OPERATIONS.contains(operation)
 				|| !exempted && outcome[OUTCOME_VALIDATED] == null) {
 			return false;
 		}
@@ -1043,7 +1060,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 				&& (!inherits || Boolean.TRUE.equals(parent[SCOPE_HOOKS_INTACT]));
 		scopes.push(new Object[] { hooksIntact, WRAPPING_THREAD_OPERATIONS.contains(operation),
 				inherits && outcome[OUTCOME_VALIDATED] == null ? parent[SCOPE_REMAINING] : outcome[OUTCOME_VALIDATED],
-				THREAD_PER_TASK_OPERATIONS.contains(operation), ownPool ? instance : null, operation });
+				THREAD_PER_TASK_OPERATIONS.contains(operation), ownReceiver ? instance : null, operation });
 		return true;
 	}
 
