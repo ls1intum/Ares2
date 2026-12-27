@@ -4995,12 +4995,12 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 
 	/**
 	 * Reads a text as an XML parser does: a {@code file:} address names that file.
-	 * One Ares cannot read stands for the root of the file system, so only a policy
-	 * that allows every file allows it. A network address that is no valid file
-	 * name is no file. Any other text stays as it is.
+	 * One Ares cannot read gets a NUL character, which no path can hold, so it
+	 * stays an unreadable name and needs the rule for every path. A network address
+	 * that is no valid file name is no file. Any other text stays as it is.
 	 *
 	 * @param text the text, as given to the parser
-	 * @return the address, the root, or the text itself
+	 * @return the address, or the text, with a NUL character if it is unreadable
 	 */
 	@Nonnull
 	private static Object addressIn(@Nonnull String text) {
@@ -5012,7 +5012,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		try {
 			return namesAFile ? fileAddressIn(text) : new URI(text.replace(" ", "%20"));
 		} catch (MalformedURLException | URISyntaxException unreadable) {
-			return new File(File.separator).getAbsoluteFile();
+			return text + "\0";
 		}
 	}
 

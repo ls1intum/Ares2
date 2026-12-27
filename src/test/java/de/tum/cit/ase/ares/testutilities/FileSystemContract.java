@@ -3939,8 +3939,12 @@ public abstract class FileSystemContract {
 			grant(Path.of("").toAbsolutePath(), "read");
 			assertDenied("read", parse(text), "read", file, notListed());
 		}
-		grant(directory, "read");
-		assertUnreadableNameDenied("read", parse(address + " "), "read");
+		for (Path granted : List.of(directory, file.getRoot())) {
+			grant(granted, "read");
+			assertUnreadableNameDenied("read", parse(address + " "), "read");
+		}
+		grant(file.getRoot(), "read");
+		assertAllowed("read", parse(address));
 	}
 
 	/**
