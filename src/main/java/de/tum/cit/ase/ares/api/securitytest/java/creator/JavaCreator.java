@@ -7,6 +7,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -65,6 +66,10 @@ import de.tum.cit.ase.ares.api.securitytest.ReservedPackageGuard;
  * @version 2.0.0
  */
 public class JavaCreator implements Creator {
+
+	/** The endings of source code of Java and other languages for the JVM. */
+	private static final Set<String> SOURCE_CODE_ENDINGS = Set.of(".java", ".aj", ".kt", ".kts", ".groovy", ".gvy",
+			".gy", ".gsh", ".scala", ".sc", ".clj", ".cljc", ".xtend");
 
 	/**
 	 * The supervised scope of the run in progress, and whether Ares derived it.
@@ -357,13 +362,14 @@ public class JavaCreator implements Creator {
 	 * of its nest members within the supervised scope. Essential classes are left
 	 * out: they lie in namespaces a student cannot define classes in, which the JVM
 	 * and the reserved-package boundary enforce. A missing output passes only if
-	 * there was nothing to compile. Run before arming.
+	 * there was nothing to compile and no other output holds a class. Run before
+	 * arming.
 	 *
 	 * @param buildMode the build mode used when no configuration was discovered
 	 * @throws SecurityException if such a class exists or the output is unreadable
 	 */
 	public void requireNoProductionClassNamedLikeAnExemptedOne(@Nonnull BuildMode buildMode) {
-		if (Files.notExists(productionOutputRoot(buildMode), LinkOption.NOFOLLOW_LINKS) && hasNoProductionSource()) {
+		if (Files.notExists(productionOutputRoot(buildMode), LinkOption.NOFOLLOW_LINKS) && nothingToSupervise()) {
 			return;
 		}
 		ExemptedClassNests.requireNoProductionClassNamedLikeAnExemptedOne(productionOutputRoot(buildMode),
@@ -372,34 +378,36 @@ public class JavaCreator implements Creator {
 
 	/**
 	 * Tells whether the student has submitted nothing at all: no analysed class, a
-	 * scope inside the production output, and no source file it could have come
-	 * from. The architecture rules then have nothing to judge. Any other empty
+	 * scope inside the production output, no source file, and no class in any other
+	 * output. The architecture rules then have nothing to judge. Any other empty
 	 * scope may be a wrong one and stays for the rules to refuse. Run after
 	 * {@link #requireSupervisedClasses}.
 	 *
 	 * @return whether the submission is known to be empty
 	 */
 	public boolean submissionIsKnownToBeEmpty() {
-		return !supervisedClassesFound && hasNoProductionSource() && Path.of(supervisedClassPath).toAbsolutePath()
+		return !supervisedClassesFound && nothingToSupervise() && Path.of(supervisedClassPath).toAbsolutePath()
 				.normalize().startsWith(buildConfiguration.productionOutputRoot().normalize());
 	}
 
 	/**
-	 * Tells whether the build is known completely and none of its production source
-	 * folders holds a file. Gradle then creates no output folder. The
-	 * {@code .gitkeep} file that keeps an empty folder in Git does not count.
+	 * Tells whether the build is known completely, none of its production source
+	 * folders holds source code and none of its outputs a class. Gradle then
+	 * creates no output folder. Whatever Ares cannot tell counts as something to
+	 * supervise.
 	 *
-	 * @return whether there is certainly nothing to compile
+	 * @return whether there is certainly no code of the student
 	 */
-	private boolean hasNoProductionSource() {
+	private boolean nothingToSupervise() {
 		return buildConfiguration != null && buildConfiguration.productionRootsComplete()
-				&& buildConfiguration.productionSourceRoots().stream().noneMatch(JavaCreator::mayHoldSource);
+				&& buildConfiguration.productionSourceRoots().stream().noneMatch(JavaCreator::mayHoldSource)
+				&& SupervisedScopeCheck.everyProductionOutputIsEmpty(buildConfiguration);
 	}
 
 	/**
-	 * Tells whether a source folder holds anything but folders and
-	 * {@code .gitkeep}. One Ares cannot read, or that is a link, counts as holding
-	 * something.
+	 * Tells whether a source folder holds source code of Java or another language.
+	 * Other files, such as a {@code README.md}, are not compiled. A link, or a
+	 * folder Ares cannot read, counts as holding some.
 	 *
 	 * @param sourceRoot the source folder
 	 * @return whether something in it may be compiled
@@ -410,10 +418,21 @@ public class JavaCreator implements Creator {
 		}
 		try (Stream<Path> files = Files.walk(sourceRoot)) {
 			return files.filter(file -> !Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS))
-					.anyMatch(file -> !file.endsWith(".gitkeep"));
+					.anyMatch(file -> Files.isSymbolicLink(file) || isSourceCode(file));
 		} catch (IOException | UncheckedIOException unreadable) {
 			return true;
 		}
+	}
+
+	/**
+	 * Tells by its ending whether a file is source code of a language for the JVM.
+	 *
+	 * @param file the file
+	 * @return whether a compiler may read it
+	 */
+	private static boolean isSourceCode(@Nonnull Path file) {
+		String name = String.valueOf(file.getFileName()).toLowerCase(Locale.ROOT);
+		return SOURCE_CODE_ENDINGS.stream().anyMatch(name::endsWith);
 	}
 
 	/**

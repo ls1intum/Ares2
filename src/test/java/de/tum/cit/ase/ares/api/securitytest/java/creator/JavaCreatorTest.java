@@ -29,6 +29,7 @@ import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
@@ -1235,10 +1236,22 @@ public class JavaCreatorTest {
 		 * @return the creator
 		 */
 		private JavaCreator createTestCases(boolean rootsComplete, Path withinPath) {
-			JavaCreator bound = new JavaCreator(
+			return createTestCases(
 					new BuildToolConfiguration(BuildMode.GRADLE, tempDir, List.of(tempDir.resolve("src/main/java")),
 							List.of(tempDir.resolve("src/test/java")), tempDir.resolve("build/classes/java/main"),
-							tempDir.resolve("build/classes/java/test"), rootsComplete));
+							tempDir.resolve("build/classes/java/test"), rootsComplete),
+					withinPath);
+		}
+
+		/**
+		 * Creates the test cases of a project that compiled no Java.
+		 *
+		 * @param configuration the build of the project
+		 * @param withinPath    the part of the project to analyse
+		 * @return the creator
+		 */
+		private JavaCreator createTestCases(BuildToolConfiguration configuration, Path withinPath) {
+			JavaCreator bound = new JavaCreator(configuration);
 			when(architectureMode.getJavaClasses(anyString())).thenReturn(new ClassFileImporter().importClasses());
 			when(resourceAccesses.regardingPackageImports()).thenReturn(List.of());
 			bound.createTestCases(BuildMode.GRADLE, architectureMode, aopMode, List.of(), List.of(), List.of(), PACKAGE,
@@ -1290,6 +1303,115 @@ public class JavaCreatorTest {
 			Path folder = Files.createDirectories(tempDir.resolve("src/main/java/example/nest"));
 			Files.writeString(folder.resolve("Main.java"), "package example.nest; class Main { }");
 			assertRefused(createTestCases(true));
+		}
+
+		/**
+		 * A file that is no source code does not make a submission, whatever its name.
+		 */
+		@ParameterizedTest
+		@DisplayName("Accepts files that hold no source code")
+		@ValueSource(strings = { "README.md", ".gitignore", "example/nest/notes.txt", "example/nest/java" })
+		void acceptsFilesThatHoldNoSourceCode(String file) throws IOException {
+			write("src/main/java/" + file);
+			JavaCreator bound = createTestCases(true);
+			assertDoesNotThrow(() -> bound.requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.GRADLE));
+			assertTrue(bound.submissionIsKnownToBeEmpty());
+		}
+
+		/** Source code of any language of the JVM counts, in either letter case. */
+		@ParameterizedTest
+		@DisplayName("Refuses source code of every language")
+		@ValueSource(strings = { "Main.java", "Main.JAVA", "Main.kt", "main.kts", "Main.groovy", "Main.scala",
+				"Main.aj", "main.clj" })
+		void refusesSourceCodeOfEveryLanguage(String file) throws IOException {
+			write("src/main/java/example/nest/" + file);
+			assertRefused(createTestCases(true));
+		}
+
+		/** A link may lead to source code, so it counts as some. */
+		@Test
+		@DisplayName("Refuses a link among the sources")
+		void refusesALinkAmongTheSources() throws IOException {
+			assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+			Files.createDirectories(tempDir.resolve("src/main/java"));
+			Files.createSymbolicLink(tempDir.resolve("src/main/java/example"),
+					Files.createDirectories(tempDir.resolve("elsewhere")));
+			assertRefused(createTestCases(true));
+		}
+
+		/** A class in any further output of the build is a submission. */
+		@ParameterizedTest
+		@DisplayName("Refuses a class in a further output")
+		@ValueSource(strings = { "build/classes/kotlin/main/example/nest/Main.class",
+				"build/classes/groovy/main/Main.class", "build/resources/main/example/nest/Main.class" })
+		void refusesAClassInAFurtherOutput(String file) throws IOException {
+			write(file);
+			assertRefused(createTestCases(true));
+		}
+
+		/** With an empty output of Java too, such a class keeps every rule running. */
+		@Test
+		@DisplayName("Keeps the rules for a class beside an empty output")
+		void keepsTheRulesForAClassBesideAnEmptyOutput() throws IOException {
+			Files.createDirectories(tempDir.resolve("build/classes/java/main"));
+			write("build/classes/kotlin/main/example/nest/Main.class");
+			assertFalse(createTestCases(true).submissionIsKnownToBeEmpty());
+		}
+
+		/** A link among the outputs may lead to classes, so it is refused. */
+		@Test
+		@DisplayName("Refuses a link among the outputs")
+		void refusesALinkAmongTheOutputs() throws IOException {
+			assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+			Files.createDirectories(tempDir.resolve("build/classes/kotlin"));
+			Files.createSymbolicLink(tempDir.resolve("build/classes/kotlin/main"),
+					Files.createDirectories(tempDir.resolve("elsewhere")));
+			assertRefused(createTestCases(true));
+		}
+
+		/** A folder Ares cannot read may hold a class. */
+		@Test
+		@DisplayName("Refuses an unreadable further output")
+		void refusesAnUnreadableFurtherOutput() throws IOException {
+			assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+			Path hidden = Files.createDirectories(tempDir.resolve("build/classes/kotlin/main/example"));
+			Files.setPosixFilePermissions(hidden, Set.of());
+			try {
+				assumeFalse(Files.isReadable(hidden));
+				assertRefused(createTestCases(true));
+			} finally {
+				Files.setPosixFilePermissions(hidden, Set.of(PosixFilePermission.values()));
+			}
+		}
+
+		/** Resources that are no classes, and the tests, are no submission. */
+		@Test
+		@DisplayName("Accepts resources and compiled tests")
+		void acceptsResourcesAndCompiledTests() throws IOException {
+			write("build/resources/main/settings.properties");
+			write("build/classes/java/test/example/nest/MainTest.class");
+			JavaCreator bound = createTestCases(true);
+			assertDoesNotThrow(() -> bound.requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.GRADLE));
+			assertTrue(bound.submissionIsKnownToBeEmpty());
+		}
+
+		/** Where Gradle puts further outputs is unknown for any other folder. */
+		@Test
+		@DisplayName("Refuses an output in an unknown place")
+		void refusesAnOutputInAnUnknownPlace() {
+			JavaCreator bound = createTestCases(new BuildToolConfiguration(BuildMode.GRADLE, tempDir,
+					List.of(tempDir.resolve("src/main/java")), List.of(tempDir.resolve("src/test/java")),
+					tempDir.resolve("out/main"), tempDir.resolve("out/test")), Path.of("main"));
+			assertThrows(SecurityException.class,
+					() -> bound.requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.GRADLE));
+			assertFalse(bound.submissionIsKnownToBeEmpty());
+		}
+
+		/** Writes a small file, with its folders. */
+		private void write(String file) throws IOException {
+			Path target = tempDir.resolve(file);
+			Files.createDirectories(target.getParent());
+			Files.writeString(target, "content");
 		}
 
 		/** Source folders Ares may not know prove nothing. */

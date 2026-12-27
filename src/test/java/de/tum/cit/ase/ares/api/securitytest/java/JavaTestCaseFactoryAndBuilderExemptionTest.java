@@ -16,11 +16,16 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 
@@ -31,6 +36,8 @@ import de.tum.cit.ase.ares.api.architecture.ArchitectureMode;
 import de.tum.cit.ase.ares.api.architecture.ArchitectureTestCase;
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase;
 import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildMode;
+import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildToolConfiguration;
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.phobos.JavaPhobosTestCase;
 import de.tum.cit.ase.ares.api.phobos.PhobosTestCase;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
@@ -153,6 +160,62 @@ class JavaTestCaseFactoryAndBuilderExemptionTest {
 				eq(List.of(check)), anyList());
 		order.verify(executer).executeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(),
 				eq(List.of()), anyList());
+	}
+
+	/**
+	 * Builds the factory for a Gradle project under WALA, with a real creator and
+	 * no test class to exempt.
+	 *
+	 * @param project the project folder
+	 * @param aopMode the runtime enforcement
+	 * @return the factory
+	 */
+	private JavaTestCaseFactoryAndBuilder walaFactory(Path project, AOPMode aopMode) {
+		when(scanner.scanForTestClasses()).thenReturn(new String[0]);
+		JavaCreator real = new JavaCreator(new BuildToolConfiguration(BuildMode.GRADLE, project,
+				List.of(project.resolve("src/main/java")), List.of(project.resolve("src/test/java")),
+				project.resolve("build/classes/java/main"), project.resolve("build/classes/java/test")));
+		return new JavaTestCaseFactoryAndBuilder(real, writer, executer, reader, scanner, Path.of("packages.yaml"),
+				Path.of("classes.yaml"), BuildMode.GRADLE, ArchitectureMode.WALA, aopMode, null, null);
+	}
+
+	/**
+	 * A template holding only files that are no source code is armed in both WALA
+	 * modes, without an architecture check, which WALA would refuse.
+	 */
+	@ParameterizedTest
+	@EnumSource(AOPMode.class)
+	void aTemplateWithoutSourceCodeIsArmedUnderWala(AOPMode aopMode, @TempDir Path project) throws IOException {
+		Path sources = Files.createDirectories(project.resolve("src/main/java"));
+		Files.writeString(sources.resolve("README.md"), "Write your solution here.");
+		Files.writeString(sources.resolve(".gitignore"), "*.class");
+
+		walaFactory(project, aopMode).executeTestCases();
+
+		verify(executer).executeTestCases(any(), any(), eq(aopMode), anyList(), anyList(), anyList(), any(), any(),
+				eq(List.of()), anyList());
+	}
+
+	/**
+	 * Without a Java source or output, a class in the output of another language
+	 * stops the run in both WALA modes before anything is armed.
+	 */
+	@ParameterizedTest
+	@EnumSource(AOPMode.class)
+	void aClassOfAnotherLanguageIsNoEmptySubmissionUnderWala(AOPMode aopMode, @TempDir Path project)
+			throws IOException {
+		Path output = Files.createDirectories(project.resolve("build/classes/kotlin/main/example/nest"));
+		Files.writeString(output.resolve("Main.class"), "content");
+
+		JavaTestCaseFactoryAndBuilder checking = walaFactory(project, aopMode);
+		SecurityException refused = assertThrows(SecurityException.class, checking::executeTestCases);
+
+		assertEquals(
+				Messages.localized("security.policy.exempted.class.output.unreadable",
+						BuildToolConfiguration.canonicalise(project.resolve("build/classes/java/main"))),
+				refused.getMessage());
+		verify(executer, never()).executeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(),
+				anyList(), anyList());
 	}
 
 	/** A refused collision stops the run before the executer arms anything. */
