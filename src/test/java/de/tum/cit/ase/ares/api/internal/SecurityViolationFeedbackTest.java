@@ -1663,6 +1663,26 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
+	 * A failure whose cause is also its suppressed failure on many levels keeps its
+	 * report, and later tests of the run are not refused.
+	 *
+	 * @throws NoSuchMethodException if the fixture method is missing
+	 */
+	@Test
+	void aFailureReachedTwicePerLevelDoesNotEndTheRun() throws NoSuchMethodException {
+		Throwable failure = new IllegalStateException("innermost");
+		for (int level = 0; level < 25; level++) {
+			Throwable below = failure;
+			failure = new IllegalStateException("around it", below);
+			failure.addSuppressed(below);
+		}
+		assertThat(ReportingUtils.processThrowable(failure, contextFor("noPolicy")))
+				.isExactlyInstanceOf(IllegalStateException.class).hasMessage("around it")
+				.hasRootCauseMessage("innermost");
+		assertThat(AbandonedRun.isThisJvmAbandoned()).isFalse();
+	}
+
+	/**
 	 * An ordinary failure whose suppressed failures all have the same cause, so it
 	 * holds two more distinct failures than it has suppressed ones.
 	 *

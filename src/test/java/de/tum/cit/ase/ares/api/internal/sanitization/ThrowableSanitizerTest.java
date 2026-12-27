@@ -7,9 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.HttpRetryException;
+import java.time.Duration;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.IllformedLocaleException;
@@ -29,6 +31,7 @@ import org.opentest4j.AssertionFailedError;
 import org.opentest4j.MultipleFailuresError;
 
 import de.tum.cit.ase.ares.api.internal.PrivilegedException;
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.util.UnexpectedExceptionError;
 
 /**
@@ -487,6 +490,93 @@ class ThrowableSanitizerTest {
 		assertSame(((UnexpectedExceptionError) explicit).getOriginalType(),
 				((UnexpectedExceptionError) byDefault).getOriginalType());
 		assertArrayEquals(explicit.getStackTrace(), byDefault.getStackTrace());
+	}
+
+	/**
+	 * A failure whose cause is also its suppressed failure, 25 levels deep, is
+	 * copied once per level, so it is ready at once and stays shared.
+	 */
+	@Test
+	void aFailureReachedTwicePerLevelIsCopiedOnce() {
+		Throwable original = new IllegalStateException("level 0");
+		for (int level = 1; level <= 25; level++) {
+			Throwable below = original;
+			original = new IllegalStateException("level " + level, below);
+			original.addSuppressed(below);
+		}
+		Throwable top = original;
+
+		Throwable copy = assertTimeoutPreemptively(Duration.ofSeconds(10), () -> ThrowableSanitizer.sanitize(top));
+
+		for (int level = 25; level > 0; level--) {
+			assertEquals("level " + level, copy.getMessage());
+			assertSame(copy.getCause(), copy.getSuppressed()[0]);
+			copy = copy.getCause();
+		}
+		assertEquals("level 0", copy.getMessage());
+	}
+
+	/**
+	 * The members of an assertion group and an unknown failure keep a shared
+	 * failure shared too, and none of the originals.
+	 */
+	@Test
+	void aSharedFailureStaysOneCopyInEveryKindOfFailure() {
+		IllegalStateException shared = new IllegalStateException("shared");
+		UnknownFailure unknown = new UnknownFailure("unknown", shared);
+		unknown.addSuppressed(shared);
+		MultipleFailuresError group = new MultipleFailuresError("group", List.of(shared, unknown));
+
+		Throwable[] members = ThrowableSanitizer.sanitize(group).getSuppressed();
+
+		assertCleanedCopy(shared, members[0]);
+		assertSame(members[0], members[1].getCause());
+		assertSame(members[0], members[1].getSuppressed()[0]);
+	}
+
+	/**
+	 * A failure that contains itself ends in a fixed note, not in an endless copy.
+	 */
+	@Test
+	void aFailureContainingItselfEndsInAFixedNote() {
+		IllegalStateException inner = new IllegalStateException("inner");
+		IllegalStateException outer = new IllegalStateException("outer", inner);
+		inner.initCause(outer);
+
+		Throwable copy = ThrowableSanitizer.sanitize(outer);
+
+		assertEquals("outer", copy.getMessage());
+		assertEquals("inner", copy.getCause().getMessage());
+		Throwable note = copy.getCause().getCause();
+		assertEquals(Messages.localized("sanitization.repeated_failure"), note.getMessage());
+		assertNull(note.getCause());
+		assertEquals(0, note.getStackTrace().length);
+	}
+
+	/** Two reports of one failure share no copy, so a change to one stays there. */
+	@Test
+	void twoCallsShareNoCopy() {
+		IllegalStateException original = new IllegalStateException("outer", new IllegalStateException("inner"));
+
+		Throwable first = ThrowableSanitizer.sanitize(original);
+		Throwable second = ThrowableSanitizer.sanitize(original);
+
+		assertNotSame(first, second);
+		assertNotSame(first.getCause(), second.getCause());
+	}
+
+	/**
+	 * A changed message reaches the content of a privileged failure, but none of
+	 * the failures that content carries.
+	 */
+	@Test
+	void aChangedMessageReachesNoCarriedFailure() {
+		IllegalStateException content = new IllegalStateException("content", new IllegalStateException("inner"));
+
+		Throwable copy = ThrowableSanitizer.sanitize(new PrivilegedException(content), info -> "changed");
+
+		assertEquals("changed", copy.getMessage());
+		assertEquals("inner", copy.getCause().getMessage());
 	}
 
 	/**
