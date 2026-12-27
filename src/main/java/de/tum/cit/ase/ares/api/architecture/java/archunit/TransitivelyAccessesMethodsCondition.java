@@ -245,13 +245,16 @@ public class TransitivelyAccessesMethodsCondition extends ArchCondition<JavaClas
 
 		/**
 		 * Classifies an imported access once and reuses the result when another path
-		 * reaches the same access.
+		 * reaches the same access. Setting a harmless close operation of a window is
+		 * not forbidden, but the search still follows it into a student's own method of
+		 * that name.
 		 *
 		 * @param access access to classify
 		 * @return whether the access is forbidden
 		 */
 		private boolean isViolating(JavaAccess<?> access) {
-			return violationByAccess.computeIfAbsent(access, checkIfAccessIsViolating::test);
+			return violationByAccess.computeIfAbsent(access, candidate -> checkIfAccessIsViolating.test(candidate)
+					&& !HarmlessCloseOperation.isSetBy(candidate));
 		}
 
 		/**

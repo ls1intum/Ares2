@@ -78,6 +78,11 @@ before the run no longer looks at that kind.
 | `UNIREST` | `kong.unirest`. Add the endpoint yourself | None |
 | `APACHE_COMMONS` | `org.apache.commons.lang3` | None |
 
+A window of the student's program can close itself, but not end the whole program. With `SWING`, tell
+students to write `frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE)` instead of
+`EXIT_ON_CLOSE`. Ares accepts the call only if it names the constant directly, not through a
+variable.
+
 A preset can only add permissions. An exercise that permits
 [single classes](/instructor/policy-reference/package-permission#permitting-single-classes) of `java.util`
 therefore cannot use the first three presets, because they permit the whole package.

@@ -136,6 +136,7 @@ class BlacklistParityTest {
 	 * any permission allows them, so no list may name them.
 	 */
 	private static final List<String> HARMLESS_CALLS = List.of("java.lang.Class.getClassLoader()",
+			"java.awt.Container.paint(java.awt.Graphics)", "java.awt.Container.print(java.awt.Graphics)",
 			"java.io.BufferedInputStream.<init>(java.io.InputStream)",
 			"java.io.BufferedOutputStream.<init>(java.io.OutputStream)",
 			"java.io.BufferedWriter.<init>(java.io.Writer)", "java.io.BufferedWriter.<init>(java.io.Writer, int)",
@@ -254,7 +255,8 @@ class BlacklistParityTest {
 					"javax.xml.parsers.SAXParser.parse(org.xml.sax.InputSource, org.xml.sax.HandlerBase)",
 					"javax.xml.parsers.SAXParser.parse(org.xml.sax.InputSource, org.xml.sax.helpers.DefaultHandler)",
 					"org.xml.sax.XMLReader.parse(org.xml.sax.InputSource)"),
-			FileHandlerConstants.ARCHUNIT_NETWORK_METHODS,
+			FileHandlerConstants.ARCHUNIT_JVM_TERMINATION_METHODS,
+			List.of("javax.swing.JFrame.setDefaultCloseOperation(int)"), FileHandlerConstants.ARCHUNIT_NETWORK_METHODS,
 			List.of("java.net.Inet4Address.getCanonicalHostName()", "java.net.Inet4Address.getHostName()",
 					"java.net.Inet4Address.isReachable(int)",
 					"java.net.Inet4Address.isReachable(java.net.NetworkInterface, int, int)",

@@ -21,6 +21,7 @@ import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.ibm.wala.ipa.cha.IClassHierarchy;
 import com.ibm.wala.shrike.shrikeCT.InvalidClassFileException;
 import com.ibm.wala.ssa.SSAAbstractInvokeInstruction;
+import com.ibm.wala.ssa.SymbolTable;
 import com.ibm.wala.types.ClassLoaderReference;
 import com.ibm.wala.types.TypeName;
 import com.ibm.wala.types.TypeReference;
@@ -33,6 +34,7 @@ import com.tngtech.archunit.core.domain.JavaMethod;
 
 import de.tum.cit.ase.ares.api.architecture.java.ForbiddenMethodMatcher;
 import de.tum.cit.ase.ares.api.architecture.java.archunit.CurrentThreadInterrupt;
+import de.tum.cit.ase.ares.api.architecture.java.archunit.HarmlessCloseOperation;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ClassPermission;
 
@@ -43,6 +45,15 @@ public class WalaRule {
 
 	/** The method that returns the thread running it. */
 	private static final String CURRENT_THREAD_METHOD = "java.lang.Thread.currentThread()";
+
+	/** The method that sets what happens when the user closes a window. */
+	private static final String CLOSE_OPERATION_METHOD = "javax.swing.JFrame.setDefaultCloseOperation(int)";
+
+	/**
+	 * The largest close operation that cannot end the program: 0 does nothing, 1
+	 * hides the window and 2 closes it, while 3 ends the program.
+	 */
+	private static final int LARGEST_HARMLESS_CLOSE_OPERATION = 2;
 
 	final String ruleName;
 	final Set<String> forbiddenMethods;
@@ -144,7 +155,7 @@ public class WalaRule {
 
 	private boolean isDirectlyForbidden(JavaAccess<?> access, IClassHierarchy classHierarchy) {
 		if (ForbiddenMethodMatcher.isStandardAllowed(access.getTarget().getFullName())
-				|| CurrentThreadInterrupt.isMadeBy(access)) {
+				|| CurrentThreadInterrupt.isMadeBy(access) || HarmlessCloseOperation.isSetBy(access)) {
 			return false;
 		}
 		Set<String> targets = new HashSet<>();
@@ -544,7 +555,8 @@ public class WalaRule {
 		if (!entryReachable.contains(student)) {
 			return;
 		}
-		if (suffix.size() > 1 && interruptsOnlyTheCurrentThread(cg, student, suffix.get(1))) {
+		if (suffix.size() > 1 && (interruptsOnlyTheCurrentThread(cg, student, suffix.get(1))
+				|| setsOnlyHarmlessCloseOperations(cg, student, suffix.get(1)))) {
 			return;
 		}
 		List<CGNode> prefix = prefixToEntry(cg, student, allowedClasses);
@@ -585,6 +597,47 @@ public class WalaRule {
 			}
 		}
 		return interrupts;
+	}
+
+	/**
+	 * Tells whether a call only tells a window to do nothing, to hide or to close
+	 * itself: every call that leads from the caller to the window's method passes
+	 * one of the three constants for that.
+	 *
+	 * @param cg     the call graph
+	 * @param caller the node that makes the call
+	 * @param callee the called node
+	 * @return {@code true} if closing the window cannot end the program
+	 */
+	private static boolean setsOnlyHarmlessCloseOperations(CallGraph cg, CGNode caller, CGNode callee) {
+		if (!CLOSE_OPERATION_METHOD.equals(ForbiddenMethodMatcher.canonicalise(callee.getMethod().getSignature()))
+				|| caller.getIR() == null) {
+			return false;
+		}
+		Iterator<CallSiteReference> sites = cg.getPossibleSites(caller, callee);
+		boolean setsOne = false;
+		while (sites.hasNext()) {
+			for (SSAAbstractInvokeInstruction call : caller.getIR().getCalls(sites.next())) {
+				setsOne = true;
+				if (!isHarmlessCloseOperation(caller.getIR().getSymbolTable(), call.getUse(1))) {
+					return false;
+				}
+			}
+		}
+		return setsOne;
+	}
+
+	/**
+	 * Tells whether a value is a constant close operation that cannot end the
+	 * program.
+	 *
+	 * @param values the values of the calling method
+	 * @param value  the number of the value passed
+	 * @return {@code true} for the constants 0, 1 and 2
+	 */
+	private static boolean isHarmlessCloseOperation(SymbolTable values, int value) {
+		return values.isIntegerConstant(value) && values.getIntValue(value) >= 0
+				&& values.getIntValue(value) <= LARGEST_HARMLESS_CLOSE_OPERATION;
 	}
 
 	/**

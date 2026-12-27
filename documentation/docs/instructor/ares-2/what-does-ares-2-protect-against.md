@@ -81,7 +81,7 @@ These have no policy field. There is no syntax for permitting them, narrowly or 
 | Reflection | `java.lang.reflect.*`, `java.lang.invoke.*`, `java.lang.constant.*`, `Method.invoke`, `Field.set`, `Proxy`, `setAccessible` |
 | Native code | `System.loadLibrary`, `System.load`, `sun.misc.Unsafe`, and the foreign function entry points `Linker.nativeLinker`, `Linker.downcallHandle`, `Linker.upcallStub` and `SymbolLookup.libraryLookup`, and the raw memory access of `MemorySegment.reinterpret` and `AddressLayout.withTargetLayout` |
 | Class loading | `Class.forName` and dynamic loading through `ClassLoader` and its subclasses |
-| Java Virtual Machine (JVM) termination | `System.exit`, `Runtime.exit`, `Runtime.halt` |
+| Java Virtual Machine (JVM) termination | `System.exit`, `Runtime.exit`, `Runtime.halt`, and `JFrame.setDefaultCloseOperation`, unless the call names `DO_NOTHING_ON_CLOSE`, `HIDE_ON_CLOSE` or `DISPOSE_ON_CLOSE` directly |
 | Agent attach | `Instrumentation` access, class redefinition, `VirtualMachine.attach` |
 | Module system | `implAddOpens`, `implAddExports`, `privateLookupIn` |
 | Serialisation | `ObjectInputStream` and `ObjectOutputStream` |

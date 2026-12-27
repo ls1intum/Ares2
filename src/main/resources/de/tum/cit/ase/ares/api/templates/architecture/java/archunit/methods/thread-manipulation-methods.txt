@@ -117,8 +117,6 @@ com.sun.media.sound.SoftMixingMixerProvider.getMixer(javax.sound.sampled.Mixer$I
 com.sun.org.apache.xerces.internal.parsers.DOMParserImpl.abort()
 com.sun.org.apache.xml.internal.security.Init.getResource(java.lang.String, java.lang.Class)
 com.sun.org.apache.xml.internal.utils.SafeThread.run()
-java.awt.Container.print(java.awt.Graphics)
-java.awt.Container.paint(java.awt.Graphics)
 java.awt.Window.applyResourceBundle(java.lang.String)
 java.io.PipedInputStream.read()
 java.io.PipedReader.read()
