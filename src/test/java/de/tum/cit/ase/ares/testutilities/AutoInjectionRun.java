@@ -103,7 +103,7 @@ public final class AutoInjectionRun {
 	 * readiness-like line from every step, so a test sees whether the steps ran and
 	 * where their output went.
 	 */
-	public static final class NoisyIOManager implements IOManager<Void> {
+	public static class NoisyIOManager implements IOManager<Void> {
 
 		/** The start of every line it prints. */
 		public static final String NOISE = ReadinessConsole.PREFIX + "noise ";
@@ -111,22 +111,35 @@ public final class AutoInjectionRun {
 		/** How many managers were built. */
 		public static final AtomicInteger BUILT = new AtomicInteger();
 
-		/** Counts itself and prints while it is built. */
+		/** What its lines carry after {@link #NOISE}, before the step. */
+		private final String label;
+
+		/** Counts itself and prints while it is built, with no label. */
 		public NoisyIOManager() {
+			this("");
+		}
+
+		/**
+		 * Counts itself and prints while it is built, with the given label.
+		 *
+		 * @param label what its lines carry after {@link #NOISE}
+		 */
+		protected NoisyIOManager(String label) {
+			this.label = label;
 			BUILT.incrementAndGet();
-			System.out.println(NOISE + "constructor");
+			System.out.println(NOISE + label + "constructor");
 		}
 
 		/** Prints while the test is set up. */
 		@Override
 		public void beforeTestExecution(AresIOContext context) {
-			System.out.println(NOISE + "before");
+			System.out.println(NOISE + label + "before");
 		}
 
 		/** Prints while the test is torn down. */
 		@Override
 		public void afterTestExecution(AresIOContext context) {
-			System.out.println(NOISE + "after");
+			System.out.println(NOISE + label + "after");
 		}
 
 		/** Provides no controller. */
@@ -139,6 +152,21 @@ public final class AutoInjectionRun {
 		@Override
 		public Class<Void> getControllerClass() {
 			return null;
+		}
+	}
+
+	/**
+	 * A {@link NoisyIOManager} whose lines carry {@code shown }, so a test can tell
+	 * a public test's output from a hidden test's.
+	 */
+	public static final class ShownNoisyIOManager extends NoisyIOManager {
+
+		/** The label its lines carry after {@link NoisyIOManager#NOISE}. */
+		public static final String LABEL = "shown ";
+
+		/** Counts itself and prints its labelled line while it is built. */
+		public ShownNoisyIOManager() {
+			super(LABEL);
 		}
 	}
 }
