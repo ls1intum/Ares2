@@ -50,6 +50,7 @@ import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.delete.fileDelete.FileDeleteMain;
 import de.tum.cit.ase.ares.testutilities.AutoInjectionRun;
 import de.tum.cit.ase.ares.testutilities.AutoInjectionRun.NoisyIOManager;
+import de.tum.cit.ase.ares.testutilities.AutoInjectionRun.ShownNoisyIOManager;
 
 /**
  * Proves auto-injection through the real policy pipeline: plain JUnit tests
@@ -392,10 +393,11 @@ class AutoInjectedTest extends SystemAccessTest {
 
 	/**
 	 * A public plain test run after {@link HiddenNoisyGuardOnlyFixture}, whose I/O
-	 * manager prints, so its output shows the console was given back.
+	 * manager prints labelled lines, so its output shows the console was given back
+	 * and cannot be mistaken for the hidden test's.
 	 */
 	@Order(2)
-	@WithIOManager(NoisyIOManager.class)
+	@WithIOManager(ShownNoisyIOManager.class)
 	@Policy(withinPath = FILE_DELETE_WITHIN_PATH)
 	static class PublicNoisyAfterHiddenFixture {
 		/** A plain public test. */
@@ -763,9 +765,8 @@ class AutoInjectedTest extends SystemAccessTest {
 		AutoInjectionRun.ConsoleRun run = AutoInjectionRun.runCapturingConsole(parameters,
 				selectClass(HiddenNoisyGuardOnlyFixture.class), selectClass(PublicNoisyAfterHiddenFixture.class));
 		run.results().testEvents().assertStatistics(statistics -> statistics.started(2).succeeded(2));
-		assertEquals(
-				List.of(NoisyIOManager.NOISE + "constructor", NoisyIOManager.NOISE + "before",
-						NoisyIOManager.NOISE + "after"),
+		String shown = NoisyIOManager.NOISE + ShownNoisyIOManager.LABEL;
+		assertEquals(List.of(shown + "constructor", shown + "before", shown + "after"),
 				run.readinessLines().stream().filter(line -> line.startsWith(NoisyIOManager.NOISE)).toList(),
 				run.readinessLines().toString());
 	}
