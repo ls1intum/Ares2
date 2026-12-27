@@ -83,7 +83,8 @@ The implicit tokens exist because not every thread is created by name. A paralle
 `Lambda-Expression` covers a thread body supplied as a lambda, which has no nameable class.
 
 A task handed to an executor counts against the class of the task, in both runtime modes.
-`runAsync`, `supplyAsync`, `thenApplyAsync` and `thenCombineAsync` count in both runtime modes. The pool threads that then run it are not counted again. Each task of a
+`runAsync`, `supplyAsync`, `thenApplyAsync` and `thenCombineAsync` count in both runtime modes. The pool threads that then run it are not counted again.
+`thenCombine` starts no thread and does not count. Each task of a
 batch given to `invokeAll` or `invokeAny` counts. Ares reads such a batch only from a plain list
 or set of the Java runtime, such as an `ArrayList` or `List.of(...)`. It refuses `subList(...)`,
 `reversed()`, `map.values()`, a list from `Collections.unmodifiableList` or `synchronizedList`, and
@@ -154,3 +155,16 @@ One interruption needs no entry: `Thread.currentThread().interrupt()`, which cod
 Ares refuses a thread kept in a variable first and the method reference
 `Thread.currentThread()::interrupt`, because either can be another thread when the call runs. Ares
 refuses the accepted call too in a class that interrupts another thread elsewhere.
+Keeping a value for each thread in a `ThreadLocal` and pausing with `wait` on an ordinary object need
+no entry either. Calling `wait` on a thread stays an operation on that thread.
+
+An item given to `submit` or `offer` of a `SubmissionPublisher` counts once, by the token of that
+method. Delivering it to the subscribers is part of it, as long as the publisher uses the threads of
+the Java runtime. An executor the student wrote is still checked.
+
+With instrumentation, a thread a publisher starts outside `submit` and `offer` uses one more unit of a
+publisher token. Each `subscribe` or `consume` does so, and a later `request` can. Closing the
+publisher can use one for each subscriber that has already handled all its items. One subscriber and
+one item therefore need 2, or 3 when the student closes the publisher. AspectJ counts only `submit`
+and `offer`, so it does not limit the number of subscribers.
+

@@ -141,7 +141,7 @@ the entries you need.
   the parent written in the file.
 - A file without presets or a parent behaves exactly as before.
 - With the T. J. Watson Libraries for Analysis (WALA), `ACTIVEMQ`, `APACHE_COMMONS`, `EASYMOCK`, `GUICE` and `SPRING` are not enough yet. WALA
-  follows calls into those libraries and refuses what it finds there, such as reflection or a
-  `ThreadLocal`. With ArchUnit they work as described.
+  follows calls into those libraries and refuses what it finds there, such as reflection.
+  With ArchUnit they work as described.
 - With instrumentation, `EASYMOCK` is not enough when the project ships its own `easymock.properties` among
   its resources. Ares then refuses opening that file as a network connection.
