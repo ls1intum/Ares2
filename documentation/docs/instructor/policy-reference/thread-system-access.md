@@ -74,11 +74,14 @@ Implemented by `ThreadPermission` in
 | Field | Datatype | Explanation | Example | Regex or Range |
 | --- | --- | --- | --- | --- |
 | `createTheFollowingNumberOfThreads` | `int` | The maximum number of threads of this class that may be created. | `10` | Range `0` to `Integer.MAX_VALUE`. Negative values are rejected; `0` permits the class but no instances. |
-| `ofThisClass` | `String` | The thread class this entry governs. | `org.example.Worker` | `THREAD_CLASS_PATTERN`: a fully qualified Java class name, `*`, `Lambda-Expression`, or one of the implicit tokens `<implicit-thread-op:parallelStream>`, `<implicit-thread-op:parallel>`, `<implicit-thread-op:Thread.sleep>`, `<implicit-thread-op:SubmissionPublisher.submit>` and `<implicit-thread-op:SubmissionPublisher.offer>`. |
+| `ofThisClass` | `String` | The thread class this entry governs. | `org.example.Worker` | `THREAD_CLASS_PATTERN`: a fully qualified Java class name, `*`, `Lambda-Expression`, or one of the implicit tokens `<implicit-thread-op:parallelStream>`, `<implicit-thread-op:parallel>`, `<implicit-thread-op:SubmissionPublisher.submit>` and `<implicit-thread-op:SubmissionPublisher.offer>`. Ares accepts `<implicit-thread-op:Thread.sleep>` as well, but it has no effect. |
 
 ## Notes
 
-The implicit tokens exist because not every thread is created by name. A parallel stream, a `Thread.sleep` or a `SubmissionPublisher` submission all reach the threading machinery without the student ever writing `new Thread(...)`, so each needs a token a policy can refer to.
+The implicit tokens exist because not every thread is created by name. A parallel stream or a `SubmissionPublisher` submission reaches the threading machinery without the student ever writing `new Thread(...)`, so each needs a token a policy can refer to.
+
+`Thread.sleep` only pauses the thread it runs on, so Ares does not count it once the policy lists any
+thread. While the list is empty, the architecture check refuses it. The token for it stays accepted so that older policies load.
 
 `Lambda-Expression` covers a thread body supplied as a lambda, which has no nameable class.
 
@@ -91,14 +94,19 @@ an `ArrayList` with a body of its own. The student can pass `new ArrayList<>(tas
 
 A step added with `thenApplyAsync` or `thenCombineAsync` needs two entries: one for the class of
 its function and one for `java.util.concurrent.CompletableFuture`, the class of the future itself.
-For other steps, such as `thenAcceptAsync` or `handleAsync`, allow the class of their function too,
-because instrumentation can count it.
+Every other step whose name ends in `Async`, such as `thenAcceptAsync` or `handleAsync`, needs one
+entry for the class of its function, in both runtime modes. `completeAsync` needs one for its supplier.
+A task handed to a `CompletionService` counts by its class as well.
+
+`orTimeout` needs an entry for `java.util.concurrent.CompletableFuture$Timeout`, and
+`completeOnTimeout` one for `java.util.concurrent.CompletableFuture$DelayedCompleter`.
 
 Under instrumentation a few calls need a further entry, for the class the refusal names:
 
-- A recursive task on a `ForkJoinPool` needs `java.util.concurrent.ForkJoinWorkerThread`.
+- A recursive task on a `ForkJoinPool` needs `java.util.concurrent.ForkJoinWorkerThread`. With
+  AspectJ, `invoke`, `submit` and `execute` need the class of the task instead.
 - `prestartCoreThread` and `prestartAllCoreThreads` need the class of the pool's worker.
-- On some Java versions `orTimeout` and `completeOnTimeout` need the class of the timer task.
+- On some Java versions `orTimeout` and `completeOnTimeout` need the class of the timer's thread as well.
 - A pool whose thread factory returns a `Thread` subclass needs
   `java.util.concurrent.ThreadPoolExecutor$Worker`, one for each thread of the pool.
 - `invokeAny` on a pool with one platform thread per task needs
@@ -118,6 +126,11 @@ When the student has used up the number of an entry, the refusal says so. `Array
 `Arrays.parallelPrefix` and `Arrays.parallelSetAll` count as `<implicit-thread-op:parallel>`, in both
 runtime modes. They need the token for an array of any size, although Java handles a short one on the
 calling thread. How short it must be depends on the Java version, the method and the machine.
+
+The bulk operations of a `ConcurrentHashMap` that take a threshold, such as `forEach(1, action)`,
+`search` and `reduce`, count as `<implicit-thread-op:parallel>` too, in both runtime modes and for a
+map of any size. With the threshold `Long.MAX_VALUE`, or without one, they run on the calling thread
+and need no token.
 
 A stream made by `StreamSupport` counts as `<implicit-thread-op:parallel>` when its `parallel`
 argument is `true`, and needs no token otherwise. `Stream.concat` counts as that token too when it

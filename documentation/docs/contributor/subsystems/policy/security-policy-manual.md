@@ -468,6 +468,8 @@ theFollowingTestBehaviorIsConfigured:
 - `theFailureMessageForOtherExceptionsIs` (text): the fixed message. Defaults to `"Test failed."` when omitted or blank. Students see it as a plain assertion failure without the Ares prefix, `java.lang.AssertionError: Test failed.`, so a wrong answer is not presented as a security violation.
 - `theSecurityViolationFeedbackLevelIs` (`DEBUG`, `HIGH`, `MEDIUM` or `LOW`): how much a blocked action reveals. Defaults to `HIGH`, which shows the full path of a file, even inside the project. Choose `MEDIUM` to hide such paths from students.
 
+The feedback level governs what a report shows. It does not hide the text from the student's own code: code that catches the refusal can read the full message, which names only what that code tried itself, and can print it.
+
 The feedback level decides every action Ares blocks at run time. In a precompile exercise it decides every action the copied checks block, and the failures of the generated ArchUnit and WALA tests:
 
 | Level | What the student sees, for a blocked read of `/etc/passwd` |
@@ -587,7 +589,7 @@ regardingFileSystemInteractions:
 | `readAllFiles` | true/false | Allow reading files |
 | `overwriteAllFiles` | true/false | Allow modifying existing files |
 | `createAllFiles` | true/false | Allow creating new files |
-| `executeAllFiles` | true/false | Allow executing files |
+| `executeAllFiles` | true/false | Allow executing files, such as loading a native library. A command needs a command entry instead. Once any path allows executing, the program of an allowed command must lie below such a path |
 | `deleteAllFiles` | true/false | Allow deleting files |
 
 A policy file of the test run is any file a `@Policy` annotation of the run names. No entry lets student code change such a file through a call Ares checks, or move or delete a folder above it or a link on the way to it. No entry lets it link to such a file or folder either. Ares reads each policy file before every test that uses it. Ares refuses a secure directory stream that names a file relative to the folder it opened. The instructor reference on [file system access](/instructor/policy-reference/file-system-access#what-no-entry-permits) explains the protection and its limits.
