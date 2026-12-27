@@ -23,6 +23,7 @@ import de.tum.cit.ase.ares.api.architecture.java.archunit.JavaArchunitTestCase;
 import de.tum.cit.ase.ares.api.architecture.java.archunit.JavaArchunitTestCaseCollection;
 import de.tum.cit.ase.ares.api.architecture.java.archunit.TypeAnnotationDependencies;
 import de.tum.cit.ase.ares.api.architecture.java.wala.JavaWalaTestCase;
+import de.tum.cit.ase.ares.api.architecture.java.wala.SharedDependencyFingerprint;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ClassPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.PackagePermission;
@@ -965,6 +966,22 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 	 */
 	@Override
 	public void executeArchitectureTestCase(@Nonnull String architectureMode, @Nonnull String aopMode) {
+		executeSharing(architectureMode, aopMode, null);
+	}
+
+	/**
+	 * Checks the code like {@link #executeArchitectureTestCase(String, String)},
+	 * but lets the WALA rules of one check share what they read of the
+	 * dependencies. The caller has to call
+	 * {@link SharedDependencyFingerprint#requireUnchanged()} after the last rule.
+	 *
+	 * @param architectureMode the architecture mode
+	 * @param aopMode          the AOP mode
+	 * @param shared           the shared readings, or {@code null} to share none
+	 * @throws SecurityException if the code breaks the rule or cannot be checked
+	 */
+	public final void executeSharing(@Nonnull String architectureMode, @Nonnull String aopMode,
+			@Nullable SharedDependencyFingerprint shared) {
 		ArchitectureTestCaseSupported protectedArchitectureTestCaseSupported = Objects
 				.requireNonNull(architectureTestCaseSupported, "javaArchitecturalTestCaseSupported must not be null");
 		if (!(architectureTestCaseSupported instanceof JavaArchitectureTestCaseSupported)) {
@@ -982,9 +999,6 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 				.allowedPackages(protectedAllowedPackages).allowedClasses(allowedClasses).testClassNames(testClassNames)
 				.javaClasses(protectedJavaClasses).build().executeArchitectureTestCase(architectureMode, aopMode);
 		case "WALA" -> {
-			// Use the lazy supplier path when present so the WALA outcome cache can
-			// short-circuit before any call-graph construction. The eager path remains
-			// for callers that already resolved the call graph (legacy code).
 			JavaWalaTestCase tc;
 			if (callGraphSupplier != null) {
 				tc = new JavaWalaTestCase(protectedJavaArchitectureTestCaseSupported, protectedAllowedPackages,
@@ -997,7 +1011,7 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 						.testClassNames(testClassNames).javaClasses(protectedJavaClasses).callGraph(callGraph).build();
 			}
 			lastWalaRun = tc;
-			tc.executeArchitectureTestCase(architectureMode, aopMode);
+			tc.executeWalaTestCase(architectureMode, aopMode, shared);
 		}
 		default -> throw new SecurityException(
 				Messages.localized("security.architecture.testcase.mode.not.supported", architectureMode));

@@ -168,6 +168,24 @@ and a phrase for a section, gives a limit that is not a whole number of at least
 fits in an `int`, or gives a phrase of whitespace, which is neither a phrase nor the empty
 string that says there is none.
 
+## Adding a CI job
+
+This repository runs at most ten jobs at a time, over all pull requests together.
+
+**Why:** All repositories of the organisation share the same 60 GitHub-hosted runners. Without
+a limit, a few open pull requests here take most of them and the other repositories wait.
+
+**Rule:** Give every job one of these ten groups with `concurrency` and `queue: max`. GitHub
+runs one job per group and lets the others wait.
+
+- `ares-short`: jobs of up to about two minutes.
+- `ares-linux-1` to `ares-linux-4` and `ares-windows-1` to `ares-windows-5`: longer jobs. Choose
+  the group with the least work, so that all of them take about equally long.
+
+Do not combine `queue: max` with `cancel-in-progress: true`; GitHub rejects the workflow. The
+workflows that are only started by hand (NonDex, PIT and Descartes) have no group, because
+their jobs may run for hours and would block the pull requests.
+
 ## Publishing a release
 
 Every release description must follow `.github/RELEASE_TEMPLATE.md`. **Read that file before
@@ -211,7 +229,7 @@ newer, so it needs no build step and adds no language to the repository.
 Read it as an alarm rather than a gate: the event fires once the release is already public,
 and GitHub offers no event for a release while it is still a draft, so the workflow cannot
 stop malformed notes from being published. It makes them visible immediately, and the command
-above is what actually prevents them.
+above is what actually prevents them. Started by hand, it checks the latest published release.
 
 **Changing the template is two edits, not one.** The required headings and the phrases that
 answer a section live in `SECTIONS` at the top of `.github/scripts/CheckReleaseTemplate.java`,

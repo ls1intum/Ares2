@@ -40,17 +40,19 @@ public final class JavaArchunitTestCaseCollection {
 	// <editor-fold desc="Tool methods">
 
 	/**
-	 * Converts Java-style array notation in method signatures to the JNI-style
-	 * format that ArchUnit uses in {@code JavaAccess.getTarget().getFullName()}.
-	 * <p>
-	 * For example: {@code "java.lang.String[]"} becomes
-	 * {@code "[Ljava.lang.String;"} and {@code "byte[]"} becomes {@code "[B"}.
+	 * Converts Java-style arrays in a method signature to the JNI style ArchUnit
+	 * uses, so {@code java.lang.String[]} becomes {@code [Ljava.lang.String;} and
+	 * {@code byte[]} becomes {@code [B}. Primitive arrays come first, as the last
+	 * pattern would match them too. Every rule asks this for every access, so a
+	 * signature without {@code []} is returned at once.
 	 *
 	 * @param signature the method signature with Java-style array notation
 	 * @return the signature with JNI-style array notation
 	 */
 	private static String convertArrayNotation(String signature) {
-		// Handle primitive arrays first (before the general object array regex)
+		if (!signature.contains("[]")) {
+			return signature;
+		}
 		String result = signature;
 		result = result.replace("byte[]", "[B");
 		result = result.replace("short[]", "[S");
@@ -60,7 +62,6 @@ public final class JavaArchunitTestCaseCollection {
 		result = result.replace("double[]", "[D");
 		result = result.replace("boolean[]", "[Z");
 		result = result.replace("char[]", "[C");
-		// Handle object arrays: qualified.Type[] -> [Lqualified.Type;
 		result = result.replaceAll("([a-zA-Z_$][a-zA-Z0-9_.$]*)\\[\\]", "[L$1;");
 		return result;
 	}
