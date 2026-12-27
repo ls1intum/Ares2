@@ -812,6 +812,26 @@ public abstract class NetworkSystemContract {
 	}
 
 	/**
+	 * An entry for the loopback address with any port admits a connection to
+	 * localhost, but not a local socket file that is called localhost.
+	 *
+	 * @throws ClassNotFoundException if the target type is missing
+	 * @throws UnknownHostException   if this computer does not know localhost
+	 */
+	@Test
+	void aLocalSocketFileCalledLocalhostIsNotTheComputer() throws ClassNotFoundException, UnknownHostException {
+		String[] hosts = { InetAddress.getAllByName("localhost")[0].getHostAddress() };
+		int[] ports = { 0 };
+		Class<?>[] anyValue = { Object.class };
+		Object computer = networkHelper("variableToTarget", anyValue,
+				InetSocketAddress.createUnresolved("localhost", 8080));
+		Object file = networkHelper("variableToTarget", anyValue, UnixDomainSocketAddress.of("localhost"));
+		Class<?>[] types = { networkTargetType(), String[].class, int[].class };
+		assertThat((Boolean) networkHelper("checkIfNetworkIsForbidden", types, computer, hosts, ports)).isFalse();
+		assertThat((Boolean) networkHelper("checkIfNetworkIsForbidden", types, file, hosts, ports)).isTrue();
+	}
+
+	/**
 	 * A packet without an address names no target, and a local socket file is named
 	 * by its path without a port.
 	 */

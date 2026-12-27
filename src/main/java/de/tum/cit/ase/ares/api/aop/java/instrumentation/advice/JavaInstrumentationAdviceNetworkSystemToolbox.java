@@ -447,7 +447,8 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	 * address, also a written one, matches by that address, a target given only as
 	 * a name by name, so a host name never stands in for an address it does not
 	 * resolve to. The name {@code localhost} also matches the loopback address it
-	 * resolves to first.
+	 * resolves to first. That needs a port, which a local socket file lacks, as
+	 * such a file can be called {@code localhost} too.
 	 *
 	 * @param target      the target
 	 * @param allowedHost the allowed host from the policy
@@ -456,7 +457,8 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	private static boolean targetMatches(@Nonnull NetworkTarget target, @Nullable String allowedHost) {
 		InetAddress address = target.address() == null ? writtenAddress(target.host()) : target.address();
 		if ("*".equals(allowedHost) || address == null) {
-			return hostMatches(target.host(), allowedHost) || isLocalhostAt(target.host(), allowedHost);
+			return hostMatches(target.host(), allowedHost)
+					|| target.port() >= 0 && isLocalhostAt(target.host(), allowedHost);
 		}
 		return allowedHost != null && addressMatches(address, allowedHost.trim());
 	}
