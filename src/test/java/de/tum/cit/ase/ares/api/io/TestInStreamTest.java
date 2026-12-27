@@ -7,11 +7,19 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.BufferedInputStream;
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Scanner;
 
 import org.junit.jupiter.api.Test;
+
+import de.tum.cit.ase.ares.testutilities.ForwardingStream;
 
 /**
  * Checks the stand-in for the standard input, which hands out the lines a test
@@ -33,21 +41,129 @@ class TestInStreamTest {
 	}
 
 	/**
-	 * Single bytes come out line by line, each line ended by a line feed, and
-	 * nothing is waiting before the first read or after a whole line.
+	 * Single bytes come out line by line, each line ended by a line feed, and the
+	 * next line is waiting before the first read and after a whole line.
 	 */
 	@Test
 	void singleBytesComeOutLineByLine() throws IOException {
 		TestInStream stream = streamOf("ab", "c");
 
-		assertEquals(0, stream.available());
+		assertEquals(3, stream.available());
 		assertEquals('a', stream.read());
 		assertEquals(2, stream.available());
 		assertEquals('b', stream.read());
 		assertEquals('\n', stream.read());
-		assertEquals(0, stream.available());
+		assertEquals(2, stream.available());
 		assertEquals('c', stream.read());
 		assertEquals('\n', stream.read());
+		assertEquals(0, stream.available());
+	}
+
+	/** Reading single bytes while some are waiting reads every line. */
+	@Test
+	void readingWhileBytesAreWaitingReadsEveryLine() throws IOException {
+		TestInStream stream = streamOf("ab", "", "c");
+		StringBuilder read = new StringBuilder();
+
+		while (stream.available() > 0) {
+			read.append((char) stream.read());
+		}
+
+		assertEquals("ab\n\nc\n", read.toString());
+	}
+
+	/** Reading lines while the reader is ready reads every line, then stops. */
+	@Test
+	void readingWhileTheReaderIsReadyReadsEveryLine() throws IOException {
+		BufferedReader reader = new BufferedReader(
+				new InputStreamReader(streamOf("one", "", "\u00e4", "last"), StandardCharsets.UTF_8));
+		List<String> read = new ArrayList<>();
+
+		while (reader.ready()) {
+			read.add(reader.readLine());
+		}
+
+		assertEquals(List.of("one", "", "\u00e4", "last"), read);
+	}
+
+	/**
+	 * Readers created one after the other over the same stream each get their own
+	 * line, so none reads ahead what belongs to the next.
+	 */
+	@Test
+	void readersCreatedOneAfterTheOtherEachGetTheirOwnLine() throws IOException {
+		TestInStream stream = streamOf("one", "two", "three", "four");
+
+		assertEquals("one", new Scanner(stream, StandardCharsets.UTF_8).nextLine());
+		assertEquals("two", new Scanner(stream, StandardCharsets.UTF_8).nextLine());
+		assertEquals("three", new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).readLine());
+		assertEquals(5, stream.available());
+		assertEquals("four", new Scanner(stream, StandardCharsets.UTF_8).nextLine());
+		assertEquals(0, stream.available());
+	}
+
+	/**
+	 * Readers created one after the other that each put a buffer of their own
+	 * around the stream still get their own line each.
+	 */
+	@Test
+	void readersWithABufferOfTheirOwnEachGetTheirOwnLine() throws IOException {
+		TestInStream stream = streamOf("one", "two", "three");
+
+		assertEquals("one", new Scanner(new BufferedInputStream(stream), StandardCharsets.UTF_8).nextLine());
+		assertEquals("two",
+				new BufferedReader(new InputStreamReader(new BufferedInputStream(stream), StandardCharsets.UTF_8))
+						.readLine());
+		assertEquals(6, stream.available());
+	}
+
+	/**
+	 * Scanners created one after the other over a stream that only passes on what
+	 * it is asked, as student code may write one, still get their own line each.
+	 */
+	@Test
+	void readersOverAForwardingStreamEachGetTheirOwnLine() throws IOException {
+		TestInStream stream = streamOf("one", "two", "three");
+		ForwardingStream forwarding = new ForwardingStream(new ForwardingStream(stream));
+
+		assertEquals("one", new Scanner(forwarding, StandardCharsets.UTF_8).nextLine());
+		assertEquals("two", new Scanner(new BufferedInputStream(forwarding), StandardCharsets.UTF_8).nextLine());
+		assertEquals(6, forwarding.available());
+	}
+
+	/** Reading arrays or single characters while some wait reads every line. */
+	@Test
+	void readingArraysOrCharactersWhileSomeWaitReadsEveryLine() throws IOException {
+		TestInStream stream = streamOf("a", "b");
+		StringBuilder read = new StringBuilder();
+		byte[] buffer = new byte[16];
+		while (stream.available() > 0) {
+			read.append(new String(buffer, 0, stream.read(buffer), StandardCharsets.UTF_8));
+		}
+		InputStreamReader reader = new InputStreamReader(streamOf("c", "d"), StandardCharsets.UTF_8);
+		while (reader.ready()) {
+			read.append((char) reader.read());
+		}
+
+		assertEquals("a\nb\nc\nd\n", read.toString());
+	}
+
+	/**
+	 * Asking what is waiting uses no line up, so the refusal past the last line
+	 * still names the last line read.
+	 */
+	@Test
+	void askingWhatIsWaitingUsesNoLineUp() throws IOException {
+		InputTester inputTester = new InputTester();
+		TestInStream stream = new TestInStream(inputTester);
+		assertEquals(0, stream.available());
+		inputTester.addLinesToInput("x");
+
+		assertEquals(2, stream.available());
+		assertEquals(2, stream.available());
+
+		assertTrue(inputTester.hasNextLine());
+		assertEquals('x', stream.read());
 	}
 
 	/** A read into an array takes at most the rest of the current line. */
@@ -62,7 +178,7 @@ class TestInStreamTest {
 		assertEquals(2, stream.read(buffer, 0, 10));
 		assertEquals('c', buffer[0]);
 		assertEquals('\n', buffer[1]);
-		assertEquals(0, stream.available());
+		assertEquals(2, stream.available());
 		assertEquals(2, stream.read(buffer, 0, 10));
 		assertEquals('d', buffer[0]);
 	}
@@ -89,7 +205,7 @@ class TestInStreamTest {
 
 		stream.resetInternalState();
 
-		assertEquals(0, stream.available());
+		assertEquals(2, stream.available());
 		assertEquals('d', stream.read());
 	}
 

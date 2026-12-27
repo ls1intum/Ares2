@@ -523,9 +523,12 @@ public class StoredConsoleReferenceTest {
 		 */
 		@Test
 		void e2_storedReadersReadTheInputOfALaterTest(IOTester tester) throws IOException {
-			tester.provideInputLines("three", "four");
+			tester.provideInputLines("three", "four", "five");
 			assertEquals("three", InputHolder.SCANNER.nextLine());
+			assertTrue(InputHolder.READER.ready());
 			assertEquals("four", InputHolder.READER.readLine());
+			assertEquals("five", InputHolder.SCANNER.nextLine());
+			assertFalse(InputHolder.READER.ready());
 		}
 
 		/**
