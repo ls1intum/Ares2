@@ -38,6 +38,13 @@ public final class ReportingUtils {
 	/** The most failures the search for a blocked action reads in one report. */
 	private static final int MAX_SCANNED_FAILURES = 256;
 
+	/** The most characters of a caught refusal that its line shows. */
+	private static final int MAX_LINE_CHARACTERS = 4_000;
+
+	/** The Unicode categories a line shows as numbers, as they could forge one. */
+	private static final Set<Integer> INVISIBLE_CHARACTERS = Set.of((int) Character.CONTROL, (int) Character.FORMAT,
+			(int) Character.SURROGATE, (int) Character.LINE_SEPARATOR, (int) Character.PARAGRAPH_SEPARATOR);
+
 	/**
 	 * How long the search for a blocked action, and the sanitising of the report,
 	 * may each take. Both run on a worker thread, because reading a failure locks
@@ -214,6 +221,47 @@ public final class ReportingUtils {
 			return level;
 		}
 		return SecurityViolationFeedbackLevel.MEDIUM;
+	}
+
+	/**
+	 * Builds the lines that tell of refusals which were caught, each at the level a
+	 * blocked action is shown at. Refusals that look the same at that level share
+	 * one line.
+	 *
+	 * @param refusals the refusals.
+	 * @param context  the context of the test, which must not be hidden.
+	 * @return the lines, none of them holding a line break.
+	 */
+	public static List<String> linesOfCaughtRefusals(List<SecurityViolationFeedback.Violation> refusals,
+			TestContext context) {
+		SecurityViolationFeedbackLevel level = levelForABlockedAction(context);
+		Optional<String> policyFile = ConfigurationUtils.findPolicyFileName(context);
+		String test = context.testClass().map(Class::getSimpleName).orElse("") + "." //$NON-NLS-1$ //$NON-NLS-2$
+				+ context.testMethod().map(Method::getName).orElse(""); //$NON-NLS-1$
+		return refusals.stream().map(refusal -> SecurityViolationFeedback.render(refusal, level, policyFile))
+				.map(text -> localized("reporting.caught.refusal", test, onOneLine(text))).distinct().toList(); //$NON-NLS-1$
+	}
+
+	/**
+	 * Writes a text on one line: a line break as {@code \n}, any other invisible
+	 * control or format character as its number, and no more than
+	 * {@link #MAX_LINE_CHARACTERS} characters of the text.
+	 *
+	 * @param text the text.
+	 * @return the text without line breaks.
+	 */
+	private static String onOneLine(String text) {
+		StringBuilder line = new StringBuilder();
+		text.codePoints().limit(MAX_LINE_CHARACTERS).forEach(character -> {
+			if (character == '\n') {
+				line.append("\\n"); //$NON-NLS-1$
+			} else if (INVISIBLE_CHARACTERS.contains(Character.getType(character))) {
+				line.append(String.format(Locale.ROOT, "\\u%04x", character)); //$NON-NLS-1$
+			} else {
+				line.appendCodePoint(character);
+			}
+		});
+		return line.toString();
 	}
 
 	/**
@@ -788,6 +836,7 @@ public final class ReportingUtils {
 	private static Throwable renderedViolation(Throwable t, Inspection inspection, SecurityViolationFeedbackLevel level,
 			Optional<String> policyFile) {
 		SecurityViolationFeedback.Violation violation = inspection.violation();
+		RefusalSink.markAsFailure(violation);
 		if (level == SecurityViolationFeedbackLevel.HIGH && inspection.complete() && !inspection.skipped()) {
 			return sanitizedWithin(t, inspection);
 		}

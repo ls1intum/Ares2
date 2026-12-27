@@ -27,8 +27,11 @@ import org.junit.platform.commons.support.ReflectionSupport;
 import de.tum.cit.ase.ares.api.Deadline;
 import de.tum.cit.ase.ares.api.context.TestType;
 import de.tum.cit.ase.ares.api.internal.ConfigurationUtils;
+import de.tum.cit.ase.ares.api.internal.RefusalSink;
 import de.tum.cit.ase.ares.api.internal.ReportingUtils;
+import de.tum.cit.ase.ares.api.internal.SecurityViolationFeedback;
 import de.tum.cit.ase.ares.api.internal.TestGuardUtils;
+import de.tum.cit.ase.ares.api.io.IOTester;
 
 /**
  * This class' main purpose is to guard the {@link HiddenTest}s execution and
@@ -67,13 +70,71 @@ public final class JupiterTestGuard
 		}
 	}
 
-	/** Restores the streams after I/O managers and other callbacks complete. */
+	/**
+	 * Restores the streams after I/O managers and other callbacks complete, and
+	 * then tells of the refusals that were caught.
+	 */
 	@Override
 	public void afterEach(ExtensionContext context) {
 		HiddenOutputCapture capture = context.getStore(CAPTURE_NAMESPACE).remove(CAPTURE_KEY,
 				HiddenOutputCapture.class);
 		if (capture != null) {
 			capture.close();
+		}
+		CollectedRefusals refusals = context.getStore(CAPTURE_NAMESPACE).get(REFUSALS_KEY + context.getUniqueId(),
+				CollectedRefusals.class);
+		if (refusals != null) {
+			refusals.close();
+		}
+	}
+
+	/** Starts the store key of the refusals of a test, before its unique id. */
+	private static final String REFUSALS_KEY = "refusals-of-"; //$NON-NLS-1$
+
+	/**
+	 * Makes the calling thread collect the refusals of a test from now on, in each
+	 * of its phases. A context without a test method collects none.
+	 *
+	 * @param context the context of the test
+	 */
+	static void collectRefusals(ExtensionContext context) {
+		if (JupiterContext.of(context).testMethod().isPresent()) {
+			context.getStore(CAPTURE_NAMESPACE)
+					.computeIfAbsent(REFUSALS_KEY + context.getUniqueId(),
+							key -> new CollectedRefusals(context, new RefusalSink()), CollectedRefusals.class)
+					.sink().use();
+		}
+	}
+
+	/**
+	 * The refusals of one test. JUnit closes them with the context, for a test
+	 * whose set-up failed too early for {@link JupiterTestGuard#afterEach} and for
+	 * a dynamic test, which has no such callback.
+	 *
+	 * @param context the context of the test
+	 * @param sink    what collects them
+	 */
+	private record CollectedRefusals(ExtensionContext context, RefusalSink sink) implements AutoCloseable {
+
+		/**
+		 * Stops collecting, on whichever thread JUnit calls it, and writes a line for
+		 * each caught refusal to the error output Ares found before any student code
+		 * ran. A hidden test, or any test of a class with a hidden one, writes nothing.
+		 * Neither does a test whose policy cannot be read. The result of the test never
+		 * changes.
+		 */
+		@Override
+		public void close() {
+			List<SecurityViolationFeedback.Violation> caught = sink.close();
+			try {
+				if (caught.isEmpty() || isHidden(context) || containsHiddenTest(outermostClass(context))) {
+					return;
+				}
+				ReportingUtils.linesOfCaughtRefusals(caught, JupiterContext.of(context))
+						.forEach(IOTester.consoleStreamsFoundFirst()[1]::println);
+			} catch (@SuppressWarnings("unused") RuntimeException unreadablePolicy) {
+				return;
+			}
 		}
 	}
 
@@ -249,13 +310,24 @@ public final class JupiterTestGuard
 	 * @return the scheduling time
 	 */
 	private static ZonedDateTime decisionTime(ExtensionContext context) {
+		ExtensionContext outermost = outermostClass(context);
+		return outermost.getStore(CAPTURE_NAMESPACE).computeIfAbsent(
+				new DecisionTimeKey(outermost.getTestClass().orElse(null)), key -> TestGuardUtils.schedulingTime(),
+				ZonedDateTime.class);
+	}
+
+	/**
+	 * Finds the context of the top-level test class.
+	 *
+	 * @param context any context of the class, its tests or its nested classes.
+	 * @return the context of the top-level class
+	 */
+	private static ExtensionContext outermostClass(ExtensionContext context) {
 		ExtensionContext outermost = context;
 		while (outermost.getParent().flatMap(ExtensionContext::getTestClass).isPresent()) {
 			outermost = outermost.getParent().get();
 		}
-		return outermost.getStore(CAPTURE_NAMESPACE).computeIfAbsent(
-				new DecisionTimeKey(outermost.getTestClass().orElse(null)), key -> TestGuardUtils.schedulingTime(),
-				ZonedDateTime.class);
+		return outermost;
 	}
 
 	/**

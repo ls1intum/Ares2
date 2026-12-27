@@ -149,6 +149,7 @@ This package contains **internal infrastructure classes** not intended for publi
 | `TimeoutUtils` | Timeout computation and strict-timeout enforcement |
 | `IOExtensionUtils` | I/O extension helper logic |
 | `ReportingUtils` | Test reporting helper logic |
+| `RefusalSink` | Collects the actions Ares refuses while one test runs |
 | `PrivilegedException` | Wrapper for exceptions thrown during privileged execution |
 
 The `sanitization/` sub-package (18 classes) cleanses `Throwable` instances to prevent security-relevant information from leaking through stack traces and error messages. A chain of type-specific sanitisers (`SpecificThrowableSanitizer` implementations) handles `AssertionFailedError`, `MultipleFailuresError`, `ExceptionInInitializerError`, and others.

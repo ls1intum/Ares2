@@ -15,6 +15,7 @@ import de.tum.cit.ase.ares.api.architecture.ArchitectureMode;
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase;
 import de.tum.cit.ase.ares.api.architecture.java.wala.JavaWalaTestCase;
 import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildMode;
+import de.tum.cit.ase.ares.api.internal.RefusalSink;
 import de.tum.cit.ase.ares.api.io.IOTester;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.phobos.JavaPhobosTestCase;
@@ -245,6 +246,8 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 		JavaAOPTestCase.setJavaAdviceSettingValue("aresOutputStreamClasses", IOTester.outputStreamClasses(),
 				architectureMode.toString(), aopMode.toString());
 		JavaAOPTestCase.setJavaAdviceSettingValue("consoleStreamsFoundFirst", IOTester.consoleStreamsFoundFirst(),
+				architectureMode.toString(), aopMode.toString());
+		JavaAOPTestCase.setJavaAdviceSettingValue("refusalSinks", RefusalSink.ofTheThread(),
 				architectureMode.toString(), aopMode.toString());
 		executer.executeTestCases(buildMode, architectureMode, aopMode, essentialPackages, essentialClasses,
 				javaCreator.exemptedClassNames(), packageName, mainClassInPackageName, architectureChecks,
