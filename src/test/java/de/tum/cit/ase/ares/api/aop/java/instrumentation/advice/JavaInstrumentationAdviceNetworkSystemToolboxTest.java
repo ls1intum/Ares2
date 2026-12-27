@@ -774,8 +774,8 @@ class JavaInstrumentationAdviceNetworkSystemToolboxTest {
 		deriveActionChecks.setAccessible(true);
 
 		HttpClient httpClient = HttpClient.newHttpClient();
-		assertActionNames(deriveActionChecks, "send", "send", httpClient, "send", "receive");
-		assertActionNames(deriveActionChecks, "send", "sendAsync", httpClient, "send", "receive");
+		assertActionNames(deriveActionChecks, "send", "send", httpClient, "connect", "send", "receive");
+		assertActionNames(deriveActionChecks, "send", "sendAsync", httpClient, "connect", "send", "receive");
 
 		URL url = URI.create("http://example.org").toURL();
 		assertActionNames(deriveActionChecks, "connect", "openStream", url, "connect", "receive");

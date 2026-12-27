@@ -973,7 +973,12 @@ public final class JavaInstrumentationPointcutDefinitions {
 			// ignores file URLs, so classifying it as both gives full coverage in either
 			// engine without false positives. This matches the AspectJ pointcuts.
 			Map.entry("java.net.URL", List.of("openConnection", "openStream")),
-			Map.entry("java.net.URLConnection", List.of("connect")));
+			Map.entry("java.net.URLConnection", List.of("connect")),
+			// Looking up a host or an address asks a name service, and reaching one asks
+			// the host itself.
+			Map.entry("java.net.InetAddress", List.of("getByName", "getAllByName", "getLocalHost", "getHostName",
+					"getCanonicalHostName", "isReachable")),
+			Map.entry("java.net.InetSocketAddress", List.of("getHostName", "<init>")));
 	// </editor-fold>
 
 	// <editor-fold desc="Network send">

@@ -30,8 +30,18 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
             call(* javax.net.ssl.SSLSocketFactory+.createSocket(..)) ||
             call(* java.net.URL.openConnection(..)) ||
             call(* java.net.URL.openStream(..)) ||
-            call(* java.net.URLConnection+.connect(..))
-            );
+            call(* java.net.URLConnection+.connect(..)) ||
+            // Looking up a host or an address asks a name service, and reaching one
+            // asks the host itself.
+            call(* java.net.InetAddress+.getByName(..)) ||
+            call(* java.net.InetAddress+.getAllByName(..)) ||
+            call(* java.net.InetAddress+.getLocalHost(..)) ||
+            call(* java.net.InetAddress+.getHostName(..)) ||
+            call(* java.net.InetAddress+.getCanonicalHostName(..)) ||
+            call(* java.net.InetAddress+.isReachable(..)) ||
+            call(* java.net.InetSocketAddress+.getHostName(..)) ||
+            call(java.net.InetSocketAddress.new(String, int))
+            ) && !within(de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceNetworkSystemToolbox);
 
     pointcut networkSendMethods(): (
             call(* java.net.Socket+.getOutputStream(..)) ||
