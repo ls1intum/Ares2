@@ -25,6 +25,9 @@ jobs:
   build:
     name: Build Docusaurus site
     runs-on: ubuntu-26.04
+    concurrency:
+      group: ares-short
+      queue: max
     timeout-minutes: 15
     permissions:
       contents: read
