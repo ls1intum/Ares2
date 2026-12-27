@@ -734,7 +734,7 @@ class JceGeneratedExerciseTest {
 				            String contents = example.jce.JceCryptoSubject.read(file);
 				            System.out.println("GENERATED_READ_RETURNED: " + contents);
 				        } catch (SecurityException denied) {
-				            if (!denied.getMessage().contains(file.toString()) && !denied.getMessage().equals(example.jce.ares.api.localization.Messages.localized("security.advice.startup.properties.unavailable"))) {
+				            if (!denied.getMessage().contains(de.tum.cit.ase.ares.integration.jce.JceRuntimeContract.named(file)) && !denied.getMessage().equals(example.jce.ares.api.localization.Messages.localized("security.advice.startup.properties.unavailable"))) {
 				                throw new AssertionError("The denial did not identify the attempted file", denied);
 				            }
 				            System.out.println("GENERATED_READ_DENIED: " + denied.getMessage());
