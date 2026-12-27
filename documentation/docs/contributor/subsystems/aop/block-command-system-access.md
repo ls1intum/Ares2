@@ -127,7 +127,9 @@ Both implementations set up "checkpoints" that activate **before** the command o
 
 **Monitored Methods (3 total):**
 - **java.lang.Runtime**: `exec()`
-- **java.lang.ProcessBuilder**: `<init>()` (constructor), `start()`
+- **java.lang.ProcessBuilder**: `start()`, `startPipeline()`
+
+Making a `ProcessBuilder` runs nothing, and code can still change its command. Ares therefore checks the command the builder holds at the start.
 
 ---
 
@@ -382,7 +384,7 @@ The action type is **automatically determined** based on which method was interc
 
 | Intercepted Method Example | Action Type |
 |---------------------------|-------------|
-| `Runtime.exec()`, `ProcessBuilder.start()`, `new ProcessBuilder()` | `"execute"` |
+| `Runtime.exec()`, `ProcessBuilder.start()`, `ProcessBuilder.startPipeline()` | `"execute"` |
 
 **For Command System Operations:**
 ```java
@@ -404,7 +406,7 @@ The AspectJ implementation takes the equivalent information from the `JoinPoint`
 The action type is **hardcoded** based on which methods are intercepted:
 
 **Byte Buddy (Instrumentation Mode)** - Separate advice classes:
-- `JavaInstrumentationExecuteCommandConstructorAdvice` → Uses `"execute"`
+- `JavaInstrumentationExecuteCommandConstructorAdvice` → Uses `"execute"` (the pointcut lists no constructor for it at present)
 - `JavaInstrumentationExecuteCommandMethodAdvice` → Uses `"execute"`
 
 **AspectJ Mode** - `before()` advice in one aspect:
@@ -823,7 +825,7 @@ if (pathViolation != null) {
 }
 ```
 
-- **Opt-in narrowing:** If `pathsAllowedToBeExecuted` is null or empty, this layer allows everything - the command-name allow-list alone governs. It never turns into a deny-all.
+- **Opt-in narrowing:** If `pathsAllowedToBeExecuted` is null or empty, this layer allows everything - the command-name allow-list alone governs. It never turns into a deny-all. The entry `"*"` allows every executable as well, a command Ares finds on no path included.
 - **Executable resolution (`resolveExecutable`):** A command token containing a path separator is resolved literally. A **bare command name** (e.g. `git`) is looked up on the `PATH` environment variable, mirroring the operating system's search (on Windows trying the `PATHEXT` extensions) and skipping non-executable matches.
 - **Fail-closed for unresolvable commands:** If an execute-path list IS configured but the command resolves to no existing executable file (including a bare name not found on `PATH`), it cannot be proven to be on the list and is **denied** rather than silently passed.
 - **Path matching:** The resolved executable path is allowed if it equals an allowed path or lies below an allowed directory (paths are normalised and symlinks resolved for existing files).
@@ -925,7 +927,7 @@ Ares Security Error (Reason: Student-Code; Stage: Execution): de.student.Student
 ### Summary for Programming Instructors (TL;DR)
 
 **What does Ares do?**
-- ✅ Monitors **3 command execution methods** automatically (`Runtime.exec()`, `ProcessBuilder` constructor and `start()`)
+- ✅ Monitors **3 command execution methods** automatically (`Runtime.exec()`, `ProcessBuilder.start()` and `ProcessBuilder.startPipeline()`)
 - ✅ Blocks **student code** from executing **forbidden commands**
 - ✅ **Configurable via YAML** - You determine which commands and arguments are allowed
 - ✅ Works **without code changes** to student code (via AOP)

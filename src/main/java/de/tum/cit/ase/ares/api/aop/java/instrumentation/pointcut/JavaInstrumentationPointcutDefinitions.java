@@ -916,12 +916,14 @@ public final class JavaInstrumentationPointcutDefinitions {
 	/**
 	 * This map contains the methods which can execute commands. The map keys
 	 * represent class names, and the values are lists of method names that are
-	 * considered to be command execution operations.
+	 * considered to be command execution operations. Creating a
+	 * {@code ProcessBuilder} starts nothing and its command may still change, so
+	 * the command is checked when the builder is started.
 	 */
 	public static final Map<String, List<String>> METHODS_WHICH_CAN_EXECUTE_COMMANDS = Map.ofEntries(
 			// java.lang
 			Map.entry("java.lang.Runtime", List.of("exec")),
-			Map.entry("java.lang.ProcessBuilder", List.of("start", "startPipeline", "<init>")));
+			Map.entry("java.lang.ProcessBuilder", List.of("start", "startPipeline")));
 	// </editor-fold>
 
 	// <editor-fold desc="Network connect">
