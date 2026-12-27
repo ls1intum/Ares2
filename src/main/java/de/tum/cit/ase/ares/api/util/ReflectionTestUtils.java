@@ -210,9 +210,9 @@ public final class ReflectionTestUtils {
 			return newInstanceRethrowingAccessible(constructor, forceAccess, constructorArgs);
 		} catch (AssertionFailedError | SecurityException e) {
 			throw e;
-		} catch (@SuppressWarnings("unused") Throwable e) {
-			throw localizedFailure("reflection_test_utils.constructor_internal_exception", //$NON-NLS-1$
-					constructor.getDeclaringClass().getSimpleName(), constructorArgs.length);
+		} catch (Throwable e) {
+			throw localizedFailure(e, "reflection_test_utils.constructor_internal_exception", //$NON-NLS-1$
+					constructor.getDeclaringClass().getSimpleName(), constructorArgs.length, e);
 		}
 	}
 
