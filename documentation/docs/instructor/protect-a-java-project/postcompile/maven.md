@@ -194,7 +194,7 @@ describes. This setting needs policy version 2.
 
 ## Reject student classes in reserved packages
 
-Ares trusts a number of runtime identities **by name**, including its own `de.tum.cit.ase.ares.api` package and the platform namespaces. If a student can put a class into one of those packages, that class inherits the trust and every other check can be walked around. The build must therefore refuse to compile student output into a reserved package. The plugin does this with the goal `verify-reserved-packages`, which no setting switches off.
+Ares trusts a number of runtime identities **by name**, including its own `de.tum.cit.ase.ares.api` package and the platform namespaces. If a student can put a class into one of those packages, that class inherits the trust and every other check can be walked around. The build must therefore refuse to compile student output into a reserved package. The plugin does this with the goal `verify-reserved-packages`. No setting switches it off on its own: it is left out only while `ares.is-enabled-for-this-exercise` is `false`, when Ares supervises nothing at all.
 
 The [Enforcement Model](/contributor/subsystems/policy/enforcement-model) specifies this boundary and calls it a deployment prerequisite, not an optional Ares runtime feature. The plugin reads the shipped prefix and resource lists, so it rejects exactly what the shipped snippets reject. A manual setup copies the shipped snippets rather than writing its own.
 
