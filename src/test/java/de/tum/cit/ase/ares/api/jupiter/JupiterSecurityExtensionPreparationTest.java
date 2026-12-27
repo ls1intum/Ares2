@@ -1,7 +1,9 @@
 package de.tum.cit.ase.ares.api.jupiter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -20,6 +22,7 @@ import java.util.Optional;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
@@ -105,6 +108,75 @@ class JupiterSecurityExtensionPreparationTest {
 		@Policy(withinPath = "classes/example")
 		void withoutFile() {
 		}
+	}
+
+	/**
+	 * A class whose own tests all carry a policy, with {@code @Nested} classes
+	 * JUnit does not run (static, private and abstract), each holding a plain test.
+	 */
+	static class OwnPoliciesWithIneligibleNested {
+		/** Carries its own policy. */
+		@Test
+		@Policy(EXISTING_POLICY)
+		void annotated() {
+		}
+
+		/** Is static, so JUnit does not run it as nested. */
+		@Nested
+		static class StaticNested {
+			/** Has no policy. */
+			@Test
+			void plain() {
+			}
+		}
+
+		/** Is private, so JUnit does not run it. */
+		@Nested
+		private final class PrivateNested {
+			/** Has no policy. */
+			@Test
+			void plain() {
+			}
+		}
+
+		/** Is abstract, so JUnit does not run it. */
+		@Nested
+		abstract class AbstractNested {
+			/** Has no policy. */
+			@Test
+			void plain() {
+			}
+		}
+	}
+
+	/**
+	 * A class whose own tests all carry a policy, with a nested class JUnit runs.
+	 */
+	static class OwnPoliciesWithEligibleNested {
+		/** Carries its own policy. */
+		@Test
+		@Policy(EXISTING_POLICY)
+		void annotated() {
+		}
+
+		/** An inner class JUnit runs, with a plain test. */
+		@Nested
+		class InnerNested {
+			/** Has no policy. */
+			@Test
+			void plain() {
+			}
+		}
+	}
+
+	/**
+	 * Only {@code @Nested} classes JUnit runs count when deciding whether a class
+	 * phase needs the built-in policy.
+	 */
+	@Test
+	void onlyNestedClassesJUnitRunsNeedTheBuiltInPolicy() {
+		assertFalse(JupiterSecurityExtension.hasATestWithoutItsOwnPolicy(OwnPoliciesWithIneligibleNested.class));
+		assertTrue(JupiterSecurityExtension.hasATestWithoutItsOwnPolicy(OwnPoliciesWithEligibleNested.class));
 	}
 
 	/** A switched-off policy reads nothing. */

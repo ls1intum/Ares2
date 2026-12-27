@@ -432,7 +432,7 @@ public final class JupiterTestGuard
 	 * @param candidate the class.
 	 * @return whether JUnit runs it inside the class around it
 	 */
-	private static boolean isNestedClassJUnitRuns(Class<?> candidate) {
+	static boolean isNestedClassJUnitRuns(Class<?> candidate) {
 		return AnnotationSupport.isAnnotated(candidate, Nested.class) && candidate.isMemberClass()
 				&& ModifierSupport.isNotStatic(candidate) && ModifierSupport.isNotPrivate(candidate)
 				&& ModifierSupport.isNotAbstract(candidate);

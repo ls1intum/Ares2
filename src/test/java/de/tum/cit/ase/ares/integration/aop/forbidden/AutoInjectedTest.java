@@ -458,6 +458,25 @@ class AutoInjectedTest extends SystemAccessTest {
 	}
 
 	/**
+	 * Asserts that the class set-up failed because the built-in policy was armed
+	 * for it: in this repository that policy points to the folder of
+	 * {@code de.tum.cit.aet}, which holds no classes, so Ares refuses with exactly
+	 * that folder. Any other failure, and a delete that happened, fail the test.
+	 *
+	 * @param run the run of a fixture whose class set-up deletes a file
+	 */
+	private static void assertClassSetupUnderTheBuiltInPolicy(AutoInjectionRun.ConsoleRun run) {
+		String builtInFolder = Path.of("target", "classes", "de", "tum", "cit", "aet").toAbsolutePath().toString();
+		List<String> failures = run.results().allEvents().failed().stream()
+				.map(failed -> failed.getRequiredPayload(TestExecutionResult.class).getThrowable().orElseThrow())
+				.filter(SecurityException.class::isInstance).map(Throwable::getMessage).toList();
+		assertFalse(failures.isEmpty(), run.readinessLines().toString());
+		assertTrue(failures.stream().allMatch(refusal -> refusal.contains(builtInFolder)), failures.toString());
+		run.results().testEvents().assertStatistics(statistics -> statistics.succeeded(0));
+		assertTrue(Files.exists(NOT_TRUSTED_FILE_PATH), "the forbidden delete must not have happened");
+	}
+
+	/**
 	 * Asserts that the delete was denied and one readiness line said ready.
 	 *
 	 * @param fixtureMethod the test of {@link DeleteFixture} to run
@@ -564,11 +583,8 @@ class AutoInjectedTest extends SystemAccessTest {
 	 */
 	@Test
 	void classSetupFollowsTheBuiltInPolicy_archunit_aspectj() {
-		EngineExecutionResults results = AutoInjectionRun.run(active(), selectClass(ClassSetupFixture.class));
-		results.allEvents().assertThatEvents()
-				.haveAtLeastOne(event(finishedWithFailure(instanceOf(SecurityException.class))));
-		results.testEvents().assertStatistics(statistics -> statistics.succeeded(0));
-		assertTrue(Files.exists(NOT_TRUSTED_FILE_PATH), "the forbidden delete must not have happened");
+		assertClassSetupUnderTheBuiltInPolicy(
+				AutoInjectionRun.runCapturingConsole(active(), selectClass(ClassSetupFixture.class)));
 	}
 
 	/**
@@ -577,11 +593,8 @@ class AutoInjectedTest extends SystemAccessTest {
 	 */
 	@Test
 	void classSetupOfAMixedClassIsGuarded_archunit_aspectj() {
-		EngineExecutionResults results = AutoInjectionRun.run(active(), selectClass(MixedClassSetupFixture.class));
-		results.allEvents().assertThatEvents()
-				.haveAtLeastOne(event(finishedWithFailure(instanceOf(SecurityException.class))));
-		results.testEvents().assertStatistics(statistics -> statistics.succeeded(0));
-		assertTrue(Files.exists(NOT_TRUSTED_FILE_PATH), "the forbidden delete must not have happened");
+		assertClassSetupUnderTheBuiltInPolicy(
+				AutoInjectionRun.runCapturingConsole(active(), selectClass(MixedClassSetupFixture.class)));
 	}
 
 	/**
