@@ -262,4 +262,24 @@ class UnwantedRecursionAssertTest {
 				"package p;\nclass A {\nvoid sort(int[] n) { java.util.Arrays.sort(n); }\n}\n");
 		assertThatCode(() -> checking(directory).hasNoRecursion()).doesNotThrowAnyException();
 	}
+
+	/**
+	 * A method that sums numbers with a library stream does not count as calling
+	 * itself, while one that calls itself on what a checked method returns does.
+	 *
+	 * @throws IOException if the sources cannot be written
+	 */
+	@Test
+	void tellsALibraryResultFromACheckedOne() throws IOException {
+		AstSourceFiles.write(directory, "p/A.java", "package p;\nimport java.util.Arrays;\nclass A {\nint[] n;\n"
+				+ "int sum() { return Arrays.stream(n).sum(); }\n}\n");
+		assertThatCode(() -> checking(directory).hasNoRecursion()).doesNotThrowAnyException();
+
+		AstSourceFiles.write(directory, "p/A.java",
+				"package p;\nimport java.util.Arrays;\nclass A {\nint[] n;\nA half(int[] m) { return this; }\n"
+						+ "int sum() { return half(Arrays.copyOf(n, 1)).sum(); }\n}\n");
+		UnwantedRecursionAssert recursive = checking(directory);
+		assertThatThrownBy(recursive::hasNoRecursion).isInstanceOf(AssertionError.class)
+				.hasMessageContaining("p.A.sum()");
+	}
 }

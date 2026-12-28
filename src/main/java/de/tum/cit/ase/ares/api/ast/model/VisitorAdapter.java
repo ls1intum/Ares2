@@ -2,6 +2,7 @@ package de.tum.cit.ase.ares.api.ast.model;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -28,6 +29,7 @@ import com.github.javaparser.ast.expr.ObjectCreationExpr;
 import com.github.javaparser.ast.stmt.ExplicitConstructorInvocationStmt;
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter;
 import com.github.javaparser.resolution.MethodAmbiguityException;
+import com.github.javaparser.resolution.UnsolvedSymbolException;
 
 /**
  * Adds a node to the call graph for each method and constructor of a file, and
@@ -57,6 +59,11 @@ public class VisitorAdapter extends VoidVisitorAdapter<Void> {
 	private final CallTargets callTargets;
 
 	/**
+	 * Tells calls on the result of a library call from calls on checked objects.
+	 */
+	private final LibraryChains libraryChains;
+
+	/**
 	 * Creates the visitor without the methods of other files, so a call that cannot
 	 * be resolved falls back to the methods of no file.
 	 *
@@ -84,6 +91,7 @@ public class VisitorAdapter extends VoidVisitorAdapter<Void> {
 		this.excludedMethodIdentifiers = excludedMethodIdentifiers;
 		this.methodInfoMap = positonInfoMap;
 		this.callTargets = new CallTargets(sourceMethods);
+		this.libraryChains = new LibraryChains(callTargets);
 	}
 
 	/**
@@ -108,8 +116,9 @@ public class VisitorAdapter extends VoidVisitorAdapter<Void> {
 
 	/**
 	 * The method a call resolves to. Where several overloads fit and the parser
-	 * cannot choose, it is every checked method the call may reach; a call that
-	 * cannot be resolved at all stays an error.
+	 * cannot choose, for this call or for one it builds on, it is every checked
+	 * method the call may reach; any other call that cannot be resolved stays an
+	 * error.
 	 *
 	 * @param call the call
 	 * @return the qualified signatures
@@ -119,7 +128,24 @@ public class VisitorAdapter extends VoidVisitorAdapter<Void> {
 			return List.of(call.resolve().getQualifiedSignature());
 		} catch (@SuppressWarnings("unused") MethodAmbiguityException severalFit) {
 			return callTargets.of(call);
+		} catch (UnsolvedSymbolException unsolved) {
+			if (!comesFromAnAmbiguousCall(unsolved)) {
+				throw unsolved;
+			}
+			return libraryChains.leadTo(call) ? List.of() : callTargets.of(call);
 		}
+	}
+
+	/**
+	 * Whether a symbol is unsolved only because several overloads fit a call it
+	 * builds on, as in {@code Arrays.stream(numbers).sum()}.
+	 *
+	 * @param unsolved why the symbol is unsolved
+	 * @return true if an ambiguous call is among the causes
+	 */
+	private static boolean comesFromAnAmbiguousCall(UnsolvedSymbolException unsolved) {
+		return Stream.<Throwable>iterate(unsolved, Objects::nonNull, Throwable::getCause)
+				.anyMatch(MethodAmbiguityException.class::isInstance);
 	}
 
 	/**
