@@ -37,10 +37,10 @@ public @interface WithIOManager {
 	Class<? extends IOManager<?>> value();
 
 	/**
-	 * Effectively no {@link IOManager}. {@link System#in} is unchanged, and
-	 * {@link System#out} and {@link System#err} stay the permanent Ares streams,
-	 * which write to the console while no test captures them. Not recommended.
-	 * Consider a custom but functional {@link IOManager} implementation first.
+	 * Effectively no {@link IOManager}. {@link System#in}, {@link System#out} and
+	 * {@link System#err} stay the permanent Ares streams, which use the console
+	 * while no test provides or captures anything. Not recommended. Consider a
+	 * custom but functional {@link IOManager} implementation first.
 	 */
 	final class None implements IOManager<Void> {
 

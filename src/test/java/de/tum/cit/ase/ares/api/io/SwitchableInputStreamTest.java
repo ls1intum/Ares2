@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -77,5 +78,19 @@ class SwitchableInputStreamTest {
 
 		assertSame(other, stream.handConsoleBack());
 		assertEquals('f', stream.read());
+	}
+
+	/**
+	 * A stream of other software that reads from the permanent stream reads the
+	 * first console while it is the console, instead of itself without end.
+	 */
+	@Test
+	void aConsoleReadingFromTheStreamGetsTheFirstConsole() throws IOException {
+		SwitchableInputStream stream = new SwitchableInputStream(textOf("first"));
+		stream.adopt(new BufferedInputStream(stream));
+
+		assertEquals(5, stream.available());
+		assertEquals('f', stream.read());
+		assertEquals("irst", new String(stream.readAllBytes(), StandardCharsets.US_ASCII));
 	}
 }

@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.io;
 
 import static de.tum.cit.ase.ares.api.localization.Messages.localized;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -8,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -144,6 +146,29 @@ class IOTesterInstallationTest {
 		putBack.run();
 
 		assertSame(replacement, System.in);
+	}
+
+	/**
+	 * A standard input set around the permanent one reads the provided lines of a
+	 * test. While the output is hidden and no lines are provided, reading reaches
+	 * the console, not the two streams in turn without end.
+	 */
+	@Test
+	void aStandardInputAroundThePermanentOneIsReadInAndOutsideATest() throws IOException {
+		InputStream around = new BufferedInputStream(System.in);
+		System.setIn(around);
+
+		IOTester.installNew(false, 1_000).provideInputLines("x");
+		assertEquals('x', around.read());
+		IOTester.uninstallCurrent();
+		Runnable putBack = PermanentConsoleStreams.redirectConsoleTo(consoleOut);
+		try {
+			assertDoesNotThrow(() -> System.in.available());
+		} finally {
+			putBack.run();
+		}
+
+		assertSame(around, System.in);
 	}
 
 	/**
