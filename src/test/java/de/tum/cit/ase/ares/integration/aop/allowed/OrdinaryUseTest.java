@@ -271,6 +271,7 @@ class OrdinaryUseTest {
 		assertAll(OwnXmlParsersMain.readings().entrySet().stream()
 				.map(way -> () -> assertEquals("text", way.getValue().read(file), way.getKey())));
 		assertTrue(OwnXmlParsersMain.findsItsObjects(file));
+		assertTrue(OwnXmlParsersMain.getsItsReaders());
 		assertEquals("text", OwnXmlParsersMain.through(file, styling()));
 		Files.writeString(file.toPath(), "<!DOCTYPE a [<!ENTITY e SYSTEM \"" + forbidden + "\">]><a>&e;</a>");
 		assertAll(OwnXmlParsersMain.readings().entrySet().stream().map(

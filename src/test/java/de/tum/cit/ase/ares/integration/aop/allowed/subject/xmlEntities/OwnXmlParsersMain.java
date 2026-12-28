@@ -448,4 +448,72 @@ public final class OwnXmlParsersMain {
 		parser.parse(file, handler);
 		return same[0] && filter.getParent() == reader;
 	}
+
+	/** A parser that always returns the same reader. */
+	private static final class StableParser extends FreshParser {
+
+		/** The reader. */
+		private final XMLReader reader = OwnXmlParsersMain.reader();
+
+		/** Creates the parser. */
+		private StableParser() throws SAXException {
+		}
+
+		/** Returns the same one. */
+		@Override
+		public XMLReader getXMLReader() {
+			return reader;
+		}
+	}
+
+	/**
+	 * Gives something that may fail to be there.
+	 *
+	 * @param <T> what it gives
+	 */
+	@FunctionalInterface
+	private interface Source<T> {
+
+		/**
+		 * Returns it.
+		 *
+		 * @return the object
+		 * @throws SAXException if there is none
+		 */
+		T get() throws SAXException;
+	}
+
+	/** A filter that asks the JDK's own method for the reader inside it. */
+	private static final class AskingFilter extends Filter {
+
+		/**
+		 * Wraps a reader.
+		 *
+		 * @param reader the reader
+		 */
+		private AskingFilter(XMLReader reader) {
+			super(reader);
+		}
+
+		/** Returns the reader inside it. */
+		private XMLReader inner() {
+			return super.getParent();
+		}
+	}
+
+	/**
+	 * Tells whether the code gets its own reader through a direct call, a method
+	 * reference and {@code super}.
+	 *
+	 * @return whether it does
+	 * @throws SAXException if there is no reader
+	 */
+	public static boolean getsItsReaders() throws SAXException {
+		StableParser parser = new StableParser();
+		Source<XMLReader> byReference = parser::getXMLReader;
+		AskingFilter filter = new AskingFilter(parser.reader);
+		Source<XMLReader> parent = filter::getParent;
+		return parser.getXMLReader() == parser.reader && byReference.get() == parser.reader
+				&& parent.get() == parser.reader && filter.inner() == parser.reader;
+	}
 }

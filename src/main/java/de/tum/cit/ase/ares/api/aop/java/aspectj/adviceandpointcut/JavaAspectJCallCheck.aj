@@ -226,6 +226,10 @@ public final class JavaAspectJCallCheck {
 	public static CallSite link(@Nonnull MethodHandles.Lookup caller, @Nonnull String step, @Nonnull MethodType type,
 			@Nonnull Class<?> owner, @Nonnull String member, @Nonnull MethodType descriptor, @Nonnull String form)
 			throws ReflectiveOperationException {
+		if ("ownReader".equals(step)) {
+			return new ConstantCallSite(MethodHandles.lookup().findStatic(JavaAspectJFileSystemAdviceDefinitions.class,
+					"usedObject", MethodType.methodType(Object.class, Object.class)).asType(type));
+		}
 		List<String> parameters = Arrays.stream(descriptor.parameterArray()).map(Class::getName).toList();
 		List<Advice> advice = "<init>".equals(member) && JavaAspectJRewrittenClasses.checksItsConstruction(owner) ? List.of()
 				: AllAdvice.LIST.stream()
