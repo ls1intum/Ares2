@@ -1088,10 +1088,12 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 * run once a later worker is allowed, or keep the pool from starting one for
 	 * later tasks. Only classes of the JDK are asked, so no supervised code runs.
 	 *
-	 * @param refused the thread that may not start, or {@code null}
+	 * @param methodName the refused method
+	 * @param refused    the thread it was called on, or {@code null}
 	 */
-	private static void dropTasksOfARefusedWorker(@Nullable Object refused) {
-		if (!(refused instanceof ForkJoinWorkerThread worker) || jdkModuleName(worker.getClass()) == null) {
+	private static void dropTasksOfARefusedWorker(@Nonnull String methodName, @Nullable Object refused) {
+		if (!"start".equals(methodName) || !(refused instanceof ForkJoinWorkerThread worker)
+				|| jdkModuleName(worker.getClass()) == null || worker.getState() != Thread.State.NEW) {
 			return;
 		}
 		ForkJoinPool pool = worker.getPool();
@@ -2618,7 +2620,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		for (String threadClassName : withEachTaskOccurrence(threadClassNames, taskOccurrences)) {
 			if (checkIfThreadIsForbidden(new ThreadTarget(threadClassName), threadClassAllowedToBeCreated,
 					threadNumberAllowedToBeCreated, decrementQuota)) {
-				dropTasksOfARefusedWorker(instance);
+				dropTasksOfARefusedWorker(methodName, instance);
 				throw AresSecurityViolation.create("thread", action, threadClassName,
 						localize("security.advice.illegal.thread.execution", threadSystemMethodToCheck,
 								localizeAction(action),

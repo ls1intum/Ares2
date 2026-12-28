@@ -27,6 +27,7 @@ import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedO
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.ExecutingPool;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.InlinePool;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.PoolKindsMain;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.QueuedStepMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.RepeatingPool;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.ReplacingPool;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.UnlistedCall;
@@ -1752,5 +1753,29 @@ class ThreadPoolKindsTest {
 	void aRefusedTaskLeavesThePoolUsableMavenWalaInstrumentation() throws Throwable {
 		plain("runAStepAfterARefusedTask").execute();
 		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
+
+	/**
+	 * A refused call on a running worker leaves the steps waiting in its pool
+	 * alone, in ArchunitInstrumentation.
+	 *
+	 * @throws Throwable if a waiting step is lost
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY_WITH_LAMBDAS, withinPath = WITHIN_PATH)
+	void aRefusedCallOnAWorkerKeepsWaitingStepsMavenArchunitInstrumentation() throws Throwable {
+		QueuedStepMain.notifyAWorker();
+	}
+
+	/**
+	 * A refused call on a running worker leaves the steps waiting in its pool
+	 * alone, in WalaInstrumentation.
+	 *
+	 * @throws Throwable if a waiting step is lost
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY_WITH_LAMBDAS, withinPath = WITHIN_PATH)
+	void aRefusedCallOnAWorkerKeepsWaitingStepsMavenWalaInstrumentation() throws Throwable {
+		QueuedStepMain.notifyAWorker();
 	}
 }
