@@ -250,6 +250,40 @@ public class JavaAOPTestCase extends AOPTestCase {
 	}
 
 	/**
+	 * Begins a supervised phase in the boot copy of the settings and in the copy of
+	 * the current thread's class loader, see
+	 * {@link JavaAOPTestCaseSettings#openPhase}. A missing copy is skipped.
+	 *
+	 * @throws SecurityException if a copy cannot begin it
+	 */
+	public static void openPhase() {
+		openPhaseOnLoader(null);
+		openPhaseOnLoader(Thread.currentThread().getContextClassLoader());
+	}
+
+	/**
+	 * Begins a supervised phase in one copy of the settings.
+	 *
+	 * @param loader the class loader of the copy, {@code null} for the boot one
+	 * @throws SecurityException if the copy cannot begin it
+	 */
+	private static void openPhaseOnLoader(@Nullable ClassLoader loader) {
+		Class<?> settings;
+		try {
+			settings = Class.forName("de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings", true, loader);
+		} catch (@SuppressWarnings("unused") ClassNotFoundException missing) {
+			return;
+		}
+		try {
+			settings.getMethod("openPhase").invoke(null);
+		} catch (ReflectiveOperationException failure) {
+			throw new SecurityException(
+					JavaInstrumentationAdviceAbstractToolbox.localize("security.settings.error.within.method"),
+					failure);
+		}
+	}
+
+	/**
 	 * Stores the links a permission list names, together with that very list, in
 	 * both copies of the settings, after the list itself.
 	 *

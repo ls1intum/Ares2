@@ -115,6 +115,22 @@ class AddressResolverTrustTest {
 	}
 
 	/**
+	 * A rule naming the loopback address admits the name localhost with the JDK's
+	 * resolver. That it does not without a readable resolver is checked where the
+	 * other rules are.
+	 */
+	@ParameterizedTest
+	@EnumSource(value = ProgrammingLanguageConfiguration.class, names = { "JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ",
+			"JAVA_USING_MAVEN_ARCHUNIT_AND_INSTRUMENTATION", "JAVA_USING_MAVEN_WALA_AND_ASPECTJ",
+			"JAVA_USING_MAVEN_WALA_AND_INSTRUMENTATION" })
+	void aLoopbackRuleAdmitsLocalhostWithTheJdkResolver(ProgrammingLanguageConfiguration mode, @TempDir Path folder)
+			throws Exception {
+		Map<String, String> trusted = runProbe(mode, "trusted", policy(folder, mode, LITERAL_RULE), null, null, true);
+		assertEquals("ALLOWED", trusted.get("byUnresolvedName"), trusted.toString());
+		assertTrue(trusted.get("forbidden").startsWith("REFUSED"), trusted.toString());
+	}
+
+	/**
 	 * Without {@code java.net} opened, AspectJ cannot read the resolver and refuses
 	 * a host-name rule, naming the argument; the agent opens it itself. Before Java
 	 * 18 the JDK's resolver is the only one, so nothing is refused.
@@ -126,6 +142,10 @@ class AddressResolverTrustTest {
 	void withoutJavaNetOpenedOnlyTheAgentReadsTheResolver(ProgrammingLanguageConfiguration mode, @TempDir Path folder)
 			throws Exception {
 		Map<String, String> outcomes = runProbe(mode, "unreadable", policy(folder, mode, NAME_RULE), null, null, false);
+		Map<String, String> literal = runProbe(mode, "unreadable", policy(folder, mode, LITERAL_RULE), null, null,
+				false);
+		assertEquals("ALLOWED".equals(outcomes.get("byName")), "ALLOWED".equals(literal.get("byUnresolvedName")),
+				literal.toString());
 		if (mode.name().endsWith("ASPECTJ") && Runtime.version().feature() >= 18) {
 			assertTrue(outcomes.get("byName").contains("--add-opens java.base/java.net=ALL-UNNAMED"),
 					outcomes.toString());

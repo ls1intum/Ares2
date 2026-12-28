@@ -195,7 +195,8 @@ class BlacklistParityTest {
 			"java.net.URI.hashCode()", "java.net.URI.isAbsolute()", "java.net.URI.isOpaque()",
 			"java.net.URI.normalize()", "java.net.URI.parseServerAuthority()", "java.net.URI.relativize(java.net.URI)",
 			"java.net.URI.resolve(java.lang.String)", "java.net.URI.resolve(java.net.URI)",
-			"java.net.URI.toASCIIString()", "java.net.URI.toString()", "java.net.URLDecoder.decode(java.lang.String)",
+			"java.net.URI.toASCIIString()", "java.net.URI.toString()", "java.nio.file.Path.of(java.net.URI)",
+			"java.net.URLDecoder.decode(java.lang.String)",
 			"java.net.URLDecoder.decode(java.lang.String, java.lang.String)",
 			"java.net.URLEncoder.encode(java.lang.String)",
 			"java.net.URLEncoder.encode(java.lang.String, java.lang.String)",
@@ -212,7 +213,8 @@ class BlacklistParityTest {
 			"java.io.PrintStream.format(java.util.Locale, java.lang.String, java.lang.Object[])",
 			"java.lang.Object.wait(long)",
 			"java.util.logging.LogRecord.<init>(java.util.logging.Level, java.lang.String)",
-			"java.util.concurrent.CompletableFuture.thenCombine(java.util.concurrent.CompletionStage, java.util.function.BiFunction)");
+			"java.util.concurrent.CompletableFuture.thenCombine(java.util.concurrent.CompletionStage, java.util.function.BiFunction)",
+			"java.util.concurrent.ThreadLocalRandom.current()");
 
 	/**
 	 * Calls each list names on its own, by the list that names them.
