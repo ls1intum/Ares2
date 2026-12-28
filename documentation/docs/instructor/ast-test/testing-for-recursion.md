@@ -137,6 +137,10 @@ any other form fails the test with "does not match the regular expression".
   data-structure exercise whose own `add` creates that class reports recursion. The name rules
   below often keep `excludeMethods` from naming such a method, so check that exercise with a
   functional test instead.
+- A call on the result of a library method that takes several kinds of numbers, as in
+  `Arrays.stream(numbers).sum()` with an `int[]`, counts as a library call, and so do further calls
+  in that chain. If the chain gets one of the student's own objects, or something Ares cannot
+  identify, a later call in it counts for every method of that name in the student's code.
 - A method reference such as `this::f` counts for the overload of `f` that fits its target
   interface. Ares reads this interface from the code around the reference, such as a variable, a
   cast, a `return`, a container type or a called method. If the interface stays unknown, the

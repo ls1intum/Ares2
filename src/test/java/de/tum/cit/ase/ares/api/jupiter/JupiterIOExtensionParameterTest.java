@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -11,13 +12,23 @@ import java.lang.reflect.Method;
 import java.util.Locale;
 import java.util.Optional;
 
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.ParameterContext;
 import org.junit.jupiter.api.extension.ParameterResolutionException;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.platform.engine.TestExecutionResult;
+import org.junit.platform.testkit.engine.EngineExecutionResults;
+import org.junit.platform.testkit.engine.EngineTestKit;
+import org.junit.platform.testkit.engine.Events;
 
+import de.tum.cit.ase.ares.api.Deadline;
+import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.WithIOManager;
 import de.tum.cit.ase.ares.api.io.AresIOContext;
 import de.tum.cit.ase.ares.api.io.IOManager;
@@ -463,5 +474,215 @@ public class JupiterIOExtensionParameterTest {
 	private SecurityException recordRefusal() throws NoSuchMethodException {
 		ParameterContext parameter = start("noneManager", IOTester.class);
 		return assertThrows(SecurityException.class, () -> extension.resolveParameter(parameter, current));
+	}
+
+	/** Public tests of a class that asks for {@link TestInfo} everywhere. */
+	@Public
+	@Policy(activated = false)
+	static class PublicClassWithTestInfo {
+
+		/**
+		 * Asks for the test information.
+		 *
+		 * @param info the test information
+		 */
+		PublicClassWithTestInfo(TestInfo info) {
+			assertThat(info.getDisplayName()).isNotEmpty();
+		}
+
+		/**
+		 * Asks for the class's information before all tests.
+		 *
+		 * @param info the test information
+		 */
+		@BeforeAll
+		static void beforeAll(TestInfo info) {
+			assertThat(info.getTestClass()).isPresent();
+		}
+
+		/**
+		 * Asks for the class's information after all tests.
+		 *
+		 * @param info the test information
+		 */
+		@AfterAll
+		static void afterAll(TestInfo info) {
+			assertThat(info.getTestClass()).isPresent();
+		}
+
+		/**
+		 * Uses the console checker of the first test.
+		 *
+		 * @param tester the console checker
+		 */
+		@Test
+		void first(IOTester tester) {
+			assertThat(tester).isNotNull();
+		}
+
+		/**
+		 * Uses the console checker of the second test.
+		 *
+		 * @param tester the console checker
+		 */
+		@Test
+		void second(IOTester tester) {
+			assertThat(tester).isNotNull();
+		}
+	}
+
+	/** Hidden tests of a class that asks for {@link TestInfo} everywhere. */
+	@Hidden
+	@Deadline("2000-01-01 00:00")
+	@Policy(activated = false)
+	static class HiddenClassWithTestInfo {
+
+		/**
+		 * Asks for the test information.
+		 *
+		 * @param info the test information
+		 */
+		HiddenClassWithTestInfo(TestInfo info) {
+			assertThat(info.getDisplayName()).isNotEmpty();
+		}
+
+		/**
+		 * Asks for the class's information before all tests.
+		 *
+		 * @param info the test information
+		 */
+		@BeforeAll
+		static void beforeAll(TestInfo info) {
+			assertThat(info.getTestClass()).isPresent();
+		}
+
+		/**
+		 * Asks for the class's information after all tests.
+		 *
+		 * @param info the test information
+		 */
+		@AfterAll
+		static void afterAll(TestInfo info) {
+			assertThat(info.getTestClass()).isPresent();
+		}
+
+		/** Passes. */
+		@Test
+		void passes() {
+		}
+	}
+
+	/** Asks for the console checker before a test runs. */
+	@Public
+	@Policy(activated = false)
+	static class TesterInConstructor {
+
+		/**
+		 * Asks for the console checker, which does not exist yet.
+		 *
+		 * @param tester the console checker
+		 */
+		TesterInConstructor(IOTester tester) {
+			assertThat(tester).isNotNull();
+		}
+
+		/** Never runs. */
+		@Test
+		void first() {
+		}
+
+		/** Never runs either. */
+		@Test
+		void second() {
+		}
+	}
+
+	/** A parameterised test whose parameter accepts any object. */
+	@Public
+	@Policy(activated = false)
+	static class ObjectParameter {
+
+		/**
+		 * Gets its value from the test, not from Ares.
+		 *
+		 * @param value the value
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = "value")
+		void takesAnObject(Object value) {
+			assertThat(value).isEqualTo("value");
+		}
+	}
+
+	/**
+	 * {@link TestInfo} reaches the constructor, {@code @BeforeAll} and
+	 * {@code @AfterAll} of a class that is public as a whole, and an
+	 * {@link IOTester} still reaches its tests.
+	 */
+	@Test
+	void testInfoReachesEveryPlaceOfAPublicClass() {
+		assertAllPassed(PublicClassWithTestInfo.class, 2);
+	}
+
+	/** The same holds for a class that is hidden as a whole. */
+	@Test
+	void testInfoReachesEveryPlaceOfAHiddenClass() {
+		assertAllPassed(HiddenClassWithTestInfo.class, 1);
+	}
+
+	/** A parameter of type {@link Object} gets the value of its test. */
+	@Test
+	void anObjectParameterGetsTheValueOfItsTest() {
+		assertAllPassed(ObjectParameter.class, 1);
+	}
+
+	/**
+	 * An {@link IOTester} in a constructor is refused with an Ares message for
+	 * every test, so none gets the one of an earlier test.
+	 */
+	@Test
+	void aTesterInAConstructorIsRefusedWithTheAresMessage() {
+		Events tests = execute(TesterInConstructor.class).testEvents();
+
+		assertThat(tests.failed().stream().map(event -> event.getRequiredPayload(TestExecutionResult.class))
+				.map(result -> result.getThrowable().orElseThrow().getMessage())).hasSize(2).allSatisfy(
+						message -> assertThat(message).contains(Messages.localized("io_tester.parameter_outside_test", //$NON-NLS-1$
+								TesterInConstructor.class.getCanonicalName(), IOTester.class.getCanonicalName())));
+	}
+
+	/**
+	 * After a test the extension no longer hands out that test's console checker.
+	 *
+	 * @throws Exception if the fixture method is missing
+	 */
+	@Test
+	void theTesterOfAnEndedTestIsNotHandedOut() throws Exception {
+		ParameterContext parameter = start("defaultManager", IOTester.class); //$NON-NLS-1$
+		extension.afterEach(current);
+
+		assertThat(refusalOf(parameter)).contains(IOTester.class.getCanonicalName());
+	}
+
+	/**
+	 * Runs a fixture class and checks that nothing in it failed.
+	 *
+	 * @param fixture the class
+	 * @param tests   how many tests it has
+	 */
+	private static void assertAllPassed(Class<?> fixture, int tests) {
+		EngineExecutionResults results = execute(fixture);
+
+		assertThat(results.allEvents().failed().stream()).isEmpty();
+		results.testEvents().assertStatistics(statistics -> statistics.started(tests).succeeded(tests));
+	}
+
+	/**
+	 * Runs a fixture class with JUnit.
+	 *
+	 * @param fixture the class
+	 * @return the results
+	 */
+	private static EngineExecutionResults execute(Class<?> fixture) {
+		return EngineTestKit.engine("junit-jupiter").selectors(selectClass(fixture)).execute(); //$NON-NLS-1$
 	}
 }

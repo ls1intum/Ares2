@@ -8,8 +8,10 @@ import static org.mockito.Mockito.*;
 import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -588,6 +590,22 @@ class TimeoutUtilsTest {
 		}, contextFor("generousStrictTimeoutTarget"), GRACE_PERIOD, LiveThreads.now(), run));
 
 		assertThat(thrown).isSameAs(failure);
+	}
+
+	/**
+	 * An {@link ExecutionException} the test itself throws comes out as the very
+	 * same object, with and without a cause.
+	 */
+	@Test
+	void anExecutionExceptionOfTheTestIsRethrownAsItIs() throws Exception {
+		for (ExecutionException failure : List.of(new ExecutionException("own", new IllegalStateException()),
+				new ExecutionException("own", null))) {
+			Throwable thrown = assertThrows(ExecutionException.class, () -> TimeoutUtils.performTimeoutExecution(() -> {
+				throw failure;
+			}, contextFor("generousStrictTimeoutTarget"), GRACE_PERIOD, LiveThreads.now(), run));
+
+			assertThat(thrown).isSameAs(failure);
+		}
 	}
 
 	/**

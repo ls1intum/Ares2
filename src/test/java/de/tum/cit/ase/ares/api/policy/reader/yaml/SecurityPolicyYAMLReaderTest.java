@@ -71,6 +71,7 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.ThreadPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.VisibilityAndScheduleConfiguration;
 import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicyReader;
 import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicySchemaValidator;
+import de.tum.cit.ase.ares.api.util.FileTools;
 
 @DisplayName("SecurityPolicyYAMLReader Tests")
 public class SecurityPolicyYAMLReaderTest {
@@ -1183,6 +1184,51 @@ public class SecurityPolicyYAMLReaderTest {
 			}
 		}
 
+		/**
+		 * Checks that an alias is refused at its own line and column rather than read
+		 * as its name.
+		 *
+		 * @param content the YAML text.
+		 * @param line    the line of the alias, counted from 1.
+		 * @param column  the column of the alias, counted from 1.
+		 * @param tempDir where the policy is written.
+		 * @throws IOException if the policy cannot be written.
+		 */
+		@ParameterizedTest(name = "line {1}, column {2}")
+		@MethodSource("de.tum.cit.ase.ares.api.policy.reader.yaml.SecurityPolicyYAMLReaderTest#filesWithAnAlias")
+		void anAliasIsRefusedWithItsLineAndColumn(String content, int line, int column, @TempDir Path tempDir)
+				throws IOException {
+			Path policy = policy(tempDir, content);
+			for (Locale locale : List.of(Locale.ENGLISH, Locale.GERMAN)) {
+				SecurityException refused = refusal(policy, locale);
+				String alias = AdviceActionWording.inLocale(locale,
+						() -> Messages.localized("security.file-tools.yaml.alias", "d"));
+				String expected = AdviceActionWording.inLocale(locale,
+						() -> Messages.localized("security.policy.parse.failed.at", policy.toString(), line, column,
+								alias.substring(alias.indexOf("): ") + 3)));
+				assertEquals(expected, refused.getMessage());
+				assertShape(refused, locale);
+			}
+		}
+
+		/**
+		 * Checks that a quoted text starting with an asterisk and an anchor nobody
+		 * refers to are read as before.
+		 *
+		 * @param tempDir where the policy is written.
+		 * @throws IOException if the policy cannot be written or read.
+		 */
+		@Test
+		void aQuotedAsteriskAndAnUnusedAnchorAreRead(@TempDir Path tempDir) throws IOException {
+			Path file = Files.writeString(tempDir.resolve("texts.yaml"), "all: \"*\"\nname: '*d'\nmarked: &d x\n");
+
+			JsonNode tree = FileTools.readYamlTree(file.toFile(), new YAMLMapper(), tempDir);
+
+			assertEquals("*", tree.get("all").textValue());
+			assertEquals("*d", tree.get("name").textValue());
+			assertEquals("x", tree.get("marked").textValue());
+		}
+
 		@Test
 		void anUnknownLanguageConfigurationListsTheKnownOnes(@TempDir Path tempDir) throws IOException {
 			Path policy = policy(tempDir, minimalPolicy().replace("JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ",
@@ -1464,7 +1510,19 @@ public class SecurityPolicyYAMLReaderTest {
 						"thisPolicyFileCompliesToThePolicyVersion: 1\nthisPolicyFileCompliesToThePolicyVersion: 1\n", 2,
 						41),
 				Arguments.of("a: 1\nb:2\nc: 3\n", 3, 1), Arguments.of("a:\n  - b: 1\n   c: 2\n", 3, 4),
-				Arguments.of("a: \"x\nb: \"y\"\n", 2, 5), Arguments.of("? [a, b]\n: 1\n", 1, 4));
+				Arguments.of("a: \"x\nb: \"y\"\n", 2, 5), Arguments.of("? [a, b]\n: 1\n", 1, 4),
+				Arguments.of("a: &d x\n*d : y\n", 2, 3));
+	}
+
+	/**
+	 * Lists files that refer to another place with an alias, each with the line and
+	 * column of the alias.
+	 *
+	 * @return the text, the line and the column.
+	 */
+	static Stream<Arguments> filesWithAnAlias() {
+		return Stream.of(Arguments.of("a: &d x\nb: *d\n", 2, 4), Arguments.of("a: &d x\nb:\n  - y\n  - *d\n", 4, 5),
+				Arguments.of("a: &d {x: 1}\nb:\n  <<: *d\n", 3, 7));
 	}
 
 	/**

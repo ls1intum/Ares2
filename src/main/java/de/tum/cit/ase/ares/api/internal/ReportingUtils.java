@@ -134,9 +134,9 @@ public final class ReportingUtils {
 	 * in the failure shows only its kind, as at {@code MEDIUM}, or the {@code LOW}
 	 * text at {@code LOW}, and never the text of the failures around it. Without
 	 * one, a privileged failure keeps its report, redacted as at {@code MEDIUM}
-	 * when the search could not read it completely; JUnit's own abort stays an
-	 * abort, as {@link #abortReport} says; any other failure is reported as the
-	 * instructor's text.
+	 * when the search could not read it completely; JUnit's own abort or failed
+	 * JUnit 4 assumption stays an abort, as {@link #abortReport} says; any other
+	 * failure is reported as the instructor's text.
 	 */
 	private static Throwable privilegedOnlyReport(Throwable t, Inspection inspection, TestContext context,
 			String nonprivilegedFailureMessage) {
@@ -147,18 +147,18 @@ public final class ReportingUtils {
 		if (t instanceof PrivilegedException) {
 			return inspectedReport(t, inspection, levelForABlockedAction(context), policyFile);
 		}
-		if (t.getClass() == TestAbortedException.class) {
+		if (t.getClass() == TestAbortedException.class || ThrowableSanitizer.isJUnit4Assumption(t.getClass())) {
 			return abortReport(t, nonprivilegedFailureMessage);
 		}
 		return nonprivilegedFailure(nonprivilegedFailureMessage);
 	}
 
 	/**
-	 * The report of JUnit's own abort, never a subclass student code wrote: a new
-	 * abort with the instructor's text and the abort's stack, so neither its own
-	 * message, which the tested code may have written, nor any failure it carries
-	 * is shown. Built within the bound, since reading the stack locks the abort;
-	 * when that cannot finish, the abort has no stack.
+	 * The report of an abort or failed assumption of JUnit's own, never a subclass
+	 * student code wrote: a new abort with the instructor's text and the abort's
+	 * stack, so neither its own message, which the tested code may have written,
+	 * nor any failure it carries is shown. Built within the bound, since reading
+	 * the stack locks the abort; when that cannot finish, the abort has no stack.
 	 *
 	 * @param t    the abort.
 	 * @param text the instructor's text.
@@ -274,7 +274,7 @@ public final class ReportingUtils {
 		if (inspection.violation() != null) {
 			return renderedViolation(t, inspection, level, policyFile);
 		}
-		return inspection.mayHideAViolation(level) ? uninspectable() : sanitizedWithin(t, inspection);
+		return inspection.mayHideAViolation(level) ? unreadReport(t, inspection) : sanitizedWithin(t, inspection);
 	}
 
 	/**
@@ -361,7 +361,7 @@ public final class ReportingUtils {
 		if (inspection.violation() == null) {
 			SecurityViolationFeedbackLevel level = ConfigurationUtils.getSecurityViolationFeedbackLevel(context);
 			if (inspection.mayHideAViolation(level)) {
-				return uninspectable();
+				return unreadReport(t, inspection);
 			}
 			return hidesTheTarget(level) ? sanitizedWithin(t, inspection) : t;
 		}
@@ -593,6 +593,41 @@ public final class ReportingUtils {
 	}
 
 	/**
+	 * Reports a failure that carries a blocked action with the blocked action's
+	 * text on top, within the bound. When that cannot finish, it reports the
+	 * blocked action alone.
+	 *
+	 * @param t          the failure.
+	 * @param inspection what the search found.
+	 * @return the failure to report.
+	 */
+	private static Throwable violationWithinItsFailure(Throwable t, Inspection inspection) {
+		return withinTheBound(() -> showingTheViolation(processThrowableRegularly(t), inspection))
+				.orElseGet(() -> violationByItself(inspection));
+	}
+
+	/**
+	 * The failure's own report when its text already holds the blocked action's,
+	 * otherwise the blocked action with that report attached, so a student sees
+	 * what was blocked first. An abort never stands alone, since it would skip the
+	 * test.
+	 *
+	 * @param report     the copied failure.
+	 * @param inspection what the search found.
+	 * @return the failure to report.
+	 */
+	private static Throwable showingTheViolation(Throwable report, Inspection inspection) {
+		String text = report.getMessage();
+		if (text != null && text.contains(inspection.violation().message())
+				&& !(report instanceof TestAbortedException)) {
+			return report;
+		}
+		Throwable violation = violationByItself(inspection);
+		violation.addSuppressed(report);
+		return violation;
+	}
+
+	/**
 	 * The blocked action the search found, with its own message and stack, and
 	 * nothing of the failures around it.
 	 */
@@ -600,6 +635,22 @@ public final class ReportingUtils {
 		SecurityException itself = new SecurityException(inspection.violation().message());
 		itself.setStackTrace(inspection.violationStack().toArray(StackTraceElement[]::new));
 		return itself;
+	}
+
+	/**
+	 * The report of a failure whose own text must not be read or shown. A failed
+	 * JUnit 4 assumption always builds its text from the tested value, so after a
+	 * finished search it still skips its test, with the fixed text.
+	 *
+	 * @param t          the failure.
+	 * @param inspection what the search found.
+	 * @return the failure to report.
+	 */
+	private static Throwable unreadReport(Throwable t, Inspection inspection) {
+		if (inspection.complete() && ThrowableSanitizer.isJUnit4Assumption(t.getClass())) {
+			return stacklessAbort(localized("reporting.failure.uninspectable")); //$NON-NLS-1$
+		}
+		return uninspectable();
 	}
 
 	/**
@@ -827,9 +878,9 @@ public final class ReportingUtils {
 
 	/**
 	 * Reports a blocked action at the policy's feedback level. {@code HIGH} reports
-	 * the failure as before, unless the search left a failure unread, reading it
-	 * would call a getter student code overrides, or it does not finish in time;
-	 * then it reports the blocked action itself. The other levels replace it:
+	 * it as {@link #violationWithinItsFailure} says, unless the search left a
+	 * failure unread or reading it would call a getter student code overrides; then
+	 * it reports the blocked action alone. The other levels replace the failure:
 	 * {@code DEBUG} keeps the blocked action's own stack, {@code MEDIUM} and
 	 * {@code LOW} show none.
 	 */
@@ -838,7 +889,7 @@ public final class ReportingUtils {
 		SecurityViolationFeedback.Violation violation = inspection.violation();
 		RefusalSink.markAsFailure(violation);
 		if (level == SecurityViolationFeedbackLevel.HIGH && inspection.complete() && !inspection.skipped()) {
-			return sanitizedWithin(t, inspection);
+			return violationWithinItsFailure(t, inspection);
 		}
 		if (level == SecurityViolationFeedbackLevel.HIGH) {
 			return violationByItself(inspection);

@@ -6,6 +6,7 @@ import java.util.function.Supplier;
 import javax.annotation.Nonnull;
 
 import de.tum.cit.ase.ares.api.aop.commandSystem.CommandSystemExtractor;
+import de.tum.cit.ase.ares.api.aop.java.javaAOPTestCaseToolbox.JavaAOPTestCaseToolbox;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.CommandPermission;
 
 public class JavaCommandSystemExtractor implements CommandSystemExtractor {
@@ -44,15 +45,16 @@ public class JavaCommandSystemExtractor implements CommandSystemExtractor {
 
 	/**
 	 * Extracts the permitted arguments for command execution from the provided
-	 * configurations.
+	 * configurations, each list written as a Java array with its texts escaped.
 	 *
 	 * @param configs the list of JavaTestCase configurations, must not be null.
 	 * @return a list of permitted command arguments.
 	 */
 	@Nonnull
 	public static List<String> extractArguments(@Nonnull List<CommandPermission> configs) {
-		return configs.stream().map(CommandPermission::withTheseArguments)
-				.map(arguments -> arguments.stream().map(String::valueOf).map(value -> "\"" + value + "\"").toList())
+		return configs
+				.stream().map(CommandPermission::withTheseArguments).map(arguments -> arguments.stream()
+						.map(String::valueOf).map(JavaAOPTestCaseToolbox::getStringLiteral).toList())
 				.map(arguments -> "new String[] {" + String.join(",", arguments) + "}").toList();
 	}
 

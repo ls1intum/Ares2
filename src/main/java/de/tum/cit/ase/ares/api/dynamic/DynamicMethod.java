@@ -33,14 +33,21 @@ public class DynamicMethod<T> implements Checkable {
 		this.parameters = DynamicClass.toDynamic(Objects.requireNonNull(dynamicableParams));
 	}
 
+	/**
+	 * Finds the declared method. Only one with a fitting return type is kept, so a
+	 * wrong one is refused every time.
+	 *
+	 * @return the method
+	 */
 	public Method toMethod() {
 		if (m == null) {
 			try {
-				m = owner.toClass().getDeclaredMethod(name, DynamicClass.resolveAll(parameters));
-				m.trySetAccessible();
-				if (!returnType.toClass().isAssignableFrom(m.getReturnType())) {
+				Method found = owner.toClass().getDeclaredMethod(name, DynamicClass.resolveAll(parameters));
+				found.trySetAccessible();
+				if (!returnType.toClass().isAssignableFrom(found.getReturnType())) {
 					throw localizedFailure("dynamics.method.return", this, returnType); //$NON-NLS-1$
 				}
+				m = found;
 			} catch (NoSuchMethodException e) {
 				throw localizedFailure(e, "dynamics.method.not_found", returnType, this); //$NON-NLS-1$
 			}
@@ -48,15 +55,21 @@ public class DynamicMethod<T> implements Checkable {
 		return m;
 	}
 
+	/**
+	 * Whether the class declares the method with a fitting return type.
+	 *
+	 * @return true if it does, the same answer every time
+	 */
 	@Override
 	public boolean exists() {
 		if (m == null) {
 			try {
-				m = owner.toClass().getDeclaredMethod(name, DynamicClass.resolveAll(parameters));
-				m.trySetAccessible();
-				if (!returnType.toClass().isAssignableFrom(m.getReturnType())) {
+				Method found = owner.toClass().getDeclaredMethod(name, DynamicClass.resolveAll(parameters));
+				found.trySetAccessible();
+				if (!returnType.toClass().isAssignableFrom(found.getReturnType())) {
 					return false;
 				}
+				m = found;
 			} catch (@SuppressWarnings("unused") Exception e) {
 				return false;
 			}

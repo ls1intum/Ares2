@@ -4,6 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -25,6 +29,7 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.FilePermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.NetworkPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ThreadPermission;
 import de.tum.cit.ase.ares.testutilities.AdviceSettings;
+import de.tum.cit.ase.ares.testutilities.JavacFixtures;
 
 /**
  * Checks how a security test case of the runtime check writes its settings: as
@@ -216,5 +221,28 @@ class JavaAOPTestCaseWriterTest {
 						"ASPECTJ");
 		assertThat((String[][]) AdviceSettings.read(AOPMode.ASPECTJ, "argumentsAllowedToBePassed"))
 				.isDeepEqualTo(new String[][] { { "hi", "there" } });
+	}
+
+	/**
+	 * Command arguments with quotation marks or a backslash give settings that
+	 * compile and hold the same arguments.
+	 *
+	 * @param directory a test folder
+	 * @throws Exception if the settings cannot be written, loaded or read
+	 */
+	@Test
+	void writtenCommandArgumentsKeepTheirSpecialCharacters(@TempDir Path directory) throws Exception {
+		List<String> arguments = List.of("say \"hi\"", "C:\\temp", "x\",\"y");
+		String written = testCase(JavaAOPTestCaseSupported.COMMAND_EXECUTION,
+				() -> List.of(new CommandPermission("echo", arguments))).writeAOPTestCase("ARCHUNIT", "ASPECTJ");
+		Path source = directory.resolve("Written.java");
+		Files.writeString(source, "class Written {\n" + written + "}\n");
+		JavacFixtures.compileSources("", directory, List.of(source));
+		try (var loader = new URLClassLoader(new URL[] { directory.toUri().toURL() }, null)) {
+			Field setting = loader.loadClass("Written").getDeclaredField("argumentsAllowedToBePassed");
+			setting.setAccessible(true);
+			assertThat((String[][]) setting.get(null))
+					.isDeepEqualTo(new String[][] { arguments.toArray(String[]::new) });
+		}
 	}
 }

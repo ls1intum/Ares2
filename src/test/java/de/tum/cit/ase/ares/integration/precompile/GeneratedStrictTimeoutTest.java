@@ -381,6 +381,18 @@ class GeneratedStrictTimeoutTest {
 	}
 
 	/**
+	 * A failed JUnit 4 or AssertJ assumption still skips a timed test.
+	 *
+	 * @throws Exception if the run cannot be set up
+	 */
+	@Test
+	void aFailedJUnit4AssumptionStillSkipsATimedTest() throws Exception {
+		EngineExecutionResults results = runJupiter("AssumptionFixture", Locale.ENGLISH);
+		assertThat(results.testEvents().aborted().count()).isEqualTo(1);
+		assertThat(results.testEvents().failed().count()).isZero();
+	}
+
+	/**
 	 * A test's own interruption does not mark the waiting thread as interrupted.
 	 */
 	@Test
@@ -594,6 +606,8 @@ class GeneratedStrictTimeoutTest {
 				"@Test void test() {}");
 		fixture(folder, "AfterAllFixture", "@AfterAll static void tearDown() { Loop.untilInterrupted(); }",
 				"@Test void test() {}");
+		fixture(folder, "AssumptionFixture", "",
+				"@Test void skips() { org.junit.Assume.assumeTrue(\"not yet\", false); }");
 		fixture(folder, "FastFixture", "", "@Test void fast() throws InterruptedException { Thread.sleep(10); }");
 		fixture(folder, "OwnTimeoutFixture", "",
 				"@Test void fails() throws Exception { throw new java.util.concurrent.TimeoutException(\"client timeout\"); }");

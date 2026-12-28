@@ -66,8 +66,16 @@ public final class IOExtensionUtils {
 		return providesController() ? ioManager.getControllerInstance(context) : null;
 	}
 
+	/**
+	 * Whether the I/O manager has a value for a parameter of this type. A parameter
+	 * of type {@link Object} is not claimed, as every other resolver's value fits
+	 * it too.
+	 *
+	 * @param targetType the type of the parameter
+	 * @return whether the controller can be handed over
+	 */
 	public boolean canProvideControllerFor(Class<?> targetType) {
-		return providesController() && Objects.class != targetType && targetType.isAssignableFrom(controllerClass);
+		return providesController() && Object.class != targetType && targetType.isAssignableFrom(controllerClass);
 	}
 
 	/**
@@ -87,6 +95,19 @@ public final class IOExtensionUtils {
 		String provided = providesController() ? nameOf(controllerClass) : localized("io_tester.no_controller"); //$NON-NLS-1$
 		throw new SecurityException(localized("io_tester.parameter_not_provided", testNameOf(testContext), //$NON-NLS-1$
 				nameOf(requestedType), nameOf(ioManagerClass), provided, nameOf(DEFAULT_IO_MANAGER)));
+	}
+
+	/**
+	 * Builds the refusal of a controller asked for while no test runs, such as in a
+	 * constructor or a {@code @BeforeAll} method.
+	 *
+	 * @param requestedType the type of the parameter
+	 * @param testContext   the context of the class, to name it in the error
+	 * @return the refusal to throw
+	 */
+	public static SecurityException refusalOutsideATest(Class<?> requestedType, TestContext testContext) {
+		return new SecurityException(localized("io_tester.parameter_outside_test", //$NON-NLS-1$
+				testContext.testClass().map(IOExtensionUtils::nameOf).orElse("?"), nameOf(requestedType))); //$NON-NLS-1$
 	}
 
 	/**
