@@ -100,4 +100,15 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
             call(* java.net.URLConnection+.getInputStream(..)) ||
             call(* java.net.HttpURLConnection+.getInputStream(..))
             );
+
+    // Parsers that may fetch what a document names from another host. AspectJ does
+    // not see that connection, so Ares checks it when the JDK asks for a proxy.
+    pointcut networkXmlParsingMethods(): (
+            call(* javax.xml.parsers.DocumentBuilder+.parse(..)) ||
+            call(* javax.xml.parsers.SAXParser+.parse(..)) ||
+            call(* org.xml.sax.XMLReader+.parse(..)) ||
+            call(* org.xml.sax.Parser+.parse(..))
+            );
+
+    pointcut networkProxyChoices(): call(* java.net.ProxySelector.setDefault(..));
 }

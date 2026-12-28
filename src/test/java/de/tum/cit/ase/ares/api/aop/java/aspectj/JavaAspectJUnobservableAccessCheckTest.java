@@ -270,6 +270,20 @@ class JavaAspectJUnobservableAccessCheckTest {
 		assertTrue(refusal.getMessage().contains("java.io.File.list"), refusal.getMessage());
 	}
 
+	/** An override handing an XML source on to a JDK reader is refused. */
+	@Test
+	void anOverrideHandingAnXmlSourceOnToSuperIsRefused() throws IOException {
+		JavaClasses classes = compile("Filter",
+				"""
+						public class Filter extends org.xml.sax.helpers.XMLFilterImpl {
+							@Override public void parse(org.xml.sax.InputSource s) throws java.io.IOException, org.xml.sax.SAXException { super.parse(s); }
+						}
+						""");
+		SecurityException refusal = assertThrows(SecurityException.class,
+				() -> JavaAspectJUnobservableAccessCheck.requireObservable(classes, List.of(), Set.of()));
+		assertTrue(refusal.getMessage().contains("parse"), refusal.getMessage());
+	}
+
 	/**
 	 * An override handing on to the method it overrides passes, since AspectJ sees
 	 * every call of the override, and so does a thread's start override.

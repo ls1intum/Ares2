@@ -7,6 +7,7 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.io.File+.list(..)) ||
                     call(* java.io.File+.listFiles(..)) ||
                     call(* java.io.File+.listRoots(..)) ||
+                    call(* java.io.File+.renameTo(..)) ||
                     call(* java.io.RandomAccessFile+.read(..)) ||
                     // These methods open the file they are given inside the JDK, which is not
                     // woven, so the call itself is checked. Overloads that name no file but a
@@ -179,6 +180,7 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
             (call(* java.awt.Desktop+.moveToTrash(..)) ||
                     call(* java.io.File+.delete(..)) ||
                     call(* java.io.File+.deleteOnExit(..)) ||
+                    call(* java.io.File+.renameTo(..)) ||
                     call(* javax.swing.plaf.basic.BasicDirectoryModel+.renameFile(..)) ||
                     call(* org.apache.commons.io.FileUtils+.forceDelete(..)) ||
                     // Preferences.removeNode removes the node from the backing store, so it is
@@ -551,6 +553,34 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* javax.xml.stream.XMLInputFactory+.createXMLStreamReader(.., java.io.Reader)) ||
                     call(* javax.xml.stream.XMLInputFactory+.createXMLEventReader(.., java.io.Reader)) ||
                     call(* org.w3c.dom.ls.LSInput+.setCharacterStream(java.io.Reader)));
+
+    // Parsers that may open files a document names. AspectJ does not see the JDK open
+    // them, so the parser gets a resolver that Ares asks first.
+    pointcut xmlParsingMethods():
+            (call(* javax.xml.parsers.DocumentBuilder+.parse(..)) ||
+                    call(* javax.xml.parsers.SAXParser+.parse(..)) ||
+                    call(* org.xml.sax.XMLReader+.parse(..)) ||
+                    call(* org.xml.sax.Parser+.parse(..)));
+
+    pointcut xmlResolverChoices():
+            (call(* javax.xml.parsers.DocumentBuilder+.setEntityResolver(org.xml.sax.EntityResolver)) ||
+                    call(* org.xml.sax.XMLReader+.setEntityResolver(org.xml.sax.EntityResolver)) ||
+                    call(* org.xml.sax.Parser+.setEntityResolver(org.xml.sax.EntityResolver)));
+
+    pointcut xmlReaderChoices():
+            call(void org.xml.sax.XMLFilter+.setParent(org.xml.sax.XMLReader));
+
+    pointcut xmlParserSettings():
+            (call(* javax.xml.parsers.SAXParser+.setProperty(java.lang.String, java.lang.Object)) ||
+                    call(* org.xml.sax.XMLReader+.setProperty(java.lang.String, java.lang.Object)));
+
+    pointcut xmlCatalogueChoices():
+            (call(* javax.xml.parsers.DocumentBuilderFactory+.setAttribute(java.lang.String, java.lang.Object)) ||
+                    call(* java.lang.System.setProperty(java.lang.String, java.lang.String)));
+
+    pointcut xmlParserResets():
+            (call(* javax.xml.parsers.DocumentBuilder+.reset()) ||
+                    call(* javax.xml.parsers.SAXParser+.reset()));
 
     pointcut desktopExecuteMethods():
             (call(* java.awt.Desktop+.open(..)) ||

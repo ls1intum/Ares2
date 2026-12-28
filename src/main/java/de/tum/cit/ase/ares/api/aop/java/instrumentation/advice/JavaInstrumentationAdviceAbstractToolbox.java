@@ -1217,7 +1217,7 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	 * @param restrictedPackage the package holding the student code
 	 * @return {@code true} for a student frame
 	 */
-	private static boolean isStudentFrame(@Nonnull String className, @Nullable String restrictedPackage) {
+	static boolean isStudentFrame(@Nonnull String className, @Nullable String restrictedPackage) {
 		if (restrictedPackage == null || restrictedPackage.isBlank() || !className.startsWith(restrictedPackage)) {
 			return false;
 		}

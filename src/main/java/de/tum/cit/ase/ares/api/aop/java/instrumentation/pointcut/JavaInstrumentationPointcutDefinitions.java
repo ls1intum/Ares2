@@ -495,7 +495,7 @@ public final class JavaInstrumentationPointcutDefinitions {
 					List.of("read", "readBoolean", "readByte", "readChar", "readDouble", "readFloat", "readFully",
 							"readInt", "readLine", "readLong", "readShort", "readUnsignedByte", "readUnsignedShort",
 							"readUTF")),
-			Map.entry("java.io.File", List.of("normalizedList", "list", "listFiles", "listRoots")),
+			Map.entry("java.io.File", List.of("normalizedList", "list", "listFiles", "listRoots", "renameTo")),
 			// java.nio
 			// Note: "copy" is also registered in METHODS_WHICH_CAN_OVERWRITE_FILES below:
 			// the
@@ -712,7 +712,7 @@ public final class JavaInstrumentationPointcutDefinitions {
 			// a delete, so the instrumentation backend must too (engine symmetry).
 			Map.entry("java.awt.Desktop", List.of("moveToTrash")),
 			// java.io
-			Map.entry("java.io.File", List.of("delete", "deleteOnExit")),
+			Map.entry("java.io.File", List.of("delete", "deleteOnExit", "renameTo")),
 			// java.nio
 			Map.entry("java.nio.file.Files", List.of("delete", "deleteIfExists", "move")),
 			Map.entry("java.nio.file.spi.FileSystemProvider", List.of("delete", "deleteIfExists", "move")),
@@ -930,12 +930,14 @@ public final class JavaInstrumentationPointcutDefinitions {
 	/**
 	 * This map contains the methods which can execute commands. The map keys
 	 * represent class names, and the values are lists of method names that are
-	 * considered to be command execution operations.
+	 * considered to be command execution operations. Creating a
+	 * {@code ProcessBuilder} starts nothing and its command may still change, so
+	 * the command is checked when the builder is started.
 	 */
 	public static final Map<String, List<String>> METHODS_WHICH_CAN_EXECUTE_COMMANDS = Map.ofEntries(
 			// java.lang
 			Map.entry("java.lang.Runtime", List.of("exec")),
-			Map.entry("java.lang.ProcessBuilder", List.of("start", "startPipeline", "<init>")));
+			Map.entry("java.lang.ProcessBuilder", List.of("start", "startPipeline")));
 	// </editor-fold>
 
 	// <editor-fold desc="Network accept">

@@ -271,6 +271,37 @@ public abstract class LinkCreationContract {
 	}
 
 	/**
+	 * Renaming a file needs what moving it needs: reading and deleting it at its
+	 * old place, and creating or overwriting the new one. No rule for changing the
+	 * old place is asked for.
+	 *
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void aRenameNeedsTheRulesOfAMove() throws IOException {
+		Path from = Files.createDirectories(root.resolve("from"));
+		Path to = Files.createDirectories(root.resolve("to"));
+		Path source = Files.writeString(from.resolve("source.txt"), "text");
+		Path replaced = Files.writeString(to.resolve("replaced.txt"), "text");
+		Call toNew = renameTo(source.toFile(), to.resolve("new.txt").toFile());
+		Call toExisting = renameTo(source.toFile(), replaced.toFile());
+		install(new String[] { to.toString() }, new String[] { to.toString() }, new String[0]);
+
+		assertThatThrownBy(() -> check("read", toNew)).isInstanceOf(SecurityException.class)
+				.hasMessageContaining("source.txt");
+		assertThatThrownBy(() -> check("delete", toNew)).isInstanceOf(SecurityException.class)
+				.hasMessageContaining("source.txt");
+		install(new String[] { "*" }, new String[] { to.toString() }, new String[0]);
+		AdviceSettings.set(mode(), "pathsAllowedToBeDeleted",
+				JavaAOPTestCaseSettings.pinnedPaths(new String[] { from.toString() }));
+		for (String action : new String[] { "read", "overwrite", "delete" }) {
+			assertThatCode(() -> check(action, toNew)).doesNotThrowAnyException();
+		}
+		assertThatThrownBy(() -> check("overwrite", toExisting)).isInstanceOf(SecurityException.class)
+				.hasMessageContaining("replaced.txt");
+	}
+
+	/**
 	 * A move into a place that may not be read needs no read permission on the
 	 * moved file, so moving a file out of sight stays allowed.
 	 *
@@ -618,7 +649,7 @@ public abstract class LinkCreationContract {
 	}
 
 	/**
-	 * A file target handed in as a value, holding a path type of its own, is
+	 * A file target handed in for the file, holding a path type of its own, is
 	 * refused before Ares touches that path, so none of its code runs, even where
 	 * every place may be written. As the value of an attribute it names no file, so
 	 * Ares does not look at it at all.

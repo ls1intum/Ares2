@@ -165,7 +165,8 @@ public abstract class FileSystemContract {
 
 	/**
 	 * A class loader that fails the test whenever it is asked for a resource, so a
-	 * check that asks it inside its guard shows.
+	 * check that asks it inside its guard shows. It hands out class files, which
+	 * the agent reads when the JVM defines a class, if an earlier test started it.
 	 */
 	private static final class UnaskedLoader extends ClassLoader {
 
@@ -199,13 +200,16 @@ public abstract class FileSystemContract {
 		}
 
 		/**
-		 * Fails the test.
+		 * Fails the test, except for a class file.
 		 *
 		 * @param name the resource name
-		 * @return never
+		 * @return the class file
 		 */
 		@Override
 		public java.io.InputStream getResourceAsStream(String name) {
+			if (name.endsWith(".class")) {
+				return getParent().getResourceAsStream(name);
+			}
 			throw new AssertionError("the check opened a resource through a class loader: " + name);
 		}
 	}
@@ -2914,9 +2918,10 @@ public abstract class FileSystemContract {
 		Path log = folder.resolve("app.log");
 		Call handler = logHandler(log.toString(), 1);
 		set(settingOf("overwrite"), new String[] { log.toString(), log + ".lck" });
+		set(settingOf("create"), new String[] { log.toString(), log + ".lck" });
 		assertThat(refusal("overwrite", handler)).hasMessageContaining(folder.toString())
 				.hasMessageContaining(notListed());
-		grant(folder, "overwrite");
+		grant(folder, "create");
 		assertAllowed("overwrite", handler);
 	}
 
@@ -2941,9 +2946,10 @@ public abstract class FileSystemContract {
 		Path firstLog = folder.resolve("run0.log");
 		Call handler = logHandler(folder.resolve("run%u.log").toString(), 1);
 		set(settingOf("overwrite"), new String[] { firstLog.toString(), firstLog + ".lck" });
+		set(settingOf("create"), new String[] { firstLog.toString(), firstLog + ".lck" });
 		assertThat(refusal("overwrite", handler)).hasMessageContaining(folder.toString())
 				.hasMessageContaining(notListed());
-		grant(folder, "overwrite");
+		grant(folder, "create");
 		assertAllowed("overwrite", handler);
 	}
 
@@ -3029,7 +3035,7 @@ public abstract class FileSystemContract {
 			throws IOException {
 		Path secret = Files.writeString(outside.resolve("secret.txt"), "secret");
 		Path inside = Files.writeString(directory.resolve("inside.txt"), "inside");
-		grant(directory, "overwrite");
+		grant(directory, "overwrite", "create");
 		Call handler = logHandler(directory.resolve("run%u.log").toString(), 1);
 		link(directory.resolve("run2.log"), inside);
 		link(directory.resolve("other1.log"), secret);
@@ -3042,6 +3048,110 @@ public abstract class FileSystemContract {
 		link(directory.resolve("run1"), outside);
 		assertThat(refusal("overwrite", logHandler(directory.resolve("run%u").resolve("app.log").toString(), 1)))
 				.hasMessageContaining("run1");
+	}
+
+	/**
+	 * A log file that does not exist yet is created, so a create rule for its
+	 * folder is enough and an overwrite rule is not; another folder stays refused.
+	 *
+	 * @param directory the listed folder
+	 * @param elsewhere a folder no rule lists
+	 */
+	@Test
+	void aNewLogFileNeedsOnlyACreateRule(@TempDir Path directory, @TempDir Path elsewhere) {
+		Call handler = logHandler(directory.resolve("app.log").toString(), 1);
+		grant(directory, "create");
+		assertAllowed("overwrite", handler);
+		assertThat(refusal("overwrite", logHandler(elsewhere.resolve("app.log").toString(), 1)))
+				.hasMessageContaining(elsewhere.getFileName().toString());
+		grant(directory, "overwrite");
+		assertThat(refusal("overwrite", handler)).hasMessageContaining(directory.getFileName().toString());
+	}
+
+	/**
+	 * A log file that exists already is overwritten, so a create rule alone is not
+	 * enough, also when only a higher unique number has it.
+	 *
+	 * @param directory the listed folder
+	 * @throws IOException if the log files cannot be written
+	 */
+	@Test
+	void anExistingLogFileNeedsAnOverwriteRule(@TempDir Path directory) throws IOException {
+		Call handler = logHandler(directory.resolve("app.log").toString(), 1);
+		grant(directory, "create");
+		for (String name : List.of("app.log", "app.log.1")) {
+			Path log = Files.writeString(directory.resolve(name), "log");
+			assertThat(refusal("overwrite", handler)).hasMessageContaining(name);
+			grant(directory, "create", "overwrite");
+			assertAllowed("overwrite", handler);
+			set(settingOf("overwrite"), new String[0]);
+			Files.delete(log);
+		}
+	}
+
+	/**
+	 * A handler that keeps several files or starts over at a size limit writes to
+	 * files it made itself, so it needs both rules from the start.
+	 *
+	 * @param directory the listed folder
+	 */
+	@Test
+	void aHandlerReusingItsFilesNeedsBothRules(@TempDir Path directory) {
+		String pattern = directory.resolve("app.log").toString();
+		Call limited = constructor(FileHandler.class, new Class<?>[] { String.class, int.class, int.class }, pattern,
+				100, 1);
+		for (Call handler : List.of(logHandler(pattern, 2), limited)) {
+			grant(directory, "create");
+			assertThat(refusal("overwrite", handler)).hasMessageContaining(directory.getFileName().toString());
+			grant(directory, "create", "overwrite");
+			assertAllowed("overwrite", handler);
+		}
+	}
+
+	/**
+	 * The name of an attribute is no path, so only the file itself needs a rule.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the files cannot be written
+	 */
+	@Test
+	void anAttributeNameNeedsNoRule(@TempDir Path directory) throws IOException {
+		Path listed = Files.writeString(directory.resolve("listed.txt"), "text");
+		Path other = Files.writeString(directory.resolve("other.txt"), "text");
+		Class<?>[] types = { Path.class, String.class, Object.class, LinkOption[].class };
+		grant(listed, "overwrite");
+		assertAllowed("overwrite", method(Files.class, "setAttribute", types, null, listed, "lastModifiedTime", "value",
+				new LinkOption[0]));
+		assertThat(refusal("overwrite", method(Files.class, "setAttribute", types, null, other, "lastModifiedTime",
+				"value", new LinkOption[0]))).hasMessageContaining("other.txt");
+	}
+
+	/**
+	 * A new temporary folder needs a create rule for the folder it is made in, the
+	 * default one included. The start of its name is no path.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if a folder cannot be resolved
+	 */
+	@Test
+	void aTempDirectoryNeedsACreateRuleForItsFolder(@TempDir Path directory) throws IOException {
+		Path temp = Path.of(System.getProperty("java.io.tmpdir")).toRealPath();
+		set("frozenDefaultTempDirectory", temp.toString());
+		Class<?>[] named = { Path.class, String.class, FileAttribute[].class };
+		Class<?>[] unnamed = { String.class, FileAttribute[].class };
+		Call inListed = method(Files.class, "createTempDirectory", named, null, directory, "run",
+				new FileAttribute<?>[0]);
+		Call inDefault = method(Files.class, "createTempDirectory", unnamed, null, "run", new FileAttribute<?>[0]);
+		Call withoutName = method(Files.class, "createTempDirectory", unnamed, null, null, new FileAttribute<?>[0]);
+		grant(directory, "create");
+		assertAllowed("create", inListed);
+		assertThat(refusal("create", inDefault)).hasMessageContaining(temp.getFileName().toString());
+		assertThat(refusal("create", withoutName)).hasMessageContaining(temp.getFileName().toString());
+		grant(temp, "create");
+		assertAllowed("create", inDefault);
+		assertAllowed("create", withoutName);
+		grant(directory.resolve("elsewhere"), "create");
+		assertThat(refusal("create", inListed)).hasMessageContaining(directory.getFileName().toString());
 	}
 
 	/**
@@ -4195,8 +4305,8 @@ public abstract class FileSystemContract {
 	/**
 	 * While the policy files are protected, as in every run with a policy, no
 	 * change under an unreadable name is allowed, even with a rule for every path,
-	 * since it could reach them. Reading stays allowed, and so does a change under
-	 * an ordinary name.
+	 * since it could reach them. Reading stays allowed, and so do a change under an
+	 * ordinary name and a text given to a class of the code, which names no file.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException if the policy file cannot be written
@@ -4214,7 +4324,7 @@ public abstract class FileSystemContract {
 		protectedPolicy(directory);
 		refusal("overwrite", write);
 		refusal("delete", delete);
-		refusal("create", text);
+		assertAllowed("create", text);
 		assertAllowed("read", read(String.class, name));
 		assertAllowed("create", constructor(StudentTextWriter.class, new Class<?>[] { String.class }, "text"));
 		assertAllowed("overwrite", constructor(FileOutputStream.class, new Class<?>[] { String.class },

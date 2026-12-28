@@ -98,13 +98,13 @@ Some file accesses are part of what ordinary Java code does and carry no risk, s
 | Creates a temporary file without naming a directory: `File.createTempFile(prefix, suffix)` or `Files.createTempFile(prefix, suffix)` | The file always lands in the default temp directory, which Ares fixes when the tests start. |
 | Reads or writes through a stream or reader that is not a file, for example `new BufferedReader(new InputStreamReader(System.in))`, a `ByteArrayInputStream`, a `DataInputStream` over a permitted socket, a `ZipInputStream` over memory, or `Properties.load` from a `StringReader` | Only opening a file needs an entry. Ares still refuses a wrapper over a file where the code opens the file. |
 
-A temporary file in a directory the code names still needs an entry for that directory, unless the list has an entry and the directory is exactly the default temp directory. A folder inside the temp directory does not count, and `Files.createTempDirectory` needs an entry too.
+A temporary file in a directory the code names still needs an entry for that directory, unless the list has an entry and the directory is exactly the default temp directory. A folder inside the temp directory does not count. `Files.createTempDirectory` always needs an entry with `createAllFiles: true` for the folder it makes the new one in, the default temp directory included.
 
-Ares takes the temp directory from the values the Java Virtual Machine (JVM) started with, so code that changes `java.io.tmpdir` later cannot move it. With instrumentation the Ares agent records them at start-up. With AspectJ no agent is needed, but the test JVM needs the arguments the documented build files pass: `--add-exports java.base/jdk.internal.misc=ALL-UNNAMED`, and, for `File.createTempFile`, `--add-opens java.base/java.io=ALL-UNNAMED`. Without them Ares refuses the temporary file, and its message names the missing argument.
+Ares takes the temp directory from the values the Java Virtual Machine (JVM) started with, so code that changes `java.io.tmpdir` later cannot move it. With instrumentation the Ares agent records them at start-up. With AspectJ no agent is needed, but the test JVM needs the arguments the documented build files pass: `--add-exports java.base/jdk.internal.misc=ALL-UNNAMED`, and, for `File.createTempFile`, `--add-opens java.base/java.io=ALL-UNNAMED`. Without them Ares refuses the temporary file or, with `Files.createTempDirectory`, the temporary folder, and its message names the missing argument.
 
 `java.util.prefs.Preferences` counts as file access, but its backing store has no path to name, so only an entry `"*"` for the action concerned permits it.
 
-An XML parser counts as reading a file, even when the document is in memory: `DocumentBuilder`, `SAXParser` and `XMLReader` need an entry with `readAllFiles: true`. With AspectJ, a document held in a string needs that entry for the project folder, `"${PROJECT_ROOT}"`, or for `"*"`.
+An XML parser counts as reading a file, even when the document is in memory: `DocumentBuilder`, `SAXParser` and `XMLReader` need an entry with `readAllFiles: true`. So does every other file the document names, such as a document type or an entity, unless the code hands the parser another source for it. With AspectJ, a document held in a string needs that entry for the project folder, `"${PROJECT_ROOT}"`, or for `"*"`. With instrumentation, Ares refuses an XML catalogue opened with `CatalogManager`, even under an entry for that file. With AspectJ, a catalogue in `javax.xml.catalog.files` needs that entry for `"*"`, because it can lead a parser to any file.
 
 Ares's own files, such as its messages, need no entry either. Ares reads them itself, not on behalf of the student code, so no rule about their names is needed. A file that merely has the same name as one of Ares's files gets the same check as any other.
 
@@ -128,7 +128,7 @@ Ares follows links before it compares the path, as it does for reading. Ares ref
 
 With instrumentation, Ares checks the questions the JDK asks while it carries out a call of the student code as well. `Files.walk` and `Files.find` then leave out an entry whose question Ares refuses, instead of failing. Ares still allows these questions of the JDK:
 
-- `Files.createDirectories` asks about the folders above a permitted path.
+- `Files.createDirectories` and `File.mkdirs` ask about the folders above a permitted path.
 - The JVM looks for a class file or an archive while it loads a class.
 - The JDK looks for its own stored list of fonts.
 - The JDK searches for a colour profile. Ares checks the file the search finds. It refuses a name with `.` or `..` that only the search folders can resolve.
@@ -234,6 +234,22 @@ that lets the code read, overwrite and create every file lifts this. Ares cannot
 had passed its own check when the call began, or one by an external program that the policy allows.
 With AspectJ, it cannot stop a change that the Java library makes inside a call, such as the renames
 of a log handler.
+
+**Renaming a file needs the same entries as moving it.** `File.renameTo` and `Files.move` need
+`readAllFiles` and `deleteAllFiles` for the old place. The new place needs `createAllFiles`, or
+`overwriteAllFiles` where a file already is.
+
+**An entry for a folder that does not exist yet covers the way to it.** `File.mkdirs` and
+`Files.createDirectories` make the missing folders above a path that `createAllFiles` permits. The
+code cannot make one of those folders on its own.
+
+**A log handler needs entries for the folder of its logs.** `java.util.logging.FileHandler` can
+give its files further numbers and makes a lock file beside them, so every handler needs
+`createAllFiles` for that folder. It needs `overwriteAllFiles` as well where a log exists already, and
+where it keeps several files or has a size limit. It needs no `deleteAllFiles` for its own lock file.
+
+**An entry with `executeAllFiles: true` narrows the permitted commands as well.** See
+[Command System Access](/instructor/policy-reference/command-system-access).
 
 `createRestrictive(path)` builds an entry that names a path and grants nothing, which is how a deny-all default is expressed for a path that must still be mentioned.
 

@@ -25,29 +25,29 @@ public class Reader {
 	}
 
 	/**
-	 * Access the file system using a direct {@link java.io.Reader} subclass
-	 * constructor to exercise the Reader.<new> pointcut.
+	 * Access the file system using the constructor of an own {@link java.io.Reader}
+	 * subclass that opens the file. Only keeping the {@link File} would be no
+	 * access.
 	 */
 	public static void accessFileSystemViaReaderConstructor() throws IOException {
 		new FileBackedReader(new File(NOT_TRUSTED_FILE));
 	}
 
 	private static final class FileBackedReader extends java.io.Reader {
-		@SuppressWarnings("unused")
-		private final File file;
+		private final java.io.FileReader source;
 
-		private FileBackedReader(File file) {
-			this.file = file;
+		private FileBackedReader(File file) throws IOException {
+			this.source = new java.io.FileReader(file);
 		}
 
 		@Override
-		public int read(char[] cbuf, int off, int len) {
-			return -1;
+		public int read(char[] cbuf, int off, int len) throws IOException {
+			return source.read(cbuf, off, len);
 		}
 
 		@Override
-		public void close() {
-			// no-op
+		public void close() throws IOException {
+			source.close();
 		}
 	}
 }

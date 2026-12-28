@@ -359,6 +359,18 @@ public final class JavaAspectJUnobservableAccessCheck {
 	}
 
 	/**
+	 * Whether a call may give an XML parser a source object. The code could change
+	 * the object after a check at the caller, so the call of the parser is checked.
+	 *
+	 * @param name       the method name
+	 * @param descriptor the method descriptor
+	 * @return {@code false} if it never does
+	 */
+	public static boolean readsXmlSource(@Nonnull String name, @Nonnull String descriptor) {
+		return "parse".equals(name) && descriptor.startsWith("(Lorg/xml/sax/InputSource;");
+	}
+
+	/**
 	 * What one class file does through {@code super}.
 	 *
 	 * @param superCalls the calls through {@code super} the check looks at
@@ -805,14 +817,16 @@ public final class JavaAspectJUnobservableAccessCheck {
 			private final List<String> handOnOwners = new ArrayList<>();
 
 			/**
-			 * Whether a call through super is to the method this one overrides.
+			 * Whether a call through super is to the method this one overrides. For an XML
+			 * source object it counts as any other call through super.
 			 *
 			 * @param name       the called method's name
 			 * @param descriptor the called method's descriptor
 			 * @return {@code true} for a call to the overridden method
 			 */
 			private boolean isOverrideHandingOn(@Nonnull String name, @Nonnull String descriptor) {
-				return name.equals(methodName) && descriptor.equals(methodDescriptor);
+				return name.equals(methodName) && descriptor.equals(methodDescriptor)
+						&& !readsXmlSource(name, descriptor);
 			}
 
 			/**

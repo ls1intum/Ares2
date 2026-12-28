@@ -75,6 +75,23 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 					+ "Ljava/lang/invoke/CallSite;",
 			false);
 
+	/** The descriptor of the source an XML parser reads. */
+	@Nonnull
+	private static final String XML_SOURCE = "Lorg/xml/sax/InputSource;";
+
+	/**
+	 * The methods that return the reader, parser or resolver inside another one.
+	 */
+	@Nonnull
+	private static final Set<String> READER_GETTERS = Set.of("getXMLReader()Lorg/xml/sax/XMLReader;",
+			"getParent()Lorg/xml/sax/XMLReader;", "getParser()Lorg/xml/sax/Parser;",
+			"getEntityResolver()Lorg/xml/sax/EntityResolver;");
+
+	/** The descriptors of the handlers a {@code SAXParser} is given. */
+	@Nonnull
+	private static final Set<String> XML_HANDLERS = Set.of("Lorg/xml/sax/helpers/DefaultHandler;",
+			"Lorg/xml/sax/HandlerBase;");
+
 	/** The descriptor of an array of options for opening a file. */
 	@Nonnull
 	private static final String OPTION_ARRAY = "[Ljava/nio/file/OpenOption;";
@@ -322,6 +339,30 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 		}
 
 		/**
+		 * Whether a call may return the guard Ares put before an XML reader, parser or
+		 * resolver.
+		 *
+		 * @param name       the method name
+		 * @param descriptor the method descriptor
+		 * @return {@code false} if it never does
+		 */
+		private static boolean mayReturnGuard(@Nonnull String name, @Nonnull String descriptor) {
+			return READER_GETTERS.contains(name + descriptor);
+		}
+
+		/**
+		 * Replaces a guard the call returned by the reader, parser or resolver of the
+		 * code.
+		 *
+		 * @param method the method to write to
+		 * @param target the called method
+		 */
+		private static void visitOwnReader(@Nonnull MethodVisitor method, @Nonnull Target target) {
+			String type = Type.getReturnType(target.descriptor()).getDescriptor();
+			visitStep(method, "ownReader", "(" + type + ")" + type, target);
+		}
+
+		/**
 		 * Adds the hidden method a reference is led through.
 		 *
 		 * @param reference     the reference
@@ -395,6 +436,22 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 				visitStep(method, "copyOptions", "(" + type + ")" + type, target);
 				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, options));
 			}
+			if (reference.getTag() != Opcodes.H_INVOKESTATIC
+					&& JavaAspectJUnobservableAccessCheck.readsXmlSource(reference.getName(), reference.getDesc())) {
+				String type = parameters.get(1).getDescriptor();
+				method.visitVarInsn(Opcodes.ALOAD, 0);
+				method.visitVarInsn(Opcodes.ALOAD, slotOf(parameters, 1));
+				visitStep(method, "copySource", "(" + parameters.get(0).getDescriptor() + type + ")" + type, target);
+				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, 1));
+			}
+			if (reference.getTag() != Opcodes.H_INVOKESTATIC && "parse".equals(reference.getName())
+					&& parameters.size() > 2 && XML_HANDLERS.contains(parameters.get(2).getDescriptor())) {
+				String type = parameters.get(2).getDescriptor();
+				method.visitVarInsn(Opcodes.ALOAD, 0);
+				method.visitVarInsn(Opcodes.ALOAD, slotOf(parameters, 2));
+				visitStep(method, "handHandler", "(" + parameters.get(0).getDescriptor() + type + ")" + type, target);
+				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, 2));
+			}
 			String arguments = descriptor.substring(0, descriptor.indexOf(')') + 1);
 			load(method, parameters);
 			visitStep(method, "check", arguments + "V", target);
@@ -429,6 +486,9 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			visitStep(method, "release", "()V", target);
 			if (handsOver) {
 				visitStep(method, "finished", "()V", target);
+			}
+			if (mayReturnGuard(reference.getName(), reference.getDesc())) {
+				visitOwnReader(method, target);
 			}
 			if (result.getSort() == Type.OBJECT) {
 				method.visitInsn(Opcodes.DUP);
@@ -581,9 +641,6 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean ofInterface) {
 				boolean ofSameName = !"<init>".equals(name) && methodName.equals(name);
 				boolean throughSuper = opcode == Opcodes.INVOKESPECIAL && isThroughSuper(owner, name);
-				if (throughSuper && "<init>".equals(name) && "()V".equals(descriptor)) {
-					checkedOverrides.add(JavaAspectJRewrittenClasses.EMPTY_SUPER);
-				}
 				if (throughSuper && !((name + descriptor).equals(methodKey) && handsOn)
 						&& mayBeChecked(owner, name, descriptor)) {
 					changed = true;
@@ -607,6 +664,10 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 					visitCheckBefore(target);
 				}
 				super.visitMethodInsn(opcode, owner, name, descriptor, ofInterface);
+				if (throughSuper && mayReturnGuard(name, descriptor)) {
+					changed = true;
+					visitOwnReader(mv, new Target(owner, name, descriptor, Target.THROUGH_SUPER));
+				}
 			}
 
 			/**
@@ -639,6 +700,12 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 					slots[i] = free;
 					free += arguments[i].getSize();
 					super.visitVarInsn(arguments[i].getOpcode(Opcodes.ISTORE), slots[i]);
+				}
+				if (JavaAspectJUnobservableAccessCheck.readsXmlSource(target.name(), descriptor)) {
+					super.visitVarInsn(Opcodes.ALOAD, 0);
+					super.visitVarInsn(Opcodes.ALOAD, slots[0]);
+					visitStep(mv, "copySource", "(L" + self + ";" + XML_SOURCE + ")" + XML_SOURCE, target);
+					super.visitVarInsn(Opcodes.ASTORE, slots[0]);
 				}
 				String checked = descriptor.substring(0, descriptor.indexOf(')') + 1) + "V";
 				if (!"<init>".equals(target.name())) {
@@ -677,7 +744,8 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			public void visitInvokeDynamicInsn(String name, String descriptor, Handle bootstrap, Object... arguments) {
 				if (!bootstrap.getOwner().equals("java/lang/invoke/LambdaMetafactory")
 						|| !(arguments[1] instanceof Handle reference) || isOwnPrivateMethod(reference)
-						|| !mayBeChecked(reference.getOwner(), reference.getName(), reference.getDesc())) {
+						|| !mayBeChecked(reference.getOwner(), reference.getName(), reference.getDesc())
+								&& !mayReturnGuard(reference.getName(), reference.getDesc())) {
 					super.visitInvokeDynamicInsn(name, descriptor, bootstrap, arguments);
 					return;
 				}

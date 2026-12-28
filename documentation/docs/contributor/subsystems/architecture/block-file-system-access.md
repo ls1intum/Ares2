@@ -257,7 +257,7 @@ Read APIs listed below access file contents or metadata without modifying them.
 | Class (fully qualified) | Method | Detected by ArchUnit | Detected by WALA |
 | --- | --- | --- | --- |
 | javax.imageio.ImageIO | createImageInputStream | ✅ | ✅ |
-| javax.imageio.ImageIO | read | ✅ | ✅ |
+| javax.imageio.ImageIO | read (from a `File` or `URL`) | ✅ | ✅ |
 | javax.sound.sampled.AudioSystem | getAudioInputStream | ✅ | ✅ |
 | javax.xml.bind.Unmarshaller | unmarshal | ✅ | ✅ |
 | javax.xml.parsers.DocumentBuilder | parse | ✅ | ✅ |

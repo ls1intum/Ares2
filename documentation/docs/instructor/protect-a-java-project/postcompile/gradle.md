@@ -324,7 +324,7 @@ regardingTheSupervisedCode:
         readAllFiles: true
         overwriteAllFiles: true
         createAllFiles: true
-        executeAllFiles: true
+        executeAllFiles: false
         deleteAllFiles: true
     regardingNetworkConnections: [ ]
     regardingCommandExecutions: [ ]
