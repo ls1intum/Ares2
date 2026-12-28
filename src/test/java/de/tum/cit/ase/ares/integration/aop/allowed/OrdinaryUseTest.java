@@ -228,6 +228,9 @@ class OrdinaryUseTest {
 		assertEquals("x", XmlEntitiesMain.unaddressed());
 		assertEquals("text", XmlEntitiesMain.answeredByReference(file, new InputSource(permitted)));
 		assertRefused("forbidden.txt", () -> XmlEntitiesMain.answeredByReference(file, new InputSource(forbidden)));
+		assertEquals(List.of("text", "text"), XmlEntitiesMain.fromMemory("<a>text</a>", forbidden));
+		assertRefused("forbidden.txt", () -> XmlEntitiesMain
+				.fromMemory("<!DOCTYPE a [<!ENTITY e SYSTEM 'forbidden.txt'>]><a>&e;</a>", forbidden));
 		assertTrue(XmlEntitiesMain.keepsItsResolver(file));
 		assertTrue(XmlEntitiesMain.findsItsResolverIndirectly(file));
 		String place = ROOT.resolve("forbidden.xml").toUri().toString();

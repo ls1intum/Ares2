@@ -6964,7 +6964,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return;
 		}
 		String document = documentOf(arguments);
-		if (!(arguments[0] instanceof InputSource source) || namesItsDocument(source)) {
+		if (arguments[0] instanceof InputSource source ? namesItsDocument(source)
+				: !(arguments[0] instanceof InputStream)) {
 			checkNamedFile(document, call);
 		}
 		guardResolver(call.getTarget(), call, document);

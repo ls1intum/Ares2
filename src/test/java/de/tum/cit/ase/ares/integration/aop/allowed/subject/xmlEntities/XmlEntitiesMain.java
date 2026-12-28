@@ -870,6 +870,22 @@ public final class XmlEntitiesMain {
 		return none && reader.getEntityResolver() == resolver;
 	}
 
+	/**
+	 * Reads a document from memory whose names start from another address.
+	 *
+	 * @param document the document
+	 * @param base     that address, which no parser opens
+	 * @return its text as both kinds of parser read it
+	 * @throws Exception if it cannot be read
+	 */
+	public static List<String> fromMemory(String document, String base) throws Exception {
+		byte[] bytes = document.getBytes(StandardCharsets.UTF_8);
+		Text text = new Text();
+		parser().parse(new ByteArrayInputStream(bytes), text, base);
+		return List.of(builder().parse(new ByteArrayInputStream(bytes), base).getDocumentElement().getTextContent(),
+				text.text.toString());
+	}
+
 	/** A filter that asks the JDK class above it for its resolver. */
 	private static final class AskingFilter extends XMLFilterImpl {
 
