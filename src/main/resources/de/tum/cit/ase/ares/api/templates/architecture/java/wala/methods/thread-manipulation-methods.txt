@@ -48,7 +48,6 @@ java.util.concurrent.CompletableFuture.thenApplyAsync(Ljava/util/function/Functi
 java.util.concurrent.CompletableFuture.thenApplyAsync(Ljava/util/function/Function;Ljava/util/concurrent/Executor;)
 java.util.concurrent.CompletableFuture.thenCombineAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiFunction;)
 java.util.concurrent.CompletableFuture.thenCombineAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiFunction;Ljava/util/concurrent/Executor;)
-java.util.concurrent.CompletableFuture.thenCombine(Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiFunction;)
 java.util.concurrent.Executor.execute(Ljava/lang/Runnable;)
 java.util.concurrent.ExecutorService.execute(Ljava/lang/Runnable;)
 java.util.concurrent.ExecutorService.submit(Ljava/lang/Runnable;)
