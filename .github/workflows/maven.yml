@@ -352,12 +352,14 @@ jobs:
       # The rows select tests by the mode their names end with, so a test naming no mode is in
       # none of them. This runs every such test once: all tests of these packages except those
       # a row selects. One without a suffix, or with a mistyped one, therefore lands here.
+      # Its reports get a suffix of their own, so they do not replace those of the step above.
       - name: Tests that name no mode
         if: ${{ matrix.slug == 'archunit-aspectj' }}
         run: >-
           mvn test -f pom.xml -Pcoverage,use-compiled-classes
           -Dtest='de.tum.cit.ase.ares.integration.aop.allowed.*Test,de.tum.cit.ase.ares.integration.aop.forbidden.*Test,de.tum.cit.ase.ares.integration.architecture.forbidden.*Test,!de.tum.cit.ase.ares.integration.aop.*.*Test#*MavenArchunitAspectJ+*_archunit_aspectj+*MavenArchunitInstrumentation+*_archunit_instrumentation+*MavenWalaAspectJ+*_wala_aspectj+*MavenWalaInstrumentation+*_wala_instrumentation,!de.tum.cit.ase.ares.integration.architecture.*.*Test#*MavenArchunitAspectJ+*MavenArchunitAspectJ_test+*MavenArchunitInstrumentation+*MavenArchunitInstrumentation_test+*MavenWalaAspectJ+*MavenWalaAspectJ_test+*MavenWalaInstrumentation+*MavenWalaInstrumentation_test'
           -DfailIfNoTests=true
+          -Dsurefire.reportNameSuffix=no-mode
           -Dsurefire-reuse-forks=${{ matrix.reuse-forks }}
 
       - name: Upload coverage execution data
@@ -918,6 +920,7 @@ jobs:
           mvn test -f pom.xml -Puse-compiled-classes
           '-Dtest=de.tum.cit.ase.ares.integration.aop.allowed.*Test,de.tum.cit.ase.ares.integration.aop.forbidden.*Test,de.tum.cit.ase.ares.integration.architecture.forbidden.*Test,!de.tum.cit.ase.ares.integration.aop.*.*Test#*MavenArchunitAspectJ+*_archunit_aspectj+*MavenArchunitInstrumentation+*_archunit_instrumentation+*MavenWalaAspectJ+*_wala_aspectj+*MavenWalaInstrumentation+*_wala_instrumentation,!de.tum.cit.ase.ares.integration.architecture.*.*Test#*MavenArchunitAspectJ+*MavenArchunitAspectJ_test+*MavenArchunitInstrumentation+*MavenArchunitInstrumentation_test+*MavenWalaAspectJ+*MavenWalaAspectJ_test+*MavenWalaInstrumentation+*MavenWalaInstrumentation_test'
           -DfailIfNoTests=true
+          '-Dsurefire.reportNameSuffix=no-mode'
           -Dsurefire-reuse-forks=${{ matrix.reuse-forks }}
 
       - name: Upload test results
