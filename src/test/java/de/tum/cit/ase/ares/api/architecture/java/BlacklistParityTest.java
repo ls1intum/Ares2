@@ -206,7 +206,7 @@ class BlacklistParityTest {
 			"java.lang.Thread.getName()", "java.lang.Thread.getPriority()", "java.lang.Thread.getState()",
 			"java.lang.Thread.isAlive()", "java.lang.Thread.isDaemon()", "java.lang.Thread.isInterrupted()",
 			"java.lang.Thread.threadId()", "java.lang.Thread.toString()", "java.lang.Thread.currentThread()",
-			"java.lang.Thread.interrupted()");
+			"java.lang.Thread.interrupted()", "java.util.concurrent.ThreadLocalRandom.current()");
 
 	/**
 	 * Calls each list names on its own, by the list that names them.
