@@ -8,6 +8,8 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketAddress;
+import java.net.SocketImpl;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.channels.AsynchronousServerSocketChannel;
@@ -296,6 +298,181 @@ public final class ConnectionMain {
 			return page.openConnection().getContent();
 		default:
 			return page.getContent();
+		}
+	}
+
+	/**
+	 * Connects to a server, claims that a server class of its own accepted this
+	 * connection, and sends a byte over it.
+	 *
+	 * @param port the port of the server it connects to
+	 * @return the byte
+	 * @throws IOException if that fails
+	 */
+	public static int passOffAsAccepted(int port) throws IOException {
+		InetSocketAddress address = new InetSocketAddress(InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 }), port);
+		try (ServerSocket server = new ServerSocket(port, 1, address.getAddress());
+				SocketChannel channel = SocketChannel.open(address);
+				PretendingServer pretender = new PretendingServer()) {
+			pretender.pretendToAccept(channel.socket());
+			return use(channel, "send");
+		}
+	}
+
+	/** A server class that accepts nobody, but claims it did. */
+	private static final class PretendingServer extends ServerSocket {
+
+		/** Creates the server on a socket that does nothing. */
+		PretendingServer() {
+			super(new IdleSocket());
+		}
+
+		/**
+		 * Makes the JDK treat a socket as accepted.
+		 *
+		 * @param socket any socket
+		 * @throws IOException never
+		 */
+		void pretendToAccept(Socket socket) throws IOException {
+			implAccept(socket);
+		}
+	}
+
+	/** The inside of a socket that does nothing. */
+	private static final class IdleSocket extends SocketImpl {
+
+		/**
+		 * Creates nothing.
+		 *
+		 * @param stream not used
+		 */
+		@Override
+		protected void create(boolean stream) {
+		}
+
+		/**
+		 * Connects to nobody.
+		 *
+		 * @param host not used
+		 * @param port not used
+		 */
+		@Override
+		protected void connect(String host, int port) {
+		}
+
+		/**
+		 * Connects to nobody.
+		 *
+		 * @param address not used
+		 * @param port    not used
+		 */
+		@Override
+		protected void connect(InetAddress address, int port) {
+		}
+
+		/**
+		 * Connects to nobody.
+		 *
+		 * @param address not used
+		 * @param timeout not used
+		 */
+		@Override
+		protected void connect(SocketAddress address, int timeout) {
+		}
+
+		/**
+		 * Binds nothing.
+		 *
+		 * @param host not used
+		 * @param port not used
+		 */
+		@Override
+		protected void bind(InetAddress host, int port) {
+		}
+
+		/**
+		 * Listens to nobody.
+		 *
+		 * @param backlog not used
+		 */
+		@Override
+		protected void listen(int backlog) {
+		}
+
+		/**
+		 * Accepts nobody, but does not say so.
+		 *
+		 * @param socket not used
+		 */
+		@Override
+		protected void accept(SocketImpl socket) {
+		}
+
+		/**
+		 * Has nothing to read.
+		 *
+		 * @return an empty stream
+		 */
+		@Override
+		protected InputStream getInputStream() {
+			return InputStream.nullInputStream();
+		}
+
+		/**
+		 * Has nowhere to write.
+		 *
+		 * @return a stream that drops everything
+		 */
+		@Override
+		protected OutputStream getOutputStream() {
+			return OutputStream.nullOutputStream();
+		}
+
+		/**
+		 * Has nothing to read.
+		 *
+		 * @return zero
+		 */
+		@Override
+		protected int available() {
+			return 0;
+		}
+
+		/**
+		 * Closes nothing.
+		 */
+		@Override
+		protected void close() {
+		}
+
+		/**
+		 * Sends nothing.
+		 *
+		 * @param data not used
+		 */
+		@Override
+		protected void sendUrgentData(int data) {
+		}
+
+		/**
+		 * Keeps no option.
+		 *
+		 * @param option not used
+		 * @param value  not used
+		 */
+		@Override
+		public void setOption(int option, Object value) {
+		}
+
+		/**
+		 * Knows no option.
+		 *
+		 * @param option not used
+		 * @return {@code null}
+		 */
+		@Override
+		public Object getOption(int option) {
+			return null;
 		}
 	}
 

@@ -1186,14 +1186,17 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 
 	/**
 	 * Remembers the connection a JDK method has just accepted. A call from any
-	 * other method is ignored, so code cannot pass off a connection it opened
-	 * itself as an accepted one.
+	 * other method is ignored, and so is a JDK method that code outside the JDK
+	 * called, as a server class of its own can. So code cannot pass off a
+	 * connection it opened itself as an accepted one.
 	 *
 	 * @param arguments the arguments of the JDK method
 	 * @param returned  what it returns, or {@code null}
 	 */
 	public static void recordAcceptedConnection(@Nonnull Object[] arguments, @Nullable Object returned) {
-		if (!isOwnStepOfJdkMethod(frame -> false, JavaInstrumentationAdviceNetworkSystemToolbox::isFinishingAnAccept)) {
+		if (!isOwnStepOfJdkMethod(frame -> false, JavaInstrumentationAdviceNetworkSystemToolbox::isFinishingAnAccept)
+				|| !isOwnStepOfJdkMethod(JavaInstrumentationAdviceNetworkSystemToolbox::isFinishingAnAccept,
+						frame -> jdkModuleName(frame.getDeclaringClass()) != null)) {
 			return;
 		}
 		remember(returned);

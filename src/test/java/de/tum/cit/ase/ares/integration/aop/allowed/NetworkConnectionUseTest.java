@@ -108,7 +108,8 @@ class NetworkConnectionUseTest {
 	}
 
 	/**
-	 * Without the two flags the student's server can neither receive nor answer.
+	 * Without the two flags the student's server can neither receive nor answer. A
+	 * connection the code only claims to have accepted is judged by its other end.
 	 *
 	 * @throws Exception if a call fails otherwise
 	 */
@@ -117,6 +118,7 @@ class NetworkConnectionUseTest {
 			assertRefused(OWN_PORT, () -> ConnectionMain.accept(form, OWN_PORT, false, "receive"), form);
 			assertRefused(OWN_PORT, () -> ConnectionMain.accept(form, OWN_PORT, false, "send"), form);
 		}
+		assertRefused(OWN_PORT, () -> ConnectionMain.passOffAsAccepted(OWN_PORT), "passed off");
 	}
 
 	/**
