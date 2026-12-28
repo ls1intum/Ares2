@@ -153,10 +153,14 @@ public final class ForbiddenMethodMatcher {
 	 *                           classified
 	 */
 	public static boolean matchesInheritedTarget(JavaAccess<?> access, String forbidden) {
-		return matchesInheritedTarget(access, forbidden, (targetOwner, forbiddenOwner) -> {
-			throw new SecurityException(Messages.localized(
-					"security.architecture.wala.inherited.target.hierarchy.incomplete", targetOwner, forbiddenOwner));
-		});
+		return matchesInheritedTarget(access, forbidden,
+				(targetOwner,
+						forbiddenOwner) -> matchesUsingPartlyImportedTypes(importedTypesOf(access.getTargetOwner()),
+								forbiddenOwner)
+										.orElseThrow(() -> new SecurityException(Messages.localized(
+												"security.architecture.wala.inherited.target.hierarchy.incomplete",
+												targetOwner, forbiddenOwner)))
+										.booleanValue());
 	}
 
 	/**
@@ -196,13 +200,7 @@ public final class ForbiddenMethodMatcher {
 		if (forbiddenOwner.equals(targetOwner.getFullName())) {
 			return true;
 		}
-		Set<JavaClass> assignableTypes;
-		try {
-			assignableTypes = targetOwner.getAllClassesSelfIsAssignableTo();
-		} catch (RuntimeException incompleteHierarchy) {
-			throw new SecurityException(Messages.localized("security.architecture.wala.inherited.target.unclassifiable",
-					targetOwner.getFullName()), incompleteHierarchy);
-		}
+		Set<JavaClass> assignableTypes = importedTypesOf(targetOwner);
 		if (assignableTypes.stream().map(JavaClass::getFullName).anyMatch(forbiddenOwner::equals)) {
 			return true;
 		}
@@ -211,6 +209,42 @@ public final class ForbiddenMethodMatcher {
 		}
 		return matchesUsingRuntimeHierarchy(targetOwner.getFullName(), forbiddenOwner)
 				.orElseGet(() -> targetUnknownToTheRuntime.test(targetOwner.getFullName(), forbiddenOwner));
+	}
+
+	/**
+	 * Decides inheritance for a class only the import knows. The import lists every
+	 * supertype of a fully imported type, so only the others are asked for in the
+	 * running Java.
+	 *
+	 * @param assignableTypes the class and its supertypes, as far as imported
+	 * @param forbiddenOwner  the class of the forbidden method
+	 * @return whether one of them inherits from the forbidden class, or empty if
+	 *         the runtime does not know one of them and no other one does
+	 */
+	private static Optional<Boolean> matchesUsingPartlyImportedTypes(Set<JavaClass> assignableTypes,
+			String forbiddenOwner) {
+		List<Optional<Boolean>> answers = assignableTypes.stream().filter(type -> !type.isFullyImported())
+				.map(type -> matchesUsingRuntimeHierarchy(type.getFullName(), forbiddenOwner)).toList();
+		if (answers.contains(Optional.of(Boolean.TRUE))) {
+			return Optional.of(Boolean.TRUE);
+		}
+		return answers.contains(Optional.<Boolean>empty()) ? Optional.empty() : Optional.of(Boolean.FALSE);
+	}
+
+	/**
+	 * Lists a class and its supertypes, as far as they were imported.
+	 *
+	 * @param targetOwner the class
+	 * @return the types it can be assigned to
+	 * @throws SecurityException if they cannot be listed
+	 */
+	private static Set<JavaClass> importedTypesOf(JavaClass targetOwner) {
+		try {
+			return targetOwner.getAllClassesSelfIsAssignableTo();
+		} catch (RuntimeException incompleteHierarchy) {
+			throw new SecurityException(Messages.localized("security.architecture.wala.inherited.target.unclassifiable",
+					targetOwner.getFullName()), incompleteHierarchy);
+		}
 	}
 
 	/**
