@@ -466,7 +466,7 @@ theFollowingTestBehaviorIsConfigured:
 
 - `onlyPrivilegedExceptionsAreReported` (boolean): `true` replaces the text of every failure except a blocked action and a privileged one with a fixed message. This includes a failing constructor, setup or teardown method; a test skipped by an assumption stays skipped, but shows the fixed message instead of its own reason, and none of the failures the skip carries. A skip of a class the student wrote fails with the fixed message. A privileged failure there keeps its own text, as in the test. A privileged failure keeps its text only while Ares can read it completely. When it carries more than 255 other failures, or a failure whose methods student code changed, the student sees only that the failure could not be read. A blocked action then shows only the kind of action, as at `MEDIUM`, even when another failure wraps, carries or collects it. At `LOW` it shows the `LOW` text. The student sees neither the text of the failures around it nor its target, hint or stack. Defaults to `false`.
 - `theFailureMessageForOtherExceptionsIs` (text): the fixed message. Defaults to `"Test failed."` when omitted or blank. Students see it as a plain assertion failure without the Ares prefix, `java.lang.AssertionError: Test failed.`, so a wrong answer is not presented as a security violation.
-- `theSecurityViolationFeedbackLevelIs` (`DEBUG`, `HIGH`, `MEDIUM` or `LOW`): how much a blocked action reveals. Defaults to `HIGH`, which shows the full path of a file, even inside the project. Choose `MEDIUM` to hide such paths from students.
+- `theSecurityViolationFeedbackLevelIs` (`DEBUG`, `HIGH`, `MEDIUM` or `LOW`): how much a blocked action reveals. Defaults to `HIGH`. There the message names a file inside the project folder relative to that folder, and any other file by its full path. The hint at `DEBUG` still shows the full path. Choose `MEDIUM` to hide the names of files from students.
 
 The feedback level decides every action Ares blocks at run time. In a precompile exercise it decides every action the copied checks block, and the failures of the generated ArchUnit and WALA tests:
 
@@ -985,7 +985,7 @@ regardingFileSystemInteractions:
 If a student's code calls `Files.writeString(Path.of("data/output.txt"), "text")`, the test fails because `overwriteAllFiles` is `false` (the message is a single line):
 
 ```text
-java.lang.SecurityException: Ares Security Error (Reason: Student-Code; Stage: Execution): com.student.Main.writeOutput tried to illegally overwrite the file /path/to/project/data/output.txt via java.nio.file.Files.writeString(java.nio.file.Path, java.lang.CharSequence, java.nio.file.OpenOption[]) (called by com.student.MainTest.testMain), but was blocked by Ares, because the policy has no rule that allows the code to overwrite any file.
+java.lang.SecurityException: Ares Security Error (Reason: Student-Code; Stage: Execution): com.student.Main.writeOutput tried to illegally overwrite the file data/output.txt via java.nio.file.Files.writeString(java.nio.file.Path, java.lang.CharSequence, java.nio.file.OpenOption[]) (called by com.student.MainTest.testMain), but was blocked by Ares, because the policy has no rule that allows the code to overwrite any file.
 ```
 
 If the student's code calls `Files.readString(Path.of("/etc/shadow"))`, the test fails because `/etc/shadow` is not under the allowed path `data` (the message is a single line):

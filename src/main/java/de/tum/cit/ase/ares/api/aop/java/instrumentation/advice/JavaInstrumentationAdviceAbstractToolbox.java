@@ -7,6 +7,8 @@ import java.lang.reflect.InaccessibleObjectException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.DatagramSocket;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -567,6 +569,42 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 				"security.advice.action." + action);
 		default -> action;
 		};
+	}
+
+	/**
+	 * Returns a path as a refusal shows it: one inside the project folder is given
+	 * relative to it, so students do not see where the build machine keeps the
+	 * project. Any other path, one with a {@code ..} after the project folder and
+	 * text that is no path stay as they are.
+	 *
+	 * @param path the refused path, or {@code null}
+	 * @return the text for the message, {@code .} for the project folder itself
+	 */
+	@Nullable
+	static String shownPath(@Nullable String path) {
+		if (path == null) {
+			return null;
+		}
+		try {
+			Path project = Path.of("").toAbsolutePath();
+			Path refused = Path.of(path);
+			int depth = project.getNameCount();
+			if (depth == 0 || !refused.startsWith(project)) {
+				return path;
+			}
+			if (refused.getNameCount() == depth) {
+				return ".";
+			}
+			Path inside = refused.subpath(depth, refused.getNameCount());
+			for (Path step : inside) {
+				if ("..".equals(step.toString())) {
+					return path;
+				}
+			}
+			return inside.toString();
+		} catch (InvalidPathException unreadable) {
+			return path;
+		}
 	}
 
 	/**
