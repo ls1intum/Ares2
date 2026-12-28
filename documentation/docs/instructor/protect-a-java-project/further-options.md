@@ -109,7 +109,8 @@ console, not to the custom manager.
 ## Networking
 
 Network access is default-deny. Configure each host, explicit port and operation boolean under
-`regardingNetworkConnections`; port `0` is the sole any-port wildcard. Narrow allowances remain
+`regardingNetworkConnections`; port `0` is the sole any-port wildcard. From policy version 2 on, an
+entry has no operation booleans, and `regardingNetworkListeners` names the ports to wait on. Narrow allowances remain
 narrow at runtime, even though argument-insensitive static analysis cannot represent them.
 
 ## Locale

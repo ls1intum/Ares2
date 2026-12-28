@@ -6,6 +6,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InaccessibleObjectException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.Arrays;
 import java.util.IllegalFormatException;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +30,8 @@ import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ClassPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.CommandPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FilePermission;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.NetworkConnectionPermission;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.NetworkListenerPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.NetworkPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ThreadPermission;
 //</editor-fold>
@@ -388,7 +391,10 @@ public class JavaAOPTestCase extends AOPTestCase {
 		List<?> permissions = resourceAccessSupplier.get();
 		Stream<JavaAOPAdviceSettingTriple> settings = switch ((JavaAOPTestCaseSupported) aopTestCaseSupported) {
 		case FILESYSTEM_INTERACTION -> fileSettings(permissions.stream().map(FilePermission.class::cast).toList());
-		case NETWORK_CONNECTION -> networkSettings(permissions.stream().map(NetworkPermission.class::cast).toList());
+		case NETWORK_CONNECTION -> Stream.concat(
+				networkSettings(JavaNetworkSystemExtractor.entriesOf(permissions, NetworkPermission.class)),
+				versionTwoSettings(JavaNetworkSystemExtractor.entriesOf(permissions, NetworkConnectionPermission.class),
+						JavaNetworkSystemExtractor.entriesOf(permissions, NetworkListenerPermission.class)));
 		case COMMAND_EXECUTION -> commandSettings(permissions.stream().map(CommandPermission.class::cast).toList());
 		case THREAD_CREATION -> threadSettings(permissions.stream().map(ThreadPermission.class::cast).toList());
 		default -> throw new SecurityException(
@@ -443,12 +449,39 @@ public class JavaAOPTestCase extends AOPTestCase {
 			@Nonnull List<String> allowedListedPackages, @Nonnull List<String> allowedListedClasses,
 			@Nonnull List<FilePermission> filePermissions, @Nonnull List<NetworkPermission> networkPermissions,
 			@Nonnull List<CommandPermission> commandPermissions, @Nonnull List<ThreadPermission> threadPermissions) {
+		return writeAOPTestCaseFile(aopMode, restrictedPackage, allowedListedPackages, allowedListedClasses,
+				filePermissions, networkPermissions, commandPermissions, threadPermissions, List.of(), List.of());
+	}
+
+	/**
+	 * Writes the settings file with the network rules of both policy versions.
+	 *
+	 * @param aopMode               the AOP mode
+	 * @param restrictedPackage     supervised package
+	 * @param allowedListedPackages exempted packages
+	 * @param allowedListedClasses  exempted classes
+	 * @param filePermissions       file rules
+	 * @param networkPermissions    network rules of version 1
+	 * @param commandPermissions    command rules
+	 * @param threadPermissions     thread rules
+	 * @param connectionTargets     computers to connect to, version 2
+	 * @param listeners             ports to wait on, version 2
+	 * @return the content
+	 */
+	@Nonnull
+	public static String writeAOPTestCaseFile(@Nonnull String aopMode, @Nonnull String restrictedPackage,
+			@Nonnull List<String> allowedListedPackages, @Nonnull List<String> allowedListedClasses,
+			@Nonnull List<FilePermission> filePermissions, @Nonnull List<NetworkPermission> networkPermissions,
+			@Nonnull List<CommandPermission> commandPermissions, @Nonnull List<ThreadPermission> threadPermissions,
+			@Nonnull List<NetworkConnectionPermission> connectionTargets,
+			@Nonnull List<NetworkListenerPermission> listeners) {
 		@Nonnull
 		StringBuilder fileContentBuilder = new StringBuilder();
 		Stream.of(
 				Stream.of(new JavaAOPAdviceSettingTriple("String[]", " allowedListedPackages", allowedListedPackages),
 						new JavaAOPAdviceSettingTriple("String[]", " allowedListedClasses", allowedListedClasses)),
-				fileSettings(filePermissions), networkSettings(networkPermissions), commandSettings(commandPermissions),
+				fileSettings(filePermissions), networkSettings(networkPermissions),
+				versionTwoSettings(connectionTargets, listeners), commandSettings(commandPermissions),
 				threadSettings(threadPermissions),
 				Stream.of(new JavaAOPAdviceSettingTriple("String", " aopMode", aopMode),
 						new JavaAOPAdviceSettingTriple("String", " restrictedPackage", restrictedPackage)))
@@ -506,6 +539,25 @@ public class JavaAOPTestCase extends AOPTestCase {
 	}
 
 	/**
+	 * Returns the network settings of policy version 2.
+	 *
+	 * @param connectionTargets the computers to connect to
+	 * @param listeners         the ports to wait on
+	 * @return the settings, written even when empty
+	 */
+	@Nonnull
+	private static Stream<JavaAOPAdviceSettingTriple> versionTwoSettings(
+			@Nonnull List<NetworkConnectionPermission> connectionTargets,
+			@Nonnull List<NetworkListenerPermission> listeners) {
+		return JavaNetworkSystemExtractor.settingsOf(connectionTargets, listeners).entrySet().stream()
+				.map(setting -> setting.getValue() instanceof int[] ports
+						? new JavaAOPAdviceSettingTriple("int[]", " " + setting.getKey(),
+								Arrays.stream(ports).mapToObj(String::valueOf).toList())
+						: new JavaAOPAdviceSettingTriple("String[]", " " + setting.getKey(),
+								List.of((String[]) setting.getValue())));
+	}
+
+	/**
 	 * Returns the command settings for the given command permissions.
 	 *
 	 * @param commandPermissions the command rules
@@ -553,23 +605,26 @@ public class JavaAOPTestCase extends AOPTestCase {
 				"pathsAllowedToBeExecuted", fileSystemExtractor.getPermittedFilePaths("execute").toArray(String[]::new),
 				"pathsAllowedToBeDeleted", fileSystemExtractor.getPermittedFilePaths("delete").toArray(String[]::new))
 				.forEach((k, v) -> JavaAOPTestCase.setJavaAdviceSettingValue(k, v, architectureMode, aopMode));
-		case NETWORK_CONNECTION -> Map
-				.of("hostsAllowedToBeConnectedTo",
-						networkConnectionExtractor.getPermittedNetworkHosts("connect").toArray(String[]::new),
-						"portsAllowedToBeConnectedTo",
-						networkConnectionExtractor.getPermittedNetworkPorts("connect").stream()
-								.mapToInt(Integer::intValue).toArray(),
-						"hostsAllowedToBeSentTo",
-						networkConnectionExtractor.getPermittedNetworkHosts("send").toArray(String[]::new),
-						"portsAllowedToBeSentTo",
-						networkConnectionExtractor.getPermittedNetworkPorts("send").stream().mapToInt(Integer::intValue)
-								.toArray(),
-						"hostsAllowedToBeReceivedFrom",
-						networkConnectionExtractor.getPermittedNetworkHosts("receive").toArray(String[]::new),
-						"portsAllowedToBeReceivedFrom",
-						networkConnectionExtractor.getPermittedNetworkPorts("receive").stream()
-								.mapToInt(Integer::intValue).toArray())
-				.forEach((k, v) -> JavaAOPTestCase.setJavaAdviceSettingValue(k, v, architectureMode, aopMode));
+		case NETWORK_CONNECTION -> {
+			Map.of("hostsAllowedToBeConnectedTo",
+					networkConnectionExtractor.getPermittedNetworkHosts("connect").toArray(String[]::new),
+					"portsAllowedToBeConnectedTo",
+					networkConnectionExtractor.getPermittedNetworkPorts("connect").stream().mapToInt(Integer::intValue)
+							.toArray(),
+					"hostsAllowedToBeSentTo",
+					networkConnectionExtractor.getPermittedNetworkHosts("send").toArray(String[]::new),
+					"portsAllowedToBeSentTo",
+					networkConnectionExtractor.getPermittedNetworkPorts("send").stream().mapToInt(Integer::intValue)
+							.toArray(),
+					"hostsAllowedToBeReceivedFrom",
+					networkConnectionExtractor.getPermittedNetworkHosts("receive").toArray(String[]::new),
+					"portsAllowedToBeReceivedFrom",
+					networkConnectionExtractor.getPermittedNetworkPorts("receive").stream().mapToInt(Integer::intValue)
+							.toArray())
+					.forEach((k, v) -> JavaAOPTestCase.setJavaAdviceSettingValue(k, v, architectureMode, aopMode));
+			networkConnectionExtractor.getVersionTwoSettings()
+					.forEach((k, v) -> JavaAOPTestCase.setJavaAdviceSettingValue(k, v, architectureMode, aopMode));
+		}
 		case COMMAND_EXECUTION -> Map
 				.of("commandsAllowedToBeExecuted",
 						commandExecutionExtractor.getPermittedCommands().toArray(String[]::new),

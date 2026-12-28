@@ -390,6 +390,56 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
+	 * Under policy version 2 the hint shows the computer to connect to or the port
+	 * to wait on, and only the category where no entry fits.
+	 *
+	 * @param kind     the kind.
+	 * @param action   the action.
+	 * @param target   the target.
+	 * @param expected the end of the report; a bar stands for a line break.
+	 */
+	@ParameterizedTest
+	@CsvSource(delimiter = ';', value = {
+			"network;send;10.0.0.1:443;connect permission on 10.0.0.1:443 in the security policy P.yaml as:|- onTheHost: \"10.0.0.1\"|  onThePort: 443",
+			"network;connect;db:443;|- onTheHost: \"db\"|  onThePort: 443",
+			"network;connect;example.org:443;|  onThePort: 443|The entry also allows the same action on every host whose name ends in .example.org.",
+			"network;connect;example.org:0;an entry under regardingNetworkConnections in the security policy P.yaml.",
+			"network.listener;connect;0.0.0.0:8080;listen permission on 0.0.0.0:8080 in the security policy P.yaml as:|- listenOnThePort: 8080",
+			"network.listener;connect;0.0.0.0:0;|- listenOnThePort: 0",
+			"network.listener;connect;unknown;an entry under regardingNetworkListeners in the security policy P.yaml." })
+	void aVersionTwoHintNamesAComputerOrAPort(String kind, String action, String target, String expected) {
+		Locale.setDefault(Locale.ENGLISH);
+		assertThat(SecurityViolationFeedback.render(new SecurityViolationFeedback.Violation(kind, action, target, HIGH),
+				SecurityViolationFeedbackLevel.DEBUG,
+				new SecurityViolationFeedback.PolicySource(Optional.of("P.yaml"), 2)))
+						.endsWith(expected.replace("|", System.lineSeparator()));
+	}
+
+	/** A refused client needs more than a port, so the hint names the category. */
+	@Test
+	void aRefusedClientGetsTheCategoryOfPorts() {
+		Locale.setDefault(Locale.ENGLISH);
+		String message = HIGH + Messages.localized("security.advice.denial.reason.client.not.allowed");
+		assertThat(SecurityViolationFeedback.render(
+				new SecurityViolationFeedback.Violation("network.listener", "send", "192.0.2.1:8080", message),
+				SecurityViolationFeedbackLevel.DEBUG, new SecurityViolationFeedback.PolicySource(Optional.empty(), 2)))
+						.endsWith("an entry under regardingNetworkListeners in the security policy.");
+	}
+
+	/** Under version 1 the own end of a connection reads as it always did. */
+	@Test
+	void aVersionOneHintKeepsTheFlagsForAnOwnEnd() {
+		Locale.setDefault(Locale.ENGLISH);
+		for (SecurityViolationFeedbackLevel level : SecurityViolationFeedbackLevel.values()) {
+			assertThat(SecurityViolationFeedback.render(
+					new SecurityViolationFeedback.Violation("network.listener", "connect", "10.0.0.1:80", HIGH), level))
+							.isEqualTo(SecurityViolationFeedback.render(
+									new SecurityViolationFeedback.Violation("network", "connect", "10.0.0.1:80", HIGH),
+									level));
+		}
+	}
+
+	/**
 	 * A fixed architecture rule, which no policy entry switches off, gets no hint
 	 * at all: DEBUG shows the HIGH report alone.
 	 *

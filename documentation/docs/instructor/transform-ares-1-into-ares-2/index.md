@@ -276,8 +276,9 @@ Three structural rules that cause immediate rejection when broken:
 1. `thisPolicyFileCompliesToThePolicyVersion` is **required** and must be `1` or `2`. It is a
    schema-version guard, not an arbitrary constant. It pins the file to the policy format this Ares
    release understands, so a later release that changes the format can reject an old file instead
-   of misreading it. A file that configures `theFollowingTestBehaviorIsConfigured` needs `2`; one
-   without it, like the example above, keeps working with `1`.
+   of misreading it. A file that configures `theFollowingTestBehaviorIsConfigured` or
+   `regardingNetworkListeners` needs `2`; one without them, like the example above, keeps working
+   with `1`.
 2. **All six** lists under `theFollowingResourceAccessesArePermitted` must be present, even when empty. `regardingTimeouts: [ ]` is required too, for the reason in the step named in section 6.2 of this guide.
 3. `theFollowingClassesAreTestClasses` must be present, though it may be empty.
 
@@ -296,7 +297,8 @@ Pick `theFollowingProgrammingLanguageConfigurationIsUsed` from these eight value
 
 ArchUnit is simpler and faster; WALA detects transitive violations through call chains. Configure both runtime mechanisms in the build regardless of which you name here, so that switching later is a policy edit rather than a build change.
 
-The permission entries have these shapes:
+The permission entries have these shapes in version `1`. Version `2` writes
+[network rules](/instructor/policy-reference/network-system-access#the-two-formats) without the flags:
 
 ```yaml
 regardingFileSystemInteractions:

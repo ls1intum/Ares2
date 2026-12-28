@@ -1,42 +1,54 @@
 package de.tum.cit.ase.ares.api.policy.policySubComponents;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+
+import de.tum.cit.ase.ares.api.localization.Messages;
 
 /**
  * Resource accesses permitted for the supervised code.
  * <p>
  * Each list is exhaustive, except that Ares adds its essential packages and
  * each of the supervised code's own packages to the imports, and timeouts
- * declare limits.
+ * declare limits. The network has one list for policy version 1 and two for
+ * version 2; a policy built from files of both versions can fill all three, and
+ * an access is allowed if one of them allows it.
  *
  * @since 2.0.0
  * @author Markus Paulsen
- * @param regardingFileSystemInteractions files.
- * @param regardingNetworkConnections     network.
- * @param regardingCommandExecutions      commands.
- * @param regardingThreadCreations        threads.
- * @param regardingPackageImports         package imports.
- * @param regardingTimeouts               time limits.
+ * @param regardingFileSystemInteractions   files.
+ * @param regardingNetworkConnections       network, version 1.
+ * @param regardingCommandExecutions        commands.
+ * @param regardingThreadCreations          threads.
+ * @param regardingPackageImports           package imports.
+ * @param regardingTimeouts                 time limits.
+ * @param regardingNetworkConnectionTargets computers to connect to, version 2.
+ * @param regardingNetworkListeners         ports to wait on, version 2.
  */
 public record ResourceAccesses(@Nonnull List<FilePermission> regardingFileSystemInteractions,
 		@Nonnull List<NetworkPermission> regardingNetworkConnections,
 		@Nonnull List<CommandPermission> regardingCommandExecutions,
 		@Nonnull List<ThreadPermission> regardingThreadCreations,
 		@Nonnull List<PackagePermission> regardingPackageImports,
-		@Nonnull List<ResourceLimitsPermission> regardingTimeouts) {
+		@Nonnull List<ResourceLimitsPermission> regardingTimeouts,
+		@Nonnull List<NetworkConnectionPermission> regardingNetworkConnectionTargets,
+		@Nonnull List<NetworkListenerPermission> regardingNetworkListeners) {
 
 	/**
-	 * Constructs a ResourceAccesses instance with the provided permissions.
+	 * Copies the lists. Those of version 2 may be missing, since a version 1 policy
+	 * has none.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
-	 * @throws NullPointerException if any list, or any entry within a list, is
-	 *                              null.
+	 * @throws NullPointerException     if another list, or an entry, is null.
+	 * @throws IllegalArgumentException if the listeners contradict each other.
 	 */
 	public ResourceAccesses {
 		Objects.requireNonNull(regardingFileSystemInteractions, "File system interactions list must not be null");
@@ -45,15 +57,81 @@ public record ResourceAccesses(@Nonnull List<FilePermission> regardingFileSystem
 		Objects.requireNonNull(regardingThreadCreations, "Thread creations list must not be null");
 		Objects.requireNonNull(regardingPackageImports, "Package imports list must not be null");
 		Objects.requireNonNull(regardingTimeouts, "Timeout list must not be null");
-		// Defensive, unmodifiable copies so the record is genuinely immutable: Jackson
-		// and the builder pass mutable lists that a caller could otherwise mutate after
-		// construction, and the generated accessors would expose the live reference.
 		regardingFileSystemInteractions = List.copyOf(regardingFileSystemInteractions);
 		regardingNetworkConnections = List.copyOf(regardingNetworkConnections);
 		regardingCommandExecutions = List.copyOf(regardingCommandExecutions);
 		regardingThreadCreations = List.copyOf(regardingThreadCreations);
 		regardingPackageImports = List.copyOf(regardingPackageImports);
 		regardingTimeouts = List.copyOf(regardingTimeouts);
+		regardingNetworkConnectionTargets = regardingNetworkConnectionTargets == null ? List.of()
+				: List.copyOf(regardingNetworkConnectionTargets);
+		regardingNetworkListeners = regardingNetworkListeners == null ? List.of()
+				: List.copyOf(regardingNetworkListeners);
+		requireDistinctExposedPorts(regardingNetworkListeners);
+	}
+
+	/**
+	 * Creates resource accesses without the network lists of version 2, as before
+	 * they existed.
+	 *
+	 * @since 2.0.0
+	 * @author Markus Paulsen
+	 * @param regardingFileSystemInteractions files.
+	 * @param regardingNetworkConnections     network, version 1.
+	 * @param regardingCommandExecutions      commands.
+	 * @param regardingThreadCreations        threads.
+	 * @param regardingPackageImports         package imports.
+	 * @param regardingTimeouts               time limits.
+	 */
+	public ResourceAccesses(@Nonnull List<FilePermission> regardingFileSystemInteractions,
+			@Nonnull List<NetworkPermission> regardingNetworkConnections,
+			@Nonnull List<CommandPermission> regardingCommandExecutions,
+			@Nonnull List<ThreadPermission> regardingThreadCreations,
+			@Nonnull List<PackagePermission> regardingPackageImports,
+			@Nonnull List<ResourceLimitsPermission> regardingTimeouts) {
+		this(regardingFileSystemInteractions, regardingNetworkConnections, regardingCommandExecutions,
+				regardingThreadCreations, regardingPackageImports, regardingTimeouts, List.of(), List.of());
+	}
+
+	/**
+	 * Refuses listeners of which one is exposed on a port the code itself may wait
+	 * on, or two are exposed on the same port. Entries can come from different
+	 * files, so only the whole list shows it.
+	 *
+	 * @param listeners every listener of the policy.
+	 * @throws IllegalArgumentException naming the port.
+	 */
+	private static void requireDistinctExposedPorts(@Nonnull List<NetworkListenerPermission> listeners) {
+		Map<Integer, Integer> listenedByExposed = new HashMap<>();
+		for (NetworkListenerPermission listener : listeners) {
+			Integer exposed = listener.exposeOnThePort();
+			if (exposed == null) {
+				continue;
+			}
+			if (listeners.stream().anyMatch(other -> other.listenOnThePort() == exposed)) {
+				throw new IllegalArgumentException(
+						Messages.localized("policy.permission.network.listener.exposed.listened", exposed));
+			}
+			Integer other = listenedByExposed.putIfAbsent(exposed, listener.listenOnThePort());
+			if (other != null && other != listener.listenOnThePort()) {
+				throw new IllegalArgumentException(
+						Messages.localized("policy.permission.network.listener.exposed.twice", exposed));
+			}
+		}
+	}
+
+	/**
+	 * Returns every network permission of either version, the version 1 entries
+	 * first, for code that asks whether there is one or picks a kind by its type.
+	 *
+	 * @since 2.3.0
+	 * @author Markus Paulsen
+	 * @return the entries, never null.
+	 */
+	@Nonnull
+	public List<Record> everyNetworkPermission() {
+		return Stream.<List<? extends Record>>of(regardingNetworkConnections, regardingNetworkConnectionTargets,
+				regardingNetworkListeners).<Record>flatMap(List::stream).toList();
 	}
 
 	/**
@@ -164,6 +242,14 @@ public record ResourceAccesses(@Nonnull List<FilePermission> regardingFileSystem
 		private List<ResourceLimitsPermission> regardingTimeouts = new ArrayList<>(
 				List.of(ResourceLimitsPermission.createRestrictive()));
 
+		/** The computers to connect to, as version 2 writes them. */
+		@Nonnull
+		private List<NetworkConnectionPermission> regardingNetworkConnectionTargets = new ArrayList<>();
+
+		/** The ports to wait on, as version 2 writes them. */
+		@Nonnull
+		private List<NetworkListenerPermission> regardingNetworkListeners = new ArrayList<>();
+
 		/**
 		 * Sets the file system permissions.
 		 *
@@ -258,6 +344,37 @@ public record ResourceAccesses(@Nonnull List<FilePermission> regardingFileSystem
 		}
 
 		/**
+		 * Sets the computers the code may connect to, as version 2 writes them.
+		 *
+		 * @since 2.3.0
+		 * @author Markus Paulsen
+		 * @param regardingNetworkConnectionTargets the computers; must not be null.
+		 * @return the updated Builder.
+		 */
+		@Nonnull
+		public Builder regardingNetworkConnectionTargets(
+				@Nonnull List<NetworkConnectionPermission> regardingNetworkConnectionTargets) {
+			this.regardingNetworkConnectionTargets = new ArrayList<>(Objects.requireNonNull(
+					regardingNetworkConnectionTargets, "Network connection targets list must not be null"));
+			return this;
+		}
+
+		/**
+		 * Sets the ports the code may wait on, as version 2 writes them.
+		 *
+		 * @since 2.3.0
+		 * @author Markus Paulsen
+		 * @param regardingNetworkListeners the ports; must not be null.
+		 * @return the updated Builder.
+		 */
+		@Nonnull
+		public Builder regardingNetworkListeners(@Nonnull List<NetworkListenerPermission> regardingNetworkListeners) {
+			this.regardingNetworkListeners = new ArrayList<>(
+					Objects.requireNonNull(regardingNetworkListeners, "Network listeners list must not be null"));
+			return this;
+		}
+
+		/**
 		 * Builds a new ResourceAccesses instance.
 		 *
 		 * @since 2.0.0
@@ -275,7 +392,8 @@ public record ResourceAccesses(@Nonnull List<FilePermission> regardingFileSystem
 					Objects.requireNonNull(regardingCommandExecutions, "Command executions list must not be null"),
 					Objects.requireNonNull(regardingThreadCreations, "Thread creations list must not be null"),
 					Objects.requireNonNull(regardingPackageImports, "Package imports list must not be null"),
-					Objects.requireNonNull(regardingTimeouts, "Timeout list must not be null"));
+					Objects.requireNonNull(regardingTimeouts, "Timeout list must not be null"),
+					regardingNetworkConnectionTargets, regardingNetworkListeners);
 		}
 	}
 }

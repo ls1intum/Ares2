@@ -114,7 +114,7 @@ public final class ReportingUtils {
 			return privilegedOnlyReport(t, inspection, context, nonprivilegedFailureMessage.get());
 		}
 		return inspectedReport(t, inspection, ConfigurationUtils.getSecurityViolationFeedbackLevel(context),
-				ConfigurationUtils.findPolicyFileName(context));
+				ConfigurationUtils.findPolicySource(context));
 	}
 
 	/**
@@ -140,12 +140,12 @@ public final class ReportingUtils {
 	 */
 	private static Throwable privilegedOnlyReport(Throwable t, Inspection inspection, TestContext context,
 			String nonprivilegedFailureMessage) {
-		Optional<String> policyFile = ConfigurationUtils.findPolicyFileName(context);
+		SecurityViolationFeedback.PolicySource policy = ConfigurationUtils.findPolicySource(context);
 		if (inspection.violation() != null) {
-			return renderedViolation(t, inspection, levelForABlockedAction(context), policyFile);
+			return renderedViolation(t, inspection, levelForABlockedAction(context), policy);
 		}
 		if (t instanceof PrivilegedException) {
-			return inspectedReport(t, inspection, levelForABlockedAction(context), policyFile);
+			return inspectedReport(t, inspection, levelForABlockedAction(context), policy);
 		}
 		if (t.getClass() == TestAbortedException.class || ThrowableSanitizer.isJUnit4Assumption(t.getClass())) {
 			return abortReport(t, nonprivilegedFailureMessage);
@@ -235,10 +235,10 @@ public final class ReportingUtils {
 	public static List<String> linesOfCaughtRefusals(List<SecurityViolationFeedback.Violation> refusals,
 			TestContext context) {
 		SecurityViolationFeedbackLevel level = levelForABlockedAction(context);
-		Optional<String> policyFile = ConfigurationUtils.findPolicyFileName(context);
+		SecurityViolationFeedback.PolicySource policy = ConfigurationUtils.findPolicySource(context);
 		String test = context.testClass().map(Class::getSimpleName).orElse("") + "." //$NON-NLS-1$ //$NON-NLS-2$
 				+ context.testMethod().map(Method::getName).orElse(""); //$NON-NLS-1$
-		return refusals.stream().map(refusal -> SecurityViolationFeedback.render(refusal, level, policyFile))
+		return refusals.stream().map(refusal -> SecurityViolationFeedback.render(refusal, level, policy))
 				.map(text -> localized("reporting.caught.refusal", test, onOneLine(text))).distinct().toList(); //$NON-NLS-1$
 	}
 
@@ -270,9 +270,9 @@ public final class ReportingUtils {
 	 * otherwise the failure sanitised within the bound.
 	 */
 	private static Throwable inspectedReport(Throwable t, Inspection inspection, SecurityViolationFeedbackLevel level,
-			Optional<String> policyFile) {
+			SecurityViolationFeedback.PolicySource policy) {
 		if (inspection.violation() != null) {
-			return renderedViolation(t, inspection, level, policyFile);
+			return renderedViolation(t, inspection, level, policy);
 		}
 		return inspection.mayHideAViolation(level) ? unreadReport(t, inspection) : sanitizedWithin(t, inspection);
 	}
@@ -317,7 +317,7 @@ public final class ReportingUtils {
 		}
 		if (t instanceof PrivilegedException) {
 			return inspectedReport(t, inspection, ConfigurationUtils.getSecurityViolationFeedbackLevel(context),
-					ConfigurationUtils.findPolicyFileName(context));
+					ConfigurationUtils.findPolicySource(context));
 		}
 		return blockedActionReport(t, inspection, context);
 	}
@@ -366,7 +366,7 @@ public final class ReportingUtils {
 			return hidesTheTarget(level) ? sanitizedWithin(t, inspection) : t;
 		}
 		return renderedViolation(t, inspection, levelForABlockedAction(context),
-				ConfigurationUtils.findPolicyFileName(context));
+				ConfigurationUtils.findPolicySource(context));
 	}
 
 	/**
@@ -885,7 +885,7 @@ public final class ReportingUtils {
 	 * {@code LOW} show none.
 	 */
 	private static Throwable renderedViolation(Throwable t, Inspection inspection, SecurityViolationFeedbackLevel level,
-			Optional<String> policyFile) {
+			SecurityViolationFeedback.PolicySource policy) {
 		SecurityViolationFeedback.Violation violation = inspection.violation();
 		RefusalSink.markAsFailure(violation);
 		if (level == SecurityViolationFeedbackLevel.HIGH && inspection.complete() && !inspection.skipped()) {
@@ -894,8 +894,7 @@ public final class ReportingUtils {
 		if (level == SecurityViolationFeedbackLevel.HIGH) {
 			return violationByItself(inspection);
 		}
-		SecurityException rendered = new SecurityException(
-				SecurityViolationFeedback.render(violation, level, policyFile));
+		SecurityException rendered = new SecurityException(SecurityViolationFeedback.render(violation, level, policy));
 		rendered.setStackTrace(hidesTheTarget(level) ? new StackTraceElement[0]
 				: inspection.violationStack().toArray(new StackTraceElement[0]));
 		return rendered;

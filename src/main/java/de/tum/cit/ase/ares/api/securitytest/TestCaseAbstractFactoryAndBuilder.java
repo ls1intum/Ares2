@@ -10,6 +10,7 @@ import java.util.Optional;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
+import de.tum.cit.ase.ares.api.AresConstants;
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.AOPTestCase;
 import de.tum.cit.ase.ares.api.architecture.ArchitectureMode;
@@ -188,6 +189,9 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 	/** The file name of the policy these test cases come from; null if unknown. */
 	@Nullable
 	private String policyFileName;
+
+	/** The format version of the policy; the oldest one without a policy. */
+	private final int policyVersion;
 	// </editor-fold>
 
 	// </editor-fold>
@@ -290,6 +294,8 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 			this.testClasses = new ArrayList<>(Arrays.asList(projectScanner.scanForTestClasses()));
 		}
 		this.supervisedScopeWasDerived = securityPolicy == null;
+		this.policyVersion = securityPolicy == null ? AresConstants.MINIMUM_POLICY_VERSION
+				: securityPolicy.thisPolicyFileCompliesToThePolicyVersion();
 		// Reserved-package guard (#2): the supervised package - pinned by the policy or
 		// scanned from the project - must not fall under a trusted infrastructure
 		// prefix, or the supervised code would be trusted by name and bypass every
@@ -436,5 +442,14 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 	@Nonnull
 	protected Optional<String> policyFileName() {
 		return Optional.ofNullable(policyFileName);
+	}
+
+	/**
+	 * The version of the policy format these test cases come from.
+	 *
+	 * @return the version; the oldest one without a policy
+	 */
+	protected int policyVersion() {
+		return policyVersion;
 	}
 }

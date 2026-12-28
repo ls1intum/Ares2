@@ -9,6 +9,7 @@ import java.util.Objects;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
+import de.tum.cit.ase.ares.api.AresConstants;
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.architecture.ArchitectureMode;
@@ -108,7 +109,8 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 	 * <p>
 	 * A derived supervised package is refused before anything is written, since
 	 * nothing verifies it before the generated runtime checks use it. A plain
-	 * {@link JavaWriter} also gets the policy's file name, when one was recorded.
+	 * {@link JavaWriter} also gets the policy's file name, when one was recorded,
+	 * and its version.
 	 *
 	 * @param testFolderPath the directory to write into
 	 * @return the generated files
@@ -127,10 +129,12 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 				.toList();
 		List<JavaPhobosTestCase> phobos = this.phobosTestCases.stream()
 				.map(phobosTestCase -> (JavaPhobosTestCase) phobosTestCase).toList();
-		if (writer.getClass() == JavaWriter.class && policyFileName().isPresent()) {
+		if (writer.getClass() == JavaWriter.class
+				&& (policyFileName().isPresent() || policyVersion() > AresConstants.MINIMUM_POLICY_VERSION)) {
 			return ((JavaWriter) writer).writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,
 					essentialClasses, javaCreator.exemptedClassNames(), packageName, mainClassInPackageName,
-					architecture, aop, phobos, testBehaviorConfiguration(), policyFileName(), testFolderPath);
+					architecture, aop, phobos, testBehaviorConfiguration(), policyFileName(), policyVersion(),
+					testFolderPath);
 		}
 		return writer.writeTestCases(buildMode, architectureMode, aopMode, essentialPackages, essentialClasses,
 				javaCreator.exemptedClassNames(), packageName, mainClassInPackageName, architecture, aop, phobos,

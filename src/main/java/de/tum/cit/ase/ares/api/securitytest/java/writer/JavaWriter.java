@@ -17,6 +17,7 @@ import javax.annotation.Nonnull;
 
 import org.junit.platform.launcher.LauncherSessionListener;
 
+import de.tum.cit.ase.ares.api.AresConstants;
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.javaAOPTestCaseToolbox.JavaAOPTestCaseToolbox;
@@ -600,6 +601,29 @@ public class JavaWriter implements Writer {
 			@Nonnull List<JavaAOPTestCase> javaAOPTestCases, @Nonnull List<JavaPhobosTestCase> javaPhobosTestCases,
 			@Nonnull TestBehaviorConfiguration testBehaviorConfiguration, @Nonnull Optional<String> policyFile,
 			@Nonnull Path testFolderPath) {
+		return writeTestCases(buildMode, architectureMode, aopMode, essentialPackages, essentialClasses, testClasses,
+				packageName, mainClassInPackageName, javaArchitectureTestCases, javaAOPTestCases, javaPhobosTestCases,
+				testBehaviorConfiguration, policyFile, AresConstants.MINIMUM_POLICY_VERSION, testFolderPath);
+	}
+
+	/**
+	 * Writes security test cases like the overload without a version, and lets the
+	 * DEBUG hints propose entries that the policy's version can hold.
+	 *
+	 * @param policyFile    the policy's file name; empty when it is not known.
+	 * @param policyVersion the version of the policy format.
+	 * @return a list of paths to the created files
+	 * @see #writeTestCases(BuildMode, ArchitectureMode, AOPMode, List, List, List,
+	 *      String, String, List, List, List, TestBehaviorConfiguration, Path)
+	 */
+	@Nonnull
+	public List<Path> writeTestCases(@Nonnull BuildMode buildMode, @Nonnull ArchitectureMode architectureMode,
+			@Nonnull AOPMode aopMode, @Nonnull List<String> essentialPackages, @Nonnull List<String> essentialClasses,
+			@Nonnull List<String> testClasses, @Nonnull String packageName, @Nonnull String mainClassInPackageName,
+			@Nonnull List<JavaArchitectureTestCase> javaArchitectureTestCases,
+			@Nonnull List<JavaAOPTestCase> javaAOPTestCases, @Nonnull List<JavaPhobosTestCase> javaPhobosTestCases,
+			@Nonnull TestBehaviorConfiguration testBehaviorConfiguration, @Nonnull Optional<String> policyFile,
+			int policyVersion, @Nonnull Path testFolderPath) {
 		Objects.requireNonNull(testFolderPath, "testFolderPath must not be null");
 		Objects.requireNonNull(policyFile, "policyFile must not be null");
 		Path validatedTestFolderPath = confineToProject(testFolderPath);
@@ -624,7 +648,7 @@ public class JavaWriter implements Writer {
 				javaAOPTestCases, javaPhobosTestCases, testFolderPath));
 		written.addAll(createTestBehaviorSettingsFiles(testBehaviorConfiguration, validatedTestFolderPath));
 		GeneratedHookFiles.Contribution generated = failureReportingWriter
-				.write(testBehaviorConfiguration, packageName, validatedTestFolderPath, policyFile)
+				.write(testBehaviorConfiguration, packageName, validatedTestFolderPath, policyFile, policyVersion)
 				.and(strictTimeoutWriter.write(testBehaviorConfiguration, packageName, validatedTestFolderPath))
 				.and(new OutputMirroringWriter(hookFiles).write(testBehaviorConfiguration, packageName,
 						validatedTestFolderPath))

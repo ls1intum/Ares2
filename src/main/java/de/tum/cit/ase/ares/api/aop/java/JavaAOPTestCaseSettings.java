@@ -371,6 +371,33 @@ public final class JavaAOPTestCaseSettings {
 	private static volatile int[] portsAllowedToBeReceivedFrom = null;
 
 	/**
+	 * The computers a version 2 policy allows connecting to, also to send to them
+	 * and to receive from them.
+	 */
+	private static volatile String[] hostsAllowedToBeReached = null;
+
+	/**
+	 * The port of each of these computers, {@code 0} for every port.
+	 */
+	private static volatile int[] portsAllowedToBeReached = null;
+
+	/**
+	 * The ports a version 2 policy allows waiting on, {@code 0} for one the system
+	 * picks.
+	 */
+	private static volatile int[] portsAllowedToBeListenedOn = null;
+
+	/**
+	 * The addresses and ranges on other machines that may be served.
+	 */
+	private static volatile String[] sourcesAllowedToBeServed = null;
+
+	/**
+	 * The port each of these addresses may be served on.
+	 */
+	private static volatile int[] portsAllowedToBeServedOn = null;
+
+	/**
 	 * Commands that are allowed to be executed.
 	 */
 	private static volatile String[] commandsAllowedToBeExecuted = null;
@@ -786,6 +813,11 @@ public final class JavaAOPTestCaseSettings {
 		JavaAOPTestCaseSettings.portsAllowedToBeSentTo = null;
 		JavaAOPTestCaseSettings.hostsAllowedToBeReceivedFrom = null;
 		JavaAOPTestCaseSettings.portsAllowedToBeReceivedFrom = null;
+		JavaAOPTestCaseSettings.hostsAllowedToBeReached = null;
+		JavaAOPTestCaseSettings.portsAllowedToBeReached = null;
+		JavaAOPTestCaseSettings.portsAllowedToBeListenedOn = null;
+		JavaAOPTestCaseSettings.sourcesAllowedToBeServed = null;
+		JavaAOPTestCaseSettings.portsAllowedToBeServedOn = null;
 		JavaAOPTestCaseSettings.commandsAllowedToBeExecuted = null;
 		JavaAOPTestCaseSettings.argumentsAllowedToBePassed = null;
 		JavaAOPTestCaseSettings.threadClassAllowedToBeCreated = null;

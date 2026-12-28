@@ -6,6 +6,7 @@ import java.util.Optional;
 
 import javax.annotation.Nonnull;
 
+import de.tum.cit.ase.ares.api.AresConstants;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FailureFeedbackConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfiguration;
 
@@ -64,6 +65,11 @@ final class FailureReportingSources {
 
 	/** Placeholder for the policy's file name, a Java literal or {@code null}. */
 	private static final String POLICY_FILE = "@POLICY_FILE@";
+
+	/**
+	 * Placeholder for whether the policy's version has rules for ports to wait on.
+	 */
+	private static final String LISTENER_RULES = "@LISTENER_RULES@";
 
 	/**
 	 * Source text of the JUnit Jupiter hook, before the placeholders are filled.
@@ -1375,7 +1381,8 @@ final class FailureReportingSources {
 						rendered.setStackTrace(full.getStackTrace());
 					} else {
 						String phrase = "LOW".equals(@SETTINGS@.@LEVEL@) ? null
-								: phraseOf("protected".equals(kind) ? "file" : kind, operationOf(kind, action));
+								: phraseOf("protected".equals(kind) ? "file"
+										: "network.listener".equals(kind) ? "network" : kind, operationOf(kind, action));
 						rendered = new SecurityException(phrase == null
 								? @MESSAGES@.localized("reporting.security.violation.low")
 								: @MESSAGES@.localized("reporting.security.violation.medium", @MESSAGES@.localized(phrase)));
@@ -1402,12 +1409,40 @@ final class FailureReportingSources {
 							&& report.contains(@MESSAGES@.localized("security.advice.denial.reason.limit.used.up.thread"))) {
 						return @MESSAGES@.localized("reporting.security.violation.hint.limit", categoryOf(kind), policy);
 					}
+					if (@LISTENER_RULES@ && kind.startsWith("network")) {
+						return versionTwoNetworkHintOf("network.listener".equals(kind), target, report, policy);
+					}
 					String operation = operationOf(kind, action);
 					String entry = operation == null || !isExactTarget(kind, target) ? null : entryOf(kind, operation, target);
 					if (entry == null) {
 						return @MESSAGES@.localized("reporting.security.violation.hint.category", categoryOf(kind), policy);
 					}
 					return @MESSAGES@.localized("reporting.security.violation.hint", permissionOf(operation), target, policy)
+							+ System.lineSeparator() + entry;
+				}
+
+				/**
+				 * The DEBUG hint for a network access under policy version 2: the computer to
+				 * connect to or the port to wait on. A client that is not served gets only the
+				 * category, as the violation does not name its address.
+				 */
+				private static String versionTwoNetworkHintOf(boolean isListener, String target, String report, String policy) {
+					String category = isListener ? "regardingNetworkListeners" : "regardingNetworkConnections";
+					String connection = isExactTarget("network", target) ? networkEntryOf(target, "openConnections") : null;
+					String port = target.substring(target.lastIndexOf(':') + 1);
+					String entry = null;
+					if (!isListener && connection != null) {
+						entry = connection.lines().limit(2).collect(java.util.stream.Collectors.joining(System.lineSeparator()));
+					} else if (isListener && port.matches("[0-9]{1,5}")
+							&& !report.contains(@MESSAGES@.localized("security.advice.denial.reason.client.not.allowed"))) {
+						entry = "- listenOnThePort: " + Integer.parseInt(port);
+					}
+					if (entry == null) {
+						return @MESSAGES@.localized("reporting.security.violation.hint.category", category, policy);
+					}
+					String permission = isListener ? @MESSAGES@.localized("reporting.security.violation.permission.listen")
+							: @MESSAGES@.localized("reporting.security.violation.permission.connect");
+					return @MESSAGES@.localized("reporting.security.violation.hint", permission, target, policy)
 							+ System.lineSeparator() + entry;
 				}
 
@@ -1419,7 +1454,7 @@ final class FailureReportingSources {
 							: lower.contains("execute") ? "execute"
 									: lower.contains("create") ? "create"
 											: lower.contains("write") ? "overwrite" : "read";
-					case "network" -> "connect".equals(lower) ? "open"
+					case "network", "network.listener" -> "connect".equals(lower) ? "open"
 							: "send".equals(lower) || "receive".equals(lower) ? lower : null;
 					case "command" -> "execute".equals(lower) ? "execute" : null;
 					case "thread" -> "create".equals(lower) || "manipulate".equals(lower) ? lower : null;
@@ -1476,7 +1511,7 @@ final class FailureReportingSources {
 				private static String categoryOf(String kind) {
 					return switch (kind) {
 					case "file" -> "regardingFileSystemInteractions";
-					case "network" -> "regardingNetworkConnections";
+					case "network", "network.listener" -> "regardingNetworkConnections";
 					case "command" -> "regardingCommandExecutions";
 					case "thread" -> "regardingThreadCreations";
 					default -> "theFollowingResourceAccessesArePermitted";
@@ -1497,7 +1532,7 @@ final class FailureReportingSources {
 									: "execute".equals(operation) ? "executeAllFiles"
 											: "create".equals(operation) ? "createAllFiles"
 													: "overwrite".equals(operation) ? "overwriteAllFiles" : "readAllFiles");
-					case "network" -> networkEntryOf(target, "open".equals(operation) ? "openConnections"
+					case "network", "network.listener" -> networkEntryOf(target, "open".equals(operation) ? "openConnections"
 							: "send".equals(operation) ? "sendData" : "receiveData");
 					case "command" -> commandEntryOf(target);
 					default -> null;
@@ -1544,7 +1579,7 @@ final class FailureReportingSources {
 				 * one whole word of a command.
 				 */
 				private static boolean holdsAWildcard(String kind, String target) {
-					if ("network".equals(kind)) {
+					if (kind.startsWith("network")) {
 						int colon = target.lastIndexOf(':');
 						return colon < 0 ? "*".equals(target)
 								: "*".equals(target.substring(0, colon)) || "*".equals(target.substring(colon + 1));
@@ -1632,7 +1667,8 @@ final class FailureReportingSources {
 	 */
 	@Nonnull
 	static String jupiterHook(@Nonnull String messagesClass) {
-		return jupiterHook(messagesClass, Optional.empty(), FailureFeedbackConfiguration.DEFAULT_FAILURE_MESSAGE);
+		return jupiterHook(messagesClass, Optional.empty(), FailureFeedbackConfiguration.DEFAULT_FAILURE_MESSAGE,
+				AresConstants.MINIMUM_POLICY_VERSION);
 	}
 
 	/**
@@ -1641,13 +1677,16 @@ final class FailureReportingSources {
 	 * @param messagesClass  fully qualified name of the copied {@code Messages}.
 	 * @param policyFile     the policy's file name, empty when it is not known.
 	 * @param failureMessage the policy's message for other failures.
+	 * @param policyVersion  the version of the policy format, which the hints
+	 *                       follow.
 	 * @return the source text
 	 */
 	@Nonnull
 	static String jupiterHook(@Nonnull String messagesClass, @Nonnull Optional<String> policyFile,
-			@Nonnull String failureMessage) {
+			@Nonnull String failureMessage, int policyVersion) {
 		return fill(JUPITER_HOOK_SOURCE, messagesClass)
 				.replace(POLICY_FILE, policyFile.map(FailureReportingSources::javaLiteral).orElse("null"))
+				.replace(LISTENER_RULES, String.valueOf(policyVersion >= AresConstants.NETWORK_LISTENER_POLICY_VERSION))
 				.replace(FAILURE_MESSAGE, messageExpression(failureMessage));
 	}
 

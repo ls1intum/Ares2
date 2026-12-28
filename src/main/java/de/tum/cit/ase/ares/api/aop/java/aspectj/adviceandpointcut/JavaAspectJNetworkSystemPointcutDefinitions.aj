@@ -46,6 +46,7 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
 
     pointcut networkSendMethods(): (
             call(* java.net.Socket+.getOutputStream(..)) ||
+            call(* java.net.Socket+.sendUrgentData(..)) ||
             call(* java.net.DatagramSocket+.send(..)) ||
             call(* java.nio.channels.DatagramChannel+.send(..)) ||
             call(* java.nio.channels.DatagramChannel+.write(..)) ||

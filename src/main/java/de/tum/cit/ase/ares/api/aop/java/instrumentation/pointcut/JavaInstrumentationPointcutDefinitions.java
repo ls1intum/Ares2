@@ -999,7 +999,7 @@ public final class JavaInstrumentationPointcutDefinitions {
 	 * This map contains the methods which can send data over the network.
 	 */
 	public static final Map<String, List<String>> METHODS_WHICH_CAN_SEND_TO_NETWORK = Map.ofEntries(
-			Map.entry("java.net.Socket", List.of("getOutputStream")),
+			Map.entry("java.net.Socket", List.of("getOutputStream", "sendUrgentData")),
 			Map.entry("java.net.DatagramSocket", List.of("send")),
 			Map.entry("java.net.NetMulticastSocket", List.of("send")),
 			Map.entry("java.nio.channels.DatagramChannel", List.of("send", "write")),

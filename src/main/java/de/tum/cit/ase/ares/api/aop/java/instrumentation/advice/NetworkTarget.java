@@ -15,8 +15,36 @@ import javax.annotation.Nullable;
  * @param address  the address the call named, or {@code null} for a name only
  * @param computer whether the host surely names a computer to contact, and not
  *                 a file
+ * @param ownEnd   whether this is the code's own end, where it waits for others
+ *                 or serves one that connected
+ * @param client   who connected to that own end, or {@code null}
  */
-public record NetworkTarget(@Nullable String host, int port, @Nullable InetAddress address, boolean computer) {
+public record NetworkTarget(@Nullable String host, int port, @Nullable InetAddress address, boolean computer,
+		boolean ownEnd, @Nullable InetAddress client) {
+
+	/**
+	 * Creates a target that is not the code's own end.
+	 *
+	 * @param host     the host name or text
+	 * @param port     the port, or -1 if unknown
+	 * @param address  the address the call named, or {@code null} for a name only
+	 * @param computer whether the host surely names a computer
+	 */
+	public NetworkTarget(@Nullable String host, int port, @Nullable InetAddress address, boolean computer) {
+		this(host, port, address, computer, false, null);
+	}
+
+	/**
+	 * Returns the same place, marked as the code's own end.
+	 *
+	 * @param connected who connected to it, or {@code null} while the code only
+	 *                  starts to wait
+	 * @return the own end
+	 */
+	@Nonnull
+	public NetworkTarget asOwnEnd(@Nullable InetAddress connected) {
+		return new NetworkTarget(host, port, address, computer, true, connected);
+	}
 
 	/**
 	 * Creates a target whose host need not be the name of a computer.
