@@ -521,6 +521,7 @@ ArchRule rule = ArchRuleDefinition.noClasses()
 
 **Rule Components:**
 - **DescribedPredicate**: Tests if a method access is forbidden (prefix match on the target's full name)
+- **`ForbiddenMethodMatcher.matchesInheritedTarget`**: Finds a listed method that the code calls through a subclass inheriting it, for an entry with a parameter list. Both engines use it. Ares refuses a call on a class it cannot classify
 - **TransitivelyAccessesMethodsCondition**: Finds transitive access paths
 - **`.that(isNotAllowedClass(...))`**: Exempts classes on the `allowedClasses` allow-list (delegating to `ClassPermission.isAllowedClass`, which matches exact names; the allow-list already holds the classes each exempted class's own file lists as declared inside it)
 - **ArchRule**: Complete rule that can be checked against `JavaClasses`
@@ -620,7 +621,7 @@ AnalysisScope scope = Java9AnalysisScopeReader.instance.makeJavaBinaryAnalysisSc
     FileTools.readFile(FileTools.resolveFileOnSourceDirectory(
         "templates", "architecture", "java", "exclusions.txt")));
 
-ClassHierarchy classHierarchy = ClassHierarchyFactory.make(scope);
+ClassHierarchy classHierarchy = ClassHierarchyFactory.makeWithRoot(scope);
 ```
 
 **Exclusions File (excerpt of `exclusions.txt`):**
@@ -633,6 +634,10 @@ java/util/function.*
 ...
 ```
 (These JDK areas are excluded from the scope to keep the analysis fast; they are not relevant to the rules.)
+
+`makeWithRoot` keeps a student class even if the exclusions leave out its superclass, such as one extending `ArrayList` or `NoSuchElementException`, and hangs it below `java.lang.Object`. `make` drops such a class, and the graph then misses every call in it. Its superclass is then unknown, so `WalaRule` refuses to rule out that it inherits a forbidden method. `AbstractReceiverSelector` lets the graph follow methods of an abstract class that no analysed class extends.
+
+A submission whose methods are all abstract, such as an interface alone, has nothing to follow. `JavaWalaTestCase` then passes every rule that follows calls without building the graph. One limit remains: a default method of an interface that no analysed class implements is not in the graph. `WalaRule` checks its direct calls, but not what it reaches through a library.
 
 The scope and class hierarchy are cached per filtered classpath in a bounded LRU, so subsequent tests in the same JVM reuse them.
 
@@ -710,7 +715,7 @@ DefaultEntrypoint(
 The rule check is implemented in `WalaRule.check(CallGraph, Set<ClassPermission>)` (WalaRule.java:65-98). It is a **per-sink reverse-reachability** analysis, not a single forward DFS:
 
 1. **Collect forbidden sinks**: every `CGNode` whose method signature matches a forbidden entry (`isForbidden`; matching strips return types and normalises descriptors). The sinks are sorted by signature so the reported violation is deterministic across JVM runs.
-2. **Forward reachability**: a BFS over successor edges from the entry points (`forwardReachableFromEntrypoints`). If the call graph has **no entry points at all**, the check **fails closed** with a `SecurityException` (message key `security.architecture.wala.entrypoints.empty`) instead of silently passing, because an empty entry set means the analysis was mis-scoped.
+2. **Forward reachability**: a BFS over successor edges from the entry points (`forwardReachableFromEntrypoints`). If the call graph has **no entry points at all**, the check **fails closed** with a `SecurityException` (message key `security.architecture.wala.entrypoints.empty`) instead of silently passing, because an empty entry set means the analysis was mis-scoped. If the submission is known to be empty, `JavaTestCaseFactoryAndBuilder` runs no architecture check. `JavaCreator.submissionIsKnownToBeEmpty` decides this: the build has a valid report of `GradleSourceRoots.gradle`, no source folder holds source code apart from a `package-info.java`, and no main output of any language holds a class. Without that report, and with Maven, Ares cannot know every output, so no submission counts as empty.
 3. **Per-sink evaluation** (`evaluateSink`): for each entry-reachable sink, reverse-walk from the sink through *infrastructure frames only* and evaluate each distinct nearest-student approach `[nearestStudentFrame, ...infra..., sink]` the moment it is found. Each approach gets an entry-to-student prefix via reverse BFS (`reversePathToEntry`; if the nearest student frame is allow-listed, a prefix through a non-allowed student ancestor is preferred), and the full witness path is classified by `evaluatePath`.
 4. **Throw on the first genuine violation**: a path that survives classification produces an `AssertionError`. A backstop of 64 approaches per sink (`MAX_APPROACHES_PER_SINK`) bounds pathological graphs; hitting the bound is logged, never silently passed.
 

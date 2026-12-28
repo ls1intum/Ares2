@@ -908,4 +908,103 @@ class JavaWalaTestCaseExecutionTest {
 		assertTrue(createdCase.verdictInputsUnchanged(dependencies));
 		assertFalse(createdCase.verdictInputsUnchanged(dependencies + "changed"));
 	}
+
+	/** An interface that only declares a method. */
+	interface DeclaringFixture {
+
+		/** Declares a method without a body. */
+		void declare();
+	}
+
+	/** An annotation without any code. */
+	@interface AnnotationFixture {
+
+		/**
+		 * Declares a text.
+		 *
+		 * @return the text
+		 */
+		String value() default "";
+	}
+
+	/** An interface that deletes a file in a method with a body. */
+	interface DefaultMethodFixture {
+
+		/**
+		 * Deletes the given path.
+		 *
+		 * @param path the path to delete
+		 * @throws IOException if the deletion fails
+		 */
+		default void remove(Path path) throws IOException {
+			Files.delete(path);
+		}
+	}
+
+	/** An interface whose constant is worked out by code. */
+	interface ConstantFixture {
+
+		/** A value the class initialiser has to work out. */
+		List<String> VALUES = List.of("a", "b");
+
+		/** Declares a method, as the interface of a type does. */
+		void declare();
+	}
+
+	/**
+	 * Classes without any code pass every rule that follows calls, and no call
+	 * graph is built for them.
+	 *
+	 * @param supported the category
+	 */
+	@ParameterizedTest
+	@EnumSource(value = JavaArchitectureTestCaseSupported.class, names = { "FILESYSTEM_INTERACTION",
+			"NETWORK_CONNECTION", "COMMAND_EXECUTION", "THREAD_CREATION", "REFLECTION", "TERMINATE_JVM",
+			"SERIALIZATION", "CLASS_LOADING" })
+	void classesWithoutCodePassWithoutACallGraph(JavaArchitectureTestCaseSupported supported) {
+		AtomicInteger calls = new AtomicInteger();
+		JavaWalaTestCase testCase = testCase(supported,
+				new ClassFileImporter().importClasses(DeclaringFixture.class, AnnotationFixture.class),
+				countingSupplier(calls), uniquePermission());
+
+		assertDoesNotThrow(() -> testCase.executeArchitectureTestCase("WALA", ""));
+		assertEquals(0, calls.get());
+	}
+
+	/**
+	 * An interface with code in a method or in its initialiser is judged with a
+	 * call graph, and one that deletes a file is refused.
+	 */
+	@Test
+	void anInterfaceWithCodeIsJudged() {
+		AtomicInteger calls = new AtomicInteger();
+		SecurityException refusal = assertThrows(SecurityException.class,
+				() -> testCase(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION,
+						new ClassFileImporter().importClasses(DeclaringFixture.class, DefaultMethodFixture.class),
+						countingSupplier(calls), uniquePermission()).executeArchitectureTestCase("WALA", ""));
+		assertTrue(refusal.getMessage().contains("java.nio.file.Files.delete"), refusal.getMessage());
+		assertEquals(1, calls.get());
+
+		assertThrows(SecurityException.class,
+				() -> testCase(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION,
+						new ClassFileImporter().importClasses(ConstantFixture.class), countingSupplier(calls),
+						uniquePermission()).executeArchitectureTestCase("WALA", ""));
+		assertEquals(2, calls.get());
+	}
+
+	/**
+	 * No class at all is still refused, since the analysis may have looked in the
+	 * wrong place.
+	 */
+	@Test
+	void noClassAtAllIsStillRefused() {
+		AtomicInteger calls = new AtomicInteger();
+		SecurityException refusal = assertThrows(SecurityException.class,
+				() -> testCase(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION,
+						new ClassFileImporter().importClasses(), countingSupplier(calls), uniquePermission())
+								.executeArchitectureTestCase("WALA", ""));
+		assertEquals(1, calls.get());
+		assertTrue(refusal.getMessage().contains(Messages.localized("security.architecture.file.system.access")),
+				refusal.getMessage());
+	}
 }

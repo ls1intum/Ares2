@@ -98,7 +98,7 @@ public final class GradleReportedSourceRoots {
 		@Nonnull
 		public BuildToolConfiguration toConfiguration(@Nonnull Path projectRoot) {
 			return new BuildToolConfiguration(BuildMode.GRADLE, projectRoot, mainSources, testSources,
-					Objects.requireNonNull(mainOutput), Objects.requireNonNull(testOutput), true);
+					Objects.requireNonNull(mainOutput), Objects.requireNonNull(testOutput), true, true);
 		}
 	}
 

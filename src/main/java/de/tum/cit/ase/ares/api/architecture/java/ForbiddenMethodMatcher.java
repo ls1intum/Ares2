@@ -4,15 +4,23 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiPredicate;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+
+import com.tngtech.archunit.core.domain.JavaAccess;
+import com.tngtech.archunit.core.domain.JavaClass;
 
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.util.FileTools;
@@ -32,14 +40,17 @@ public final class ForbiddenMethodMatcher {
 
 	/**
 	 * JDK calls the secure baseline allows without a policy entry: a temp file
-	 * without a named directory, which always lands in the default temp directory.
-	 * The WALA analysis treats a call to one as allowed and does not look inside
-	 * it; ArchUnit's transitive check keeps the same two calls in its own copy.
+	 * without a named directory, which always lands in the default temp directory,
+	 * and creating an array of a class known only at run time. The WALA analysis
+	 * treats a call to one as allowed and does not look inside it; ArchUnit's
+	 * transitive check keeps the same calls in its own copy.
 	 */
 	private static final Set<String> STANDARD_ALLOWED_CALLS = Set.of(
 			canonicalise("java.io.File.createTempFile(java.lang.String, java.lang.String)"),
 			canonicalise("java.nio.file.Files.createTempFile(java.lang.String, java.lang.String, "
-					+ "java.nio.file.attribute.FileAttribute[])"));
+					+ "java.nio.file.attribute.FileAttribute[])"),
+			canonicalise("java.lang.reflect.Array.newInstance(java.lang.Class, int)"),
+			canonicalise("java.lang.reflect.Array.newInstance(java.lang.Class, int[])"));
 
 	/**
 	 * The first successful read of each pair of lists, keyed by the pair's ArchUnit
@@ -128,6 +139,179 @@ public final class ForbiddenMethodMatcher {
 		}
 		return actual.equals(forbidden) || actual.startsWith(forbidden + ".") || actual.startsWith(forbidden + "$")
 				|| actual.startsWith(forbidden + "(");
+	}
+
+	/**
+	 * Tells whether an access reaches a forbidden method through a subclass or
+	 * subinterface of the forbidden method's class, going by the imported and the
+	 * running classes.
+	 *
+	 * @param access    the access to check
+	 * @param forbidden the forbidden method's full name
+	 * @return {@code true} if the access reaches the forbidden method
+	 * @throws SecurityException if the target's class hierarchy cannot be
+	 *                           classified
+	 */
+	public static boolean matchesInheritedTarget(JavaAccess<?> access, String forbidden) {
+		return matchesInheritedTarget(access, forbidden,
+				(targetOwner,
+						forbiddenOwner) -> matchesUsingPartlyImportedTypes(importedTypesOf(access.getTargetOwner()),
+								forbiddenOwner)
+										.orElseThrow(() -> new SecurityException(Messages.localized(
+												"security.architecture.wala.inherited.target.hierarchy.incomplete",
+												targetOwner, forbiddenOwner)))
+										.booleanValue());
+	}
+
+	/**
+	 * Tells whether an access reaches a forbidden method through a subclass or
+	 * subinterface of the forbidden method's class.
+	 *
+	 * @param access                    the access to check
+	 * @param forbidden                 the forbidden method's full name
+	 * @param targetUnknownToTheRuntime decides for the names of the target's and
+	 *                                  the forbidden method's class, where the
+	 *                                  running Java does not know the target
+	 * @return {@code true} if the access reaches the forbidden method
+	 * @throws SecurityException if the target's class hierarchy cannot be
+	 *                           classified
+	 */
+	public static boolean matchesInheritedTarget(JavaAccess<?> access, String forbidden,
+			BiPredicate<String, String> targetUnknownToTheRuntime) {
+		String target = access.getTarget().getFullName();
+		int targetParenthesis = target.indexOf('(');
+		int forbiddenParenthesis = forbidden.indexOf('(');
+		if (targetParenthesis < 0 || forbiddenParenthesis < 0) {
+			return false;
+		}
+		int targetMethodSeparator = target.lastIndexOf('.', targetParenthesis);
+		int forbiddenMethodSeparator = forbidden.lastIndexOf('.', forbiddenParenthesis);
+		if (targetMethodSeparator < 0 || forbiddenMethodSeparator < 0) {
+			return false;
+		}
+		String forbiddenOwner = forbidden.substring(0, forbiddenMethodSeparator);
+		String forbiddenMethod = forbidden.substring(forbiddenMethodSeparator);
+		String targetMethod = target.substring(targetMethodSeparator);
+		if (forbiddenMethod.startsWith(".<init>") //$NON-NLS-1$
+				|| !matches(forbiddenOwner + targetMethod, forbidden)) {
+			return false;
+		}
+		JavaClass targetOwner = access.getTargetOwner();
+		if (forbiddenOwner.equals(targetOwner.getFullName())) {
+			return true;
+		}
+		Set<JavaClass> assignableTypes = importedTypesOf(targetOwner);
+		if (assignableTypes.stream().map(JavaClass::getFullName).anyMatch(forbiddenOwner::equals)) {
+			return true;
+		}
+		if (targetOwner.isFullyImported() && assignableTypes.stream().allMatch(JavaClass::isFullyImported)) {
+			return false;
+		}
+		return matchesUsingRuntimeHierarchy(targetOwner.getFullName(), forbiddenOwner)
+				.orElseGet(() -> targetUnknownToTheRuntime.test(targetOwner.getFullName(), forbiddenOwner));
+	}
+
+	/**
+	 * Decides inheritance for a class only the import knows. The import lists every
+	 * supertype of a fully imported type, so only the others are asked for in the
+	 * running Java.
+	 *
+	 * @param assignableTypes the class and its supertypes, as far as imported
+	 * @param forbiddenOwner  the class of the forbidden method
+	 * @return whether one of them inherits from the forbidden class, or empty if
+	 *         the runtime does not know one of them and no other one does
+	 */
+	private static Optional<Boolean> matchesUsingPartlyImportedTypes(Set<JavaClass> assignableTypes,
+			String forbiddenOwner) {
+		List<Optional<Boolean>> answers = assignableTypes.stream().filter(type -> !type.isFullyImported())
+				.map(type -> matchesUsingRuntimeHierarchy(type.getFullName(), forbiddenOwner)).toList();
+		if (answers.contains(Optional.of(Boolean.TRUE))) {
+			return Optional.of(Boolean.TRUE);
+		}
+		return answers.contains(Optional.<Boolean>empty()) ? Optional.empty() : Optional.of(Boolean.FALSE);
+	}
+
+	/**
+	 * Lists a class and its supertypes, as far as they were imported.
+	 *
+	 * @param targetOwner the class
+	 * @return the types it can be assigned to
+	 * @throws SecurityException if they cannot be listed
+	 */
+	private static Set<JavaClass> importedTypesOf(JavaClass targetOwner) {
+		try {
+			return targetOwner.getAllClassesSelfIsAssignableTo();
+		} catch (RuntimeException incompleteHierarchy) {
+			throw new SecurityException(Messages.localized("security.architecture.wala.inherited.target.unclassifiable",
+					targetOwner.getFullName()), incompleteHierarchy);
+		}
+	}
+
+	/**
+	 * Decides inheritance with the classes of the running Java.
+	 *
+	 * @param targetOwner    the class the access targets
+	 * @param forbiddenOwner the class of the forbidden method
+	 * @return whether the target class inherits from the forbidden one, or empty if
+	 *         the runtime does not know the target
+	 */
+	private static Optional<Boolean> matchesUsingRuntimeHierarchy(String targetOwner, String forbiddenOwner) {
+		Optional<Class<?>> targetClass = loadRuntimeClass(targetOwner);
+		if (targetClass.isEmpty()) {
+			return Optional.empty();
+		}
+		Optional<Class<?>> forbiddenClass = loadRuntimeClass(forbiddenOwner);
+		if (forbiddenClass.isPresent()) {
+			return Optional.of(forbiddenClass.get().isAssignableFrom(targetClass.get()));
+		}
+		return Optional.of(hasNamedSupertype(targetClass.get(), forbiddenOwner));
+	}
+
+	/**
+	 * Loads a class through the system class loader without initialising it.
+	 *
+	 * @param className the binary class name
+	 * @return the class, or empty if the runtime does not know it
+	 * @throws SecurityException if the class exists but cannot be linked
+	 */
+	private static Optional<Class<?>> loadRuntimeClass(String className) {
+		try {
+			return Optional.of(Class.forName(className, false, ClassLoader.getSystemClassLoader()));
+		} catch (ClassNotFoundException unavailableToRuntime) {
+			return Optional.empty();
+		} catch (LinkageError invalidRuntimeType) {
+			throw new SecurityException(
+					Messages.localized("security.architecture.wala.inherited.target.runtime.type.invalid", className),
+					invalidRuntimeType);
+		}
+	}
+
+	/**
+	 * Looks for a supertype by name, for a class the runtime does not know.
+	 *
+	 * @param targetClass    the class whose supertypes are read
+	 * @param forbiddenOwner the name to look for
+	 * @return whether the class or one of its supertypes has that name
+	 */
+	private static boolean hasNamedSupertype(Class<?> targetClass, String forbiddenOwner) {
+		Deque<Class<?>> pending = new ArrayDeque<>();
+		Set<Class<?>> visited = new HashSet<>();
+		pending.add(targetClass);
+		while (!pending.isEmpty()) {
+			Class<?> current = pending.removeFirst();
+			if (!visited.add(current)) {
+				continue;
+			}
+			if (forbiddenOwner.equals(current.getName())) {
+				return true;
+			}
+			Class<?> superclass = current.getSuperclass();
+			if (superclass != null) {
+				pending.addLast(superclass);
+			}
+			pending.addAll(List.of(current.getInterfaces()));
+		}
+		return false;
 	}
 
 	/**

@@ -1717,4 +1717,115 @@ public class CustomCallgraphBuilderTest {
 				() -> callHelper("validateClassPath", types, blanks + temporaryDirectory.toString()));
 		Assertions.assertThrows(SecurityException.class, () -> callHelper("validateClassPath", types, blanks));
 	}
+
+	/**
+	 * Names the class folder of a new Maven project, in which the classes of the
+	 * folder may use each other.
+	 *
+	 * @param name the project folder's name
+	 * @return the class folder, not created yet
+	 * @throws IOException if the project cannot be written
+	 */
+	private Path mavenOutput(String name) throws IOException {
+		Path project = Files.createDirectories(temporaryDirectory.resolve(name));
+		Files.writeString(project.resolve("pom.xml"), "<project/>");
+		return project.resolve("target/classes");
+	}
+
+	/**
+	 * Compiles a harmless student class beside the given one, both in package
+	 * {@code p}, and a library class in package {@code lib} that deletes a file.
+	 *
+	 * @param problemClass the source of the class {@code P}, without its package
+	 * @return the class folder
+	 * @throws IOException if the classes cannot be compiled
+	 */
+	private Path compileMixedSubmission(String problemClass) throws IOException {
+		return compileInto(mavenOutput("mixed"), testClassesPath(), java.util.Map.of("Plain.java",
+				"package p; public class Plain { public static int twice(int value) { return 2 * value; } }", "P.java",
+				"package p; " + problemClass, "Remover.java",
+				"package lib; public class Remover { public static void remove() { new java.io.File(\"x\").delete(); } }"));
+	}
+
+	/**
+	 * Checks the calls of package {@code p} for a deleted file, through the call
+	 * graph alone.
+	 *
+	 * @param classes the class folder
+	 */
+	private static void checkForDeletedFiles(Path classes) {
+		String classPath = classes.toString();
+		new WalaRule("Accesses file system", Set.of("java.io.File.delete()"))
+				.check(new CustomCallgraphBuilder(classPath).buildCallGraph(classPath, "p"));
+	}
+
+	/**
+	 * A submission of an ordinary class and one that extends a class the analysis
+	 * leaves out, or that is abstract, is followed into a library: the forbidden
+	 * call there is found and blamed on the problem class. The same class without
+	 * the call passes.
+	 *
+	 * @param source the class, with {@code CALL} where it calls the library
+	 * @throws IOException if the classes cannot be compiled
+	 */
+	@ParameterizedTest
+	@org.junit.jupiter.params.provider.ValueSource(strings = {
+			"public class P extends java.util.ArrayList<String> { void go() { CALL } }",
+			"public class P extends java.util.NoSuchElementException { void go() { CALL } }",
+			"public abstract class P { abstract int area(); void go() { CALL } }",
+			"public abstract class P { P() { CALL } abstract int area(); }",
+			"public abstract class P extends java.util.AbstractList<String> { void go() { CALL } }" })
+	void findsAForbiddenCallBesideAnOrdinaryClass(String source) throws IOException {
+		Path harmful = compileMixedSubmission(source.replace("CALL", "lib.Remover.remove();"));
+		AssertionError finding = Assertions.assertThrows(AssertionError.class, () -> checkForDeletedFiles(harmful));
+		Assertions.assertTrue(finding.getMessage().contains("java.io.File.delete()"), finding.getMessage());
+		Assertions.assertTrue(finding.getMessage().contains("p.P."), finding.getMessage());
+
+		FileUtils.deleteDirectory(harmful.toFile());
+		Path harmless = compileMixedSubmission(source.replace("CALL", ""));
+		Assertions.assertDoesNotThrow(() -> checkForDeletedFiles(harmless));
+	}
+
+	/**
+	 * A submission of one abstract class alone has entry points, so it is judged
+	 * rather than refused as empty.
+	 *
+	 * @throws IOException if the class cannot be compiled
+	 */
+	@Test
+	void judgesAnAbstractClassAlone() throws IOException {
+		Path classes = compileInto(temporaryDirectory.resolve("abstract"), testClassesPath(), java.util.Map.of("P.java",
+				"package p; public abstract class P { abstract int area(); int twice() { return 2 * area(); } }"));
+
+		Assertions.assertDoesNotThrow(() -> checkForDeletedFiles(classes));
+	}
+
+	/**
+	 * A class kept although its superclass is left out cannot prove that it does
+	 * not inherit a forbidden method, so a call on it is refused as unclassified,
+	 * even against a class the analysis leaves out as well.
+	 *
+	 * @throws IOException if the classes cannot be compiled
+	 */
+	@Test
+	void doesNotTrustAHierarchyWithAMissingSuperclass() throws IOException {
+		Path classes = compileInto(mavenOutput("inherited"), testClassesPath(), java.util.Map.of("Base.java",
+				"package p; public class Base extends java.util.ArrayList<String> { }", "Sub.java",
+				"package p; public class Sub extends Base { }", "User.java",
+				"package p; public class User { static Object use(Sub sub) { return sub.parallelStream(); } }"));
+		String classPath = classes.toString();
+		com.ibm.wala.ipa.cha.IClassHierarchy hierarchy = new CustomCallgraphBuilder(classPath).buildCallGraph(classPath)
+				.getClassHierarchy();
+		com.tngtech.archunit.core.domain.JavaAccess<?> call = new ClassFileImporter().importPath(classes).get("p.User")
+				.getAccessesFromSelf().stream().filter(access -> access.getTarget().getName().equals("parallelStream"))
+				.findFirst().orElseThrow();
+
+		for (String forbidden : List.of("java.util.Collection.parallelStream()", "java.io.File.parallelStream()")) {
+			SecurityException refusal = Assertions.assertThrows(SecurityException.class,
+					() -> WalaRule.matchesInheritedTarget(call, forbidden, hierarchy));
+			Assertions
+					.assertEquals(Messages.localized("security.architecture.wala.inherited.target.hierarchy.incomplete",
+							"p.Sub", forbidden.substring(0, forbidden.lastIndexOf('.'))), refusal.getMessage());
+		}
+	}
 }

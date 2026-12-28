@@ -1535,6 +1535,7 @@
 											<directory>${project.build.outputDirectory}</directory>
 											<includes>
 												<include>de/tum/cit/ase/ares/api/aop/java/JavaAOPTestCaseSettings.class</include>
+												<include>de/tum/cit/ase/ares/api/aop/java/JavaAOPTestCaseSettings$PhaseMark.class</include>
 												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/IgnoreValues.class</include>
 												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/*Target.class</include>
 												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/JavaInstrumentationAdvice*Toolbox.class</include>

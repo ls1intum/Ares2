@@ -7,6 +7,7 @@ import java.util.Collections;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 import com.tngtech.archunit.core.domain.JavaClasses;
@@ -63,6 +64,46 @@ public class JavaArchitectureTestCaseTest {
 		assertTrue(thrown.getMessage().contains("a.A.feed()"), thrown::getMessage);
 		assertTrue(thrown.getMessage().contains("java.util.concurrent.Executor.execute"), thrown::getMessage);
 		assertFalse(thrown.getMessage().contains("_aroundBody"), thrown::getMessage);
+	}
+
+	/**
+	 * A call that reaches the forbidden API through another method of the student
+	 * is reported with the API, not with that method.
+	 */
+	@Test
+	void theRefusalNamesTheForbiddenApiBehindTheStudentsOwnMethod() {
+		AssertionError error = new AssertionError("Rule 'Accesses file system' was violated (1 times):\n"
+				+ "Method <a.Main.main()> calls method <a.Store.write()> in (Main.java:3) transitively accesses <java.io.File.delete()> by [a.Store.write()->a.Store.clean()]");
+
+		SecurityException thrown = assertThrows(SecurityException.class,
+				() -> JavaArchitectureTestCase.parseErrorMessage(error));
+
+		assertTrue(thrown.getMessage().contains("a.Main.main()"), thrown::getMessage);
+		assertTrue(thrown.getMessage().contains("java.io.File.delete()"), thrown::getMessage);
+		assertFalse(thrown.getMessage().contains("a.Store"), thrown::getMessage);
+	}
+
+	/**
+	 * Any other report keeps its second name as the target: a direct call as
+	 * ArchUnit words it, and a WALA report in both languages, which ends in the
+	 * caller.
+	 *
+	 * @param detail the detail line of the report
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"Method <a.Main.main()> calls method <java.io.File.delete()> in (Main.java:3) accesses <java.io.File.delete()>",
+			"Method <a.Main.main()> calls method <java.io.File.delete()> in (File.java:9) accesses <a.Entry.start()>",
+			"Methode <a.Main.main()> ruft Methode <java.io.File.delete()> in (File.java:9) auf und greift auf <a.Entry.start()> zu" })
+	void theRefusalKeepsTheTargetOfAnyOtherCall(String detail) {
+		AssertionError error = new AssertionError("Rule 'Accesses file system' was violated (1 times):\n" + detail);
+
+		SecurityException thrown = assertThrows(SecurityException.class,
+				() -> JavaArchitectureTestCase.parseErrorMessage(error));
+
+		assertTrue(thrown.getMessage().contains("a.Main.main()"), thrown::getMessage);
+		assertTrue(thrown.getMessage().contains("java.io.File.delete()"), thrown::getMessage);
+		assertFalse(thrown.getMessage().contains("a.Entry"), thrown::getMessage);
 	}
 
 	@Test
