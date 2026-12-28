@@ -18,6 +18,7 @@ regardingTheSupervisedCode:
     regardingThreadCreations: [ ]
     regardingPackageImports:
       - importTheFollowingPackage: "java.io"
+      - importTheFollowingPackage: "java.nio"
       - importTheFollowingPackage: "java.nio.charset"
       - importTheFollowingPackage: "java.nio.file"
       - importTheFollowingPackage: "java.nio.file.attribute"

@@ -8,10 +8,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.UserDefinedFileAttributeView;
 
 /** Student code that names files in ways Java cannot turn into a path. */
 public final class UnreadableNameMain {
@@ -138,5 +140,16 @@ public final class UnreadableNameMain {
 	 */
 	public static void setTimeByAttributeName(String file) throws IOException {
 		Files.setAttribute(Path.of(file), "basic:lastModifiedTime", FileTime.fromMillis(0));
+	}
+
+	/**
+	 * Writes a user-defined attribute, whose name is no path.
+	 *
+	 * @param file the file
+	 * @throws IOException if writing it fails
+	 */
+	public static void writeOwnAttribute(String file) throws IOException {
+		Files.getFileAttributeView(Path.of(file), UserDefinedFileAttributeView.class).write("tag",
+				ByteBuffer.wrap(new byte[] { 1 }));
 	}
 }
