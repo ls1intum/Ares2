@@ -1462,6 +1462,13 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	// <editor-fold desc="Address lookups">
 
 	/**
+	 * The JDK method that names the stored list of fonts after this computer, when
+	 * a program draws or measures text on Linux for the first time.
+	 */
+	@Nonnull
+	private static final Set<String> FONT_LIST_NAMERS = Set.of("sun.font.FcFontConfiguration.getFcInfoFile");
+
+	/**
 	 * Checks whether a call may ask a name service, or the host itself, about an
 	 * address. {@link #addressLookupTarget} tells whether it does.
 	 *
@@ -1987,6 +1994,9 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		// </editor-fold>
 
 		if (isAddressLookup(declaringTypeName, methodName)) {
+			if (isJdkMethodActingWithoutStudentCode(restrictedPackage, FONT_LIST_NAMERS)) {
+				return;
+			}
 			refuseLookupOfOtherHost(addressLookupTarget(methodName, parameters, instance), networkSystemMethodToCheck,
 					studentCalledMethod, fullMethodSignature);
 			return;

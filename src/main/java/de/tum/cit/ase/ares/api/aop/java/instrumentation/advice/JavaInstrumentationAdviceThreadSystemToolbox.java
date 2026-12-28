@@ -582,6 +582,12 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	private static final Set<String> TASK_SUBSTITUTING_HOOKS = Set.of("newTaskFor", "decorateTask");
 
 	/**
+	 * The thread with which a fork-join pool waits until delayed tasks are due. The
+	 * pool starts it for the first one, from Java 25 on.
+	 */
+	private static final String POOL_DELAY_THREAD_CLASS = "java.util.concurrent.DelayScheduler";
+
+	/**
 	 * The task a {@code ThreadPoolExecutor} gives each thread it asks its thread
 	 * factory for.
 	 */
@@ -1029,13 +1035,13 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	/**
 	 * Tells whether a thread a pool starts runs only the pool's own work, since a
 	 * thread factory, which the supervised code may write, can return any thread.
-	 * It must be the JDK's own fork-join worker without a task, or a plain
-	 * {@code Thread} whose task is a JDK class: the {@code ThreadPoolExecutor}
-	 * worker, which runs only tasks handed to its pool, matched exactly, or a
-	 * {@code CompletableFuture} step, matched by its name prefix, which runs once.
+	 * It must be a JDK class without a task, the fork-join worker or the thread
+	 * that waits for delays, or a plain {@code Thread} whose task is a pool's
+	 * worker, matched exactly, or a {@code CompletableFuture} step, matched by its
+	 * name prefix.
 	 *
 	 * @param thread the thread about to start
-	 * @return whether it runs nothing but what the pool was handed
+	 * @return whether it runs only what the pool was handed
 	 */
 	private static boolean runsOnlyPoolWork(@Nonnull Thread thread) {
 		if (thread.getClass().getClassLoader() != null) {
@@ -1044,7 +1050,8 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		try {
 			Object task = readThreadTask(thread);
 			if (task == null) {
-				return thread instanceof ForkJoinWorkerThread;
+				return thread instanceof ForkJoinWorkerThread
+						|| POOL_DELAY_THREAD_CLASS.equals(thread.getClass().getName());
 			}
 			return thread.getClass() == Thread.class
 					&& (isPoolWorkerTask(task) || task.getClass().getClassLoader() == null
