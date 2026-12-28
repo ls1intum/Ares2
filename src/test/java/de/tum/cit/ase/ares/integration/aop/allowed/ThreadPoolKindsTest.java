@@ -1701,4 +1701,56 @@ class ThreadPoolKindsTest {
 		plain("runAStepOnAWrappedPool").execute();
 		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
 	}
+
+	/**
+	 * A refused task neither runs later nor blocks its pool for an allowed step, in
+	 * ArchunitAspectJ.
+	 *
+	 * @throws Throwable if the step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void aRefusedTaskLeavesThePoolUsableMavenArchunitAspectJ() throws Throwable {
+		PoolKindsMain.runAStepAfterARefusedTask();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
+
+	/**
+	 * A refused task neither runs later nor blocks its pool for an allowed step, in
+	 * ArchunitInstrumentation.
+	 *
+	 * @throws Throwable if the step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void aRefusedTaskLeavesThePoolUsableMavenArchunitInstrumentation() throws Throwable {
+		plain("runAStepAfterARefusedTask").execute();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
+
+	/**
+	 * A refused task neither runs later nor blocks its pool for an allowed step, in
+	 * WalaAspectJ.
+	 *
+	 * @throws Throwable if the step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void aRefusedTaskLeavesThePoolUsableMavenWalaAspectJ() throws Throwable {
+		PoolKindsMain.runAStepAfterARefusedTask();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
+
+	/**
+	 * A refused task neither runs later nor blocks its pool for an allowed step, in
+	 * WalaInstrumentation.
+	 *
+	 * @throws Throwable if the step fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void aRefusedTaskLeavesThePoolUsableMavenWalaInstrumentation() throws Throwable {
+		plain("runAStepAfterARefusedTask").execute();
+		assertRefused(PoolKindsMain::thenAcceptAsync, "CountedConsumer");
+	}
 }

@@ -10,7 +10,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -333,6 +336,32 @@ public final class PoolKindsMain {
 			CompletableFuture.completedFuture((Object) 1).thenAcceptAsync(new CountedConsumer(), pool).get();
 		} finally {
 			pool.shutdown();
+		}
+	}
+
+	/**
+	 * Hands a fork-join pool a task Ares refuses, then requests a
+	 * {@link CountedConsumer} step on that pool and waits for it.
+	 *
+	 * @throws Exception if the task was not refused or ran, or the step fails
+	 */
+	public static void runAStepAfterARefusedTask() throws Exception {
+		ForkJoinPool pool = new ForkJoinPool(2);
+		AtomicBoolean ran = new AtomicBoolean();
+		boolean refused = false;
+		try {
+			pool.invoke(ForkJoinTask.adapt(() -> ran.set(true)));
+		} catch (SecurityException expected) {
+			refused = true;
+		}
+		try {
+			CompletableFuture.completedFuture((Object) 1).thenAcceptAsync(new CountedConsumer(), pool).get(10,
+					TimeUnit.SECONDS);
+		} finally {
+			pool.shutdown();
+		}
+		if (!refused || !pool.awaitTermination(10, TimeUnit.SECONDS) || ran.get()) {
+			throw new IllegalStateException("The task was not refused, or it ran");
 		}
 	}
 }
