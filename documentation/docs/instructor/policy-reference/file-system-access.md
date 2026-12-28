@@ -104,7 +104,7 @@ Ares takes the temp directory from the values the Java Virtual Machine (JVM) sta
 
 `java.util.prefs.Preferences` counts as file access, but its backing store has no path to name, so only an entry `"*"` for the action concerned permits it.
 
-An XML parser counts as reading a file, even when the document is in memory: `DocumentBuilder`, `SAXParser` and `XMLReader` need an entry with `readAllFiles: true`. With AspectJ, a document held in a string needs that entry for the project folder, `"${PROJECT_ROOT}"`, or for `"*"`. With instrumentation, Ares refuses an XML catalogue opened with `CatalogManager`, even under an entry for that file.
+An XML parser counts as reading a file, even when the document is in memory: `DocumentBuilder`, `SAXParser` and `XMLReader` need an entry with `readAllFiles: true`. With AspectJ, a document held in a string needs that entry for the project folder, `"${PROJECT_ROOT}"`, or for `"*"`.
 
 Ares's own files, such as its messages, need no entry either. Ares reads them itself, not on behalf of the student code, so no rule about their names is needed. A file that merely has the same name as one of Ares's files gets the same check as any other.
 
@@ -169,6 +169,16 @@ The protection covers the file-system calls Ares checks, as every file rule does
 Ares judges a path where the file system takes it. A link that points to a file that does not exist yet counts as that file, since writing through the link creates it there. Ares refuses a link it cannot follow, such as a loop of links.
 
 A secure directory stream (`SecureDirectoryStream`) can name a file relative to the folder it opened. Ares refuses such a relative name, as it cannot tell which folder the stream holds without opening internals of the JDK (`sun.nio.fs`) to the student code too. Only a call that reads can use one, and only where the policy allows reading every path. Name the file by its absolute path instead, and Ares checks it like any other path. For the same reason Ares refuses `getFileAttributeView` without a file name, which changes the opened folder itself, even where the policy allows changing that folder. `getFileAttributeView` on such a stream counts as overwriting the file it names, since the view can change the file's times and permissions.
+
+### Names that are no path
+
+Java cannot turn some names into a path, such as a name with a NUL character. On Windows, a name with a second colon is one too. Windows still opens a file under `notes.txt::$DATA`, and that file is `notes.txt` itself. Ares cannot compare such a name with an entry, so it refuses the call in most cases.
+
+- Reading under such a name needs `readAllFiles` for `"*"`, and running it needs `executeAllFiles` for `"*"`. Asking about it needs any entry for `"*"`.
+- While Ares protects the policy files, it refuses to write, create or delete under such a name, even with an entry for `"*"`. The name could stand for a policy file. In Precompile, which has no such protection, entries for `"*"` with the matching permissions allow it.
+- Ares judges a `file:` URL by the file that the Java library opens for it. The URL can hold a space or a relative name. The rules above hold for a URL that names no file, such as one with a broken `%` code. They hold for a URL that names one file by its parts and another by its text, and for one that the code gave its own `URLStreamHandler`. They hold as well for a `java.net.URI` that Java cannot turn into a path, such as `file:notes.txt`.
+
+Text that names no file, such as the text to write or the name of an attribute, can hold any character. One exception is text that the code gives to the constructor of its own `Writer` class. Ares can refuse it there when it is no valid file name.
 
 ## Notes
 

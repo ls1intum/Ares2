@@ -3,6 +3,8 @@ package de.tum.cit.ase.ares.api.internal;
 import static de.tum.cit.ase.ares.api.localization.Messages.localized;
 
 import java.lang.reflect.Method;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -366,7 +368,7 @@ public final class SecurityViolationFeedback {
 	private static boolean isExpressible(Violation violation) {
 		String target = violation.target();
 		return switch (kindOf(violation)) {
-		case "file" -> !target.contains("${") && !PREFERENCES_BACKING_STORE.equals(target)
+		case "file" -> !target.contains("${") && !PREFERENCES_BACKING_STORE.equals(target) && isPath(target)
 				&& acceptedSafely(target, PolicyValueValidator.FILE_PATH_PATTERN);
 		case "command" -> !target.contains("${") && !target.contains(" ")
 				&& acceptedSafely(target, PolicyValueValidator.COMMAND_PATTERN);
@@ -374,6 +376,23 @@ public final class SecurityViolationFeedback {
 				.allMatch(name -> acceptedSafely(name, JavaNameRules.INSTANCE::matchesPackageImport));
 		default -> true;
 		};
+	}
+
+	/**
+	 * Whether a name is a path an entry can hold. Only the entry for every path
+	 * covers a name Java cannot turn into a path, or a {@code file:} address Ares
+	 * could not read.
+	 *
+	 * @param name the name.
+	 * @return true for a path
+	 */
+	private static boolean isPath(String name) {
+		try {
+			Path.of(name);
+			return !name.regionMatches(true, 0, "file:", 0, "file:".length());
+		} catch (InvalidPathException unreadable) {
+			return false;
+		}
 	}
 
 	/**

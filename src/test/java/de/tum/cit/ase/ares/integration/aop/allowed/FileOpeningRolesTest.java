@@ -3469,24 +3469,14 @@ class FileOpeningRolesTest {
 	static Stream<String> allowedNamedFileScenarios() {
 		return Stream.of("read:keyStore", "read:keyStoreParameter", "read:keyStoreBuilder", "read:typedKeyStoreBuilder",
 				"read:midiSequence", "read:midiFormat", "read:audioFormat", "read:iccProfile", "read:schema",
-				"read:schemaAddress", "read:httpBody", "create:midi", "create:audio", "create:icc", "create:httpBody",
-				"create:httpSubscriber", "overwrite:midi", "overwrite:audio", "overwrite:icc", "overwrite:httpBody",
-				"overwrite:httpSubscriber", "appendToExisting", "downloadNew", "download", "read:xmlSource",
-				"create:xmlResult", "overwrite:xmlResult", "create:serializer", "create:serializerPath",
-				"create:serializerParent", "serializerSpace", "overwrite:serializer", "create:midiWriter",
-				"overwrite:midiWriter", "builtInProfiles", "overwrite:audioOfUnknownLength", "profileOnSearchPath",
-				"profileBehindASkippedLink", "profileBehindAnInvalidFolder");
-	}
-
-	/**
-	 * Lists the allowed XML catalogues. AspectJ lets the JDK open them.
-	 * Instrumentation refuses them whatever the policy says, because it takes the
-	 * address given to the parser for a file name.
-	 *
-	 * @return the scenario names
-	 */
-	static Stream<String> allowedXmlFileScenarios() {
-		return Stream.of("read:catalog", "read:catalogResolver");
+				"read:schemaAddress", "read:catalog", "read:catalogResolver", "read:httpBody", "create:midi",
+				"create:audio", "create:icc", "create:httpBody", "create:httpSubscriber", "overwrite:midi",
+				"overwrite:audio", "overwrite:icc", "overwrite:httpBody", "overwrite:httpSubscriber",
+				"appendToExisting", "downloadNew", "download", "read:xmlSource", "create:xmlResult",
+				"overwrite:xmlResult", "create:serializer", "create:serializerPath", "create:serializerParent",
+				"serializerSpace", "overwrite:serializer", "create:midiWriter", "overwrite:midiWriter",
+				"builtInProfiles", "overwrite:audioOfUnknownLength", "profileOnSearchPath", "profileBehindASkippedLink",
+				"profileBehindAnInvalidFolder");
 	}
 
 	/**
@@ -3495,8 +3485,7 @@ class FileOpeningRolesTest {
 	 * @return the scenario names
 	 */
 	static Stream<String> allowedNamedFileAspectJScenarios() {
-		return Stream.concat(allowedNamedFileScenarios(),
-				Stream.concat(allowedXmlFileScenarios(), Stream.of("writeWithoutRead:audioOfUnknownLength")));
+		return Stream.concat(allowedNamedFileScenarios(), Stream.of("writeWithoutRead:audioOfUnknownLength"));
 	}
 
 	/**
@@ -3902,21 +3891,6 @@ class FileOpeningRolesTest {
 	}
 
 	/**
-	 * Asserts that instrumentation refuses an allowed XML catalogue, and that the
-	 * message names what it took for a file. A parser's address is no path on
-	 * Windows, so the catalogues run elsewhere only.
-	 *
-	 * @param scenario the call
-	 */
-	private static void assertAllowedXmlFileIsRefused(String scenario) {
-		Assumptions.assumeTrue(File.separatorChar == '/', "a file: address is no path on Windows");
-		String expected = "readOnly/read.xml via javax.xml.parsers.SAXParser.parse";
-		AssertionError refusal = assertThrows(AssertionError.class, () -> runNamedFile(scenario));
-		assertTrue(refusal.getCause() instanceof SecurityException, () -> "not refused by Ares: " + refusal);
-		assertTrue(refusal.getCause().getMessage().contains(expected), refusal.getCause()::getMessage);
-	}
-
-	/**
 	 * ArchunitAspectJ: the JDK may open a named file the policy allows.
 	 *
 	 * @param scenario the call
@@ -4026,32 +4000,6 @@ class FileOpeningRolesTest {
 	@Policy(value = WALAINSTRUMENTATION, withinPath = NAMED_FILE_WITHIN_PATH)
 	void refusedNamedFileMavenWalaInstrumentation(String scenario) throws Exception {
 		runNamedFile(scenario);
-	}
-
-	/**
-	 * ArchunitInstrumentation: an XML catalogue the policy allows is still refused.
-	 *
-	 * @param scenario the call
-	 */
-	@Public
-	@ParameterizedTest
-	@MethodSource("allowedXmlFileScenarios")
-	@Policy(value = ARCHUNITINSTRUMENTATION, withinPath = NAMED_FILE_WITHIN_PATH)
-	void allowedXmlNamedFileIsRefusedMavenArchunitInstrumentation(String scenario) {
-		assertAllowedXmlFileIsRefused(scenario);
-	}
-
-	/**
-	 * WalaInstrumentation: an XML catalogue the policy allows is still refused.
-	 *
-	 * @param scenario the call
-	 */
-	@Public
-	@ParameterizedTest
-	@MethodSource("allowedXmlFileScenarios")
-	@Policy(value = WALAINSTRUMENTATION, withinPath = NAMED_FILE_WITHIN_PATH)
-	void allowedXmlNamedFileIsRefusedMavenWalaInstrumentation(String scenario) {
-		assertAllowedXmlFileIsRefused(scenario);
 	}
 
 	/**
