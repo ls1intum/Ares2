@@ -315,38 +315,56 @@ public abstract aspect JavaAspectJAbstractAdviceDefinitions {
 	}
 
 	/**
-	 * Retrieves a localised message based on a key and optional arguments.
-	 * <p>
-	 * Description: Attempts to fetch a localized string from the Messages class
-	 * using reflection. Falls back to the key if localization fails.
+	 * Gives the text for a key in the active language. A key without a text, or
+	 * without the class holding the texts, stands for itself.
 	 *
 	 * @param key  the localization key identifying the message
 	 * @param args optional arguments to format the localized message
-	 * @return the localized message string, or the key itself if localization fails
+	 * @return the text, or the key itself if there is none
 	 * @since 2.0.0
 	 * @author Markus Paulsen
 	 */
 	@Nonnull
 	public static String localize(@Nonnull String key, @Nullable Object... args) {
+		return localizeFrom(messagesLoader(), key, args);
+	}
+
+	/**
+	 * Gives the class loader the message texts come from: the one that loaded these
+	 * checks, or the application's where that is the boot loader. Never the current
+	 * thread's, which student code can replace and which would then run during a
+	 * check.
+	 *
+	 * @return the class loader of the message texts
+	 */
+	@Nonnull
+	static ClassLoader messagesLoader() {
+		ClassLoader own = JavaAspectJAbstractAdviceDefinitions.class.getClassLoader();
+		return own != null ? own : ClassLoader.getSystemClassLoader();
+	}
+
+	/**
+	 * Does what {@link #localize} does with the texts one class loader finds. An
+	 * answer that is no text yields a fixed key. Asking {@code localize} for that
+	 * text instead could repeat until the stack overflows.
+	 *
+	 * @param loader the class loader to find the texts with
+	 * @param key    the localization key identifying the message
+	 * @param args   optional arguments to format the localized message
+	 * @return the text, or a key if there is none
+	 */
+	@Nonnull
+	private static String localizeFrom(@Nonnull ClassLoader loader, @Nonnull String key, @Nullable Object... args) {
 		try {
 			@Nonnull
-			Class<?> messagesClass = Class.forName("de.tum.cit.ase.ares.api.localization.Messages", true,
-					Thread.currentThread().getContextClassLoader());
+			Class<?> messagesClass = Class.forName("de.tum.cit.ase.ares.api.localization.Messages", true, loader);
 			@Nonnull
 			Method localized = messagesClass.getDeclaredMethod("localized", String.class, Object[].class);
 			@Nullable
 			Object result = localized.invoke(null, key, args);
-			if (result instanceof String str) {
-				return str;
-			} else {
-				// Do not recurse through localize() here: if the Messages method returns a
-				// non-String, a nested localize() call could hit this same branch and recurse
-				// until the stack overflows. Return the raw key instead.
-				return "security.localization.method.return.type";
-			}
+			return result instanceof String str ? str : "security.localization.method.return.type";
 		} catch (ClassNotFoundException | NoSuchMethodException | InvocationTargetException
 				| IllegalAccessException e) {
-			// Fallback: Return the key if localization fails
 			return key;
 		}
 	}

@@ -463,14 +463,25 @@ public abstract class AdviceBaseContract {
 	}
 
 	/**
-	 * Without the message texts on the class path of the current thread, a text is
-	 * replaced by its key.
+	 * The class loader of the current thread, which student code can replace, does
+	 * not decide which text is shown and is not asked for it.
+	 */
+	@Test
+	void theLoaderOfTheThreadDoesNotChooseTheTexts() {
+		String key = "security.advice.no.such.field.exception";
+		assertThat((String) withContextLoader(silentMessagesLoader(),
+				() -> call("localize", new Class<?>[] { String.class, Object[].class }, key, new Object[] { "x" })))
+						.isEqualTo(Messages.localized(key, "x"));
+	}
+
+	/**
+	 * Without the message texts, a text is replaced by its key.
 	 */
 	@Test
 	void withoutMessageTextsTheKeyIsShown() {
-		assertThat((String) withContextLoader(new ClassLoader(null) {
-		}, () -> call("localize", new Class<?>[] { String.class, Object[].class }, "some.key", new Object[0])))
-				.isEqualTo("some.key");
+		assertThat((String) call("localizeFrom", new Class<?>[] { ClassLoader.class, String.class, Object[].class },
+				new ClassLoader(null) {
+				}, "some.key", new Object[0])).isEqualTo("some.key");
 	}
 
 	/**
@@ -479,8 +490,8 @@ public abstract class AdviceBaseContract {
 	 */
 	@Test
 	void aMessageClassWithoutTextYieldsTheFixedKey() {
-		assertThat((String) withContextLoader(silentMessagesLoader(),
-				() -> call("localize", new Class<?>[] { String.class, Object[].class }, "some.key", new Object[0])))
+		assertThat((String) call("localizeFrom", new Class<?>[] { ClassLoader.class, String.class, Object[].class },
+				silentMessagesLoader(), "some.key", new Object[0]))
 						.isEqualTo("security.localization.method.return.type");
 	}
 

@@ -70,7 +70,7 @@ public final class IgnoreValues {
 		try {
 			@Nonnull
 			Class<?> messagesClass = Class.forName("de.tum.cit.ase.ares.api.localization.Messages", true,
-					Thread.currentThread().getContextClassLoader());
+					IgnoreValues.class.getClassLoader());
 			@Nonnull
 			Method localized = messagesClass.getDeclaredMethod("localized", String.class, Object[].class);
 			@Nullable
