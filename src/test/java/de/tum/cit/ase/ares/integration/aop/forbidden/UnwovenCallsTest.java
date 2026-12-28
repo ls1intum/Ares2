@@ -346,9 +346,10 @@ class UnwovenCallsTest {
 
 	/**
 	 * Starts each kind of thread once, as the policy permits, and once more, which
-	 * is refused. With AspectJ the policy permits one of each, so an override and
-	 * the call through {@code super} in it count once. Instrumentation counts both
-	 * and the thread of the executor, so its policies permit two and one more.
+	 * is refused. A thread whose class overrides {@code start} counts once. With
+	 * AspectJ an executor's override and the call through {@code super} in it count
+	 * once too. Instrumentation counts the other task the override hands on as
+	 * well, so its policies permit two.
 	 */
 	private static void threads() {
 		assertDoesNotThrow(UnwovenCallsMain::startThroughMethodReference);

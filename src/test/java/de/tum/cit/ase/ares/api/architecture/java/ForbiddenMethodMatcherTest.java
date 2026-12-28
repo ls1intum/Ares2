@@ -208,9 +208,22 @@ class ForbiddenMethodMatcherTest {
 		assertThat(ForbiddenMethodMatcher.effectiveMethods(file)).isEqualTo(Set.of("java.lang.System.exit(int)"));
 	}
 
-	/** Only the two plain temporary-file calls are allowed by default. */
+	/**
+	 * Only the plain temporary-file calls and creating an array are allowed by
+	 * default, not reading or changing an array through reflection.
+	 */
 	@Test
-	void allowsOnlyTheStandardTemporaryFileCalls() {
+	void allowsOnlyTheStandardCalls() {
+		assertThat(
+				ForbiddenMethodMatcher.isStandardAllowed("java.lang.reflect.Array.newInstance(java.lang.Class, int)"))
+						.isTrue();
+		assertThat(ForbiddenMethodMatcher
+				.isStandardAllowed("java.lang.reflect.Array.newInstance(Ljava/lang/Class;[I)Ljava/lang/Object;"))
+						.isTrue();
+		assertThat(ForbiddenMethodMatcher
+				.isStandardAllowed("java.lang.reflect.Array.set(java.lang.Object, int, java.lang.Object)")).isFalse();
+		assertThat(ForbiddenMethodMatcher.isStandardAllowed("java.lang.reflect.Array.get(java.lang.Object, int)"))
+				.isFalse();
 		assertThat(ForbiddenMethodMatcher.isStandardAllowed(null)).isFalse();
 		assertThat(ForbiddenMethodMatcher
 				.isStandardAllowed("java.io.File.createTempFile(java.lang.String, java.lang.String)")).isTrue();

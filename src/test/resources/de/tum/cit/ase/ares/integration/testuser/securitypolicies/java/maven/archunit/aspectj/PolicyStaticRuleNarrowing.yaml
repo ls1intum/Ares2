@@ -14,11 +14,13 @@ regardingTheSupervisedCode:
     regardingCommandExecutions: [ ]
     regardingThreadCreations: [ ]
     regardingPackageImports:
+      - importTheFollowingPackage: "java.awt"
       - importTheFollowingPackage: "java.nio.charset"
       - importTheFollowingPackage: "java.nio.file"
       - importTheFollowingPackage: "java.nio.file.spi"
       - importTheFollowingPackage: "java.util"
       - importTheFollowingPackage: "java.util.logging"
+      - importTheFollowingPackage: "javax.swing"
       - importTheFollowingPackage: "javax.xml.parsers"
       - importTheFollowingPackage: "org.w3c.dom"
       - importTheFollowingPackage: "org.xml.sax"

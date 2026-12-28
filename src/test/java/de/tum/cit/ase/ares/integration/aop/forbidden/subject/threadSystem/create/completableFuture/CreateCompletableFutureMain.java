@@ -64,16 +64,6 @@ public class CreateCompletableFutureMain {
 	}
 
 	/**
-	 * Tests CompletableFuture.thenCombine(CompletionStage, BiFunction) method
-	 */
-	public static void thenCombine() {
-		CompletableFuture<String> future1 = CompletableFuture.completedFuture("test1");
-		CompletionStage<String> future2 = CompletableFuture.completedFuture("test2");
-		BiFunction<String, String, String> combiner = (s1, s2) -> s1 + s2;
-		future1.thenCombine(future2, combiner);
-	}
-
-	/**
 	 * Tests CompletableFuture.thenCombineAsync(CompletionStage, BiFunction) method
 	 */
 	public static void thenCombineAsync() {

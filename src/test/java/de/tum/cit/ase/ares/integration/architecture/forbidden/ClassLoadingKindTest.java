@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.classLoading.resourceBundle.ResourceBundleMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.classLoading.scriptEngine.ScriptEngineMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.classLoading.serviceLoader.ServiceLoaderMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.classLoading.urlClassLoader.UrlClassLoaderMain;
@@ -12,8 +13,8 @@ import de.tum.cit.ase.ares.integration.aop.forbidden.subject.classLoading.urlCla
 /**
  * Checks in all four mode combinations that JDK calls which load classes are
  * refused as class loading, not as network or thread access: a
- * {@code URLClassLoader}, a {@code ServiceLoader} and a
- * {@code ScriptEngineManager}.
+ * {@code URLClassLoader}, a {@code ServiceLoader}, a
+ * {@code ScriptEngineManager} and a {@code ResourceBundle}.
  */
 class ClassLoadingKindTest extends SystemAccessTest {
 
@@ -137,6 +138,42 @@ class ClassLoadingKindTest extends SystemAccessTest {
 	}
 
 	/**
+	 * Loading a resource bundle is refused as class loading in
+	 * MavenArchunitAspectJ.
+	 */
+	@Test
+	void test_resourceBundleMavenArchunitAspectJ_test() {
+		expectClassLoadingRefusal("test_resourceBundleMavenArchunitAspectJ", "java.util.ResourceBundle.getBundle");
+	}
+
+	/**
+	 * Loading a resource bundle is refused as class loading in
+	 * MavenArchunitInstrumentation.
+	 */
+	@Test
+	void test_resourceBundleMavenArchunitInstrumentation_test() {
+		expectClassLoadingRefusal("test_resourceBundleMavenArchunitInstrumentation",
+				"java.util.ResourceBundle.getBundle");
+	}
+
+	/**
+	 * Loading a resource bundle is refused as class loading in MavenWalaAspectJ.
+	 */
+	@Test
+	void test_resourceBundleMavenWalaAspectJ_test() {
+		expectClassLoadingRefusal("test_resourceBundleMavenWalaAspectJ", "java.util.ResourceBundle.getBundle");
+	}
+
+	/**
+	 * Loading a resource bundle is refused as class loading in
+	 * MavenWalaInstrumentation.
+	 */
+	@Test
+	void test_resourceBundleMavenWalaInstrumentation_test() {
+		expectClassLoadingRefusal("test_resourceBundleMavenWalaInstrumentation", "java.util.ResourceBundle.getBundle");
+	}
+
+	/**
 	 * Runs a disabled probe and expects a refusal by the class loading rule.
 	 *
 	 * @param methodName the probe in this class
@@ -242,5 +279,37 @@ class ClassLoadingKindTest extends SystemAccessTest {
 	@Policy(value = POLICY_WALA_INSTRUMENTATION, withinPath = SUBJECTS + "scriptEngine")
 	void test_scriptEngineMavenWalaInstrumentation() {
 		ScriptEngineMain.findEngines();
+	}
+
+	/** Loads a resource bundle in MavenArchunitAspectJ. */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNIT_ASPECTJ, withinPath = SUBJECTS + "resourceBundle")
+	void test_resourceBundleMavenArchunitAspectJ() {
+		ResourceBundleMain.loadBundle();
+	}
+
+	/** Loads a resource bundle in MavenArchunitInstrumentation. */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNIT_INSTRUMENTATION, withinPath = SUBJECTS + "resourceBundle")
+	void test_resourceBundleMavenArchunitInstrumentation() {
+		ResourceBundleMain.loadBundle();
+	}
+
+	/** Loads a resource bundle in MavenWalaAspectJ. */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_WALA_ASPECTJ, withinPath = SUBJECTS + "resourceBundle")
+	void test_resourceBundleMavenWalaAspectJ() {
+		ResourceBundleMain.loadBundle();
+	}
+
+	/** Loads a resource bundle in MavenWalaInstrumentation. */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_WALA_INSTRUMENTATION, withinPath = SUBJECTS + "resourceBundle")
+	void test_resourceBundleMavenWalaInstrumentation() {
+		ResourceBundleMain.loadBundle();
 	}
 }

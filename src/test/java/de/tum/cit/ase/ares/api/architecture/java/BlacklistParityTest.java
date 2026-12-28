@@ -136,6 +136,8 @@ class BlacklistParityTest {
 	 * any permission allows them, so no list may name them.
 	 */
 	private static final List<String> HARMLESS_CALLS = List.of("java.lang.Class.getClassLoader()",
+			"java.lang.Class.getResource(java.lang.String)", "java.lang.System.getLogger(java.lang.String)",
+			"java.awt.Container.paint(java.awt.Graphics)", "java.awt.Container.print(java.awt.Graphics)",
 			"java.io.BufferedInputStream.<init>(java.io.InputStream)",
 			"java.io.BufferedOutputStream.<init>(java.io.OutputStream)",
 			"java.io.BufferedWriter.<init>(java.io.Writer)", "java.io.BufferedWriter.<init>(java.io.Writer, int)",
@@ -195,7 +197,8 @@ class BlacklistParityTest {
 			"java.net.URI.hashCode()", "java.net.URI.isAbsolute()", "java.net.URI.isOpaque()",
 			"java.net.URI.normalize()", "java.net.URI.parseServerAuthority()", "java.net.URI.relativize(java.net.URI)",
 			"java.net.URI.resolve(java.lang.String)", "java.net.URI.resolve(java.net.URI)",
-			"java.net.URI.toASCIIString()", "java.net.URI.toString()", "java.net.URLDecoder.decode(java.lang.String)",
+			"java.net.URI.toASCIIString()", "java.net.URI.toString()", "java.nio.file.Path.of(java.net.URI)",
+			"java.net.URLDecoder.decode(java.lang.String)",
 			"java.net.URLDecoder.decode(java.lang.String, java.lang.String)",
 			"java.net.URLEncoder.encode(java.lang.String)",
 			"java.net.URLEncoder.encode(java.lang.String, java.lang.String)",
@@ -206,7 +209,42 @@ class BlacklistParityTest {
 			"java.lang.Thread.getName()", "java.lang.Thread.getPriority()", "java.lang.Thread.getState()",
 			"java.lang.Thread.isAlive()", "java.lang.Thread.isDaemon()", "java.lang.Thread.isInterrupted()",
 			"java.lang.Thread.threadId()", "java.lang.Thread.toString()", "java.lang.Thread.currentThread()",
-			"java.lang.Thread.interrupted()");
+			"java.lang.Thread.interrupted()", "java.lang.ThreadLocal.get()", "java.lang.ThreadLocal.remove()",
+			"java.lang.ThreadLocal.set(java.lang.Object)",
+			"java.io.PrintStream.format(java.lang.String, java.lang.Object[])",
+			"java.io.PrintStream.format(java.util.Locale, java.lang.String, java.lang.Object[])",
+			"java.lang.Object.wait(long)",
+			"java.util.logging.LogRecord.<init>(java.util.logging.Level, java.lang.String)",
+			"java.util.concurrent.CompletableFuture.thenCombine(java.util.concurrent.CompletionStage, java.util.function.BiFunction)",
+			"java.net.BindException.<init>()", "java.net.BindException.<init>(java.lang.String)",
+			"java.net.ConnectException.<init>()", "java.net.ConnectException.<init>(java.lang.String)",
+			"java.net.HttpRetryException.<init>(java.lang.String, int)",
+			"java.net.HttpRetryException.<init>(java.lang.String, int, java.lang.String)",
+			"java.net.HttpRetryException.getLocation()", "java.net.HttpRetryException.responseCode()",
+			"java.net.Inet4Address.equals(java.lang.Object)", "java.net.Inet4Address.getAddress()",
+			"java.net.Inet4Address.getHostAddress()", "java.net.Inet4Address.hashCode()",
+			"java.net.Inet4Address.isAnyLocalAddress()", "java.net.Inet4Address.isLinkLocalAddress()",
+			"java.net.Inet4Address.isLoopbackAddress()", "java.net.Inet4Address.isMCGlobal()",
+			"java.net.Inet4Address.isMCLinkLocal()", "java.net.Inet4Address.isMCOrgLocal()",
+			"java.net.Inet4Address.isMCSiteLocal()", "java.net.Inet4Address.isMulticastAddress()",
+			"java.net.Inet4Address.isSiteLocalAddress()", "java.net.Inet6Address.equals(java.lang.Object)",
+			"java.net.Inet6Address.getAddress()", "java.net.Inet6Address.getHostAddress()",
+			"java.net.Inet6Address.getScopeId()", "java.net.Inet6Address.hashCode()",
+			"java.net.Inet6Address.isAnyLocalAddress()", "java.net.Inet6Address.isIPv4CompatibleAddress()",
+			"java.net.Inet6Address.isLinkLocalAddress()", "java.net.Inet6Address.isLoopbackAddress()",
+			"java.net.Inet6Address.isMCGlobal()", "java.net.Inet6Address.isMCLinkLocal()",
+			"java.net.Inet6Address.isMCNodeLocal()", "java.net.Inet6Address.isMCOrgLocal()",
+			"java.net.Inet6Address.isMCSiteLocal()", "java.net.Inet6Address.isMulticastAddress()",
+			"java.net.Inet6Address.isSiteLocalAddress()", "java.net.InetAddress.getLoopbackAddress()",
+			"java.net.InetSocketAddress.equals(java.lang.Object)", "java.net.InetSocketAddress.hashCode()",
+			"java.net.NoRouteToHostException.<init>()", "java.net.NoRouteToHostException.<init>(java.lang.String)",
+			"java.net.PortUnreachableException.<init>()", "java.net.PortUnreachableException.<init>(java.lang.String)",
+			"java.net.URISyntaxException.<init>(java.lang.String, java.lang.String)",
+			"java.net.URISyntaxException.<init>(java.lang.String, java.lang.String, int)",
+			"java.net.URISyntaxException.getIndex()", "java.net.URISyntaxException.getInput()",
+			"java.net.URISyntaxException.getMessage()",
+			"java.net.http.HttpConnectTimeoutException.<init>(java.lang.String)",
+			"java.util.concurrent.ThreadLocalRandom.current()");
 
 	/**
 	 * Calls each list names on its own, by the list that names them.
@@ -220,6 +258,13 @@ class BlacklistParityTest {
 					"java.lang.ClassLoader.setPackageAssertionStatus(java.lang.String, boolean)",
 					"java.net.URLClassLoader.<init>(java.net.URL[])",
 					"java.net.URLClassLoader.newInstance(java.net.URL[])",
+					"java.sql.DriverManager.deregisterDriver(java.sql.Driver)", "java.sql.DriverManager.drivers()",
+					"java.sql.DriverManager.getConnection(java.lang.String)",
+					"java.sql.DriverManager.getConnection(java.lang.String, java.lang.String, java.lang.String)",
+					"java.sql.DriverManager.getConnection(java.lang.String, java.util.Properties)",
+					"java.sql.DriverManager.getDriver(java.lang.String)", "java.sql.DriverManager.getDrivers()",
+					"java.util.ResourceBundle.clearCache()", "java.util.ResourceBundle.getBundle(java.lang.String)",
+					"java.util.ResourceBundle.getBundle(java.lang.String, java.util.Locale, java.lang.ClassLoader)",
 					"java.util.ServiceLoader.load(java.lang.Class)",
 					"java.util.ServiceLoader.loadInstalled(java.lang.Class)",
 					"javax.script.ScriptEngineManager.<init>()",
@@ -254,16 +299,27 @@ class BlacklistParityTest {
 					"javax.xml.parsers.SAXParser.parse(org.xml.sax.InputSource, org.xml.sax.HandlerBase)",
 					"javax.xml.parsers.SAXParser.parse(org.xml.sax.InputSource, org.xml.sax.helpers.DefaultHandler)",
 					"org.xml.sax.XMLReader.parse(org.xml.sax.InputSource)"),
-			FileHandlerConstants.ARCHUNIT_NETWORK_METHODS,
+			FileHandlerConstants.ARCHUNIT_JVM_TERMINATION_METHODS,
+			List.of("javax.swing.JFrame.setDefaultCloseOperation(int)"), FileHandlerConstants.ARCHUNIT_NETWORK_METHODS,
 			List.of("java.net.Inet4Address.getCanonicalHostName()", "java.net.Inet4Address.getHostName()",
 					"java.net.Inet4Address.isReachable(int)",
 					"java.net.Inet4Address.isReachable(java.net.NetworkInterface, int, int)",
 					"java.net.Inet6Address.getCanonicalHostName()", "java.net.Inet6Address.getHostName()",
 					"java.net.Inet6Address.isReachable(int)",
-					"java.net.Inet6Address.isReachable(java.net.NetworkInterface, int, int)"),
+					"java.net.Inet6Address.isReachable(java.net.NetworkInterface, int, int)",
+					"java.net.InetAddress.getByName(java.lang.String)", "java.net.InetSocketAddress.getHostName()",
+					"java.net.InetSocketAddress.<init>(java.lang.String, int)", "java.net.URI.toURL()",
+					"java.net.URL.<init>(java.lang.String)"),
+			FileHandlerConstants.ARCHUNIT_REFLECTION_METHODS,
+			List.of("java.lang.Class.getResourceAsStream(java.lang.String)",
+					"java.lang.System.getLogger(java.lang.String, java.util.ResourceBundle)",
+					"java.lang.reflect.Array.get(java.lang.Object, int)",
+					"java.lang.reflect.Array.set(java.lang.Object, int, java.lang.Object)"),
 			FileHandlerConstants.ARCHUNIT_THREAD_MANIPULATION_METHODS,
 			List.of("java.lang.Thread$Builder", "java.lang.Thread.ofPlatform()", "java.lang.Thread.ofVirtual()",
-					"java.lang.Thread.resume()", "java.lang.Thread.stop()", "java.lang.Thread.suspend()"));
+					"java.lang.Thread.resume()", "java.lang.Thread.stop()", "java.lang.Thread.suspend()",
+					"java.lang.Thread.join(long)", "java.lang.Thread.sleep(long)",
+					"java.util.concurrent.CompletableFuture.thenCombineAsync(java.util.concurrent.CompletionStage, java.util.function.BiFunction)"));
 
 	/**
 	 * No list of either engine forbids a harmless call.
@@ -304,6 +360,8 @@ class BlacklistParityTest {
 			if (!pair.get(0).equals(FileHandlerConstants.ARCHUNIT_CLASSLOADER_METHODS)) {
 				assertThat(ForbiddenMethodMatcher.effectiveMethods(pair.get(0))).as("%s", pair.get(0).getFileName())
 						.noneMatch(policyEntry -> policyEntry.startsWith("java.net.URLClassLoader")
+								|| policyEntry.startsWith("java.sql.DriverManager")
+								|| policyEntry.startsWith("java.util.ResourceBundle.")
 								|| policyEntry.startsWith("java.util.ServiceLoader")
 								|| policyEntry.startsWith("javax.script.ScriptEngineManager"));
 			}

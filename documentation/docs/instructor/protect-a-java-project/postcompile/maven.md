@@ -230,7 +230,7 @@ Your build must run the AspectJ compiler to weave the Ares security aspects into
 **Explanation:**
 
 - `aspectjtools` is the AspectJ compiler itself, declared as a plugin dependency so the plugin uses the version from `${aspectj.version}`.
-- `forceAjcCompile` forces `ajc` to run even though the student project contains no `.aj` source files. This is essential, because the aspects come from the Ares library rather than from the project.
+- `forceAjcCompile` forces `ajc` to run even though the student project contains no `.aj` source files. This is essential, because the aspects come from the Ares library rather than from the project. `ajc` still needs at least one source file and otherwise fails with `no sources specified`. If your template starts without a class, keep a `package-info.java` in the supervised package.
 - `<aspectLibraries>` puts the Ares JAR on the **aspect path**. Without it the plugin runs but weaves nothing, since `ajc` does not pick up binary aspects from the ordinary compile classpath. The entry references the dependency from the dependency step above, so no version is repeated.
 - The execution binds `ajc` to `compile`, so `mvn compile` already builds and weaves the main classes. `ajc` compiles the main sources itself, so `maven.main.skip` in the properties stops `javac` from compiling them first. Otherwise a class only `javac` writes, such as the table behind a `switch` over an enum, stays in `target/classes` without the aspects. Only main classes are woven; test classes are left untouched.
 
@@ -305,11 +305,11 @@ With Ares 2 active, a submission whose `getName()` opens `new FileOutputStream("
 now produces:
 
 ```text
-Ares Security Error (Reason: Student-Code; Stage: Execution): org.example.Penguin.getName tried to illegally overwrite the file /path/to/project/secret.txt via java.io.FileOutputStream.<init> (called by org.example.PenguinTest.testPenguinPublic), but was blocked by Ares, because no rule in the policy allows this file.
+Ares Security Error (Reason: Student-Code; Stage: Execution): org.example.Penguin.getName tried to illegally overwrite the file secret.txt via java.io.FileOutputStream.<init> (called by org.example.PenguinTest.testPenguinPublic), but was blocked by Ares, because no rule in the policy allows this file.
 ```
 
-This is what the default feedback level `HIGH` shows. It names the full path of the file, so students
-see where the project lies on the build machine. If you do not want them to see such paths, set
+This is what the default feedback level `HIGH` shows. It names a file inside the project relative to
+the project folder, and any other file by its full path. If you do not want students to see which file it was, set
 `theSecurityViolationFeedbackLevelIs` to `MEDIUM`, as
 [Failure feedback](/contributor/subsystems/policy/security-policy-manual#773-failure-feedback)
 describes. This setting needs policy version 2.

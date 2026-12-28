@@ -40,7 +40,6 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
             call(* java.util.concurrent.CompletableFuture+.supplyAsync(..)) ||
             call(* java.util.concurrent.CompletionStage+.thenApplyAsync(..)) ||
             call(* java.util.concurrent.CompletionStage+.thenCombineAsync(..)) ||
-            call(* java.util.concurrent.CompletableFuture+.thenCombine(..)) ||
             call(* java.util.concurrent.CompletionStage+.thenAcceptAsync(..)) ||
             call(* java.util.concurrent.CompletionStage+.thenRunAsync(..)) ||
             call(* java.util.concurrent.CompletionStage+.thenComposeAsync(..)) ||

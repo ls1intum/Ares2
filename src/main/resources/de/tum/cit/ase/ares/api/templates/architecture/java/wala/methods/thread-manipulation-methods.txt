@@ -48,7 +48,6 @@ java.util.concurrent.CompletableFuture.thenApplyAsync(Ljava/util/function/Functi
 java.util.concurrent.CompletableFuture.thenApplyAsync(Ljava/util/function/Function;Ljava/util/concurrent/Executor;)
 java.util.concurrent.CompletableFuture.thenCombineAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiFunction;)
 java.util.concurrent.CompletableFuture.thenCombineAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiFunction;Ljava/util/concurrent/Executor;)
-java.util.concurrent.CompletableFuture.thenCombine(Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiFunction;)
 java.util.concurrent.CompletableFuture.acceptEitherAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/Consumer;)
 java.util.concurrent.CompletableFuture.acceptEitherAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/Consumer;Ljava/util/concurrent/Executor;)
 java.util.concurrent.CompletableFuture.applyToEitherAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/Function;)

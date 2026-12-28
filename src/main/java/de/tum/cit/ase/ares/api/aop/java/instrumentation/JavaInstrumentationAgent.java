@@ -589,6 +589,10 @@ public final class JavaInstrumentationAgent {
 						JavaInstrumentationBindingDefinitions::createCreateThreadMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_EXECUTE_COMMANDS,
 						JavaInstrumentationBindingDefinitions::createExecuteCommandMethodBinding),
+				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_ACCEPT_CONNECTIONS,
+						JavaInstrumentationBindingDefinitions::createAcceptNetworkMethodBinding),
+				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_ACCEPT_CONNECTIONS,
+						JavaInstrumentationBindingDefinitions::createAcceptNetworkConstructorBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_CONNECT_TO_NETWORK,
 						JavaInstrumentationBindingDefinitions::createConnectNetworkMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_SEND_TO_NETWORK,
@@ -755,6 +759,28 @@ public final class JavaInstrumentationAgent {
 		}
 	}
 
+	/** The class of the thread marks, which the settings class needs beside it. */
+	private static final String PHASE_MARK_CLASS_NAME = SETTINGS_CLASS_NAME + "$PhaseMark";
+
+	/**
+	 * Loads the class of the thread marks beside the settings class of Ares itself.
+	 * This has to happen before the boot copies exist. Otherwise that settings
+	 * class would find the boot copy of the marks, which it cannot use.
+	 *
+	 * @return the class
+	 * @throws SecurityException if it is missing
+	 */
+	private static Class<?> phaseMarkClass() {
+		try {
+			return Class.forName(PHASE_MARK_CLASS_NAME, false, JavaAOPTestCaseSettings.class.getClassLoader());
+		} catch (ClassNotFoundException missing) {
+			throw new SecurityException(
+					JavaInstrumentationAdviceAbstractToolbox.localize(
+							"security.instrumentation.agent.toolbox.installation.failed", PHASE_MARK_CLASS_NAME),
+					missing);
+		}
+	}
+
 	private static void putToolboxOnBootClassLoader(Factory unsafeFactory) {
 		try {
 			// Fail closed: the toolboxes MUST be injected into the boot class loader so
@@ -776,6 +802,7 @@ public final class JavaInstrumentationAgent {
 					Map.entry(IgnoreValues.class.getName(), ClassFileLocator.ForClassLoader.read(IgnoreValues.class)),
 					Map.entry(JavaAOPTestCaseSettings.class.getName(),
 							ClassFileLocator.ForClassLoader.read(JavaAOPTestCaseSettings.class)),
+					Map.entry(PHASE_MARK_CLASS_NAME, ClassFileLocator.ForClassLoader.read(phaseMarkClass())),
 					Map.entry(AresSecurityViolation.class.getName(),
 							ClassFileLocator.ForClassLoader.read(AresSecurityViolation.class))));
 

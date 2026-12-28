@@ -3,9 +3,11 @@ package de.tum.cit.ase.ares.api.securitytest.java.creator;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -150,7 +152,7 @@ final class SupervisedScopeCheck {
 	@Nonnull
 	private static List<Path> furtherGradleOutputs(@Nonnull Path productionOutputRoot) {
 		Path javaOutput = BuildToolConfiguration.canonicalise(productionOutputRoot);
-		if (!javaOutput.endsWith(Path.of("classes", "java", "main"))) {
+		if (!liesWhereGradlePutsIt(javaOutput)) {
 			return List.of();
 		}
 		Path languages = javaOutput.resolve(Path.of("..", "..")).normalize();
@@ -159,12 +161,68 @@ final class SupervisedScopeCheck {
 			return List.of(resources);
 		}
 		try (Stream<Path> folders = Files.list(languages)) {
-			return Stream.concat(folders.map(language -> language.resolve("main")), Stream.of(resources))
+			return Stream
+					.concat(folders.filter(folder -> !Files.isRegularFile(folder, LinkOption.NOFOLLOW_LINKS))
+							.map(language -> language.resolve("main")), Stream.of(resources))
 					.filter(output -> !output.equals(javaOutput)).toList();
 		} catch (IOException | UncheckedIOException unreadable) {
 			throw new SecurityException(Messages.localized("security.scope.output.unreadable", languages.toString()),
 					unreadable);
 		}
+	}
+
+	/**
+	 * Whether no Gradle output of the main sources holds a class file: the one of
+	 * Java, those of the other languages and the resources. An output of Java in an
+	 * unusual place is not empty, since the others are then unknown.
+	 *
+	 * @param javaOutput the compiled production output of Java
+	 * @return whether every such output is known and holds no class
+	 * @throws SecurityException if the folder of the languages cannot be read
+	 */
+	static boolean everyProductionOutputIsEmpty(@Nonnull Path javaOutput) {
+		return liesWhereGradlePutsIt(javaOutput)
+				&& Stream.concat(Stream.of(javaOutput), furtherGradleOutputs(javaOutput).stream())
+						.noneMatch(SupervisedScopeCheck::mayHoldClass);
+	}
+
+	/**
+	 * Whether a folder may hold a class file. A link, or a folder Ares cannot read,
+	 * may lead to one.
+	 *
+	 * @param output the output folder, which may be missing
+	 * @return whether a class file may lie in it
+	 */
+	private static boolean mayHoldClass(@Nonnull Path output) {
+		if (Files.notExists(output, LinkOption.NOFOLLOW_LINKS)) {
+			return false;
+		}
+		try (Stream<Path> files = Files.walk(output)) {
+			return files.anyMatch(file -> Files.isSymbolicLink(file) || isClassFile(file));
+		} catch (IOException | UncheckedIOException unreadable) {
+			return true;
+		}
+	}
+
+	/**
+	 * Whether a file is a class file by its ending, in either letter case, since
+	 * some file systems do not tell them apart.
+	 *
+	 * @param file the file
+	 * @return whether the JVM may load it as a class
+	 */
+	private static boolean isClassFile(@Nonnull Path file) {
+		return file.toString().toLowerCase(Locale.ROOT).endsWith(CLASS_SUFFIX);
+	}
+
+	/**
+	 * Whether the output of Java lies in {@code classes/java/main}.
+	 *
+	 * @param javaOutput the compiled production output of Java
+	 * @return whether Gradle's further outputs lie beside it
+	 */
+	private static boolean liesWhereGradlePutsIt(@Nonnull Path javaOutput) {
+		return javaOutput.endsWith(Path.of("classes", "java", "main"));
 	}
 
 	/**
@@ -182,7 +240,7 @@ final class SupervisedScopeCheck {
 		}
 		Path normalisedRoot = BuildToolConfiguration.canonicalise(outputRoot);
 		try (Stream<Path> files = Files.walk(normalisedRoot)) {
-			return files.filter(file -> file.toString().endsWith(CLASS_SUFFIX)).filter(counts)
+			return files.filter(SupervisedScopeCheck::isClassFile).filter(counts)
 					.map(file -> binaryNameOf(normalisedRoot, file)).toList().stream();
 		} catch (IOException | UncheckedIOException unreadable) {
 			throw new SecurityException(

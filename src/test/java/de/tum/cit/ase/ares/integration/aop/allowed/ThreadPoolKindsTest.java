@@ -323,6 +323,32 @@ class ThreadPoolKindsTest {
 	}
 
 	/**
+	 * A pool the student wrote that adds a task no entry names to a batch is
+	 * refused in ArchunitAspectJ.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolAddingATaskToABatchIsRefusedMavenArchunitAspectJ() throws Exception {
+		assertRefused(() -> PoolKindsMain.invokeAll(new BatchChangingPool(true, new UnlistedCall(), 1), 1),
+				"UnlistedCall");
+	}
+
+	/**
+	 * A pool the student wrote that adds a task no entry names to the tasks of
+	 * invokeAny is refused in ArchunitAspectJ.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolAddingATaskToInvokeAnyIsRefusedMavenArchunitAspectJ() throws Exception {
+		assertRefused(() -> PoolKindsMain.invokeAny(new BatchChangingPool(true, new UnlistedCall(), 1), 1),
+				"UnlistedCall");
+	}
+
+	/**
 	 * A pool the student wrote that runs tasks at once takes three tasks and
 	 * refuses a fourth in ArchunitAspectJ.
 	 *
@@ -526,6 +552,17 @@ class ThreadPoolKindsTest {
 	void ownPoolAddingATaskToABatchIsRefusedMavenArchunitInstrumentation() throws Exception {
 		assertRefused(() -> PoolKindsMain.invokeAll(new BatchChangingPool(true, new UnlistedCall(), 1), 1),
 				"UnlistedCall");
+	}
+
+	/**
+	 * A pool the student wrote that adds a task no entry names to the tasks of
+	 * invokeAny is refused in ArchunitInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolAddingATaskToInvokeAnyIsRefusedMavenArchunitInstrumentation() throws Exception {
 		assertRefused(() -> PoolKindsMain.invokeAny(new BatchChangingPool(true, new UnlistedCall(), 1), 1),
 				"UnlistedCall");
 	}
@@ -797,6 +834,32 @@ class ThreadPoolKindsTest {
 	}
 
 	/**
+	 * A pool the student wrote that adds a task no entry names to a batch is
+	 * refused in WalaAspectJ.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolAddingATaskToABatchIsRefusedMavenWalaAspectJ() throws Exception {
+		assertRefused(() -> PoolKindsMain.invokeAll(new BatchChangingPool(true, new UnlistedCall(), 1), 1),
+				"UnlistedCall");
+	}
+
+	/**
+	 * A pool the student wrote that adds a task no entry names to the tasks of
+	 * invokeAny is refused in WalaAspectJ.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolAddingATaskToInvokeAnyIsRefusedMavenWalaAspectJ() throws Exception {
+		assertRefused(() -> PoolKindsMain.invokeAny(new BatchChangingPool(true, new UnlistedCall(), 1), 1),
+				"UnlistedCall");
+	}
+
+	/**
 	 * A pool the student wrote that runs tasks at once takes three tasks and
 	 * refuses a fourth in WalaAspectJ.
 	 *
@@ -1000,6 +1063,17 @@ class ThreadPoolKindsTest {
 	void ownPoolAddingATaskToABatchIsRefusedMavenWalaInstrumentation() throws Exception {
 		assertRefused(() -> PoolKindsMain.invokeAll(new BatchChangingPool(true, new UnlistedCall(), 1), 1),
 				"UnlistedCall");
+	}
+
+	/**
+	 * A pool the student wrote that adds a task no entry names to the tasks of
+	 * invokeAny is refused in WalaInstrumentation.
+	 *
+	 * @throws Exception if a pool fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownPoolAddingATaskToInvokeAnyIsRefusedMavenWalaInstrumentation() throws Exception {
 		assertRefused(() -> PoolKindsMain.invokeAny(new BatchChangingPool(true, new UnlistedCall(), 1), 1),
 				"UnlistedCall");
 	}

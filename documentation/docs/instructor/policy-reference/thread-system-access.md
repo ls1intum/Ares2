@@ -85,8 +85,12 @@ thread. While the list is empty, the architecture check refuses it. The token fo
 
 `Lambda-Expression` covers a thread body supplied as a lambda, which has no nameable class.
 
+In Postcompile each test starts with the full number. In Precompile the number holds for all tests
+that run in the same Java Virtual Machine (JVM) together, so add up what they need.
+
 A task handed to an executor counts against the class of the task, in both runtime modes.
-`runAsync`, `supplyAsync`, `thenApplyAsync` and `thenCombineAsync` count in both runtime modes. The pool threads that then run it are not counted again. Each task of a
+`runAsync`, `supplyAsync`, `thenApplyAsync` and `thenCombineAsync` count in both runtime modes. The pool threads that then run it are not counted again.
+`thenCombine` starts no thread and does not count. Each task of a
 batch given to `invokeAll` or `invokeAny` counts. Ares reads such a batch only from a plain list
 or set of the Java runtime, such as an `ArrayList` or `List.of(...)`. It refuses `subList(...)`,
 `reversed()`, `map.values()`, a list from `Collections.unmodifiableList` or `synchronizedList`, and
@@ -119,8 +123,18 @@ Give the entry a number at least as high as the number of threads in the pool, a
 `prestartAllCoreThreads`. Ares uses only the first entry for a class, so raise its number instead of
 adding a second one.
 
-In both runtime modes, a pool class the student wrote that starts a thread for each task needs an
-entry for `java.util.concurrent.FutureTask` when the student calls `submit`.
+A thread the student wrote counts by its own class when it has no task, and otherwise by its task.
+Ares does not count what it keeps in its other fields, such as a list of tasks or a further thread.
+The exception is a thread that has a task and a `run` method of its own. It can run something else than
+its task, so Ares counts tasks in the fields of its own class too. It does not see a task that a
+superclass keeps in a private field. The threads a pool class the student wrote keeps
+count when they start, not again with every task.
+
+In both runtime modes, a pool class the student wrote that hands each task on to another pool counts
+it for both pools, so double the number of the task's entry. One that starts a thread for each task
+needs an entry for `java.util.concurrent.FutureTask` when the student calls `submit`. A thread factory
+the student wrote that asks another factory for its threads needs an entry for
+`java.util.concurrent.ThreadPoolExecutor$Worker`, one for each thread of the pool.
 
 When the student has used up the number of an entry, the refusal says so. `Arrays.parallelSort`,
 `Arrays.parallelPrefix` and `Arrays.parallelSetAll` count as `<implicit-thread-op:parallel>`, in both
@@ -155,12 +169,34 @@ Java Development Kit (JDK) executor the student built and handed to
 `HttpClient.newBuilder().executor(...)`. Only an executor the student implements counts what its
 own code starts. The network policy still decides which hosts and ports the client reaches.
 
+Reading a web page through `java.net.URL` or `HttpURLConnection` needs no thread entry. The Java
+runtime starts clean-up threads for the connections it keeps open, and Ares does not count them.
+
 Asking a thread about itself needs no entry. These calls are allowed under any policy:
 `Thread.currentThread()`, `Thread.interrupted()`, `getName()`, `getId()`, `threadId()`,
 `getPriority()`, `getState()`, `isAlive()`, `isDaemon()`, `isInterrupted()` and `isVirtual()`.
 While the list is empty, Ares refuses starting, renaming, interrupting or waiting for a thread,
 as well as the getters for the stack trace, the thread group, the context class loader and the
 exception handlers.
+
+Keeping a value for each thread in a `ThreadLocal` and pausing with `wait` on an ordinary object need
+no entry either. Calling `wait` on a thread stays an operation on that thread.
+
+An item given to `submit` or `offer` of a `SubmissionPublisher` counts once, by the token of that
+method. Delivering it to the subscribers is part of it, as long as the publisher uses the threads of
+the Java runtime. An executor the student wrote is still checked.
+
+A policy can name the classes of a publisher's threads instead. `java.lang.Thread` then pays for an item
+once somebody has subscribed. With instrumentation,
+`java.util.concurrent.SubmissionPublisher$ConsumerTask` pays for a delivery that Ares counts by
+itself, such as the first one to a new subscriber. The entry `*` covers both classes. Ares uses up
+these entries first and the tokens after them.
+
+Without such an entry, instrumentation counts a thread that a publisher starts outside `submit` and
+`offer` as one more unit of a publisher token. Each `subscribe` or `consume` does so, and a later `request` can. Closing the
+publisher can use one for each subscriber that has already handled all its items. One subscriber and
+one item therefore need 2, or 3 when the student closes the publisher. AspectJ counts only `submit`
+and `offer`, so it does not limit the number of subscribers.
 
 One interruption needs no entry: `Thread.currentThread().interrupt()`, which code that catches an
 `InterruptedException` uses to keep the interruption. Write it as one expression, exactly like this.

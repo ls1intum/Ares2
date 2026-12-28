@@ -36,6 +36,20 @@ class JavaAspectJSupervisionEndTest {
 		/** What the check said on this thread. */
 		private final AtomicBoolean unchecked = new AtomicBoolean();
 
+		/** Creates a thread that inherits what the current one hands on. */
+		AskingThread() {
+			this(true);
+		}
+
+		/**
+		 * Creates the thread.
+		 *
+		 * @param inherits whether it inherits what the current one hands on
+		 */
+		AskingThread(boolean inherits) {
+			super(null, null, "asking", 0, inherits);
+		}
+
 		/** Asks the check. */
 		@Override
 		public void run() {
@@ -103,14 +117,33 @@ class JavaAspectJSupervisionEndTest {
 				JavaAspectJAbstractAdviceDefinitions.buildDenialReason("file", "read", true));
 	}
 
-	/** An unguarded phase leaves every thread unchecked. */
+	/** An unguarded phase leaves each thread unchecked that no phase made. */
 	@Test
-	void suspendedSupervisionLeavesEveryThreadUnchecked() throws InterruptedException {
-		AskingThread createdDuringTheTest = new AskingThread();
+	void suspendedSupervisionLeavesThreadsOutsideAPhaseUnchecked() throws InterruptedException {
+		AskingThread createdBefore = new AskingThread(false);
+		JavaAOPTestCaseSettings.openPhase();
+		JavaAOPTestCaseSettings.endSupervision();
+		AskingThread createdBetween = new AskingThread();
+		JavaAOPTestCaseSettings.suspendSupervision();
+
+		assertTrue(JavaAspectJAbstractAdviceDefinitions.isUncheckedOutsideASupervisedTest());
+		assertTrue(createdBefore.goesUnchecked());
+		assertTrue(createdBetween.goesUnchecked());
+		assertTrue(new AskingThread().goesUnchecked());
+		assertTrue(new AskingThread(false).goesUnchecked());
+	}
+
+	/** A thread made during a phase stays checked in an unguarded one. */
+	@Test
+	void suspendedSupervisionKeepsThreadsOfAPhaseChecked() throws InterruptedException {
+		JavaAOPTestCaseSettings.openPhase();
+		AskingThread ofThePhase = new AskingThread();
+		AskingThread withoutInheritance = new AskingThread(false);
 		JavaAOPTestCaseSettings.endSupervision();
 		JavaAOPTestCaseSettings.suspendSupervision();
 
-		assertTrue(createdDuringTheTest.goesUnchecked());
+		assertFalse(ofThePhase.goesUnchecked());
+		assertFalse(withoutInheritance.goesUnchecked());
 	}
 
 	/**

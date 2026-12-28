@@ -90,6 +90,20 @@ class JavaInstrumentationAdviceSupervisionEndTest {
 		/** What the read threw, if anything. */
 		private final AtomicReference<Throwable> failure = new AtomicReference<>();
 
+		/** Creates a thread that inherits what the current one hands on. */
+		ReadingThread() {
+			this(true);
+		}
+
+		/**
+		 * Creates the thread.
+		 *
+		 * @param inherits whether it inherits what the current one hands on
+		 */
+		ReadingThread(boolean inherits) {
+			super(null, null, "reading", 0, inherits);
+		}
+
 		/** Reads the file. */
 		@Override
 		public void run() {
@@ -169,14 +183,33 @@ class JavaInstrumentationAdviceSupervisionEndTest {
 				message);
 	}
 
-	/** A phase Ares does not guard leaves every thread unchecked. */
+	/** A phase Ares does not guard leaves each thread unchecked no phase made. */
 	@Test
-	void suspendedSupervisionChecksNoThread() throws ReflectiveOperationException, InterruptedException {
-		ReadingThread createdDuringTheTest = new ReadingThread();
+	void suspendedSupervisionChecksNoThreadMadeOutsideAPhase()
+			throws ReflectiveOperationException, InterruptedException {
+		ReadingThread createdBefore = new ReadingThread(false);
+		JavaAOPTestCase.openPhase();
+		inBothCopies("endSupervision");
+		ReadingThread createdBetween = new ReadingThread();
+		inBothCopies("suspendSupervision");
+
+		assertNull(createdBefore.readFailure());
+		assertNull(createdBetween.readFailure());
+		assertNull(new ReadingThread().readFailure());
+		assertNull(new ReadingThread(false).readFailure());
+	}
+
+	/** A thread made during a phase stays checked in one Ares does not guard. */
+	@Test
+	void suspendedSupervisionChecksThreadsOfAPhase() throws ReflectiveOperationException, InterruptedException {
+		JavaAOPTestCase.openPhase();
+		ReadingThread ofThePhase = new ReadingThread();
+		ReadingThread withoutInheritance = new ReadingThread(false);
 		inBothCopies("endSupervision");
 		inBothCopies("suspendSupervision");
 
-		assertNull(createdDuringTheTest.readFailure());
+		assertInstanceOf(SecurityException.class, ofThePhase.readFailure());
+		assertInstanceOf(SecurityException.class, withoutInheritance.readFailure());
 	}
 
 	/** A trusted utility called by Ares reads for Ares. */

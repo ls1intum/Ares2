@@ -12,6 +12,7 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.MulticastSocket;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketAddress;
 import java.net.URI;
@@ -23,12 +24,19 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
+import java.nio.channels.AsynchronousServerSocketChannel;
+import java.nio.channels.AsynchronousSocketChannel;
+import java.nio.channels.CompletionHandler;
 import java.nio.channels.DatagramChannel;
 import java.nio.channels.NetworkChannel;
+import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.file.Path;
 import java.util.BitSet;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -135,7 +143,7 @@ public abstract class NetworkSystemContract {
 	 * @param hosts the allowed hosts
 	 * @param ports the allowed ports, one per host
 	 */
-	private void allow(String[] hosts, int[] ports) {
+	protected void allow(String[] hosts, int[] ports) {
 		set("aopMode", networkMode().name());
 		set("restrictedPackage", "example.student");
 		set("allowedListedClasses", new String[0]);
@@ -153,7 +161,7 @@ public abstract class NetworkSystemContract {
 	 * @param name  the setting
 	 * @param value its value
 	 */
-	private void set(String name, Object value) {
+	protected void set(String name, Object value) {
 		JavaAOPTestCase.setJavaAdviceSettingValue(name, value, "ARCHUNIT", networkMode().name());
 	}
 
@@ -168,7 +176,7 @@ public abstract class NetworkSystemContract {
 	 * @param arguments      the arguments
 	 * @return the call, to run inside an assertion
 	 */
-	private ThrowingCallable call(String action, Class<?> owner, String method, Class<?>[] parameterTypes,
+	protected ThrowingCallable call(String action, Class<?> owner, String method, Class<?>[] parameterTypes,
 			Object instance, Object... arguments) {
 		return () -> NetworkAdviceProbe.check(networkMode(), action, owner, method, parameterTypes, instance,
 				arguments);
@@ -193,7 +201,7 @@ public abstract class NetworkSystemContract {
 	 * @param reasonKey the key of the expected reason
 	 * @param details   the values the reason names, if any
 	 */
-	private static void assertRefused(ThrowingCallable call, String target, String reasonKey, Object... details) {
+	protected static void assertRefused(ThrowingCallable call, String target, String reasonKey, Object... details) {
 		assertThatThrownBy(call).isInstanceOf(SecurityException.class)
 				.hasMessageMatching("(?s).*(?<![\\w.:-])" + Pattern.quote(target) + "(?!\\d).*")
 				.hasMessageContaining(Messages.localized(reasonKey, details));
@@ -221,6 +229,216 @@ public abstract class NetworkSystemContract {
 		allow(new String[] { "good.example.org" }, new int[] { 443 });
 		assertRefused(connectTo(InetSocketAddress.createUnresolved("good.example.org", 80)), "good.example.org:80",
 				NOT_ALLOWED);
+	}
+
+	/** The ways to open a connection and to accept one. */
+	private enum Form {
+
+		/** A socket and a server socket. */
+		SOCKET,
+
+		/** A socket channel and a server socket channel. */
+		CHANNEL,
+
+		/** The socket views of the two channels. */
+		ADAPTOR,
+
+		/** An asynchronous channel whose accept returns a future. */
+		FUTURE,
+
+		/** An asynchronous channel whose accept calls a handler. */
+		HANDLER
+	}
+
+	/**
+	 * Both ends of a connection inside this JVM. The server only exists to get an
+	 * accepted connection to judge; nothing is supervised yet when it runs.
+	 *
+	 * @param port     the port the server listens on
+	 * @param accepted the connection the server accepted
+	 * @param client   the connection the code opened itself
+	 */
+	private record Connection(int port, Object accepted, Object client) implements AutoCloseable {
+
+		/**
+		 * Connects a client to a new server.
+		 *
+		 * @param form the way to open and accept the connection
+		 * @return both ends
+		 * @throws Exception if the connection cannot be made
+		 */
+		private static Connection open(Form form) throws Exception {
+			InetSocketAddress anyPort = new InetSocketAddress(LOOPBACK, 0);
+			switch (form) {
+			case SOCKET:
+				try (ServerSocket server = new ServerSocket(0, 1, LOOPBACK)) {
+					Socket client = new Socket(LOOPBACK, server.getLocalPort());
+					return new Connection(server.getLocalPort(), server.accept(), client);
+				}
+			case CHANNEL, ADAPTOR:
+				try (ServerSocketChannel server = ServerSocketChannel.open().bind(anyPort)) {
+					SocketChannel client = SocketChannel.open(server.getLocalAddress());
+					int port = server.socket().getLocalPort();
+					return form == Form.CHANNEL ? new Connection(port, server.accept(), client)
+							: new Connection(port, server.socket().accept(), client.socket());
+				}
+			default:
+				try (AsynchronousServerSocketChannel server = AsynchronousServerSocketChannel.open().bind(anyPort)) {
+					AsynchronousSocketChannel client = AsynchronousSocketChannel.open();
+					client.connect(server.getLocalAddress()).get();
+					int port = ((InetSocketAddress) server.getLocalAddress()).getPort();
+					return new Connection(port, form == Form.FUTURE ? server.accept().get() : acceptByHandler(server),
+							client);
+				}
+			}
+		}
+
+		/**
+		 * Accepts a connection through a handler and waits for it.
+		 *
+		 * @param server the server channel
+		 * @return the accepted connection
+		 * @throws Exception if none arrives
+		 */
+		private static Object acceptByHandler(AsynchronousServerSocketChannel server) throws Exception {
+			CompletableFuture<AsynchronousSocketChannel> accepted = new CompletableFuture<>();
+			server.accept("note", new CompletionHandler<AsynchronousSocketChannel, String>() {
+
+				/** Keeps the connection and checks that the note came back. */
+				@Override
+				public void completed(AsynchronousSocketChannel connection, String note) {
+					assertThat(note).isEqualTo("note");
+					accepted.complete(connection);
+				}
+
+				/** Keeps the failure. */
+				@Override
+				public void failed(Throwable failure, String note) {
+					accepted.completeExceptionally(failure);
+				}
+			});
+			return accepted.get(10, TimeUnit.SECONDS);
+		}
+
+		/** Closes both ends. */
+		@Override
+		public void close() throws Exception {
+			((AutoCloseable) accepted).close();
+			((AutoCloseable) client).close();
+		}
+	}
+
+	/**
+	 * Enters the check for sending through a socket or channel.
+	 *
+	 * @param connection the socket or channel
+	 * @return the call, to run inside an assertion
+	 */
+	private ThrowingCallable sendThrough(Object connection) {
+		return connection instanceof Socket ? call("send", Socket.class, "getOutputStream", NO_TYPES, connection)
+				: call("send", channelType(connection), "write", new Class<?>[] { ByteBuffer.class }, connection,
+						ByteBuffer.allocate(1));
+	}
+
+	/**
+	 * Enters the check for receiving through a socket or channel.
+	 *
+	 * @param connection the socket or channel
+	 * @return the call, to run inside an assertion
+	 */
+	private ThrowingCallable receiveThrough(Object connection) {
+		return connection instanceof Socket ? call("receive", Socket.class, "getInputStream", NO_TYPES, connection)
+				: call("receive", channelType(connection), "read", new Class<?>[] { ByteBuffer.class }, connection,
+						ByteBuffer.allocate(1));
+	}
+
+	/**
+	 * Names the public type of a channel.
+	 *
+	 * @param channel the channel
+	 * @return its type
+	 */
+	private static Class<?> channelType(Object channel) {
+		return channel instanceof SocketChannel ? SocketChannel.class : AsynchronousSocketChannel.class;
+	}
+
+	/**
+	 * An accepted connection is judged by the port the code listens on, for sending
+	 * and receiving on their own, however it was accepted.
+	 *
+	 * @param form the way it was accepted
+	 * @throws Exception if the connection cannot be made
+	 */
+	@ParameterizedTest
+	@EnumSource(Form.class)
+	void anAcceptedConnectionIsJudgedByTheOwnPort(Form form) throws Exception {
+		try (Connection connection = Connection.open(form)) {
+			String own = LOOPBACK_TEXT + ":" + connection.port();
+			allow(new String[] { LOOPBACK_TEXT }, new int[] { connection.port() });
+			assertThatCode(sendThrough(connection.accepted())).doesNotThrowAnyException();
+			assertThatCode(receiveThrough(connection.accepted())).doesNotThrowAnyException();
+			set("portsAllowedToBeSentTo", new int[] { connection.port() == 9 ? 10 : 9 });
+			assertRefused(sendThrough(connection.accepted()), own, NOT_ALLOWED);
+			assertThatCode(receiveThrough(connection.accepted())).doesNotThrowAnyException();
+			set("portsAllowedToBeReceivedFrom", new int[] { connection.port() == 9 ? 10 : 9 });
+			assertRefused(receiveThrough(connection.accepted()), own, NOT_ALLOWED);
+		}
+	}
+
+	/**
+	 * A connection the code opened itself is judged by its peer, even when its own
+	 * end is on the allowed port.
+	 *
+	 * @param form the way it was opened
+	 * @throws Exception if the connection cannot be made
+	 */
+	@ParameterizedTest
+	@EnumSource(Form.class)
+	void anOpenedConnectionIsJudgedByItsPeer(Form form) throws Exception {
+		try (Connection connection = Connection.open(form)) {
+			String peer = LOOPBACK_TEXT + ":" + connection.port();
+			allow(new String[] { LOOPBACK_TEXT }, new int[] { connection.port() });
+			assertThatCode(sendThrough(connection.client())).doesNotThrowAnyException();
+			assertThatCode(receiveThrough(connection.client())).doesNotThrowAnyException();
+			int ownPort = connection.client() instanceof Socket socket ? socket.getLocalPort()
+					: ((InetSocketAddress) ((NetworkChannel) connection.client()).getLocalAddress()).getPort();
+			allow(new String[] { LOOPBACK_TEXT }, new int[] { ownPort });
+			assertRefused(sendThrough(connection.client()), peer, NOT_ALLOWED);
+			assertRefused(receiveThrough(connection.client()), peer, NOT_ALLOWED);
+		}
+	}
+
+	/**
+	 * A closed accepted connection is not refused, so the code sees the error of
+	 * Java itself.
+	 *
+	 * @param form the way it was accepted
+	 * @throws Exception if the connection cannot be made
+	 */
+	@ParameterizedTest
+	@EnumSource(Form.class)
+	void aClosedAcceptedConnectionIsLeftToJava(Form form) throws Exception {
+		try (Connection connection = Connection.open(form)) {
+			((AutoCloseable) connection.accepted()).close();
+			allow(new String[] { LOOPBACK_TEXT }, new int[] { connection.port() });
+			assertThatCode(sendThrough(connection.accepted())).doesNotThrowAnyException();
+		}
+	}
+
+	/**
+	 * The note handed to a channel along with the bytes names no peer, whatever it
+	 * looks like.
+	 *
+	 * @throws Exception if the connection cannot be made
+	 */
+	@Test
+	void theNoteOfAChannelCallIsNoPeer() throws Exception {
+		try (Connection connection = Connection.open(Form.FUTURE)) {
+			allow(new String[] { LOOPBACK_TEXT }, new int[] { connection.port() });
+			assertThatCode(call("send", AsynchronousSocketChannel.class, "write",
+					new Class<?>[] { ByteBuffer.class, Object.class, CompletionHandler.class }, connection.client(),
+					ByteBuffer.allocate(1), "evil.example.org:80", null)).doesNotThrowAnyException();
+		}
 	}
 
 	/** Without any allow rule, every target is refused with that reason. */
@@ -469,6 +687,29 @@ public abstract class NetworkSystemContract {
 				"security.advice.denial.reason.no.action.rule.network", connect);
 		assertRefused(call("receive", URLConnection.class, "getInputStream", NO_TYPES, connection),
 				"good.example.org:80", "security.advice.denial.reason.no.action.rule.network", connect);
+	}
+
+	/**
+	 * Reading a web address sends the request first, so without a send rule it is
+	 * refused for sending, and with all three rules it passes.
+	 *
+	 * @throws Exception if the connection object cannot be built
+	 */
+	@Test
+	void readingAUrlAlsoNeedsSend() throws Exception {
+		URL url = URI.create("http://good.example.org/").toURL();
+		URLConnection connection = url.openConnection();
+		ThrowingCallable openStream = call("connect", URL.class, "openStream", NO_TYPES, url);
+		ThrowingCallable getInputStream = call("receive", URLConnection.class, "getInputStream", NO_TYPES, connection);
+		allow(new String[] { "good.example.org" }, new int[] { 80 });
+		assertThatCode(openStream).doesNotThrowAnyException();
+		assertThatCode(getInputStream).doesNotThrowAnyException();
+		set("hostsAllowedToBeSentTo", new String[0]);
+		set("portsAllowedToBeSentTo", new int[0]);
+		String send = Messages.localized("security.advice.action.send");
+		assertRefused(openStream, "good.example.org:80", "security.advice.denial.reason.no.action.rule.network", send);
+		assertRefused(getInputStream, "good.example.org:80", "security.advice.denial.reason.no.action.rule.network",
+				send);
 	}
 
 	/** A caller outside the supervised package is not checked. */
@@ -788,6 +1029,73 @@ public abstract class NetworkSystemContract {
 		assertThat((Boolean) networkHelper("hostMatches", types, "example.org", " ")).isFalse();
 		assertThat((Boolean) networkHelper("hostMatches", types, null, "*")).isTrue();
 		assertThat((Boolean) networkHelper("hostMatches", types, " Example.ORG ", "example.org")).isTrue();
+	}
+
+	/**
+	 * Only the exact name localhost matches a loopback address, and only the first
+	 * one it resolves to. No other name and no other address does. The addresses
+	 * written here are the input under test.
+	 *
+	 * @throws UnknownHostException if this computer does not know localhost
+	 */
+	@Test
+	@SuppressWarnings("PMD.AvoidUsingHardCodedIP")
+	void localhostMatchesOnlyTheLoopbackAddressItStandsFor() throws UnknownHostException {
+		Class<?>[] types = new Class<?>[] { String.class, String.class };
+		String first = InetAddress.getAllByName("localhost")[0].getHostAddress();
+		assertThat((Boolean) networkHelper("isLocalhostAt", types, "localhost", first)).isTrue();
+		assertThat((Boolean) networkHelper("isLocalhostAt", types, "LOCALHOST", " " + first + " ")).isTrue();
+		for (String other : List.of("127.0.0.2", "192.0.2.1", "localhost", "*", " ")) {
+			assertThat((Boolean) networkHelper("isLocalhostAt", types, "localhost", other)).as(other).isFalse();
+		}
+		for (String other : List.of("localhost.", "localho\u017ft", "ares.localhost", "example.org", "127.0.0.1")) {
+			assertThat((Boolean) networkHelper("isLocalhostAt", types, other, first)).as(other).isFalse();
+		}
+		assertThat((Boolean) networkHelper("isLocalhostAt", types, null, first)).isFalse();
+		assertThat((Boolean) networkHelper("isLocalhostAt", types, "localhost", null)).isFalse();
+	}
+
+	/**
+	 * An entry for the loopback address admits a connection to localhost and a web
+	 * address there. It admits neither a local socket file that is called localhost
+	 * nor a file address on localhost, not even one with the allowed port.
+	 *
+	 * @param port the port the entry allows, 0 for any
+	 * @throws ClassNotFoundException if the target type is missing
+	 * @throws IOException            if this computer does not know localhost or an
+	 *                                address cannot be made
+	 */
+	@ParameterizedTest
+	@ValueSource(ints = { 0, 8080 })
+	void onlyAComputerCountsAsLocalhost(int port) throws ClassNotFoundException, IOException {
+		URI page = URI.create("http://localhost:8080/page");
+		for (Object computer : List.of(InetSocketAddress.createUnresolved("localhost", 8080), page, page.toURL())) {
+			assertThat(isAdmittedByLoopbackEntry(computer, port)).as(computer.toString()).isTrue();
+		}
+		URI secret = URI.create("file://localhost:8080/secret.txt");
+		for (Object file : List.of(UnixDomainSocketAddress.of("localhost"), secret, secret.toURL(),
+				secret.toURL().openConnection(), secret.toString())) {
+			assertThat(isAdmittedByLoopbackEntry(file, port)).as(file.toString()).isFalse();
+		}
+	}
+
+	/**
+	 * Checks whether an entry for the loopback address of localhost admits a value
+	 * as a network target. One that names no target is left to the file check.
+	 *
+	 * @param value the value
+	 * @param port  the port of the entry, 0 for any
+	 * @return {@code true} if the entry admits it
+	 * @throws ClassNotFoundException if the target type is missing
+	 * @throws UnknownHostException   if this computer does not know localhost
+	 */
+	private boolean isAdmittedByLoopbackEntry(Object value, int port)
+			throws ClassNotFoundException, UnknownHostException {
+		Object target = networkHelper("variableToTarget", new Class<?>[] { Object.class }, value);
+		String[] hosts = { InetAddress.getAllByName("localhost")[0].getHostAddress() };
+		Class<?>[] types = { networkTargetType(), String[].class, int[].class };
+		return target != null
+				&& !(Boolean) networkHelper("checkIfNetworkIsForbidden", types, target, hosts, new int[] { port });
 	}
 
 	/**
