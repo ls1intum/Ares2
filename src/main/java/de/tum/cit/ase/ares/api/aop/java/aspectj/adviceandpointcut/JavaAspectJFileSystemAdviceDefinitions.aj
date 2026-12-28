@@ -3476,6 +3476,54 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
+	 * Returns the arguments of an opening with the archive's path in place of a
+	 * {@code jar:} address, so an archive opened by its address is checked like one
+	 * opened by its path. Any other call keeps its arguments, and so does an address
+	 * that names no file or that a provider from outside the JDK reads.
+	 *
+	 * @param methodName the called method
+	 * @param parameters its arguments
+	 * @param instance   the provider, or {@code null}
+	 * @return the arguments to check
+	 */
+	@Nullable
+	private static Object[] withArchiveAsPath(@Nonnull String methodName, @Nullable Object[] parameters,
+			@Nullable Object instance) {
+		if (!"newFileSystem".equals(methodName) || !(parameterAt(parameters, 0) instanceof URI address)
+				|| !"jar".equalsIgnoreCase(address.getScheme()) || instance != null && !isFromTheJdk(instance)) {
+			return parameters;
+		}
+		@Nullable
+		Path archive = archiveAt(address);
+		if (archive == null) {
+			return parameters;
+		}
+		Object[] converted = parameters.clone();
+		converted[0] = archive;
+		return converted;
+	}
+
+	/**
+	 * Reads a {@code jar:} address exactly as the JDK does when it opens the
+	 * archive: up to the first {@code !/}, without decoding it first. Only a
+	 * {@code file:} address inside it names a file.
+	 *
+	 * @param address the address
+	 * @return the archive, or {@code null} if the address names no file
+	 */
+	@Nullable
+	private static Path archiveAt(@Nonnull URI address) {
+		String file = address.getRawSchemeSpecificPart();
+		int entry = file.indexOf("!/");
+		try {
+			URI archive = new URI(entry < 0 ? file : file.substring(0, entry));
+			return "file".equalsIgnoreCase(archive.getScheme()) ? Path.of(archive).toAbsolutePath() : null;
+		} catch (URISyntaxException | IllegalArgumentException unreadable) {
+			return null;
+		}
+	}
+
+	/**
 	 * Notes the archive that an allowed {@code newFileSystem} call is about to open.
 	 * A link, an archive inside another one, and a call that lets a provider, a
 	 * class loader or settings from outside the JDK take part are not noted, so
@@ -5718,6 +5766,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			parameters = withNamedFile(declaringTypeName + "." + methodName, methodName, parameters, instance);
 		}
 		parameters = withTextAsAddress(methodName, parameters, instance);
+		parameters = withArchiveAsPath(methodName, parameters, instance);
 		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName, methodName,
 				parameters, parameterTypeNames(thisJoinPoint.getSignature()), instance);
 		refuseDirectoryRelativePath(action, actionsToValidate, parameters, instance, systemMethodToCheck, thisJoinPoint,
