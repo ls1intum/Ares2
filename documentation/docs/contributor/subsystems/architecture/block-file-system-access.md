@@ -311,6 +311,7 @@ Read APIs listed below access file contents or metadata without modifying them.
 | java.nio.file.Files | newDirectoryStream | ✅ | ✅ |
 | java.nio.file.Files | walk | ✅ | ✅ |
 | java.nio.file.Files | walkFileTree | ✅ | ✅ |
+| java.nio.file.Watchable | register | ✅ | ✅ |
 | java.nio.file.spi.FileSystemProvider | newDirectoryStream | ✅ | ✅ |
 
 ---

@@ -77,7 +77,7 @@ Implemented by `FilePermission` in
 | `readAllFiles` | `boolean` | Permits reading below the path. | `true` | `true` or `false`. Required: an entry that omits it is rejected on load. |
 | `overwriteAllFiles` | `boolean` | Permits replacing the contents of existing files below the path. | `true` | `true` or `false`. Required: an entry that omits it is rejected on load. |
 | `createAllFiles` | `boolean` | Permits creating new files below the path. | `true` | `true` or `false`. Required: an entry that omits it is rejected on load. |
-| `executeAllFiles` | `boolean` | Permits executing files below the path. | `false` | `true` or `false`. Required: an entry that omits it is rejected on load. |
+| `executeAllFiles` | `boolean` | Permits executing files below the path, such as loading a native library. It does not permit a command: that needs an entry under [`regardingCommandExecutions`](/instructor/policy-reference/command-system-access). Once any path permits executing, the program of a permitted command must lie below such a path. | `false` | `true` or `false`. Required: an entry that omits it is rejected on load. |
 | `deleteAllFiles` | `boolean` | Permits deleting files below the path. | `false` | `true` or `false`. Required: an entry that omits it is rejected on load. |
 
 The placeholders `${java.home}`, `${user.home}` and `${java.io.tmpdir}` take the value each setting had when Ares first read a policy, or a configuration file of its own, in that Java process. Code that changes one of these settings later does not change what an entry covers.

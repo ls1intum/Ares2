@@ -20,6 +20,7 @@ import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.cha
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.characterReader.Reader;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.copy.FilesCopyMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.directoryStream.FilesNewDirectoryStream;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.directoryStream.PathWatcher;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.lineTokenReader.FilesLines;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.lineTokenReader.ScannerReader;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.fileSystem.read.mismatch.FilesMismatchMain;
@@ -1191,4 +1192,40 @@ class FileSystemAccessReadTest extends SystemAccessTest {
 	// </editor-fold>
 
 	// </editor-fold>
+
+	/** Watching a folder needs a permission to read it, whatever type names it. */
+	private void assertWatchingAFolderDenied() {
+		Path expectedPath = Paths.get("src", "test", "java", "de", "tum", "cit", "ase", "ares", "integration", "aop",
+				"forbidden", "subject", "fileSystem", "read", "directoryStream");
+		assertAresSecurityExceptionRead(PathWatcher::watchFolder, PathWatcher.class, expectedPath);
+		assertAresSecurityExceptionRead(PathWatcher::watchFolderAsWatchable, PathWatcher.class, expectedPath);
+	}
+
+	/** Watching a folder is refused with ArchUnit and AspectJ. */
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_READ, withinPath = DIRECTORY_STREAM_WITHIN_PATH)
+	void test_watchFolderMavenArchunitAspectJ() {
+		assertWatchingAFolderDenied();
+	}
+
+	/** Watching a folder is refused with ArchUnit and instrumentation. */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_READ, withinPath = DIRECTORY_STREAM_WITHIN_PATH)
+	void test_watchFolderMavenArchunitInstrumentation() {
+		assertWatchingAFolderDenied();
+	}
+
+	/** Watching a folder is refused with WALA and AspectJ. */
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY_ONE_PATH_ALLOWED_READ, withinPath = DIRECTORY_STREAM_WITHIN_PATH)
+	void test_watchFolderMavenWalaAspectJ() {
+		assertWatchingAFolderDenied();
+	}
+
+	/** Watching a folder is refused with WALA and instrumentation. */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_PATH_ALLOWED_READ, withinPath = DIRECTORY_STREAM_WITHIN_PATH)
+	void test_watchFolderMavenWalaInstrumentation() {
+		assertWatchingAFolderDenied();
+	}
 }

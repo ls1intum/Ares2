@@ -21,7 +21,9 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.net.UnixDomainSocketAddress;
 import java.net.UnknownHostException;
+import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.nio.channels.AsynchronousServerSocketChannel;
 import java.nio.channels.AsynchronousSocketChannel;
@@ -1601,7 +1603,10 @@ public abstract class NetworkSystemContract {
 			ThrowingCallable receive = call("receive", DatagramChannel.class, "receive", types, channel,
 					ByteBuffer.allocate(1));
 			allowInVersionTwo(new String[] { LOOPBACK_TEXT }, new int[] { 9 });
+			assertRefused(receive, LOOPBACK_TEXT + ":" + port, NOT_LISTENED);
+			allowInVersionTwo(new String[0], new int[0], port);
 			assertThatCode(receive).doesNotThrowAnyException();
+			allowInVersionTwo(new String[] { LOOPBACK_TEXT }, new int[] { 9 });
 			channel.connect(new InetSocketAddress(LOOPBACK, 9));
 			assertThatCode(receive).doesNotThrowAnyException();
 			allowInVersionTwo(new String[] { LOOPBACK_TEXT }, new int[] { 10 });
@@ -1612,9 +1617,10 @@ public abstract class NetworkSystemContract {
 	}
 
 	/**
-	 * A datagram socket may receive while it is not connected, when its own port is
-	 * listed, or from the allowed computer it is connected to. An address left in
-	 * the packet does not matter.
+	 * A datagram socket may receive when its own port is listed, or from the
+	 * allowed computer it is connected to. An entry for a port the system picks is
+	 * enough while it is not connected. An address left in the packet does not
+	 * matter.
 	 *
 	 * @throws IOException if the socket cannot be made
 	 */
@@ -1624,8 +1630,13 @@ public abstract class NetworkSystemContract {
 		Class<?>[] types = { DatagramPacket.class };
 		try (DatagramSocket socket = new DatagramSocket(0, LOOPBACK)) {
 			ThrowingCallable receive = call("receive", DatagramSocket.class, "receive", types, socket, reused);
-			allowInVersionTwo(new String[] { LOOPBACK_TEXT }, new int[] { 9 });
+			allowInVersionTwo(new String[] { "*" }, new int[] { 0 });
+			assertRefused(receive, LOOPBACK_TEXT + ":" + socket.getLocalPort(), NOT_LISTENED);
+			allowInVersionTwo(new String[0], new int[0], 0);
 			assertThatCode(receive).doesNotThrowAnyException();
+			allowInVersionTwo(new String[0], new int[0], socket.getLocalPort());
+			assertThatCode(receive).doesNotThrowAnyException();
+			allowInVersionTwo(new String[] { LOOPBACK_TEXT }, new int[] { 9 });
 			socket.connect(LOOPBACK, 9);
 			assertThatCode(receive).doesNotThrowAnyException();
 			allowInVersionTwo(new String[] { LOOPBACK_TEXT }, new int[] { 10 });
@@ -1669,5 +1680,270 @@ public abstract class NetworkSystemContract {
 		assertThatThrownBy(connectTo(InetSocketAddress.createUnresolved("a.example.org", 1)))
 				.isInstanceOf(SecurityException.class)
 				.hasMessageContaining(Messages.localized("security.advice.network.allowed.size", "connect", 1, 2));
+	}
+
+	/**
+	 * A request of an HTTP client opens a connection as well, so without a connect
+	 * rule it is refused for connecting.
+	 *
+	 * @param method the way to send the request
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "send", "sendAsync" })
+	void aRequestAlsoNeedsConnect(String method) {
+		allow(new String[] { "good.example.org" }, new int[] { 80 });
+		ThrowingCallable request = request(HttpClient.Redirect.NEVER, method);
+		assertThatCode(request).doesNotThrowAnyException();
+		set("hostsAllowedToBeConnectedTo", new String[0]);
+		set("portsAllowedToBeConnectedTo", new int[0]);
+		assertRefused(request, "good.example.org:80", "security.advice.denial.reason.no.action.rule.network",
+				Messages.localized("security.advice.action.connect"));
+	}
+
+	/**
+	 * A client that follows redirects may end up at any address, so it needs a
+	 * policy that allows every host and port, whatever the first address is.
+	 *
+	 * @param redirect when the client follows redirects
+	 */
+	@ParameterizedTest
+	@EnumSource(value = HttpClient.Redirect.class, names = "NEVER", mode = EnumSource.Mode.EXCLUDE)
+	void aClientFollowingRedirectsNeedsEveryAddress(HttpClient.Redirect redirect) {
+		allow(new String[] { "good.example.org" }, new int[] { 80 });
+		assertThatThrownBy(request(redirect, "send")).isInstanceOf(SecurityException.class)
+				.hasMessageContaining("HttpClient.Redirect.NEVER");
+		assertThatThrownBy(request(redirect, "sendAsync")).isInstanceOf(SecurityException.class)
+				.hasMessageContaining("HttpClient.Redirect.NEVER");
+		allow(new String[] { "*" }, new int[] { 80 });
+		assertThatThrownBy(request(redirect, "send")).isInstanceOf(SecurityException.class);
+		allow(new String[] { "*" }, new int[] { 0 });
+		assertThatCode(request(redirect, "send")).doesNotThrowAnyException();
+	}
+
+	/**
+	 * Enters the check for a request to {@code good.example.org}.
+	 *
+	 * @param redirect when the client follows redirects
+	 * @param method   {@code send} or {@code sendAsync}
+	 * @return the call, to run inside an assertion
+	 */
+	private ThrowingCallable request(HttpClient.Redirect redirect, String method) {
+		HttpRequest request = HttpRequest.newBuilder(URI.create("http://good.example.org/")).build();
+		HttpResponse.BodyHandler<Void> discarding = HttpResponse.BodyHandlers.discarding();
+		return call("send", HttpClient.class, method,
+				new Class<?>[] { HttpRequest.class, HttpResponse.BodyHandler.class },
+				HttpClient.newBuilder().followRedirects(redirect).build(), request, discarding);
+	}
+
+	/**
+	 * A datagram socket that is not connected may receive only where the policy
+	 * allows the port it listens on, whatever address the packet handed over
+	 * carries.
+	 *
+	 * @throws IOException if an endpoint cannot be opened
+	 */
+	@Test
+	void anUnconnectedReceiveIsJudgedByWhereItListens() throws IOException {
+		try (DatagramSocket socket = new DatagramSocket(new InetSocketAddress(LOOPBACK, 0));
+				DatagramChannel channel = DatagramChannel.open().bind(new InetSocketAddress(LOOPBACK, 0))) {
+			int channelPort = ((InetSocketAddress) channel.getLocalAddress()).getPort();
+			DatagramPacket packet = new DatagramPacket(new byte[1], 1, LOOPBACK, 12345);
+			allow(new String[] { LOOPBACK_TEXT }, new int[] { 12345 });
+			assertRefused(receive(socket, packet), LOOPBACK_TEXT + ":" + socket.getLocalPort(), NOT_ALLOWED);
+			assertRefused(receive(channel), LOOPBACK_TEXT + ":" + channelPort, NOT_ALLOWED);
+			allow(new String[0], new int[0]);
+			assertRefused(receive(socket, new DatagramPacket(new byte[1], 1)),
+					LOOPBACK_TEXT + ":" + socket.getLocalPort(), "security.advice.denial.reason.no.rule.network");
+			allow(new String[] { LOOPBACK_TEXT, LOOPBACK_TEXT }, new int[] { socket.getLocalPort(), channelPort });
+			assertThatCode(receive(socket, packet)).doesNotThrowAnyException();
+			assertThatCode(receive(channel)).doesNotThrowAnyException();
+		}
+	}
+
+	/**
+	 * After a permitted send, the answer may be received, unless the policy allows
+	 * only sending there.
+	 *
+	 * @throws IOException if the socket cannot be opened
+	 */
+	@Test
+	void theAnswerToAPermittedSendMayBeReceived() throws IOException {
+		DatagramPacket packet = new DatagramPacket(new byte[1], 1, LOOPBACK, 12345);
+		try (DatagramSocket socket = new DatagramSocket(new InetSocketAddress(LOOPBACK, 0));
+				DatagramSocket other = new DatagramSocket(new InetSocketAddress(LOOPBACK, 0))) {
+			allow(new String[] { LOOPBACK_TEXT }, new int[] { 12345 });
+			assertThatCode(
+					call("send", DatagramSocket.class, "send", new Class<?>[] { DatagramPacket.class }, socket, packet))
+							.doesNotThrowAnyException();
+			assertThatCode(receive(socket, new DatagramPacket(new byte[1], 1))).doesNotThrowAnyException();
+			set("hostsAllowedToBeReceivedFrom", new String[0]);
+			set("portsAllowedToBeReceivedFrom", new int[0]);
+			assertThatThrownBy(receive(socket, packet)).isInstanceOf(SecurityException.class);
+			assertThatCode(
+					call("send", DatagramSocket.class, "send", new Class<?>[] { DatagramPacket.class }, other, packet))
+							.doesNotThrowAnyException();
+			allow(new String[] { ALLOWED_ADDRESS }, new int[] { 443 });
+			assertThatThrownBy(receive(other, packet)).isInstanceOf(SecurityException.class);
+		}
+	}
+
+	/**
+	 * Enters the check for receiving a datagram.
+	 *
+	 * @param end    the socket or channel
+	 * @param packet the packet handed over, if any
+	 * @return the call, to run inside an assertion
+	 */
+	private ThrowingCallable receive(Object end, Object... packet) {
+		return packet.length == 0
+				? call("receive", DatagramChannel.class, "receive", new Class<?>[] { ByteBuffer.class }, end,
+						ByteBuffer.allocate(1))
+				: call("receive", DatagramSocket.class, "receive", new Class<?>[] { DatagramPacket.class }, end,
+						packet);
+	}
+
+	/**
+	 * Looking up a host asks a name service about it, so only a host the policy
+	 * names for any action may be looked up. A complete address and the own host
+	 * need no question. A refusal shows no port, as a lookup has none.
+	 */
+	@Test
+	void onlyAHostNamedInThePolicyIsLookedUp() {
+		allow(new String[0], new int[0]);
+		set("hostsAllowedToBeSentTo", new String[] { "good.example.org" });
+		set("portsAllowedToBeSentTo", new int[] { 80 });
+		Class<?>[] text = { String.class };
+		Class<?>[] endpoint = { String.class, int.class };
+		assertThatCode(call("connect", InetAddress.class, "getByName", text, null, "good.example.org"))
+				.doesNotThrowAnyException();
+		assertThatCode(call("connect", InetAddress.class, "getByName", text, null, ALLOWED_ADDRESS))
+				.doesNotThrowAnyException();
+		assertThatCode(call("connect", InetAddress.class, "getAllByName", text, null, "localhost"))
+				.doesNotThrowAnyException();
+		assertThatCode(call("connect", InetSocketAddress.class, "<init>", endpoint, null, "good.example.org", 443))
+				.doesNotThrowAnyException();
+		for (String lookup : new String[] { "getByName", "getAllByName" }) {
+			assertRefused(call("connect", InetAddress.class, lookup, text, null, "evil.example.org"),
+					"evil.example.org", NOT_ALLOWED);
+		}
+		assertRefused(call("connect", InetSocketAddress.class, "<init>", endpoint, null, "evil.example.org", 80),
+				"evil.example.org", NOT_ALLOWED);
+		assertThatThrownBy(call("connect", InetAddress.class, "getByName", text, null, "evil.example.org"))
+				.hasMessageNotContaining(":-1");
+		assertThatThrownBy(call("connect", InetAddress.class, "getLocalHost", NO_TYPES, null))
+				.isInstanceOf(SecurityException.class);
+	}
+
+	/**
+	 * Asking whose address it is, or whether it answers, is judged by the address.
+	 * An address that carries its name already asks nobody for it, but it does for
+	 * the canonical name.
+	 *
+	 * @throws UnknownHostException never, as no name is looked up
+	 */
+	@Test
+	void anAddressIsAskedAboutOnlyIfAllowed() throws UnknownHostException {
+		InetAddress other = address(new byte[] { (byte) 192, 0, 2, 7 });
+		InetAddress allowed = address(new byte[] { (byte) 192, 0, 2, 1 });
+		InetAddress named = InetAddress.getByAddress("evil.example.org", new byte[] { (byte) 192, 0, 2, 7 });
+		allow(new String[] { ALLOWED_ADDRESS }, new int[] { 443 });
+		for (String question : new String[] { "getHostName", "getCanonicalHostName", "isReachable" }) {
+			assertThatThrownBy(call("connect", InetAddress.class, question, NO_TYPES, other))
+					.isInstanceOf(SecurityException.class).hasMessageContaining(other.getHostAddress());
+			assertThatCode(call("connect", InetAddress.class, question, NO_TYPES, allowed)).doesNotThrowAnyException();
+		}
+		assertThatThrownBy(
+				call("connect", InetSocketAddress.class, "getHostName", NO_TYPES, new InetSocketAddress(other, 80)))
+						.isInstanceOf(SecurityException.class);
+		assertThatCode(call("connect", InetAddress.class, "getHostName", NO_TYPES, named)).doesNotThrowAnyException();
+		assertThatThrownBy(call("connect", InetAddress.class, "getCanonicalHostName", NO_TYPES, named))
+				.isInstanceOf(SecurityException.class);
+	}
+
+	/**
+	 * A channel and the socket it hands out are one socket, so the answer to a
+	 * permitted send through one may be received through the other. Another socket
+	 * may not receive it.
+	 *
+	 * @throws IOException if a channel cannot be opened
+	 */
+	@Test
+	void aChannelAndItsSocketShareTheAnswer() throws IOException {
+		InetSocketAddress peer = new InetSocketAddress(LOOPBACK, 12345);
+		DatagramPacket packet = new DatagramPacket(new byte[1], 1, LOOPBACK, 12345);
+		InetSocketAddress anyPort = new InetSocketAddress(LOOPBACK, 0);
+		try (DatagramChannel first = DatagramChannel.open().bind(anyPort);
+				DatagramChannel second = DatagramChannel.open().bind(anyPort);
+				DatagramChannel silent = DatagramChannel.open().bind(anyPort)) {
+			allow(new String[] { LOOPBACK_TEXT }, new int[] { 12345 });
+			assertThatCode(call("send", DatagramChannel.class, "send",
+					new Class<?>[] { ByteBuffer.class, SocketAddress.class }, first, ByteBuffer.allocate(1), peer))
+							.doesNotThrowAnyException();
+			assertThatCode(receive(first.socket(), packet)).doesNotThrowAnyException();
+			assertThatCode(call("send", DatagramSocket.class, "send", new Class<?>[] { DatagramPacket.class },
+					second.socket(), packet)).doesNotThrowAnyException();
+			assertThatCode(receive(second)).doesNotThrowAnyException();
+			assertThatThrownBy(receive(silent)).isInstanceOf(SecurityException.class);
+			assertThatThrownBy(receive(silent.socket(), packet)).isInstanceOf(SecurityException.class);
+		}
+	}
+
+	/**
+	 * A version 2 entry for the computer lets a socket receive the answer to what
+	 * it sent there, but only while the entry stands.
+	 *
+	 * @throws IOException if the socket cannot be opened
+	 */
+	@Test
+	void theAnswerToASendUnderVersionTwoMayBeReceived() throws IOException {
+		DatagramPacket packet = new DatagramPacket(new byte[1], 1, LOOPBACK, 12345);
+		try (DatagramSocket socket = new DatagramSocket(new InetSocketAddress(LOOPBACK, 0))) {
+			allowInVersionTwo(new String[] { LOOPBACK_TEXT }, new int[] { 12345 });
+			assertThatThrownBy(receive(socket, packet)).isInstanceOf(SecurityException.class);
+			assertThatCode(
+					call("send", DatagramSocket.class, "send", new Class<?>[] { DatagramPacket.class }, socket, packet))
+							.doesNotThrowAnyException();
+			assertThatCode(receive(socket, packet)).doesNotThrowAnyException();
+			allowInVersionTwo(new String[] { ALLOWED_ADDRESS }, new int[] { 443 });
+			assertThatThrownBy(receive(socket, packet)).isInstanceOf(SecurityException.class);
+		}
+	}
+
+	/**
+	 * A version 2 entry lets the code look up the host it names, whatever its port
+	 * is. A name without a dot covers only itself, and a port to wait on names no
+	 * host.
+	 */
+	@Test
+	void aHostNamedInVersionTwoMayBeLookedUp() {
+		Class<?>[] text = { String.class };
+		allowInVersionTwo(new String[] { "good.example.org", "db" }, new int[] { 80, 81 }, 12345);
+		for (String host : new String[] { "good.example.org", "a.good.example.org", "db" }) {
+			assertThatCode(call("connect", InetAddress.class, "getByName", text, null, host))
+					.doesNotThrowAnyException();
+		}
+		for (String host : new String[] { "evil.example.org", "evil.db" }) {
+			assertRefused(call("connect", InetAddress.class, "getByName", text, null, host), host, NOT_ALLOWED);
+		}
+		allowInVersionTwo(new String[0], new int[0], 12345);
+		assertRefused(call("connect", InetAddress.class, "getByName", text, null, "good.example.org"),
+				"good.example.org", "security.advice.denial.reason.no.action.rule.network",
+				Messages.localized("security.advice.action.connect"));
+	}
+
+	/**
+	 * A version 2 entry covers a request to its host. A client that follows
+	 * redirects needs one for every host and port.
+	 */
+	@Test
+	void aRequestUnderVersionTwoNeedsItsHostOrEveryHost() {
+		allowInVersionTwo(new String[] { "good.example.org" }, new int[] { 80 });
+		assertThatCode(request(HttpClient.Redirect.NEVER, "send")).doesNotThrowAnyException();
+		assertThatThrownBy(request(HttpClient.Redirect.ALWAYS, "send")).isInstanceOf(SecurityException.class)
+				.hasMessageContaining("HttpClient.Redirect.NEVER");
+		allowInVersionTwo(new String[] { "*" }, new int[] { 80 });
+		assertThatThrownBy(request(HttpClient.Redirect.ALWAYS, "send")).isInstanceOf(SecurityException.class);
+		allowInVersionTwo(new String[] { "*" }, new int[] { 0 });
+		assertThatCode(request(HttpClient.Redirect.ALWAYS, "send")).doesNotThrowAnyException();
 	}
 }

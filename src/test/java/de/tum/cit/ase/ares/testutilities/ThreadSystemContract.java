@@ -19,10 +19,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.SubmissionPublisher;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -929,5 +933,76 @@ public abstract class ThreadSystemContract {
 				.isEqualTo(NamedConsumer.class.getName());
 		assertThat((String) helper("variableToClassname", new Class<?>[] { Object.class }, new Thread(step.get())))
 				.isEqualTo(NamedConsumer.class.getName());
+	}
+
+	/**
+	 * Runs the check of an operation on the given receiver, as if supervised code
+	 * called it.
+	 *
+	 * @param owner    the class declaring the operation
+	 * @param method   the operation
+	 * @param types    its parameter types
+	 * @param receiver the receiver
+	 * @param items    its arguments
+	 * @return the call, to run inside an assertion
+	 */
+	private ThrowingCallable on(Class<?> owner, String method, Class<?>[] types, Object receiver, Object... items) {
+		return () -> ThreadAdviceProbe.check(threadMode(), "create", owner, method, types, receiver, items);
+	}
+
+	/**
+	 * A step of a future that runs on another thread is counted by the class of its
+	 * function when it is requested, not when the thread starts.
+	 */
+	@Test
+	void aStepOnAnotherThreadIsCountedByItsFunction() {
+		CompletableFuture<Object> future = CompletableFuture.completedFuture(1);
+		ThrowingCallable accept = on(CompletableFuture.class, "thenAcceptAsync", new Class<?>[] { Consumer.class },
+				future, new NamedConsumer());
+		ThrowingCallable run = on(CompletableFuture.class, "runAfterBothAsync",
+				new Class<?>[] { CompletionStage.class, Runnable.class }, future, CompletableFuture.completedFuture(2),
+				new NamedTask());
+		allow(new String[] { NamedConsumer.class.getName(), TASK }, new int[] { 1, 1 });
+		assertThatCode(accept).doesNotThrowAnyException();
+		assertThatCode(run).doesNotThrowAnyException();
+		assertThat(remaining()).containsExactly(0, 0);
+		assertRefused(accept, LIMIT);
+		allow(new String[] { TASK }, new int[] { 1 });
+		assertRefused(accept, NOT_ALLOWED);
+	}
+
+	/** Waiting with a time limit is counted by the JDK's timer task. */
+	@Test
+	void aTimeLimitOnAFutureIsCountedByTheTimerTask() {
+		Class<?>[] limit = { long.class, TimeUnit.class };
+		ThrowingCallable timeout = on(CompletableFuture.class, "orTimeout", limit, new CompletableFuture<>(), 1L,
+				TimeUnit.SECONDS);
+		allow(new String[] { TASK }, new int[] { 1 });
+		assertRefused(timeout, NOT_ALLOWED);
+		allow(new String[] { "java.util.concurrent.CompletableFuture$Timeout" }, new int[] { 1 });
+		assertThatCode(timeout).doesNotThrowAnyException();
+		assertThat(remaining()).containsExactly(0);
+	}
+
+	/**
+	 * A bulk operation of a concurrent map counts as the implicit parallel
+	 * operation, unless its threshold keeps it on the calling thread.
+	 */
+	@Test
+	void aBulkOperationOfAConcurrentMapNeedsTheParallelEntry() {
+		ConcurrentHashMap<Integer, Integer> map = new ConcurrentHashMap<>(Map.of(1, 1));
+		Class<?>[] types = { long.class, BiConsumer.class };
+		BiConsumer<Object, Object> nothing = (key, value) -> {
+		};
+		allow(new String[] { "Lambda-Expression" }, new int[] { 5 });
+		assertRefused(on(ConcurrentHashMap.class, "forEach", types, map, 1L, nothing), NOT_ALLOWED);
+		assertThatCode(on(ConcurrentHashMap.class, "forEach", types, map, Long.MAX_VALUE, nothing))
+				.doesNotThrowAnyException();
+		assertThatCode(on(ConcurrentHashMap.class, "forEach", new Class<?>[] { BiConsumer.class }, map, nothing))
+				.doesNotThrowAnyException();
+		assertThat(remaining()).containsExactly(5);
+		allow(new String[] { "<implicit-thread-op:parallel>" }, new int[] { 1 });
+		assertThatCode(on(ConcurrentHashMap.class, "forEach", types, map, 1L, nothing)).doesNotThrowAnyException();
+		assertThat(remaining()).containsExactly(0);
 	}
 }

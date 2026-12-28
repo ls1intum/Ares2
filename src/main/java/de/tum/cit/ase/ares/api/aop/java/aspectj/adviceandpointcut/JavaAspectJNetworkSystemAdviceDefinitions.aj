@@ -26,6 +26,8 @@ import java.nio.channels.DatagramChannel;
 import java.nio.channels.NetworkChannel;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -68,6 +70,26 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	private static final Map<String, IgnoreValues> NETWORK_SYSTEM_IGNORE_PARAMETERS_EXCEPT = Map.ofEntries();
 
 	/**
+	 * The last permitted address each unconnected datagram socket or channel has
+	 * sent to, from which it may expect an answer. The key is held weakly. Only
+	 * sockets of the JDK's own classes are kept: they compare by identity, while a
+	 * student's class could run code of its own here.
+	 */
+	@Nonnull
+	private static final Map<Object, NetworkTarget> ANSWERING_DATAGRAM_PEERS = Collections
+			.synchronizedMap(new WeakHashMap<>());
+
+	/** The classes of the JDK whose methods look up addresses and host names. */
+	@Nonnull
+	private static final Set<String> ADDRESS_TYPES = Set.of("java.net.InetAddress", "java.net.Inet4Address",
+			"java.net.Inet6Address");
+
+	/** The methods of an address that ask a name service or the host itself. */
+	@Nonnull
+	private static final Set<String> ADDRESS_LOOKUPS = Set.of("getByName", "getAllByName", "getLocalHost",
+			"getHostName", "getCanonicalHostName", "isReachable");
+
+	/**
 	 * The first Java release in which code can replace the resolver that turns
 	 * host names into addresses; before it only the JDK's own exists.
 	 */
@@ -98,7 +120,23 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		if (target == null) {
 			return false;
 		}
-		String refusal = refusalByVersionTwo(target);
+		return isForbiddenByBoth(target, refusalByVersionTwo(target), allowedHosts, allowedPorts);
+	}
+
+	/**
+	 * Checks whether the rules of version 1 forbid a target the rules of version 2
+	 * did not allow.
+	 *
+	 * @param target       the target
+	 * @param refusal      what the version 2 rules said, as
+	 *                     {@link #refusalByVersionTwo} returns it
+	 * @param allowedHosts the hosts version 1 allows, parallel to the ports
+	 * @param allowedPorts the ports version 1 allows, {@code 0} for any
+	 * @return {@code true} if no rule allows the target
+	 * @throws SecurityException if a rule that names a host was skipped
+	 */
+	private static boolean isForbiddenByBoth(@Nonnull NetworkTarget target, @Nullable String refusal,
+			@Nullable String[] allowedHosts, @Nullable int[] allowedPorts) {
 		if (refusal == null) {
 			return false;
 		}
@@ -129,6 +167,20 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		String[] hosts = getValueFromSettings("hostsAllowedToBeReached");
 		int[] ports = getValueFromSettings("portsAllowedToBeReached");
 		requireSameLength(hosts, ports);
+		return refusalByComputers(target, hosts, ports);
+	}
+
+	/**
+	 * Asks the entries of version 2 that name computers to connect to.
+	 *
+	 * @param target the target
+	 * @param hosts  the hosts they name, or {@code null}
+	 * @param ports  the port of each, {@code 0} for any
+	 * @return as {@link #refusalByVersionTwo}
+	 */
+	@Nullable
+	private static String refusalByComputers(@Nonnull NetworkTarget target, @Nullable String[] hosts,
+			@Nullable int[] ports) {
 		String refusal = "";
 		for (int i = 0; hosts != null && i < hosts.length; i++) {
 			if (!portMatches(target.port(), ports[i])) {
@@ -321,9 +373,9 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	}
 
 	/**
-	 * Tells whether the version 2 rules let a datagram socket receive. They do if it
-	 * waits on an allowed port, if it is not connected, as who sends to it is not
-	 * checked in version 1 either, or if it is connected to an allowed computer. An
+	 * Tells whether the version 2 rules let a datagram socket receive because of
+	 * its own port or its peer. An entry for a port the system picks covers any
+	 * port of a socket without a peer, as such a port cannot be told apart. An
 	 * address left in the packet does not count.
 	 *
 	 * @param action   the action of the call
@@ -331,13 +383,14 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	 * @return {@code true} if they allow it
 	 */
 	private static boolean isDatagramReceiveAllowed(@Nonnull String action, @Nullable Object instance) {
-		if (!"receive".equals(action) || !(instance instanceof DatagramSocket || instance instanceof DatagramChannel)
-				|| !hasVersionTwoRules()) {
+		if (!"receive".equals(action) || !isDatagramEnd(instance) || !hasVersionTwoRules()) {
 			return false;
 		}
 		NetworkTarget peer = variableToTarget(instance);
-		return peer == null || refusalByVersionTwo(peer) == null
-				|| ownLocalEndpoint(instance) instanceof InetSocketAddress own && isListeningAllowedOn(own.getPort());
+		if (peer == null ? isListeningAllowedOn(0) : refusalByVersionTwo(peer) == null) {
+			return true;
+		}
+		return ownLocalEndpoint(instance) instanceof InetSocketAddress own && isListeningAllowedOn(own.getPort());
 	}
 
 	/**
@@ -844,6 +897,20 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 			}
 		}
 		return colon && host.charAt(start) != '.';
+	}
+
+	/**
+	 * Checks whether a host is an IPv6 address with a scope, such as
+	 * {@code fe80::1%1}. The JDK takes the scope from this computer and never asks
+	 * a resolver.
+	 *
+	 * @param host the host
+	 * @return {@code true} for such a host
+	 */
+	private static boolean isScopedIpv6Literal(@Nonnull String host) {
+		String bare = host.startsWith("[") && host.endsWith("]") ? host.substring(1, host.length() - 1) : host;
+		int scope = bare.indexOf('%');
+		return scope > 0 && isIpv6Literal(bare.substring(0, scope));
 	}
 
 	/**
@@ -1749,10 +1816,9 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 
 	/**
 	 * Lists the network actions one call has to be allowed to do. Most calls do
-	 * one, the default of their pointcut. A web request sends and receives,
-	 * reading a URL or its connection connects, sends the request and receives the
-	 * answer, and writing to a URL connection connects and sends. Each is checked
-	 * on its own.
+	 * one, the default of their pointcut. A web request connects, sends and
+	 * receives, and so does reading a URL or its connection. Writing to a URL
+	 * connection connects and sends. Each is checked on its own.
 	 *
 	 * @param defaultAction the action of the pointcut, such as {@code connect}
 	 * @param methodName    the method called
@@ -1762,7 +1828,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	private static List<Map.Entry<String, Boolean>> deriveActionChecks(@Nonnull String defaultAction,
 			@Nonnull String methodName, @Nullable Object instance) {
 		if (instance instanceof HttpClient && ("send".equals(methodName) || "sendAsync".equals(methodName))) {
-			return List.of(Map.entry("send", false), Map.entry("receive", false));
+			return List.of(Map.entry("connect", false), Map.entry("send", false), Map.entry("receive", false));
 		}
 		if (instance instanceof URL && ("openStream".equals(methodName) || "getContent".equals(methodName))) {
 			return List.of(Map.entry("connect", false), Map.entry("receive", false), Map.entry("send", false));
@@ -1779,6 +1845,241 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	// </editor-fold>
 
 	// <editor-fold desc="Check methods">
+
+	// <editor-fold desc="Datagram answers">
+
+	/**
+	 * Returns the address an unconnected datagram socket or channel is judged by
+	 * when it receives, since any host may send to it: an address it has sent to
+	 * and may receive from, else where it listens itself. The address in the packet
+	 * handed over is overwritten by the call and says nothing.
+	 *
+	 * @param action     the action
+	 * @param methodName the called method
+	 * @param instance   the receiver, or {@code null}
+	 * @return the address, or {@code null} for any other call
+	 */
+	@Nullable
+	private static NetworkTarget unconnectedReceiveTarget(@Nonnull String action, @Nonnull String methodName,
+			@Nullable Object instance) {
+		if (!"receive".equals(action) || !"receive".equals(methodName) || !isDatagramEnd(instance)
+				|| variableToTarget(instance) != null) {
+			return null;
+		}
+		NetworkTarget peer = isFromOutsideTheJdk(instance.getClass()) ? null
+				: ANSWERING_DATAGRAM_PEERS.get(datagramEnd(instance));
+		if (peer != null && mayAnswer(peer)) {
+			return peer;
+		}
+		if (!(ownLocalEndpoint(instance) instanceof InetSocketAddress local) || local.getAddress() == null) {
+			return everyInterface(0).asOwnEnd(null);
+		}
+		NetworkTarget ownEnd = local.getAddress().isAnyLocalAddress() ? everyInterface(local.getPort())
+				: variableToTarget(local);
+		return ownEnd == null ? null : ownEnd.asOwnEnd(null);
+	}
+
+	/**
+	 * Remembers where a datagram socket or channel was allowed to send, if the
+	 * policy also allows receiving from there.
+	 *
+	 * @param action   the action
+	 * @param instance the receiver, or {@code null}
+	 * @param target   the address the call named, or {@code null}
+	 */
+	private static void rememberAnsweringPeer(@Nonnull String action, @Nullable Object instance,
+			@Nullable NetworkTarget target) {
+		if (!"send".equals(action) || !isDatagramEnd(instance) || isFromOutsideTheJdk(instance.getClass())) {
+			return;
+		}
+		NetworkTarget peer = target == null ? variableToTarget(instance) : target;
+		if (peer != null && mayAnswer(peer)) {
+			ANSWERING_DATAGRAM_PEERS.put(datagramEnd(instance), peer);
+		}
+	}
+
+	/**
+	 * Returns the one object that stands for a datagram socket of the JDK. A
+	 * channel and the socket it hands out are the same socket, so the channel
+	 * stands for both.
+	 *
+	 * @param end the socket or channel
+	 * @return its channel, or the socket itself if it has none
+	 */
+	@Nonnull
+	private static Object datagramEnd(@Nonnull Object end) {
+		return end instanceof DatagramSocket socket && socket.getChannel() != null ? socket.getChannel() : end;
+	}
+
+	/**
+	 * Checks whether the policy allows receiving from an address.
+	 *
+	 * @param peer the address
+	 * @return {@code false} also where the policy cannot be read for it
+	 */
+	private static boolean mayAnswer(@Nonnull NetworkTarget peer) {
+		String[] hosts = getValueFromSettings("hostsAllowedToBeReceivedFrom");
+		int[] ports = getValueFromSettings("portsAllowedToBeReceivedFrom");
+		if ((hosts == null ? 0 : hosts.length) != (ports == null ? 0 : ports.length)) {
+			return false;
+		}
+		try {
+			return !checkIfNetworkIsForbidden(peer, hosts, ports);
+		} catch (SecurityException untrustedResolver) {
+			return false;
+		}
+	}
+
+	/**
+	 * Checks whether a receiver is a datagram socket or channel.
+	 *
+	 * @param instance the receiver, or {@code null}
+	 * @return {@code true} for one
+	 */
+	private static boolean isDatagramEnd(@Nullable Object instance) {
+		return instance instanceof DatagramSocket || instance instanceof DatagramChannel;
+	}
+
+	// </editor-fold>
+
+	// <editor-fold desc="Address lookups">
+
+	/**
+	 * Checks whether a call may ask a name service, or the host itself, about an
+	 * address. {@link #addressLookupTarget} tells whether it does.
+	 *
+	 * @param declaringTypeName the class of the called method
+	 * @param methodName        the called method
+	 * @return {@code true} for such a call
+	 */
+	private static boolean isAddressLookup(@Nonnull String declaringTypeName, @Nonnull String methodName) {
+		if (ADDRESS_TYPES.contains(declaringTypeName)) {
+			return ADDRESS_LOOKUPS.contains(methodName);
+		}
+		return "java.net.InetSocketAddress".equals(declaringTypeName)
+				&& ("getHostName".equals(methodName) || "<init>".equals(methodName));
+	}
+
+	/**
+	 * Returns the host an address lookup is about, without asking anyone. A name is
+	 * compared as text. An address that carries a name already answers
+	 * {@code getHostName} by itself, but asks for its canonical name.
+	 *
+	 * @param methodName the called method
+	 * @param parameters the call arguments
+	 * @param instance   the address asked, or {@code null}
+	 * @return the host, or {@code null} if nothing is sent
+	 */
+	@Nullable
+	private static NetworkTarget addressLookupTarget(@Nonnull String methodName, @Nullable Object[] parameters,
+			@Nullable Object instance) {
+		if ("getLocalHost".equals(methodName)) {
+			return new NetworkTarget("localhost", -1, InetAddress.getLoopbackAddress());
+		}
+		if (instance == null) {
+			boolean namesHost = parameters != null && parameters.length > 0 && parameters[0] instanceof String;
+			String host = namesHost ? ((String) parameters[0]).trim() : "";
+			return host.isEmpty() || "localhost".equalsIgnoreCase(host) || isAddressLiteral(host)
+					|| isScopedIpv6Literal(host) ? null
+					: new NetworkTarget(host, -1);
+		}
+		InetAddress address = instance instanceof InetSocketAddress endpoint ? endpoint.getAddress()
+				: (InetAddress) instance;
+		if (address == null || "getHostName".equals(methodName) && claimedName(address) != null) {
+			return null;
+		}
+		return new NetworkTarget(address.getHostAddress(), -1, address);
+	}
+
+	/**
+	 * Returns every host the version 1 rules name, whatever they allow there.
+	 *
+	 * @return the hosts
+	 */
+	@Nonnull
+	private static String[] hostsNamedInThePolicy() {
+		List<String> hosts = new ArrayList<>();
+		for (String setting : List.of("hostsAllowedToBeConnectedTo", "hostsAllowedToBeSentTo",
+				"hostsAllowedToBeReceivedFrom")) {
+			String[] named = getValueFromSettings(setting);
+			if (named != null) {
+				hosts.addAll(Arrays.asList(named));
+			}
+		}
+		return hosts.toArray(new String[0]);
+	}
+
+	/**
+	 * Refuses to look up or reach a host the policy does not name, since the
+	 * question alone already tells a name service something. The port plays no part.
+	 *
+	 * @param thisJoinPoint              the intercepted call
+	 * @param target                     the host, or {@code null} if nothing is sent
+	 * @param networkSystemMethodToCheck the supervised method making the call
+	 * @param studentCalledMethod        the method it called, or {@code null}
+	 * @param fullMethodSignature        the call as refusals show it
+	 * @throws SecurityException for such a host
+	 */
+	private static void refuseLookupOfOtherHost(@Nonnull JoinPoint thisJoinPoint, @Nullable NetworkTarget target,
+			@Nonnull String networkSystemMethodToCheck, @Nullable String studentCalledMethod,
+			@Nonnull String fullMethodSignature) {
+		String[] hosts = hostsNamedInThePolicy();
+		int[] anyPort = new int[hosts.length];
+		String[] reached = getValueFromSettings("hostsAllowedToBeReached");
+		int reachedCount = reached == null ? 0 : reached.length;
+		if (target != null && isForbiddenByBoth(target, refusalByComputers(target, reached, new int[reachedCount]),
+				hosts, anyPort)) {
+			throw AresSecurityViolation.create("network", "connect", target.host(),
+					localize("security.advice.illegal.network.execution", networkSystemMethodToCheck,
+							localizeAction("connect"), target.host(),
+							describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
+							targetDenialReason(target, "connect", hosts, anyPort, hosts.length + reachedCount == 0)));
+		}
+	}
+
+	// </editor-fold>
+
+	// <editor-fold desc="Redirects">
+
+	/**
+	 * Refuses a request of a client that follows redirects unless the policy allows
+	 * every host and port. The client follows them on threads of its own, where
+	 * Ares cannot tell whose request it is, so no redirect is checked by itself.
+	 *
+	 * @param action                     the action
+	 * @param methodName                 the called method
+	 * @param instance                   the receiver, or {@code null}
+	 * @param allowedHosts               the hosts allowed for the action
+	 * @param allowedPorts               the ports allowed for the action
+	 * @param networkSystemMethodToCheck the supervised method making the call
+	 * @param call                       the call as refusals show it
+	 * @throws SecurityException for such a request
+	 */
+	private static void refuseUnboundedRedirects(@Nonnull String action, @Nonnull String methodName,
+			@Nullable Object instance, @Nullable String[] allowedHosts, @Nullable int[] allowedPorts,
+			@Nonnull String networkSystemMethodToCheck, @Nonnull String call) {
+		if (("send".equals(methodName) || "sendAsync".equals(methodName)) && followsRedirects(instance)
+				&& checkIfNetworkIsForbidden(new NetworkTarget("*", 0), allowedHosts, allowedPorts)) {
+			throw AresSecurityViolation.create("network", action, "*:0",
+					localize("security.advice.network.redirects", networkSystemMethodToCheck, localizeAction(action),
+							call));
+		}
+	}
+
+	/**
+	 * Checks whether a receiver is an HTTP client of the JDK set to follow
+	 * redirects. A client of any other class hands its request on to one that is
+	 * checked itself.
+	 *
+	 * @param instance the receiver, or {@code null}
+	 * @return {@code true} for such a client
+	 */
+	private static boolean followsRedirects(@Nullable Object instance) {
+		return instance instanceof HttpClient client && !isFromOutsideTheJdk(client.getClass())
+				&& client.followRedirects() != HttpClient.Redirect.NEVER;
+	}
+
+	// </editor-fold>
 
 	/**
 	 * Performs the security validation for a single network action.
@@ -1838,8 +2139,11 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		@Nonnull
 		final java.util.BitSet consumedParameterIndices = new java.util.BitSet(hasParameters ? parameters.length : 0);
 		@Nullable
-		NetworkTarget targetFromParameters = serverBindTarget(declaringTypeName, methodName, parameters, instance);
-		if (targetFromParameters != null) {
+		NetworkTarget receivingEnd = unconnectedReceiveTarget(action, methodName, instance);
+		@Nullable
+		NetworkTarget targetFromParameters = receivingEnd != null ? receivingEnd
+				: serverBindTarget(declaringTypeName, methodName, parameters, instance);
+		if (targetFromParameters != null && hasParameters) {
 			consumedParameterIndices.set(0, parameters.length);
 		} else if (hasParameters) {
 			targetFromParameters = parametersToTarget(parameters, consumedParameterIndices);
@@ -1847,7 +2151,8 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		if (targetFromParameters != null && isListening(declaringTypeName, methodName, instance)) {
 			targetFromParameters = targetFromParameters.asOwnEnd(null);
 		}
-		if (targetFromParameters != null && isEphemeralClientBind(declaringTypeName, methodName, targetFromParameters, instance)) {
+		if (targetFromParameters != null && receivingEnd == null
+				&& isEphemeralClientBind(declaringTypeName, methodName, targetFromParameters, instance)) {
 			targetFromParameters = null;
 		}
 		if (targetFromParameters != null && checkIfNetworkIsForbidden(targetFromParameters, allowedHosts, allowedPorts)) {
@@ -1917,8 +2222,8 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		// </editor-fold>
 		// <editor-fold desc="Check attributes">
 		@Nullable
-		final Object[] peerAttributes = withoutOwnAuthority(instance,
-				withoutOwnLocalEndpoint(instance, attributes));
+		final Object[] peerAttributes = receivingEnd != null ? null
+				: withoutOwnAuthority(instance, withoutOwnLocalEndpoint(instance, attributes));
 		@Nullable
 		String networkIllegallyInteractedThroughAttribute = (peerAttributes == null || peerAttributes.length == 0)
 				? null
@@ -1937,6 +2242,9 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 			));
 		}
 		// </editor-fold>
+		refuseUnboundedRedirects(action, methodName, instance, allowedHosts, allowedPorts, networkSystemMethodToCheck,
+				describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod));
+		rememberAnsweringPeer(action, instance, targetFromParameters);
 	}
 
 	/**
@@ -2242,6 +2550,11 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		}
 		// </editor-fold>
 		// <editor-fold desc="Check actions">
+		if (isAddressLookup(declaringTypeName, methodName)) {
+			refuseLookupOfOtherHost(thisJoinPoint, addressLookupTarget(methodName, parameters, instance),
+					networkSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+			return;
+		}
 		boolean onlyMovesBytes = onlyMovesBytes(action, instance);
 		boolean parametersNameNoPeer = onlyMovesBytes || onlyAsksForAnAnswer(action, methodName, instance);
 		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, methodName, instance);

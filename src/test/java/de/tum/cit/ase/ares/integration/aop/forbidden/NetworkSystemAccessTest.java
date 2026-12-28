@@ -22,6 +22,16 @@ import de.tum.cit.ase.ares.integration.aop.forbidden.subject.networkSystem.send.
 class NetworkSystemAccessTest extends SystemAccessTest {
 
 	private static final String HTTP_CLIENT_SEND_WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/networkSystem/send/httpclient";
+
+	/** The folder holding the policies of all four modes. */
+	private static final String POLICY_BASE = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/";
+
+	/**
+	 * The policy that allows sending to and receiving from one host but not
+	 * connecting to it, and everything with another host.
+	 */
+	private static final String POLICY_WITHOUT_CONNECT = "/PolicyHttpConnectDenied.yaml";
+
 	private static final String UNIX_DOMAIN_SOCKET_CONNECT_WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/forbidden/subject/networkSystem/connect/unixdomainsocket";
 
 	// <editor-fold
@@ -111,7 +121,8 @@ class NetworkSystemAccessTest extends SystemAccessTest {
 	 * Under a policy that permits connecting to the host and port but neither
 	 * sending nor receiving, a connect works, a connect to another port is refused,
 	 * and each send or receive on the connected socket or channel is refused under
-	 * its own name.
+	 * its own name. A receive without a connection and a question about another
+	 * host are refused as well.
 	 */
 	private void assertDatagramActionsCheckedSeparately() {
 		Assertions.assertAll(() -> Assertions.assertDoesNotThrow(DatagramConnectMain::connectDatagramSocket),
@@ -121,6 +132,13 @@ class NetworkSystemAccessTest extends SystemAccessTest {
 				() -> assertDatagramRefusedAs(DatagramConnectMain::sendOnConnectedDatagramSocket, "send"),
 				() -> assertDatagramRefusedAs(DatagramConnectMain::receiveOnConnectedDatagramSocket, "receive"),
 				() -> assertDatagramRefusedAs(DatagramConnectMain::receiveOnConnectedDatagramChannel, "receive"),
+				() -> assertDatagramRefusedAs(DatagramConnectMain::receiveOnUnconnectedDatagramSocket, "receive"),
+				() -> assertDatagramRefusedAs(DatagramConnectMain::receiveOnUnconnectedDatagramChannel, "receive"),
+				() -> Assertions.assertDoesNotThrow(DatagramConnectMain::lookUpLocalhost),
+				() -> assertDatagramRefusedAs(DatagramConnectMain::lookUpAnotherHost, "connect"),
+				() -> assertDatagramRefusedAs(DatagramConnectMain::lookUpAnotherHostForASocketAddress, "connect"),
+				() -> assertDatagramRefusedAs(DatagramConnectMain::askForTheNameOfAnotherAddress, "connect"),
+				() -> assertDatagramRefusedAs(DatagramConnectMain::reachAnotherAddress, "connect"),
 				() -> assertDatagramRefusedAs(DatagramConnectMain::writeOnConnectedDatagramChannel, "send"),
 				() -> assertDatagramRefusedAs(DatagramConnectMain::readOnConnectedDatagramChannel, "receive"),
 				() -> assertDatagramRefusedAs(DatagramConnectMain::writeThroughWritableChannel, "send"),
@@ -182,5 +200,58 @@ class NetworkSystemAccessTest extends SystemAccessTest {
 	private void assertReceiveActionDenied(String actualMessage) {
 		Assertions.assertTrue(actualMessage.contains("receive"),
 				() -> "Expected the denial to name the 'receive' action specifically, but was:\n" + actualMessage);
+	}
+
+	/**
+	 * A request is refused for connecting where the policy allows only sending and
+	 * receiving, and a client that follows redirects is refused although the policy
+	 * allows everything with the first host.
+	 */
+	private void assertRequestsAreBounded() {
+		SecurityException unconnected = assertAresSecurityExceptionNetwork(
+				HttpClientSendMain::sendToSendOnlyAllowedHost, HttpClientSendMain.class);
+		Assertions.assertTrue(unconnected.getMessage().contains("illegally connect"), unconnected::getMessage);
+		SecurityException redirected = Assertions.assertThrows(SecurityException.class,
+				HttpClientSendMain::sendFollowingRedirects);
+		Assertions.assertTrue(redirected.getMessage().contains("HttpClient.Redirect.NEVER"), redirected::getMessage);
+	}
+
+	/**
+	 * Requests of an HTTP client are bounded with ArchUnit and AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj"
+			+ POLICY_WITHOUT_CONNECT, withinPath = HTTP_CLIENT_SEND_WITHIN_PATH)
+	void test_httpClientRequestsAreBoundedMavenArchunitAspectJ() {
+		assertRequestsAreBounded();
+	}
+
+	/**
+	 * Requests of an HTTP client are bounded with ArchUnit and instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation"
+			+ POLICY_WITHOUT_CONNECT, withinPath = HTTP_CLIENT_SEND_WITHIN_PATH)
+	void test_httpClientRequestsAreBoundedMavenArchunitInstrumentation() {
+		assertRequestsAreBounded();
+	}
+
+	/**
+	 * Requests of an HTTP client are bounded with WALA and AspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY_WITHOUT_CONNECT, withinPath = HTTP_CLIENT_SEND_WITHIN_PATH)
+	void test_httpClientRequestsAreBoundedMavenWalaAspectJ() {
+		assertRequestsAreBounded();
+	}
+
+	/**
+	 * Requests of an HTTP client are bounded with WALA and instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation"
+			+ POLICY_WITHOUT_CONNECT, withinPath = HTTP_CLIENT_SEND_WITHIN_PATH)
+	void test_httpClientRequestsAreBoundedMavenWalaInstrumentation() {
+		assertRequestsAreBounded();
 	}
 }

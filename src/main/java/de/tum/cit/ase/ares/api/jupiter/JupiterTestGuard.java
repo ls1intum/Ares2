@@ -40,14 +40,17 @@ import de.tum.cit.ase.ares.api.io.IOTester;
  * @author Christian Femers
  */
 @API(status = Status.INTERNAL)
-public final class JupiterTestGuard
-		implements UnifiedInvocationInterceptor, BeforeAllCallback, BeforeEachCallback, AfterEachCallback {
+public final class JupiterTestGuard implements UnifiedInvocationInterceptor, BeforeAllCallback, BeforeEachCallback,
+		AfterEachCallback, TestTemplateInvocationContextProvider, ClassTemplateInvocationContextProvider,
+		BeforeClassTemplateInvocationCallback, AfterClassTemplateInvocationCallback {
 
 	/** Store namespace for the hidden stream capture. */
 	private static final ExtensionContext.Namespace CAPTURE_NAMESPACE = ExtensionContext.Namespace
 			.create(JupiterTestGuard.class);
 	/** Store key for the capture installed before test callbacks. */
 	private static final String CAPTURE_KEY = "hiddenOutputCapture"; //$NON-NLS-1$
+	/** Store key for what hides a template's argument sources. */
+	private static final String TEMPLATE_CAPTURE_KEY = "hiddenTemplateCapture"; //$NON-NLS-1$
 
 	/**
 	 * Checks the policy's visibility entries once for a class that carries an Ares
@@ -139,6 +142,116 @@ public final class JupiterTestGuard
 	}
 
 	/**
+	 * Holds back a hidden template test, such as a parameterised one, before JUnit
+	 * runs its argument source, and hides what the source prints once the test may
+	 * run. JUnit reads the source outside every other hook.
+	 *
+	 * @return {@code false}, as Ares provides no invocations
+	 */
+	@Override
+	public boolean supportsTestTemplate(ExtensionContext context) {
+		if (isHidden(context)) {
+			holdBackUntilScheduled(context);
+			context.getStore(CAPTURE_NAMESPACE).put(TEMPLATE_CAPTURE_KEY, new TemplateCapture());
+		}
+		return false;
+	}
+
+	/** Never called, as {@link #supportsTestTemplate} supports no template. */
+	@Override
+	public Stream<TestTemplateInvocationContext> provideTestTemplateInvocationContexts(ExtensionContext context) {
+		return Stream.empty();
+	}
+
+	/**
+	 * Holds back a template class while its shared phases are held back, and hides
+	 * what its argument source prints when a test of the class is hidden.
+	 *
+	 * @return {@code false}, as Ares provides no invocations
+	 */
+	@Override
+	public boolean supportsClassTemplate(ExtensionContext context) {
+		Optional<RuntimeException> heldBack = sharedPhaseDecision(context);
+		if (heldBack.isPresent()) {
+			throw heldBack.get();
+		}
+		if (isHidden(context) || containsHiddenTest(context)) {
+			context.getStore(CAPTURE_NAMESPACE).put(classTemplateKey(context), new TemplateCapture());
+		}
+		return false;
+	}
+
+	/** Never called, as {@link #supportsClassTemplate} supports no template. */
+	@Override
+	public Stream<ClassTemplateInvocationContext> provideClassTemplateInvocationContexts(ExtensionContext context) {
+		return Stream.empty();
+	}
+
+	/** Shows output again for one invocation of a template class. */
+	@Override
+	public void beforeClassTemplateInvocation(ExtensionContext context) {
+		templateCapture(context).ifPresent(TemplateCapture::pause);
+	}
+
+	/** Hides output again once an invocation of a template class is over. */
+	@Override
+	public void afterClassTemplateInvocation(ExtensionContext context) {
+		templateCapture(context).ifPresent(TemplateCapture::resume);
+	}
+
+	/**
+	 * Names the capture of a template class. A nested class also sees what is
+	 * stored for the classes around it, so the class is part of the name.
+	 *
+	 * @param context the context.
+	 * @return the key
+	 */
+	private static Object classTemplateKey(ExtensionContext context) {
+		return List.of(TEMPLATE_CAPTURE_KEY, context.getRequiredTestClass());
+	}
+
+	/**
+	 * Finds what hides the argument sources of the template class of a context.
+	 *
+	 * @param context the context.
+	 * @return the capture, if there is one
+	 */
+	private static Optional<TemplateCapture> templateCapture(ExtensionContext context) {
+		return Optional
+				.ofNullable(context.getStore(CAPTURE_NAMESPACE).get(classTemplateKey(context), TemplateCapture.class));
+	}
+
+	/**
+	 * Hides what is printed between the invocations of one template. JUnit closes
+	 * it with the template.
+	 */
+	private static final class TemplateCapture implements AutoCloseable {
+
+		/** The running capture, or {@code null} during an invocation. */
+		private HiddenOutputCapture current = HiddenOutputCapture.start();
+
+		/** Shows output again. */
+		void pause() {
+			if (current != null) {
+				current.close();
+				current = null;
+			}
+		}
+
+		/** Hides output again. */
+		void resume() {
+			pause();
+			current = HiddenOutputCapture.start();
+		}
+
+		/** Shows output again when the template is over. */
+		@Override
+		public void close() {
+			pause();
+		}
+	}
+
+	/**
 	 * Makes JUnit hand the constructor interception the context of the test method,
 	 * so a per-method test instance is judged by its own test's visibility. A
 	 * shared instance is still built under the class context.
@@ -218,6 +331,23 @@ public final class JupiterTestGuard
 	public void interceptAfterAllMethod(Invocation<Void> invocation,
 			ReflectiveInvocationContext<Method> invocationContext, ExtensionContext extensionContext) throws Throwable {
 		proceedWithSharedPhase(invocation, extensionContext);
+	}
+
+	/**
+	 * Reports a failure while JUnit reads the tests of a factory as it reports one
+	 * of the factory itself, since JUnit reads them after the factory returned.
+	 */
+	@Override
+	public <T> T interceptTestFactoryMethod(Invocation<T> invocation,
+			ReflectiveInvocationContext<Method> invocationContext, ExtensionContext extensionContext) throws Throwable {
+		T tests = interceptGenericInvocation(invocation, extensionContext, Optional.of(invocationContext));
+		JupiterContext jupiterContext = JupiterContext.of(extensionContext);
+		return TimedFactoryTests.of(tests, new TimedFactoryTests.Timer() {
+			@Override
+			public <V> V run(Invocation<V> step) throws Throwable {
+				return doProceedAndPostProcess(step, jupiterContext);
+			}
+		});
 	}
 
 	/** Checks the deadline and reports a supervised test result. */

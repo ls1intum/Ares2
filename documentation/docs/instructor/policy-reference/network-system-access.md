@@ -141,9 +141,12 @@ What Ares checks in version 2:
   port names its address.
 - An entry with `0` lets the code serve clients on the same machine through a server socket that a
   version 1 rule allowed it to bind. It never opens a port to other machines.
-- A datagram socket without a peer can receive, and Ares does not check who sent the packet. One with a
-  peer needs an entry for that peer or for its own port. Sending
-  always needs an entry in `regardingNetworkConnections`.
+- A datagram socket without a peer can receive on a port an entry names, or on any port with an entry for
+  `0`. Without such an entry it can receive only after it sent a packet to an address in
+  `regardingNetworkConnections`. Ares does not check who sent the packet that arrives. A socket with a peer
+  needs an entry for that peer or for its own port. Sending always needs an entry in
+  `regardingNetworkConnections`.
+- Looking up a host name needs an entry in `regardingNetworkConnections` that names the host, with any port.
 - `Socket.sendUrgentData` counts as sending. Under a policy with version 1 rules only, Ares does not
   check it.
 
@@ -170,13 +173,33 @@ version 1 file and build on it.
   name up again after the check, and the second answer can differ from the first. If the submission
   names the host, as `new Socket("www.example.com", 80)` does, name the host in the entry: it then
   covers its addresses too. Code that looks the name up first and connects to the result, as
-  `socket.connect(new InetSocketAddress("www.example.com", 80))` does, needs only the address, since
-  Ares checks the address the socket uses.
+  `socket.connect(new InetSocketAddress("www.example.com", 80))` does, needs only the
+  address for the connection, since Ares checks the address the socket uses. The lookup of any name
+  but `localhost` needs an entry for that name too, as described below.
 - The one exception is `localhost`. An entry for `127.0.0.1` or `::1` covers the name `localhost` too,
   in a socket and in a web address such as `http://localhost:8080`, if that is the address Java
   connects to first for this name. That is usually `127.0.0.1`, and
-  usually `::1` with the argument `-Djava.net.preferIPv6Addresses=true`. This needs the resolver the
-  next point describes. An entry for `localhost` covers all its addresses.
+  usually `::1` with the argument `-Djava.net.preferIPv6Addresses=true`. This needs the resolver
+  described below. An entry for `localhost` covers all its addresses.
+- Looking up a host name sends the name to a name service, so Ares refuses to look up a host that no
+  entry names. It does not matter what the entry permits there. The port plays no part. This covers
+  `InetAddress.getByName`, `getAllByName`, `getLocalHost`, `isReachable`, `getHostName` and
+  `getCanonicalHostName`, and the constructor `InetSocketAddress(String, int)`. A complete
+  address such as `127.0.0.1` and the name `localhost` need no question and pass. A shortened address
+  such as `127.1` counts as a name. `getLocalHost` needs an entry that covers
+  `localhost`. An address asked for its name or whether it answers needs an entry that covers it;
+  `getHostName` passes when the address already carries a name.
+- A datagram socket or channel that is not connected can receive from anyone. Ares checks a receive on it
+  against the address and port the socket listens on, so in version 1 the code needs an entry with
+  `receiveData` for those. It needs none after it sent a datagram to an address that an entry lets it both send to and
+  receive from. In both cases Ares cannot see who sent the datagram that arrives. Connect the socket to
+  receive from one address only.
+- `HttpClient.send` and `sendAsync` open a connection, send and receive, so in version 1 the host needs all three.
+  A client that follows redirects can end up at any address, and Ares cannot check where. Its requests
+  need an entry for the host `*` and port `0`, in version 1 with all three. The default client follows none. Use
+  `HttpClient.Redirect.NEVER` and request the new address in the code.
+- An `HttpURLConnection` follows redirects by default. With AspectJ, Ares checks only the address the
+  code named. Instrumentation checks the connections the Java runtime opens on the same thread as well.
 - A host name only counts while the resolver of the Java Development Kit (JDK) turns names into
   addresses. From Java 18 on, code can register a resolver of its own. With instrumentation, the
   Ares agent makes the Java Virtual Machine (JVM) choose the JDK's resolver as it starts. The JVM
@@ -219,7 +242,7 @@ version 1 file and build on it.
   whether the read is allowed. AspectJ cannot see the file behind the URL, so it refuses the URL as a
   connection to an unknown host. A `file:` URL naming another host is a connection in both.
 
-Code that only builds or reads an address needs no entry. Examples are every method of `java.net.URI` except `toURL`, `URLEncoder.encode`, `URLDecoder.decode`, `InetAddress.getByAddress`, `InetAddress.getLoopbackAddress` and `InetSocketAddress.createUnresolved`. Comparing addresses and creating a network exception such as `ConnectException` need none either. Looking up a host name, for example with `InetAddress.getByName`, still needs one. So does a `java.net.URL` object, because comparing two of them looks up their hosts. Code that only takes a web address apart can use `java.net.URI` instead.
+Code that only builds or reads an address needs no entry. Examples are every method of `java.net.URI` except `toURL`, `URLEncoder.encode`, `URLDecoder.decode`, `InetAddress.getByAddress`, `InetAddress.getLoopbackAddress` and `InetSocketAddress.createUnresolved`. Comparing addresses and creating a network exception such as `ConnectException` need none either. Looking up a host name, for example with `InetAddress.getByName`, needs an entry for that host. So does a `java.net.URL` object, because comparing two of them looks up their hosts. Code that only takes a web address apart can use `java.net.URI` instead.
 
 Port `0` in `onThePort` is the **only** any-port wildcard. There is no range syntax.
 

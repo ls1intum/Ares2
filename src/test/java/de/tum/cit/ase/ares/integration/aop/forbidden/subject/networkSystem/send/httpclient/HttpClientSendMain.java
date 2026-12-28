@@ -29,4 +29,18 @@ public class HttpClientSendMain {
 		HttpRequest request = HttpRequest.newBuilder(URI.create("http://203.0.113.1:80/")).GET().build();
 		return client.send(request, HttpResponse.BodyHandlers.discarding());
 	}
+
+	/**
+	 * Sends a request to a host the policy permits everything with, through a
+	 * client of the JDK that follows redirects.
+	 *
+	 * @return the response, if the request were let through
+	 * @throws IOException          if the request fails
+	 * @throws InterruptedException if the wait is interrupted
+	 */
+	public static HttpResponse<Void> sendFollowingRedirects() throws IOException, InterruptedException {
+		HttpClient client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build();
+		HttpRequest request = HttpRequest.newBuilder(URI.create("http://203.0.113.2:80/")).GET().build();
+		return client.send(request, HttpResponse.BodyHandlers.discarding());
+	}
 }
