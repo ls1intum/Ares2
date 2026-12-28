@@ -1317,7 +1317,8 @@ public class JavaCreatorTest {
 		 */
 		@ParameterizedTest
 		@DisplayName("Accepts files that hold no source code")
-		@ValueSource(strings = { "README.md", ".gitignore", "example/nest/notes.txt", "example/nest/java" })
+		@ValueSource(strings = { "README.md", ".gitignore", "example/nest/notes.txt", "example/nest/java",
+				"example/nest/package-info.java" })
 		void acceptsFilesThatHoldNoSourceCode(String file) throws IOException {
 			write("src/main/java/" + file);
 			JavaCreator bound = createTestCases(true);
@@ -1362,6 +1363,15 @@ public class JavaCreatorTest {
 		void keepsTheRulesForAClassBesideAnEmptyOutput() throws IOException {
 			Files.createDirectories(tempDir.resolve("build/classes/java/main"));
 			write("build/classes/kotlin/main/example/nest/Main.class");
+			assertFalse(createTestCases(true).submissionIsKnownToBeEmpty());
+		}
+
+		/** A class declared in a package-info.java keeps every rule running. */
+		@Test
+		@DisplayName("Keeps the rules for a class from a package-info.java")
+		void keepsTheRulesForAClassFromAPackageInfo() throws IOException {
+			write("src/main/java/example/nest/package-info.java");
+			write("build/classes/java/main/example/nest/Hidden.class");
 			assertFalse(createTestCases(true).submissionIsKnownToBeEmpty());
 		}
 

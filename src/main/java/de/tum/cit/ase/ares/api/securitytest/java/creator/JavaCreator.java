@@ -427,13 +427,16 @@ public class JavaCreator implements Creator {
 
 	/**
 	 * Tells by its ending whether a file is source code of a language for the JVM.
+	 * A {@code package-info.java} only describes a package, and javac writes no
+	 * class for it. A class declared in one still counts, as it lies in an output.
 	 *
 	 * @param file the file
 	 * @return whether a compiler may read it
 	 */
 	private static boolean isSourceCode(@Nonnull Path file) {
-		String name = String.valueOf(file.getFileName()).toLowerCase(Locale.ROOT);
-		return SOURCE_CODE_ENDINGS.stream().anyMatch(name::endsWith);
+		String name = String.valueOf(file.getFileName());
+		return !"package-info.java".equals(name)
+				&& SOURCE_CODE_ENDINGS.stream().anyMatch(name.toLowerCase(Locale.ROOT)::endsWith);
 	}
 
 	/**
