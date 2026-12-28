@@ -103,7 +103,7 @@ public final class ThrowableSanitizer {
 		boolean keepsItsMessage = messageTransformer == MessageTransformer.IDENTITY;
 		Throwable known = copies.get(t);
 		if (known == PENDING) {
-			return containsItself();
+			return containsItself(t);
 		}
 		if (known != null && keepsItsMessage) {
 			return known;
@@ -123,13 +123,16 @@ public final class ThrowableSanitizer {
 
 	/**
 	 * What stands in for a failure inside itself: a fixed text without a stack. It
-	 * is an {@link AssertionError}, the only kind AssertJ's group of failed
-	 * assertions takes as a member.
+	 * is an {@link AssertionError} only where the failure is one, which AssertJ's
+	 * group of failed assertions needs. Gradle shows an {@link AssertionError}
+	 * among the causes instead of the failure that was thrown.
 	 *
+	 * @param t the failure that contains itself.
 	 * @return the note.
 	 */
-	private static Throwable containsItself() {
-		AssertionError note = new AssertionError(Messages.localized("sanitization.repeated_failure")); //$NON-NLS-1$
+	private static Throwable containsItself(Throwable t) {
+		String text = Messages.localized("sanitization.repeated_failure"); //$NON-NLS-1$
+		Throwable note = t instanceof AssertionError ? new AssertionError(text) : new RuntimeException(text);
 		note.setStackTrace(new StackTraceElement[0]);
 		return note;
 	}

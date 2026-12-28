@@ -554,6 +554,22 @@ class ThrowableSanitizerTest {
 		assertEquals(0, note.getStackTrace().length);
 	}
 
+	/**
+	 * The note is a failed assertion only inside a failed assertion, since Gradle
+	 * shows a failed assertion among the causes instead of the failure itself.
+	 */
+	@Test
+	void theNoteIsAFailedAssertionOnlyInsideAFailedAssertion() {
+		for (Throwable outer : List.of(new IllegalStateException("outer"), new AssertionError("outer"))) {
+			outer.initCause(new IllegalStateException("inner", outer));
+
+			Throwable note = ThrowableSanitizer.sanitize(outer).getCause().getCause();
+
+			assertEquals(Messages.localized("sanitization.repeated_failure"), note.getMessage());
+			assertEquals(outer instanceof AssertionError, note instanceof AssertionError);
+		}
+	}
+
 	/** Two reports of one failure share no copy, so a change to one stays there. */
 	@Test
 	void twoCallsShareNoCopy() {
