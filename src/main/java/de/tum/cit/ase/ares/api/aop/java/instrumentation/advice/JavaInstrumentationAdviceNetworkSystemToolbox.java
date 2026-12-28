@@ -166,10 +166,10 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	}
 
 	/**
-	 * Says why a network target was denied. A host given as a name is not checked
-	 * by its address, since the JDK looks the name up again when it connects. If
-	 * the policy names an address on that port, the reason says that the host
-	 * itself needs an entry.
+	 * Says why a network target was denied. A host given as a name, apart from
+	 * {@code localhost}, is not checked by its address, since the JDK looks the
+	 * name up again when it connects. If the policy names an address on that port,
+	 * the reason says that the host itself needs an entry.
 	 *
 	 * @param target       the denied target
 	 * @param action       the action
@@ -449,7 +449,9 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	 * Checks whether a target matches an allowed host. A target given as an
 	 * address, also a written one, matches by that address, a target given only as
 	 * a name by name, so a host name never stands in for an address it does not
-	 * resolve to.
+	 * resolve to. The name {@code localhost} also matches the loopback address it
+	 * resolves to first, but only where it surely names a computer, as a file can
+	 * be called or addressed by {@code localhost} too.
 	 *
 	 * @param target      the target
 	 * @param allowedHost the allowed host from the policy
@@ -458,9 +460,31 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	private static boolean targetMatches(@Nonnull NetworkTarget target, @Nullable String allowedHost) {
 		InetAddress address = target.address() == null ? writtenAddress(target.host()) : target.address();
 		if ("*".equals(allowedHost) || address == null) {
-			return hostMatches(target.host(), allowedHost);
+			return hostMatches(target.host(), allowedHost)
+					|| target.computer() && isLocalhostAt(target.host(), allowedHost);
 		}
 		return allowedHost != null && addressMatches(address, allowedHost.trim());
+	}
+
+	/**
+	 * Checks whether a host is the name {@code localhost} and an allowed host is
+	 * the loopback address that name stands for, which is the first one it resolves
+	 * to, as a socket uses. The name counts only while the JDK's own resolver
+	 * answers, as another one could give a different address when the code
+	 * connects.
+	 *
+	 * @param host        the host the code names, or {@code null}
+	 * @param allowedHost the allowed host from the policy, or {@code null}
+	 * @return {@code true} if the allowed address covers the name
+	 */
+	private static boolean isLocalhostAt(@Nullable String host, @Nullable String allowedHost) {
+		InetAddress allowed = allowedHost == null ? null : writtenAddress(allowedHost.trim());
+		if (host == null || !"localhost".equals(host.toLowerCase(Locale.ROOT)) || allowed == null
+				|| !allowed.isLoopbackAddress() || untrustedResolverReason() != null) {
+			return false;
+		}
+		InetAddress[] used = resolve("localhost");
+		return used.length > 0 && used[0].equals(allowed);
 	}
 
 	/**
@@ -742,7 +766,7 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 				InetAddress address = inetSocketAddress.getAddress();
 				host = address == null ? null : address.getHostAddress();
 			}
-			return new NetworkTarget(host, inetSocketAddress.getPort(), inetSocketAddress.getAddress());
+			return new NetworkTarget(host, inetSocketAddress.getPort(), inetSocketAddress.getAddress(), true);
 		}
 		if (value instanceof UnixDomainSocketAddress unixDomainSocketAddress) {
 			requireTrustedRuntimeType(value);
@@ -773,7 +797,8 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 			if (isLocalUrl(uri.getScheme(), uri.getRawSchemeSpecificPart())) {
 				return null;
 			}
-			return new NetworkTarget(uri.getHost(), effectivePort(uri.getPort(), uri.getScheme()));
+			return new NetworkTarget(uri.getHost(), effectivePort(uri.getPort(), uri.getScheme()), null,
+					isWebAddress(uri.getScheme()));
 		}
 		if (value instanceof URL url) {
 			if (isLocalUrl(url.getProtocol(), url.toExternalForm().substring(url.getProtocol().length() + 1))) {
@@ -781,7 +806,7 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 			}
 			int defaultPort = url.getDefaultPort();
 			int port = url.getPort() >= 0 ? url.getPort() : defaultPort;
-			return new NetworkTarget(url.getHost(), port >= 0 ? port : -1);
+			return new NetworkTarget(url.getHost(), port >= 0 ? port : -1, null, isWebAddress(url.getProtocol()));
 		}
 		if (value instanceof URLConnection urlConnection) {
 			requireTrustedRuntimeType(value);
@@ -1093,6 +1118,18 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	}
 
 	/**
+	 * Checks whether an address starts like one of the web, so that its host is the
+	 * computer to contact. The host of a {@code file:} address need not be.
+	 *
+	 * @param scheme the part before the first colon, or {@code null}
+	 * @return {@code true} for such an address
+	 */
+	private static boolean isWebAddress(@Nullable String scheme) {
+		return "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme) || "ws".equalsIgnoreCase(scheme)
+				|| "wss".equalsIgnoreCase(scheme);
+	}
+
+	/**
 	 * Resolves a host-and-port argument pair to a network target.
 	 *
 	 * @param hostCandidate candidate host argument
@@ -1106,7 +1143,7 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 			return null;
 		}
 		if (hostCandidate instanceof String host && !host.isBlank()) {
-			return new NetworkTarget(host, port);
+			return new NetworkTarget(host, port, null, true);
 		}
 		if (hostCandidate instanceof InetAddress inetAddress) {
 			requireTrustedRuntimeType(hostCandidate);
@@ -1636,7 +1673,7 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		// </editor-fold>
 		// <editor-fold desc="Check attributes">
 		@Nullable
-		final Object[] peerAttributes = withoutOwnLocalEndpoint(instance, attributes);
+		final Object[] peerAttributes = withoutOwnAuthority(instance, withoutOwnLocalEndpoint(instance, attributes));
 		@Nullable
 		String networkIllegallyInteractedThroughAttribute = (peerAttributes == null || peerAttributes.length == 0)
 				? null
@@ -1682,6 +1719,29 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		Object[] remaining = attributes.clone();
 		for (int i = 0; i < remaining.length; i++) {
 			if (isOwnLocalBinding(localInetEndpoint, remaining[i])) {
+				remaining[i] = null;
+			}
+		}
+		return remaining;
+	}
+
+	/**
+	 * Removes the text for host and port a web address keeps of itself from the
+	 * fields about to be checked. The address was already checked as the receiver,
+	 * and the text alone does not show that its host is a computer.
+	 *
+	 * @param instance   the receiver of the intercepted call, may be null
+	 * @param attributes its declared field values, may be null
+	 * @return the field values to check, without that text
+	 */
+	@Nullable
+	private static Object[] withoutOwnAuthority(@Nullable Object instance, @Nullable Object[] attributes) {
+		if (attributes == null || !(instance instanceof URL url) || !isWebAddress(url.getProtocol())) {
+			return attributes;
+		}
+		Object[] remaining = attributes.clone();
+		for (int i = 0; i < remaining.length; i++) {
+			if (remaining[i] instanceof String text && text.equals(url.getAuthority())) {
 				remaining[i] = null;
 			}
 		}

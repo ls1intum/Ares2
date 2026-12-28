@@ -1682,6 +1682,28 @@
 				<spotbugs.skip>true</spotbugs.skip>
 			</properties>
 		</profile>
+		<!-- For the test jobs in CI, which get target/classes and target/test-classes, already woven,
+			from the build job of the same run and must not spend a minute on making them again. Not
+			for local use: a change in the sources would silently not be compiled. The skip of the
+			test compiler is set on the plugin, since maven.test.skip would skip the tests as well. -->
+		<profile>
+			<id>use-compiled-classes</id>
+			<properties>
+				<maven.main.skip>true</maven.main.skip>
+				<aspectj.skip>true</aspectj.skip>
+			</properties>
+			<build>
+				<plugins>
+					<plugin>
+						<groupId>org.apache.maven.plugins</groupId>
+						<artifactId>maven-compiler-plugin</artifactId>
+						<configuration>
+							<skip>true</skip>
+						</configuration>
+					</plugin>
+				</plugins>
+			</build>
+		</profile>
 		<!-- This is only for GitHub -->
 		<profile>
 			<id>github</id>

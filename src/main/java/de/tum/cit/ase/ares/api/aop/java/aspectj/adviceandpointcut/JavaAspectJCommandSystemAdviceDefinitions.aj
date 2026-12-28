@@ -861,7 +861,7 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 			// generic "no allow rule configured" reason.
 			throw AresSecurityViolation.create(executableKindOf(pathIllegallyExecutedThroughParameter), action, pathIllegallyExecutedThroughParameter, localize(
 					"security.advice.illegal.file.execution", commandSystemMethodToCheck, localizeAction(action),
-					pathIllegallyExecutedThroughParameter,
+					shownPath(pathIllegallyExecutedThroughParameter),
 					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
 					localize("security.advice.denial.reason.command.executable.path.not.allowed")));
 		}
@@ -891,7 +891,7 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 			// generic "no allow rule configured" reason.
 			throw AresSecurityViolation.create(executableKindOf(pathIllegallyExecutedThroughAttribute), action, pathIllegallyExecutedThroughAttribute, localize(
 					"security.advice.illegal.file.execution", commandSystemMethodToCheck, localizeAction(action),
-					pathIllegallyExecutedThroughAttribute,
+					shownPath(pathIllegallyExecutedThroughAttribute),
 					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
 					localize("security.advice.denial.reason.command.executable.path.not.allowed")));
 		}
