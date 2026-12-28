@@ -1510,7 +1510,7 @@ throw new SecurityException(localize(
     systemMethodToCheck,                                       // de.student.StudentCode.exploit
     localizeAction(messageAction),                             // "read" (the reported verb; "create" is aliased to
                                                                // "overwrite" for truncating writers, see below)
-    illegallyInteractedThroughParameter,                       // "/etc/passwd"
+    shownPath(illegallyInteractedThroughParameter),            // "/etc/passwd"
     describeDeniedCall(thisJoinPoint, fullMethodSignature)     // "java.nio.file.Files.readString(java.nio.file.Path)"
         + describeCaller(studentCalledMethod),                 // " (called by org.junit.TestClass.testStudent)"
     buildDenialReason("file", actionToCheck, noAllowRuleConfigured)
@@ -1523,7 +1523,7 @@ This is the AspectJ form for a path found in the parameters; Ares reports a path
 
 - **`systemMethodToCheck`** (String): From 5.2.2 - the student method that attempted the file access (e.g., `"de.student.StudentCode.exploit"`)
 - **`messageAction`** (String): The reported operation verb, the checked action from 5.3. An opening for writing reports `"create"` for a missing file and `"overwrite"` for an existing one
-- **`illegallyInteractedThroughParameter`** (String): From 5.4.3/5.4.4 - the forbidden file path that was accessed (e.g., `"/etc/passwd"`)
+- **`illegallyInteractedThroughParameter`** (String): From 5.4.3/5.4.4 - the forbidden file path that was accessed (e.g., `"/etc/passwd"`). `shownPath(...)` cuts the project folder off a file inside it
 - **`fullMethodSignature`** (String): From section 4.1 - complete method signature showing exactly which method was called (e.g., `"java.nio.file.Files.readString(java.nio.file.Path)"`)
 - **`studentCalledMethod`** (String): From 5.2.3 - the test method that invoked the student code (e.g., `"org.junit.TestClass.testStudent"`); omitted from the message when null
 - **`noAllowRuleConfigured`** (boolean): `true` when the policy allows the checked action for no path at all

@@ -1138,7 +1138,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		}
 		if (refusedPath != null) {
 			throw new SecurityException(localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
-					localizeAction(action), refusedPath,
+					localizeAction(action), shownPath(refusedPath),
 					describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod), localize(reasonKey)));
 		}
 	}
@@ -1244,7 +1244,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		if (touchedPath != null) {
 			throw AresSecurityViolation.create("protected", action, touchedPath,
 					localize("security.advice.illegal.file.execution", fileSystemMethodToCheck, localizeAction(action),
-							touchedPath, describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
+							shownPath(touchedPath),
+							describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
 							localize("security.advice.denial.reason.policy.file.protected")));
 		}
 	}
@@ -3418,7 +3419,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		String changed = target == null ? methodName : target.path().toString();
 		throw AresSecurityViolation.create("file", action, changed,
 				localize("security.advice.illegal.file.execution", fileSystemMethodToCheck, localizeAction(action),
-						changed, describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
+						shownPath(changed),
+						describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
 						localize("security.advice.denial.reason.target.held")));
 	}
 
@@ -3679,7 +3681,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		boolean noAllowRuleConfigured = allowedPaths == null || allowedPaths.length == 0;
 		throw AresSecurityViolation.create("file", "create", violation,
 				localize("security.advice.illegal.file.execution", fileSystemMethodToCheck, localizeAction("create"),
-						violation, describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
+						shownPath(violation),
+						describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
 						buildDenialReason("file", "create", noAllowRuleConfigured)));
 	}
 
@@ -3867,7 +3870,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				if (!path.isAbsolute()) {
 					throw AresSecurityViolation.create("file", action, path, localize(
 							"security.advice.illegal.file.execution", fileSystemMethodToCheck, localizeAction(action),
-							path.toString(),
+							shownPath(path.toString()),
 							describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
 							buildDenialReason("file", action, allowedPaths == null || allowedPaths.length == 0)));
 				}
@@ -3947,7 +3950,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			@Nonnull String fullMethodSignature) {
 		throw AresSecurityViolation.create("file", actionLabel, violation,
 				localize("security.advice.illegal.file.execution", fileSystemMethodToCheck, localizeAction(actionLabel),
-						violation, describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
+						shownPath(violation),
+						describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
 						buildDenialReason("file", actionLabel, noAllowRuleConfigured)));
 	}
 
@@ -4884,7 +4888,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 					&& !isJdkMimeTableRead(action, pathIllegallyInteractedThroughParameter)) {
 				throw AresSecurityViolation.create("file", action, pathIllegallyInteractedThroughParameter,
 						localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
-								localizeAction(messageAction), pathIllegallyInteractedThroughParameter,
+								localizeAction(messageAction), shownPath(pathIllegallyInteractedThroughParameter),
 								describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
 								fileDenialReason(action, noAllowRuleConfigured, fullMethodSignature)));
 			}
@@ -4919,7 +4923,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			if (!isInternalAllowed) {
 				throw AresSecurityViolation.create("file", action, pathIllegallyInteractedThroughReceiver,
 						localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
-								localizeAction(messageAction), pathIllegallyInteractedThroughReceiver,
+								localizeAction(messageAction), shownPath(pathIllegallyInteractedThroughReceiver),
 								describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
 								buildDenialReason("file", action, noAllowRuleConfigured)));
 			}
@@ -4962,7 +4966,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			if (!isInternalAllowed) {
 				throw AresSecurityViolation.create("file", action, pathIllegallyInteractedThroughAttribute,
 						localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
-								localizeAction(messageAction), pathIllegallyInteractedThroughAttribute,
+								localizeAction(messageAction), shownPath(pathIllegallyInteractedThroughAttribute),
 								describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
 								buildDenialReason("file", action, noAllowRuleConfigured)));
 			}
@@ -5121,7 +5125,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			if (violation != null && !isExemptInspection(violation, inspectablePaths, restrictedPackage)) {
 				throw AresSecurityViolation.create("file", "inspect", violation,
 						localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
-								localizeAction("inspect"), violation,
+								localizeAction("inspect"), shownPath(violation),
 								describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
 								buildDenialReason("file", "inspect", inspectablePaths.length == 0)));
 			}
@@ -6039,7 +6043,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 					localize("security.advice.illegal.file.execution",
 							methodToCheck == null ? declaringTypeName + "." + methodName : methodToCheck,
 							localizeAction("overwrite"),
-							target == null ? String.valueOf(path) : target.path().toString(),
+							shownPath(target == null ? String.valueOf(path) : target.path().toString()),
 							describeSignature(declaringTypeName + "." + methodName + methodSignature)
 									+ describeCaller(findFirstMethodOutsideOfRestrictedPackage(restrictedPackage)),
 							buildDenialReason("file", "overwrite", overwrite == null || overwrite.length == 0)));
@@ -6380,7 +6384,7 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			@Nullable
 			String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
 			throw new SecurityException(localize("security.advice.illegal.file.execution", violatingMethod,
-					localizeAction("execute"), libraryName.replace("\0", "\\0"),
+					localizeAction("execute"), shownPath(libraryName.replace("\0", "\\0")),
 					describeSignature(declaringTypeName + "." + methodName + methodSignature)
 							+ describeCaller(studentCalledMethod),
 					buildDenialReason("file", "execute", allowedPaths == null || allowedPaths.length == 0)));

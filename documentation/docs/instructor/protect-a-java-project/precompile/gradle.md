@@ -555,7 +555,7 @@ supervised class raises that exception, the test asserts it, and the run therefo
 **green**. The exception the assertion captures looks similar to this:
 
 ```text
-java.lang.SecurityException: Ares Security Error (Reason: Student-Code; Stage: Execution): org.example.Penguin.readForbiddenFile tried to illegally read the file /…/example_project/secret.txt via java.nio.file.Files.readString(java.nio.file.Path) (called by …), but was blocked by Ares, because no rule in the policy allows this file.
+java.lang.SecurityException: Ares Security Error (Reason: Student-Code; Stage: Execution): org.example.Penguin.readForbiddenFile tried to illegally read the file secret.txt via java.nio.file.Files.readString(java.nio.file.Path) (called by …), but was blocked by Ares, because no rule in the policy allows this file.
     at org.example.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceFileSystemToolbox.checkFileSystemInteractionForAction(JavaInstrumentationAdviceFileSystemToolbox.java:…)
     at org.example.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceFileSystemToolbox.checkFileSystemInteraction(JavaInstrumentationAdviceFileSystemToolbox.java:…)
     at java.base/java.nio.file.Files.readString(Files.java:…)

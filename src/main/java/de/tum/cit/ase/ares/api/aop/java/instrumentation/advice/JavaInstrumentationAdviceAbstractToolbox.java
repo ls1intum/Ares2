@@ -7,6 +7,8 @@ import java.lang.reflect.InaccessibleObjectException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.DatagramSocket;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -17,6 +19,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.function.Predicate;
 
 import javax.annotation.Nonnull;
@@ -565,6 +569,42 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 				"security.advice.action." + action);
 		default -> action;
 		};
+	}
+
+	/**
+	 * Returns a path as a refusal shows it: one inside the project folder is given
+	 * relative to it, so students do not see where the build machine keeps the
+	 * project. Any other path, one with a {@code ..} after the project folder and
+	 * text that is no path stay as they are.
+	 *
+	 * @param path the refused path, or {@code null}
+	 * @return the text for the message, {@code .} for the project folder itself
+	 */
+	@Nullable
+	static String shownPath(@Nullable String path) {
+		if (path == null) {
+			return null;
+		}
+		try {
+			Path project = Path.of("").toAbsolutePath();
+			Path refused = Path.of(path);
+			int depth = project.getNameCount();
+			if (depth == 0 || !refused.startsWith(project)) {
+				return path;
+			}
+			if (refused.getNameCount() == depth) {
+				return ".";
+			}
+			Path inside = refused.subpath(depth, refused.getNameCount());
+			for (Path step : inside) {
+				if ("..".equals(step.toString())) {
+					return path;
+				}
+			}
+			return inside.toString();
+		} catch (InvalidPathException unreadable) {
+			return path;
+		}
 	}
 
 	/**
@@ -1354,25 +1394,118 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	}
 
 	/**
-	 * Whether the current thread goes unchecked outside a supervised test: every
-	 * thread while Ares guards nothing, such as during a deactivated policy, and
-	 * the thread that ended the last test, which runs JUnit and Ares, with each
-	 * thread it created since, until the next test is armed. Every other thread
-	 * stays checked.
+	 * Whether the current thread goes unchecked outside a supervised test: the
+	 * thread that ended the last test, which runs JUnit and Ares, with each thread
+	 * it created since, until the next test is armed. While Ares guards nothing,
+	 * such as during a deactivated policy, every other thread goes unchecked too,
+	 * unless a supervised phase left it over.
 	 *
 	 * @return {@code true} if the current thread is not checked
 	 */
 	static boolean isUncheckedOutsideASupervisedTest() {
-		if (Boolean.TRUE.equals(getValueFromSettings("supervisionSuspended"))) {
-			return true;
-		}
 		Thread endedOnThread = getValueFromSettings("supervisionEndedOnThread");
-		if (endedOnThread == null) {
-			return false;
-		}
 		InheritableThreadLocal<Object> inheritedEndMark = getValueFromSettings("INHERITED_END_MARK");
 		Object endMark = getValueFromSettings("supervisionEndMark");
-		return endedOnThread == Thread.currentThread() || endMark != null && inheritedEndMark.get() == endMark;
+		if (endedOnThread != null
+				&& (endedOnThread == Thread.currentThread() || endMark != null && inheritedEndMark.get() == endMark)) {
+			return true;
+		}
+		return Boolean.TRUE.equals(getValueFromSettings("supervisionSuspended")) && !isLeftOverThread();
+	}
+
+	/**
+	 * The field in which the JDK keeps the number of a thread, or {@code null} if
+	 * the JVM does not open it. {@code Thread.getId} can be overridden.
+	 */
+	@Nullable
+	private static final Field THREAD_NUMBER = findThreadNumber();
+
+	/**
+	 * Finds the field of a thread's number.
+	 *
+	 * @return the field, or {@code null} without {@code --add-opens} for
+	 *         {@code java.lang}
+	 */
+	@Nullable
+	private static Field findThreadNumber() {
+		try {
+			Field number = Thread.class.getDeclaredField("tid");
+			number.setAccessible(true);
+			return number;
+		} catch (@SuppressWarnings("unused") NoSuchFieldException | InaccessibleObjectException closed) {
+			return null;
+		}
+	}
+
+	/**
+	 * Whether the current thread was made during a supervised phase, inherits from
+	 * such a thread, or armed a phase that another thread closed. Its mark or its
+	 * number tells when it was made. One whose number cannot be read counts as left
+	 * over. The common pool does not, since every test shares it.
+	 *
+	 * @return {@code true} if it is left over
+	 */
+	private static boolean isLeftOverThread() {
+		if (isWorkerOfTheCommonPool(Thread.currentThread())) {
+			return false;
+		}
+		InheritableThreadLocal<Object> mark = getValueFromSettings("PHASE_MARK");
+		Object leftOver = getValueFromSettings("LEFT_OVER");
+		return mark.get() == leftOver || isLeftOverHost(Thread.currentThread())
+				|| wasMadeInAPhase(Thread.currentThread());
+	}
+
+	/**
+	 * Whether a thread armed a supervised phase that another thread closed, as a
+	 * set-up does that ignores its time limit.
+	 *
+	 * @param thread the thread
+	 * @return {@code true} if it did
+	 */
+	private static boolean isLeftOverHost(@Nonnull Thread thread) {
+		Thread[] leftOverHosts = getValueFromSettings("leftOverHosts");
+		for (Thread host : leftOverHosts) {
+			if (host == thread) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Whether a thread is a worker of the JDK's common pool. Only a class of the
+	 * JDK counts, as a class of the student could claim another pool.
+	 *
+	 * @param thread the thread
+	 * @return {@code true} if it is one
+	 */
+	private static boolean isWorkerOfTheCommonPool(@Nonnull Thread thread) {
+		return thread instanceof ForkJoinWorkerThread worker && worker.getClass().getClassLoader() == null
+				&& worker.getPool() == ForkJoinPool.commonPool();
+	}
+
+	/**
+	 * Whether the number of a thread lies within a closed supervised phase.
+	 *
+	 * @param thread the thread
+	 * @return {@code true} if it does, or if the number cannot be read
+	 */
+	private static boolean wasMadeInAPhase(@Nonnull Thread thread) {
+		if (THREAD_NUMBER == null) {
+			return true;
+		}
+		try {
+			long number = THREAD_NUMBER.getLong(thread);
+			long[] phases = getValueFromSettings("closedPhases");
+			for (int i = 0; i < phases.length; i += 2) {
+				if (phases[i] < number && number < phases[i + 1]) {
+					return true;
+				}
+			}
+			return false;
+		} catch (@SuppressWarnings("unused") IllegalAccessException closed) {
+			return true;
+		}
 	}
 
 	/**

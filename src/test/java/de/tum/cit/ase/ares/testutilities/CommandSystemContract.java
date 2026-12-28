@@ -543,7 +543,8 @@ public abstract class CommandSystemContract {
 	}
 
 	/**
-	 * An empty entry in the executable list does not admit the working folder.
+	 * An empty entry in the executable list does not admit the working folder. The
+	 * refusal names the file relative to that folder, which is the project folder.
 	 *
 	 * @throws IOException if the file cannot be resolved
 	 */
@@ -552,7 +553,7 @@ public abstract class CommandSystemContract {
 		Path pom = Path.of("").toAbsolutePath().resolve("pom.xml");
 		assertThat(pom).exists();
 		allowExecutables("");
-		assertFileRefused(exec(pom.toString()), shown(pom));
+		assertFileRefused(exec(pom.toString()), "pom.xml");
 	}
 
 	/**

@@ -25,6 +25,7 @@ import java.nio.channels.NetworkChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.file.Path;
 import java.util.BitSet;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -785,6 +786,73 @@ public abstract class NetworkSystemContract {
 		assertThat((Boolean) networkHelper("hostMatches", types, "example.org", " ")).isFalse();
 		assertThat((Boolean) networkHelper("hostMatches", types, null, "*")).isTrue();
 		assertThat((Boolean) networkHelper("hostMatches", types, " Example.ORG ", "example.org")).isTrue();
+	}
+
+	/**
+	 * Only the exact name localhost matches a loopback address, and only the first
+	 * one it resolves to. No other name and no other address does. The addresses
+	 * written here are the input under test.
+	 *
+	 * @throws UnknownHostException if this computer does not know localhost
+	 */
+	@Test
+	@SuppressWarnings("PMD.AvoidUsingHardCodedIP")
+	void localhostMatchesOnlyTheLoopbackAddressItStandsFor() throws UnknownHostException {
+		Class<?>[] types = new Class<?>[] { String.class, String.class };
+		String first = InetAddress.getAllByName("localhost")[0].getHostAddress();
+		assertThat((Boolean) networkHelper("isLocalhostAt", types, "localhost", first)).isTrue();
+		assertThat((Boolean) networkHelper("isLocalhostAt", types, "LOCALHOST", " " + first + " ")).isTrue();
+		for (String other : List.of("127.0.0.2", "192.0.2.1", "localhost", "*", " ")) {
+			assertThat((Boolean) networkHelper("isLocalhostAt", types, "localhost", other)).as(other).isFalse();
+		}
+		for (String other : List.of("localhost.", "localho\u017ft", "ares.localhost", "example.org", "127.0.0.1")) {
+			assertThat((Boolean) networkHelper("isLocalhostAt", types, other, first)).as(other).isFalse();
+		}
+		assertThat((Boolean) networkHelper("isLocalhostAt", types, null, first)).isFalse();
+		assertThat((Boolean) networkHelper("isLocalhostAt", types, "localhost", null)).isFalse();
+	}
+
+	/**
+	 * An entry for the loopback address admits a connection to localhost and a web
+	 * address there. It admits neither a local socket file that is called localhost
+	 * nor a file address on localhost, not even one with the allowed port.
+	 *
+	 * @param port the port the entry allows, 0 for any
+	 * @throws ClassNotFoundException if the target type is missing
+	 * @throws IOException            if this computer does not know localhost or an
+	 *                                address cannot be made
+	 */
+	@ParameterizedTest
+	@ValueSource(ints = { 0, 8080 })
+	void onlyAComputerCountsAsLocalhost(int port) throws ClassNotFoundException, IOException {
+		URI page = URI.create("http://localhost:8080/page");
+		for (Object computer : List.of(InetSocketAddress.createUnresolved("localhost", 8080), page, page.toURL())) {
+			assertThat(isAdmittedByLoopbackEntry(computer, port)).as(computer.toString()).isTrue();
+		}
+		URI secret = URI.create("file://localhost:8080/secret.txt");
+		for (Object file : List.of(UnixDomainSocketAddress.of("localhost"), secret, secret.toURL(),
+				secret.toURL().openConnection(), secret.toString())) {
+			assertThat(isAdmittedByLoopbackEntry(file, port)).as(file.toString()).isFalse();
+		}
+	}
+
+	/**
+	 * Checks whether an entry for the loopback address of localhost admits a value
+	 * as a network target. One that names no target is left to the file check.
+	 *
+	 * @param value the value
+	 * @param port  the port of the entry, 0 for any
+	 * @return {@code true} if the entry admits it
+	 * @throws ClassNotFoundException if the target type is missing
+	 * @throws UnknownHostException   if this computer does not know localhost
+	 */
+	private boolean isAdmittedByLoopbackEntry(Object value, int port)
+			throws ClassNotFoundException, UnknownHostException {
+		Object target = networkHelper("variableToTarget", new Class<?>[] { Object.class }, value);
+		String[] hosts = { InetAddress.getAllByName("localhost")[0].getHostAddress() };
+		Class<?>[] types = { networkTargetType(), String[].class, int[].class };
+		return target != null
+				&& !(Boolean) networkHelper("checkIfNetworkIsForbidden", types, target, hosts, new int[] { port });
 	}
 
 	/**

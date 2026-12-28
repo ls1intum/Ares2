@@ -841,7 +841,7 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 			throw AresSecurityViolation.create(executableKindOf(pathIllegallyExecutedThroughParameter), action,
 					pathIllegallyExecutedThroughParameter,
 					localize("security.advice.illegal.file.execution", commandSystemMethodToCheck,
-							localizeAction(action), pathIllegallyExecutedThroughParameter,
+							localizeAction(action), shownPath(pathIllegallyExecutedThroughParameter),
 							describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
 							localize("security.advice.denial.reason.command.executable.path.not.allowed")));
 		}
@@ -874,7 +874,7 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 			throw AresSecurityViolation.create(executableKindOf(pathIllegallyExecutedThroughAttribute), action,
 					pathIllegallyExecutedThroughAttribute,
 					localize("security.advice.illegal.file.execution", commandSystemMethodToCheck,
-							localizeAction(action), pathIllegallyExecutedThroughAttribute,
+							localizeAction(action), shownPath(pathIllegallyExecutedThroughAttribute),
 							describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
 							localize("security.advice.denial.reason.command.executable.path.not.allowed")));
 		}
