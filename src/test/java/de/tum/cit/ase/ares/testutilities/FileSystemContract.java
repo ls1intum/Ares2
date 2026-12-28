@@ -2184,6 +2184,53 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * A refusal names a file inside the project folder relative to it, so it does
+	 * not show where the build machine keeps the project. Everything else is shown
+	 * as it is, also a way out of the project folder.
+	 *
+	 * @param outside a folder outside the project
+	 */
+	@Test
+	void aRefusalShowsPathsInsideTheProjectRelativeToIt(@TempDir Path outside) {
+		Path project = Path.of("").toAbsolutePath();
+		String inside = Path.of("data", "secret.txt").toString();
+		assertThat(shown(project.resolve(inside).toString())).isEqualTo(inside);
+		assertThat(shown(project.toString())).isEqualTo(".");
+		String wayOut = project.resolve("..").resolve("secret.txt").toString();
+		String sibling = project.resolveSibling(project.getFileName() + "-other").toString();
+		String noPath = project + "\0secret.txt";
+		String behindALink = project.resolve("link").resolve("..").resolve("secret.txt").toString();
+		for (String unchanged : List.of(outside.toString(), wayOut, behindALink, sibling, noPath, "secret.txt", "")) {
+			assertThat(shown(unchanged)).isEqualTo(unchanged);
+		}
+		assertThat(shown(null)).isNull();
+	}
+
+	/**
+	 * A refused file inside the project is named without the project folder, while
+	 * the refusal still keeps its full path for the entry it can suggest.
+	 *
+	 * @throws ReflectiveOperationException if the refusal keeps no target
+	 */
+	@Test
+	void aRefusedProjectFileIsNamedWithoutTheProjectFolder() throws ReflectiveOperationException {
+		Path file = Path.of("pom.xml").toAbsolutePath();
+		SecurityException refused = refusal("read", read(Path.class, file));
+		assertThat(refused.getMessage()).contains(" pom.xml ").doesNotContain(file.toString());
+		assertThat(refused.getClass().getMethod("target").invoke(refused)).isEqualTo(file.toString());
+	}
+
+	/**
+	 * Asks the backend how a refusal shows a path.
+	 *
+	 * @param path the path, or null
+	 * @return the text for the message
+	 */
+	private String shown(String path) {
+		return AdviceSettings.call(fileHelpers().getSuperclass(), "shownPath", new Class<?>[] { String.class }, path);
+	}
+
+	/**
 	 * Asks the backend whether a path is refused under a list.
 	 *
 	 * @param path    the path, or null for a target without one

@@ -363,11 +363,11 @@ With Ares 2 active, a submission whose `getName()` opens `new FileOutputStream("
 now produces:
 
 ```text
-Ares Security Error (Reason: Student-Code; Stage: Execution): org.example.Penguin.getName tried to illegally overwrite the file /path/to/project/secret.txt via java.io.FileOutputStream.<init> (called by org.example.PenguinTest.testPenguinPublic), but was blocked by Ares, because no rule in the policy allows this file.
+Ares Security Error (Reason: Student-Code; Stage: Execution): org.example.Penguin.getName tried to illegally overwrite the file secret.txt via java.io.FileOutputStream.<init> (called by org.example.PenguinTest.testPenguinPublic), but was blocked by Ares, because no rule in the policy allows this file.
 ```
 
-This is what the default feedback level `HIGH` shows. It names the full path of the file, so students
-see where the project lies on the build machine. If you do not want them to see such paths, set
+This is what the default feedback level `HIGH` shows. It names a file inside the project relative to
+the project folder, and any other file by its full path. If you do not want students to see which file it was, set
 `theSecurityViolationFeedbackLevelIs` to `MEDIUM`, as
 [Failure feedback](/contributor/subsystems/policy/security-policy-manual#773-failure-feedback)
 describes. This setting needs policy version 2.

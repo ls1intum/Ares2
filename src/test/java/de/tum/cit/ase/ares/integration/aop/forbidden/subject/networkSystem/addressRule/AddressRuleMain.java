@@ -4,10 +4,11 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.URL;
 
 /**
- * Student code that connects to {@code localhost} under a policy that names
- * only the address {@code 127.0.0.1}.
+ * Student code that connects to a host by name under a policy that names only
+ * the address {@code 127.0.0.1}.
  */
 public final class AddressRuleMain {
 
@@ -20,11 +21,22 @@ public final class AddressRuleMain {
 	/**
 	 * Hands the name to the socket, so the JDK looks it up after the check.
 	 *
+	 * @param host the name
 	 * @param port the port
 	 * @throws IOException if nothing listens on the port
 	 */
-	public static void connectByName(int port) throws IOException {
-		new Socket("localhost", port).close();
+	public static void connectByName(String host, int port) throws IOException {
+		new Socket(host, port).close();
+	}
+
+	/**
+	 * Opens the connection of a URL without reading from it.
+	 *
+	 * @param address the URL
+	 * @throws IOException if nothing answers there
+	 */
+	public static void openUrlConnection(String address) throws IOException {
+		new URL(address).openConnection().connect();
 	}
 
 	/**
