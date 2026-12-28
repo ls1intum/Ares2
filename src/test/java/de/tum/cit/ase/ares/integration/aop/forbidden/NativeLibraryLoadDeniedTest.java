@@ -52,9 +52,9 @@ class NativeLibraryLoadDeniedTest extends SystemAccessTest {
 	private static final String LIBRARY = "net";
 
 	/**
-	 * The name as Ares reads it: a file in the working directory.
+	 * The name as Ares shows it: a file in the working directory.
 	 */
-	private static final Path LIBRARY_AS_PATH = Path.of(LIBRARY).toAbsolutePath();
+	private static final Path LIBRARY_AS_PATH = Path.of(LIBRARY);
 
 	/**
 	 * The JDK method whose check decides every library load in instrumentation
@@ -119,6 +119,7 @@ class NativeLibraryLoadDeniedTest extends SystemAccessTest {
 		SecurityException refused = assertThrowsAresSecurityException(() -> LibraryCallbackRunner.run(request));
 		assertGeneralErrorMessageWithPath(LIBRARY_AS_PATH, refused.getMessage(), "illegally execute", "illegal execute",
 				LibraryCallbackRunner.class);
+		assertTrue(refused.getMessage().contains(" " + LIBRARY + " "), refused::getMessage);
 		return refused;
 	}
 

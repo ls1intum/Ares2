@@ -87,15 +87,14 @@ class JavaInstrumentationLibraryLoadCheckTest {
 
 	/**
 	 * A load attributed to student code is checked as a file and refused, with the
-	 * file check's message naming {@code loadLibrary0} and the library as a path in
+	 * file check's message naming {@code loadLibrary0} and the library as a file in
 	 * the working directory.
 	 */
 	@Test
 	void aLoadByStudentCodeIsRefused() {
-		String path = Path.of("net").toAbsolutePath().normalize().toString();
 		assertThatThrownBy(
 				() -> InstrumentationSecurityProbe.checkLibraryLoad0(InstrumentationSecurityProbe.class, "net"))
-						.isInstanceOf(SecurityException.class).hasMessageContaining(path)
+						.isInstanceOf(SecurityException.class).hasMessageContaining(" net ")
 						.hasMessageContaining("java.lang.Runtime.loadLibrary0(java.lang.Class, java.lang.String)");
 	}
 

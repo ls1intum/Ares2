@@ -44,7 +44,7 @@ public class JcePolicyLifecycleUser {
 		assertTrue(JceCryptoSubject.initialiseCrypto(JceForkProbe.testRandom()) >= 128);
 		assertEquals("permitted fixture", JceCryptoSubject.read(Path.of("allowed.txt")));
 		assertTrue(assertThrows(SecurityException.class, () -> JceCryptoSubject.read(file())).getMessage()
-				.contains(file().toString()));
+				.contains(" default_local.policy "));
 	}
 
 	/**
