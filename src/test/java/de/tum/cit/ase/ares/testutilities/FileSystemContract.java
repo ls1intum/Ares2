@@ -2001,16 +2001,19 @@ public abstract class FileSystemContract {
 	/**
 	 * The file denial in the active language, cut where the caller, the call and
 	 * the reason go. Between them the two middle parts hold the action and the
-	 * file, in whatever order the language puts them.
+	 * file, in whatever order the language puts them. A file of the project is
+	 * named relative to the project folder.
 	 *
 	 * @param named  the action
 	 * @param target the file
 	 * @return the parts of the message
 	 */
 	private static String[] deniedAction(String named, Path target) {
+		Path project = Path.of("").toAbsolutePath();
+		Path file = target.toAbsolutePath().normalize();
+		Path shown = file.startsWith(project) ? project.relativize(file) : file;
 		return Messages.localized("security.advice.illegal.file.execution", MARKER,
-				Messages.localized("security.advice.action." + named), target.toAbsolutePath().normalize(), MARKER,
-				MARKER).split(MARKER, -1);
+				Messages.localized("security.advice.action." + named), shown, MARKER, MARKER).split(MARKER, -1);
 	}
 
 	/**
