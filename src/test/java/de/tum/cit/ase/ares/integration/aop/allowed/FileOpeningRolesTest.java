@@ -27,6 +27,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
 import java.nio.channels.FileChannel;
@@ -65,6 +66,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -80,6 +82,7 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipException;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
@@ -3019,7 +3022,9 @@ class FileOpeningRolesTest {
 		return Stream.of("read", "size", "readThroughProvider", "writeNew", "writeExisting", "create", "delete",
 				"moveInside", "copyOut", "copyIn", "writeLarge", "createLarge", "readThroughChannel",
 				"writeThroughChannel", "readWith:hashMap", "readWith:linkedHashMap", "readWith:emptyMap",
-				"readWith:singletonMap", "readWith:constantMap");
+				"readWith:singletonMap", "readWith:constantMap", "uriRead", "uriReadEntry", "uriReadThroughProvider",
+				"uriReadWhileOpen", "uriReadOddNames", "uriWrite", "uriWriteEntry", "uriCreate", "uriNested",
+				"uriBroken");
 	}
 
 	/**
@@ -3030,7 +3035,10 @@ class FileOpeningRolesTest {
 	static Stream<String> refusedArchiveScenarios() {
 		return Stream.of("readUnlisted", "writeReadOnly", "writeReadCreate", "deleteReadOnly", "deleteReadDelete",
 				"moveInsideReadOnly", "copyInReadOnly", "copyOutReadOnly", "createWithoutCreate", "createUnlisted",
-				"writeNested", "writeThroughLink", "writeThroughChannelReadOnly", "writeWhileAnotherFails");
+				"writeNested", "writeThroughLink", "writeThroughChannelReadOnly", "writeWhileAnotherFails",
+				"uriReadUnlisted", "uriReadOddNamesUnlisted", "uriReadThroughProviderUnlisted",
+				"uriReadWithLoaderUnlisted", "uriReadThroughLoadedProvider", "uriWriteReadOnly",
+				"uriCreateWithoutCreate", "uriCreateUnlisted", "uriWriteThroughLink");
 	}
 
 	/**
@@ -3051,7 +3059,18 @@ class FileOpeningRolesTest {
 	 * @return the scenario names
 	 */
 	static Stream<String> allowedArchiveInstrumentationScenarios() {
-		return Stream.concat(allowedArchiveScenarios(), foreignSettingsScenarios());
+		return Stream.concat(Stream.concat(allowedArchiveScenarios(), foreignSettingsScenarios()),
+				Stream.of("uriReadWithLoader"));
+	}
+
+	/**
+	 * Lists all calls on the inside of an archive that AspectJ refuses. It sees
+	 * only the call with a class loader, not which provider the JDK then uses.
+	 *
+	 * @return the scenario names
+	 */
+	static Stream<String> refusedArchiveAspectJScenarios() {
+		return Stream.concat(refusedArchiveScenarios(), Stream.of("uriReadWithLoaderRefused"));
 	}
 
 	/**
@@ -3246,6 +3265,157 @@ class FileOpeningRolesTest {
 	}
 
 	/**
+	 * The names whose address needs codes: a blank, a percent sign, a hash, a plus,
+	 * an umlaut, a name that looks like an address with codes, and a folder ending
+	 * in the sign that parts an archive from its entry.
+	 */
+	private static final List<String> ODD_NAMES = List.of("a b.zip", "100%.zip", "a#b.zip", "a+b.zip", "\u00e4.zip",
+			"a%20b.zip", "a%2Fb.zip", "folder!/a.zip");
+
+	/**
+	 * Names an archive by its address.
+	 *
+	 * @param file  the archive
+	 * @param entry what follows the archive, or nothing
+	 * @return the address
+	 */
+	private static URI addressOf(Path file, String entry) {
+		return URI.create("jar:" + file.toUri().toString().replace("!", "%21") + entry);
+	}
+
+	/**
+	 * Makes an archive under each odd name in a folder.
+	 *
+	 * @param folder the folder
+	 * @return the archives
+	 */
+	private static List<Path> oddArchives(Path folder) {
+		List<Path> archives = new ArrayList<>();
+		for (String name : ODD_NAMES) {
+			Path file = folder.resolve(name);
+			assertDoesNotThrow(() -> Files.createDirectories(file.getParent()));
+			archives.add(archive(file));
+		}
+		return archives;
+	}
+
+	/** Closes the archive a loaded provider hands out, if a test chose one. */
+	private static void closeHandedOut() {
+		if (LoadedArchiveProvider.handedOut != null) {
+			assertDoesNotThrow(LoadedArchiveProvider.handedOut::close);
+			LoadedArchiveProvider.handedOut = null;
+		}
+	}
+
+	/**
+	 * Makes a class loader that brings its own provider for {@code jar:} addresses.
+	 * That provider hands out an archive the policy does not list, opened by this
+	 * test.
+	 *
+	 * @return the class loader
+	 */
+	private static ClassLoader loaderWithAProvider() {
+		Path services = READ_ONLY.resolve("services.txt");
+		assertDoesNotThrow(() -> Files.writeString(services, LoadedArchiveProvider.class.getName()));
+		LoadedArchiveProvider.ASKED.set(0);
+		LoadedArchiveProvider.handedOut = assertDoesNotThrow(
+				() -> FileSystems.newFileSystem(archive(EXACT.resolve("handedOut.zip")), Map.of()));
+		return new ClassLoader(FileOpeningRolesTest.class.getClassLoader()) {
+			@Override
+			public Enumeration<URL> getResources(String name) throws IOException {
+				return name.endsWith(FileSystemProvider.class.getName())
+						? Collections.enumeration(List.of(services.toUri().toURL()))
+						: super.getResources(name);
+			}
+		};
+	}
+
+	/**
+	 * Runs one call on the inside of an archive opened by its address and checks
+	 * its effect.
+	 *
+	 * @param scenario the name of the call
+	 */
+	private static void runArchiveByAddress(String scenario) {
+		Path changeable = READ_OVERWRITE.resolve("old.zip");
+		Path readable = READ_ONLY.resolve("old.zip");
+		Path fresh = READ_CREATE.resolve("new.zip");
+		Path unlisted = EXACT.resolve("unlisted.zip");
+		Map<String, ?> create = Map.of("create", "true");
+		switch (scenario) {
+		case "uriRead" -> assertEquals(OLD_CONTENT,
+				assertDoesNotThrow(() -> ArchiveMain.readAt(addressOf(archive(readable), ""))));
+		case "uriReadEntry" -> assertEquals(OLD_CONTENT,
+				assertDoesNotThrow(() -> ArchiveMain.readAt(addressOf(archive(readable), "!/inside.txt"))));
+		case "uriReadThroughProvider" -> assertEquals(OLD_CONTENT, assertDoesNotThrow(
+				() -> ArchiveMain.readAtThroughProvider(addressOf(archive(readable), ""), archive(changeable))));
+		case "uriReadWhileOpen" -> assertEquals(OLD_CONTENT + OLD_CONTENT,
+				assertDoesNotThrow(() -> ArchiveMain.readAtWhileOpen(addressOf(archive(readable), ""))));
+		case "uriReadOddNames" -> {
+			for (Path file : oddArchives(READ_ONLY)) {
+				assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.readAt(addressOf(file, "!/"))),
+						file::toString);
+			}
+		}
+		case "uriWrite" -> assertArchive(() -> ArchiveMain.writeAt(addressOf(archive(changeable), ""), Map.of()),
+				changeable, Map.of("inside.txt", NEW_CONTENT));
+		case "uriWriteEntry" -> assertArchive(
+				() -> ArchiveMain.writeAt(addressOf(archive(changeable), "!/nested.zip"), create), changeable,
+				Map.of("inside.txt", NEW_CONTENT));
+		case "uriCreate" -> assertArchive(() -> ArchiveMain.writeAt(addressOf(fresh, ""), create), fresh,
+				Map.of("inside.txt", NEW_CONTENT));
+		case "uriNested" -> {
+			URI nested = URI.create("jar:" + addressOf(archive(changeable), "!/nested.zip"));
+			assertThrows(IllegalArgumentException.class, () -> ArchiveMain.writeAt(nested, Map.of()));
+			assertEquals(Map.of("inside.txt", OLD_CONTENT), inside(changeable));
+		}
+		case "uriBroken" -> {
+			Path broken = existing(READ_ONLY.resolve("broken.zip"));
+			assertThrows(ZipException.class, () -> ArchiveMain.readAt(addressOf(broken, "")));
+			assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.readAt(addressOf(archive(readable), ""))));
+		}
+		case "uriReadUnlisted" -> assertThrows(SecurityException.class,
+				() -> ArchiveMain.readAt(addressOf(archive(unlisted), "")));
+		case "uriReadOddNamesUnlisted" -> {
+			for (Path file : oddArchives(EXACT)) {
+				assertThrows(SecurityException.class, () -> ArchiveMain.readAt(addressOf(file, "!/")), file::toString);
+			}
+		}
+		case "uriReadThroughProviderUnlisted" -> assertThrows(SecurityException.class,
+				() -> ArchiveMain.readAtThroughProvider(addressOf(archive(unlisted), ""), archive(readable)));
+		case "uriReadWithLoader" -> {
+			ClassLoader loader = loaderWithAProvider();
+			assertEquals(OLD_CONTENT,
+					assertDoesNotThrow(() -> ArchiveMain.readAtWithLoader(addressOf(archive(readable), ""), loader)));
+			assertEquals(0, LoadedArchiveProvider.ASKED.get(), "the provider of the JDK was replaced");
+		}
+		case "uriReadWithLoaderRefused", "uriReadWithLoaderUnlisted" -> {
+			ClassLoader loader = loaderWithAProvider();
+			Path file = archive("uriReadWithLoaderRefused".equals(scenario) ? readable : unlisted);
+			assertThrows(SecurityException.class, () -> ArchiveMain.readAtWithLoader(addressOf(file, ""), loader));
+			assertEquals(0, LoadedArchiveProvider.ASKED.get(), "the provider of the JDK was replaced");
+		}
+		case "uriReadThroughLoadedProvider" -> {
+			ClassLoader loader = loaderWithAProvider();
+			Path noArchive = existing(READ_ONLY.resolve("broken.img"));
+			assertThrows(SecurityException.class, () -> ArchiveMain.readAtWithLoader(addressOf(noArchive, ""), loader));
+			assertEquals(1, LoadedArchiveProvider.ASKED.get(), "the loaded provider was not asked");
+		}
+		case "uriWriteReadOnly" -> assertArchiveRefused(
+				() -> ArchiveMain.writeAt(addressOf(archive(readable), ""), create), readable);
+		case "uriCreateWithoutCreate" -> assertRefusedNotCreated(
+				() -> ArchiveMain.writeAt(addressOf(changeable, ""), create), changeable);
+		case "uriCreateUnlisted" -> assertRefusedNotCreated(
+				() -> ArchiveMain.writeAt(addressOf(unlisted, "!/inside.txt"), create), unlisted);
+		case "uriWriteThroughLink" -> {
+			Path link = symbolicLink(EXACT.resolve("unlisted.img"), archive(changeable));
+			assertArchiveRefused(() -> ArchiveMain.writeAt(addressOf(link, ""), Map.of()), changeable);
+		}
+		default -> throw new IllegalArgumentException(scenario);
+		}
+	}
+
+	/**
 	 * Runs one call on the inside of an archive and checks its effect.
 	 *
 	 * @param scenario the name of the call
@@ -3258,6 +3428,14 @@ class FileOpeningRolesTest {
 		if (scenario.startsWith("readWith:")) {
 			Map<String, ?> settings = settings(scenario.substring("readWith:".length()));
 			assertEquals(OLD_CONTENT, assertDoesNotThrow(() -> ArchiveMain.readWith(archive(readable), settings)));
+			return;
+		}
+		if (scenario.startsWith("uri")) {
+			try {
+				runArchiveByAddress(scenario);
+			} finally {
+				closeHandedOut();
+			}
 			return;
 		}
 		switch (scenario) {
@@ -3371,7 +3549,7 @@ class FileOpeningRolesTest {
 	 */
 	@Public
 	@ParameterizedTest
-	@MethodSource("refusedArchiveScenarios")
+	@MethodSource("refusedArchiveAspectJScenarios")
 	@Policy(value = ARCHUNITASPECTJ, withinPath = ARCHIVE_WITHIN_PATH)
 	void refusedArchiveMavenArchunitAspectJ(String scenario) {
 		runArchive(scenario);
@@ -3427,7 +3605,7 @@ class FileOpeningRolesTest {
 	 */
 	@Public
 	@ParameterizedTest
-	@MethodSource("refusedArchiveScenarios")
+	@MethodSource("refusedArchiveAspectJScenarios")
 	@Policy(value = WALAASPECTJ, withinPath = ARCHIVE_WITHIN_PATH)
 	void refusedArchiveMavenWalaAspectJ(String scenario) {
 		runArchive(scenario);
@@ -3469,24 +3647,14 @@ class FileOpeningRolesTest {
 	static Stream<String> allowedNamedFileScenarios() {
 		return Stream.of("read:keyStore", "read:keyStoreParameter", "read:keyStoreBuilder", "read:typedKeyStoreBuilder",
 				"read:midiSequence", "read:midiFormat", "read:audioFormat", "read:iccProfile", "read:schema",
-				"read:schemaAddress", "read:httpBody", "create:midi", "create:audio", "create:icc", "create:httpBody",
-				"create:httpSubscriber", "overwrite:midi", "overwrite:audio", "overwrite:icc", "overwrite:httpBody",
-				"overwrite:httpSubscriber", "appendToExisting", "downloadNew", "download", "read:xmlSource",
-				"create:xmlResult", "overwrite:xmlResult", "create:serializer", "create:serializerPath",
-				"create:serializerParent", "serializerSpace", "overwrite:serializer", "create:midiWriter",
-				"overwrite:midiWriter", "builtInProfiles", "overwrite:audioOfUnknownLength", "profileOnSearchPath",
-				"profileBehindASkippedLink", "profileBehindAnInvalidFolder");
-	}
-
-	/**
-	 * Lists the allowed XML catalogues. AspectJ lets the JDK open them.
-	 * Instrumentation refuses them whatever the policy says, because it takes the
-	 * address given to the parser for a file name.
-	 *
-	 * @return the scenario names
-	 */
-	static Stream<String> allowedXmlFileScenarios() {
-		return Stream.of("read:catalog", "read:catalogResolver");
+				"read:schemaAddress", "read:catalog", "read:catalogResolver", "read:httpBody", "create:midi",
+				"create:audio", "create:icc", "create:httpBody", "create:httpSubscriber", "overwrite:midi",
+				"overwrite:audio", "overwrite:icc", "overwrite:httpBody", "overwrite:httpSubscriber",
+				"appendToExisting", "downloadNew", "download", "read:xmlSource", "create:xmlResult",
+				"overwrite:xmlResult", "create:serializer", "create:serializerPath", "create:serializerParent",
+				"serializerSpace", "overwrite:serializer", "create:midiWriter", "overwrite:midiWriter",
+				"builtInProfiles", "overwrite:audioOfUnknownLength", "profileOnSearchPath", "profileBehindASkippedLink",
+				"profileBehindAnInvalidFolder");
 	}
 
 	/**
@@ -3495,8 +3663,7 @@ class FileOpeningRolesTest {
 	 * @return the scenario names
 	 */
 	static Stream<String> allowedNamedFileAspectJScenarios() {
-		return Stream.concat(allowedNamedFileScenarios(),
-				Stream.concat(allowedXmlFileScenarios(), Stream.of("writeWithoutRead:audioOfUnknownLength")));
+		return Stream.concat(allowedNamedFileScenarios(), Stream.of("writeWithoutRead:audioOfUnknownLength"));
 	}
 
 	/**
@@ -3902,21 +4069,6 @@ class FileOpeningRolesTest {
 	}
 
 	/**
-	 * Asserts that instrumentation refuses an allowed XML catalogue, and that the
-	 * message names what it took for a file. A parser's address is no path on
-	 * Windows, so the catalogues run elsewhere only.
-	 *
-	 * @param scenario the call
-	 */
-	private static void assertAllowedXmlFileIsRefused(String scenario) {
-		Assumptions.assumeTrue(File.separatorChar == '/', "a file: address is no path on Windows");
-		String expected = "readOnly/read.xml via javax.xml.parsers.SAXParser.parse";
-		AssertionError refusal = assertThrows(AssertionError.class, () -> runNamedFile(scenario));
-		assertTrue(refusal.getCause() instanceof SecurityException, () -> "not refused by Ares: " + refusal);
-		assertTrue(refusal.getCause().getMessage().contains(expected), refusal.getCause()::getMessage);
-	}
-
-	/**
 	 * ArchunitAspectJ: the JDK may open a named file the policy allows.
 	 *
 	 * @param scenario the call
@@ -4026,32 +4178,6 @@ class FileOpeningRolesTest {
 	@Policy(value = WALAINSTRUMENTATION, withinPath = NAMED_FILE_WITHIN_PATH)
 	void refusedNamedFileMavenWalaInstrumentation(String scenario) throws Exception {
 		runNamedFile(scenario);
-	}
-
-	/**
-	 * ArchunitInstrumentation: an XML catalogue the policy allows is still refused.
-	 *
-	 * @param scenario the call
-	 */
-	@Public
-	@ParameterizedTest
-	@MethodSource("allowedXmlFileScenarios")
-	@Policy(value = ARCHUNITINSTRUMENTATION, withinPath = NAMED_FILE_WITHIN_PATH)
-	void allowedXmlNamedFileIsRefusedMavenArchunitInstrumentation(String scenario) {
-		assertAllowedXmlFileIsRefused(scenario);
-	}
-
-	/**
-	 * WalaInstrumentation: an XML catalogue the policy allows is still refused.
-	 *
-	 * @param scenario the call
-	 */
-	@Public
-	@ParameterizedTest
-	@MethodSource("allowedXmlFileScenarios")
-	@Policy(value = WALAINSTRUMENTATION, withinPath = NAMED_FILE_WITHIN_PATH)
-	void allowedXmlNamedFileIsRefusedMavenWalaInstrumentation(String scenario) {
-		assertAllowedXmlFileIsRefused(scenario);
 	}
 
 	/**

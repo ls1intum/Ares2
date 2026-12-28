@@ -3,6 +3,7 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.net.URI;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
@@ -187,6 +188,39 @@ class JdkFileOpeningCoverageTest {
 		assertThat(found.stream().filter(method -> !NOT_CHECKED.containsKey(withoutParameters(method)))
 				.filter(method -> isUnchecked(method, checked)))
 						.as("JDK methods that open a named file and have no AspectJ pointcut").isEmpty();
+	}
+
+	/**
+	 * A class of the code can extend a JDK class whose constructor opens a named
+	 * file and hand it a text of its own. AspectJ sees only the outer constructor,
+	 * so it has to know every such JDK class whose subclasses a pointcut covers.
+	 * The two left out only make a temporary file in a folder. The search misses
+	 * the log handler, which keeps the name in a field before it opens the file.
+	 *
+	 * @throws Exception if the JDK, the pointcuts or the list cannot be read
+	 */
+	@Test
+	void everyJdkClassWhoseConstructorOpensANamedFileIsKnown() throws Exception {
+		readTheJdk();
+		Matcher covered = Pattern.compile("call\\(([\\w.]+)\\+\\.new\\(\\.\\.\\)\\)")
+				.matcher(Files.readString(ASPECTS.resolve("JavaAspectJFileSystemPointcutDefinitions.aj")));
+		Set<String> extendable = new HashSet<>();
+		while (covered.find()) {
+			extendable.add(covered.group(1));
+		}
+		Set<String> opening = new TreeSet<>();
+		for (String method : publicMethodsReachingAnOpening()) {
+			String type = method.substring(0, method.lastIndexOf('.', method.indexOf('(')));
+			if (method.startsWith(type + ".<init>") && withParents(type).stream().anyMatch(extendable::contains)) {
+				opening.add(type);
+			}
+		}
+		opening.add("java.util.logging.FileHandler");
+		opening.removeAll(Set.of("javax.imageio.stream.FileCacheImageInputStream",
+				"javax.imageio.stream.FileCacheImageOutputStream"));
+		Field known = JavaAspectJFileSystemAdviceDefinitions.class.getDeclaredField("CLASSES_OPENING_A_NAMED_FILE");
+		known.setAccessible(true);
+		assertThat((Set<?>) known.get(null)).isEqualTo(opening);
 	}
 
 	/**
