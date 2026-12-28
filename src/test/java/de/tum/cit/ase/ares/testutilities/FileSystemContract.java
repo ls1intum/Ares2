@@ -165,7 +165,8 @@ public abstract class FileSystemContract {
 
 	/**
 	 * A class loader that fails the test whenever it is asked for a resource, so a
-	 * check that asks it inside its guard shows.
+	 * check that asks it inside its guard shows. It hands out class files, which the
+	 * agent reads when the JVM defines a class, if an earlier test started it.
 	 */
 	private static final class UnaskedLoader extends ClassLoader {
 
@@ -199,13 +200,16 @@ public abstract class FileSystemContract {
 		}
 
 		/**
-		 * Fails the test.
+		 * Fails the test, except for a class file.
 		 *
 		 * @param name the resource name
-		 * @return never
+		 * @return the class file
 		 */
 		@Override
 		public java.io.InputStream getResourceAsStream(String name) {
+			if (name.endsWith(".class")) {
+				return getParent().getResourceAsStream(name);
+			}
 			throw new AssertionError("the check opened a resource through a class loader: " + name);
 		}
 	}
@@ -4301,8 +4305,8 @@ public abstract class FileSystemContract {
 	/**
 	 * While the policy files are protected, as in every run with a policy, no
 	 * change under an unreadable name is allowed, even with a rule for every path,
-	 * since it could reach them. Reading stays allowed, and so does a change under
-	 * an ordinary name.
+	 * since it could reach them. Reading stays allowed, and so do a change under an
+	 * ordinary name and a text given to a class of the code, which names no file.
 	 *
 	 * @param directory the test folder
 	 * @throws IOException if the policy file cannot be written
@@ -4320,7 +4324,7 @@ public abstract class FileSystemContract {
 		protectedPolicy(directory);
 		refusal("overwrite", write);
 		refusal("delete", delete);
-		refusal("create", text);
+		assertAllowed("create", text);
 		assertAllowed("read", read(String.class, name));
 		assertAllowed("create", constructor(StudentTextWriter.class, new Class<?>[] { String.class }, "text"));
 		assertAllowed("overwrite", constructor(FileOutputStream.class, new Class<?>[] { String.class },
