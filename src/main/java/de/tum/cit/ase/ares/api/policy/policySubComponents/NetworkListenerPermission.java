@@ -36,7 +36,7 @@ public record NetworkListenerPermission(int listenOnThePort, @Nullable Integer e
 	public NetworkListenerPermission {
 		acceptConnectionsFrom = acceptConnectionsFrom == null ? List.of() : List.copyOf(acceptConnectionsFrom);
 		if (listenOnThePort < 0 || listenOnThePort > 65535) {
-			throw new IllegalArgumentException(Messages.localized("policy.permission.network.port.invalid"));
+			throw new IllegalArgumentException(Messages.localized("policy.permission.network.listener.port.invalid"));
 		}
 		if (exposeOnThePort == null != acceptConnectionsFrom.isEmpty()) {
 			throw new IllegalArgumentException(Messages.localized("policy.permission.network.listener.pair"));
