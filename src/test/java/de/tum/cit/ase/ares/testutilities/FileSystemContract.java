@@ -165,8 +165,8 @@ public abstract class FileSystemContract {
 
 	/**
 	 * A class loader that fails the test whenever it is asked for a resource, so a
-	 * check that asks it inside its guard shows. It hands out class files, which the
-	 * agent reads when the JVM defines a class, if an earlier test started it.
+	 * check that asks it inside its guard shows. It hands out class files, which
+	 * the agent reads when the JVM defines a class, if an earlier test started it.
 	 */
 	private static final class UnaskedLoader extends ClassLoader {
 
