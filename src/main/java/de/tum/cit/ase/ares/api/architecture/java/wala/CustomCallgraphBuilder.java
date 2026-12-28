@@ -30,6 +30,7 @@ import com.ibm.wala.classLoader.CallSiteReference;
 import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.classLoader.IMethod;
 import com.ibm.wala.classLoader.Language;
+import com.ibm.wala.classLoader.NewSiteReference;
 import com.ibm.wala.core.java11.Java9AnalysisScopeReader;
 import com.ibm.wala.ipa.callgraph.AnalysisCacheImpl;
 import com.ibm.wala.ipa.callgraph.AnalysisOptions;
@@ -37,6 +38,7 @@ import com.ibm.wala.ipa.callgraph.AnalysisScope;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.ibm.wala.ipa.callgraph.CallGraphBuilder;
+import com.ibm.wala.ipa.callgraph.ClassTargetSelector;
 import com.ibm.wala.ipa.callgraph.MethodTargetSelector;
 import com.ibm.wala.ipa.callgraph.impl.DefaultEntrypoint;
 import com.ibm.wala.ipa.callgraph.impl.Util;
@@ -157,7 +159,10 @@ public class CustomCallgraphBuilder {
 	private String callGraphEntryPrefix;
 
 	/**
-	 * Creates a call-graph builder for an application classpath.
+	 * Creates a call-graph builder for an application classpath. A class whose
+	 * superclass the analysis leaves out, such as {@code java.util.ArrayList}, is
+	 * kept and placed directly below {@code Object}. Dropping it would hide what
+	 * its methods call.
 	 *
 	 * @param classPath the classpath to analyse
 	 */
@@ -172,7 +177,7 @@ public class CustomCallgraphBuilder {
 			this.scope = Java9AnalysisScopeReader.instance.makeJavaBinaryAnalysisScope(expandedClassPath,
 					FileTools.readFile(FileTools.resolveFileOnSourceDirectory("templates", "architecture", "java",
 							"exclusions.txt")));
-			this.classHierarchy = ClassHierarchyFactory.make(scope);
+			this.classHierarchy = ClassHierarchyFactory.makeWithRoot(scope);
 		} catch (ClassHierarchyException | IOException e) {
 			throw new SecurityException(Messages.localized("security.architecture.class.hierarchy.error"), e);
 		}
@@ -916,6 +921,7 @@ public class CustomCallgraphBuilder {
 			CallGraphBuilder<?> builder = Util.makeZeroOneCFABuilder(Language.JAVA, options, new AnalysisCacheImpl(),
 					classHierarchy);
 			options.setSelector(new JdkOpaqueMethodTargetSelector(options.getMethodTargetSelector(), classHierarchy));
+			options.setSelector(new AbstractReceiverSelector(options.getClassTargetSelector(), classHierarchy));
 			callGraph = builder.makeCallGraph(options, null);
 			callGraphEntryPrefix = narrowPackagePrefix;
 			return callGraph;
@@ -962,6 +968,49 @@ public class CustomCallgraphBuilder {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Lets an abstract class of the application stand for its own instances. WALA
+	 * makes up an object for each entry point and each parameter, but makes none of
+	 * an abstract class, so the methods written in one would never be analysed.
+	 * Interfaces stay without an object, since WALA refuses one.
+	 */
+	private static final class AbstractReceiverSelector implements ClassTargetSelector {
+
+		/** The selector asked for every other class. */
+		private final ClassTargetSelector delegate;
+
+		/** The classes known to the analysis. */
+		private final ClassHierarchy classHierarchy;
+
+		/**
+		 * Creates the selector.
+		 *
+		 * @param delegate       the selector asked for every other class
+		 * @param classHierarchy the classes known to the analysis
+		 */
+		AbstractReceiverSelector(ClassTargetSelector delegate, ClassHierarchy classHierarchy) {
+			this.delegate = delegate;
+			this.classHierarchy = classHierarchy;
+		}
+
+		/**
+		 * Names the class of a made-up or created object.
+		 *
+		 * @param caller the method that creates it
+		 * @param site   the place it is created at
+		 * @return the class, or {@code null} if there is none
+		 */
+		@Override
+		public IClass getAllocatedTarget(CGNode caller, NewSiteReference site) {
+			IClass declared = classHierarchy.lookupClass(site.getDeclaredType());
+			if (declared != null && !declared.isArrayClass() && declared.isAbstract() && !declared.isInterface()
+					&& declared.getClassLoader().getReference().equals(ClassLoaderReference.Application)) {
+				return declared;
+			}
+			return delegate.getAllocatedTarget(caller, site);
+		}
 	}
 
 	/**

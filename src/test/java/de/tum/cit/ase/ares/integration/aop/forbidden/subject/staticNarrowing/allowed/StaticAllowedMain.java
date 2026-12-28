@@ -14,6 +14,7 @@ import java.io.Reader;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.io.Writer;
+import java.lang.reflect.Array;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Properties;
@@ -26,7 +27,8 @@ import java.util.logging.Logger;
 /**
  * Supervised code that only uses calls the static rules permit under a policy
  * without file and thread allowances: stream wrappers over memory, thread
- * getters, loggers and a parallel sort, which Ares checks while it runs.
+ * getters, loggers, looking up a resource's address and the line separator,
+ * creating arrays, and a parallel sort, which Ares checks while it runs.
  */
 public final class StaticAllowedMain {
 
@@ -92,6 +94,21 @@ public final class StaticAllowedMain {
 		int sum = CompletableFuture.completedFuture(1).thenCombine(CompletableFuture.completedFuture(2), Integer::sum)
 				.join();
 		return kept + ":" + value.get() + ":" + logged + ":" + sum;
+	}
+
+	/**
+	 * Asks for a logger of the platform, for the address of a class file, for the
+	 * line separator and for new arrays of a class given at run time.
+	 *
+	 * @return a summary of what was found, so nothing is optimised away
+	 */
+	public static String useLookups() {
+		System.Logger logger = System.getLogger(StaticAllowedMain.class.getName());
+		boolean found = StaticAllowedMain.class.getResource("StaticAllowedMain.class") != null;
+		Integer[] numbers = (Integer[]) Array.newInstance(Integer.class, 2);
+		int[][] table = (int[][]) Array.newInstance(int.class, 2, 3);
+		return (logger != null) + ":" + found + ":" + System.lineSeparator().isBlank() + ":" + numbers.length + ":"
+				+ table[1].length;
 	}
 
 	/**

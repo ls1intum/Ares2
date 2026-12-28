@@ -114,6 +114,8 @@ Weave the aspects:
 
 `forceAjcCompile` is required because your project contains no `.aj` sources: the aspects come from the Ares JAR, and without this flag `ajc` would decline to run.
 
+`ajc` fails with `no sources specified` when `src/main/java` holds no source file. If your template starts without a class, keep a `package-info.java` in the supervised package.
+
 Put the agent and the AspectJ runtime at a path the build knows:
 
 ```xml

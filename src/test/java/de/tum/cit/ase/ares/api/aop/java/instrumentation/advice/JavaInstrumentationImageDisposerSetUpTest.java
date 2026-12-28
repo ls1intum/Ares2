@@ -52,7 +52,7 @@ class JavaInstrumentationImageDisposerSetUpTest {
 	 * @param className the class
 	 * @return the frame
 	 */
-	private static StackWalker.StackFrame jdk(String className) {
+	static StackWalker.StackFrame jdk(String className) {
 		return frameOf(className, Object.class);
 	}
 
@@ -62,7 +62,7 @@ class JavaInstrumentationImageDisposerSetUpTest {
 	 * @param className the class
 	 * @return the frame
 	 */
-	private static StackWalker.StackFrame application(String className) {
+	static StackWalker.StackFrame application(String className) {
 		return frameOf(className, JavaInstrumentationImageDisposerSetUpTest.class);
 	}
 

@@ -116,13 +116,27 @@ Implemented by `NetworkPermission` in
   socket of a class of its own. The code can bind such a socket to a port the entry names. With
   instrumentation, a port the library binds needs the entry too. Ares refuses to connect, send or
   receive through such a socket, with AspectJ only where the code itself does so.
+- A server the code writes needs `receiveData` and `sendData` for its own host and port to read from
+  and answer a client. The entry for the port it listens on is enough, since nobody can know the port
+  a client comes from. A connection the code opens itself is always judged by the other end. With
+  AspectJ, the code must call `accept` directly. Ares does not see a call through the method
+  reference `server::accept`, so it judges that connection by the client's address.
+- Reading and writing through a `SocketChannel` or `AsynchronousSocketChannel` needs `receiveData`
+  and `sendData`, as it does for a socket. With AspectJ, Ares checks a stream, reader, writer or
+  `Scanner` made from a channel when the code makes it. The code must connect the channel first,
+  because Ares refuses to make one from a channel that has no other end yet.
+- With instrumentation, a `com.sun.net.httpserver.HttpServer` the code starts needs `receiveData` for
+  its own host and port to read a request and `sendData` to answer it.
+- Reading a web page with `URL.openStream` or `URLConnection.getInputStream` sends a request first,
+  so the entry needs `openConnections`, `sendData` and `receiveData`. The same holds for asking for a
+  part of the answer, as `getResponseCode`, `getHeaderField` and `getContent` do.
 - A `file:` URL on this machine is no connection. With instrumentation, the file permissions decide
   whether the read is allowed. AspectJ cannot see the file behind the URL, so it refuses the URL as a
   connection to an unknown host. A `file:` URL naming another host is a connection in both.
 
 **All five fields are required.** `SecurityPolicySchemaValidator` passes the network field set as both the accepted and the required set, so an entry that leaves a boolean out is rejected when the policy is loaded rather than read as a denial. Write `false` explicitly for every operation the entry does not permit.
 
-Code that only builds or reads an address needs no entry. Examples are every method of `java.net.URI` except `toURL`, `URLEncoder.encode`, `URLDecoder.decode`, `InetAddress.getByAddress` and `InetSocketAddress.createUnresolved`. Looking up a host name, for example with `InetAddress.getByName`, still needs one.
+Code that only builds or reads an address needs no entry. Examples are every method of `java.net.URI` except `toURL`, `URLEncoder.encode`, `URLDecoder.decode`, `InetAddress.getByAddress`, `InetAddress.getLoopbackAddress` and `InetSocketAddress.createUnresolved`. Comparing addresses and creating a network exception such as `ConnectException` need none either. Looking up a host name, for example with `InetAddress.getByName`, still needs one. So does a `java.net.URL` object, because comparing two of them looks up their hosts. Code that only takes a web address apart can use `java.net.URI` instead.
 
 Port `0` is the **only** any-port wildcard. There is no range syntax.
 

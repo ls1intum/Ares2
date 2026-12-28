@@ -309,4 +309,57 @@ public class JavaArchunitTestCaseCollectionTest {
 		assertTrue(classes.contain(String.class));
 		assertEquals(Set.of(), JavaArchunitTestCaseCollection.withOwnPackages(Set.of(), classes, Set.of()));
 	}
+
+	/**
+	 * A thread class that calls methods it inherits: one that only reads its name
+	 * and one of its own that shares a name with a forbidden method.
+	 */
+	private static final String CALLS_HARMLESS_INHERITED_METHODS = """
+			package p;
+			public class Worker extends Thread {
+				public String go() {
+					start(1);
+					return getName();
+				}
+				private void start(int times) {
+				}
+			}
+			""";
+
+	/**
+	 * A thread class that starts itself through the method it inherits, so the
+	 * bytecode names the class itself and not {@code Thread}.
+	 */
+	private static final String CALLS_A_FORBIDDEN_INHERITED_METHOD = """
+			package p;
+			public class Worker extends Thread {
+				public void go() {
+					start();
+				}
+			}
+			""";
+
+	/**
+	 * A forbidden method is found when it is called through a subclass that
+	 * inherits it, while other inherited methods and a method of the class itself
+	 * with other parameters stay allowed.
+	 *
+	 * @param directory where the fixtures are compiled
+	 * @throws IOException if a fixture cannot be compiled
+	 */
+	@Test
+	void aForbiddenMethodIsFoundThroughASubclass(@TempDir Path directory) throws IOException {
+		JavaClasses forbidden = compileAndImport(Files.createDirectory(directory.resolve("forbidden")), "p/Worker.java",
+				CALLS_A_FORBIDDEN_INHERITED_METHOD);
+		JavaClasses harmless = compileAndImport(Files.createDirectory(directory.resolve("harmless")), "p/Worker.java",
+				CALLS_HARMLESS_INHERITED_METHODS);
+
+		AssertionError refusal = assertThrows(AssertionError.class,
+				() -> JavaArchunitTestCaseCollection.NO_CLASS_MUST_CREATE_THREADS.check(forbidden));
+		assertTrue(refusal.getMessage().contains("p.Worker.start()"), refusal::getMessage);
+		AssertionError onlyForTheConstructor = assertThrows(AssertionError.class,
+				() -> JavaArchunitTestCaseCollection.NO_CLASS_MUST_CREATE_THREADS.check(harmless));
+		assertFalse(onlyForTheConstructor.getMessage().contains("p.Worker.start("), onlyForTheConstructor::getMessage);
+		assertFalse(onlyForTheConstructor.getMessage().contains("getName"), onlyForTheConstructor::getMessage);
+	}
 }

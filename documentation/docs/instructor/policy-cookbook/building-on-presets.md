@@ -71,12 +71,31 @@ before the run no longer looks at that kind.
 | `SWING` | `javax.swing`, `java.awt`, without a screen | None |
 | `SPRING` | `org.springframework`, `reactor`, without starting a server | None |
 | `EASYMOCK` | `org.easymock`, and reading `easymock.properties`, the settings file EasyMock looks for on first use | Files |
-| `MOCKITO` | `org.mockito` | None |
+| `MOCKITO` | `org.mockito`. With instrumentation, create a first mock in the test class, as shown below | None |
 | `ACTIVEMQ` | `org.apache.activemq`, `javax.jms`. Add the broker's host and port yourself | None |
 | `JUNIT` | `org.junit.jupiter.api` only; the launcher stays forbidden | None |
 | `GUICE` | `com.google.inject`, `jakarta.inject` | None |
 | `UNIREST` | `kong.unirest`. Add the endpoint yourself | None |
 | `APACHE_COMMONS` | `org.apache.commons.lang3` | None |
+
+A window of the student's program can close itself, but not end the whole program. With `SWING`, tell
+students to write `frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE)` instead of
+`EXIT_ON_CLOSE`. Ares accepts the call only if it names the constant directly, not through a
+variable.
+
+On its first use in a test run, Mockito writes a temporary file and loads a native library. If
+student code is the first to use it, Ares refuses this with instrumentation, and the test fails
+with `Could not initialize plugin: interface org.mockito.plugins.MockMaker`. Let the test class
+use Mockito first:
+
+```java
+@BeforeAll
+static void prepareMockito() {
+    Mockito.mock(Object.class);
+}
+```
+
+This opens nothing for the student code. With AspectJ the method is not needed and does no harm.
 
 A preset can only add permissions. An exercise that permits
 [single classes](/instructor/policy-reference/package-permission#permitting-single-classes) of `java.util`
