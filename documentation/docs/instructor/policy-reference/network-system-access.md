@@ -141,6 +141,9 @@ What Ares checks in version 2:
   reads or writes through a channel itself. It does not check while accepting. The code can therefore
   see that somebody connected. The code can serve a client on another machine only if an entry for the
   port names its address.
+- A client counts as one on the same machine if it uses a loopback address such as `127.0.0.1`, or the
+  address it connected to. A program that picks another address of the machine for itself counts as one
+  on another machine.
 - An entry with `0` lets the code serve clients on the same machine through a server socket that a
   version 1 rule allowed it to bind. It never opens a port to other machines.
 - A datagram socket without a peer can receive on a port an entry names, or on any port with an entry for

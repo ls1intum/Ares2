@@ -546,7 +546,9 @@ class OrdinaryUseTest {
 		refuseXmlFromAnotherHostWithItsReason();
 	}
 
-	/** Checks a permitted host with a version 2 policy in ArchunitInstrumentation. */
+	/**
+	 * Checks a permitted host with a version 2 policy in ArchunitInstrumentation.
+	 */
 	@PublicTest
 	@Policy(value = POLICIES + "archunit/instrumentation/PolicyXmlFromOneHostVersionTwo.yaml", withinPath = OWN_PROXY)
 	void test_xmlFromOneHostIsAllowedInVersionTwoMavenArchunitInstrumentation() throws Exception {
