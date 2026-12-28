@@ -1553,7 +1553,7 @@ public abstract class NetworkSystemContract {
 	 */
 	private static InetAddress networkAddress() throws IOException {
 		return NetworkInterface.networkInterfaces().flatMap(NetworkInterface::inetAddresses)
-				.filter(address -> address.getAddress().length == 4 && address.isSiteLocalAddress())
+				.filter(address -> address.getAddress().length == 4 && !address.isLoopbackAddress())
 				.filter(NetworkSystemContract::reachesLoopback).findFirst()
 				.orElseGet(() -> Assumptions.abort("no network address of this machine reaches the loopback one"));
 	}
@@ -1911,8 +1911,8 @@ public abstract class NetworkSystemContract {
 
 	/**
 	 * A version 2 entry lets the code look up the host it names, whatever its port
-	 * is. A name without a dot covers only itself, and a port to wait on names no
-	 * host.
+	 * is. A name without a dot other than localhost covers only itself, and a port
+	 * to wait on names no host.
 	 */
 	@Test
 	void aHostNamedInVersionTwoMayBeLookedUp() {
@@ -1925,6 +1925,11 @@ public abstract class NetworkSystemContract {
 		for (String host : new String[] { "evil.example.org", "evil.db" }) {
 			assertRefused(call("connect", InetAddress.class, "getByName", text, null, host), host, NOT_ALLOWED);
 		}
+		allowInVersionTwo(new String[] { "localhost" }, new int[] { 80 });
+		assertThatCode(call("connect", InetAddress.class, "getByName", text, null, "app.localhost"))
+				.doesNotThrowAnyException();
+		assertRefused(call("connect", InetAddress.class, "getByName", text, null, "applocalhost"), "applocalhost",
+				NOT_ALLOWED);
 		allowInVersionTwo(new String[0], new int[0], 12345);
 		assertRefused(call("connect", InetAddress.class, "getByName", text, null, "good.example.org"),
 				"good.example.org", "security.advice.denial.reason.no.action.rule.network",

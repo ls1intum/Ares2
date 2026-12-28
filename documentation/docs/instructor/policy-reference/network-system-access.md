@@ -116,7 +116,9 @@ regardingNetworkListeners:
 
 An entry in `regardingNetworkConnections` has only `onTheHost` and `onThePort`, with the values from the
 table above. Ares refuses a version 2 file that still has one of the three flags. A host name without a
-dot, such as `database`, covers only itself in version 2.
+dot, such as `database`, covers only itself in version 2. The one exception is `localhost`, which
+covers names below it, such as `app.localhost`. The internet standard RFC 6761 reserves these names for
+the machine itself.
 
 An entry in `regardingNetworkListeners` has these fields. You can leave the list out. The code
 then cannot wait on any port.

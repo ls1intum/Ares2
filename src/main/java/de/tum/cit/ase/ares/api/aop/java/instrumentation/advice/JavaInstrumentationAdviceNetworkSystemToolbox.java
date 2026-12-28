@@ -159,8 +159,7 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	 * @param allowedHosts the allowed hosts, parallel to the ports
 	 * @param allowedPorts the allowed ports, {@code 0} for any
 	 * @return {@code true} if no rule allows the target
-	 * @throws SecurityException if only a skipped host-name rule could have allowed
-	 *                           it, naming why the resolver is not trusted
+	 * @throws SecurityException if only a skipped host-name rule could allow it
 	 */
 	private static boolean checkIfNetworkIsForbidden(@Nullable NetworkTarget target, @Nullable String[] allowedHosts,
 			@Nullable int[] allowedPorts) {
@@ -275,7 +274,8 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	/**
 	 * Tells whether a rule for a computer covers a target. As in version 1, except
 	 * that a name without a dot covers only itself: {@code com} must not allow
-	 * every host ending in it.
+	 * every host ending in it. {@code localhost} keeps its subdomains, since names
+	 * below it are reserved for this machine.
 	 *
 	 * @param target      the target
 	 * @param allowedHost the host the policy names
@@ -504,15 +504,13 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	/**
 	 * Checks whether a target is outside every allowed host and port pair of policy
 	 * version 1. A rule naming a host by name counts only while the JDK's own
-	 * resolver turns names into addresses; otherwise it is skipped and the other
-	 * rules still apply.
+	 * resolver turns names into addresses; otherwise it is skipped.
 	 *
 	 * @param target       the target
 	 * @param allowedHosts the allowed hosts, parallel to the ports
 	 * @param allowedPorts the allowed ports, {@code 0} for any
 	 * @return {@code true} if no rule allows the target
-	 * @throws SecurityException if only a skipped host-name rule could have allowed
-	 *                           it, naming why the resolver is not trusted
+	 * @throws SecurityException if only a skipped host-name rule could allow it
 	 */
 	private static boolean isForbiddenByVersionOne(@Nonnull NetworkTarget target, @Nullable String[] allowedHosts,
 			@Nullable int[] allowedPorts) {
