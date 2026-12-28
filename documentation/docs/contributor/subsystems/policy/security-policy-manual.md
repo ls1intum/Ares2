@@ -481,6 +481,21 @@ Every text exists in English and German.
 
 Errors in Ares itself (`Reason: Ares-Code`) are never shortened and never get a hint. A student who creates an exception that looks like a blocked action gets no special treatment: only the exceptions Ares's own checks create follow the level.
 
+**Caught refusals:** a blocked action fails a test only if its `SecurityException` reaches Ares. If the tested code or the test catches it, or it ends only a thread that the test started, the result of the test stays as it is. In a postcompile exercise Ares then writes one line to the standard error output once the test is over, even if the test failed for another reason:
+
+```text
+Ares note on PenguinTest.readsTheFile: this action was refused, but the refusal is not the reported failure of the test: ...
+```
+
+The rest of the line follows the feedback level, as the table shows. A line break in it appears as `\n`. Ares shows equal lines once per test, keeps at most 20 different refusals and leaves out the refusal it reports as the failure. If a failure groups several refusals, as with `assertAll`, only the first is left out. The line goes to the error output Ares found before any student code ran, so it does not count towards the output limit of the test.
+
+Ares writes no such line for a hidden test. It writes none for a public test either if the same top-level class or a class nested in it holds a hidden test. A static class inside another class counts as a class of its own here, as it does for JUnit. Put public tests in a class of their own to see the lines. Some refusals never get a line:
+
+- one on a thread that an earlier test started, or that does not inherit thread-local values, such as some threads of the common pool
+- one in `@BeforeAll`, `@AfterAll` or an argument source, which belongs to no single test
+- one that Ares throws as a plain `SecurityException`, such as a missing setting
+- any refusal in a precompile exercise
+
 A refusal because the project does not fit the policy, such as a class outside the supervised package, always shows its full message, even at `LOW` or with `onlyPrivilegedExceptionsAreReported`. It names what has to be corrected before any test can run.
 
 Ares spends at most two seconds searching a failure for a blocked action, and at most two more preparing its report. When student code inside the failure takes longer, for example a message that never returns, the student sees only the blocked action Ares found, or else that the failure could not be read. If that code ignores Ares's request to stop, Ares ends the test run, as it does for a test that ignores its strict timeout. At `MEDIUM` and `LOW`, Ares shows that a failure could not be read when student code changes any method of the failure, such as `getMessage`, `toString` or the reason of a file-system failure. The same holds when a group of AssertJ failures holds a list or a member written by the student. JUnit's and AssertJ's own assertion failures keep their text, JUnit 4's `assertEquals` included.

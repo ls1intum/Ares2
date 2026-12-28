@@ -41,6 +41,11 @@ Ares Sicherheitsfehler (Grund: Student-Code; Phase: Ausführung): ...
   checks that a message's stage matches where Ares raised it, so treat the stage as a hint
   rather than a certainty.
 
+A line on the error output that starts with `Ares note on` is no failure. Ares refused an action, but
+the refusal is not the reported failure of the test, for example because the tested code caught it. The
+[security policy manual](/contributor/subsystems/policy/security-policy-manual#773-failure-feedback)
+says when Ares writes this line.
+
 The [error message template](/contributor/subsystems/package-overview#error-message-template)
 lists every part and the rules for writing a new message.
 
