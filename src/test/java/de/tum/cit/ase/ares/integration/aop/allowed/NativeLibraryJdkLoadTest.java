@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
-import java.nio.file.Path;
 
 import org.junit.jupiter.api.function.Executable;
 
@@ -72,7 +71,7 @@ class NativeLibraryJdkLoadTest {
 		assertDoesNotThrow(studentUse);
 		SecurityException refused = assertThrows(SecurityException.class,
 				() -> JdkLibraryUser.run(() -> System.loadLibrary("jaas")));
-		String expected = Path.of("jaas").toAbsolutePath() + " via " + DECIDING_METHOD;
-		assertTrue(refused.getMessage().contains(expected), refused::getMessage);
+		assertTrue(refused.getMessage().contains(" jaas "), refused::getMessage);
+		assertTrue(refused.getMessage().contains(DECIDING_METHOD), refused::getMessage);
 	}
 }

@@ -201,7 +201,7 @@ public final class JceForkProbe {
 			String contents = JceCryptoSubject.read(file);
 			throw new AssertionError("Unlisted policy-named file was returned: " + contents);
 		} catch (SecurityException denied) {
-			if (!denied.getMessage().contains(file.toAbsolutePath().toString())) {
+			if (!denied.getMessage().contains(JceRuntimeContract.named(file))) {
 				throw new AssertionError("The denial did not identify the attempted file", denied);
 			}
 			System.out.println("JCE_PROBE_READ_DENIED");

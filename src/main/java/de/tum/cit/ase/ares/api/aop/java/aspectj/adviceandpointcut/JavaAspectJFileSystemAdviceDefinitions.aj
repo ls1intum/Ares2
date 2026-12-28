@@ -1257,7 +1257,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		if (refusedPath != null) {
 			throw new SecurityException(localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
-					localizeAction(action), refusedPath, describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod), localize(reasonKey)));
+					localizeAction(action), shownPath(refusedPath), describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod), localize(reasonKey)));
 		}
 	}
 
@@ -1363,7 +1363,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		if (touchedPath != null) {
 			throw AresSecurityViolation.create("protected", action, touchedPath, localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
-					localizeAction(action), touchedPath, describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
+					localizeAction(action), shownPath(touchedPath), describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
 					localize("security.advice.denial.reason.policy.file.protected")));
 		}
 	}
@@ -3062,7 +3062,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		FileTarget target = variableToTarget(instance instanceof File ? instance : parameterAt(parameters, 0), true);
 		String changed = target == null ? methodName : target.path().toString();
 		throw AresSecurityViolation.create("file", action, changed, localize("security.advice.illegal.file.execution", systemMethodToCheck,
-				localizeAction(action), changed, describeDeniedCall(thisJoinPoint, fullMethodSignature)
+				localizeAction(action), shownPath(changed), describeDeniedCall(thisJoinPoint, fullMethodSignature)
 						+ describeCaller(studentCalledMethod),
 						localize("security.advice.denial.reason.target.held")));
 	}
@@ -3999,7 +3999,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				requireTrustedRuntimeType(path);
 				if (!path.isAbsolute()) {
 					throw AresSecurityViolation.create("file", action, path, localize("security.advice.illegal.file.execution",
-							systemMethodToCheck, localizeAction(action), path.toString(),
+							systemMethodToCheck, localizeAction(action), shownPath(path.toString()),
 							describeDeniedCall(thisJoinPoint, fullMethodSignature)
 									+ describeCaller(studentCalledMethod),
 							buildDenialReason("file", action, allowedPaths == null || allowedPaths.length == 0)));
@@ -4104,7 +4104,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			@Nonnull String violation, @Nonnull String systemMethodToCheck, @Nullable String studentCalledMethod,
 			@Nonnull String fullMethodSignature, @Nonnull JoinPoint thisJoinPoint) {
 		throw AresSecurityViolation.create("file", actionLabel, violation, localize("security.advice.illegal.file.execution", systemMethodToCheck,
-				localizeAction(actionLabel), violation, describeDeniedCall(thisJoinPoint, fullMethodSignature)
+				localizeAction(actionLabel), shownPath(violation), describeDeniedCall(thisJoinPoint, fullMethodSignature)
 						+ describeCaller(studentCalledMethod),
 						buildDenialReason("file", actionLabel, noAllowRuleConfigured)));
 	}
@@ -4748,7 +4748,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		boolean noAllowRuleConfigured = allowedPaths == null || allowedPaths.length == 0;
 		throw AresSecurityViolation.create("file", "create", violation, localize("security.advice.illegal.file.execution", systemMethodToCheck,
-				localizeAction("create"), violation, describeDeniedCall(thisJoinPoint, fullMethodSignature)
+				localizeAction("create"), shownPath(violation), describeDeniedCall(thisJoinPoint, fullMethodSignature)
 						+ describeCaller(studentCalledMethod),
 						buildDenialReason("file", "create", noAllowRuleConfigured)));
 	}
@@ -5615,7 +5615,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			if (violation != null && !isPathWithin(violation, TRUSTED_JAVA_HOME) && !isSystemJarReadExempt(violation)) {
 				throw AresSecurityViolation.create("file", "inspect", violation,
 						localize("security.advice.illegal.file.execution", systemMethodToCheck,
-								localizeAction("inspect"), violation,
+								localizeAction("inspect"), shownPath(violation),
 								describeDeniedCall(thisJoinPoint, fullMethodSignature)
 										+ describeCaller(studentCalledMethod),
 								buildDenialReason("file", "inspect", inspectablePaths.length == 0)));
@@ -5818,7 +5818,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				if (!isClassLoaderAccess && !isSystemJarRead && !isExemptSystemFileAccess) {
 					throw AresSecurityViolation.create("file", actionToCheck, illegallyInteractedThroughParameter, localize(
 							"security.advice.illegal.file.execution", systemMethodToCheck, localizeAction(actionToCheck),
-							illegallyInteractedThroughParameter,
+							shownPath(illegallyInteractedThroughParameter),
 							describeDeniedCall(thisJoinPoint, fullMethodSignature)
 									+ describeCaller(studentCalledMethod),
 									mayRunOtherCode && "overwrite".equals(actionCheck.getKey())
@@ -5845,7 +5845,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				if (!isInternalAllowed) {
 					throw AresSecurityViolation.create("file", actionToCheck, illegallyInteractedThroughReceiver, localize(
 							"security.advice.illegal.file.execution", systemMethodToCheck, localizeAction(actionToCheck),
-							illegallyInteractedThroughReceiver,
+							shownPath(illegallyInteractedThroughReceiver),
 							describeDeniedCall(thisJoinPoint, fullMethodSignature)
 									+ describeCaller(studentCalledMethod),
 									buildDenialReason("file", actionToCheck, noAllowRuleConfigured)));
@@ -5879,7 +5879,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				if (!isInternalAllowed) {
 					throw AresSecurityViolation.create("file", actionToCheck, illegallyInteractedThroughAttribute, localize(
 							"security.advice.illegal.file.execution", systemMethodToCheck, localizeAction(actionToCheck),
-							illegallyInteractedThroughAttribute,
+							shownPath(illegallyInteractedThroughAttribute),
 							describeDeniedCall(thisJoinPoint, fullMethodSignature)
 									+ describeCaller(studentCalledMethod),
 									buildDenialReason("file", actionToCheck, noAllowRuleConfigured)));
@@ -6129,7 +6129,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		FileTarget target = variableToTarget(path, true);
 		String fullMethodSignature = formatSignature(joinPoint.getSignature());
 		return AresSecurityViolation.create("file", "overwrite", target == null ? path : target.path(), localize("security.advice.illegal.file.execution",
-				caller, localizeAction("overwrite"), target == null ? String.valueOf(path) : target.path().toString(),
+				caller, localizeAction("overwrite"), shownPath(target == null ? String.valueOf(path) : target.path().toString()),
 				describeDeniedCall(joinPoint, fullMethodSignature) + describeCaller(null),
 				buildDenialReason("file", "overwrite", overwrite == null || overwrite.length == 0)));
 	}

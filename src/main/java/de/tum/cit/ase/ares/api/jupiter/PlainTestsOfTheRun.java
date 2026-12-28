@@ -28,10 +28,10 @@ import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
 
 /**
  * Lets plain JUnit tests run with no restrictions after an Ares test in the
- * same JVM. The end of an Ares test keeps code it left running refused, and a
- * thread older than that end looks just like such code. So Ares lifts every
- * check while a test without an Ares annotation runs, or a class that holds
- * only such tests, and ends supervision again after it. JUnit loads this
+ * same JVM. The end of an Ares test keeps every older thread checked. So Ares
+ * lifts the checks while a test without an Ares annotation runs, or a class
+ * that holds only such tests, and ends supervision again after it. Only threads
+ * made during a supervised phase stay checked meanwhile. JUnit loads this
  * listener itself, since no extension of Ares runs around such a test.
  */
 @API(status = Status.INTERNAL)

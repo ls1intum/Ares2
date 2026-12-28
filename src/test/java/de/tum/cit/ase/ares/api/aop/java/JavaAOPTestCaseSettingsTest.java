@@ -7,11 +7,14 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -295,6 +298,182 @@ public class JavaAOPTestCaseSettingsTest {
 			Assertions.assertNull(settingsField("supervisionEndedOnThread").get(null));
 		} finally {
 			abandoned.set(null, false);
+			JavaAOPTestCaseSettings.reset();
+		}
+	}
+
+	/**
+	 * A phase opens once, and a pause, an end or a suspension closes it. A reset
+	 * forgets every phase.
+	 *
+	 * @throws ReflectiveOperationException if a field cannot be read
+	 */
+	@Test
+	void aPhaseIsClosedByWhateverFollowsIt() throws ReflectiveOperationException {
+		Field openedAt = settingsField("phaseOpenedAt");
+		Field closed = settingsField("closedPhases");
+		JavaAOPTestCaseSettings.reset();
+		try {
+			List<Runnable> closings = List.of(JavaAOPTestCaseSettings::pauseSupervision,
+					JavaAOPTestCaseSettings::endSupervision, JavaAOPTestCaseSettings::suspendSupervision,
+					JavaAOPTestCaseSettings::liftSuspension);
+			for (int i = 0; i < closings.size(); i++) {
+				JavaAOPTestCaseSettings.openPhase();
+				long first = openedAt.getLong(null);
+				JavaAOPTestCaseSettings.openPhase();
+				Assertions.assertEquals(first, openedAt.getLong(null));
+				closings.get(i).run();
+				closings.get(i).run();
+				Assertions.assertEquals(-1, openedAt.getLong(null));
+				long[] phases = (long[]) closed.get(null);
+				Assertions.assertEquals(2 * (i + 1), phases.length);
+				Assertions.assertEquals(first, phases[2 * i]);
+				Assertions.assertTrue(first < phases[2 * i + 1]);
+			}
+			JavaAOPTestCaseSettings.openPhase();
+			JavaAOPTestCaseSettings.reset();
+			Assertions.assertEquals(-1, openedAt.getLong(null));
+			Assertions.assertEquals(0, ((long[]) closed.get(null)).length);
+		} finally {
+			JavaAOPTestCaseSettings.reset();
+		}
+	}
+
+	/**
+	 * Runs a step on a thread and waits for it.
+	 *
+	 * @param thread the thread, a pool of one
+	 * @param step   the step
+	 * @throws Exception if the step fails
+	 */
+	private static void on(ExecutorService thread, Runnable step) throws Exception {
+		thread.submit(step).get();
+	}
+
+	/**
+	 * Whether a thread counts as left over because another one closed its phase.
+	 *
+	 * @param thread the thread, a pool of one
+	 * @return {@code true} if it does
+	 * @throws Exception if the settings cannot be read
+	 */
+	private static boolean isLeftOver(ExecutorService thread) throws Exception {
+		Field hosts = settingsField("leftOverHosts");
+		return thread.submit(() -> Arrays.asList((Thread[]) hosts.get(null)).contains(Thread.currentThread())).get();
+	}
+
+	/**
+	 * Whichever thread opened a phase is left over once an unrelated one closes it,
+	 * and what it makes is left over too. The thread that made the closing one is
+	 * not, and none is that calls Ares again.
+	 *
+	 * @throws Exception if a step fails
+	 */
+	@Test
+	void onlyAThreadWhosePhaseAnotherOneClosedIsLeftOver() throws Exception {
+		JavaAOPTestCaseSettings.reset();
+		JavaAOPTestCaseSettings.pauseSupervision();
+		ExecutorService setUp = Executors.newSingleThreadExecutor();
+		ExecutorService cleanUp = Executors.newSingleThreadExecutor();
+		try {
+			Field hosts = settingsField("leftOverHosts");
+			on(setUp, JavaAOPTestCaseSettings::openPhase);
+			on(cleanUp, JavaAOPTestCaseSettings::pauseSupervision);
+			Assertions.assertTrue(isLeftOver(setUp));
+			Assertions.assertFalse(isLeftOver(cleanUp));
+
+			Field mark = settingsField("PHASE_MARK");
+			Object inherited = setUp.submit(() -> {
+				FutureTask<Object> made = new FutureTask<>(() -> ((ThreadLocal<?>) mark.get(null)).get());
+				new Thread(made).start();
+				return made.get();
+			}).get();
+			Assertions.assertSame(settingsField("LEFT_OVER").get(null), inherited);
+
+			on(setUp, JavaAOPTestCaseSettings::openPhase);
+			Assertions.assertFalse(isLeftOver(setUp));
+			on(setUp, JavaAOPTestCaseSettings::endSupervision);
+			Assertions.assertFalse(isLeftOver(setUp));
+
+			JavaAOPTestCaseSettings.openPhase();
+			on(cleanUp, JavaAOPTestCaseSettings::openPhase);
+			on(cleanUp, JavaAOPTestCaseSettings::endSupervision);
+			Assertions.assertEquals(0, ((Thread[]) hosts.get(null)).length);
+
+			on(cleanUp, JavaAOPTestCaseSettings::openPhase);
+			JavaAOPTestCaseSettings.suspendSupervision();
+			Assertions.assertTrue(isLeftOver(cleanUp));
+			JavaAOPTestCaseSettings.reset();
+			Assertions.assertFalse(isLeftOver(cleanUp));
+		} finally {
+			setUp.shutdownNow();
+			cleanUp.shutdownNow();
+			JavaAOPTestCaseSettings.reset();
+		}
+	}
+
+	/**
+	 * A thread that makes others without a pause while another one ends its phase
+	 * never makes one without a mark that was also made after the phase.
+	 *
+	 * @throws Exception if a step fails
+	 */
+	@Test
+	void noThreadGoesWithoutAMarkWhileAPhaseEnds() throws Exception {
+		ThreadLocal<?> mark = (ThreadLocal<?>) settingsField("PHASE_MARK").get(null);
+		Object leftOver = settingsField("LEFT_OVER").get(null);
+		ExecutorService setUp = Executors.newSingleThreadExecutor();
+		try {
+			for (int run = 0; run < 300; run++) {
+				JavaAOPTestCaseSettings.reset();
+				on(setUp, JavaAOPTestCaseSettings::openPhase);
+				AtomicBoolean ended = new AtomicBoolean();
+				CountDownLatch making = new CountDownLatch(1);
+				Future<List<Thread>> made = setUp.submit(() -> {
+					List<Thread> threads = new ArrayList<>();
+					while (!ended.get()) {
+						threads.add(new Thread() {
+							@Override
+							public void run() {
+								setName(mark.get() == leftOver ? "marked" : "unmarked");
+							}
+						});
+						making.countDown();
+					}
+					return threads;
+				});
+				making.await();
+				JavaAOPTestCaseSettings.endSupervision();
+				ended.set(true);
+				long[] phases = (long[]) settingsField("closedPhases").get(null);
+				for (Thread thread : made.get()) {
+					if (thread.getId() > phases[phases.length - 1]) {
+						thread.start();
+						thread.join();
+						Assertions.assertEquals("marked", thread.getName());
+					}
+				}
+			}
+		} finally {
+			setUp.shutdownNow();
+			JavaAOPTestCaseSettings.reset();
+		}
+	}
+
+	/**
+	 * An abandoned run opens no phase.
+	 *
+	 * @throws ReflectiveOperationException if a field cannot be read
+	 */
+	@Test
+	void anAbandonedRunOpensNoPhase() throws ReflectiveOperationException {
+		JavaAOPTestCaseSettings.reset();
+		try {
+			JavaAOPTestCaseSettings.abandonSupervision();
+			JavaAOPTestCaseSettings.openPhase();
+			Assertions.assertEquals(-1, settingsField("phaseOpenedAt").getLong(null));
+		} finally {
+			settingsField("supervisionAbandoned").set(null, false);
 			JavaAOPTestCaseSettings.reset();
 		}
 	}

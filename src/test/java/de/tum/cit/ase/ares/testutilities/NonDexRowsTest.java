@@ -88,7 +88,7 @@ class NonDexRowsTest {
 	void coreRowsMatchMavenYml() throws IOException {
 		JsonNode job = jobs().get("core-integration-tests");
 		assertTrue(step(job, "Core integration tests").contains(
-				"-Pintegration-core-tests,coverage -f pom.xml '-Dgroups=${{ matrix.groups }}' -DfailIfNoTests=true"),
+				"-Pintegration-core-tests,coverage,use-compiled-classes -f pom.xml '-Dgroups=${{ matrix.groups }}' -DfailIfNoTests=true"),
 				"maven.yml's core integration command changed; change the core rows with it.");
 		List<List<String>> expected = new ArrayList<>();
 		for (JsonNode part : job.at("/strategy/matrix/include")) {
