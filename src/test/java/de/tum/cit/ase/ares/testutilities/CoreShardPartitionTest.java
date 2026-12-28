@@ -73,8 +73,8 @@ class CoreShardPartitionTest {
 
 	/** The exact test command each job must run, with whitespace collapsed. */
 	private static final Map<String, String> COMMANDS = Map.of(LINUX_JOB,
-			"mvn test -Pintegration-core-tests,coverage" + SELECTION, WINDOWS_JOB,
-			"mvn test -Pintegration-core-tests" + SELECTION);
+			"mvn test -Pintegration-core-tests,coverage,use-compiled-classes" + SELECTION, WINDOWS_JOB,
+			"mvn test '-Pintegration-core-tests,use-compiled-classes'" + SELECTION);
 
 	/** Reads the workflow and the fixtures below. */
 	private static final YAMLMapper YAML = new YAMLMapper();
@@ -92,7 +92,7 @@ class CoreShardPartitionTest {
 			          - groups: '!core-shard-1 & !core-shard-2'
 			    steps:
 			      - name: Core integration tests
-			        run: mvn test -Pintegration-core-tests,coverage -f pom.xml '-Dgroups=${{ matrix.groups }}' -DfailIfNoTests=true
+			        run: mvn test -Pintegration-core-tests,coverage,use-compiled-classes -f pom.xml '-Dgroups=${{ matrix.groups }}' -DfailIfNoTests=true
 			  windows-core-integration-tests:
 			    strategy:
 			      fail-fast: false
@@ -103,7 +103,7 @@ class CoreShardPartitionTest {
 			          - groups: '!core-shard-1 & !core-shard-2'
 			    steps:
 			      - name: Core integration tests
-			        run: mvn test -Pintegration-core-tests -f pom.xml '-Dgroups=${{ matrix.groups }}' -DfailIfNoTests=true
+			        run: mvn test '-Pintegration-core-tests,use-compiled-classes' -f pom.xml '-Dgroups=${{ matrix.groups }}' -DfailIfNoTests=true
 			""";
 
 	/** The Windows job whose WALA + instrumentation rows divide one selection. */

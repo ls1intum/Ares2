@@ -9,11 +9,24 @@ import javax.annotation.Nullable;
  * A network endpoint as the network checks compare it: a host name or text, a
  * port, and the address itself when the call named one.
  *
- * @param host    the host name or text, or {@code null}
- * @param port    the port, or -1 if unknown
- * @param address the address the call named, or {@code null} for a name only
+ * @param host     the host name or text, or {@code null}
+ * @param port     the port, or -1 if unknown
+ * @param address  the address the call named, or {@code null} for a name only
+ * @param computer whether the host surely names a computer to contact, and not
+ *                 a file
  */
-record NetworkTarget(@Nullable String host, int port, @Nullable InetAddress address) {
+record NetworkTarget(@Nullable String host, int port, @Nullable InetAddress address, boolean computer) {
+
+	/**
+	 * Creates a target whose host need not be the name of a computer.
+	 *
+	 * @param host    the host name or text
+	 * @param port    the port, or -1 if unknown
+	 * @param address the address the call named, or {@code null} for a name only
+	 */
+	NetworkTarget(@Nullable String host, int port, @Nullable InetAddress address) {
+		this(host, port, address, false);
+	}
 
 	/**
 	 * Creates a target given only by name or text, with no address of its own.

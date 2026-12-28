@@ -611,11 +611,10 @@ public class JupiterSecurityExtension
 
 	/**
 	 * Reads and arms the {@code @Policy} that applies, or the restrictive default
-	 * when it names no file or a test method has none. A blank one that hides a
-	 * farther policy file is refused before anything is read, and so is a policy
-	 * reader from another place than this extension. A deactivated policy suspends
-	 * every check. A class phase without a policy only keeps supervision ended, so
-	 * code a guarded test left running stays refused.
+	 * when it names no file or a test method has none. A policy reader from another
+	 * place than this extension is refused. A deactivated policy lifts the checks
+	 * for all but left-over threads. A class phase without a policy only keeps
+	 * supervision ended, so code a guarded test left running stays refused.
 	 *
 	 * @param extensionContext the context of the class or test.
 	 * @throws SecurityException if the policy file or the code folder is unusable.
@@ -775,13 +774,10 @@ public class JupiterSecurityExtension
 	}
 
 	/**
-	 * Ends or pauses the guard once for the given context and key. While the test
-	 * is still ahead, threads keep the allowances until the next arming, or until
-	 * the context closes without one. A phase that armed no policy leaves none, but
-	 * its threads stay unchecked until then. Inside an armed container, the
-	 * container's guard is then armed again for what JUnit runs next. If that is
-	 * the policy that held until now, other threads keep its allowances meanwhile.
-	 * It also reports a failed class transformation of the instrumentation agent.
+	 * Ends or pauses the guard once. While the test is ahead, threads keep the
+	 * allowances until the next arming or the end of the context. Then an armed
+	 * container around it is armed again. Also reports a failed class
+	 * transformation of the agent.
 	 *
 	 * @param extensionContext the context of the class or test
 	 * @param stateKey         the store key of its guard state
@@ -1027,7 +1023,7 @@ public class JupiterSecurityExtension
 	}
 
 	/**
-	 * Lifts every check in both copies of the settings, see
+	 * Lifts the checks in both copies of the settings, see
 	 * {@code JavaAOPTestCaseSettings.suspendSupervision}.
 	 *
 	 * @return what names this suspension for {@link #liftSuspension}
