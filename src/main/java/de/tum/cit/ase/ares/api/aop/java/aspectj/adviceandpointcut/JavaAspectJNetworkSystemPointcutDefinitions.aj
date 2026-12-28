@@ -64,7 +64,8 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
     pointcut networkXmlParsingMethods(): (
             call(* javax.xml.parsers.DocumentBuilder+.parse(..)) ||
             call(* javax.xml.parsers.SAXParser+.parse(..)) ||
-            call(* org.xml.sax.XMLReader+.parse(..))
+            call(* org.xml.sax.XMLReader+.parse(..)) ||
+            call(* org.xml.sax.Parser+.parse(..))
             );
 
     pointcut networkProxyChoices(): call(* java.net.ProxySelector.setDefault(..));

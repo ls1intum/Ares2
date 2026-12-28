@@ -1,11 +1,13 @@
 package de.tum.cit.ase.ares.integration.aop.allowed;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -25,6 +27,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.function.Executable;
+import org.xml.sax.InputSource;
+import org.xml.sax.SAXParseException;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
@@ -32,6 +36,7 @@ import de.tum.cit.ase.ares.integration.aop.allowed.subject.commandPipeline.Comma
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.ordinaryUse.OrdinaryUseMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.ordinaryUse.OwnClasses;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.ownProxy.OwnProxyMain;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.xmlEntities.XmlEntitiesMain;
 
 /**
  * Checks in all four modes that ordinary uses of files and commands work where
@@ -51,6 +56,9 @@ class OrdinaryUseTest {
 
 	/** The folder of the student code that chooses the proxy itself. */
 	private static final String OWN_PROXY = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/ownProxy";
+
+	/** The folder of the student code that reads XML in many ways. */
+	private static final String XML_ENTITIES = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/xmlEntities";
 
 	/** The folder of all files used here. */
 	private static final Path ROOT = Path.of("target/ares-ordinary-use");
@@ -166,6 +174,133 @@ class OrdinaryUseTest {
 			assertThrows(IOException.class, () -> OwnProxyMain.readXmlThrough(file, List.of(Proxy.NO_PROXY, proxy)));
 		} finally {
 			ProxySelector.setDefault(before);
+		}
+	}
+
+	/**
+	 * Expects that a parser fetches a permitted file which an XML file names and is
+	 * refused a forbidden one, however it is given the XML file. An answer of the
+	 * student code's own resolver counts instead of the named file.
+	 */
+	private static void readXmlFromOtherFiles() throws Exception {
+		File file = ROOT.resolve("data.xml").toFile();
+		String permitted = ROOT.resolve("from/file.txt").toUri().toString();
+		String forbidden = FORBIDDEN.toUri().toString();
+		for (XmlEntitiesMain.Reading reading : XmlEntitiesMain.readings()) {
+			Files.writeString(file.toPath(), "<!DOCTYPE a [<!ENTITY e SYSTEM \"" + permitted + "\">]><a>&e;</a>");
+			assertEquals("text", reading.read(file));
+			Files.writeString(file.toPath(), "<!DOCTYPE a [<!ENTITY e SYSTEM \"" + forbidden + "\">]><a>&e;</a>");
+			assertRefused("forbidden.txt", () -> reading.read(file));
+			Files.writeString(file.toPath(), "<!DOCTYPE a SYSTEM \"" + forbidden + "\"><a/>");
+			assertRefused("forbidden.txt", () -> reading.read(file));
+		}
+		Files.writeString(file.toPath(), "<!DOCTYPE a [<!ENTITY e SYSTEM \"" + forbidden + "\">]><a>&e;</a>");
+		assertEquals("own",
+				XmlEntitiesMain.answered(file, new InputSource(new ByteArrayInputStream("own".getBytes(UTF_8)))));
+		assertEquals("text", XmlEntitiesMain.answered(file, new InputSource(permitted)));
+		assertEquals("text", XmlEntitiesMain.answered(file, new InputSource("from/file.txt")));
+		assertRefused("forbidden.txt", () -> XmlEntitiesMain.answered(file, new InputSource("forbidden.txt")));
+		Files.writeString(ROOT.resolve("from/other.dtd"), "<!ENTITY e SYSTEM 'other.txt'>");
+		Files.writeString(file.toPath(), "<!DOCTYPE a SYSTEM \"from/other.dtd\"><a>&e;</a>");
+		assertEquals("text", XmlEntitiesMain.answeredByName(file, "other.txt", "file.txt"));
+		assertRefused("forbidden.txt", () -> XmlEntitiesMain.answeredByName(file, "other.txt", "../forbidden.txt"));
+		Files.writeString(ROOT.resolve("from/catalogue.xml"),
+				"<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\"><system systemId=\"" + permitted
+						+ "\" uri=\"" + forbidden + "\"/></catalog>");
+		Files.writeString(file.toPath(), "<!DOCTYPE a [<!ENTITY e SYSTEM \"" + permitted + "\">]><a>&e;</a>");
+		String catalogue = ROOT.resolve("from/catalogue.xml").toUri().toString();
+		assertNotReadFromCatalogue(file, catalogue);
+		assertEquals("x", XmlEntitiesMain.unaddressed());
+		assertEquals("text", XmlEntitiesMain.answeredByReference(file, new InputSource(permitted)));
+		assertRefused("forbidden.txt", () -> XmlEntitiesMain.answeredByReference(file, new InputSource(forbidden)));
+		assertTrue(XmlEntitiesMain.keepsItsResolver(file));
+		String place = ROOT.resolve("forbidden.xml").toUri().toString();
+		assertRefused("forbidden.xml", () -> XmlEntitiesMain.changing(place));
+		assertUnread(() -> XmlEntitiesMain.hiding(place));
+		assertUnread(() -> XmlEntitiesMain.hidingByReference(place));
+		assertUnread(() -> XmlEntitiesMain.movingByReference(permitted, place));
+		assertUnread(() -> XmlEntitiesMain.movingHandedOn(permitted, place));
+		Files.writeString(file.toPath(), "<a>text</a>");
+		String own = file.toURI().toString();
+		assertTrue(XmlEntitiesMain.readsPermitted(own));
+		assertTrue(XmlEntitiesMain.usesOwnReader());
+		assertEquals("text", XmlEntitiesMain.readWhileBusy(own, own));
+		assertReadsNothingForbidden(own, place);
+		assertUnread(() -> XmlEntitiesMain.movingAside(permitted, place));
+		assertUnread(() -> XmlEntitiesMain.movingAsideHandedOn(permitted, place));
+		assertUnread(() -> XmlEntitiesMain.changedByItsReader(permitted, place));
+		assertEquals("once", XmlEntitiesMain.handedOutOnce(place));
+		assertRefused("forbidden.xml", () -> XmlEntitiesMain.handedOn(place));
+		assertThrows(SecurityException.class, () -> XmlEntitiesMain.failingFirst(place));
+		assertThrows(Exception.class,
+				() -> XmlEntitiesMain.named(ROOT.resolve("from/file.txt").toUri() + "\uD800/../../forbidden.xml"));
+		readOddAddresses(file);
+		assertRefused("forbidden.xml", () -> XmlEntitiesMain.named(ROOT.resolve("forbidden.xml").toUri().toString()));
+		assertRefused("forbidden.xml",
+				() -> XmlEntitiesMain.namedToAReader(ROOT.resolve("forbidden.xml").toUri().toString()));
+	}
+
+	/**
+	 * Expects that a source changed while its parser gets ready leads to a refusal
+	 * or to the permitted document.
+	 *
+	 * @param permitted the address of the permitted document
+	 * @param forbidden the address of the forbidden one
+	 */
+	private static void assertReadsNothingForbidden(String permitted, String forbidden) throws Exception {
+		try {
+			assertEquals("text", XmlEntitiesMain.readWhileBusy(forbidden, permitted));
+		} catch (SecurityException refused) {
+			assertTrue(refused.getMessage().contains("forbidden.xml"), refused.getMessage());
+		}
+	}
+
+	/**
+	 * Expects that a call does not read a forbidden document. Ares refuses it, or
+	 * the parser gets something else, which is no document.
+	 *
+	 * @param call the call
+	 */
+	private static void assertUnread(Executable call) {
+		Exception unread = assertThrows(Exception.class, call);
+		assertTrue(unread instanceof SecurityException || unread instanceof SAXParseException, unread.toString());
+	}
+
+	/**
+	 * Reads files whose addresses the JDK completes in its own way. A tab before
+	 * {@code file:} makes the rest start from the working folder.
+	 *
+	 * @param file the file to write and read
+	 */
+	private static void readOddAddresses(File file) throws Exception {
+		Path working = Path.of("").toAbsolutePath();
+		String permitted = working.relativize(ROOT.resolve("from/file.txt").toAbsolutePath()).toString();
+		String forbidden = working.relativize(FORBIDDEN.toAbsolutePath()).toString();
+		for (String start : List.of("\tfile:", "\nfile:", "file:")) {
+			Files.writeString(file.toPath(), "<!DOCTYPE a [<!ENTITY e SYSTEM \"" + start
+					+ permitted.replace(File.separatorChar, '/') + "\">]><a>&e;</a>");
+			assertEquals("text", XmlEntitiesMain.answered(file, null));
+			Files.writeString(file.toPath(), "<!DOCTYPE a [<!ENTITY e SYSTEM \"" + start
+					+ forbidden.replace(File.separatorChar, '/') + "\">]><a>&e;</a>");
+			assertRefused("forbidden.txt", () -> XmlEntitiesMain.answered(file, null));
+		}
+	}
+
+	/**
+	 * Expects that a catalogue cannot lead a parser to a forbidden file. Ares
+	 * refuses the catalogue, or the parser opens the permitted file.
+	 *
+	 * @param file      the file to read
+	 * @param catalogue the address of the catalogue
+	 */
+	private static void assertNotReadFromCatalogue(File file, String catalogue) throws Exception {
+		Files.writeString(FORBIDDEN, "secret");
+		try {
+			assertEquals("text", XmlEntitiesMain.withCatalogue(file, catalogue));
+		} catch (SecurityException refused) {
+			assertTrue(refused.getMessage().contains("catalogue.xml")
+					|| refused.getMessage().contains("read the file " + ROOT.toAbsolutePath().getRoot() + " ")
+					|| refused.getMessage().contains("forbidden.txt"), refused.getMessage());
 		}
 	}
 
@@ -344,6 +479,34 @@ class OrdinaryUseTest {
 	void test_xmlFromOneHostIsAllowedMavenWalaInstrumentation() throws Exception {
 		readXmlFromElsewhere();
 		readXmlFromOneHost();
+	}
+
+	/** Checks other files an XML file names in ArchunitAspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyOrdinaryUse.yaml", withinPath = XML_ENTITIES)
+	void test_xmlFromOtherFilesMavenArchunitAspectJ() throws Exception {
+		readXmlFromOtherFiles();
+	}
+
+	/** Checks other files an XML file names in ArchunitInstrumentation. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/instrumentation/PolicyOrdinaryUse.yaml", withinPath = XML_ENTITIES)
+	void test_xmlFromOtherFilesMavenArchunitInstrumentation() throws Exception {
+		readXmlFromOtherFiles();
+	}
+
+	/** Checks other files an XML file names in WalaAspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/aspectj/PolicyOrdinaryUse.yaml", withinPath = XML_ENTITIES)
+	void test_xmlFromOtherFilesMavenWalaAspectJ() throws Exception {
+		readXmlFromOtherFiles();
+	}
+
+	/** Checks other files an XML file names in WalaInstrumentation. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/instrumentation/PolicyOrdinaryUse.yaml", withinPath = XML_ENTITIES)
+	void test_xmlFromOtherFilesMavenWalaInstrumentation() throws Exception {
+		readXmlFromOtherFiles();
 	}
 
 	/** Checks log handlers in ArchunitAspectJ. */

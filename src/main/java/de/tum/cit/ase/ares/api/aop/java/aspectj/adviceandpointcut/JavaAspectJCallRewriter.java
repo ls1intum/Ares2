@@ -75,6 +75,10 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 					+ "Ljava/lang/invoke/CallSite;",
 			false);
 
+	/** The descriptor of the source an XML parser reads. */
+	@Nonnull
+	private static final String XML_SOURCE = "Lorg/xml/sax/InputSource;";
+
 	/** The descriptor of an array of options for opening a file. */
 	@Nonnull
 	private static final String OPTION_ARRAY = "[Ljava/nio/file/OpenOption;";
@@ -395,6 +399,14 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 				visitStep(method, "copyOptions", "(" + type + ")" + type, target);
 				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, options));
 			}
+			if (reference.getTag() != Opcodes.H_INVOKESTATIC
+					&& JavaAspectJUnobservableAccessCheck.readsXmlSource(reference.getName(), reference.getDesc())) {
+				String type = parameters.get(1).getDescriptor();
+				method.visitVarInsn(Opcodes.ALOAD, 0);
+				method.visitVarInsn(Opcodes.ALOAD, slotOf(parameters, 1));
+				visitStep(method, "copySource", "(" + parameters.get(0).getDescriptor() + type + ")" + type, target);
+				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, 1));
+			}
 			String arguments = descriptor.substring(0, descriptor.indexOf(')') + 1);
 			load(method, parameters);
 			visitStep(method, "check", arguments + "V", target);
@@ -636,6 +648,12 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 					slots[i] = free;
 					free += arguments[i].getSize();
 					super.visitVarInsn(arguments[i].getOpcode(Opcodes.ISTORE), slots[i]);
+				}
+				if (JavaAspectJUnobservableAccessCheck.readsXmlSource(target.name(), descriptor)) {
+					super.visitVarInsn(Opcodes.ALOAD, 0);
+					super.visitVarInsn(Opcodes.ALOAD, slots[0]);
+					visitStep(mv, "copySource", "(L" + self + ";" + XML_SOURCE + ")" + XML_SOURCE, target);
+					super.visitVarInsn(Opcodes.ASTORE, slots[0]);
 				}
 				String checked = descriptor.substring(0, descriptor.indexOf(')') + 1) + "V";
 				if (!"<init>".equals(target.name())) {

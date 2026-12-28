@@ -1,20 +1,25 @@
 package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
 
 //<editor-fold desc="imports">
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.Writer;
 import java.lang.reflect.Array;
 import java.lang.reflect.InaccessibleObjectException;
 import java.lang.reflect.Method;
+import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.net.URLDecoder;
 import java.nio.channels.Channel;
 import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileSystem;
@@ -50,10 +55,23 @@ import java.util.jar.JarFile;
 
 import javax.annotation.Nullable;
 import javax.annotation.Nonnull;
+import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.ParserConfigurationException;
+import javax.xml.parsers.SAXParser;
+import javax.xml.parsers.SAXParserFactory;
 
 import org.aspectj.lang.JoinPoint;
 import org.aspectj.lang.reflect.CodeSignature;
 import org.aspectj.lang.reflect.MethodSignature;
+import org.xml.sax.EntityResolver;
+import org.xml.sax.HandlerBase;
+import org.xml.sax.InputSource;
+import org.xml.sax.Parser;
+import org.xml.sax.SAXException;
+import org.xml.sax.SAXNotRecognizedException;
+import org.xml.sax.XMLReader;
+import org.xml.sax.ext.EntityResolver2;
+import org.xml.sax.helpers.DefaultHandler;
 //</editor-fold>
 
 @SuppressWarnings("AopLanguageInspection")
@@ -6019,6 +6037,606 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 					de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.processBuilderRedirectReadMethods() {
 		checkFileSystemInteraction("read", thisJoinPoint);
 	}
+
+	// <editor-fold desc="Files an XML document names">
+
+	/**
+	 * The resolver each parser without a way to ask for it was given last.
+	 */
+	@Nonnull
+	private static final Map<Object, EntityResolver> CHOSEN_RESOLVERS = Collections.synchronizedMap(new WeakHashMap<>());
+
+	/** The source the running call hands to its parser. */
+	@Nonnull
+	private static final ThreadLocal<CopiedSource> COPIED = new ThreadLocal<>();
+
+	/**
+	 * A copy a parser gets instead of the source of the code.
+	 *
+	 * @param call the call of the parser
+	 * @param copy the copy
+	 */
+	private record CopiedSource(@Nonnull JoinPoint call, @Nonnull InputSource copy) {
+	}
+
+	/** The setting that names catalogues, which give files other addresses. */
+	@Nonnull
+	private static final String CATALOGUES = "javax.xml.catalog.files";
+
+	/**
+	 * Checks each file an XML parser is about to open because a document names it.
+	 * It asks the resolver of the code first and checks its answer instead.
+	 */
+	private static final class CheckingEntityResolver implements EntityResolver2 {
+
+		/** The resolver of the code, or {@code null} for none. */
+		@Nullable
+		private final EntityResolver chosen;
+
+		/** The call that uses this resolver, for the refusal. */
+		@Nonnull
+		private final JoinPoint call;
+
+		/** The address of the document, or {@code null} if it has none. */
+		@Nullable
+		private final String document;
+
+		/**
+		 * Wraps the resolver of the code.
+		 *
+		 * @param chosen   that resolver, or {@code null}
+		 * @param call     the call that uses this resolver
+		 * @param document the address of the document, or {@code null}
+		 */
+		private CheckingEntityResolver(@Nullable EntityResolver chosen, @Nonnull JoinPoint call,
+				@Nullable String document) {
+			this.chosen = chosen;
+			this.call = call;
+			this.document = document;
+		}
+
+		/** Checks the document type the code adds, if any. */
+		@Override
+		public InputSource getExternalSubset(String name, String baseUri) throws SAXException, IOException {
+			InputSource answer = chosen instanceof EntityResolver2 extended ? extended.getExternalSubset(name, baseUri)
+					: null;
+			return answer == null ? null : checkedAnswer(answer, baseUri);
+		}
+
+		/** Checks the named file, for a parser that gives its full address. */
+		@Override
+		public InputSource resolveEntity(String publicId, String systemId) throws SAXException, IOException {
+			InputSource answer = chosen == null ? null : chosen.resolveEntity(publicId, systemId);
+			return answer == null ? checkedDefault(systemId) : checkedAnswer(answer, document);
+		}
+
+		/** Checks the named file, for a parser that gives its address as written. */
+		@Override
+		public InputSource resolveEntity(String name, String publicId, String baseUri, String systemId)
+				throws SAXException, IOException {
+			String address = systemId == null ? null : fullAddress(systemId, baseUri);
+			InputSource answer = chosen == null ? null
+					: chosen instanceof EntityResolver2 extended
+							? extended.resolveEntity(name, publicId, baseUri, systemId)
+							: chosen.resolveEntity(publicId, address);
+			return answer == null ? checkedDefault(address) : checkedAnswer(answer, baseUri);
+		}
+
+		/**
+		 * Checks the file the parser opens if the code gives no other source.
+		 *
+		 * @param address the full address, or {@code null}
+		 * @return {@code null}, so the parser opens it
+		 */
+		@Nullable
+		private InputSource checkedDefault(@Nullable String address) {
+			checkCatalogue(System.getProperty(CATALOGUES), call);
+			checkNamedFile(address, call);
+			return null;
+		}
+
+		/**
+		 * Copies the answer of the code, so the parser opens what was checked.
+		 *
+		 * @param answer the answer
+		 * @param base   the address a relative one starts from, or {@code null}
+		 * @return the copy
+		 * @throws SAXException if its address cannot be made complete
+		 */
+		@Nonnull
+		private InputSource checkedAnswer(@Nonnull InputSource answer, @Nullable String base) throws SAXException {
+			InputSource copy = copyOf(answer);
+			if (namesItsDocument(copy)) {
+				copy.setSystemId(fullAddress(copy.getSystemId(), base));
+				checkNamedFile(copy.getSystemId(), call);
+			}
+			return copy;
+		}
+	}
+
+	/**
+	 * Copies a source, so that a class of the code cannot answer differently when
+	 * the parser asks again.
+	 *
+	 * @param source the source
+	 * @return the copy
+	 */
+	@Nonnull
+	private static InputSource copyOf(@Nonnull InputSource source) {
+		InputSource copy = new InputSource(source.getSystemId());
+		copy.setPublicId(source.getPublicId());
+		copy.setEncoding(source.getEncoding());
+		copy.setByteStream(source.getByteStream());
+		copy.setCharacterStream(source.getCharacterStream());
+		return copy;
+	}
+
+	/**
+	 * Tells whether a source gives only the address of its document, which the
+	 * parser then opens itself.
+	 *
+	 * @param source the source
+	 * @return whether it does
+	 */
+	private static boolean namesItsDocument(@Nonnull InputSource source) {
+		return source.getByteStream() == null && source.getCharacterStream() == null && source.getSystemId() != null;
+	}
+
+	/**
+	 * Makes an address complete. A parser of the JDK does it, since its rules are
+	 * its own: it reads a small document that names the address and reports what it
+	 * would open.
+	 *
+	 * @param address the address or the path of a file
+	 * @param base    the address it starts from, or {@code null} for the working
+	 *                folder
+	 * @return the full address
+	 * @throws SAXException if the parser finds none
+	 */
+	@Nonnull
+	private static String fullAddress(@Nonnull String address, @Nullable String base) throws SAXException {
+		if (!StandardCharsets.UTF_8.newEncoder().canEncode(address)) {
+			throw new SAXException("The address of an XML document holds half a character: " + address);
+		}
+		List<String> reported = new ArrayList<>();
+		String quote = address.indexOf('"') < 0 ? "\"" : "'";
+		String named = "'".equals(quote) ? address.replace("'", "%27") : address;
+		String document = "<!DOCTYPE a SYSTEM " + quote + named + quote + "><a/>";
+		InputSource source = new InputSource(new ByteArrayInputStream(document.getBytes(StandardCharsets.UTF_8)));
+		source.setSystemId(base);
+		try {
+			XMLReader reader = SAXParserFactory.newDefaultInstance().newSAXParser().getXMLReader();
+			allowDocumentTypes(reader);
+			reader.setErrorHandler(new DefaultHandler());
+			reader.setEntityResolver((publicId, systemId) -> {
+				reported.add(systemId);
+				return new InputSource(new ByteArrayInputStream(new byte[0]));
+			});
+			reader.parse(source);
+		} catch (IOException | ParserConfigurationException unusable) {
+			throw new SAXException(unusable);
+		}
+		if (reported.isEmpty()) {
+			throw new SAXException("The address of a file named in an XML document cannot be found: " + address);
+		}
+		return reported.get(0);
+	}
+
+	/**
+	 * Lets a reader read a document type even if this JVM is set to refuse them.
+	 *
+	 * @param reader the reader
+	 * @return whether it knows the setting, which older JDKs do not have
+	 * @throws SAXException if it refuses the setting
+	 */
+	private static boolean allowDocumentTypes(@Nonnull XMLReader reader) throws SAXException {
+		try {
+			reader.setProperty("jdk.xml.dtd.support", "allow");
+			return true;
+		} catch (SAXNotRecognizedException olderJdk) {
+			return false;
+		}
+	}
+
+	/**
+	 * Refuses a file the policy does not let the code read. An address that leads
+	 * to another host is checked when the parser connects.
+	 *
+	 * @param address the full address, or {@code null}
+	 * @param call    the call that led to it
+	 * @throws SecurityException if reading is not allowed
+	 */
+	private static void checkNamedFile(@Nullable String address, @Nonnull JoinPoint call) {
+		File file = address == null ? null : fileAt(address);
+		if (file != null) {
+			aspectOf().checkFileSystemInteraction("read", call, new Object[] { file });
+		}
+	}
+
+	/**
+	 * Refuses a catalogue unless the code may read every file, since it can lead
+	 * a parser to any file under another name.
+	 *
+	 * @param catalogue the addresses of catalogues, or {@code null} for none
+	 * @param call      the call that led to it
+	 * @throws SecurityException if reading every file is not allowed
+	 */
+	private static void checkCatalogue(@Nullable Object catalogue, @Nonnull JoinPoint call) {
+		if (catalogue != null && !catalogue.toString().isEmpty()) {
+			File everything = new File(File.separator).getAbsoluteFile();
+			aspectOf().checkFileSystemInteraction("read", call, new Object[] { everything });
+		}
+	}
+
+	/**
+	 * Finds the file the JDK opens for an address, for one inside an archive the
+	 * archive.
+	 *
+	 * @param address the full address
+	 * @return the file, or {@code null} if it leads to none
+	 * @throws IllegalArgumentException if it is wrongly encoded, as in the JDK
+	 */
+	@Nullable
+	private static File fileAt(@Nonnull String address) {
+		try {
+			URL url = new URL(address);
+			if ("jar".equals(url.getProtocol())) {
+				String inside = url.getFile();
+				int end = inside.indexOf("!/");
+				return fileAt(end < 0 ? inside : inside.substring(0, end));
+			}
+			if (!"file".equals(url.getProtocol())) {
+				return null;
+			}
+			boolean share = File.separatorChar == '\\' && !url.getHost().isEmpty()
+					&& !"localhost".equalsIgnoreCase(url.getHost());
+			String path = URLDecoder.decode(url.getPath().replace("+", "%2B"), StandardCharsets.UTF_8);
+			return new File(share ? "//" + url.getHost() + path : path);
+		} catch (MalformedURLException unusable) {
+			return null;
+		}
+	}
+
+	/**
+	 * Has a parser ask Ares before it opens a file a document names, and checks the
+	 * document itself if the call gives only its address. A {@code parse} the code
+	 * wrote is left alone, since the parsers it uses are checked.
+	 *
+	 * @param call the call of the parser
+	 */
+	private static void guardXmlParsing(@Nonnull JoinPoint call) {
+		if (!optionsAreCopied() || call.getArgs().length == 0 || call.getTarget() == null) {
+			return;
+		}
+		Object[] arguments = call.getArgs().clone();
+		CopiedSource copied = COPIED.get();
+		if (copied != null && copied.call() == call) {
+			arguments[0] = copied.copy();
+		}
+		if (arguments[0] instanceof InputSource && !isThroughSuper(call)
+				&& isOwnParsing(call.getTarget().getClass(), parametersOf(call))) {
+			return;
+		}
+		String document = documentOf(arguments);
+		if (!(arguments[0] instanceof InputSource source) || namesItsDocument(source)) {
+			checkNamedFile(document, call);
+		}
+		guardResolver(call.getTarget(), call, document);
+	}
+
+	/**
+	 * Tells whether a call goes through {@code super}.
+	 *
+	 * @param call the call
+	 * @return whether it does
+	 */
+	private static boolean isThroughSuper(@Nonnull JoinPoint call) {
+		return JavaAspectJRewrittenClasses.SUPER_CALL.equals(call.getKind())
+				|| call.getKind().startsWith(JavaAspectJRewrittenClasses.OVERRIDDEN_CALL);
+	}
+
+	/**
+	 * Returns the parameter types of the method a call names.
+	 *
+	 * @param call the call
+	 * @return the types
+	 */
+	@Nonnull
+	private static Class<?>[] parametersOf(@Nonnull JoinPoint call) {
+		return ((MethodSignature) call.getSignature()).getParameterTypes();
+	}
+
+	/**
+	 * Puts the checking resolver back after a call that may have removed it.
+	 *
+	 * @param call the call
+	 */
+	static void guardAgain(@Nonnull JoinPoint call) {
+		if (optionsAreCopied()) {
+			guardResolver(call.getTarget(), call, null);
+		}
+	}
+
+	/**
+	 * Finds the address of the document a parser is given.
+	 *
+	 * @param arguments the arguments of the call
+	 * @return the full address, or {@code null} if the call names none
+	 */
+	@Nullable
+	private static String documentOf(@Nonnull Object[] arguments) {
+		Object last = arguments[arguments.length - 1];
+		Object given = arguments[0] instanceof InputSource source ? source.getSystemId()
+				: arguments[0] instanceof InputStream ? last : arguments[0];
+		try {
+			return given instanceof File file ? file.toURI().toString()
+					: given instanceof String address ? fullAddress(address, null) : null;
+		} catch (SAXException unusable) {
+			throw JavaAspectJFileSystemAdviceDefinitions.<RuntimeException>rethrow(unusable);
+		}
+	}
+
+	/**
+	 * Puts the checking resolver around the one a parser has.
+	 *
+	 * @param parser   the parser, or a {@code SAXParser} holding it
+	 * @param call     the call that uses the resolver
+	 * @param document the address of the document, or {@code null}
+	 */
+	private static void guardResolver(@Nullable Object parser, @Nonnull JoinPoint call, @Nullable String document) {
+		if (parser instanceof SAXParser holder) {
+			guardResolver(readerOf(holder), call, document);
+		} else if (parser instanceof XMLReader reader) {
+			reader.setEntityResolver(guarded(reader.getEntityResolver(), call, document));
+		} else if (parser instanceof DocumentBuilder builder) {
+			builder.setEntityResolver(guarded(CHOSEN_RESOLVERS.get(builder), call, document));
+		} else if (parser instanceof Parser old) {
+			old.setEntityResolver(guarded(CHOSEN_RESOLVERS.get(old), call, document));
+		}
+	}
+
+	/**
+	 * Wraps a resolver, but never a checking one again.
+	 *
+	 * @param resolver the resolver, or {@code null}
+	 * @param call     the call that uses it
+	 * @param document the address of the document, or {@code null}
+	 * @return the checking resolver
+	 */
+	@Nonnull
+	private static EntityResolver guarded(@Nullable EntityResolver resolver, @Nonnull JoinPoint call,
+			@Nullable String document) {
+		EntityResolver chosen = resolver instanceof CheckingEntityResolver checking ? checking.chosen : resolver;
+		return new CheckingEntityResolver(chosen, call, document);
+	}
+
+	/**
+	 * Returns the reader a {@code SAXParser} works with.
+	 *
+	 * @param parser the parser
+	 * @return its reader
+	 */
+	@Nonnull
+	private static XMLReader readerOf(@Nonnull SAXParser parser) {
+		try {
+			return parser.getXMLReader();
+		} catch (SAXException unusable) {
+			throw JavaAspectJFileSystemAdviceDefinitions.<RuntimeException>rethrow(unusable);
+		}
+	}
+
+	/**
+	 * Tells whether a call of a parser reaches a {@code parse} the student code
+	 * wrote. Inside it AspectJ checks the calls to other parsers.
+	 *
+	 * @param call the call, with a handler as its second argument
+	 * @return whether it does
+	 */
+	private static boolean reachesOwnParsing(@Nonnull JoinPoint call) {
+		Class<?>[] called = parametersOf(call);
+		Class<?> parser = call.getTarget().getClass();
+		return isOwnParsing(parser, called) || isOwnParsing(parser, InputSource.class, called[1]);
+	}
+
+	/**
+	 * Tells whether the student code wrote the {@code parse} a parser runs. The
+	 * JDK hands every kind of document on to the one for an {@code InputSource}. Its
+	 * own ones are public, so any other is one of the code.
+	 *
+	 * @param parser     the class of the parser
+	 * @param parameters the parameter types
+	 * @return whether it did
+	 */
+	private static boolean isOwnParsing(@Nonnull Class<?> parser, @Nonnull Class<?>... parameters) {
+		try {
+			return isStudentFrame(parser.getMethod("parse", parameters).getDeclaringClass().getName(),
+					getValueFromSettings("restrictedPackage"));
+		} catch (NoSuchMethodException missing) {
+			return true;
+		}
+	}
+
+	/**
+	 * Copies the source a parser of the JDK is given, so that the code can no longer
+	 * change what is checked. A {@code parse} the code wrote gets the source itself,
+	 * and its own calls of parsers are checked instead.
+	 *
+	 * @param parser       the parser, or {@code null}
+	 * @param parameters   the parameter types of the called {@code parse}
+	 * @param throughSuper whether the call goes through {@code super}
+	 * @param source       what the parser is given
+	 * @return the copy, or the same if there is nothing to copy
+	 */
+	@Nullable
+	static Object sourceFor(@Nullable Object parser, @Nonnull Class<?>[] parameters, boolean throughSuper,
+			@Nullable Object source) {
+		if (!(source instanceof InputSource given) || parser == null || !optionsAreCopied()
+				|| !throughSuper && isOwnParsing(parser.getClass(), parameters)) {
+			return source;
+		}
+		return copyOf(given);
+	}
+
+	/**
+	 * Copies the source of a direct call and notes the copy for the check.
+	 *
+	 * @param call   the call of the parser
+	 * @param source what it is given
+	 * @return the copy, or the same if there is nothing to copy
+	 */
+	@Nullable
+	static Object notedSource(@Nonnull JoinPoint call, @Nullable Object source) {
+		Object handedOver = sourceFor(call.getTarget(), parametersOf(call), false, source);
+		if (handedOver != source && handedOver instanceof InputSource copy) {
+			COPIED.set(new CopiedSource(call, copy));
+		}
+		return handedOver;
+	}
+
+	/**
+	 * Returns the copy the call around this one noted.
+	 *
+	 * @return its note, or {@code null} for none
+	 */
+	@Nullable
+	static Object notedCopy() {
+		return COPIED.get();
+	}
+
+	/**
+	 * Ends what {@link #notedSource} noted about the running call.
+	 *
+	 * @param outer the note of the call around it, or {@code null}
+	 */
+	static void restoreCopy(@Nullable Object outer) {
+		if (outer instanceof CopiedSource copied) {
+			COPIED.set(copied);
+		} else {
+			COPIED.remove();
+		}
+	}
+
+	/**
+	 * Gives the code the resolver it chose instead of the checking one around it.
+	 *
+	 * @param resolver the resolver of a reader, or {@code null}
+	 * @return the resolver the code chose, or {@code null} for none
+	 */
+	@Nullable
+	static Object chosenResolver(@Nullable Object resolver) {
+		return resolver instanceof CheckingEntityResolver checking ? checking.chosen : resolver;
+	}
+
+	/**
+	 * Hands a handler to the reader of a {@code SAXParser}, as the JDK does at the
+	 * start of parsing. Without a handler the JDK then keeps the resolver of the
+	 * reader. A parser with a {@code parse} of the student code gets the handler.
+	 *
+	 * @param call    the call of the parser
+	 * @param handler the handler, or {@code null}
+	 * @return the handler still to be passed on, or {@code null}
+	 */
+	@Nullable
+	static Object handedToReader(@Nonnull JoinPoint call, @Nullable Object handler) {
+		if (!(call.getTarget() instanceof SAXParser parser) || !optionsAreCopied() || reachesOwnParsing(call)) {
+			return handler;
+		}
+		XMLReader reader = readerOf(parser);
+		if (handler instanceof DefaultHandler events) {
+			if (reader instanceof Parser old) {
+				old.setDocumentHandler(null);
+			}
+			reader.setContentHandler(events);
+			reader.setEntityResolver(events);
+			reader.setErrorHandler(events);
+			reader.setDTDHandler(events);
+			return null;
+		}
+		if (handler instanceof HandlerBase events && reader instanceof Parser old) {
+			old.setDocumentHandler(events);
+			reader.setEntityResolver(events);
+			reader.setErrorHandler(events);
+			reader.setDTDHandler(events);
+			reader.setContentHandler(null);
+			return null;
+		}
+		return handler;
+	}
+
+	/** Gives a parser a copy of its source. */
+	Object around(Object source):
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlParsingMethods()
+					&& args(source, ..) && !within(JavaAspectJFileSystemAdviceDefinitions) {
+		Object outer = notedCopy();
+		try {
+			return proceed(notedSource(thisJoinPoint, source));
+		} finally {
+			restoreCopy(outer);
+		}
+	}
+
+	/** Hides the checking resolver from the code. */
+	Object around():
+			call(org.xml.sax.EntityResolver org.xml.sax.XMLReader+.getEntityResolver())
+					&& !within(JavaAspectJFileSystemAdviceDefinitions) {
+		return chosenResolver(proceed());
+	}
+
+	/**
+	 * Lets a parser get its handler through its reader, so that Ares can check the
+	 * files the handler does not resolve. It stands before the advice below, which
+	 * then finds the handler in the reader.
+	 */
+	Object around(Object handler):
+			(call(* javax.xml.parsers.SAXParser+.parse(*, org.xml.sax.helpers.DefaultHandler, ..)) ||
+					call(* javax.xml.parsers.SAXParser+.parse(*, org.xml.sax.HandlerBase, ..)))
+			&& args(*, handler, ..) {
+		return proceed(handedToReader(thisJoinPoint, handler));
+	}
+
+	before():
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlParsingMethods()
+					&& !within(JavaAspectJFileSystemAdviceDefinitions) {
+		guardXmlParsing(thisJoinPoint);
+	}
+
+	/**
+	 * Remembers the resolver the code gives a parser that cannot be asked for it.
+	 */
+	before():
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlResolverChoices()
+					&& !within(JavaAspectJFileSystemAdviceDefinitions) {
+		if (thisJoinPoint.getArgs()[0] instanceof EntityResolver resolver) {
+			CHOSEN_RESOLVERS.put(thisJoinPoint.getTarget(), resolver);
+		} else {
+			CHOSEN_RESOLVERS.remove(thisJoinPoint.getTarget());
+		}
+	}
+
+	/** Keeps the check if the code changes the resolver while a parser runs. */
+	after() returning:
+			(de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlResolverChoices() ||
+					de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlParserSettings() ||
+					de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlParserResets())
+					&& !within(JavaAspectJFileSystemAdviceDefinitions) {
+		guardAgain(thisJoinPoint);
+	}
+
+	before():
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlParserResets() {
+		CHOSEN_RESOLVERS.remove(thisJoinPoint.getTarget());
+	}
+
+	/** Checks a catalogue the code names, which could hide the opened file. */
+	before():
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlCatalogueChoices() ||
+					de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlParserSettings() {
+		if (CATALOGUES.equals(thisJoinPoint.getArgs()[0])) {
+			checkCatalogue(thisJoinPoint.getArgs()[1], thisJoinPoint);
+		}
+	}
+
+	// </editor-fold>
 
 	before():
 			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlTextMethods() {

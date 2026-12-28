@@ -62,6 +62,10 @@ public final class JavaAspectJCallCheck {
 	@Nonnull
 	private static final Object[] NOTHING_HELD = {};
 
+	/** The running calls after which an XML parser gets its checking resolver back. */
+	@Nonnull
+	private static final ThreadLocal<Deque<JoinPoint>> CHANGES = ThreadLocal.withInitial(ArrayDeque::new);
+
 	/** The class the call names. */
 	@Nonnull
 	private final Class<?> owner;
@@ -91,6 +95,12 @@ public final class JavaAspectJCallCheck {
 	 * call goes through a reference.
 	 */
 	private final boolean mayRunOtherCode;
+
+	/**
+	 * Whether the call goes through a reference and may take the checking resolver
+	 * away from an XML parser.
+	 */
+	private final boolean changesXmlParser;
 
 	/** The advice that may apply. */
 	@Nonnull
@@ -134,6 +144,12 @@ public final class JavaAspectJCallCheck {
 		@Nonnull
 		private static final JavaAspectJCheckedCalls HOLDING = JavaAspectJCheckedCalls.ofPointcuts(
 				JavaAOPTestCaseSupported.FILESYSTEM_INTERACTION, Set.of("openingsThatMayRunOtherCode"));
+
+		/** The calls that may take the checking resolver away from an XML parser. */
+		@Nonnull
+		private static final JavaAspectJCheckedCalls XML_CHANGES = JavaAspectJCheckedCalls.ofPointcuts(
+				JavaAOPTestCaseSupported.FILESYSTEM_INTERACTION,
+				Set.of("xmlResolverChoices", "xmlParserSettings", "xmlParserResets"));
 	}
 
 	/**
@@ -162,6 +178,8 @@ public final class JavaAspectJCallCheck {
 		this.handsOverTask = onObject && !parameters.isEmpty()
 				&& AllAdvice.SINGLE_TASKS.matches(owner, member, parameters, receiver -> true);
 		this.mayRunOtherCode = !throughSuper && AllAdvice.HOLDING.matches(owner, member, parameters, receiver -> true);
+		this.changesXmlParser = !throughSuper
+				&& AllAdvice.XML_CHANGES.matches(owner, member, parameters, receiver -> true);
 		Factory factory = new Factory(caller.getSimpleName() + ".java", caller);
 		String[] names = new String[descriptor.parameterCount()];
 		Arrays.fill(names, "");
@@ -179,21 +197,18 @@ public final class JavaAspectJCallCheck {
 	}
 
 	/**
-	 * Links one step into a prepared class: {@code check} asks the aspects,
-	 * {@code copyOptions} and {@code openOptions} keep the options of an opening as
-	 * they were checked, {@code opened} and {@code failed} report how it ended.
-	 * {@code release} ends what {@code check} holds. {@code handOver} and
-	 * {@code finished} stand around a call that hands tasks to a pool.
+	 * Links one step into a prepared class. A step is a method of this class, such
+	 * as {@link #check}, that runs before or after a call.
 	 *
-	 * @param caller     the class making the call
+	 * @param caller     the calling class
 	 * @param step       the step
-	 * @param type       the types of the step
+	 * @param type       its types
 	 * @param owner      the class the call names
-	 * @param member     the name of the called method
-	 * @param descriptor the types of the called method
+	 * @param member     the called method
+	 * @param descriptor its types
 	 * @param form       how it is reached
 	 * @return the linked step
-	 * @throws ReflectiveOperationException never, the steps are methods of this class
+	 * @throws ReflectiveOperationException never
 	 */
 	@Nonnull
 	public static CallSite link(@Nonnull MethodHandles.Lookup caller, @Nonnull String step, @Nonnull MethodType type,
@@ -213,7 +228,8 @@ public final class JavaAspectJCallCheck {
 		MethodHandle handle = MethodHandles.lookup()
 				.findVirtual(JavaAspectJCallCheck.class, step,
 						MethodType.methodType(
-								step.endsWith("Options") || "handOver".equals(step) ? Object.class : void.class,
+								step.endsWith("Options") || "handOver".equals(step) || "copySource".equals(step)
+										? Object.class : void.class,
 								Object[].class))
 				.bindTo(check);
 		return new ConstantCallSite(handle.asCollector(Object[].class, type.parameterCount()).asType(type));
@@ -357,6 +373,9 @@ public final class JavaAspectJCallCheck {
 	private void check(@Nonnull Object[] values) throws Throwable {
 		if (!mayRunOtherCode) {
 			askAdvice(values);
+			if (changesXmlParser) {
+				CHANGES.get().push(joinPoint(values));
+			}
 			return;
 		}
 		Object[] held = JavaAspectJFileSystemAdviceDefinitions.holdTheTarget(joinPoint(values));
@@ -374,13 +393,16 @@ public final class JavaAspectJCallCheck {
 
 	/**
 	 * Ends what {@link #check} holds, when the call returned or threw or was
-	 * refused.
+	 * refused. An XML parser gets its checking resolver back.
 	 *
 	 * @param values not used
 	 */
 	private void release(@Nonnull Object[] values) {
 		if (mayRunOtherCode) {
 			JavaAspectJFileSystemAdviceDefinitions.releaseTheTarget(HELD.get().pop());
+		}
+		if (changesXmlParser) {
+			JavaAspectJFileSystemAdviceDefinitions.guardAgain(CHANGES.get().pop());
 		}
 	}
 
@@ -404,7 +426,12 @@ public final class JavaAspectJCallCheck {
 				MethodHandles.Lookup lookup = MethodHandles.publicLookup();
 				Object instance = lookup
 						.findStatic(candidate.aspectClass(), "aspectOf", MethodType.methodType(candidate.aspectClass())).invoke();
-				lookup.unreflect(candidate.method()).invoke(instance, joinPoint);
+				MethodHandle asked = lookup.unreflect(candidate.method()).bindTo(instance);
+				if (candidate.method().getParameterCount() == 0) {
+					asked.invoke();
+				} else {
+					asked.invoke(joinPoint);
+				}
 			}
 		}
 		if (throughSuper && isAboutFiles()) {
@@ -459,6 +486,19 @@ public final class JavaAspectJCallCheck {
 		} catch (ClassNotFoundException unknown) {
 			return true;
 		}
+	}
+
+	/**
+	 * Copies the source an XML parser is given, so that the check and the JDK see
+	 * the same.
+	 *
+	 * @param values the parser and the source
+	 * @return the copy, or the source itself for a parser that may keep it
+	 */
+	@Nullable
+	private Object copySource(@Nonnull Object[] values) {
+		return isAboutFiles() ? JavaAspectJFileSystemAdviceDefinitions.sourceFor(values[0], descriptor.parameterArray(),
+				throughSuper, values[1]) : values[1];
 	}
 
 	/**

@@ -72,6 +72,7 @@ regardingTheSupervisedCode:
         ofThisClass: "java.lang.ProcessHandleImpl$1"
     regardingPackageImports:
       - importTheFollowingPackage: "java.awt.image"
+      - importTheFollowingPackage: "java.nio.charset"
       - importTheFollowingPackage: "java.nio.file"
       - importTheFollowingPackage: "java.nio.file.attribute"
       - importTheFollowingPackage: "java.util"
@@ -80,5 +81,7 @@ regardingTheSupervisedCode:
       - importTheFollowingPackage: "javax.xml.parsers"
       - importTheFollowingPackage: "org.w3c.dom"
       - importTheFollowingPackage: "org.xml.sax"
+      - importTheFollowingPackage: "org.xml.sax.ext"
+      - importTheFollowingPackage: "org.xml.sax.helpers"
     regardingTimeouts:
       - timeout: 10000
