@@ -1564,6 +1564,102 @@ class GeneratedFailureReportingTest {
 		}
 
 		/**
+		 * A blocked action whose class sits on the boot class path, where
+		 * instrumentation keeps its copy beside that of the hook's own loader, is
+		 * shortened as the policy's feedback settings say.
+		 *
+		 * @param bootFolder where the boot copy is placed.
+		 * @throws Exception if compiling or starting the JVM fails
+		 */
+		@Test
+		void aBlockedActionFromTheBootPathFollowsTheFeedbackSettings(@TempDir Path bootFolder) throws Exception {
+			String mediumText = inEnglish(() -> SecurityViolationFeedbackTexts.medium("file.read"));
+			assertThat(runBootViolationProbe(low, bootFolder)).contains("ares.probe.loader=null")
+					.contains("ares.probe.message=" + inEnglish(SecurityViolationFeedbackTexts::low))
+					.doesNotContain(VIOLATION);
+			assertThat(runBootViolationProbe(lowPrivileged, bootFolder))
+					.contains("ares.probe.message=" + inEnglish(SecurityViolationFeedbackTexts::low))
+					.doesNotContain(VIOLATION);
+			assertThat(runBootViolationProbe(full, bootFolder)).contains("ares.probe.message=" + mediumText)
+					.doesNotContain(VIOLATION);
+			assertThat(runBootViolationProbe(debug, bootFolder)).contains("ares.probe.message=" + VIOLATION)
+					.contains("readAllFiles: true");
+		}
+
+		/**
+		 * Hands a project's failure reporting a blocked file read whose class the boot
+		 * class path holds, in a JVM of its own.
+		 *
+		 * @param project    the compiled project.
+		 * @param bootFolder the folder put on the boot class path.
+		 * @return what the probe printed
+		 * @throws Exception if compiling or starting the JVM fails
+		 */
+		private static String runBootViolationProbe(Path project, Path bootFolder) throws Exception {
+			String folder = "com/example/ares/api/aop/java/aspectj/adviceandpointcut";
+			Path bootCopy = Files.createDirectories(bootFolder.resolve(folder)).resolve("AresSecurityViolation.class");
+			Files.copy(project.resolve(folder).resolve("AresSecurityViolation.class"), bootCopy,
+					java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+			Path root = Files.createDirectories(tempDir.resolve("boot-violation-" + project.getFileName()));
+			Path sources = Files.createDirectories(root.resolve("sources/com/example/probe"));
+			Files.writeString(sources.resolve("BootViolationProbe.java"),
+					"""
+							package com.example.probe;
+
+							public final class BootViolationProbe {
+								/** Prints what the failure reporting makes of a boot-loaded blocked file read. */
+								public static void main(String[] arguments) throws Exception {
+									Class<?> type = Class.forName("com.example.ares.api.aop.java.aspectj.adviceandpointcut.AresSecurityViolation", true, null);
+									Throwable violation = (Throwable) type.getConstructor(String.class).newInstance(arguments[0]);
+									ClassLoader own = new ClassLoader(BootViolationProbe.class.getClassLoader()) {
+										@Override
+										protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+											if (!name.startsWith("com.example.ares.") && !name.startsWith("de.tum.cit.ase.ares.generated.")) {
+												return super.loadClass(name, resolve);
+											}
+											Class<?> loaded = findLoadedClass(name);
+											if (loaded != null) {
+												return loaded;
+											}
+											try (java.io.InputStream bytes = getResourceAsStream(name.replace('.', '/') + ".class")) {
+												if (bytes == null) {
+													throw new ClassNotFoundException(name);
+												}
+												byte[] code = bytes.readAllBytes();
+												return defineClass(name, code, 0, code.length);
+											} catch (java.io.IOException unreadable) {
+												throw new ClassNotFoundException(name, unreadable);
+											}
+										}
+									};
+									java.lang.reflect.Method replacement = own
+											.loadClass("de.tum.cit.ase.ares.generated.GeneratedFailureReporting")
+											.getDeclaredMethod("replacementFor", Throwable.class);
+									replacement.setAccessible(true);
+									System.out.println("ares.probe.loader=" + type.getClassLoader());
+									System.out.println("ares.probe.message=" + ((Throwable) replacement.invoke(null, violation)).getMessage());
+									System.exit(0);
+								}
+							}
+							""");
+			Path probeClasses = Files.createDirectories(root.resolve("classes"));
+			GeneratedCodeRuns.compile(probeClasses, List.of(root.resolve("sources")));
+			String classPath = String.join(File.pathSeparator, probeClasses.toString(), project.toString(),
+					project.resolveSibling(project.getFileName() + "-resources").toString(),
+					System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")));
+			Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+					"-Duser.language=en", "-Duser.country=US", "-Xbootclasspath/a:" + bootFolder, "-cp", classPath,
+					"com.example.probe.BootViolationProbe", VIOLATION).redirectErrorStream(true).start();
+			try {
+				java.util.concurrent.CompletableFuture<String> drained = GeneratedCodeRuns.drain(process);
+				assertThat(process.waitFor(60, TimeUnit.SECONDS)).as("the probe finished").isTrue();
+				return drained.get(10, TimeUnit.SECONDS);
+			} finally {
+				process.destroyForcibly();
+			}
+		}
+
+		/**
 		 * With the copied architecture classes and {@code Messages} on the boot class
 		 * path, as the Gradle instrumentation recipe can put them, an error such a
 		 * class raises keeps its own text at LOW, while a report that only quotes

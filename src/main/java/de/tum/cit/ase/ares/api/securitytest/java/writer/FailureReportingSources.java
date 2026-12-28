@@ -793,12 +793,16 @@ final class FailureReportingSources {
 
 				/**
 				 * Whether a class is a blocked-action class of the copied Ares checks: named as
-				 * one, final, and exactly the class this hook's class loader finds under that
-				 * name, so a same-named class from another loader never counts.
+				 * one, final, and either exactly the class this hook's class loader finds under
+				 * that name or the boot loader's copy, which instrumentation uses and student
+				 * code cannot define. A same-named class from another loader never counts.
 				 */
 				private static boolean copiedViolationClass(Class<?> type) {
 					if (!VIOLATION_TYPES.contains(type.getName()) || !java.lang.reflect.Modifier.isFinal(type.getModifiers())) {
 						return false;
+					}
+					if (type.getClassLoader() == null) {
+						return true;
 					}
 					try {
 						return Class.forName(type.getName(), false, GeneratedFailureReporting.class.getClassLoader()) == type;

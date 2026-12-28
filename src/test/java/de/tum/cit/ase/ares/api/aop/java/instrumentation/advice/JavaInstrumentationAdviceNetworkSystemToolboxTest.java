@@ -40,6 +40,7 @@ import org.junit.jupiter.api.Test;
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
+import de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJNetworkSystemAdviceDefinitions;
 import de.tum.cit.ase.ares.testutilities.AdviceSettings;
 
 import example.student.InstrumentationSecurityProbe;
@@ -840,8 +841,8 @@ class JavaInstrumentationAdviceNetworkSystemToolboxTest {
 		deriveActionChecks.setAccessible(true);
 
 		HttpClient httpClient = HttpClient.newHttpClient();
-		assertActionNames(deriveActionChecks, "send", "send", httpClient, "send", "receive");
-		assertActionNames(deriveActionChecks, "send", "sendAsync", httpClient, "send", "receive");
+		assertActionNames(deriveActionChecks, "send", "send", httpClient, "connect", "send", "receive");
+		assertActionNames(deriveActionChecks, "send", "sendAsync", httpClient, "connect", "send", "receive");
 
 		URL url = URI.create("http://example.org").toURL();
 		assertActionNames(deriveActionChecks, "connect", "openStream", url, "connect", "receive", "send");
@@ -1024,5 +1025,25 @@ class JavaInstrumentationAdviceNetworkSystemToolboxTest {
 		assertNull(writtenAddress.invoke(null, ".:1"));
 		assertNull(writtenAddress.invoke(null, "127.0.0.1 "));
 		assertNull(writtenAddress.invoke(null, "localhost"));
+	}
+
+	/**
+	 * An IPv6 address with a scope needs no look-up in either back end, while a
+	 * name with a percent sign or an address without a scope is no such address.
+	 *
+	 * @throws Exception if the check cannot be called
+	 */
+	@Test
+	void scopedAddress_isOnlyAnIpv6AddressWithAScope() throws Exception {
+		for (Class<?> backEnd : List.of(JavaInstrumentationAdviceNetworkSystemToolbox.class,
+				JavaAspectJNetworkSystemAdviceDefinitions.class)) {
+			Method isScopedIpv6Literal = backEnd.getDeclaredMethod("isScopedIpv6Literal", String.class);
+			isScopedIpv6Literal.setAccessible(true);
+			assertEquals(true, isScopedIpv6Literal.invoke(null, "fe80::1%1"));
+			assertEquals(true, isScopedIpv6Literal.invoke(null, "[fe80::1%en0]"));
+			assertEquals(false, isScopedIpv6Literal.invoke(null, "fe80::1"));
+			assertEquals(false, isScopedIpv6Literal.invoke(null, "example%1"));
+			assertEquals(false, isScopedIpv6Literal.invoke(null, "%1"));
+		}
 	}
 }

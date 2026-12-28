@@ -68,6 +68,11 @@ Consequence: **raw NIO and multicast network operations are not reliably
 enforced under ASPECTJ.** ASPECTJ-mode network policies should be treated as
 covering the high-level, directly-called socket APIs only.
 
+An `HttpURLConnection` that follows a redirect is the same case. The JDK opens the connection to the
+new host itself, so AspectJ checks only the host the code named. A `java.net.http.HttpClient` follows
+redirects on threads of its own, where neither mode can tell whose request it is. Both modes therefore
+refuse a request of a client that follows redirects unless the policy allows every host and port.
+
 ## 3. Indirect, reflective and library-mediated calls escape
 
 Only woven call sites are intercepted, so an operation reached through a
