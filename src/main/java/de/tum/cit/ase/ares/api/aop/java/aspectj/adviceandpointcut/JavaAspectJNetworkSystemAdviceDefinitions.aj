@@ -2737,8 +2737,8 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	/**
 	 * Refuses one part of a fetch if no rule allows it.
 	 *
-	 * @param action              {@code connect} or {@code receive}
-	 * @param hosts               the hosts allowed for it
+	 * @param action              {@code connect}, {@code receive} or {@code send}
+	 * @param hosts               the hosts version 1 rules allow for it
 	 * @param ports               their ports
 	 * @param endpoint            where the connection leads
 	 * @param call                the parser call
@@ -2751,10 +2751,12 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 			@Nullable String studentCalledMethod) {
 		NetworkTarget target = variableToTarget(endpoint);
 		if (checkIfNetworkIsForbidden(target, hosts, ports)) {
+			int[] reachedPorts = getValueFromSettings("portsAllowedToBeReached");
+			boolean noRule = (hosts == null || hosts.length == 0) && (reachedPorts == null || reachedPorts.length == 0);
 			throw AresSecurityViolation.create("network", action, target.toDisplayString(),
 					localize("security.advice.illegal.network.execution", studentMethod, localizeAction(action),
 							target.toDisplayString(), describeSignature(call) + describeCaller(studentCalledMethod),
-							targetDenialReason(target, action, hosts, ports, hosts == null || hosts.length == 0)));
+							targetDenialReason(target, action, hosts, ports, noRule)));
 		}
 	}
 
