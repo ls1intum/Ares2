@@ -337,14 +337,14 @@ public abstract class CommandSystemContract {
 		assertRefused(execString("echo hello there"), "echo hello there", NOT_ALLOWED);
 	}
 
-	/** A list given to a constructor is one command line, never split further. */
+	/** A builder's command list is one command line, never split further. */
 	@Test
 	void commandListIsOneCommandLine() {
+		ProcessBuilder allowed = new ProcessBuilder(List.of("echo", "hello world"));
+		ProcessBuilder forbidden = new ProcessBuilder(List.of("echo", "hello", "world"));
 		allow(new String[] { "echo" }, new String[][] { { "hello world" } });
-		assertThatCode(call(ProcessBuilder.class, "<init>", new Class<?>[] { List.class }, null,
-				new Object[] { List.of("echo", "hello world") })).doesNotThrowAnyException();
-		assertRefused(call(ProcessBuilder.class, "<init>", new Class<?>[] { List.class }, null,
-				new Object[] { List.of("echo", "hello", "world") }), "echo hello world", NOT_ALLOWED);
+		assertThatCode(start(allowed)).doesNotThrowAnyException();
+		assertRefused(start(forbidden), "echo hello world", NOT_ALLOWED);
 	}
 
 	/** Starting a builder checks the command the builder holds. */
@@ -513,6 +513,33 @@ public abstract class CommandSystemContract {
 	void unknownBareNameIsRefused(@TempDir Path folder) {
 		allowExecutables(folder.toString());
 		assertFileRefused(exec("ares-no-such-command"), "ares-no-such-command");
+	}
+
+	/**
+	 * The entry {@code *} admits every program of an allowed command, as it admits
+	 * every file elsewhere.
+	 *
+	 * @param folder a fresh folder
+	 * @throws IOException if the file cannot be created
+	 */
+	@Test
+	void aStarEntryAdmitsEveryPermittedProgram(@TempDir Path folder) throws IOException {
+		Path tool = executable(folder.resolve("bin"));
+		ProcessBuilder builder = new ProcessBuilder(tool.toString());
+		allowExecutables(folder.resolve("other").toString(), "*");
+		assertThatCode(exec(tool.toString())).doesNotThrowAnyException();
+		assertThatCode(start(builder)).doesNotThrowAnyException();
+		assertThatCode(startPipeline(List.of(builder, builder))).doesNotThrowAnyException();
+	}
+
+	/** The entry {@code *} permits no command that the command rules refuse. */
+	@Test
+	void aStarEntryDoesNotPermitAnUnlistedCommand() {
+		allow(new String[] { "echo" }, new String[][] { { "hello" } });
+		set("pathsAllowedToBeExecuted", new String[] { "*" });
+		assertThatCode(exec("echo", "hello")).doesNotThrowAnyException();
+		assertRefused(exec("forbidden-command"), "forbidden-command", NOT_ALLOWED);
+		assertRefused(exec("echo", "world"), "echo world", NOT_ALLOWED);
 	}
 
 	/**

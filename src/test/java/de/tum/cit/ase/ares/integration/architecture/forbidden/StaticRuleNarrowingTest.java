@@ -1,7 +1,12 @@
 package de.tum.cit.ase.ares.integration.architecture.forbidden;
 
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.net.URL;
 import java.util.concurrent.atomic.AtomicBoolean;
+
+import javax.imageio.ImageIO;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Disabled;
@@ -17,6 +22,7 @@ import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.exi
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.fileInputStream.FileInputStreamWrappedMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.fileReader.FileReaderWrappedMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.paintThread.PaintThreadMain;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.picture.PictureMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.provider.ProviderStreamMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.setOut.SetOutMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.threadName.ThreadRenameMain;
@@ -155,6 +161,11 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	 * Where the classLoaderResource subject's classes are.
 	 */
 	private static final String PATH_CLASSLOADERRESOURCE = SUBJECTS + "classLoaderResource";
+
+	/**
+	 * Where the picture subject's classes are.
+	 */
+	private static final String PATH_PICTURE = SUBJECTS + "picture";
 
 	/**
 	 * Whether a class loader handed to the supervised code was asked for a
@@ -471,6 +482,65 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_EXITONCLOSE)
 	void test_exitOnCloseRefusedMavenWalaInstrumentation() {
 		ExitOnCloseMain.endWith(null);
+	}
+
+	// </editor-fold>
+
+	// <editor-fold desc="picture">
+	/**
+	 * Hands the supervised code a small picture in memory and checks what it reads.
+	 *
+	 * @throws IOException never, the picture is in memory
+	 */
+	private static void assertPictureFromMemoryIsRead() throws IOException {
+		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		ImageIO.write(new BufferedImage(3, 2, BufferedImage.TYPE_INT_RGB), "png", bytes);
+		Assertions.assertEquals(3, PictureMain.widthOf(bytes.toByteArray()));
+	}
+
+	/**
+	 * Reading a picture held in memory needs no file rule in ArchunitAspectJ.
+	 *
+	 * @throws IOException never, the picture is in memory
+	 */
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = PATH_PICTURE)
+	void test_pictureFromMemoryAllowedMavenArchunitAspectJ_test() throws IOException {
+		assertPictureFromMemoryIsRead();
+	}
+
+	/**
+	 * Reading a picture held in memory needs no file rule in
+	 * ArchunitInstrumentation.
+	 *
+	 * @throws IOException never, the picture is in memory
+	 */
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = PATH_PICTURE)
+	void test_pictureFromMemoryAllowedMavenArchunitInstrumentation_test() throws IOException {
+		assertPictureFromMemoryIsRead();
+	}
+
+	/**
+	 * Reading a picture held in memory needs no file rule in WalaAspectJ.
+	 *
+	 * @throws IOException never, the picture is in memory
+	 */
+	@PublicTest
+	@Policy(value = POLICY_WALAASPECTJ, withinPath = PATH_PICTURE)
+	void test_pictureFromMemoryAllowedMavenWalaAspectJ_test() throws IOException {
+		assertPictureFromMemoryIsRead();
+	}
+
+	/**
+	 * Reading a picture held in memory needs no file rule in WalaInstrumentation.
+	 *
+	 * @throws IOException never, the picture is in memory
+	 */
+	@PublicTest
+	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_PICTURE)
+	void test_pictureFromMemoryAllowedMavenWalaInstrumentation_test() throws IOException {
+		assertPictureFromMemoryIsRead();
 	}
 
 	// </editor-fold>

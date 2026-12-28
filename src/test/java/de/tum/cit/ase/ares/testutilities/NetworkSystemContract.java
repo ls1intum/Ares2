@@ -554,7 +554,8 @@ public abstract class NetworkSystemContract {
 		String ipv6Loopback = address(ipv6LoopbackBytes).getHostAddress();
 		return Stream.of(Arguments.of(URI.create("http://evil.example.org/path"), "evil.example.org:80"),
 				Arguments.of(URI.create("http://evil.example.org:8080/"), "evil.example.org:8080"),
-				Arguments.of(URI.create("ftp://evil.example.org/"), "evil.example.org:-1"),
+				Arguments.of(URI.create("ftp://evil.example.org/"), "evil.example.org:21"),
+				Arguments.of(URI.create("unknown://evil.example.org/"), "evil.example.org:-1"),
 				Arguments.of(URI.create("//evil.example.org/path"), "evil.example.org:-1"),
 				Arguments.of(URI.create("http://evil.example.org/path").toURL(), "evil.example.org:80"),
 				Arguments.of(URI.create("ftp://evil.example.org/").toURL(), "evil.example.org:21"),

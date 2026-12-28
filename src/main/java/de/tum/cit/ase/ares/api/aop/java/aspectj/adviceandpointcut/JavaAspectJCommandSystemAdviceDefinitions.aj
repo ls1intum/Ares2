@@ -478,7 +478,9 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 	}
 
 	/**
-	 * Extracts the command path if it points to a forbidden executable file.
+	 * Extracts the command path if it points to a forbidden executable file. The
+	 * entry {@code "*"} covers every program, as it covers every path elsewhere;
+	 * the command rules have already decided which commands may run.
 	 *
 	 * @param observedCommand       parsed command target
 	 * @param pathsAllowedToExecute executable file allow-list
@@ -496,6 +498,9 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 			// checked by the caller) governs; do not additionally restrict by executable file
 			// path. This keeps pathsAllowedToBeExecuted an opt-in narrowing rather than a
 			// deny-all that would block every allow-listed command.
+			return null;
+		}
+		if (Arrays.asList(pathsAllowedToExecute).contains("*")) {
 			return null;
 		}
 		@Nullable
