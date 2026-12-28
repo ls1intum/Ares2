@@ -34,9 +34,7 @@ import java.nio.file.Path;
 import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -253,7 +251,7 @@ public abstract class NetworkSystemContract {
 	}
 
 	/** How long connecting may take. */
-	private static final int CONNECT_MILLISECONDS = 5000;
+	private static final int CONNECT_MILLISECONDS = 2000;
 
 	/**
 	 * Both ends of a connection inside this JVM. The server only exists to get an
@@ -264,6 +262,21 @@ public abstract class NetworkSystemContract {
 	 * @param client   the connection the code opened itself
 	 */
 	private record Connection(int port, Object accepted, Object client) implements AutoCloseable {
+
+		/**
+		 * Reads the address the server sees for its client.
+		 *
+		 * @return the address; the test is skipped where it is the loopback one
+		 * @throws IOException if it cannot be read
+		 */
+		private InetAddress clientAddress() throws IOException {
+			SocketAddress client = accepted instanceof Socket socket ? socket.getRemoteSocketAddress()
+					: accepted instanceof SocketChannel channel ? channel.getRemoteAddress()
+							: ((AsynchronousSocketChannel) accepted).getRemoteAddress();
+			InetAddress address = ((InetSocketAddress) client).getAddress();
+			Assumptions.assumeFalse(address.isLoopbackAddress(), "the system hides the network address");
+			return address;
+		}
 
 		/**
 		 * Connects a client to a new server.
@@ -278,7 +291,7 @@ public abstract class NetworkSystemContract {
 
 		/**
 		 * Connects a client that uses a given address to a new server on the loopback
-		 * one. Where the system does not allow that, the test is skipped.
+		 * one.
 		 *
 		 * @param form   the way to open and accept the connection
 		 * @param source the address of the client
@@ -292,16 +305,13 @@ public abstract class NetworkSystemContract {
 				try (ServerSocket server = new ServerSocket(0, 1, LOOPBACK)) {
 					Socket client = new Socket();
 					client.bind(new InetSocketAddress(source, 0));
-					connect(source, () -> {
-						client.connect(server.getLocalSocketAddress(), CONNECT_MILLISECONDS);
-						return client;
-					});
+					client.connect(server.getLocalSocketAddress(), CONNECT_MILLISECONDS);
 					return new Connection(server.getLocalPort(), server.accept(), client);
 				}
 			case CHANNEL, ADAPTOR:
 				try (ServerSocketChannel server = ServerSocketChannel.open().bind(anyPort)) {
 					SocketChannel client = SocketChannel.open().bind(new InetSocketAddress(source, 0));
-					connect(source, () -> client.connect(server.getLocalAddress()));
+					client.connect(server.getLocalAddress());
 					int port = server.socket().getLocalPort();
 					return form == Form.CHANNEL ? new Connection(port, server.accept(), client)
 							: new Connection(port, server.socket().accept(), client.socket());
@@ -310,30 +320,11 @@ public abstract class NetworkSystemContract {
 				try (AsynchronousServerSocketChannel server = AsynchronousServerSocketChannel.open().bind(anyPort)) {
 					AsynchronousSocketChannel client = AsynchronousSocketChannel.open()
 							.bind(new InetSocketAddress(source, 0));
-					connect(source, () -> client.connect(server.getLocalAddress()).get());
+					client.connect(server.getLocalAddress()).get();
 					int port = ((InetSocketAddress) server.getLocalAddress()).getPort();
 					return new Connection(port, form == Form.FUTURE ? server.accept().get() : acceptByHandler(server),
 							client);
 				}
-			}
-		}
-
-		/**
-		 * Connects a client. Some systems do not route from a network address to the
-		 * loopback one, which skips the test. From the loopback one it has to work.
-		 *
-		 * @param source  the address of the client
-		 * @param connect connects it
-		 * @throws Exception if connecting from the loopback address fails
-		 */
-		private static void connect(InetAddress source, Callable<?> connect) throws Exception {
-			try {
-				connect.call();
-			} catch (IOException | ExecutionException unreachable) {
-				if (source.isLoopbackAddress()) {
-					throw unreachable;
-				}
-				Assumptions.abort("the loopback address cannot be reached from " + source);
 			}
 		}
 
@@ -1522,7 +1513,8 @@ public abstract class NetworkSystemContract {
 	/**
 	 * A real client whose address is neither the loopback one nor the one it
 	 * reached is served only if an entry for the port names it. The client uses a
-	 * network address of this machine to reach the loopback one.
+	 * network address of this machine to reach the loopback one. The system may
+	 * replace that address on the way, so the one the server sees counts.
 	 *
 	 * @param form the way the connection is accepted
 	 * @throws Exception if the connection cannot be made
@@ -1531,13 +1523,13 @@ public abstract class NetworkSystemContract {
 	@SuppressWarnings("PMD.AvoidUsingHardCodedIP")
 	@EnumSource(Form.class)
 	void aRealClientFromAnotherAddressHasToBeNamed(Form form) throws Exception {
-		InetAddress source = networkAddress();
-		try (Connection connection = Connection.openFrom(form, source)) {
+		try (Connection connection = Connection.openFrom(form, networkAddress())) {
+			String source = connection.clientAddress().getHostAddress();
 			String ownEnd = LOOPBACK_TEXT + ":" + connection.port();
 			for (ThrowingCallable use : List.of(sendThrough(connection.accepted()),
 					receiveThrough(connection.accepted()))) {
 				allowInVersionTwo(new String[0], new int[0], connection.port(), 0);
-				set("sourcesAllowedToBeServed", new String[] { source.getHostAddress() });
+				set("sourcesAllowedToBeServed", new String[] { source });
 				set("portsAllowedToBeServedOn", new int[] { connection.port() });
 				assertThatCode(use).doesNotThrowAnyException();
 				set("sourcesAllowedToBeServed", new String[] { "192.0.2.1" });
@@ -1551,15 +1543,33 @@ public abstract class NetworkSystemContract {
 	}
 
 	/**
-	 * Finds an IPv4 address of this machine other than the loopback one.
+	 * Finds an IPv4 address of this machine, other than the loopback one, from
+	 * which a client reaches the loopback one. One of a VPN may not.
 	 *
 	 * @return the address; the test is skipped where there is none
 	 * @throws IOException if the interfaces cannot be read
 	 */
 	private static InetAddress networkAddress() throws IOException {
 		return NetworkInterface.networkInterfaces().flatMap(NetworkInterface::inetAddresses)
-				.filter(address -> address.getAddress().length == 4 && address.isSiteLocalAddress()).findFirst()
-				.orElseGet(() -> Assumptions.abort("this machine has no private network address"));
+				.filter(address -> address.getAddress().length == 4 && address.isSiteLocalAddress())
+				.filter(NetworkSystemContract::reachesLoopback).findFirst()
+				.orElseGet(() -> Assumptions.abort("no network address of this machine reaches the loopback one"));
+	}
+
+	/**
+	 * Tells whether a client using an address can connect to the loopback one.
+	 *
+	 * @param source the address of the client
+	 * @return {@code true} if it can
+	 */
+	private static boolean reachesLoopback(InetAddress source) {
+		try (ServerSocket server = new ServerSocket(0, 1, LOOPBACK); Socket client = new Socket()) {
+			client.bind(new InetSocketAddress(source, 0));
+			client.connect(server.getLocalSocketAddress(), CONNECT_MILLISECONDS);
+			return true;
+		} catch (IOException unreachable) {
+			return false;
+		}
 	}
 
 	/**
