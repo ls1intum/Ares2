@@ -46,6 +46,15 @@ public final class AresConstants {
 	 */
 	public static final int TEST_BEHAVIOR_POLICY_VERSION = 2;
 
+	/**
+	 * The first policy-format version whose network rules are split into computers
+	 * to connect to and ports to wait on. An earlier one has a single list with the
+	 * flags for opening connections, sending and receiving, which stays enforced.
+	 *
+	 * @since 2.3.0
+	 */
+	public static final int NETWORK_LISTENER_POLICY_VERSION = 2;
+
 	static {
 		if (MINIMUM_POLICY_VERSION > MAXIMUM_POLICY_VERSION) {
 			throw new SecurityException(Messages.localized("security.policy.version.bounds.invalid",

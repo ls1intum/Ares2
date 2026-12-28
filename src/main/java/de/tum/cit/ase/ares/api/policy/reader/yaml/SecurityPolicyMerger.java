@@ -96,16 +96,35 @@ final class SecurityPolicyMerger {
 	 *
 	 * @param layers the permissions, bottom first.
 	 * @return the merged permissions.
+	 * @throws SecurityException if the listeners of the layers contradict each
+	 *                           other.
 	 */
 	@Nonnull
 	static ResourceAccesses mergeResources(@Nonnull List<ResourceAccesses> layers) {
+		try {
+			return combine(layers);
+		} catch (IllegalArgumentException contradiction) {
+			throw new SecurityException(contradiction.getMessage(), contradiction);
+		}
+	}
+
+	/**
+	 * Combines each list of the layers by its own rule.
+	 *
+	 * @param layers the permissions, bottom first.
+	 * @return the merged permissions.
+	 */
+	@Nonnull
+	private static ResourceAccesses combine(@Nonnull List<ResourceAccesses> layers) {
 		return new ResourceAccesses(
 				union(layers.stream().map(ResourceAccesses::regardingFileSystemInteractions).toList()),
 				union(layers.stream().map(ResourceAccesses::regardingNetworkConnections).toList()),
 				union(layers.stream().map(ResourceAccesses::regardingCommandExecutions).toList()),
 				mergeThreads(layers.stream().map(ResourceAccesses::regardingThreadCreations).toList()),
 				union(layers.stream().map(ResourceAccesses::regardingPackageImports).toList()),
-				mergeTimeouts(layers.stream().map(ResourceAccesses::regardingTimeouts).toList()));
+				mergeTimeouts(layers.stream().map(ResourceAccesses::regardingTimeouts).toList()),
+				union(layers.stream().map(ResourceAccesses::regardingNetworkConnectionTargets).toList()),
+				union(layers.stream().map(ResourceAccesses::regardingNetworkListeners).toList()));
 	}
 
 	/**

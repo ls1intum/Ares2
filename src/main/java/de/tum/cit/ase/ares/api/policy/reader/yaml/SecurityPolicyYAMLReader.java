@@ -388,7 +388,7 @@ public class SecurityPolicyYAMLReader extends SecurityPolicyReader {
 		try {
 			JsonNode root = source.read();
 			SecurityPolicySchemaValidator.validate(root);
-			SecurityPolicy policy = objectMapper.treeToValue(root, SecurityPolicy.class);
+			SecurityPolicy policy = SecurityPolicyTreeBinder.bind(root, objectMapper);
 			if (policy == null) {
 				throw new SecurityException(Messages.localized("security.policy.data.bind.failed", path.toString(),
 						withoutAresPrefix(Messages.localized("security.file-tools.yaml.root.null"))));

@@ -105,6 +105,62 @@ public final class ConnectionMain {
 	}
 
 	/**
+	 * Lets a client connect to a server of this class and sends one urgent byte.
+	 *
+	 * @param port     the port to listen on
+	 * @param asServer whether the server sends it, not the client
+	 * @throws IOException if that fails
+	 */
+	public static void sendUrgently(int port, boolean asServer) throws IOException {
+		InetAddress here = InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 });
+		try (ServerSocket server = new ServerSocket(port, 1, here);
+				Socket client = new Socket(here, port);
+				Socket accepted = server.accept()) {
+			(asServer ? accepted : client).sendUrgentData(SIGN);
+		}
+	}
+
+	/** The accepted connection kept after a test. */
+	private static Socket kept;
+
+	/** The stream of the kept connection. */
+	private static OutputStream keptStream;
+
+	/** The other end of the kept connection. */
+	private static Socket keptClient;
+
+	/**
+	 * Accepts a connection and keeps it with the stream to answer through.
+	 *
+	 * @param port the port to listen on
+	 * @throws IOException if that fails
+	 */
+	public static void keepConnection(int port) throws IOException {
+		InetAddress here = InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 });
+		try (ServerSocket server = new ServerSocket(port, 1, here)) {
+			keptClient = new Socket(here, port);
+			kept = server.accept();
+			keptStream = kept.getOutputStream();
+		}
+	}
+
+	/** Sends one byte through the kept stream. */
+	public static void useKeptStream() throws IOException {
+		keptStream.write(SIGN);
+	}
+
+	/** Asks the kept connection for its stream again. */
+	public static void askForStreamAgain() throws IOException {
+		kept.getOutputStream();
+	}
+
+	/** Closes the kept connection. */
+	public static void closeKept() throws IOException {
+		kept.close();
+		keptClient.close();
+	}
+
+	/**
 	 * Hands an accepted connection to the waiting thread.
 	 *
 	 * @param arrived takes the connection

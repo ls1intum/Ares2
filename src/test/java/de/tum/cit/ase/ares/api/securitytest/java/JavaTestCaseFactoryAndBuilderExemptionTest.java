@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -20,6 +21,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -132,7 +134,7 @@ class JavaTestCaseFactoryAndBuilderExemptionTest {
 		pinnedFactory.writeTestCases(Path.of("target/generated"));
 		verify(writer).writeTestCases(eq(BuildMode.MAVEN), eq(ArchitectureMode.ARCHUNIT), eq(AOPMode.ASPECTJ),
 				anyList(), anyList(), eq(EXEMPTED), eq("example.nest"), eq("Main"), anyList(), anyList(), anyList(),
-				any(), any());
+				any(), eq(Optional.empty()), eq(SecurityPolicy.CURRENT_POLICY_VERSION), any());
 	}
 
 	/**
@@ -301,7 +303,7 @@ class JavaTestCaseFactoryAndBuilderExemptionTest {
 		JavaTestCaseFactoryAndBuilder pinnedFactory = pinnedFactoryWithCreatedCases();
 		List<Path> writerFiles = List.of(Path.of("Sentinel.java"));
 		when(writer.writeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(), anyList(),
-				anyList(), anyList(), any(), any())).thenReturn(writerFiles);
+				anyList(), anyList(), any(), any(), anyInt(), any())).thenReturn(writerFiles);
 
 		List<Path> written = pinnedFactory.writeTestCases(Path.of("target/generated"));
 
@@ -310,7 +312,7 @@ class JavaTestCaseFactoryAndBuilderExemptionTest {
 		ArgumentCaptor<List<JavaAOPTestCase>> aopCases = ArgumentCaptor.forClass(List.class);
 		ArgumentCaptor<List<JavaPhobosTestCase>> phobosCases = ArgumentCaptor.forClass(List.class);
 		verify(writer).writeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(),
-				architectureCases.capture(), aopCases.capture(), phobosCases.capture(), any(), any());
+				architectureCases.capture(), aopCases.capture(), phobosCases.capture(), any(), any(), anyInt(), any());
 		assertEquals(List.of(architectureCase), architectureCases.getValue());
 		assertEquals(List.of(aopCase), aopCases.getValue());
 		assertEquals(List.of(phobosCase), phobosCases.getValue());

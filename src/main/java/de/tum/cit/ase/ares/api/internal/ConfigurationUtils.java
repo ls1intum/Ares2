@@ -35,6 +35,7 @@ import org.junit.platform.commons.support.AnnotationSupport;
 import org.junit.platform.commons.support.HierarchyTraversalMode;
 import org.junit.platform.commons.support.ReflectionSupport;
 
+import de.tum.cit.ase.ares.api.AresConstants;
 import de.tum.cit.ase.ares.api.MirrorOutput;
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.context.TestContext;
@@ -415,6 +416,18 @@ public final class ConfigurationUtils {
 	}
 
 	/**
+	 * Returns the file name and the format version of the active policy, for the
+	 * DEBUG hint to name the file and to write an entry that version can hold.
+	 *
+	 * @param context the test context.
+	 * @return the file name and version; the oldest version without a policy file.
+	 */
+	static SecurityViolationFeedback.PolicySource findPolicySource(TestContext context) {
+		return new SecurityViolationFeedback.PolicySource(findPolicyFileName(context),
+				policyBehavior(context).policyVersion());
+	}
+
+	/**
 	 * Mirroring and the output limit, resolved together.
 	 *
 	 * @param mirrored              whether output is echoed.
@@ -470,7 +483,7 @@ public final class ConfigurationUtils {
 					.ofNullable(reading.behavior().regardingTheOutputOfTheTestCases())
 					.flatMap(OutputConfiguration::customManagerClassName)
 					.map(name -> IOManagerReference.resolve(name, reading.supervisedCode(), loader));
-			return new Checked(new PolicyBehavior(reading.behavior(), customIOManager), null);
+			return new Checked(new PolicyBehavior(reading.behavior(), customIOManager, reading.policyVersion()), null);
 		} catch (RuntimeException refused) {
 			return new Checked(null, refused);
 		}
@@ -501,11 +514,14 @@ public final class ConfigurationUtils {
 	 */
 	private static Reading readingOf(Path policyPath, List<SecurityPolicyPreset> presets) {
 		try {
-			SupervisedCode supervisedCode = supervisedCodeOf(policyPath, presets);
-			return new Reading(supervisedCode, supervisedCode.theFollowingTestBehaviorIsConfiguredOrEmpty(), null,
+			SecurityPolicy securityPolicy = securityPolicyOf(policyPath, presets);
+			SupervisedCode supervisedCode = securityPolicy.regardingTheSupervisedCode();
+			return new Reading(supervisedCode, supervisedCode.theFollowingTestBehaviorIsConfiguredOrEmpty(),
+					securityPolicy.thisPolicyFileCompliesToThePolicyVersion(), null,
 					Collections.synchronizedMap(new HashMap<>()));
 		} catch (RuntimeException unreadable) {
-			return new Reading(null, null, unreadable, Collections.synchronizedMap(new HashMap<>()));
+			return new Reading(null, null, AresConstants.MINIMUM_POLICY_VERSION, unreadable,
+					Collections.synchronizedMap(new HashMap<>()));
 		}
 	}
 
@@ -530,11 +546,12 @@ public final class ConfigurationUtils {
 	 *
 	 * @param supervisedCode the supervised-code part; null when unreadable.
 	 * @param behavior       what the file configures; null when unreadable.
+	 * @param policyVersion  the version of the policy format it declares.
 	 * @param failure        why it could not be read; null when it was read.
 	 * @param managers       the configuration as checked for each loader.
 	 */
-	private record Reading(SupervisedCode supervisedCode, TestBehaviorConfiguration behavior, RuntimeException failure,
-			Map<ClassLoader, Checked> managers) {
+	private record Reading(SupervisedCode supervisedCode, TestBehaviorConfiguration behavior, int policyVersion,
+			RuntimeException failure, Map<ClassLoader, Checked> managers) {
 	}
 
 	/**
@@ -561,17 +578,16 @@ public final class ConfigurationUtils {
 	}
 
 	/**
-	 * Reads a policy file's supervised-code part, composed with its parents and
-	 * presets, through the reader, never the director.
+	 * Reads a policy file, composed with its parents and presets, through the
+	 * reader, never the director.
 	 *
 	 * @param policyPath the policy file.
 	 * @param presets    the presets the annotation adds.
-	 * @return the supervised-code part.
+	 * @return the policy.
 	 */
-	private static SupervisedCode supervisedCodeOf(Path policyPath, List<SecurityPolicyPreset> presets) {
-		SecurityPolicy securityPolicy = SecurityPolicyReader.selectSecurityPolicyReader(policyPath)
+	private static SecurityPolicy securityPolicyOf(Path policyPath, List<SecurityPolicyPreset> presets) {
+		return SecurityPolicyReader.selectSecurityPolicyReader(policyPath)
 				.readComposedSecurityPolicyFrom(policyPath, presets).securityPolicy();
-		return securityPolicy.regardingTheSupervisedCode();
 	}
 
 	/**
@@ -589,13 +605,14 @@ public final class ConfigurationUtils {
 	 *
 	 * @param behavior        the test behaviour.
 	 * @param customIOManager the checked custom I/O manager, if one is named.
+	 * @param policyVersion   the version of the policy format it declares.
 	 */
 	private record PolicyBehavior(TestBehaviorConfiguration behavior,
-			Optional<Class<? extends IOManager<?>>> customIOManager) {
+			Optional<Class<? extends IOManager<?>>> customIOManager, int policyVersion) {
 
 		/** What no active policy configures. */
-		private static final PolicyBehavior NONE = new PolicyBehavior(new TestBehaviorConfiguration(),
-				Optional.empty());
+		private static final PolicyBehavior NONE = new PolicyBehavior(new TestBehaviorConfiguration(), Optional.empty(),
+				AresConstants.MINIMUM_POLICY_VERSION);
 	}
 
 	/**

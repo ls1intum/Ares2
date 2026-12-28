@@ -722,7 +722,7 @@ public class JavaCreator implements Creator {
 		@Nonnull
 		Supplier<List<?>> resourceAccessSupplier = switch (supported) {
 		case FILESYSTEM_INTERACTION -> resourceAccesses::regardingFileSystemInteractions;
-		case NETWORK_CONNECTION -> resourceAccesses::regardingNetworkConnections;
+		case NETWORK_CONNECTION -> resourceAccesses::everyNetworkPermission;
 		case COMMAND_EXECUTION -> resourceAccesses::regardingCommandExecutions;
 		case THREAD_CREATION -> resourceAccesses::regardingThreadCreations;
 		};
@@ -764,7 +764,7 @@ public class JavaCreator implements Creator {
 		@Nonnull
 		Supplier<List<?>> resourceAccessSupplier = switch (supported) {
 		case FILESYSTEM_INTERACTION -> resourceAccesses::regardingFileSystemInteractions;
-		case NETWORK_CONNECTION -> resourceAccesses::regardingNetworkConnections;
+		case NETWORK_CONNECTION -> resourceAccesses::everyNetworkPermission;
 		case TIMEOUT -> resourceAccesses::regardingTimeouts;
 		};
 

@@ -12,6 +12,7 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.MulticastSocket;
+import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketAddress;
@@ -33,13 +34,16 @@ import java.nio.file.Path;
 import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -248,6 +252,9 @@ public abstract class NetworkSystemContract {
 		HANDLER
 	}
 
+	/** How long connecting may take. */
+	private static final int CONNECT_MILLISECONDS = 5000;
+
 	/**
 	 * Both ends of a connection inside this JVM. The server only exists to get an
 	 * accepted connection to judge; nothing is supervised yet when it runs.
@@ -266,28 +273,67 @@ public abstract class NetworkSystemContract {
 		 * @throws Exception if the connection cannot be made
 		 */
 		private static Connection open(Form form) throws Exception {
+			return openFrom(form, LOOPBACK);
+		}
+
+		/**
+		 * Connects a client that uses a given address to a new server on the loopback
+		 * one. Where the system does not allow that, the test is skipped.
+		 *
+		 * @param form   the way to open and accept the connection
+		 * @param source the address of the client
+		 * @return both ends
+		 * @throws Exception if the connection cannot be made
+		 */
+		private static Connection openFrom(Form form, InetAddress source) throws Exception {
 			InetSocketAddress anyPort = new InetSocketAddress(LOOPBACK, 0);
 			switch (form) {
 			case SOCKET:
 				try (ServerSocket server = new ServerSocket(0, 1, LOOPBACK)) {
-					Socket client = new Socket(LOOPBACK, server.getLocalPort());
+					Socket client = new Socket();
+					client.bind(new InetSocketAddress(source, 0));
+					connect(source, () -> {
+						client.connect(server.getLocalSocketAddress(), CONNECT_MILLISECONDS);
+						return client;
+					});
 					return new Connection(server.getLocalPort(), server.accept(), client);
 				}
 			case CHANNEL, ADAPTOR:
 				try (ServerSocketChannel server = ServerSocketChannel.open().bind(anyPort)) {
-					SocketChannel client = SocketChannel.open(server.getLocalAddress());
+					SocketChannel client = SocketChannel.open().bind(new InetSocketAddress(source, 0));
+					connect(source, () -> client.connect(server.getLocalAddress()));
 					int port = server.socket().getLocalPort();
 					return form == Form.CHANNEL ? new Connection(port, server.accept(), client)
 							: new Connection(port, server.socket().accept(), client.socket());
 				}
 			default:
 				try (AsynchronousServerSocketChannel server = AsynchronousServerSocketChannel.open().bind(anyPort)) {
-					AsynchronousSocketChannel client = AsynchronousSocketChannel.open();
-					client.connect(server.getLocalAddress()).get();
+					AsynchronousSocketChannel client = AsynchronousSocketChannel.open()
+							.bind(new InetSocketAddress(source, 0));
+					connect(source, () -> client.connect(server.getLocalAddress()).get());
 					int port = ((InetSocketAddress) server.getLocalAddress()).getPort();
 					return new Connection(port, form == Form.FUTURE ? server.accept().get() : acceptByHandler(server),
 							client);
 				}
+			}
+		}
+
+		/**
+		 * Connects a client. Some systems do not route from a network address to the
+		 * loopback one, which skips the test. From the loopback one it has to work.
+		 *
+		 * @param source  the address of the client
+		 * @param connect connects it
+		 * @throws Exception if connecting from the loopback address fails
+		 */
+		private static void connect(InetAddress source, Callable<?> connect) throws Exception {
+			try {
+				connect.call();
+			} catch (IOException | ExecutionException unreachable) {
+				if (source.isLoopbackAddress()) {
+					throw unreachable;
+				}
+				Assumptions.abort("the loopback address cannot be reached from " + source);
 			}
 		}
 
@@ -1213,5 +1259,405 @@ public abstract class NetworkSystemContract {
 						.doesNotThrowAnyException();
 			});
 		}
+	}
+
+	/** Key of the reason given when no rule lets the code wait on a port. */
+	private static final String NOT_LISTENED = "security.advice.denial.reason.listener.not.allowed";
+
+	/** Key of the reason given when no rule lets the code serve a client. */
+	private static final String NOT_SERVED = "security.advice.denial.reason.client.not.allowed";
+
+	/**
+	 * Publishes only rules of policy version 2.
+	 *
+	 * @param hosts     the computers to connect to
+	 * @param ports     the port of each
+	 * @param listeners the ports to wait on
+	 */
+	private void allowInVersionTwo(String[] hosts, int[] ports, int... listeners) {
+		allow(new String[0], new int[0]);
+		set("hostsAllowedToBeReached", hosts);
+		set("portsAllowedToBeReached", ports);
+		set("portsAllowedToBeListenedOn", listeners);
+	}
+
+	/** One version 2 entry allows connecting, sending and receiving. */
+	@Test
+	void aVersionTwoEntryAllowsAllThreeActions() {
+		allowInVersionTwo(new String[] { "good.example.org" }, new int[] { 80 });
+		for (String action : new String[] { "connect", "send", "receive" }) {
+			Class<?>[] types = { SocketAddress.class };
+			assertThatCode(call(action, Socket.class, "connect", types, null,
+					InetSocketAddress.createUnresolved("good.example.org", 80))).as(action).doesNotThrowAnyException();
+			assertRefused(
+					call(action, Socket.class, "connect", types, null,
+							InetSocketAddress.createUnresolved("evil.example.org", 80)),
+					"evil.example.org:80", NOT_ALLOWED);
+			assertRefused(
+					call(action, Socket.class, "connect", types, null,
+							InetSocketAddress.createUnresolved("good.example.org", 81)),
+					"good.example.org:81", NOT_ALLOWED);
+		}
+	}
+
+	/** A name covers its subdomains, but one without a dot only itself. */
+	@Test
+	void aVersionTwoNameWithoutADotCoversOnlyItself() {
+		allowInVersionTwo(new String[] { "example.org", "org", "db" }, new int[] { 80, 81, 82 });
+		assertThatCode(connectTo(InetSocketAddress.createUnresolved("a.example.org", 80))).doesNotThrowAnyException();
+		assertThatCode(connectTo(InetSocketAddress.createUnresolved("DB", 82))).doesNotThrowAnyException();
+		assertRefused(connectTo(InetSocketAddress.createUnresolved("example.org", 81)), "example.org:81", NOT_ALLOWED);
+		assertRefused(connectTo(InetSocketAddress.createUnresolved("evil.db", 82)), "evil.db:82", NOT_ALLOWED);
+	}
+
+	/** Port zero stands for every port, also for every host. */
+	@Test
+	void aVersionTwoEntryCanNameEveryPort() {
+		allowInVersionTwo(new String[] { "*" }, new int[] { 0 });
+		assertThatCode(connectTo(InetSocketAddress.createUnresolved("a.example.org", 1))).doesNotThrowAnyException();
+		assertThatCode(connectTo(new InetSocketAddress(LOOPBACK, 65535))).doesNotThrowAnyException();
+	}
+
+	/** Rules of both versions stand side by side, and one of them is enough. */
+	@Test
+	void aRuleOfEitherVersionIsEnough() {
+		allowInVersionTwo(new String[] { "two.example.org" }, new int[] { 80 });
+		set("hostsAllowedToBeConnectedTo", new String[] { "one.example.org" });
+		set("portsAllowedToBeConnectedTo", new int[] { 80 });
+		assertThatCode(connectTo(InetSocketAddress.createUnresolved("one.example.org", 80))).doesNotThrowAnyException();
+		assertThatCode(connectTo(InetSocketAddress.createUnresolved("two.example.org", 80))).doesNotThrowAnyException();
+		Class<?>[] types = { SocketAddress.class };
+		assertRefused(call("send", Socket.class, "connect", types, null,
+				InetSocketAddress.createUnresolved("one.example.org", 80)), "one.example.org:80", NOT_ALLOWED);
+		assertRefused(connectTo(InetSocketAddress.createUnresolved("three.example.org", 80)), "three.example.org:80",
+				NOT_ALLOWED);
+	}
+
+	/**
+	 * Each flag of a version 1 entry for every host and port keeps its own meaning
+	 * beside version 2 entries, whose computer stays allowed for every action.
+	 * Waiting on a port follows the flag for connecting, port zero or not.
+	 *
+	 * @param flags one bit each for connecting, sending and receiving
+	 * @throws IOException if a socket cannot be made
+	 */
+	@ParameterizedTest
+	@ValueSource(ints = { 0, 1, 2, 3, 4, 5, 6, 7 })
+	void theFlagsOfVersionOneKeepTheirMeaningBesideVersionTwo(int flags) throws IOException {
+		allowInVersionTwo(new String[] { "two.example.org" }, new int[] { 80 }, 12345);
+		String[] suffixes = { "ConnectedTo", "SentTo", "ReceivedFrom" };
+		for (int flag = 0; flag < suffixes.length; flag++) {
+			boolean isSet = (flags >> flag & 1) != 0;
+			set("hostsAllowedToBe" + suffixes[flag], isSet ? new String[] { "*" } : new String[0]);
+			set("portsAllowedToBe" + suffixes[flag], isSet ? new int[] { 0 } : new int[0]);
+		}
+		String[] actions = { "connect", "send", "receive" };
+		Class<?>[] types = { SocketAddress.class };
+		for (int flag = 0; flag < actions.length; flag++) {
+			assertThatCode(call(actions[flag], Socket.class, "connect", types, null,
+					InetSocketAddress.createUnresolved("two.example.org", 80))).doesNotThrowAnyException();
+			assertAllowedOnlyIf((flags >> flag & 1) != 0, call(actions[flag], Socket.class, "connect", types, null,
+					InetSocketAddress.createUnresolved("one.example.org", 81)));
+		}
+		try (ServerSocket server = new ServerSocket()) {
+			assertThatCode(bind(ServerSocket.class, server, 12345)).doesNotThrowAnyException();
+			assertAllowedOnlyIf((flags & 1) != 0, bind(ServerSocket.class, server, 12346));
+			assertAllowedOnlyIf((flags & 1) != 0, bind(ServerSocket.class, server, 0));
+		}
+	}
+
+	/**
+	 * Expects a call to pass or to be refused by Ares.
+	 *
+	 * @param isAllowed whether it has to pass
+	 * @param call      the call
+	 */
+	private static void assertAllowedOnlyIf(boolean isAllowed, ThrowingCallable call) {
+		if (isAllowed) {
+			assertThatCode(call).doesNotThrowAnyException();
+		} else {
+			assertThatThrownBy(call).isInstanceOf(SecurityException.class);
+		}
+	}
+
+	/**
+	 * Binds a server socket or a datagram socket.
+	 *
+	 * @param owner    the class whose method is called
+	 * @param receiver the socket
+	 * @param port     the port
+	 * @return the call, to run inside an assertion
+	 */
+	private ThrowingCallable bind(Class<?> owner, Object receiver, int port) {
+		return call("connect", owner, "bind", new Class<?>[] { SocketAddress.class }, receiver,
+				new InetSocketAddress(LOOPBACK, port));
+	}
+
+	/**
+	 * Waiting on a port needs an entry for that port. An entry to connect to every
+	 * host and port does not allow it.
+	 *
+	 * @throws IOException if a socket cannot be made
+	 */
+	@Test
+	void waitingOnAPortNeedsAListenerEntry() throws IOException {
+		try (ServerSocket server = new ServerSocket(); DatagramSocket datagram = new DatagramSocket(null)) {
+			allowInVersionTwo(new String[] { "*" }, new int[] { 0 }, 12345);
+			assertThatCode(bind(ServerSocket.class, server, 12345)).doesNotThrowAnyException();
+			assertRefused(bind(ServerSocket.class, server, 12346), LOOPBACK_TEXT + ":12346", NOT_LISTENED);
+			assertRefused(bind(ServerSocket.class, server, 0), LOOPBACK_TEXT + ":0", NOT_LISTENED);
+			assertThatCode(bind(DatagramSocket.class, datagram, 12345)).doesNotThrowAnyException();
+			assertRefused(bind(DatagramSocket.class, datagram, 12346), LOOPBACK_TEXT + ":12346", NOT_LISTENED);
+			assertThatCode(bind(DatagramSocket.class, datagram, 0)).doesNotThrowAnyException();
+			allowInVersionTwo(new String[0], new int[0], 0);
+			assertThatCode(bind(ServerSocket.class, server, 0)).doesNotThrowAnyException();
+			assertRefused(bind(ServerSocket.class, server, 12345), LOOPBACK_TEXT + ":12345", NOT_LISTENED);
+		}
+	}
+
+	/** An entry to wait on a port does not allow connecting to that port. */
+	@Test
+	void aListenerEntryIsNoConnectionEntry() {
+		allowInVersionTwo(new String[0], new int[0], 12345);
+		assertRefused(connectTo(new InetSocketAddress(LOOPBACK, 12345)), LOOPBACK_TEXT + ":12345",
+				"security.advice.denial.reason.no.action.rule.network",
+				Messages.localized("security.advice.action.connect"));
+	}
+
+	/**
+	 * A client on this machine is served through a port the code may wait on, and
+	 * no other rule is needed for it.
+	 *
+	 * @param form the way the connection was accepted
+	 * @throws Exception if the connection cannot be made
+	 */
+	@ParameterizedTest
+	@EnumSource(Form.class)
+	void aLocalClientIsServedOnAListedPort(Form form) throws Exception {
+		try (Connection connection = Connection.open(form)) {
+			allowInVersionTwo(new String[0], new int[0], connection.port());
+			assertThatCode(sendThrough(connection.accepted())).doesNotThrowAnyException();
+			assertThatCode(receiveThrough(connection.accepted())).doesNotThrowAnyException();
+			allowInVersionTwo(new String[0], new int[0], 0);
+			assertThatCode(sendThrough(connection.accepted())).doesNotThrowAnyException();
+			allowInVersionTwo(new String[] { "*" }, new int[] { 0 }, connection.port() == 9 ? 10 : 9);
+			assertRefused(sendThrough(connection.accepted()), LOOPBACK_TEXT + ":" + connection.port(), NOT_LISTENED);
+			assertRefused(receiveThrough(connection.accepted()), LOOPBACK_TEXT + ":" + connection.port(), NOT_LISTENED);
+		}
+	}
+
+	/**
+	 * Tells whether the version 2 rules let the code serve a client.
+	 *
+	 * @param client the client's address, or null while the code starts to wait
+	 * @param port   the port it reached
+	 * @return true if a rule allows it
+	 * @throws ReflectiveOperationException if the target cannot be made
+	 */
+	private boolean serves(byte[] client, int port) throws ReflectiveOperationException {
+		InetAddress own = address(new byte[] { (byte) 192, 0, 2, 1 });
+		Constructor<?> constructor = networkTargetType().getDeclaredConstructor(String.class, int.class,
+				InetAddress.class, boolean.class, boolean.class, InetAddress.class);
+		constructor.setAccessible(true);
+		Object target = constructor.newInstance(own.getHostAddress(), port, own, true, true,
+				client == null ? null : address(client));
+		return networkHelper("refusalByVersionTwo", new Class<?>[] { networkTargetType() }, target) == null;
+	}
+
+	/**
+	 * A client on another machine is served only if an entry for that port names
+	 * its address. Port zero never opens a port to other machines.
+	 *
+	 * @throws ReflectiveOperationException if a target cannot be made
+	 */
+	@SuppressWarnings("PMD.AvoidUsingHardCodedIP")
+	@Test
+	void aClientFromOutsideHasToBeNamedForThePort() throws ReflectiveOperationException {
+		allowInVersionTwo(new String[] { "*" }, new int[] { 0 }, 8080, 8081, 0);
+		set("sourcesAllowedToBeServed", new String[] { "198.51.100.0/25", "203.0.113.7", "2001:db8::/33" });
+		set("portsAllowedToBeServedOn", new int[] { 8080, 8081, 8080 });
+		assertThat(serves(new byte[] { (byte) 198, 51, 100, 127 }, 8080)).isTrue();
+		assertThat(serves(new byte[] { (byte) 198, 51, 100, (byte) 128 }, 8080)).isFalse();
+		assertThat(serves(new byte[] { (byte) 198, 51, 100, 127 }, 8081)).isFalse();
+		assertThat(serves(new byte[] { (byte) 203, 0, 113, 7 }, 8081)).isTrue();
+		assertThat(serves(new byte[] { (byte) 203, 0, 113, 6 }, 8081)).isFalse();
+		assertThat(serves(new byte[] { (byte) 203, 0, 113, 7 }, 9000)).isFalse();
+		byte[] sixth = { 0x20, 0x01, 0x0d, (byte) 0xb8, 0x7f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 };
+		assertThat(serves(sixth, 8080)).isTrue();
+		sixth[4] = (byte) 0x80;
+		assertThat(serves(sixth, 8080)).isFalse();
+		assertThat(serves(new byte[] { 0, 0, 0, 0 }, 9000)).as("unknown client").isFalse();
+		assertThat(serves(new byte[] { (byte) 192, 0, 2, 1 }, 9000)).as("same machine, port zero").isTrue();
+		assertThat(serves(null, 9000)).as("waiting itself").isFalse();
+	}
+
+	/**
+	 * A range may write IPv4 addresses the IPv6 way. One that is IPv6 only covers
+	 * no IPv4 client.
+	 *
+	 * @throws ReflectiveOperationException if a target cannot be made
+	 */
+	@Test
+	@SuppressWarnings("PMD.AvoidUsingHardCodedIP")
+	void aRangeCanWriteIpv4AsIpv6() throws ReflectiveOperationException {
+		allowInVersionTwo(new String[0], new int[0], 1, 2, 3, 4, 5);
+		set("sourcesAllowedToBeServed", new String[] { "::ffff:198.51.100.0/120", "::ffff:198.51.100.7",
+				"::ffff:0:0/96", "::/0", "0.0.0.0/0" });
+		set("portsAllowedToBeServedOn", new int[] { 1, 2, 3, 4, 5 });
+		byte[] seven = { (byte) 198, 51, 100, 7 };
+		byte[] other = { (byte) 198, 51, 101, 7 };
+		byte[] sixth = { 0x20, 0x01, 0x0d, (byte) 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 };
+		assertThat(serves(seven, 1)).isTrue();
+		assertThat(serves(other, 1)).isFalse();
+		assertThat(serves(seven, 2)).isTrue();
+		assertThat(serves(other, 2)).isFalse();
+		assertThat(serves(other, 3)).isTrue();
+		assertThat(serves(sixth, 3)).isFalse();
+		assertThat(serves(other, 4)).isFalse();
+		assertThat(serves(sixth, 4)).isTrue();
+		assertThat(serves(other, 5)).isTrue();
+		assertThat(serves(sixth, 5)).isFalse();
+	}
+
+	/**
+	 * A real client whose address is neither the loopback one nor the one it
+	 * reached is served only if an entry for the port names it. The client uses a
+	 * network address of this machine to reach the loopback one.
+	 *
+	 * @param form the way the connection is accepted
+	 * @throws Exception if the connection cannot be made
+	 */
+	@ParameterizedTest
+	@SuppressWarnings("PMD.AvoidUsingHardCodedIP")
+	@EnumSource(Form.class)
+	void aRealClientFromAnotherAddressHasToBeNamed(Form form) throws Exception {
+		InetAddress source = networkAddress();
+		try (Connection connection = Connection.openFrom(form, source)) {
+			String ownEnd = LOOPBACK_TEXT + ":" + connection.port();
+			for (ThrowingCallable use : List.of(sendThrough(connection.accepted()),
+					receiveThrough(connection.accepted()))) {
+				allowInVersionTwo(new String[0], new int[0], connection.port(), 0);
+				set("sourcesAllowedToBeServed", new String[] { source.getHostAddress() });
+				set("portsAllowedToBeServedOn", new int[] { connection.port() });
+				assertThatCode(use).doesNotThrowAnyException();
+				set("sourcesAllowedToBeServed", new String[] { "192.0.2.1" });
+				assertRefused(use, ownEnd, NOT_SERVED);
+				allowInVersionTwo(new String[0], new int[0], 0);
+				assertRefused(use, ownEnd, NOT_LISTENED);
+			}
+		}
+		set("sourcesAllowedToBeServed", new String[0]);
+		set("portsAllowedToBeServedOn", new int[0]);
+	}
+
+	/**
+	 * Finds an IPv4 address of this machine other than the loopback one.
+	 *
+	 * @return the address; the test is skipped where there is none
+	 * @throws IOException if the interfaces cannot be read
+	 */
+	private static InetAddress networkAddress() throws IOException {
+		return NetworkInterface.networkInterfaces().flatMap(NetworkInterface::inetAddresses)
+				.filter(address -> address.getAddress().length == 4 && address.isSiteLocalAddress()).findFirst()
+				.orElseGet(() -> Assumptions.abort("this machine has no private network address"));
+	}
+
+	/**
+	 * A server socket made from a channel is of a class inside the JDK. Binding it
+	 * is judged like binding any other server socket.
+	 *
+	 * @throws IOException if the channel cannot be made
+	 */
+	@Test
+	void aServerSocketOfAChannelNeedsAListenerEntry() throws IOException {
+		try (ServerSocketChannel channel = ServerSocketChannel.open()) {
+			ServerSocket server = channel.socket();
+			allowInVersionTwo(new String[0], new int[0], 12345);
+			assertThatCode(bind(server.getClass(), server, 12345)).doesNotThrowAnyException();
+			assertRefused(bind(server.getClass(), server, 12346), LOOPBACK_TEXT + ":12346", NOT_LISTENED);
+		}
+	}
+
+	/**
+	 * A datagram channel receives by the same rules as a datagram socket.
+	 *
+	 * @throws IOException if the channel cannot be made
+	 */
+	@Test
+	void aDatagramChannelReceivesByItsOwnPortOrItsPeer() throws IOException {
+		Class<?>[] types = { ByteBuffer.class };
+		try (DatagramChannel channel = DatagramChannel.open().bind(new InetSocketAddress(LOOPBACK, 0))) {
+			int port = ((InetSocketAddress) channel.getLocalAddress()).getPort();
+			ThrowingCallable receive = call("receive", DatagramChannel.class, "receive", types, channel,
+					ByteBuffer.allocate(1));
+			allowInVersionTwo(new String[] { LOOPBACK_TEXT }, new int[] { 9 });
+			assertThatCode(receive).doesNotThrowAnyException();
+			channel.connect(new InetSocketAddress(LOOPBACK, 9));
+			assertThatCode(receive).doesNotThrowAnyException();
+			allowInVersionTwo(new String[] { LOOPBACK_TEXT }, new int[] { 10 });
+			assertThatThrownBy(receive).isInstanceOf(SecurityException.class);
+			allowInVersionTwo(new String[0], new int[0], port);
+			assertThatCode(receive).doesNotThrowAnyException();
+		}
+	}
+
+	/**
+	 * A datagram socket may receive while it is not connected, when its own port is
+	 * listed, or from the allowed computer it is connected to. An address left in
+	 * the packet does not matter.
+	 *
+	 * @throws IOException if the socket cannot be made
+	 */
+	@Test
+	void aDatagramSocketReceivesByItsOwnPortOrItsPeer() throws IOException {
+		DatagramPacket reused = new DatagramPacket(new byte[1], 1, new InetSocketAddress(LOOPBACK, 7));
+		Class<?>[] types = { DatagramPacket.class };
+		try (DatagramSocket socket = new DatagramSocket(0, LOOPBACK)) {
+			ThrowingCallable receive = call("receive", DatagramSocket.class, "receive", types, socket, reused);
+			allowInVersionTwo(new String[] { LOOPBACK_TEXT }, new int[] { 9 });
+			assertThatCode(receive).doesNotThrowAnyException();
+			socket.connect(LOOPBACK, 9);
+			assertThatCode(receive).doesNotThrowAnyException();
+			allowInVersionTwo(new String[] { LOOPBACK_TEXT }, new int[] { 10 });
+			assertThatThrownBy(receive).isInstanceOf(SecurityException.class);
+			allowInVersionTwo(new String[0], new int[0], socket.getLocalPort());
+			assertThatCode(receive).doesNotThrowAnyException();
+			assertRefused(call("send", DatagramSocket.class, "send", types, socket, reused), LOOPBACK_TEXT + ":7",
+					"security.advice.denial.reason.no.action.rule.network",
+					Messages.localized("security.advice.action.send"));
+		}
+	}
+
+	/**
+	 * Urgent data is judged like sending, but only where a version 2 rule exists,
+	 * so nothing changes under a version 1 policy.
+	 *
+	 * @throws Exception if the connection cannot be made
+	 */
+	@Test
+	void urgentDataIsJudgedOnlyBesideVersionTwoRules() throws Exception {
+		try (Connection connection = Connection.open(Form.SOCKET)) {
+			ThrowingCallable urgent = call("send", Socket.class, "sendUrgentData", new Class<?>[] { int.class },
+					connection.client(), 1);
+			allow(new String[0], new int[0]);
+			assertThatCode(urgent).doesNotThrowAnyException();
+			allowInVersionTwo(new String[] { LOOPBACK_TEXT }, new int[] { connection.port() });
+			assertThatCode(urgent).doesNotThrowAnyException();
+			allowInVersionTwo(new String[] { "evil.example.org" }, new int[] { 80 });
+			assertThatThrownBy(urgent).isInstanceOf(SecurityException.class)
+					.hasMessageContaining(LOOPBACK_TEXT + ":" + connection.port());
+			set("hostsAllowedToBeSentTo", new String[] { LOOPBACK_TEXT });
+			set("portsAllowedToBeSentTo", new int[] { 0 });
+			assertThatCode(urgent).as("version 1 rule beside it").doesNotThrowAnyException();
+		}
+	}
+
+	/** Settings that lost a host or a port are refused, not guessed. */
+	@Test
+	void versionTwoListsOfDifferentLengthAreRefused() {
+		allowInVersionTwo(new String[] { "a.example.org" }, new int[] { 1, 2 });
+		assertThatThrownBy(connectTo(InetSocketAddress.createUnresolved("a.example.org", 1)))
+				.isInstanceOf(SecurityException.class)
+				.hasMessageContaining(Messages.localized("security.advice.network.allowed.size", "connect", 1, 2));
 	}
 }

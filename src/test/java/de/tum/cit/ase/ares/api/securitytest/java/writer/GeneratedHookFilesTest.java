@@ -1541,7 +1541,7 @@ class GeneratedHookFilesTest {
 					.regardingTheFailureFeedbackForTheTestCases(FailureFeedbackConfiguration.builder()
 							.theSecurityViolationFeedbackLevelIs(SecurityViolationFeedbackLevel.DEBUG).build())
 					.build();
-			writer(null).write(debug, PACKAGE, testFolder, Optional.of("Exercise.yaml"));
+			writer(null).write(debug, PACKAGE, testFolder, Optional.of("Exercise.yaml"), 1);
 			assertThat(Files.readString(source(FailureReportingSources.JUPITER_HOOK)))
 					.contains("String file = \"Exercise.yaml\";").doesNotContain("@POLICY_FILE@");
 			writer(null).write(debug, PACKAGE, testFolder);

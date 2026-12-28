@@ -26,6 +26,8 @@ import de.tum.cit.ase.ares.api.aop.threadSystem.java.JavaThreadSystemExtractor;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.CommandPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FilePermission;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.NetworkConnectionPermission;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.NetworkListenerPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.NetworkPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ThreadPermission;
 import de.tum.cit.ase.ares.testutilities.AdviceSettings;
@@ -112,7 +114,39 @@ class JavaAOPTestCaseWriterTest {
 				+ line("String[]", "hostsAllowedToBeSentTo", "new String[] {\"example.org\"}")
 				+ line("int[]", "portsAllowedToBeSentTo", "new int[] {443}")
 				+ line("String[]", "hostsAllowedToBeReceivedFrom", "new String[] {}")
-				+ line("int[]", "portsAllowedToBeReceivedFrom", "new int[] {}"));
+				+ line("int[]", "portsAllowedToBeReceivedFrom", "new int[] {}") + versionTwoLines("", "", "", "", ""));
+	}
+
+	/**
+	 * Writes the lines of the settings that hold the version 2 network rules.
+	 *
+	 * @param hosts       the hosts to connect to, as Java source
+	 * @param ports       their ports
+	 * @param listeners   the ports to wait on
+	 * @param sources     the addresses to serve
+	 * @param sourcePorts the port of each address
+	 * @return the lines
+	 */
+	private static String versionTwoLines(String hosts, String ports, String listeners, String sources,
+			String sourcePorts) {
+		return line("String[]", "hostsAllowedToBeReached", "new String[] {" + hosts + "}")
+				+ line("int[]", "portsAllowedToBeReached", "new int[] {" + ports + "}")
+				+ line("int[]", "portsAllowedToBeListenedOn", "new int[] {" + listeners + "}")
+				+ line("String[]", "sourcesAllowedToBeServed", "new String[] {" + sources + "}")
+				+ line("int[]", "portsAllowedToBeServedOn", "new int[] {" + sourcePorts + "}");
+	}
+
+	/** The rules of version 2 reach the settings beside those of version 1. */
+	@Test
+	void aNetworkCaseWritesTheRulesOfVersionTwo() {
+		String written = testCase(JavaAOPTestCaseSupported.NETWORK_CONNECTION,
+				() -> List.of(new NetworkPermission("one.example.org", 80, true, false, false),
+						new NetworkConnectionPermission("two.example.org", 443),
+						new NetworkListenerPermission(8080, 18080, List.of("192.0.2.0/24"))))
+								.writeAOPTestCase("ARCHUNIT", "ASPECTJ");
+		assertThat(written)
+				.startsWith(line("String[]", "hostsAllowedToBeConnectedTo", "new String[] {\"one.example.org\"}"))
+				.endsWith(versionTwoLines("\"two.example.org\"", "443", "8080", "\"192.0.2.0/24\"", "8080"));
 	}
 
 	/** A thread test case writes the quota and the class, each in its own list. */

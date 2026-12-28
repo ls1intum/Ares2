@@ -1,7 +1,7 @@
 ---
 title: "Network System Access"
 sidebar_position: 5
-description: "Which hosts and ports the supervised code may connect to, and what it may do on the connection."
+description: "Which hosts and ports the supervised code may connect to, and on which ports it can wait for connections."
 ---
 
 :::tip[Simple Story]
@@ -11,6 +11,9 @@ can listen.
 
 Each of those three has to be on the rule sheet, even when the answer is no. The teacher does
 not accept a rule sheet that leaves one out, and does not read the gap as a no.
+
+A newer kind of rule sheet is shorter. Naming a number there means the pupil can dial it, talk
+and listen. Waiting beside the telephone for a call is a rule of its own.
 
 [Who is who](/instructor/who-is-who)
 :::
@@ -67,6 +70,22 @@ regardingTheSupervisedCode:
 
 ## Fields
 
+### The two formats
+
+The version at the top of the policy file decides how you write its network rules.
+
+- **Version 1** has one list. Each entry names a host and a port and says in three flags whether the
+  code may connect, send and receive. The same list governs waiting for connections.
+- **Version 2** has two lists. An entry in `regardingNetworkConnections` allows connecting to a host,
+  sending to it and receiving from it. An entry in `regardingNetworkListeners` allows waiting for
+  connections on a port and serving them.
+
+A version 1 file keeps working as it is, with all three flags. You need version 2 only for its new
+rules. A version 2 file can build on a version 1 file with `extendsThePolicyFile`. The rules of both
+then stand side by side, and Ares allows an action if a rule of either file allows it.
+
+### Fields in version 1
+
 Implemented by `NetworkPermission` in
 [`policy/policySubComponents/NetworkPermission.java`](https://github.com/ls1intum/Ares2/blob/main/src/main/java/de/tum/cit/ase/ares/api/policy/policySubComponents/NetworkPermission.java).
 
@@ -78,8 +97,73 @@ Implemented by `NetworkPermission` in
 | `sendData` | `boolean` | Permits sending data on the connection. | `true` | `true` or `false`. Required: an entry that omits it is rejected on load. |
 | `receiveData` | `boolean` | Permits receiving data on the connection. | `true` | `true` or `false`. Required: an entry that omits it is rejected on load. |
 
+**All five fields are required.** `SecurityPolicySchemaValidator` passes the network field set as both the accepted and the required set, so an entry that leaves a boolean out is rejected when the policy is loaded rather than read as a denial. Write `false` explicitly for every operation the entry does not permit.
+
+### Fields in version 2
+
+```yaml
+regardingNetworkConnections:
+  - onTheHost: "www.example.com"
+    onThePort: 443
+
+regardingNetworkListeners:
+  - listenOnThePort: 8080
+  - listenOnThePort: 9090
+    exposeOnThePort: 19090
+    acceptConnectionsFrom:
+      - "192.0.2.0/24"
+```
+
+An entry in `regardingNetworkConnections` has only `onTheHost` and `onThePort`, with the values from the
+table above. Ares refuses a version 2 file that still has one of the three flags. A host name without a
+dot, such as `database`, covers only itself in version 2.
+
+An entry in `regardingNetworkListeners` has these fields. You can leave the list out. The code
+then cannot wait on any port.
+
+| Field | Datatype | Explanation | Example | Range |
+| --- | --- | --- | --- | --- |
+| `listenOnThePort` | `int` | The port the code can wait on. Programs on the same machine can connect to it. `0` stands for a port the system picks, not for every port. | `8080` | `0`–`65535`. Required. |
+| `exposeOnThePort` | `int` | The port under which a sandbox outside Ares lets other machines reach it. Ares only reads this field and does not open the port. | `18080` | `1024`–`65535`. It must differ from every `listenOnThePort`. |
+| `acceptConnectionsFrom` | list of `String` | The IP addresses and ranges on other machines the code can serve. | `192.0.2.0/24` | An IPv4 or IPv6 address, or a range such as `2001:db8::/32`. |
+
+The last two fields belong together. Write both or neither, and never with `listenOnThePort: 0`.
+
+What Ares checks in version 2:
+
+- Binding a server socket needs an entry for exactly that port. Binding it to port `0` needs an entry
+  with `0`. The address the code binds to is not checked.
+- A datagram socket on a port the code chooses needs an entry too. One on a port the system picks needs
+  none.
+- Ares checks who connected when the code gets a stream from a socket, makes one from a channel, or
+  reads or writes through a channel itself. It does not check while accepting. The code can therefore
+  see that somebody connected. The code can serve a client on another machine only if an entry for the
+  port names its address.
+- An entry with `0` lets the code serve clients on the same machine through a server socket that a
+  version 1 rule allowed it to bind. It never opens a port to other machines.
+- A datagram socket without a peer can receive, and Ares does not check who sent the packet. One with a
+  peer needs an entry for that peer or for its own port. Sending
+  always needs an entry in `regardingNetworkConnections`.
+- `Socket.sendUrgentData` counts as sending. Under a policy with version 1 rules only, Ares does not
+  check it.
+
+### Moving a policy to version 2
+
+Moving is optional. For each entry of the version 1 list, ask what the code does with it.
+
+| The code | Write in version 2 |
+| --- | --- |
+| connects to the host | The host and the port in `regardingNetworkConnections`, without the flags. |
+| waits on the port for connections | The port in `regardingNetworkListeners`. |
+| does both, for example in a test of its own server | One entry in each list. |
+
+Version 2 cannot allow connecting without sending or receiving. If you need that, keep the entry in a
+version 1 file and build on it.
+
 ## Notes
 
+- Ares checks a stream, reader or writer when the code gets it. One it already has keeps
+  working, even if the policy of a later test does not allow the connection.
 - A host name matches the addresses it resolves to. Ares checks an address by the address itself, so
   a name that student code attaches to an address without asking the name service does not help.
 - An address does not match a host name. When code connects with a name, the Java runtime looks the
@@ -106,7 +190,7 @@ Implemented by `NetworkPermission` in
   which resolver the JVM uses. The documented build files pass it. Without it, an entry naming a
   host admits nothing, and the refusal names the missing argument. Instrumentation needs no argument
   for this.
-- The same entry governs listening. Opening a server socket on a host and port needs
+- In version 1, the same entry governs listening. Opening a server socket on a host and port needs
   `openConnections` for them; listening on every interface needs the host `*`. A client socket on a
   port the system picks contacts no one and needs no entry. A datagram socket, multicast socket or
   datagram channel on a port the code chooses listens there, so it needs the entry too. This holds
@@ -116,28 +200,27 @@ Implemented by `NetworkPermission` in
   socket of a class of its own. The code can bind such a socket to a port the entry names. With
   instrumentation, a port the library binds needs the entry too. Ares refuses to connect, send or
   receive through such a socket, with AspectJ only where the code itself does so.
-- A server the code writes needs `receiveData` and `sendData` for its own host and port to read from
+- In version 1, a server the code writes needs `receiveData` and `sendData` for its own host and port to read from
   and answer a client. The entry for the port it listens on is enough, since nobody can know the port
   a client comes from. A connection the code opens itself is always judged by the other end. With
   AspectJ, the code must call `accept` directly. Ares does not see a call through the method
   reference `server::accept`, so it judges that connection by the client's address.
-- Reading and writing through a `SocketChannel` or `AsynchronousSocketChannel` needs `receiveData`
-  and `sendData`, as it does for a socket. With AspectJ, Ares checks a stream, reader, writer or
+- Ares checks reading and writing through a `SocketChannel` or `AsynchronousSocketChannel` as it does
+  for a socket. In version 1 it needs `receiveData` and `sendData`. With AspectJ, Ares checks a stream, reader, writer or
   `Scanner` made from a channel when the code makes it. The code must connect the channel first,
   because Ares refuses to make one from a channel that has no other end yet.
-- With instrumentation, a `com.sun.net.httpserver.HttpServer` the code starts needs `receiveData` for
-  its own host and port to read a request and `sendData` to answer it.
+- With instrumentation, Ares checks a `com.sun.net.httpserver.HttpServer` the code starts like any
+  other server. In version 1 it needs `receiveData` for its own host and port to read a request and
+  `sendData` to answer it. In version 2 it needs an entry in `regardingNetworkListeners`.
 - Reading a web page with `URL.openStream` or `URLConnection.getInputStream` sends a request first,
-  so the entry needs `openConnections`, `sendData` and `receiveData`. The same holds for asking for a
+  so in version 1 the entry needs `openConnections`, `sendData` and `receiveData`. The same holds for asking for a
   part of the answer, as `getResponseCode`, `getHeaderField` and `getContent` do.
 - A `file:` URL on this machine is no connection. With instrumentation, the file permissions decide
   whether the read is allowed. AspectJ cannot see the file behind the URL, so it refuses the URL as a
   connection to an unknown host. A `file:` URL naming another host is a connection in both.
 
-**All five fields are required.** `SecurityPolicySchemaValidator` passes the network field set as both the accepted and the required set, so an entry that leaves a boolean out is rejected when the policy is loaded rather than read as a denial. Write `false` explicitly for every operation the entry does not permit.
-
 Code that only builds or reads an address needs no entry. Examples are every method of `java.net.URI` except `toURL`, `URLEncoder.encode`, `URLDecoder.decode`, `InetAddress.getByAddress`, `InetAddress.getLoopbackAddress` and `InetSocketAddress.createUnresolved`. Comparing addresses and creating a network exception such as `ConnectException` need none either. Looking up a host name, for example with `InetAddress.getByName`, still needs one. So does a `java.net.URL` object, because comparing two of them looks up their hosts. Code that only takes a web address apart can use `java.net.URI` instead.
 
-Port `0` is the **only** any-port wildcard. There is no range syntax.
+Port `0` in `onThePort` is the **only** any-port wildcard. There is no range syntax.
 
 A narrow allowance stays narrow at runtime even though the architecture layer cannot represent it: static analysis is argument-insensitive, so it sees only that a connection may be opened, while the aspect-oriented programming (AOP) layer checks the actual host and port of the call.

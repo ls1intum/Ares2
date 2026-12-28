@@ -1174,6 +1174,20 @@ class GeneratedFailureReportingTest {
 		}
 
 		/**
+		 * At DEBUG, a blocked network access gets an entry the policy's version can
+		 * hold: under version 2 one without flags, or one for the port to wait on.
+		 *
+		 * @throws Exception if the generated hook cannot be loaded
+		 */
+		@Test
+		void debugProposesTheNetworkEntriesOfVersionTwo() throws Exception {
+			assertThat(renderedAtDebug(new Blocked("network", "connect", "192.0.2.1:443")))
+					.contains("onTheHost: \"192.0.2.1\"", "onThePort: 443").doesNotContain("openConnections");
+			assertThat(renderedAtDebug(new Blocked("network.listener", "connect", "127.0.0.1:8080")))
+					.contains("listenOnThePort: 8080").doesNotContain("onTheHost");
+		}
+
+		/**
 		 * At DEBUG, a target no single entry can name exactly gets only the category: a
 		 * command with arguments, whose boundaries the target text lost (one argument
 		 * holding a space reads as two), a target that is the wildcard {@code *}, port
