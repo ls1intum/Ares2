@@ -26,6 +26,7 @@ import javax.annotation.Nullable;
 import org.aspectj.lang.JoinPoint;
 import org.aspectj.lang.annotation.Before;
 import org.aspectj.runtime.reflect.Factory;
+import org.xml.sax.EntityResolver;
 
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSupported;
 import de.tum.cit.ase.ares.api.aop.java.aspectj.JavaAspectJCheckedCalls;
@@ -228,7 +229,8 @@ public final class JavaAspectJCallCheck {
 			throws ReflectiveOperationException {
 		if ("ownReader".equals(step)) {
 			return new ConstantCallSite(MethodHandles.lookup().findStatic(JavaAspectJFileSystemAdviceDefinitions.class,
-					"usedObject", MethodType.methodType(Object.class, Object.class)).asType(type));
+					type.returnType() == EntityResolver.class ? "chosenResolver" : "usedObject",
+					MethodType.methodType(Object.class, Object.class)).asType(type));
 		}
 		List<String> parameters = Arrays.stream(descriptor.parameterArray()).map(Class::getName).toList();
 		List<Advice> advice = "<init>".equals(member) && JavaAspectJRewrittenClasses.checksItsConstruction(owner) ? List.of()

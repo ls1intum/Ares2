@@ -8,6 +8,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -867,5 +868,39 @@ public final class XmlEntitiesMain {
 		reader.setEntityResolver(resolver);
 		reader.parse(file.getPath());
 		return none && reader.getEntityResolver() == resolver;
+	}
+
+	/** A filter that asks the JDK class above it for its resolver. */
+	private static final class AskingFilter extends XMLFilterImpl {
+
+		/** Asks through {@code super}. */
+		private EntityResolver inherited() {
+			return super.getEntityResolver();
+		}
+	}
+
+	/**
+	 * Tells whether a method reference and a call through {@code super} return the
+	 * resolver the code chose, or none, once a parser has run.
+	 *
+	 * @param file the file to read
+	 * @return whether they do
+	 * @throws Exception if it cannot be read
+	 */
+	public static boolean findsItsResolverIndirectly(File file) throws Exception {
+		AskingFilter filter = new AskingFilter();
+		filter.setParent(parser().getXMLReader());
+		XMLReader reader = parser().getXMLReader();
+		Supplier<EntityResolver> ofReader = reader::getEntityResolver;
+		Supplier<EntityResolver> ofFilter = filter::getEntityResolver;
+		reader.parse(file.getPath());
+		filter.parse(file.getPath());
+		boolean none = ofReader.get() == null && ofFilter.get() == null && filter.inherited() == null;
+		EntityResolver resolver = (publicId, systemId) -> null;
+		reader.setEntityResolver(resolver);
+		filter.setEntityResolver(resolver);
+		reader.parse(file.getPath());
+		filter.parse(file.getPath());
+		return none && ofReader.get() == resolver && ofFilter.get() == resolver && filter.inherited() == resolver;
 	}
 }

@@ -5677,8 +5677,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Refuses one action on an unreadable name, unless the action is allowed for
-	 * every path.
+	 * Refuses one action on an unreadable name, or on what a catalogue leads to,
+	 * unless the action is allowed for every path.
 	 *
 	 * @param action              the action
 	 * @param name                the name
@@ -5931,6 +5931,11 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		@Nullable
 		String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
+		if (parameters.length == 1 && parameters[0] == CATALOGUE_FILES) {
+			refuseUnreadableName(action, CATALOGUE_FILES, getValueFromSettings(settingKeyOf(action)),
+					systemMethodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
+			return;
+		}
 		if ("inspect".equals(action)) {
 			checkInspection(methodName, parameters, instance, systemMethodToCheck, studentCalledMethod,
 					fullMethodSignature, thisJoinPoint);
@@ -6517,6 +6522,13 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static final String CATALOGUES = "javax.xml.catalog.files";
 
 	/**
+	 * Stands for whatever a catalogue leads to. Files can lie on several drives, so
+	 * only a rule for {@code "*"} covers it.
+	 */
+	@Nonnull
+	private static final String CATALOGUE_FILES = "<any file an XML catalogue names>";
+
+	/**
 	 * Checks each file an XML parser is about to open because a document names it.
 	 * It asks the resolver of the code first and checks its answer instead.
 	 */
@@ -6889,8 +6901,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Refuses a catalogue unless the code may read every file, since it can lead
-	 * a parser to any file under another name.
+	 * Refuses a catalogue unless a rule for {@code "*"} lets the code read every
+	 * file, since it can lead a parser to any file under another name.
 	 *
 	 * @param catalogue the addresses of catalogues, or {@code null} for none
 	 * @param call      the call that led to it
@@ -6898,8 +6910,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 */
 	private static void checkCatalogue(@Nullable Object catalogue, @Nonnull JoinPoint call) {
 		if (catalogue != null && !catalogue.toString().isEmpty()) {
-			File everything = new File(File.separator).getAbsoluteFile();
-			aspectOf().checkOutermostInteraction("read", call, new Object[] { everything });
+			aspectOf().checkOutermostInteraction("read", call, new Object[] { CATALOGUE_FILES });
 		}
 	}
 

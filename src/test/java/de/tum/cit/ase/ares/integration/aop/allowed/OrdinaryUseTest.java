@@ -229,6 +229,7 @@ class OrdinaryUseTest {
 		assertEquals("text", XmlEntitiesMain.answeredByReference(file, new InputSource(permitted)));
 		assertRefused("forbidden.txt", () -> XmlEntitiesMain.answeredByReference(file, new InputSource(forbidden)));
 		assertTrue(XmlEntitiesMain.keepsItsResolver(file));
+		assertTrue(XmlEntitiesMain.findsItsResolverIndirectly(file));
 		String place = ROOT.resolve("forbidden.xml").toUri().toString();
 		assertRefused("forbidden.xml", () -> XmlEntitiesMain.changing(place));
 		assertUnread(() -> XmlEntitiesMain.hiding(place));
@@ -340,8 +341,7 @@ class OrdinaryUseTest {
 		try {
 			assertEquals("text", XmlEntitiesMain.withCatalogue(file, catalogue));
 		} catch (SecurityException refused) {
-			assertTrue(refused.getMessage().contains("catalogue.xml")
-					|| refused.getMessage().contains("read the file " + ROOT.toAbsolutePath().getRoot() + " ")
+			assertTrue(refused.getMessage().contains("catalogue.xml") || refused.getMessage().contains("XML catalogue")
 					|| refused.getMessage().contains("forbidden.txt"), refused.getMessage());
 		}
 	}
@@ -549,6 +549,57 @@ class OrdinaryUseTest {
 	@Policy(value = POLICIES + "wala/instrumentation/PolicyOrdinaryUse.yaml", withinPath = XML_ENTITIES)
 	void test_xmlFromOtherFilesMavenWalaInstrumentation() throws Exception {
 		readXmlFromOtherFiles();
+	}
+
+	/**
+	 * Reads a file with a catalogue that leads its parser to another file.
+	 *
+	 * @return what the parser read
+	 */
+	private static String readThroughCatalogue() throws Exception {
+		String named = ROOT.resolve("from/file.txt").toUri().toString();
+		Path file = ROOT.resolve("data.xml");
+		Path catalogue = ROOT.resolve("from/catalogue.xml");
+		Files.writeString(FORBIDDEN, "other");
+		Files.writeString(file, "<!DOCTYPE a [<!ENTITY e SYSTEM \"" + named + "\">]><a>&e;</a>");
+		Files.writeString(catalogue,
+				"<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\"><system systemId=\"" + named
+						+ "\" uri=\"" + FORBIDDEN.toUri() + "\"/></catalog>");
+		return XmlEntitiesMain.withCatalogue(file.toFile(), catalogue.toUri().toString());
+	}
+
+	/**
+	 * Checks that a rule for one drive does not permit a catalogue, which can lead
+	 * to another drive, in ArchunitAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyReadOneDrive.yaml", withinPath = XML_ENTITIES)
+	void test_catalogueIsRefusedForOneDriveMavenArchunitAspectJ() {
+		assertRefused("XML catalogue", OrdinaryUseTest::readThroughCatalogue);
+	}
+
+	/**
+	 * Checks that a rule for one drive does not permit a catalogue, which can lead
+	 * to another drive, in WalaAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/aspectj/PolicyReadOneDrive.yaml", withinPath = XML_ENTITIES)
+	void test_catalogueIsRefusedForOneDriveMavenWalaAspectJ() {
+		assertRefused("XML catalogue", OrdinaryUseTest::readThroughCatalogue);
+	}
+
+	/** Checks that a rule for every file permits a catalogue in ArchunitAspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyReadEveryFile.yaml", withinPath = XML_ENTITIES)
+	void test_catalogueIsAllowedForEveryFileMavenArchunitAspectJ() throws Exception {
+		assertEquals("other", readThroughCatalogue());
+	}
+
+	/** Checks that a rule for every file permits a catalogue in WalaAspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/aspectj/PolicyReadEveryFile.yaml", withinPath = XML_ENTITIES)
+	void test_catalogueIsAllowedForEveryFileMavenWalaAspectJ() throws Exception {
+		assertEquals("other", readThroughCatalogue());
 	}
 
 	/** Checks parsers the code wrote in ArchunitAspectJ. */

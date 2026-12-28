@@ -79,10 +79,13 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 	@Nonnull
 	private static final String XML_SOURCE = "Lorg/xml/sax/InputSource;";
 
-	/** The methods that return the reader or parser inside another one. */
+	/**
+	 * The methods that return the reader, parser or resolver inside another one.
+	 */
 	@Nonnull
 	private static final Set<String> READER_GETTERS = Set.of("getXMLReader()Lorg/xml/sax/XMLReader;",
-			"getParent()Lorg/xml/sax/XMLReader;", "getParser()Lorg/xml/sax/Parser;");
+			"getParent()Lorg/xml/sax/XMLReader;", "getParser()Lorg/xml/sax/Parser;",
+			"getEntityResolver()Lorg/xml/sax/EntityResolver;");
 
 	/** The descriptors of the handlers a {@code SAXParser} is given. */
 	@Nonnull
@@ -336,7 +339,8 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 		}
 
 		/**
-		 * Whether a call may return the guard Ares put before an XML reader or parser.
+		 * Whether a call may return the guard Ares put before an XML reader, parser or
+		 * resolver.
 		 *
 		 * @param name       the method name
 		 * @param descriptor the method descriptor
@@ -347,7 +351,8 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 		}
 
 		/**
-		 * Replaces a guard the call returned by the reader or parser of the code.
+		 * Replaces a guard the call returned by the reader, parser or resolver of the
+		 * code.
 		 *
 		 * @param method the method to write to
 		 * @param target the called method
