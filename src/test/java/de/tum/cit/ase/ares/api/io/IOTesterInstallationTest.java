@@ -342,7 +342,8 @@ class IOTesterInstallationTest {
 
 	/**
 	 * Under the default limit, printing empty lines without end is refused before
-	 * the recorded lines can fill the memory of a small JVM.
+	 * the recorded lines can fill the memory of a small JVM. The refusal names the
+	 * size with the whole line that went beyond the limit.
 	 */
 	@Test
 	void endlessEmptyLinesReachTheDefaultLimit() {
@@ -354,8 +355,9 @@ class IOTesterInstallationTest {
 			}
 		});
 
-		assertEquals(localized("output_tester.output_maxExceeded", MirrorOutput.DEFAULT_MAX_STD_OUT + 1),
-				refused.getMessage());
+		int lineLength = System.lineSeparator().length();
+		assertEquals(localized("output_tester.output_maxExceeded",
+				(MirrorOutput.DEFAULT_MAX_STD_OUT / lineLength + 1) * lineLength), refused.getMessage());
 	}
 
 	/** A limit of its own above the default lets a test print more. */
