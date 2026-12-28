@@ -142,6 +142,9 @@ Java Development Kit (JDK) executor the student built and handed to
 `HttpClient.newBuilder().executor(...)`. Only an executor the student implements counts what its
 own code starts. The network policy still decides which hosts and ports the client reaches.
 
+Reading a web page through `java.net.URL` or `HttpURLConnection` needs no thread entry. The Java
+runtime starts clean-up threads for the connections it keeps open, and Ares does not count them.
+
 Asking a thread about itself needs no entry. These calls are allowed under any policy:
 `Thread.currentThread()`, `Thread.interrupted()`, `getName()`, `getId()`, `threadId()`,
 `getPriority()`, `getState()`, `isAlive()`, `isDaemon()`, `isInterrupted()` and `isVirtual()`.

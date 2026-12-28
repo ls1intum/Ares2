@@ -16,6 +16,7 @@ import java.net.URLConnection;
 import java.net.URLDecoder;
 import java.net.UnixDomainSocketAddress;
 import java.net.UnknownHostException;
+import java.nio.channels.AsynchronousSocketChannel;
 import java.nio.channels.DatagramChannel;
 import java.nio.channels.NetworkChannel;
 import java.nio.channels.SocketChannel;
@@ -25,6 +26,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -828,7 +831,17 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		if (value instanceof SocketChannel socketChannel) {
 			requireTrustedRuntimeType(value);
 			try {
-				return variableToTarget(socketChannel.getRemoteAddress());
+				return isAcceptedConnection(value) ? ownEndOf(value)
+						: variableToTarget(socketChannel.getRemoteAddress());
+			} catch (Exception ignored) {
+				return null;
+			}
+		}
+		if (value instanceof AsynchronousSocketChannel socketChannel) {
+			requireTrustedRuntimeType(value);
+			try {
+				return isAcceptedConnection(value) ? ownEndOf(value)
+						: variableToTarget(socketChannel.getRemoteAddress());
 			} catch (Exception ignored) {
 				return null;
 			}
@@ -1089,6 +1102,22 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	}
 
 	/**
+	 * Tells whether a call is the constructor of {@code java.net.Socket} that gets
+	 * the peer first and the socket's own end second. The other constructors lead
+	 * there. The own end is no peer, so it needs no entry.
+	 *
+	 * @param declaringTypeName the class of the intercepted method
+	 * @param methodName        its name
+	 * @param parameters        the arguments
+	 * @return {@code true} for that constructor
+	 */
+	private static boolean isSocketConstructorWithOwnEnd(@Nonnull String declaringTypeName, @Nonnull String methodName,
+			@Nonnull Object[] parameters) {
+		return "java.net.Socket".equals(declaringTypeName) && "<init>".equals(methodName) && parameters.length > 1
+				&& parameters[0] instanceof SocketAddress && parameters[1] instanceof SocketAddress;
+	}
+
+	/**
 	 * Checks whether an address starts like one of the web, so that its host is the
 	 * computer to contact. The host of a {@code file:} address need not be.
 	 *
@@ -1143,6 +1172,165 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	}
 
 	/**
+	 * The JDK methods that finish accepting a connection, by class. The last one
+	 * exists on Windows only and gets the channel before it is connected.
+	 */
+	@Nonnull
+	private static final Map<String, String> ACCEPTING_JDK_METHODS = Map.of("java.net.ServerSocket", "implAccept",
+			"sun.nio.ch.ServerSocketChannelImpl", "finishAccept", "sun.nio.ch.UnixAsynchronousServerSocketChannelImpl",
+			"finishAccept", "sun.nio.ch.WindowsAsynchronousServerSocketChannelImpl$AcceptTask", "<init>");
+
+	/**
+	 * The connections a server socket or channel accepted, held weakly. No other
+	 * property tells them from connections the code opened itself.
+	 */
+	@Nonnull
+	private static final Set<Object> ACCEPTED_CONNECTIONS = Collections
+			.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+
+	/**
+	 * The record every copy of this class uses, or {@code null} until it is found:
+	 * the one of the copy on the boot class loader.
+	 */
+	@Nullable
+	private static volatile Set<Object> sharedAcceptedConnections = null;
+
+	/**
+	 * Returns the accepted connections. The JDK's methods use the copy of this
+	 * class on the boot class loader, other code may use another one, and both have
+	 * to see the same record.
+	 *
+	 * @return the record
+	 */
+	@Nonnull
+	@SuppressWarnings("unchecked")
+	private static Set<Object> acceptedConnections() {
+		Set<Object> shared = sharedAcceptedConnections;
+		if (shared == null) {
+			try {
+				Field accepted = Class
+						.forName(JavaInstrumentationAdviceNetworkSystemToolbox.class.getName(), true, null)
+						.getDeclaredField("ACCEPTED_CONNECTIONS");
+				accepted.setAccessible(true);
+				shared = (Set<Object>) accepted.get(null);
+				sharedAcceptedConnections = shared;
+			} catch (ReflectiveOperationException noAgent) {
+				return ACCEPTED_CONNECTIONS;
+			}
+		}
+		return shared;
+	}
+
+	/**
+	 * Remembers the connection a JDK method has just accepted. A call from any
+	 * other method is ignored, and so is a JDK method that code outside the JDK
+	 * called, as a server class of its own can. So code cannot pass off a
+	 * connection it opened itself as an accepted one.
+	 *
+	 * @param arguments the arguments of the JDK method
+	 * @param returned  what it returns, or {@code null}
+	 */
+	public static void recordAcceptedConnection(@Nonnull Object[] arguments, @Nullable Object returned) {
+		if (!isOwnStepOfJdkMethod(frame -> false, JavaInstrumentationAdviceNetworkSystemToolbox::isFinishingAnAccept)
+				|| !isOwnStepOfJdkMethod(JavaInstrumentationAdviceNetworkSystemToolbox::isFinishingAnAccept,
+						frame -> jdkModuleName(frame.getDeclaringClass()) != null)) {
+			return;
+		}
+		remember(returned);
+		for (Object argument : arguments) {
+			remember(argument);
+		}
+	}
+
+	/**
+	 * Tells whether a frame is the JDK finishing to accept a connection.
+	 *
+	 * @param frame a frame of a JDK class
+	 * @return {@code true} for one of the accepting methods
+	 */
+	private static boolean isFinishingAnAccept(@Nonnull StackWalker.StackFrame frame) {
+		return frame.getMethodName().equals(ACCEPTING_JDK_METHODS.get(frame.getClassName()));
+	}
+
+	/**
+	 * Tells whether the JDK only builds the channel for a connection it accepted.
+	 * Its constructor gets the address of the client, but the code connects to
+	 * nobody. The entry for the own port was checked when the code started to
+	 * listen.
+	 *
+	 * @param methodName the name of the intercepted method
+	 * @return {@code true} if an accepting JDK method itself made the call
+	 */
+	private static boolean isChannelOfAnAcceptedConnection(@Nonnull String methodName) {
+		return "<init>".equals(methodName) && isOwnStepOfJdkMethod(frame -> "<init>".equals(frame.getMethodName()),
+				JavaInstrumentationAdviceNetworkSystemToolbox::isFinishingAnAccept);
+	}
+
+	/**
+	 * Adds an object to the accepted connections if it is a connection of a JDK
+	 * class.
+	 *
+	 * @param candidate the object, or {@code null}
+	 */
+	private static void remember(@Nullable Object candidate) {
+		if ((candidate instanceof Socket || candidate instanceof SocketChannel
+				|| candidate instanceof AsynchronousSocketChannel) && jdkModuleName(candidate.getClass()) != null) {
+			acceptedConnections().add(recordedAs(candidate));
+		}
+	}
+
+	/**
+	 * Tells whether a server socket or channel accepted a connection.
+	 *
+	 * @param connection a socket or channel of a JDK class
+	 * @return {@code false} for one the code opened itself
+	 */
+	private static boolean isAcceptedConnection(@Nonnull Object connection) {
+		return acceptedConnections().contains(recordedAs(connection));
+	}
+
+	/**
+	 * Returns what stands for a connection in the record of accepted ones: the
+	 * channel, where a socket only gives another view of one, else the object
+	 * itself.
+	 *
+	 * @param connection a socket or channel of a JDK class
+	 * @return the object to remember
+	 */
+	@Nonnull
+	private static Object recordedAs(@Nonnull Object connection) {
+		return connection instanceof Socket socket && socket.getChannel() != null ? socket.getChannel() : connection;
+	}
+
+	/**
+	 * Returns the own end of an accepted connection, the host and port the code
+	 * listens on. The entry that allowed listening names it, while the other end
+	 * has a port nobody can foresee.
+	 *
+	 * @param connection the accepted socket or channel
+	 * @return the own end, or {@code null} once it is closed
+	 */
+	@Nullable
+	private static NetworkTarget ownEndOf(@Nonnull Object connection) {
+		return connection instanceof Socket socket && socket.isClosed() ? null
+				: variableToTarget(ownLocalEndpoint(connection));
+	}
+
+	/**
+	 * Tells whether a call only moves bytes through a connected channel. Then the
+	 * channel alone names the peer. An argument that looks like an address is a
+	 * note the code gets back later.
+	 *
+	 * @param action   the action of the call
+	 * @param instance the receiver, or {@code null}
+	 * @return {@code true} for reading from or writing to such a channel
+	 */
+	private static boolean onlyMovesBytes(@Nonnull String action, @Nullable Object instance) {
+		return !"connect".equals(action)
+				&& (instance instanceof SocketChannel || instance instanceof AsynchronousSocketChannel);
+	}
+
+	/**
 	 * Resolves a connected socket to a network target.
 	 * <p>
 	 * Description: Prefers the remote socket address because it preserves the
@@ -1156,6 +1344,9 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	 */
 	@Nullable
 	private static NetworkTarget extractSocketTarget(@Nonnull Socket socket) {
+		if (isAcceptedConnection(socket)) {
+			return ownEndOf(socket);
+		}
 		SocketAddress remoteSocketAddress = socket.getRemoteSocketAddress();
 		if (remoteSocketAddress != null) {
 			NetworkTarget remoteTarget = variableToTarget(remoteSocketAddress);
@@ -1316,27 +1507,16 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	// <editor-fold desc="Action derivation">
 
 	/**
-	 * Derives the list of network actions that need to be validated for a given
-	 * invocation.
-	 * <p>
-	 * Description: Most network operations perform exactly one action (connect,
-	 * send, or receive), so this returns a singleton list containing the pointcut's
-	 * default action. Four composite JDK methods each genuinely perform two
-	 * distinct actions in one call and are checked against both, independently:
-	 * {@code HttpClient.send}/{@code sendAsync} (send+receive — the response body
-	 * is available synchronously), {@code URL.openStream} (connect+receive),
-	 * {@code URLConnection.getOutputStream} (connect+send), and
-	 * {@code URLConnection.getInputStream} (connect+receive). Without this, a
-	 * SEND-allowed/RECEIVE-denied policy would still let {@code HttpClient.send}
-	 * return a full response, since only the SEND action was ever checked (I-068).
+	 * Lists the network actions one call has to be allowed to do. Most calls do
+	 * one, the default of their pointcut. A web request sends and receives, reading
+	 * a URL or its connection connects, sends the request and receives the answer,
+	 * and writing to a URL connection connects and sends. Each is checked on its
+	 * own.
 	 *
-	 * @param defaultAction the network action associated with the pointcut
-	 *                      configuration (e.g., {@code connect})
-	 * @param methodName    the name of the method invoked
-	 * @param instance      the receiver object of the intercepted call; may be null
-	 * @return ordered list of action/allow-non-existing pairs to validate
-	 * @since 2.0.0
-	 * @author Kevin Fischer
+	 * @param defaultAction the action of the pointcut, such as {@code connect}
+	 * @param methodName    the method called
+	 * @param instance      the receiver, or {@code null}
+	 * @return the actions, each with {@code false}
 	 */
 	private static List<Map.Entry<String, Boolean>> deriveActionChecks(@Nonnull String defaultAction,
 			@Nonnull String methodName, @Nullable Object instance) {
@@ -1352,13 +1532,13 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 			}
 		}
 		if (instance instanceof URL && "openStream".equals(methodName)) {
-			return List.of(Map.entry("connect", false), Map.entry("receive", false));
+			return List.of(Map.entry("connect", false), Map.entry("receive", false), Map.entry("send", false));
 		}
 		if (instance instanceof URLConnection && "getOutputStream".equals(methodName)) {
 			return List.of(Map.entry("connect", false), Map.entry("send", false));
 		}
 		if (instance instanceof URLConnection && "getInputStream".equals(methodName)) {
-			return List.of(Map.entry("connect", false), Map.entry("receive", false));
+			return List.of(Map.entry("connect", false), Map.entry("receive", false), Map.entry("send", false));
 		}
 		return Collections.singletonList(Map.entry(defaultAction, false));
 	}
@@ -1429,6 +1609,9 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 			consumedParameterIndices.set(0, parameters.length);
 		} else if (hasParameters) {
 			targetFromParameters = parametersToTarget(parameters, consumedParameterIndices);
+			if (isSocketConstructorWithOwnEnd(declaringTypeName, methodName, parameters)) {
+				consumedParameterIndices.set(1);
+			}
 		}
 		if (targetFromParameters != null
 				&& isEphemeralClientBind(declaringTypeName, methodName, targetFromParameters, instance)) {
@@ -1705,6 +1888,34 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	}
 
 	/**
+	 * The two ends of a pipe inside this JVM. On Windows the JDK builds a pipe from
+	 * two connected channels.
+	 */
+	@Nonnull
+	private static final Set<String> PIPE_ENDS = Set.of("sun.nio.ch.SinkChannelImpl", "sun.nio.ch.SourceChannelImpl");
+
+	/**
+	 * Tells whether this call moves the bytes of a pipe inside this JVM. Nothing
+	 * leaves the machine then, and the code never sees the channels underneath.
+	 *
+	 * @param declaringTypeName the class of the intercepted method
+	 * @return {@code true} if an end of a pipe itself made the call
+	 */
+	private static boolean isPipeMovingItsBytes(@Nonnull String declaringTypeName) {
+		return SOCKET_CHANNEL_TYPES.contains(declaringTypeName)
+				&& isOwnStepOfJdkMethod(frame -> SOCKET_CHANNEL_TYPES.contains(frame.getClassName()),
+						frame -> PIPE_ENDS.contains(frame.getClassName()));
+	}
+
+	/**
+	 * The JDK's channel for a connection and the class its shorter read and write
+	 * methods are in.
+	 */
+	@Nonnull
+	private static final Set<String> SOCKET_CHANNEL_TYPES = Set.of("java.nio.channels.SocketChannel",
+			"sun.nio.ch.SocketChannelImpl");
+
+	/**
 	 * Checks one network call, unless the JDK makes it for its own purposes: while
 	 * Byte Buddy rewrites a class, or while a datagram channel's connect throws
 	 * away old datagrams. Each action the call performs is checked on its own.
@@ -1739,7 +1950,8 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		@Nullable
 		final String restrictedPackage = getValueFromSettings("restrictedPackage");
 		if (restrictedPackage == null || restrictedPackage.isEmpty() || isUncheckedOutsideASupervisedTest()
-				|| isJdkPipeSetUpWithoutStudentCode() || isJdkDnsClientBindingItsSocket()) {
+				|| isJdkPipeSetUpWithoutStudentCode() || isJdkDnsClientBindingItsSocket()
+				|| isPipeMovingItsBytes(declaringTypeName) || isChannelOfAnAcceptedConnection(methodName)) {
 			return;
 		}
 		@Nullable
@@ -1766,10 +1978,12 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
 		// </editor-fold>
 
+		boolean onlyMovesBytes = onlyMovesBytes(action, instance);
 		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, methodName, instance);
 		for (Map.Entry<String, Boolean> actionCheck : actionsToValidate) {
-			checkNetworkSystemInteractionForAction(actionCheck.getKey(), declaringTypeName, methodName, attributes,
-					parameters, instance, networkSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+			checkNetworkSystemInteractionForAction(actionCheck.getKey(), declaringTypeName, methodName,
+					onlyMovesBytes ? null : attributes, onlyMovesBytes ? null : parameters, instance,
+					networkSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
 		}
 	}
 

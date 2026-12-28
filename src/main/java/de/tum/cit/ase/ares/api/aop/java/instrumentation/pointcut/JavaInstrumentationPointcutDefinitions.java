@@ -924,6 +924,17 @@ public final class JavaInstrumentationPointcutDefinitions {
 			Map.entry("java.lang.ProcessBuilder", List.of("start", "startPipeline", "<init>")));
 	// </editor-fold>
 
+	// <editor-fold desc="Network accept">
+	/**
+	 * The JDK methods that finish accepting a connection. Nothing is refused there,
+	 * Ares only remembers the connection. The last one exists on Windows only.
+	 */
+	public static final Map<String, List<String>> METHODS_WHICH_ACCEPT_CONNECTIONS = Map.of("java.net.ServerSocket",
+			List.of("implAccept"), "sun.nio.ch.ServerSocketChannelImpl", List.of("finishAccept"),
+			"sun.nio.ch.UnixAsynchronousServerSocketChannelImpl", List.of("finishAccept"),
+			"sun.nio.ch.WindowsAsynchronousServerSocketChannelImpl$AcceptTask", List.of("<init>"));
+	// </editor-fold>
+
 	// <editor-fold desc="Network connect">
 	/**
 	 * This map contains the methods which can connect to network targets.
@@ -972,6 +983,10 @@ public final class JavaInstrumentationPointcutDefinitions {
 			Map.entry("java.net.NetMulticastSocket", List.of("send")),
 			Map.entry("java.nio.channels.DatagramChannel", List.of("send", "write")),
 			Map.entry("sun.nio.ch.DatagramChannelImpl", List.of("send", "write")),
+			Map.entry("java.nio.channels.SocketChannel", List.of("write")),
+			// The streams the JDK makes from a socket channel write through this method.
+			Map.entry("sun.nio.ch.SocketChannelImpl", List.of("write", "blockingWriteFully")),
+			Map.entry("java.nio.channels.AsynchronousSocketChannel", List.of("write")),
 			Map.entry("java.net.http.HttpClient", List.of("send", "sendAsync")),
 			Map.entry("java.net.URLConnection", List.of("getOutputStream")),
 			Map.entry("java.net.HttpURLConnection", List.of("getOutputStream")));
@@ -986,6 +1001,10 @@ public final class JavaInstrumentationPointcutDefinitions {
 			Map.entry("java.net.NetMulticastSocket", List.of("receive")),
 			Map.entry("java.nio.channels.DatagramChannel", List.of("receive", "read")),
 			Map.entry("sun.nio.ch.DatagramChannelImpl", List.of("receive", "read")),
+			Map.entry("java.nio.channels.SocketChannel", List.of("read")),
+			// The streams the JDK makes from a socket channel read through this method.
+			Map.entry("sun.nio.ch.SocketChannelImpl", List.of("read", "blockingRead")),
+			Map.entry("java.nio.channels.AsynchronousSocketChannel", List.of("read")),
 			Map.entry("java.net.Socket", List.of("getInputStream")),
 			Map.entry("java.net.URLConnection", List.of("getInputStream")),
 			Map.entry("java.net.HttpURLConnection", List.of("getInputStream")));

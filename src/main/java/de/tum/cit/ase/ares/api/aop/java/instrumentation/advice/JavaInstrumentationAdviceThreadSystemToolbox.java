@@ -1141,6 +1141,38 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	}
 
 	/**
+	 * The JDK classes that keep finished web connections open for the next request
+	 * and start one clean-up thread each for them.
+	 */
+	@Nonnull
+	private static final Set<String> JDK_HTTP_KEEP_ALIVE_CLASSES = Set.of("sun.net.www.http.KeepAliveCache",
+			"sun.net.www.http.KeepAliveStream");
+
+	/**
+	 * Tells whether the JDK sets up a clean-up thread for web connections it keeps
+	 * open, with only JDK code between that set-up and this check. Reading a web
+	 * answer to its end triggers it, but the thread is the JDK's own. Student code
+	 * in between means {@code false}.
+	 *
+	 * @return whether the JDK's web connection clean-up set-up acts
+	 */
+	private static boolean isJdkHttpKeepAliveSetUp() {
+		return CLASS_STACK_WALKER.walk(frames -> Boolean.valueOf(isJdkHttpKeepAliveSetUp(frames.iterator())));
+	}
+
+	/**
+	 * Reads a call stack, newest frame first, as the set-up of a clean-up thread
+	 * for web connections: after Ares' own frames, JDK frames only, up to a frame
+	 * of one of {@link #JDK_HTTP_KEEP_ALIVE_CLASSES}.
+	 *
+	 * @param frames the stack, newest first
+	 * @return {@code true} for exactly that shape
+	 */
+	static boolean isJdkHttpKeepAliveSetUp(@Nonnull java.util.Iterator<java.lang.StackWalker.StackFrame> frames) {
+		return isBelowJdkFramesOnly(frames, false, frame -> JDK_HTTP_KEEP_ALIVE_CLASSES.contains(frame.getClassName()));
+	}
+
+	/**
 	 * Tells whether a class name belongs to the JDK.
 	 *
 	 * @param className the binary class name
@@ -2185,7 +2217,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		if (isThreadCreationFromCommandExecution() || isThreadCreationFromAresTimeout(restrictedPackage)
 				|| isJdkShellFolderHandOffWithoutStudentCode()
 				|| isHttpClientOwnThreadOperation() && !isHttpClientOwnThread(instance) || isJdkImageDisposerSetUp()
-				|| isInsideVirtualThreadCode()
+				|| isJdkHttpKeepAliveSetUp() || isInsideVirtualThreadCode()
 				|| isWorkerOfAnAllowedParallelStream(instance, threadClassAllowedToBeCreated)) {
 			return;
 		}
