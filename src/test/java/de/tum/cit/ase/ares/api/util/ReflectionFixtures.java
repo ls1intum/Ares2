@@ -13,8 +13,20 @@ public final class ReflectionFixtures {
 	/** The one failure the fixtures throw, so a test can tell it from a copy. */
 	static final IllegalStateException FAILURE = new IllegalStateException(BOOM);
 
+	/** The refusal {@link RefusedSubject} runs into. */
+	static final SecurityException REFUSAL = new SecurityException("refused");
+
 	/** Not meant to be created; it only holds the fixtures. */
 	private ReflectionFixtures() {
+	}
+
+	/** A class whose constructor does something that is refused. */
+	public static final class RefusedSubject {
+
+		/** Always ends with the refusal. */
+		public RefusedSubject() {
+			throw REFUSAL;
+		}
 	}
 
 	/** A class with members of every kind the helpers reach. */

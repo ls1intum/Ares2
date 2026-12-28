@@ -461,7 +461,7 @@ public class SecurityPolicyYAMLReader extends SecurityPolicyReader {
 			return null;
 		}
 		return new ParserProblem(location.getLineNr(), location.getColumnNr(),
-				textOrClassName(failure.getOriginalMessage(), failure));
+				withoutAresPrefix(textOrClassName(failure.getOriginalMessage(), failure)));
 	}
 
 	/**

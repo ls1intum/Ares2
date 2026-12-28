@@ -603,7 +603,7 @@ final class FailureReportingSources {
 				 * @return the failure to report
 				 */
 				static Throwable replacementFor(Throwable throwable) {
-					Throwable fallback = throwable instanceof TestAbortedException ? new TestAbortedException()
+					Throwable fallback = isAbort(throwable) ? new TestAbortedException()
 							: @SETTINGS@.@ENABLED@ ? nonprivilegedFailure()
 									: new DetachedFailure(throwable.getClass().getName(), new StackTraceElement[0]);
 					return bounded(() -> replacementWithin(throwable), fallback);
@@ -650,7 +650,7 @@ final class FailureReportingSources {
 					if (!@SETTINGS@.@ENABLED@) {
 						return checkedCopy(throwable, violation);
 					}
-					if (throwable instanceof TestAbortedException) {
+					if (isAbort(throwable)) {
 						return new TestAbortedException();
 					}
 					if (throwable instanceof TimeoutException) {
@@ -687,7 +687,7 @@ final class FailureReportingSources {
 				 * blocked action, so it shows no text of its own. An abort stays an abort.
 				 */
 				private static Throwable unsearchedReplacement(Throwable throwable) {
-					if (throwable instanceof TestAbortedException) {
+					if (isAbort(throwable)) {
 						return new TestAbortedException();
 					}
 					return @SETTINGS@.@ENABLED@ ? nonprivilegedFailure()
@@ -1077,11 +1077,23 @@ final class FailureReportingSources {
 				}
 
 				/**
+				 * Whether a failure skips its test: opentest4j's abort, or JUnit 4's failed
+				 * assumption, which AssertJ throws too. That one is compared by name, since an
+				 * exercise may lack JUnit 4.
+				 */
+				private static boolean isAbort(Throwable failure) {
+					String type = failure.getClass().getName();
+					return failure instanceof org.opentest4j.TestAbortedException
+							|| "org.junit.AssumptionViolatedException".equals(type)
+							|| "org.junit.internal.AssumptionViolatedException".equals(type);
+				}
+
+				/**
 				 * A copy without cause that keeps an aborted test aborted: opentest4j's own abort
 				 * for an abort, otherwise a plain detached failure.
 				 */
 				private static Throwable detached(Throwable failure, String text, StackTraceElement[] stack) {
-					if (failure instanceof org.opentest4j.TestAbortedException) {
+					if (isAbort(failure)) {
 						Throwable abort = new org.opentest4j.TestAbortedException(text);
 						abort.setStackTrace(stack);
 						return abort;

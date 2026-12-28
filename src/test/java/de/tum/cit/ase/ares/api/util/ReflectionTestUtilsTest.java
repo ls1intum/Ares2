@@ -4,6 +4,7 @@ import static de.tum.cit.ase.ares.api.localization.Messages.localized;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.function.Executable;
 import org.opentest4j.AssertionFailedError;
 
 import de.tum.cit.ase.ares.api.util.ReflectionFixtures.OnlyNamed;
+import de.tum.cit.ase.ares.api.util.ReflectionFixtures.RefusedSubject;
 import de.tum.cit.ase.ares.api.util.ReflectionFixtures.Shape;
 import de.tum.cit.ase.ares.api.util.ReflectionFixtures.Subject;
 import de.tum.cit.ase.ares.testutilities.FreshCopyLoader;
@@ -124,12 +126,23 @@ class ReflectionTestUtilsTest {
 	void reportsOrRethrowsWhatAConstructorThrows() throws Throwable {
 		Constructor<Subject> failing = Subject.class.getConstructor(Boolean.class);
 
-		assertFailure(localized("reflection_test_utils.constructor_internal_exception", "Subject", 1),
+		AssertionFailedError reported = assertThrows(AssertionFailedError.class,
 				() -> ReflectionTestUtils.newInstance(Subject.class, true));
+		assertEquals(localized("reflection_test_utils.constructor_internal_exception", "Subject", 1,
+				ReflectionFixtures.FAILURE), reported.getMessage());
+		assertTrue(reported.getMessage().contains("java.lang.IllegalStateException: " + BOOM));
+		assertSame(ReflectionFixtures.FAILURE, reported.getCause());
 		IllegalStateException rethrown = assertThrows(IllegalStateException.class,
 				() -> ReflectionTestUtils.newInstanceRethrowing(failing, true));
 		assertSame(ReflectionFixtures.FAILURE, rethrown);
 		assertEquals("ok", ((Subject) ReflectionTestUtils.newInstanceRethrowing(failing, false)).label);
+	}
+
+	/** A refusal inside a constructor is passed on unchanged. */
+	@Test
+	void passesOnARefusalInsideAConstructor() {
+		assertSame(ReflectionFixtures.REFUSAL,
+				assertThrows(SecurityException.class, () -> ReflectionTestUtils.newInstance(RefusedSubject.class)));
 	}
 
 	/** A class whose start-up code fails is reported when it is created. */

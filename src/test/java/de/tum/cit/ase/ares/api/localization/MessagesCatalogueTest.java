@@ -110,7 +110,8 @@ class MessagesCatalogueTest {
 
 	/**
 	 * Pieces of the security-violation feedback, which the reporting joins into a
-	 * message that already carries the prefix.
+	 * message that already carries the prefix, or, for a caught refusal, puts
+	 * before one.
 	 */
 	private static final List<String> FEEDBACK_FRAGMENT_KEYS = List.of("reporting.failure.uninspectable",
 			"reporting.security.violation.hint", "reporting.security.violation.hint.category",
@@ -127,7 +128,8 @@ class MessagesCatalogueTest {
 			"reporting.security.violation.phrase.network.receive",
 			"reporting.security.violation.phrase.command.execute", "reporting.security.violation.phrase.thread.create",
 			"reporting.security.violation.phrase.thread.manipulate",
-			"reporting.security.violation.phrase.import.import", "security.archunit.package.import.test.code");
+			"reporting.security.violation.phrase.import.import", "security.archunit.package.import.test.code",
+			"reporting.caught.refusal");
 
 	/**
 	 * Validator messages, which the policy reader's first line prefixes once for

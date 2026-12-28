@@ -41,6 +41,11 @@ Ares Sicherheitsfehler (Grund: Student-Code; Phase: Ausführung): ...
   checks that a message's stage matches where Ares raised it, so treat the stage as a hint
   rather than a certainty.
 
+A line on the error output that starts with `Ares note on` is no failure. Ares refused an action, but
+the refusal is not the reported failure of the test, for example because the tested code caught it. The
+[security policy manual](/contributor/subsystems/policy/security-policy-manual#773-failure-feedback)
+says when Ares writes this line.
+
 The [error message template](/contributor/subsystems/package-overview#error-message-template)
 lists every part and the rules for writing a new message.
 
@@ -158,6 +163,11 @@ set a longer time with `theGracePeriodIs`, next to `theStrictTimeoutIs` in
 
 Results from before the timeout stay. Fix the endless code first, or shut down the executor the code
 left open. The later tests then run again.
+
+A correct submission can reach a short limit in Precompile with instrumentation. The first test that
+uses a student class waits while Ares prepares that class, which can take several seconds for
+many classes. Set a longer limit there. In Postcompile, Ares prepares the student classes before the
+first test, so this time does not count.
 
 Ares guards `@BeforeAll` methods and the constructors of enclosing classes only when its annotations
 are on the class. With the annotations on the methods alone, Ares misses a thread such a constructor

@@ -571,6 +571,9 @@ public class JupiterSecurityExtension
 			}
 			store.put(stateKey, LifecycleState.PREPARING);
 		}
+		if (isFactory(extensionContext) || !isContainer(extensionContext)) {
+			JupiterTestGuard.collectRefusals(extensionContext);
+		}
 		try {
 			exemptThisThread(extensionContext, stateKey);
 			prepareSecurity(extensionContext);

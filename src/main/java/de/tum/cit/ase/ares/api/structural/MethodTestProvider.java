@@ -112,7 +112,8 @@ public abstract class MethodTestProvider extends StructuralTestProvider {
 					checks.name = true;
 					checks.parameters = checkParameters(observedMethod.getParameterTypes(), expectedParameters,
 							strictParameterOrder);
-					checks.modifiers = checkModifiers(Modifier.toString(observedMethod.getModifiers()).split(" "), //$NON-NLS-1$
+					checks.modifiers = checkModifiers(
+							Modifier.toString(observedMethod.getModifiers() & Modifier.methodModifiers()).split(" "), //$NON-NLS-1$
 							expectedModifiers);
 					checks.annotations = checkAnnotations(observedMethod.getAnnotations(), expectedAnnotations);
 					checks.returnType = checkExpectedType(observedMethod.getReturnType(),

@@ -92,6 +92,17 @@ class IOExtensionUtilsTest {
 		assertFalse(utils.canProvideControllerFor(String.class));
 	}
 
+	/**
+	 * A parameter that accepts any object is left to the resolver that has its
+	 * value, such as the one of a parameterised test.
+	 */
+	@Test
+	void aParameterOfTypeObjectIsNotClaimed() {
+		IOExtensionUtils utils = new IOExtensionUtils(context(DefaultManagerFixture.class, Optional.of("shown")));
+
+		assertFalse(utils.canProvideControllerFor(Object.class));
+	}
+
 	/** A manager without a checker gives none. */
 	@Test
 	void managerWithoutControllerGivesNone() {

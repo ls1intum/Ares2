@@ -128,6 +128,8 @@ From the bottom: the presets, then the parent files (the farthest first), then y
   sets them.
 - **Other single values**, such as the failure message, output mirroring and the I/O manager,
   come from the nearest layer that sets them. The two I/O-manager fields always come together.
+  When a parent chooses the I/O manager `NONE`, your file cannot set an output limit or mirroring
+  unless it names a manager too. Ares refuses the policy, because the setting has no effect.
   Writing the default failure message `Test failed.` counts as not setting it, so it does not
   replace a parent's message. Write your own text to show a different one.
 - **The supervised code** comes from your file. A parent fills in the package and the main
