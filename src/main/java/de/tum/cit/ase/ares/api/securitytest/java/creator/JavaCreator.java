@@ -535,6 +535,54 @@ public class JavaCreator implements Creator {
 	}
 
 	/**
+	 * Chooses the supervised classes to load before the first test: all of them
+	 * under instrumentation if the agent can prepare them, otherwise none, as an
+	 * unused broken class must not fail the other tests. Run before arming, since
+	 * it reads class files.
+	 *
+	 * @param aopMode the selected runtime enforcement
+	 * @return the names of the classes to load, possibly none
+	 */
+	@Nonnull
+	public List<String> supervisedClassesToLoad(@Nonnull AOPMode aopMode) {
+		if (aopMode != AOPMode.INSTRUMENTATION || importedSupervisedClasses == null) {
+			return List.of();
+		}
+		List<String> classNames = importedSupervisedClasses.stream().map(JavaClass::getName)
+				.filter(name -> !exemptedClassNames.contains(name)).toList();
+		return PreparableClasses.areAllPreparable(classNames, JavaCreator.class.getClassLoader()) ? classNames
+				: List.of();
+	}
+
+	/**
+	 * Loads supervised classes, so the agent prepares them now and not within the
+	 * time limit of the test that uses them first. They are not initialised, so no
+	 * supervised code runs. Run after arming, as a class loaded before the agent
+	 * watches its package would miss a part of its checks.
+	 *
+	 * @param classNames the classes {@link #supervisedClassesToLoad} chose
+	 */
+	public void loadSupervisedClasses(@Nonnull List<String> classNames) {
+		classNames.forEach(JavaCreator::loadWithoutInitialising);
+	}
+
+	/**
+	 * Loads a class with the class loader of Ares, which is that of the tests, and
+	 * never with one supervised code could have set. A class that cannot be loaded
+	 * is left out, as only a test that uses it needs it, and that test sees the
+	 * error.
+	 *
+	 * @param className the name of the class
+	 */
+	private static void loadWithoutInitialising(@Nonnull String className) {
+		try {
+			Class.forName(className, false, JavaCreator.class.getClassLoader());
+		} catch (ClassNotFoundException | RuntimeException | LinkageError unusable) {
+			return;
+		}
+	}
+
+	/**
 	 * Returns the list of methods the static rule of an area refuses.
 	 *
 	 * @param area the area

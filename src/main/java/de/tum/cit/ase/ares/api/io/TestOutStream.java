@@ -13,12 +13,6 @@ final class TestOutStream extends OutputStream {
 	/** How many characters the decoder hands back at a time while counting. */
 	private static final int DECODE_CHUNK = 1024;
 
-	private static final CharsetDecoder DECODER = StandardCharsets.UTF_8.newDecoder();
-	static {
-		DECODER.onUnmappableCharacter(CodingErrorAction.REPORT);
-		DECODER.onMalformedInput(CodingErrorAction.REPORT);
-	}
-
 	private final LineAcceptor outputAcceptor;
 	private final OutputStream mirror;
 	private final long maxChars;
@@ -110,20 +104,52 @@ final class TestOutStream extends OutputStream {
 		}
 	}
 
+	/**
+	 * Hands the characters written so far on to the recorder. The start of a
+	 * character whose last byte is still missing waits for the next flush.
+	 *
+	 * @throws IllegalArgumentException if the bytes are not valid UTF-8
+	 */
 	@Override
 	public void flush() throws IOException {
 		super.flush();
 		var bytes = ByteBuffer.wrap(currentInput.toByteArray());
-		CharBuffer result;
-		try {
-			result = DECODER.decode(bytes);
-		} catch (CharacterCodingException e) {
-			var problemString = new String(bytes.array(), DECODER.charset());
-			throw new IllegalArgumentException(localized("output_tester.output_is_invalid_utf8", problemString), //$NON-NLS-1$
-					e);
+		CharBuffer result = decode(bytes, false);
+		if (result.hasRemaining()) {
+			outputAcceptor.acceptOutput(result);
 		}
-		outputAcceptor.acceptOutput(result);
 		currentInput.reset();
+		currentInput.write(bytes.array(), bytes.position(), bytes.remaining());
+	}
+
+	/**
+	 * Checks what is still waiting when the test ends, where the start of a
+	 * character without its last byte is no valid UTF-8 any more.
+	 *
+	 * @throws IllegalArgumentException if the waiting bytes are not valid UTF-8
+	 */
+	void finish() {
+		decode(ByteBuffer.wrap(currentInput.toByteArray()), true);
+	}
+
+	/**
+	 * Decodes bytes as UTF-8 and leaves the start of an unfinished character unread
+	 * in them. Each call has its own decoder, as a test can end while its output is
+	 * still being flushed.
+	 *
+	 * @param bytes the bytes, backed by an array that holds nothing else
+	 * @param atEnd whether nothing follows, so an unfinished character is refused
+	 * @return the characters
+	 * @throws IllegalArgumentException if the bytes are not valid UTF-8
+	 */
+	private static CharBuffer decode(ByteBuffer bytes, boolean atEnd) {
+		CharBuffer characters = CharBuffer.allocate(bytes.remaining());
+		CoderResult result = StandardCharsets.UTF_8.newDecoder().decode(bytes, characters, atEnd);
+		if (result.isError()) {
+			throw new IllegalArgumentException(localized("output_tester.output_is_invalid_utf8", //$NON-NLS-1$
+					new String(bytes.array(), StandardCharsets.UTF_8)), new MalformedInputException(result.length()));
+		}
+		return characters.flip();
 	}
 
 	/**

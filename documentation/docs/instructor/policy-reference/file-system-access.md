@@ -82,6 +82,8 @@ Implemented by `FilePermission` in
 
 The placeholders `${java.home}`, `${user.home}` and `${java.io.tmpdir}` take the value each setting had when Ares first read a policy, or a configuration file of its own, in that Java process. Code that changes one of these settings later does not change what an entry covers.
 
+In Precompile, all four placeholders take the value of the machine that generates the files. The generated files hold the finished path, so an entry such as `"${PROJECT_ROOT}/data"` misses its folder when the tests run on another machine or in another folder. Write a path inside the project without a placeholder, such as `"data"`, or generate the files where the tests run.
+
 ### What works without an entry
 
 Some file accesses are part of what ordinary Java code does and carry no risk, so Ares allows them even when this list is empty.

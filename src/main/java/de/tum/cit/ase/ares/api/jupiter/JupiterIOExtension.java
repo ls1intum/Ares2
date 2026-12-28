@@ -26,9 +26,10 @@ public class JupiterIOExtension
 	private SecurityException lastRefusal;
 
 	/**
-	 * Creates the extension and sets up the permanent output streams. JUnit creates
-	 * it before the test class is set up, so a reference to {@code System.out} that
-	 * code keeps from then on writes into the capture of the running test.
+	 * Creates the extension and sets up the permanent console streams. JUnit
+	 * creates it before the test class is set up, so a reference to
+	 * {@code System.in} or {@code System.out} that code keeps from then on uses the
+	 * input and the capture of the running test.
 	 */
 	public JupiterIOExtension() {
 		PermanentConsoleStreams.create();

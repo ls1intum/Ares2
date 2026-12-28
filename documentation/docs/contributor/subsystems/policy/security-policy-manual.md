@@ -302,7 +302,7 @@ regardingTheSupervisedCode:
 
     regardingTheOutputOfTheTestCases:
       theOutputIsMirrored: false                     # OPTIONAL, defaults as shown
-      theMaximumNumberOfOutputCharactersIs: 100000000  # OPTIONAL, defaults as shown
+      theMaximumNumberOfOutputCharactersIs: 5000000  # OPTIONAL, defaults as shown
       theInputAndOutputAreManagedBy: IO_TESTER       # OPTIONAL: IO_TESTER, NONE or CUSTOM
 
     regardingTheFailureFeedbackForTheTestCases:
@@ -436,6 +436,8 @@ theFollowingTestBehaviorIsConfigured:
 
 In a postcompile exercise, a public test reports "execution timed out after …", even when privileged-only reporting is on.
 
+**Instrumentation:** the Ares agent prepares each student class when Java loads it. In Postcompile, Ares loads all student classes once, before the time limit of the first test starts. If a student class needs a class that is missing or unreadable, Ares loads none of them early. The same holds if more than 32 classes extend each other in a row. Loading runs no student code, because the static initialisers still wait for the first use. In Precompile, the test that uses a class first pays for its preparation. With many classes this can take several seconds, so choose a generous limit there.
+
 **Not `regardingTimeouts`:** the resource-access list `regardingTimeouts` (8.6) is a separate Phobos limit. This category is the one that bounds tests.
 
 **Precompile:** the generator writes the limit, in nanoseconds, as constants of the class `GeneratedTestBehaviorSettings` in `de.tum.cit.ase.ares.generated`. Beside them it writes a JUnit extension that times every test, setup and teardown method, the test class's constructor and each dynamic test. Callbacks of other extensions, such as an instructor's `BeforeEachCallback`, run outside that time, so student code they call is not bounded by it. The extension times each step of reading a test factory's tests as well, so a step that does not return within the limit times out. Each step gets the limit afresh, so the time to read all of a factory's tests is not bounded as a whole. It reads them one after the other as JUnit does, so each dynamic test runs before the factory produces the next one. Each of those methods runs on a worker thread of its own, as with `@StrictTimeout`, so a `ThreadLocal` value set in a setup method is not visible in the test. The copied thread checks let these workers start only for the generated hook itself, which registers its class loader when JUnit loads it, before any test runs. When a second, different class loader registers a hook, the copied checks trust no hook at all and refuse their workers. One limit remains when the copied checks sit on the boot class path and no generated hook registers. There, a class loader that student code makes, holding its own copy of the hook and of `Messages`, passes that check. Every generated architecture test refuses making a class loader, and no policy can allow it. When a failure's class comes from student code and replaces one of the methods Java declares for failures, such as `getMessage` or `FileSystemException.getReason`, the report names only that class. None of the student's code runs while Ares builds the report. A test that runs past the limit fails with a `SecurityException` carrying the run-time text, `Ares Security Error (Reason: Student-Code; Stage: Execution): The execution timed out after`, followed by the limit, such as `100 ms`. The text names a limit below one millisecond in microseconds and nanoseconds, such as `500 µs`. Two cases show other text. A hidden test admitted to run that times out shows `Ares Security Error (Reason: Student-Code; Stage: Execution): Hidden test failed.`, as any failed hidden test does (7.7.4). With privileged-only reporting on (7.7.3), a test that times out shows `Ares Security Error (Reason: Student-Code; Stage: Execution): The test timed out.`, without the limit.
@@ -445,7 +447,7 @@ In a postcompile exercise, a public test reports "execution timed out after …"
 `regardingTheOutputOfTheTestCases` chooses the I/O manager, as `@WithIOManager` does, and the output settings that apply to it, as `@MirrorOutput` does. Every field is optional.
 
 - `theOutputIsMirrored` (boolean): `true` echoes what a test writes to `System.out` and `System.err` to the real console as well. A custom manager receives this setting but has to echo the output itself. Defaults to `false`.
-- `theMaximumNumberOfOutputCharactersIs` (whole number): the limit on what a test writes to each stream. Ares counts it in characters, as Java counts the length of a text. An umlaut such as `ä` counts one, and so does a byte that is not valid UTF-8. A character beyond the basic range, as many emoji are, counts two. With `IO_TESTER`, a test that writes more fails, and the message names the stream: `Too much standard output` or `Too much standard error output`. A custom manager receives the limit but has to enforce it itself. Above zero; defaults to 100000000.
+- `theMaximumNumberOfOutputCharactersIs` (whole number): the limit on what a test writes to each stream. Ares counts it in characters, as Java counts the length of a text. An umlaut such as `ä` counts one, and so does a byte that is not valid UTF-8. A character beyond the basic range, as many emoji are, counts two. With `IO_TESTER`, a test that writes more fails, and the message names the stream: `Too much standard output` or `Too much standard error output`. A custom manager receives the limit but has to enforce it itself. Above zero; defaults to 5000000, so that recording short lines fits into the memory of a small JVM. A test that has to print more needs a higher limit of its own.
 - `theInputAndOutputAreManagedBy` (`IO_TESTER`, `NONE` or `CUSTOM`): the manager. `IO_TESTER`, the default, records output and enforces the limit. `NONE` leaves output unrecorded, so the two output settings above do nothing, and Ares refuses them beside it. `CUSTOM` uses your own manager.
 - `theCustomInputAndOutputManagerIs` (class name): the custom manager, required with `CUSTOM` and refused otherwise.
 
@@ -555,7 +557,7 @@ For the strict timeout, output mirroring, the output limit and the I/O manager, 
 | Strict timeout | The nearer of the nearest `@StrictTimeout` and the policy. At the same level, the annotation. Without either, no timeout. |
 | Termination grace | The policy, then the default of 50 ms; `@StrictTimeout` has no grace setting. |
 | Output mirroring | The nearer of the nearest `@MirrorOutput` and the policy. At the same level, the annotation. Without either, off. |
-| Output limit | The nearer of the nearest `@MirrorOutput`'s limit and the policy's. At the same level, the lower of the two. Without either, the default. A nearer `@MirrorOutput` brings its own limit, even its default of 100000000, over a lower one in the policy. |
+| Output limit | The nearer of the nearest `@MirrorOutput`'s limit and the policy's. At the same level, the lower of the two. Without either, the default. A nearer `@MirrorOutput` brings its own limit, even its default of 5000000, over a lower one in the policy. |
 | I/O manager | The nearer of the nearest `@WithIOManager` and the policy. At the same level, the annotation. Without either, `IO_TESTER`. |
 | Failure feedback | The policy only. |
 | Deadline, extension, early run | The nearest `@Deadline` decides: the method's, else the class's, else the policy's own, its extension included. A method `@ExtendedDeadline` always adds to it; a class `@ExtendedDeadline` adds only when the method has no `@Deadline`. The early-run date follows the same order. |
@@ -600,7 +602,7 @@ regardingFileSystemInteractions:
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `onThisPathAndAllPathsBelow` | text | The path where permissions apply (file or folder), or `*` for every path. Must not be blank, contain a `..` segment, a `*` inside a path, a line break or other control character, or a `${...}` placeholder other than `${PROJECT_ROOT}`, `${java.home}`, `${user.home}` and `${java.io.tmpdir}` |
+| `onThisPathAndAllPathsBelow` | text | The path where permissions apply (file or folder), or `*` for every path. Must not be blank, contain a `..` segment, a `*` inside a path, a line break or other control character, or a `${...}` placeholder other than `${PROJECT_ROOT}`, `${java.home}`, `${user.home}` and `${java.io.tmpdir}`. In Precompile, a placeholder stands for its value on the machine that generated the files, so prefer a relative path there |
 | `readAllFiles` | true/false | Allow reading files |
 | `overwriteAllFiles` | true/false | Allow modifying existing files |
 | `createAllFiles` | true/false | Allow creating new files |
