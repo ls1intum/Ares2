@@ -1162,8 +1162,8 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	 * <p>
 	 * Description: Returns {@code explicitPort} when it is non-negative. Otherwise
 	 * falls back to the well-known default port for the scheme: {@code 80} for
-	 * {@code http} and {@code 443} for {@code https}. Returns {@code -1} when no
-	 * default applies.
+	 * {@code http}, {@code 443} for {@code https} and {@code 21} for {@code ftp}.
+	 * Returns {@code -1} when no default applies.
 	 *
 	 * @param explicitPort the port parsed directly from the URI; {@code -1} when
 	 *                     absent
@@ -1182,6 +1182,7 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		return switch (scheme.toLowerCase(Locale.ROOT)) {
 		case "http" -> 80;
 		case "https" -> 443;
+		case "ftp" -> 21;
 		default -> -1;
 		};
 	}

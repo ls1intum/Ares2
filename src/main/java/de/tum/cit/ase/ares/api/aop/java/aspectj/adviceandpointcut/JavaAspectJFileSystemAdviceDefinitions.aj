@@ -9,6 +9,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.Writer;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Array;
 import java.lang.reflect.InaccessibleObjectException;
 import java.lang.reflect.Method;
@@ -45,6 +48,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -63,15 +67,23 @@ import javax.xml.parsers.SAXParserFactory;
 import org.aspectj.lang.JoinPoint;
 import org.aspectj.lang.reflect.CodeSignature;
 import org.aspectj.lang.reflect.MethodSignature;
+import org.xml.sax.ContentHandler;
+import org.xml.sax.DTDHandler;
+import org.xml.sax.DocumentHandler;
 import org.xml.sax.EntityResolver;
+import org.xml.sax.ErrorHandler;
 import org.xml.sax.HandlerBase;
 import org.xml.sax.InputSource;
 import org.xml.sax.Parser;
 import org.xml.sax.SAXException;
 import org.xml.sax.SAXNotRecognizedException;
+import org.xml.sax.SAXNotSupportedException;
 import org.xml.sax.XMLReader;
 import org.xml.sax.ext.EntityResolver2;
 import org.xml.sax.helpers.DefaultHandler;
+import org.xml.sax.helpers.ParserAdapter;
+import org.xml.sax.helpers.XMLFilterImpl;
+import org.xml.sax.helpers.XMLReaderAdapter;
 //</editor-fold>
 
 @SuppressWarnings("AopLanguageInspection")
@@ -5198,7 +5210,22 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		// thread, causing unbounded recursion (and ClassCircularityError during class
 		// loading). Skip nested invocations (trusted Ares internals); enforce only the
 		// outermost one.
-		if (isAdviceInProgress() || JavaAspectJRewrittenClasses.isConstructorOf(thisJoinPoint.getSignature())) {
+		if (JavaAspectJRewrittenClasses.isConstructorOf(thisJoinPoint.getSignature())) {
+			return;
+		}
+		checkOutermostInteraction(action, thisJoinPoint, parameters);
+	}
+
+	/**
+	 * Checks a file unless a check already runs on this thread.
+	 *
+	 * @param action        the raw action name
+	 * @param thisJoinPoint the join point that led to the file
+	 * @param parameters    the values to check
+	 */
+	private void checkOutermostInteraction(@Nonnull String action, @Nonnull JoinPoint thisJoinPoint,
+			@Nonnull Object[] parameters) {
+		if (isAdviceInProgress()) {
 			return;
 		}
 		initialiseJdkFileTempDirectoryBeforeTheGuard(thisJoinPoint);
@@ -6059,6 +6086,14 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private record CopiedSource(@Nonnull JoinPoint call, @Nonnull InputSource copy) {
 	}
 
+	/** The name of the method that gives a parser its resolver. */
+	@Nonnull
+	private static final String SET_RESOLVER = "setEntityResolver";
+
+	/** The name of the method that asks a reader for its resolver. */
+	@Nonnull
+	private static final String GET_RESOLVER = "getEntityResolver";
+
 	/** The setting that names catalogues, which give files other addresses. */
 	@Nonnull
 	private static final String CATALOGUES = "javax.xml.catalog.files";
@@ -6151,6 +6186,188 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				checkNamedFile(copy.getSystemId(), call);
 			}
 			return copy;
+		}
+	}
+
+	/**
+	 * Stands before a reader wherever only the JDK uses it for a class of the code.
+	 * The JDK may give the reader any resolver, and the check still comes first.
+	 */
+	private static final class GuardedReader implements XMLReader {
+
+		/** The reader that does the work. */
+		@Nonnull
+		private final XMLReader reader;
+
+		/** The call that led to it, for the refusal. */
+		@Nonnull
+		private final JoinPoint call;
+
+		/**
+		 * Stands before a reader.
+		 *
+		 * @param reader the reader
+		 * @param call   the call that led to it
+		 */
+		private GuardedReader(@Nonnull XMLReader reader, @Nonnull JoinPoint call) {
+			this.reader = reader;
+			this.call = call;
+		}
+
+		/** Reads a document and checks each file it names. */
+		@Override
+		public void parse(InputSource source) throws IOException, SAXException {
+			guardResolver(reader, call, documentOf(new Object[] { source }));
+			reader.parse(source);
+		}
+
+		/** Reads a document and checks each file it names. */
+		@Override
+		public void parse(String address) throws IOException, SAXException {
+			parse(new InputSource(address));
+		}
+
+		/** Hands the resolver on, with the check around it. */
+		@Override
+		public void setEntityResolver(EntityResolver resolver) {
+			if (!isOnlyCheck(resolver)) {
+				reader.setEntityResolver(guarded(resolver, call, null));
+			}
+		}
+
+		/** Returns the resolver the code chose. */
+		@Override
+		public EntityResolver getEntityResolver() {
+			return (EntityResolver) chosenResolver(reader.getEntityResolver());
+		}
+
+		/** Asks the reader. */
+		@Override
+		public boolean getFeature(String name) throws SAXNotRecognizedException, SAXNotSupportedException {
+			return reader.getFeature(name);
+		}
+
+		/** Hands the setting on. */
+		@Override
+		public void setFeature(String name, boolean value) throws SAXNotRecognizedException, SAXNotSupportedException {
+			reader.setFeature(name, value);
+		}
+
+		/** Asks the reader. */
+		@Override
+		public Object getProperty(String name) throws SAXNotRecognizedException, SAXNotSupportedException {
+			return reader.getProperty(name);
+		}
+
+		/** Hands the setting on. */
+		@Override
+		public void setProperty(String name, Object value) throws SAXNotRecognizedException, SAXNotSupportedException {
+			reader.setProperty(name, value);
+		}
+
+		/** Hands the handler on. */
+		@Override
+		public void setDTDHandler(DTDHandler handler) {
+			reader.setDTDHandler(handler);
+		}
+
+		/** Asks the reader. */
+		@Override
+		public DTDHandler getDTDHandler() {
+			return reader.getDTDHandler();
+		}
+
+		/** Hands the handler on. */
+		@Override
+		public void setContentHandler(ContentHandler handler) {
+			reader.setContentHandler(handler);
+		}
+
+		/** Asks the reader. */
+		@Override
+		public ContentHandler getContentHandler() {
+			return reader.getContentHandler();
+		}
+
+		/** Hands the handler on. */
+		@Override
+		public void setErrorHandler(ErrorHandler handler) {
+			reader.setErrorHandler(handler);
+		}
+
+		/** Asks the reader. */
+		@Override
+		public ErrorHandler getErrorHandler() {
+			return reader.getErrorHandler();
+		}
+	}
+
+	/** Does the same as {@link GuardedReader} for the older kind of parser. */
+	private static final class GuardedParser implements Parser {
+
+		/** The parser that does the work. */
+		@Nonnull
+		private final Parser parser;
+
+		/** The call that led to it, for the refusal. */
+		@Nonnull
+		private final JoinPoint call;
+
+		/**
+		 * Stands before a parser.
+		 *
+		 * @param parser the parser
+		 * @param call   the call that led to it
+		 */
+		private GuardedParser(@Nonnull Parser parser, @Nonnull JoinPoint call) {
+			this.parser = parser;
+			this.call = call;
+		}
+
+		/** Reads a document and checks each file it names. */
+		@Override
+		public void parse(InputSource source) throws SAXException, IOException {
+			guardResolver(parser, call, documentOf(new Object[] { source }));
+			parser.parse(source);
+		}
+
+		/** Reads a document and checks each file it names. */
+		@Override
+		public void parse(String address) throws SAXException, IOException {
+			parse(new InputSource(address));
+		}
+
+		/** Hands the resolver on, with the check around it. */
+		@Override
+		public void setEntityResolver(EntityResolver resolver) {
+			if (!isOnlyCheck(resolver)) {
+				noteChoice(parser, resolver);
+				parser.setEntityResolver(guarded(resolver, call, null));
+			}
+		}
+
+		/** Hands the language on. */
+		@Override
+		public void setLocale(Locale locale) throws SAXException {
+			parser.setLocale(locale);
+		}
+
+		/** Hands the handler on. */
+		@Override
+		public void setDTDHandler(DTDHandler handler) {
+			parser.setDTDHandler(handler);
+		}
+
+		/** Hands the handler on. */
+		@Override
+		public void setDocumentHandler(DocumentHandler handler) {
+			parser.setDocumentHandler(handler);
+		}
+
+		/** Hands the handler on. */
+		@Override
+		public void setErrorHandler(ErrorHandler handler) {
+			parser.setErrorHandler(handler);
 		}
 	}
 
@@ -6249,7 +6466,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static void checkNamedFile(@Nullable String address, @Nonnull JoinPoint call) {
 		File file = address == null ? null : fileAt(address);
 		if (file != null) {
-			aspectOf().checkFileSystemInteraction("read", call, new Object[] { file });
+			aspectOf().checkOutermostInteraction("read", call, new Object[] { file });
 		}
 	}
 
@@ -6264,7 +6481,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static void checkCatalogue(@Nullable Object catalogue, @Nonnull JoinPoint call) {
 		if (catalogue != null && !catalogue.toString().isEmpty()) {
 			File everything = new File(File.separator).getAbsoluteFile();
-			aspectOf().checkFileSystemInteraction("read", call, new Object[] { everything });
+			aspectOf().checkOutermostInteraction("read", call, new Object[] { everything });
 		}
 	}
 
@@ -6385,13 +6602,210 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 */
 	private static void guardResolver(@Nullable Object parser, @Nonnull JoinPoint call, @Nullable String document) {
 		if (parser instanceof SAXParser holder) {
-			guardResolver(readerOf(holder), call, document);
+			if (!choosesReaders(holder)) {
+				guardResolver(readerOf(holder), call, document);
+			}
 		} else if (parser instanceof XMLReader reader) {
-			reader.setEntityResolver(guarded(reader.getEntityResolver(), call, document));
+			guardReader(reader, call, document);
 		} else if (parser instanceof DocumentBuilder builder) {
-			builder.setEntityResolver(guarded(CHOSEN_RESOLVERS.get(builder), call, document));
+			if (!isOwnParsing(builder.getClass(), InputSource.class)) {
+				builder.setEntityResolver(guarded(CHOSEN_RESOLVERS.get(builder), call, document));
+			}
 		} else if (parser instanceof Parser old) {
-			old.setEntityResolver(guarded(CHOSEN_RESOLVERS.get(old), call, document));
+			guardOldParser(old, call, document);
+		}
+	}
+
+	/**
+	 * Puts the checking resolver around the one a reader has. A filter only uses
+	 * another reader, so Ares stands before that one instead.
+	 *
+	 * @param reader   the reader
+	 * @param call     the call that uses the resolver
+	 * @param document the address of the document, or {@code null}
+	 */
+	private static void guardReader(@Nonnull XMLReader reader, @Nonnull JoinPoint call, @Nullable String document) {
+		if (reader instanceof GuardedReader guard) {
+			guardResolver(guard.reader, call, document);
+		} else if (reader instanceof XMLFilterImpl filter) {
+			Object parent = callInherited(filter, XMLFilterImpl.class, "getParent", XMLReader.class);
+			Object guard = standBefore(usedObject(parent), call, XMLReader.class);
+			if (guard != parent) {
+				callInherited(filter, XMLFilterImpl.class, "setParent", void.class, guard);
+			}
+		} else if (reader instanceof ParserAdapter adapter) {
+			Object resolver = callInherited(adapter, ParserAdapter.class, GET_RESOLVER, EntityResolver.class);
+			callInherited(adapter, ParserAdapter.class, SET_RESOLVER, void.class,
+					guarded((EntityResolver) resolver, call, document));
+		} else if (!isOwnParsing(reader.getClass(), InputSource.class)) {
+			reader.setEntityResolver(guarded(reader.getEntityResolver(), call, document));
+		}
+	}
+
+	/**
+	 * Puts the checking resolver around the one an older parser has.
+	 *
+	 * @param old      the parser
+	 * @param call     the call that uses the resolver
+	 * @param document the address of the document, or {@code null}
+	 */
+	private static void guardOldParser(@Nonnull Parser old, @Nonnull JoinPoint call, @Nullable String document) {
+		EntityResolver checking = guarded(CHOSEN_RESOLVERS.get(old), call, document);
+		if (old instanceof GuardedParser guard) {
+			guardResolver(guard.parser, call, document);
+		} else if (old instanceof XMLReaderAdapter adapter) {
+			callInherited(adapter, XMLReaderAdapter.class, SET_RESOLVER, void.class, checking);
+		} else if (!isOwnParsing(old.getClass(), InputSource.class)) {
+			old.setEntityResolver(checking);
+		}
+	}
+
+	/**
+	 * Puts Ares before a reader or parser only the JDK uses. A filter gets Ares
+	 * before the reader inside it. A {@code parse} the code wrote needs none, since
+	 * the parsers it uses are checked.
+	 *
+	 * @param used the reader or parser, or {@code null}
+	 * @param call the call that led to it
+	 * @param type the type the JDK expects
+	 * @return what the JDK is to use, the same if no guard fits the type
+	 */
+	@Nullable
+	private static Object standBefore(@Nullable Object used, @Nonnull JoinPoint call, @Nonnull Class<?> type) {
+		if (used == null || !optionsAreCopied() || usedObject(used) != used) {
+			return used;
+		}
+		if (used instanceof XMLFilterImpl filter) {
+			guardReader(filter, call, null);
+			return filter;
+		}
+		if (isOwnParsing(used.getClass(), InputSource.class)) {
+			return used;
+		}
+		if (used instanceof XMLReader reader && type.isAssignableFrom(GuardedReader.class)) {
+			return new GuardedReader(reader, call);
+		}
+		return used instanceof Parser parser && type.isAssignableFrom(GuardedParser.class)
+				? new GuardedParser(parser, call)
+				: used;
+	}
+
+	/**
+	 * Puts Ares before the reader an adapter is given.
+	 *
+	 * @param reader the reader, or {@code null}
+	 * @param call   the call that creates the adapter
+	 * @return the reader the adapter is to use
+	 */
+	@Nullable
+	static XMLReader guardedReader(@Nullable XMLReader reader, @Nonnull JoinPoint call) {
+		return (XMLReader) standBefore(reader, call, XMLReader.class);
+	}
+
+	/**
+	 * Puts Ares before the older kind of parser an adapter is given.
+	 *
+	 * @param parser the parser, or {@code null}
+	 * @param call   the call that creates the adapter
+	 * @return the parser the adapter is to use
+	 */
+	@Nullable
+	static Parser guardedParser(@Nullable Parser parser, @Nonnull JoinPoint call) {
+		return (Parser) standBefore(parser, call, Parser.class);
+	}
+
+	/**
+	 * Gives the JDK what a parser of the code returns, with Ares before it if the
+	 * return type allows that.
+	 *
+	 * @param returned what the code returns, or {@code null}
+	 * @param call     the running method of the code
+	 * @return what the JDK gets
+	 */
+	@Nullable
+	static Object guardedAnswer(@Nullable Object returned, @Nonnull JoinPoint call) {
+		Object guard = standBefore(returned, call, ((MethodSignature) call.getSignature()).getReturnType());
+		if (guard == returned && optionsAreCopied()) {
+			guardResolver(returned, call, null);
+		}
+		return guard;
+	}
+
+	/**
+	 * Gives the code its own reader or parser instead of the guard before it.
+	 *
+	 * @param used what the JDK uses, or {@code null}
+	 * @return the object of the code
+	 */
+	@Nullable
+	static Object usedObject(@Nullable Object used) {
+		return used instanceof GuardedReader guard ? guard.reader
+				: used instanceof GuardedParser guard ? guard.parser : used;
+	}
+
+	/**
+	 * Tells whether a resolver only checks and holds none of the code. A guard does
+	 * not hand it on, so the parser behind it keeps the resolver the code gave it.
+	 *
+	 * @param resolver the resolver, or {@code null}
+	 * @return whether it does
+	 */
+	private static boolean isOnlyCheck(@Nullable EntityResolver resolver) {
+		return resolver instanceof CheckingEntityResolver checking && checking.chosen == null;
+	}
+
+	/**
+	 * Remembers the resolver the code gives a parser that cannot be asked for it.
+	 *
+	 * @param parser   the parser
+	 * @param resolver the resolver, or {@code null} for none
+	 */
+	static void noteChoice(@Nonnull Object parser, @Nullable Object resolver) {
+		if (chosenResolver(resolver) instanceof EntityResolver chosen) {
+			CHOSEN_RESOLVERS.put(parser, chosen);
+		} else {
+			CHOSEN_RESOLVERS.remove(parser);
+		}
+	}
+
+	/**
+	 * Tells whether the code wrote how a {@code SAXParser} gets its readers. The
+	 * JDK may then use another one each time it asks.
+	 *
+	 * @param parser the parser
+	 * @return whether it did
+	 */
+	private static boolean choosesReaders(@Nonnull SAXParser parser) {
+		return isOwnMethod(parser.getClass(), "getXMLReader") || isOwnMethod(parser.getClass(), "getParser");
+	}
+
+	/**
+	 * Calls a method as the JDK wrote it, even if a class of the code overrides it.
+	 *
+	 * @param target    the object
+	 * @param declaring the JDK class with the method
+	 * @param name      the method name
+	 * @param result    its return type
+	 * @param argument  its argument, if it has one
+	 * @return what it returns
+	 */
+	@Nullable
+	private static Object callInherited(@Nonnull Object target, @Nonnull Class<?> declaring, @Nonnull String name,
+			@Nonnull Class<?> result, @Nonnull Object... argument) {
+		Class<?> own = null;
+		for (Class<?> type = target.getClass(); isStudentFrame(type.getName(),
+				getValueFromSettings("restrictedPackage")); type = type.getSuperclass()) {
+			own = type;
+		}
+		try {
+			MethodType types = argument.length == 0 ? MethodType.methodType(result)
+					: MethodType.methodType(result, SET_RESOLVER.equals(name) ? EntityResolver.class : XMLReader.class);
+			MethodHandle method = own == null ? MethodHandles.publicLookup().findVirtual(declaring, name, types)
+					: MethodHandles.privateLookupIn(own, MethodHandles.lookup()).findSpecial(declaring, name, types,
+							own);
+			return method.bindTo(target).invokeWithArguments(argument);
+		} catch (Throwable failure) {
+			throw JavaAspectJFileSystemAdviceDefinitions.<RuntimeException>rethrow(failure);
 		}
 	}
 
@@ -6429,12 +6843,11 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * Tells whether a call of a parser reaches a {@code parse} the student code
 	 * wrote. Inside it AspectJ checks the calls to other parsers.
 	 *
-	 * @param call the call, with a handler as its second argument
+	 * @param parser the class of the parser
+	 * @param called the parameter types of the call, a handler as the second
 	 * @return whether it does
 	 */
-	private static boolean reachesOwnParsing(@Nonnull JoinPoint call) {
-		Class<?>[] called = parametersOf(call);
-		Class<?> parser = call.getTarget().getClass();
+	private static boolean reachesOwnParsing(@Nonnull Class<?> parser, @Nonnull Class<?>[] called) {
 		return isOwnParsing(parser, called) || isOwnParsing(parser, InputSource.class, called[1]);
 	}
 
@@ -6448,8 +6861,21 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	 * @return whether it did
 	 */
 	private static boolean isOwnParsing(@Nonnull Class<?> parser, @Nonnull Class<?>... parameters) {
+		return isOwnMethod(parser, "parse", parameters);
+	}
+
+	/**
+	 * Tells whether the student code wrote a method a parser runs.
+	 *
+	 * @param parser     the class of the parser
+	 * @param name       the method name
+	 * @param parameters the parameter types
+	 * @return whether it did, also if the method is not public
+	 */
+	private static boolean isOwnMethod(@Nonnull Class<?> parser, @Nonnull String name,
+			@Nonnull Class<?>... parameters) {
 		try {
-			return isStudentFrame(parser.getMethod("parse", parameters).getDeclaringClass().getName(),
+			return isStudentFrame(parser.getMethod(name, parameters).getDeclaringClass().getName(),
 					getValueFromSettings("restrictedPackage"));
 		} catch (NoSuchMethodException missing) {
 			return true;
@@ -6530,15 +6956,18 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	/**
 	 * Hands a handler to the reader of a {@code SAXParser}, as the JDK does at the
 	 * start of parsing. Without a handler the JDK then keeps the resolver of the
-	 * reader. A parser with a {@code parse} of the student code gets the handler.
+	 * reader. A parser with a {@code parse} or readers of the student code gets the
+	 * handler.
 	 *
-	 * @param call    the call of the parser
-	 * @param handler the handler, or {@code null}
+	 * @param target     the parser
+	 * @param parameters the parameter types of the call
+	 * @param handler    the handler, or {@code null}
 	 * @return the handler still to be passed on, or {@code null}
 	 */
 	@Nullable
-	static Object handedToReader(@Nonnull JoinPoint call, @Nullable Object handler) {
-		if (!(call.getTarget() instanceof SAXParser parser) || !optionsAreCopied() || reachesOwnParsing(call)) {
+	static Object handedToReader(@Nullable Object target, @Nonnull Class<?>[] parameters, @Nullable Object handler) {
+		if (!(target instanceof SAXParser parser) || !optionsAreCopied()
+				|| reachesOwnParsing(parser.getClass(), parameters) || choosesReaders(parser)) {
 			return handler;
 		}
 		XMLReader reader = readerOf(parser);
@@ -6591,7 +7020,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			(call(* javax.xml.parsers.SAXParser+.parse(*, org.xml.sax.helpers.DefaultHandler, ..)) ||
 					call(* javax.xml.parsers.SAXParser+.parse(*, org.xml.sax.HandlerBase, ..)))
 			&& args(*, handler, ..) {
-		return proceed(handedToReader(thisJoinPoint, handler));
+		return proceed(handedToReader(thisJoinPoint.getTarget(), parametersOf(thisJoinPoint), handler));
 	}
 
 	before():
@@ -6606,11 +7035,60 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	before():
 			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlResolverChoices()
 					&& !within(JavaAspectJFileSystemAdviceDefinitions) {
-		if (thisJoinPoint.getArgs()[0] instanceof EntityResolver resolver) {
-			CHOSEN_RESOLVERS.put(thisJoinPoint.getTarget(), resolver);
-		} else {
-			CHOSEN_RESOLVERS.remove(thisJoinPoint.getTarget());
+		noteChoice(thisJoinPoint.getTarget(), thisJoinPoint.getArgs()[0]);
+	}
+
+	/** Hides the guards from the code. */
+	Object around():
+			(call(org.xml.sax.XMLReader+ javax.xml.parsers.SAXParser+.getXMLReader()) ||
+					call(org.xml.sax.Parser+ javax.xml.parsers.SAXParser+.getParser()) ||
+					call(org.xml.sax.XMLReader+ org.xml.sax.XMLFilter+.getParent()))
+			&& !within(JavaAspectJFileSystemAdviceDefinitions) {
+		return usedObject(proceed());
+	}
+
+	/** Puts Ares before the readers a parser of the code gives the JDK. */
+	Object around():
+			(execution(org.xml.sax.XMLReader+ javax.xml.parsers.SAXParser+.getXMLReader()) ||
+					execution(org.xml.sax.Parser+ javax.xml.parsers.SAXParser+.getParser())) {
+		return guardedAnswer(proceed(), thisJoinPoint);
+	}
+
+	/** Puts Ares before the reader inside a new filter of the code. */
+	after(Object filter) returning:
+			execution(org.xml.sax.helpers.XMLFilterImpl+.new(..)) && this(filter) {
+		if (optionsAreCopied()) {
+			guardResolver(filter, thisJoinPoint, null);
 		}
+	}
+
+	/** Puts Ares before the reader inside a filter the code hands over. */
+	before():
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlReaderChoices()
+					&& !within(JavaAspectJFileSystemAdviceDefinitions) {
+		if (optionsAreCopied()) {
+			guardResolver(thisJoinPoint.getArgs()[0], thisJoinPoint, null);
+		}
+	}
+
+	/** Puts Ares before the new reader inside a filter. */
+	after() returning:
+			(de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlReaderChoices() ||
+					execution(void org.xml.sax.helpers.XMLFilterImpl+.setParent(org.xml.sax.XMLReader)))
+			&& !within(JavaAspectJFileSystemAdviceDefinitions) {
+		guardAgain(thisJoinPoint);
+	}
+
+	/** Puts Ares before the reader inside an adapter. */
+	Object around(org.xml.sax.XMLReader reader):
+			call(org.xml.sax.helpers.XMLReaderAdapter.new(org.xml.sax.XMLReader)) && args(reader) {
+		return proceed(guardedReader(reader, thisJoinPoint));
+	}
+
+	/** Puts Ares before the parser inside an adapter. */
+	Object around(org.xml.sax.Parser parser):
+			call(org.xml.sax.helpers.ParserAdapter.new(org.xml.sax.Parser)) && args(parser) {
+		return proceed(guardedParser(parser, thisJoinPoint));
 	}
 
 	/** Keeps the check if the code changes the resolver while a parser runs. */

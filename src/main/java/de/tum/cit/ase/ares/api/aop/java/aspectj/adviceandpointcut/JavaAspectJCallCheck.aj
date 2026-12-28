@@ -102,6 +102,12 @@ public final class JavaAspectJCallCheck {
 	 */
 	private final boolean changesXmlParser;
 
+	/**
+	 * Whether the call may replace the proxy selector with which Ares watches the
+	 * connections of XML parsers.
+	 */
+	private final boolean changesProxies;
+
 	/** The advice that may apply. */
 	@Nonnull
 	private final List<Advice> advice;
@@ -149,7 +155,12 @@ public final class JavaAspectJCallCheck {
 		@Nonnull
 		private static final JavaAspectJCheckedCalls XML_CHANGES = JavaAspectJCheckedCalls.ofPointcuts(
 				JavaAOPTestCaseSupported.FILESYSTEM_INTERACTION,
-				Set.of("xmlResolverChoices", "xmlParserSettings", "xmlParserResets"));
+				Set.of("xmlResolverChoices", "xmlReaderChoices", "xmlParserSettings", "xmlParserResets"));
+
+		/** The calls that choose the proxies for later connections. */
+		@Nonnull
+		private static final JavaAspectJCheckedCalls PROXY_CHOICES = JavaAspectJCheckedCalls
+				.ofPointcuts(JavaAOPTestCaseSupported.NETWORK_CONNECTION, Set.of("networkProxyChoices"));
 	}
 
 	/**
@@ -180,6 +191,7 @@ public final class JavaAspectJCallCheck {
 		this.mayRunOtherCode = !throughSuper && AllAdvice.HOLDING.matches(owner, member, parameters, receiver -> true);
 		this.changesXmlParser = !throughSuper
 				&& AllAdvice.XML_CHANGES.matches(owner, member, parameters, receiver -> true);
+		this.changesProxies = AllAdvice.PROXY_CHOICES.matches(owner, member, parameters, receiver -> true);
 		Factory factory = new Factory(caller.getSimpleName() + ".java", caller);
 		String[] names = new String[descriptor.parameterCount()];
 		Arrays.fill(names, "");
@@ -229,6 +241,7 @@ public final class JavaAspectJCallCheck {
 				.findVirtual(JavaAspectJCallCheck.class, step,
 						MethodType.methodType(
 								step.endsWith("Options") || "handOver".equals(step) || "copySource".equals(step)
+										|| "handHandler".equals(step)
 										? Object.class : void.class,
 								Object[].class))
 				.bindTo(check);
@@ -393,7 +406,8 @@ public final class JavaAspectJCallCheck {
 
 	/**
 	 * Ends what {@link #check} holds, when the call returned or threw or was
-	 * refused. An XML parser gets its checking resolver back.
+	 * refused. An XML parser gets its checking resolver back, and Ares watches its
+	 * connections again.
 	 *
 	 * @param values not used
 	 */
@@ -403,6 +417,9 @@ public final class JavaAspectJCallCheck {
 		}
 		if (changesXmlParser) {
 			JavaAspectJFileSystemAdviceDefinitions.guardAgain(CHANGES.get().pop());
+		}
+		if (changesProxies) {
+			JavaAspectJNetworkSystemAdviceDefinitions.watchConnectionsOfXmlParsers();
 		}
 	}
 
@@ -499,6 +516,19 @@ public final class JavaAspectJCallCheck {
 	private Object copySource(@Nonnull Object[] values) {
 		return isAboutFiles() ? JavaAspectJFileSystemAdviceDefinitions.sourceFor(values[0], descriptor.parameterArray(),
 				throughSuper, values[1]) : values[1];
+	}
+
+	/**
+	 * Gives the handler of a {@code SAXParser} to its reader, so that Ares can check
+	 * the files the handler does not resolve.
+	 *
+	 * @param values the parser and the handler
+	 * @return the handler still to be passed on, or {@code null}
+	 */
+	@Nullable
+	private Object handHandler(@Nonnull Object[] values) {
+		return isAboutFiles() ? JavaAspectJFileSystemAdviceDefinitions.handedToReader(values[0],
+				descriptor.parameterArray(), values[1]) : values[1];
 	}
 
 	/**

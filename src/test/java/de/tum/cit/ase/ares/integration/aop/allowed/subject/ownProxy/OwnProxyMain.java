@@ -7,6 +7,7 @@ import java.net.ProxySelector;
 import java.net.SocketAddress;
 import java.net.URI;
 import java.util.List;
+import java.util.function.Consumer;
 
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -30,6 +31,22 @@ public final class OwnProxyMain {
 		DocumentBuilder builder = DocumentBuilderFactory.newInstance().newDocumentBuilder();
 		builder.setEntityResolver((publicId, systemId) -> {
 			ProxySelector.setDefault(null);
+			return null;
+		});
+		builder.parse(file);
+	}
+
+	/**
+	 * Reads an XML file and removes the proxy meanwhile through a method reference.
+	 *
+	 * @param file the file
+	 * @throws Exception if it cannot be read
+	 */
+	public static void readXmlWithoutProxyByReference(File file) throws Exception {
+		Consumer<ProxySelector> choice = ProxySelector::setDefault;
+		DocumentBuilder builder = DocumentBuilderFactory.newInstance().newDocumentBuilder();
+		builder.setEntityResolver((publicId, systemId) -> {
+			choice.accept(null);
 			return null;
 		});
 		builder.parse(file);

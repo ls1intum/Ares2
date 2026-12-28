@@ -563,6 +563,9 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* org.xml.sax.XMLReader+.setEntityResolver(org.xml.sax.EntityResolver)) ||
                     call(* org.xml.sax.Parser+.setEntityResolver(org.xml.sax.EntityResolver)));
 
+    pointcut xmlReaderChoices():
+            call(void org.xml.sax.XMLFilter+.setParent(org.xml.sax.XMLReader));
+
     pointcut xmlParserSettings():
             (call(* javax.xml.parsers.SAXParser+.setProperty(java.lang.String, java.lang.Object)) ||
                     call(* org.xml.sax.XMLReader+.setProperty(java.lang.String, java.lang.Object)));

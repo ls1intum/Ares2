@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.integration.aop.allowed;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -15,6 +16,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.ProxySelector;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
@@ -22,6 +24,9 @@ import java.util.List;
 import java.util.logging.FileHandler;
 
 import javax.imageio.ImageIO;
+import javax.xml.transform.TransformerFactory;
+import javax.xml.transform.sax.SAXTransformerFactory;
+import javax.xml.transform.stream.StreamSource;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +34,7 @@ import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.function.Executable;
 import org.xml.sax.InputSource;
 import org.xml.sax.SAXParseException;
+import org.xml.sax.XMLFilter;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
@@ -36,6 +42,7 @@ import de.tum.cit.ase.ares.integration.aop.allowed.subject.commandPipeline.Comma
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.ordinaryUse.OrdinaryUseMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.ordinaryUse.OwnClasses;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.ownProxy.OwnProxyMain;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.xmlEntities.OwnXmlParsersMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.xmlEntities.XmlEntitiesMain;
 
 /**
@@ -164,9 +171,15 @@ class OrdinaryUseTest {
 		assertThrows(IOException.class, () -> OrdinaryUseMain.readXml(file));
 		Files.writeString(file.toPath(), "<!DOCTYPE a SYSTEM \"http://127.0.0.1:47125/a.dtd\"><a>x</a>");
 		assertRefused("127.0.0.1:47125", () -> OrdinaryUseMain.readXml(file));
+		for (String address : List.of("ftp://127.0.0.1/a.dtd", "ftp://127.0.0.1:21/a.dtd")) {
+			Files.writeString(file.toPath(), "<!DOCTYPE a SYSTEM \"" + address + "\"><a>x</a>");
+			assertThrows(IOException.class, () -> OrdinaryUseMain.readXml(file));
+		}
+		Files.writeString(file.toPath(), "<!DOCTYPE a SYSTEM \"http://127.0.0.1:47125/a.dtd\"><a>x</a>");
 		ProxySelector before = ProxySelector.getDefault();
 		try {
 			assertRefused("127.0.0.1:47125", () -> OwnProxyMain.readXmlWithoutProxy(file));
+			assertRefused("127.0.0.1:47125", () -> OwnProxyMain.readXmlWithoutProxyByReference(file));
 			Files.writeString(file.toPath(), "<!DOCTYPE a SYSTEM \"http://127.0.0.1:47124/a.dtd\"><a>x</a>");
 			InetSocketAddress elsewhere = new InetSocketAddress(InetAddress.getLoopbackAddress(), 47126);
 			Proxy proxy = new Proxy(Proxy.Type.HTTP, elsewhere);
@@ -238,6 +251,32 @@ class OrdinaryUseTest {
 		assertRefused("forbidden.xml", () -> XmlEntitiesMain.named(ROOT.resolve("forbidden.xml").toUri().toString()));
 		assertRefused("forbidden.xml",
 				() -> XmlEntitiesMain.namedToAReader(ROOT.resolve("forbidden.xml").toUri().toString()));
+	}
+
+	/** Creates a filter of the JDK that applies a style sheet. */
+	private static XMLFilter styling() throws Exception {
+		String sheet = "<xsl:stylesheet version='1.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform'>"
+				+ "<xsl:template match='/'><b><xsl:value-of select='.'/></b></xsl:template></xsl:stylesheet>";
+		return ((SAXTransformerFactory) TransformerFactory.newInstance())
+				.newXMLFilter(new StreamSource(new ByteArrayInputStream(sheet.getBytes(StandardCharsets.UTF_8))));
+	}
+
+	/** Reads an XML file that names other files with parsers the code wrote. */
+	private static void readXmlWithOwnParsers() throws Exception {
+		File file = ROOT.resolve("data.xml").toFile();
+		String permitted = ROOT.resolve("from/file.txt").toUri().toString();
+		String forbidden = FORBIDDEN.toUri().toString();
+		Files.writeString(FORBIDDEN, "secret");
+		Files.writeString(file.toPath(), "<!DOCTYPE a [<!ENTITY e SYSTEM \"" + permitted + "\">]><a>&e;</a>");
+		assertAll(OwnXmlParsersMain.readings().entrySet().stream()
+				.map(way -> () -> assertEquals("text", way.getValue().read(file), way.getKey())));
+		assertTrue(OwnXmlParsersMain.findsItsObjects(file));
+		assertEquals("text", OwnXmlParsersMain.through(file, styling()));
+		Files.writeString(file.toPath(), "<!DOCTYPE a [<!ENTITY e SYSTEM \"" + forbidden + "\">]><a>&e;</a>");
+		assertAll(OwnXmlParsersMain.readings().entrySet().stream().map(
+				way -> () -> assertThrows(SecurityException.class, () -> way.getValue().read(file), way.getKey())));
+		assertEquals("mine", OwnXmlParsersMain.answeredInsideAdapter(file, "mine"));
+		assertEquals("mine", OwnXmlParsersMain.answeredInsideNewAdapter(file, "mine"));
 	}
 
 	/**
@@ -507,6 +546,34 @@ class OrdinaryUseTest {
 	@Policy(value = POLICIES + "wala/instrumentation/PolicyOrdinaryUse.yaml", withinPath = XML_ENTITIES)
 	void test_xmlFromOtherFilesMavenWalaInstrumentation() throws Exception {
 		readXmlFromOtherFiles();
+	}
+
+	/** Checks parsers the code wrote in ArchunitAspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyOrdinaryUse.yaml", withinPath = XML_ENTITIES)
+	void test_xmlWithOwnParsersMavenArchunitAspectJ() throws Exception {
+		readXmlWithOwnParsers();
+	}
+
+	/** Checks parsers the code wrote in ArchunitInstrumentation. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/instrumentation/PolicyOrdinaryUse.yaml", withinPath = XML_ENTITIES)
+	void test_xmlWithOwnParsersMavenArchunitInstrumentation() throws Exception {
+		readXmlWithOwnParsers();
+	}
+
+	/** Checks parsers the code wrote in WalaAspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/aspectj/PolicyOrdinaryUse.yaml", withinPath = XML_ENTITIES)
+	void test_xmlWithOwnParsersMavenWalaAspectJ() throws Exception {
+		readXmlWithOwnParsers();
+	}
+
+	/** Checks parsers the code wrote in WalaInstrumentation. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/instrumentation/PolicyOrdinaryUse.yaml", withinPath = XML_ENTITIES)
+	void test_xmlWithOwnParsersMavenWalaInstrumentation() throws Exception {
+		readXmlWithOwnParsers();
 	}
 
 	/** Checks log handlers in ArchunitAspectJ. */

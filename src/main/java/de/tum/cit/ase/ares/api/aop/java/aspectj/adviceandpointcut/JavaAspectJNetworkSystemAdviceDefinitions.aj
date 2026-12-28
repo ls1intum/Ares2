@@ -1050,8 +1050,8 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	 * <p>
 	 * Description: Returns {@code explicitPort} when it is non-negative. Otherwise
 	 * falls back to the well-known default port for the scheme: {@code 80} for
-	 * {@code http} and {@code 443} for {@code https}. Returns {@code -1} when no
-	 * default applies.
+	 * {@code http}, {@code 443} for {@code https} and {@code 21} for {@code ftp}.
+	 * Returns {@code -1} when no default applies.
 	 *
 	 * @param explicitPort the port parsed directly from the URI; {@code -1} when
 	 *                     absent
@@ -1070,6 +1070,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		return switch (scheme.toLowerCase(Locale.ROOT)) {
 			case "http" -> 80;
 			case "https" -> 443;
+			case "ftp" -> 21;
 			default -> -1;
 		};
 	}
@@ -1688,7 +1689,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	/**
 	 * Has the JDK ask Ares before a parser connects, unless it already does.
 	 */
-	private static void watchConnectionsOfXmlParsers() {
+	static void watchConnectionsOfXmlParsers() {
 		if ("ASPECTJ".equals(getValueFromSettings("aopMode"))
 				&& !(ProxySelector.getDefault() instanceof CheckingProxySelector)) {
 			ProxySelector.setDefault(new CheckingProxySelector(ProxySelector.getDefault()));
@@ -1785,8 +1786,16 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		watchConnectionsOfXmlParsers();
 	}
 
+	/** Listed for method references too, whose choice Ares checks afterwards. */
+	before():
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJNetworkSystemPointcutDefinitions.networkProxyChoices()
+					&& !within(JavaAspectJNetworkSystemAdviceDefinitions) {
+		watchConnectionsOfXmlParsers();
+	}
+
 	after():
-			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJNetworkSystemPointcutDefinitions.networkProxyChoices() {
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJNetworkSystemPointcutDefinitions.networkProxyChoices()
+					&& !within(JavaAspectJNetworkSystemAdviceDefinitions) {
 		watchConnectionsOfXmlParsers();
 	}
 

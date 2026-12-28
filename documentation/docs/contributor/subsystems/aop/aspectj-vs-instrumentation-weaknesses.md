@@ -83,6 +83,7 @@ layer AspectJ did not weave escapes enforcement:
   default `ProxySelector`, which the JDK asks before each such connection.
   The JDK opens the files a document names. For these the file aspect
   puts a checking `EntityResolver` around the one the code chose.
+  For a filter or `SAXParser` the code wrote, Ares stands before the JDK reader inside it.
 - Any helper that the build does not run through the AspectJ weaver is a blind
   spot.
 - A method reference such as `thread::start` compiles to a dynamic call, and

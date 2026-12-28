@@ -72,6 +72,11 @@ regardingTheSupervisedCode:
         openConnections: true
         sendData: false
         receiveData: false
+      - onTheHost: "127.0.0.1"
+        onThePort: 21
+        openConnections: true
+        sendData: false
+        receiveData: true
     regardingCommandExecutions:
       - executeTheCommand: "echo"
         withTheseArguments: [ "hello" ]

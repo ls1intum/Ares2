@@ -79,6 +79,11 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 	@Nonnull
 	private static final String XML_SOURCE = "Lorg/xml/sax/InputSource;";
 
+	/** The descriptors of the handlers a {@code SAXParser} is given. */
+	@Nonnull
+	private static final Set<String> XML_HANDLERS = Set.of("Lorg/xml/sax/helpers/DefaultHandler;",
+			"Lorg/xml/sax/HandlerBase;");
+
 	/** The descriptor of an array of options for opening a file. */
 	@Nonnull
 	private static final String OPTION_ARRAY = "[Ljava/nio/file/OpenOption;";
@@ -406,6 +411,14 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 				method.visitVarInsn(Opcodes.ALOAD, slotOf(parameters, 1));
 				visitStep(method, "copySource", "(" + parameters.get(0).getDescriptor() + type + ")" + type, target);
 				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, 1));
+			}
+			if (reference.getTag() != Opcodes.H_INVOKESTATIC && "parse".equals(reference.getName())
+					&& parameters.size() > 2 && XML_HANDLERS.contains(parameters.get(2).getDescriptor())) {
+				String type = parameters.get(2).getDescriptor();
+				method.visitVarInsn(Opcodes.ALOAD, 0);
+				method.visitVarInsn(Opcodes.ALOAD, slotOf(parameters, 2));
+				visitStep(method, "handHandler", "(" + parameters.get(0).getDescriptor() + type + ")" + type, target);
+				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, 2));
 			}
 			String arguments = descriptor.substring(0, descriptor.indexOf(')') + 1);
 			load(method, parameters);
