@@ -79,5 +79,6 @@ regardingTheSupervisedCode:
       - importTheFollowingPackage: "javax.imageio"
       - importTheFollowingPackage: "javax.xml.parsers"
       - importTheFollowingPackage: "org.w3c.dom"
+      - importTheFollowingPackage: "org.xml.sax"
     regardingTimeouts:
       - timeout: 10000

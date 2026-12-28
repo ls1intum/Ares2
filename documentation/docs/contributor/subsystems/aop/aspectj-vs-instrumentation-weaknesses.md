@@ -77,6 +77,10 @@ layer AspectJ did not weave escapes enforcement:
   is not woven, so its internal call to the JDK is not seen.
 - A reflective invocation (`Method.invoke`) made from inside the JDK reflection
   machinery is a JDK-internal call site and is not woven.
+- An XML parser connects inside the JDK to fetch what a document names on
+  another host. Ares checks this without weaving. Before a call to
+  `DocumentBuilder`, `SAXParser` or `XMLReader`, the network aspect wraps the
+  default `ProxySelector`, which the JDK asks before each such connection.
 - Any helper that the build does not run through the AspectJ weaver is a blind
   spot.
 - A method reference such as `thread::start` compiles to a dynamic call, and

@@ -9,6 +9,10 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.ProxySelector;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
@@ -27,6 +31,7 @@ import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.commandPipeline.CommandPipelineMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.ordinaryUse.OrdinaryUseMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.ordinaryUse.OwnClasses;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.ownProxy.OwnProxyMain;
 
 /**
  * Checks in all four modes that ordinary uses of files and commands work where
@@ -43,6 +48,9 @@ class OrdinaryUseTest {
 
 	/** The folder of the student code that runs commands in a row. */
 	private static final String PIPELINE = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/commandPipeline";
+
+	/** The folder of the student code that chooses the proxy itself. */
+	private static final String OWN_PROXY = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/ownProxy";
 
 	/** The folder of all files used here. */
 	private static final Path ROOT = Path.of("target/ares-ordinary-use");
@@ -118,6 +126,47 @@ class OrdinaryUseTest {
 		ImageIO.write(new BufferedImage(3, 2, BufferedImage.TYPE_INT_RGB), "png", picture);
 		assertEquals(3, OrdinaryUseMain.widthOf(picture.toByteArray()));
 		assertRefused("forbidden.txt", () -> OrdinaryUseMain.widthOf(FORBIDDEN.toFile()));
+	}
+
+	/**
+	 * Expects a refusal of the connection with which an XML parser fetches what a
+	 * permitted file names, however the parser is given the file. Nothing listens
+	 * there, so a connection that is not refused fails in another way.
+	 */
+	private static void readXmlFromElsewhere() throws Exception {
+		File file = ROOT.resolve("data.xml").toFile();
+		for (String document : List.of("<!DOCTYPE a SYSTEM \"http://127.0.0.1:47123/a.dtd\"><a>x</a>",
+				"<!DOCTYPE a [<!ENTITY e SYSTEM \"http://127.0.0.1:47123/e.txt\">]><a>&e;</a>")) {
+			Files.writeString(file.toPath(), document);
+			assertRefused("127.0.0.1:47123", () -> OrdinaryUseMain.readXml(file));
+			assertRefused("127.0.0.1:47123", () -> OrdinaryUseMain.readXmlStream(file));
+			assertRefused("127.0.0.1:47123", () -> OrdinaryUseMain.readXmlEvents(file));
+			assertRefused("127.0.0.1:47123", () -> OrdinaryUseMain.readXmlWithAReader(file));
+		}
+	}
+
+	/**
+	 * Expects that a parser gets through to a host with a rule for connecting and
+	 * receiving, where nothing listens, and is refused where only connecting is
+	 * allowed, even if the student code chooses the proxy.
+	 */
+	private static void readXmlFromOneHost() throws Exception {
+		File file = ROOT.resolve("data.xml").toFile();
+		Files.writeString(file.toPath(), "<!DOCTYPE a SYSTEM \"http://127.0.0.1:47124/a.dtd\"><a>x</a>");
+		assertThrows(IOException.class, () -> OrdinaryUseMain.readXml(file));
+		Files.writeString(file.toPath(), "<!DOCTYPE a SYSTEM \"http://127.0.0.1:47125/a.dtd\"><a>x</a>");
+		assertRefused("127.0.0.1:47125", () -> OrdinaryUseMain.readXml(file));
+		ProxySelector before = ProxySelector.getDefault();
+		try {
+			assertRefused("127.0.0.1:47125", () -> OwnProxyMain.readXmlWithoutProxy(file));
+			Files.writeString(file.toPath(), "<!DOCTYPE a SYSTEM \"http://127.0.0.1:47124/a.dtd\"><a>x</a>");
+			InetSocketAddress elsewhere = new InetSocketAddress(InetAddress.getLoopbackAddress(), 47126);
+			Proxy proxy = new Proxy(Proxy.Type.HTTP, elsewhere);
+			assertRefused(":47126", () -> OwnProxyMain.readXmlThrough(file, List.of(proxy)));
+			assertThrows(IOException.class, () -> OwnProxyMain.readXmlThrough(file, List.of(Proxy.NO_PROXY, proxy)));
+		} finally {
+			ProxySelector.setDefault(before);
+		}
 	}
 
 	/** Writes logs, and expects refusals where a rule is missing. */
@@ -230,6 +279,71 @@ class OrdinaryUseTest {
 	@Policy(value = POLICIES + "wala/instrumentation/PolicyOrdinaryUse.yaml", withinPath = WITHIN)
 	void test_filesAreUsedMavenWalaInstrumentation() throws Exception {
 		useFiles();
+	}
+
+	/** Checks what XML files name on another host in ArchunitAspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyOrdinaryUse.yaml", withinPath = WITHIN)
+	void test_xmlFromElsewhereIsRefusedMavenArchunitAspectJ() throws Exception {
+		readXmlFromElsewhere();
+	}
+
+	/** Checks what XML files name on another host in ArchunitInstrumentation. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/instrumentation/PolicyOrdinaryUse.yaml", withinPath = WITHIN)
+	void test_xmlFromElsewhereIsRefusedMavenArchunitInstrumentation() throws Exception {
+		readXmlFromElsewhere();
+	}
+
+	/** Checks what XML files name on another host in WalaAspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/aspectj/PolicyOrdinaryUse.yaml", withinPath = WITHIN)
+	void test_xmlFromElsewhereIsRefusedMavenWalaAspectJ() throws Exception {
+		readXmlFromElsewhere();
+	}
+
+	/** Checks what XML files name on another host in WalaInstrumentation. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/instrumentation/PolicyOrdinaryUse.yaml", withinPath = WITHIN)
+	void test_xmlFromElsewhereIsRefusedMavenWalaInstrumentation() throws Exception {
+		readXmlFromElsewhere();
+	}
+
+	/** Checks that a permitted host may be asked for a file in ArchunitAspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyXmlFromOneHost.yaml", withinPath = OWN_PROXY)
+	void test_xmlFromOneHostIsAllowedMavenArchunitAspectJ() throws Exception {
+		readXmlFromElsewhere();
+		readXmlFromOneHost();
+	}
+
+	/**
+	 * Checks that a permitted host may be asked for a file in
+	 * ArchunitInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/instrumentation/PolicyXmlFromOneHost.yaml", withinPath = OWN_PROXY)
+	void test_xmlFromOneHostIsAllowedMavenArchunitInstrumentation() throws Exception {
+		readXmlFromElsewhere();
+		readXmlFromOneHost();
+	}
+
+	/** Checks that a permitted host may be asked for a file in WalaAspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/aspectj/PolicyXmlFromOneHost.yaml", withinPath = OWN_PROXY)
+	void test_xmlFromOneHostIsAllowedMavenWalaAspectJ() throws Exception {
+		readXmlFromElsewhere();
+		readXmlFromOneHost();
+	}
+
+	/**
+	 * Checks that a permitted host may be asked for a file in WalaInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/instrumentation/PolicyXmlFromOneHost.yaml", withinPath = OWN_PROXY)
+	void test_xmlFromOneHostIsAllowedMavenWalaInstrumentation() throws Exception {
+		readXmlFromElsewhere();
+		readXmlFromOneHost();
 	}
 
 	/** Checks log handlers in ArchunitAspectJ. */

@@ -4979,6 +4979,14 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			"pathsAllowedToBeDeleted");
 
 	/**
+	 * The step of the JDK that reads its own catalogue of XML document types, from
+	 * Java 23 on, when a parser first meets a document type. Its address is fixed.
+	 */
+	@Nonnull
+	private static final Set<String> XML_CATALOG_LOADERS = Set
+			.of("jdk.xml.internal.JdkXmlConfig$CatalogHolder.<clinit>");
+
+	/**
 	 * The JDK method that reads the table of file types behind
 	 * {@code Files.probeContentType}.
 	 */
@@ -5511,7 +5519,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 				return;
 			}
 			if (isProjectSourcesFinderInProgress() || isTransformerReadingBytecode(action)
-					|| isJdkPipeSocketCleanUp(action)) {
+					|| isJdkPipeSocketCleanUp(action)
+					|| isJdkMethodActingWithoutStudentCode(restrictedPackage, XML_CATALOG_LOADERS)) {
 				return;
 			}
 			if (methodName == null || methodName.isBlank() || declaringTypeName == null

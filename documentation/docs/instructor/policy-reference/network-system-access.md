@@ -111,6 +111,9 @@ Implemented by `NetworkPermission` in
   socket of a class of its own. The code can bind such a socket to a port the entry names. With
   instrumentation, a port the library binds needs the entry too. Ares refuses to connect, send or
   receive through such a socket, with AspectJ only where the code itself does so.
+- An XML file can name a document type or an entity on another host. A `DocumentBuilder`,
+  `SAXParser` or `XMLReader` fetches it while it parses, so the host and port need an entry with
+  `openConnections: true` and `receiveData: true`. An XML file that names no other host needs none.
 - A `file:` URL on this machine is no connection. With instrumentation, the file permissions decide
   whether the read is allowed. AspectJ cannot see the file behind the URL, so it refuses the URL as a
   connection to an unknown host. A `file:` URL naming another host is a connection in both.

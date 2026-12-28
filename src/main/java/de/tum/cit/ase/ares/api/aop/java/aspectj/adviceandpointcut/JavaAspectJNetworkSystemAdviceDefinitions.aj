@@ -9,6 +9,8 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.ProxySelector;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketAddress;
@@ -22,6 +24,7 @@ import java.net.http.HttpRequest;
 import java.nio.channels.DatagramChannel;
 import java.nio.channels.NetworkChannel;
 import java.nio.channels.SocketChannel;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -29,8 +32,11 @@ import java.util.Map;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.SAXParser;
 
 import org.aspectj.lang.JoinPoint;
+import org.xml.sax.XMLReader;
 //</editor-fold>
 
 @SuppressWarnings("AopLanguageInspection")
@@ -1590,6 +1596,199 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	// </editor-fold>
 
 	// </editor-fold>
+
+	// <editor-fold desc="Connections of XML parsers">
+
+	/**
+	 * Asked by the JDK for a proxy before each connection to a host, on the thread
+	 * that connects. It refuses what an XML parser may not fetch for the student
+	 * code and otherwise answers as the selector before it.
+	 */
+	private static final class CheckingProxySelector extends ProxySelector {
+
+		/** The selector used before, or {@code null} for direct connections. */
+		@Nullable
+		private final ProxySelector before;
+
+		/**
+		 * Wraps a selector.
+		 *
+		 * @param before the selector used before, or {@code null}
+		 */
+		private CheckingProxySelector(@Nullable ProxySelector before) {
+			this.before = before;
+		}
+
+		/** Checks the host asked for and each proxy the selector before names. */
+		@Override
+		public List<Proxy> select(URI uri) {
+			checkConnectionOfXmlParser(uri);
+			return before == null ? List.of(Proxy.NO_PROXY) : allowedOf(before.select(uri));
+		}
+
+		/**
+		 * Keeps the proxies up to the first forbidden one, since the JDK tries them in
+		 * turn. The list may be of the student code, so it is copied before any check
+		 * and none of its methods runs during one.
+		 *
+		 * @param proxies the proxies the selector before names
+		 * @return those the JDK may connect to
+		 * @throws SecurityException if the first one is forbidden
+		 */
+		@Nonnull
+		private static List<Proxy> allowedOf(@Nonnull List<Proxy> proxies) {
+			List<Proxy> candidates = new ArrayList<>();
+			for (Proxy proxy : proxies) {
+				candidates.add(proxy);
+			}
+			List<Proxy> allowed = new ArrayList<>();
+			for (Proxy candidate : candidates) {
+				try {
+					allowed.add(checked(candidate));
+				} catch (SecurityException refusal) {
+					if (allowed.isEmpty()) {
+						throw refusal;
+					}
+					break;
+				}
+			}
+			return allowed;
+		}
+
+		/**
+		 * Checks the address of a proxy, since the JDK connects to that one.
+		 *
+		 * @param proxy the proxy, which may be of a class of the student code
+		 * @return a proxy of the JDK's own class with the checked address
+		 */
+		@Nonnull
+		private static Proxy checked(@Nonnull Proxy proxy) {
+			SocketAddress address = proxy.address();
+			if (address == null) {
+				return Proxy.NO_PROXY;
+			}
+			checkConnectionOfXmlParser(address);
+			return new Proxy(proxy.type(), address);
+		}
+
+		/** Passes the failure on. */
+		@Override
+		public void connectFailed(URI uri, SocketAddress address, IOException failure) {
+			if (before != null) {
+				before.connectFailed(uri, address, failure);
+			}
+		}
+	}
+
+	/** Sees the classes of the calling methods. */
+	@Nonnull
+	private static final StackWalker CLASS_WALKER = StackWalker
+			.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+
+	/**
+	 * Has the JDK ask Ares before a parser connects, unless it already does.
+	 */
+	private static void watchConnectionsOfXmlParsers() {
+		if ("ASPECTJ".equals(getValueFromSettings("aopMode"))
+				&& !(ProxySelector.getDefault() instanceof CheckingProxySelector)) {
+			ProxySelector.setDefault(new CheckingProxySelector(ProxySelector.getDefault()));
+		}
+	}
+
+	/**
+	 * Checks a connection the JDK is about to make, if an XML parser called by the
+	 * student code makes it. The woven aspects see every other one themselves.
+	 *
+	 * @param endpoint where the connection leads, a {@code URI} or an address
+	 * @throws SecurityException if the policy does not allow it
+	 */
+	private static void checkConnectionOfXmlParser(@Nonnull Object endpoint) {
+		String restrictedPackage = getValueFromSettings("restrictedPackage");
+		if (!"ASPECTJ".equals(getValueFromSettings("aopMode")) || restrictedPackage == null
+				|| restrictedPackage.isEmpty() || !enterAdvice()) {
+			return;
+		}
+		try {
+			String parsing = xmlParsingAboveStudentCode(restrictedPackage);
+			String studentMethod = parsing == null ? null
+					: checkIfCallstackCriteriaIsViolated(restrictedPackage,
+							getValueFromSettings("allowedListedClasses"), "", "");
+			if (studentMethod != null) {
+				String caller = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
+				refuseForbiddenFetch("connect", getValueFromSettings("hostsAllowedToBeConnectedTo"),
+						getValueFromSettings("portsAllowedToBeConnectedTo"), endpoint, parsing, studentMethod, caller);
+				refuseForbiddenFetch("receive", getValueFromSettings("hostsAllowedToBeReceivedFrom"),
+						getValueFromSettings("portsAllowedToBeReceivedFrom"), endpoint, parsing, studentMethod, caller);
+			}
+		} finally {
+			exitAdvice();
+		}
+	}
+
+	/**
+	 * Finds the parser call that the student code made and that is now connecting.
+	 *
+	 * @param restrictedPackage the package holding the student code
+	 * @return the call with its parameter types, or {@code null} if the newest
+	 *         student frame called no parser
+	 */
+	@Nullable
+	private static String xmlParsingAboveStudentCode(@Nonnull String restrictedPackage) {
+		return CLASS_WALKER.walk(frames -> frames
+				.takeWhile(frame -> !isStudentFrame(frame.getClassName(), restrictedPackage))
+				.filter(frame -> "parse".equals(frame.getMethodName()) && isXmlParser(frame.getDeclaringClass()))
+				.reduce((newer, older) -> older)
+				.map(frame -> frame.getClassName() + ".parse(" + String.join(",",
+						frame.getMethodType().parameterList().stream().map(Class::getName).toList()) + ")")
+				.orElse(null));
+	}
+
+	/**
+	 * Tells whether a class is one of the parsers whose calls Ares watches.
+	 *
+	 * @param type the class
+	 * @return whether it is one
+	 */
+	private static boolean isXmlParser(@Nonnull Class<?> type) {
+		return DocumentBuilder.class.isAssignableFrom(type) || SAXParser.class.isAssignableFrom(type)
+				|| XMLReader.class.isAssignableFrom(type);
+	}
+
+	/**
+	 * Refuses one part of a fetch if no rule allows it.
+	 *
+	 * @param action              {@code connect} or {@code receive}
+	 * @param hosts               the hosts allowed for it
+	 * @param ports               their ports
+	 * @param endpoint            where the connection leads
+	 * @param call                the parser call
+	 * @param studentMethod       the student method
+	 * @param studentCalledMethod its caller, or {@code null}
+	 * @throws SecurityException if it is not allowed
+	 */
+	private static void refuseForbiddenFetch(@Nonnull String action, @Nullable String[] hosts, @Nullable int[] ports,
+			@Nonnull Object endpoint, @Nonnull String call, @Nonnull String studentMethod,
+			@Nullable String studentCalledMethod) {
+		NetworkTarget target = variableToTarget(endpoint);
+		if (checkIfNetworkIsForbidden(target, hosts, ports)) {
+			throw AresSecurityViolation.create("network", action, target.toDisplayString(),
+					localize("security.advice.illegal.network.execution", studentMethod, localizeAction(action),
+							target.toDisplayString(), describeSignature(call) + describeCaller(studentCalledMethod),
+							targetDenialReason(target, action, hosts, ports, hosts == null || hosts.length == 0)));
+		}
+	}
+
+	// </editor-fold>
+
+	before():
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJNetworkSystemPointcutDefinitions.networkXmlParsingMethods() {
+		watchConnectionsOfXmlParsers();
+	}
+
+	after():
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJNetworkSystemPointcutDefinitions.networkProxyChoices() {
+		watchConnectionsOfXmlParsers();
+	}
 
 	before():
 			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJNetworkSystemPointcutDefinitions.networkConnectMethods() {

@@ -2,8 +2,10 @@ package de.tum.cit.ase.ares.integration.aop.allowed.subject.ordinaryUse;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
@@ -14,6 +16,10 @@ import java.util.logging.LogRecord;
 
 import javax.imageio.ImageIO;
 import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.SAXParserFactory;
+
+import org.xml.sax.InputSource;
+import org.xml.sax.helpers.DefaultHandler;
 
 /**
  * Student code that uses files and commands the way many exercises ask for.
@@ -177,6 +183,42 @@ public final class OrdinaryUseMain {
 	public static String readXml(File file) throws Exception {
 		return DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file).getDocumentElement()
 				.getTextContent();
+	}
+
+	/**
+	 * Reads an XML file through a stream.
+	 *
+	 * @param file the file
+	 * @return its text
+	 * @throws Exception if it cannot be read
+	 */
+	public static String readXmlStream(File file) throws Exception {
+		try (InputStream stream = new FileInputStream(file)) {
+			return DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(stream).getDocumentElement()
+					.getTextContent();
+		}
+	}
+
+	/**
+	 * Reads an XML file event by event.
+	 *
+	 * @param file the file
+	 * @throws Exception if it cannot be read
+	 */
+	public static void readXmlEvents(File file) throws Exception {
+		SAXParserFactory.newInstance().newSAXParser().parse(file, new DefaultHandler());
+	}
+
+	/**
+	 * Reads an XML file with a reader.
+	 *
+	 * @param file the file
+	 * @throws Exception if it cannot be read
+	 */
+	public static void readXmlWithAReader(File file) throws Exception {
+		try (InputStream stream = new FileInputStream(file)) {
+			SAXParserFactory.newInstance().newSAXParser().getXMLReader().parse(new InputSource(stream));
+		}
 	}
 
 	/**
