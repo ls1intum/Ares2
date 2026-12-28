@@ -5,6 +5,7 @@ import static org.junit.platform.engine.discovery.DiscoverySelectors.selectMetho
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.io.TempDir;
@@ -103,6 +104,7 @@ class PresetFirstUseTest {
 	void mockitoCannotPrepareItselfInsideStudentCode(String method, @TempDir Path directory) throws Exception {
 		String output = runAlone(PresetEvidenceUser.class, method, directory);
 		assertTrue(output.contains("PRESET_EVIDENCE succeeded=0 failed=1"), output);
+		assertTrue(output.contains("MockitoPenguin.use tried to illegally"), output);
 		assertTrue(output.contains("MockMaker"), output);
 	}
 
@@ -125,7 +127,9 @@ class PresetFirstUseTest {
 	}
 
 	/**
-	 * Runs one evidence method and prints how it ended.
+	 * Runs one evidence method and prints how it ended. A refusal that a library
+	 * wrapped comes first in the report, with the library's failure suppressed in
+	 * it, so both are printed.
 	 *
 	 * @param arguments the names of the class and of the method
 	 * @throws ClassNotFoundException if there is no such class
@@ -135,7 +139,10 @@ class PresetFirstUseTest {
 				.selectors(selectMethod(Class.forName(arguments[0]), arguments[1])).build();
 		SummaryGeneratingListener listener = new SummaryGeneratingListener();
 		LauncherFactory.create().execute(request, listener);
-		listener.getSummary().getFailures().forEach(failure -> System.out.println(failure.getException()));
+		listener.getSummary().getFailures().forEach(failure -> {
+			System.out.println(failure.getException());
+			Arrays.stream(failure.getException().getSuppressed()).forEach(System.out::println);
+		});
 		System.out.println("PRESET_EVIDENCE succeeded=" + listener.getSummary().getTestsSucceededCount() + " failed="
 				+ listener.getSummary().getTestsFailedCount());
 		System.exit(0);

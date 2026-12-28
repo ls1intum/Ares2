@@ -85,7 +85,8 @@ variable.
 
 On its first use in a test run, Mockito writes a temporary file and loads a native library. If
 student code is the first to use it, Ares refuses this with instrumentation, and the test fails
-with `Could not initialize plugin: interface org.mockito.plugins.MockMaker`. Let the test class
+with that refusal. At the feedback level `HIGH`, the report lists
+`Could not initialize plugin: interface org.mockito.plugins.MockMaker` below it. Let the test class
 use Mockito first:
 
 ```java
